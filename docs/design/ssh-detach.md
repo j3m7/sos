@@ -74,7 +74,9 @@ format (32 B), taken from `ss->auth_key` when the shell is created. It is not st
 index into the trusted keys, because indexes shift when a key is removed.
 
 If that key is removed from the trusted list (`key del`), its detached shells are ended at the
-next poll, with a log line. Nobody could attach to them any more.
+next poll, with a log line. Nobody could attach to them any more. The check is not a hash per
+poll: when the trusted keys change, `key del` hashes the keys that remain once and compares each
+detached shell's stored hash against them.
 
 ## 4. Data
 
@@ -137,12 +139,23 @@ In `sshd_poll()`, a slot whose connection is gone and whose shell is worth keepi
 - `write_space`: the per-pass budget left, the same as an attached session, so a detached job
   can't take over the main loop. In raw mode (`sh.key` set) it is 0: a full-screen program
   draws nothing into the ring (§6).
-- `logout`: NULL.
+- `logout`: marks the shell for freeing (see below).
 - `name`: `"ssh (detached)"`, so `lua ps` says where the script's shell is.
 - `admin`: false. `crlf`: true. The ring holds what the terminal would have received.
 
-Detached shells are polled in `sshd_poll()` after the slots, each with its own budget. They get
-no chat delivery.
+Detached shells are polled in `sshd_poll()` after the slots. Each has its own per-pass output
+counter in `ssh_shell_t`, reset every pass the way `session_poll_output[i]` is for slots. One
+counter shared between them would let one detached job starve the other. They get no chat
+delivery.
+
+A detached shell that runs `exit` or `logout` (typed ahead before the drop) can't end a session:
+`run_logout` does nothing when `io->logout` is NULL (shell_core.c:319). So `detached_io.logout`
+is not NULL. It marks the shell, and the next poll frees it with the log reason `logged out`.
+It doesn't sit idle for 30 minutes.
+
+Once a slot's shell has moved (detached, or taken over in §5.5), sshd clears `ss->busy` for that
+slot and stops setting it from the shell. Otherwise the old session's `CS_CLOSING` could wait
+for a shell it no longer has, because a client's EOF waits on `ss->busy`.
 
 ### 5.2 At login
 
@@ -165,9 +178,15 @@ shell is freed.
 - `attach <n>`:
   1. Your current shell (which ran `attach`) is ended and freed. The number refers to the
      list, which only shows shells of your key.
-  2. The detached shell gets this slot: `sh.io = &session_io`, `sh.ctx = ss`, `slot`,
-     `session_id`, `from` updated. This is a plain rebind of `io` and `ctx`, **not**
-     `shell_bind()`/`shell_init()`. Those would drop an open question and wipe history.
+  2. The detached shell gets this slot through a new `shell_rebind(sh, io, ctx)` in
+     shell_core.c, next to `shell_bind()`, so detach.c doesn't touch `shell_t` fields. It sets
+     `io` and `ctx` and resets only the state of the old connection's input: `keys =
+     KEYS_INIT`, `last_was_cr`, `tab_pressed`. The old connection may have dropped in the
+     middle of an escape sequence, and its decoder state would garble the first keys on the
+     new terminal. It is **not** `shell_bind()`/`shell_init()`. Those clear the question, the
+     job, the raw-mode key handler, typed-ahead input, the pipe and the history
+     (shell_core.c:578). `slot`, `session_id` and `from` are updated too. Detaching uses the
+     same helper with `detached_io`.
   3. `chat_register()` with the new slot.
   4. Line mode: if `ring_dropped` > 0, print `[... <n> bytes not shown ...]`. Then replay the
      ring from its first line boundary, free it, and redraw the input line
@@ -273,7 +292,9 @@ Before phase 3, a raw-mode job is not worth keeping: it is cancelled on disconne
 `ssh_shell_t`, `slot_shell[]` allocated at login and freed at the end, `HEAP_SHELL`,
 `lua_host_forget()`, `sshd_status()`'s own-session mark. Board check: three logins, `mem` shows
 the shell tag, log out of all three, the tag goes back to 0. Lua started from an SSH session
-whose connection then drops is stopped as today.
+whose connection then drops is stopped as today. A question that is open when the connection
+drops (`cp` onto an existing file) is ended as today, and no heap leaks: the `mem` shell tag is
+back to 0. That covers `shell_end()` before the free with an answer pending.
 
 ### Phase 2: detach and attach (line mode)
 
@@ -310,6 +331,6 @@ shows the new length on attach.
 ## 11. Open
 
 - §2: does an open question make a shell worth keeping? Proposed: yes, which keeps the Lua
-  prompt's state.
+  prompt's state. Reviewer agrees; waiting for the user.
 - The defaults `SOS_SSH_MAX_DETACHED` = 2, `SSH_DETACH_KEEP` = 30 min and `SSH_DETACH_RING`
-  = 4 KB.
+  = 4 KB. Reviewer finds them reasonable for this RAM.
