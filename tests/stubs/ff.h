@@ -19,13 +19,18 @@ typedef enum {
     FR_TOO_MANY_OPEN_FILES, FR_INVALID_PARAMETER
 } FRESULT;
 
+#define FA_OPEN_EXISTING 0x00
 #define FA_READ          0x01
 #define FA_WRITE         0x02
 #define FA_CREATE_NEW    0x04
 #define FA_CREATE_ALWAYS 0x08
 #define FA_OPEN_ALWAYS   0x10
 #define FA_OPEN_APPEND   0x30
+#define AM_RDO           0x01
+#define AM_HID           0x02
+#define AM_SYS           0x04
 #define AM_DIR           0x10
+#define AM_ARC           0x20
 #define FF_FS_EXFAT      1          // 64-bit file offsets
 
 typedef struct {
@@ -48,6 +53,7 @@ typedef struct {
 FSIZE_t test_f_size(const FIL *fp);
 #define f_size(fp) test_f_size(fp)
 #define f_tell(fp) ((fp)->pos)
+#define f_rewind(fp) f_lseek((fp), 0)
 
 FRESULT f_open(FIL *fp, const char *path, BYTE mode);
 FRESULT f_close(FIL *fp);
@@ -62,6 +68,10 @@ FRESULT f_closedir(DIR *dp);
 FRESULT f_mkdir(const char *path);
 FRESULT f_unlink(const char *path);
 FRESULT f_rename(const char *path_old, const char *path_new);
+// Declared for wolfSSH's FatFs port (wolfssh/port.h, tests/wolfssh_host): its inline helpers
+// name them; a test that reaches them defines them.
+FRESULT f_chmod(const char *path, BYTE attr, BYTE mask);
+FRESULT f_getcwd(char *buff, UINT len);
 // The firmware builds FatFs with FF_USE_CHMOD 1 (config/fatfs/ffconf.h); tar.c checks it.
 #define FF_USE_CHMOD 1
 FRESULT f_utime(const char *path, const FILINFO *fno);

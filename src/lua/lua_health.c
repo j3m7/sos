@@ -106,6 +106,8 @@ static void mem_table(lua_info_t *w) {
     used_peak_total(w, "heap", h.used, h.arena, h.total);
     lua_info_open(w, "tags");
     for (int t = 0; t < HEAP_TAGS; t++) {
+        if (!heap_tag_built((heap_tag_t)t))
+            continue;
         lua_info_open(w, heap_tag_name((heap_tag_t)t));
         lua_info_int(w, "used", (int64_t)heap_tag_used((heap_tag_t)t));
         lua_info_int(w, "peak", (int64_t)heap_tag_peak((heap_tag_t)t));

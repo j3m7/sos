@@ -294,7 +294,7 @@ field the board doesn't know (no reading yet, Wi-Fi not connected) is `nil`.
 | Field | |
 |---|---|
 | `heap.used`, `heap.peak`, `heap.total` | the heap, as the first line of `mem` |
-| `tags[name].used`, `tags[name].peak` | what each feature holds: `tags["ssh/tls"]`, `tags.lua`, `tags.http`, ... |
+| `tags[name].used`, `tags[name].peak` | what each feature holds: `tags["ssh/tls"]`, `tags.lua`, `tags.http`, ...; only the tags of features in this build |
 | `lwip.used`, `lwip.peak`, `lwip.total` | lwIP's own heap |
 | `lwip.failures.packets`, `.segments`, `.heap` | lwIP's packet pool, segment pool and heap failing since boot, which the `net-pools` health check judges (lwIP's counters: they wrap at 65536) |
 | `stack.peak`, `stack.size` | core 0's stack |
