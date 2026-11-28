@@ -12,12 +12,14 @@
 
 #include "hardware/regs/powman.h"
 #include "hardware/structs/powman.h"
+#if SOS_HAVE_NET
 #include "pico/cyw43_arch.h"
+#endif
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
-#include "lwip/memp.h"
-#include "lwip/netif.h"
+#if SOS_HAVE_NET
 #include "lwip/stats.h"
+#endif
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/hash.h>
@@ -55,28 +57,65 @@
 #include "core/stackmon.h"
 #include "core/version.h"
 #include "core/wdog.h"
+#if SOS_HAVE_PAGER || SOS_HAVE_EDITOR
 #include "edit/edit.h"
+#endif
+#if SOS_HAVE_MAN
 #include "man/man.h"
+#endif
 #include "files/files.h"
+#if SOS_HAVE_ARCHIVE
 #include "files/gzip.h"
+#endif
 #include "files/sdcard.h"
 #include "files/sums.h"
+#if SOS_HAVE_ARCHIVE
 #include "files/tar.h"
+#endif
+#if SOS_HAVE_LUA
 #include "lua/lua_core1.h"
 #include "lua/lua_host.h"
+#endif
+#if SOS_HAVE_HTTP
 #include "net/fetch.h"
+#endif
+#if SOS_HAVE_HTTP
 #include "net/http.h"
+#endif
+#if SOS_HAVE_NET
 #include "net/ping.h"
+#endif
+#if SOS_HAVE_NET
 #include "net/wifi.h"
+#endif
+#if SOS_HAVE_NET
+#include "net/wifi_cmd.h"
+#endif
+#if SOS_HAVE_NET
 #include "net/wifistat.h"
+#endif
+#if SOS_HAVE_SSH
 #include "ssh/hostkey.h"
+#endif
+#if SOS_HAVE_SSH
+#include "ssh/ssh_cmd.h"
+#endif
+#if SOS_HAVE_SSH
 #include "ssh/sshd.h"
+#endif
+#if SOS_HAVE_NTS
 #include "time/nts.h"
-#include "time/rtc.h"
+#endif
+#include "time/time_cmd.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
 #include "time/tzzone.h"
+#if SOS_HAVE_TLS
 #include "tls/certstore.h"
+#endif
+#if SOS_HAVE_TLS
+#include "tls/tls_cmd.h"
+#endif
 
 // --- helpers -------------------------------------------------------------------------------------
 
@@ -116,6 +155,16 @@ static void cmd_version(shell_t *sh) {
     pico_get_unique_board_id_string(serial, sizeof(serial));
     chipinfo_format(chip, sizeof(chip), rp2350_chip_version(), rp2350_rom_version());
     shell_printf(sh, "SOS %s\n", sos_version);
+    // What this image was built with (docs/design/build-features.md §7): a stripped image never
+    // looks like a full one with commands missing.
+    shell_printf(sh, "features: %s\n", SOS_FEATURE_LIST);
+#if defined(SOS_TEST_COMMANDS) && defined(SOS_FORCE_CONSOLE_ONLY)
+    shell_printf(sh, "build: test commands, console-only forced\n");
+#elif defined(SOS_TEST_COMMANDS)
+    shell_printf(sh, "build: test commands\n");
+#elif defined(SOS_FORCE_CONSOLE_ONLY)
+    shell_printf(sh, "build: console-only forced\n");
+#endif
 #ifdef SOS_BURN_IMAGE
     shell_printf(sh, "THIS IS THE BURN IMAGE: it can write OTP (`rootsecret burn`). Not for "
                      "everyday use.\n");
@@ -267,19 +316,33 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
     shell_printf(sh, "version           firmware commit, board serial, chip revision, secure boot\n");
+#if SOS_HAVE_NTS
     shell_printf(sh, "time [sync]       date and time (UTC) / set clock and RTC from NTS\n");
     shell_printf(sh, "time auto|server  periodic sync / NTS server settings\n");
+#else
+    shell_printf(sh, "time              date and time (UTC)\n");
+#endif
     shell_printf(sh, "time cal [ppm]    RTC calibration: how fast the RTC runs\n");
+#if SOS_HAVE_NTS
     shell_printf(sh, "nts [ke]          NTS status / key exchange (development)\n");
     shell_printf(sh, "nts query         authenticated NTS time query; reports the offset\n");
+#endif
+#if SOS_HAVE_TLS
     shell_printf(sh, "tls roots         trusted root certificates (built-in and SD card)\n");
+#endif
     shell_printf(sh, "mem               heap (by feature) and stack usage\n");
+#if SOS_HAVE_NET
     shell_printf(sh, "net               Wi-Fi and IP status\n");
     shell_printf(sh, "ping <host> [n]   is the host reachable? n echo requests, default 4 (Ctrl-C stops)\n");
+#endif
+#if SOS_HAVE_SSH
     shell_printf(sh, "ssh               SSH server status\n");
+#endif
+#if SOS_HAVE_CHAT
     shell_printf(sh, "who               who is logged in, and who is in the chat\n");
     shell_printf(sh, "wall <message>    send a message to every other shell\n");
     shell_printf(sh, "chat              talk with the others in the chat room (Ctrl-D leaves)\n");
+#endif
     shell_printf(sh, "dmesg [-f <fac>]  system log, or one facility's (kern auth daemon user)\n");
     shell_printf(sh, "logger [-p <level>] <message>  add a line to the log\n");
     shell_printf(sh, "log               log levels\n");
@@ -288,54 +351,84 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "health            self-checks: the latest result of each\n");
     shell_printf(sh, "rootsecret        the root secret that stored keys are derived from\n");
     shell_printf(sh, "bootkey           would this firmware start with secure boot on? (its key vs OTP)\n");
+#if SOS_HAVE_SSH
     shell_printf(sh, "key [list]        trusted SSH public keys\n");
+#endif
+#if SOS_HAVE_NET
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
+#endif
     shell_printf(sh, "sd [info]         SD card status (also: sd speed)\n");
     files_help(sh);
+#if SOS_HAVE_ARCHIVE
     gzip_help(sh);
     tar_help(sh);
+#endif
+#if SOS_HAVE_EDITOR
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
+#endif
+#if SOS_HAVE_PAGER
     shell_printf(sh, "more <file>       read a file a screen at a time (q quits, h lists the keys)\n");
     shell_printf(sh, "<command> | more  read any command's output the same way (dmesg | more)\n");
+#endif
     shell_printf(sh, "<command> | grep [-v] [-i] [-n] <text>  only the lines with the text\n");
     shell_printf(sh, "<command> | head|tail [<n>]  the first / last n lines (10); | wc counts\n");
     shell_printf(sh, "<command> | tee [-a] <file>  also write the output to a file (-a appends)\n");
     shell_printf(sh, "                  stages chain: dmesg | grep wifi | tail 5 | more\n");
+#if SOS_HAVE_MAN
     shell_printf(sh, "man [<topic>]     the manual: list pages or read one (man install fetches them)\n");
+#endif
+#if SOS_HAVE_LUA
     shell_printf(sh, "lua <file> | lua -e <code>  run a Lua script (on core 1; Ctrl-C stops)\n");
     shell_printf(sh, "lua               interactive Lua prompt (Ctrl-D or exit leaves)\n");
     shell_printf(sh, "lua -b <file>     run a script in the background (output to the log)\n");
     shell_printf(sh, "lua ps | lua stop the running script / stop it\n");
+#endif
+#if SOS_HAVE_HTTP
     shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
     shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops)\n");
+#endif
     if (sh->io->admin) {
         shell_printf(sh, "setup             guided configuration\n");
         shell_printf(sh, "passwd            set or change the console password\n");
         shell_printf(sh, "glitch watch|on <0-3>, glitch off|default  glitch detector: log triggers / reset on them (default: on 3)\n");
         shell_printf(sh, "log console|history|file <level>  set log levels (until reboot)\n");
         shell_printf(sh, "log rotate [every <N>d|at <HH:MM>]  rotate the log files now / when\n");
+#if SOS_HAVE_NET
         shell_printf(sh, "time sync sntp    one unauthenticated SNTP sync (" SOS_NTP_SERVER ")\n");
+#endif
+#if SOS_HAVE_NTS
         shell_printf(sh, "nts ke <host>     key exchange with another server (development)\n");
+#endif
+#if SOS_HAVE_NET
         shell_printf(sh, "wifi set|connect  change the first network / reconnect\n");
         shell_printf(sh, "wifi add|remove <n>|prefer <n>  more networks: the first in reach is used\n");
         shell_printf(sh, "wifi power on|off Wi-Fi power saving (default off)\n");
         shell_printf(sh, "wifi country <XX>|worldwide  radio rules to follow, e.g. US (after reboot)\n");
         shell_printf(sh, "wifi keepalive on|off  testing: stop announcing the address (until reboot)\n");
         shell_printf(sh, "wifi iovar <name> [<value>]  debugging: read or set a Wi-Fi chip variable\n");
+#endif
+#if SOS_HAVE_SSH
         shell_printf(sh, "key add [line]    trust a public key (paste an authorized_keys line)\n");
         shell_printf(sh, "key del <n>       stop trusting key n\n");
+#endif
         shell_printf(sh, "hostname <name>   set the hostname\n");
+#if SOS_HAVE_NTS
         shell_printf(sh, "time auto <h>|off sync the clock from NTS every h hours (default off)\n");
         shell_printf(sh, "time server <name>|default  set the NTS server\n");
+#endif
+#if SOS_HAVE_TLS
         shell_printf(sh, "tls roots approve|forget  trust /certs/roots.pem for TLS / stop\n");
+#endif
         shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
         shell_printf(sh, "sd format [exfat|fat32] [plain]\n");
         shell_printf(sh, "                  erase and format the SD card: encrypted unless plain,\n");
         shell_printf(sh, "                  showing the card's key once, to store offline\n");
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
+#if SOS_HAVE_FSCK
         shell_printf(sh, "sd check          check the unmounted card's file system (reads only)\n");
+#endif
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
     }
@@ -492,6 +585,7 @@ static void cmd_mem(shell_t *sh) {
                      (unsigned)heap_tag_peak((heap_tag_t)t));
     }
     shell_printf(sh, "  %-8s %7u\n", "other", (unsigned)(h.used > tagged ? h.used - tagged : 0));
+#if SOS_HAVE_NET
     cyw43_arch_lwip_begin();
     struct stats_mem net = lwip_stats.mem;
     cyw43_arch_lwip_end();
@@ -499,11 +593,14 @@ static void cmd_mem(shell_t *sh) {
     shell_printf(sh, "lwip:  %u in use, %u peak, %u total (lwIP's own heap, not part of the above; "
                      "its pools: wifi stats)\n",
                  (unsigned)net.used, (unsigned)net.max, (unsigned)net.avail);
+#endif
     shell_printf(sh, "stack: %u peak of %u bytes\n",
                  (unsigned)stackmon_peak(), (unsigned)stackmon_size());
+#if SOS_HAVE_LUA
     if (lua_core1_stack_peak())
         shell_printf(sh, "lua:   %u peak of %u bytes of core 1 stack (last script)\n",
                      (unsigned)lua_core1_stack_peak(), (unsigned)LUA_CORE1_STACK);
+#endif
 #ifdef SOS_TEST_COMMANDS
     if (memhold_count())
         shell_printf(sh, "held:  %u in %d blocks by 'mem hold' (counted in other above)\n",
@@ -586,34 +683,6 @@ static void cmd_mem_test(shell_t *sh, char *args) {
                      "| mem release [first [<seconds>]]\n");
 }
 #endif
-
-static void cmd_net(shell_t *sh) {
-    int link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
-    const char *s = link == CYW43_LINK_UP ? "up" : link == CYW43_LINK_JOIN ? "joined"
-                  : link == CYW43_LINK_NOIP ? "no ip" : link == CYW43_LINK_FAIL ? "failed"
-                  : link == CYW43_LINK_NONET ? "no network" : link == CYW43_LINK_BADAUTH ? "bad auth"
-                  : "down";
-    int32_t rssi = 0;
-    cyw43_wifi_get_rssi(&cyw43_state, &rssi);
-
-    char ip[16], gw[16];
-    const char *host;
-    cyw43_arch_lwip_begin();
-    struct netif *n = &cyw43_state.netif[CYW43_ITF_STA];
-    ip4addr_ntoa_r(netif_ip4_addr(n), ip, sizeof(ip));
-    ip4addr_ntoa_r(netif_ip4_gw(n), gw, sizeof(gw));
-    host = netif_get_hostname(n);
-    cyw43_arch_lwip_end();
-
-    shell_printf(sh, "wifi:  %s, rssi %ld dBm\n", s, (long)rssi);
-    shell_printf(sh, "ip:    %s\n", ip);
-    shell_printf(sh, "gw:    %s\n", gw);
-    shell_printf(sh, "host:  %s\n", host ? host : "");
-    unsigned arp_in, arp_out;
-    wifi_arp_counts(&arp_in, &arp_out);
-    shell_printf(sh, "arp:   %u received, %u sent; keepalive %s\n", arp_in, arp_out,
-                 wifi_keepalive() ? "on" : "off (testing)");
-}
 
 // --- log -----------------------------------------------------------------------------------------
 
@@ -809,371 +878,6 @@ static void cmd_log(shell_t *sh, char *args) {
     shell_printf(sh, "%s level: %s (until reboot)\n", what, level);
 }
 
-// --- keys ----------------------------------------------------------------------------------------
-
-static void print_key(shell_t *sh, unsigned index, const config_key_t *k) {
-    char type[32], fp[64];
-    sshd_fingerprint(k->blob, k->len, fp, sizeof(fp));
-    shell_printf(sh, "%2u  %-20s %s  %s\n", index + 1, config_key_type(k, type, sizeof(type)), fp,
-                 k->comment);
-}
-
-static void key_list(shell_t *sh) {
-    const sos_config_t *c = settings();
-    if (!c->key_count) {
-        shell_printf(sh, "no trusted keys: SSH logins are not possible%s\n",
-                     sh->io->admin ? " (add one with 'key add')" : "");
-        return;
-    }
-    for (unsigned i = 0; i < c->key_count; i++)
-        print_key(sh, i, &c->keys[i]);
-}
-
-// Parse and add one authorized_keys line. Returns true if the key was added.
-static bool key_add_line(shell_t *sh, const char *line) {
-    config_key_t key;
-    const char *err = config_key_parse(line, &key);
-    if (!err)
-        err = config_key_add(settings(), &key);
-    if (err) {
-        shell_printf(sh, "not added: %s\n", err);
-        return false;
-    }
-    save(sh);
-    shell_printf(sh, "trusted:\n");
-    print_key(sh, settings()->key_count - 1, &key);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-            "config: trusted key added (%s)", key.comment[0] ? key.comment : "no comment");
-    return true;
-}
-
-static void on_key_line(shell_t *sh, char *answer, void *arg) {
-    (void)arg;
-    if (answer && *answer)
-        key_add_line(sh, answer);
-    else if (answer)
-        shell_printf(sh, "nothing added\n");
-}
-
-static void cmd_key(shell_t *sh, char *args) {
-    char *sub = args ? strtok(args, " ") : NULL;
-    char *rest = sub ? strtok(NULL, "") : NULL;
-    if (!sub || !strcmp(sub, "list")) {
-        key_list(sh);
-    } else if (!strcmp(sub, "add")) {
-        if (!require_admin(sh))
-            return;
-        if (rest && *rest)
-            key_add_line(sh, rest);
-        else
-            shell_ask(sh, "Paste the public key (e.g. ~/.ssh/id_ed25519.pub): ", false, on_key_line, NULL);
-    } else if (!strcmp(sub, "del")) {
-        if (!require_admin(sh))
-            return;
-        char *end;
-        long n = rest ? strtol(rest, &end, 10) : 0;
-        if (!rest || *end || n < 1 || !config_key_remove(settings(), (unsigned)(n - 1))) {
-            shell_printf(sh, "usage: key del <n>, n as shown by 'key list'\n");
-            return;
-        }
-        save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %ld removed", n);
-        shell_printf(sh, "removed key %ld\n", n);
-        if (!settings()->key_count)
-            shell_printf(sh, "warning: no trusted keys left; SSH logins are no longer possible\n");
-    } else {
-        shell_printf(sh, "usage: key [list] | key add [line] | key del <n>\n");
-    }
-}
-
-// --- Wi-Fi ---------------------------------------------------------------------------------------
-
-static char pending_ssid[CONFIG_SSID_MAX + 1];
-
-// The Wi-Fi settings and state, for `wifi` and `config`. "wifi password" says whether one is
-// saved (never the password itself); the board has no login password, SSH is keys only.
-static void wifi_show(shell_t *sh) {
-    const sos_config_t *c = settings();
-    unsigned n = config_wifi_count(c);
-    const char *now = wifi_ssid();
-    if (!n)
-        shell_printf(sh, "wifi network:  (not configured)\n");
-    for (unsigned i = 0; i < n; i++) {
-        config_wifi_net_t net;
-        config_wifi_get(c, i, &net);
-        shell_printf(sh, "wifi network %u: %s, %s%s\n", i + 1, net.ssid,
-                     net.password[0] ? "password set" : "open network",
-                     now && !strcmp(now, net.ssid) ? " (connected)" : "");
-        memset(&net, 0, sizeof(net));
-    }
-    shell_printf(sh, "wifi state:    %s\n", wifi_state());
-    shell_printf(sh, "wifi power:    saving %s\n", c->wifi_powersave ? "on" : "off");
-    shell_printf(sh, "wifi country:  %s\n", c->wifi_country[0] ? c->wifi_country : "worldwide");
-}
-
-static void stats_row(shell_t *sh, const char *name, const struct stats_proto *p) {
-    shell_printf(sh, "  %-5s sent %-8u received %-8u dropped %u (checksum %u, length %u, memory %u, "
-                     "protocol %u, other %u)\n", name, (unsigned)p->xmit, (unsigned)p->recv,
-                 (unsigned)p->drop, (unsigned)p->chkerr, (unsigned)p->lenerr, (unsigned)p->memerr,
-                 (unsigned)p->proterr, (unsigned)p->err);
-}
-
-// Radio state and packet counters, for chasing packet loss.
-static void wifi_stats(shell_t *sh, bool chip) {
-    wifi_radio_t r;
-    if (wifi_radio(&r))
-        shell_printf(sh, "radio:  signal %d dBm, channel %u, access point "
-                         "%02x:%02x:%02x:%02x:%02x:%02x\n", (int)r.rssi, (unsigned)r.channel,
-                     r.bssid[0], r.bssid[1], r.bssid[2], r.bssid[3], r.bssid[4], r.bssid[5]);
-    else
-        shell_printf(sh, "radio:  not connected\n");
-    if (r.channel)
-        shell_printf(sh, "        noise %d dBm, transmit rate %d.%d Mbit/s, transmit power limit %s"
-                         "%d.%02d dBm\n", (int)r.noise, (int)(r.rate / 2), (int)(r.rate % 2) * 5,
-                     r.txpower == 127 ? "not set: " : "", (int)(r.txpower / 4),
-                     (int)(r.txpower % 4) * 25);
-    struct stats_ st;
-    cyw43_arch_lwip_begin();
-    st = lwip_stats;
-    struct stats_mem pool = *lwip_stats.memp[MEMP_PBUF_POOL], seg = *lwip_stats.memp[MEMP_TCP_SEG],
-                     pcb = *lwip_stats.memp[MEMP_TCP_PCB];
-    cyw43_arch_lwip_end();
-    shell_printf(sh, "packets since boot:\n");
-    stats_row(sh, "arp", &st.etharp);
-    stats_row(sh, "ip", &st.ip);
-    stats_row(sh, "icmp", &st.icmp);
-    stats_row(sh, "udp", &st.udp);
-    stats_row(sh, "tcp", &st.tcp);
-    shell_printf(sh, "tcp:    %u segments resent, %u connections reset or failed\n",
-                 (unsigned)st.mib2.tcpretranssegs,
-                 (unsigned)(st.mib2.tcpattemptfails + st.mib2.tcpestabresets));
-    shell_printf(sh, "pools:  packets %u/%u in use (most %u, %u failures); segments most %u/%u "
-                     "(%u failures); connections most %u/%u (%u failures); heap most %u/%u "
-                     "(%u failures)\n",
-                 (unsigned)pool.used, (unsigned)pool.avail, (unsigned)pool.max, (unsigned)pool.err,
-                 (unsigned)seg.max, (unsigned)seg.avail, (unsigned)seg.err, (unsigned)pcb.max,
-                 (unsigned)pcb.avail, (unsigned)pcb.err, (unsigned)st.mem.max,
-                 (unsigned)st.mem.avail, (unsigned)st.mem.err);
-    // The driver's errors and the link's drops (docs/design/health.md §9.9: the `wifi` check).
-    wifistat_t ws;
-    wifistat_get(&ws);
-    wifi_counts_t wc;
-    wifi_counts(&wc);
-    char fw[16];
-    countcheck_fw_version(wc.ver, fw, sizeof(fw));
-    shell_printf(sh, "driver: %u timeouts, %u bus, %u io, %u tx, %u other since boot; %u link "
-                     "drops; firmware %s\n", (unsigned)ws.timeout, (unsigned)ws.bus,
-                 (unsigned)ws.io, (unsigned)ws.tx, (unsigned)ws.other, (unsigned)wc.drops,
-                 fw[0] ? fw : "unknown");
-    if (!chip)
-        return;
-    // The chip's counters come as a version/length word and 32-bit values. Their layout differs
-    // between firmware versions and isn't published for this one, so they're shown raw; compare
-    // two readings. Positions in version 10, worked out from how they move (not confirmed):
-    // 0 frames sent, 2 resent, 15 received, 45 beacon times, 49 RTS sent, 75 CTS received,
-    // 85 our access point's beacons received, 87 other networks' beacons, 88 response timeouts,
-    // 67/68 received with a bad checksum / header, 70 receptions started.
-    // The buffer the chip answers into (1 KB), for this command only. The first 128 words are
-    // shown, as before.
-    uint32_t *c = heap_alloc(HEAP_NET, WIFI_CHIP_COUNTER_WORDS * sizeof(uint32_t));
-    unsigned n = c ? wifi_chip_counters(c) : 0;
-    if (n > 128)
-        n = 128;
-    if (!n) {
-        shell_printf(sh, "chip counters: %s\n", c ? "not available" : "out of memory");
-        heap_release(HEAP_NET, c);
-        return;
-    }
-    shell_printf(sh, "chip counters (version %u, %u bytes), index: value, zeros omitted:\n",
-                 (unsigned)(c[0] & 0xffff), (unsigned)(c[0] >> 16));
-    for (unsigned i = 1, col = 0; i < n; i++)
-        if (c[i])
-            shell_printf(sh, "%3u: %-10u%s", i - 1, (unsigned)c[i], ++col % 5 ? " " : "\n");
-    shell_printf(sh, "\n");
-    heap_release(HEAP_NET, c);
-}
-
-// `wifi set` (arg NULL) replaces the first network; `wifi add` (arg non-NULL) adds one after
-// the others.
-static void on_wifi_password(shell_t *sh, char *answer, void *arg) {
-    if (!answer)
-        return;
-    sos_config_t *c = settings();
-    bool add = arg != NULL;
-    const char *err = add ? config_wifi_add(c, pending_ssid, answer)
-                          : config_wifi_set_first(c, pending_ssid, answer);
-    memset(answer, 0, strlen(answer));
-    if (err) {
-        shell_printf(sh, "not changed: %s\n", err);
-        return;
-    }
-    save(sh);
-    if (add) {
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: Wi-Fi network '%s' added", pending_ssid);
-        if (!wifi_up())
-            wifi_reconnect();       // it may be the one in reach
-    } else {
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: Wi-Fi network set to '%s'", pending_ssid);
-        wifi_reconnect();
-    }
-}
-
-// Tab at an SSID question: the networks a scan hears (net/wifi.c), strongest first, each with
-// its signal in the list.
-typedef struct {
-    shell_value_fn fn;
-    void *arg;
-} ssid_tab_t;
-
-static void ssid_one(const char *ssid, int rssi, void *arg) {
-    ssid_tab_t *t = arg;
-    char note[16];
-    snprintf(note, sizeof(note), "%d dBm", rssi);
-    t->fn(ssid, note, t->arg);
-}
-
-static bool tab_ssids(shell_t *sh, shell_value_fn fn, void *arg) {
-    (void)sh;
-    ssid_tab_t t = {fn, arg};
-    return wifi_names_each(ssid_one, &t);
-}
-
-// Ask for an SSID, with Tab offering the networks around: a scan starts now (about 0.5 s). The
-// answer's callback calls wifi_names_stop().
-static void ask_ssid(shell_t *sh, const char *prompt, shell_answer_fn fn, void *arg) {
-    shell_ask(sh, prompt, false, fn, arg);
-    wifi_names_start();
-    shell_ask_complete(sh, tab_ssids);
-}
-
-static void on_wifi_ssid(shell_t *sh, char *answer, void *arg) {
-    wifi_names_stop();
-    if (!answer)
-        return;
-    const char *err = config_check_ssid(answer);
-    if (!err && arg && config_wifi_find(settings(), answer) >= 0)
-        err = "that network is already saved (remove it first to change its password)";
-    if (!err && arg && config_wifi_count(settings()) == CONFIG_WIFI_NETS)
-        err = "the network list is full (5 networks)";
-    if (err) {
-        shell_printf(sh, "not changed: %s\n", err);
-        return;
-    }
-    strcpy(pending_ssid, answer);
-    shell_ask(sh, "Password (empty for an open network): ", true, on_wifi_password, arg);
-}
-
-// `wifi remove <n>` and `wifi prefer <n>`: n as `wifi` numbers them. Returns the index, or -1
-// after saying why not.
-static int wifi_number(shell_t *sh, const char *arg) {
-    char *end;
-    long n = strtol(arg, &end, 10);
-    if (*arg == '\0' || *end != '\0' || n < 1 || n > (long)config_wifi_count(settings())) {
-        shell_printf(sh, "no network %s ('wifi' lists them)\n", arg);
-        return -1;
-    }
-    return (int)n - 1;
-}
-
-static void cmd_wifi(shell_t *sh, char *args) {
-    if (!args || !*args) {
-        wifi_show(sh);
-    } else if (!strcmp(args, "set")) {
-        if (require_admin(sh))
-            ask_ssid(sh, "SSID: ", on_wifi_ssid, NULL);
-    } else if (!strcmp(args, "add")) {
-        if (require_admin(sh))
-            ask_ssid(sh, "SSID: ", on_wifi_ssid, (void *)1);
-    } else if (!strncmp(args, "remove ", 7)) {
-        int i;
-        if (!require_admin(sh) || (i = wifi_number(sh, args + 7)) < 0)
-            return;
-        config_wifi_net_t net;
-        config_wifi_get(settings(), (unsigned)i, &net);
-        const char *now = wifi_ssid();
-        bool was_connected = now && !strcmp(now, net.ssid);
-        config_wifi_remove(settings(), (unsigned)i);
-        save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: Wi-Fi network '%s' removed", net.ssid);
-        memset(&net, 0, sizeof(net));
-        if (!config_wifi_count(settings()))
-            shell_printf(sh, "warning: no Wi-Fi network left\n");
-        if (was_connected)
-            wifi_reconnect();
-    } else if (!strncmp(args, "prefer ", 7)) {
-        int i;
-        if (!require_admin(sh) || (i = wifi_number(sh, args + 7)) < 0)
-            return;
-        config_wifi_prefer(settings(), (unsigned)i);
-        save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "config: Wi-Fi network '%s' preferred", settings()->wifi_ssid);
-        if (wifi_up() && strcmp(wifi_ssid(), settings()->wifi_ssid))
-            shell_printf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
-    } else if (!strcmp(args, "connect")) {
-        if (require_admin(sh))
-            wifi_reconnect();
-    } else if (!strcmp(args, "keepalive on") || !strcmp(args, "keepalive off")) {
-        // For testing only, so not saved: it's back on after a reboot.
-        if (!require_admin(sh))
-            return;
-        wifi_set_keepalive(!strcmp(args, "keepalive on"));
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "wifi: keepalive %s (until reboot)", wifi_keepalive() ? "on" : "off");
-    } else if (!strcmp(args, "stats") || !strcmp(args, "stats chip")) {
-        wifi_stats(sh, args[5] != 0);
-#ifdef SOS_TEST_COMMANDS
-    } else if (!strcmp(args, "fault drop")) {
-        // Test builds (docs/design/health.md §9.9): a link drop nobody asked for, as the `wifi`
-        // check counts one; wifi.c sees the link go and reconnects.
-        if (!require_admin(sh))
-            return;
-        if (wifi_fault_drop()) {
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi: fault: link dropped (test command)");
-            shell_printf(sh, "dropped: wifi reconnects as after a real drop\n");
-        } else {
-            shell_printf(sh, "not connected\n");
-        }
-#endif
-    } else if (!strncmp(args, "iovar ", 6)) {
-        // Debugging only: `wifi iovar <name> [value]` reads or writes a chip variable.
-        if (!require_admin(sh))
-            return;
-        char *name = args + 6, *val = strchr(name, ' ');
-        if (val)
-            *val++ = '\0';
-        uint32_t v = val ? (uint32_t)strtoul(val, NULL, 0) : 0;
-        int r = val ? wifi_iovar_set(name, v) : wifi_iovar_get(name, &v);
-        shell_printf(sh, "%s %s: result %d, value %u (0x%x)\n", val ? "set" : "get", name, r,
-                     (unsigned)v, (unsigned)v);
-    } else if (!strncmp(args, "country ", 8)) {
-        if (!require_admin(sh))
-            return;
-        const char *v = !strcmp(args + 8, "worldwide") ? "" : args + 8;
-        const char *err = config_check_country(v);
-        if (err) {
-            shell_printf(sh, "not changed: %s\n", err);
-            return;
-        }
-        snprintf(settings()->wifi_country, sizeof(settings()->wifi_country), "%s", v);
-        save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: wifi country %s", v[0] ? v : "worldwide");
-        shell_printf(sh, "takes effect at the next boot ('reboot')\n");
-    } else if (!strcmp(args, "power")) {
-        shell_printf(sh, "power saving: %s\n", settings()->wifi_powersave ? "on" : "off");
-    } else if (!strcmp(args, "power on") || !strcmp(args, "power off")) {
-        if (!require_admin(sh))
-            return;
-        settings()->wifi_powersave = !strcmp(args, "power on");
-        save(sh);
-        wifi_apply_power();
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "config: wifi power saving %s", settings()->wifi_powersave ? "on" : "off");
-    } else {
-        shell_printf(sh, "usage: wifi [set|add|remove <n>|prefer <n>|connect|stats [chip]|power [on|off]|\n            country <XX>|worldwide|keepalive on|off|iovar <name> [<value>]]\n");
-    }
-}
-
 // --- hostname, user, config ----------------------------------------------------------------------
 
 static void set_field(shell_t *sh, const char *what, char *value, char *field, size_t size,
@@ -1192,8 +896,10 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
     snprintf(field, size, "%s", value);
     save(sh);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s set to '%s'", what, field);
+#if SOS_HAVE_NET
     if (field == settings()->hostname)
         shell_printf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
+#endif
 }
 
 static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
@@ -1205,12 +911,9 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
     int old_temp_offset = settings()->temp_offset;
     bool erased = settings_reset();
     // The live configuration is gone either way, the owner secret with it: an encrypted card
-    // doesn't stay open under it, and the SSH host key was that owner's. SSH stops now (it
-    // would otherwise go on answering with the old key until a reboot) and starts again, with
-    // a new host key, once the board is set up.
-    sdcard_owner_gone();
-    sshd_stop();
-    hostkey_owner_gone();
+    // doesn't stay open under it, and the SSH host key was that owner's (the hooks the files and
+    // SSH subsystems added, core/settings.h).
+    settings_owner_gone();
     if (erased)
         shell_printf(sh, "configuration erased: no Wi-Fi network and no trusted keys; run "
                          "'setup'\n");
@@ -1218,10 +921,14 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
         shell_printf(sh, "error: erasing the saved configuration failed (see dmesg). It's "
                          "cleared in memory, but\nthe saved one is still in flash and comes "
                          "back at the next boot.\n");
+#if SOS_HAVE_NET
     wifi_apply_power();
+#endif
     timesync_apply_cal();               // the RTC goes back to uncalibrated now, not at the next boot
     sensors_temp_offset_changed(old_temp_offset);   // and the chip temperature
+#if SOS_HAVE_NET
     wifi_reconnect();
+#endif
 }
 
 // --- glitch detector -----------------------------------------------------------------------------
@@ -1613,14 +1320,20 @@ static void cmd_config(shell_t *sh, char *args) {
     shell_printf(sh, "hostname:      %s\n", c->hostname);
     shell_printf(sh, "console:       %s\n", settings_console_has_password()
                                               ? "password set" : "no password (`passwd` sets one)");
+#if SOS_HAVE_NET
     wifi_show(sh);
+#endif
+#if SOS_HAVE_SSH
     shell_printf(sh, "keys:          %u trusted ('key list')\n", c->key_count);
+#endif
+#if SOS_HAVE_NTS
     shell_printf(sh, "nts:           %s%s, ", c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER,
                  c->ntp_server[0] ? "" : " (build default)");
     if (c->ntp_sync_hours)
         shell_printf(sh, "sync every %u h\n", (unsigned)c->ntp_sync_hours);
     else
         shell_printf(sh, "periodic sync off\n");
+#endif
     char cal[40];
     timesync_cal_str(cal, sizeof(cal));
     shell_printf(sh, "rtc cal:       %s\n", cal);
@@ -1750,12 +1463,17 @@ static void setup_finish(shell_t *sh) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: setup completed");
     shell_printf(sh, "\nsaved:\n");
     cmd_config(sh, NULL);
+#if SOS_HAVE_SSH
     if (!c->key_count)
         shell_printf(sh, "\nno trusted keys yet: add one with 'key add' to allow SSH logins\n");
+#endif
+#if SOS_HAVE_NET
     if (wifi_changed)
         wifi_reconnect();           // a new network: don't drop a working link otherwise
+#endif
 }
 
+#if SOS_HAVE_SSH
 static void on_setup_key(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
@@ -1769,13 +1487,21 @@ static void on_setup_key(shell_t *sh, char *answer, void *arg) {
     setup_finish(sh);
 }
 
+#endif
+
+// Without the SSH server there are no keys to ask for: setup ends here.
 static void ask_setup_key(shell_t *sh) {
+#if SOS_HAVE_SSH
     shell_printf(sh, "\nTrusted keys: %u. Paste a public key to trust (one line from\n"
                      "~/.ssh/id_ed25519.pub on your computer), or press Enter to skip.\n",
                  settings()->key_count);
     shell_ask(sh, "Public key: ", false, on_setup_key, NULL);
+#else
+    setup_finish(sh);
+#endif
 }
 
+#if SOS_HAVE_NET
 static void on_setup_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
@@ -1808,12 +1534,13 @@ static void on_setup_ssid(shell_t *sh, char *answer, void *arg) {
     const char *err = config_check_ssid(answer);
     if (err) {
         shell_printf(sh, "%s\n", err);
-        ask_ssid(sh, "Wi-Fi network (SSID): ", on_setup_ssid, NULL);
+        wifi_ask_ssid(sh, "Wi-Fi network (SSID): ", on_setup_ssid, NULL);
         return;
     }
     strcpy(setup_state.ssid, answer);
     shell_ask(sh, "Wi-Fi password (empty for an open network): ", true, on_setup_password, NULL);
 }
+#endif
 
 // --- the console password ------------------------------------------------------------------------
 
@@ -1933,233 +1660,19 @@ static void cmd_setup(shell_t *sh) {
     setup_network(sh);
 }
 
+// Without Wi-Fi there is no network to ask for: on to the keys.
 static void setup_network(shell_t *sh) {
-    static char prompt[CONFIG_SSID_MAX + 40];
     memset(&setup_state, 0, sizeof(setup_state));
+#if SOS_HAVE_NET
+    static char prompt[CONFIG_SSID_MAX + 40];
     if (settings()->wifi_ssid[0])
         snprintf(prompt, sizeof(prompt), "Wi-Fi network (SSID) [%s]: ", settings()->wifi_ssid);
     else
         snprintf(prompt, sizeof(prompt), "Wi-Fi network (SSID): ");
-    ask_ssid(sh, prompt, on_setup_ssid, NULL);
-}
-
-static void show_ntp_sync_hours(shell_t *sh) {
-    unsigned h = settings()->ntp_sync_hours;
-    if (h)
-        shell_printf(sh, "ntp sync: every %u h\n", h);
-    else
-        shell_printf(sh, "ntp sync: off (RTC only; 'time sync' syncs once)\n");
-}
-
-// `time auto [off | <hours>]`: periodic NTS sync (a setting, so console only to change).
-static void cmd_time_auto(shell_t *sh, const char *value) {
-    while (*value == ' ')
-        value++;
-    if (!*value) {
-        show_ntp_sync_hours(sh);
-        return;
-    }
-    if (!require_admin(sh))
-        return;
-    unsigned long hours = 0;
-    if (strcmp(value, "off")) {
-        char *end;
-        hours = strtoul(value, &end, 10);
-        if (*end || end == value || hours < 1 || hours > CONFIG_NTP_SYNC_HOURS_MAX) {
-            shell_printf(sh, "not changed: give 'off' or hours from 1 to %u\n",
-                         CONFIG_NTP_SYNC_HOURS_MAX);
-            return;
-        }
-    }
-    settings()->ntp_sync_hours = (uint16_t)hours;
-    save(sh);
-    if (hours)
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: ntp sync every %lu h", hours);
-    else
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: ntp sync off");
-    show_ntp_sync_hours(sh);
-}
-
-// `time cal [off | <ppm>]`: RTC calibration (a setting, so console only to change). The value is
-// how fast the RTC runs, in ppm (negative: slow); the RTC is then slowed, or sped up, by the
-// nearest amount its offset register can do.
-static void cmd_time_cal(shell_t *sh, const char *value) {
-    char cal[40];
-    while (*value == ' ')
-        value++;
-    if (!*value) {
-        timesync_cal_str(cal, sizeof(cal));
-        shell_printf(sh, "rtc calibration: %s\n", cal);
-        return;
-    }
-    if (!require_admin(sh))
-        return;
-    int32_t mppm = 0;
-    int steps = 0;
-    if (strcmp(value, "off") &&
-        (!timeconv_parse_ppm(value, &mppm) || !timeconv_cal_steps(mppm, &steps))) {
-        shell_printf(sh, "not changed: give 'off', or how fast the RTC runs in ppm, from %d to %d "
-                         "(negative: slow)\n",
-                     TIMECONV_CAL_STEPS_MIN * TIMECONV_CAL_STEP_MPPM / 1000,
-                     TIMECONV_CAL_STEPS_MAX * TIMECONV_CAL_STEP_MPPM / 1000);
-        return;
-    }
-    settings()->rtc_offset = (int8_t)steps;
-    save(sh);
-    bool applied = timesync_apply_cal();
-    timesync_cal_str(cal, sizeof(cal));
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: rtc calibration %s", cal);
-    shell_printf(sh, "rtc calibration: %s%s\n", cal,
-                 applied ? "" : " (saved, but the RTC didn't take it)");
-}
-
-static void show_ntp_server(shell_t *sh) {
-    const char *s = settings()->ntp_server;
-    if (*s)
-        shell_printf(sh, "nts server: %s\n", s);
-    else
-        shell_printf(sh, "nts server: %s (build default)\n", SOS_NTS_SERVER);
-}
-
-// `time server [<name> | default]`: NTS server (a setting, so console only to change). Its
-// certificate chain must end at a built-in root (src/tls/tls_roots.c).
-static void cmd_time_server(shell_t *sh, const char *value) {
-    while (*value == ' ')
-        value++;
-    if (!*value) {
-        show_ntp_server(sh);
-        return;
-    }
-    if (!require_admin(sh))
-        return;
-    sos_config_t *c = settings();
-    if (!strcmp(value, "default")) {
-        c->ntp_server[0] = '\0';
-    } else {
-        const char *err = config_check_ntp_server(value);
-        if (err) {
-            shell_printf(sh, "not changed: %s\n", err);
-            return;
-        }
-        snprintf(c->ntp_server, sizeof(c->ntp_server), "%s", value);
-    }
-    save(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: nts server set to '%s'",
-            c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER);
-    show_ntp_server(sh);
-    shell_printf(sh, "used from the next sync ('time sync' to sync now)\n");
-}
-
-#ifdef SOS_TEST_COMMANDS
-// `time load [7 | 12.5]` (test builds): the RTC crystal's load capacitance (CAP_SEL), set until
-// the next boot puts the build's (SOS_RTC_LOAD_PF) back. Not a setting: the configuration is
-// left alone.
-static void cmd_time_load(shell_t *sh, const char *value) {
-    char load[24];
-    while (*value == ' ')
-        value++;
-    if (*value) {
-        if (!require_admin(sh))
-            return;
-        uint8_t want = !strcmp(value, "7") ? RTC_LOAD_7PF
-                       : !strcmp(value, "12.5") ? RTC_LOAD_12_5PF : 0;
-        if (!want) {
-            shell_printf(sh, "usage: time load [7 | 12.5]\n");
-            return;
-        }
-        if (!timesync_set_load(want))
-            shell_printf(sh, "the RTC didn't take it\n");
-    }
-    if (!rtc_load()) {
-        shell_printf(sh, "rtc crystal load: no rtc\n");
-        return;
-    }
-    timeconv_format_load(load, sizeof(load), rtc_load());
-    shell_printf(sh, "rtc crystal load: %s", load);
-    timeconv_format_load(load, sizeof(load), rtc_load_board());
-    shell_printf(sh, " (the build's: %s, set again at boot)\n", load);
-}
+    wifi_ask_ssid(sh, prompt, on_setup_ssid, NULL);
+#else
+    ask_setup_key(sh);
 #endif
-
-// Clock sync is allowed from SSH too: it can't lock anyone out, and the RTC drifts.
-static void cmd_time(shell_t *sh, char *args) {
-    if (!args)
-        timesync_status(sh);
-    else if (!strcmp(args, "sync"))
-        shell_printf(sh, timesync_request_nts()
-                     ? "nts: sync started; 'time' shows the result\n"
-                     : "nts: a sync is already running\n");
-    else if (!strcmp(args, "sync sntp")) {
-        // Unauthenticated: whoever answers sets the clock, which TLS checks certificate dates
-        // against. So only on the console, like the configuration.
-        if (!require_admin(sh))
-            return;
-        shell_printf(sh, timesync_request_sntp()
-                     ? "sntp: unauthenticated sync from " SOS_NTP_SERVER
-                       " started; 'time' shows the result\n"
-                     : "a sync is already running\n");
-    } else if (!strncmp(args, "auto", 4) && (args[4] == ' ' || !args[4]))
-        cmd_time_auto(sh, args + 4);
-    else if (!strncmp(args, "server", 6) && (args[6] == ' ' || !args[6]))
-        cmd_time_server(sh, args + 6);
-    else if (!strncmp(args, "cal", 3) && (args[3] == ' ' || !args[3]))
-        cmd_time_cal(sh, args + 3);
-    else if (!strncmp(args, "zone", 4) && (args[4] == ' ' || !args[4]))
-        tzzone_command(sh, args + 4);
-#ifdef SOS_TEST_COMMANDS
-    else if (!strncmp(args, "load", 4) && (args[4] == ' ' || !args[4]))
-        cmd_time_load(sh, args + 4);
-#endif
-    else
-        shell_printf(sh, "usage: time [sync [sntp] | auto [off | <hours>] | server [<name> | default] | "
-                         "cal [off | <ppm>] | zone [<name> | utc | list [<prefix>] | install]]\n");
-}
-
-// `nts` / `nts ke [host]` / `nts query`: NTS key exchange and authenticated time queries
-// (development: queries report the offset but don't set the clock yet).
-// `tls roots [approve | forget]`: extra TLS roots from the SD card (src/tls/certstore.c).
-static void cmd_tls(shell_t *sh, char *args) {
-    if (args && !strncmp(args, "roots", 5) && (args[5] == ' ' || !args[5])) {
-        char *rest = args + 5;
-        while (*rest == ' ')
-            rest++;
-        certstore_command(sh, *rest ? rest : NULL);
-    } else {
-        shell_printf(sh, "usage: tls roots [approve | forget]\n");
-    }
-}
-
-static void cmd_nts(shell_t *sh, char *args) {
-    if (!args) {
-        nts_status(sh);
-        return;
-    }
-    if (!strcmp(args, "query")) {
-        const char *err = nts_query_start();
-        if (err)
-            shell_printf(sh, "nts: %s\n", err);
-        else
-            shell_printf(sh, "nts: query started; 'nts' shows the result\n");
-        return;
-    }
-    if (strncmp(args, "ke", 2) || (args[2] != ' ' && args[2])) {
-        shell_printf(sh, "usage: nts [ke [<host>] | query]\n");
-        return;
-    }
-    const char *host = args + 2;
-    while (*host == ' ')
-        host++;
-    // Another host makes the device connect out to it: console only. A session may run the
-    // exchange with the build-time default server (SOS_NTS_SERVER).
-    if (*host && !require_admin(sh))
-        return;
-    if (*host && config_check_ntp_server(host)) {
-        shell_printf(sh, "bad host name: %s\n", config_check_ntp_server(host));
-        return;
-    }
-    shell_printf(sh, nts_ke_start(*host ? host : NULL)
-                 ? "nts: key exchange started; 'nts' shows the result\n"
-                 : "nts: a key exchange or query is already running\n");
 }
 
 // --- dispatch ------------------------------------------------------------------------------------
@@ -2247,8 +1760,6 @@ static void run_mem(shell_t *sh, char *args) {
     shell_printf(sh, "usage: mem\n");
 #endif
 }
-static void run_net(shell_t *sh, char *args) { (void)args; cmd_net(sh); }
-static void run_ssh(shell_t *sh, char *args) { (void)args; sshd_status(sh); }
 static void run_bootkey(shell_t *sh, char *args) { (void)args; cmd_bootkey(sh); }
 static void run_rootsecret(shell_t *sh, char *args) { cmd_rootsecret(sh, args); }
 static void run_passwd(shell_t *sh, char *args) { (void)args; cmd_passwd(sh); }
@@ -2273,7 +1784,9 @@ static void crash_brownout(shell_t *sh) {
     sdcard_health_state(&sd);
     const char *busy = files_busy() ? "files are open (SFTP, cp, tee or a > redirection)"
                      : sd.busy ? sd.busy
+#if SOS_HAVE_LUA
                      : lua_host_running() ? "a Lua script is running"
+#endif
                      : NULL;
     if (busy) {
         shell_printf(sh, "crash brownout: refused: %s\n", busy);
@@ -2387,6 +1900,8 @@ static void health_print_wrapped(void *arg, const char *line) {
 static void cmd_health(shell_t *sh, char *args) {
     char row[HEALTH_ROW_MAX];
     if (!args) {
+        // The features first: a check that isn't there is a feature this image lacks (decision 10).
+        shell_printf(sh, "features: %s\n", SOS_FEATURE_LIST);
         health_format_header(row, sizeof(row));
         shell_printf(sh, "%s\n", row);
         for (unsigned i = 0; i < health_count(); i++)
@@ -2486,71 +2001,9 @@ static void cmd_health(shell_t *sh, char *args) {
 
 // --- values Tab asks for (shell.h: SHELL_VALUES_OF) ---
 
-// `key del <n>`: the trusted keys' numbers, as `key list` shows them, with their comments.
-static void tab_key_numbers(shell_t *sh, shell_value_fn fn, void *arg) {
-    (void)sh;
-    const sos_config_t *c = settings();
-    char n[4];
-    for (unsigned i = 0; i < c->key_count; i++) {
-        snprintf(n, sizeof(n), "%u", i + 1);
-        fn(n, c->keys[i].comment, arg);
-    }
-}
-
-// `wifi remove|prefer <n>`: the saved networks' numbers, as `wifi` shows them, with their SSIDs.
-static void tab_wifi_numbers(shell_t *sh, shell_value_fn fn, void *arg) {
-    (void)sh;
-    char n[4];
-    config_wifi_net_t net;
-    for (unsigned i = 0; config_wifi_get(settings(), i, &net); i++) {
-        snprintf(n, sizeof(n), "%u", i + 1);
-        fn(n, net.ssid, arg);
-    }
-}
-
-// NTS servers the board knows: the build's default and the one set with `time server`.
-static void nts_servers(shell_value_fn fn, void *arg) {
-    const char *set = settings()->ntp_server;
-    fn(NTS_DEFAULT_SERVER, "default", arg);
-    if (set[0] && strcmp(set, NTS_DEFAULT_SERVER))
-        fn(set, "set with 'time server'", arg);
-}
-
-// `nts ke <host>` and `time server <name>`: those servers; console only, as another host is.
-static void tab_nts_hosts(shell_t *sh, shell_value_fn fn, void *arg) {
-    if (sh->io->admin)
-        nts_servers(fn, arg);
-}
-
-static void tab_time_server(shell_t *sh, shell_value_fn fn, void *arg) {
-    if (!sh->io->admin)
-        return;
-    fn("default", NULL, arg);
-    nts_servers(fn, arg);
-}
-
-// `ping <host>`: the NTS servers and the gateway, while Wi-Fi is up.
-static void tab_ping_hosts(shell_t *sh, shell_value_fn fn, void *arg) {
-    (void)sh;
-    nts_servers(fn, arg);
-    if (!wifi_up())
-        return;
-    char gw[IP4ADDR_STRLEN_MAX] = "";
-    cyw43_arch_lwip_begin();
-    if (netif_default && !ip4_addr_isany_val(*netif_ip4_gw(netif_default)))
-        ip4addr_ntoa_r(netif_ip4_gw(netif_default), gw, sizeof(gw));
-    cyw43_arch_lwip_end();
-    if (gw[0])
-        fn(gw, "gateway", arg);
-}
-
-static const shell_values_t key_numbers = SHELL_VALUES_INIT(tab_key_numbers);
-static const shell_values_t wifi_numbers = SHELL_VALUES_INIT(tab_wifi_numbers);
-static const shell_values_t nts_hosts = SHELL_VALUES_INIT(tab_nts_hosts);
-static const shell_values_t time_servers = SHELL_VALUES_INIT(tab_time_server);
-static const shell_values_t ping_hosts = SHELL_VALUES_INIT(tab_ping_hosts);
+#if SOS_HAVE_MAN
 static const shell_values_t man_topics = SHELL_VALUES_INIT(man_tab_topics);
-static const shell_values_t time_zones = SHELL_VALUES_INIT(tzzone_tab);
+#endif
 
 // `health run <name>`: the checks' names, with their latest status.
 static void tab_health_names(shell_t *sh, shell_value_fn fn, void *arg) {
@@ -2566,9 +2019,6 @@ static const shell_values_t health_names = SHELL_VALUES_INIT(tab_health_names);
 // The words Tab offers after each command (shell.h): the subcommands its parser takes.
 #define END {0}
 #define W(name) {name, NULL, 0}
-static const shell_word_t on_off[] = {W("on"), W("off"), END};
-static const shell_word_t on_off_admin[] = {
-    {"on", NULL, SHELL_ADMIN}, {"off", NULL, SHELL_ADMIN}, END};
 static const shell_word_t levels[] = {
     W("err"), W("warning"), W("notice"), W("info"), W("debug"), END};
 static const shell_word_t facilities[] = {
@@ -2577,21 +2027,6 @@ static const shell_word_t facilities[] = {
 static const shell_word_t temp_words[] = {
     {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},
     END};
-static const shell_word_t time_words[] = {
-    {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ADMIN}, END}, 0},
-    {"auto", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},
-    {"server", SHELL_VALUES_OF(time_servers), 0},
-    {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},
-    {"zone", SHELL_VALUES_OF(time_zones), 0},
-#ifdef SOS_TEST_COMMANDS
-    {"load", (const shell_word_t[]){W("7"), W("12.5"), END}, SHELL_ADMIN | SHELL_HIDDEN},
-#endif
-    END};
-static const shell_word_t tls_words[] = {
-    {"roots", (const shell_word_t[]){{"approve", NULL, SHELL_ADMIN}, {"forget", NULL, SHELL_ADMIN},
-                                     END}, 0},
-    END};
-static const shell_word_t nts_words[] = {{"ke", SHELL_VALUES_OF(nts_hosts), 0}, W("query"), END};
 static const shell_word_t dmesg_words[] = {{"-f", facilities, 0}, END};
 static const shell_word_t logger_words[] = {{"-p", levels, 0}, END};
 static const shell_word_t rotate_words[] = {W("every"), W("at"), END};
@@ -2608,41 +2043,29 @@ static const shell_word_t rootsecret_words[] = {
     {"forget", NULL, SHELL_ADMIN},
     {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_ADMIN},
     END};
-static const shell_word_t key_words[] = {
-    W("list"), {"add", NULL, SHELL_ADMIN}, {"del", SHELL_VALUES_OF(key_numbers), SHELL_ADMIN},
-    END};
-static const shell_word_t wifi_words[] = {
-    {"stats", (const shell_word_t[]){W("chip"), END}, 0},
-    {"set", NULL, SHELL_ADMIN},
-    {"add", NULL, SHELL_ADMIN},
-    {"remove", SHELL_VALUES_OF(wifi_numbers), SHELL_ADMIN},
-    {"prefer", SHELL_VALUES_OF(wifi_numbers), SHELL_ADMIN},
-    {"connect", NULL, SHELL_ADMIN},
-    {"power", on_off_admin, 0},             // shows the setting anywhere; on|off: console
-    {"country", (const shell_word_t[]){W("worldwide"), END}, SHELL_ADMIN},
-    {"keepalive", on_off, SHELL_ADMIN},
-    {"iovar", NULL, SHELL_ADMIN},
-#ifdef SOS_TEST_COMMANDS
-    {"fault", (const shell_word_t[]){W("drop"), END}, SHELL_ADMIN | SHELL_HIDDEN},
-#endif
-    END};
 static const shell_word_t sd_words[] = {
     W("info"),
     W("speed"),
     {"test", NULL, SHELL_ADMIN},
     {"format", (const shell_word_t[]){W("exfat"), W("fat32"), W("plain"), END}, SHELL_ADMIN},
     {"unmount", NULL, SHELL_ADMIN},
+#if SOS_HAVE_FSCK
     {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ADMIN},
+#endif
 #ifdef SOS_TEST_COMMANDS
     {"fault", (const shell_word_t[]){W("fail"), W("reboot"), W("read"), W("off"), END},
      SHELL_ADMIN},
 #endif
     END};
+#if SOS_HAVE_LUA
 static const shell_word_t lua_words[] = {
     W("-e"), {"-b", NULL, SHELL_PATH}, W("ps"), W("stop"), END};
+#endif
+#if SOS_HAVE_HTTP
 static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
 static const shell_word_t http_words[] = {
     {"get", url_start, 0}, {"head", url_start, 0}, {"post", url_start, 0}, END};
+#endif
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t mem_hold_words[] = {W("leave"), W("holes"), END};
 static const shell_word_t mem_release_words[] = {W("first"), END};
@@ -2673,20 +2096,30 @@ static const shell_cmd_t commands[] = {
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
-    {"time", cmd_time, NULL, time_words, 0},
-    {"tls", cmd_tls, NULL, tls_words, 0},
-    {"nts", cmd_nts, NULL, nts_words, 0},
+    {"time", time_command, NULL, time_words, 0},
+#if SOS_HAVE_TLS
+    {"tls", tls_command, NULL, tls_words, 0},
+#endif
+#if SOS_HAVE_NTS
+    {"nts", nts_command, NULL, nts_words, 0},
+#endif
 #ifdef SOS_TEST_COMMANDS
     {"mem", run_mem, NULL, mem_words, 0},
 #else
     {"mem", run_mem, NULL, NULL, 0},
 #endif
-    {"net", run_net, NULL, NULL, 0},
+#if SOS_HAVE_NET
+    {"net", net_command, NULL, NULL, 0},
     {"ping", ping_command, NULL, SHELL_VALUES_OF(ping_hosts), 0},
-    {"ssh", run_ssh, NULL, NULL, 0},
+#endif
+#if SOS_HAVE_SSH
+    {"ssh", ssh_command, NULL, NULL, 0},
+#endif
+#if SOS_HAVE_CHAT
     {"who", chat_cmd_who, NULL, NULL, 0},
     {"wall", chat_cmd_wall, NULL, NULL, 0},
     {"chat", chat_cmd_chat, NULL, NULL, 0},
+#endif
     {"dmesg", cmd_dmesg, NULL, dmesg_words, 0},
     {"logger", cmd_logger, NULL, logger_words, 0},
     {"log", cmd_log, NULL, log_words, 0},
@@ -2695,16 +2128,30 @@ static const shell_cmd_t commands[] = {
     {"health", cmd_health, NULL, health_words, 0},
     {"bootkey", run_bootkey, NULL, NULL, 0},
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
-    {"key", cmd_key, NULL, key_words, 0},
-    {"wifi", cmd_wifi, NULL, wifi_words, 0},
+#if SOS_HAVE_SSH
+    {"key", key_command, NULL, key_words, 0},
+#endif
+#if SOS_HAVE_NET
+    {"wifi", wifi_command, NULL, wifi_words, 0},
+#endif
     {"hostname", run_hostname, NULL, NULL, 0},
     {"sd", sdcard_command, NULL, sd_words, 0},
+#if SOS_HAVE_LUA
     {"lua", NULL, lua_command, lua_words, SHELL_PATH},
+#endif
+#if SOS_HAVE_EDITOR
     {"edit", NULL, edit_command, NULL, SHELL_PATH},
+#endif
+#if SOS_HAVE_PAGER
     {"more", NULL, view_command, NULL, SHELL_PATH},
+#endif
+#if SOS_HAVE_MAN
     {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), 0},
+#endif
+#if SOS_HAVE_HTTP
     {"http", http_command, NULL, http_words, 0},
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
+#endif
     {"passwd", run_passwd, NULL, NULL, SHELL_ADMIN},
     {"setup", run_setup, NULL, NULL, SHELL_ADMIN},
     {"logout", run_logout, NULL, NULL, 0},
@@ -2721,7 +2168,10 @@ static const shell_cmd_t commands[] = {
 #undef END
 
 static const shell_cmd_t *const command_tables[] = {commands, files_commands, sums_commands,
-                                                      gzip_commands, tar_commands, NULL};
+#if SOS_HAVE_ARCHIVE
+                                                      gzip_commands, tar_commands,
+#endif
+                                                      NULL};
 
 // Debug builds, once at startup: every command has one handler, and those that take paths take
 // words (shell.h). The host tests check files_commands; this checks commands[] too.
@@ -2740,6 +2190,7 @@ const shell_cmd_t *const *shell_command_tables(const shell_t *sh) {
     return command_tables;
 }
 
+#if SOS_HAVE_PAGER
 void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
     edit_view_take(sh, name, text, len);
 }
@@ -2747,6 +2198,20 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
 bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
     return edit_view_growing(sh, name, text, len);
 }
+#else
+// No pager in this image (SOS_FEATURE_PAGER off): pipe.c refuses `| more`, so these aren't
+// reached; if they were, the text goes to the terminal as without `| more`.
+void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
+    (void)name;
+    shell_write(sh, text, len);
+    heap_release(HEAP_EDIT, text);
+}
+
+bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
+    (void)sh, (void)name, (void)text, (void)len;
+    return false;                       // the caller goes on without the pager
+}
+#endif
 
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     // The console's lock was checked on the raw line (run_line(), login_gate()).

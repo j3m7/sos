@@ -19,6 +19,11 @@ if (SOS_TEST_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+# The host tests test the full build: every feature on (cmake/features.cmake,
+# docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
+foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE)
+    add_compile_definitions(SOS_HAVE_${f}=1)
+endforeach()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
 add_executable(test_ringbuffer test_ringbuffer.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
@@ -144,7 +149,8 @@ add_test(NAME sensors COMMAND test_sensors)
 
 # src/core/health.c: the health check framework (registry, results, scheduling, gates, text, the
 # Lua record) and the seed checks' judging, with the log, the clock and the Lua writer stood in for.
-add_executable(test_health test_health.c ${SOS_ROOT}/src/core/health.c)
+add_executable(test_health test_health.c ${SOS_ROOT}/src/core/health.c
+    ${SOS_ROOT}/src/lua/lua_health_table.c)
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
 
@@ -181,7 +187,8 @@ add_test(NAME memtest COMMAND test_memtest)
 
 # src/core/fullcheck.c: phase 5's checks, the pure half (docs/design/health.md §9.7): ram, image
 # and sd-check judged from made-up inputs, and the walk over what the image's hash covers.
-add_executable(test_fullcheck test_fullcheck.c ${SOS_ROOT}/src/core/fullcheck.c)
+add_executable(test_fullcheck test_fullcheck.c ${SOS_ROOT}/src/core/fullcheck.c
+    ${SOS_ROOT}/src/files/fsck_check.c)
 target_include_directories(test_fullcheck PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fullcheck COMMAND test_fullcheck)
 

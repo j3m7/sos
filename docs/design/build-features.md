@@ -105,10 +105,16 @@ without the network stack, the SSH server and the TLS client cannot be reached o
 
 1. **One CMake option per feature, `SOS_FEATURE_<NAME>`, all ON by default.** The default
    build stays exactly today's image; nobody's build changes until they turn something off.
-2. **A feature whose dependency is off is a configure error, not a silent drop.**
-   `-DSOS_FEATURE_NET=OFF` with SSH still on stops with "SOS_FEATURE_SSH needs SOS_FEATURE_NET;
-   turn it off too". An image never loses something its builder didn't ask to lose. Presets
-   (§6) make the common combinations one word.
+2. **Asking for a feature whose dependency is off is a configure error, not a silent drop.**
+   `-DSOS_FEATURE_SSH=ON` with NET off stops with "SOS_FEATURE_SSH needs SOS_FEATURE_NET: turn
+   it off too". An image never loses something its builder asked for. Each option is AUTO, ON
+   or OFF, AUTO by default, and the cache keeps only that: AUTO is worked out again at every
+   configure (on, but off while a dependency is off) and never cached. So a plain Pico 2, which
+   has no Wi-Fi chip, configures without TLS, HTTP, NTS and SSH, and a directory configured
+   once with NET off gets them back when NET is turned on again. (Caching the worked-out value,
+   phase 3's first version, dropped SSH silently in that second case: Reviewer found it, the
+   stale-cache trap of #102. `just features` now checks both sequences.) Presets (§6) make the
+   common combinations one word.
 3. **Parts that only glue two features follow them automatically and have no option of their
    own.** Lua's `http` table exists when both LUA and HTTP do; SFTP when SSH and FILES do;
    `man install` when MAN and HTTP do.
@@ -132,7 +138,7 @@ without the network stack, the SSH server and the TLS client cannot be reached o
    `#if SOS_HAVE_...` around the optional steps, not a module registry that hides the order.
 8. **Commands belong to their features; their order belongs to the shell.** Each feature
    holds its commands' code and word lists. The main command table stays one ordered list,
-   in `shell/commands.c`, with each feature's entries fenced by `#if`, because Tab offers
+   `commands[]` in `shell/shell.c`, with each feature's entries fenced by `#if`, because Tab offers
    commands in table order and that order is chosen, not accidental (§4.1). The tables that
    already exist (`files_commands[]`, `sums_commands[]`, `gzip_commands[]`) stay as they are.
 9. **The plain Pico 2 is a target** (decided by the user, 2026-11-27), alongside the Pico 2 W.
@@ -198,9 +204,12 @@ change:
   (`net/wifi_cmd.c`, `time/time_cmd.c`, `tls/tls_cmd.c`, `ssh/ssh_cmd.c`...), exported through
   the subsystem's header (`cmd_wifi()`, `wifi_words[]`). Worth doing even without features: it
   shrinks `shell.c` and puts a command next to the code it drives.
-- The `commands[]` table moves, unchanged, to `shell/commands.c`: same entries, same order.
-  Tab completion (`complete.c`) offers commands in table order, so splitting it into one table
-  per feature would reorder what Tab lists. Later phases fence entries in place:
+- The `commands[]` table stays where it is, at the end of `shell/shell.c`: same entries, same
+  order, now naming the subsystems' handlers. Tab completion (`complete.c`) offers commands in
+  table order, so splitting it into one table per feature would reorder what Tab lists.
+  Its home is `shell.c` for now. Moving it to a file of its own, `shell/commands.c`, was the
+  first plan; it would have meant exporting about forty of the core's own handlers for nothing,
+  so it moves only if a later phase has a reason to. Later phases fence entries in place:
 
   ```c
   static const shell_cmd_t commands[] = {
@@ -233,8 +242,40 @@ change:
 - **Phase 1 is a pure move** (§10): no behaviour change, the table's order the same, `help`'s
   text identical byte for byte, `docs/commands.md` regenerated identical, every command still
   dispatching, and Tab's candidates for an empty line (console and SSH, which differ by
-  `SHELL_ADMIN`) identical before and after, checked by a host test. That makes its review a
-  mechanical check.
+  `SHELL_ADMIN`) identical before and after. That makes its review a mechanical check. (`shell.c`
+  can't be built for the host, so Tab is compared on the board, §4.1.1.)
+
+#### 4.1.1 Phase 1 as built
+
+Moved, as exact line ranges of `shell.c` (a script cut them; nothing retyped):
+
+| New home | What | Exported |
+|---|---|---|
+| `net/wifi_cmd.c` | `wifi` (with `wifi stats`, the SSID question and its Tab, `on_off` words), `net` | `wifi_command()`, `net_command()`, `wifi_words[]`, `wifi_show()` (for `config`), `wifi_ask_ssid()` (for `setup`) |
+| `net/ping.c` | Tab's hosts for `ping` | `ping_hosts` |
+| `time/time_cmd.c` | `time` (`auto`, `cal`, `server`, and `zone`'s values), `nts` | `time_command()`, `nts_command()`, `time_words[]`, `nts_words[]`, `time_nts_servers()` (for `ping`'s Tab) |
+| `tls/tls_cmd.c` | `tls` | `tls_command()`, `tls_words[]` |
+| `ssh/ssh_cmd.c` | `key`, `ssh` | `key_command()`, `ssh_command()`, `key_words[]`, `key_add_line()` (for `setup`) |
+
+The only edits to moved lines: `require_admin(sh)` and `save(sh)` became `shell_require_admin()`
+and `shell_save_settings()` (shell.h already exported them for this), `static` came off what is
+exported, and exported functions got their subsystem's prefix. The two lines of comment that
+introduced `nts` sat above `cmd_tls()`; they moved with `nts`. Still in `shell.c`, for phase 2:
+`setup`'s Wi-Fi and key steps (they call `wifi_ask_ssid()` and `key_add_line()`), `config reset`'s
+owner-gone calls, and `mem`'s lwIP lines.
+
+Checks, before (main 0f2f664) and after:
+
+- The images are the same size: text 1,338,504 bytes, bss 116,768, in both.
+- Their `.rodata` strings are the same apart from the commit hash.
+- Every line removed from `shell.c` is added in a new file, after undoing the edits above; the
+  only other added lines are file headers, includes and the word-list macros.
+- `cmd_help()` is byte for byte the same; the table's entries are in the same order, with the
+  moved handlers' new names.
+- Host tests 95/95, no warnings (firmware or tests), `just tidy` and `just lint` clean.
+- On dev-1: the full image boots, and every command's Tab candidates for an empty line and for
+  each command's words are the same as main's, on the console and over SSH (the PR shows the
+  capture).
 - `setup` asks its Wi-Fi and SSH questions only when those features exist; the steps move to
   their subsystems as functions `setup` calls.
 - `mem` stays in the core but leaves out the lines of features that are off (lwIP's pools,
@@ -297,8 +338,8 @@ first runs. Under decision 10 it splits in the same way as the commands:
   logins); X25519 by SSH and by TLS's key exchange. So the Ed25519 tests are built with SSH,
   X25519 with SSH or TLS, and `crypto-ssh` (renamed `crypto-keyx` or similar) exists when
   either does. Without both, wolfSSL trimming (§5) can drop the code and its tests together.
-- `heap-sum` names the running Lua job and `stack` reads core 1's stack peak: with LUA off they
-  use the stand-ins in §4.4 and report core 0 alone.
+- `stack` reads core 1's stack peak: with LUA off it uses the stand-in in §4.4 and reports
+  core 0 alone. (`heap-sum` reads no Lua state; only `core1` does, and it moves with LUA.)
 - `statecheck_board.c`'s `card` text names approved roots (`certstore`): that part follows
   TLS + FILES.
 - `fullcheck.h` includes `files/fsck.h` for a type; the type moves out of the header, so that
@@ -317,6 +358,11 @@ void chat_deliver(shell_t *sh);
 static inline void chat_deliver(shell_t *sh) { (void)sh; }
 #endif
 ```
+
+As built in phase 3: no stand-in header was needed yet. Each crossing call turned out to sit
+in a file that has other `#if`s for the same feature (`main.c`, `shell.c`, `lua_host.c`), and
+the `#if` at the call reads better there than a function that silently does nothing. The table
+below stays the plan for phase 4's features, whose calls are more spread out (`chat_*`).
 
 The list should stay short; each stand-in has an obvious "nothing" answer:
 
@@ -465,7 +511,25 @@ libraries, and `--gc-sections` alone keeps whatever `config/user_settings.h` tur
 The `cmake/wolf*_pico.cmake` source lists drop the matching files. The savings here must be
 measured, not predicted: some curve code is shared with the core's boot key check.
 
+### 5.1 As built (phase 5): no `user_settings.h` change needed
+
+Measured on the phase 4 builds: `--gc-sections` already drops whatever nothing calls, so in an
+image without SSH and TLS the TLS layer, ASN.1, ECC, SP math and ML-KEM were gone before any
+setting changed. What stayed was Ed25519 and X25519 (64 KB), held by the crypto known answers
+in `core/selftest.c`, which ran in every build. Phase 5 fences them (§4.3): Ed25519's with SSH
+(`ed-public` in the boot set too: it exists for the host key), X25519's with SSH or TLS.
+
+What wolfSSL leaves in `minimal` after that, 41 KB, is the core's own: SHA-1 and SHA-2 (the
+checksums, the boot key, HMAC), SHA-3 (5.6 KB, linked through the generic hash call behind
+`sha*sum`), AES (card encryption and sealed records, with its Thumb-2 assembly), HMAC and the
+DRBG. Trimming `user_settings.h` per feature could save the 5.6 KB of SHA-3 at most; it is not
+worth changing crypto settings for, so §5's list stays a plan that isn't needed.
+
 ## 6. Presets
+
+As built in phase 3: `offline`, `pico2` and `minimal` (here without the phase 4 features, which
+don't exist yet); `headless` and `pico2-minimal` come with phase 4. Each preset sets its
+features explicitly, so it means the same in a build directory configured before.
 
 `CMakePresets.json` gets one preset per useful image, inheriting from today's (`debug`,
 `release` and `minsize` stay as build types):
@@ -582,17 +646,119 @@ other ranges; leave those out too.
 1. **Commands move to their subsystems** (§4.1), no options yet. A pure move: same table
    order, same `help` text, same `docs/commands.md`; `shell.c` shrinks by roughly half. The riskiest phase for conflicts with other work, so it goes
    first, while shell work is quiet.
-2. **Seams** (§4.3, §4.4): the health checks' read steps moved to their features, the
-   stand-in headers, the owner-gone hooks, the Lua health table moved, `tls_init()` moved to
-   the core, `fullcheck.h` freed of `fsck.h`. Still no options.
-3. **`cmake/features.cmake` with NET, SSH, LUA** and the presets that use them, plus
-   `just features`. The first options are the ones that pay most. Includes the board split
-   (§4.8) and the `pico2` presets, since NET off is what a Pico 2 needs.
-4. **The rest:** TLS, HTTP, NTS, CHAT, PAGER, EDITOR, MAN, FSCK, ARCHIVE.
+2. **Seams**, still no options, in two PRs so each review stays small:
+   - **2a** (§4.2, §4.4): `tls_init()`'s counting allocators moved to `core/cryptoheap.c`
+     (`cryptoheap_init()` in every build; `tls_init()` only watches it for its connections'
+     peaks); the `sos.health()` record moved to `lua/lua_health_table.c` (pure, still tested by
+     `test_health`), so `core/health.h` no longer includes a Lua header; `config reset`'s
+     owner-gone calls replaced by hooks that `files/cardkey.c` and `ssh/hostkey.c` add at boot
+     (`settings_on_owner_gone()`). The hooks now run in the order added (SSH, then the card);
+     the two don't depend on each other, and SSH still stops before its host key is forgotten.
+     Cost: 128 bytes of code, 24 of static RAM.
+   - **2b** (§4.3): the health checks' read steps moved to their features, cut between their
+     own section markers: `hostkey` → `ssh/hostkey_check.c`; `card` and `sd-bus` →
+     `files/card_check.c`; `wifi` and `net-pools` (and `health fault wifi`) →
+     `net/net_check.c`; `core1` → `lua/lua_check.c`; `sd-check`'s read step →
+     `files/fsck_check_board.c` and its judging (pure, still in `test_fullcheck`) →
+     `files/fsck_check.c`, so `core/fullcheck.h` no longer includes `files/fsck.h`. The judging
+     of the others stays in the core (`statecheck.c`, `countcheck.c`, `bgcheck.c`: pure, no
+     feature includes). The table in `health_board.c` names the moved steps; the state dump
+     still prints its lines in the same order, through the core files' dispatchers, which is
+     where phase 3's `#if`s go. Without test commands the image is byte for byte 2a's size.
+   The stand-in headers (§4.4) move to phase 3: they need `SOS_HAVE_<X>`, which phase 3 adds.
+3. **`cmake/features.cmake` with NET, TLS, HTTP, NTS, SSH and LUA**, plus `just features`, the
+   board split (§4.8) and the features line (§7). TLS, HTTP and NTS came forward from phase 4:
+   NET off turns them off by decision 2, so their code had to be fenced with it. See §10.1.
+4. **The rest:** CHAT, PAGER, EDITOR, MAN, FSCK, ARCHIVE.
 5. **wolfSSL and wolfSSH trimming** (§5), with the known answers that follow the algorithms,
    measured per preset.
 6. **FILES** (§4.7), if still wanted.
 7. **The app hook** (§9).
+
+### 10.1 Phase 3 as built
+
+- `cmake/features.cmake`: `sos_feature()` declares an option (AUTO, ON or OFF) with its
+  `NEEDS` and default, and resolves AUTO without caching it;
+  `sos_features_apply()` checks the needs, defines `SOS_HAVE_<NAME>` 0 or 1 and
+  `SOS_FEATURE_LIST` on the target, and prints `SOS features: ...` at configure. NET defaults to
+  `PICO_CYW43_SUPPORTED`; a feature defaults to off while a need is off (decision 2).
+- `CMakeLists.txt`: one source list per feature (`SOS_SOURCES_NET`, ...), glue (`lua_net.c`:
+  LUA and NET), and libraries per feature: the Wi-Fi driver and lwIP's SNTP with NET, wolfSSH
+  and the SSH server with SSH, `pico_multicore` with LUA. The SSH server's ring buffer is TLS's
+  too, so it became a library of its own (`sos-ringbuffer`). wolfCrypt is linked directly (the
+  core's), not through the SSH server as before. The Wi-Fi driver's configure-time checks run
+  only with NET.
+- Code fenced with `#if SOS_HAVE_<NAME>`: `main.c` (boot and loop steps), `shell.c` (`help`,
+  the table, `mem`, `config`, `setup`, `config reset`), `time/timesync.c` (NTS and SNTP; with
+  neither, the RTC keeps the time), `time/time_cmd.c`'s callers, `time/tzzone.c` and `man/man.c`
+  (`install` without HTTP says so and points at copying the files), the health table
+  (`crypto-ssh` with SSH or TLS, `hostkey`, `wifi`, `net-pools`, `core1`) and its dump
+  dispatchers, `lua/lua_core1.c` (`sos.http`, `sos.wifi`, `sos.net`, `sos.ping`, `sos.ssh`,
+  `sos.tls`), `lua/lua_host.c` (their serving on core 0), `lua/lua_health.c`.
+- Boards (§4.8): `core/board.c` (`board_led_set()`: the Wi-Fi chip's GPIO, `PICO_DEFAULT_LED_PIN`,
+  or nothing), and `core/sensors_board.c`'s plain Pico 2 branch (GPIO 24 for USB power, GPIO 29
+  for VSYS, no lock). A Pico 2 W without NET doesn't drive the Wi-Fi chip, so it has no LED and
+  no VSYS or USB power reading: VSYS reaches its pin only while the chip is deselected.
+- The features line (§7): `version` (with `build:` for the test switches), the plain `health`
+  listing, and `sos.features()` (`{NET=true, ..., line="..."}`, answered on core 1).
+- `tools/features.sh` (`just features`), presets `offline`, `pico2`, `minimal`, and
+  `docs/building.md` "Build features".
+
+Sizes (debug, 2026-11-28; `just features`):
+
+| Combination | Code | Static RAM | Features |
+|---|---|---|---|
+| full | 1,341 KB | 117 KB | NET TLS HTTP NTS SSH LUA |
+| no NTS | 1,325 KB | 113 KB | |
+| no HTTP | 1,317 KB | 117 KB | |
+| no SSH | 1,253 KB | 109 KB | |
+| no TLS (so no HTTP, NTS) | 1,208 KB | 112 KB | NET SSH LUA |
+| no Lua | 1,163 KB | 110 KB | |
+| NET only (no TLS, SSH) | 979 KB | 104 KB | NET LUA |
+| offline (no NET) | 659 KB | 43 KB | LUA |
+| plain Pico 2 | 660 KB | 43 KB | LUA |
+| minimal | 490 KB | 36 KB | none |
+
+`--gc-sections` already drops most of wolfSSL's TLS layer once nothing calls it, which is why
+offline is half the size before any `user_settings.h` trimming (§5). The test-commands builds
+of full and offline build too. All twelve combinations: no warnings.
+
+### 10.2 Phase 4 as built
+
+- Options `CHAT`, `PAGER`, `EDITOR` (needs PAGER), `MAN` (needs PAGER), `FSCK`, `ARCHIVE`, with
+  their source lists; zlib is linked only with ARCHIVE.
+- CHAT: `chat/chat.h` gives inline stand-ins when it's off (§4.4: `chat_init`, `chat_register`,
+  `chat_unregister`, `chat_deliver`, `chat_name`), so `main.c`, `sshd.c` and `shell.c`'s
+  `logger` and `reboot` keep no `#if`. `who`, `wall`, `chat`, `sos.who` and `sos.wall` aren't
+  built.
+- PAGER: `pipe.c` answers `more: not in this build (no pager)` to `<command> | more`, and Tab
+  stops offering it; `shell_page()` keeps a stand-in that prints the text, never reached.
+- FSCK: `files/sdcard.c`'s check section is fenced; `sd check` says it isn't in this build, and
+  `checking` stays false. The `sd-check` health check goes with it.
+- ARCHIVE: the `gzip` and `tar` command tables and their help.
+- The host tests define every `SOS_HAVE_<NAME>` as 1: they test the full build.
+- Presets: `minimal` now leaves out every optional feature; `headless` (no LUA, CHAT, EDITOR,
+  MAN, ARCHIVE) and `pico2-minimal` added. `just features`: 21 combinations and the cache check,
+  all clean.
+
+| Combination | Code | Static RAM |
+|---|---|---|
+| full | 1,341 KB | 117 KB |
+| no CHAT / PAGER (and EDITOR, MAN) / EDITOR / MAN | 1,335 / 1,321 / 1,334 / 1,337 KB | 109-117 KB |
+| no FSCK / ARCHIVE | 1,305 / 1,293 KB | 117 KB |
+| headless | 1,096 KB | 103 KB |
+| offline | 660 KB | 43 KB |
+| minimal, pico2-minimal | 379 KB | 29 KB |
+
+### 10.3 Phase 5 as built
+
+- `core/selftest.c`: the Ed25519 vectors, tests and table entries with SSH, X25519's with SSH
+  or TLS (§4.3, §5.1). The host test keeps the full table (every feature on).
+- `core/heaptag.c`: HEAP_NET is named `ssh/tls` with SSH or TLS, `crypto` without either, so an
+  offline image's `mem` doesn't name SSH for wolfCrypt's own allocations. The full image's
+  output doesn't change.
+- Sizes: full unchanged (1,341 KB); without SSH and TLS 71 KB less: offline 588 KB (was 660),
+  minimal 307 KB (was 379); no SSH 1,252 KB.
 
 ## 11. Decisions and open items
 
