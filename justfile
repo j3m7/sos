@@ -46,7 +46,7 @@ lint:
 tidy *files:
     tools/tidy.sh {{ files }}
 
-# libFuzzer on a parser (clang): http nts_ke nts_ntp certbundle config ping terminal words fsck fsck_exfat sums gz tar (docs/development.md)
+# libFuzzer on a parser (clang): http nts_ke nts_ntp certbundle config ping terminal words fsck fsck_exfat sums gz tar sshd_auth sftp_fs hostrec (docs/development.md)
 fuzz target seconds="60":
     [[ -f build-fuzz/build.ninja ]] || CC=clang cmake -S tests -B build-fuzz -G Ninja -DSOS_FUZZ=ON
     cmake --build build-fuzz --target {{ quote("fuzz_" + target) }}

@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/ssh/sshd.c: what SOS does with what an SSH client sends before and at login. Anyone who
+// can reach port 22 sends the login name and the public keys it offers; the name is shown later
+// (`ssh`, `who`, Lua's sos.ssh), and the key a login was made with names the session.
+//
+// sshd.c is included, so its static functions run as the firmware runs them, behind stand-ins
+// for pico-sshd's server and session functions, lwIP, the shell and chat (defined here) and
+// for wolfSSH's header (tests/stubs/sshd). pico-sshd.h itself is the real one, so the session
+// structure is the firmware's. Input: the trusted keys (a count, then a length, the blob and a
+// comment for each), then a list of steps:
+//   - an authentication request: a type byte, the login name and a key blob, given to the
+//     auth_cb that sshd_start() handed the server, as pico-sshd's user_auth_cb calls it. It
+//     must accept exactly a public-key request whose key is one of the trusted keys, byte for
+//     byte (checked here with its own loop), and nothing else;
+//   - a login: a session in a slot gets the login name and the key (as pico-sshd's
+//     user_auth_result_cb records them) and sshd_poll() starts its shell and registers it with
+//     chat (the name is the key's comment); then sshd_session() and sshd_status() show it.
+//     What reaches chat and the session info must be terminated and printable;
+//   - sshd_fingerprint() over a key blob: "SHA256:" and 43 characters of base64.
+// Every buffer comes from the input at its exact size, so ASan sees a read past it.
+
+// On a 64-bit host size_t is wider than uint32_t and uint64_t is a long, not the board's long
+// long: warnings about sshd.c's conversions and formats here aren't the firmware's (its build
+// checks them with the board's types), so they're off for sshd.c alone.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wformat"
+#include "../../src/ssh/sshd.c"  // NOLINT(bugprone-suspicious-include): see above
+#pragma GCC diagnostic pop
+
+#include <stdlib.h>
+
+#include "fuzz.h"
+
+// --- stand-ins ------------------------------------------------------------------------------------
+
+static sos_config_t cfg;
+static ssh_server_t the_server;
+static ssh_session_t sessions[SOS_SSH_MAX_SESSIONS];
+static uint64_t now;
+
+sos_config_t *settings(void) { return &cfg; }
+uint64_t time_us_64(void) { return now; }
+
+void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
+void log_vmsg_prefixed(int priority, const char *prefix, const char *fmt, va_list ap) {
+    (void)priority; (void)prefix; (void)fmt; (void)ap;
+}
+
+ssh_server_t *ssh_server_new(unsigned max_sessions, size_t rxbuf_size, size_t txbuf_size) {
+    (void)rxbuf_size; (void)txbuf_size;
+    memset(&the_server, 0, sizeof(the_server));
+    memset(sessions, 0, sizeof(sessions));
+    the_server.sessions = sessions;
+    the_server.max_sessions = max_sessions;
+    the_server.port = 22;
+    for (unsigned i = 0; i < max_sessions; i++) {
+        sessions[i].server = &the_server;
+        sessions[i].index = i;
+    }
+    return &the_server;
+}
+int ssh_server_add_priv_key(ssh_server_t *st, int type, const uint8_t *key, uint32_t key_len) {
+    (void)st; (void)type; (void)key; (void)key_len;
+    return 0;
+}
+bool ssh_server_start(ssh_server_t *st) { (void)st; return true; }
+void ssh_server_destroy(ssh_server_t *st) { (void)st; }
+void ssh_server_service(ssh_server_t *st) { (void)st; }
+ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index) {
+    if (index >= st->max_sessions)
+        abort();
+    return &st->sessions[index];
+}
+const char *ssh_server_connection_state_name(enum ssh_connection_state state) {
+    return state == CS_CONNECT ? "connected" : "other";
+}
+int ssh_session_read(ssh_session_t *ss, char *buf, int length) {
+    (void)ss; (void)buf; (void)length;
+    return 0;
+}
+int ssh_session_write(ssh_session_t *ss, const char *buf, int length) {
+    (void)ss; (void)buf;
+    return length;
+}
+int ssh_session_write_space(ssh_session_t *ss) { (void)ss; return 1024; }
+void ssh_session_send_output(ssh_session_t *ss) { (void)ss; }
+err_t ssh_session_disconnect(ssh_session_t *ss) { (void)ss; return ERR_OK; }
+err_t ssh_session_get_client_ip(const ssh_session_t *ss, ip_addr_t *ip, uint16_t *port) {
+    *ip = ss->remote_ip;
+    *port = 50000;
+    return ERR_OK;
+}
+char *ipaddr_ntoa_r(const ip_addr_t *addr, char *buf, int buflen) {
+    uint32_t a = addr->addr;
+    snprintf(buf, (size_t)buflen, "%u.%u.%u.%u", a >> 24, (a >> 16) & 255, (a >> 8) & 255, a & 255);
+    return buf;
+}
+
+// No ASN.1 in the host wolfCrypt: the host key's fingerprint stays "(unknown)", which this
+// target doesn't look at (the host key is the board's own, not input).
+int wc_Ed25519PrivateKeyDecode(const byte *input, word32 *inOutIdx, ed25519_key *key, word32 inSz) {
+    (void)input; (void)inOutIdx; (void)key; (void)inSz;
+    return -1;
+}
+
+static void check_text(const char *s, size_t max) {
+    size_t n = strnlen(s, max + 1);
+    if (n > max)
+        abort();
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)s[i] < 0x20 && s[i] != '\n')
+            abort();
+}
+
+bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *from) {
+    (void)sh;
+    if (slot < 1 || slot > SOS_SSH_MAX_SESSIONS)
+        abort();
+    // (chat filters the name for the terminal itself: here it must just be a string that fits.)
+    if (strnlen(name, CONFIG_KEY_COMMENT_MAX + 16) >= CONFIG_KEY_COMMENT_MAX + 16 ||
+        strnlen(from, 48) >= 48)
+        abort();
+    return true;
+}
+void chat_unregister(shell_t *sh) { (void)sh; }
+void chat_deliver(shell_t *sh) { (void)sh; }
+void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
+    memset(sh, 0, sizeof(*sh));
+    sh->io = io;
+    sh->ctx = ctx;
+}
+void shell_poll(shell_t *sh) { (void)sh; }
+bool shell_busy(const shell_t *sh) { (void)sh; return false; }
+void shell_end(shell_t *sh) { (void)sh; }
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    check_text(line, sizeof(line) - 1);         // what `ssh` prints of a client's login name
+}
+bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
+
+// --- input ----------------------------------------------------------------------------------------
+
+// n bytes from the input in a buffer of exactly n (at least 1, so malloc never returns NULL for
+// a valid length). The caller frees it.
+static uint8_t *take(const uint8_t **data, size_t *size, size_t n, size_t *got) {
+    if (n > *size)
+        n = *size;
+    uint8_t *p = malloc(n ? n : 1);
+    if (!p)
+        abort();
+    memcpy(p, *data, n);
+    *data += n;
+    *size -= n;
+    *got = n;
+    return p;
+}
+
+static bool trusted(const uint8_t *blob, size_t len) {
+    for (unsigned i = 0; i < cfg.key_count; i++)
+        if (cfg.keys[i].len == len && !memcmp(cfg.keys[i].blob, blob, len))
+            return true;
+    return false;
+}
+
+static void read_keys(const uint8_t **data, size_t *size) {
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.key_count = fuzz_byte(data, size) % (CONFIG_MAX_KEYS + 1);
+    for (unsigned i = 0; i < cfg.key_count; i++) {
+        config_key_t *k = &cfg.keys[i];
+        k->len = (uint16_t)(1 + fuzz_byte(data, size) % CONFIG_KEY_BLOB_MAX);
+        for (unsigned j = 0; j < k->len; j++)
+            k->blob[j] = fuzz_byte(data, size);
+        unsigned clen = fuzz_byte(data, size) % (CONFIG_KEY_COMMENT_MAX + 1);
+        for (unsigned j = 0; j < clen; j++)
+            k->comment[j] = (char)(fuzz_byte(data, size) | 1);     // no NUL inside
+    }
+}
+
+// A key the client offers: often a trusted one, possibly cut short or changed in one byte, so
+// the matching gets near-misses as well as random keys.
+static uint8_t *take_key(const uint8_t **data, size_t *size, size_t *len) {
+    uint8_t how = fuzz_byte(data, size);
+    if (cfg.key_count && (how & 0x80)) {
+        const config_key_t *k = &cfg.keys[(how & 0x7f) % cfg.key_count];
+        size_t n = k->len;
+        uint8_t edit = fuzz_byte(data, size);
+        if (edit & 0x80)
+            n -= n ? (edit & 0x0f) % (n + 1) : 0;               // shorter
+        uint8_t *p = malloc(n ? n : 1);
+        if (!p)
+            abort();
+        memcpy(p, k->blob, n);
+        if (n && (edit & 0x40))
+            p[edit % n] ^= (uint8_t)(1 + (edit & 0x0f));         // one byte changed
+        *len = n;
+        return p;
+    }
+    return take(data, size, fuzz_byte(data, size) % (SSH_AUTH_KEY_MAX + 16), len);
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    read_keys(&data, &size);
+    static const uint8_t no_key[1];
+    if (!sshd_start(no_key, sizeof(no_key)) || !server || !server->auth_cb)
+        abort();
+    now = 1000000000;
+    uint32_t next_id = 1;
+
+    for (unsigned steps = 0; size && steps < 32; steps++) {
+        uint8_t step = fuzz_byte(&data, &size);
+        size_t login_len, key_len;
+        uint8_t *login = take(&data, &size, fuzz_byte(&data, &size) % 64, &login_len);
+        uint8_t *key = take_key(&data, &size, &key_len);
+        switch (step % 3) {
+        case 0: {                       // a user authentication request
+            int type = (step & 0x80) ? (step >> 3) & 0x1f : WOLFSSH_USERAUTH_PUBLICKEY;
+            const byte *k = (step & 0x40) ? NULL : key;
+            int r = server->auth_cb(server->auth_cb_ctx, login, (word32)login_len, k,
+                                    (word32)key_len, type);
+            bool want = type == WOLFSSH_USERAUTH_PUBLICKEY && k && trusted(key, key_len);
+            if ((r == WOLFSSH_USERAUTH_SUCCESS) != want)
+                abort();
+            break;
+        }
+        case 1: {                       // a login in a slot, then sshd_poll() serves it
+            ssh_session_t *ss = &sessions[(step >> 2) % SOS_SSH_MAX_SESSIONS];
+            ss->cstate = (step & 0x80) ? CS_ACCEPT : CS_CONNECT;
+            ss->sftp = step & 0x40;
+            ss->session_id = next_id++;
+            ss->remote_ip.addr = (uint32_t)step * 0x01010101u;
+            ss->accept_start_us = now - (uint64_t)step * 1000000;
+            // pico-sshd: strncpy() of wolfSSH's user name, terminated in the last byte.
+            size_t n = login_len < sizeof(ss->login) - 1 ? login_len : sizeof(ss->login) - 1;
+            memset(ss->login, 0, sizeof(ss->login));
+            memcpy(ss->login, login, n);
+            // user_auth_result_cb: the key only if it fits.
+            ss->auth_key_len = 0;
+            if (key_len <= sizeof(ss->auth_key)) {
+                memcpy(ss->auth_key, key, key_len);
+                ss->auth_key_len = (uint16_t)key_len;
+            }
+            sshd_poll();
+            for (unsigned i = 0; i < SOS_SSH_MAX_SESSIONS; i++) {
+                sshd_session_info_t info;
+                if (!sshd_session(i, &info))
+                    continue;
+                check_text(info.login, sizeof(info.login) - 1);
+                check_text(info.address, sizeof(info.address) - 1);
+            }
+            sshd_info_t si;
+            if (!sshd_info(&si) || si.sessions > SOS_SSH_MAX_SESSIONS)
+                abort();
+            shell_t sh;
+            memset(&sh, 0, sizeof(sh));
+            sshd_status(&sh);
+            now += 1000000;
+            break;
+        }
+        default: {                      // a key's fingerprint
+            char fp[64];
+            sshd_fingerprint(key, (uint32_t)key_len, fp, sizeof(fp));
+            if (strncmp(fp, "SHA256:", 7) || strlen(fp) != 7 + 43)
+                abort();
+            for (const char *c = fp + 7; *c; c++)
+                if (!((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') ||
+                      (*c >= '0' && *c <= '9') || *c == '+' || *c == '/'))
+                    abort();
+            break;
+        }
+        }
+        free(login);
+        free(key);
+    }
+    sshd_stop();                        // each input starts from a stopped server
+    return 0;
+}
