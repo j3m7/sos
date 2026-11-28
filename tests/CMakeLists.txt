@@ -348,7 +348,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${WOLFSSL_ROOT}/wolfcrypt/src/sha.c ${WOLFSSL_ROOT}/wolfcrypt/src/sha512.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/ed25519.c ${WOLFSSL_ROOT}/wolfcrypt/src/curve25519.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/ge_operations.c ${WOLFSSL_ROOT}/wolfcrypt/src/fe_operations.c
-        ${WOLFSSL_ROOT}/wolfcrypt/src/random.c)
+        ${WOLFSSL_ROOT}/wolfcrypt/src/random.c ${WOLFSSL_ROOT}/wolfcrypt/src/coding.c)
     target_compile_definitions(wolfcrypt_host PUBLIC WOLFSSL_USER_SETTINGS)
     target_include_directories(wolfcrypt_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host
         ${WOLFSSL_ROOT})
@@ -450,7 +450,7 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     add_executable(test_hostkey test_hostkey.c ${SOS_ROOT}/src/ssh/hostkey.c
         ${SOS_ROOT}/src/ssh/hostkey_record.c ${SOS_ROOT}/src/core/seal.c)
     target_include_directories(test_hostkey PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
-        ${SOS_ROOT}/src)
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/hostkey ${SOS_ROOT}/src)
     target_link_libraries(test_hostkey PRIVATE wolfcrypt_host)
     add_test(NAME hostkey COMMAND test_hostkey)
 
@@ -458,6 +458,52 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_link_libraries(sdcrypt PRIVATE OpenSSL::Crypto)
 elseif (TARGET wolfcrypt_host)
     message(WARNING "sdcrypt and seal tests skipped: they also need OpenSSL's libcrypto")
+endif()
+
+# wolfSSL and wolfSSH with the firmware's settings (tests/wolfssh_host/user_settings.h includes
+# config/user_settings.h), for the SSH fuzz targets (#296). All of wolfCrypt, as the firmware's
+# glob (cmake/wolfssl_pico.cmake), and wolfSSH's sources as cmake/wolfssh_pico.cmake takes them;
+# wolfsftp.c is compiled by its users through src/ssh/sftp_wolf.c, as in the firmware. Third-party
+# code: built with -w, but with this build's sanitizers. WOLFSSH_ROOT: as for the firmware.
+if (NOT DEFINED WOLFSSH_ROOT)
+    set(WOLFSSH_ROOT ${SOS_ROOT}/lib/wolfssh)
+endif()
+if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/internal.c)
+    file(GLOB WOLFSSL_HOST_SRC ${WOLFSSL_ROOT}/src/*.c ${WOLFSSL_ROOT}/wolfcrypt/src/*.c)
+    foreach (f src/bio.c src/conf.c src/pk.c src/ssl_asn1.c src/ssl_bn.c src/ssl_misc.c src/x509.c
+             src/x509_str.c wolfcrypt/src/evp.c wolfcrypt/src/misc.c)
+        list(REMOVE_ITEM WOLFSSL_HOST_SRC ${WOLFSSL_ROOT}/${f})    # as cmake/wolfssl_pico.cmake
+    endforeach()
+    add_library(wolfssl_host STATIC ${WOLFSSL_HOST_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host/seed.c)
+    target_compile_definitions(wolfssl_host PUBLIC WOLFSSL_USER_SETTINGS)
+    target_include_directories(wolfssl_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host
+        ${WOLFSSL_ROOT})
+    target_compile_options(wolfssl_host PRIVATE -w)
+
+    file(GLOB WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/*.c)
+    list(REMOVE_ITEM WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/misc.c ${WOLFSSH_ROOT}/src/wolfsftp.c)
+    add_library(wolfssh_host STATIC ${WOLFSSH_HOST_SRC})
+    target_compile_definitions(wolfssh_host PUBLIC WOLFSSH_USER_IO)
+    target_include_directories(wolfssh_host SYSTEM PUBLIC ${WOLFSSH_ROOT}
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host/ff)
+    target_link_libraries(wolfssh_host PUBLIC wolfssl_host)
+    target_compile_options(wolfssh_host PRIVATE -w)
+
+    # wolfSSH's SFTP server as the firmware builds it: wolfsftp.c through src/ssh/sftp_wolf.c,
+    # with SOS's file functions. Its users add these, the include directories, and either a card
+    # (FatFs over memory, the shell output) of their own or wolfssh_host/nocard.c.
+    set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c
+        ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS -w)
+
+    # The build itself: a wolfSSH client and server log in over memory (tests/test_wolfssh_host.c).
+    add_executable(test_wolfssh_host test_wolfssh_host.c ${WOLFSSH_HOST_SFTP_SRC}
+        wolfssh_host/nocard.c)
+    target_include_directories(test_wolfssh_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_link_libraries(test_wolfssh_host PRIVATE wolfssh_host)
+    add_test(NAME wolfssh_host COMMAND test_wolfssh_host)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -663,6 +709,22 @@ function(sos_fuzz name)
         target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer)
     endif()
 endfunction()
+# More for a target's two programs: sos_fuzz_use(<name> [INCLUDE <dirs>...] [LINK <libs>...]).
+function(sos_fuzz_use name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "INCLUDE;LINK")
+    set(targets replay_${name})
+    if (SOS_FUZZ)
+        list(APPEND targets fuzz_${name})
+    endif()
+    foreach (t IN LISTS targets)
+        if (arg_INCLUDE)
+            target_include_directories(${t} BEFORE PRIVATE ${arg_INCLUDE})
+        endif()
+        if (arg_LINK)
+            target_link_libraries(${t} PRIVATE ${arg_LINK})
+        endif()
+    endforeach()
+endfunction()
 sos_fuzz(http ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(nts_ke ${SOS_ROOT}/src/time/nts_ke.c)
 sos_fuzz(nts_ntp ${SOS_ROOT}/src/time/nts_ntp.c)
@@ -694,3 +756,18 @@ if (SOS_FUZZ)
 endif()
 sos_fuzz(tar ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/tar_write.c  # tar's input
     ${SOS_ROOT}/src/files/path.c)
+# SSH and SFTP (#296). sftp_fs: what a logged-in client asks of the card, over the same
+# stand-ins as test_sftp_fs (the card in memory is the target's own).
+sos_fuzz(sftp_fs ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/files/files.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
+sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
+if (TARGET wolfcrypt_host)
+    # The host key's record from flash (a fake sealer: the target is the layout, not AES-GCM);
+    # and sshd.c, included, behind stand-ins for pico-sshd's functions, lwIP and wolfSSH's
+    # header (tests/stubs/sshd), with the real pico-sshd.h.
+    sos_fuzz(hostrec ${SOS_ROOT}/src/ssh/hostkey_record.c)
+    sos_fuzz_use(hostrec LINK wolfcrypt_host)
+    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c)
+    sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
+        ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
+endif()

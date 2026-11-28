@@ -374,7 +374,11 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "<command> | grep [-v] [-i] [-n] <text>  only the lines with the text\n");
     shell_printf(sh, "<command> | head|tail [<n>]  the first / last n lines (10); | wc counts\n");
     shell_printf(sh, "<command> | tee [-a] <file>  also write the output to a file (-a appends)\n");
+#if SOS_HAVE_PAGER
     shell_printf(sh, "                  stages chain: dmesg | grep wifi | tail 5 | more\n");
+#else
+    shell_printf(sh, "                  stages chain: dmesg | grep wifi | tail 5\n");
+#endif
 #if SOS_HAVE_MAN
     shell_printf(sh, "man [<topic>]     the manual: list pages or read one (man install fetches them)\n");
 #endif
@@ -581,6 +585,8 @@ static void cmd_mem(shell_t *sh) {
     for (int t = 0; t < HEAP_TAGS; t++) {
         size_t used = heap_tag_used((heap_tag_t)t);
         tagged += used;
+        if (!heap_tag_built((heap_tag_t)t))
+            continue;
         shell_printf(sh, "  %-8s %7u, %u peak\n", heap_tag_name((heap_tag_t)t), (unsigned)used,
                      (unsigned)heap_tag_peak((heap_tag_t)t));
     }

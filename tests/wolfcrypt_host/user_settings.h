@@ -3,7 +3,8 @@
 //
 // wolfCrypt built for the host tests: only what the device code under test uses (AES-XTS and
 // AES-GCM for src/files/sdcrypt.c, HKDF-SHA256 for src/core/keyprov.c, SHA-1/256/384/512 and
-// HMAC for src/lua/lua_hash.c, and Ed25519 and X25519 for src/core/selftest.c's known answers).
+// HMAC for src/lua/lua_hash.c, Ed25519 and X25519 for src/core/selftest.c's known answers, and
+// Base64 for src/ssh/sshd.c's key fingerprints).
 //
 // For every primitive these tests run, the options are the firmware's (config/user_settings.h),
 // so that a test passing here means the same code path passes on the board: the `crypto` health
@@ -18,7 +19,8 @@
 // keep passing: nothing would notice. Change this file with it.
 //
 // What still differs from the firmware, and why it can't matter to the tests:
-// - WOLFCRYPT_ONLY, and no RSA, DH, ECC, ML-KEM, ChaCha, AES-SIV, CMAC, SHA-3: not tested here.
+// - WOLFCRYPT_ONLY, and no ASN.1 (asn.c), RSA, DH, ECC, ML-KEM, ChaCha, AES-SIV, CMAC, SHA-3:
+//   not tested here.
 // - The RNG's seed: getrandom() here (WOLFSSL_GETRANDOM, as NO_FILESYSTEM rules out
 //   /dev/urandom), wc_pico_rng_gen_block (pico_rand) on the board. Only the seed source; the
 //   Hash-DRBG on top is the same.
@@ -59,6 +61,7 @@
 #define NO_DSA
 #define NO_PWDBASED
 #define NO_OLD_TLS
+#define WOLFSSL_BASE64_ENCODE   // and coding.c: src/ssh/sshd.c's fingerprints (tests/fuzz)
 
 // --- host only (see above) -----------------------------------------------------------------------
 #define NO_CURVED25519_128BIT
@@ -66,5 +69,4 @@
 #define NO_RSA
 #define NO_DH
 #define NO_ASN
-#define NO_CODING
 #define NO_SIG_WRAPPER
