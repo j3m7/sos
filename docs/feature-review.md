@@ -12,7 +12,8 @@ last ones change or erase things and are marked.
 - What each feature does in detail is in its manual page (`man <command>` on the board, or
   [man/](../man/)) and the guides listed in the [README](../README.md#documentation). Where a
   step says "as `man x` says", that page is the reference.
-- Expect about three hours for sections 1 to 18. Sections 19 and 20 are optional.
+- Expect about three hours for sections 1 to 18, and another hour for section 20 (it reflashes
+  the board). Sections 19 and 21 are optional.
 
 ## Before you start
 
@@ -465,7 +466,7 @@ configuration; follow [docs/tls.md](tls.md#trusted-root-certificates) if you wan
 that already has them it asks only for the network and a key, and Enter keeps what's saved.
 Finishing it still writes a new configuration record, even when nothing changed, so on dev-1
 (whose configuration sectors the slot rules keep untouched) stop at step 5. The full first-time setup, from an empty configuration, is in
-[section 20](#20-disruptive-steps-optional).
+[section 21](#21-disruptive-steps-optional).
 
 1. **[ssh]** `setup`
    You should see: refused as console only.
@@ -515,7 +516,76 @@ Each command here only reads.
 
 If `glitch` shows a detector reset you didn't cause, note it: issue #100 tracks them.
 
-## 20. Disruptive steps (optional)
+## 20. Build features
+
+Parts of SOS can be left out of the image at build time: each is a CMake option
+`SOS_FEATURE_<NAME>`, `AUTO` (the default), `ON` or `OFF`
+([docs/building.md](building.md#build-features)). This section builds images on this machine,
+then flashes two reduced ones to the board and puts main back. Flashing leaves the
+configuration alone, so Wi-Fi, keys and the password are the same afterwards.
+
+Run the **[host]** steps from the repository root, on current main, in the terminal where
+`SOS_FLASH_SERIAL` is set:
+
+```sh
+export SOS_FLASH_SERIAL=F94525FD61D9A1CC
+```
+
+1. **[host]** `just features`
+   You should see: 21 combinations built into `build-features/<name>`, with no warnings, and
+   their sizes: about 1.34 MB of code for the full image, 1.10 MB headless, 590 KB offline,
+   308 KB minimal (29 KB of static RAM). It takes a while.
+2. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_NET=OFF -DSOS_FEATURE_SSH=ON`
+   You should see: the configure stops with `SOS_FEATURE_SSH needs SOS_FEATURE_NET: turn it off
+   too (-DSOS_FEATURE_SSH=OFF), or turn SOS_FEATURE_NET on`.
+3. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_TLS=OFF`
+   You should see: it configures, and its `SOS features:` line ends with `(off: TLS HTTP NTS)`:
+   left at `AUTO`, HTTP and NTS follow their dependency. Then `rm -rf build-x`.
+4. **[host]** `cmake --preset offline && cmake --build --preset offline`, then
+   `just flash-check build-offline`
+   You should see: the image built and signed with the dev key (`e2f7...0d51`). If it says
+   not signed, **stop**: dev-1 boots only dev-key-signed images, and `local.cmake` is missing.
+5. **[host]** `just flash $SOS_FLASH_SERIAL build-offline`, answer `y`.
+   You should see: the board flashed and restarted. Reopen picocom and log in. (There is no
+   SSH or Wi-Fi in this image: the rest of this section is on the console.)
+6. **[console]** `version`
+   You should see: a `features:` line, with `(off: NET TLS HTTP NTS SSH)` at its end.
+7. `help`, then type `wi` and Tab.
+   You should see: no `wifi`, `net`, `ping`, `ssh`, `key`, `http`, `fetch`, `nts` or `tls` in
+   `help`, and Tab completes nothing.
+8. `wifi`
+   You should see: `wifi: unknown command (try 'help')`.
+9. `health`
+   You should see: the `features:` line; no `crypto-ssh`, `wifi`, `net-pools` or `hostkey`
+   checks; `crypto` with 8 known answers instead of 9.
+10. `mem`
+   You should see: the crypto heap named `crypto`, not `ssh/tls` (features not built may still
+   be listed at 0, #292).
+11. `power`
+   You should see: `this board has no supply voltage reading` (without NET the Wi-Fi chip,
+   which reads VSYS, isn't driven). `health run supply` shows SKIP.
+12. `lua -e 'local f = sos.features() print(f.line, f.NET, f.LUA)'`
+   You should see, tab-separated: the features line, `false`, `true`.
+13. **[host]** `cmake --preset minimal && cmake --build --preset minimal`, check it with
+   `just flash-check build-minimal` as in step 4, then `just flash $SOS_FLASH_SERIAL build-minimal`.
+   Log in on the console again.
+14. **[console]** `version`
+   You should see: `features: none (off: NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK
+   ARCHIVE)` (the order may differ).
+15. `sd check`
+   You should see: `sd check: not in this build (no file system checker)`.
+16. `dmesg | more`
+   You should see: `more: not in this build (no pager)`.
+17. `lua`, `tar tf x`, `edit x`, `chat`
+   You should see: each answers `<command>: unknown command (try 'help')`.
+18. `ls /`, `cat /var/log/user.log | tail 3`
+   You should see: the card's files: file commands are always built, and the card still opens.
+19. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
+   `just flash $SOS_FLASH_SERIAL build`.
+   You should see: after login, `version` shows a `features:` line with everything on and no
+   `off:` list; `net` shows Wi-Fi connected again and `ssh $B` logs in.
+
+## 21. Disruptive steps (optional)
 
 These restart the board, erase data or change its identity. Do only the ones you mean to, one
 at a time, and tell the Reviewer before you start this section.
@@ -571,17 +641,12 @@ at a time, and tell the Reviewer before you start this section.
      shows the file's settings, including the time zone.
 - **Never** run `rootsecret forget` or any `picotool otp` command during this review.
 
-## Coming soon (not on main yet)
-
-Review these once they merge; their PRs describe what to try:
-
-- Build feature options: leave features out of an image at build time (#250, design #279).
-
 ## When you finish
 
 - [ ] `/review` removed (section 16), `~/sos-review` on this machine removed, the time zone back as it was, `/lib/greet.lua` removed
   if you made it.
-- [ ] The board is on a main image and logged out (`logout` on the console).
+- [ ] The board is on the full main image (section 20 step 19 if you did section 20) and logged
+  out (`logout` on the console).
 - [ ] Tell the Reviewer the slot is free.
 
 ## Notes
