@@ -367,23 +367,35 @@ Keep one SSH session open beside the console.
 ## 14. TLS and HTTPS
 
 1. **[console]** `tls roots`
-   You should see: the two built-in roots (`SSL.com Root Certification Authority ECC`, `ISRG Root X1`) and the state of
-   `/certs/roots.pem`.
-2. `http head https://letsencrypt.org/`
+   You should see: `built-in: SSL.com Root Certification Authority ECC, ISRG Root X1`, then an
+   `sd:` line with the state of `/certs/roots.pem`. What follows
+   depends on whether the file is there:
+   - no file: `sd:       /certs/roots.pem none approved (no such file)`, then `nothing to
+     approve: put a PEM bundle of root certificates there first (see 'man tls')`
+   - file there, not approved: `'tls roots approve' on the console trusts the file`
+   - approved: `approved, <n> certificate(s)`, then `pinned:` and the start of its hash
+   - approved, then removed or edited: `missing: not used (no such file)` or `changed since
+     approval: not used (SHA-256 differs; re-approve it on the console)`, then `pinned:`. The board falls back to the built-in roots. dev-1
+     has had no approval since its config reset on 2026-11-28, so these won't show there.
+2. Only if step 1 said `nothing to approve`: `tls roots approve`
+   You should see: `/certs/roots.pem: no such file`, then the same `put a PEM bundle ...` line.
+   Nothing is saved. Skip this step if the file is there: approving it changes the saved
+   configuration.
+3. `http head https://letsencrypt.org/`
    You should see: a 200 status and the headers.
-3. `http get https://letsencrypt.org/ | head 5`
+4. `http get https://letsencrypt.org/ | head 5`
    You should see: the status line, then the first lines of the page.
-4. `http get http://letsencrypt.org/`
+5. `http get http://letsencrypt.org/`
    You should see: refused: `http` takes only https.
-5. `fetch https://letsencrypt.org/ /review/le.html`
+6. `fetch https://letsencrypt.org/ /review/le.html`
    You should see: a progress line, then `saved /review/le.html: ... bytes`, the rate, and its
    `sha256:`.
-6. `fetch https://letsencrypt.org/ /review/le.html` again.
+7. `fetch https://letsencrypt.org/ /review/le.html` again.
    You should see: refused because the file exists; `-f` replaces it.
-7. `fetch http://letsencrypt.org/ /review/le2.html`
+8. `fetch http://letsencrypt.org/ /review/le2.html`
    You should see: `http: not encrypted; check its hash` and a redirect to https followed
    (`-> https://...`).
-8. `fetch https://example.com/ /review/ex.html`
+9. `fetch https://example.com/ /review/ex.html`
    You should see: fails at the handshake and names the issuer it couldn't verify (not one of
    the two roots), unless dev-1 has an approved `/certs/roots.pem` that covers it.
 
