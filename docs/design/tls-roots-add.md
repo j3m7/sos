@@ -7,7 +7,8 @@ You stay the identity check: the board proves that the root is the one the serve
 compare its fingerprint with an independent source before trusting it. No list of trusted roots
 is compiled into the firmware (the user's rule: no external data baked in).
 
-Status (2026-11-28): draft for review.
+Status (2026-11-28): design agreed (Reviewer's review of #304, points folded in: §4.2, §4.3,
+§4.5, §5.3, §5.4, §7, §10.1, §11); phase 1 next.
 
 The workflow it replaces is upload over SFTP, `mv` into `/certs`, then `tls roots approve`, after
 finding the right root on another machine. The new one:
@@ -118,7 +119,12 @@ Start from the highest certificate received.
 4. **Check the link:** the fetched certificate must be a CA (basicConstraints CA:TRUE), its
    subject must equal the lower certificate's issuer, and its key must verify the lower
    certificate's signature. The check uses a throwaway `WOLFSSL_CERT_MANAGER` holding only the
-   fetched certificate, with `wolfSSL_CertManagerVerifyBuffer()` on the lower one.
+   fetched certificate, with `wolfSSL_CertManagerVerifyBuffer()` on the lower one. That call
+   checks more than the signature: it also enforces the lower certificate's validity dates and
+   the issuer's path-length limit (`ParseCertRelative()`, asn.c). So an expired intermediate
+   that the server still sends stops the walk. The message names the certificate that failed
+   and why, for example `Sectigo ECC Domain Validation Secure Server CA: expired 2025-...`, so
+   it isn't mistaken for a bad root.
 5. If the fetched certificate is self-signed, it's the candidate. Otherwise repeat from step 2
    with it. At most 3 fetches. A `<root-url>` is used only for the first one: if what it gives
    isn't self-signed, the command follows that certificate's AIA from there.
@@ -129,9 +135,18 @@ running it again with `<root-url>`.
 
 ### 4.3 Prove the candidate
 
-Open a **second** TLS connection to `<host>` with the roots trusted now **plus the candidate**,
-loaded into that connection's context only. It must complete the handshake with the usual full
-checks: chain signatures, host name, dates, key usage, ALPN for NTS. This is the same
+Open a **second** TLS connection to `<host>` with the roots trusted now **plus the candidate**.
+wolfSSL keeps CAs per `WOLFSSL_CTX`, not per `WOLFSSL` object, so this connection gets a
+**temporary CTX** of its own: the built-in roots, the approved file, and the candidate. It is
+freed when the handshake ends, whatever the result. It is never the context another connection
+uses. (Today `tls.c` already builds a new CTX per connection, but the design relies on this, so
+a later shared CTX must not pick the candidate up.) It must complete the handshake with the usual full
+checks: chain signatures, host name, dates, key usage, ALPN for NTS.
+
+**The clock must be set.** Dates are part of that check, and with no time (RTC lost, NTS not
+yet run) TLS lets dates through, so the proof would be weaker. Worse, the walk in §4.2 could
+report a date error that looks like a bad root. So `add` checks `timesync_clock_set()` first.
+If the clock isn't set, it stops before connecting: `the clock isn't set: run time sync first`. This is the same
 verification TLS will do once the root is trusted, so "the command found a root" and "the root
 fixes this server" can't disagree. If it fails, the command prints wolfSSL's error and offers
 nothing.
@@ -163,7 +178,8 @@ Only after `yes`:
    (`# <subject CN>, added for <host> on <UTC date>`) and the candidate as PEM. If the existing
    file is DER (no PEM blocks), convert its certificates to PEM first. The file stays one format.
 3. Refuse if the result would exceed 64 KB or 32 certificates.
-4. `mkdir /certs` if missing. Write `roots.pem.part`, then put it in place with
+4. `mkdir /certs` if missing. Remove any stale `roots.pem.part` (see "Leftovers" below), write
+   `roots.pem.part` from the buffer, then put it in place with
    `files_install_part()` (the old file goes to `roots.pem.old` until the rename succeeds).
 5. Hash the buffer that was written and save it as `certs_hash` (`settings_save()`), with the same
    messages as `approve` when saving fails or is refused.
@@ -171,8 +187,18 @@ Only after `yes`:
    `added: TLS uses it from the next connection`.
 
 If the board resets between steps 4 and 5, the file no longer matches the stored hash: TLS logs
-"changed since approval" and uses the built-in roots, as for any changed file. `tls roots approve`
-recovers. No state is trusted that wasn't approved.
+"changed since approval" and uses the built-in roots, as for any changed file. Approval fails
+closed. `tls roots approve` recovers, and it lists every certificate again before `yes`, so the
+person is still the one who decides. No state is trusted that wasn't approved.
+
+**Leftovers.** A reset during step 4 can leave `roots.pem.part` (written, not yet renamed) or
+`roots.pem.old` (the previous file, kept until the rename succeeds):
+
+- `roots.pem.part`: `add` removes it before writing its own (step 4). It never renames a part
+  file it didn't write in this run, so a stale one can't be installed. TLS and `approve` never
+  read it.
+- `roots.pem.old`: ignored while `add` runs. After a successful approve (step 5), `add` removes
+  it. TLS and `approve` never read it.
 
 ## 5. Security
 
@@ -209,6 +235,8 @@ trust that root is your decision.
 - **Only verified bytes are written.** Step 4.5.1 checks the existing file against the approved
   hash and writes from that same buffer. A file changed by someone else, for example through
   #299, is never carried into a new approval.
+- **A stale part file is never installed.** `add` removes `/certs/roots.pem.part` before it
+  writes, and renames only the part file it has just written from the verified buffer (§4.5).
 - **The file must be approved or absent.** If `/certs/roots.pem` exists but isn't approved, or
   has changed since approval, `add` refuses: "review it with `tls roots approve` or remove it
   first". Otherwise an unreviewed file would be approved along with the new root.
@@ -224,7 +252,8 @@ trust that root is your decision.
 |---|---|
 | Received chain kept | 6 certificates, 16 KB |
 | AIA / root-url fetches | 3, each ≤ 4 KB, 10 s, ≤ 5 redirects |
-| Handshakes | 2, each with the existing TLS timeouts (30 s) |
+| Handshakes | 2, each with the existing TLS timeouts (30 s); the clock must be set (§4.3) |
+| Second handshake's CTX | a temporary `WOLFSSL_CTX` plus its CA set: built-in roots, the file (≤ 32), the candidate; each CA becomes a wolfSSL `Signer` (its public key and name hashes, estimated ≤ 1 KB; phase 1 measures it), so a few KB up to ~35 KB with a full file. This is the same cost as any TLS connection today, which already builds a CTX with these roots. Freed after |
 | Result file | 64 KB, 32 certificates (certstore's limits) |
 | Whole command | about 70 s worst case; Ctrl-C at any point |
 
@@ -245,16 +274,19 @@ NTS keeps its reserved connection. It's refused below the usual ~64 KB heap floo
 ## 7. Code
 
 - **tls.c:** an option on `tls_open()` for (a) a callback receiving the chain from `verify_cb`
-  (the copy, §4.1), and (b) one extra DER root loaded into this connection's context (§4.3).
-  Nothing else in TLS changes.
+  (the copy, §4.1), and (b) one extra DER root, loaded into the temporary CTX that this
+  connection alone uses (§4.3). The cost is a CTX plus its CA set (§5.4), freed with the
+  connection. Nothing else in TLS changes.
 - **certstore.c:** the `add` subcommand: the job's steps (capture, fetch, prove, ask, write),
   sharing `describe()` and the hash and save code with `approve`.
 - **certchain.c** (new, pure C where possible, host-tested): pick the highest certificate,
   subject/issuer comparison, self-signed test, AIA URL extraction (through wolfSSL's
   `DecodedCert`), PEM encoding, building the new file contents from the old (PEM, DER, comment
   line, limits).
-- **user_settings.h:** `#define WOLFSSL_ASN_CA_ISSUER`. A few bytes per decoded certificate, no
-  new code paths in verification.
+- **user_settings.h:** `#define WOLFSSL_ASN_CA_ISSUER`. A few bytes per decoded certificate.
+  Verification doesn't use the URL, but `DecodeCert` then parses the AIA caIssuers entry of
+  **every certificate the board receives** (fetch, http, NTS). That's new parsing of
+  attacker-supplied input, so phase 1 fuzzes it (§11).
 - Estimated flash: 3-5 KB of code. RAM: the chain buffer (≤ 16 KB) and one fetch buffer
   (4 KB), only while the command runs, inside the TLS heap budget.
 
@@ -291,10 +323,9 @@ Opening any of these to scripts would let code on the card add trust anchors. Th
    2022: checked). Trusting it would make `add github.com` work with no URL. The board would show
    the key's SHA-256 (SPKI) as well, for `root-lookup.sh` to match. But wolfSSL then needs
    `WOLFSSL_ALT_CERT_CHAINS`: without it, a chain whose highest certificate has no trusted signer
-   fails even when a lower one is trusted. That option changes verification for every
-   connection (trust the first trusted CA found, skip the unverifiable ones above it). That's
-   sound, as OpenSSL's partial chains are, but it's a global change, so it isn't in this design.
-   Proposed: not now; revisit if `<root-url>` proves a nuisance.
+   fails even when a lower one is trusted. That option changes path building for every
+   connection, fetch and NTS included. **Decided (review of #304): not enabled.** `<root-url>`
+   covers the gap with no global change. Revisit only with evidence that it's a real nuisance.
 2. **`tls roots remove <n>`** to take one root out (today: edit the file, then `approve`). Not
    needed for the first version.
 3. **Several roots per file entry for one host** (a server reachable through two roots): no, one
@@ -307,7 +338,11 @@ Each phase is reviewed by Reviewer, and phases 1-2 get a dev-1 slot.
 1. **Chain helpers and capture.** `certchain.c` with host tests: self-signed detection, link
    check, AIA extraction, PEM encoding, new-file building for every state in §6, limits.
    `WOLFSSL_ASN_CA_ISSUER`. The `tls_open()` options (chain callback, extra root), with a host
-   test that loading a candidate per connection doesn't leak into the next one. No command yet.
+   test that the candidate exists only in the second handshake's temporary CTX: a connection
+   opened afterwards, without the option, must fail on the same chain. Fuzzing: the existing
+   certificate fuzz target, or a new `certchain` one, runs with `WOLFSSL_ASN_CA_ISSUER` on, and
+   covers certchain.c's AIA extraction and PEM building, with a corpus replayed in ctest (the
+   harness pattern from #296). No command yet.
    Board: build size, and `fetch` and NTS unchanged.
 2. **The command.** `tls roots add` as in §3-§6, `man/tls.txt`, `docs/tls.md`,
    `tools/root-lookup.sh`, `fetch`'s untrusted-root hint naming `tls roots add <host>` (and
@@ -319,4 +354,7 @@ Each phase is reviewed by Reviewer, and phases 1-2 get a dev-1 slot.
    - Already trusted: `letsencrypt.org` says it chains to ISRG Root X1 and stops.
    - Refusals: SSH, a changed file, an unapproved file, a full file (32 certificates).
    - Ctrl-C at each step writes nothing.
+   - A stale `roots.pem.part` is removed, never installed.
+   - The clock isn't set: refused up front. Test this only outside the drift window, or on a
+     board where losing the time is allowed.
    - A `<root-url>` with the wrong root: the link check fails.
