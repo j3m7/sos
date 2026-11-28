@@ -20,6 +20,8 @@
 //   (sp_cortexm.c, WOLFSSL_SP_ARM_CORTEX_M_ASM, set by CMake for the firmware); AES in C
 //   instead of the Thumb-2 assembly (WOLFSSL_ARMASM on aes.c only, CMakeLists.txt). Same
 //   results by definition; the board's `crypto` health check covers the assembly.
+// - The C types: `long` and pointers are 64-bit here, 32-bit on the board (SIZEOF_LONG_LONG 8
+//   there too). wolfSSH reads the wire with word32 and word64, so what it accepts is the same.
 // - ML-KEM (mlkem768x25519-sha256): config/user_settings.h turns it on for GCC 15 and later,
 //   which builds the firmware. clang reports itself as GCC 4, so the same options are set here
 //   for it; tests/test_wolfssh_host.c checks that the server offers that key exchange.
