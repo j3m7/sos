@@ -285,8 +285,22 @@ returns, and the board resets at once. After it comes back:
 - `health` shows the `resets` check as WARN: `last reset: stack smashing detected on core 0 (see
   uptime)`.
 
-The address is just after the failed check, in the function that overran: look it up in
-`build/sos.dis` (here, `smash` in `src/core/fault.c`). An image built with
+The boot log's `stack guard: the TRNG gave no bits at boot` warning, and a `trng` health check of
+WARN `stack guard seeded without the TRNG at boot; TRNG now passes`, mean the guard came from the
+fallback; on a healthy board neither appears.
+
+To check the record on core 1, run the same overrun from Lua, which runs on core 1 (the image
+needs Lua): `lua -e 'sos.crash_canary()'` (test builds only). The boot log then says `on core 1`,
+and `sp` is inside Lua's stack.
+
+The address is just after the failed check (the `bl __stack_chk_fail` at the end of the function
+that overran; the address minus 4 is that call). To name the function, with the image's ELF:
+
+```sh
+arm-none-eabi-addr2line -f -e build/sos.elf 0x1000....
+```
+
+Here it names `smash` in `src/core/fault.c`; `build/sos.dis` shows the same. An image built with
 `-DSOS_STACK_PROTECTOR=OFF` has no canaries: there the overrun returns to a corrupted return
 address and ends in a hard fault instead.
 

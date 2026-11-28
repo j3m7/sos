@@ -288,8 +288,10 @@ resets in a row within minutes count as a boot loop in the `resets` health check
 
 If the TRNG gives no usable blocks (it stalls, or fails its repetition test eight times), the
 guard is made from the ring oscillator's random bit and the timer instead. That guard still
-changes from boot to boot but is weaker, and the boot log says
-`stack guard: the TRNG gave no bits at boot; ...` as a warning.
+changes from boot to boot but is weaker. The boot log says
+`stack guard: the TRNG gave no bits at boot; ...` as a warning, and the `trng` health check is
+WARN, `stack guard seeded without the TRNG at boot; TRNG now passes`, unless its own run fails
+(then it is FAIL, saying why).
 
 **When a check fails.** `__stack_chk_fail()` (in `src/core/fault.c`, with no canary of its own)
 trusts nothing in the overwritten frame. It reads the return address of its call, which points
@@ -298,7 +300,8 @@ watchdog's scratch registers and resets the chip at once, as a hard fault does, 
 The next boot reports it:
 
 - in the boot log, as an error: `last reset: stack smashing detected on core 0, at 0x1000abcd (sp
-  0x20081e40)`. Look the address up in `build/sos.dis`;
+  0x20081e40)`. The address is just after the failed check: `arm-none-eabi-addr2line -f -e
+  build/sos.elf 0x1000abcd` names the function (or look it up in `build/sos.dis`);
 - in `uptime`: `(last reset: stack smashing)` and the full line;
 - in `uptime history`, and in the history sector: a boot record with the reason `stack
   smashing` (reason 9). Older firmware shows such records as `?`;
@@ -307,7 +310,7 @@ The next boot reports it:
 - in Lua: `sos.reset_reason()` gives `cause = "fault"`, `reason = "stack smashing"`.
 
 An image built with `-DSOS_TEST_COMMANDS=ON` has `crash canary`, which overruns a buffer on
-purpose ([development.md](../development.md#test-commands-a-stack-canary-that-fails)).
+purpose on core 0, and `sos.crash_canary()` in Lua, which does it on core 1 ([development.md](../development.md#test-commands-a-stack-canary-that-fails)).
 
 **What it costs** (measured 2026-11-28, against main `8155c01`):
 
@@ -321,7 +324,8 @@ purpose ([development.md](../development.md#test-commands-a-stack-canary-that-fa
 growth is in SOS's own sources. Most protected frames grow by 8 bytes. A few grow more, because
 the compiler keeps protected arrays apart instead of sharing their stack slots. The largest frame
 in SOS's code stays under the 1536-byte limit: 1,488 bytes in the release image (`start_entry`
-in `src/files/tar.c`, 1,192 without canaries). Boot is about 1.3 ms longer, the time the TRNG takes.
+in `src/files/tar.c`, 1,192 without canaries), 48 bytes under the limit; issue #306 follows that
+function up. Boot is about 1.3 ms longer, the time the TRNG takes.
 
 ## Other protections in the firmware
 
