@@ -1060,6 +1060,17 @@ uint32_t lua_host_job_seconds(void) {
     return lua_job.state == LJ_IDLE ? 0 : (uint32_t)((time_us_64() - job_start_us) / 1000000);
 }
 
+void lua_host_forget(shell_t *sh) {
+    if (!sh || owner != sh)
+        return;
+    owner = NULL;                               // lua_host_poll() finishes up
+    if (repl && lua_job.state != LJ_IDLE) {     // the prompt: its question was dropped
+        lua_job.repl_quit = true;
+        lua_job.cancel = true;
+        __sev();
+    }
+}
+
 static void lua_ps(shell_t *sh) {
     if (lua_job.state == LJ_IDLE) {
         shell_printf(sh, "no script running\n");

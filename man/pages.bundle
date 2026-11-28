@@ -1123,7 +1123,8 @@ SYNOPSIS
 DESCRIPTION
     The heap: in use, peak and total, then what each feature holds and its
     peak (ssh/tls, lua, editor, files, http, time, ping, wifi, health, zlib,
-    and 'other' for the rest), lwIP's own pool, and core 0's peak stack use.
+    shell, and 'other' for the rest), lwIP's own pool, and core 0's peak stack
+    use. 'shell' is the SSH sessions' shells, about 2.3 KB for each login.
     After a Lua script has run, also how deep the last script went into core
     1's 32 KB stack.
 
