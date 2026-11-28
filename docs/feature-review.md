@@ -522,7 +522,9 @@ Parts of SOS can be left out of the image at build time: each is a CMake option
 `SOS_FEATURE_<NAME>`, `AUTO` (the default), `ON` or `OFF`
 ([docs/building.md](building.md#build-features)). This section builds images on this machine,
 then flashes two reduced ones to the board and puts main back. Flashing leaves the
-configuration alone, so Wi-Fi, keys and the password are the same afterwards.
+configuration alone, so Wi-Fi, keys and the password are the same afterwards. During an RTC
+drift measurement (ask the Reviewer), don't run `time sync`, `time set` or `time cal` in these
+steps: none asks you to, but step 19 brings Wi-Fi back.
 
 Run the **[host]** steps from the repository root, on current main, in the terminal where
 `SOS_FLASH_SERIAL` is set:
@@ -545,7 +547,10 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    `just flash-check build-offline`
    You should see: the image built and signed with the dev key (`e2f7...0d51`). If it says
    not signed, **stop**: dev-1 boots only dev-key-signed images, and `local.cmake` is missing.
-5. **[host]** `just flash $SOS_FLASH_SERIAL build-offline`, answer `y`.
+5. **[host]** Check nobody else holds the board's port:
+   `fuser /dev/serial/by-id/*F94525FD61D9A1CC*` should print nothing besides your own picocom
+   (quit picocom first to be sure). If another session is mid-slot, ask the Reviewer.
+   Then `just flash $SOS_FLASH_SERIAL build-offline`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in. (There is no
    SSH or Wi-Fi in this image: the rest of this section is on the console.)
 6. **[console]** `version`
