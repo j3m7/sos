@@ -13,7 +13,7 @@ does not change.
 There is no detach key and no `detach` command. Closing the terminal, losing Wi-Fi or typing
 ssh's `~.` is how you detach.
 
-Status (2026-11-28): design only.
+Status (2026-11-28): design agreed; phase 1 next.
 
 ## 1. What exists today
 
@@ -63,7 +63,7 @@ When a connection drops, its shell is **detached** if any of these is true:
 Otherwise the shell is at an idle prompt and is ended as today. A half-typed line alone is not
 worth keeping.
 
-This is `shell_busy() || sh->answer`. A new helper, `shell_worth_keeping()`, says it in one
+This is `shell_busy() || sh->answer`. (Settled: open questions count.) A new helper, `shell_worth_keeping()`, says it in one
 place.
 
 ## 3. Ownership: the login key
@@ -327,10 +327,5 @@ shows the new length on attach.
 - Detached shells belong to the login key that started them (§3).
 - No persistence across a reboot.
 - Shells, attached or detached, are allocated as needed, not kept static.
-
-## 11. Open
-
-- §2: does an open question make a shell worth keeping? Proposed: yes, which keeps the Lua
-  prompt's state. Reviewer agrees; waiting for the user.
-- The defaults `SOS_SSH_MAX_DETACHED` = 2, `SSH_DETACH_KEEP` = 30 min and `SSH_DETACH_RING`
-  = 4 KB. Reviewer finds them reasonable for this RAM.
+- An open question makes a shell worth keeping (§2), so the Lua prompt's state survives a drop.
+- Defaults: `SOS_SSH_MAX_DETACHED` = 2, `SSH_DETACH_KEEP` = 30 min, `SSH_DETACH_RING` = 4 KB.
