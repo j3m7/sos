@@ -379,6 +379,12 @@ model of how FatFs reads a path, written apart from `src/files/path.c`. `hostrec
 key's record in flash, with a stand-in sealer. wolfSSH itself (the packet layer and
 `wolfsftp.c`) and pico-sshd's `server.c` aren't fuzzed yet; that's the rest of #296.
 
+For those, the host tests build wolfSSL and wolfSSH with the firmware's own settings:
+`tests/wolfssh_host/user_settings.h` includes `config/user_settings.h` and changes only what a
+host can't use (the libraries `wolfssl_host` and `wolfssh_host`). The RNG's seed there is a fixed
+sequence (`wolfssh_host_seed_reset()`), so the same input gives the same bytes from the server.
+`test_wolfssh_host` logs a wolfSSH client in to a wolfSSH server over memory, as on the board.
+
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```
