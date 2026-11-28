@@ -228,6 +228,28 @@ TEST(hardware_errors_and_short_runs) {
     CHECK(!strcmp(r.text, "the TRNG gave 3 of 16 blocks in 10 ms"));
 }
 
+// The stack guard seeded without the TRNG at boot (core/stackguard.h): WARN when today's run
+// passes, and a FAIL of today's run still wins.
+TEST(stack_guard_fallback_warns) {
+    health_result_t r;
+    hwtest_trng_t t;
+    fill_random(11);
+    memset(&t, 0, sizeof(t));
+    t.blocks = HWTEST_TRNG_BLOCKS;
+    t.us = 1300;
+    hwtest_trng_stats(words, HWTEST_TRNG_WORDS, &t.stats);
+    hwtest_judge_trng(&t, &r);
+    CHECK_EQ(r.status, HEALTH_PASS);
+    t.guard_fallback = true;
+    hwtest_judge_trng(&t, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(!strcmp(r.text, "stack guard seeded without the TRNG at boot; TRNG now passes"));
+    t.blocks = 3;
+    hwtest_judge_trng(&t, &r);
+    CHECK_EQ(r.status, HEALTH_FAIL);
+    CHECK(!strcmp(r.text, "the TRNG gave 3 of 16 blocks in 1 ms"));
+}
+
 // --- clocks ----------------------------------------------------------------------------------
 
 static hwtest_clock_t clocks[5];
@@ -330,6 +352,7 @@ TEST_MAIN(
     RUN(biased_streams);
     RUN(repeating_pattern_is_left_to_the_hardware);
     RUN(hardware_errors_and_short_runs);
+    RUN(stack_guard_fallback_warns);
     RUN(clocks_judging);
     RUN(lposc_cross_check);
     RUN(flash_judging);
