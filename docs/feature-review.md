@@ -374,6 +374,9 @@ Keep one SSH session open beside the console.
      approve: put a PEM bundle of root certificates there first (see 'man tls')`
    - file there, not approved: `'tls roots approve' on the console trusts the file`
    - approved: `approved, <n> certificate(s)`, then `pinned:` and the start of its hash
+   - approved, then removed or edited: `missing: not used (no such file)` or `changed since
+     approval: not used`, then `pinned:`. The board falls back to the built-in roots. dev-1
+     has had no approval since its config reset on 2026-11-28, so these won't show there.
 2. Only if step 1 said `nothing to approve`: `tls roots approve`
    You should see: `/certs/roots.pem: no such file`, then the same `put a PEM bundle ...` line.
    Nothing is saved. Skip this step if the file is there: approving it changes the saved
