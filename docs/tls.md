@@ -7,7 +7,8 @@ from the card in `/certs/roots.pem`: a PEM bundle (text between the certificates
 CA files, is fine) or DER certificates, up to 64 KB and 32 certificates. The file is used only
 while it's exactly the file approved on the console:
 
-1. Upload it anywhere with SFTP, e.g. `put roots.pem incoming/roots.pem`.
+1. Upload it with SFTP: `mkdir incoming` (once; a new card has no `/incoming`), then
+   `put roots.pem incoming/roots.pem`.
 2. On the console: `mkdir /certs` (once), then `mv /incoming/roots.pem /certs/roots.pem`.
 3. On the console: `tls roots approve`. It lists each certificate (common name, key type, whether
    it's a CA, expiry, SHA-256 fingerprint) and checks TLS can use it; type `yes` to trust them.

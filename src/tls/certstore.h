@@ -32,6 +32,7 @@ typedef struct {
     unsigned count;             // how many it holds (when used)
     const char *why;            // what's wrong with it, when it can't be used (may be NULL)
     bool not_approved;          // no file has been approved (`tls roots approve`)
+    bool missing;               // not_approved, and there is no file (or no card) to approve
 } certstore_info_t;
 void certstore_info(certstore_info_t *info);
 
