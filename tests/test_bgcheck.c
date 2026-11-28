@@ -82,6 +82,19 @@ TEST(resets_fault_record) {
     CHECK(is("last reset: hard fault on core 0 at 0x1000409c (see uptime)"));
 }
 
+TEST(resets_stack_smash) {
+    // fault.c's record for a stack canary: cut at its first comma like a hard fault's.
+    bgcheck_resets_t in = res(RESETWHY_STACK_SMASH,
+                              "stack smashing detected on core 1, at 0x1000abcd (sp 0x20081e40)");
+    bgcheck_judge_resets(&in, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(is("last reset: stack smashing detected on core 1 (see uptime)"));
+    // A loop of them names the reason.
+    in.short_runs = 3;
+    bgcheck_judge_resets(&in, &r);
+    CHECK(is("3 short runs in a row; last reset: stack smashing"));
+}
+
 TEST(resets_loop_first) {
     bgcheck_resets_t in = res(RESETWHY_FAULT, "panic: x");
     in.short_runs = 3;
@@ -515,6 +528,7 @@ TEST_MAIN(
     RUN(resets_pass);
     RUN(resets_warn_reasons);
     RUN(resets_fault_record);
+    RUN(resets_stack_smash);
     RUN(resets_loop_first);
     RUN(resets_history_trouble);
     RUN(drift_arithmetic);

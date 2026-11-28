@@ -33,6 +33,7 @@
 #include "core/cryptoheap.h"
 #include "core/sensors.h"
 #include "core/settings.h"
+#include "core/stackguard.h"
 #include "core/stackmon.h"
 #include "core/wdog.h"
 #ifdef SOS_TEST_COMMANDS
@@ -164,6 +165,7 @@ static const chat_hooks_t chat_hooks = { chat_now, chat_stamp };
 static void log_last_reset(void) {
     switch (resetwhy()) {
     case RESETWHY_FAULT:
+    case RESETWHY_STACK_SMASH:
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "last reset: %s", resetwhy_text());
         break;
     case RESETWHY_WATCHDOG:
@@ -200,6 +202,9 @@ int main(void) {
     wdog_start();
     resetwhy_boot();                    // why the chip reset: after the fault record and the watchdog
     log_last_reset();
+    if (!stackguard_from_trng())        // seeded before main() (core/stackguard.h)
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "stack guard: the TRNG gave no bits at boot; "
+                "seeded from the ring oscillator and the timer instead");
 
     // System clock from the RTC, before anything that might want the time.
     timesync_boot();

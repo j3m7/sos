@@ -26,7 +26,8 @@ static void set(health_result_t *out, health_status_t status, const char *fmt, .
 static void last_reset(const bgcheck_resets_t *in, health_result_t *out) {
     const char *t = in->text ? in->text : resetwhy_name(in->why);
     switch (in->why) {
-    case RESETWHY_FAULT: {
+    case RESETWHY_FAULT:
+    case RESETWHY_STACK_SMASH: {
         int head = (int)strcspn(t, ",");
         set(out, HEALTH_WARN, "last reset: %.*s%s", head, t, t[head] ? " (see uptime)" : "");
         break;

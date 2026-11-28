@@ -12,14 +12,18 @@
 #include "hardware/watchdog.h"
 #include "pico/platform.h"
 
+#include "core/stackguard.h"
+
 // The record: watchdog scratch registers 0-3 (the SDK uses 4-7 for reboots).
 //   [0] magic (high 16 bits), kind, core
 //   [1] program counter (fault) or the caller of panic()
 //   [2] link register (fault) or the panic format string's address
 //   [3] CFSR (fault) or the build the string belongs to (panic)
+// A stack canary (KIND_STACK): [1] where the check failed, [2] the stack pointer then.
 #define MAGIC        0x50f70000u
 #define KIND_FAULT   1u
 #define KIND_PANIC   2u
+#define KIND_STACK   4u
 #ifdef SOS_TEST_COMMANDS
 #define KIND_TEST    3u     // fault_test_reset(): [1] the card write it fired before
 #endif
@@ -32,6 +36,7 @@
 
 static char last[128];
 static bool have_last;
+static bool last_stack;
 
 static void __attribute__((noreturn)) record_and_reset(uint32_t kind, uint32_t a, uint32_t b,
                                                        uint32_t c) {
@@ -91,6 +96,23 @@ void fault_test_reset(uint32_t write_no) {
 }
 #endif
 
+// --- stack canary (core/stackguard.h) ------------------------------------------------------------
+
+// Called, instead of returning, by a protected function whose copy of the guard was overwritten:
+// its locals, saved registers and return address can't be trusted, so nothing here goes back
+// into them. It reads two registers, writes the record and resets (record_and_reset: stores to
+// the watchdog's registers and watchdog_reboot(), the SDK's, unprotected), using a few words of
+// the same stack: SP itself is still right, the overrun went upwards from a buffer. Both cores
+// can get here; the reset is the whole chip's. No canary of its own (it would be checked against
+// the guard it is reporting).
+void __attribute__((noreturn, no_stack_protector)) __stack_chk_fail(void) {
+    uint32_t sp;
+    __asm volatile("mov %0, sp" : "=r"(sp));
+    // The return address: just after the call, in the epilogue of the function that failed.
+    uint32_t at = (uint32_t)(uintptr_t)__builtin_return_address(0) & ~1u;
+    record_and_reset(KIND_STACK, at, sp, 0);
+}
+
 // --- next boot -----------------------------------------------------------------------------------
 
 void fault_boot(void) {
@@ -104,6 +126,7 @@ void fault_boot(void) {
     uint32_t head = watchdog_hw->scratch[0];
     uint32_t a = watchdog_hw->scratch[1], b = watchdog_hw->scratch[2], c = watchdog_hw->scratch[3];
     have_last = false;
+    last_stack = false;
     if ((head & 0xffff0000u) != MAGIC)
         return;
     watchdog_hw->scratch[0] = 0;        // reported once
@@ -120,6 +143,11 @@ void fault_boot(void) {
         else
             snprintf(last, sizeof(last), "hard fault on core %u (%s, CFSR 0x%08lx)", core, what,
                      (unsigned long)c);
+    } else if (kind == KIND_STACK) {
+        // The address is in the function whose check failed: look it up in build/sos.dis.
+        snprintf(last, sizeof(last), "stack smashing detected on core %u, at 0x%08lx (sp 0x%08lx)",
+                 core, (unsigned long)a, (unsigned long)b);
+        last_stack = true;
     } else if (kind == KIND_PANIC) {
         // The message is a string in the firmware image: only readable if this is the same build.
         const char *msg = (const char *)(uintptr_t)b;
@@ -145,6 +173,10 @@ const char *fault_last(void) {
     return have_last ? last : NULL;
 }
 
+bool fault_last_stack_smash(void) {
+    return have_last && last_stack;
+}
+
 // --- testing -------------------------------------------------------------------------------------
 
 static int recurse(int n);
@@ -155,6 +187,27 @@ static int __attribute__((noinline)) recurse(int n) {
     pad[0] = (char)n;
     return recurse_p(n + 1) + pad[0];
 }
+
+#ifdef SOS_TEST_COMMANDS
+// The overrun: 64 bytes into a 16-byte buffer, through a pointer the compiler can't see the
+// origin of (it is read back from a volatile), so it can neither prove the overrun nor drop the
+// stores. The function has a local array, so -fstack-protector-strong gives it a canary, which
+// sits above buf: the write reaches it on the way to the saved registers. The check at the end
+// calls __stack_chk_fail() instead of returning to the corrupted return address. In an image
+// built without canaries (SOS_STACK_PROTECTOR=OFF) it returns there instead: a hard fault.
+static volatile unsigned smash_len = 64;
+
+static void __attribute__((noinline)) smash(void) {
+    char buf[16];
+    char *volatile p = buf;
+    for (unsigned i = 0; i < smash_len; i++)
+        p[i] = (char)0xa5;              // never the guard's zero low byte
+}
+
+void fault_test_canary(void) {
+    smash();
+}
+#endif
 
 void fault_test(const char *how) {
     if (!strcmp(how, "fault"))

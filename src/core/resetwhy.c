@@ -7,8 +7,11 @@
 
 #include <stddef.h>
 
-resetwhy_t resetwhy_decode(bool fault, uint32_t wd_reason, bool wd_timeout, uint32_t chip_reset) {
-    if (fault)
+resetwhy_t resetwhy_decode(resetwhy_record_t record, uint32_t wd_reason, bool wd_timeout,
+                           uint32_t chip_reset) {
+    if (record == RESETWHY_RECORD_STACK_SMASH)
+        return RESETWHY_STACK_SMASH;
+    if (record != RESETWHY_RECORD_NONE)
         return RESETWHY_FAULT;
     if (wd_reason)
         return wd_timeout ? RESETWHY_WATCHDOG : RESETWHY_REBOOT;
@@ -43,6 +46,7 @@ const char *resetwhy_name(resetwhy_t why) {
         [RESETWHY_FAULT] = "fault",
         [RESETWHY_GLITCH] = "glitch detector",
         [RESETWHY_DEBUGGER] = "debugger",
+        [RESETWHY_STACK_SMASH] = "stack smashing",
     };
     return (unsigned)why < RESETWHY_COUNT ? names[why] : "?";
 }

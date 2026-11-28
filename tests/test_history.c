@@ -256,6 +256,27 @@ TEST(failed_write) {
     CHECK_EQ(history_append(&store, &r), -1);
 }
 
+TEST(stack_smash_boot_record) {
+    // A boot after a stack canary's reset (core/stackguard.h) is stored and read back with its
+    // own reason, and counts as a reset not asked for in the boot loop rule.
+    reset();
+    history_rec_t r = boot(RESETWHY_STACK_SMASH, 4, 42, 1764000000u);
+    CHECK_EQ(history_append(&store, &r), 0);
+    history_rec_t got;
+    CHECK(history_get(flash, 0, &got));
+    CHECK_EQ(got.kind, HISTORY_KIND_BOOT);
+    CHECK_EQ(got.reason, RESETWHY_STACK_SMASH);
+    CHECK_EQ(got.uptime_s, 42u);
+    CHECK(!strcmp(resetwhy_name((resetwhy_t)got.reason), "stack smashing"));
+    history_rec_t b[4] = {
+        boot(RESETWHY_STACK_SMASH, 3, 5, HISTORY_NONE),
+        boot(RESETWHY_STACK_SMASH, 2, 6, HISTORY_NONE),
+        boot(RESETWHY_FAULT, 1, 7, HISTORY_NONE),
+        boot(RESETWHY_POWER_ON, 0, HISTORY_NONE, HISTORY_NONE),
+    };
+    CHECK_EQ(history_short_runs(b, 4, 180), 3);
+}
+
 TEST(boot_loop_rule) {
     history_rec_t b[5];
     // Known uptimes: three faults each under 180 s.
@@ -292,5 +313,6 @@ TEST_MAIN(
     RUN(newer_version_never_written);
     RUN(foreign_sector_erased_first);
     RUN(failed_write);
+    RUN(stack_smash_boot_record);
     RUN(boot_loop_rule);
 )
