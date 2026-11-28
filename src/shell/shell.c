@@ -1720,11 +1720,11 @@ static void cmd_uptime_history(shell_t *sh) {
             shell_printf(sh, "    -  (damaged record)\n");
             continue;
         }
-        char when[24] = "(clock not set)", up[16], cal[16];
+        char when[24] = "(clock not set)", up[16], cal[40];
         if (r.wall != HISTORY_NONE)
             timeconv_format(r.wall, when, sizeof(when));
         if (r.kind == HISTORY_KIND_RTC) {
-            timeconv_format_cal(cal, sizeof(cal), r.cal_steps);
+            timeconv_format_setup(cal, sizeof(cal), r.cal_steps, r.rtc_load);
             shell_printf(sh, "    -  %-19s  rtc set (%s)%s\n", when, cal,
                          r.confirmed ? "" : ", not taken");
         } else if (r.kind == HISTORY_KIND_BOOT) {
