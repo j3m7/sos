@@ -78,10 +78,17 @@ TEST(names) {
     CHECK(!strcmp(heap_tag_name(HEAP_NET), "ssh/tls"));
 }
 
+// The host tests build with every feature on: every tag is listed.
+TEST(all_built_in_the_full_build) {
+    for (int t = 0; t < HEAP_TAGS; t++)
+        CHECK(heap_tag_built((heap_tag_t)t));
+}
+
 TEST_MAIN(
     RUN(alloc_and_release);
     RUN(tags_are_separate);
     RUN(realloc_follows_the_size);
     RUN(strdup_counts);
     RUN(names);
+    RUN(all_built_in_the_full_build);
 )

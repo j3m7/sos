@@ -1125,6 +1125,8 @@ DESCRIPTION
     peak (ssh/tls, lua, editor, files, http, time, ping, wifi, health, zlib,
     shell, and 'other' for the rest), lwIP's own pool, and core 0's peak stack
     use. 'shell' is the SSH sessions' shells, about 2.3 KB for each login.
+    A build without a feature leaves its tags out ('version' shows the
+    features line); without editor and pager, 'editor' is named 'pipes'.
     After a Lua script has run, also how deep the last script went into core
     1's 32 KB stack.
 

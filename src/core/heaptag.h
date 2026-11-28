@@ -4,6 +4,7 @@
 #ifndef SOS_HEAPTAG_H
 #define SOS_HEAPTAG_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 // Heap use by feature, for `mem`: malloc and friends with a tag naming what the memory is for.
@@ -16,7 +17,8 @@ typedef enum {
                     // wolfCrypt's hooks don't say who asks, so its other users count here too,
                     // network or not: card encryption, sealed records, passwords, the RNG
     HEAP_LUA,       // the script's state, its source and core 1's stack
-    HEAP_EDIT,      // the editor's text
+    HEAP_EDIT,      // the editor's text, the pager's, and the shell's pipeline buffers.
+                    // Named "editor", or "pipes" in a build with neither editor nor pager
     HEAP_FILES,     // ls, cat, cp, format, sd check, sha256sum, gunzip's buffers
     HEAP_HTTP,      // http requests
     HEAP_TIME,      // NTS time sync
@@ -37,6 +39,8 @@ void heap_release(heap_tag_t tag, void *p);
 char *heap_strdup(heap_tag_t tag, const char *s);
 
 const char *heap_tag_name(heap_tag_t tag);
+bool heap_tag_built(heap_tag_t tag);        // false: its feature is left out of this build, so
+                                            // `mem` and Lua's sos.mem() don't list it
 size_t heap_tag_used(heap_tag_t tag);       // bytes held now
 size_t heap_tag_peak(heap_tag_t tag);       // the most held at once since boot
 
