@@ -271,6 +271,25 @@ returns `SD_BLOCK_DEVICE_ERROR_CRC` to its caller without reaching the driver, l
 `sd: fault: reading N sectors at S failed on purpose`. A read changes nothing on the card, so
 there is nothing to repair afterwards; FatFs reports the error to the command that read.
 
+## Test commands: a stack canary that fails
+
+The test image also has `crash canary` (#295), for seeing the stack canaries work on a board
+([how they work](security/design.md#stack-canaries)). It overruns a 16-byte buffer on the stack
+of a function built with a canary, by 48 bytes. The canary's check fails before the function
+returns, and the board resets at once. After it comes back:
+
+- the boot log has `last reset: stack smashing detected on core 0, at 0x1000.... (sp 0x2008....)`
+  as an error;
+- `uptime` says `(last reset: stack smashing)` and, on its own line, the same text as the log;
+- `uptime history` lists the boot with the reason `stack smashing`;
+- `health` shows the `resets` check as WARN: `last reset: stack smashing detected on core 0 (see
+  uptime)`.
+
+The address is just after the failed check, in the function that overran: look it up in
+`build/sos.dis` (here, `smash` in `src/core/fault.c`). An image built with
+`-DSOS_STACK_PROTECTOR=OFF` has no canaries: there the overrun returns to a corrupted return
+address and ends in a hard fault instead.
+
 ## Test commands: the RTC crystal's load
 
 `time load 7` and `time load 12.5` (console only) set the PCF8523's crystal load (CAP_SEL;

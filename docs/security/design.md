@@ -242,6 +242,87 @@ switch it off. Locking them on a secured board is to-confirm item 5.
 
 Whether and at which sensitivity to arm it in OTP is decision 5.
 
+## Stack canaries
+
+**What they are (#295).** The firmware is built with `-fstack-protector-strong`. Every function
+with a local array, or a local whose address is taken, puts a copy of a secret word (the guard,
+`__stack_chk_guard`) between its locals and its saved registers, and compares it with the guard
+before it returns. A buffer overrun that reaches the return address overwrites the copy on the
+way, the comparison fails, and the function calls `__stack_chk_fail()` instead of returning to an
+address the attacker wrote. The code that parses what comes from outside (SSH, TLS, HTTP, the
+archive tools, Lua, the shell) runs on two small stacks, so this is a last line of defence
+behind the bounds checks. It doesn't catch an overrun that stays inside a frame, or one in a
+function without an array, or writes that skip over the copy.
+
+The other stack protections don't cover this case: MSPLIM (`PICO_USE_STACK_GUARDS`) faults
+when a stack runs off its end, `-Wstack-usage=1536` and `-Wvla` limit frame sizes at build time,
+and ASan in the host tests checks the code on the host, not on the board.
+
+**What is protected.** Set per source file in `CMakeLists.txt`, not for the whole target:
+
+- protected: SOS's own sources, the copied pico-sshd, the test-command and burn-image files, and
+  the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH, SFTP,
+  certificates), Lua, zlib, the SD card driver and FatFs, lwIP, the CYW43 Wi-Fi driver and
+  TinyUSB;
+- not protected: the rest of the Pico SDK (runtime, hardware drivers, stdio), the C library, and
+  `src/core/stackguard.c`, which seeds the guard. The SDK's start-up code (`runtime_init()` and
+  the runtime initialisers) runs before the guard is seeded. A protected frame there would hold
+  the old guard and fail its check when it returned. The SDK's libraries are compiled inside the
+  `sos` target, so a target-wide flag would reach them too.
+
+`-DSOS_STACK_PROTECTOR=OFF` builds an image without canaries, for comparisons.
+
+**The guard.** newlib's own guard is a constant on bare metal: `__stack_chk_init()` has no
+entropy source and falls back to `0xff0a0000`, the same on every board and every boot.
+`src/core/stackguard.c` defines the guard itself, so newlib's version isn't linked. It seeds the
+guard in one of the SDK's runtime initialisers (priority `00510`), after the clocks are set up and
+before `main()`. It reads four 192-bit blocks of raw samples from the RP2350's TRNG, set up the
+way the `trng` health check sets it up, and folds them into 32 bits. Both cores share the guard.
+Core 1 starts later, from `main()`, so its frames only ever hold the seeded value.
+
+The guard's lowest byte is always 0 (a "terminator canary"). That byte is the first one an
+overrun from a buffer below reaches, and a string copy can't write a 0 in the middle of its data.
+A string read (a missing terminator, a `%s` on the wrong buffer) also stops there, so it can't leak
+the rest of the guard. This leaves 24 random bits: each wrong guess resets the board, and three
+resets in a row within minutes count as a boot loop in the `resets` health check.
+
+If the TRNG gives no usable blocks (it stalls, or fails its repetition test eight times), the
+guard is made from the ring oscillator's random bit and the timer instead. That guard still
+changes from boot to boot but is weaker, and the boot log says
+`stack guard: the TRNG gave no bits at boot; ...` as a warning.
+
+**When a check fails.** `__stack_chk_fail()` (in `src/core/fault.c`, with no canary of its own)
+trusts nothing in the overwritten frame. It reads the return address of its call, which points
+into the function that failed, and the stack pointer. It writes them as a fault record into the
+watchdog's scratch registers and resets the chip at once, as a hard fault does, on either core.
+The next boot reports it:
+
+- in the boot log, as an error: `last reset: stack smashing detected on core 0, at 0x1000abcd (sp
+  0x20081e40)`. Look the address up in `build/sos.dis`;
+- in `uptime`: `(last reset: stack smashing)` and the full line;
+- in `uptime history`, and in the history sector: a boot record with the reason `stack
+  smashing` (reason 9). Older firmware shows such records as `?`;
+- in `health`: the `resets` check is WARN, `last reset: stack smashing detected on core 0 (see
+  uptime)`;
+- in Lua: `sos.reset_reason()` gives `cause = "fault"`, `reason = "stack smashing"`.
+
+An image built with `-DSOS_TEST_COMMANDS=ON` has `crash canary`, which overruns a buffer on
+purpose ([development.md](../development.md#test-commands-a-stack-canary-that-fails)).
+
+**What it costs** (measured 2026-11-28, against main `8155c01`):
+
+| Image | `.text` before | after | change | functions with a canary |
+|---|---|---|---|---|
+| debug | 1,343,304 | 1,383,472 | +40,168 (+3.0%) | 1,179 |
+| release | 1,616,584 | 1,647,152 | +30,568 (+1.9%) | 868 |
+| minimal | 308,388 | 319,644 | +11,256 (+3.7%) | 311 |
+
+`.data` doesn't change, and `.bss` grows by 8 bytes (the guard and a flag). About half of the code
+growth is in SOS's own sources. Most protected frames grow by 8 bytes. A few grow more, because
+the compiler keeps protected arrays apart instead of sharing their stack slots. The largest frame
+in SOS's code stays under the 1536-byte limit: 1,488 bytes in the release image (`start_entry`
+in `src/files/tar.c`, 1,192 without canaries). Boot is about 1.3 ms longer, the time the TRNG takes.
+
 ## Other protections in the firmware
 
 - **Wrong-password count across reboots (#82).** The delay after wrong console passwords is
