@@ -14,7 +14,8 @@ DESCRIPTION
     DER certificates, up to 64 KB and 32 certificates. The file is used only
     while it is exactly the file approved on the console:
 
-      1. Upload it anywhere with SFTP, e.g. 'put roots.pem incoming/roots.pem'.
+      1. Upload it with SFTP: 'mkdir incoming' (once; a new card has no
+         /incoming), then 'put roots.pem incoming/roots.pem'.
       2. On the console: 'mkdir /certs' (once), then
          'mv /incoming/roots.pem /certs/roots.pem'.
       3. On the console: 'tls roots approve'. It lists each certificate

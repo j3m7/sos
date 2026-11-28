@@ -58,7 +58,7 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
     FIL f;
     FRESULT fr = f_open(&f, CERTSTORE_FILE, FA_READ);
     if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
-        *why = "no " CERTSTORE_FILE;
+        *why = "no such file";
         return ST_MISSING;
     }
     if (fr != FR_OK) {
@@ -88,6 +88,24 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
 static void sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
     wc_Sha256Hash(data, (word32)len, out);
 }
+
+// Whether the file is there, without reading it (for `tls roots` when none is approved).
+static bool present(const char **why) {
+    if (!sdcard_mount(NULL)) {
+        *why = "no SD card";
+        return false;
+    }
+    FILINFO fi;
+    FRESULT fr = f_stat(CERTSTORE_FILE, &fi);
+    if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
+        *why = "no such file";
+        return false;
+    }
+    return true;
+}
+
+// What to do when there is no file to approve.
+#define HOW_TO_ADD "put a PEM bundle of root certificates there first (see 'man tls')\n"
 
 // Read the file and compare it with the approved hash.
 static certs_state_t read_checked(uint8_t **buf, size_t *len, const char **why) {
@@ -275,8 +293,11 @@ static void cmd_approve(shell_t *sh) {
     uint8_t *file;
     size_t len;
     const char *why = NULL;
-    if (read_file(&file, &len, &why) != ST_OK) {
+    certs_state_t st = read_file(&file, &len, &why);
+    if (st != ST_OK) {
         shell_printf(sh, "%s: %s\n", CERTSTORE_FILE, why);
+        if (st == ST_MISSING)
+            shell_printf(sh, HOW_TO_ADD);
         return;
     }
     static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
@@ -326,6 +347,8 @@ void certstore_info(certstore_info_t *info) {
     certs_state_t st = read_checked(&file, &len, &why);
     *info = (certstore_info_t){.state = state_text[st], .used = st == ST_OK, .why = why,
                                .not_approved = st == ST_NOT_APPROVED};
+    if (st == ST_NOT_APPROVED)
+        info->missing = !present(&info->why);
     if (st == ST_OK) {
         static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
         size_t count = 0;
@@ -350,7 +373,9 @@ static void cmd_status(shell_t *sh) {
         shell_printf(sh, ", %u certificate(s)\n", info.count);
     else
         shell_printf(sh, info.why ? " (%s)\n" : "\n", info.why);
-    if (info.not_approved)
+    if (info.not_approved && info.missing)
+        shell_printf(sh, "          nothing to approve: " HOW_TO_ADD);
+    else if (info.not_approved)
         shell_printf(sh, "          'tls roots approve' on the console trusts the file\n");
     else {
         shell_printf(sh, "pinned:   ");
