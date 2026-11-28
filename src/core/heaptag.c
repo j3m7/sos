@@ -26,7 +26,11 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_NET] = "crypto",
 #endif
     [HEAP_LUA] = "lua",
+#if SOS_HAVE_EDITOR || SOS_HAVE_PAGER
     [HEAP_EDIT] = "editor",
+#else
+    [HEAP_EDIT] = "pipes",                  // only the shell's pipelines are left
+#endif
     [HEAP_FILES] = "files",
     [HEAP_HTTP] = "http",
     [HEAP_TIME] = "time",
@@ -34,6 +38,20 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_WIFI] = "wifi",
     [HEAP_HEALTH] = "health",
     [HEAP_ZLIB] = "zlib",
+};
+
+// The tags whose only users are a feature's own files (CMakeLists.txt, SOS_SOURCES_<NAME>).
+static const bool built[HEAP_TAGS] = {
+    [HEAP_NET] = true,
+    [HEAP_LUA] = SOS_HAVE_LUA,
+    [HEAP_EDIT] = true,
+    [HEAP_FILES] = true,
+    [HEAP_HTTP] = SOS_HAVE_HTTP,
+    [HEAP_TIME] = SOS_HAVE_NTS,
+    [HEAP_PING] = SOS_HAVE_NET,
+    [HEAP_WIFI] = SOS_HAVE_NET,
+    [HEAP_HEALTH] = true,
+    [HEAP_ZLIB] = SOS_HAVE_ARCHIVE,
 };
 
 static void grew(heap_tag_t tag, size_t n) {
@@ -95,6 +113,10 @@ char *heap_strdup(heap_tag_t tag, const char *s) {
 
 const char *heap_tag_name(heap_tag_t tag) {
     return names[tag];
+}
+
+bool heap_tag_built(heap_tag_t tag) {
+    return built[tag];
 }
 
 size_t heap_tag_used(heap_tag_t tag) {
