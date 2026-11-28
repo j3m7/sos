@@ -622,6 +622,157 @@ def tar():
     write("tar", "name-pax", bytes([0]) + "caf\u00e9/".encode() * 20 + "\u00e9".encode() * 60)
 
 
+# --- hostrec: [selector] then the host key's flash page (fuzz_hostrec.c: selector bits) -------
+
+def hostrec_page(version, key, check=None, sealed=False):
+    head = struct.pack("<III", 0x4b534f53, version, len(key))
+    if sealed:
+        body = bytes([0x5a]) * 12 + key + bytes([0xa5]) * 16
+    else:
+        h = 2166136261
+        for b in key:
+            h = ((h ^ b) * 16777619) & 0xffffffff
+        body = struct.pack("<I", h if check is None else check) + key
+    page = head + body
+    return page + b"\xff" * (256 - len(page))
+
+
+def hostrec():
+    der = bytes(range(0x30, 0x30 + 83))         # the length of an Ed25519 private key's DER
+    write("hostrec", "plain", bytes([0]) + hostrec_page(1, der))
+    write("hostrec", "plain-refused", bytes([0x40]) + hostrec_page(1, der))
+    write("hostrec", "plain-longest", bytes([0]) + hostrec_page(1, bytes(240)))
+    write("hostrec", "plain-bad-check", bytes([0]) + hostrec_page(1, der, check=1))
+    write("hostrec", "sealed", bytes([0x20]) + hostrec_page(3, der, sealed=True))
+    write("hostrec", "sealed-wrong-key", bytes([0]) + hostrec_page(3, der, sealed=True))
+    write("hostrec", "sealed-old", bytes([0x20]) + hostrec_page(2, der, sealed=True))
+    write("hostrec", "sealed-no-sealer", bytes([0xa0]) + hostrec_page(3, der, sealed=True))
+    write("hostrec", "sealed-longest", bytes([0x20]) + hostrec_page(3, bytes(216), sealed=True))
+    write("hostrec", "too-long", bytes([0x20]) + struct.pack("<III", 0x4b534f53, 3, 217) +
+          b"\0" * 244)
+    write("hostrec", "erased", bytes([0]) + b"\xff" * 256)
+
+
+# --- sftp_fs: operations (fuzz_sftp_fs.c LLVMFuzzerTestOneInput) ------------------------------
+
+FA_READ, FA_WRITE, FA_CREAT, FA_TRUNC, FA_APPEND = 0x01, 0x02, 0x14, 0x08, 0x30
+
+
+def sp(path):
+    return bytes([len(path)]) + path
+
+
+def s_open(path, flags, wait=0):
+    return bytes([wait << 4 | 0, flags & 0xff, (flags >> 1) & 0x80]) + sp(path)
+
+
+def s_len(n):
+    return bytes([2, n]) if 0 <= n < 256 else bytes([0, -n - 1]) if n < 0 else bytes([1, n // 8])
+
+
+def s_ofs(at):
+    if at % 5 == 0 and at // 5 < 0x80:
+        return bytes([at // 5])
+    return bytes([0x80]) + struct.pack(">II", at & 0xffffffff, at >> 32)
+
+
+def s_read(fd, n, at=0, wait=0):
+    return bytes([wait << 4 | 1, fd + 2]) + s_len(n) + s_ofs(at)
+
+
+def s_write(fd, data, at=0, wait=0, fail=False):
+    op = wait << 4 | 2 | (0x88 if fail else 0)
+    return bytes([op, fd + 2]) + s_len(len(data)) + s_ofs(at) + data
+
+
+def s_close(fd):
+    return bytes([3, fd + 2])
+
+
+def s_path_op(op, path):
+    return bytes([{"remove": 4, "mkdir": 6, "rmdir": 7}[op]]) + sp(path)
+
+
+def s_rename(a, b):
+    return bytes([5]) + sp(a) + sp(b)
+
+
+def sftp_fs():
+    write("sftp_fs", "upload", s_open(b"/up.txt", FA_WRITE | FA_CREAT | FA_TRUNC) +
+          s_write(0, b"hello", 0) + s_write(0, b", world", 5, wait=8) + s_close(0) +
+          s_open(b"/up.txt", FA_READ) + s_read(0, 64) + s_read(0, 5, 7) + s_close(0) +
+          s_rename(b"/up.txt", b"/done.txt") + s_path_op("remove", b"/done.txt"))
+    write("sftp_fs", "append", s_open(b"/log.txt", FA_WRITE | FA_CREAT) + s_write(0, b"a") +
+          s_close(0) + s_open(b"/log.txt", FA_WRITE | FA_APPEND) + s_write(0, b"b", 1) +
+          s_write(0, b"c", 2, wait=15, fail=True) + s_close(0))
+    protected = [b"/certs/x", b"/CERTS./y", b"0:/certs/z", b"\\var\\log\\a", b"/var",
+                 b"/var/log", b"/a/../certs/b", b"certs/c", b"/var /LOG. /d", b"/certs\x01e",
+                 b"1:/certs/f", b"/./var/./log/g"]
+    write("sftp_fs", "protected", b"".join(
+        s_open(p, FA_WRITE | FA_CREAT) + s_path_op("remove", p) + s_path_op("mkdir", p) +
+        s_path_op("rmdir", p) + s_rename(b"/ok", p) + s_rename(p, b"/ok") for p in protected) +
+        s_open(b"/certs/read-only", FA_READ))
+    write("sftp_fs", "offsets", s_open(b"/f", FA_READ | FA_WRITE | FA_CREAT) +
+          s_write(0, b"x", 1 << 32) + s_write(0, b"y", 511) + s_write(0, b"z" * 8, 508) +
+          s_read(0, -1) + s_read(0, 255, 0xffffffff) + s_read(0, 2040, 0) +
+          s_write(0, b"", 0) + s_close(0))
+    write("sftp_fs", "handles", b"".join(s_open(b"/h%d" % i, FA_WRITE | FA_CREAT)
+                                         for i in range(9)) +
+          s_read(-2, 1) + s_read(9, 1) + s_close(9) + s_close(-1) + s_close(3) + s_close(3) +
+          s_write(3, b"gone") + s_open(b"/again", FA_READ | FA_WRITE | FA_CREAT))
+    write("sftp_fs", "no-mode", s_open(b"/x", 0) + s_open(b"/x", FA_CREAT) +
+          s_open(b"/missing", FA_READ))
+
+
+# --- sshd_auth: the trusted keys, then steps (fuzz_sshd_auth.c LLVMFuzzerTestOneInput) --------
+
+def ssh_blob(type_, body):
+    return struct.pack(">I", len(type_)) + type_ + body
+
+
+ED_KEY = ssh_blob(b"ssh-ed25519", struct.pack(">I", 32) + bytes(range(0x40, 0x60)))
+EC_KEY = ssh_blob(b"ecdsa-sha2-nistp256", struct.pack(">I", 8) + b"nistp256" +
+                  struct.pack(">I", 65) + b"\x04" + bytes(range(64)))
+
+
+def a_keys(*keys):
+    out = bytes([len(keys)])
+    for blob, comment in keys:
+        out += bytes([len(blob) - 1]) + blob + bytes([len(comment)]) + comment
+    return out
+
+
+def a_step(step, login, key):
+    return bytes([step, len(login)]) + login + key
+
+
+def a_trusted(index, edit=0):
+    return bytes([0x80 | index, edit])
+
+
+def a_key(blob):
+    return bytes([len(blob)]) + blob
+
+
+def sshd_auth():
+    keys = a_keys((ED_KEY, b"laptop"), (EC_KEY, b"phone"))
+    write("sshd_auth", "logins", keys +
+          a_step(0, b"user", a_trusted(0)) +                    # accepted
+          a_step(0, b"user", a_trusted(1, 0x41)) +              # one byte off
+          a_step(0, b"user", a_trusted(0, 0x83)) +              # cut short
+          a_step(0x40, b"user", a_trusted(0)) +                 # no key
+          a_step(0x88, b"user", a_trusted(0)) +                 # a password request
+          a_step(1, b"user", a_trusted(0)) +                    # login in slot 1
+          a_step(4, b"\x1b[2Jevil\x07\x7f\xff", a_trusted(1)) +   # slot 2, a hostile name
+          a_step(0x41, b"sftp", a_trusted(0)) +                 # an SFTP session
+          a_step(2, b"", a_trusted(1)) + a_step(2, b"", a_key(b"")))
+    write("sshd_auth", "no-keys", a_keys() + a_step(0, b"root", a_key(ED_KEY)) +
+          a_step(1, b"root", a_key(ED_KEY)) + a_step(2, b"", a_key(ED_KEY)))
+    write("sshd_auth", "long", a_keys((bytes(128), b"c" * 40)) +
+          a_step(0, b"n" * 63, a_key(bytes(128))) + a_step(13, b"n" * 63, a_key(bytes(128))) +
+          a_step(1, b"m" * 40, a_key(bytes(143))) + a_step(0x81, b"x", a_trusted(0)))
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
-          tzrule, sums, gz, tar):
+          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth):
     f()

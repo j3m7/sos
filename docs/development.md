@@ -368,6 +368,17 @@ each input is decoded in one piece and in pieces, which must agree) and `tar` (w
 `tar xf` read, the same way; every name the extraction rules accept must stay under the target
 directory).
 
+Three targets cover what an SSH client sends (issue #296). `sshd_auth`: the login name and the
+keys a client offers, through the authentication callback `src/ssh/sshd.c` gives the server,
+then a login's session as `ssh`, `who` and chat show it. The target includes `sshd.c` behind
+stand-ins for pico-sshd's functions, lwIP and wolfSSH's header (`tests/stubs/sshd/`). It must
+accept exactly the trusted keys, byte for byte. `sftp_fs`: what a logged-in SFTP client asks
+of the card (paths, open flags, handles, offsets, lengths), over a card in memory. Nothing that
+changes the card may reach FatFs with a protected path. The target checks that with its own
+model of how FatFs reads a path, written apart from `src/files/path.c`. `hostrec`: the host
+key's record in flash, with a stand-in sealer. wolfSSH itself (the packet layer and
+`wolfsftp.c`) and pico-sshd's `server.c` aren't fuzzed yet; that's the rest of #296.
+
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```
