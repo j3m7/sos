@@ -215,7 +215,8 @@ static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
     return &g->st;
 }
 
-static const pipe_filter_t grep_filter = {"grep", grep_open, grep_write, grep_end, stage_free, NULL};
+static const pipe_filter_t grep_filter = {"grep", grep_open, grep_write, grep_end, stage_free,
+                                         NULL};
 
 // --- head [<n>] ------------------------------------------------------------------------------
 
@@ -251,7 +252,8 @@ static pipe_stage_t *head_open(shell_t *sh, int argc, char **argv) {
     return h ? &h->st : NULL;
 }
 
-static const pipe_filter_t head_filter = {"head", head_open, head_write, end_nothing, stage_free, NULL};
+static const pipe_filter_t head_filter = {"head", head_open, head_write, end_nothing, stage_free,
+                                         NULL};
 
 // --- tail [<n>] ------------------------------------------------------------------------------
 
@@ -321,7 +323,8 @@ static pipe_stage_t *tail_open(shell_t *sh, int argc, char **argv) {
     return t ? &t->st : NULL;
 }
 
-static const pipe_filter_t tail_filter = {"tail", tail_open, tail_write, tail_end, stage_free, NULL};
+static const pipe_filter_t tail_filter = {"tail", tail_open, tail_write, tail_end, stage_free,
+                                         NULL};
 
 // --- wc --------------------------------------------------------------------------------------
 
