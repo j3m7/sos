@@ -844,7 +844,20 @@ if (TARGET wolfssh_host)
     sos_fuzz_use(sshd_tcp INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src/ssh/pico-sshd/include
         ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host LINK wolfssh_host)
-    set(sshd_tcp_targets replay_sshd_tcp)
+    # The recorder of OpenSSH sessions through server.c (tests/fuzz/record-sshd.sh), and the
+    # check that its seeds (seed-rec-*) still get as far as their names say.
+    add_executable(sshd_tcp_record fuzz/fuzz_sshd_tcp.c ${SOS_ROOT}/src/ssh/pico-sshd/server.c
+        ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/listdir.c
+        ${WOLFSSH_HOST_SFTP_SRC})
+    target_include_directories(sshd_tcp_record BEFORE PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src/ssh/pico-sshd/include ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host ${SOS_ROOT}/src)
+    target_compile_definitions(sshd_tcp_record PRIVATE SSHD_TCP_RECORD)
+    target_link_libraries(sshd_tcp_record PRIVATE wolfssh_host)
+    add_test(NAME sshd_tcp_seeds COMMAND sshd_tcp_record --check
+        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sshd_tcp)
+    set(sshd_tcp_targets replay_sshd_tcp sshd_tcp_record)
     if (SOS_FUZZ)
         list(APPEND sshd_tcp_targets fuzz_sshd_tcp)
     endif()
