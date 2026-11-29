@@ -457,10 +457,26 @@ Keep one SSH session open beside the console.
    (`-> https://...`).
 9. `fetch https://example.com/ /review/ex.html`
    You should see: fails at the handshake and names the issuer it couldn't verify (not one of
-   the two roots), unless dev-1 has an approved `/certs/roots.pem` that covers it.
+   the two roots), then `fetch: to trust its root, run 'tls roots add example.com' on the
+   console (man tls)`, unless dev-1 has an approved `/certs/roots.pem` that covers it.
+10. **[console]** `tls roots add letsencrypt.org`
+   You should see: `connecting to letsencrypt.org:443`, then `letsencrypt.org already verifies
+   with the roots this board trusts`. Nothing is added.
+11. **[console]** `tls roots add github.com`
+   You should see: the certificates github.com sent, then that the highest one is issued by
+   `USERTrust ECC Certification Authority` but names no URL, and `nothing added`.
+12. **[console]** `tls roots add www.python.org`
+   You should see: the two certificates sent, `fetching GlobalSign from http://...`, `got
+   GlobalSign`, `checking that www.python.org verifies with GlobalSign`, then the root's key,
+   expiry and SHA-256 and the question. Type `no` (or press Enter).
+   You should see: `not added`. `tls roots` shows the file as before.
+13. **[console]** `tls roots add example.com:99999`
+   You should see: refused: not a host name with an optional :port. Then `tls roots add
+   www.python.org`, and Ctrl-C while it's connecting: `stopped; nothing added`.
 
-Not covered: approving a new `/certs/roots.pem` (`tls roots approve`). It changes the saved
-configuration; follow [docs/tls.md](tls.md#trusted-root-certificates) if you want to review it.
+Not covered: answering `yes` to `tls roots add`, and approving a bundle with `tls roots
+approve`. Both change the saved configuration; follow [docs/tls.md](tls.md#trusted-root-certificates)
+if you want to review them, and `tls roots forget` afterwards if you don't want to keep them.
 
 ## 15. Lua
 

@@ -251,3 +251,23 @@ Phase 1 is useful alone. Phases 2 and 3 are what retire the copies.
   covers the penalty.
 - Phase 1 is host-only and merges on review. If it finds a bug in server.c, the fix gets its own
   PR and board run, as #311 did.
+
+## 9. As built (phase 1)
+
+Phase 1 is `tests/fuzz/fake_lwip.c`, `tests/fuzz/fuzz_sshd_tcp.c`, the headers in
+`tests/stubs/lwip_fake/` and 16 seeds from `seeds.py`. Where it differs from the sections above:
+
+- **Release (§3.4 check 5)** closes and ACKs every connection the fake knows, not only the ones
+  the script still has a handle to. A script that connects twice on one handle leaves the first
+  connection open on the client side, and its slot is rightly held until it closes. The step
+  ends as soon as every slot and pcb is free; 70 seconds of fake time cover the longest timeout
+  (30 s login grace).
+- **Logged-in start (§3.3)** also sets a user name, as user auth would. wolfSSH refuses an empty
+  name, so a real login always has one, and `server.c` copies it with `strncpy()`.
+- **The window (§2)** closes as data arrives, before the recv callback runs. The busy-refusal
+  callback reopens it from inside.
+- **Speed:** about 100 inputs a second, not several hundred (§6). Most of each input is setting
+  up and taking down a server and its wolfSSH context.
+- `memcard.c` leaves out its `time_us_64()` when built with `MEMCARD_NO_TIME`, since the fake
+  keeps the clock.
+

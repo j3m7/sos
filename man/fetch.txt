@@ -65,8 +65,8 @@ DESCRIPTION
     built-in roots (ISRG Root X1, which covers Let's Encrypt sites, and
     SSL.com's ECC root) or to one in the approved /certs/roots.pem. Many
     download hosts chain to other roots: the request then fails at the
-    handshake, and fetch names the issuer it couldn't verify. Add that root
-    to /certs/roots.pem and run 'tls roots approve' on the console ('man tls').
+    handshake, and fetch names the issuer it couldn't verify. 'tls roots add
+    <host>' on the console finds that root and adds it ('man tls').
 
     Writes follow the same rules as 'cp': /certs and /var/log only from the
     console, the file is synced about once a second, and the card can't be

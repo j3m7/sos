@@ -9,7 +9,8 @@
 
 #include "tls/certstore.h"
 
-// `tls roots [approve | forget]`: extra TLS roots from the SD card (src/tls/certstore.c).
+// `tls roots [approve | forget | add ...]`: extra TLS roots from the SD card
+// (src/tls/certstore.c, src/tls/certadd.c).
 void tls_command(shell_t *sh, char *args) {
     if (args && !strncmp(args, "roots", 5) && (args[5] == ' ' || !args[5])) {
         char *rest = args + 5;
@@ -17,7 +18,7 @@ void tls_command(shell_t *sh, char *args) {
             rest++;
         certstore_command(sh, *rest ? rest : NULL);
     } else {
-        shell_printf(sh, "usage: tls roots [approve | forget]\n");
+        shell_printf(sh, "usage: tls roots [approve | forget | add <host>[:port] [<root-url>]]\n");
     }
 }
 
@@ -26,6 +27,9 @@ void tls_command(shell_t *sh, char *args) {
 #define W(name) {name, NULL, 0}
 const shell_word_t tls_words[] = {
     {"roots", (const shell_word_t[]){{"approve", NULL, SHELL_ADMIN}, {"forget", NULL, SHELL_ADMIN},
+#if SOS_HAVE_HTTP
+                                     {"add", NULL, SHELL_ADMIN},
+#endif
                                      END}, 0},
     END};
 #undef W

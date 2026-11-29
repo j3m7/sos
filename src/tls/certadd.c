@@ -1,0 +1,621 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// `tls roots add`: see certadd.h and docs/design/tls-roots-add.md.
+//
+// A shell job in three phases, each polled a step at a time:
+//   capture: a TLS connection to the host with the roots trusted now, keeping the chain it sends
+//            (tls_open_ex()'s chain callback); it must fail for want of a trusted root (§4.1);
+//   fetch:   from the highest certificate sent, up through issuer certificates (the AIA caIssuers
+//            URL, or <root-url> for the first one), each checked as a link (certcheck_link()),
+//            until a self-signed root (§4.2);
+//   prove:   a second connection with that root added for it alone must verify fully (§4.3).
+// Then the root is shown and the job ends with a question (§4.4). Only 'yes' writes: the file is
+// read and checked against its approval again, the root appended from that buffer, written to
+// roots.pem.part, put in place and its hash pinned (§4.5).
+//
+// Nothing here makes anything trusted: the person at the console compares the fingerprint with
+// a source of their own before 'yes' (§5.1).
+
+#include "tls/certadd.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/hash.h>
+#include <wolfssl/wolfcrypt/sha256.h>
+
+#include "ff.h"
+
+#include "core/heaptag.h"
+#include "core/log.h"
+#include "files/files.h"
+#include "net/http.h"
+#include "time/timeconv.h"
+#include "time/timesync.h"
+#include "tls/certbundle.h"
+#include "tls/certchain.h"
+#include "tls/certcheck.h"
+#include "tls/certstore.h"
+#include "tls/tls.h"
+
+#define CMD "tls roots add"
+#define CHAIN_MAX_CERTS 6               // certificates kept from what the server sends
+#define CHAIN_MAX_BYTES (16 * 1024)     // ... and their bytes together
+#define CERT_MAX 4096                   // one fetched certificate (and the walk's current one)
+#define FETCHES_MAX 3                   // issuer certificates fetched
+#define FETCH_TIMEOUT_MS 10000
+#define TLS_TIMEOUT_MS 30000            // DNS, connect and handshake, per connection
+#define REDIRECTS_MAX 5
+#define HOST_MAX 63                     // as tls.c's TLS_HOST_MAX
+#define NTS_KE_PORT 4460                // NTS-KE servers need the ALPN below (RFC 8915)
+#define NTS_KE_ALPN "ntske/1"
+#define YEAR_S (365LL * 24 * 3600)
+#define PART_FILE CERTSTORE_FILE ".part"
+#define OLD_FILE CERTSTORE_FILE ".old"
+
+typedef enum {
+    P_CAPTURE,
+    P_FETCH,
+    P_PROVE,
+} add_phase_t;
+
+typedef struct {
+    add_phase_t phase;
+    char host[HOST_MAX + 1];
+    uint16_t port;
+    const char *alpn;               // NULL or NTS_KE_ALPN
+    char root_url[CERTCHECK_URL_MAX + 1];  // "" if not given
+    tls_conn_t *conn;
+    http_req_t *req;
+
+    // The chain as the server sent it: chain[0] is its own certificate.
+    uint8_t chain[CHAIN_MAX_BYTES];
+    size_t chain_off[CHAIN_MAX_CERTS], chain_len[CHAIN_MAX_CERTS];
+    unsigned chain_n;
+    bool chain_seen, chain_too_long;
+
+    // The walk: the certificate it's at (a copy), the fetches made, and whether any came over
+    // plain http.
+    uint8_t cur[CERT_MAX];
+    size_t cur_len;
+    certcheck_info_t cur_info;
+    unsigned fetches;
+    bool plain;
+    char url[CERTCHECK_URL_MAX + 1];    // the fetch running
+    uint8_t body[CERT_MAX + 1];
+    size_t body_len;
+    uint8_t der[CERT_MAX + 1];          // the fetched certificate, parsed
+} add_job_t;
+
+// The root waiting for 'yes' (one question at a time: the console's). Static, so a question
+// dropped without an answer (the session ended, Ctrl-C) is freed by the next `add`.
+typedef struct {
+    uint8_t der[CERT_MAX];
+    size_t len;
+    char cn[CERTCHECK_NAME_MAX + 1];
+    char host[HOST_MAX + 1];
+} add_pending_t;
+static add_pending_t *pending;
+
+static void drop_pending(void) {
+    heap_release(HEAP_NET, pending);
+    pending = NULL;
+}
+
+// --- output helpers ------------------------------------------------------------------------------
+
+static void print_hex(shell_t *sh, const uint8_t *b, size_t n, bool colons) {
+    for (size_t i = 0; i < n; i++)
+        shell_printf(sh, colons && i ? ":%02X" : "%02X", b[i]);
+}
+
+static void print_date(shell_t *sh, int64_t t) {
+    char buf[24];
+    timeconv_format(t, buf, sizeof(buf));
+    buf[10] = '\0';                             // the date only
+    shell_printf(sh, "%s", buf);
+}
+
+static const char *cn_or(const char *cn) {
+    return cn[0] ? cn : "(no common name)";
+}
+
+static int64_t now_s(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (int64_t)tv.tv_sec;
+}
+
+// --- the job's end -------------------------------------------------------------------------------
+
+static bool finish(add_job_t *j) {
+    tls_close(j->conn);
+    http_close(j->req);
+    heap_release(HEAP_NET, j);
+    return false;
+}
+
+static bool fail(shell_t *sh, add_job_t *j, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static bool fail(shell_t *sh, add_job_t *j, const char *fmt, ...) {
+    char msg[320];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    shell_printf(sh, CMD ": %s\n", msg);
+    shell_printf(sh, CMD ": nothing added\n");
+    return finish(j);
+}
+
+// --- capture (§4.1) ------------------------------------------------------------------------------
+
+static void on_chain(void *arg, unsigned i, unsigned count, const uint8_t *der, size_t len) {
+    add_job_t *j = arg;
+    j->chain_seen = true;
+    if (count > CHAIN_MAX_CERTS || i >= CHAIN_MAX_CERTS) {
+        j->chain_too_long = true;
+        return;
+    }
+    size_t off = i ? j->chain_off[i - 1] + j->chain_len[i - 1] : 0;
+    if (i != j->chain_n || len > CHAIN_MAX_BYTES - off) {
+        j->chain_too_long = true;
+        return;
+    }
+    memcpy(j->chain + off, der, len);
+    j->chain_off[i] = off;
+    j->chain_len[i] = len;
+    j->chain_n = i + 1;
+}
+
+static bool open_conn(shell_t *sh, add_job_t *j, const uint8_t *extra, size_t extra_len) {
+    tls_opts_t o = {
+        .alpn = j->alpn,
+        .extra_root = extra,
+        .extra_root_len = extra_len,
+        .chain_fn = extra ? NULL : on_chain,
+        .chain_arg = j,
+    };
+    j->conn = tls_open_ex(j->host, j->port, &o, TLS_TIMEOUT_MS, TLS_USER);
+    if (!j->conn) {
+        shell_printf(sh, CMD ": out of memory\n");
+        return false;
+    }
+    return true;
+}
+
+static void show_sent(shell_t *sh, add_job_t *j) {
+    shell_printf(sh, "%s sent %u certificate(s):\n", j->host, j->chain_n);
+    for (unsigned i = 0; i < j->chain_n; i++) {
+        certcheck_info_t ci;
+        const char *why;
+        if (certcheck_info(j->chain + j->chain_off[i], j->chain_len[i], &ci, &why))
+            shell_printf(sh, "  %u. %s, issued by %s\n", i + 1, cn_or(ci.subject_cn),
+                         cn_or(ci.issuer_cn));
+        else
+            shell_printf(sh, "  %u. (%s)\n", i + 1, why);
+    }
+}
+
+// Make the certificate at (der, len) the walk's current one.
+static bool set_cur(add_job_t *j, const uint8_t *der, size_t len, const char **why) {
+    if (len > sizeof(j->cur)) {
+        *why = "a certificate larger than 4 KB";
+        return false;
+    }
+    memcpy(j->cur, der, len);
+    j->cur_len = len;
+    return certcheck_info(j->cur, j->cur_len, &j->cur_info, why);
+}
+
+static bool walk(shell_t *sh, add_job_t *j);
+
+static bool capture_step(shell_t *sh, add_job_t *j) {
+    tls_state_t st = tls_poll(j->conn);
+    if (st == TLS_RESOLVING || st == TLS_CONNECTING || st == TLS_HANDSHAKE)
+        return true;
+    if (st != TLS_FAILED) {                     // it verifies with what's trusted now
+        const tls_stats_t *ts = tls_stats(j->conn);
+        shell_printf(sh, CMD ": %s already verifies with the roots this board trusts", j->host);
+        if (ts->cert_known && ts->cert_issuer[0]) {
+            char issuer[sizeof(ts->cert_issuer)];   // the server's text: printable ASCII only
+            size_t k = 0;
+            for (; ts->cert_issuer[k] && k < sizeof(issuer) - 1; k++) {
+                unsigned char c = (unsigned char)ts->cert_issuer[k];
+                issuer[k] = c >= 0x20 && c <= 0x7e ? (char)c : '?';
+            }
+            issuer[k] = '\0';
+            shell_printf(sh, " (its certificate is from %s)", issuer);
+        }
+        shell_printf(sh, "\n");
+        return finish(j);
+    }
+    char err[96];
+    snprintf(err, sizeof(err), "%s", tls_error(j->conn));
+    bool untrusted = tls_stats(j->conn)->untrusted;
+    tls_close(j->conn);
+    j->conn = NULL;
+    if (j->chain_too_long)
+        return fail(sh, j, "%s sent more than %d certificates or %d KB", j->host,
+                    CHAIN_MAX_CERTS, CHAIN_MAX_BYTES / 1024);
+    if (!j->chain_seen || j->chain_n == 0 || j->chain_n > CHAIN_MAX_CERTS)
+        return fail(sh, j, "%s:%u: %s; no certificate received", j->host, j->port, err);
+    if (!untrusted)
+        return fail(sh, j, "%s: %s; adding a root wouldn't change that", j->host, err);
+    unsigned top = j->chain_n - 1;              // checked above: 1..CHAIN_MAX_CERTS certificates
+    show_sent(sh, j);
+    const char *why;
+    if (!set_cur(j, j->chain + j->chain_off[top], j->chain_len[top], &why))
+        return fail(sh, j, "the highest certificate sent: %s", why);
+    return walk(sh, j);
+}
+
+// --- prove (§4.3) and ask (§4.4) -----------------------------------------------------------------
+
+static void on_answer(shell_t *sh, char *answer, void *arg);
+
+static bool prove_step(shell_t *sh, add_job_t *j) {
+    tls_state_t st = tls_poll(j->conn);
+    if (st == TLS_RESOLVING || st == TLS_CONNECTING || st == TLS_HANDSHAKE)
+        return true;
+    if (st == TLS_FAILED)
+        return fail(sh, j, "%s doesn't verify with %s: %s", j->host, cn_or(j->cur_info.subject_cn),
+                    tls_error(j->conn));
+    tls_close(j->conn);
+    j->conn = NULL;
+
+    const certcheck_info_t *ci = &j->cur_info;
+    shell_printf(sh, "\nRoot: %s\n", cn_or(ci->subject_cn));
+    shell_printf(sh, "  %s", ci->key_type);
+    if (ci->key_bits)
+        shell_printf(sh, " %u", ci->key_bits);
+    shell_printf(sh, ", CA, self-signed, valid until ");
+    print_date(sh, ci->not_after);
+    shell_printf(sh, "\n  SHA-256 ");
+    print_hex(sh, ci->sha256, sizeof(ci->sha256), true);
+    shell_printf(sh, "\n  %s verifies with it (checked by a second connection)\n", j->host);
+    if (ci->not_after - now_s() < YEAR_S)
+        shell_printf(sh, "  warning: it expires within a year\n");
+    if (j->plain)
+        shell_printf(sh, "  note: fetched over plain http; the signature checks above are what "
+                         "make that safe\n");
+    shell_printf(sh, "Compare the fingerprint with a source you trust, for example "
+                     "tools/root-lookup.sh ");
+    print_hex(sh, ci->sha256, 4, false);
+    shell_printf(sh, " on your computer.\n");
+
+    drop_pending();
+    pending = heap_alloc(HEAP_NET, sizeof(*pending));
+    if (!pending)
+        return fail(sh, j, "out of memory");
+    memcpy(pending->der, j->cur, j->cur_len);
+    pending->len = j->cur_len;
+    memcpy(pending->cn, ci->subject_cn, sizeof(pending->cn));
+    memcpy(pending->host, j->host, sizeof(pending->host));
+    // What was typed while the job ran must not answer: the fingerprint hasn't been read yet.
+    memset(sh->ahead, 0, sizeof(sh->ahead));
+    sh->ahead_len = 0;
+    shell_ask(sh, "Add it to " CERTSTORE_FILE " and trust the file? Type 'yes': ", false,
+              on_answer, pending);
+    return finish(j);
+}
+
+static bool start_prove(shell_t *sh, add_job_t *j) {
+    shell_printf(sh, "checking that %s verifies with %s\n", j->host, cn_or(j->cur_info.subject_cn));
+    if (!open_conn(sh, j, j->cur, j->cur_len))
+        return finish(j);
+    j->phase = P_PROVE;
+    return true;
+}
+
+// --- fetch (§4.2) --------------------------------------------------------------------------------
+
+// The walk is at j->cur: a self-signed root ends it; otherwise fetch its issuer.
+static bool walk(shell_t *sh, add_job_t *j) {
+    const certcheck_info_t *ci = &j->cur_info;
+    if (ci->self_signed) {
+        // A root the server sent itself gets no trust for it: it must issue what's below it.
+        if (j->fetches == 0 && j->chain_n > 1) {
+            const char *why;
+            unsigned below = j->chain_n - 2;
+            if (!certcheck_link(j->cur, j->cur_len, j->chain + j->chain_off[below],
+                                j->chain_len[below], &why))
+                return fail(sh, j, "the root %s sent doesn't issue the certificate below it: %s",
+                            j->host, why);
+        }
+        return start_prove(sh, j);
+    }
+    if (j->fetches == FETCHES_MAX)
+        return fail(sh, j, "no self-signed root after %d downloads", FETCHES_MAX);
+    const char *url = j->fetches == 0 && j->root_url[0] ? j->root_url : ci->aia_url;
+    if (!url[0])
+        return fail(sh, j, "%s is issued by %s but names no URL to fetch it from%s: find that "
+                    "root and run '" CMD " %s <url>'", cn_or(ci->subject_cn), cn_or(ci->issuer_cn),
+                    ci->aia_skipped ? " that can be used" : "", j->host);
+    snprintf(j->url, sizeof(j->url), "%s", url);
+    shell_printf(sh, "fetching %s from %s\n", cn_or(ci->issuer_cn), j->url);
+    http_opts_t o = {
+        .method = "GET",
+        .url = j->url,
+        .timeout_ms = FETCH_TIMEOUT_MS,
+        .max_redirects = REDIRECTS_MAX,
+        .allow_plain = true,
+    };
+    const char *err;
+    j->req = http_start(&o, &err);
+    if (!j->req)
+        return fail(sh, j, "%s: %s", j->url, err);
+    j->body_len = 0;
+    j->phase = P_FETCH;
+    return true;
+}
+
+// The body is in: one certificate, DER or PEM, that issues j->cur.
+static bool fetched(shell_t *sh, add_job_t *j) {
+    j->plain |= http_plain(j->req);
+    http_close(j->req);
+    j->req = NULL;
+    certbundle_cert_t certs[2];
+    const char *why = NULL;
+    size_t n = certbundle_parse(j->body, j->body_len, j->der, sizeof(j->der), certs, 2, &why);
+    if (n != 1)
+        return fail(sh, j, "%s: not one certificate (%s)", j->url,
+                    n ? "more than one" : why ? why : "?");
+    certcheck_info_t fi;
+    if (!certcheck_info(j->der + certs[0].off, certs[0].len, &fi, &why))
+        return fail(sh, j, "%s: %s (a PKCS#7 bundle isn't supported)", j->url, why);
+    if (!certcheck_link(j->der + certs[0].off, certs[0].len, j->cur, j->cur_len, &why))
+        return fail(sh, j, "%s: %s doesn't issue %s: %s", j->url, cn_or(fi.subject_cn),
+                    cn_or(j->cur_info.subject_cn), why);
+    j->fetches++;
+    if (!set_cur(j, j->der + certs[0].off, certs[0].len, &why))
+        return fail(sh, j, "%s: %s", j->url, why);
+    shell_printf(sh, "  got %s, issued by %s\n", cn_or(j->cur_info.subject_cn),
+                 cn_or(j->cur_info.issuer_cn));
+    return walk(sh, j);
+}
+
+static bool fetch_step(shell_t *sh, add_job_t *j) {
+    http_state_t s = http_poll(j->req);
+    if (s == HTTP_FAILED)
+        return fail(sh, j, "%s: %s", j->url, http_error(j->req));
+    if (s < HTTP_BODY)
+        return true;
+    const http_resp_t *p = http_response(j->req);
+    if (p->status / 100 != 2)
+        return fail(sh, j, "%s: HTTP status %d", j->url, p->status);
+    for (;;) {
+        int n = http_read(j->req, j->body + j->body_len, sizeof(j->body) - j->body_len);
+        if (n < 0) {
+            if (http_poll(j->req) != HTTP_DONE)
+                return fail(sh, j, "%s: %s", j->url, http_error(j->req));
+            return fetched(sh, j);
+        }
+        if (n == 0)
+            return true;
+        j->body_len += (size_t)n;
+        if (j->body_len > CERT_MAX)
+            return fail(sh, j, "%s: larger than %d KB, not one certificate", j->url,
+                        CERT_MAX / 1024);
+    }
+}
+
+static bool add_step(shell_t *sh, void *arg, bool cancel) {
+    add_job_t *j = arg;
+    if (cancel) {
+        shell_printf(sh, CMD ": stopped; nothing added\n");
+        return finish(j);
+    }
+    switch (j->phase) {
+    case P_CAPTURE:
+        return capture_step(sh, j);
+    case P_FETCH:
+        return fetch_step(sh, j);
+    case P_PROVE:
+        return prove_step(sh, j);
+    }
+    return finish(j);
+}
+
+// --- write and approve (§4.5) --------------------------------------------------------------------
+
+static bool write_part(const uint8_t *data, size_t len, const char **why) {
+    FIL f;
+    FRESULT fr = f_open(&f, PART_FILE, FA_WRITE | FA_CREATE_ALWAYS);
+    if (fr != FR_OK) {
+        *why = files_error((int)fr);
+        return false;
+    }
+    UINT bw = 0;
+    fr = f_write(&f, data, (UINT)len, &bw);
+    FRESULT cr = f_close(&f);
+    if (fr == FR_OK && bw != len)
+        fr = FR_DENIED;                         // card full
+    if (fr == FR_OK)
+        fr = cr;
+    if (fr != FR_OK) {
+        f_unlink(PART_FILE);
+        *why = files_error((int)fr);
+        return false;
+    }
+    return true;
+}
+
+static void add_root(shell_t *sh, const add_pending_t *p) {
+    uint8_t *old = NULL, *out = NULL;
+    size_t old_len = 0;
+    const char *why = NULL;
+    certstore_base_t base = certstore_add_base(&old, &old_len, &why);
+    if (base == CERTSTORE_BASE_REFUSED) {
+        shell_printf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, why ? why : "can't be used");
+        goto out;
+    }
+    FILINFO fi;
+    if (base == CERTSTORE_BASE_NONE && f_stat(OLD_FILE, &fi) == FR_OK) {
+        // An earlier replacement stopped between moving the old file aside and putting the new
+        // one in place: the old file is all there is of it.
+        shell_printf(sh, CMD ": %s is missing but %s is there (an earlier change was cut "
+                         "short): move it back, or remove it, first\n", CERTSTORE_FILE, OLD_FILE);
+        goto out;
+    }
+    char text[CERTCHAIN_COMMENT_MAX + 1], date[24];
+    timeconv_format(now_s(), date, sizeof(date));
+    date[10] = '\0';
+    snprintf(text, sizeof(text), "%s, added for %s on %s", cn_or(p->cn), p->host, date);
+    size_t cap = old_len + certchain_pem_len(p->len) + CERTCHAIN_COMMENT_MAX + 8;
+    if (cap > CERTCHAIN_FILE_MAX)
+        cap = CERTCHAIN_FILE_MAX;
+    out = heap_alloc(HEAP_NET, cap);
+    if (!out) {
+        shell_printf(sh, CMD ": out of memory\n");
+        goto out;
+    }
+    size_t n = certchain_append(old, old_len, p->der, p->len, text, out, cap, &why);
+    if (!n) {
+        shell_printf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, why);
+        goto out;
+    }
+    FRESULT fr = f_mkdir("/certs");
+    if (fr != FR_OK && fr != FR_EXIST) {
+        shell_printf(sh, CMD ": /certs: %s\n", files_error((int)fr));
+        goto out;
+    }
+    // A part file from an earlier run is never installed: this run writes its own.
+    f_unlink(PART_FILE);
+    // With the file in place, an .old is a leftover from an earlier replacement whose last step
+    // failed; it would block this one (files_install_part() never overwrites an .old).
+    if (base == CERTSTORE_BASE_OK && f_stat(OLD_FILE, &fi) == FR_OK)
+        f_unlink(OLD_FILE);
+    if (!write_part(out, n, &why)) {
+        shell_printf(sh, CMD ": %s: %s\n", PART_FILE, why);
+        goto out;
+    }
+    files_install_t r = files_install_part(sh, CMD, "new file", PART_FILE, CERTSTORE_FILE, true,
+                                           &why);
+    if (r != FILES_INSTALLED) {
+        if (r == FILES_NOT_INSTALLED)
+            f_unlink(PART_FILE);
+        shell_printf(sh, CMD ": %s: %s; nothing approved\n", CERTSTORE_FILE, why);
+        goto out;
+    }
+    uint8_t hash[WC_SHA256_DIGEST_SIZE];
+    wc_Sha256Hash(out, (word32)n, hash);        // exactly the bytes written
+    certstore_pin(sh, hash);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s: added %s for %s", CERTSTORE_FILE,
+            cn_or(p->cn), p->host);
+    shell_printf(sh, "added: TLS uses it from the next connection\n");
+out:
+    heap_release(HEAP_NET, out);
+    heap_release(HEAP_NET, old);
+}
+
+static void on_answer(shell_t *sh, char *answer, void *arg) {
+    if (arg != pending || !pending)
+        return;                                 // a stale question (can't happen: one console)
+    if (!answer || strcmp(answer, "yes"))
+        shell_printf(sh, "not added\n");
+    else
+        add_root(sh, pending);
+    drop_pending();
+}
+
+// --- the command ---------------------------------------------------------------------------------
+
+static void usage(shell_t *sh) {
+    shell_printf(sh, "usage: tls roots add <host>[:port] [<root-url>]\n");
+}
+
+// "<host>[:port]": a DNS name or an IPv4 address, and a port (443 if none).
+static bool parse_target(const char *s, add_job_t *j) {
+    const char *colon = strchr(s, ':');
+    size_t n = colon ? (size_t)(colon - s) : strlen(s);
+    if (!n || n > HOST_MAX)
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '.'))
+            return false;
+    }
+    memcpy(j->host, s, n);
+    j->host[n] = '\0';
+    j->port = 443;
+    if (colon) {
+        char *end;
+        long port = strtol(colon + 1, &end, 10);
+        if (!colon[1] || *end || port < 1 || port > 65535)
+            return false;
+        j->port = (uint16_t)port;
+    }
+    j->alpn = j->port == NTS_KE_PORT ? NTS_KE_ALPN : NULL;
+    return true;
+}
+
+void certadd_command(shell_t *sh, char *args) {
+    if (!sh->io->admin) {
+        shell_printf(sh, "trusted certificates can only be changed on the serial console\n");
+        return;
+    }
+    char *argv[3] = {NULL};
+    int argc = 0;
+    for (char *t = strtok(args, " "); t; t = strtok(NULL, " ")) {
+        if (argc == 2) {
+            usage(sh);
+            return;
+        }
+        argv[argc++] = t;
+    }
+    if (argc < 1) {
+        usage(sh);
+        return;
+    }
+    // The checks compare dates: without the time, an expired certificate would pass (§4.3).
+    if (!timesync_clock_set()) {
+        shell_printf(sh, CMD ": the clock isn't set: run 'time sync' first\n");
+        return;
+    }
+    // The same check as before writing (add_root(), which makes it again): said now, it saves
+    // the connections and the question when the answer could only be a refusal.
+    uint8_t *base_buf;
+    size_t base_len;
+    const char *base_why;
+    certstore_base_t base = certstore_add_base(&base_buf, &base_len, &base_why);
+    heap_release(HEAP_NET, base_buf);
+    if (base == CERTSTORE_BASE_REFUSED) {
+        shell_printf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, base_why ? base_why : "can't be used");
+        return;
+    }
+    drop_pending();                             // a question left unanswered by an earlier run
+    add_job_t *j = heap_zalloc(HEAP_NET, sizeof(*j));
+    if (!j) {
+        shell_printf(sh, CMD ": out of memory\n");
+        return;
+    }
+    if (!parse_target(argv[0], j)) {
+        shell_printf(sh, CMD ": %s: not a host name or IPv4 address, with an optional :port\n",
+                     argv[0]);
+        heap_release(HEAP_NET, j);
+        return;
+    }
+    if (argv[1]) {
+        http_url_t u;
+        const char *err = http_url_parse_any(argv[1], &u, true);
+        if (err || strlen(argv[1]) > CERTCHECK_URL_MAX) {
+            shell_printf(sh, CMD ": %s: %s\n", argv[1], err ? err : "URL too long");
+            heap_release(HEAP_NET, j);
+            return;
+        }
+        snprintf(j->root_url, sizeof(j->root_url), "%s", argv[1]);
+    }
+    shell_printf(sh, "connecting to %s:%u\n", j->host, j->port);
+    if (!open_conn(sh, j, NULL, 0)) {
+        heap_release(HEAP_NET, j);
+        return;
+    }
+    j->phase = P_CAPTURE;
+    shell_run_job(sh, add_step, j);
+}
