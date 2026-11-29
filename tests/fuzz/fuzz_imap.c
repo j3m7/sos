@@ -7,10 +7,13 @@
 //     way whether the bytes come whole or in pieces whose sizes the seed picks;
 //   - strings it hands out stay within their limits;
 //   - modified UTF-7: what decodes encodes back to the same bytes, and what encodes decodes back;
-//   - a command built with the bytes as an argument has the one safe shape: `tag NAME "quoted"`
-//     with no CR, LF or NUL inside the quotes, or a literal whose {n} is its length, and one
-//     CRLF at the end.
+//   - commands built from the bytes (numbers, the client's fixed text, strings; buffers from tiny
+//     to large, with or without LITERAL+) walk back to exactly those arguments: each string a
+//     quoted string with no CR, LF or NUL or a literal whose {n} is its length, with a wait point
+//     after each synchronizing one; and a refusal only for a NUL, more than IMAP_CMD_WAITS waits,
+//     or a command that really doesn't fit.
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,9 +38,10 @@ static void mix_s(const char *s, size_t cap) {
 }
 
 static void on_status(void *ctx, const char *tag, imap_status_t st, const char *code,
-                      const char *text) {
+                      bool code_cut, const char *text) {
     (void)ctx;
     mix("S", 1);
+    mix(&code_cut, 1);
     mix_s(tag, IMAP_TAG_MAX);
     mix(&st, sizeof(st));
     mix_s(code, IMAP_TEXT_MAX);
@@ -136,52 +140,146 @@ static void folder_names(const uint8_t *data, size_t size) {
     }
 }
 
-static char cmd[1400];
+static char cmd[1400], big[4096];
 
-static void command(const uint8_t *data, size_t size, bool plus) {
-    if (size > 600)
-        size = 600;
-    imap_cmd_t c;
-    imap_cmd_start(&c, cmd, sizeof(cmd), plus, "a1", "SELECT");
-    imap_cmd_string(&c, (const char *)data, size);
-    size_t n = imap_cmd_end(&c);
-    if (!n) {
-        if (!memchr(data, 0, size))
-            abort();                            // only a NUL is refused here
-        return;
+// The arguments a command was built from, to walk its output against.
+typedef struct {
+    uint8_t op;                     // 0 number, 1 raw, 2 string
+    uint32_t num;
+    const char *raw;
+    const char *s;
+    size_t n;
+} arg_t;
+
+static const char *const raws[] = {"(UID FLAGS)", "1:*", "INBOX", "CHARSET UTF-8 SUBJECT", ""};
+
+static void build(imap_cmd_t *c, char *buf, size_t cap, bool plus, const arg_t *args, int nargs) {
+    imap_cmd_start(c, buf, cap, plus, "a1", "X");
+    for (int i = 0; i < nargs; i++) {
+        if (args[i].op == 0)
+            imap_cmd_number(c, args[i].num);
+        else if (args[i].op == 1)
+            imap_cmd_raw(c, args[i].raw);
+        else
+            imap_cmd_string(c, args[i].s, args[i].n);
     }
-    static const char head[] = "a1 SELECT ";
-    size_t h = sizeof(head) - 1;
-    if (n < h + 2 || memcmp(cmd, head, h) || cmd[n - 2] != '\r' || cmd[n - 1] != '\n')
-        abort();
-    const char *arg = cmd + h, *end = cmd + n - 2;
-    if (*arg == '"') {                          // quoted: no CR, LF, NUL; escapes only before \ "
-        const char *q = arg + 1;
+}
+
+// Walk one string argument at *q: quoted (no CR, LF, NUL; only \\ and \" escaped) or a literal
+// whose {n} is its length; it must be the bytes given.
+static const char *walk_string(const char *q, const char *end, const arg_t *want, bool plus,
+                               imap_cmd_t *c, unsigned *wait) {
+    if (*q == '"') {
         size_t out = 0;
-        for (; q < end - 1; q++, out++) {
-            if (*q == '\r' || *q == '\n' || *q == 0)
+        q++;
+        while (q < end && *q != '"') {
+            char ch = *q;
+            if (ch == '\r' || ch == '\n' || ch == 0)
                 abort();
-            if (*q == '\\') {
+            if (ch == '\\') {
                 q++;
-                if (q >= end - 1 || (*q != '\\' && *q != '"'))
+                if (q >= end || (*q != '\\' && *q != '"'))
                     abort();
-            } else if (*q == '"') {
-                abort();
+                ch = *q;
             }
+            if (out >= want->n || want->s[out] != ch)
+                abort();
+            out++;
+            q++;
         }
-        if (end[-1] != '"' || out != size)
+        if (q >= end || out != want->n)
             abort();
-        return;
+        return q + 1;
     }
-    if (*arg != '{')                            // a literal: {n} or {n+}, CRLF, n bytes
+    if (*q != '{')
         abort();
     char *e;
-    unsigned long len = strtoul(arg + 1, &e, 10);
-    if (*e == '+')
+    unsigned long len = strtoul(q + 1, &e, 10);
+    if (plus && *e == '+')
         e++;
-    if (*e != '}' || e[1] != '\r' || e[2] != '\n' || len != size || (size_t)(end - (e + 3)) != len)
+    if (*e != '}' || e[1] != '\r' || e[2] != '\n' || len != want->n || (size_t)(end - (e + 3)) < len)
         abort();
-    if (!plus && (c.waits != 1 || c.wait_at[0] != (size_t)(e + 3 - cmd)))
+    q = e + 3;
+    if (!plus && (*wait >= c->waits || c->wait_at[(*wait)++] != (size_t)(q - c->buf)))
+        abort();                    // a synchronizing literal: its wait point is right here
+    if (memcmp(q, want->s, len) != 0)
+        abort();
+    return q + len;
+}
+
+static void commands(const uint8_t *data, size_t size, uint8_t seed) {
+    arg_t args[8];
+    int nargs = 0;
+    bool nul = false;
+    unsigned sync = 0;
+    bool plus = seed & 2;
+    while (size && nargs < 8) {
+        uint8_t op = fuzz_byte(&data, &size) % 3;
+        arg_t *ap = &args[nargs++];
+        ap->op = op;
+        if (op == 0) {
+            ap->num = (uint32_t)fuzz_byte(&data, &size) << 24 | (uint32_t)fuzz_byte(&data, &size);
+        } else if (op == 1) {
+            ap->raw = raws[fuzz_byte(&data, &size) % (sizeof(raws) / sizeof(raws[0]))];
+        } else {
+            size_t n = fuzz_byte(&data, &size);
+            if (n > size)
+                n = size;
+            ap->s = (const char *)data;
+            ap->n = n;
+            bool quoted = true;
+            for (size_t i = 0; i < n; i++) {
+                if (data[i] == 0)
+                    nul = true;
+                if (data[i] < 0x20 || data[i] > 0x7e)
+                    quoted = false;
+            }
+            sync += !quoted && !plus;
+            data += n;
+            size -= n;
+        }
+    }
+    size_t cap = 16 + (size_t)(seed >> 2) * 24;     // small buffers too: the out-of-room path
+    if (cap > sizeof(cmd))
+        cap = sizeof(cmd);
+    imap_cmd_t c;
+    build(&c, cmd, cap, plus, args, nargs);
+    size_t n = imap_cmd_end(&c);
+    if (!n) {                       // refused: a NUL, too many waits, or no room
+        if (nul || sync > IMAP_CMD_WAITS)
+            return;
+        imap_cmd_t wide;
+        build(&wide, big, sizeof(big), plus, args, nargs);
+        size_t need = imap_cmd_end(&wide);
+        if (need == 0 || need <= cap)
+            abort();                // it would have fitted: refused for no reason
+        return;
+    }
+    if (nul || sync > IMAP_CMD_WAITS || n > cap || cmd[n - 2] != '\r' || cmd[n - 1] != '\n')
+        abort();
+    const char *q = cmd + 4, *end = cmd + n - 2;  // past "a1 X"
+    if (memcmp(cmd, "a1 X", 4) != 0)
+        abort();
+    unsigned wait = 0;
+    for (int i = 0; i < nargs; i++) {
+        if (q >= end || *q++ != ' ')
+            abort();
+        if (args[i].op == 0) {
+            char num[12];
+            int k = snprintf(num, sizeof(num), "%u", (unsigned)args[i].num);
+            if ((size_t)(end - q) < (size_t)k || memcmp(q, num, (size_t)k) != 0)
+                abort();
+            q += k;
+        } else if (args[i].op == 1) {
+            size_t k = strlen(args[i].raw);
+            if ((size_t)(end - q) < k || memcmp(q, args[i].raw, k) != 0)
+                abort();
+            q += k;
+        } else {
+            q = walk_string(q, end, &args[i], plus, &c, &wait);
+        }
+    }
+    if (q != end || wait != c.waits)
         abort();
 }
 
@@ -193,6 +291,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (whole != pieces || f1 != f2)
         abort();
     folder_names(data, size);
-    command(data, size, seed & 2);
+    commands(data, size, seed);
     return 0;
 }

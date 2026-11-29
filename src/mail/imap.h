@@ -52,12 +52,14 @@ enum {
 // limit (`cut` says so where it matters), valid only during the call.
 typedef struct {
     // A status response: `tag` is "" for an untagged one ("* OK ..."). `code` is the response
-    // code between [ ] without them ("" if none), `text` the human-readable rest.
-    void (*status)(void *ctx, const char *tag, imap_status_t st, const char *code,
+    // code between [ ] without them ("" if none), `text` the human-readable rest. code_cut: the
+    // code was longer than IMAP_TEXT_MAX and is cut (a long [CAPABILITY ...] after login: the
+    // client asks with CAPABILITY instead of trusting what's left).
+    void (*status)(void *ctx, const char *tag, imap_status_t st, const char *code, bool code_cut,
                    const char *text);
     // "+ text": the server waits for the rest of a command (a literal, AUTHENTICATE).
     void (*cont)(void *ctx, const char *text);
-    // One capability of "* CAPABILITY ..." (also see imap_code_capabilities()).
+    // One capability of "* CAPABILITY ..." (a [CAPABILITY ...] code comes whole in status()).
     void (*capability)(void *ctx, const char *cap);
     // "* n EXISTS", "* n EXPUNGE", "* n RECENT": what is the keyword, upper case.
     void (*number)(void *ctx, uint32_t n, const char *what);
@@ -84,7 +86,8 @@ typedef struct {
     size_t tok_len;                     // bytes kept
     uint32_t tok_total;                 // bytes the token had
     uint8_t tok_kind;                   // atom, quoted or literal
-    uint8_t brackets;                   // [ ] depth inside an atom (BODY[...])
+    bool brackets;                      // inside BODY[...] / BINARY[...] (the only bracketed atoms)
+    bool lit_plus;                      // "{n+": the '+' seen
     uint32_t lit_left;                  // literal bytes still to come
     uint32_t lit_len;
     bool lit_digits;
@@ -101,6 +104,7 @@ typedef struct {
     uint32_t num;
     char code[IMAP_TEXT_MAX + 1];
     size_t code_len;
+    bool code_cut;
     char text[IMAP_TEXT_MAX + 1];
     size_t text_len;
     // LIST and STATUS
