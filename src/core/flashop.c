@@ -24,8 +24,11 @@ static flashop_stats_t stats;
 static volatile bool bad_source;
 
 // -Wl,--wrap=flash_range_program (CMakeLists.txt): every program call in the image comes here.
-// It runs inside flashop_run()'s callback, before the real function turns the flash off, so it
-// may itself run from flash; it can't log (interrupts are off), so it only records the refusal.
+// It runs inside flashop_run()'s callback but OUTSIDE flash_range_program's own critical
+// section: before the real function turns XIP off (and the callback resumes after it is back
+// on), so this wrapper may live in flash. Keep the check here: moved into the real function's
+// critical section it would itself have to run from RAM. It can't log (interrupts are off), so
+// it only records the refusal for flashop_run().
 void __real_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count);
 void __wrap_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count);
 void __wrap_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count) {
