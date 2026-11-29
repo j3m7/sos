@@ -70,7 +70,11 @@ export SOS_BOARD_WHO=tester
 unset SOS_FLASH_NO_LOCK
 "$root/tools/board/lock.sh" take --who tester --expect 5 >/dev/null
 # version <text> : a version string as the build puts it in an image, between NULs.
-version() { printf '\0%s\0' "$1"; }
+version() { printf 'SOS-COMMIT=%s\0' "$1"; }
+# legacy <text>: as an image built before the marker had it, right after a byte that isn't NUL
+# (the linker put it after a pointer table in #419's image).
+# shellcheck disable=SC2329  # called through devimg's "${4:-version}"
+legacy() { printf '\020%s\0' "$1"; }
 
 # run <expected status> <text expected in the output> <description> [VAR=value...] -- <image>
 run() {
@@ -186,9 +190,9 @@ dev1=F94525FD61D9A1CC
 devkey1=0c66c643cee65d14a55fd8cf2142a1fab2a769d555238f551b4836af46d61d1779efb62425ec5d3586fe42a473bdc5bd24b16df92d074d127b7301651b867124
 devkey2=7c8778fd06d7f8faaaf4912910b441397aba3f9af7ba6f5fd05a819b4a2d03bba5c3a916fd26ccf8d92a44d11d170f30ba142997583df93ab0223710ecf8ea5d
 # devimg <key> <version or ""> <file>: an image signed with a dev key, with that version string.
-devimg() {
+devimg() {      # devimg <key> <version or ""> <file> [legacy]
     { bytes $start $imagedef "09210001" "$1" "$(rep ee 64)" "ff220000" "$end"
-      [[ -n $2 ]] && version "$2"; } > "$3"
+      [[ -n $2 ]] && "${4:-version}" "$2"; } > "$3"
 }
 devimg "$devkey1" "${new_c:0:12}" "$tmp/dev1.bin"
 devimg "$devkey2" "${new_c:0:12}" "$tmp/dev2.bin"
@@ -235,7 +239,14 @@ run 0 "image built from ${new_c:0:12}" "dev-1: a -dirty build of a new commit" "
     -- "$tmp/dirty.bin"
 run 3 "which doesn't contain" "dev-1: an older image" "${d1[@]}" -- "$tmp/old.bin"
 run 3 "which doesn't contain" "dev-1: a branch without the floor" "${d1[@]}" -- "$tmp/side.bin"
-run 3 "has no version string" "dev-1: no version in the image" "${d1[@]}" -- "$tmp/noversion.bin"
+run 3 "has no version" "dev-1: no version in the image" "${d1[@]}" -- "$tmp/noversion.bin"
+# Images built before the marker: a bare hash, found whatever byte comes before it.
+devimg "$devkey1" "${new_c:0:12}" "$tmp/legacy.bin" legacy
+devimg "$devkey1" "0123456789ab" "$tmp/legacy-notcommit.bin" legacy
+run 0 "image built from ${new_c:0:12}" "dev-1: an older image, its hash after a non-NUL byte" \
+    "${d1[@]}" -- "$tmp/legacy.bin"
+run 3 "has no version" "dev-1: an older image whose hex isn't a commit here" "${d1[@]}" \
+    -- "$tmp/legacy-notcommit.bin"
 run 3 "commit 0123456789ab, not found in this" "dev-1: a commit not fetched here" "${d1[@]}" \
     -- "$tmp/notcommit.bin"
 run 3 "git fetch?" "dev-1: ... with the hint" "${d1[@]}" -- "$tmp/notcommit.bin"
@@ -282,8 +293,8 @@ run 0 "listed as open" "an open board: not checked" SOS_FLASH_KEYS="$tmp/keys" F
 if command -v picotool >/dev/null; then
     bytes $start $imagedef "ff010000" "$end" > "$tmp/plain.bin"
     head -c 256 /dev/zero >> "$tmp/plain.bin"
-    # The version string, for dev-1's minimum-image check; 16 bytes keep the image aligned.
-    { version "${new_c:0:12}"; head -c 2 /dev/zero; } >> "$tmp/plain.bin"
+    # The version, for dev-1's minimum-image check.
+    version "${new_c:0:12}" >> "$tmp/plain.bin"       # 24 bytes: the image stays aligned
     # picotool 2.3.1's seal writes a bad signature now and then (1 in 50 to 300; #325): seal
     # again until `picotool info -b` verifies it, up to 3 times, as tools/seal-check.sh does.
     sealed=false
