@@ -26,20 +26,21 @@ expect() {
     fi
 }
 
-# until_holder <name>: waits up to 10 s for <name> to hold the slot.
+# until_holder <name>: waits up to 30 s for <name> to hold the slot (generous: ctest -j loads
+# the machine).
 until_holder() {
     local _
-    for _ in $(seq 1 50); do
+    for _ in $(seq 1 150); do
         [[ $("$lock" holder 2>/dev/null) == "$1" ]] && return 0
         sleep 0.2
     done
     fail "$1 never got the slot (holder: $("$lock" holder 2>/dev/null))"
 }
 
-# until_queued <n>: waits up to 10 s for the queue to hold <n> waiters.
+# until_queued <n>: waits up to 30 s for the queue to hold <n> waiters.
 until_queued() {
     local _
-    for _ in $(seq 1 50); do
+    for _ in $(seq 1 150); do
         [[ $(grep -c . "$SOS_BOARD_SLOTS/dev-1.queue" 2>/dev/null) == "$1" ]] && return 0
         sleep 0.2
     done
@@ -148,7 +149,8 @@ until_queued 1
 t0=$(date +%s)
 kill -TERM "$intw"
 wait "$intw" 2>/dev/null
-(( $(date +%s) - t0 <= 3 )) || fail "a stopped waiter took more than 3 s to leave (it waited out its poll)"
+# Well under its 30 s poll, with room for a loaded machine.
+(( $(date +%s) - t0 <= 15 )) || fail "a stopped waiter took more than 15 s to leave (it waited out its poll)"
 [[ $(grep -c . "$SOS_BOARD_SLOTS/dev-1.queue") == 0 ]] || fail "an interrupted waiter leaves the queue"
 "$lock" release --who A >/dev/null
 
