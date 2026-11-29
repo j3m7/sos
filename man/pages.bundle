@@ -84,11 +84,15 @@ SYNOPSIS
     cat <file>
 
 DESCRIPTION
-    Prints the file to the terminal as it is. A job: Ctrl-C stops it, and a
-    slow SSH client slows it down instead of losing output (about 130 KB/s
-    over SSH). For reading a long file a screen at a time, with search, use
-    'more'; it also keeps a file from sending the terminal a sequence, which
-    'cat' doesn't.
+    Prints the file. A job: Ctrl-C stops it, and a slow SSH client slows it
+    down instead of losing output (about 130 KB/s over SSH). For reading a
+    long file a screen at a time, with search, use 'more'.
+
+    On the terminal the file shows as text: controls and escape sequences,
+    invalid UTF-8 and invisible or bidi characters show as '.', so nothing in
+    a file can drive the terminal (retitle it, move the cursor, rewrite what
+    is on screen). Into a pipe or a file the bytes go as they are: 'cat a >
+    b' copies exactly, and 'cat f | grep x' matches the real bytes.
 
 SEE ALSO
     more, ls, echo
@@ -903,6 +907,12 @@ DESCRIPTION
     and a path at the end of a line write the command's output to that file
     instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 
+    What reaches the terminal is text, whatever the command: controls, escape
+    sequences, invalid UTF-8 and invisible or bidi characters show as '.'. A
+    pipe or a '>' file gets the exact bytes. The line you type takes only
+    characters that show as themselves: invisible and bidi characters typed
+    or pasted are left out.
+
 QUOTING
     A line is split into words at spaces, as a Unix shell does it, and the
     words go to the command with single spaces between them: 'echo a   b'
@@ -1038,7 +1048,9 @@ DESCRIPTION
     card, messages wait in the 4 KB history and a mount is tried every minute
     (not after 'sd unmount'); once a card is in they are written, with a line
     saying how many were dropped meanwhile. A failed write stops the files
-    until the card is mounted again.
+    until the card is mounted again ('sd unmount', then 'sd', if it still
+    is); 'log' shows the state. A write that failed only because memory was
+    short is tried again every 5 s, and the files go on by themselves.
 
     Rotation: every 7 days at 00:00 UTC by default, each file becomes
     <name>.1 (replacing the previous one) and a new one starts, so the card

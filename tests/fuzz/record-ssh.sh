@@ -2,20 +2,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Records fuzz_ssh's seeds: OpenSSH's ssh and sftp, each session against tests/fuzz/ssh_record.c
-# on 127.0.0.1 (the fuzz targets' server, fixed host key and RNG), saved as
-# tests/fuzz/corpus/ssh/seed-<how far it got>-<name>, how far being none, auth, login or sftp
-# (tests/fuzz/ssh_replay.h). ctest's ssh_seeds checks they still replay that far. Run it again
-# when that fails (wolfSSH, its settings or tests/fuzz/ssh_server.c changed); OpenSSH's own
-# randomness makes every recording different, so rerunning rewrites all of them.
+# Records fuzz_ssh's seeds: OpenSSH's ssh and sftp, each session against pico-sshd's real
+# server.c on 127.0.0.1 through the fake lwIP (`sshd_tcp_record --raw`, fixed host key and RNG),
+# keeping the client's bytes, saved as tests/fuzz/corpus/ssh/seed-<how far it got>-<name>, how
+# far being none, auth, login or sftp (tests/fuzz/ssh_replay.h). ctest's ssh_seeds checks they
+# still replay that far. Run it again when that fails (wolfSSH, its settings or server.c
+# changed what the server sends); OpenSSH's own randomness makes every recording different, so
+# rerunning rewrites all of them.
 #
-#   tests/fuzz/record-ssh.sh            (needs ssh, sftp, ssh-keygen; builds build-tests/ssh_record)
+#   tests/fuzz/record-ssh.sh       (needs ssh, sftp, ssh-keygen; builds build-tests/sshd_tcp_record)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+tools/build-dir.sh build-tests >/dev/null
 cmake -S tests -B build-tests >/dev/null
-cmake --build build-tests --target ssh_record >/dev/null
+cmake --build build-tests --target sshd_tcp_record >/dev/null
 out=tests/fuzz/corpus/ssh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -35,7 +37,7 @@ ed25519=(-i "$keys/user-INSECURE-ed25519")
 record() {
     local name=$1
     shift
-    timeout 40 build-tests/ssh_record "$port" "$tmp/stream" >"$tmp/log" 2>&1 &
+    timeout 60 build-tests/sshd_tcp_record --raw "$port" "$tmp/stream" >"$tmp/log" 2>&1 &
     local pid=$!
     for _ in $(seq 50); do
         grep -q listening "$tmp/log" && break

@@ -21,6 +21,7 @@ static int64_t wall_at_boot;            // UTC at boot, µs
 static bool card;
 static uint32_t generation;
 static bool fail_writes;
+static bool fail_temporary;             // a failing write fails for want of memory (#194)
 static int appends;
 
 #define FILES 8
@@ -54,7 +55,7 @@ static const char *file(const char *path) {
 static bool f_append(const char *path, const char *data, size_t n, const char **why) {
     appends++;
     if (fail_writes) {
-        *why = "disk error";
+        *why = fail_temporary ? "not enough memory" : "disk error";
         return false;
     }
     int i = 0;
@@ -123,9 +124,11 @@ static bool f_save_rotated(int64_t s, const char **why) {
 static uint64_t mount_tried;            // when the last mount attempt by anyone ended
 static uint64_t f_last_mount(void) { return mount_tried; }
 
+static bool f_temporary(void) { return fail_temporary; }
+
 static const logfile_hooks_t file_hooks = {
     f_now, f_wall, f_ready, f_generation, f_append, f_boot, f_retry, f_rotate_file,
-    f_load_rotated, f_save_rotated, f_last_mount,
+    f_load_rotated, f_save_rotated, f_last_mount, f_temporary,
 };
 
 static void reset(void) {
@@ -135,6 +138,7 @@ static void reset(void) {
     card = true;
     generation = 1;
     fail_writes = false;
+    fail_temporary = false;
     appends = 0;
     fail_renames = false;
     have_rotated = false;
@@ -161,6 +165,16 @@ static void settle(void) {
         now += LOGFILE_FLUSH_MS * 1000ull;
         logfile_poll();
     }
+}
+
+// How many history entries hold `needle`.
+static int said(const char *needle) {
+    char buf[LOG_LINE_MAX + 1];
+    uint32_t cur = 0;
+    int n = 0;
+    while (log_history_next(&cur, buf, sizeof(buf), NULL))
+        n += strstr(buf, needle) != NULL;
+    return n;
 }
 
 static int count(const char *hay, const char *needle) {
@@ -311,6 +325,8 @@ TEST(a_failed_write_stops_until_the_next_mount) {
     CHECK_EQ(st.state, LOGFILE_STOPPED);
     CHECK(st.error && !strcmp(st.error, "disk error"));
     CHECK(st.error_path && !strcmp(st.error_path, "/var/log/auth.log"));
+    CHECK(!st.temporary);
+    CHECK(st.card_mounted);             // `log` says to unmount it first (#194)
     // The failure is in the history (for dmesg), and nothing is tried again meanwhile.
     char buf[LOG_LINE_MAX + 1];
     uint32_t cur = 0;
@@ -333,6 +349,89 @@ TEST(a_failed_write_stops_until_the_next_mount) {
     logfile_status(&st);
     CHECK_EQ(st.state, LOGFILE_WRITING);
     CHECK(st.error == NULL);
+}
+
+// #194: a write that failed for want of memory is tried again after LOGFILE_RETRY_TEMP_MS, with
+// no mount; the pause and the recovery are each logged once.
+TEST(a_temporary_failure_is_tried_again_without_a_mount) {
+    reset();
+    fail_writes = fail_temporary = true;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "first");
+    logfile_poll();
+    logfile_status_t st;
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_STOPPED);
+    CHECK(st.temporary);
+    CHECK(!strcmp(st.error, "not enough memory"));
+    CHECK_EQ(said("trying again every 5 s"), 1);
+    CHECK_EQ(said("stopped until the card is mounted again"), 0);
+    // Not before the wait is over.
+    int tries = appends;
+    now += (LOGFILE_RETRY_TEMP_MS - 1) * 1000ull;
+    logfile_poll();
+    CHECK_EQ(appends, tries);
+    // Still short: tried again, but not logged again.
+    now += 1000;
+    logfile_poll();
+    CHECK_EQ(appends, tries + 1);
+    for (int i = 0; i < 10; i++) {
+        now += LOGFILE_RETRY_TEMP_MS * 1000ull;
+        logfile_poll();
+    }
+    CHECK_EQ(appends, tries + 11);
+    CHECK_EQ(said("trying again every 5 s"), 1);
+    // Memory back: no mount, the same generation, and everything is written.
+    fail_writes = fail_temporary = false;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "second");
+    settle();
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_WRITING);
+    CHECK(!st.temporary && !st.error);
+    const char *a = file("/var/log/auth.log");
+    CHECK(strstr(a, "err first"));
+    CHECK(strstr(a, "err second"));
+    CHECK_EQ(said("log: writing the files again"), 1);
+    CHECK(strstr(file("/var/log/daemon.log"), "trying again every 5 s"));
+    CHECK(strstr(file("/var/log/daemon.log"), "log: writing the files again"));
+}
+
+// A real card error while retrying a temporary one: stopped until the next mount, and said so.
+TEST(a_card_error_while_retrying_stops_until_a_mount) {
+    reset();
+    fail_writes = fail_temporary = true;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "first");
+    logfile_poll();
+    fail_temporary = false;             // now a disk error
+    now += LOGFILE_RETRY_TEMP_MS * 1000ull;
+    logfile_poll();
+    logfile_status_t st;
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_STOPPED);
+    CHECK(!st.temporary);
+    CHECK(!strcmp(st.error, "disk error"));
+    CHECK_EQ(said("stopped until the card is mounted again"), 1);
+    int tries = appends;
+    settle();
+    CHECK_EQ(appends, tries);           // nothing more until a mount
+    fail_writes = false;
+    generation++;
+    settle();
+    CHECK(strstr(file("/var/log/auth.log"), "err first"));
+    CHECK_EQ(said("log: writing the files again"), 0);   // a mount's own marker says it
+}
+
+// `log rotate` during a temporary pause tries now instead of returning the old error.
+TEST(rotate_by_hand_during_a_temporary_pause_tries_now) {
+    reset();
+    logfile_poll();
+    fail_writes = fail_temporary = true;
+    log_msg(SOS_LOG_USER | SOS_LOG_ERR, "x");
+    logfile_poll();
+    fail_writes = fail_temporary = false;
+    CHECK(logfile_rotate() == NULL);
+    logfile_status_t st;
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_WRITING);
 }
 
 TEST(file_level_filters) {
@@ -633,6 +732,9 @@ TEST_MAIN(
     RUN(no_card_messages_wait_in_the_history);
     RUN(messages_dropped_before_writing_are_counted_in_every_file);
     RUN(a_failed_write_stops_until_the_next_mount);
+    RUN(a_temporary_failure_is_tried_again_without_a_mount);
+    RUN(a_card_error_while_retrying_stops_until_a_mount);
+    RUN(rotate_by_hand_during_a_temporary_pause_tries_now);
     RUN(file_level_filters);
     RUN(raising_the_file_level_keeps_its_own_record);
     RUN(rotation_count_starts_at_the_first_mount);
