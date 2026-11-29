@@ -141,17 +141,25 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   board, stored sealed at once, and its unsealed copy erased.
 - Format and versions: each record (format 3) has a header that says which schema its
   settings follow, the oldest schema a reader must understand to use it, which firmware saved
-  it and when (`health state-dump` on test builds shows it; `health` checks both slots). A
-  record from older firmware loads, with newer settings at their defaults, and is saved again
-  in the current format at boot; the old record stays in the other slot. A record from newer
-  firmware loads if it says this firmware may use it, and the settings this firmware doesn't
-  know are kept and written back with every save. Otherwise it is kept as it is and not
-  loaded: the board starts unconfigured, a save goes to the other slot (or is refused if both
-  slots hold such a record), and only `config reset` erases it. A stored setting that is out
-  of range loads as its default and the rest as stored (the boot log says so). Records from
-  firmware before format 3 (formats 1 and 2) are still read, for now: that reader is removed in
-  stage 5 of [#351](https://github.com/j3m7/sos/issues/351). Firmware from before format 3
-  can't read format 3 records and starts unconfigured.
+  it and when (`health state-dump` on test builds shows it; `health` checks both slots).
+  - A record from older firmware loads, with newer settings at their defaults, and is saved
+    again in the current format at boot. The old record stays in the other slot, except a plain
+    one, which is erased once the configuration is stored sealed (it may hold the Wi-Fi
+    password); and when the other slot holds a newer firmware's record, the save at boot is
+    skipped, since it would replace the only old copy.
+  - A record from newer firmware loads if it says this firmware may use it, and the settings
+    this firmware doesn't know are kept and written back with every save. Otherwise (or if it
+    holds a value this firmware would have to repair) it is kept as it is and not loaded: the
+    board starts unconfigured, a save goes to the other slot (or is refused if both slots hold
+    such a record), and only `config reset` erases it.
+  - In a record of the current field format (schema 11 on), a stored setting that is out of
+    range loads as its default and the rest as stored (the boot log says so). The console
+    password's stored fields go together: if they don't match, the record is refused.
+  - Records from firmware before the current field format are still read for now: formats 1
+    and 2, and format 3 schema 10. In those, any bad field makes the whole record unreadable.
+    Those readers are removed in stage 5 of [#351](https://github.com/j3m7/sos/issues/351),
+    after which such a record is not loaded (the board starts unconfigured). Firmware from
+    before format 3 can't read format 3 records and starts unconfigured.
 - The firmware has no configuration of its own. With nothing saved (a new board, or after
   `config reset`) there is no network and no trusted key, so no SSH, until `setup` on the
   console or provisioning.
@@ -190,6 +198,8 @@ new password the first time its console is used. **Provisioning makes the board 
   test.
 - Provision from the source tree the board's firmware was built from: firmware too old for the
   record's schema keeps it but doesn't load it (see above), and firmware from before format 3
-  can't read it; either way the board starts unconfigured.
+  can't read it; either way the board starts unconfigured. A board that refuses plain records
+  (a board with the console-only marker in OTP: `version` says `console-only setup: yes`)
+  refuses a provisioned record too.
 - Like the console, this needs physical access, which already allows reflashing. Nothing on
   the network can provision a board.

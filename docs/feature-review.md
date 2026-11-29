@@ -697,7 +697,7 @@ Each command here only reads.
 | 4 | `bootkey` | the firmware's key hash, the boot key slots, secure boot on, and `MATCH` |
 | 5 | `glitch` | armed at sensitivity 3, the number of detector resets since power-on, and the last one's details if any |
 | 6 | `health \| grep config` | `config` `PASS`, with `rev <n> sealed, in use (A)` (or `(B)`), then `B rev <m> sealed` or `B empty` for the other slot. A `WARN` or `FAIL` names what the other slot holds |
-| 7 | `health state-dump \| grep config` (images built with `SOS_TEST_COMMANDS` only; skip otherwise) | one `config slot A:` and one `config slot B:` line, each with its kind, `format 3 sealed`, `seq`, `schema <s>/<min>` (the schema it follows and the oldest one that may read it: `12/11` on main at the time of writing), the `writer` (the commit that saved it) and `saved` (UTC seconds); then `config in use: slot A` or `slot B`, the one with the higher `seq` |
+| 7 | `health state-dump \| grep config` (images built with `SOS_TEST_COMMANDS` only; skip otherwise) | one `config slot A:` and one `config slot B:` line, each with its kind (`sealed`, `empty`, ...), then `format 3 sealed`, `length`, `seq`, `schema <s>/<min>` (the schema it follows and the oldest one that may read it: `12/11` on main at the time of writing), the `writer` (the commit that saved it) and `saved` (UTC seconds); then `config in use: slot A` or `slot B`, the one with the higher `seq` |
 
 If `glitch` shows a detector reset you didn't cause, note it: issue #100 tracks them.
 
