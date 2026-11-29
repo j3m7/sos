@@ -1343,7 +1343,10 @@ static void edit_draw(shell_t *sh, lineedit_emit_fn emit) {
     else if (!sh->secret && sh->le.len)
         row = lineedit_draw(lineedit_view(&sh->le), sh->prompt_cols, width, emit, sh);
     sh->shown_width = width;
-    shown_take(sh, row);
+    if (sh->secret)
+        shown_forget(sh);               // nothing was drawn: keep no copy of a half-typed secret
+    else
+        shown_take(sh, row);
 }
 
 // Back to the prompt's first row, the line and the prompt erased. A line on one row gets the
@@ -1906,6 +1909,7 @@ void shell_poll(shell_t *sh) {
     }
     while (!sh->job && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
         process_input(sh, buf, (size_t)n);
+    wipe(buf, sizeof(buf));             // it may have held a password's bytes
     if (sh->width_query == WQ_ASKED && ++sh->width_passes >= WIDTH_WAIT)
         sh->width_query = WQ_DONE;      // no answer: 80 columns for this session
     edit_flush(sh);                     // this pass's input in one render (and a new width)

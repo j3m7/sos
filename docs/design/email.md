@@ -1,8 +1,10 @@
 # Email on the board: feasibility study
 
-Status (2026-11-29): phase 1, the IMAP parser and command builder, is merged (#375, #379;
-host-only, src/mail/). Phase 2 (IMAP client, Maildir sync, accounts) is designed in
-[email-sync.md](email-sync.md) and being built; phases 3 to 5 are not started. Tracking: #374.
+Status (2026-11-29): phase 1, the IMAP parser and command builder, is merged (#375, #379).
+Phase 2 (IMAP client, Maildir sync, accounts) is designed in [email-sync.md](email-sync.md) and
+being built: 2a, accounts and a checked login (`mail add|accounts|check|remove`), is #400 and
+its second part; folders, sync and reading come next. Phases 3 to 5 are not started. Tracking:
+#374.
 The user made the five decisions in §8 on 2026-11-29: no Microsoft, usable from SSH, copies on
 the card in Maildir, several accounts, new mail only when asked. Goal: read, compose and send
 email from an SOS shell, with IMAP preferred and TLS required. Reviewer's review of #341 is

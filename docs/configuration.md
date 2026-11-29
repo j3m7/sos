@@ -155,11 +155,11 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   - In a record of the current field format (schema 11 on), a stored setting that is out of
     range loads as its default and the rest as stored (the boot log says so). The console
     password's stored fields go together: if they don't match, the record is refused.
-  - Records from firmware before the current field format are still read for now: formats 1
-    and 2, and format 3 schema 10. In those, any bad field makes the whole record unreadable.
-    Those readers are removed in stage 5 of [#351](https://github.com/j3m7/sos/issues/351),
-    after which such a record is not loaded (the board starts unconfigured). Firmware from
-    before format 3 can't read format 3 records and starts unconfigured.
+  - Records from firmware before the current field format (formats 1 and 2, and format 3
+    schema 10) are no longer read (stage 5 of [#351](https://github.com/j3m7/sos/issues/351)):
+    such a record is not loaded and the board starts unconfigured. A leftover plain one beside
+    the sealed configuration is still erased, since it may hold the Wi-Fi password. Firmware
+    from before format 3 can't read format 3 records and starts unconfigured.
 - The firmware has no configuration of its own. With nothing saved (a new board, or after
   `config reset`) there is no network and no trusted key, so no SSH, until `setup` on the
   console or provisioning.

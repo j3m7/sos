@@ -158,11 +158,10 @@ Two layers:
   - **Older schemas** load through `migrate()`, one `case N:` per step from schema N to N + 1,
     and `settings.c` saves the record again at boot when `config_needs_upgrade()` says so,
     leaving the old record in the other slot (a plain one is erased once the configuration is
-    stored sealed). Until stage 5 of #351 the raw records are read
-    too: schema 10 (the struct's bytes, frozen as `config_raw_t` in `config_priv.h`) and the
-    legacy formats 1 and 2 (`config_legacy.c`), which load as schema 10
-    (`CONFIG_SCHEMA_LEGACY`). In those any bad field makes the whole record unreadable. Stage 5
-    removes `config_legacy.c`, `config_raw_t` and its helpers, and `migrate()`'s case 10.
+    stored sealed). The first schema read is 11: since stage 5 of #351 the raw records
+    (format 3 schema 10, the struct's bytes, and the legacy formats 1 and 2) are bad headers,
+    never loaded; the slot info still reports a legacy header's format, length and sequence
+    number.
   - **Newer schemas, and the downgrade guard:** a record whose `schema` is above
     `CONFIG_SCHEMA` loads if its `min_schema` is at most `CONFIG_SCHEMA`; the fields this
     firmware has no entry for are kept in `sos_config_t.carry` and written back with every
@@ -178,9 +177,8 @@ Two layers:
     ciphertext and a tag. `config.c` seals through `sealer_t` (`sealer.h`) and has no
     cryptography in it: the device plugs in AES-256-GCM (`seal.c`), the tests a fake, the
     provisioning tool nothing (it writes plain records).
-  - **`config_priv.h`** is what `config.c`, `config_tlv.c` and `config_legacy.c` share
-    (magic, format numbers, the raw layout until stage 5, the field table's types); other code
-    uses `config.h`.
+  - **`config_priv.h`** is what `config.c` and `config_tlv.c` share (magic, format numbers,
+    the field table's types); other code uses `config.h`.
   - **A plain record on a board that seals** loads, and the next save (which `settings.c` does
     at once) stores it sealed and erases the slot that held it, checking that it reads blank.
     If power is lost in between, the next boot does it again.
@@ -191,7 +189,8 @@ Two layers:
     `config_scrub_plain()` erases only what has a plain record's header and doesn't load
     (damaged), next to the sealed configuration; a plain record from newer firmware
     (`CONFIG_SLOT_NEWER`) is left alone, by it and by the erase after sealing. It recognises an
-    old format 1 plain header too, which may hold a password (after stage 5 as well).
+    old format 1 plain header too, which may hold a password, though such a record is never
+    loaded.
   - **What each slot holds** (`config_slot_info()`, for the `config` health check and
     `health state-dump`): its kind (empty, junk, bad header, bad CRC, refused plain, doesn't
     open, out of bounds, plain, sealed, newer firmware), and from the header the format,
@@ -205,8 +204,7 @@ Two layers:
   - **The owner secret** (`owner_secret`) ties the board's encrypted SD cards to this
     configuration (`files/cardkey.h`). It exists only in sealed records: its tag is
     `CONFIG_TAG_SECRET`, so decoding drops it from a plain record and the encoder never writes
-    it in one (for the raw formats, until stage 5, `config.c` zeroes it on loading a plain
-    record), so a configuration that
+    it in one, so a configuration that
     arrives plain (provisioning, older firmware) can't carry or plant one. `settings.c` saves
     through `config_save_new_owner()`, which makes one when the configuration has none and keeps
     it only once the record holding it is stored (#394): `cfg` never holds an owner secret that

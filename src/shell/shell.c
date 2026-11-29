@@ -115,6 +115,9 @@
 #endif
 #if SOS_HAVE_TLS
 #include "tls/tls_cmd.h"
+#if SOS_HAVE_MAIL
+#include "mail/mail_cmd.h"
+#endif
 #endif
 
 // --- helpers -------------------------------------------------------------------------------------
@@ -368,6 +371,9 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_ARCHIVE
     gzip_help(sh);
     tar_help(sh);
+#endif
+#if SOS_HAVE_MAIL
+    mail_help(sh);
 #endif
 #if SOS_HAVE_EDITOR
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
@@ -2253,6 +2259,9 @@ static const shell_cmd_t commands[] = {
 static const shell_cmd_t *const command_tables[] = {commands, files_commands, sums_commands,
 #if SOS_HAVE_ARCHIVE
                                                       gzip_commands, tar_commands,
+#endif
+#if SOS_HAVE_MAIL
+                                                      mail_commands,
 #endif
                                                       NULL};
 

@@ -161,6 +161,12 @@ pasted are left out.
 | `http get <url>`<br>`http head <url>`<br>`http post <url> <text>` | any | HTTPS requests, for testing the client ([page](../man/http.txt)) |
 | `fetch [-f] [-k] <url> [<file>]`<br>`fetch [-k] <url> - \| <command>` | any | download a file over HTTPS or HTTP ([page](../man/fetch.txt)) |
 
+## Mail
+
+| Command | Where | What it does |
+|---|---|---|
+| `mail accounts`<br>`mail add <name>` *(console only)*<br>`mail check <name>`<br>`mail remove <name>` *(console only)* | any (marked forms: console only) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
+
 ## Files and SD card
 
 | Command | Where | What it does |

@@ -71,7 +71,7 @@ mkdir -p "$work"
 
 ${HOSTCC:-cc} -std=c11 -O1 -Wall -Wextra -I"$root/src" -I"$root/tools/host" \
     -o "$work/sos-mkconfig" "$root/tools/host/mkconfig.c" "$root/src/core/config.c" \
-    "$root/src/core/config_legacy.c" "$root/src/core/config_tlv.c" \
+    "$root/src/core/config_tlv.c" \
     "$root/src/time/timeconv.c" "$root/src/core/sensors.c" "$root/src/time/tzbundle.c" \
     "$root/src/time/tzrule.c"
 "$work/sos-mkconfig" "$conf" "$work/config.bin" "$root/tz/zones.bundle"

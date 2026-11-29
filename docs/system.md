@@ -141,6 +141,13 @@ below the one before it. Every store checks at boot that the image ends below it
 uses nothing if not. A new store goes below the lowest, so older firmware, which doesn't know
 it, never reads or writes it.
 
+The build checks it too (#412): after every link, `cmake/image-fits.cmake` compares the final
+`sos.bin` (sealed, as `flash` writes it) with the lowest store, the highest
+`FLASHLAYOUT_SECTOR_FROM_END(n)` in `flashlayout.h`, so a new store moves the limit. It prints
+the headroom (`image: 1424 KB of 4072 KB before the flash stores at 0x3fa000`). An image that
+reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
+flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
+
 The core 0 stack is moved out of SCRATCH_Y by the linker script overrides in `config/ld/`.
 Interrupt handlers, including lwIP/CYW43 network processing, share it. The `mem` shell command
 reports the stack high-water mark; an SSH login peaks at about 3.2 KB. It also shows how deep the

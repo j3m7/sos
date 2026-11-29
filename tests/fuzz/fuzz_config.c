@@ -9,11 +9,11 @@
 // stand-in sealer when the input says so. Then
 // config_load() validates and loads it, and the loaded strings are read back to the end.
 //
-// config.c and config_legacy.c are included to get at the records' private layouts
-// (record_header_t, legacy_header_t, the lengths).
+// config.c and config_tlv.c are included to get at the record's private layout
+// (record_header_t). Legacy (format 1/2) headers are still generated: they are no longer read
+// (stage 5 of #351) and must come out as bad headers, whatever follows them.
 
 #include "../../src/core/config.c"  // NOLINT(bugprone-suspicious-include): see above
-#include "../../src/core/config_legacy.c"  // NOLINT(bugprone-suspicious-include): see above
 #include "../../src/core/config_tlv.c"  // NOLINT(bugprone-suspicious-include): see above
 
 #include <stdlib.h>
@@ -85,6 +85,21 @@ static void fill_payload(uint8_t *slot, size_t hlen, size_t len, const uint8_t *
     *size -= n;
 }
 
+// The legacy header firmware before format 3 wrote, and the lengths it used (frozen: only so
+// that the fuzzer can still produce such records).
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t length;
+    uint32_t seq;
+    uint32_t crc;
+} legacy_header_t;
+#define LEGACY_HEADER_LEN sizeof(legacy_header_t)
+#define LEGACY_AAD offsetof(legacy_header_t, crc)
+static const uint16_t record_lengths[] = {
+    1540, 1606, 1638, 1640, 1644, 1676, 1796, 2184, 2188, 2292,
+};
+
 static void build_legacy(uint8_t *slot, uint8_t sel, const uint8_t **data, size_t *size) {
     size_t nlengths = sizeof(record_lengths) / sizeof(record_lengths[0]);
     legacy_header_t h = {
@@ -126,7 +141,7 @@ static void build_f3(uint8_t *slot, uint8_t sel, const uint8_t **data, size_t *s
         h.min_schema = CONFIG_SCHEMA_MIN_WRITE;     // a newer schema this firmware may use
     if (shape & 0x10)
         h.flags |= (uint16_t)(fuzz_byte(data, size) << 1);
-    size_t want = schema_payload(h.schema) ? schema_payload(h.schema) : sizeof(sos_config_t);
+    size_t want = h.schema == 10 ? 2292 : sizeof(sos_config_t);   // 2292: stage 1's raw size
     h.payload_len = (shape & 0x20) ? fuzz_u32(data, size) % (CONFIG_SLOT_SIZE + 16)
                                    : (uint32_t)want;
     h.seq = fuzz_u32(data, size);
