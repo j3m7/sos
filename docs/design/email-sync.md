@@ -1,7 +1,7 @@
 # Email phase 2: IMAP client, Maildir sync and accounts (design note)
 
-Status (2026-11-29): proposal for phase 2 of #374. Decisions P1-P6 (§8) are the user's; the
-recommendations are marked. Builds on docs/design/email.md (§9 Maildir on the card), phase 0's
+Status (2026-11-29): design for phase 2 of #374. Reviewed by Reviewer (and §2 by Config Store);
+the user decided P1-P8 (§8): all as recommended, except P8 (INBOX and Sent). Builds on docs/design/email.md (§9 Maildir on the card), phase 0's
 measurements (#342, #357) and phase 1's parser (`src/mail/`, #375, #379).
 
 Phase 2 makes the board read mail: it adds accounts, keeps a capped copy of each folder on the
@@ -191,29 +191,21 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
   it); after it is unsealed for a login it is wiped from RAM as soon as the AUTHENTICATE line is
   sent, as phase 0's `imaptest` did.
 
-## 8. Decisions (the user's)
+## 8. Decisions (the user's, 2026-11-29)
 
 - **P1 Cap:** the newest **500** messages per folder by default, settable per account up to
-  **2000** (recommended); or another default.
-- **P2 Flags in file names, for other Maildir readers:** (a) none, flags only in `.state`;
-  (b) **the flags at download time in the name, never renamed after; `.state` is the truth
-  (recommended)**: other readers see what was true when it arrived, and no rename costs time;
-  (c) renamed on every change: standard, but 353 ms a change at 500 messages.
-- **P3 Delete:** **move to the account's Trash (SPECIAL-USE `\Trash`), as Gmail and phones do
-  (recommended)**; or flag `\Deleted` and expunge.
-- **P4 Where accounts are kept:** **B, a file per account on the card in a console-only
-  `/mail/.accounts/`, the password sealed with a key from the board's root and owner secrets and
-  bound to the host and user (recommended)**; or A, the sealed config record (4 accounts at most,
-  settings still on the card).
-- **P5 Size cap:** messages over **1 MB** are stored as their header only until phase 3 can fetch
-  their text part (recommended); or another size.
-- **P6 Numbering:** **1 = the newest in the folder, recomputed each time (recommended)**; or IMAP
-  UIDs (stable, but long numbers).
-- **P7 Bytes per sync:** **at most 50 MB downloaded by one `mail sync` (recommended)**, the rest
-  at the next one; the card takes it at well over 100 KB/s, but a first sync of a big folder
-  shouldn't fill the card unasked. Or another figure, or none.
-- **P8 `mail sync` with no folder:** **INBOX only (recommended)**: the folder people check, and the
-  fastest; `-A` for all subscribed folders. Or INBOX and Sent.
+  **2000**.
+- **P2 Flags in file names:** the flags a message had at download are in its name, which is never
+  renamed after; `.state` is the truth.
+- **P3 Delete:** move to the account's Trash (SPECIAL-USE `\Trash`).
+- **P4 Where accounts are kept:** a file per account on the card in a console-only
+  `/mail/.accounts/`, the password sealed for this board and owner and bound to the host and user
+  (§2, B). Phase 2a depends on #372.
+- **P5 Size cap:** messages over **1 MB** are stored as their header only until phase 3.
+- **P6 Numbering:** 1 = the newest in the folder, recomputed each time.
+- **P7 Bytes per sync:** at most **50 MB** downloaded by one `mail sync`.
+- **P8 `mail sync` with no folder:** **INBOX and Sent** (the Sent folder found by SPECIAL-USE
+  `\Sent`, else a folder named Sent); `-A` for all subscribed folders.
 
 ## 9. Phases (each a PR with Reviewer's review and a dev-1 run)
 
