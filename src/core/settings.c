@@ -240,24 +240,29 @@ bool settings_has_owner_secret(void) {
     return false;
 }
 
-// Before a save: a configuration without an owner secret gets a new one. Only when it can be
-// stored sealed; never logged. False if a health check refused making it (HEALTH_GATE_KEYS):
-// then nothing is saved, and save_refused names the check.
-static bool ensure_owner_secret(void) {
-    if (settings_has_owner_secret() || !seal.have_key)
-        return true;
-    const char *held = health_gate(HEALTH_GATE_KEYS);
-    if (held) {
-        save_refused = held;
-        log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: owner secret not made: health check %s failed",
-                held);
-        return false;
+// The save every path uses (#372): a configuration without an owner secret gets a new one, but
+// only kept if the save goes through (config_save_new_owner), and only when it can be stored
+// sealed. Making one is refused while a health check holding HEALTH_GATE_KEYS fails: then
+// nothing is saved, and save_refused names the check. "New owner" is logged only once stored.
+static bool save_with_owner(void) {
+    bool make = !settings_has_owner_secret() && seal.have_key;
+    if (make) {
+        const char *held = health_gate(HEALTH_GATE_KEYS);
+        if (held) {
+            save_refused = held;
+            log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
+                    "config: owner secret not made: health check %s failed", held);
+            return false;
+        }
     }
-    if (random_bytes(NULL, live.owner_secret, sizeof(live.owner_secret)))
+    bool made = false;
+    if (!config_save_new_owner(&store, &live, make ? random_bytes : NULL, NULL, &made))
+        return false;
+    if (made)
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                 "config: this configuration is a new owner for encrypted SD "
                 "cards (cards encrypted under an earlier one stay locked)");
-    else
+    else if (make && !settings_has_owner_secret())
         log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
                 "config: making the owner secret failed (no random numbers)");
     return true;
@@ -288,6 +293,11 @@ void settings_init(void) {
         writer[CONFIG_WRITER_LEN - 1] = '+';
     store.writer = writer;
     store.now = now_utc;
+#ifdef SOS_TEST_CONFIG_SCHEMA_BUMP
+    log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+            "config: TEST BUILD: writes schema 13 (SOS_TEST_CONFIG_SCHEMA_BUMP); normal images "
+            "will keep these records and not load them until the sectors are restored");
+#endif
 
     uint32_t seq;
     unsigned repaired;
@@ -308,9 +318,8 @@ void settings_init(void) {
             // plain copy (config_save does both). A plain record has no owner secret, so this
             // configuration gets a new one.
             save_refused = NULL;
-            bool owner = ensure_owner_secret();
             take_provisioned_password();
-            if (owner && config_save(&store, &live))
+            if (save_with_owner())
                 log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                         "config: the saved configuration was unsealed (older "
                         "firmware, or provisioning); it's now stored sealed");
@@ -382,7 +391,7 @@ sos_config_t *settings(void) {
 
 bool settings_save(void) {
     save_refused = NULL;
-    if (!ensure_owner_secret() || !config_save(&store, &live)) {
+    if (!save_with_owner()) {
         if (save_refused)
             log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: not saved: health check %s failed",
                     save_refused);

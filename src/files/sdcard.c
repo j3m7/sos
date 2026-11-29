@@ -833,6 +833,10 @@ static bool start_encrypted(shell_t *sh) {
     if (!cardkey_ensure() || !cardkey_get(wrap)) {
         if (settings_save_refused())
             shell_printf(sh, "format failed: " SETTINGS_REFUSED_FMT, settings_save_refused());
+        else if (cardkey_possible() && !settings_has_owner_secret())
+            shell_printf(sh, "format failed: the configuration can't be saved, so there is no "
+                             "stored owner key to encrypt the card with (see dmesg); nothing "
+                             "was written\n");
         else
             shell_printf(sh, "format failed: no key to encrypt the card with (see dmesg)\n");
         return false;

@@ -30,8 +30,9 @@ void settings_init(void);
 sos_config_t *settings(void);
 
 // Write the live configuration to flash. False on failure (the previous version stays). If the
-// configuration has no owner secret yet, one is made first (see config.h): at the first save of
-// a new board, when a plain record is sealed, and after `config reset`.
+// configuration has no owner secret yet, one is made for the save (see config.h): at the first
+// save of a new board, when a plain record is sealed, and after `config reset`. It is kept only
+// if the save goes through; a refused save leaves the configuration without one (#372).
 bool settings_save(void);
 
 // When the last settings_save() failed because a health check refused it (making the owner
@@ -58,7 +59,8 @@ bool settings_console_check_begin(const char *password);
 int settings_console_check_step(void);
 void settings_console_check_abort(void);
 
-// Does the configuration have an owner secret (to encrypt and open SD cards with)?
+// Does the configuration have an owner secret (to encrypt and open SD cards with)? True only for
+// one a saved record holds: settings_save() never keeps one it couldn't store (#372).
 bool settings_has_owner_secret(void);
 
 // Erase the saved configuration: back to the defaults (hostname "sos", user "admin"), with no
