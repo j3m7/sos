@@ -46,6 +46,7 @@ struct mail_sync {
     uint32_t dl_seq;                    // the sequence number its data came with (0: none yet)
     uint32_t dl_bytes, dl_limit;        // this message's bytes so far, and the most it may have
     uint32_t dl_uid, dl_size;
+    uint64_t dl_t0;                     // clock at the UID FETCH (opts.clock_us)
     uint16_t dl_flags;
     bool dl_header;
     char dl_tmp[MAIL_SYNC_PATH_MAX], dl_cur[MAIL_SYNC_PATH_MAX];
@@ -190,7 +191,10 @@ static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t 
         return;
     }
     UINT wrote = 0;
+    uint64_t t0 = y->o.clock_us ? y->o.clock_us() : 0;
     FRESULT fr = f_write(&y->f, data, (UINT)n, &wrote);
+    if (y->o.clock_us)
+        y->stats.write_us += y->o.clock_us() - t0;
     if (fr != FR_OK || wrote != n) {
         y->write_failed = true;
         return;
@@ -233,6 +237,7 @@ static bool save_state(mail_sync_t *y) {
         fail(y, "the state can't be written", "internal");
         return false;
     }
+    uint64_t t0 = y->o.clock_us ? y->o.clock_us() : 0;
     stage_t stage;
     FRESULT fr = stage_open(&stage, y->o.state_file);
     if (fr == FR_OK) {
@@ -250,6 +255,10 @@ static bool save_state(mail_sync_t *y) {
         return false;
     }
     y->since_save = 0;
+    if (y->o.clock_us) {
+        y->stats.save_us += y->o.clock_us() - t0;
+        y->stats.saves++;
+    }
     return true;
 }
 
@@ -519,6 +528,7 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
         return;
     }
     y->f_open = true;
+    y->dl_t0 = y->o.clock_us ? y->o.clock_us() : 0;
     char uid[12];
     snprintf(uid, sizeof(uid), "%u", (unsigned)l->uid);
     imap_cmd_t *c = mail_session_command(y->s, "UID");
@@ -583,6 +593,8 @@ static void downloaded(mail_sync_t *y) {
         return;
     }
     y->stats.downloaded++;
+    if (y->o.clock_us)
+        y->stats.dl_us += y->o.clock_us() - y->dl_t0;
     if (y->dl_header)
         y->stats.header_only++;
     y->since_save++;

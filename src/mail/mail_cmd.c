@@ -308,6 +308,15 @@ static void got_password(shell_t *sh, char *answer, void *arg) {
 }
 
 // P1: the newest 500 messages per folder unless set otherwise, up to 2000.
+static void got_cap(shell_t *sh, char *answer, void *arg);
+static char cap_prompt[48];
+
+static void ask_cap(shell_t *sh) {
+    snprintf(cap_prompt, sizeof(cap_prompt), "Messages to keep per folder [%d]: ",
+             MAIL_CAP_DEFAULT);
+    shell_ask(sh, cap_prompt, false, got_cap, NULL);
+}
+
 static void got_cap(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (cancelled(sh, answer))
@@ -319,7 +328,7 @@ static void got_cap(shell_t *sh, char *answer, void *arg) {
         unsigned long c = strtoul(v, &end, 10);
         if (*end || c == 0 || c > MAIL_CAP_MAX || *v < '1' || *v > '9') {
             shell_eprintf(sh, "mail add: keep 1-%d messages per folder\n", MAIL_CAP_MAX);
-            shell_ask(sh, "Messages to keep per folder [500]: ", false, got_cap, NULL);
+            ask_cap(sh);
             return;
         }
         cap = (unsigned)c;
@@ -346,7 +355,7 @@ static void got_from(shell_t *sh, char *answer, void *arg) {
         shell_ask(sh, from_prompt, false, got_from, NULL);
         return;
     }
-    shell_ask(sh, "Messages to keep per folder [500]: ", false, got_cap, NULL);
+    ask_cap(sh);
 }
 
 static void got_user(shell_t *sh, char *answer, void *arg) {
@@ -772,6 +781,23 @@ static void sync_report(shell_t *sh, sync_work_t *w, const sync_target_t *t) {
     shell_printf(sh, "\n");
 }
 
+static uint64_t clock_us(void) {
+    return time_us_64();
+}
+
+// A line per folder in the log (daemon, info): what it did and where the time went, to size
+// first syncs (#427 board run).
+static void sync_log(const login_job_t *j, const sync_work_t *w, const sync_target_t *t) {
+    const mail_sync_stats_t *st = mail_sync_stats(w->y);
+    unsigned n = st->downloaded ? st->downloaded : 1;
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
+            "mail: sync %s %.40s: %u new, %u removed, %lu KB; per message %u ms (card writes "
+            "%u ms); %u state saves, %u ms each", j->a.name, t->name, (unsigned)st->downloaded,
+            (unsigned)st->removed, (unsigned long)(st->bytes >> 10),
+            (unsigned)(st->dl_us / 1000 / n), (unsigned)(st->write_us / 1000 / n),
+            (unsigned)st->saves, (unsigned)(st->saves ? st->save_us / 1000 / st->saves : 0));
+}
+
 static bool sync_work(shell_t *sh, login_job_t *j) {
     sync_work_t *w = j->work_state;
     if (w->phase == 3) {
@@ -787,6 +813,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
             return true;                    // the session may be gone: no next folder
         }
         sync_report(sh, w, t);
+        sync_log(j, w, t);
         w->bytes += mail_sync_stats(w->y)->bytes;
         mail_sync_end(w->y);
         w->t++;
@@ -833,7 +860,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     }
     mail_sync_opts_t o = {
         .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
-        .state_file = t->state, .cap = j->a.cap, .bytes_cap = left,
+        .state_file = t->state, .cap = j->a.cap, .bytes_cap = left, .clock_us = clock_us,
     };
     if (!mail_sync_start(w->y, &j->s, &o)) {
         fail(sh, "mail sync", j->a.name, mail_sync_error(w->y));

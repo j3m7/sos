@@ -51,6 +51,7 @@ typedef struct {
     uint32_t size_cap;              // MAIL_SIZE_CAP unless a test says otherwise
     uint32_t bytes_cap;             // what's left of the sync's MAIL_SYNC_BYTES_CAP
                                     // (mail_sync_bytes_left()); 0: all of it
+    uint64_t (*clock_us)(void);     // for the timings in the stats; NULL: none kept
 } mail_sync_opts_t;
 
 typedef struct {
@@ -60,6 +61,10 @@ typedef struct {
     uint64_t bytes;                 // message bytes written this sync
     bool reset;                     // UIDVALIDITY changed: the local copy was emptied
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time
+    // Timings (with opts.clock_us): downloads from UID FETCH sent to the file in cur/, the card
+    // writes inside them, and the state saves.
+    uint64_t dl_us, write_us, save_us;
+    uint32_t saves;
     const char *stop_why;           // why it stopped early (NULL if it finished)
 } mail_sync_stats_t;
 
