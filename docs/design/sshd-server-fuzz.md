@@ -52,7 +52,13 @@ not of TCP: there are no segments, no retransmission and no real windows on the 
 - **pcbs** are `malloc`ed one at a time and freed when lwIP would free them. lwIP frees a pcb:
   - when its err callback runs (reset, or abort);
   - on `tcp_abort()`, which also calls the err callback with `ERR_ABRT` first, as lwIP does;
-  - when a `tcp_close()`d connection has finished closing (the next tick in the model).
+  - on `tcp_close()`: lwIP 2.2 frees the pcb at once in LISTEN, SYN_SENT and CLOSED, or when
+    unread data remains and it sends a RST; otherwise later, once the close has finished. The
+    script picks immediate or later for each close, and immediate is the default because it is
+    the stricter case: a use of the pcb right after `tcp_close()` is then caught.
+
+  `tcp_close()` can also return `ERR_MEM`, and the script can make it do so. The caller must
+  then try again or call `tcp_abort()`. A server that assumes a close always works is caught.
 
   After that, any use is a use-after-free that ASan reports. This is the main reason for the
   fake: server.c's err callbacks say twice that "lwIP has already freed the pcb", and each
@@ -69,6 +75,9 @@ not of TCP: there are no segments, no retransmission and no real windows on the 
   bytes and `TCP_SND_QUEUELEN` segments. `tcp_sndbuf` and `tcp_sndqueuelen` report what's left.
   An ACK event takes bytes off the queue and calls the sent callback. What the server wrote is
   the client's input when a recorded session is replayed (§4).
+  - The script can also make `tcp_write()` or `tcp_output()` return `ERR_MEM` when the queue
+    isn't full (out of pbufs, for instance), for a number of calls it picks. The code that
+    handles `ERR_MEM` is rarely run on the board.
 - **The lock and interrupt context:**
   - `cyw43_arch_lwip_begin()`/`_end()` keep a depth count.
   - Every fake `tcp_*` call from thread context aborts if the lock isn't held. A missing lock
@@ -79,6 +88,9 @@ not of TCP: there are no segments, no retransmission and no real windows on the 
   - While a callback runs, an `in_irq` flag is set. `malloc`, `free` and `realloc` are wrapped
     (`-Wl,--wrap`) to abort under it, because server.c must not touch the heap in interrupt
     context.
+  - The fake's own pcb and pbuf allocations bypass the wrap: it calls `__real_malloc` and
+    `__real_free` directly. A real lwIP takes pbufs from its pools in interrupt context, so
+    without this the check would fire on the model, not on server.c.
 - **Time:** `time_us_64()` is a counter. The script advances it, and `sleep_us()` advances it
   too. Poll callbacks fire every `interval × 2 × TCP_TMR_INTERVAL` ms of fake time, as lwIP's
   slow timer would.
@@ -117,8 +129,15 @@ One byte picks the event and its connection: high 4 bits the event, low 2 bits c
 | time | u16, in units of 10 ms | time moves on; due poll callbacks fire |
 | service | count byte | that many passes of `ssh_server_service()` and the application |
 | burst | u16 length | the application writes that much on the connection's session |
+| fail | call byte, count byte | that call (`tcp_write`, `tcp_output`, `tcp_close`) returns `ERR_MEM` the next count times |
+| closemode | byte | the connection's next `tcp_close()` frees the pcb at once or later |
 
-Delivery happens at the interrupt points in §2: data and fin wait until the next one.
+Delivery happens at the interrupt points in §2: data and fin wait until the next one. Data
+events queued before the same point arrive together, as separate packets queued in lwIP at
+once. That is the timing the #311 hang needs: the end of a failing request and the next
+request arriving together. The board run for #311 couldn't produce it from OpenSSH's client.
+
+`fail` and `closemode` inject the failures in §2.
 
 ### 3.3 Start states
 
@@ -147,6 +166,9 @@ In the plaintext states, the harness frames each data event's bytes as SSH packe
 4. **Progress:** the script ends with a settle step. Up to 10,000 service passes with no new
    events and time stopped must reach a pass where no session has `work_pending` set and none
    changed state. A session that stays busy with nothing arriving is the #311 kind of bug.
+   Work within one pass is bounded too: a pass that calls `sleep_us()` 10,000 times without
+   fake time moving past the session's deadlines aborts. That catches a spin inside a single
+   service call, not only one spread across passes.
 5. **Nothing held:** after settling, time jumps past every timeout: login grace, drain and
    closing. Then every connection that isn't open on the client side must be back at `CS_NONE`,
    `busy_pending` must be 0, and the fake must hold no pcbs other than the listener and the
@@ -221,9 +243,11 @@ separate PR after `sshd_tcp`'s (§7).
 
 Phase 1 is useful alone. Phases 2 and 3 are what retire the copies.
 
-## 8. Open questions
+## 8. Settled in review
 
-- Should `sshd_tcp` also wrap sshd.c's detach (#297), which keeps shells across a dropped
-  connection? It sits above server.c and needs the shell, so this note leaves it out.
-- A 2-bit connection number allows 4 connections. More would reach penalty slots
-  (`SSH_PENALTY_*`) for more addresses, but at 4 the busy refusal is already reached.
+- Detach (#297) stays out. It sits above server.c and needs the shell. If it is ever fuzzed,
+  that's a harness at sshd.c's level, not this one.
+- 4 connections (2 bits) are enough. The busy refusal is reached, and the 30-connections seed
+  covers the penalty.
+- Phase 1 is host-only and merges on review. If it finds a bug in server.c, the fix gets its own
+  PR and board run, as #311 did.
