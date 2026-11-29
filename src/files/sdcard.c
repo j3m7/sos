@@ -38,6 +38,7 @@
 #include "files/fsck.h"
 #include "files/fsck_plan.h"
 #include "files/fsck_repair.h"
+#include "files/stage.h"
 #include "files/sdcrypt.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/fault.h"
@@ -458,6 +459,11 @@ static const char *fs_type(BYTE t) {
 
 static uint32_t mount_generation;   // counts mounts, for sdcard_generation()
 
+static void sweep_say(const char *line, void *arg) {
+    (void)arg;
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s", line);
+}
+
 // `sd check` is running (docs/design/sd-check.md §2): nothing else may reach the card, so
 // nothing mounts it, and the other `sd` commands refuse. Set from the check's start to its end
 // (check_end()).
@@ -542,6 +548,10 @@ static bool mount(shell_t *sh) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
             "sd: mounted %s%s in %lu ms", fs_type(card.state.fatfs.fs_type),
             card_kind == KIND_ENCRYPTED ? " (encrypted)" : "", (unsigned long)ms);
+    // Settle and empty the staging directories (docs/design/fs-layout.md §4): a few small files
+    // at most, before anything can stage a new one.
+    if (stage_sweep(sweep_say, NULL))
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: staged files left in place; see above");
     return true;
 }
 

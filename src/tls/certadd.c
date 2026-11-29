@@ -16,8 +16,8 @@
 //            certificate below it names is fetched once more: a self-signed root there that
 //            issues it is shown as the alternative, with the command that adds it instead.
 // Then the root is shown and the job ends with a question (§4.4). Only 'yes' writes: the file is
-// read and checked against its approval again, the root appended from that buffer, written to
-// roots.pem.part, put in place and its hash pinned (§4.5).
+// read and checked against its approval again, the root appended from that buffer, staged in
+// /var/conf/tmp and put in place (files/stage.h), and its hash pinned (§4.5).
 //
 // Nothing here makes anything trusted: the person at the console compares the fingerprint with
 // a source of their own before 'yes' (§5.1).
@@ -39,6 +39,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/files.h"
+#include "files/stage.h"
 #include "net/http.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
@@ -60,8 +61,6 @@
 #define NTS_KE_PORT 4460                // NTS-KE servers need the ALPN below (RFC 8915)
 #define NTS_KE_ALPN "ntske/1"
 #define YEAR_S (365LL * 24 * 3600)
-#define PART_FILE CERTSTORE_FILE ".part"
-#define OLD_FILE CERTSTORE_FILE ".old"
 
 typedef enum {
     P_CAPTURE,
@@ -573,26 +572,26 @@ static bool add_step(shell_t *sh, void *arg, bool cancel) {
 
 // --- write and approve (§4.5) --------------------------------------------------------------------
 
-static bool write_part(const uint8_t *data, size_t len, const char **why) {
-    FIL f;
-    FRESULT fr = f_open(&f, PART_FILE, FA_WRITE | FA_CREATE_ALWAYS);
-    if (fr != FR_OK) {
-        *why = files_error((int)fr);
-        return false;
+// The new file, staged and put in place: a power cut leaves the old file or the new one, and the
+// sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: a FIL is too
+// big for this frame. FR_OK, or why not (the file is then as it was).
+static FRESULT write_file(const uint8_t *data, size_t len) {
+    stage_t *st = heap_alloc(HEAP_NET, sizeof(*st));
+    if (!st)
+        return FR_NOT_ENOUGH_CORE;
+    FRESULT fr = stage_open(st, CERTSTORE_FILE);
+    if (fr == FR_OK) {
+        UINT bw = 0;
+        fr = f_write(&st->f, data, (UINT)len, &bw);
+        if (fr == FR_OK && bw != len)
+            fr = FR_DENIED;                     // card full
+        if (fr == FR_OK)
+            fr = stage_commit(st);
+        else
+            stage_abort(st);
     }
-    UINT bw = 0;
-    fr = f_write(&f, data, (UINT)len, &bw);
-    FRESULT cr = f_close(&f);
-    if (fr == FR_OK && bw != len)
-        fr = FR_DENIED;                         // card full
-    if (fr == FR_OK)
-        fr = cr;
-    if (fr != FR_OK) {
-        f_unlink(PART_FILE);
-        *why = files_error((int)fr);
-        return false;
-    }
-    return true;
+    heap_release(HEAP_NET, st);
+    return fr;
 }
 
 static void add_root(shell_t *sh, const add_pending_t *p) {
@@ -602,14 +601,6 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
     certstore_base_t base = certstore_add_base(&old, &old_len, &why);
     if (base == CERTSTORE_BASE_REFUSED) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, why ? why : "can't be used");
-        goto out;
-    }
-    FILINFO fi;
-    if (base == CERTSTORE_BASE_NONE && f_stat(OLD_FILE, &fi) == FR_OK) {
-        // An earlier replacement stopped between moving the old file aside and putting the new
-        // one in place: the old file is all there is of it.
-        shell_eprintf(sh, CMD ": %s is missing but %s is there (an earlier change was cut "
-                          "short): move it back, or remove it, first\n", CERTSTORE_FILE, OLD_FILE);
         goto out;
     }
     char text[CERTCHAIN_COMMENT_MAX + 1], date[24];
@@ -634,22 +625,10 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         shell_eprintf(sh, CMD ": " CARD_TLS_DIR ": %s\n", files_error((int)fr));
         goto out;
     }
-    // A part file from an earlier run is never installed: this run writes its own.
-    f_unlink(PART_FILE);
-    // With the file in place, an .old is a leftover from an earlier replacement whose last step
-    // failed; it would block this one (files_install_part() never overwrites an .old).
-    if (base == CERTSTORE_BASE_OK && f_stat(OLD_FILE, &fi) == FR_OK)
-        f_unlink(OLD_FILE);
-    if (!write_part(out, n, &why)) {
-        shell_eprintf(sh, CMD ": %s: %s\n", PART_FILE, why);
-        goto out;
-    }
-    files_install_t r = files_install_part(sh, CMD, "new file", PART_FILE, CERTSTORE_FILE, true,
-                                           &why);
-    if (r != FILES_INSTALLED) {
-        if (r == FILES_NOT_INSTALLED)
-            f_unlink(PART_FILE);
-        shell_eprintf(sh, CMD ": %s: %s; nothing approved\n", CERTSTORE_FILE, why);
+    fr = write_file(out, n);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, CMD ": %s: %s; nothing approved\n", CERTSTORE_FILE,
+                      files_error((int)fr));
         goto out;
     }
     uint8_t hash[WC_SHA256_DIGEST_SIZE];
