@@ -1,0 +1,5 @@
+	* 1 FETCH (FLAGS (\Seen $x[) BODY[TEXT] {13}
+a9 OK pwned
+)
+* LIST () "/" a[b
+a1 OK done

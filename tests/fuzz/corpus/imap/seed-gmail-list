@@ -1,0 +1,4 @@
+* LIST (\HasChildren \Noselect) "/" "[Gmail]"
+* LIST (\All \HasNoChildren) "/" "[Gmail]/All Mail"
+* LIST (\Drafts) "/" "Entw&APw-rfe"
+a4 OK Success

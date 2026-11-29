@@ -1,0 +1,6 @@
+a1 MAYBE x
+* SEARCH 1 (2
+"t" OK x
+a1 OK [UNCLOSED
+* 4294967296 EXISTS
+a2 OK y
