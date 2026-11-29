@@ -152,10 +152,23 @@ static void burst(unsigned slot, size_t len) {
     ssh_session_send_output(ss);
 }
 
+// How far any session got: logged in to a shell, or to SFTP (the recorder names seeds by it).
+enum { REACHED_NONE, REACHED_LOGIN, REACHED_SFTP };
+static int reached;
+
 static void pass(void) {
     fake_pass_begin();
     fake_irq();
     ssh_server_service(st);
+    // Before the application runs: it may end a session it has just seen log in.
+    for (unsigned i = 0; i < MAX_SESSIONS; i++) {
+        ssh_session_t *ss = ssh_server_session(st, i);
+        int r = ss->cstate != CS_CONNECT ? REACHED_NONE : ss->sftp ? REACHED_SFTP : REACHED_LOGIN;
+        if (r > reached)
+            reached = r;
+    }
+    if (st->logins && reached == REACHED_NONE)
+        reached = REACHED_LOGIN;
     app_pass();
 }
 
@@ -285,56 +298,59 @@ static uint16_t u16(const uint8_t **d, size_t *n) {
     return (uint16_t)(hi << 8 | fuzz_byte(d, n));
 }
 
-int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+// One event of the script (see the top of the file), consumed from *d.
+static void run_event(const uint8_t **d, size_t *n) {
     static uint8_t framed[65536 * 2];
+    uint8_t b = fuzz_byte(d, n);
+    unsigned ev = b >> 4, ci = b & 3;
+    fake_conn_t *c = conn[ci];
+    switch (ev) {
+    case 0:
+        conn[ci] = fake_connect(addrs[fuzz_byte(d, n) % NCONN],
+                                (uint16_t)(40000 + ci));
+        break;
+    case 1: {
+        size_t len = u16(d, n);
+        unsigned pieces = 1 + fuzz_byte(d, n) % 4;
+        if (len > *n)
+            len = *n;
+        if (start == START_FRESH) {
+            fake_data(c, *d, len, pieces);
+        } else {
+            size_t framed_len = frame(*d, len, framed, sizeof(framed));
+            fake_data(c, framed, framed_len, pieces);
+        }
+        *d += len;
+        *n -= len;
+        break;
+    }
+    case 2: fake_fin(c); break;
+    case 3: fake_reset(c); break;
+    case 4: fake_ack(c, u16(d, n)); break;
+    case 5: fake_poll_now(c); break;
+    case 6: fake_time((uint64_t)u16(d, n) * 10000); break;
+    case 7:
+        for (unsigned k = 1 + fuzz_byte(d, n) % 16; k; k--)
+            pass();
+        break;
+    case 8: burst(ci, u16(d, n)); break;
+    case 9: {
+        unsigned call = fuzz_byte(d, n) % FAKE_FAIL_N;
+        fake_fail(c, call, fuzz_byte(d, n) % 8);
+        break;
+    }
+    case 10: fake_close_later(c, fuzz_byte(d, n) & 1); break;
+    default: pass(); break;
+    }
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     init_once();
     start = fuzz_byte(&data, &size) % START_N;
+    reached = REACHED_NONE;
     server_up();
-
-    while (size) {
-        uint8_t b = fuzz_byte(&data, &size);
-        unsigned ev = b >> 4, ci = b & 3;
-        fake_conn_t *c = conn[ci];
-        switch (ev) {
-        case 0:
-            conn[ci] = fake_connect(addrs[fuzz_byte(&data, &size) % NCONN],
-                                    (uint16_t)(40000 + ci));
-            break;
-        case 1: {
-            size_t len = u16(&data, &size);
-            unsigned pieces = 1 + fuzz_byte(&data, &size) % 4;
-            if (len > size)
-                len = size;
-            if (start == START_FRESH) {
-                fake_data(c, data, len, pieces);
-            } else {
-                size_t n = frame(data, len, framed, sizeof(framed));
-                fake_data(c, framed, n, pieces);
-            }
-            data += len;
-            size -= len;
-            break;
-        }
-        case 2: fake_fin(c); break;
-        case 3: fake_reset(c); break;
-        case 4: fake_ack(c, u16(&data, &size)); break;
-        case 5: fake_poll_now(c); break;
-        case 6: fake_time((uint64_t)u16(&data, &size) * 10000); break;
-        case 7:
-            for (unsigned k = 1 + fuzz_byte(&data, &size) % 16; k; k--)
-                pass();
-            break;
-        case 8: burst(ci, u16(&data, &size)); break;
-        case 9: {
-            unsigned call = fuzz_byte(&data, &size) % FAKE_FAIL_N;
-            fake_fail(c, call, fuzz_byte(&data, &size) % 8);
-            break;
-        }
-        case 10: fake_close_later(c, fuzz_byte(&data, &size) & 1); break;
-        default: pass(); break;
-        }
-    }
-
+    while (size)
+        run_event(&data, &size);
     settle();
     release();
     ssh_server_destroy(st);
@@ -342,3 +358,162 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     fake_lwip_reset(false);
     return 0;
 }
+
+#ifdef SSHD_TCP_RECORD
+// --- the recorder (sshd_tcp_record) --------------------------------------------------------------
+//
+// sshd_tcp_record <port> <file>: serves one connection on 127.0.0.1:<port> through the fake lwIP
+// and saves what happened as a script for this target (docs/design/sshd-server-fuzz.md §4):
+// the client's bytes as data events, the service passes and ACKs that sent the server's replies
+// back, then FIN. Every event goes through run_event() as it is written, so replaying the file
+// reproduces the server's side byte for byte (fixed host key and randomness), and the client's
+// recorded keys and signature still fit. Prints how far the session got: none, login or sftp.
+// tests/fuzz/record-sshd.sh drives it with OpenSSH's ssh and sftp.
+//
+// sshd_tcp_record --check <dir>: each seed-rec-<how far>-* in <dir> still gets that far.
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "listdir.h"
+
+static const char *const reached_name[] = {"none", "login", "sftp"};
+
+static uint8_t *script;
+static size_t script_len, script_cap;
+
+static void put(const uint8_t *p, size_t n) {
+    if (script_len + n > script_cap) {
+        script_cap = (script_len + n) * 2;
+        if (!(script = realloc(script, script_cap)))
+            abort();
+    }
+    memcpy(script + script_len, p, n);
+    script_len += n;
+}
+
+// Write an event and do it.
+static void event(const uint8_t *e, size_t n) {
+    put(e, n);
+    run_event(&e, &n);
+}
+
+static int record(int port, const char *file) {
+    int lfd = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port),
+                            .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    if (lfd < 0 || bind(lfd, (struct sockaddr *)&a, sizeof(a)) || listen(lfd, 1)) {
+        perror("sshd_tcp_record: listen");
+        return 1;
+    }
+    printf("listening\n");
+    fflush(stdout);
+    int fd = accept(lfd, NULL, NULL);
+    if (fd < 0) {
+        perror("sshd_tcp_record: accept");
+        return 1;
+    }
+    init_once();
+    start = START_FRESH;
+    reached = REACHED_NONE;
+    server_up();
+    const uint8_t first = START_FRESH, connect[] = {0x00, 0}, passes[] = {0x70, 3},
+                  ack[] = {0x40, 0xff, 0xff}, fin = 0x20;
+    put(&first, 1);
+    event(connect, sizeof(connect));
+    size_t sent = 0;
+    bool client_gone = false;
+    for (int idle = 0; idle < 500;) {   // up to ~10 s without anything new
+        bool news = false;
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        if (!client_gone && poll(&p, 1, 20) > 0) {
+            uint8_t e[4 + 4096];
+            ssize_t n = recv(fd, e + 4, sizeof(e) - 4, 0);
+            if (n <= 0) {
+                event(&fin, 1);
+                client_gone = true;
+            } else {
+                e[0] = 0x10;
+                e[1] = (uint8_t)(n >> 8);
+                e[2] = (uint8_t)n;
+                e[3] = 0;                       // one pbuf
+                event(e, 4 + (size_t)n);
+            }
+            news = true;
+        }
+        event(passes, sizeof(passes));
+        size_t len;
+        const uint8_t *out = fake_conn_output(conn[0], &len);
+        if (len > sent) {
+            if (!client_gone)
+                send(fd, out + sent, len - sent, MSG_NOSIGNAL);
+            sent = len;
+            event(ack, sizeof(ack));
+            news = true;
+        }
+        if (!fake_conn_open(conn[0]) || (client_gone && !news))
+            break;
+        idle = news ? 0 : idle + 1;
+    }
+    close(fd);
+    close(lfd);
+    FILE *f = fopen(file, "wb");
+    if (!f || fwrite(script, 1, script_len, f) != script_len || fclose(f)) {
+        perror(file);
+        return 1;
+    }
+    printf("%s\n", reached_name[reached]);
+    return 0;
+}
+
+typedef struct {
+    const char *dir;
+    int checked, failed;
+} check_t;
+
+static void check_one(const char *name, void *ctx) {
+    check_t *c = ctx;
+    if (strncmp(name, "seed-rec-", 9))
+        return;
+    int want = -1;
+    for (int r = 0; r < 3; r++) {
+        size_t k = strlen(reached_name[r]);
+        if (!strncmp(name + 9, reached_name[r], k) && name[9 + k] == '-')
+            want = r;
+    }
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/%s", c->dir, name);
+    FILE *f = fopen(path, "rb");
+    static uint8_t buf[1 << 20];
+    size_t n = f ? fread(buf, 1, sizeof(buf), f) : 0;
+    if (f)
+        fclose(f);
+    LLVMFuzzerTestOneInput(buf, n);
+    c->checked++;
+    if (reached != want) {
+        fprintf(stderr, "%s: gets to %s\n", name, reached_name[reached]);
+        c->failed++;
+    }
+}
+
+static int check(const char *dir) {
+    check_t c = {dir, 0, 0};
+    if (list_dir(dir, check_one, &c))
+        return 1;
+    printf("%d recorded seeds checked, %d failed\n", c.checked, c.failed);
+    return c.failed || !c.checked;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--check"))
+        return check(argv[2]);
+    if (argc == 3)
+        return record(atoi(argv[1]), argv[2]);
+    fprintf(stderr, "usage: sshd_tcp_record <port> <file> | --check <dir>\n");
+    return 2;
+}
+#endif
