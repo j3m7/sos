@@ -850,9 +850,15 @@ static void cmd_log(shell_t *sh, char *args) {
         shell_printf(sh, "levels:  err warning notice info debug\n");
         logfile_status_t st;
         logfile_status(&st);
-        if (st.state == LOGFILE_STOPPED)
-            shell_printf(sh, "files:   stopped: writing %s failed (%s); mount the card again "
-                             "(e.g. `sd`) to start them\n", st.error_path, st.error);
+        if (st.state == LOGFILE_STOPPED && st.temporary)
+            shell_printf(sh, "files:   paused: writing %s failed (%s); trying again every %u s\n",
+                         st.error_path, st.error, LOGFILE_RETRY_TEMP_MS / 1000);
+        else if (st.state == LOGFILE_STOPPED)
+            shell_printf(sh, "files:   stopped: writing %s failed (%s); %s to start them\n",
+                         st.error_path, st.error,
+                         st.card_mounted ? "unmount the card and mount it again (`sd unmount`, "
+                                           "then `sd`)"
+                                         : "mount the card again (e.g. `sd`)");
         else
             shell_printf(sh, "files:   %s\n", st.state == LOGFILE_WRITING ? "writing"
                                                : st.state == LOGFILE_NO_CARD ? "no card mounted; "

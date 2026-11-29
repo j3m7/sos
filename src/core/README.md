@@ -68,7 +68,10 @@ The log's messages also go to the SD card, one file per facility in `/var/log` (
 - **No card, a failed write:** with no card mounted the entries wait in the history and the
   drops are counted; the next mount writes them, with a `[log: N messages lost ...]` line in
   every file. A failed write stops the writer (one line in the history, which can't loop since
-  it's stopped) until `sdcard_generation()` says the card was mounted again.
+  it's stopped) until `sdcard_generation()` says the card was mounted again. A failure the
+  `temporary` hook calls passing (FR_NOT_ENOUGH_CORE: FatFs's long-name buffer is on the heap) is
+  tried again after `LOGFILE_RETRY_TEMP_MS` (5 s) with no mount, and repeats aren't logged: one
+  warning when it pauses, one notice when writing works again (#194).
 - **Mounting:** `logfile_start()` mounts the card once at boot, after the configuration (so an
   encrypted card opens). With no card mounted, `logfile_poll()` tries again every minute
   through `sdcard_mount_retry()`, which logs nothing on failure (the library's messages
