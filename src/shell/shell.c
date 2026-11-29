@@ -424,6 +424,9 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_TLS
         shell_printf(sh, "tls roots approve|forget  trust /certs/roots.pem for TLS / stop\n");
 #endif
+#if SOS_HAVE_HTTP
+        shell_printf(sh, "tls roots add <host>  find, check and trust a server's root\n");
+#endif
         shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
         shell_printf(sh, "sd format [exfat|fat32] [plain]\n");

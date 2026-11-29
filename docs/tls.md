@@ -5,7 +5,55 @@
 TLS (used by NTS and the HTTPS client) trusts the built-in roots and, optionally, extra ones
 from the card in `/certs/roots.pem`: a PEM bundle (text between the certificates, as in system
 CA files, is fine) or DER certificates, up to 64 KB and 32 certificates. The file is used only
-while it's exactly the file approved on the console:
+while it's exactly the file approved on the console.
+
+### Adding a site's root: `tls roots add`
+
+When a site fails with "no trusted root", run this on the console:
+
+```
+sos> tls roots add www.python.org
+connecting to www.python.org:443
+www.python.org sent 2 certificate(s):
+  1. www.python.org, issued by GlobalSign Atlas R3 DV TLS CA 2025 Q4
+  2. GlobalSign Atlas R3 DV TLS CA 2025 Q4, issued by GlobalSign
+fetching GlobalSign from http://secure.globalsign.com/cacert/root-r3.crt
+  got GlobalSign, issued by GlobalSign
+checking that www.python.org verifies with GlobalSign
+
+Root: GlobalSign
+  RSA 2048, CA, self-signed, valid until 2029-03-18
+  SHA-256 CB:B5:22:D7:B7:F1:27:AD:6A:01:13:86:5B:DF:1C:D4:10:2E:7D:07:59:AF:63:5A:7C:F4:72:0D:C9:63:C5:3B
+  www.python.org verifies with it (checked by a second connection)
+Compare the fingerprint with a source you trust, for example tools/root-lookup.sh CBB522D7 on your computer.
+Add it to /certs/roots.pem and trust the file? Type 'yes':
+```
+
+- **How it finds the root:** from the highest certificate the server sends, it downloads each
+  issuer's certificate from the URL inside the certificate (the AIA "CA Issuers" URL, usually
+  plain http), up to 3, until a self-signed root. Each must have signed the one below it (dates
+  and path length limits included), so a certificate changed on the way is refused. Then a
+  second connection, with that root trusted for it alone, must verify the site fully.
+- **You decide whether to trust it.** The board proves that this is the root the site chains
+  to; anyone on the network path could have served a whole fake chain, so compare the
+  fingerprint with a source of your own. `tools/root-lookup.sh <fingerprint prefix>` on a
+  computer looks it up in that computer's trusted roots:
+  ```
+  $ tools/root-lookup.sh CBB522D7
+  GlobalSign  (/etc/ssl/certs/062cdee6.0, expires 2029-03-18)
+  ```
+- **No URL in the certificate:** some sites (github.com, example.com) don't name their
+  issuer's URL. The command stops and names the issuer: find that root's certificate (the CA
+  publishes it) and give its URL, e.g.
+  `tls roots add github.com http://crt.usertrust.com/USERTrustECCCertificationAuthority.crt`.
+- **Rules:** console only; the clock must be set; port 4460 uses NTS-KE's ALPN. An existing
+  `/certs/roots.pem` must be approved: one that isn't, or has changed, is refused until you've
+  reviewed it with `tls roots approve` or removed it. After `yes` the root is appended (with a
+  `# <name>, added for <host> on <date>` line) and the new file approved. Nothing is written
+  before `yes`.
+- Design: [docs/design/tls-roots-add.md](design/tls-roots-add.md).
+
+### A bundle made elsewhere
 
 1. Upload it with SFTP: `mkdir incoming` (once; a new card has no `/incoming`), then
    `put roots.pem incoming/roots.pem`.
@@ -68,8 +116,8 @@ sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   without reading the file again. On the console a progress line shows the bytes, percent and
   rate; over SSH or into a pipe only the summary.
 - **Roots:** many download hosts chain to roots other than the 2 built-in ones. The request then
-  fails at the handshake and `fetch` names the issuer it couldn't verify: add that root to
-  `/certs/roots.pem` and approve it ([above](#trusted-root-certificates)).
+  fails at the handshake and `fetch` names the issuer it couldn't verify: `tls roots add <host>`
+  on the console adds that root ([above](#adding-a-sites-root-tls-roots-add)).
 - One `fetch` runs at a time across all shells; it counts as one of the two requests.
 
 See [man/fetch.txt](../man/fetch.txt).
