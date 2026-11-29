@@ -20,7 +20,8 @@
 //      its record added. The state is written every few messages and at the end, through
 //      files/stage.h, so a reset loses at most those downloads.
 //   5. Once everything is downloaded, a reconcile pass over cur/ deletes each file whose name is
-//      ours but no record's (pruned, an old UIDVALIDITY's, flags changed after a lost state).
+//      ours but no record's (pruned, an old UIDVALIDITY's, a second copy after a lost state),
+//      and adopts a file renamed to other flags when it is its message's only one.
 //      So a cut anywhere leaves at most a file too many, never a record without its file.
 //   6. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap or a dropped connection
 //      stop it cleanly: the state written so far stays valid, and the next sync goes on (the
@@ -68,6 +69,7 @@ typedef struct {
     bool reset;                     // UIDVALIDITY changed: the local copy was emptied
     bool unreliable;                // the folder changed while being listed: nothing removed
     uint32_t cleaned;               // files in cur/ no record named, deleted (reconcile pass)
+    uint32_t adopted;               // renamed files taken as their record's (reconcile pass)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time
     // Timings (with opts.clock_us): downloads from UID FETCH sent to the file in cur/, the card
     // writes inside them, and the state saves.

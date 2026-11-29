@@ -474,6 +474,32 @@ TEST(an_expunge_while_listing_removes_nothing) {       // find 4
     CHECK(records_have_files());
 }
 
+// A file renamed to other flags (a Maildir client, 2d, SFTP) before its state was saved is the
+// only copy: adopted, not deleted. A second copy next to the record's own file is deleted.
+TEST(a_renamed_file_is_adopted_and_a_duplicate_deleted) {
+    fresh_card();
+    add(1, 0, "a");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    char from[160], to[160];
+    snprintf(from, sizeof(from), "%s/cur/1.1000.sos;2,", maildir);
+    snprintf(to, sizeof(to), "%s/cur/1.1000.sos;2,S", maildir);
+    CHECK(f_rename(from, to) == FR_OK);                 // read elsewhere: renamed with S
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->adopted, 1);
+    CHECK_EQ(mail_sync_stats(y)->cleaned, 0);
+    FILINFO fi;
+    CHECK(f_stat(to, &fi) == FR_OK);                    // kept
+    CHECK(load() && loaded.r[0].name_flags == IMAP_FLAG_SEEN);
+    CHECK(records_have_files());
+    // A copy under the old name next to it (the record's file now has S): deleted.
+    FIL f;
+    CHECK(f_open(&f, from, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    f_close(&f);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->cleaned, 1);
+    CHECK(f_stat(from, &fi) != FR_OK && f_stat(to, &fi) == FR_OK);
+}
+
 TEST(other_files_are_left_alone) {
     fresh_card();
     add(1, 0, "a");
@@ -506,6 +532,7 @@ int main(void) {
     RUN(a_lost_state_and_changed_flags);
     RUN(pruned_records_go_before_their_files);
     RUN(an_expunge_while_listing_removes_nothing);
+    RUN(a_renamed_file_is_adopted_and_a_duplicate_deleted);
     RUN(other_files_are_left_alone);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);

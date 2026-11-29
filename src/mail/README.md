@@ -50,8 +50,10 @@ test on a FatFs card in RAM.
 
 Prune only removes records, and the state without them is saved before any download; the files
 go at the end, in a reconcile pass over `cur/` that deletes every file whose name is ours but
-no record's (pruned, an old UIDVALIDITY's, or a message downloaded again under other flags after
-a lost state). So a cut anywhere leaves at most a file too many, which the next complete sync
+no record's (pruned, an old UIDVALIDITY's, or a second copy of a message downloaded again after
+a lost state). A file renamed to other flags while its record's own file is missing (a Maildir
+client's flag change, 2d's, an SFTP rename) is the only copy: it is adopted, its flags taken
+into the record. So a cut anywhere leaves at most a file too many, which the next complete sync
 deletes, never a record without its file. Names that aren't ours are left alone. A listing
 during which the server expunged messages or shrank EXISTS deletes nothing that time
 (`stats.unreliable`). Found by `fuzz_mail_sync` (#430).

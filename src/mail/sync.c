@@ -477,11 +477,25 @@ static void step_prune(mail_sync_t *y) {
     y->phase = PH_DOWNLOAD;
 }
 
-// After a complete download pass: one entry of cur/ per step; a file whose name is ours (it
-// parses) but isn't exactly a record's is deleted: pruned, of an old UIDVALIDITY, or downloaded
-// again under other flags after a lost state. Other names are left alone (someone's own files).
+// After a complete download pass: one entry of cur/ per step. A file whose name is ours (it
+// parses) is
+//   - deleted when no record has its UID, or its UIDVALIDITY is an old one;
+//   - kept when it is exactly its record's file;
+//   - with another name (other flags): deleted when the record's own file is there too (a
+//     message downloaded again after a lost state), else adopted: the record takes the name's
+//     flags. A Maildir client renames to change flags (phase 2d will, and anyone over SFTP can),
+//     so a file renamed before its state was saved is the only copy and must stay.
+// Other names are left alone (someone's own files). Ctrl-C ends the pass at once.
 static void step_reconcile(mail_sync_t *y) {
     char p[MAIL_SYNC_PATH_MAX];
+    if (y->stop) {
+        if (y->d_open) {
+            f_closedir(&y->d);
+            y->d_open = false;
+        }
+        stop_now(y, "stopped");
+        return;
+    }
     if (!y->d_open) {
         if (!path(p, y->o.maildir, "/cur", NULL) || f_opendir(&y->d, p) != FR_OK) {
             y->phase = PH_SAVE;             // nothing to reconcile with: done
@@ -497,11 +511,21 @@ static void step_reconcile(mail_sync_t *y) {
         if ((fi.fattrib & AM_DIR) || !mail_maildir_parse(fi.fname, &uid, &uv))
             return;
         mail_rec_t *r = mail_fstate_find(&y->st, uid);
-        char want[MAIL_FILE_NAME_MAX + 1];
-        bool keep = r && uv == y->st.uidvalidity &&
-                    mail_maildir_name(uid, uv, r->name_flags, want, sizeof(want)) &&
-                    !strcmp(want, fi.fname);
-        if (!keep && path(p, y->o.maildir, "/cur/", fi.fname) && f_unlink(p) == FR_OK)
+        char own[MAIL_FILE_NAME_MAX + 1];
+        bool ours = r && uv == y->st.uidvalidity &&
+                    mail_maildir_name(uid, uv, r->name_flags, own, sizeof(own));
+        if (ours && !strcmp(own, fi.fname))
+            return;                         // its record's file
+        if (ours) {
+            FILINFO other;
+            if (!path(p, y->o.maildir, "/cur/", own) || f_stat(p, &other) != FR_OK) {
+                r->name_flags = (uint8_t)(mail_maildir_flags(fi.fname) & 0x1f);
+                y->stats.adopted++;         // renamed (flags changed) before a save: kept
+                y->since_save++;
+                return;
+            }
+        }
+        if (path(p, y->o.maildir, "/cur/", fi.fname) && f_unlink(p) == FR_OK)
             y->stats.cleaned++;
         return;
     }
