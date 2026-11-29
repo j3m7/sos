@@ -330,6 +330,15 @@ add_executable(test_chat test_chat.c stub_version.c ${SOS_ROOT}/src/chat/chat.c
 target_include_directories(test_chat PRIVATE ${SOS_ROOT}/src)
 add_test(NAME chat COMMAND test_chat)
 
+# src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
+# and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
+add_executable(test_ssh_detach test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/ssh/detach.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_ssh_detach PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ssh_detach COMMAND test_ssh_detach)
+
 # src/files/sdcrypt.c: SD card encryption (header, XTS-AES sectors), with wolfCrypt built for the
 # host (tests/wolfcrypt_host/user_settings.h), cross-checked against tools/host/sdcrypt.c, which
 # uses OpenSSL's libcrypto. WOLFSSL_ROOT: as for the firmware (lib/wolfssl, or local.cmake).
@@ -768,7 +777,7 @@ if (TARGET wolfcrypt_host)
     # header (tests/stubs/sshd), with the real pico-sshd.h.
     sos_fuzz(hostrec ${SOS_ROOT}/src/ssh/hostkey_record.c)
     sos_fuzz_use(hostrec LINK wolfcrypt_host)
-    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c)
+    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/ssh/detach.c)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
 endif()

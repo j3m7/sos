@@ -70,7 +70,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.clock()` | the clock's state: set or not, the last sync, the RTC (the same section) |
 | `sos.clock_sync()` | start an NTS sync, as `time sync` does: `true`, or `nil` and why (one is already running, or a script started one less than 5 minutes ago). `sos.clock()` shows the result |
 | `sos.who()` | who is logged in, as `who` lists them: `{ {slot=, name=, from=, seconds=, chat=}, ... }` |
-| `sos.ssh.status()` | what `ssh` shows: `{running=, key_type=, fingerprint=, max_sessions=, logins=, refused_busy=, refused_penalty=, dropped_stale=, sessions = { {slot=, login=, address=, state=, sftp=, seconds=}, ... }}` |
+| `sos.ssh.status()` | what `ssh` shows (`detached` is the number of detached shells, see `attach`): `{running=, key_type=, fingerprint=, max_sessions=, logins=, refused_busy=, refused_penalty=, dropped_stale=, detached=, sessions = { {slot=, login=, address=, state=, sftp=, seconds=}, ... }}` |
 | `sos.tls.roots()` | the roots TLS trusts, as `tls roots` shows them: `{builtin = {names...}, file = {path=, state=, used=, count=, why=}}` |
 | `sos.wall(msg)` | send `msg` to every shell, with the script's path as the sender; returns how many (0 if nobody is logged in), or `nil` and why: other shells haven't read the last 16 messages yet (try again shortly), or more than 10 a second (the limit `sos.log` shares) |
 | `sos.random(n)` | `n` random bytes (up to 128 KB, a script's memory) from the chip's random number generator, through wolfCrypt's DRBG on core 0 |

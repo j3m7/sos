@@ -13,6 +13,7 @@
 #include "shell/words.h"
 #include "shell/login.h"
 #include "core/heaptag.h"
+#include "ssh/sshd.h"
 #include "test.h"
 
 // --- fake channels ---------------------------------------------------------------------------
@@ -78,6 +79,13 @@ bool login_gate(shell_t *s, const char *cmd) {
     (void)s;
     (void)cmd;
     return false;
+}
+
+// `who`'s detached SSH shells (sshd.c, not linked here): none.
+static int who_detached_calls;
+void sshd_who_detached(shell_t *s) {
+    (void)s;
+    who_detached_calls++;
 }
 
 bool shell_execute(shell_t *sh, int argc, char **argv) {
@@ -591,6 +599,48 @@ TEST(who_lists_shells) {
     char *b = strstr(fk[0].out, "  2  bob");
     CHECK(c && b && c < b);                     // slot order, own marked
     CHECK(has(0, "chat 1h02m"));
+    CHECK(who_detached_calls > 0);              // and the detached SSH shells after them
+}
+
+static char other_answer[16];
+static void other_question(shell_t *s, char *answer, void *arg) {
+    (void)s; (void)arg;
+    snprintf(other_answer, sizeof(other_answer), "%s", answer ? answer : "(cancelled)");
+}
+
+// A dropped SSH session isn't worth keeping (ssh/detach.h) for being in the chat room alone:
+// chat_unregister() takes the chat prompt away. Any other question stays.
+TEST(unregister_cancels_the_chat_prompt) {
+    setup();
+    chat_register(&sh[1], 1, "alice", "a");
+    chat_register(&sh[2], 2, "bob", "b");
+    type(1, "chat\r");
+    type(2, "chat\r");
+    pass();
+    CHECK(sh[1].answer != NULL);                // at the chat prompt
+    CHECK(shell_worth_keeping(&sh[1]));
+    chat_unregister(&sh[1]);
+    CHECK(sh[1].answer == NULL);
+    CHECK(!shell_worth_keeping(&sh[1]));
+    CHECK(chat_name(&sh[1]) == NULL);
+    clear(2);
+    pass();
+    CHECK(has(2, "alice left the chat"));
+    // Another question isn't the chat's: it stays.
+    type(2, "/quit\r");
+    pass();
+    CHECK(sh[2].answer == NULL);
+    shell_ask(&sh[2], "Overwrite? ", false, other_question, NULL);
+    chat_unregister(&sh[2]);
+    CHECK(sh[2].answer == other_question);
+    CHECK(shell_worth_keeping(&sh[2]));
+    // Unregistered already: nothing happens to a question asked since.
+    type(1, "x");
+    shell_ask(&sh[1], "Again? ", false, other_question, NULL);
+    chat_unregister(&sh[1]);
+    CHECK(sh[1].answer == other_question);
+    shell_cancel_question(&sh[2]);
+    shell_cancel_question(&sh[1]);
 }
 
 TEST_MAIN(
@@ -611,4 +661,5 @@ TEST_MAIN(
     RUN(table_full);
     RUN(names_unique_and_clean);
     RUN(who_lists_shells);
+    RUN(unregister_cancels_the_chat_prompt);
 )

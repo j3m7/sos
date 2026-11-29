@@ -78,6 +78,7 @@ instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 | `health`<br>`health run [<name>]` *(console only)*<br>`health full` *(console only)* | any (marked forms: console only) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |
 | `net` | any | Wi-Fi link state, address and ARP counters ([page](../man/net.txt)) |
 | `ssh` | any | the SSH server: host key, sessions and refused connections ([page](../man/ssh.txt)) |
+| `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
 | `dmesg`<br>`dmesg -f <facility>` | any | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
 | `log`<br>`log console <level>` *(console only)*<br>`log history <level>` *(console only)*<br>`log file <level>` *(console only)*<br>`log rotate` *(console only)*<br>`log rotate every <N>d` *(console only)*<br>`log rotate at <HH:MM>` *(console only)* | any (marked forms: console only) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |

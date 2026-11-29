@@ -140,6 +140,55 @@ Write down any WARN or FAIL with its reason.
 8. **[ssh]** Ctrl-D.
    You should see: the session ends.
 
+### Detached sessions
+
+Needs the SSH session from step 3 (start a new one if you closed it). Steps 16 and 17 need a
+second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
+
+9. **[ssh]** `ping 1.1.1.1 120`, then close the terminal window (or, in a second terminal,
+   `pkill -f "ssh $B"` for that session).
+   You should see: nothing on the board's side yet; the shell is detached, not ended.
+10. **[console]** `ssh`, then `who`
+    You should see: `ssh` lists `d1` as `detached`, with its age and `running  ping 1.1.1.1 120`;
+    `who` lists `d1 <name>  (detached ...)`.
+11. **[host]** `ssh $B`
+    You should see: the greeting adds `detached: d1  ping 1.1.1.1 120 ...  running` and
+    `attach with 'attach d<n>'`.
+12. **[ssh]** `attach`, then `attach d1`
+    You should see: `attach` only lists `d1` (one shell, still a list). `attach d1` prints
+    `attached to d1 (detached ...)`, then the ping lines kept while you were away (and
+    `[... <n> bytes not shown ...]` first if more than 4 KB came), then new ping lines as they
+    arrive. The session you typed `attach` in is gone; `ssh` on the console shows only the
+    attached one.
+13. **[ssh]** `lua`, type `x = 42`, then press Enter, `~` and `.` (ssh's own disconnect). Log in
+    again and type `attach d1`, then `x`.
+    You should see: the greeting listed `d1  lua ... question open`. After attaching, the `lua`
+    prompt is back and `x` prints `42`. Then `exit` and `logout`.
+14. **[ssh]** `ping 1.1.1.1 120`, press Ctrl-C, then close the terminal window.
+    You should see: nothing is detached afterwards (`ssh` on the console lists no `d` entries):
+    an idle prompt isn't kept.
+15. **[ssh]** `ls`, `edit /review/a.txt`, then close the terminal window.
+    You should see: no `d` entry in `ssh` (full-screen programs are not kept yet).
+16. With the second key, **[host]** `ssh -i <other key> $B`.
+    You should see: no `detached:` lines in the greeting while `d1` of the first key exists
+    (start one again as in step 9), and `attach` lists nothing.
+17. **[console]** `key del <n>` for the first key's number (`key list`), only if you can still
+    log in with the other key; add the first key back with `key add` afterwards.
+    You should see: `ssh` no longer lists its `d1`, and the log says why it was freed.
+18. **[host]** Start `ping 1.1.1.1 120` in one session and close it without logging out. Do the
+    same in a second login, so `d1` and `d2` both run. Log in a third time, run
+    `ping 1.1.1.1 120` and close that terminal too.
+    You should see: the third shell is ended, not kept: `ssh` on the console still lists only
+    `d1` and `d2`, and `dmesg` has a line saying there was no room to detach.
+19. **[host]** `ssh $B`, then `attach d1`, then `mem`
+    You should see: `attach d1` works as in step 12, and `attach` alone also lists `d2`. `mem`
+    has a `shell` line: about 2.3 KB for each login plus 4 KB for each detached shell. Ctrl-C,
+    then `attach d2`, Ctrl-C, and `logout`: `mem` on the console then shows the `shell` line at 0.
+20. **[ssh]** `lua -e 'print(sos.ssh.status().detached)'`
+    You should see: the number of detached shells (0 or more).
+21. **[console]** `attach`
+    You should see: `attach: SSH sessions only`.
+
 ## 6. Messages between sessions
 
 Keep one SSH session open beside the console.

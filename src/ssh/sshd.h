@@ -11,7 +11,8 @@
 
 // Start the SSH server on port 22 with the given host key (DER), accepting up to
 // SOS_SSH_MAX_SESSIONS concurrent sessions. Each session gets its own shell instance; sessions
-// are not part of the global stdio console. Server messages go to the system log. Only
+// are not part of the global stdio console. A shell whose connection drops while it has
+// something worth keeping is detached instead of ended (ssh/detach.h). Server messages go to the system log. Only
 // public-key login with a trusted key (settings) is accepted, under any user name.
 // Does nothing if already running.
 bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len);
@@ -34,8 +35,19 @@ void sshd_fingerprint(const uint8_t *blob, uint32_t len, char *out, size_t out_l
 void sshd_poll(void);
 
 // Print host key fingerprint, server statistics and the active sessions to the given shell
-// (the caller's own session is marked with '*').
+// (the caller's own session is marked with '*'), then the detached shells (what they run is
+// shown to the console and to the key that owns them).
 void sshd_status(shell_t *sh);
+
+// `attach [d<n> | <n>]` (docs/design/ssh-detach.md): with no argument, list the detached shells
+// of the caller's login key and its other sessions that have something to keep; d<n> attaches a
+// detached shell, <n> takes over session n. The caller's shell is replaced once its pass has
+// returned (sshd_poll). SSH sessions only.
+void sshd_attach(shell_t *sh, const char *arg);
+// Tab's values for `attach`: those labels, with the command each one runs.
+void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg);
+// For `who`: one line per detached shell, by name.
+void sshd_who_detached(shell_t *sh);
 
 // What `ssh` shows, as values (for Lua's sos.ssh.status()). False if the server isn't running.
 typedef struct {
@@ -43,6 +55,7 @@ typedef struct {
     const char *key_type;       // "ssh-ed25519"
     unsigned sessions, max_sessions;
     uint32_t refused_busy, refused_penalty, dropped_stale, logins;
+    unsigned detached;          // detached shells (ssh/detach.h)
 } sshd_info_t;
 bool sshd_info(sshd_info_t *info);
 

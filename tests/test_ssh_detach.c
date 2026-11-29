@@ -1,0 +1,867 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/ssh/detach.c: the pool of detached SSH shells (docs/design/ssh-detach.md),
+// with the real shell_core.c, and for the shell_core.c helpers it uses (shell_rebind(),
+// shell_worth_keeping(), shell_last_command()). The command module is faked.
+
+#include <stdint.h>
+#include <stdlib.h>
+
+#include "core/heaptag.h"
+#include "shell/complete.h"
+#include "shell/login.h"
+#include "shell/shell.h"
+#include "shell/words.h"
+#include "ssh/detach.h"
+#include "test.h"
+
+// --- fake channels ---------------------------------------------------------------------------
+
+typedef struct {
+    char in[1024];
+    size_t in_len, in_pos;
+    char out[16384];
+    size_t out_len;
+    int logouts;
+} fake_t;
+
+static int fake_read(void *ctx, char *buf, int len) {
+    fake_t *f = ctx;
+    size_t n = f->in_len - f->in_pos;
+    if (n > (size_t)len)
+        n = (size_t)len;
+    memcpy(buf, f->in + f->in_pos, n);
+    f->in_pos += n;
+    return (int)n;
+}
+
+static void fake_write(void *ctx, const char *buf, int len) {
+    fake_t *f = ctx;
+    CHECK(f->out_len + (size_t)len < sizeof(f->out));
+    if (f->out_len + (size_t)len >= sizeof(f->out))
+        return;
+    memcpy(f->out + f->out_len, buf, (size_t)len);
+    f->out_len += (size_t)len;
+    f->out[f->out_len] = '\0';
+}
+
+static void fake_logout(void *ctx) {
+    ((fake_t *)ctx)->logouts++;
+}
+
+static int fake_space(void *ctx) {
+    (void)ctx;
+    return 4096;
+}
+
+static const shell_io_t io = {          // like an SSH session
+    .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = true,
+    .write_space = fake_space,
+};
+
+#define NF 6
+static fake_t fk[NF];
+
+static void type(fake_t *f, const char *s) {
+    size_t n = strlen(s);
+    memcpy(f->in + f->in_len, s, n);
+    f->in_len += n;
+}
+
+static void clear(fake_t *f) {
+    f->out_len = 0;
+    f->out[0] = '\0';
+}
+
+// --- fake command module ---------------------------------------------------------------------
+
+const shell_cmd_t *const *shell_command_tables(const shell_t *sh) {
+    (void)sh;
+    return NULL;
+}
+
+complete_dir_t shell_list_dir(shell_t *s, const char *dir, complete_entry_fn fn, void *arg) {
+    (void)s; (void)dir; (void)fn; (void)arg;
+    return COMPLETE_DIR_NONE;
+}
+
+void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
+    (void)sh; (void)name; (void)len;
+    heap_release(HEAP_EDIT, text);          // not under test here
+}
+
+bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
+    (void)sh; (void)name; (void)text; (void)len;
+    return false;
+}
+
+bool login_gate(shell_t *s, const char *cmd) {
+    (void)s; (void)cmd;
+    return false;
+}
+
+static int n_executed;
+
+bool shell_execute(shell_t *sh, int argc, char **argv) {
+    const char *cmd = argv[0];
+    char *args = words_join(argc, argv);
+    n_executed++;
+    if (!strcmp(cmd, "logout") || !strcmp(cmd, "exit"))
+        shell_logout(sh);                   // as shell.c's
+    else if (!strcmp(cmd, "echo"))
+        shell_printf(sh, "%s\n", args ? args : "");
+    else
+        shell_printf(sh, "<%s>\n", cmd);
+    return true;
+}
+
+// A job we control: steps while `run`, printing `text` each step (or, with `fill`, as much as
+// shell_write_space() allows), recording the space it saw before and after.
+typedef struct {
+    bool run, fill;
+    const char *text;
+    int steps, cancels;
+    int space_before, space_after;
+} job_t;
+
+static bool job_step(shell_t *sh, void *arg, bool cancel) {
+    job_t *j = arg;
+    if (cancel) {
+        j->cancels++;
+        return false;
+    }
+    j->steps++;
+    j->space_before = shell_write_space(sh);
+    if (j->fill) {
+        static char fill[SSH_DETACH_BUDGET * 2];
+        memset(fill, 'f', sizeof(fill));
+        size_t n = (size_t)j->space_before;
+        shell_write(sh, fill, n < sizeof(fill) ? n : sizeof(fill));
+    } else if (j->text) {
+        shell_printf(sh, "%s", j->text);
+    }
+    j->space_after = shell_write_space(sh);
+    return j->run;
+}
+
+static void raw_key(shell_t *sh, int key, void *arg) {
+    (void)sh; (void)key; (void)arg;
+}
+
+// Answers to questions.
+static char answered[64];
+static int n_answered;
+
+static void on_answer(shell_t *sh, char *answer, void *arg) {
+    (void)sh; (void)arg;
+    snprintf(answered, sizeof(answered), "%s", answer ? answer : "(cancelled)");
+    n_answered++;
+}
+
+// --- the shells, as sshd.c allocates and frees them ------------------------------------------
+
+#define NFREED 8
+static char freed_who[NFREED][48];
+static char freed_why[NFREED][64];
+static int n_freed;
+
+static void free_hook(ssh_shell_t *s, const char *reason) {
+    if (n_freed < NFREED) {
+        snprintf(freed_who[n_freed], sizeof(freed_who[0]), "%s", s->who);
+        snprintf(freed_why[n_freed], sizeof(freed_why[0]), "%s", reason);
+    }
+    n_freed++;
+    CHECK(s->ring == NULL);                 // released by detach.c before the hook
+    shell_end(&s->sh);
+    heap_release(HEAP_SHELL, s);
+}
+
+// Was a shell named `who` freed with `why`?
+static bool was_freed(const char *who, const char *why) {
+    for (int i = 0; i < n_freed && i < NFREED; i++)
+        if (!strcmp(freed_who[i], who) && !strcmp(freed_why[i], why))
+            return true;
+    return false;
+}
+
+static ssh_shell_t *new_shell(const char *who, fake_t *f, uint8_t key) {
+    ssh_shell_t *s = heap_zalloc(HEAP_SHELL, sizeof(ssh_shell_t));
+    CHECK(s != NULL);
+    memset(f, 0, sizeof(*f));
+    shell_init(&s->sh, &io, f);
+    snprintf(s->who, sizeof(s->who), "%s", who);
+    snprintf(s->from, sizeof(s->from), "192.168.1.79");
+    for (unsigned i = 0; i < 32; i++)
+        s->key[i] = (uint8_t)(key + i);
+    s->key_len = 32;
+    s->slot = 0;
+    clear(f);
+    return s;
+}
+
+// End a shell that was never detached (or failed to detach), as sshd does.
+static void drop(ssh_shell_t *s) {
+    shell_end(&s->sh);
+    heap_release(HEAP_SHELL, s);
+}
+
+static void setup(void) {
+    memset(fk, 0, sizeof(fk));
+    detach_set_free(free_hook);
+    n_freed = 0;
+    n_executed = 0;
+    n_answered = 0;
+    answered[0] = '\0';
+    memset(freed_who, 0, sizeof(freed_who));
+    memset(freed_why, 0, sizeof(freed_why));
+}
+
+static void finish(void) {
+    detach_free_all("end of test");
+    CHECK_EQ(detach_count(), 0);
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0);
+}
+
+// The ring, linearised.
+static char ring_out[SSH_DETACH_RING + 1];
+static const char *ring_text(const ssh_shell_t *s) {
+    for (size_t i = 0; i < s->ring_len; i++)
+        ring_out[i] = s->ring[(s->ring_start + i) % SSH_DETACH_RING];
+    ring_out[s->ring_len] = '\0';
+    return ring_out;
+}
+
+static uint8_t trusted_not;                 // the key whose first byte this is isn't trusted
+static bool trusted(const uint8_t *key, size_t len) {
+    return !(len && key[0] == trusted_not);
+}
+
+#define MIN_US (60ull * 1000000)
+
+// --- detach_wanted ---------------------------------------------------------------------------
+
+TEST(wanted_only_with_something_to_keep) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    CHECK(!detach_wanted(s));                       // idle prompt
+    type(&fk[0], "ech");                            // a half-typed line alone isn't worth it
+    shell_poll(&s->sh);
+    CHECK(!detach_wanted(s));
+    CHECK(!shell_worth_keeping(&s->sh));
+
+    job_t j = {.run = true};
+    shell_run_job(&s->sh, job_step, &j);
+    CHECK(detach_wanted(s));                        // a job
+    type(&fk[0], "echo hi\r");                      // typed ahead while it runs
+    shell_poll(&s->sh);
+    j.run = false;
+    shell_poll(&s->sh);                             // the job ends; the input still waits
+    CHECK(!shell_job_running(&s->sh));
+    CHECK(s->sh.ahead_len > 0);
+    CHECK(detach_wanted(s));                        // typed-ahead input
+    shell_poll(&s->sh);                             // runs it
+    CHECK_EQ(s->sh.ahead_len, 0);
+    CHECK(!detach_wanted(s));
+
+    shell_ask(&s->sh, "Name? ", false, on_answer, NULL);
+    CHECK(detach_wanted(s));                        // an open question
+    type(&fk[0], "bob\r");
+    shell_poll(&s->sh);
+    CHECK(!strcmp(answered, "bob"));
+    CHECK(!detach_wanted(s));
+
+    job_t r = {.run = true};
+    shell_run_raw(&s->sh, job_step, raw_key, &r);
+    CHECK(shell_worth_keeping(&s->sh));
+    CHECK(!detach_wanted(s));                       // raw mode: phase 3
+    drop(s);
+    CHECK_EQ(r.cancels, 1);
+    finish();
+}
+
+// --- detach_shell ----------------------------------------------------------------------------
+
+TEST(detach_keeps_question_and_history) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    type(&fk[0], "echo one\recho two\r");
+    shell_poll(&s->sh);
+    shell_ask(&s->sh, "Name? ", false, on_answer, NULL);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 1000, &why));
+    CHECK(s->sh.io == &detach_io);
+    CHECK(s->sh.ctx == s);
+    CHECK_EQ(s->slot, -1);
+    CHECK(s->ring != NULL);
+    CHECK_EQ(s->ring_len, 0);
+    CHECK_EQ(s->detached_us, 1000);
+    CHECK_EQ(s->idle_us, 1000);                     // an open question is idle
+    CHECK(s->sh.answer == on_answer);
+    CHECK(!strcmp(shell_last_command(&s->sh), "echo two"));
+    CHECK_EQ(detach_count(), 1);
+    CHECK(detach_get(0) == s);
+    CHECK(detach_get(1) == NULL);
+    CHECK(detach_get(SOS_SSH_MAX_DETACHED) == NULL);
+    CHECK(!strcmp(detach_state(s), "question open"));
+    fk[0].in_len = fk[0].in_pos = 0;
+    detach_poll(2000, NULL);                        // nothing happens to it
+    CHECK(s->sh.answer == on_answer);
+    CHECK_EQ(n_answered, 0);
+    CHECK_EQ(fk[0].logouts, 0);
+    finish();
+    CHECK(was_freed("alice", "end of test"));
+}
+
+// Without a free function nothing detached could ever be freed (sshd once forgot to set it: a
+// released shell then left the table unfreed and unlogged), so detaching is refused.
+TEST(no_free_function_no_detach) {
+    setup();
+    detach_set_free(NULL);
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true, .text = "tick\n"};
+    shell_run_job(&s->sh, job_step, &j);
+    const char *why = NULL;
+    CHECK(!detach_shell(s, 5, &why));
+    CHECK(why && !strcmp(why, "not set up"));
+    CHECK_EQ(detach_count(), 0);
+    CHECK(s->sh.io == &io);                         // untouched
+    j.run = false;
+    drop(s);
+    detach_set_free(free_hook);
+    finish();
+}
+
+TEST(detached_job_keeps_running) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true, .text = "tick\n"};
+    shell_run_job(&s->sh, job_step, &j);
+    shell_poll(&s->sh);
+    CHECK_EQ(j.steps, 1);
+    clear(&fk[0]);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 5, &why));
+    CHECK_EQ(s->idle_us, 0);                        // busy
+    CHECK(!strcmp(detach_state(s), "running"));
+    detach_poll(10, NULL);
+    detach_poll(20, NULL);
+    detach_poll(30, NULL);
+    CHECK_EQ(j.steps, 4);
+    CHECK_EQ(fk[0].out_len, 0);                     // nothing reaches the old channel
+    CHECK(!strcmp(ring_text(s), "tick\r\ntick\r\ntick\r\n"));   // as the terminal would get it
+    CHECK_EQ(s->idle_us, 0);
+    j.run = false;
+    detach_poll(40, NULL);                          // the job ends: the prompt goes in the ring
+    CHECK(!strcmp(ring_text(s), "tick\r\ntick\r\ntick\r\ntick\r\nsos> "));
+    CHECK_EQ(s->idle_us, 40);
+    CHECK(!strcmp(detach_state(s), "idle"));
+    // Attached: the replay ends with the prompt, which is erased and drawn once more.
+    detach_attach(s, &io, &fk[1], 0, 40);
+    CHECK(!strcmp(fk[1].out, "attached to d1 (detached 0m ago)\r\n"
+                             "tick\r\ntick\r\ntick\r\ntick\r\nsos> \r\x1b[Ksos> "));
+    drop(s);
+    finish();
+    CHECK_EQ(j.cancels, 0);
+}
+
+// --- the ring --------------------------------------------------------------------------------
+
+TEST(ring_keeps_the_newest_bytes) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    shell_ask(&s->sh, "Name? ", false, on_answer, NULL);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 1, &why));
+    shell_printf(&s->sh, "hello\n");
+    CHECK(!strcmp(ring_text(s), "hello\r\n"));
+    CHECK_EQ(s->ring_dropped, 0);
+
+    // 3000 + 3000 bytes: the ring wraps and keeps the last 4096.
+    static char a[3000], b[3000], want[SSH_DETACH_RING];
+    for (size_t i = 0; i < sizeof(a); i++) {
+        a[i] = (char)('a' + i % 26);
+        b[i] = (char)('A' + i % 26);
+    }
+    shell_write(&s->sh, a, sizeof(a));
+    shell_write(&s->sh, b, sizeof(b));
+    CHECK_EQ(s->ring_len, SSH_DETACH_RING);
+    CHECK_EQ(s->ring_dropped, 7 + 6000 - SSH_DETACH_RING);
+    size_t from_a = SSH_DETACH_RING - sizeof(b);
+    memcpy(want, a + sizeof(a) - from_a, from_a);
+    memcpy(want + from_a, b, sizeof(b));
+    CHECK_MEM(ring_text(s), want, SSH_DETACH_RING);
+    CHECK(s->ring_start != 0);                      // it did wrap
+
+    // One write larger than the ring (sshd's channel gets them whole, not through shell_write's
+    // 256-byte translation buffer): only its end is kept.
+    static char big[SSH_DETACH_RING + 1000];
+    for (size_t i = 0; i < sizeof(big); i++)
+        big[i] = (char)('0' + i % 10);
+    size_t dropped = s->ring_dropped;
+    detach_io.write(s, big, (int)sizeof(big));
+    CHECK_EQ(s->ring_len, SSH_DETACH_RING);
+    CHECK_EQ(s->ring_dropped, dropped + SSH_DETACH_RING + 1000);
+    CHECK_MEM(ring_text(s), big + 1000, SSH_DETACH_RING);
+
+    // An exact fit, then one byte more.
+    static char fit[SSH_DETACH_RING];
+    memset(fit, 'z', sizeof(fit));
+    dropped = s->ring_dropped;
+    detach_io.write(s, fit, (int)sizeof(fit));
+    CHECK_EQ(s->ring_dropped, dropped + SSH_DETACH_RING);
+    CHECK_MEM(ring_text(s), fit, SSH_DETACH_RING);
+    detach_io.write(s, "!", 1);
+    CHECK_EQ(s->ring_dropped, dropped + SSH_DETACH_RING + 1);
+    CHECK_EQ(ring_text(s)[SSH_DETACH_RING - 1], '!');
+    CHECK_EQ(ring_text(s)[0], 'z');
+    detach_io.write(s, "", 0);                      // nothing
+    CHECK_EQ(s->ring_len, SSH_DETACH_RING);
+    finish();
+}
+
+// --- detach_attach ---------------------------------------------------------------------------
+
+TEST(attach_replays_and_redraws) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    type(&fk[0], "echo one\r");
+    shell_poll(&s->sh);
+    shell_ask(&s->sh, "Name? ", false, on_answer, NULL);
+    type(&fk[0], "ab\x1b[");                        // a half-typed answer, then half an arrow
+    shell_poll(&s->sh);
+    const uint64_t t0 = 7 * MIN_US;
+    const char *why = NULL;
+    CHECK(detach_shell(s, t0, &why));
+    clear(&fk[0]);
+    // 500 lines of 10 bytes on the terminal: the first 904 bytes are overwritten, so the replay
+    // starts at line 91 and 910 bytes are not shown.
+    for (int i = 0; i < 500; i++)
+        shell_printf(&s->sh, "line %03d\n", i);
+    CHECK_EQ(s->ring_dropped, 5000 - SSH_DETACH_RING);
+    // The keys decoder must start afresh on the new channel even if something left it mid-way.
+    keys_feed(&s->sh.keys, 0x1b);
+    keys_feed(&s->sh.keys, '[');
+
+    detach_attach(s, &io, &fk[1], 3, t0 + 12 * MIN_US + 5);
+    CHECK(s->sh.io == &io);
+    CHECK(s->sh.ctx == &fk[1]);
+    CHECK_EQ(s->slot, 3);
+    CHECK(s->ring == NULL);
+    CHECK_EQ(s->ring_len, 0);
+    CHECK_EQ(s->ring_dropped, 0);
+    CHECK_EQ(s->idle_us, 0);
+    CHECK(detach_get(0) == NULL);
+    CHECK_EQ(detach_count(), 0);
+    const char *out = fk[1].out;
+    const char *head = "attached to d1 (detached 12m ago)\r\n"
+                       "[... 910 bytes not shown ...]\r\n"
+                       "line 091\r\nline 092\r\n";
+    CHECK(!strncmp(out, head, strlen(head)));
+    const char *tail = "line 498\r\nline 499\r\n\r\x1b[KName? ab";
+    CHECK(fk[1].out_len >= strlen(tail) && !strcmp(out + fk[1].out_len - strlen(tail), tail));
+    CHECK(strstr(out, "line 090") == NULL);
+    CHECK_EQ(fk[0].out_len, 0);                     // nothing to the old channel
+    CHECK(s->sh.answer == on_answer);
+    CHECK(!strcmp(shell_last_command(&s->sh), "echo one"));
+    // The key typed on the new terminal arrives intact (not eaten as the end of "ESC [").
+    type(&fk[1], "x\r");
+    shell_poll(&s->sh);
+    CHECK(!strcmp(answered, "abx"));
+    // It is attached: detach_poll doesn't touch it, and it's for sshd to free.
+    detach_poll(t0 + 100 * MIN_US, NULL);
+    CHECK_EQ(n_freed, 0);
+    drop(s);
+    finish();
+}
+
+TEST(attach_without_drops_shows_all) {
+    setup();
+    ssh_shell_t *a = new_shell("alice", &fk[0], 1);
+    ssh_shell_t *b = new_shell("bob", &fk[1], 2);
+    shell_ask(&a->sh, "A? ", false, on_answer, NULL);
+    job_t j = {.run = true, .text = "out"};         // no newline: the replay ends mid-line
+    shell_run_job(&b->sh, job_step, &j);
+    const char *why = NULL;
+    CHECK(detach_shell(a, 0, &why));
+    CHECK(detach_shell(b, 0, &why));
+    CHECK(detach_get(1) == b);
+    detach_poll(10, NULL);
+    detach_poll(20, NULL);
+    CHECK(!strcmp(ring_text(b), "outout"));
+    detach_attach(b, &io, &fk[2], 1, 65 * MIN_US);
+    // d2, no "not shown" line, all the ring; a job runs, so no prompt: a newline to end its line.
+    CHECK(!strcmp(fk[2].out, "attached to d2 (detached 1h05m ago)\r\noutout\r\n"));
+    CHECK(detach_get(1) == NULL);
+    CHECK(detach_get(0) == a);
+    // The job goes on, on the new channel.
+    clear(&fk[2]);
+    shell_poll(&b->sh);
+    CHECK_EQ(j.steps, 3);
+    CHECK(!strcmp(fk[2].out, "out"));
+    // a: nothing written while detached, the question's prompt again.
+    detach_attach(a, &io, &fk[3], 2, 0);
+    CHECK(!strcmp(fk[3].out, "attached to d1 (detached 0m ago)\r\n\r\x1b[KA? "));
+    CHECK_EQ(detach_count(), 0);
+    drop(a);
+    drop(b);
+    CHECK_EQ(j.cancels, 1);
+    finish();
+}
+
+TEST(attach_ring_without_newline_after_drop) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    shell_ask(&s->sh, "Q? ", false, on_answer, NULL);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 0, &why));
+    static char big[SSH_DETACH_RING + 10];
+    memset(big, 'y', sizeof(big));
+    detach_io.write(s, big, (int)sizeof(big));
+    detach_attach(s, &io, &fk[1], 0, 0);
+    // No line boundary at all: shown as it is, with the 10 dropped bytes noted.
+    const char *head = "attached to d1 (detached 0m ago)\r\n[... 10 bytes not shown ...]\r\nyyy";
+    CHECK(!strncmp(fk[1].out, head, strlen(head)));
+    CHECK_EQ(fk[1].out_len, strlen("attached to d1 (detached 0m ago)\r\n[... 10 bytes not shown "
+                                   "...]\r\n") + SSH_DETACH_RING + strlen("\r\x1b[KQ? "));
+    drop(s);
+    finish();
+}
+
+// --- the output budget -----------------------------------------------------------------------
+
+TEST(write_space_budget_per_pass) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true, .fill = true};
+    shell_run_job(&s->sh, job_step, &j);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 0, &why));
+    CHECK_EQ(shell_write_space(&s->sh), SSH_DETACH_BUDGET);
+    detach_poll(1, NULL);
+    CHECK_EQ(j.space_before, SSH_DETACH_BUDGET);
+    CHECK_EQ(j.space_after, 0);
+    CHECK_EQ(s->ring_len, SSH_DETACH_BUDGET);
+    detach_poll(2, NULL);                           // a new pass, a new budget
+    CHECK_EQ(j.space_before, SSH_DETACH_BUDGET);
+    CHECK_EQ(j.space_after, 0);
+    CHECK_EQ(s->ring_len, SSH_DETACH_RING);
+    shell_write(&s->sh, "x", 1);                    // over budget, still kept
+    CHECK_EQ(shell_write_space(&s->sh), 0);
+    CHECK_EQ(s->ring_dropped, 1);
+    // Raw mode: nothing at all.
+    detach_poll(3, NULL);
+    job_t r = {.run = true};
+    shell_run_raw(&s->sh, job_step, raw_key, &r);
+    CHECK_EQ(shell_write_space(&s->sh), 0);
+    detach_poll(4, NULL);
+    CHECK_EQ(r.space_before, 0);
+    finish();
+    CHECK_EQ(r.cancels, 1);
+}
+
+// --- cleanup ---------------------------------------------------------------------------------
+
+TEST(idle_shell_freed_after_keep_time) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    shell_ask(&s->sh, "Q? ", false, on_answer, NULL);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 1000, &why));
+    detach_poll(1000 + SSH_DETACH_KEEP_US - 1, NULL);
+    CHECK_EQ(detach_count(), 1);
+    CHECK_EQ(n_freed, 0);
+    detach_poll(1000 + SSH_DETACH_KEEP_US, NULL);
+    CHECK_EQ(detach_count(), 0);
+    CHECK_EQ(n_freed, 1);
+    CHECK(was_freed("alice", "idle for 30 minutes"));
+    finish();
+}
+
+TEST(busy_shell_kept_and_idle_clock_restarts) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true};
+    shell_run_job(&s->sh, job_step, &j);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 0, &why));
+    detach_poll(3 * SSH_DETACH_KEEP_US, NULL);      // busy: never freed for time
+    detach_poll(10 * SSH_DETACH_KEEP_US, NULL);
+    CHECK_EQ(n_freed, 0);
+    CHECK_EQ(s->idle_us, 0);
+    const uint64_t t1 = 11 * SSH_DETACH_KEEP_US;
+    j.run = false;
+    detach_poll(t1, NULL);                          // the job ends: idle from now
+    CHECK_EQ(s->idle_us, t1);
+    j.run = true;
+    shell_run_job(&s->sh, job_step, &j);            // busy again (as typed-ahead input would be)
+    detach_poll(t1 + SSH_DETACH_KEEP_US - 1, NULL);
+    CHECK_EQ(s->idle_us, 0);
+    const uint64_t t2 = t1 + SSH_DETACH_KEEP_US;
+    j.run = false;
+    detach_poll(t2, NULL);
+    CHECK_EQ(s->idle_us, t2);
+    detach_poll(t1 + SSH_DETACH_KEEP_US + 10, NULL);    // the old clock would have freed it
+    CHECK_EQ(n_freed, 0);
+    detach_poll(t2 + SSH_DETACH_KEEP_US, NULL);
+    CHECK(was_freed("alice", "idle for 30 minutes"));
+    CHECK_EQ(j.cancels, 0);
+    finish();
+}
+
+TEST(untrusted_key_frees) {
+    setup();
+    ssh_shell_t *a = new_shell("alice", &fk[0], 1);
+    ssh_shell_t *b = new_shell("bob", &fk[1], 50);
+    job_t ja = {.run = true}, jb = {.run = true};
+    shell_run_job(&a->sh, job_step, &ja);
+    shell_run_job(&b->sh, job_step, &jb);
+    const char *why = NULL;
+    CHECK(detach_shell(a, 0, &why));
+    CHECK(detach_shell(b, 0, &why));
+    trusted_not = 0;
+    detach_poll(1, trusted);
+    CHECK_EQ(n_freed, 0);
+    trusted_not = 50;                               // bob's key is removed
+    detach_poll(2, trusted);
+    CHECK_EQ(n_freed, 1);
+    CHECK(was_freed("bob", "its key is no longer trusted"));
+    CHECK_EQ(jb.cancels, 1);                        // its job cancelled by shell_end()
+    CHECK(detach_get(0) == a);
+    CHECK(detach_get(1) == NULL);
+    finish();
+    CHECK(was_freed("alice", "end of test"));
+}
+
+TEST(typed_ahead_logout_frees) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true};
+    shell_run_job(&s->sh, job_step, &j);
+    type(&fk[0], "echo bye\rlogout\r");             // typed while the job ran
+    shell_poll(&s->sh);
+    CHECK(s->sh.ahead_len > 0);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 0, &why));
+    detach_poll(1, NULL);                           // the job steps on
+    j.run = false;
+    detach_poll(2, NULL);                           // it ends; the input waits for the next pass
+    CHECK_EQ(n_freed, 0);
+    CHECK_EQ(s->idle_us, 0);                        // typed-ahead input: busy
+    detach_poll(3, NULL);                           // runs it: echo, then logout
+    CHECK_EQ(n_executed, 2);
+    CHECK_EQ(n_freed, 1);
+    CHECK(was_freed("alice", "logged out"));
+    CHECK_EQ(fk[0].logouts, 0);                     // not the old channel's logout
+    finish();
+}
+
+TEST(ctrl_d_and_direct_logout_free) {
+    setup();
+    ssh_shell_t *a = new_shell("alice", &fk[0], 1);
+    ssh_shell_t *b = new_shell("bob", &fk[1], 2);
+    job_t ja = {.run = true};
+    shell_run_job(&a->sh, job_step, &ja);
+    type(&fk[0], "\x04");                           // Ctrl-D typed ahead
+    shell_poll(&a->sh);
+    shell_ask(&b->sh, "Q? ", false, on_answer, NULL);
+    const char *why = NULL;
+    CHECK(detach_shell(a, 0, &why));
+    CHECK(detach_shell(b, 0, &why));
+    ja.run = false;
+    detach_poll(1, NULL);
+    CHECK_EQ(n_freed, 0);
+    detach_poll(2, NULL);
+    CHECK(was_freed("alice", "logged out"));
+    b->sh.io->logout(b->sh.ctx);                    // as `logout` from a script would
+    CHECK(b->logged_out);
+    detach_poll(3, NULL);
+    CHECK(was_freed("bob", "logged out"));
+    CHECK_EQ(n_freed, 2);
+    CHECK_EQ(fk[0].logouts + fk[1].logouts, 0);
+    finish();
+}
+
+// --- a full pool -----------------------------------------------------------------------------
+
+TEST(pool_full_of_busy_shells_refuses) {
+    setup();
+    ssh_shell_t *s[SOS_SSH_MAX_DETACHED];
+    job_t j[SOS_SSH_MAX_DETACHED + 1];
+    memset(j, 0, sizeof(j));
+    const char *why = NULL;
+    char name[16];
+    for (unsigned i = 0; i < SOS_SSH_MAX_DETACHED; i++) {
+        snprintf(name, sizeof(name), "s%u", i);
+        s[i] = new_shell(name, &fk[i], (uint8_t)(i + 1));
+        j[i].run = true;
+        shell_run_job(&s[i]->sh, job_step, &j[i]);
+        CHECK(detach_shell(s[i], 100 + i, &why));
+    }
+    CHECK_EQ(detach_count(), SOS_SSH_MAX_DETACHED);
+    ssh_shell_t *x = new_shell("extra", &fk[NF - 1], 99);
+    j[SOS_SSH_MAX_DETACHED].run = true;
+    shell_run_job(&x->sh, job_step, &j[SOS_SSH_MAX_DETACHED]);
+    x->slot = 4;
+    why = NULL;
+    size_t used = heap_tag_used(HEAP_SHELL);
+    CHECK(!detach_shell(x, 500, &why));
+    CHECK(why && !strcmp(why, "no room"));
+    CHECK(x->sh.io == &io);                         // untouched
+    CHECK(x->sh.ctx == &fk[NF - 1]);
+    CHECK_EQ(x->slot, 4);
+    CHECK(x->ring == NULL);
+    CHECK_EQ(x->detached_us, 0);
+    CHECK(shell_job_running(&x->sh));
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), used);      // no ring left behind
+    CHECK_EQ(n_freed, 0);                           // running work isn't ended to make room
+    for (unsigned i = 0; i < SOS_SSH_MAX_DETACHED; i++)
+        CHECK(detach_get(i) == s[i]);
+
+    // One of them goes idle: it makes room.
+    j[0].run = false;
+    detach_poll(600, NULL);
+    CHECK(s[0]->idle_us == 600);
+    CHECK(detach_shell(x, 700, &why));
+    CHECK(was_freed("s0", "idle, room for a newly detached shell"));
+    CHECK_EQ(n_freed, 1);
+    CHECK(detach_get(0) == x);
+    CHECK_EQ(x->slot, -1);
+    CHECK(x->sh.io == &detach_io);
+    CHECK_EQ(detach_count(), SOS_SSH_MAX_DETACHED);
+    finish();
+}
+
+TEST(pool_full_oldest_idle_makes_room) {
+    setup();
+    ssh_shell_t *a = new_shell("alice", &fk[0], 1);
+    ssh_shell_t *b = new_shell("bob", &fk[1], 2);
+    ssh_shell_t *c = new_shell("carol", &fk[2], 3);
+    shell_ask(&a->sh, "A? ", false, on_answer, NULL);
+    shell_ask(&b->sh, "B? ", false, on_answer, NULL);
+    shell_ask(&c->sh, "C? ", false, on_answer, NULL);
+    const char *why = NULL;
+    CHECK(detach_shell(a, 200, &why));              // entry 0, idle since 200
+    CHECK(detach_shell(b, 100, &why));              // entry 1, idle since 100: the oldest
+    CHECK(detach_shell(c, 300, &why));
+    CHECK(was_freed("bob", "idle, room for a newly detached shell"));
+    CHECK_EQ(n_freed, 1);
+    CHECK(detach_get(0) == a);
+    CHECK(detach_get(1) == c);
+    finish();
+}
+
+// --- keys and freeing all --------------------------------------------------------------------
+
+TEST(key_matches) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    uint8_t k[SSH_KEY_BLOB_MAX];
+    memcpy(k, s->key, s->key_len);
+    CHECK(detach_key_matches(s, k, s->key_len));
+    CHECK(!detach_key_matches(s, k, (size_t)s->key_len - 1));
+    CHECK(!detach_key_matches(s, k, (size_t)s->key_len + 1));
+    k[31] ^= 1;
+    CHECK(!detach_key_matches(s, k, s->key_len));
+    k[31] ^= 1;
+    k[0] ^= 0x80;
+    CHECK(!detach_key_matches(s, k, s->key_len));
+    s->key_len = 0;                                 // no key recorded: nothing matches
+    CHECK(!detach_key_matches(s, k, 0));
+    CHECK(!detach_key_matches(s, k, 32));
+    drop(s);
+    finish();
+}
+
+TEST(free_all_frees_everything) {
+    setup();
+    ssh_shell_t *a = new_shell("alice", &fk[0], 1);
+    ssh_shell_t *b = new_shell("bob", &fk[1], 2);
+    job_t j = {.run = true};
+    shell_run_job(&a->sh, job_step, &j);
+    shell_ask(&b->sh, "B? ", false, on_answer, NULL);
+    const char *why = NULL;
+    CHECK(detach_shell(a, 0, &why));
+    CHECK(detach_shell(b, 0, &why));
+    detach_free_all("sshd stopped");
+    CHECK_EQ(n_freed, 2);
+    CHECK(was_freed("alice", "sshd stopped"));
+    CHECK(was_freed("bob", "sshd stopped"));
+    CHECK_EQ(j.cancels, 1);
+    CHECK_EQ(detach_count(), 0);
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0);
+    detach_free_all("again");                       // nothing left
+    CHECK_EQ(n_freed, 2);
+    finish();
+}
+
+// --- shell_core.c helpers --------------------------------------------------------------------
+
+TEST(rebind_keeps_the_session) {
+    setup();
+    static shell_t sh;
+    memset(&fk[0], 0, sizeof(fk[0]));
+    memset(&fk[1], 0, sizeof(fk[1]));
+    shell_init(&sh, &io, &fk[0]);
+    CHECK(!strcmp(shell_last_command(&sh), ""));    // empty history
+    strcpy(sh.cwd, "/data");
+    type(&fk[0], "echo one\recho two\recho two\rpar");
+    shell_poll(&sh);
+    CHECK(!strcmp(shell_last_command(&sh), "echo two"));
+    shell_ask(&sh, "Q? ", false, on_answer, NULL);
+    job_t j = {.run = true};
+    shell_run_job(&sh, job_step, &j);
+    type(&fk[0], "zz\r");
+    shell_poll(&sh);
+    CHECK_EQ(sh.ahead_len, 3);
+    keys_feed(&sh.keys, 0x1b);                      // mid-sequence, after a CR
+    sh.last_was_cr = true;
+    sh.tab_pressed = true;
+    size_t hist = sh.history_len;
+
+    shell_rebind(&sh, &detach_io, &fk[1]);
+    CHECK(sh.io == &detach_io);
+    CHECK(sh.ctx == &fk[1]);
+    CHECK(sh.job == job_step && sh.job_arg == &j);
+    CHECK(sh.answer == on_answer);
+    CHECK(!strcmp(sh.ask_prompt, "Q? "));
+    CHECK_EQ(sh.ahead_len, 3);
+    CHECK(!memcmp(sh.ahead, "zz\r", 3));
+    CHECK_EQ(sh.line_len, 3);
+    CHECK(!memcmp(sh.line, "par", 3));
+    CHECK_EQ(sh.history_len, hist);
+    CHECK(!strcmp(shell_last_command(&sh), "echo two"));
+    CHECK(!strcmp(sh.cwd, "/data"));
+    CHECK(!sh.last_was_cr);
+    CHECK(!sh.tab_pressed);
+    CHECK_EQ(keys_feed(&sh.keys, 'A'), 'A');        // decoder reset: a plain key again
+    CHECK(shell_worth_keeping(&sh));
+    shell_end(&sh);
+    CHECK_EQ(j.cancels, 1);
+    CHECK(!strcmp(shell_last_command(&sh), ""));    // wiped at the end
+    CHECK(!shell_job_running(&sh));
+    CHECK(sh.answer == NULL);
+    finish();
+}
+
+TEST_MAIN(
+    RUN(wanted_only_with_something_to_keep);
+    RUN(detach_keeps_question_and_history);
+    RUN(no_free_function_no_detach);
+    RUN(detached_job_keeps_running);
+    RUN(ring_keeps_the_newest_bytes);
+    RUN(attach_replays_and_redraws);
+    RUN(attach_without_drops_shows_all);
+    RUN(attach_ring_without_newline_after_drop);
+    RUN(write_space_budget_per_pass);
+    RUN(idle_shell_freed_after_keep_time);
+    RUN(busy_shell_kept_and_idle_clock_restarts);
+    RUN(untrusted_key_frees);
+    RUN(typed_ahead_logout_frees);
+    RUN(ctrl_d_and_direct_logout_free);
+    RUN(pool_full_of_busy_shells_refuses);
+    RUN(pool_full_oldest_idle_makes_room);
+    RUN(key_matches);
+    RUN(free_all_frees_everything);
+    RUN(rebind_keeps_the_session);
+)
