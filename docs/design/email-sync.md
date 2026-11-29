@@ -29,7 +29,7 @@ password, to their own server. Account setup is console-only (D2). Two places we
 
 | | **A. The sealed config record** (repeated TLV tag, #351) | **B. A file per account on the card, password sealed** |
 |---|---|---|
-| Where | `config_tlv_fields[]`, sealed with the config; settings in the same entry or a card file | `/mail/.accounts/<name>`: settings in clear, password sealed (below) |
+| Where | `config_tlv_fields[]`, sealed with the config; settings in the same entry or a card file | `/mail/_accts/<name>`: settings in clear, password sealed (below) |
 | Room | 4 accounts at most, with host and user on the card: 4 × (name + password) = 596 B brings stage 3's worst-case payload to 3970 of 4032 B (62 B left); with host and user too, 4 accounts would not fit | No limit worth stating; one small file each |
 | Compatibility | A new tag, no schema bump and no new image floor: stage 2+ firmware carries fields it doesn't know (sealed, up to 1 KB, written back). Bounded by the slot and carry[] sizes | Nothing in the config record changes |
 | Host swap | Settings on the card must then be console-only anyway | The password's seal covers the host, port and user name (below): a changed file doesn't open; and the directory is console-only |
@@ -52,7 +52,9 @@ one the record doesn't have: a tampered account file can't redirect the password
   in RAM, as `hostkey.c` and `cardkey.c` do. The account key is
   HKDF-SHA256(ikm = that base, salt = the **owner secret**, info = "SOS v1 mail account key"): the
   same idea as the card's wrap key, but its own construction (not `sdcrypt_wrap_key()`), so the
-  two can never coincide (their bases already differ by purpose).
+  two can never coincide (their bases already differ by purpose). The key is the same for every
+  account of a board (the info is constant); what ties a password to its account is the
+  associated data below, and the random 96-bit nonces keep the seals apart.
 - **The owner secret first:** sealing refuses while the owner secret isn't stored (after #372, as
   `cardkey` does: "a stored owner secret is required"); otherwise a refused configuration save
   could leave passwords sealed under a key that is gone at the next boot. `mail add` then says to
@@ -64,10 +66,14 @@ one the record doesn't have: a tampered account file can't redirect the password
   change any of them in the file, or swap two accounts' secrets, and the password no longer
   opens, so it can never be sent to a host it wasn't set for. `from` and `cap` are deliberately
   not bound: changing them can't send the password anywhere.
-- **Path:** `/mail/.accounts/` joins `/certs` and `/var/log` in `path_is_protected()`: readable from
+- **Path:** `/mail/_accts/` joins `/certs` and `/var/log` in `path_is_protected()`: readable from
   SSH and SFTP, changed only on the console. Everything else under `/mail` stays writable (syncing
-  from SSH writes there). The leading dot keeps it apart from the accounts' own directories:
-  an account name (`[a-z0-9-]`) can never be `.accounts`.
+  from SSH writes there). The `_` keeps it apart from the accounts' own directories: an account
+  name (`[a-z0-9-]`) can never be `_accts`. The name is a valid 8.3 name on purpose: FatFs gives
+  a long name that isn't 8.3 (such as `.accounts`) a short alias (`~1.ACC`), opens a path by
+  either name, and `path_is_protected()` compares names, so on FAT32 the alias would reach the
+  directory past the check (#400 review). An 8.3 name has no alias; `test_path_fatfs` checks
+  every name FatFs keeps for it on a real FAT32 image.
 - **File:** short `key=value` lines, the first `v=1` (the format's version: this file has its own,
   #351's machinery doesn't cover it), then `host=`, `port=`, `user=`, `from=`, `cap=` and `secret=`;
   parsed strictly. `secret=` is the hex of seal.c's blob: nonce (12 bytes, random per seal),
@@ -106,7 +112,7 @@ and `tar` waiting in every shell. Instead it checks, before starting, that its f
 ## 4. Maildir++ on the card
 
 ```
-/mail/.accounts/<name>                       settings and sealed password (console-only, §2)
+/mail/_accts/<name>                       settings and sealed password (console-only, §2)
 /mail/<name>/{tmp,new,cur}/                 INBOX
 /mail/<name>/.<folder>/{tmp,new,cur}/       other folders (Maildir++)
 /mail/<name>/.sos/<folder>.state            the sync state of each folder (§5)
@@ -179,7 +185,7 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
 
 ## 7. Security (additions to email.md §6)
 
-- `/mail/.accounts/` is console-only to change, and the app password is sealed for this board and
+- `/mail/_accts/` is console-only to change, and the app password is sealed for this board and
   owner, bound to its host and user (§2).
 - Server names reach the card only through §4's mapping and `path_name_check()`; message files
   are named by the board (UIDs), never by the server.
@@ -199,7 +205,7 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
   renamed after; `.state` is the truth.
 - **P3 Delete:** move to the account's Trash (SPECIAL-USE `\Trash`).
 - **P4 Where accounts are kept:** a file per account on the card in a console-only
-  `/mail/.accounts/`, the password sealed for this board and owner and bound to the host and user
+  `/mail/_accts/`, the password sealed for this board and owner and bound to the host and user
   (§2, B). Phase 2a depends on #372.
 - **P5 Size cap:** messages over **1 MB** are stored as their header only until phase 3.
 - **P6 Numbering:** 1 = the newest in the folder, recomputed each time.
@@ -210,7 +216,7 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
 ## 9. Phases (each a PR with Reviewer's review and a dev-1 run)
 
 - **2a Accounts:** the key purpose and sealed field (or, with A, the TLV tag on #370 with
-  Config Store reviewing), `/mail/.accounts/`, `mail add|accounts|remove`, and the client up to a
+  Config Store reviewing), `/mail/_accts/`, `mail add|accounts|remove`, and the client up to a
   checked login.
 - **2b Folders:** `mail folders` (LIST, STATUS), the name mapping.
 - **2c Sync and reading:** state files, `mail sync`, `mail list`, `mail read`.

@@ -40,6 +40,9 @@
 #include "core/memhold.h"
 #endif
 #include "files/cardkey.h"
+#if SOS_HAVE_MAIL
+#include "mail/mailkey.h"
+#endif
 #if SOS_HAVE_LUA
 #include "lua/lua_host.h"
 #endif
@@ -244,6 +247,9 @@ int main(void) {
     hostkey_get(&hostkey, &hostkey_len);    // now, before Wi-Fi; none yet on a board not set up
 #endif
     cardkey_init();                     // the base of the key for encrypted SD cards
+#if SOS_HAVE_MAIL
+    mailkey_init();                     // the base of the key mail passwords are sealed with
+#endif
 
 #if SOS_HAVE_NET
     if (cyw43_arch_init_with_country(wifi_country_code())) {

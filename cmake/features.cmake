@@ -69,6 +69,7 @@ sos_feature(EDITOR  "The full-screen editor: edit" NEEDS PAGER)
 sos_feature(MAN     "Manual pages on the card: man" NEEDS PAGER)
 sos_feature(FSCK    "The card's file system checker: sd check, the sd-check health check")
 sos_feature(ARCHIVE "gzip, gunzip, zcat, tar, and zlib")
+sos_feature(MAIL    "Mail over IMAP: mail" NEEDS TLS)
 
 # Check every rule, then define SOS_HAVE_<NAME> on <target> and SOS_FEATURE_LIST (the features
 # line: what's in, then what's out).

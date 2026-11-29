@@ -171,6 +171,7 @@ without the network stack, the SSH server and the TLS client cannot be reached o
 | `MAN` | `man/`, man pages on the card | PAGER, FILES |
 | `FSCK` | `sd check` and its repair (`files/fsck*`, about 3,700 lines); the `sd-check` check | FILES |
 | `ARCHIVE` | `gzip`, `gunzip`, `zcat` (`files/gz*.c`), `tar` (#274, #277), zlib | FILES |
+| `MAIL` | `mail/`: mail accounts and IMAP (#374; `mail` comes with phase 2a's commands) | TLS, FILES |
 | `FILES` | SD card, FatFs, file commands, `sha*sum`, `/var/log`, encrypted cards; the `card` and `sd-bus` checks | later: see §4.7 |
 
 Not options: the time zones, the checksum commands (`files/sums*.c`, under 7 KB together with gzip's glue, and

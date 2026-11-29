@@ -120,6 +120,9 @@ add_executable(test_imap test_imap.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/mutf7.c)
 target_include_directories(test_imap PRIVATE ${SOS_ROOT}/src)
 add_test(NAME imap COMMAND test_imap)
+add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
+target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_account COMMAND test_mail_account)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -480,6 +483,14 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_link_libraries(test_seal PRIVATE wolfcrypt_host OpenSSL::Crypto)
     add_test(NAME seal COMMAND test_seal)
 
+    # src/mail/mailseal.c: mail account passwords sealed under the account key.
+    add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
+        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/core/rootsecret.c)
+    target_include_directories(test_mailseal PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_mailseal PRIVATE wolfcrypt_host)
+    add_test(NAME mailseal COMMAND test_mailseal)
+
     # src/ssh/hostkey.c: the host key and its owner, with the real record and seal code and
     # stand-ins for flash, the key provider, the settings and key generation (tests/stubs).
     add_executable(test_hostkey test_hostkey.c ${SOS_ROOT}/src/ssh/hostkey.c
@@ -685,6 +696,13 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_fsck_faults PRIVATE fatfs_host)
     add_test(NAME fsck_faults COMMAND test_fsck_faults)
 
+    # src/files/path.c: the protected directories on a real FAT32 image, by every name FatFs
+    # keeps for them (long and 8.3: a short alias must not get past path_is_protected()).
+    add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c)
+    target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
+    add_test(NAME path_fatfs COMMAND test_path_fatfs)
+
     # src/files/fsck_repair.c: sd check fix's repairs, through the harness above.
     add_executable(test_fsck_repair test_fsck_repair.c fsck_disk.c fsck_faults.c fsck_damage.c
         ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
@@ -849,6 +867,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
+sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
     ${SOS_ROOT}/src/mail/mutf7.c)
 sos_fuzz(lineedit ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)

@@ -1,7 +1,11 @@
 # mail: email (IMAP, later SMTP)
 
 Email on the board: reading, composing and sending mail over TLS, with copies kept on the card
-in Maildir++ (docs/design/email.md; tracking issue #374). Built in phases; what exists now:
+in Maildir++ (docs/design/email.md; tracking issue #374). It is built in phases, and there is
+no `mail` command yet. The account and password-sealing code (`account.c`, `mailseal.c`,
+`mailkey.c`) is linked into the firmware under the `MAIL` build feature. The IMAP parser, the
+command builder and the folder-name code are host-only for now (unit tests and the fuzzer); the
+client that uses them comes with phase 2a part 2. What exists now:
 
 ## `imap_parse.c`: IMAP responses (pure C, host tested, fuzzed)
 
@@ -47,6 +51,25 @@ Arguments from elsewhere (folder names, search terms, user names) only go in thr
 literal, so no argument can end the command or start another (design §6). A NUL is refused.
 Without LITERAL+ a literal is synchronizing: `wait_at[]` says where the client stops and waits
 for the server's `+`. The client's own fixed text (`imap_cmd_raw()`) must be printable ASCII.
+
+## `account.c`: account files (pure C, host tested, fuzzed)
+
+One file per account, `/mail/_accts/<name>`, in a strict `key=value` layout (account.h has it
+line by line): every value has one spelling, so what parses formats back to the same bytes and
+the lines the password is bound to are exactly what the file says. `/mail` and
+`/mail/_accts` are protected paths (files/path.h): only the console changes them, so a
+session that gets in over SSH can't point an account at another server. The rest of `/mail`
+(the mail and its sync state) isn't protected.
+
+## `mailseal.c`, `mailkey.c`: the sealed password
+
+The app password is kept on the card sealed (AES-256-GCM, core/seal.h) under the account key (one per board and owner):
+HKDF-SHA256 of the mail seal base (`KEYPROV_MAIL_SEAL_BASE`, from the root secret, derived at
+boot before the key provider locks) salted with the owner secret. The associated data is the
+account's `v`, `name`, `host`, `port` and `user` lines, so an edited or renamed file doesn't open,
+a card read elsewhere gives nothing, and `config reset` (which erases the owner secret) makes
+every stored password unopenable. `mailseal.c` is the pure part (host tested); `mailkey.c` holds
+the base key and refuses while the board has no owner secret.
 
 ## `mutf7.c`: folder names (pure C, host tested, fuzzed)
 
