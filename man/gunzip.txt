@@ -3,6 +3,8 @@ NAME
 
 SYNOPSIS
     gunzip [-k] [-f] <file>...
+    gunzip -c <file>...
+    <command> | gunzip [-]
 
 DESCRIPTION
     Decompresses each file: 'x.gz' gives 'x' and 'x.tgz' gives 'x.tar'
@@ -29,7 +31,25 @@ DESCRIPTION
     is synced to the card about once a second, so 'ls' shows how far it has
     got.
 
+PIPES
+    -c writes the decompressed data to gunzip's output instead of a file
+    and keeps the input, as zcat does. After a '|', with no file or with
+    '-', gunzip decompresses what the command before writes, to its
+    output:
+
+      sos> fetch https://example.org/data.csv.gz - | gunzip > /data.csv
+      sos> cat old.log.gz | gunzip | grep error
+
+    The output waits for the next command (or the terminal) to take it,
+    so a small input that decompresses to a lot only takes longer. A
+    corrupt stream says why ('gunzip: -: <error>'), and so does an input
+    that failed ('gunzip: -: input failed'); the command after gunzip is
+    then told, and a '>' file of the line says it is incomplete. Messages
+    go to the terminal, never down the pipe. Without a pipe, 'gunzip'
+    alone prints the usage.
+
 OPTIONS
+    -c    write to the output, not a file; the input is kept
     -k    keep the input file
     -f    replace an existing output file (without it, gunzip refuses:
           'already exists'). The old file is moved aside to '<name>.old'

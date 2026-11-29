@@ -513,6 +513,8 @@ NAME
 
 SYNOPSIS
     gunzip [-k] [-f] <file>...
+    gunzip -c <file>...
+    <command> | gunzip [-]
 
 DESCRIPTION
     Decompresses each file: 'x.gz' gives 'x' and 'x.tgz' gives 'x.tar'
@@ -539,7 +541,25 @@ DESCRIPTION
     is synced to the card about once a second, so 'ls' shows how far it has
     got.
 
+PIPES
+    -c writes the decompressed data to gunzip's output instead of a file
+    and keeps the input, as zcat does. After a '|', with no file or with
+    '-', gunzip decompresses what the command before writes, to its
+    output:
+
+      sos> fetch https://example.org/data.csv.gz - | gunzip > /data.csv
+      sos> cat old.log.gz | gunzip | grep error
+
+    The output waits for the next command (or the terminal) to take it,
+    so a small input that decompresses to a lot only takes longer. A
+    corrupt stream says why ('gunzip: -: <error>'), and so does an input
+    that failed ('gunzip: -: input failed'); the command after gunzip is
+    then told, and a '>' file of the line says it is incomplete. Messages
+    go to the terminal, never down the pipe. Without a pipe, 'gunzip'
+    alone prints the usage.
+
 OPTIONS
+    -c    write to the output, not a file; the input is kept
     -k    keep the input file
     -f    replace an existing output file (without it, gunzip refuses:
           'already exists'). The old file is moved aside to '<name>.old'
@@ -564,6 +584,8 @@ NAME
 
 SYNOPSIS
     gzip [-k] [-f] [-1..-9] <file>...
+    gzip -c [-1..-9] <file>... > <file>
+    <command> | gzip [-1..-9] [-] > <file>
 
 DESCRIPTION
     Compresses each file: 'x' gives 'x.gz'. A name already ending in '.gz'
@@ -590,7 +612,21 @@ DESCRIPTION
     computer: about 5% for logs, up to 20% for prose and source code. To
     save the most, compress there.
 
+PIPES
+    -c writes the compressed data to gzip's output instead of a file, and
+    keeps the input. After a '|', with no file or with '-', gzip
+    compresses what the command before writes:
+
+      sos> dmesg | gzip > /dmesg.gz
+      sos> gzip -c big.log > /backup/big.log.gz
+
+    Compressed data is never written to the terminal, as GNU gzip refuses
+    to: 'gzip: compressed data not written to the terminal; use > <file>
+    or | <command>'. Send it to a file or another command. Unlike GNU
+    gzip, -f doesn't override that: the terminal would only show dots.
+
 OPTIONS
+    -c     write to the output, not a file; the input is kept
     -k     keep the input file
     -f     replace an existing 'x.gz' (without it, gzip refuses: 'already
            exists'). The old file is moved aside to 'x.gz.old' until the
@@ -2477,6 +2513,7 @@ NAME
 
 SYNOPSIS
     zcat <file>
+    <command> | zcat [-]
 
 DESCRIPTION
     Prints the file decompressed, as 'cat' prints a file, and leaves it as
@@ -2485,6 +2522,10 @@ DESCRIPTION
     and a corrupt file prints what came before the damage, then the error.
     Zero bytes after the end are skipped without a note, so that the output
     is only the data.
+
+    After a '|', with no file or with '-', it decompresses what the
+    command before writes ('fetch <url> - | zcat | head'), as 'gunzip'
+    does there ('man gunzip').
 
     A job: Ctrl-C stops it, and a slow SSH client slows it down instead of
     losing output. It takes the same memory as gunzip, and one of the two
