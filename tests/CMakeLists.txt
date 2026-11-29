@@ -511,7 +511,11 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c
         ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
         ${SOS_ROOT}/src/core/heaptag.c)
-    set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS -w)
+    # wolfSSH 1.6.0's GetAndCleanPath() copies an empty path with memcpy(r, NULL, 0) (fuzz_sftp,
+    # tests/fuzz/corpus/sftp/crash-empty-path): undefined, harmless, upstream's. UBSan's nonnull
+    # check is off for wolfsftp.c alone; a copy of more than nothing from NULL still faults (ASan).
+    set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS
+        "-w;-fno-sanitize=nonnull-attribute")
 
     # The build itself: a wolfSSH client and server log in over memory (tests/test_wolfssh_host.c).
     add_executable(test_wolfssh_host test_wolfssh_host.c ${WOLFSSH_HOST_SFTP_SRC}
@@ -802,6 +806,32 @@ if (TARGET wolfcrypt_host)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
 endif()
+
+# wolfSSH's server as the board runs it (tests/fuzz/ssh_server.c), over a card in memory with a
+# protected-path oracle (tests/fuzz/memcard.c). fuzz_ssh: what a client sends, from the version
+# line on; seeds are recorded OpenSSH sessions (tests/fuzz/record-ssh.sh). fuzz_sftp: what a
+# logged-in client sends, in the clear (channels, SFTP); seeds from tests/fuzz/seeds.py.
+if (TARGET wolfssh_host)
+    set(SSH_SERVER_SRC ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/ssh_server.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c ${WOLFSSH_HOST_SFTP_SRC})
+    foreach (t ssh sftp)
+        sos_fuzz(${t} ${SSH_SERVER_SRC})
+        sos_fuzz_use(${t} INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs LINK wolfssh_host)
+    endforeach()
+    # The seeds still get as far as their names say (tests/fuzz/ssh_replay_check.c).
+    add_executable(ssh_replay_check fuzz/ssh_replay_check.c ${SSH_SERVER_SRC})
+    target_include_directories(ssh_replay_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_link_libraries(ssh_replay_check PRIVATE wolfssh_host)
+    add_test(NAME ssh_seeds COMMAND ssh_replay_check ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/ssh)
+    add_test(NAME sftp_seeds COMMAND ssh_replay_check --logged-in
+        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sftp)
+    # The recorder of those sessions (not a test).
+    add_executable(ssh_record fuzz/ssh_record.c ${SSH_SERVER_SRC})
+    target_include_directories(ssh_record PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(ssh_record PRIVATE wolfssh_host)
+endif()
+
 if (TARGET wolfssl_host)
     # `tls roots add` (docs/design/tls-roots-add.md §11): a certificate from a server or an AIA
     # download through certcheck_info() (wolfSSL's DecodeCert, its AIA list, our copy of the
