@@ -303,6 +303,10 @@ void settings_init(void) {
             log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                     "config: the stored SSH user name is empty or invalid; using \"%s\"",
                     live.ssh_user);
+        if (repaired & CONFIG_REPAIRED_FIELDS)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+                    "config: some stored settings were out of range and load as their "
+                    "defaults (the rest as stored)");
         if (config_stored(&store) == CONFIG_STORED_PLAIN) {
             // From older firmware or a provisioning image: store it sealed, and erase the
             // plain copy (config_save does both). A plain record has no owner secret, so this

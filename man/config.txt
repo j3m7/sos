@@ -18,10 +18,14 @@ DESCRIPTION
     a power cut while saving keeps the previous version. Each record says which
     schema it follows, which firmware saved it and when ('health state-dump'
     on test builds shows it). A record from older firmware loads and is saved
-    again in the current format at boot. A record from newer firmware is kept
+    again in the current format at boot. A record from newer firmware loads
+    if it says this firmware may use it; the settings this firmware doesn't
+    know are then kept and written back with every save. Otherwise it is kept
     as it is and not loaded: the board starts unconfigured, a save goes to the
     other slot (or is refused if both hold one), and only 'config reset'
-    erases it. Firmware from before this scheme can't read the new records.
+    erases it. A stored setting that is out of range loads as its default and
+    the rest as stored (the boot log says so). Firmware from before this
+    scheme can't read the new records.
 
     'config reset' erases everything, after you type 'yes': no Wi-Fi network,
     no trusted keys (so no SSH), no console password, hostname 'sos'. It also

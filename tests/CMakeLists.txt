@@ -147,7 +147,7 @@ target_include_directories(test_bigjob PRIVATE ${SOS_ROOT}/src)
 add_test(NAME bigjob COMMAND test_bigjob)
 
 # src/core/config.c: persistent configuration (A/B flash records, key parsing, validation).
-add_executable(test_config test_config.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c)
+add_executable(test_config test_config.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/config_tlv.c)
 target_include_directories(test_config PRIVATE ${SOS_ROOT}/src)
 # The golden records of every legacy format (tools/make-config-fixtures.py).
 target_compile_definitions(test_config PRIVATE CONFIG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/config")
@@ -183,7 +183,7 @@ add_test(NAME hwtest COMMAND test_hwtest)
 # the judging of config, rootsecret, otp, failcount, hostkey and card from made-up inputs, the OTP
 # row ECC against picotool's code, and the dev key hashes against keys/*.pem (with openssl).
 add_executable(test_statecheck test_statecheck.c ${SOS_ROOT}/src/core/statecheck.c
-               ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/bootkey.c)
+               ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/bootkey.c)
 target_include_directories(test_statecheck PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_statecheck PRIVATE SOS_KEYS_DIR="${SOS_ROOT}/keys")
 add_test(NAME statecheck COMMAND test_statecheck)
@@ -313,12 +313,12 @@ target_include_directories(test_nts_ntp PRIVATE ${SOS_ROOT}/src)
 add_test(NAME nts_ntp COMMAND test_nts_ntp)
 
 # src/tls/certbundle.c: PEM bundles and DER certificates for /certs/roots.pem (base64 from config.c).
-add_executable(test_certbundle test_certbundle.c ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c)
+add_executable(test_certbundle test_certbundle.c ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/config_tlv.c)
 target_include_directories(test_certbundle PRIVATE ${SOS_ROOT}/src)
 add_test(NAME certbundle COMMAND test_certbundle)
 
 # tools/host/mkconfig.c: the provisioning file and the config image written by tools/provision.sh.
-add_executable(test_mkconfig test_mkconfig.c ${SOS_ROOT}/tools/host/mkconfig.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c
+add_executable(test_mkconfig test_mkconfig.c ${SOS_ROOT}/tools/host/mkconfig.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/config_tlv.c
     ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
     ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
 target_compile_definitions(test_mkconfig PRIVATE MKCONFIG_NO_MAIN
@@ -458,7 +458,7 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
 
     # src/core/seal.c: sealing stored records (AES-256-GCM, cross-checked against OpenSSL), with
     # the two record formats that seal through it: src/core/config.c, src/ssh/hostkey_record.c.
-    add_executable(test_seal test_seal.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c
+    add_executable(test_seal test_seal.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/config_tlv.c
         ${SOS_ROOT}/src/ssh/hostkey_record.c)
     target_include_directories(test_seal PRIVATE ${SOS_ROOT}/src)
     target_compile_definitions(test_seal PRIVATE
@@ -541,7 +541,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # certificates in tests/data/certs (tools/make-cert-fixtures.sh).
     set(SOS_CERTCHAIN_SRC ${SOS_ROOT}/src/tls/certchain.c ${SOS_ROOT}/src/tls/certcheck.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
-        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/time/timeconv.c)
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/time/timeconv.c)
     add_executable(test_certchain test_certchain.c ${SOS_CERTCHAIN_SRC}
         ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c)
     target_include_directories(test_certchain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
@@ -810,7 +810,7 @@ sos_fuzz(http ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(nts_ke ${SOS_ROOT}/src/time/nts_ke.c)
 sos_fuzz(nts_ntp ${SOS_ROOT}/src/time/nts_ntp.c)
 sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
-    ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c)
+    ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/config_tlv.c)
 sos_fuzz(config)                                    # includes config.c itself
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
 sos_fuzz(terminal ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
@@ -853,7 +853,7 @@ if (TARGET wolfcrypt_host)
     # header (tests/stubs/sshd), with the real pico-sshd.h.
     sos_fuzz(hostrec ${SOS_ROOT}/src/ssh/hostkey_record.c)
     sos_fuzz_use(hostrec LINK wolfcrypt_host)
-    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/ssh/detach.c)
+    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/ssh/detach.c)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
 endif()
