@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     sha1sum <file>...
     sha1sum -c [--ignore-missing] <list>
+    <command> | sha1sum [-]
 
 DESCRIPTION
     Like sha256sum, with SHA-1: 40 hex digits, and BSD list lines start

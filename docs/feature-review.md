@@ -334,6 +334,11 @@ Keep one SSH session open beside the console.
    You should see: `d.log.gz` in place of `d.log`, smaller.
 6. `zcat /review/d.log.gz | head 3`
    You should see: the first three lines of the log.
+6a. `cat /review/d.log.gz | gunzip | wc`, then `zcat /review/d.log.gz | wc`
+   You should see: the same counts twice.
+6b. `dmesg | gzip > /review/dm.gz`, then `zcat /review/dm.gz | head 3`; and `dmesg | gzip`
+   You should see: the start of the log back; the last refused (`compressed data not written to
+   the terminal`).
 7. `gunzip -k /review/d.log.gz`, `ls /review`
    You should see: `d.log` back, `d.log.gz` kept.
 8. `gzip /review/d.log`
@@ -385,6 +390,16 @@ Keep one SSH session open beside the console.
     `tar tzvf back.tgz`
     You should see: the tree read by your computer's tar: files `-rw-r--r--`, directories
     `drwxr-xr-x`, owner 0, the card's dates.
+22. `cat /review/back.tgz | tar t | head 3`, then `mkdir /review/p` and
+   `cat /review/back.tgz | tar x -C /review/p`
+   You should see: the first three entries; then the same summary as `tar xf` gives, and the
+   files under `/review/p`.
+23. `cat /review/back.tgz | tee /review/copy.tgz | tar t | head 1`, then
+   `sha256sum /review/back.tgz /review/copy.tgz`
+   You should see: one entry, then two equal hashes (the tee got the whole stream).
+24. `tar c /review/p | gzip > /review/p.tgz`, `tar tf /review/p.tgz | wc`, and `tar c /review/p`
+   You should see: a listing as long as the tree; the last refused (`an archive is not written
+   to the terminal`).
 
 ## 13. Time
 
@@ -456,6 +471,14 @@ Keep one SSH session open beside the console.
    `sha256:`.
 7. `fetch https://letsencrypt.org/ /review/le.html` again.
    You should see: refused because the file exists; `-f` replaces it.
+7a. `fetch https://letsencrypt.org/ - | sha256sum`, then `sha256sum /review/le.html`
+   You should see: `fetched ... bytes` and its `sha256:` (messages), then `<hex>  -`: the same
+   hex three times (if the page didn't change between the two downloads).
+7b. `cat /review/le.html | sha256sum`, and `fetch https://letsencrypt.org/ - | tee
+   /review/le3.html | sha256sum`
+   You should see: the same hex again, and `le3.html` the same size as `le.html`.
+7c. `fetch https://nosuch.invalid/ - | sha256sum`
+   You should see: fetch's error, then `sha256sum: -: input failed`; no hash.
 8. `fetch http://letsencrypt.org/ /review/le2.html`
    You should see: `http: not encrypted; check its hash` and a redirect to https followed
    (`-> https://...`).

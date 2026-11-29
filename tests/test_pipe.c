@@ -41,6 +41,31 @@ static void sink(shell_t *s, const char *buf, size_t len) {
     out[out_len] = '\0';
 }
 
+// Messages (tee's errors and notes): the real shell sends them to the terminal, which in these
+// tests is the sink.
+void shell_eprintf(shell_t *s, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        sink(s, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+}
+
+// The command tables pipe_find_commands() looks in: `rd` reads a pipe, `ls` doesn't.
+static const shell_cmd_t t_cmds[] = {
+    {"rd", NULL, NULL, NULL, SHELL_STDIN},
+    {"ls", NULL, NULL, NULL, 0},
+    {0},
+};
+static const shell_cmd_t *const t_tables[] = {t_cmds, NULL};
+
+const shell_cmd_t *const *shell_command_tables(const shell_t *s) {
+    (void)s;
+    return t_tables;
+}
+
 // The card behind tee: one file, in memory. `card_fail_at` makes the write that would pass that
 // many bytes fail; `card_refuse` makes the open fail (as a protected path does).
 static char card[1024];

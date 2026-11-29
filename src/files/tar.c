@@ -67,6 +67,9 @@ _Static_assert(FF_USE_CHMOD == 1, "FatFs must be built with config/fatfs/ffconf.
 
 typedef struct {
     bool list, force, verbose;
+    bool from_pipe;                 // the archive is what is piped in (shell_read_in())
+    bool sniffed;                   // from a pipe: whether it is gzipped is known (first bytes)
+    bool waiting;                   // from a pipe: nothing came this time, end the step
     bool gz;                        // the archive is gzipped
     bool eof;                       // the archive has been read to its end
     bool out_open;                  // the current entry's .part is open
@@ -116,7 +119,7 @@ static void say(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
     add(j, &len, ": ", false);
     add(j, &len, why, false);
     add(j, &len, "\n", false);
-    shell_write(sh, j->line, len);
+    shell_ewrite(sh, j->line, len);         // a message: never into a pipe or a > file
 }
 
 static void skip(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
@@ -169,7 +172,7 @@ static void seen_add(shell_t *sh, tarjob_t *j, const char *path) {
             p = heap_realloc(HEAP_FILES, j->seen, cap * sizeof(*p));
         if (!p) {
             if (!j->said_seen)
-                shell_printf(sh, "tar: too many names to remember: from here an existing file "
+                shell_eprintf(sh, "tar: too many names to remember: from here an existing file "
                                  "is replaced only with -f, and case clashes aren't caught\n");
             j->said_seen = true;
             return;
@@ -272,7 +275,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     if (!why)
         why = tar_name_clean(name, j->rel, sizeof(j->rel), &stripped);
     if (stripped && !j->said_strip) {
-        shell_printf(sh, "tar: removing leading / from names\n");
+        shell_eprintf(sh, "tar: removing leading / from names\n");
         j->said_strip = true;
     }
     if (why) {
@@ -448,11 +451,12 @@ static bool flush_line(shell_t *sh, tarjob_t *j) {
 
 // --- the job -----------------------------------------------------------------------------------
 
-static bool job_end(tarjob_t *j) {
+static bool job_end(shell_t *sh, tarjob_t *j) {
     if (j->gz)
         gz_end(&j->gzs);
-    f_close(&j->in);
-    bigjob_end();
+    if (!j->from_pipe)
+        f_close(&j->in);
+    bigjob_end(sh);
     files_release();
     heap_release(HEAP_FILES, j->seen);
     heap_release(HEAP_FILES, j);
@@ -467,10 +471,12 @@ static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
         j->out_open = false;
     }
     if (!j->list)
-        shell_printf(sh, "%u files, %u directories, %u skipped\n", j->files, j->dirs, j->skipped);
-    if (why)
-        shell_printf(sh, "stopped: %s\n", why);
-    return job_end(j);
+        shell_eprintf(sh, "%u files, %u directories, %u skipped\n", j->files, j->dirs, j->skipped);
+    if (why) {
+        shell_eprintf(sh, "stopped: %s\n", why);
+        shell_job_failed(sh);               // a listing or extraction cut short
+    }
+    return job_end(sh, j);
 }
 
 static bool bad_header(shell_t *sh, tarjob_t *j) {
@@ -481,6 +487,42 @@ static bool bad_header(shell_t *sh, tarjob_t *j) {
     else
         snprintf(why, sizeof(why), "%s", j->tar.error);
     return finish(sh, j, why);
+}
+
+// From a pipe: read until the first two bytes are in (or the input ends) to know whether the
+// archive is gzipped, which a file's start tells before the job (run_tar()). The heap for the
+// decoder was checked at the start against the worst case, but not kept: if it has gone since,
+// that is a failure here, before anything was created (binary-pipes.md §2).
+static bool sniff(shell_t *sh, tarjob_t *j) {
+    while (j->in_len < 2) {
+        int n = shell_read_in(sh, j->in_buf + j->in_len, sizeof(j->in_buf) - j->in_len);
+        if (n == 0) {
+            j->waiting = true;
+            return true;
+        }
+        if (n == SHELL_IN_END)
+            break;
+        if (n < 0)
+            return finish(sh, j, "input failed");
+        j->in_len += (size_t)n;
+    }
+    j->sniffed = true;
+    j->gz = j->in_len >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
+    j->eof = j->in_len < 2;                 // a 0- or 1-byte input: the parser says what's wrong
+    if (j->gz) {
+        size_t free_now = heap_free();
+        if (free_now < GZ_HEAP + HEAP_KEEP || !gz_init(&j->gzs)) {
+            j->gz = false;
+            gz_end(&j->gzs);
+            return finish(sh, j, "not enough memory for gzip");
+        }
+        j->in_pos = 0;                      // in_len stays: the bytes read wait for the decoder
+    } else {
+        j->cur = j->in_buf;
+        j->cur_len = j->in_len;
+        j->in_len = 0;
+    }
+    return true;
 }
 
 // More tar bytes into j->cur: a read, or (gzipped) a decode. Returns false when the job is over
@@ -504,9 +546,22 @@ static bool refill(shell_t *sh, tarjob_t *j) {
         return finish(sh, j, NULL);         // one zero block and the end (GNU accepts it)
     }
     UINT br;
-    FRESULT fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
-    if (fr != FR_OK)
-        return finish(sh, j, files_error((int)fr));
+    if (j->from_pipe) {
+        if (!j->sniffed)
+            return sniff(sh, j);
+        int n = shell_read_in(sh, j->in_buf, sizeof(j->in_buf));
+        if (n == 0) {
+            j->waiting = true;              // nothing piped in yet: come back next pass
+            return true;
+        }
+        if (n < 0 && n != SHELL_IN_END)     // SHELL_IN_FAILED
+            return finish(sh, j, "input failed");
+        br = n > 0 ? (UINT)n : 0;
+    } else {
+        FRESULT fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
+        if (fr != FR_OK)
+            return finish(sh, j, files_error((int)fr));
+    }
     j->eof = br == 0;
     if (j->gz) {
         j->in_pos = 0;
@@ -568,6 +623,10 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // tf: wait for the terminal
         if (!advance(sh, j))
             return false;
+        if (j->waiting) {                   // a pipe with nothing in it yet
+            j->waiting = false;
+            return true;
+        }
     } while (time_us_64() - t0 < STEP_US);
     return true;
 }
@@ -575,16 +634,20 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
 // --- the command -------------------------------------------------------------------------------
 
 static void usage(shell_t *sh) {
-    shell_printf(sh, "usage: tar tf <archive>\n"
+    shell_job_failed(sh);                   // nothing comes: a pipe after it isn't fed
+    shell_eprintf(sh, "usage: tar tf <archive>\n"
                      "       tar xf <archive> [-C <dir>] [-f]\n"
                      "       tar cf <archive> [-C <dir>] [-f] <path>...\n"
-                     "       tar czf <archive> [-C <dir>] [-f] <path>...\n");
+                     "       tar czf <archive> [-C <dir>] [-f] <path>...\n"
+                     "       <command> | tar t|x [-C <dir>] [-f]\n"
+                     "       tar c|cz [-C <dir>] <path>... | <command>\n");
 }
 
-// The mode word: one of t, x and c; f; and z or v; in any order, with or without a leading '-'.
-// `mode` is set to 't', 'x' or 'c'.
-static bool parse_mode(const char *w, char *mode, bool *gz, bool *verbose) {
-    bool f = false;
+// The mode word: one of t, x and c; f, z and v; in any order, with or without a leading '-'.
+// `mode` is set to 't', 'x' or 'c'; *f to whether an archive name follows. Without f, t and x
+// read a pipe and c writes to the output (binary-pipes.md, phases 3 and 4).
+static bool parse_mode(const char *w, char *mode, bool *f, bool *gz, bool *verbose) {
+    *f = false;
     int modes = 0;
     if (*w == '-')
         w++;
@@ -595,7 +658,7 @@ static bool parse_mode(const char *w, char *mode, bool *gz, bool *verbose) {
             *mode = *w;
             modes++;
         } else if (*w == 'f') {
-            f = true;
+            *f = true;
         } else if (*w == 'v') {
             *verbose = true;
         } else if (*w == 'z') {
@@ -604,26 +667,36 @@ static bool parse_mode(const char *w, char *mode, bool *gz, bool *verbose) {
             return false;
         }
     }
-    return f && modes == 1;
+    return modes == 1;
 }
 
 static void run_tar(shell_t *sh, int argc, char **argv) {
-    bool gz = false, verbose = false, force = false;
+    bool gz = false, verbose = false, force = false, f = false;
     char mode = 0;
     const char *dir = NULL;
-    if (argc < 3 || !parse_mode(argv[1], &mode, &gz, &verbose) || !argv[2][0]) {
+    if (argc < 2 || !parse_mode(argv[1], &mode, &f, &gz, &verbose) ||
+        (f && (argc < 3 || !argv[2][0]))) {
+        usage(sh);
+        return;
+    }
+    int first = f ? 3 : 2;                  // the words after the archive
+    // No f, or f -: t and x read the archive from the pipe, c writes it to the output.
+    bool dash = !f || !strcmp(argv[2], "-");
+    bool from_pipe = mode != 'c' && dash;
+    if (from_pipe && !shell_input_piped(sh)) {
+        shell_eprintf(sh, "tar: no archive: give f <archive>, or pipe one in\n");
         usage(sh);
         return;
     }
     bool list = mode == 't';
-    int n = 0;                              // c: the paths, moved to the front of argv + 3
-    for (int i = 3; i < argc; i++) {
+    int n = 0;                              // c: the paths, moved to argv + first
+    for (int i = first; i < argc; i++) {
         if (!list && !strcmp(argv[i], "-C") && i + 1 < argc && argv[i + 1][0] && !dir) {
             dir = argv[++i];
         } else if (!list && !strcmp(argv[i], "-f")) {
             force = true;
         } else if (mode == 'c' && argv[i][0] && strcmp(argv[i], "-C")) {
-            argv[3 + n++] = argv[i];
+            argv[first + n++] = argv[i];
         } else {
             usage(sh);
             return;
@@ -633,37 +706,56 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         if (!n)
             usage(sh);
         else
-            tar_create(sh, argv[2], dir, gz, force, verbose, n, argv + 3);
+            tar_create(sh, dash ? NULL : argv[2], dir, gz, force, verbose, n, argv + first);
         return;
     }
-    char arc[PATH_LEN], target[PATH_LEN];
-    if (!path_resolve(sh->cwd, argv[2], arc, sizeof(arc)) ||
+    char arc[PATH_LEN] = "", target[PATH_LEN];
+    if ((!from_pipe && !path_resolve(sh->cwd, argv[2], arc, sizeof(arc))) ||
         !path_resolve(sh->cwd, dir ? dir : ".", target, sizeof(target))) {
-        shell_printf(sh, "tar: path too long\n");
+        shell_eprintf(sh, "tar: path too long\n");
+        shell_job_failed(sh);
         return;
     }
     if (!sdcard_mount(sh))
         return;
     FILINFO fi;
     if (!list && (f_stat(target, &fi) != FR_OK || !(fi.fattrib & AM_DIR)) && strcmp(target, "/")) {
-        shell_printf(sh, "tar: %s: no such directory\n", dir ? dir : target);
+        shell_eprintf(sh, "tar: %s: no such directory\n", dir ? dir : target);
+        shell_job_failed(sh);
         return;
     }
-    size_t need = sizeof(tarjob_t), free_now = heap_free();
+    // From a pipe, gzipped or not is known only once bytes arrive: check the worst case now, so
+    // that a line that can't fit fails before anything runs (binary-pipes.md §2).
+    size_t need = sizeof(tarjob_t) + (from_pipe ? GZ_HEAP : 0), free_now = heap_free();
     if (free_now < need + HEAP_KEEP) {
-        shell_printf(sh, "tar: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
+        shell_eprintf(sh, "tar: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
                      (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
+        shell_job_failed(sh);
         return;
     }
-    const char *other = bigjob_try_begin("tar");
+    const char *other = bigjob_try_begin("tar", sh);
     if (other) {
-        shell_printf(sh, BIGJOB_BUSY_FMT, other);
+        shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+        shell_job_failed(sh);
         return;
     }
     tarjob_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        bigjob_end();
-        shell_printf(sh, "tar: out of memory\n");
+        bigjob_end(sh);
+        shell_eprintf(sh, "tar: out of memory\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (from_pipe) {
+        j->from_pipe = true;
+        j->list = list;
+        j->force = force;
+        j->verbose = verbose;
+        j->arg = "-";
+        strcpy(j->target, target);
+        tar_init(&j->tar);
+        files_hold();
+        shell_run_job(sh, tar_step, j);
         return;
     }
     FRESULT fr = f_open(&j->in, arc, FA_READ);
@@ -671,21 +763,23 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     if (fr == FR_OK && (fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br)) != FR_OK)
         f_close(&j->in);
     if (fr != FR_OK) {
-        shell_printf(sh, "tar: %s: %s\n", argv[2], files_error((int)fr));
+        shell_eprintf(sh, "tar: %s: %s\n", argv[2], files_error((int)fr));
+        shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         return;
     }
     j->gz = br >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
     free_now = heap_free();
     if (j->gz && (free_now < GZ_HEAP + HEAP_KEEP || !gz_init(&j->gzs))) {
-        shell_printf(sh, "tar: not enough memory: gzip needs %u KB more and keeps %u KB free; "
+        shell_eprintf(sh, "tar: not enough memory: gzip needs %u KB more and keeps %u KB free; "
                          "%u KB free\n", GZ_HEAP / 1024, HEAP_KEEP / 1024,
                      (unsigned)(free_now / 1024));
+        shell_job_failed(sh);
         gz_end(&j->gzs);
         f_close(&j->in);
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         return;
     }
     if (j->gz) {
@@ -707,12 +801,14 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
 }
 
 const shell_cmd_t tar_commands[] = {
-    {"tar", NULL, run_tar, NULL, SHELL_PATH},
+    {"tar", NULL, run_tar, NULL, SHELL_PATH | SHELL_STDIN},
     {0},
 };
 
 void tar_help(shell_t *sh) {
     shell_printf(sh, "tar tf <archive>  list a tar archive (.tar, .tar.gz, .tgz)\n");
     shell_printf(sh, "tar xf <archive> [-C <dir>] [-f]  extract it (-f replaces existing files)\n");
+    shell_printf(sh, "... | tar t|x [-C <dir>] [-f]  list or extract an archive piped in\n");
     shell_printf(sh, "tar cf|czf <archive> [-C <dir>] <path>...  make one (czf: gzipped)\n");
+    shell_printf(sh, "tar c|cz [-C <dir>] <path>... | ...  make one to a pipe or a > file\n");
 }

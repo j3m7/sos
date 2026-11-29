@@ -3,6 +3,8 @@ NAME
 
 SYNOPSIS
     gzip [-k] [-f] [-1..-9] <file>...
+    gzip -c [-1..-9] <file>... > <file>
+    <command> | gzip [-1..-9] [-] > <file>
 
 DESCRIPTION
     Compresses each file: 'x' gives 'x.gz'. A name already ending in '.gz'
@@ -29,7 +31,21 @@ DESCRIPTION
     computer: about 5% for logs, up to 20% for prose and source code. To
     save the most, compress there.
 
+PIPES
+    -c writes the compressed data to gzip's output instead of a file, and
+    keeps the input. After a '|', with no file or with '-', gzip
+    compresses what the command before writes:
+
+      sos> dmesg | gzip > /dmesg.gz
+      sos> gzip -c big.log > /backup/big.log.gz
+
+    Compressed data is never written to the terminal, as GNU gzip refuses
+    to: 'gzip: compressed data not written to the terminal; use > <file>
+    or | <command>'. Send it to a file or another command. Unlike GNU
+    gzip, -f doesn't override that: the terminal would only show dots.
+
 OPTIONS
+    -c     write to the output, not a file; the input is kept
     -k     keep the input file
     -f     replace an existing 'x.gz' (without it, gzip refuses: 'already
            exists'). The old file is moved aside to 'x.gz.old' until the

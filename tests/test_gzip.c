@@ -21,6 +21,7 @@
 #include "core/heaptag.h"
 #include "files/bigjob.h"
 #include "files/files.h"
+#include "files/gz.h"
 #include "files/gzip.h"
 #include "files/sdcard.h"
 #include "shell/complete.h"
@@ -242,6 +243,78 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
     memcpy(out + out_len, buf, len);
     out_len += len;
     out[out_len] = '\0';
+}
+
+// A message: on the terminal like output, but never paced; also counted apart.
+static int messages;
+
+void shell_ewrite(shell_t *s, const char *buf, size_t len) {
+    int keep = write_space;
+    write_space = 1 << 20;
+    shell_write(s, buf, len);
+    write_space = keep;
+    messages++;
+}
+
+// The pipe in (`in_data`, `in_chunk` bytes a read, a read that finds nothing between pieces),
+// whether the output is piped, and shell_job_failed() calls.
+static const unsigned char *in_data;
+static size_t in_len, in_pos, in_chunk = 1000;
+static bool in_piped, in_fails, in_gap, out_piped;
+static int failed_calls;
+
+bool shell_input_piped(const shell_t *s) {
+    (void)s;
+    return in_piped;
+}
+
+bool shell_output_piped(const shell_t *s) {
+    (void)s;
+    return out_piped;
+}
+
+int shell_read_in(shell_t *s, void *buf, size_t len) {
+    (void)s;
+    if (!in_piped)
+        return SHELL_IN_END;
+    if (in_pos == in_len)
+        return in_fails ? SHELL_IN_FAILED : SHELL_IN_END;
+    in_gap = !in_gap;
+    if (in_gap)
+        return 0;
+    size_t n = in_len - in_pos;
+    if (n > in_chunk)
+        n = in_chunk;
+    if (n > len)
+        n = len;
+    memcpy(buf, in_data + in_pos, n);
+    in_pos += n;
+    return (int)n;
+}
+
+void shell_job_failed(shell_t *s) {
+    (void)s;
+    failed_calls++;
+}
+
+static void pipe_in(const void *data, size_t len, bool fails) {
+    in_data = data;
+    in_len = len;
+    in_pos = 0;
+    in_piped = true;
+    in_fails = fails;
+    in_gap = false;
+    failed_calls = 0;
+}
+
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_ewrite(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
 }
 
 void shell_printf(shell_t *sh, const char *fmt, ...) {
@@ -483,12 +556,12 @@ TEST(memory_and_one_at_a_time) {
     CHECK_HAS("gunzip: not enough memory: needs ");
     CHECK(card_find("/a.gz") >= 0 && card_find("/a") < 0);
     heap_free_now = 300 * 1024;
-    CHECK(bigjob_try_begin("fetch") == NULL);
+    CHECK(bigjob_try_begin("fetch", NULL) == NULL);
     run("zcat a.gz");
     CHECK_HAS("busy: fetch is running in another shell\n");
     run("gunzip a.gz");
     CHECK_HAS("busy: fetch is running in another shell\n");
-    bigjob_end();
+    bigjob_end(NULL);
     CHECK(card_find("/a.gz") >= 0 && card_find("/a") < 0);
     check_released();
 }
@@ -503,7 +576,7 @@ TEST(protected_paths_and_usage) {
     CHECK_HAS("6000\n");
     sh.io = &io_console;
     run("gunzip");
-    CHECK_HAS("usage: gunzip [-k] [-f] <file>...\n");
+    CHECK_HAS("usage: gunzip [-c] [-k] [-f] <file>...\n");
     run("gunzip -x a.gz");
     CHECK_HAS("usage: gunzip");
     run("gunzip -k");
@@ -649,10 +722,10 @@ TEST(gzip_memory_protection_and_usage) {
     CHECK_HAS("gzip: not enough memory: needs ");
     CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
     heap_free_now = 300 * 1024;
-    CHECK(bigjob_try_begin("tar") == NULL);
+    CHECK(bigjob_try_begin("tar", NULL) == NULL);
     run("gzip a");
     CHECK_HAS("busy: tar is running in another shell\n");
-    bigjob_end();
+    bigjob_end(NULL);
     CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
     card_put("/certs/r", "text.txt");
     sh.io = &io_ssh;
@@ -662,7 +735,7 @@ TEST(gzip_memory_protection_and_usage) {
     CHECK_HAS("gzip: /certs/r.gz: not allowed to change this path\n");
     sh.io = &io_console;
     run("gzip");
-    CHECK_HAS("usage: gzip [-k] [-f] [-1..-9] <file>...\n");
+    CHECK_HAS("usage: gzip [-c] [-k] [-f] [-1..-9] <file>...\n");
     run("gzip -0 a");
     CHECK_HAS("usage: gzip");
     run("gzip -x a");
@@ -675,8 +748,208 @@ TEST(gzip_memory_protection_and_usage) {
     check_released();
 }
 
+// --- pipes (docs/design/binary-pipes.md, phase 2) ----------------------------------------------
+
+// A fixture's bytes (a static buffer of its own per call site is not needed: one at a time).
+static uint8_t *fixture(const char *name, size_t *len) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", ARCHIVES_DIR, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "%s: can't open\n", path);
+        exit(1);
+    }
+    static uint8_t buf[2][1 << 20];
+    static int which;
+    uint8_t *b = buf[which ^= 1];
+    *len = fread(b, 1, sizeof(buf[0]), f);
+    fclose(f);
+    return b;
+}
+
+static void pipe_reset(void) {
+    in_piped = out_piped = false;
+    messages = 0;
+}
+
+TEST(gunzip_and_zcat_decode_a_pipe_to_their_output) {
+    static const char *const lines[] = {"gunzip", "gunzip -", "zcat", "zcat -", "gunzip -c"};
+    size_t zlen, tlen;
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        setup();
+        const uint8_t *z = fixture("text.txt.gz", &zlen);
+        const uint8_t *text = fixture("text.txt", &tlen);
+        pipe_in(z, zlen, false);
+        out_piped = true;
+        write_space = 700;                  // the next command's room: the output waits for it
+        run(lines[i]);
+        if (!strcmp(lines[i], "gunzip -c")) {     // -c and no file: the pipe too
+            CHECK_EQ(out_len, tlen);
+        }
+        CHECK_EQ(out_len, tlen);
+        CHECK(out_len == tlen && !memcmp(out, text, tlen));
+        CHECK_EQ(in_pos, zlen);
+        CHECK_EQ(failed_calls, 0);
+        CHECK_EQ(messages, 0);
+        CHECK(card_find("/-") < 0 && card_find("/-.part") < 0);
+        check_released();
+    }
+    pipe_reset();
+}
+
+// A bad stream says why and tells the line; a failed input is said as such.
+TEST(gunzip_of_a_bad_pipe_fails_the_line) {
+    setup();
+    size_t len;
+    const uint8_t *z = fixture("baddata.gz", &len);
+    pipe_in(z, len, false);
+    out_piped = true;
+    run("gunzip");
+    CHECK_HAS("gunzip: -: ");
+    CHECK_EQ(failed_calls, 1);
+    check_released();
+
+    setup();
+    z = fixture("text.txt.gz", &len);
+    pipe_in(z, len / 2, true);              // the writer failed halfway
+    out_piped = true;
+    run("zcat");
+    CHECK_HAS("zcat: -: input failed\n");
+    CHECK_EQ(failed_calls, 1);
+    check_released();
+
+    setup();
+    pipe_in(z, len / 2, false);             // ended cleanly, but in the middle of the member
+    out_piped = true;
+    run("gunzip");
+    CHECK_EQ(failed_calls, 1);
+    check_released();
+    pipe_reset();
+}
+
+// gzip of a pipe: what comes out is a gzip stream of exactly the input.
+static bool gunzips_back(const uint8_t *z, size_t zlen, const uint8_t *want, size_t wlen) {
+    gz_t g;
+    if (!gz_init(&g))
+        return false;
+    static uint8_t got[1 << 20];
+    size_t total = 0;
+    const uint8_t *in = z;
+    size_t left = zlen;
+    bool ok = true;
+    while (ok && (left || gz_pending(&g))) {
+        size_t n;
+        ok = gz_feed(&g, &in, &left, got + total, sizeof(got) - total, &n);
+        total += n;
+    }
+    ok = ok && gz_finish(&g);
+    gz_end(&g);
+    return ok && total == wlen && !memcmp(got, want, wlen);
+}
+
+TEST(gzip_encodes_a_pipe_and_c_a_file) {
+    setup();
+    size_t tlen;
+    const uint8_t *text = fixture("text.txt", &tlen);
+    pipe_in(text, tlen, false);
+    out_piped = true;
+    write_space = 500;
+    run("gzip -9");
+    CHECK(out_len > 0 && out_len < tlen);
+    CHECK(gunzips_back((const uint8_t *)out, out_len, text, tlen));
+    CHECK_EQ(failed_calls, 0);
+    check_released();
+
+    setup();
+    in_piped = false;
+    card_put("/t", "text.txt");
+    out_piped = true;
+    run("gzip -c t");
+    CHECK(gunzips_back((const uint8_t *)out, out_len, text, tlen));
+    CHECK(card_find("/t") >= 0 && card_find("/t.gz") < 0 && card_find("/t.gz.part") < 0);
+    check_released();
+
+    setup();
+    card_put("/t.gz", "text.txt.gz");
+    run("gunzip -c t.gz");                  // to the output; the input stays
+    CHECK_EQ(out_len, tlen);
+    CHECK(card_find("/t.gz") >= 0 && card_find("/t") < 0);
+    check_released();
+    pipe_reset();
+}
+
+// gzip refuses to write compressed data to the terminal, as GNU gzip does (no -f override).
+TEST(gzip_refuses_the_terminal) {
+    setup();
+    size_t tlen;
+    const uint8_t *text = fixture("text.txt", &tlen);
+    pipe_in(text, tlen, false);
+    out_piped = false;
+    run("gzip");
+    CHECK_HAS("gzip: compressed data not written to the terminal; use > <file> or | <command>\n");
+    CHECK_EQ(in_pos, 0);
+    CHECK_EQ(failed_calls, 1);
+    card_put("/t", "text.txt");
+    in_piped = false;
+    run("gzip -c t");
+    CHECK_HAS("compressed data not written to the terminal");
+    check_released();
+    pipe_reset();
+}
+
+// No pipe in: the usage, never the keyboard; `-` is then a name like any other.
+TEST(no_pipe_means_usage) {
+    setup();
+    pipe_reset();
+    run("gunzip");
+    CHECK_HAS("usage: gunzip [-c] [-k] [-f] <file>...\n       <command> | gunzip\n");
+    run("zcat");
+    CHECK_HAS("usage: zcat <file>\n       <command> | zcat\n");
+    run("gzip");
+    CHECK_HAS("usage: gzip [-c]");
+    run("gunzip -");
+    CHECK_HAS("gunzip: -: unknown suffix (.gz or .tgz)\n");
+    check_released();
+}
+
+// A small input that inflates to a lot only makes many steps, each output waiting for room.
+TEST(a_bomb_through_a_pipe_is_paced) {
+    setup();
+    size_t zlen;
+    const uint8_t *z = fixture("zeros1m.gz", &zlen);
+    pipe_in(z, zlen, false);
+    out_piped = true;
+    write_space = 1000;
+    run("gunzip");
+    CHECK_EQ(out_len, 1u << 20);
+    CHECK(steps > 1);                       // each write within the room (shell_write checks)
+    check_released();
+    pipe_reset();
+}
+
+TEST(ctrl_c_stops_gunzip_of_a_pipe) {
+    setup();
+    size_t zlen;
+    const uint8_t *z = fixture("zeros1m.gz", &zlen);
+    pipe_in(z, zlen, false);
+    out_piped = true;
+    write_space = 1000;
+    cancel_after = 5;
+    run("gunzip");
+    CHECK(out_len < (1u << 20));
+    check_released();
+    pipe_reset();
+}
+
 TEST_MAIN(
     RUN(the_table_follows_the_rule);
+    RUN(gunzip_and_zcat_decode_a_pipe_to_their_output);
+    RUN(gunzip_of_a_bad_pipe_fails_the_line);
+    RUN(gzip_encodes_a_pipe_and_c_a_file);
+    RUN(gzip_refuses_the_terminal);
+    RUN(no_pipe_means_usage);
+    RUN(a_bomb_through_a_pipe_is_paced);
+    RUN(ctrl_c_stops_gunzip_of_a_pipe);
     RUN(gunzip_replaces_x_gz_with_x);
     RUN(gunzip_k_keeps_the_input_and_tgz_gives_tar);
     RUN(gunzip_does_not_replace_without_f);
