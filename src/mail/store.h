@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The account files on the card: /mail/_accts/<name> (mail/account.h has the format). Board
+// The account files on the card: /var/conf/mail/<name> (mail/account.h has the format). Board
 // glue over FatFs; the callers are the console's `mail add` and `mail remove` (which may write
 // there: files/path.h protects the directory from everyone else) and any shell's reads.
 
@@ -10,10 +10,11 @@
 
 #include <stdbool.h>
 
+#include "core/cardpaths.h"
 #include "mail/account.h"
 
-#define MAIL_DIR       "/mail"
-#define MAIL_ACCTS_DIR "/mail/_accts"
+#define MAIL_DIR       CARD_MAIL            // the mail itself (docs/design/fs-layout.md §2)
+#define MAIL_ACCTS_DIR CARD_MAIL_ACCOUNTS   // settings, under the console-only /var/conf
 #define MAIL_ACCOUNTS_MAX 16                // files mail_store_each() reports at most (adding has
                                             // no limit: email-sync.md §2)
 
@@ -24,12 +25,12 @@ const char *mail_store_load(const char *name, mail_account_t *a);
 // True if a file named `name` is in the accounts directory (valid or not).
 bool mail_store_exists(const char *name);
 
-// Write a new account (with its sealed password): /mail and /mail/_accts are made if missing, the
+// Write a new account (with its sealed password): the accounts directory is made if missing, the
 // file is written under a temporary name and renamed into place, so a cut write never leaves a
 // half account. Refuses an account that exists. NULL, or what's wrong.
 const char *mail_store_add(const mail_account_t *a);
 
-// Remove the account file (not the mail under /mail/<name>). NULL, or what's wrong.
+// Remove the account file (not the mail under /var/mail/<name>). NULL, or what's wrong.
 const char *mail_store_remove(const char *name);
 
 // Each file in the accounts directory, in directory order, at most MAIL_ACCOUNTS_MAX: its name,

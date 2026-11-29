@@ -1312,10 +1312,10 @@ DESCRIPTION
     downloaded stays on the card.
 
 WHERE ACCOUNTS ARE KEPT
-    Each account is a file, /mail/_accts/<name>, on the SD card. Only the
-    console may change /mail/_accts (and /mail itself): over SSH and SFTP
-    they can be read but not written, so a session that gets in can't point
-    an account at another server.
+    Each account is a file, /var/conf/mail/<name>, on the SD card. Only the
+    console may change /var/conf (and /var itself): over SSH and SFTP they
+    can be read but not written, so a session that gets in can't point an
+    account at another server. The mail itself will be kept in /var/mail.
 
     The password in the file is sealed (AES-256-GCM) with a key that comes
     from this board's root secret and its configuration's owner secret, and

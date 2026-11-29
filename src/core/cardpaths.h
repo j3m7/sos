@@ -31,7 +31,8 @@
 #define CARD_ROOTS_FILE     CARD_TLS_DIR "/roots.pem"   // extra trusted roots (tls/certstore.h)
 #define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // one file per account (src/mail/)
 #define CARD_CONF_TMP       CARD_CONF "/tmp"        // staging for /var/conf
-#define CARD_MAIL           CARD_VAR "/mail"        // Maildir++ per account, and _state/
+#define CARD_MAIL           CARD_VAR "/mail"        // the account Maildirs: <this>/<name>/
+#define CARD_MAIL_STATE     CARD_MAIL "/_state"     // sync state: <this>/<name>/<folder>.state
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)
