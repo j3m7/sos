@@ -1,7 +1,8 @@
 # Config record format and migration: design note
 
-Decision (the user, 2026-11-29): **option C, in the stages of §5**, with every recommendation of
-§7 (D1-D7). Work is tracked in #351.
+Decision (the user, 2026-11-29): **option C, in the stages of §5**, with the recommendations of
+§7 for D1-D6. D7 changed the same day: **the legacy format 1/2 reader is removed once dev-1 has
+migrated** (stage 5). Work is tracked in #351.
 
 Status (2026-11-29): Reviewer's review of #348 is folded in (§2.6 both overwrite cases, §2.7
 repairs, §3.1 AAD, §3.3 saves under the guard, §3.4 limits, §4 C flag coverage). No stage is
@@ -246,7 +247,7 @@ CRC, a seal that doesn't open, or a malformed TLV structure invalidates the whol
 - Cost: about 300 lines of encoder, decoder and table, replacing `contents_valid()`, the
   `HAS_FIELD` logic and the padding fix-ups. `fuzz_config` moves to the new decoder (in a TLV
   parser, the length fields are the risky part). A legacy reader for format 1/2 headers stays
-  for the one-time upgrade (§6).
+  for the one-time upgrade (§6) and is removed in stage 5 (D7).
 
 ### Option D: key-value log across several sectors
 
@@ -287,11 +288,12 @@ the settings in two would add a second source of truth and a second migration pr
 
 | Stage | Work | Useful alone |
 |---|---|---|
-| 0 | Golden fixtures for the ten current formats (§3.5) | Yes: guards the legacy reader every option keeps |
+| 0 | Golden fixtures for the ten current formats (§3.5) | Yes: guards the legacy reader through stages 1-4; negative tests after stage 5 |
 | 1 | Format-3 header, migration chain, downgrade guard, health/state-dump fields (§3). Payload still the raw struct. **This is option A.** | Yes: metadata, semantic migrations, newer records kept on downgrade |
 | 2 | TLV payload with the tag table, `SECRET`/`PROVISION` flags, unknown-tag pass-through, field-level repair. `fuzz_config` moved to the new decoder | Yes: removes the append-only rules, makes room for mail accounts |
 | 3 | First real migrations: fold `wifi_ssid`/`wifi_password` into the networks list and drop `ssh_user` (needs D2) | Cleanup |
 | 4 | dev-1 board run: upgrade from its current record, a downgrade/upgrade cycle (§3.4), a guard refusal, health output | Required before merging stage 2 |
+| 5 | Remove the legacy reader once dev-1 is on format 3 (D7, §6.1) | Less code: one format to read |
 
 Why C rather than B: B fixes the layout problems but still leaves older firmware unable to use
 newer records. On a board that is flashed with older branches several times a day, being able to
@@ -307,10 +309,32 @@ Firmware with stage 1 reads every legacy record (format 1/2 and all ten lengths)
 and from then on downgrades are guarded (§3.3). Until all branches flashed to dev-1 include stage
 1, keep backing up the config sectors before flashing (the dev-1 queue enforces this).
 
+### 6.1 Removing the legacy reader (stage 5)
+
+The format 1/2 reader lives only as long as the one board with a legacy record needs it
+(D7). To make its removal a clean delete:
+
+- In stages 1-4 it stays **isolated**: its own file, `src/core/config_legacy.c`, behind one
+  entry point (`config_legacy_read()`: a format 1/2 slot in, a `sos_config_t` and the
+  slot kind out). Neither the format-3 code nor the migration chain calls into its internals,
+  and the shared helpers it uses (CRC, field checks) live outside it.
+- Stage 5 deletes that file and its call. After that, a format 1/2 header is
+  `CONFIG_SLOT_BAD_HEADER`: not a record. It isn't guarded either (§3.3 guards only records
+  newer than the reader), so the next save may overwrite it.
+- **The golden fixtures stay, as negative tests.** Each format 1/2 fixture must then be refused
+  cleanly: kind `BAD_HEADER`, defaults loaded, nothing read past the header, no crash under the
+  sanitizers. That checks the refusal path, which is what an old record now meets.
+- **The consequence:** after stage 5, a record from an image built before stage 1 can't be
+  read. A board coming back from such an image (or flashed with one, then upgraded again)
+  starts unconfigured: no Wi-Fi, no keys, no owner secret, so its encrypted card won't mount
+  until it is set up again and the card is opened with the key shown when it was formatted.
+  This is acceptable under the no-backward-compat rule. Stage 5 waits until no branch flashed to
+  dev-1 predates stage 1.
+
 ## 7. Decisions
 
-All decided by the user on 2026-11-29, each as recommended. The other choices are kept below for
-the record.
+All decided by the user on 2026-11-29: D1-D6 as recommended; D7 first as recommended, then
+changed the same day (below). The other choices are kept for the record.
 
 - **D1 Option:** C in stages (**decided**), A only, B, or D.
 - **D2 Removing dead fields:** may stage 3 drop `ssh_user` and fold `wifi_ssid`/`wifi_password`
@@ -324,6 +348,7 @@ the record.
 - **D5 Unknown tags (C):** keep and write back (**decided**), or drop on the next save.
 - **D6 Invalid fields (C):** reset that field to its default and warn (**decided**), or reject
   the whole record as today.
-- **D7 Legacy reader lifetime:** keep the format 1/2 reader permanently (**decided**: about 100
-  lines, and it lets a board come back from any old image), or remove it once dev-1 has
-  migrated.
+- **D7 Legacy reader lifetime:** keep the format 1/2 reader permanently (about 100 lines, and it
+  lets a board come back from any old image), or remove it once dev-1 has migrated
+  (**decided**, the user, 2026-11-29: "Lets remove the old reader after dev-1 is migrated").
+  Stage 5, §6.1.
