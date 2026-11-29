@@ -56,6 +56,18 @@ test *ctest_args:
     cmake --build build-tests
     ctest --test-dir build-tests --output-on-failure -j"$(nproc)" {{ ctest_args }}
 
+# A worktree for a new branch on this machine's own disk, ready to build (tools/worktree.sh)
+new-worktree branch base="origin/main":
+    tools/worktree.sh new {{ quote(branch) }} {{ quote(base) }}
+
+# After a merge: the branch's worktree, builds and local branch (--force if not merged)
+drop-worktree branch *force:
+    tools/worktree.sh drop {{ quote(branch) }} {{ force }}
+
+# Copy the dependencies named in the main checkout's local.cmake to the local disk again
+sync-deps:
+    tools/worktree.sh deps-sync
+
 # Checks before a PR (main merged, test, lint, tidy, features-fast) and whether it needs dev-1
 pr-ready *opts:
     tools/pr-ready.sh {{ opts }}

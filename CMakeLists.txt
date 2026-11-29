@@ -4,26 +4,11 @@ cmake_minimum_required(VERSION 3.13)
 set(PICO_BOARD pico2_w CACHE STRING "Board type")
 set(PICO_PLATFORM rp2350-arm-s CACHE STRING "Target platform")
 
-# The Pico SDK is located by pico_sdk_import.cmake: PICO_SDK_PATH (environment or -D), or
-# PICO_SDK_FETCH_FROM_GIT=ON to download it.
-include(pico_sdk_import.cmake)
-
-include(cmake/ccache.cmake)           # before project(): every target compiles through ccache
-project(sos C CXX ASM)
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-if (PICO_SDK_VERSION_STRING VERSION_LESS "2.1.0")
-    message(FATAL_ERROR "Pico SDK 2.1.0 or later required (found ${PICO_SDK_VERSION_STRING})")
-endif()
-
-pico_sdk_init()
-
 # --- Per-machine settings (optional) --------------------------------------------
-# local.cmake: dependency paths and build options for this machine. The firmware image holds no
-# device configuration: a board is set up on its console ('setup') or with the `provision`
-# target below.
+# local.cmake: dependency paths and build options for this machine, read before the SDK is
+# imported so that it can name the SDK too (PICO_SDK_PATH; tools/worktree.sh writes one that
+# does). The firmware image holds no device configuration: a board is set up on its console
+# ('setup') or with the `provision` target below.
 #
 # The signing key (SOS_SIGN_KEY, see "Signed builds" below) given on the command line wins over
 # local.cmake: -DSOS_SIGN_KEY=<key> for this build directory, or -DSOS_SIGN_KEY=none for an
@@ -37,6 +22,22 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/local.cmake OPTIONAL)
 if (SOS_SIGN_KEY_ON_COMMAND_LINE)
     set(SOS_SIGN_KEY "${SOS_SIGN_KEY_FROM_COMMAND_LINE}")
 endif()
+
+# The Pico SDK is located by pico_sdk_import.cmake: PICO_SDK_PATH (local.cmake, -D or the
+# environment, in that order), or PICO_SDK_FETCH_FROM_GIT=ON to download it.
+include(pico_sdk_import.cmake)
+
+include(cmake/ccache.cmake)           # before project(): every target compiles through ccache
+project(sos C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if (PICO_SDK_VERSION_STRING VERSION_LESS "2.1.0")
+    message(FATAL_ERROR "Pico SDK 2.1.0 or later required (found ${PICO_SDK_VERSION_STRING})")
+endif()
+
+pico_sdk_init()
 
 # --- Build features (docs/design/build-features.md) -------------------------------------------
 # SOS_FEATURE_<NAME> options: cmake/features.cmake lists them and checks what each needs. The
