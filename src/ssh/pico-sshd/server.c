@@ -1186,6 +1186,23 @@ static void ssh_session_sftp(ssh_session_t *ss)
 }
 
 
+/* A pty-req and every window-change carry the client's terminal size (wolfSSH stores it with
+   WOLFSSH_TERM and hands it here): the shell's line editing needs the width
+   (docs/design/line-editing.md §3). A session that never sends a pty-req (ssh -T) isn't a
+   terminal. Called from wolfSSH_worker(), in thread context. */
+static int term_resize_cb(WOLFSSH *ssh, word32 columns, word32 rows, word32 width_px,
+		word32 height_px, void *ctx)
+{
+	(void)ssh;
+	(void)rows;
+	(void)width_px;
+	(void)height_px;
+	ssh_session_t *ss = ctx;
+	ss->pty = true;
+	ss->term_cols = columns > 999 ? 999 : (uint16_t)columns;
+	return WS_SUCCESS;
+}
+
 /* Create the wolfSSH session for a newly accepted connection (deferred from ssh_server_accept,
    which runs in interrupt context). Also frees the session left behind by a reclaimed slot. */
 static bool ssh_session_setup(ssh_session_t *ss)
@@ -1245,6 +1262,10 @@ static bool ssh_session_setup(ssh_session_t *ss)
 	wolfSSH_SetIOReadCtx(ssh, ss);
 	wolfSSH_SetIOWriteCtx(ssh, ss);
 	wolfSSH_SetChannelReqCtx(ssh, ss);
+	wolfSSH_SetTerminalResizeCb(ssh, term_resize_cb);
+	wolfSSH_SetTerminalResizeCtx(ssh, ss);
+	ss->pty = false;
+	ss->term_cols = 0;
 	ss->ssh = ssh;
 	ss->setup_pending = false;
 	return true;

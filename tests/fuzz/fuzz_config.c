@@ -5,7 +5,8 @@
 // access can write a plain record (`ninja provision` does), so its contents are untrusted.
 // Random bytes would almost never pass the CRC, so each slot is built here: a header chosen by
 // the input (a legacy one with a known length, or a format 3 one with the input's schema, flags
-// and payload length) with the right CRC, around payload bytes from the input. Then
+// and payload length) with the right CRC, around payload bytes from the input, sealed with a
+// stand-in sealer when the input says so. Then
 // config_load() validates and loads it, and the loaded strings are read back to the end.
 //
 // config.c and config_legacy.c are included to get at the records' private layouts
@@ -13,6 +14,7 @@
 
 #include "../../src/core/config.c"  // NOLINT(bugprone-suspicious-include): see above
 #include "../../src/core/config_legacy.c"  // NOLINT(bugprone-suspicious-include): see above
+#include "../../src/core/config_tlv.c"  // NOLINT(bugprone-suspicious-include): see above
 
 #include <stdlib.h>
 
@@ -29,6 +31,43 @@ static bool slot_write_fn(void *ctx, unsigned slot, const void *data, size_t len
     (void)ctx; (void)slot; (void)data; (void)len;
     return false;                                   // loading only
 }
+
+// A stand-in sealer, so the paths behind the seal (opening into io, decoding the plaintext) are
+// fuzzed too: a zero nonce, the plaintext XORed with 0x5a, and a tag that is the CRC of the
+// associated data and the plaintext, four times. Not cryptography: the record builders below
+// seal with it, and a record the input changed afterwards doesn't open, like a real one.
+static uint32_t fz_tag(const uint8_t *aad, size_t aad_len, const uint8_t *plain, size_t len) {
+    return config_crc_update(config_crc_update(0, aad, aad_len), plain, len);
+}
+
+static bool fz_seal(void *ctx, const uint8_t *aad, size_t aad_len, const uint8_t *plain,
+                    size_t len, uint8_t *out) {
+    (void)ctx;
+    memset(out, 0, SEALER_NONCE_LEN);
+    for (size_t i = 0; i < len; i++)
+        out[SEALER_NONCE_LEN + i] = plain[i] ^ 0x5a;
+    uint32_t tag = fz_tag(aad, aad_len, plain, len);
+    for (size_t i = 0; i < SEALER_TAG_LEN; i += 4)
+        memcpy(out + SEALER_NONCE_LEN + len + i, &tag, 4);
+    return true;
+}
+
+static bool fz_open(void *ctx, const uint8_t *aad, size_t aad_len, const uint8_t *sealed,
+                    size_t sealed_len, uint8_t *plain) {
+    (void)ctx;
+    if (sealed_len < SEALER_OVERHEAD)
+        return false;
+    size_t len = sealed_len - SEALER_OVERHEAD;
+    for (size_t i = 0; i < len; i++)
+        plain[i] = sealed[SEALER_NONCE_LEN + i] ^ 0x5a;
+    uint32_t tag = fz_tag(aad, aad_len, plain, len);
+    for (size_t i = 0; i < SEALER_TAG_LEN; i += 4)
+        if (memcmp(sealed + SEALER_NONCE_LEN + len + i, &tag, 4) != 0)
+            return false;
+    return true;
+}
+
+static const sealer_t fz_sealer = { fz_seal, fz_open, NULL };
 
 static uint32_t fuzz_u32(const uint8_t **data, size_t *size) {
     uint32_t v = 0;
@@ -54,10 +93,19 @@ static void build_legacy(uint8_t *slot, uint8_t sel, const uint8_t **data, size_
         .length = record_lengths[(sel & 0x1f) % nlengths],
     };
     h.seq = fuzz_u32(data, size);
-    fill_payload(slot, LEGACY_HEADER_LEN, h.length, data, size);
+    bool sealed = h.version == CONFIG_FORMAT_LEGACY_SEALED;
+    size_t stored = (size_t)h.length + (sealed ? (size_t)SEALER_OVERHEAD : 0);
     memcpy(slot, &h, LEGACY_HEADER_LEN);
+    if (sealed) {
+        static uint8_t plain[CONFIG_SLOT_SIZE];
+        memset(plain, 0xff, sizeof(plain));
+        fill_payload(plain, 0, h.length, data, size);
+        fz_seal(NULL, slot, LEGACY_AAD, plain, h.length, slot + LEGACY_HEADER_LEN);
+    } else {
+        fill_payload(slot, LEGACY_HEADER_LEN, h.length, data, size);
+    }
     uint32_t crc = config_crc_update(0, slot, LEGACY_AAD);
-    h.crc = config_crc_update(crc, slot + LEGACY_HEADER_LEN, h.length);
+    h.crc = config_crc_update(crc, slot + LEGACY_HEADER_LEN, stored);
     if (sel & 0x80)
         h.crc ^= 1;                                 // sometimes wrong, to take that path too
     memcpy(slot, &h, LEGACY_HEADER_LEN);
@@ -68,11 +116,14 @@ static void build_f3(uint8_t *slot, uint8_t sel, const uint8_t **data, size_t *s
     record_header_t h = {
         .magic = CONFIG_MAGIC,
         .format = CONFIG_FORMAT_3,
-        // Mostly this firmware's schema, sometimes older or newer ones.
-        .schema = (uint16_t)(CONFIG_SCHEMA - 2 + (shape & 0x07) % 5),
+        // Schemas 9 to 13: below format 3's first, the raw one, the field ones, newer ones.
+        // Absolute, so the seeds in tests/fuzz/corpus/config keep their meaning.
+        .schema = (uint16_t)(9 + (shape & 0x07) % 5),
         .flags = (sel & 0x40) ? FLAG_SEALED : 0,
     };
     h.min_schema = (shape & 0x08) ? (uint16_t)(h.schema + 1) : h.schema;
+    if (shape & 0x40)
+        h.min_schema = CONFIG_SCHEMA_MIN_WRITE;     // a newer schema this firmware may use
     if (shape & 0x10)
         h.flags |= (uint16_t)(fuzz_byte(data, size) << 1);
     size_t want = schema_payload(h.schema) ? schema_payload(h.schema) : sizeof(sos_config_t);
@@ -84,8 +135,16 @@ static void build_f3(uint8_t *slot, uint8_t sel, const uint8_t **data, size_t *s
     h.saved_at = fuzz_u32(data, size);
     size_t stored = h.payload_len < CONFIG_SLOT_SIZE - HEADER_LEN ? h.payload_len
                                                                   : CONFIG_SLOT_SIZE - HEADER_LEN;
-    fill_payload(slot, HEADER_LEN, stored, data, size);
     memcpy(slot, &h, HEADER_LEN);
+    if ((h.flags & FLAG_SEALED) && stored >= SEALER_OVERHEAD) {
+        // The input gives the plaintext; it is sealed under the header as associated data.
+        static uint8_t plain[CONFIG_SLOT_SIZE];
+        memset(plain, 0xff, sizeof(plain));
+        fill_payload(plain, 0, stored - SEALER_OVERHEAD, data, size);
+        fz_seal(NULL, slot, HEADER_AAD, plain, stored - SEALER_OVERHEAD, slot + HEADER_LEN);
+    } else {
+        fill_payload(slot, HEADER_LEN, stored, data, size);
+    }
     uint32_t crc = config_crc_update(0, slot, HEADER_AAD);
     h.crc = config_crc_update(crc, slot + HEADER_LEN, stored);
     if (sel & 0x80)
@@ -114,7 +173,8 @@ static size_t len_of(const char *s, size_t size) {
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     build_slot(slots[0], &data, &size);
     build_slot(slots[1], &data, &size);
-    const config_store_t store = {slot_read_fn, slot_write_fn, NULL, NULL, false, NULL, NULL};
+    const config_store_t store = {slot_read_fn, slot_write_fn, NULL, &fz_sealer, false, NULL,
+                                  NULL};
     config_stored(&store);
     sos_config_t cfg;
     uint32_t seq;
@@ -138,5 +198,23 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         len_of(nets[i].ssid, sizeof(nets[i].ssid));
         len_of(nets[i].password, sizeof(nets[i].password));
     }
+    // Carried fields stay inside carry[], and whatever loaded survives a save: encoded (as the
+    // plain record the fuzz store writes), decoded with nothing to repair, and encoded again,
+    // it gives the same bytes. (Compared as encodings: a raw-struct record may hold bytes past
+    // a string's terminator that no encoding keeps.)
+    if (cfg.carry_len > CONFIG_CARRY_MAX)
+        abort();
+    static uint8_t enc[CONFIG_SLOT_SIZE], again[CONFIG_SLOT_SIZE];
+    static sos_config_t back;
+    size_t len = config_tlv_encode(&cfg, false, enc, sizeof(enc));
+    if (len == SIZE_MAX)
+        abort();
+    memset(&back, 0, sizeof(back));
+    unsigned repaired = 0;
+    if (config_tlv_decode(enc, len, false, &back, &repaired) != CONFIG_TLV_OK || repaired)
+        abort();
+    size_t len2 = config_tlv_encode(&back, false, again, sizeof(again));
+    if (len2 != len || memcmp(enc, again, len) != 0)
+        abort();
     return 0;
 }

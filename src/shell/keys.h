@@ -41,6 +41,10 @@ enum {
     // "; 3", rxvt "ESC O d"), or Alt+B/Alt+F, which is what macOS terminals send for Option+arrow.
     KEY_WORD_LEFT,
     KEY_WORD_RIGHT,
+    // Alt+D (ESC d) and Alt+Backspace (ESC DEL, or ESC Ctrl-H): delete the word after or before
+    // the cursor (the shell's line editing, docs/design/line-editing.md).
+    KEY_WORD_DELETE,
+    KEY_WORD_BACKSPACE,
     KEY_CTRL_HOME,              // Ctrl+Home/End: xterm "ESC [ 1 ; 5 H", "ESC [ 1 ; 5 ~", rxvt "ESC [ 7 ^"
     KEY_CTRL_END,
     // Answer to "ESC [ 6 n" (where is the cursor?): "ESC [ row ; col R". keys_t.param[0] is the
@@ -57,7 +61,7 @@ enum {
 // sequence and is returned as itself, so a stray ESC can't swallow Enter or Ctrl-C. Unknown
 // sequences give KEYS_NONE. A modifier on a known key is ignored (Shift+Up is Up), except the
 // ones that make KEY_WORD_* and KEY_CTRL_HOME/END. Alt+key is dropped whole, a UTF-8 character
-// included, except Alt+B and Alt+F (KEY_WORD_*). A lone Esc can't be told from the start of a
+// included, except Alt+B, Alt+F, Alt+D and Alt+Backspace (KEY_WORD_*). A lone Esc can't be told from the start of a
 // sequence, so it swallows the next key: full-screen programs shouldn't rely on Esc.
 int keys_feed(keys_t *k, unsigned char c);
 

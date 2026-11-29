@@ -27,6 +27,69 @@
 // record of this schema.
 #define CONFIG_SCHEMA_LEGACY 10
 
+// Schema 10's payload, and the legacy records': the struct's bytes up to tz_rule (2292). The
+// fields after it (carry) were never stored that way.
+#define CONFIG_RAW_LENGTH offsetof(sos_config_t, carry_schema)
+_Static_assert(CONFIG_RAW_LENGTH == 2292, "schema 10 is frozen");
+
+// --- schema 11: tag-length-value (config_tlv.c; docs/design/config-format.md §4.1) --------------
+
+#define CONFIG_TAG_SECRET    0x8000u    // only in a sealed record
+#define CONFIG_TAG_PROVISION 0x4000u    // only in a plain record
+#define CONFIG_TAG_ID(tag)   ((tag) & 0x3fffu)
+
+enum {
+    CONFIG_TLV_STR = 1,     // a char array: up to size - 1 bytes, no NUL
+    CONFIG_TLV_U8, CONFIG_TLV_U16, CONFIG_TLV_U32, CONFIG_TLV_I8, CONFIG_TLV_I16,
+    CONFIG_TLV_BYTES,       // exactly size bytes
+    CONFIG_TLV_KEY,         // one trusted key per field: blob length (u8), blob, comment
+    CONFIG_TLV_NET,         // one extra Wi-Fi network per field: SSID length (u8), SSID, passphrase
+};
+// Whether a bytes field holds key material: every CONFIG_TLV_BYTES entry says one or the other
+// (a host test refuses 0), and every one that does must carry CONFIG_TAG_SECRET.
+enum { CONFIG_TLV_KM_NO = 1, CONFIG_TLV_KM_YES = 2 };
+
+typedef struct {
+    uint16_t tag;           // id | CONFIG_TAG_SECRET / CONFIG_TAG_PROVISION
+    uint8_t kind;           // CONFIG_TLV_*
+    uint8_t key_material;   // CONFIG_TLV_KM_* for bytes fields, else 0
+    size_t offset, size;    // the field in sos_config_t (lists: the whole array)
+} config_tlv_field_t;
+
+extern const config_tlv_field_t config_tlv_fields[];
+extern const size_t config_tlv_field_count;
+
+enum { CONFIG_TLV_OK, CONFIG_TLV_BAD, CONFIG_TLV_NO_ROOM };
+
+// Decode a schema 11 payload of len bytes into *c, which the caller zeroed. Fields this kind of
+// record may not hold are dropped; unknown fields go to c->carry (CONFIG_TLV_NO_ROOM if they
+// don't fit). A field whose value has the wrong size or isn't a string of its field sets
+// CONFIG_REPAIRED_FIELDS in *repaired and stays at its default. CONFIG_TLV_BAD: the list itself
+// is malformed (a length past the end, a known field twice or under other flags, more keys or
+// networks than there is room for). Values are not range-checked here (config.c does).
+int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c,
+                      unsigned *repaired);
+
+// Encode *c for a record of this kind (fields it may not hold left out, defaults left out,
+// carried fields after the known ones) into out. Returns the length, or SIZE_MAX if cap is too
+// small.
+size_t config_tlv_encode(const sos_config_t *c, bool sealed, uint8_t *out, size_t cap);
+
+// The longest payload config_tlv_encode() can produce: every list full, every string at its
+// longest, carry[] full. config_tlv_worst_case() computes it from the table; the macro is the
+// same sum written out, for a compile-time check (config.c), and a host test keeps the two
+// equal.
+size_t config_tlv_worst_case(void);
+#define CONFIG_TLV_WORST_CASE                                                                   \
+    ((4 + CONFIG_SSID_MAX) + (4 + CONFIG_PASSWORD_MAX) + (4 + CONFIG_HOSTNAME_MAX) +           \
+     (4 + CONFIG_USER_MAX) +                                                                    \
+     CONFIG_MAX_KEYS * (4 + 1 + CONFIG_KEY_BLOB_MAX + CONFIG_KEY_COMMENT_MAX) +                 \
+     (4 + 2) + (4 + CONFIG_NTP_SERVER_MAX) + (4 + CONFIG_CERTS_HASH_LEN) + (4 + 1) + (4 + 1) +  \
+     (4 + 3) + (4 + CONFIG_OWNER_SECRET_LEN) + (4 + 4) + (4 + CONFIG_CONSOLE_SALT_LEN) +        \
+     (4 + CONFIG_CONSOLE_VERIFIER_LEN) + (4 + CONFIG_CONSOLE_PW_MAX) + (4 + 1) + (4 + 2) +      \
+     CONFIG_WIFI_EXTRA * (4 + 1 + CONFIG_SSID_MAX + CONFIG_PASSWORD_MAX) + (4 + 2) + (4 + 2) +  \
+     (4 + CONFIG_TZ_NAME_MAX) + (4 + CONFIG_TZ_RULE_MAX) + CONFIG_CARRY_MAX)
+
 // CRC-32 (IEEE 802.3, as zlib) continued over len more bytes.
 uint32_t config_crc_update(uint32_t crc, const void *data, size_t len);
 

@@ -36,8 +36,8 @@ _Static_assert(CONFIG_V8_LENGTH == 2184, "fields before log_rotate_days must not
 #define CONFIG_V9_LENGTH offsetof(sos_config_t, tz_name)          // + log rotation settings
 _Static_assert(CONFIG_V9_LENGTH == 2188, "fields before tz_name must not move");
 #define CONFIG_V10_LENGTH 2292                                     // + tz_name, tz_rule
-_Static_assert(sizeof(sos_config_t) == CONFIG_V10_LENGTH,
-               "schema 10 is the whole struct: the legacy reader loads into it as it is");
+_Static_assert(CONFIG_RAW_LENGTH == CONFIG_V10_LENGTH,
+               "schema 10 is the struct up to tz_rule: the legacy reader loads into it as it is");
 static const uint16_t record_lengths[] = {
     CONFIG_V1_LENGTH,
     CONFIG_V2_LENGTH,

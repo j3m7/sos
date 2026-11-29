@@ -72,6 +72,10 @@ static const char *set_text(char *field, size_t size, const char *value,
     const char *err = check(value);
     if (err)
         return err;
+    // The whole field: nothing of the default it replaces stays after the terminator (the
+    // record stores strings up to it, and mkconfig_image() checks the record loads back as
+    // cfg, byte for byte).
+    memset(field, 0, size);
     snprintf(field, size, "%s", value);
     return NULL;
 }

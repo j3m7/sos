@@ -3,7 +3,20 @@
 Status (2026-11-29): proposal for #355. Reviewer's review of #359 is folded in (§2 one render
 per input batch, §3 sessions without a terminal and the lazy console query, §4 row tracking,
 §5 kill buffer wipes), and the review passed. The user decided D1-D5 on 2026-11-29, each as
-recommended (§7). Nothing is built yet.
+recommended (§7). Built in three phases (#360 core, #362 renderer, phase 3 wiring), where the
+build differs from this note, the code and src/shell/README.md are the reference. The
+differences found while building:
+- **The line never starts with a zero-width character:** on a terminal it joins the prompt's
+  last cell, where no redraw can erase it. Insert leaves such characters out at the start.
+- **The renderer erases a skipped column** (`ESC[K`) before a wide character that doesn't fit
+  in a row's last column: terminals leave that column as it was.
+- **The bytes stay as before where they can:** typing at the end sends the characters,
+  Backspace at the end `\b \b` per column, short moves back on a row backspaces, `ESC[J` only
+  when the line got shorter, and hiding a one-row line `\r ESC[K`. Scripts and the existing
+  tests see what they saw.
+- **A batch is one `shell_poll()` pass** (all the input read in it), not one read.
+- **The console's wait for its width is counted in passes** (`WIDTH_WAIT`, 64 × ~5 ms), not
+  a clock: the shell core has none, and passes are deterministic in tests.
 
 Goal: a cursor in the shell's input line, with readline/emacs bindings (the table in #355), on
 the console and over SSH alike. Today the line only grows at its end: `process_input()`
