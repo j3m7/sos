@@ -430,17 +430,17 @@ TEST(ctrl_c_stops_a_hash) {
 TEST(usage_and_options) {
     setup();
     run("sha256sum");
-    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum\n");
+    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum [-c [--ignore-missing]]\n");
     run("sha256sum ''");
-    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum\n");
+    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum [-c [--ignore-missing]]\n");
     run("sha1sum -x abc");
     CHECK_OUT("sha1sum: unknown option -x\n"
-              "usage: sha1sum <file>...\n       sha1sum -c [--ignore-missing] <list>\n       <command> | sha1sum\n");
+              "usage: sha1sum <file>...\n       sha1sum -c [--ignore-missing] <list>\n       <command> | sha1sum [-c [--ignore-missing]]\n");
     run("sha256sum -c a b");
-    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum\n");
+    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum [-c [--ignore-missing]]\n");
     run("sha256sum --ignore-missing abc");
     CHECK_OUT("sha256sum: --ignore-missing is for -c\n"
-              "usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum\n");
+              "usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum [-c [--ignore-missing]]\n");
     card_add("/-c", "abc");
     run("sha256sum -- -c");
     CHECK_OUT(ABC256 "  -c\n");
@@ -526,6 +526,43 @@ TEST(check_says_each_result_and_sums_them_up) {
     run("sha256sum -c /apps/SUMS");
     CHECK_OUT("abc: OK\nbad: FAILED\ngone: missing\nabc: OK\n../abc: unsafe path\n"
               "/abc: unsafe path\n2 OK, 1 FAILED, 1 missing, 2 unsafe, 2 improperly formatted\n");
+}
+
+// -c with the list piped in (#385): names relative to the working directory, the same rules.
+TEST(check_reads_the_list_from_a_pipe) {
+    setup();
+    card_add("/apps/bad", "not abc");
+    strcpy(sh.cwd, "/apps");
+    static const char list[] = ABC256 "  abc\n" ABC256 "  bad\n" ABC256 "  gone\n"
+                               ABC256 "  /abc\n";
+    pipe_in(list, sizeof(list) - 1, false);
+    run("sha256sum -c");
+    CHECK_OUT("abc: OK\nbad: FAILED\ngone: missing\n/abc: unsafe path\n"
+              "1 OK, 1 FAILED, 1 missing, 1 unsafe\n");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(empty_reads > 0);             // it waited for the writer
+    pipe_in(list, sizeof(list) - 1, false);
+    run("sha256sum -c --ignore-missing -");
+    CHECK_OUT("abc: OK\nbad: FAILED\n/abc: unsafe path\n1 OK, 1 FAILED, 1 unsafe\n");
+    in_piped = false;
+}
+
+// A list cut by a failed writer never reads as all verified.
+TEST(check_of_a_failed_piped_list_fails) {
+    setup();
+    strcpy(sh.cwd, "/apps");
+    static const char list[] = ABC256 "  abc\n" ABC256 "  ab";
+    pipe_in(list, sizeof(list) - 1, true);
+    run("sha256sum -c");
+    CHECK(strstr(out, "abc: OK\n") != NULL);
+    CHECK(strstr(out, "sha256sum: -: input failed: the list is incomplete\n") != NULL);
+    CHECK_EQ(failed_calls, 1);
+    pipe_in("", 0, true);
+    run("sha256sum -c");
+    CHECK_OUT("sha256sum: -: input failed: the list is incomplete\n");
+    in_piped = false;
+    run("sha256sum -c");                // no pipe: the usage (never the keyboard)
+    CHECK(strstr(err, "usage: sha256sum") == err);
 }
 
 TEST(check_names_are_relative_to_the_list) {
@@ -705,6 +742,8 @@ TEST_MAIN(
     RUN(ctrl_c_stops_a_hash);
     RUN(usage_and_options);
     RUN(check_says_each_result_and_sums_them_up);
+    RUN(check_reads_the_list_from_a_pipe);
+    RUN(check_of_a_failed_piped_list_fails);
     RUN(check_names_are_relative_to_the_list);
     RUN(check_ignore_missing);
     RUN(check_with_no_usable_line);
