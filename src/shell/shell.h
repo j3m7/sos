@@ -10,6 +10,7 @@
 #include "core/log.h"
 #include "shell/keys.h"
 #include "shell/pipe.h"
+#include "shell/termtext.h"
 
 // Minimal line-oriented shell. Each instance has its own line buffer and talks to one channel
 // (the USB/UART console, an SSH session, ...) through a shell_io_t, so sessions don't share
@@ -133,6 +134,7 @@ struct shell {
     void *job_arg;
     shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
     bool at_line_start;         // last output ended with a newline
+    termtext_t tt;              // the terminal filter's state: half a UTF-8 character held
     char ahead[SHELL_LINE_MAX]; // input typed while a job ran, processed when it ends
     size_t ahead_len;
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
@@ -182,8 +184,19 @@ void shell_poll(shell_t *sh);
 
 // printf-style output to the shell's channel.
 void shell_printf(shell_t *sh, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-// Raw output (any bytes, any length), with the channel's newline translation.
+// Raw output (any bytes, any length). Into a pipeline or a file it goes as it is; on the
+// terminal it shows as text, with the channel's newline translation: controls, escape
+// sequences, invisible and invalid characters show as '.' (termtext.h). shell_printf() too.
 void shell_write(shell_t *sh, const char *buf, size_t len);
+
+// Control bytes sent on purpose (a progress line's "\r\x1b[K", the bell, "\b \b"): straight to
+// the terminal, unfiltered. Nothing when the output goes into a pipeline or a file: a control
+// sequence has no place there. Pass constants, never text from outside.
+void shell_term_ctl(shell_t *sh, const char *seq);
+
+// End the text sent to the terminal: half a UTF-8 character held by the filter shows as '.'.
+// For code that writes to the channel directly (a full-screen program taking the screen).
+void shell_term_flush(shell_t *sh);
 
 // End the session through io->logout, or say that this channel can't be ended.
 void shell_logout(shell_t *sh);
