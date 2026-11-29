@@ -31,8 +31,17 @@ def inbox_writable(ssh):
     return ok, "" if ok else f"writing /var/inbox failed: {out[:120]!r} {got[:120]!r}"
 
 
+# The card check's SKIP reasons that describe the card when the check last ran, not now: by the
+# time this step runs, the steps before it have used the card over SSH, so it is mounted. The
+# check runs every 6 hours, so after an `sd unmount` (for an `sd check` before the smoke run, say)
+# its last result stays one of these until it runs again (#429). src/files/sdcard.c
+# sdcard_health_state() and src/core/statecheck.c give them.
+STALE_SKIPS = ("card unmounted by hand", "sd check running", "card being formatted",
+               "no card mounted")
+
+
 def card_health(ssh):
-    """The card check names /sys/log, once it has run (a minute or so after boot)."""
+    """The card check names /sys/log, once it has run with the card mounted."""
     out = ssh.run("health")
     m = re.search(r"^card\s+(\S+)\s.*$", out, re.M)
     if not m:
@@ -40,6 +49,11 @@ def card_health(ssh):
     line = m.group(0)
     if "never" in line:
         return True, "the card check hasn't run yet (just after boot)"
+    if m.group(1) == "SKIP":
+        stale = next((r for r in STALE_SKIPS if r in line), None)
+        if stale:
+            return True, f"the card check last ran while the card wasn't usable ({stale}); not since"
+        return False, line[:160]
     ok = m.group(1) == "PASS" and "/sys/log ok" in line
     return ok, "" if ok else line[:160]
 
