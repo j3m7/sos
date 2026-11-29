@@ -7,7 +7,8 @@ that send control bytes on purpose (the `fetch` progress line, the bell, backspa
 editor) use a separate call, `shell_term_ctl()`. The full-screen programs and the session
 messages already write to the channel directly and don't change.
 
-Status (2026-11-28): proposal, for review. §8 has the decisions that are the user's.
+Status (2026-11-28): Reviewer's review of #319 passed, and its points are folded in (§4.1 reset
+and order, §7 tests). §8 has the decisions that are the user's; implementation waits for them.
 
 ## 1. The problem
 
@@ -96,11 +97,18 @@ bytes) still fits the CRLF buffer after `\n` → `\r\n`, then writes as it does 
 size changes (≤ 84 input bytes → ≤ 87 filtered → ≤ 174 after CRLF, under the 256-byte buffer).
 The writes the channel sees stay large: the buffer is sent when full, not once per chunk.
 
+The filter runs before the `\n` → `\r\n` step, so the CRs that `term_out()` adds aren't
+removed by the filter's "drop `\r`" rule.
+
 The filter keeps an unfinished UTF-8 sequence between calls, so a character split across two
 `shell_write()`s comes out whole. It is flushed (`termtext_flush()`: a cut sequence shows as one
 `.`) when the shell draws for itself: before `prompt()`, `shell_term_ctl()`, `shell_hide_input()`
 and when a full-screen program takes the screen (`fsterm` start). That way a command that ends
 on half a character can't leave a lead byte waiting to swallow the next output.
+
+`tt` is reset (dropped, not flushed) in `shell_init()`, `shell_bind()` and `shell_rebind()`: a
+lead byte held from an old connection doesn't come out as a `.` on the terminal that attaches,
+and a reused shell starts clean.
 
 `pipe_release()` (a command that turns out not to be pipeable) writes the capture through
 `term_out()`, so it is filtered too, like any other terminal output.
@@ -207,6 +215,8 @@ One implementation PR, after this note is agreed.
   - the same bytes through `>` are unchanged in the file (`tests/test_files.c`, which already
     covers `>` and `tee`), and through `| grep`, `grep` matches on the raw bytes;
   - `tee`: the file gets the raw bytes, the screen the filtered ones;
+  - on a crlf channel, a filtered `a\nb` arrives as `a\r\nb` (the filter comes before CRLF);
+  - a lead byte held when `shell_rebind()` runs doesn't reach the new channel;
   - `shell_term_ctl()` reaches the channel unchanged, and nothing when piped;
   - the line editor: typing U+202E leaves the line and the screen unchanged; backspace after
     a wide character still erases two columns.
@@ -214,7 +224,8 @@ One implementation PR, after this note is agreed.
   (title change, colour, cursor-up-and-erase, OSC 52, U+202E, C1 `9B`); `cat` it in a pty
   driven by `pyte` (the #297 recipe), and check that the title, colours and earlier lines stay
   as they were and the text shows the `.`s; `cat f > g` and `sha256sum f g` agree; `fetch` still
-  draws and clears its progress line; tab completion's bell still rings; `ls` on a name holding
+  draws and clears its progress line; a Lua script run over SSH that does
+  `print("\x1b]0;pwned\x07")` leaves the title alone (the Lua drain path on a real channel); tab completion's bell still rings; `ls` on a name holding
   U+202E shows a `.`.
 
 ## 8. Decisions for the user
