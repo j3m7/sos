@@ -611,6 +611,16 @@ run: a `TEST(name)` in `tests/*.c` with no `RUN(name)` in the same file (#340). 
 about such a test, and its suite passes without it. The `tests_are_run` ctest runs the same
 check.
 
+And `tools/lint-messages.py`: a usage line or a command's own error printed with
+`shell_printf()` goes into a pipe or a `>` file when the output is redirected, and corrupts the
+data; `shell_eprintf()` keeps it on the terminal (#369). It flags `shell_printf(sh, "usage: ...")`
+anywhere in `src/`, and `shell_printf(sh, "<name>: ...")` in the handler of command `<name>` (from
+the `shell_cmd_t` tables) and the functions of its file it calls. A hit that can't reach a pipe
+goes in `tools/lint-messages.allow` as `<file> | <start of the message> | <why>`, for example a
+stage's usage, refused while the line is parsed and before the pipeline opens. Review checks the
+reason of every new entry. An entry that no longer matches anything fails the check too. The
+`lint_messages` ctest runs it.
+
 ## Time zone bundle
 
 `tz/zones.bundle` gives each IANA time zone's current rule, one line per zone, for example
@@ -769,6 +779,16 @@ the input to `tests/fuzz/corpus/<target>/` as `crash-<what>`: every target runs 
 in the ordinary host tests (`fuzz_<target>` in `ctest`, through `tests/fuzz/replay.c`), with that
 build's sanitizers. The `seed-*` files there come from `python3 -B tests/fuzz/seeds.py`, which
 writes a few valid inputs per target; run it again after changing a format.
+
+**Nightly** (`.github/workflows/fuzz.yml`, 03:17 UTC, or by hand from the Actions tab with the
+seconds per target): every target, read from the `sos_fuzz(...)` lines in `tests/CMakeLists.txt`,
+runs for five minutes in a job of its own, starting from the corpus the night before kept
+(cached per target) and the seeds. A crash fails that target's job, which uploads the crash
+inputs as the artifact `fuzz-crashes-<target>`; nothing is opened or posted anywhere. To look
+into one: download it, run `just fuzz <target> 1` once to build, then
+`build-fuzz/fuzz_<target> <crash file>`. A fix adds the input to `tests/fuzz/corpus/<target>/`
+as above. A pull request that changes the workflow runs each target for 30 s. The jobs aren't
+required checks.
 
 ## Developing in a VM
 
