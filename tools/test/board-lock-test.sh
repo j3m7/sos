@@ -25,9 +25,11 @@ expect() {
 }
 
 expect 0 "dev-1: free" "a new board is free" -- status
+expect 3 "" "holder of a free board" -- holder
 expect 2 "take needs --who" "take needs a name" -- take
 expect 0 "held by A, PR #12" "A takes it" -- take --who A --pr 12 --note "flash test"
 expect 3 "held by A, PR #12" "status says who" -- status
+expect 0 "A" "holder prints the name" -- holder
 expect 3 "flash test" "B can't take it, and sees A's note" -- take --who B
 expect 0 "held by A" "A takes it again (refresh)" -- take --who A --pr 12 --note "second run"
 expect 3 "second run" "the note is refreshed" -- status

@@ -52,6 +52,26 @@ echo " signature:     ${FAKE_SIG:-verified}"
 FAKE
 chmod +x "$tmp/fakepicotool"
 
+# dev-1's own checks (a recent enough image, the board's slot) run against a repository and a
+# slot directory of the test's own: commits old -> floor -> new, and side, from old, which
+# doesn't contain floor. The floor is floor; "tester" holds dev-1's slot.
+repo=$tmp/repo
+git -c init.defaultBranch=main init -q "$repo"
+commit() {
+    git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$1"
+    git -C "$repo" rev-parse HEAD
+}
+old_c=$(commit old) floor_c=$(commit floor) new_c=$(commit new)
+git -C "$repo" checkout -q -b side "$old_c"
+side_c=$(commit side)
+printf '# the floor\n%s\n' "${floor_c:0:7}" > "$tmp/min-image"
+export SOS_FLASH_GIT=$repo SOS_FLASH_MIN_IMAGE=$tmp/min-image SOS_BOARD_SLOTS=$tmp/slots
+export SOS_BOARD_WHO=tester
+unset SOS_FLASH_NO_LOCK
+"$root/tools/board/lock.sh" take --who tester >/dev/null
+# version <text> : a version string as the build puts it in an image, between NULs.
+version() { printf '\0%s\0' "$1"; }
+
 # run <expected status> <text expected in the output> <description> [VAR=value...] -- <image>
 run() {
     local want=$1 text=$2 what=$3 out status=0
@@ -165,8 +185,13 @@ run 1 "line 4 is not a key hash" "a bad line in another board's section" SOS_FLA
 dev1=F94525FD61D9A1CC
 devkey1=0c66c643cee65d14a55fd8cf2142a1fab2a769d555238f551b4836af46d61d1779efb62425ec5d3586fe42a473bdc5bd24b16df92d074d127b7301651b867124
 devkey2=7c8778fd06d7f8faaaf4912910b441397aba3f9af7ba6f5fd05a819b4a2d03bba5c3a916fd26ccf8d92a44d11d170f30ba142997583df93ab0223710ecf8ea5d
-bytes $start $imagedef "09210001" "$devkey1" "$(rep ee 64)" "ff220000" "$end" > "$tmp/dev1.bin"
-bytes $start $imagedef "09210001" "$devkey2" "$(rep ee 64)" "ff220000" "$end" > "$tmp/dev2.bin"
+# devimg <key> <version or ""> <file>: an image signed with a dev key, with that version string.
+devimg() {
+    { bytes $start $imagedef "09210001" "$1" "$(rep ee 64)" "ff220000" "$end"
+      [[ -n $2 ]] && version "$2"; } > "$3"
+}
+devimg "$devkey1" "${new_c:0:12}" "$tmp/dev1.bin"
+devimg "$devkey2" "${new_c:0:12}" "$tmp/dev2.bin"
 devhash1=e2f7cff033600f5ab00e33b6f891a0ff6e635ad0f2088613ca8b71b5f56d0d51
 devhash2=b97c0fd7efb68937e733c4916b44ce4f940141c4e6ecc90994c941f396d7c910
 list "$devhash1" "$devhash2" "$hash1"
@@ -193,6 +218,48 @@ no_warning() {
 no_warning "no warning on dev-1" SOS_FLASH_KEYS="$tmp/keys" SOS_FLASH_SERIAL=$dev1 -- "$tmp/dev1.bin"
 no_warning "no warning for another key" SOS_FLASH_KEYS="$tmp/keys" -- "$tmp/key1.bin"
 
+# dev-1: the image must contain the floor commit (tools/board/min-image).
+list "$devhash1"
+d1=(SOS_FLASH_KEYS="$tmp/keys" "SOS_FLASH_SERIAL=$dev1")
+devimg "$devkey1" "${old_c:0:12}" "$tmp/old.bin"
+devimg "$devkey1" "${side_c:0:12}" "$tmp/side.bin"
+devimg "$devkey1" "${floor_c:0:12}" "$tmp/floor.bin"
+devimg "$devkey1" "${new_c:0:12}-dirty" "$tmp/dirty.bin"
+devimg "$devkey1" "" "$tmp/noversion.bin"
+devimg "$devkey1" "0123456789ab" "$tmp/notcommit.bin"
+{ cat "$tmp/dev1.bin"; version "${floor_c:0:12}"; } > "$tmp/twoversions.bin"
+run 0 "image built from ${new_c:0:12}, which contains ${floor_c:0:12}" "dev-1: a new image" \
+    "${d1[@]}" -- "$tmp/dev1.bin"
+run 0 "contains" "dev-1: the floor itself" "${d1[@]}" -- "$tmp/floor.bin"
+run 0 "image built from ${new_c:0:12}" "dev-1: a -dirty build of a new commit" "${d1[@]}" \
+    -- "$tmp/dirty.bin"
+run 3 "which doesn't contain" "dev-1: an older image" "${d1[@]}" -- "$tmp/old.bin"
+run 3 "which doesn't contain" "dev-1: a branch without the floor" "${d1[@]}" -- "$tmp/side.bin"
+run 3 "has no version string" "dev-1: no version in the image" "${d1[@]}" -- "$tmp/noversion.bin"
+run 3 "commit 0123456789ab, not found in this" "dev-1: a commit not fetched here" "${d1[@]}" \
+    -- "$tmp/notcommit.bin"
+run 3 "git fetch?" "dev-1: ... with the hint" "${d1[@]}" -- "$tmp/notcommit.bin"
+run 3 "names 2 commits" "dev-1: two commits named" "${d1[@]}" -- "$tmp/twoversions.bin"
+run 0 "would flash" "another board: no minimum" SOS_FLASH_KEYS="$tmp/keys" SOS_FLASH_SERIAL=$board \
+    -- "$tmp/old.bin"
+printf '# nothing\n' > "$tmp/min-empty"
+run 1 "can't read the minimum image commit" "dev-1: an empty min-image" "${d1[@]}" \
+    SOS_FLASH_MIN_IMAGE="$tmp/min-empty" -- "$tmp/dev1.bin"
+
+# dev-1: the caller must hold its slot (tools/board/lock.sh), unless SOS_FLASH_NO_LOCK.
+run 0 "slot held by tester" "dev-1: the slot is the caller's" "${d1[@]}" -- "$tmp/dev1.bin"
+run 3 "held by \"tester\"" "dev-1: someone else's slot" "${d1[@]}" SOS_BOARD_WHO=other \
+    -- "$tmp/dev1.bin"
+run 3 "held by \"tester\"" "dev-1: no SOS_BOARD_WHO" "${d1[@]}" SOS_BOARD_WHO= -- "$tmp/dev1.bin"
+run 0 "SLOT NOT CHECKED" "dev-1: the override" "${d1[@]}" SOS_BOARD_WHO=other SOS_FLASH_NO_LOCK=1 \
+    -- "$tmp/dev1.bin"
+"$root/tools/board/lock.sh" release --who tester >/dev/null
+run 3 "Nobody holds dev-1's slot" "dev-1: a free slot" "${d1[@]}" -- "$tmp/dev1.bin"
+run 0 "would flash" "another board: no slot needed" SOS_FLASH_KEYS="$tmp/keys" \
+    SOS_FLASH_SERIAL=$board \
+    -- "$tmp/old.bin"
+"$root/tools/board/lock.sh" take --who tester >/dev/null
+
 # With -n nothing is flashed, and it says what it would do.
 list "$hash1"
 run 0 "would flash" "dry run" SOS_FLASH_KEYS="$tmp/keys" -- "$tmp/key1.bin"
@@ -215,6 +282,8 @@ run 0 "listed as open" "an open board: not checked" SOS_FLASH_KEYS="$tmp/keys" F
 if command -v picotool >/dev/null; then
     bytes $start $imagedef "ff010000" "$end" > "$tmp/plain.bin"
     head -c 256 /dev/zero >> "$tmp/plain.bin"
+    # The version string, for dev-1's minimum-image check; 16 bytes keep the image aligned.
+    { version "${new_c:0:12}"; head -c 2 /dev/zero; } >> "$tmp/plain.bin"
     # picotool 2.3.1's seal writes a bad signature now and then (1 in 50 to 300; #325): seal
     # again until `picotool info -b` verifies it, up to 3 times, as tools/seal-check.sh does.
     sealed=false
