@@ -56,6 +56,10 @@ test *ctest_args:
     cmake --build build-tests
     ctest --test-dir build-tests --output-on-failure -j"$(nproc)" {{ ctest_args }}
 
+# Checks before a PR (main merged, test, lint, tidy, features-fast) and whether it needs dev-1
+pr-ready *opts:
+    tools/pr-ready.sh {{ opts }}
+
 # shellcheck on the repository's shell scripts (settings in .shellcheckrc)
 lint:
     tools/lint-shell.sh
