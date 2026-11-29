@@ -28,7 +28,7 @@ function(check want what)
     set(last_err "${err}" PARENT_SCOPE)
 endfunction()
 
-# The layout has 6 stores today: the limit is flash - 6 sectors. Rather than repeat the count,
+# The layout has 7 stores today: the limit is flash - 7 sectors. Rather than repeat the count,
 # read it the way the script does: a layout with one store more moves the limit a sector down.
 file(READ "${layout}" text)
 string(REGEX MATCHALL "FLASHLAYOUT_SECTOR_FROM_END\\(([0-9]+)\\)" all "${text}")
@@ -39,7 +39,7 @@ foreach(u IN LISTS all)
         set(stores ${k})
     endif()
 endforeach()
-if (stores LESS 6)     # keys, config B and A, root secret, failcount, history (2026-11-29)
+if (stores LESS 7)     # keys, config B and A, root secret, failcount, history, host key copy (#410)
     message(FATAL_ERROR "image_fits: only ${stores} stores read from ${layout}")
 endif()
 math(EXPR limit "${flash} - ${stores} * 4096")

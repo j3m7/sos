@@ -50,4 +50,15 @@ bool keysector_scrub_retired(void);
 // The retired page's state as stored (for `health state-dump`).
 keysector_state_t keysector_retired_state(void);
 
+// --- the SSH host key's second copy (#410) -------------------------------------------------------
+// Page 0 of its own sector (core/flashlayout.h, -7), so that a power cut while one copy's sector
+// is rewritten leaves the other whole. ssh/hostkey.c writes this copy first and the key sector's
+// page after it, and repairs whichever copy differs from the one in use.
+
+const uint8_t *keysector_copy_page(void);
+
+// Replace the copy (FLASH_PAGE_SIZE bytes; NULL erases it): the sector is erased and the page
+// programmed from RAM. True if it reads back as written.
+bool keysector_copy_write(const uint8_t *data);
+
 #endif

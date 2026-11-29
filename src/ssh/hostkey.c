@@ -54,7 +54,6 @@ static bool said_no_owner;
 // path here that rewrites the page records it again or clears it.
 static uint8_t page_digest[32];
 static bool have_digest;
-static bool erased;                         // hostkey_erase() since the key in use was loaded
 static bool in_use_unsealed;                // the key in use is a plain record, used as it is
 static uint8_t page[HOSTREC_PAGE];          // a record being built
 
@@ -77,14 +76,33 @@ void hostkey_init(void) {
     have_base = keyprov_derive(KEYPROV_HOSTKEY_SEAL, base);
 }
 
-// Seal key_der[0..len) under the owner's key and store it. The key sector is erased and
-// rewritten for this (keysector_write), as for any change to it.
+// Seal key_der[0..len) under the owner's key and store it, in both copies (#410): the second
+// copy (its own sector) first, read back, and only then the key sector's page, which is erased
+// and rewritten for this (keysector_write). A power cut at any point leaves one whole copy, of
+// the old key or the new.
 static bool store_sealed(const sealer_t *sealer, uint32_t len) {
-    bool ok = hostrec_seal(page, sealer, key_der, len) &&
+    bool ok = hostrec_seal(page, sealer, key_der, len) && keysector_copy_write(page) &&
+              hostrec_kind(keysector_copy_page()) == HOSTREC_SEALED &&
               keysector_write(KEYSECTOR_HOSTKEY, page) &&
               hostrec_kind(keysector_page(KEYSECTOR_HOSTKEY)) == HOSTREC_SEALED;
     wipe(page, sizeof(page));
     return ok;
+}
+
+// The copy in use opened; the other copy differs from it (torn, missing, an earlier owner's or
+// older firmware's): make it the same, one write. A healthy board, whose copies match, writes
+// nothing. The page goes through `page` (RAM: the source of a flash write must be).
+static void repair_other(const uint8_t *used) {
+    const uint8_t *a = keysector_page(KEYSECTOR_HOSTKEY), *b = keysector_copy_page();
+    if (!memcmp(a, b, HOSTREC_PAGE))
+        return;
+    memcpy(page, used, sizeof(page));
+    bool ok = used == a ? keysector_copy_write(page) : keysector_write(KEYSECTOR_HOSTKEY, page);
+    wipe(page, sizeof(page));
+    log_msg(SOS_LOG_AUTH | (ok ? SOS_LOG_NOTICE : SOS_LOG_ERR),
+            ok ? "hostkey: repaired the host key's %s copy from the %s (same key)"
+               : "hostkey: repairing the host key's %s copy from the %s failed",
+            used == a ? "second" : "first", used == a ? "first" : "second");
 }
 
 static bool make_new(const sealer_t *sealer, uint32_t *len) {
@@ -125,7 +143,12 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
     if (gave_up)
         return false;
 
-    const uint8_t *stored = keysector_page(KEYSECTOR_HOSTKEY);
+    // Two copies (#410): the key sector's page (A) and the second copy (B). A unless it holds
+    // no record and B does (A torn by a cut, or never written).
+    const uint8_t *copy_a = keysector_page(KEYSECTOR_HOSTKEY), *copy_b = keysector_copy_page();
+    const uint8_t *stored = copy_a;
+    if (hostrec_kind(copy_a) == HOSTREC_NONE && hostrec_kind(copy_b) != HOSTREC_NONE)
+        stored = copy_b;
     int kind = hostrec_kind(stored);
     bool have_owner = settings_has_owner_secret();
     hostkey_action_t action = hostrec_decide(kind, have_base, have_owner, consoleonly());
@@ -156,6 +179,18 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
     switch (action) {
     case HOSTKEY_OPEN:
         ok = owner_seal.have_key && hostrec_open(stored, &sealer, true, key_der, &n);
+        if (!ok && owner_seal.have_key) {
+            // The other copy may be the one that opens: the new owner's key in B while A still
+            // holds an earlier owner's (a cut between the two writes), or A damaged.
+            const uint8_t *other = stored == copy_a ? copy_b : copy_a;
+            if (hostrec_kind(other) == HOSTREC_SEALED &&
+                hostrec_open(other, &sealer, true, key_der, &n)) {
+                stored = other;
+                ok = true;
+            }
+        }
+        if (ok)
+            repair_other(stored);
         if (!ok && owner_seal.have_key) {
             log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                     "hostkey: the stored host key doesn't open (it belongs to an "
@@ -239,7 +274,6 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
         // The page as it is now, after any store above.
         have_digest = wc_Sha256Hash(keysector_page(KEYSECTOR_HOSTKEY), HOSTREC_PAGE,
                                     page_digest) == 0;
-        erased = false;
         in_use_unsealed = action == HOSTKEY_USE_PLAIN_UNSEALED;
     } else {
         wipe(key_der, sizeof(key_der));
@@ -257,21 +291,13 @@ void hostkey_owner_gone(void) {
     refused = false;
     said_no_owner = false;
     have_digest = false;
-    erased = false;
     in_use_unsealed = false;
-}
-
-bool hostkey_erase(void) {
-    have_digest = false;                // whatever the page holds now isn't what was loaded
-    erased = true;                      // on purpose: the health check says so, not "changed"
-    return keysector_write(KEYSECTOR_HOSTKEY, NULL);
 }
 
 void hostkey_health(hostkey_health_t *out) {
     out->have_key = have_key;
     out->gave_up = gave_up;
     out->unsealed = in_use_unsealed;
-    out->erased = erased;
     out->page_matches = false;
     uint8_t now[sizeof(page_digest)];
     if (have_key && have_digest &&

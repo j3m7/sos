@@ -30,6 +30,21 @@ static uint8_t flash_page[HOSTREC_PAGE];        // the key sector's host key pag
 static int page_writes;
 static bool write_fails;
 const uint8_t *keysector_page(unsigned page) { (void)page; return flash_page; }
+
+static uint8_t copy_page[HOSTREC_PAGE];         // the second copy (its own sector, #410)
+static int copy_writes;
+static bool copy_write_fails;
+const uint8_t *keysector_copy_page(void) { return copy_page; }
+bool keysector_copy_write(const uint8_t *data) {
+    if (copy_write_fails)
+        return false;
+    copy_writes++;
+    if (data)
+        memcpy(copy_page, data, HOSTREC_PAGE);
+    else
+        memset(copy_page, 0xff, HOSTREC_PAGE);
+    return true;
+}
 bool keysector_write(unsigned page, const uint8_t *data) {
     (void)page;
     if (write_fails)
@@ -128,12 +143,13 @@ static void boot(void) {
 
 static void factory(void) {
     memset(flash_page, 0xff, sizeof(flash_page));
+    memset(copy_page, 0xff, sizeof(copy_page));
     memset(&cfg, 0, sizeof(cfg));
     for (unsigned i = 0; i < sizeof(root_base); i++)
         root_base[i] = (uint8_t)(0xc0 + i);
     have_root = true;
-    is_console_only = write_fails = false;
-    page_writes = keys_made = 0;
+    is_console_only = write_fails = copy_write_fails = false;
+    page_writes = copy_writes = keys_made = 0;
     keys_held_by = NULL;
     rng = 99;
     boot();
@@ -327,6 +343,108 @@ TEST(a_failed_health_check_refuses_a_new_key) {
     CHECK_EQ(keys_made, 1);
 }
 
+// --- two copies (#410) --------------------------------------------------------------------------
+
+// A new key goes into both copies, the second one first; they end up byte for byte the same,
+// and a later boot with matching copies writes nothing.
+TEST(both_copies_written_and_matching_copies_left_alone) {
+    uint8_t key[82], again[82];
+    factory();
+    new_owner(1);
+    CHECK(get(key));
+    CHECK_EQ(copy_writes, 1);
+    CHECK_EQ(page_writes, 1);
+    CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));
+    CHECK_EQ(hostrec_kind(copy_page), HOSTREC_SEALED);
+    boot();
+    CHECK(get(again));
+    CHECK(!memcmp(key, again, 82));
+    CHECK_EQ(copy_writes, 1);                       // nothing written at a healthy boot
+    CHECK_EQ(page_writes, 1);
+}
+
+// The first copy torn (a cut while the key sector was rewritten): the second is used, the same
+// key (fingerprint), and the first is repaired from it.
+TEST(first_copy_torn_second_used_and_first_repaired) {
+    uint8_t key[82], again[82];
+    factory();
+    new_owner(1);
+    CHECK(get(key));
+    static const int damage[] = { 0 /* erased */, 1 /* half-written */, 2 /* zeroed */ };
+    for (size_t d = 0; d < 3; d++) {
+        if (damage[d] == 0)
+            memset(flash_page, 0xff, sizeof(flash_page));
+        else if (damage[d] == 1)
+            memset(flash_page + 40, 0xff, sizeof(flash_page) - 40);
+        else
+            memset(flash_page, 0, sizeof(flash_page));
+        boot();
+        CHECK(get(again));
+        CHECK(!memcmp(key, again, 82));
+        CHECK_EQ(keys_made, 1);
+        CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));
+    }
+}
+
+// The reverse: the second copy torn or missing, the first used and the second repaired.
+TEST(second_copy_torn_first_used_and_second_repaired) {
+    uint8_t key[82], again[82];
+    factory();
+    new_owner(1);
+    CHECK(get(key));
+    memset(copy_page + 30, 0xff, sizeof(copy_page) - 30);
+    boot();
+    int writes = copy_writes;
+    CHECK(get(again));
+    CHECK(!memcmp(key, again, 82));
+    CHECK_EQ(copy_writes, writes + 1);
+    CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));
+    CHECK_EQ(keys_made, 1);
+    // A board from before #410 (no second copy at all): the same.
+    memset(copy_page, 0xff, sizeof(copy_page));
+    boot();
+    CHECK(get(again));
+    CHECK(!memcmp(key, again, 82));
+    CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));
+}
+
+// A cut between the two writes of an owner change: the second copy holds the new owner's key,
+// the first still the earlier owner's (which doesn't open any more). The second copy is used
+// (no third key), and the first repaired.
+TEST(cut_mid_owner_change_uses_the_new_key) {
+    uint8_t old_key[82], new_key[82], again[82];
+    factory();
+    new_owner(1);
+    CHECK(get(old_key));
+    static uint8_t old_page[HOSTREC_PAGE];
+    memcpy(old_page, flash_page, sizeof(old_page));
+    no_owner();
+    hostkey_owner_gone();
+    new_owner(2);
+    CHECK(get(new_key));                            // both copies: the new owner's
+    CHECK_EQ(keys_made, 2);
+    memcpy(flash_page, old_page, sizeof(old_page)); // as if the cut came before A's write
+    boot();
+    CHECK(get(again));
+    CHECK(!memcmp(again, new_key, 82));
+    CHECK_EQ(keys_made, 2);
+    CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));
+}
+
+// Neither copy opens (both an earlier owner's, or both damaged): a new key, in both copies.
+TEST(neither_copy_opens_makes_a_new_key_in_both) {
+    uint8_t key[82], again[82];
+    factory();
+    new_owner(1);
+    CHECK(get(key));
+    new_owner(3);                                   // another owner, without config reset
+    boot();
+    CHECK(get(again));
+    CHECK(memcmp(key, again, 82) != 0);
+    CHECK_EQ(keys_made, 2);
+    CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));
+}
+
 TEST_MAIN(
     RUN(no_host_key_until_the_board_has_an_owner);
     RUN(config_reset_takes_the_host_key_with_the_owner);
@@ -336,4 +454,9 @@ TEST_MAIN(
     RUN(a_key_that_cannot_be_stored_is_not_used);
     RUN(a_version_2_record);
     RUN(a_failed_health_check_refuses_a_new_key);
+    RUN(both_copies_written_and_matching_copies_left_alone);
+    RUN(first_copy_torn_second_used_and_first_repaired);
+    RUN(second_copy_torn_first_used_and_second_repaired);
+    RUN(cut_mid_owner_change_uses_the_new_key);
+    RUN(neither_copy_opens_makes_a_new_key_in_both);
 )
