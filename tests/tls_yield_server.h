@@ -13,7 +13,16 @@
 // The certificates: an RSA-2048 root signs a P-384 intermediate (1), which signs a P-384
 // intermediate (2), which signs the P-256 leaf for YIELD_HOST. ROOT_OTHER: another root with
 // the same name and a different key.
-typedef enum { Y_ROOT, Y_ROOT_OTHER, Y_INTER1, Y_INTER2, Y_LEAF, Y_CERTS } yield_cert_t;
+// Cross-signing (WOLFSSL_ALT_CERT_CHAINS, docs/design/tls-roots-add.md §4.2.1): OLD is another
+// self-signed root; CROSS has ROOT's name and key but is issued by OLD (as imap.gmail.com sends
+// GTS Root R4 issued by GlobalSign Root CA). IMP is a CA named like intermediate 2 with a key of
+// its own, issued by ROOT_OTHER, so nothing trusted verifies it; LEAF_IMP is a leaf for
+// YIELD_HOST that IMP signs, so its only path goes through IMP.
+typedef enum {
+    Y_ROOT, Y_ROOT_OTHER, Y_INTER1, Y_INTER2, Y_LEAF,
+    Y_OLD, Y_CROSS, Y_IMP, Y_LEAF_IMP,
+    Y_CERTS
+} yield_cert_t;
 
 #define YIELD_HOST "test.sos.example"
 

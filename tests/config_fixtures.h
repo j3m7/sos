@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The configuration record fixtures in tests/data/config/ (tools/make-config-fixtures.py): one
+// record for each payload length a release has written, plain and sealed. This header loads
+// one into a slot image and checks a loaded configuration against the values the generator
+// wrote (keep the two in step). docs/design/config-format.md §3.5, #351 stage 0.
+//
+// Needs CONFIG_FIXTURES_DIR (tests/data/config) and test.h. Header-only: tests/test_config.c
+// uses the plain records, tests/test_seal.c the sealed ones.
+
+#ifndef SOS_CONFIG_FIXTURES_H
+#define SOS_CONFIG_FIXTURES_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "core/config.h"
+#include "test.h"
+
+// The payload lengths, oldest first, as the files are numbered (v01 ... v10).
+static const uint16_t fixture_lengths[] = {
+    1540, 1606, 1638, 1640, 1644, 1676, 1796, 2184, 2188, 2292,
+};
+#define FIXTURE_COUNT (sizeof(fixture_lengths) / sizeof(fixture_lengths[0]))
+
+// Fill `slot` (CONFIG_SLOT_SIZE bytes) with fixture `index` (0-based) at its start and erased
+// flash (0xff) after it. False if the file is missing or doesn't fit.
+static bool fixture_load(unsigned index, bool sealed, uint8_t *slot) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s-v%02u-%u.bin", CONFIG_FIXTURES_DIR,
+             sealed ? "sealed" : "plain", index + 1, (unsigned)fixture_lengths[index]);
+    memset(slot, 0xff, CONFIG_SLOT_SIZE);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "missing fixture %s\n", path);
+        return false;
+    }
+    size_t n = fread(slot, 1, CONFIG_SLOT_SIZE, f);
+    bool more = fgetc(f) != EOF;
+    fclose(f);
+    size_t want = 16 + (size_t)fixture_lengths[index] + (sealed ? 28 : 0);
+    if (more || n != want) {
+        fprintf(stderr, "fixture %s: %zu bytes, expected %zu\n", path, n, want);
+        return false;
+    }
+    return true;
+}
+
+// Does a record of `length` bytes hold all of the field at [offset, offset + size)?
+static bool fixture_has(uint16_t length, size_t offset, size_t size) {
+    return length >= offset + size;
+}
+#define FIXTURE_HAS(length, field) \
+    fixture_has(length, offsetof(sos_config_t, field), sizeof(((sos_config_t *)0)->field))
+
+static void fixture_check_bytes(const uint8_t *p, size_t len, uint8_t first, bool present) {
+    for (size_t i = 0; i < len; i++)
+        CHECK_EQ(p[i], present ? (uint8_t)(first + i) : 0);
+}
+
+static bool fixture_zero(const void *p, size_t len) {
+    const uint8_t *b = p;
+    for (size_t i = 0; i < len; i++)
+        if (b[i])
+            return false;
+    return true;
+}
+
+// The configuration fixture (length, sealed) loads to: every field the record holds as the
+// generator set it, every later field at its default; sealed-only fields only in a sealed
+// record, console_password only in a plain one.
+static void fixture_check_config(const sos_config_t *c, uint16_t length, bool sealed) {
+    CHECK(!strcmp(c->wifi_ssid, "fixture-net"));
+    CHECK(!strcmp(c->wifi_password, "correct horse"));
+    CHECK(!strcmp(c->hostname, "fixture"));
+    CHECK(!strcmp(c->ssh_user, "julio"));
+    CHECK_EQ(c->key_count, 2);
+    config_key_t k;
+    CHECK(config_key_parse("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJK3YOM3IDvlmN1xnYQm8HBTPfNlEa0F"
+                           "yWLOgTLqQt+x alice@laptop", &k) == NULL);
+    CHECK_EQ(c->keys[0].len, k.len);
+    CHECK_MEM(c->keys[0].blob, k.blob, k.len);
+    CHECK(!strcmp(c->keys[0].comment, "alice@laptop"));
+    CHECK(config_key_parse("ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYA"
+                           "AABBBBJYwefdIfYjG5Vfsih2eq16zeCC4jakEGQKVYqHlpaPeH1gxQ8yWgi4r8BeoggJ"
+                           "ql5W6m/HevYH2MLYXoo94v8= bob@desk", &k) == NULL);
+    CHECK_EQ(c->keys[1].len, k.len);
+    CHECK_MEM(c->keys[1].blob, k.blob, k.len);
+    CHECK(!strcmp(c->keys[1].comment, "bob@desk"));
+    CHECK(fixture_zero(&c->keys[2], sizeof(c->keys) - 2 * sizeof(c->keys[0])));
+
+    bool has = FIXTURE_HAS(length, ntp_sync_hours);
+    CHECK_EQ(c->ntp_sync_hours, has ? 24 : 0);
+    has = FIXTURE_HAS(length, ntp_server);
+    CHECK(!strcmp(c->ntp_server, has ? "nts.example.org" : ""));
+    fixture_check_bytes(c->certs_hash, sizeof(c->certs_hash), 0x40,
+                        FIXTURE_HAS(length, certs_hash));
+    CHECK_EQ(c->wifi_powersave, FIXTURE_HAS(length, wifi_powersave) ? 1 : 0);
+    CHECK_EQ(c->rtc_offset, FIXTURE_HAS(length, rtc_offset) ? -5 : 0);
+    CHECK(!strcmp(c->wifi_country, FIXTURE_HAS(length, wifi_country) ? "ES" : ""));
+
+    has = sealed && FIXTURE_HAS(length, owner_secret);
+    fixture_check_bytes(c->owner_secret, sizeof(c->owner_secret), 0x80, has);
+    has = sealed && FIXTURE_HAS(length, console_verifier);
+    CHECK_EQ(c->console_iterations, has ? 5000 : 0);
+    fixture_check_bytes(c->console_salt, sizeof(c->console_salt), 0xc0, has);
+    fixture_check_bytes(c->console_verifier, sizeof(c->console_verifier), 0xd0, has);
+    has = !sealed && FIXTURE_HAS(length, console_password);
+    CHECK(!strcmp(c->console_password, has ? "provision-pw" : ""));
+
+    CHECK_EQ(c->glitch_detector, FIXTURE_HAS(length, glitch_detector) ? 6 : 0);
+    CHECK_EQ(c->temp_offset, FIXTURE_HAS(length, temp_offset) ? -23 : 0);
+
+    has = FIXTURE_HAS(length, wifi_extra);
+    CHECK_EQ(config_wifi_count(c), has ? 3 : 1);
+    CHECK(!strcmp(c->wifi_extra[0].ssid, has ? "second-net" : ""));
+    CHECK(!strcmp(c->wifi_extra[0].password, ""));
+    CHECK(!strcmp(c->wifi_extra[1].ssid, has ? "third-net" : ""));
+    CHECK(!strcmp(c->wifi_extra[1].password, has ? "another passphrase" : ""));
+    CHECK(fixture_zero(&c->wifi_extra[2], 2 * sizeof(c->wifi_extra[0])));
+
+    has = FIXTURE_HAS(length, log_rotate_minute);
+    CHECK_EQ(c->log_rotate_days, has ? 3 : 0);
+    CHECK_EQ(c->log_rotate_minute, has ? 90 : 0);
+    has = FIXTURE_HAS(length, tz_rule);
+    CHECK(!strcmp(c->tz_name, has ? "Europe/Madrid" : ""));
+    CHECK(!strcmp(c->tz_rule, has ? "CET-1CEST,M3.5.0,M10.5.0/3" : ""));
+}
+
+#endif
