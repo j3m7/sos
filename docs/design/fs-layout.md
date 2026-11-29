@@ -10,9 +10,10 @@ then moved into place, and the staging directories are emptied at mount.
 The flash stores (configuration, host key, root secret, wrong-password count, history) are not
 in the file system and don't change here.
 
-Status (2026-11-29): proposal. The layout and decisions D1-D4 were approved by the user. Reviewer
-reviewed the layout and the phases, and Email Support the mail parts, before this note was
-written (their points are in §3, §4 and §7). Nothing is built.
+Status (2026-11-29): phase 2 (paths, rules, the move) merged as #420; phase 3 (staging, the
+sweep) is being built; phase 4 not started. The layout and decisions D1-D4 were approved by
+the user. Reviewer reviewed the layout and the phases, and Email Support the mail parts, before
+this note was written (their points are in §3, §4 and §7).
 
 ## 1. What the card holds today
 
@@ -166,7 +167,8 @@ staged file is moved, not copied.
 
 **One way to replace a file** (phase 3), replacing the five:
 1. Write `tmp/<n>.new` and close it (the close syncs it).
-2. Write `tmp/<n>.dst`, holding the target's path, and close it.
+2. Write `tmp/<n>.dst`, holding `new` or `replace` (whether the target exists) and the target's
+   path, and close it.
 3. If the target exists, move it to `tmp/<n>.old`.
 4. Move `tmp/<n>.new` to the target.
 5. Delete `tmp/<n>.old`, then `tmp/<n>.dst`.
@@ -189,22 +191,38 @@ renames to `.1`.
 
 | Left in `tmp` | Target | Cut after | The sweep |
 |---|---|---|---|
-| `.new` | (any) | during step 1 or 2 | delete `.new`; the target is untouched |
-| `.new` `.dst` | present | step 2 | the replace never started: delete `.new`, then `.dst`; keep the target |
-| `.new` `.dst` | missing | step 2, a new file | finish: step 4, then step 5 |
-| `.new` `.dst` `.old` | missing | step 3 | finish: step 4, then step 5 |
+| `.new` | (any) | during step 1 | delete `.new`; the target is untouched |
+| `.new` `.dst` (empty) | (any) | inside step 2 | nothing moved yet: delete `.new`, then `.dst` |
+| `.new` `.dst` (`replace`) | present | step 2 | the replace never started: delete `.new`, then `.dst`; keep the target |
+| `.new` `.dst` | missing | step 2 (a new file) or step 3 | finish: step 4, then step 5 |
 | `.dst` `.old` | present | step 4 | step 5: delete `.old`, then `.dst` |
 | `.dst` | present | step 5, between the deletes | delete `.dst` |
 | `.dst` `.old` | missing | — (`.new` vanished: card damage, or a console user deleted it) | put `.old` back as the target, then delete `.dst` |
-| `.new` `.dst` `.old` | present | **during** step 3 or 4 (see below) | touch nothing; log it; leave it for `sd check fix` |
+| `.new` `.dst` (`new`) | present | **inside** step 4 (see below) | touch nothing; log it; leave it for `sd check fix` |
+| `.new` `.dst` `.old` | present | **inside** step 3 or 4 (see below) | touch nothing; log it; leave it for `sd check fix` |
+| `.old`, no `.dst` | (any) | — (damage) | touch nothing; log it |
 
-The last row exists because FatFs's `f_rename` adds the new directory entry before it removes
+The last rows exist because FatFs's `f_rename` adds the new directory entry before it removes
 the old one (#357). A cut inside step 3 or step 4 can leave two entries for one file. For
 example, after a cut inside step 4, `.new` and the target share the same clusters. Deleting
-either would free clusters the other still uses. So when the target, `.old` and `.new` are all
-present, the sweep leaves them, logs `staging: <n> needs sd check fix`, and moves on. Phase 3's
-host test cuts power after each step, and inside each rename (on the fake disk), and checks each
-row.
+either would free clusters the other still uses. So the sweep leaves those sets, logs
+`staging: <n> needs sd check fix`, and moves on.
+
+Two rows came out of building it (phase 3):
+- **`.dst` records `new` or `replace`.** Without it, a cut inside step 4 of a new file (`.new`
+  and the target on the same clusters, no `.old`) looks exactly like a replace that never
+  started, and deleting `.new` would free the target's clusters.
+- **An empty `.dst`.** A cut inside step 2 can leave `.dst`'s directory entry with no bytes.
+  FatFs writes a file's data before the size in its entry, so a record with a size is whole,
+  and an empty one with no `.old` means nothing was moved yet.
+
+`tests/test_stage.c` checks every row on FAT32 and exFAT images. It cuts power after each
+sector of a commit, so after each step and inside each rename, unlink and close: 19 points for
+a replace and 14 for a new file on FAT32, 15 and 11 on exFAT. It also cuts each sweep after each
+of its writes, then sweeps again. After each sweep the target must read as the whole old file
+or the whole new one, the staging directory must be empty unless a set was left, and a second
+sweep must change nothing. sd check must find shared clusters exactly where a set was left,
+and nowhere else.
 
 **The sweep trusts `.dst` only within its own tree.** The staging directories are protected, so
 only SOS (or a console user) writes a `.dst`. Even so, the sweep resolves the path inside it

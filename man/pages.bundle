@@ -1381,9 +1381,10 @@ DESCRIPTION
     downloads them from the SOS repository on GitHub over HTTPS (the board
     needs the network): one file, man/pages.bundle, from the commit this
     firmware was built from so the pages match it, or from main
-    if that commit's pages aren't on GitHub. Each page is written to
-    /sys/man/<topic>.~new and renamed into place when complete, so a
-    download that fails midway leaves the earlier pages whole. It works from
+    if that commit's pages aren't on GitHub. Each page is staged in
+    /sys/tmp and moved into place when complete, so a download that fails
+    midway leaves the earlier pages whole, and a power cut leaves each page
+    whole, old or new. It works from
     any shell, SSH included: /sys is otherwise changed only on the console,
     but the source is fixed in the firmware, so the caller can't choose what
     is written.
@@ -1849,7 +1850,8 @@ DESCRIPTION
 
     'sd test [<KB> [keep]]' is a write and read benchmark: 4 to 65536 KB,
     default 256; everything else waits until it finishes. 'keep' leaves
-    /sys/tmp/sd-test on the card.
+    /sys/tmp/sd-test on the card until it is next mounted (the staging
+    directories are emptied at mount).
 
     'sd format' erases the whole card (all partitions) and formats it with
     one partition, exFAT by default, after you type 'yes'. The card is

@@ -48,8 +48,7 @@ SEE ALSO
 
 ## On the board
 
-`man install` writes each page to `/sys/man/<topic>.~new` and renames it into place when it is
-complete, so a download that fails midway leaves the earlier pages whole; it says how many pages
+`man install` stages each page in `/sys/tmp` and moves it into place when it is complete, so a download that fails midway leaves the earlier pages whole; it says how many pages
 it installed. It works from any shell: `/sys` is otherwise changed only on the console, but the
 source is fixed in the firmware. `man install --from <file>` (console only, since it names the
 source) reads the bundle from a file on the card instead, and removes the file when done.

@@ -176,6 +176,10 @@ target_include_directories(test_config PRIVATE ${SOS_ROOT}/src)
 # The golden records of every legacy format (tools/make-config-fixtures.py).
 target_compile_definitions(test_config PRIVATE CONFIG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/config")
 add_test(NAME config COMMAND test_config)
+# core/keysector.h: what a key-sector page holds (#409: the retired device-key page).
+add_executable(test_keysector test_keysector.c)
+target_include_directories(test_keysector PRIVATE ${SOS_ROOT}/src)
+add_test(NAME keysector COMMAND test_keysector)
 # The same code as -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON test images build it (#372): schema 13.
 add_executable(test_config_bump test_config_bump.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/config_tlv.c)
@@ -733,6 +737,14 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_mail_folder_fatfs PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
     add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
+    # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
+    # (docs/design/fs-layout.md §4), on FAT32 and exFAT images.
+    add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_stage PRIVATE fatfs_host)
+    add_test(NAME stage COMMAND test_stage)
 
     # src/files/fsck_repair.c: sd check fix's repairs, through the harness above.
     add_executable(test_fsck_repair test_fsck_repair.c fsck_disk.c fsck_faults.c fsck_damage.c

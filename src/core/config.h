@@ -319,7 +319,9 @@ bool config_scrub_plain(const config_store_t *store);
 bool config_sealed_unopened(const config_store_t *store);
 
 // Erase both records (factory reset), records from newer firmware included: the next load
-// returns defaults.
+// returns defaults. In one decisive write (#411): the empty configuration is saved above every
+// record first, so a power cut at any later point leaves it or nothing, never the configuration
+// being reset; then both slots are blanked.
 bool config_erase(const config_store_t *store);
 
 // --- validation and editing -------------------------------------------------------------------

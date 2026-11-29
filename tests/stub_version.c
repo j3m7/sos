@@ -6,4 +6,4 @@
 
 #include "core/version.h"
 
-const char sos_version[] = "0123456789ab";
+const char *const sos_version = "0123456789ab";

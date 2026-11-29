@@ -636,6 +636,9 @@ bool config_scrub_plain(const config_store_t *store) {
     return clean;
 }
 
+static bool write_record(const config_store_t *store, const slots_t *sp, unsigned target,
+                         size_t len, uint16_t schema, uint16_t min_schema);
+
 bool config_save(const config_store_t *store, const sos_config_t *cfg) {
     // Contents out of bounds are refused before anything is written: a record would load them
     // as defaults (design D6), so the previous configuration stays instead.
@@ -671,6 +674,18 @@ bool config_save(const config_store_t *store, const sos_config_t *cfg) {
                               ? cfg->carry_min_schema : CONFIG_SCHEMA_MIN_WRITE;
     if (schema == CONFIG_SCHEMA)
         min_schema = CONFIG_SCHEMA_MIN_WRITE;
+    return write_record(store, &s, target, len, schema, min_schema);
+}
+
+// Write the record whose payload (len bytes) is ready: in the scratch for a sealed store, in io
+// after the header for a plain one. Header, seal, CRC, write to `target`, read it back; then,
+// stored sealed, erase a plain record in the other slot (unless a newer firmware's). The
+// scratch and io are wiped. False if anything failed (the slot may then hold a torn record,
+// which doesn't load).
+static bool write_record(const config_store_t *store, const slots_t *sp, unsigned target,
+                         size_t len, uint16_t schema, uint16_t min_schema) {
+    const slots_t s = *sp;
+    bool sealed = store->sealer != NULL;
     record_header_t h = {
         .magic = CONFIG_MAGIC,
         .format = CONFIG_FORMAT_3,
@@ -735,8 +750,38 @@ bool config_save_new_owner(const config_store_t *store, sos_config_t *cfg,
     return ok;
 }
 
+// `config reset` in one decisive write (#411): first the empty configuration (the defaults: no
+// network, no keys, no owner secret) is saved above every record, so from that write on a power
+// cut leaves either it or nothing, never the configuration being reset. Then the slot holding
+// the old record is blanked, then the empty record's. Every firmware that reads field records
+// (stage 2 on) loads the empty record as it is, so the reset holds across a downgrade too.
+// Only when nothing is loadable, or the empty record can't be written (both slots kept for
+// newer firmware, sealing refused, a failed write), are the slots just blanked, as before.
 bool config_erase(const config_store_t *store) {
-    return blank_slot(store, 0) && blank_slot(store, 1);
+    slots_t s;
+    scan(store, &s);
+    bool newer0 = s.info[0].kind == CONFIG_SLOT_NEWER, newer1 = s.info[1].kind == CONFIG_SLOT_NEWER;
+    unsigned first = 0;                 // the slot blanked first
+    if (s.newest >= 0 && !(newer0 && newer1)) {
+        unsigned target = s.newest == 0 ? 1 : 0;
+        if (target == 0 ? newer0 : newer1)
+            target = 1 - target;
+        // The empty configuration's only field: the hostname's default (tag 3), so that a
+        // board left with it doesn't log a repaired hostname.
+        static const uint8_t empty[] = { 3, 0, sizeof(CONFIG_DEFAULT_HOSTNAME) - 1, 0,
+                                         's', 'o', 's' };
+        _Static_assert(sizeof(CONFIG_DEFAULT_HOSTNAME) == 4, "the payload spells it out");
+        bool sealed = store->sealer != NULL;
+        memset(&io, 0xff, sizeof(io));
+        memcpy(sealed ? scratch.bytes : io.bytes + HEADER_LEN, empty, sizeof(empty));
+        if (write_record(store, &s, target, sizeof(empty), CONFIG_SCHEMA,
+                         CONFIG_SCHEMA_MIN_WRITE))
+            first = 1 - target;         // the old record's slot first, the empty record last
+        else
+            first = 1 - (unsigned)s.newest;     // the record in use last: a cut between the
+                                                // two leaves it, not an older one
+    }
+    return blank_slot(store, first) && blank_slot(store, 1 - first);
 }
 
 // --- validation ---------------------------------------------------------------------------------

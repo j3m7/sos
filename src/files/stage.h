@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Writing a file SOS keeps (docs/design/fs-layout.md §4): staged in the staging directory of its
+// tree, then moved into place, so a power cut leaves either the old file or the new one, and a
+// sweep at mount settles whatever a cut left. Pure C over FatFs, host tested with power cut at
+// every sector write (tests/test_stage.c).
+//
+// The staging directory has the protection of its target (a staged file can't be swapped by
+// someone who couldn't write the target):
+//   /sys/**                         -> /sys/tmp
+//   /var/conf/**                    -> /var/conf/tmp
+//   /var/mail/**, /var/lua/**       -> /var/tmp
+// The user's own files aren't staged: they keep their temporaries beside the file.
+//
+// A replace, `<n>` a name unique in the staging directory:
+//   1. write tmp/<n>.new, close it (the close syncs);              stage_open(), writes
+//   2. write tmp/<n>.dst: "new" or "replace", and the target path; stage_commit() from here,
+//   3. target -> tmp/<n>.old (a replace);                           in one call: nothing yields
+//   4. tmp/<n>.new -> target;                                       between them, so two
+//   5. delete tmp/<n>.old, then tmp/<n>.dst.                        commits never interleave
+// .dst records whether the target existed: a cut inside step 4 of a new file leaves .new and the
+// target on the same clusters, which without the record looks like a replace not yet started.
+
+#ifndef SOS_STAGE_H
+#define SOS_STAGE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "ff.h"
+
+#define STAGE_PATH_MAX 256
+
+typedef struct {
+    FIL f;                              // tmp/<n>.new, open for writing after stage_open()
+    bool open;
+    bool closed;                        // stage_close() done: complete, not yet committed
+    char tmp[24];                       // the staging directory
+    char name[12];                      // <n>
+    char target[STAGE_PATH_MAX];
+} stage_t;
+
+// The staging directory for `target` (absolute, resolved), or NULL if it isn't in a staged tree.
+const char *stage_dir_for(const char *target);
+
+// Step 1's start: make the staging directory if needed and open tmp/<n>.new for writing (write
+// with f_write(&s->f, ...)). A FatFs result: FR_OK, or why not (FR_INVALID_NAME: the target
+// isn't in a staged tree).
+FRESULT stage_open(stage_t *s, const char *target);
+
+// Step 1's end without committing: close .new, for a caller that checks the complete file
+// first (read it at stage_new_path()). Then stage_commit() or stage_abort(). On failure the
+// staged file is removed.
+FRESULT stage_close(stage_t *s);
+void stage_new_path(const stage_t *s, char *out, size_t cap);
+
+// The rest: close .new (step 1's end) unless stage_close() did, then steps 2-5. The target's directory must exist. FR_OK
+// once the new file is in place (a failure to delete .old or .dst afterwards is left for the
+// sweep); otherwise the target is as it was and the staged files are removed (as far as a failed
+// card allows: the sweep removes the rest).
+FRESULT stage_commit(stage_t *s);
+
+// Give up: close and delete .new. The target is untouched.
+void stage_abort(stage_t *s);
+
+// At mount: settle and empty the three staging directories (the table in fs-layout.md §4).
+// `say` gets one line per thing worth logging (a replace finished or undone, a record ignored,
+// a set left for sd check fix); NULL: nothing said. Returns how many sets were left in place.
+typedef void (*stage_say_fn)(const char *line, void *arg);
+unsigned stage_sweep(stage_say_fn say, void *arg);
+
+#endif
