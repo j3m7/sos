@@ -52,7 +52,7 @@ def card_health(ssh):
     if m.group(1) == "SKIP":
         stale = next((r for r in STALE_SKIPS if r in line), None)
         if stale:
-            return True, f"the card check last ran while the card wasn't usable ({stale}); not since"
+            return True, f"the card check last ran with the card unusable ({stale}); not since"
         return False, line[:160]
     ok = m.group(1) == "PASS" and "/sys/log ok" in line
     return ok, "" if ok else line[:160]
