@@ -88,11 +88,24 @@ def form_cell(forms):
 
 
 def intro_prose(sections):
+    """The intro's DESCRIPTION as Markdown: text lines (indented 4) are reflowed into
+    paragraphs; lines indented further (a key table, examples) stay as they are, in a code
+    block, so their columns survive."""
     out = []
     for para in "\n".join(sections.get("DESCRIPTION", [])).split("\n\n"):
-        text = " ".join(l.strip() for l in para.split("\n") if l.strip())
-        if text:
-            out.append(textwrap.fill(text, 99))
+        runs = []                       # (preformatted, [lines])
+        for l in para.split("\n"):
+            if not l.strip():
+                continue
+            pre = l.startswith("     ")
+            if not runs or runs[-1][0] != pre:
+                runs.append((pre, []))
+            runs[-1][1].append(l)
+        for pre, lines in runs:
+            if pre:
+                out.append("```text\n" + "\n".join(l[4:].rstrip() for l in lines) + "\n```")
+            else:
+                out.append(textwrap.fill(" ".join(l.strip() for l in lines), 99))
     return "\n\n".join(out)
 
 
