@@ -450,15 +450,22 @@ each input is decoded in one piece and in pieces, which must agree) and `tar` (w
 `tar xf` read, the same way; every name the extraction rules accept must stay under the target
 directory).
 
-Five targets cover what an SSH client sends (issue #296). `sshd_auth`: the login name and the
+Six targets cover what an SSH client sends (issue #296). `sshd_auth`: the login name and the
 keys a client offers, through the authentication callback `src/ssh/sshd.c` gives the server,
 then a login's session as `ssh`, `who` and chat show it. The target includes `sshd.c` behind
 stand-ins for pico-sshd's functions, lwIP and wolfSSH's header (`tests/stubs/sshd/`). It must
 accept exactly the trusted keys, byte for byte. `sftp_fs`: what a logged-in SFTP client asks
 of the card (paths, open flags, handles, offsets, lengths), over a card in memory. Nothing that
 changes the card may reach FatFs with a protected path. The target checks that with its own
-model of how FatFs reads a path, written apart from `src/files/path.c`. `hostrec`: the host
-key's record in flash, with a stand-in sealer.
+model of how FatFs reads a path (`tests/fuzz/fat_model.h`), written apart from
+`src/files/path.c`, in two modes: FAT32, where `..` goes to the parent, and exFAT, which has no
+dot entries, so FatFs stays where it is on a `..` (`/var/log/../x` is `/var/log/x`). A path is
+protected if it is under either, since a card may be either. The target's paths are as wolfSSH
+passes them on, with `.` and `..` already removed (`wolfSSH_RealPath()`). `path`: a typed path
+as the shell's file commands take it (`path_resolve()` against the working directory, then
+`path_is_protected()`), checked against the same model, and the argument as typed, unresolved,
+which `path_is_protected()` must also keep out (#299). `hostrec`: the host key's record in
+flash, with a stand-in sealer.
 
 Two more run wolfSSH itself. The host tests build wolfSSL and wolfSSH with the firmware's own
 settings: `tests/wolfssh_host/user_settings.h` includes `config/user_settings.h` and changes only
