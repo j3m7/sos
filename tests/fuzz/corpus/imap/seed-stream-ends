@@ -1,0 +1,6 @@
+* 1 FETCH (BODY[] "abc
+* 1 FETCH (BODY[] abc)
+* 1 FETCH (BODY[1]) {5}
+hello
+* 0 FETCH (UID 1)
+a1 OK y

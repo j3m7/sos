@@ -14,8 +14,13 @@
 // way to find the next response (an oversized literal, a broken line end) stops it
 // (imap_failed()), and the client then drops the connection.
 //
-// What the server sends is someone else's data: strings are passed on as bytes with their length,
-// never assumed to be text the terminal may show (the caller filters, docs/design/email.md §6).
+// What the server sends is someone else's data, and so is every string the parser hands on: names,
+// subjects, addresses, flags, codes, texts, a part's file name and its type. They are raw bytes:
+// control characters and escape sequences included ("\x1b[2J" in a sender's name), and a file
+// name may be "../../boot.lua". The parser only keeps them in bounds. The caller filters them
+// before the terminal sees them (shell output goes through term_out(), docs/design/
+// terminal-sink.md) and checks a name with path_name_check() before it names anything on the
+// card (docs/design/email.md §6).
 
 #ifndef SOS_MAIL_IMAP_H
 #define SOS_MAIL_IMAP_H
@@ -31,6 +36,58 @@
 #define IMAP_LITERAL_MAX  (64u << 20)   // a larger literal is a protocol error
 
 typedef enum { IMAP_OK, IMAP_NO, IMAP_BAD, IMAP_BYE, IMAP_PREAUTH } imap_status_t;
+
+// --- FETCH (phase 1b) ----------------------------------------------------------------------------
+
+#define IMAP_FIELD_MAX    199           // bytes of an ENVELOPE string kept (subject, an address)
+#define IMAP_DATE_MAX     63
+#define IMAP_SECTION_MAX  31            // "1.2.3.4" (deeper parts aren't reported)
+#define IMAP_PART_NAME_MAX 127          // a part's file name, as sent (RFC 2047/2231 left as is)
+
+// System flags (RFC 3501 §2.3.2); keywords ($Forwarded, ...) are counted, not named.
+enum {
+    IMAP_FLAG_SEEN     = 1u << 0,
+    IMAP_FLAG_ANSWERED = 1u << 1,
+    IMAP_FLAG_FLAGGED  = 1u << 2,
+    IMAP_FLAG_DELETED  = 1u << 3,
+    IMAP_FLAG_DRAFT    = 1u << 4,
+    IMAP_FLAG_RECENT   = 1u << 5,
+};
+
+// What one FETCH response said about a message. The has_* fields say which items it carried.
+// Strings are as the server sent them (RFC 2047 encoded words left as they are), NUL-terminated,
+// cut at their limit; an address is "Name <mailbox@host>", "mailbox@host" or "".
+typedef struct {
+    uint32_t seq;                       // message sequence number
+    bool has_uid, has_flags, has_size, has_date, has_envelope, has_modseq;
+    uint32_t uid;
+    unsigned flags;                     // IMAP_FLAG_*
+    unsigned keywords;                  // other flags
+    uint32_t size;                      // RFC822.SIZE
+    uint64_t modseq;
+    char internaldate[IMAP_DATE_MAX + 1];
+    struct {
+        char date[IMAP_DATE_MAX + 1];
+        char subject[IMAP_FIELD_MAX + 1];
+        char from[IMAP_FIELD_MAX + 1];      // the first sender address
+        char to[IMAP_FIELD_MAX + 1];        // the first recipient
+        unsigned to_count, cc_count;
+        char message_id[IMAP_FIELD_MAX + 1];
+        char in_reply_to[IMAP_FIELD_MAX + 1];
+    } env;
+} imap_fetch_t;
+
+// One leaf part of a BODYSTRUCTURE (multipart containers aren't reported, nor the parts inside a
+// message/rfc822 part). type and subtype are lower case; the rest as sent.
+typedef struct {
+    char section[IMAP_SECTION_MAX + 1]; // "1", "2.1": what BODY[section] fetches
+    char type[24], subtype[40];
+    char charset[24];                   // from the parameters; "" if none
+    char encoding[24];                  // "7bit", "base64", "quoted-printable", ...
+    uint32_t size;                      // bytes of the encoded part
+    char name[IMAP_PART_NAME_MAX + 1];  // the disposition's filename, else the type's name
+    char disposition[16];               // "attachment", "inline" or ""
+} imap_part_t;
 
 // LIST/LSUB name attributes (RFC 3501 §7.2.2, SPECIAL-USE RFC 6154, CHILDREN RFC 3348).
 enum {
@@ -73,6 +130,15 @@ typedef struct {
     void (*status_item)(void *ctx, const char *mailbox, const char *item, uint64_t value);
     // A response that couldn't be read: what was wrong. It is skipped to its end.
     void (*error)(void *ctx, const char *what);
+    // A FETCH response, when it ends (also unsolicited flag changes).
+    void (*fetch)(void *ctx, const imap_fetch_t *f);
+    // A leaf part of message `seq`'s BODYSTRUCTURE, as each one ends (before fetch()).
+    void (*part)(void *ctx, uint32_t seq, const imap_part_t *part);
+    // Data of a body section (BODY[...], BINARY[...], RFC822[.HEADER|.TEXT]) as it arrives, in
+    // pieces: `section` is the item's name as sent ("BODY[1.2]<0>", upper case). The last call
+    // has done set (n may be 0); NIL gives one call with done and n 0.
+    void (*body)(void *ctx, uint32_t seq, const char *section, const uint8_t *data, size_t n,
+                 bool done);
 } imap_handler_t;
 
 typedef struct {
@@ -114,6 +180,23 @@ typedef struct {
     size_t name_len;
     uint32_t name_total;
     char item[IMAP_TOKEN_MAX + 1];
+    // FETCH
+    imap_fetch_t f;
+    bool lit_stream;                    // the next string's data goes to body(), not to tok
+    bool streaming;                     // the string being read goes to body()
+    char section[IMAP_TOKEN_MAX + 1];   // the body item being read
+    uint8_t kind[IMAP_DEPTH_MAX + 1];   // what each open list is
+    uint8_t env_field;                  // which ENVELOPE address list is open
+    unsigned addr_seen;                 // addresses in it so far
+    char addr_name[IMAP_FIELD_MAX + 1], addr_mbox[IMAP_FIELD_MAX + 1], addr_host[IMAP_FIELD_MAX + 1];
+    imap_part_t part;                   // the leaf part being read
+    bool part_live;                     // it has its type: the list is a leaf, report it
+    bool body_rfc822;                   // it is a message/rfc822 part
+    bool body_text;                     // it is a text/* part
+    char param_key[32];
+    char sect[IMAP_SECTION_MAX + 1];    // section of the body list open at each depth
+    uint8_t sect_len[IMAP_DEPTH_MAX + 1];
+    unsigned children[IMAP_DEPTH_MAX + 1];  // parts seen in each multipart
 } imap_parser_t;
 
 void imap_init(imap_parser_t *p, const imap_handler_t *h, void *ctx);

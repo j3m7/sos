@@ -1,0 +1,7 @@
+* 5 FETCH (UID 9 BODY[1.2] {11}
+hello
+worl BODY[]<0> "a\"b" BODY[TEXT] NIL BODY.PEEK[HEADER] {2}
+
+ BINARY[1] ~{3}
+)
+a1 OK done

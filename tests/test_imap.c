@@ -93,9 +93,61 @@ static void on_error(void *ctx, const char *what) {
     say("error", what, "");
 }
 
+static void on_fetch(void *ctx, const imap_fetch_t *f) {
+    (void)ctx;
+    char line[1400];
+    int k = snprintf(line, sizeof(line), "fetch %u", (unsigned)f->seq);
+    if (f->has_uid)
+        k += snprintf(line + k, sizeof(line) - (size_t)k, " uid=%u", (unsigned)f->uid);
+    if (f->has_flags)
+        k += snprintf(line + k, sizeof(line) - (size_t)k, " flags=%x+%u", f->flags, f->keywords);
+    if (f->has_size)
+        k += snprintf(line + k, sizeof(line) - (size_t)k, " size=%u", (unsigned)f->size);
+    if (f->has_modseq)
+        k += snprintf(line + k, sizeof(line) - (size_t)k, " modseq=%llu",
+                      (unsigned long long)f->modseq);
+    if (f->has_date)
+        k += snprintf(line + k, sizeof(line) - (size_t)k, " date=%s", f->internaldate);
+    if (f->has_envelope)
+        snprintf(line + k, sizeof(line) - (size_t)k, " env=[%s|%s|%s|%s %u|%u|%s|%s]",
+                 f->env.date, f->env.subject, f->env.from, f->env.to, f->env.to_count,
+                 f->env.cc_count, f->env.message_id, f->env.in_reply_to);
+    say(line, "", "");
+}
+
+static void on_part(void *ctx, uint32_t seq, const imap_part_t *pt) {
+    (void)ctx;
+    char line[600];
+    snprintf(line, sizeof(line), "part %u %s %s/%s cs=%s enc=%s size=%u name=%s disp=%s",
+             (unsigned)seq, pt->section, pt->type, pt->subtype, pt->charset, pt->encoding,
+             (unsigned)pt->size, pt->name, pt->disposition);
+    say(line, "", "");
+}
+
+// Body data is gathered and shown whole when done: how it was split mustn't matter.
+static char body_buf[4096];
+static size_t body_len;
+
+static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t *data, size_t n,
+                    bool done) {
+    (void)ctx;
+    if (n && body_len + n <= sizeof(body_buf)) {
+        memcpy(body_buf + body_len, data, n);
+        body_len += n;
+    }
+    if (done) {
+        char line[4400];
+        snprintf(line, sizeof(line), "body %u %s [%.*s]", (unsigned)seq, section, (int)body_len,
+                 body_buf);
+        say(line, "", "");
+        body_len = 0;
+    }
+}
+
 static const imap_handler_t handler = {
     .status = on_status, .cont = on_cont, .capability = on_cap, .number = on_number,
     .list = on_list, .search = on_search, .status_item = on_status_item, .error = on_error,
+    .fetch = on_fetch, .part = on_part, .body = on_body,
 };
 
 static imap_parser_t parser;
@@ -199,17 +251,141 @@ TEST(search_and_status) {
     CHECK(same("* STATUS x (UNSEEN y)\r\n", "error a STATUS value that isn't a number\n"));
 }
 
-// Responses this parser doesn't read are skipped whole, literals included: a literal's bytes
-// can hold CR LF, parentheses and quotes, and must not look like the next response.
-TEST(unknown_responses_are_skipped_whole) {
+// Responses this parser doesn't read are skipped whole; a literal's bytes (CR LF, parentheses,
+// quotes) never look like the next response, in a skipped response or in a body section.
+TEST(literals_never_look_like_the_next_response) {
     CHECK(same("* FLAGS (\\Answered \\Flagged $Forwarded)\r\n* ID NIL\r\na1 OK done\r\n",
                "status a1 OK [] done\n"));
-    CHECK(same("* 1 FETCH (BODY[] {15}\r\nab)c\r\na2 OK x\r\n UID 7)\r\na1 OK done\r\n",
+    CHECK(same("* ID (\"name\" {9}\r\na2 OK x\r\n)\r\na1 OK done\r\n",
                "status a1 OK [] done\n"));
+    CHECK(same("* 1 FETCH (BODY[] {15}\r\nab)c\r\na2 OK x\r\n UID 7)\r\na1 OK done\r\n",
+               "body 1 BODY[] [ab)c\r\na2 OK x\r\n]\nfetch 1 uid=7\nstatus a1 OK [] done\n"));
     CHECK(same("* 2 FETCH (BODY[HEADER.FIELDS (SUBJECT FROM)] {0}\r\n)\r\na1 OK y\r\n",
-               "status a1 OK [] y\n"));
+               "body 2 BODY[HEADER.FIELDS (SUBJECT FROM)] []\nfetch 2\nstatus a1 OK [] y\n"));
     CHECK(same("* 3 FETCH (BINARY[1] ~{3}\r\n\x01\x02\x03)\r\na1 OK z\r\n",
-               "status a1 OK [] z\n"));
+               "body 3 BINARY[1] [\x01\x02\x03]\nfetch 3\nstatus a1 OK [] z\n"));
+}
+
+// --- FETCH (phase 1b) ----------------------------------------------------------------------------
+
+TEST(fetch_envelope_as_gmail_sends_it) {
+    CHECK(same("* 24019 FETCH (UID 39130 RFC822.SIZE 12312 ENVELOPE (\"Sun, 29 Nov 2026 16:13:08 "
+               "GMT\" \"Security alert\" ((\"Google\" NIL \"no-reply\" \"accounts.google.com\")) "
+               "((\"Google\" NIL \"no-reply\" \"accounts.google.com\")) ((\"Google\" NIL "
+               "\"no-reply\" \"accounts.google.com\")) ((NIL NIL \"someone\" \"example.com\")) NIL NIL "
+               "NIL \"<abc@mail.gmail.com>\"))\r\n",
+               "fetch 24019 uid=39130 size=12312 env=[Sun, 29 Nov 2026 16:13:08 GMT|Security "
+               "alert|Google <no-reply@accounts.google.com>|someone@example.com 1|0|"
+               "<abc@mail.gmail.com>|]\n"));
+}
+
+TEST(fetch_envelope_details) {
+    // Several recipients and Cc, a group (counted out), a literal subject, In-Reply-To.
+    CHECK(same("* 7 FETCH (ENVELOPE (NIL {9}\r\nRe: (hi)\" ((NIL NIL \"a\" \"x.org\")) NIL NIL "
+               "((NIL NIL \"team\" NIL)(\"B\" NIL \"b\" \"y.org\")(NIL NIL \"c\" \"y.org\")(NIL NIL NIL NIL)) "
+               "((NIL NIL \"d\" \"z.org\")) NIL \"<p@x>\" \"<q@x>\"))\r\n",
+               "fetch 7 env=[|Re: (hi)\"|a@x.org|B <b@y.org> 2|1|<q@x>|<p@x>]\n"));
+}
+
+TEST(fetch_flags_uid_modseq_date) {
+    CHECK(same("* 3 FETCH (FLAGS (\\Seen \\Answered $Forwarded \\Recent) UID 7 MODSEQ (12345) "
+               "INTERNALDATE \"29-Nov-2026 16:13:08 +0000\")\r\n",
+               "fetch 3 uid=7 flags=23+1 modseq=12345 date=29-Nov-2026 16:13:08 +0000\n"));
+    CHECK(same("* 4 FETCH (FLAGS ())\r\n", "fetch 4 flags=0+0\n"));      // unsolicited
+}
+
+TEST(bodystructure_single_part) {
+    CHECK(same("* 1 FETCH (BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"us-ascii\") NIL NIL "
+               "\"7BIT\" 42 3 NIL NIL NIL NIL))\r\n",
+               "part 1 1 text/plain cs=us-ascii enc=7bit size=42 name= disp=\nfetch 1\n"));
+}
+
+TEST(bodystructure_nested_multipart) {
+    CHECK(same("* 2 FETCH (UID 9 BODYSTRUCTURE (((\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL "
+               "\"quoted-printable\" 120 5 NIL NIL NIL NIL)(\"text\" \"html\" (\"charset\" \"utf-8\") "
+               "NIL NIL \"base64\" 400 6 NIL NIL NIL NIL) \"alternative\" (\"boundary\" \"x\") NIL NIL "
+               "NIL)(\"application\" \"pdf\" (\"name\" \"a.pdf\") NIL NIL \"base64\" 5000 NIL "
+               "(\"attachment\" (\"filename\" \"report.pdf\")) NIL NIL)(\"message\" \"rfc822\" NIL NIL "
+               "NIL \"7bit\" 900 (NIL \"inner\" NIL NIL NIL NIL NIL NIL NIL NIL) (\"text\" \"plain\" NIL NIL "
+               "NIL \"7bit\" 10 1) 20 NIL (\"attachment\" NIL) NIL) \"mixed\" (\"boundary\" \"y\") NIL "
+               "NIL NIL))\r\n",
+               "part 2 1.1 text/plain cs=utf-8 enc=quoted-printable size=120 name= disp=\n"
+               "part 2 1.2 text/html cs=utf-8 enc=base64 size=400 name= disp=\n"
+               "part 2 2 application/pdf cs= enc=base64 size=5000 name=report.pdf disp=attachment\n"
+               "part 2 3 message/rfc822 cs= enc=7bit size=900 name= disp=attachment\n"
+               "fetch 2 uid=9\n"));
+}
+
+TEST(bodystructure_sections_are_bounded) {
+    static char in[2048];
+    int n = snprintf(in, sizeof(in), "* 1 FETCH (BODYSTRUCTURE ");
+    for (int i = 0; i < 20; i++)
+        in[n++] = '(';
+    n += snprintf(in + n, sizeof(in) - (size_t)n, "\"text\" \"plain\" NIL NIL NIL \"7bit\" 1 1");
+    for (int i = 0; i < 20; i++)        // each multipart's subtype before its ')'
+        n += snprintf(in + n, sizeof(in) - (size_t)n, i < 19 ? ") \"mixed\"" : ")");
+    snprintf(in + n, sizeof(in) - (size_t)n, ")\r\n");
+    CHECK(same(in, "fetch 1\n"));          // 1.1.1...: too deep to name, not reported
+}
+
+// #379 review: a part is reported only from a list that was a leaf; nothing carries over from an
+// earlier part or an earlier message.
+TEST(no_stale_parts) {
+    CHECK(same("* 1 FETCH (BODYSTRUCTURE (\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL "
+               "\"7bit\" 3 1))\r\n* 2 FETCH (BODYSTRUCTURE ())\r\n",
+               "part 1 1 text/plain cs=utf-8 enc=7bit size=3 name= disp=\nfetch 1\nfetch 2\n"));
+    CHECK(same("* 3 FETCH (BODYSTRUCTURE ((\"text\" \"plain\" NIL NIL NIL \"7bit\" 3 1) () "
+               "\"mixed\"))\r\n",
+               "part 3 1 text/plain cs= enc=7bit size=3 name= disp=\nfetch 3\n"));
+    CHECK(same("* 4 FETCH (BODYSTRUCTURE ((\"image\" \"png\" NIL NIL NIL \"base64\" 9) (()) "
+               "\"mixed\"))\r\n",
+               "part 4 1 image/png cs= enc=base64 size=9 name= disp=\nfetch 4\n"));
+}
+
+// A body stream always ends with its done, even when the response breaks off; a word where
+// data should be is an error; and nothing streams outside a body item's own value.
+TEST(body_streams_always_end) {
+    CHECK(same("* 1 FETCH (BODY[] \"abc\r\n",
+               "body 1 BODY[] [abc]\nerror a quoted string cut by a line end\n"));
+    CHECK(same("* 1 FETCH (BODY[] abc)\r\n", "error a body section whose value is a word\n"));
+    CHECK(same("* 1 FETCH (BODY[1]) {5}\r\nhello\r\na1 OK y\r\n",
+               "error a FETCH response with words after its list\nstatus a1 OK [] y\n"));
+    CHECK(same("* 1 FETCH (UID 1 FLAGS (a b) FLAGS (\\Seen) ENVELOPE (NIL NIL NIL NIL NIL "
+               "((NIL NIL \"x\" \"y\")) NIL NIL NIL NIL) ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL "
+               "NIL NIL))\r\n",                // a second FLAGS / ENVELOPE replaces the first
+               "fetch 1 uid=1 flags=1+0 env=[|s|| 0|0||]\n"));
+}
+
+TEST(body_sections_are_streamed) {
+    CHECK(same("* 5 FETCH (UID 9 BODY[1.2] {11}\r\nhello\r\nworl BODY[]<0> \"a\\\"b\" "
+               "BODY[TEXT] NIL RFC822.HEADER {2}\r\n\r\n)\r\n",
+               "body 5 BODY[1.2] [hello\r\nworl]\nbody 5 BODY[]<0> [a\"b]\nbody 5 BODY[TEXT] []\n"
+               "body 5 RFC822.HEADER [\r\n]\nfetch 5 uid=9\n"));
+    static char in[1400];                   // longer than a token: streamed, not cut
+    int n = snprintf(in, sizeof(in), "* 6 FETCH (BODY[] {1000}\r\n");
+    for (int i = 0; i < 1000; i++)
+        in[n++] = (char)('a' + i % 26);
+    snprintf(in + n, sizeof(in) - (size_t)n, ")\r\n");
+    parse(in);
+    CHECK(strstr(tr, "zabcdefghijklmnopqrstuvwxyzabcdefghijkl]") != NULL);
+}
+
+TEST(fetch_errors) {
+    CHECK(same("* 1 FETCH UID 7\r\na1 OK y\r\n",
+               "error a FETCH response without its list\nstatus a1 OK [] y\n"));
+    CHECK(same("* 1 FETCH (UID x)\r\na1 OK y\r\n", "error a UID that isn't a number\n"
+               "status a1 OK [] y\n"));
+    CHECK(same("* 1 FETCH (\"UID\" 7)\r\n", "error a FETCH item that isn't a name\n"));
+    CHECK(same("* 1 FETCH (UID 7) X\r\n", "error a FETCH response with words after its list\n"));
+    CHECK(same("* 1 FETCH\r\n", "error a FETCH response without its list\n"));
+    CHECK(same("* 0 FETCH (UID 1)\r\n* 0 EXPUNGE\r\n* 0 EXISTS\r\n",
+               "error message number 0\nerror message number 0\nEXISTS 0\n"));
+    // A list where a body's data should be: refused, and the next item's string isn't taken
+    // for body data (the streaming flag is for one value only).
+    CHECK(same("* 1 FETCH (BODY[] (x) INTERNALDATE \"d\")\r\na1 OK y\r\n",
+               "error a body section whose value is a list\nstatus a1 OK [] y\n"));
+    CHECK(same("* 1 FETCH (BODY[1] NIL UID 4 INTERNALDATE \"d\")\r\n",
+               "body 1 BODY[1] []\nfetch 1 uid=4 date=d\n"));
 }
 
 TEST(errors_are_reported_and_skipped) {
@@ -234,16 +410,19 @@ TEST(errors_are_reported_and_skipped) {
 // the line's end, so a literal - message content anyone can send - came out as a tagged OK.
 TEST(brackets_only_in_body_sections) {
     CHECK(same("* 1 FETCH (FLAGS (\\Seen $x[) BODY[TEXT] {13}\r\na9 OK pwned\r\n)\r\n"
-               "a1 OK done\r\n", "status a1 OK [] done\n"));
+               "a1 OK done\r\n",
+               "body 1 BODY[TEXT] [a9 OK pwned\r\n]\nfetch 1 flags=1+1\nstatus a1 OK [] done\n"));
     CHECK(same("* LIST () \"/\" a[b\r\n", "list 0 / a[b\n"));
     CHECK(same("* LIST () \"/\" [Gmail]\r\n", "list 0 / [Gmail]\n"));
     CHECK(same("* SEARCH 1 x[ 2\r\na1 OK y\r\n",
                "search 1\nerror a SEARCH result that isn't a number\nstatus a1 OK [] y\n"));
     // Inside a section, spaces and parentheses are the section's; a '{' still starts a literal.
     CHECK(same("* 2 FETCH (BODY.PEEK[HEADER.FIELDS (SUBJECT)] {3}\r\na1 )\r\na1 OK z\r\n",
-               "status a1 OK [] z\n"));
-    CHECK(same("* 3 FETCH (BODY[1 {4}\r\nab)c] x)\r\na1 OK z\r\n", "status a1 OK [] z\n"));
-    CHECK(same("* 4 FETCH (body[] {2}\r\n)()\r\na1 OK z\r\n", "status a1 OK [] z\n"));
+               "body 2 BODY.PEEK[HEADER.FIELDS (SUBJECT)] [a1 ]\nfetch 2\nstatus a1 OK [] z\n"));
+    CHECK(same("* 3 FETCH (BODY[1 {4}\r\nab)c] x)\r\na1 OK z\r\n",
+               "body 3 BODY[1  [ab)c]\nfetch 3\nstatus a1 OK [] z\n"));
+    CHECK(same("* 4 FETCH (body[] {2}\r\n)()\r\na1 OK z\r\n",
+               "body 4 BODY[] [)(]\nfetch 4\nstatus a1 OK [] z\n"));
 }
 
 TEST(long_codes_are_marked_cut) {
@@ -336,7 +515,10 @@ TEST(any_split_gives_the_same_calls) {
         "* STATUS INBOX (MESSAGES 2)\r\n"
         "* 9 EXISTS\r\n"
         "+ go\r\n"
-        "a2 NO [ALERT] nope\r\n";
+        "a2 NO [ALERT] nope\r\n"
+        "* 8 FETCH (UID 3 BODYSTRUCTURE ((\"text\" \"plain\" (\"charset\" {5}\r\nutf-8) NIL NIL "
+        "\"7bit\" 3 1)(\"image\" \"png\" NIL NIL NIL \"base64\" 9 NIL (\"inline\" NIL)) \"mixed\") "
+        "BODY[2] {13}\r\n(x)\r\n\"y\"\r\n{3} ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n";
     char whole[sizeof(tr)];
     strcpy(whole, parse(in));
     for (size_t step = 1; step <= 7; step++) {
@@ -351,6 +533,8 @@ TEST(any_split_gives_the_same_calls) {
     }
     CHECK(strstr(whole, "list 808 / Trash\n") != NULL);
     CHECK(strstr(whole, "status a2 NO [ALERT] nope\n") != NULL);
+    CHECK(strstr(whole, "body 8 BODY[2] [(x)\r\n\"y\"\r\n{3}]\n") != NULL);
+    CHECK(strstr(whole, "part 8 2 image/png") != NULL);
 }
 
 // --- commands ------------------------------------------------------------------------------------
@@ -464,7 +648,17 @@ int main(void) {
     RUN(numbers);
     RUN(list_responses);
     RUN(search_and_status);
-    RUN(unknown_responses_are_skipped_whole);
+    RUN(literals_never_look_like_the_next_response);
+    RUN(fetch_envelope_as_gmail_sends_it);
+    RUN(fetch_envelope_details);
+    RUN(fetch_flags_uid_modseq_date);
+    RUN(bodystructure_single_part);
+    RUN(bodystructure_nested_multipart);
+    RUN(bodystructure_sections_are_bounded);
+    RUN(no_stale_parts);
+    RUN(body_streams_always_end);
+    RUN(body_sections_are_streamed);
+    RUN(fetch_errors);
     RUN(errors_are_reported_and_skipped);
     RUN(brackets_only_in_body_sections);
     RUN(long_codes_are_marked_cut);
