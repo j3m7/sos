@@ -63,7 +63,9 @@ record_header_t (16 B)                       payload
      hold newer lengths): `newest = -1`, so the save overwrites slot 0, which holds a newer
      record.
    - **One slot still holds a record it can read**: it loads that one, older and missing the
-     changes made since, and overwrites the *other* slot, which is the newer record. The `config-downgrade` backup routine for dev-1 exists because of
+     changes made since, and overwrites the *other* slot, which is the newer record.
+
+   The `config-downgrade` backup routine for dev-1 exists because of
    this. Today one board runs SOS, but dev-1 is often flashed with branches based on an older
    main, so this happens regularly.
 7. **One bad field invalidates the whole record.** `contents_valid()` is all-or-nothing
@@ -307,7 +309,8 @@ and from then on downgrades are guarded (§3.3). Until all branches flashed to d
 
 - **D1 Option:** C in stages (recommended), A only, B, or D.
 - **D2 Removing dead fields:** may stage 3 drop `ssh_user` and fold `wifi_ssid`/`wifi_password`
-  into the networks list? Recommended: yes. Only firmware from before #65 uses `ssh_user`, and it can't read newer records anyway.
+  into the networks list? Recommended: yes. Only firmware from before #65 uses `ssh_user`, and
+  it can't read newer records anyway.
 - **D3 When a migrated record is saved:** at boot right after loading (as plain→sealed does
   today), or at the next config change. Recommended: at boot. §3.4 already keeps the pre-migration
   record in the other slot, so saving at once costs no rollback.
