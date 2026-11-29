@@ -124,7 +124,8 @@
 static bool require_admin(shell_t *sh) {
     if (sh->io->admin)
         return true;
-    shell_printf(sh, "configuration can only be changed on the serial console\n");
+    shell_eprintf(sh, "configuration can only be changed on the serial console\n");
+    shell_job_failed(sh);
     return false;
 }
 
@@ -132,10 +133,10 @@ static void save(shell_t *sh) {
     if (settings_save())
         return;
     if (settings_save_refused())
-        shell_printf(sh, SETTINGS_REFUSED_FMT "the change holds only until a reboot\n",
-                     settings_save_refused());
+        shell_eprintf(sh, SETTINGS_REFUSED_FMT "the change holds only until a reboot\n",
+                      settings_save_refused());
     else
-        shell_printf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
+        shell_eprintf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
 }
 
 bool shell_require_admin(shell_t *sh) {

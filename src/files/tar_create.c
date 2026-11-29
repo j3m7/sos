@@ -122,8 +122,8 @@ static void say(shell_t *sh, tarc_t *j, const char *name, const char *why) {
                      why ? why : "");
     if (w > 0)
         len += (size_t)w < sizeof(j->line) - len ? (size_t)w : sizeof(j->line) - len - 1;
-    if (why)
-        shell_ewrite(sh, j->line, len);     // a message: never into a pipe or a > file
+    if (why || j->to_out)                   // a message, or -v's names when the output is the
+        shell_ewrite(sh, j->line, len);     // archive (as GNU tar): never into the stream
     else
         shell_write(sh, j->line, len);
 }
