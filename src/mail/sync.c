@@ -12,8 +12,8 @@
 #include "mail/maildir.h"
 
 typedef enum {
-    PH_DIRS, PH_CLEAN, PH_LOAD, PH_EXAMINE, PH_EXAMINE_WAIT, PH_RESET, PH_LIST, PH_LIST_WAIT,
-    PH_PRUNE, PH_DOWNLOAD, PH_DL_WAIT, PH_SAVE, PH_DONE, PH_FAILED,
+    PH_DIRS, PH_CLEAN, PH_LOAD, PH_EXAMINE, PH_EXAMINE_WAIT, PH_LIST, PH_LIST_WAIT,
+    PH_PRUNE, PH_DOWNLOAD, PH_DL_WAIT, PH_RECONCILE, PH_SAVE, PH_DONE, PH_FAILED,
 } phase_t;
 
 typedef struct {
@@ -32,6 +32,7 @@ struct mail_sync {
     mail_fstate_t st;
     uint32_t uidvalidity, uidnext;
     bool got_exists;
+    uint32_t examined;                  // EXISTS as EXAMINE gave it
     uint32_t from, list_n;              // the listed range: sequence numbers from .. from+n-1
     listed_t *list;                     // by sequence number - from; then compacted by UID
     uint32_t i;                         // the phase's position (records, list)
@@ -145,6 +146,12 @@ static void on_status(void *ctx, const char *tag, imap_status_t st, const char *
 
 static void on_number(void *ctx, uint32_t n, const char *what) {
     mail_sync_t *y = ctx;
+    // An EXPUNGE, or a smaller EXISTS, while the listing is out shifts the sequence numbers it
+    // is read by: a message may be missed and look gone (RFC 3501 §7.4.1 forbids it, but a
+    // server may). That listing deletes nothing.
+    if (y->phase == PH_LIST_WAIT &&
+        (!strcmp(what, "EXPUNGE") || (!strcmp(what, "EXISTS") && n < y->examined)))
+        y->stats.unreliable = true;
     if (!strcmp(what, "EXISTS")) {
         y->stats.exists = n;
         y->got_exists = true;
@@ -382,26 +389,14 @@ static void examined(mail_sync_t *y) {
         fail(y, "the server didn't say how many messages the folder has (EXISTS)", NULL);
         return;
     }
+    y->examined = y->stats.exists;
     if (y->st.uidvalidity && y->st.uidvalidity != y->uidvalidity && y->st.n) {
-        y->stats.reset = true;              // the old UIDs mean nothing any more
-        y->i = y->st.n;
-        y->phase = PH_RESET;
-        return;
+        // The old UIDs mean nothing any more: the records go now (saved before any download);
+        // their files go in the reconcile pass, as names no record has.
+        y->stats.reset = true;
+        y->st.n = 0;
+        y->since_save++;
     }
-    y->st.uidvalidity = y->uidvalidity;
-    y->phase = PH_LIST;
-}
-
-// One old file per step, newest first, after a UIDVALIDITY change.
-static void step_reset(mail_sync_t *y) {
-    char p[MAIL_SYNC_PATH_MAX];
-    if (y->i > 0) {
-        mail_rec_t *r = &y->st.r[--y->i];
-        if ((r->state & MAIL_REC_STORED) && msg_path(y, p, "/cur/", r->uid, r->name_flags))
-            f_unlink(p);
-        return;
-    }
-    y->st.n = 0;
     y->st.uidvalidity = y->uidvalidity;
     y->phase = PH_LIST;
 }
@@ -441,7 +436,9 @@ static void listed(mail_sync_t *y) {
     y->list_n = k;
     y->stats.listed = k;
     y->i = y->st.n;
-    y->phase = PH_PRUNE;
+    y->phase = y->stats.unreliable ? PH_DOWNLOAD : PH_PRUNE;
+    if (y->stats.unreliable)
+        y->i = y->list_n;
 }
 
 static listed_t *find_listed(mail_sync_t *y, uint32_t uid) {
@@ -456,9 +453,10 @@ static listed_t *find_listed(mail_sync_t *y, uint32_t uid) {
     return lo < y->list_n && y->list[lo].uid == uid ? &y->list[lo] : NULL;
 }
 
-// One record per step, from the newest: kept (flags updated) or deleted with its file.
+// The records only: kept (flags updated) or removed. Their files are deleted later, by the
+// reconcile pass, after the state without them has been saved: a cut anywhere leaves at most a
+// file no record names (the next complete sync deletes it), never a record without its file.
 static void step_prune(mail_sync_t *y) {
-    char p[MAIL_SYNC_PATH_MAX];
     while (y->i > 0) {
         mail_rec_t *r = &y->st.r[--y->i];
         listed_t *l = find_listed(y, r->uid);
@@ -466,15 +464,75 @@ static void step_prune(mail_sync_t *y) {
             r->flags = l->flags;
             continue;
         }
-        if ((r->state & MAIL_REC_STORED) && msg_path(y, p, "/cur/", r->uid, r->name_flags))
-            f_unlink(p);
         mail_fstate_remove(&y->st, r->uid);
         y->stats.removed++;
         y->since_save++;
-        return;                             // one unlink per step
     }
     y->i = y->list_n;
+    if (y->since_save) {                    // removed records (or a reset): saved first
+        y->phase = PH_SAVE;
+        y->save_then_done = false;
+        return;
+    }
     y->phase = PH_DOWNLOAD;
+}
+
+// After a complete download pass: one entry of cur/ per step. A file whose name is ours (it
+// parses) is
+//   - deleted when no record has its UID, or its UIDVALIDITY is an old one;
+//   - kept when it is exactly its record's file;
+//   - with another name (other flags): deleted when the record's own file is there too (a
+//     message downloaded again after a lost state), else adopted: the record takes the name's
+//     flags. A Maildir client renames to change flags (phase 2d will, and anyone over SFTP can),
+//     so a file renamed before its state was saved is the only copy and must stay.
+// Other names are left alone (someone's own files). Ctrl-C ends the pass at once.
+static void step_reconcile(mail_sync_t *y) {
+    char p[MAIL_SYNC_PATH_MAX];
+    if (y->stop) {
+        if (y->d_open) {
+            f_closedir(&y->d);
+            y->d_open = false;
+        }
+        stop_now(y, "stopped");
+        return;
+    }
+    if (!y->d_open) {
+        if (!path(p, y->o.maildir, "/cur", NULL) || f_opendir(&y->d, p) != FR_OK) {
+            y->phase = PH_SAVE;             // nothing to reconcile with: done
+            y->save_then_done = true;
+            return;
+        }
+        y->d_open = true;
+        return;
+    }
+    FILINFO fi;
+    if (f_readdir(&y->d, &fi) == FR_OK && fi.fname[0]) {
+        uint32_t uid, uv;
+        if ((fi.fattrib & AM_DIR) || !mail_maildir_parse(fi.fname, &uid, &uv))
+            return;
+        mail_rec_t *r = mail_fstate_find(&y->st, uid);
+        char own[MAIL_FILE_NAME_MAX + 1];
+        bool ours = r && uv == y->st.uidvalidity &&
+                    mail_maildir_name(uid, uv, r->name_flags, own, sizeof(own));
+        if (ours && !strcmp(own, fi.fname))
+            return;                         // its record's file
+        if (ours) {
+            FILINFO other;
+            if (!path(p, y->o.maildir, "/cur/", own) || f_stat(p, &other) != FR_OK) {
+                r->name_flags = (uint8_t)(mail_maildir_flags(fi.fname) & 0x1f);
+                y->stats.adopted++;         // renamed (flags changed) before a save: kept
+                y->since_save++;
+                return;
+            }
+        }
+        if (path(p, y->o.maildir, "/cur/", fi.fname) && f_unlink(p) == FR_OK)
+            y->stats.cleaned++;
+        return;
+    }
+    f_closedir(&y->d);
+    y->d_open = false;
+    y->phase = PH_SAVE;
+    y->save_then_done = true;
 }
 
 static void step_download(mail_sync_t *y, uint32_t now_ms) {
@@ -489,7 +547,9 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
     while (y->i > 0 && mail_fstate_find(&y->st, y->list[y->i - 1].uid))
         y->i--;                             // already here
     if (y->i == 0) {
-        y->phase = PH_SAVE;
+        // All downloaded: cur/ to its records, unless this listing can't be trusted to say
+        // what's gone (then nothing is deleted this time).
+        y->phase = y->stats.unreliable ? PH_SAVE : PH_RECONCILE;
         y->save_then_done = true;
         return;
     }
@@ -628,12 +688,12 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
         break;
     case PH_EXAMINE: step_examine(y, now_ms); break;
     case PH_EXAMINE_WAIT: examined(y); break;
-    case PH_RESET: step_reset(y); break;
     case PH_LIST: step_list(y, now_ms); break;
     case PH_LIST_WAIT: listed(y); break;
     case PH_PRUNE: step_prune(y); break;
     case PH_DOWNLOAD: step_download(y, now_ms); break;
     case PH_DL_WAIT: downloaded(y); break;
+    case PH_RECONCILE: step_reconcile(y); break;
     case PH_SAVE:
         if (save_state(y)) {
             y->phase = y->save_then_done ? PH_DONE : PH_DOWNLOAD;
@@ -656,7 +716,7 @@ bool mail_sync_save_now(mail_sync_t *y) {
         f_unlink(y->dl_tmp);
     }
     // The state is worth writing once the folder has been opened and its UIDVALIDITY checked.
-    bool valid = y->phase >= PH_LIST && y->phase <= PH_SAVE && y->phase != PH_RESET;
+    bool valid = y->phase >= PH_LIST && y->phase <= PH_SAVE;
     if (!valid)
         return false;
     y->stats.stopped = true;

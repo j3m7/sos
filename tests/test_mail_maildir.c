@@ -47,7 +47,10 @@ TEST(parse) {
     for (unsigned f = 0; f < 32; f++) {                                 // every name round-trips
         mail_maildir_name(77, 88, f, out, sizeof(out));
         CHECK(mail_maildir_parse(out, &uid, &uv) && uid == 77 && uv == 88);
+        CHECK_EQ(mail_maildir_flags(out), f);
     }
+    CHECK_EQ(mail_maildir_flags("1.1.sos;2,SF"), 0);                    // not a name of ours
+    CHECK_EQ(mail_maildir_flags("notes.txt"), 0);
 }
 
 int main(void) {
