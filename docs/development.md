@@ -502,7 +502,11 @@ and on a window reopened past what was delivered. The target also checks that th
 to rest with nothing arriving, and that once every client hangs up and the timeouts pass, every
 slot and pcb is given back. Its start states skip the key exchange (`keyed`: user auth in the
 clear) or the login (`logged in`), as the `sftp` target does. `SSHD_TCP_LOG=1` prints
-`server.c`'s log lines, to see what an input reaches. `ssh_server.c` still copies `server.c`'s
+`server.c`'s log lines, to see what an input reaches. Its `seed-rec-*` seeds are OpenSSH
+sessions recorded through `server.c` and the fake lwIP (`tests/fuzz/record-sshd.sh`, the
+`sshd_tcp_record` tool), so the fresh state gets past the key exchange too. Each is named by how
+far it gets (`none`, `login` or `sftp`), and ctest's `sshd_tcp_seeds` checks they still do;
+record them again when it fails. `ssh_server.c` still copies `server.c`'s
 SFTP and shell loops for `ssh` and `sftp`; moving them onto `server.c` is the design's phase 3.
 
 ```sh

@@ -271,3 +271,17 @@ Phase 1 is `tests/fuzz/fake_lwip.c`, `tests/fuzz/fuzz_sshd_tcp.c`, the headers i
 - `memcard.c` leaves out its `time_us_64()` when built with `MEMCARD_NO_TIME`, since the fake
   keeps the clock.
 
+## 10. As built (phase 2)
+
+The recorder is `fuzz_sshd_tcp.c` built with `SSHD_TCP_RECORD` (the `sshd_tcp_record` tool),
+driven by `tests/fuzz/record-sshd.sh`, not a mode of phase 3's `ssh_record`. It writes every
+event (the client's bytes, the service passes and ACKs that sent the replies back, FIN) and runs
+it through the same `run_event()` the target uses, so a replay is the recording. Seeds are
+`seed-rec-none|login|sftp-<name>`, and `sshd_tcp_record --check` (ctest `sshd_tcp_seeds`)
+checks each still gets that far. A session counts as logged in once `server.c` has counted the
+login, even if the application ends it in the same pass.
+
+Recordings stay under `just fuzz`'s `-max_len` (8400 bytes), so there is no rekey session: its
+second key exchange makes it 13 KB, and the `ssh` target covers rekeys. With these seeds the
+target starts at coverage 1216 and passes phase 1's 20-minute figure (1287) within 3 minutes.
+
