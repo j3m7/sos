@@ -310,6 +310,7 @@ set(SOS_SOURCES
     src/core/consoleonly_board.c
     src/shell/shell.c
     src/shell/keys.c
+    src/shell/lineedit.c
     src/shell/shell_core.c
     src/shell/pipe.c
     src/shell/words.c

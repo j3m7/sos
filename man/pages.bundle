@@ -919,6 +919,25 @@ DESCRIPTION
     running job (ls, cat, cp, a Lua script). Ctrl-D on an empty line logs out.
     Commands typed while a job runs are kept and run after it.
 
+    Editing the line (as in bash), on the console and over SSH with a terminal:
+      Left/Right, Ctrl-B/Ctrl-F      a character back or forward
+      Alt-B/Alt-F, Ctrl-Left/Right   a word back or forward
+      Home/End, Ctrl-A/Ctrl-E        start or end of the line
+      Backspace                      delete the character before the cursor
+      Delete, Ctrl-D                 delete the character under the cursor
+                                     (Ctrl-D on an empty line still logs out)
+      Ctrl-W                         delete back to the previous space
+      Alt-Backspace, Alt-D           delete the word before or after the cursor
+      Ctrl-U, Ctrl-K                 delete to the start or the end of the line
+      Ctrl-Y                         put back what the last delete above took
+    Typing inserts at the cursor, and Enter runs the whole line wherever the
+    cursor is. Ctrl-W stops only at spaces, so a path goes whole; the Alt keys
+    also stop at '/' and '.'. A line longer than the terminal wraps across rows.
+    At password prompts only typing and Backspace work, and nothing typed
+    there is kept for Ctrl-Y. Without a terminal (ssh -T, scripts) the line
+    takes typing, Backspace and Tab only, as before. The text for Ctrl-Y is
+    forgotten at logout and when the session ends.
+
     Tab completes the command name and the subcommand words after it ('time s'
     Tab Tab lists 'sync server'; 'wifi st' Tab gives 'wifi stats '). When the
     matches agree no further the terminal beeps, and a second Tab lists them;

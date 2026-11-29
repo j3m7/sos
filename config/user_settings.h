@@ -98,6 +98,11 @@ extern "C"
 #define WOLFSSH_KEYGEN
 /* Accept pty-req so interactive `ssh host` works; there is no POSIX tty to apply modes to. */
 #define WOLFSSH_TERM
+/* window-change is handled only with WOLFSSH_SHELL as well (internal.c): the shell's line editing
+   redraws a wrapped line at the new width (src/ssh/pico-sshd term_resize_cb, #355). In the library
+   it adds nothing else: every other use is "WOLFSSH_TERM || WOLFSSH_SHELL". A window-change on a
+   channel without a pty is refused. */
+#define WOLFSSH_SHELL
 #define NO_TERMIOS
 /* SFTP on the SD card. wolfsftp.c is compiled through src/ssh/sftp_wolf.c, which replaces the FatFs
  * port's file functions (open/pread/pwrite/close) with SOS ones (src/ssh/sftp_fs.c): the port's

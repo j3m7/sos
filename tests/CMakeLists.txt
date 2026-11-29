@@ -1,7 +1,7 @@
 # Host-side unit tests. A separate project from the firmware: built with the host compiler,
 # not the Pico SDK toolchain.
 #
-#   cmake -S tests -B build-tests && cmake --build build-tests && ctest --test-dir build-tests
+#   just test   (Ninja, ctest -j; docs/building.md "Unit tests")
 
 cmake_minimum_required(VERSION 3.13)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ccache.cmake)   # before project()
@@ -37,7 +37,7 @@ target_include_directories(test_ringbuffer PRIVATE ${SOS_ROOT}/src/ssh/pico-sshd
 add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test).
-add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/shell_core.c
+add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
@@ -75,7 +75,7 @@ add_test(NAME pipe COMMAND test_pipe)
 # src/shell/login.c: the console's lock (password prompt, delays, the gate), with the real
 # shell_core.c.
 add_executable(test_login test_login.c stub_version.c ${SOS_ROOT}/src/shell/login.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_login PRIVATE ${SOS_ROOT}/src)
 add_test(NAME login COMMAND test_login)
@@ -104,6 +104,16 @@ add_test(NAME failcount COMMAND test_failcount)
 add_executable(test_keys test_keys.c ${SOS_ROOT}/src/shell/keys.c)
 target_include_directories(test_keys PRIVATE ${SOS_ROOT}/src)
 add_test(NAME keys COMMAND test_keys)
+
+# src/shell/lineedit.c: the shell's input line as an edit buffer (docs/design/line-editing.md).
+add_executable(test_lineedit test_lineedit.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_lineedit PRIVATE ${SOS_ROOT}/src)
+add_test(NAME lineedit COMMAND test_lineedit)
+add_executable(test_lineedit_render test_lineedit_render.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_lineedit_render PRIVATE ${SOS_ROOT}/src)
+add_test(NAME lineedit_render COMMAND test_lineedit_render)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -333,7 +343,7 @@ add_test(NAME http_msg COMMAND test_http_msg)
 
 # src/chat/chat.c: wall, chat and who between shells (with the real shell_core.c and termtext.c).
 add_executable(test_chat test_chat.c stub_version.c ${SOS_ROOT}/src/chat/chat.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_chat PRIVATE ${SOS_ROOT}/src)
 add_test(NAME chat COMMAND test_chat)
@@ -341,7 +351,7 @@ add_test(NAME chat COMMAND test_chat)
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
 add_executable(test_ssh_detach test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/ssh/detach.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_ssh_detach PRIVATE ${SOS_ROOT}/src)
@@ -666,7 +676,15 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # Thousands of full checks of a 130000-cluster image: optimized, the sanitizers still on.
     target_compile_options(test_fsck_repair PRIVATE -O2)
     target_link_libraries(test_fsck_repair PRIVATE fatfs_host)
-    add_test(NAME fsck_repair COMMAND test_fsck_repair)
+    # Split three ways for `ctest -j` (tests/test.h): the two random-damage runs take most of
+    # the time. Each part ends with steps_within_budget, which checks the repairs it ran.
+    add_test(NAME fsck_repair_random COMMAND test_fsck_repair random_damage steps_within_budget)
+    add_test(NAME fsck_repair_exfat_random
+        COMMAND test_fsck_repair exfat_random_damage steps_within_budget)
+    add_test(NAME fsck_repair COMMAND test_fsck_repair --except random_damage exfat_random_damage)
+    # Started first on a first run (later runs use ctest's own timings).
+    set_tests_properties(fsck_repair_random fsck_repair_exfat_random fsck_repair fsck tzrule
+        PROPERTIES COST 100)
 
     # src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
     # resolves it to "/") changes nothing, on FAT32 or exFAT (#296). FatFs's own headers come
@@ -812,6 +830,8 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
+sos_fuzz(lineedit ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
+sos_fuzz(lineedit_render ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
 sos_fuzz(tzrule ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(tzbundle ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/time/timeconv.c)

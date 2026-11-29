@@ -9,6 +9,7 @@
 
 #include "core/log.h"
 #include "shell/keys.h"
+#include "shell/lineedit.h"
 #include "shell/pipe.h"
 #include "shell/termtext.h"
 
@@ -30,6 +31,11 @@ typedef struct {
     bool admin;                                         // may change the configuration
     // Bytes write() can take now without waiting; NULL if it never waits for long.
     int (*write_space)(void *ctx);
+    // The terminal's width in columns, for line editing (docs/design/line-editing.md §3): > 0
+    // the width, 0 a terminal of unknown width (80 is assumed), -1 not a terminal (an SSH
+    // session without a pty: no cursor editing). NULL: the console, whose width the shell asks
+    // the terminal for itself, once, when a line nears 80 columns.
+    int (*columns)(void *ctx);
 } shell_io_t;
 
 typedef struct shell shell_t;
@@ -118,8 +124,21 @@ typedef void (*shell_key_fn)(shell_t *sh, int key, void *arg);
 struct shell {
     const shell_io_t *io;
     void *ctx;
+    // The line being typed, with its cursor and kill buffer (shell/lineedit.h); `line` holds it,
+    // NUL-terminated, once entered, for the command or the question's answer.
+    lineedit_t le;
     char line[SHELL_LINE_MAX + 1];
-    size_t line_len;
+    unsigned char pend[4];      // a UTF-8 character still arriving, byte by byte
+    unsigned char pend_len;
+    // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
+    // "before". Rows count from the prompt's first row; drawn with this width and prompt.
+    char shown[SHELL_LINE_MAX];
+    size_t shown_len, shown_cursor;
+    unsigned shown_row, shown_width, prompt_cols;
+    // The console's width (io->columns NULL): asked once, when a line nears 80 columns (§3).
+    unsigned char width_query;  // 0 not asked, 1 asked (waiting), 2 answered or given up
+    unsigned char width_passes; // passes waited for the answer
+    unsigned console_cols;      // 0: not known (80 assumed)
     bool last_was_cr;
     keys_t keys;                // escape sequence state (arrow keys etc.), see keys.h
     // Pending question (shell_ask): the next line goes to `answer` instead of a command.

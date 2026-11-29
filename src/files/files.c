@@ -231,10 +231,13 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
         FILINFO fi;
         FRESULT fr = f_readdir(&j->dir, &fi);
         if (fr != FR_OK || !fi.fname[0]) {
-            if (fr != FR_OK)
-                shell_printf(sh, "ls: %s\n", files_error(fr));
-            shell_printf(sh, "%u files, %u directories, %llu bytes\n", j->files, j->dirs,
-                         (unsigned long long)j->bytes);
+            if (fr != FR_OK) {                      // a cut listing has no summary
+                shell_eprintf(sh, "ls: %s\n", files_error(fr));
+                shell_job_failed(sh);
+            } else {
+                shell_printf(sh, "%u files, %u directories, %llu bytes\n", j->files, j->dirs,
+                             (unsigned long long)j->bytes);
+            }
             finished = true;
             break;
         }
@@ -268,20 +271,23 @@ static void cmd_ls(shell_t *sh, const char *arg) {
     if (!is_dir(path)) {
         FILINFO fi;
         FRESULT fr = f_stat(path, &fi);
-        if (fr != FR_OK)
-            shell_printf(sh, "ls: %s: %s\n", arg, files_error(fr));
-        else
+        if (fr != FR_OK) {
+            shell_eprintf(sh, "ls: %s: %s\n", arg, files_error(fr));
+            shell_job_failed(sh);
+        } else
             shell_printf(sh, "%12llu  %s\n", (unsigned long long)fi.fsize, printable(fi.fname));
         return;
     }
     ls_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        shell_printf(sh, "ls: out of memory\n");
+        shell_eprintf(sh, "ls: out of memory\n");
+        shell_job_failed(sh);
         return;
     }
     FRESULT fr = f_opendir(&j->dir, path);
     if (fr != FR_OK) {
-        shell_printf(sh, "ls: %s\n", files_error(fr));
+        shell_eprintf(sh, "ls: %s\n", files_error(fr));
+        shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
     }
@@ -295,12 +301,14 @@ static void cmd_cd(shell_t *sh, const char *arg) {
     if (!resolve(sh, arg ? arg : "/", path))
         return;
     if (strlen(path) >= sizeof(sh->cwd)) {
-        shell_printf(sh, "cd: path too long (%u characters at most)\n",
+        shell_eprintf(sh, "cd: path too long (%u characters at most)\n",
                      (unsigned)sizeof(sh->cwd) - 1);
+        shell_job_failed(sh);
         return;
     }
     if (!is_dir(path)) {
-        shell_printf(sh, "cd: %s: no such directory\n", arg);
+        shell_eprintf(sh, "cd: %s: no such directory\n", arg);
+        shell_job_failed(sh);
         return;
     }
     strcpy(sh->cwd, path);
@@ -311,8 +319,10 @@ static void cmd_mkdir(shell_t *sh, const char *arg) {
     if (!resolve(sh, arg, path) || !may_write(sh, "mkdir", path))
         return;
     FRESULT fr = f_mkdir(path);
-    if (fr != FR_OK)
-        shell_printf(sh, "mkdir: %s: %s\n", arg, files_error(fr));
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "mkdir: %s: %s\n", arg, files_error(fr));
+        shell_job_failed(sh);
+    }
 }
 
 static void cmd_rm(shell_t *sh, const char *arg) {
@@ -322,14 +332,17 @@ static void cmd_rm(shell_t *sh, const char *arg) {
     size_t len = strlen(path);
     if (!strcmp(path, "/") ||
         (!strncmp(sh->cwd, path, len) && (sh->cwd[len] == '\0' || sh->cwd[len] == '/'))) {
-        shell_printf(sh, "rm: %s: is the current directory or above it\n", arg);
+        shell_eprintf(sh, "rm: %s: is the current directory or above it\n", arg);
+        shell_job_failed(sh);
         return;
     }
     if (!may_write(sh, "rm", path))
         return;
     FRESULT fr = f_unlink(path);
-    if (fr != FR_OK)
-        shell_printf(sh, "rm: %s: %s\n", arg, files_error(fr));
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "rm: %s: %s\n", arg, files_error(fr));
+        shell_job_failed(sh);
+    }
 }
 
 static void cmd_mv(shell_t *sh, int argc, char **argv) {
@@ -341,8 +354,10 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
         !may_write(sh, "mv", src) || !may_write(sh, "mv", dst))
         return;
     FRESULT fr = f_rename(src, dst);
-    if (fr != FR_OK)
-        shell_printf(sh, "mv: %s\n", files_error(fr));
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "mv: %s\n", files_error(fr));
+        shell_job_failed(sh);
+    }
 }
 
 // echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
@@ -363,7 +378,7 @@ bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size) {
     if (!resolve(sh, name, abs) || !may_write(sh, "tee", abs))
         return false;
     if (strlen(abs) >= size) {
-        shell_printf(sh, "path too long\n");
+        shell_eprintf(sh, "path too long\n");
         return false;
     }
     strcpy(path, abs);
@@ -518,12 +533,13 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel || fr != FR_OK) {
         f_unlink(j->dst_path);                      // don't leave a partial copy
         if (!cancel)
-            shell_printf(sh, "cp: %s\n", files_error(fr));
-        shell_printf(sh, "cp: stopped after %llu of %llu bytes; partial copy removed\n",
+            shell_eprintf(sh, "cp: %s\n", files_error(fr));
+        shell_eprintf(sh, "cp: stopped after %llu of %llu bytes; partial copy removed\n",
                      (unsigned long long)j->done, (unsigned long long)j->size);
+        shell_job_failed(sh);
     } else {
         uint64_t us = time_us_64() - j->t0;
-        shell_printf(sh, "copied %llu bytes in %llu ms (%llu KB/s)\n", (unsigned long long)j->done,
+        shell_eprintf(sh, "copied %llu bytes in %llu ms (%llu KB/s)\n", (unsigned long long)j->done,
                      (unsigned long long)(us / 1000),
                      (unsigned long long)(us ? j->done * 1000000 / 1024 / us : 0));
     }
@@ -537,7 +553,8 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     const char *a = argv[1], *b = argv[2];
     cp_job_t *j = heap_alloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        shell_printf(sh, "cp: out of memory\n");
+        shell_eprintf(sh, "cp: out of memory\n");
+        shell_job_failed(sh);
         return;
     }
     if (!resolve(sh, a, src) || !resolve(sh, b, j->dst_path) || !into_dir(sh, src, j->dst_path))
@@ -545,17 +562,20 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     if (!may_write(sh, "cp", j->dst_path))
         goto fail;
     if (!strcmp(src, j->dst_path)) {
-        shell_printf(sh, "cp: source and destination are the same\n");
+        shell_eprintf(sh, "cp: source and destination are the same\n");
+        shell_job_failed(sh);
         goto fail;
     }
     FRESULT fr = f_open(&j->src, src, FA_READ);
     if (fr != FR_OK) {
-        shell_printf(sh, "cp: %s: %s\n", a, files_error(fr));
+        shell_eprintf(sh, "cp: %s: %s\n", a, files_error(fr));
+        shell_job_failed(sh);
         goto fail;
     }
     fr = f_open(&j->dst, j->dst_path, FA_WRITE | FA_CREATE_ALWAYS);
     if (fr != FR_OK) {
-        shell_printf(sh, "cp: %s: %s\n", b, files_error(fr));
+        shell_eprintf(sh, "cp: %s: %s\n", b, files_error(fr));
+        shell_job_failed(sh);
         f_close(&j->src);
         goto fail;
     }

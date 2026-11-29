@@ -763,7 +763,7 @@ void lua_host_poll(bool main_loop) {
         lua_out.tail = lua_out.head;
         shell_hide_input(sh);
         shell_cancel_question(sh);
-        shell_printf(sh, "lua: the prompt was stopped ('lua stop')\n");
+        shell_eprintf(sh, "lua: the prompt was stopped ('lua stop')\n");
         shell_show_input(sh);
         finish();
         return;
@@ -812,8 +812,10 @@ static bool lua_step(shell_t *sh, void *arg, bool cancel) {
     drain(sh);
     if (lua_job.state != LJ_DONE || lua_out.head != lua_out.tail)
         return true;
-    if (!lua_job.ok)
-        shell_printf(sh, "lua: %s\n", lua_job.error);
+    if (!lua_job.ok) {                          // the script's error: a message, and what it
+        shell_eprintf(sh, "lua: %s\n", lua_job.error);    // printed is incomplete
+        shell_job_failed(sh);
+    }
     finish();
     return false;
 }
@@ -844,11 +846,11 @@ static bool repl_more;                          // the statement continues: ">> 
 static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     if (owner != sh || !repl || lua_job.state != LJ_RUNNING || lua_job.repl_cmd || !lua_req.data)
         return false;
-    size_t s = sh->line_len;
-    while (s > 0 && strchr(LUA_COMPLETE_CHARS, sh->line[s - 1]))
+    size_t s = sh->le.cursor;               // the name before the cursor (shell line editing)
+    while (s > 0 && strchr(LUA_COMPLETE_CHARS, sh->le.text[s - 1]))
         s--;
-    size_t n = sh->line_len - s;            // <= SHELL_LINE_MAX <= LUA_LINE_MAX
-    memcpy(lua_job.repl_line, sh->line + s, n);
+    size_t n = sh->le.cursor - s;           // <= SHELL_LINE_MAX <= LUA_LINE_MAX
+    memcpy(lua_job.repl_line, sh->le.text + s, n);
     lua_job.repl_line[n] = '\0';
     lua_job.repl_complete = true;
     __dmb();
@@ -879,8 +881,10 @@ static bool repl_ended(shell_t *sh) {
     drain(sh);
     if (lua_out.head != lua_out.tail)
         return true;
-    if (!lua_job.ok)
-        shell_printf(sh, "lua: %s\n", lua_job.error);
+    if (!lua_job.ok) {                          // the script's error: a message, and what it
+        shell_eprintf(sh, "lua: %s\n", lua_job.error);    // printed is incomplete
+        shell_job_failed(sh);
+    }
     finish();
     return false;
 }
@@ -1084,10 +1088,10 @@ static void lua_ps(shell_t *sh) {
 
 static void lua_stop(shell_t *sh) {
     if (lua_job.state == LJ_IDLE) {
-        shell_printf(sh, "no script running\n");
+        shell_eprintf(sh, "no script running\n");
         return;
     }
-    shell_printf(sh, "stopping %s\n", job_desc);
+    shell_eprintf(sh, "stopping %s\n", job_desc);
     if (repl)
         lua_job.repl_quit = true;               // the prompt: leave it, not just the line
     lua_job.cancel = true;
@@ -1098,7 +1102,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
     const char *opt = argc > 1 ? argv[1] : NULL;
     if (opt && (!strcmp(opt, "ps") || !strcmp(opt, "stop"))) {
         if (argc != 2)
-            shell_printf(sh, "usage: lua %s\n", opt);
+            shell_eprintf(sh, "usage: lua %s\n", opt);
         else if (!strcmp(opt, "ps"))
             lua_ps(sh);
         else
@@ -1113,30 +1117,34 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         // one quoted word kept as it is (`lua -e 'print("a  b")'`).
         code = words_join(argc - 1, argv + 1);
         if (!code) {
-            shell_printf(sh, "usage: lua -e <code>\n");
+            shell_eprintf(sh, "usage: lua -e <code>\n");
+            shell_job_failed(sh);
             return;
         }
     } else if (opt) {
         bg = !strcmp(opt, "-b");
         file = argv[bg ? 2 : 1];
         if (argc != (bg ? 3 : 2) || !*file) {
-            shell_printf(sh, bg ? "usage: lua -b <file>\n"
-                                : "usage: lua [<file> | -b <file> | -e <code> | ps | stop]\n");
+            shell_eprintf(sh, bg ? "usage: lua -b <file>\n"
+                                 : "usage: lua [<file> | -b <file> | -e <code> | ps | stop]\n");
+            shell_job_failed(sh);
             return;
         }
         if (!path_resolve(sh->cwd, file, path, sizeof(path))) {
-            shell_printf(sh, "lua: path too long\n");
+            shell_eprintf(sh, "lua: path too long\n");
+            shell_job_failed(sh);
             return;
         }
     }
     err = start_job(sh, code, file ? path : NULL, sh->cwd, bg);
     if (err) {
-        shell_printf(sh, "lua: %s\n", err);
+        shell_eprintf(sh, "lua: %s\n", err);
+        shell_job_failed(sh);
         return;
     }
     if (bg) {
-        shell_printf(sh, "%s runs in the background; output goes to the log ('dmesg'). "
-                     "'lua ps', 'lua stop'.\n", job_desc);
+        shell_eprintf(sh, "%s runs in the background; output goes to the log ('dmesg'). "
+                      "'lua ps', 'lua stop'.\n", job_desc);
         return;
     }
     if (lua_job.repl) {

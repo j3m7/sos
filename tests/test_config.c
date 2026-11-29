@@ -2876,6 +2876,27 @@ TEST(tlv_newer_record_not_taken_exactly_is_kept) {
     }
 }
 
+// An absent field is the default, not a repair (Reviewer, #366): a newer record that leaves a
+// field out (here the retired SSH user name, tag 4) loads, with nothing reported repaired. (In
+// stage 2 the user name's load-time default applied after the record was taken; stage 3 has no
+// user name.)
+TEST(tlv_newer_record_missing_a_field_loads) {
+    static tlv_buf_t t;
+    t.n = 0;
+    tlv_str(&t, 1, "HomeNet");
+    tlv_str(&t, 2, "correct horse");
+    tlv_str(&t, 3, "pico");                         // no tag 4
+    blank_flash();
+    put_tlv(&store, 0, t.b, t.n, 13, 11, 1);
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_PLAIN);
+    sos_config_t c;
+    unsigned repaired = 99;
+    CHECK(config_load_repaired(&store, &c, NULL, &repaired));
+    CHECK_EQ(repaired, 0);                          // schema 12: no user name to default
+    CHECK(!strcmp(c.wifi[0].ssid, "HomeNet"));
+    CHECK_EQ(c.carry_schema, 13);
+}
+
 // The console verifier's three fields come together or not at all: a record where they don't
 // agree is refused (kept, if it is a newer firmware's), never repaired into an unlocked or a
 // locked-out console. A save of such a configuration is refused too.
@@ -3224,6 +3245,7 @@ TEST_MAIN(
     RUN(tlv_carry_overflow);
     RUN(tlv_newer_record_not_taken_exactly_is_kept);
     RUN(tlv_verifier_fields_come_together);
+    RUN(tlv_newer_record_missing_a_field_loads);
     RUN(retired_ssh_user_is_ignored);
     RUN(schema10_record_upgrades);
     RUN(save_refuses_out_of_range_contents);
