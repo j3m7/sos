@@ -13,7 +13,7 @@ does not change.
 There is no detach key and no `detach` command. Closing the terminal, losing Wi-Fi or typing
 ssh's `~.` is how you detach.
 
-Status (2026-11-28): phase 1 is PR #301; phase 2 is being built. Where phase 2's code differs
+Status (2026-11-28): phase 1 is PR #301; phases 2 and 3 are being built. Where phase 2's code differs
 from this note, the code and its header comments (src/ssh/detach.h, src/ssh/sshd.h) are the
 reference, and §12 lists the differences.
 
@@ -349,4 +349,15 @@ shows the new length on attach.
   `shell_poll()` has returned, checking again what it names.
 - **Chat.** `chat_unregister()` also drops the chat prompt when the shell is at it, so being in
   the room alone doesn't make a shell worth keeping.
+
+## 13. As built (phase 3)
+
+- The synthetic key is `KEY_ATTACHED`, given through a new `shell_raw_key()`. The fsterm call
+  is `fsterm_attached(sh, t, scr, key)`, a key filter like `fsterm_size_key()`, rather than
+  §6's `fsterm_reattach()`: the editor and the pager call it first in their key functions.
+- `screen_new_terminal()` drops the rest of a row cut short (the new terminal never saw its
+  start) and invalidates, so the first frame clears the screen. No frame is drawn before the new
+  terminal answers the size query, or before half a second has passed.
+- A take-over of a full-screen program first sends the old terminal back to its own screen
+  (`ESC[?1049l`, cursor shown, autowrap on), then the "taken over" line.
 

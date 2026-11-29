@@ -11,8 +11,9 @@ DESCRIPTION
     type ssh's '~.') while its shell has a command running, commands typed
     ahead or an open question, the shell is kept instead of ended: the
     command goes on, and the newest 4 KB of its output is saved. Such a shell
-    is 'detached'. A shell at an idle prompt is ended, as is one in a
-    full-screen program ('edit', 'more'). At most 2 shells are kept.
+    is 'detached'. A shell at an idle prompt is ended. A full-screen program
+    ('edit', 'more') is kept too, unsaved changes included, and redraws for
+    your terminal when you attach. At most 2 shells are kept.
 
     'attach' alone lists your detached shells (d1, d2) and your other live
     sessions that are worth keeping, each with its command and its state
