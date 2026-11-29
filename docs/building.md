@@ -161,6 +161,40 @@ under 5 GB by default, dropping the oldest entries. The cache lives in `~/.cache
 `CCACHE_DIR` says otherwise: in a VM whose working folder is shared from the host (virtiofs),
 keep it on the VM's own disk, where each hit is cheaper.
 
+### Build directories
+
+When the checkout is on a shared folder (virtiofs, 9p, NFS, SMB or a FUSE mount), the build
+directories are kept on the machine's own disk:
+[`tools/build-dir.sh`](../tools/build-dir.sh) makes `build/`, `build-tests/`, `build-features/`
+and the others symlinks to `~/.cache/sos-build/<checkout>/<name>` the first time a `just` recipe,
+`tools/features.sh` or `tools/tidy.sh` needs them. Every path stays the same (`build/sos.bin`,
+`just flash`, `cmake --build build`); only the objects, the dependency files and Ninja's logs
+move. Each worktree gets its own set; `just clean-all` deletes both the symlinks and what they
+point to (a symlink it didn't make, only the link). `git worktree remove` leaves the worktree's
+set behind: `just prune-builds` deletes every set whose checkout no longer exists.
+
+`SOS_BUILD_ROOT=<dir>` puts them under `<dir>` instead, on any filesystem; `SOS_BUILD_ROOT=` (set
+but empty) builds in the checkout. A build directory that already exists, directory or symlink,
+is left alone, so an older in-tree `build/` keeps working until it is deleted. A preset not
+run through `just` (`cmake --preset offline`) builds in the checkout unless its directory is
+already a symlink: `tools/build-dir.sh build-offline` first.
+
+The directory beside them also holds a symlink back to each other top-level entry of the
+checkout (`src`, `lib`, `tests`...), so `../src` means the same files from the real build
+directory as from `build/`: that is what lets ccache share entries between worktrees
+([`cmake/ccache.cmake`](../cmake/ccache.cmake)).
+
+Measured on 2026-11-28 on the development VM, clean debug `build/`, two runs each, about 10 other
+jobs running:
+
+| Build | In the checkout (virtiofs) | Off the share |
+|---|---|---|
+| without ccache | 55 s, 64 s | 57 s, 62 s |
+| full cache | 8.1 s, 8.5 s | 5.6 s, 6.4 s |
+
+A miss costs the same either way, since reading the sources and the SDK's headers from the share
+is most of it; a hit, the usual case, is about a quarter faster.
+
 ### The board's RTC crystal
 
 `SOS_RTC_LOAD_PF` names the load capacitance of the RTC's 32.768 kHz crystal: `12.5` (the default,

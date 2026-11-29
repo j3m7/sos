@@ -10,6 +10,12 @@
 #   base_dir=<repository>  paths inside the repository are hashed relative to the build
 #                          directory, so the same file compiled in two worktrees is one entry
 #   hash_dir=false         the build directory itself isn't hashed (it is only in debug info)
+#   PWD=<build directory>  as CMake named it: when build/ is a symlink off a shared folder
+#                          (tools/build-dir.sh), ccache would otherwise measure from the real
+#                          directory and every worktree would miss (../../../../slop/sos/...).
+#                          Ninja runs every compile there; ccache uses PWD only when it is the
+#                          same directory as the real one, and keeps ../src only if it resolves
+#                          to the same file from there (tools/build-dir.sh links src/ etc. back).
 # A hit gives the same object code and replays the compiler's warnings, so the warning checks
 # (`just features`, cmake/warnings.cmake) see them on every build.
 #
@@ -31,7 +37,8 @@ if (SOS_CCACHE AND NOT CMAKE_C_COMPILER_LAUNCHER)
         string(REGEX MATCH "version ([0-9]+\\.[0-9]+)" _ "${sos_ccache_out}")
         if (CMAKE_MATCH_1 AND CMAKE_MATCH_1 VERSION_GREATER_EQUAL 4.8)
             get_filename_component(sos_ccache_base ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
-            set(sos_ccache ${SOS_CCACHE_PROGRAM} base_dir=${sos_ccache_base} hash_dir=false)
+            set(sos_ccache env PWD=${CMAKE_BINARY_DIR}
+                ${SOS_CCACHE_PROGRAM} base_dir=${sos_ccache_base} hash_dir=false)
             foreach(lang C CXX ASM)
                 set(CMAKE_${lang}_COMPILER_LAUNCHER ${sos_ccache})
             endforeach()
