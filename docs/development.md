@@ -438,7 +438,7 @@ warns about a few things GCC doesn't.
 `tests/fuzz/` holds libFuzzer targets for the parsers of what reaches the board from outside:
 `http` (an HTTP server's response, and URLs), `nts_ke` and `nts_ntp` (a time server's replies;
 the NTP target's stand-in AEAD accepts any tag, so the encrypted fields are fuzzed too),
-`certbundle` (`/certs/roots.pem`), `config` (the configuration record in flash, which USB
+`certbundle` (`/certs/roots.pem`), `certchain` (certificates from servers and AIA downloads, and `/certs/roots.pem` as `tls roots add` rebuilds it), `config` (the configuration record in flash, which USB
 provisioning can write; the target writes a valid CRC around the fuzzed bytes), `ping` (ICMP
 replies and errors), `terminal` (key sequences and text for display), `words` (the shell's
 tokenizer: a typed line split into words, quotes removed in place), `fsck` (the card

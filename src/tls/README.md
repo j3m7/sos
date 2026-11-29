@@ -31,6 +31,11 @@ TLS_RESOLVING (DNS) → TLS_CONNECTING (TCP) → TLS_HANDSHAKE → TLS_READY →
 The timeout covers DNS, connect and handshake together. When ready, `tls_read()` and
 `tls_write()` never block.
 
+`tls_open_ex(host, port, opts, timeout_ms, use)` takes options (`tls_opts_t`): the ALPN, one extra
+trust anchor for this connection only (copied; `trust.c`), and a callback that gets the chain
+the server sent, once, from the verify callback before wolfSSL's verdict. `tls roots add` uses
+the last two (docs/design/tls-roots-add.md §4.1, §4.3).
+
 `tls_open_plain(host, port, timeout_ms, use)` is the same connection without wolfSSL: it goes from
 `TLS_CONNECTING` straight to `TLS_READY`, and `tls_read()`/`tls_write()` move the TCP payload as
 it is, with the same ring buffer and window (`tcp_recved()` only as the caller reads). With the
@@ -100,6 +105,14 @@ Each connection's context loads two sets of roots:
   certificates, into DER for wolfSSL. Comment text between PEM blocks is allowed. Any other
   PEM block (a private key, say), a malformed block, or more than 32 certificates makes the
   file invalid.
+- **`trust.c`** loads one connection's trust anchors into its own `WOLFSSL_CTX` (wolfSSL keeps
+  CAs per context): the built-in roots, the approved card file, and, through `tls_open_ex()`,
+  one extra root for that connection only. `tls_load_root()` lives here. Host tested.
+- **`certcheck.c`** (wolfSSL, host tested, fuzzed) and **`certchain.c`** (pure C, host tested,
+  fuzzed) are `tls roots add`'s building blocks (docs/design/tls-roots-add.md): what a
+  certificate says and whether one issued another (signature, dates, path length), and the new
+  `/certs/roots.pem` with one more root, read back before it's used. The command itself is
+  phase 2.
 
 ## Commands
 

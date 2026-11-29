@@ -27,8 +27,7 @@
 #include "core/log.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
-#include "tls/certstore.h"
-#include "tls/tls_roots.h"
+#include "tls/trust.h"
 
 #ifdef SOS_TLS_PROFILE
 #include <wolfssl/internal.h>           // ssl->options.connectState
@@ -76,6 +75,14 @@ struct tls_conn {
     uint64_t tcp_closed_us;         // when the server closed or the connection failed
     struct tcp_pcb *pcb;
     ssh_ringbuffer_t rx;            // TCP payload not yet taken by wolfSSL; TCP_WND bytes
+
+    // tls_open_ex()'s options: one extra trust anchor for this connection's context only (a
+    // copy, freed with it), and who gets the server's chain.
+    uint8_t *extra_root;
+    size_t extra_root_len;
+    tls_chain_fn chain_fn;
+    void *chain_arg;
+    bool chain_given;               // chain_fn has been called (once per connection)
 
     WOLFSSL_CTX *ctx;
     WOLFSSL *ssl;
@@ -517,11 +524,24 @@ static void prof_report(tls_conn_t *c, const char *outcome) {
 }
 #endif
 
+// Hand the chain the server sent to the connection's chain_fn, once: the first time verify_cb
+// runs, which is before wolfSSL decides (the leaf always reaches it: WOLFSSL_ALWAYS_VERIFY_CB).
+static void give_chain(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
+    if (!c->chain_fn || c->chain_given || !store->certs)
+        return;
+    c->chain_given = true;
+    unsigned n = store->totalCerts > 0 ? (unsigned)store->totalCerts : 0;
+    for (unsigned i = 0; i < n; i++)
+        c->chain_fn(c->chain_arg, i, n, store->certs[i].buffer, store->certs[i].length);
+}
+
 // wolfSSL calls this for every certificate that fails, and (WOLFSSL_ALWAYS_VERIFY_CB) for the
 // leaf even when it passed. The verdict is wolfSSL's, except that dates are let through while
 // the clock isn't set. The leaf, if accepted, is noted for the stats.
 static int verify_cb(int preverify, WOLFSSL_X509_STORE_CTX *store) {
     int ok = preverify;
+    if (verifying)
+        give_chain(verifying, store);
     if (!ok && (store->error == ASN_BEFORE_DATE_E || store->error == ASN_AFTER_DATE_E) &&
         !timesync_clock_set()) {
         if (verifying)
@@ -537,12 +557,6 @@ static int verify_cb(int preverify, WOLFSSL_X509_STORE_CTX *store) {
     if (!ok && verifying && store->error == ASN_NO_SIGNER_E)
         note_untrusted(verifying, store);
     return ok;
-}
-
-int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len) {
-    word32 flags = timesync_clock_set() ? WOLFSSL_LOAD_VERIFY_DEFAULT_FLAGS
-                                        : WOLFSSL_LOAD_FLAG_DATE_ERR_OKAY;
-    return wolfSSL_CTX_load_verify_buffer_ex(ctx, der, (long)len, WOLFSSL_FILETYPE_ASN1, 0, flags);
 }
 
 // --- connection steps (main loop) ------------------------------------------------------------
@@ -603,14 +617,14 @@ static bool setup_session(tls_conn_t *c) {
         fail(c, "out of memory");
         return false;
     }
-    for (unsigned i = 0; i < tls_root_count; i++) {
-        int r = tls_load_root(c->ctx, tls_roots[i].der, tls_roots[i].len);
-        if (r != WOLFSSL_SUCCESS) {
-            wolf_error(c, "loading root certificate", r);
-            return false;
-        }
+    // This connection's own context, so its CAs are its own: the built-in roots, the approved
+    // card file, and the extra root if tls_open_ex() was given one (trust.h).
+    const char *what = "loading root certificate";
+    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, &what);
+    if (r != WOLFSSL_SUCCESS) {
+        wolf_error(c, what, r);
+        return false;
     }
-    certstore_load(c->ctx);                    // approved extra roots from the SD card, if any
     wolfSSL_CTX_set_verify(c->ctx, WOLFSSL_VERIFY_PEER, verify_cb);
     wolfSSL_CTX_SetIORecv(c->ctx, io_recv);
     wolfSSL_CTX_SetIOSend(c->ctx, io_send);
@@ -690,8 +704,9 @@ static void handshake_step(tls_conn_t *c) {
 
 // --- public --------------------------------------------------------------------------------------
 
-static tls_conn_t *conn_open(const char *host, uint16_t port, const char *alpn,
+static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *o,
                              uint32_t timeout_ms, tls_use_t use, bool plain) {
+    const char *alpn = o ? o->alpn : NULL;
     size_t free_heap = heap_free();         // before this connection's own allocation
     tls_conn_t *c = heap_zalloc(HEAP_NET, sizeof(*c));
     if (!c)
@@ -707,6 +722,23 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const char *alpn,
     if (strlen(host) > TLS_HOST_MAX || (alpn && strlen(alpn) > TLS_ALPN_MAX)) {
         fail(c, "host name or ALPN too long");
         return c;
+    }
+    if (o && o->extra_root) {
+        if (!o->extra_root_len || o->extra_root_len > TLS_EXTRA_ROOT_MAX) {
+            fail(c, "extra root certificate too large");
+            return c;
+        }
+        c->extra_root = heap_alloc(HEAP_NET, o->extra_root_len);
+        if (!c->extra_root) {
+            fail(c, "out of memory");
+            return c;
+        }
+        memcpy(c->extra_root, o->extra_root, o->extra_root_len);
+        c->extra_root_len = o->extra_root_len;
+    }
+    if (o) {
+        c->chain_fn = o->chain_fn;
+        c->chain_arg = o->chain_arg;
     }
 
     cyw43_arch_lwip_begin();
@@ -743,7 +775,13 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const char *alpn,
 
 tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t timeout_ms,
                      tls_use_t use) {
-    return conn_open(host, port, alpn, timeout_ms, use, false);
+    tls_opts_t o = {.alpn = alpn};
+    return conn_open(host, port, &o, timeout_ms, use, false);
+}
+
+tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
+                        uint32_t timeout_ms, tls_use_t use) {
+    return conn_open(host, port, o, timeout_ms, use, false);
 }
 
 tls_conn_t *tls_open_plain(const char *host, uint16_t port, uint32_t timeout_ms, tls_use_t use) {
@@ -908,6 +946,7 @@ void tls_close(tls_conn_t *c) {
 
     if (c->rx.buf)
         ssh_ringbuffer_destroy(&c->rx);
+    heap_release(HEAP_NET, c->extra_root);
     heap_release(HEAP_NET, c);
 }
 

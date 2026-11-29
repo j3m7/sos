@@ -342,6 +342,9 @@ set(SOS_SOURCES_TLS
     src/tls/tls_roots.c
     src/tls/certstore.c
     src/tls/certbundle.c
+    src/tls/certchain.c
+    src/tls/certcheck.c
+    src/tls/trust.c
 )
 set(SOS_SOURCES_HTTP
     src/net/fetch.c
