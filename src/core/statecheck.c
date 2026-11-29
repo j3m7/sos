@@ -42,6 +42,12 @@ void statecheck_judge_config(const statecheck_config_t *c, health_result_t *out)
     int use = config_in_use(s);
     if (use < 0) {
         for (unsigned i = 0; i < 2; i++)
+            if (s[i].kind == CONFIG_SLOT_NEWER) {
+                result(out, HEALTH_FAIL, "%c: newer firmware's (schema %u), kept; unconfigured",
+                       slot_name(i), (unsigned)s[i].schema);
+                return;
+            }
+        for (unsigned i = 0; i < 2; i++)
             if (s[i].kind == CONFIG_SLOT_UNOPENED) {
                 result(out, HEALTH_FAIL, "sealed record in %c doesn't open; running unconfigured",
                        slot_name(i));
@@ -78,7 +84,10 @@ void statecheck_judge_config(const statecheck_config_t *c, health_result_t *out)
         return;
     }
     // In use: sealed.
-    if (damaged(other)) {
+    if (other == CONFIG_SLOT_NEWER) {
+        result(out, HEALTH_WARN, "rev %u sealed (%c); %c newer firmware's (schema %u), kept",
+               seq, slot_name(u), slot_name(o), (unsigned)s[o].schema);
+    } else if (damaged(other)) {
         result(out, HEALTH_WARN, "rev %u sealed, in use (%c); %c %s: no fallback", seq,
                slot_name(u), slot_name(o), config_slot_kind_name(other));
     } else if (other == CONFIG_SLOT_UNOPENED) {

@@ -158,9 +158,13 @@ DESCRIPTION
 
     The record is stored sealed under a key derived from the board's root
     secret, in two alternating flash sectors with a sequence number and CRC, so
-    a power cut while saving keeps the previous version. Its format only grows
-    at the end: older firmware's records still load; firmware older than a
-    record ignores it and starts empty.
+    a power cut while saving keeps the previous version. Each record says which
+    schema it follows, which firmware saved it and when ('health state-dump'
+    on test builds shows it). A record from older firmware loads and is saved
+    again in the current format at boot. A record from newer firmware is kept
+    as it is and not loaded: the board starts unconfigured, a save goes to the
+    other slot (or is refused if both hold one), and only 'config reset'
+    erases it. Firmware from before this scheme can't read the new records.
 
     'config reset' erases everything, after you type 'yes': no Wi-Fi network,
     no trusted keys (so no SSH), no console password, hostname 'sos'. It also
@@ -513,6 +517,8 @@ NAME
 
 SYNOPSIS
     gunzip [-k] [-f] <file>...
+    gunzip -c <file>...
+    <command> | gunzip [-]
 
 DESCRIPTION
     Decompresses each file: 'x.gz' gives 'x' and 'x.tgz' gives 'x.tar'
@@ -539,7 +545,25 @@ DESCRIPTION
     is synced to the card about once a second, so 'ls' shows how far it has
     got.
 
+PIPES
+    -c writes the decompressed data to gunzip's output instead of a file
+    and keeps the input, as zcat does. After a '|', with no file or with
+    '-', gunzip decompresses what the command before writes, to its
+    output:
+
+      sos> fetch https://example.org/data.csv.gz - | gunzip > /data.csv
+      sos> cat old.log.gz | gunzip | grep error
+
+    The output waits for the next command (or the terminal) to take it,
+    so a small input that decompresses to a lot only takes longer. A
+    corrupt stream says why ('gunzip: -: <error>'), and so does an input
+    that failed ('gunzip: -: input failed'); the command after gunzip is
+    then told, and a '>' file of the line says it is incomplete. Messages
+    go to the terminal, never down the pipe. Without a pipe, 'gunzip'
+    alone prints the usage.
+
 OPTIONS
+    -c    write to the output, not a file; the input is kept
     -k    keep the input file
     -f    replace an existing output file (without it, gunzip refuses:
           'already exists'). The old file is moved aside to '<name>.old'
@@ -564,6 +588,8 @@ NAME
 
 SYNOPSIS
     gzip [-k] [-f] [-1..-9] <file>...
+    gzip -c [-1..-9] <file>... > <file>
+    <command> | gzip [-1..-9] [-] > <file>
 
 DESCRIPTION
     Compresses each file: 'x' gives 'x.gz'. A name already ending in '.gz'
@@ -590,7 +616,21 @@ DESCRIPTION
     computer: about 5% for logs, up to 20% for prose and source code. To
     save the most, compress there.
 
+PIPES
+    -c writes the compressed data to gzip's output instead of a file, and
+    keeps the input. After a '|', with no file or with '-', gzip
+    compresses what the command before writes:
+
+      sos> dmesg | gzip > /dmesg.gz
+      sos> gzip -c big.log > /backup/big.log.gz
+
+    Compressed data is never written to the terminal, as GNU gzip refuses
+    to: 'gzip: compressed data not written to the terminal; use > <file>
+    or | <command>'. Send it to a file or another command. Unlike GNU
+    gzip, -f doesn't override that: the terminal would only show dots.
+
 OPTIONS
+    -c     write to the output, not a file; the input is kept
     -k     keep the input file
     -f     replace an existing 'x.gz' (without it, gzip refuses: 'already
            exists'). The old file is moved aside to 'x.gz.old' until the
@@ -1916,6 +1956,8 @@ SYNOPSIS
     tar xf <archive> [-C <dir>] [-f]
     tar cf <archive> [-C <dir>] [-f] <path>...
     tar czf <archive> [-C <dir>] [-f] <path>...
+    <command> | tar t|x [-C <dir>] [-f]
+    tar c|cz [-C <dir>] <path>... | <command>
 
 DESCRIPTION
     'tar tf' lists an archive; 'tar xf' extracts it into the working
@@ -1975,6 +2017,41 @@ WRITING
     An archive that ends without its two end blocks stops with 'archive
     ends early'. A file over 4 GB minus 1 byte is skipped on a FAT32 card
     ('too large for FAT32'); exFAT takes it.
+
+PIPES
+    After a '|', 'tar t' and 'tar x' (without f, or with 'f -') read the
+    archive that the command before writes, gzipped or not:
+
+      sos> fetch https://example.org/pkg.tar.gz - | tar x -C /apps
+      sos> cat backup.tar | tar t | grep conf
+
+    'tar x' finds a gzip stream itself, so '| gunzip |' before it only
+    costs memory. The rules above hold as for a file. An input that fails
+    or is cut stops tar ('stopped: input failed') and removes the file it
+    was writing; what was extracted before stays. Messages go to the
+    terminal; the listing of 't' (and the names of 'x -v') are output.
+
+    tar stops reading at the archive's end, and the command before it is
+    then stopped without a word, unless a tee or '>' sits between them
+    ('fetch <url> - | tee pkg.tgz | tar x'): that file gets the whole
+    stream. A 'head' later in such a line doesn't stop tar either: 'tar
+    x' extracts everything, where on Unix it would be stopped.
+
+    'tar c' and 'tar cz' without f (or with 'f -') write the archive to
+    tar's output instead of a file, for a pipe or a '>':
+
+      sos> tar c logs | gzip > /backup/logs.tar.gz
+      sos> tar cz apps | sha256sum
+
+    The bytes are the ones 'tar cf' would write. There is no .part then,
+    and nothing on the card is replaced; '> <file>' writes in place (and
+    says '<file>: incomplete' if tar is stopped). An archive is never
+    written to the terminal ('tar: an archive is not written to the
+    terminal'), as GNU tar refuses to.
+
+    Without a pipe, 'tar x' or 'tar t' with no f says 'no archive'. With a
+    pipe it needs memory for the gzip decoder at the start, since it can't
+    know yet whether the archive is gzipped.
 
 MEMORY
     Reading: about 21 KB of heap while it runs, and 40 KB more for a
@@ -2477,6 +2554,7 @@ NAME
 
 SYNOPSIS
     zcat <file>
+    <command> | zcat [-]
 
 DESCRIPTION
     Prints the file decompressed, as 'cat' prints a file, and leaves it as
@@ -2485,6 +2563,10 @@ DESCRIPTION
     and a corrupt file prints what came before the damage, then the error.
     Zero bytes after the end are skipped without a note, so that the output
     is only the data.
+
+    After a '|', with no file or with '-', it decompresses what the
+    command before writes ('fetch <url> - | zcat | head'), as 'gunzip'
+    does there ('man gunzip').
 
     A job: Ctrl-C stops it, and a slow SSH client slows it down instead of
     losing output. It takes the same memory as gunzip, and one of the two

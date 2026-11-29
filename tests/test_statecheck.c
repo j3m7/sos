@@ -25,7 +25,13 @@ static bool says(const char *part) {
 
 static statecheck_config_t cfg(config_slot_kind_t a, uint32_t seq_a, config_slot_kind_t b,
                                uint32_t seq_b) {
-    statecheck_config_t c = {true, {{a, 2, 2292, seq_a}, {b, 2, 2292, seq_b}}};
+    statecheck_config_t c = {.persistent = true};
+    c.slot[0] = (config_slot_info_t){.kind = a, .format = 3, .sealed = true, .length = 2320,
+                                     .schema = CONFIG_SCHEMA, .min_schema = CONFIG_SCHEMA,
+                                     .seq = seq_a};
+    c.slot[1] = c.slot[0];
+    c.slot[1].kind = b;
+    c.slot[1].seq = seq_b;
     return c;
 }
 
@@ -120,6 +126,26 @@ TEST(config_skip_nothing_saved) {
     statecheck_config_t c = cfg(CONFIG_SLOT_EMPTY, 0, CONFIG_SLOT_EMPTY, 0);
     statecheck_judge_config(&c, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
+}
+
+// A record from newer firmware is kept (docs/design/config-format.md §3.3): with nothing else
+// usable the board runs unconfigured (FAIL); beside the record in use it is a WARN.
+TEST(config_newer_firmware) {
+    statecheck_config_t c = cfg(CONFIG_SLOT_NEWER, 9, CONFIG_SLOT_EMPTY, 0);
+    c.slot[0].schema = CONFIG_SCHEMA + 1;
+    statecheck_judge_config(&c, &r);
+    CHECK_EQ(r.status, HEALTH_FAIL);
+    CHECK(says("A: newer firmware's (schema 11), kept; unconfigured"));
+    c = cfg(CONFIG_SLOT_SEALED, 4, CONFIG_SLOT_NEWER, 9);
+    c.slot[1].schema = CONFIG_SCHEMA + 1;
+    statecheck_judge_config(&c, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(says("rev 4 sealed (A); B newer firmware's (schema 11), kept"));
+    // A newer record wins over a damaged one in what is reported.
+    c = cfg(CONFIG_SLOT_BAD_CRC, 3, CONFIG_SLOT_NEWER, 9);
+    statecheck_judge_config(&c, &r);
+    CHECK_EQ(r.status, HEALTH_FAIL);
+    CHECK(says("B: newer firmware's"));
 }
 
 // --- rootsecret ------------------------------------------------------------------------------
@@ -704,6 +730,7 @@ TEST_MAIN(
     RUN(config_fail_damaged);
     RUN(config_fail_not_persistent);
     RUN(config_skip_nothing_saved);
+    RUN(config_newer_firmware);
     RUN(root_pass_otp);
     RUN(root_warn_otp_not_soft_locked);
     RUN(root_warn_otp_list_writable);

@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "hardware/flash.h"
 #include "pico/stdlib.h"
@@ -18,6 +19,8 @@
 #include "core/random.h"
 #include "core/seal.h"
 #include "core/consoleonly.h"
+#include "core/version.h"
+#include "time/timesync.h"
 
 // Slot A and B: the two sectors below the host key (core/flashlayout.h).
 #define SLOT_OFFSET(slot) FLASHLAYOUT_CONFIG_OFFSET(slot)
@@ -102,7 +105,27 @@ static const sealer_t sealer = { gated_seal, seal_open, &seal };
 // sealed at once. A console-only board refuses them (core/consoleonly.h): refuse_plain is set in
 // settings_init(), and starts true so that nothing is loaded plain before the board has been
 // asked.
-static config_store_t store = { flash_slot_read, flash_slot_write, NULL, &sealer, true };
+static config_store_t store = { flash_slot_read, flash_slot_write, NULL, &sealer, true,
+                                NULL, NULL };
+
+// Each record's header says who wrote it: the first CONFIG_WRITER_LEN characters of this
+// firmware's commit, the last one '+' when the tree had uncommitted changes. Set in
+// settings_init().
+static char writer[CONFIG_WRITER_LEN + 1];
+
+// And when: UTC seconds if the clock is set, else 0.
+static uint32_t now_utc(void) {
+    return timesync_clock_set() ? (uint32_t)time(NULL) : 0;
+}
+
+// Both slots hold a record from newer firmware: saves are refused (config_save) until
+// `config reset`.
+static bool newer_in_both(void) {
+    config_slot_info_t a, b;
+    config_slot_info(&store, 0, &a);
+    config_slot_info(&store, 1, &b);
+    return a.kind == CONFIG_SLOT_NEWER && b.kind == CONFIG_SLOT_NEWER;
+}
 
 // --- console password --------------------------------------------------------------------------------
 
@@ -260,8 +283,15 @@ void settings_init(void) {
                 "config: no key to seal the configuration with (see `rootsecret`): "
                 "a sealed configuration can't be read, and nothing can be saved");
 
+    snprintf(writer, sizeof(writer), "%s", sos_version);
+    if (strstr(sos_version, "-dirty"))
+        writer[CONFIG_WRITER_LEN - 1] = '+';
+    store.writer = writer;
+    store.now = now_utc;
+
     uint32_t seq;
     unsigned repaired;
+    config_slot_info_t newer;
     if (config_load_repaired(&store, &live, &seq, &repaired)) {
         log_msg(SOS_LOG_AUTH | SOS_LOG_INFO, "config: loaded (revision %lu)", (unsigned long)seq);
         // A field the stored record has no valid value for (written without setup or mkconfig):
@@ -294,11 +324,29 @@ void settings_init(void) {
             log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
                     "config: an unsealed configuration record is still in flash "
                     "(erasing it failed)");
+        // A record from newer firmware in the other slot (flashed back after an upgrade): it
+        // stays as it is (docs/design/config-format.md §3.3, §3.4).
+        if (config_newer_present(&store, &newer))
+            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                    "config: a record saved by newer firmware (%s, schema %u) is kept beside "
+                    "the one in use", newer.writer[0] ? newer.writer : "?", newer.schema);
         // A sealed configuration from before the owner secret: give it one now, so "no owner
-        // secret" only ever means that nothing is saved.
-        if (!settings_has_owner_secret() && seal.have_key &&
-            config_stored(&store) == CONFIG_STORED_SEALED)
-            settings_save();
+        // secret" only ever means that nothing is saved. And one in an older format or schema
+        // is saved again as this firmware writes it (design D3); the old record stays in the
+        // other slot until the next save.
+        if (seal.have_key && config_stored(&store) == CONFIG_STORED_SEALED) {
+            bool upgrade = config_needs_upgrade(&store);
+            if ((!settings_has_owner_secret() || upgrade) && settings_save() && upgrade)
+                log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                        "config: saved again as format 3, schema %u", CONFIG_SCHEMA);
+        }
+        return;
+    }
+    if (config_newer_present(&store, &newer)) {
+        log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
+                "config: saved by newer firmware (%s, schema %u); not loaded and kept; flash "
+                "newer firmware or run 'config reset'", newer.writer[0] ? newer.writer : "?",
+                newer.schema);
         return;
     }
     if (config_sealed_unopened(&store))
@@ -338,6 +386,10 @@ bool settings_save(void) {
         if (save_refused)
             log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: not saved: health check %s failed",
                     save_refused);
+        else if (newer_in_both())
+            log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
+                    "config: not saved: both slots hold a configuration from newer firmware; "
+                    "flash newer firmware or run 'config reset'");
         else
             log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: saving to flash failed");
         return false;

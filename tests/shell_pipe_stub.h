@@ -39,6 +39,11 @@ __attribute__((weak)) int shell_read_in(shell_t *s, void *buf, size_t len) {
     return SHELL_IN_END;
 }
 
+__attribute__((weak)) bool shell_output_piped(const shell_t *s) {
+    (void)s;
+    return false;
+}
+
 __attribute__((weak)) bool shell_input_piped(const shell_t *s) {
     (void)s;
     return false;
