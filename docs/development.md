@@ -33,7 +33,7 @@ set(LUA_ROOT     "<deps-dir>/lua")
 ```
 
 ```sh
-# shell profile
+# shell profile (or set(PICO_SDK_PATH "<deps-dir>/pico-sdk") in local.cmake, which wins)
 export PICO_SDK_PATH="<deps-dir>/pico-sdk"
 ```
 
@@ -70,6 +70,43 @@ pr-ready: ready
 
 A failed step prints the last line of its output and where the full log is. Exit status 0 when
 nothing failed. `--no-fetch` compares with the `origin/main` already fetched.
+
+## Worktrees on the local disk
+
+When the checkout is on a shared folder (a VM's virtiofs or 9p share, NFS), compiling from it is
+slow: every source and header is read over the share. Measured on the development VM
+(2026-11-29, 8 cores, ccache off, debug image): **49 s from the share, 20 s from the VM's own
+disk**. Build directories already go to local disk (`tools/build-dir.sh`); `tools/worktree.sh`
+puts the worktree's sources and the dependencies there too. The git metadata stays in the main
+checkout, which can stay on the share for editing from the host.
+
+Once per machine, say where in `~/.config/sos/worktrees.conf`, then copy the dependencies:
+
+```sh
+printf 'worktrees=%s/sos-wt\ndeps=%s/sos-deps\n' "$HOME" "$HOME" > ~/.config/sos/worktrees.conf
+just sync-deps        # copies what the main checkout's local.cmake names, git state and all
+```
+
+Per branch:
+
+```sh
+just new-worktree my-branch          # <worktrees>/my-branch from origin/main, ready to build
+cd ~/sos-wt/my-branch                # or use absolute paths in every command
+...
+just drop-worktree my-branch         # after the merge: builds, worktree, local branch
+```
+
+- `new-worktree` copies the main checkout's `local.cmake` and adds the local copies' paths at its
+  end (`PICO_SDK_PATH`, `WOLFSSL_ROOT`, `WOLFSSH_ROOT`, `SDCARD_ROOT`, `LUA_ROOT`), so they win.
+  It also initializes `lib/zlib`. `local.cmake` is read before the SDK is imported, so
+  `PICO_SDK_PATH` there works without changing the shell profile.
+- `drop-worktree` refuses a branch that isn't merged into `origin/main`; add `--force` to drop it
+  anyway.
+- `sync-deps` again after a dependency's pinned commit changes (update the original in the main
+  checkout's dependency directory first). The originals are never changed.
+- ccache keys include the dependency paths, so the first builds after moving miss once (about
+  30 s instead of 8 s for a debug image); a fully cached build takes the same time either way.
+- `tools/worktree.sh where` shows the settings and the dependency paths it would copy.
 
 ## Signed builds
 
