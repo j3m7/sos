@@ -2031,10 +2031,11 @@ static void cmd_health(shell_t *sh, char *args) {
             shell_printf(sh, "counted as the driver's: health run wifi judges them\n");
         else if (!fault_wifi && !w4 && fullcheck_board_arm_fault(w2, w3))
             shell_printf(sh, "armed for the next run of %s\n", w2);
-        else
+        else {
             shell_eprintf(sh, "usage: health fault ram once|twice | health fault image | "
-                             "health fault wifi timeout|bus <n>\n");
+                              "health fault wifi timeout|bus <n>\n");
             shell_job_failed(sh);
+        }
         return;
     }
     // Measurements for a board run (docs/design/health.md §9.2): they hold the loop a moment.

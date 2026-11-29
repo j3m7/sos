@@ -1,0 +1,78 @@
+# Third-party actions are pinned by commit (the tag in the comment).
+# Tools for a CI job, inside the archlinux container the job runs in: Arch gives the same
+# compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
+# fails `just features` here fails it there too. The repository must already be checked out.
+name: SOS build tools
+description: Arch packages, ccache, and (with firmware true) the Pico SDK and picotool
+inputs:
+  firmware:
+    description: also the ARM toolchain, the Pico SDK and picotool
+    default: "false"
+  ccache-key:
+    description: name of this job's ccache
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Packages
+      shell: bash
+      run: |
+        pkgs=(base-devel cmake ninja ccache python openssl just shellcheck clang libusb pkgconf)
+        if [[ "${{ inputs.firmware }}" == true ]]; then
+          pkgs+=(arm-none-eabi-gcc arm-none-eabi-newlib)
+        fi
+        pacman -Syu --noconfirm --needed "${pkgs[@]}" >/dev/null
+        # archlinux:latest moves: the versions in every run's log, so that a sudden red can be
+        # traced to an image change.
+        echo "::group::tool versions"
+        pacman -Q gcc clang cmake ninja ccache openssl shellcheck just 2>/dev/null
+        if [[ "${{ inputs.firmware }}" == true ]]; then
+          pacman -Q arm-none-eabi-gcc arm-none-eabi-newlib
+        fi
+        echo "::endgroup::"
+
+    # picotool and the SDK: the versions the development machine uses (docs/building.md).
+    - name: Pico SDK and picotool cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          /opt/pico-sdk
+          /opt/picotool
+        key: pico-sdk-2.3.1-picotool-2.3.1-${{ runner.os }}-v1
+
+    - name: Pico SDK and picotool
+      shell: bash
+      run: |
+        if [[ ! -d /opt/pico-sdk/src ]]; then
+          git clone -q --depth 1 --branch 2.3.1 --recurse-submodules --shallow-submodules \
+            https://github.com/raspberrypi/pico-sdk.git /opt/pico-sdk
+        fi
+        if [[ ! -x /opt/picotool/bin/picotool ]]; then
+          git clone -q --depth 1 --branch 2.3.1 https://github.com/raspberrypi/picotool.git /tmp/picotool-src
+          cmake -S /tmp/picotool-src -B /tmp/picotool-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPICO_SDK_PATH=/opt/pico-sdk -DCMAKE_INSTALL_PREFIX=/opt/picotool >/dev/null
+          cmake --build /tmp/picotool-build >/dev/null
+          cmake --install /tmp/picotool-build >/dev/null
+        fi
+        echo "PICO_SDK_PATH=/opt/pico-sdk" >> "$GITHUB_ENV"
+        echo "picotool_DIR=/opt/picotool/lib/cmake/picotool" >> "$GITHUB_ENV"
+        echo "/opt/picotool/bin" >> "$GITHUB_PATH"
+        /opt/picotool/bin/picotool version
+
+    - name: ccache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: .ccache
+        key: ccache-${{ inputs.ccache-key }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ccache-${{ inputs.ccache-key }}-
+
+    - name: ccache settings
+      shell: bash
+      run: |
+        {
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache"
+          echo "CCACHE_MAXSIZE=500M"
+          echo "CCACHE_COMPRESS=1"
+        } >> "$GITHUB_ENV"
+        # actions/checkout marks the workspace safe for its own git, not for later steps.
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"

@@ -1,0 +1,97 @@
+# Host tests, lint, clang-tidy and every `just features` combination, on GitHub-hosted runners.
+# Nothing here touches a board, and nothing needs a secret: signed builds use the public
+# development key keys/dev-INSECURE-1.pem. docs/development.md, "CI".
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR cancels the run still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: host tests and lint
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 30
+    steps:
+      - name: git (for the checkout's submodules)
+        run: pacman -Sy --noconfirm --needed git zstd >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          ccache-key: host
+      - name: just test
+        run: |
+          set -o pipefail
+          just test 2>&1 | tee test.log
+          # A suite whose dependency is missing is skipped with only a CMake warning, and
+          # ctest marks a test that didn't run: here either is a failure, so CI never passes on
+          # fewer tests than it should.
+          if grep -nE 'CMake Warning|\*\*\*Skipped|Not Run' test.log; then
+            echo "::error::host tests were skipped (see above)"
+            exit 1
+          fi
+      - name: just lint
+        run: just lint
+
+  tidy:
+    name: clang-tidy
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 45
+    steps:
+      - name: git (for the checkout's submodules)
+        run: pacman -Sy --noconfirm --needed git zstd >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          firmware: "true"
+          ccache-key: tidy
+      - name: just tidy
+        run: just tidy
+
+  features:
+    name: features ${{ matrix.shard }}/6
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: git (for the checkout's submodules)
+        run: pacman -Sy --noconfirm --needed git zstd >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          firmware: "true"
+          ccache-key: features-${{ matrix.shard }}
+      - name: tools/features.sh --shard ${{ matrix.shard }}/6
+        # $GITHUB_WORKSPACE, not github.workspace: in a container only the first is its path.
+        run: |
+          export SOS_CMAKE_ARGS="-DSOS_SIGN_KEY=$GITHUB_WORKSPACE/keys/dev-INSECURE-1.pem"
+          tools/features.sh --shard ${{ matrix.shard }}/6
+      - name: build logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: features-${{ matrix.shard }}-logs
+          path: build-features/*.log
+          if-no-files-found: ignore
