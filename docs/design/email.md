@@ -204,8 +204,8 @@ redirect through a browser on another machine.
      "recommend exFAT" or a first-sync limit (§9.2).
 1. **IMAP parser** (pure C, host tests, fuzz target), in two parts (#374): **1a** the lexer,
    status/continuation/CAPABILITY/EXISTS/LIST/SEARCH/STATUS responses, the command builder and
-   modified UTF-7 (src/mail/); **1b** FETCH: FLAGS, UID, ENVELOPE, BODYSTRUCTURE, and body
-   sections streamed to the caller.
+   modified UTF-7 (src/mail/, #375, merged); **1b** FETCH: FLAGS, UID, ENVELOPE, BODYSTRUCTURE
+   (leaf parts reported one by one), and body sections streamed to the caller.
 2. **IMAP client + Maildir sync** (state machine over `tls_conn_t`; §9), accounts (`mail add`
    on the console; §9.3), `mail sync`, `mail list [folder]`, `mail read <n>` (pager),
    `mail folders`, `mail delete|move <n>`.

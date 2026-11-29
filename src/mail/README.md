@@ -16,9 +16,21 @@ words.
   continuations, CAPABILITY, EXISTS/EXPUNGE/RECENT, LIST/LSUB (attributes as a bit mask,
   SPECIAL-USE included), SEARCH, STATUS. `imap_code_is()` and `imap_code_number()` take a code
   apart (`UIDVALIDITY 626565732`).
-- **Skipped whole:** every other response (FLAGS, ID, NAMESPACE; FETCH until phase 1b),
-  literals included, so a literal's bytes (CR LF, parentheses, quotes) never look like the next
-  response.
+- **FETCH** (phase 1b): UID, FLAGS (system flags as bits, keywords counted), RFC822.SIZE,
+  INTERNALDATE, MODSEQ and ENVELOPE (date, subject, the first From and To with recipient counts,
+  Message-ID, In-Reply-To; strings as sent, RFC 2047 left for phase 3) come in one `fetch()`
+  call when the response ends. BODYSTRUCTURE is read as it arrives: each leaf part goes to
+  `part()` with its section (`1`, `2.1`), type, charset, encoding, size, file name and
+  disposition, so no array of parts is kept (multipart containers and the parts inside a
+  message/rfc822 aren't reported; sections longer than `IMAP_SECTION_MAX` aren't either). A body
+  section's value (`BODY[...]`, `BINARY[...]`, `RFC822...`, literal or quoted) goes to `body()` in
+  pieces as it arrives, never into a token: a 20 MB attachment costs nothing here.
+- **`[` opens a section only after BODY, BODY.PEEK, BINARY, BINARY.PEEK or BINARY.SIZE.** In any
+  other atom (a keyword, a Gmail label, a mailbox name) it is an ordinary character, and inside a
+  section a `{` still starts a literal: otherwise a keyword like `$x[` would let a following
+  literal (message content, which anyone can send) be read as protocol (#375 review).
+- **Skipped whole:** every other response (FLAGS, ID, NAMESPACE, ...), literals included, so a
+  literal's bytes (CR LF, parentheses, quotes) never look like the next response.
 - **Bounds:** tokens kept up to `IMAP_TOKEN_MAX` bytes and marked cut beyond, lists nested at most
   `IMAP_DEPTH_MAX` deep, literals at most `IMAP_LITERAL_MAX` and never buffered whole.
 - **Errors:** a response that can't be read is reported (`handler.error`) and skipped to its end.

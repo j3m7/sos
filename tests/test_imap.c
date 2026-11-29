@@ -322,8 +322,8 @@ TEST(bodystructure_sections_are_bounded) {
     for (int i = 0; i < 20; i++)
         in[n++] = '(';
     n += snprintf(in + n, sizeof(in) - (size_t)n, "\"text\" \"plain\" NIL NIL NIL \"7bit\" 1 1");
-    for (int i = 0; i < 20; i++)
-        n += snprintf(in + n, sizeof(in) - (size_t)n, ") \"mixed\"");
+    for (int i = 0; i < 20; i++)        // each multipart's subtype before its ')'
+        n += snprintf(in + n, sizeof(in) - (size_t)n, i < 19 ? ") \"mixed\"" : ")");
     snprintf(in + n, sizeof(in) - (size_t)n, ")\r\n");
     CHECK(same(in, "fetch 1\n"));          // 1.1.1...: too deep to name, not reported
 }
@@ -374,16 +374,19 @@ TEST(errors_are_reported_and_skipped) {
 // the line's end, so a literal - message content anyone can send - came out as a tagged OK.
 TEST(brackets_only_in_body_sections) {
     CHECK(same("* 1 FETCH (FLAGS (\\Seen $x[) BODY[TEXT] {13}\r\na9 OK pwned\r\n)\r\n"
-               "a1 OK done\r\n", "status a1 OK [] done\n"));
+               "a1 OK done\r\n",
+               "body 1 BODY[TEXT] [a9 OK pwned\r\n]\nfetch 1 flags=1+1\nstatus a1 OK [] done\n"));
     CHECK(same("* LIST () \"/\" a[b\r\n", "list 0 / a[b\n"));
     CHECK(same("* LIST () \"/\" [Gmail]\r\n", "list 0 / [Gmail]\n"));
     CHECK(same("* SEARCH 1 x[ 2\r\na1 OK y\r\n",
                "search 1\nerror a SEARCH result that isn't a number\nstatus a1 OK [] y\n"));
     // Inside a section, spaces and parentheses are the section's; a '{' still starts a literal.
     CHECK(same("* 2 FETCH (BODY.PEEK[HEADER.FIELDS (SUBJECT)] {3}\r\na1 )\r\na1 OK z\r\n",
-               "status a1 OK [] z\n"));
-    CHECK(same("* 3 FETCH (BODY[1 {4}\r\nab)c] x)\r\na1 OK z\r\n", "status a1 OK [] z\n"));
-    CHECK(same("* 4 FETCH (body[] {2}\r\n)()\r\na1 OK z\r\n", "status a1 OK [] z\n"));
+               "body 2 BODY.PEEK[HEADER.FIELDS (SUBJECT)] [a1 ]\nfetch 2\nstatus a1 OK [] z\n"));
+    CHECK(same("* 3 FETCH (BODY[1 {4}\r\nab)c] x)\r\na1 OK z\r\n",
+               "body 3 BODY[1  [ab)c]\nfetch 3\nstatus a1 OK [] z\n"));
+    CHECK(same("* 4 FETCH (body[] {2}\r\n)()\r\na1 OK z\r\n",
+               "body 4 BODY[] [)(]\nfetch 4\nstatus a1 OK [] z\n"));
 }
 
 TEST(long_codes_are_marked_cut) {
@@ -479,7 +482,7 @@ TEST(any_split_gives_the_same_calls) {
         "a2 NO [ALERT] nope\r\n"
         "* 8 FETCH (UID 3 BODYSTRUCTURE ((\"text\" \"plain\" (\"charset\" {5}\r\nutf-8) NIL NIL "
         "\"7bit\" 3 1)(\"image\" \"png\" NIL NIL NIL \"base64\" 9 NIL (\"inline\" NIL)) \"mixed\") "
-        "BODY[2] {12}\r\n(x)\r\n\"y\"\r\n{3} ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n";
+        "BODY[2] {13}\r\n(x)\r\n\"y\"\r\n{3} ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL NIL NIL))\r\n";
     char whole[sizeof(tr)];
     strcpy(whole, parse(in));
     for (size_t step = 1; step <= 7; step++) {

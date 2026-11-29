@@ -1,0 +1,2 @@
+* 24019 FETCH (UID 39130 RFC822.SIZE 12312 FLAGS (\Seen $Forwarded) MODSEQ (12) INTERNALDATE "29-Nov-2026 16:13:08 +0000" ENVELOPE ("Sun, 29 Nov 2026 16:13:08 GMT" {9}
+Re: (hi)" (("Google" NIL "no-reply" "accounts.google.com")) NIL NIL ((NIL NIL "team" NIL)("B" NIL "b" "y.org")(NIL NIL NIL NIL)) ((NIL NIL "d" "z.org")) NIL "<p@x>" "<abc@mail.gmail.com>"))

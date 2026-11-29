@@ -227,6 +227,7 @@ static void lower_copy(const imap_parser_t *p, char *out, size_t cap) {
 // Is the FETCH item named in p->item one whose value is message data (streamed to body())?
 static bool body_item(const char *item) {
     return !strncmp(item, "BODY[", 5) || !strncmp(item, "BINARY[", 7) ||
+           !strncmp(item, "BODY.PEEK[", 10) || !strncmp(item, "BINARY.PEEK[", 12) ||
            !strcmp(item, "RFC822") || !strcmp(item, "RFC822.HEADER") || !strcmp(item, "RFC822.TEXT");
 }
 

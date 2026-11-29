@@ -3,8 +3,9 @@
 //
 // src/mail/: what an IMAP server sends, and what a client builds from someone else's strings
 // (docs/design/email.md §3.1, §6; #374). Input: [split seed][the server's bytes...]. Checked:
-//   - the parser makes the same calls (a hash of every call and its arguments) and fails the same
-//     way whether the bytes come whole or in pieces whose sizes the seed picks;
+//   - the parser makes the same calls (a hash of every call and its arguments; for body
+//     sections the data bytes, however they were cut into calls) and fails the same way whether
+//     the bytes come whole or in pieces whose sizes the seed picks;
 //   - strings it hands out stay within their limits;
 //   - modified UTF-7: what decodes encodes back to the same bytes, and what encodes decodes back;
 //   - commands built from the bytes (numbers, the client's fixed text, strings; buffers from tiny
@@ -99,15 +100,77 @@ static void on_error(void *ctx, const char *what) {
     mix(what, strlen(what));
 }
 
+static void on_fetch(void *ctx, const imap_fetch_t *f) {
+    (void)ctx;
+    mix("F", 1);
+    mix(&f->seq, sizeof(f->seq));
+    bool has[6] = {f->has_uid, f->has_flags, f->has_size, f->has_date, f->has_envelope,
+                   f->has_modseq};
+    mix(has, sizeof(has));
+    mix(&f->uid, sizeof(f->uid));
+    mix(&f->flags, sizeof(f->flags));
+    mix(&f->keywords, sizeof(f->keywords));
+    mix(&f->size, sizeof(f->size));
+    mix(&f->modseq, sizeof(f->modseq));
+    mix_s(f->internaldate, IMAP_DATE_MAX);
+    mix_s(f->env.date, IMAP_DATE_MAX);
+    mix_s(f->env.subject, IMAP_FIELD_MAX);
+    mix_s(f->env.from, IMAP_FIELD_MAX);
+    mix_s(f->env.to, IMAP_FIELD_MAX);
+    mix_s(f->env.message_id, IMAP_FIELD_MAX);
+    mix_s(f->env.in_reply_to, IMAP_FIELD_MAX);
+    mix(&f->env.to_count, sizeof(f->env.to_count));
+    mix(&f->env.cc_count, sizeof(f->env.cc_count));
+}
+
+static void on_part(void *ctx, uint32_t seq, const imap_part_t *pt) {
+    (void)ctx;
+    mix("P", 1);
+    mix(&seq, sizeof(seq));
+    mix_s(pt->section, IMAP_SECTION_MAX);
+    if (!pt->section[0])
+        abort();                                // a reported part always has its section
+    mix_s(pt->type, sizeof(pt->type) - 1);
+    mix_s(pt->subtype, sizeof(pt->subtype) - 1);
+    mix_s(pt->charset, sizeof(pt->charset) - 1);
+    mix_s(pt->encoding, sizeof(pt->encoding) - 1);
+    mix_s(pt->name, IMAP_PART_NAME_MAX);
+    mix_s(pt->disposition, sizeof(pt->disposition) - 1);
+    mix(&pt->size, sizeof(pt->size));
+}
+
+// Body data: the bytes, not how they were cut into calls.
+static bool body_open;
+
+static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t *data, size_t n,
+                    bool done) {
+    (void)ctx;
+    if (!body_open) {
+        mix("B", 1);
+        mix(&seq, sizeof(seq));
+        mix_s(section, IMAP_TOKEN_MAX);
+        body_open = true;
+    }
+    if (n && !data)
+        abort();
+    mix(data, n);
+    if (done) {
+        mix("b", 1);
+        body_open = false;
+    }
+}
+
 static const imap_handler_t handler = {
     .status = on_status, .cont = on_cont, .capability = on_cap, .number = on_number,
     .list = on_list, .search = on_search, .status_item = on_status_item, .error = on_error,
+    .fetch = on_fetch, .part = on_part, .body = on_body,
 };
 
 static imap_parser_t parser;
 
 static uint64_t parse(const uint8_t *data, size_t size, uint8_t seed, bool *failed) {
     hash = 14695981039346656037ull;
+    body_open = false;
     imap_init(&parser, &handler, NULL);
     size_t step = seed ? (size_t)(seed % 17) + 1 : size;
     for (size_t i = 0; i < size;) {
