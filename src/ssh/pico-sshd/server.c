@@ -1108,14 +1108,17 @@ static bool sftp_waiting(int res, int err)
 	return res < 0 && (err == WS_WANT_READ || err == WS_WINDOW_FULL || err == WS_WANT_WRITE);
 }
 
-/* Stuck sending (WS_WANT_WRITE): wolfSSH reads no more input until the reply has gone, so input
-   still in rb_tcp_in isn't a reason to come back either; the sent callback is. Waiting for
-   anything else, buffered input may be just what the call waits for (the rest of a request,
-   the client's window adjust), so it is taken on the next pass. Retrying would otherwise spin
-   on a client that stops ACKing while it keeps sending (#296, sshd_tcp). */
-static bool sftp_stuck_sending(int res, int err)
+/* Stuck sending: WS_WANT_WRITE with output wolfSSH couldn't hand to TCP, and TCP has no room.
+   wolfSSH reads no more input until that output has gone, so input still in rb_tcp_in isn't a
+   reason to come back; the sent callback is. Checked against TCP itself because wolfSSH can
+   leave a WS_WANT_WRITE in ssh->error after a short send that has since been flushed. In every
+   other case buffered input may be just what the call waits for (the rest of a request, the
+   client's window adjust), so it is taken on the next pass. Retrying would otherwise spin on a
+   client that stops ACKing while it keeps sending (#296, sshd_tcp). */
+static bool sftp_stuck_sending(ssh_session_t *ss, int res, int err)
 {
-	return res < 0 && err == WS_WANT_WRITE;
+	return res < 0 && err == WS_WANT_WRITE && wolfSSH_OutputPending(ss->ssh) &&
+		!ssh_session_tcp_room(ss, 1, 1);
 }
 
 
@@ -1148,7 +1151,7 @@ static void ssh_session_sftp(ssh_session_t *ss)
 		if (wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) <= 0) {
 			/* More on the wire to decrypt, unless the worker is stuck sending (it reads
 			   no more until then): the sent callback wakes it, as below. */
-			if (ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 && !sftp_stuck_sending(res, err))
+			if (ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 && !sftp_stuck_sending(ss, res, err))
 				ss->work_pending = true;
 			return;
 		}
@@ -1176,7 +1179,7 @@ static void ssh_session_sftp(ssh_session_t *ss)
 	}
 	/* Input on the wire, unless stuck sending (sftp_stuck_sending()); a reply left to send or
 	   input wolfSSH holds, unless the call is waiting (sftp_waiting()): the next pass. */
-	if ((ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 && !sftp_stuck_sending(res, err)) ||
+	if ((ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 && !sftp_stuck_sending(ss, res, err)) ||
 	    (!sftp_waiting(res, err) && (wolfSSH_SFTP_PendingSend(ss->ssh) ||
 					 wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) > 0)))
 		ss->work_pending = true;
