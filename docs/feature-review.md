@@ -583,7 +583,8 @@ Keep one SSH session open beside the console.
 17. **[ssh]** `mail add review`
    You should see: `mail add: only on the serial console (the password is typed there)`.
 18. **[console]** `mail add review`, then answer `IMAP server:` with `imap.gmail.com`, `Port
-   [993]:` with Enter, `User name:` with `nobody@example.com`, `From address [...]` with Enter.
+   [993]:` with Enter, `User name:` with `nobody@example.com`, and `From address [...]` and
+   `Messages to keep per folder [500]:` with Enter.
    You should see: `The app password is sealed for this board and kept on the card.` and
    `App password:`. Press Ctrl-C.
    You should see: `mail add: cancelled`, and `mail accounts` as in step 16.

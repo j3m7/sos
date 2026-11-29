@@ -1299,7 +1299,9 @@ DESCRIPTION
     password. The login is AUTHENTICATE PLAIN, inside TLS.
 
     'mail add <name>' asks for the server, port, user name, From address
-    (the user name if left empty) and the app password, which isn't echoed.
+    (the user name if left empty), how many messages to keep per folder
+    (500 if left empty, at most 2000) and the app password, which isn't
+    echoed.
     It then logs in to check them, and only if that works saves the
     account. Nothing is saved when the login fails or Ctrl-C stops it.
 
@@ -1331,13 +1333,15 @@ DESCRIPTION
     'mail sync <name>' copies new mail to the card: INBOX and the folder
     the server marks as sent mail, or only <folder> when one is named (as
     the server or 'mail folders' names it). Each folder keeps its newest
-    500 messages; older ones, and those deleted on the server, are removed
-    from the card. A message over 1 MB is kept as its header only. One sync
-    downloads at most 50 MB; the next goes on where it stopped, and so does
-    one stopped with Ctrl-C. Syncing never changes anything on the server:
-    a message isn't marked read by being copied. It prints a line per
-    folder: how many messages are new, how many were removed, and how many
-    are kept of how many the server has. Any shell may run it.
+    500 messages (or as many as 'mail add' was told); older ones, and those
+    deleted on the server, are removed from the card. A message over 1 MB
+    is kept as its header only. One sync downloads at most 50 MB; the next
+    goes on where it stopped, and so does one stopped with Ctrl-C. Syncing
+    never changes anything on the server: a message isn't marked read by
+    being copied. It prints a line per folder: how many messages are new,
+    how many were removed, and how many are kept of how many the server
+    has. Any shell may run it. A first sync of a large folder takes a while
+    (500 messages can take more than ten minutes).
 
     'mail list <name> [<folder>]' shows the mail on the card, newest first,
     numbered 1, 2, ...: N for new (unread when last synced), F flagged, A

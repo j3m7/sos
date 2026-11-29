@@ -307,6 +307,28 @@ static void got_password(shell_t *sh, char *answer, void *arg) {
     start_login(sh, j);
 }
 
+// P1: the newest 500 messages per folder unless set otherwise, up to 2000.
+static void got_cap(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    if (cancelled(sh, answer))
+        return;
+    char *v = trim(answer);
+    unsigned cap = MAIL_CAP_DEFAULT;
+    if (*v) {
+        char *end;
+        unsigned long c = strtoul(v, &end, 10);
+        if (*end || c == 0 || c > MAIL_CAP_MAX || *v < '1' || *v > '9') {
+            shell_eprintf(sh, "mail add: keep 1-%d messages per folder\n", MAIL_CAP_MAX);
+            shell_ask(sh, "Messages to keep per folder [500]: ", false, got_cap, NULL);
+            return;
+        }
+        cap = (unsigned)c;
+    }
+    form.cap = cap;
+    shell_printf(sh, "The app password is sealed for this board and kept on the card.\n");
+    shell_ask(sh, "App password: ", true, got_password, NULL);
+}
+
 static void got_from(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (cancelled(sh, answer))
@@ -324,8 +346,7 @@ static void got_from(shell_t *sh, char *answer, void *arg) {
         shell_ask(sh, from_prompt, false, got_from, NULL);
         return;
     }
-    shell_printf(sh, "The app password is sealed for this board and kept on the card.\n");
-    shell_ask(sh, "App password: ", true, got_password, NULL);
+    shell_ask(sh, "Messages to keep per folder [500]: ", false, got_cap, NULL);
 }
 
 static void got_user(shell_t *sh, char *answer, void *arg) {
