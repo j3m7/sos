@@ -41,6 +41,36 @@ The submodules can then stay uninitialized. `git submodule status` shows the pin
 when they change, check out the same commits in your copies. `-DWOLFSSL_ROOT=...` on the
 command line or a git-ignored `CMakeUserPresets.json` work too.
 
+## Before a pull request
+
+`just pr-ready` runs the checks a branch needs before review and says what else it needs:
+
+```
+PASS  main merged  origin/main 6eefcb1b515b is in my-branch
+PASS  just test
+PASS  just lint
+PASS  clang-tidy (changed sources)
+PASS  features-fast (full minimal offline pico2 full-test)
+
+needs: a dev-1 run before merging (firmware changed):
+  ...
+pr-ready: ready
+```
+
+- **main merged:** `origin/main` (fetched first) must be in the branch. It isn't merged for you.
+- **just test** and **just lint**, always.
+- **clang-tidy** on the C sources the branch changes (`tools/tidy-changed.sh`), and on all of
+  them when it changes a header or the tidy setup. Skipped when no C source changed.
+- **features-fast**, when the branch changes firmware (`src/`, `config/`, CMake files, `lib/`).
+  It waits for another run's lock. `just pr-ready --quick` skips it.
+- **man bundle**, when `man/` changed.
+- **needs:** a dev-1 run when firmware or flash tooling (`tools/flash.sh`, `tools/board/`, the
+  seal and provisioning scripts) changed, with the slot, flash, smoke and release steps; review
+  only otherwise. Then the PR text rule (`Fixes #N` only to close an issue, else `Part of #N`).
+
+A failed step prints the last line of its output and where the full log is. Exit status 0 when
+nothing failed. `--no-fetch` compares with the `origin/main` already fetched.
+
 ## Signed builds
 
 The build can sign the firmware image, which is what a board with secure boot will require
