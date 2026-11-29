@@ -91,8 +91,10 @@ Decided by the user, each as recommended:
   be an account name (`[a-z0-9-]`, `src/mail/account.h:56`). Later, a default-account file
   under `/var/conf/mail` gets a name that can't be an account's either, such as `_default`
   (Email Support).
-- **D4: `/var/lua` stays writable from SSH, as today.** Whether autorun and modules should need
-  the console is a separate security decision: #413 (§7).
+- **D4: `/var/lua` stays writable from SSH, as today.** Its protection is deliberately
+  unchanged. The user, on #413: the Lua security model needs work of its own, and changing it
+  here would be premature. This work moves the paths only. #413 stays open for that later
+  design (§7).
 
 Moving the sync state out of the Maildir tree also fixes a clash in the mail design: a server
 folder named `sos` would have mapped onto the `.sos/` state directory, and PC Maildir readers
@@ -221,7 +223,7 @@ The PR that lands the move says so.
   watchdog reset. This is as today; the layout only moves the files.
   - Protecting `autorun.lua` alone doesn't help, because it can `require` modules from a
     writable `lib/`.
-  - The open decision is #413.
+  - Left unchanged on purpose, pending a Lua security design (#413, the user's decision).
 - **`/var/mail/**` and `/var/mail/_state/**` are writable from SSH**, so `mail sync` can run
   there. Deleting mail or state only causes downloads again; changed flags affect only this
   owner's view, and the server's flags win at the next sync where the design says so. The
@@ -291,7 +293,8 @@ own.
 
 ## 10. Open and related
 
-- **#413:** whether `autorun.lua` and `lib/` should need the console (D4).
+- **#413:** the Lua security model, including whether `autorun.lua` and `lib/` should need the
+  console. Out of scope here (the user); this work only moves the paths (D4).
 - **Should `config reset` delete `/var/conf`?** For the user, later. Today it leaves files whose
   secrets no longer open.
 - **Pinning the time zone source** (§3.1): optional.
