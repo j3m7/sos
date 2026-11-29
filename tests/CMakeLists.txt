@@ -269,6 +269,8 @@ if (BASH_EXE)
     add_test(NAME flash_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/flash-guard-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
+    # tools/board/lock.sh: who has a test board (docs/development.md, "Board slots").
+    add_test(NAME board_lock COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-lock-test.sh)
 endif()
 
 # src/core/heaptag.c: heap use by feature (the `mem` command's breakdown).
