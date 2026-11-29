@@ -47,9 +47,9 @@
 #
 # Flashing dev-1 (SOS_FLASH_SERIAL=F94525FD61D9A1CC), two more checks; other boards skip them:
 #   - The image must be built from a commit at or after the one in tools/board/min-image
-#     (older images can't read the board's saved configuration). The commit is the version
-#     string the build puts in the image (cmake/version.cmake); an image whose commit can't be
-#     found or isn't in this repository is refused.
+#     (older images can't read the board's saved configuration). The commit follows
+#     "SOS-COMMIT=" in the image (cmake/version.cmake; in an older image, a bare 12-digit hash
+#     that is a commit here); an image whose commit can't be found here is refused.
 #   - The caller must hold dev-1's slot (tools/board/lock.sh) and say so: SOS_BOARD_WHO=<the
 #     name the slot is held under>. SOS_FLASH_NO_LOCK=1 flashes without it, for emergencies.
 #
@@ -249,27 +249,36 @@ if [[ ${target^^} == "$dev1_serial" ]]; then
         echo "dev-1: can't read the minimum image commit from $min_file" >&2
         exit 1
     fi
-    # The version string: 12 hex digits, maybe "-dirty", alone between NULs (stray hex in the
-    # image, such as certificate dates, isn't). Each must be a commit of this repository.
-    versions=() commits=() unknown=()
-    while IFS= read -r c; do
-        versions+=("$c")
+    # The version: after "SOS-COMMIT=" (cmake/version.cmake), whatever bytes surround it. An
+    # image built before the marker has it bare: then every 12-digit hex run in the image is a
+    # candidate, and only those that are commits of this repository count.
+    mapfile -t versions < <(grep -aoE 'SOS-COMMIT=[0-9a-f]{12}(-dirty)?' "$image" |
+        sed 's/^SOS-COMMIT=//' | sort -u)
+    marked=true
+    if [[ ${#versions[@]} -eq 0 ]]; then
+        marked=false
+        mapfile -t versions < <(tr -c '0-9a-z-' '\n' < "$image" |
+            grep -xE '[0-9a-f]{12}(-dirty)?' | sort -u)
+    fi
+    commits=() unknown=()
+    for c in "${versions[@]}"; do
         if full=$(git -C "$git_dir" rev-parse --verify -q "${c%-dirty}^{commit}" 2>/dev/null); then
             [[ " ${commits[*]} " == *" $full "* ]] || commits+=("$full")
         else
             unknown+=("${c%-dirty}")
         fi
-    done < <(tr '\0' '\n' < "$image" | grep -axE '[0-9a-f]{12}(-dirty)?' | sort -u)
-    if [[ ${#versions[@]} -eq 0 ]]; then
-        echo "dev-1: REFUSED. $image has no version string (12 hex digits from" >&2
-        echo "  cmake/version.cmake), so which commit it's built from can't be checked against" >&2
-        echo "  ${floor:0:12} (tools/board/min-image). Is it an SOS build?" >&2
-        exit 3
-    fi
-    if [[ ${#commits[@]} -eq 0 ]]; then
+    done
+    if [[ ${#commits[@]} -eq 0 ]] && $marked; then
         echo "dev-1: REFUSED. $image is built from commit ${unknown[*]}, not found in this" >&2
         echo "  checkout ($git_dir): git fetch? It must contain ${floor:0:12}" >&2
         echo "  (tools/board/min-image), and that can't be checked without the commit." >&2
+        exit 3
+    fi
+    if [[ ${#commits[@]} -eq 0 ]]; then
+        echo "dev-1: REFUSED. $image has no version (SOS-COMMIT=<commit>, from" >&2
+        echo "  cmake/version.cmake, nor a commit of this checkout), so whether it contains" >&2
+        echo "  ${floor:0:12} (tools/board/min-image) can't be checked. Is it an SOS build?" >&2
+        echo "  An image built from a branch not fetched here: git fetch, then try again." >&2
         exit 3
     fi
     if [[ ${#commits[@]} -ne 1 ]]; then
