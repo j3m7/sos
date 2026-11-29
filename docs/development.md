@@ -556,9 +556,9 @@ warns about a few things GCC doesn't.
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request, every push to `main` and nightly on
-`main` (09:23 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same compilers as the
-development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that fails here fails
-locally too. Its jobs, side by side:
+`main` (09:23 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same
+compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
+fails here fails locally too. Its jobs, side by side:
 
 - **host tests and lint:** `just test` and `just lint`. A host suite skipped for a missing
   dependency (a CMake warning locally) fails the job.
