@@ -24,6 +24,7 @@
 #include "time/timesync.h"
 #include "tls/certbundle.h"
 #include "tls/tls.h"
+#include "tls/trust.h"
 #include "tls/tls_roots.h"
 
 typedef enum {

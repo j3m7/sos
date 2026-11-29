@@ -8,7 +8,8 @@ compare its fingerprint with an independent source before trusting it. No list o
 is compiled into the firmware (the user's rule: no external data baked in).
 
 Status (2026-11-28): design agreed (Reviewer's review of #304, points folded in: §4.2, §4.3,
-§4.5, §5.3, §5.4, §7, §10.1, §11); phase 1 next.
+§4.5, §5.3, §5.4, §7, §10.1, §11). Phase 1 built; two corrections from it are in §1, §4.2 and
+§7 (no `WOLFSSL_ASN_CA_ISSUER`; the path-length check needs `CHAIN_CERT_TYPE`).
 
 The workflow it replaces is upload over SFTP, `mv` into `/certs`, then `tls roots approve`, after
 finding the right root on another machine. The new one:
@@ -46,8 +47,10 @@ For servers whose chain names a URL for its issuer (most do), `<root-url>` isn't
 - **HTTP:** `http_start()` takes plain `http://` for callers that ask (`allow_plain`, as
   `fetch` does), follows redirects, and enforces timeouts (`HTTP_DEFAULT_TIMEOUT` 30 s).
 - **wolfSSL:** `WOLFSSL_ALWAYS_VERIFY_CB` is on, so `verify_cb` sees every certificate, with the
-  whole received chain in `store->certs`. `WOLFSSL_ASN_CA_ISSUER` (parse the AIA caIssuers URL)
-  and `WOLFSSL_ALT_CERT_CHAINS` are off.
+  whole received chain in `store->certs`. `WOLFSSL_ALT_CERT_CHAINS` is off. wolfSSL already
+  parses every certificate's AIA extension into `DecodedCert.extAuthInfoList` (method and URI,
+  up to 8 entries); `WOLFSSL_ASN_CA_ISSUER` would only add a pointer to the first caIssuers
+  entry, so it isn't needed (phase 1 found this).
 - **Lua** can't write `/certs` or approve, on purpose (`req_may_write()` in
   [lua_host.c](../../src/lua/lua_host.c)), and `sos.http` is https-only. That's why this is a
   native console command and not a script (§9).
@@ -112,16 +115,20 @@ Start from the highest certificate received.
 1. If it is **self-signed** (subject = issuer and its own signature verifies), that's the
    candidate. A server that sends its root gets no extra trust for it: the same checks follow.
 2. Otherwise, take the issuer from `<root-url>` if given, else from the certificate's AIA
-   caIssuers URL (needs `WOLFSSL_ASN_CA_ISSUER`).
+   caIssuers URL (`extAuthInfoList`, §1).
 3. Fetch it with `http_start()`: plain http allowed, redirects followed (at most 5), a 10 s
    timeout, and a body of at most 4 KB. The body must be one certificate, DER or PEM. PKCS#7
    bundles (`.p7c`) are refused ("not supported").
 4. **Check the link:** the fetched certificate must be a CA (basicConstraints CA:TRUE), its
    subject must equal the lower certificate's issuer, and its key must verify the lower
    certificate's signature. The check uses a throwaway `WOLFSSL_CERT_MANAGER` holding only the
-   fetched certificate, with `wolfSSL_CertManagerVerifyBuffer()` on the lower one. That call
-   checks more than the signature: it also enforces the lower certificate's validity dates and
-   the issuer's path-length limit (`ParseCertRelative()`, asn.c). So an expired intermediate
+   fetched certificate, and parses the lower one against it with `VERIFY`, as
+   `wolfSSL_CertManagerVerifyBuffer()` does. That checks more than the signature: it also
+   enforces the lower certificate's validity dates and, when the lower certificate is a CA, the
+   issuer's path-length limit. The path-length check runs only when a CA is parsed as a chain
+   CA (`CHAIN_CERT_TYPE`). VerifyBuffer always parses as `CERT_TYPE` and lets a CA below a
+   pathlen:0 CA through, so `certcheck_link()` doesn't use it (phase 1 found this; host-tested).
+   So an expired intermediate
    that the server still sends stops the walk. The message names the certificate that failed
    and why, for example `Sectigo ECC Domain Validation Secure Server CA: expired 2025-...`, so
    it isn't mistaken for a bad root.
@@ -279,14 +286,16 @@ NTS keeps its reserved connection. It's refused below the usual ~64 KB heap floo
   connection. Nothing else in TLS changes.
 - **certstore.c:** the `add` subcommand: the job's steps (capture, fetch, prove, ask, write),
   sharing `describe()` and the hash and save code with `approve`.
-- **certchain.c** (new, pure C where possible, host-tested): pick the highest certificate,
-  subject/issuer comparison, self-signed test, AIA URL extraction (through wolfSSL's
-  `DecodedCert`), PEM encoding, building the new file contents from the old (PEM, DER, comment
-  line, limits).
-- **user_settings.h:** `#define WOLFSSL_ASN_CA_ISSUER`. A few bytes per decoded certificate.
-  Verification doesn't use the URL, but `DecodeCert` then parses the AIA caIssuers entry of
-  **every certificate the board receives** (fetch, http, NTS). That's new parsing of
-  attacker-supplied input, so phase 1 fuzzes it (§11).
+- **certcheck.c** (new, wolfSSL, host-tested and fuzzed): what one certificate says (names,
+  CA, self-signed, dates, key, AIA caIssuers URL from `extAuthInfoList`, fingerprint), and the
+  link check (§4.2 step 4).
+- **certchain.c** (new, pure C, host-tested and fuzzed): PEM encoding, the comment line, and
+  building the new file contents from the old (PEM, DER, limits, read back before use).
+- **trust.c** (new, host-tested): a connection's trust anchors, moved out of `tls.c`
+  (`tls_load_root()`, the built-in roots, the card file, the extra root).
+- **user_settings.h:** no change. The design first planned `WOLFSSL_ASN_CA_ISSUER`, but wolfSSL
+  already parses the AIA list of every certificate the board receives (§1), so nothing new is
+  parsed. That parsing, and certcheck.c's use of it, is fuzzed (`fuzz_certchain`).
 - Estimated flash: 3-5 KB of code. RAM: the chain buffer (≤ 16 KB) and one fetch buffer
   (4 KB), only while the command runs, inside the TLS heap budget.
 
@@ -335,14 +344,14 @@ Opening any of these to scripts would let code on the card add trust anchors. Th
 
 Each phase is reviewed by Reviewer, and phases 1-2 get a dev-1 slot.
 
-1. **Chain helpers and capture.** `certchain.c` with host tests: self-signed detection, link
-   check, AIA extraction, PEM encoding, new-file building for every state in §6, limits.
-   `WOLFSSL_ASN_CA_ISSUER`. The `tls_open()` options (chain callback, extra root), with a host
-   test that the candidate exists only in the second handshake's temporary CTX: a connection
-   opened afterwards, without the option, must fail on the same chain. Fuzzing: the existing
-   certificate fuzz target, or a new `certchain` one, runs with `WOLFSSL_ASN_CA_ISSUER` on, and
-   covers certchain.c's AIA extraction and PEM building, with a corpus replayed in ctest (the
-   harness pattern from #296). No command yet.
+1. **Chain helpers and capture.** `certcheck.c` and `certchain.c` with host tests:
+   self-signed detection, link check (signature, dates, path length), AIA extraction, PEM
+   encoding, new-file building from no file, PEM and DER files, limits. The `tls_open()`
+   options (chain callback, extra root), with the trust anchors moved to `trust.c` and a host
+   test that the candidate exists only in the context it was given to: another context opened
+   at the same time, or afterwards, without it, must reject the same certificate. Fuzzing: a new
+   `certchain` target over certcheck.c (wolfSSL's AIA parsing included) and certchain.c, with
+   a corpus replayed in ctest. No command yet.
    Board: build size, and `fetch` and NTS unchanged.
 2. **The command.** `tls roots add` as in §3-§6, `man/tls.txt`, `docs/tls.md`,
    `tools/root-lookup.sh`, `fetch`'s untrusted-root hint naming `tls roots add <host>` (and

@@ -489,6 +489,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_include_directories(wolfssl_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host
         ${WOLFSSL_ROOT})
     target_compile_options(wolfssl_host PRIVATE -w)
+    # sp_c32.c's P-256 bit count (sp_256_num_bits_29_9) multiplies a signed 32-bit digit by a
+    # constant and relies on it wrapping (UBSan: signed integer overflow), as on the board. It
+    # runs on every ECDSA P-256 certificate check (test_certchain): wolfSSL's to fix, so only
+    # that check is off, and only for that file.
+    set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/sp_c32.c TARGET_DIRECTORY wolfssl_host
+        PROPERTIES COMPILE_OPTIONS -fno-sanitize=signed-integer-overflow)
 
     file(GLOB WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/*.c)
     list(REMOVE_ITEM WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/misc.c ${WOLFSSH_ROOT}/src/wolfsftp.c)
@@ -514,6 +520,21 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         ${SOS_ROOT}/src)
     target_link_libraries(test_wolfssh_host PRIVATE wolfssh_host)
     add_test(NAME wolfssh_host COMMAND test_wolfssh_host)
+
+    # `tls roots add`'s building blocks (docs/design/tls-roots-add.md §11 phase 1):
+    # src/tls/certcheck.c, certchain.c and trust.c with the firmware's wolfSSL, over the
+    # certificates in tests/data/certs (tools/make-cert-fixtures.sh).
+    set(SOS_CERTCHAIN_SRC ${SOS_ROOT}/src/tls/certchain.c ${SOS_ROOT}/src/tls/certcheck.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/time/timeconv.c)
+    add_executable(test_certchain test_certchain.c ${SOS_CERTCHAIN_SRC}
+        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c)
+    target_include_directories(test_certchain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_certchain PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
+    target_link_libraries(test_certchain PRIVATE wolfssl_host)
+    add_test(NAME certchain COMMAND test_certchain)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -780,4 +801,12 @@ if (TARGET wolfcrypt_host)
     sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/ssh/detach.c)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
+endif()
+if (TARGET wolfssl_host)
+    # `tls roots add` (docs/design/tls-roots-add.md §11): a certificate from a server or an AIA
+    # download through certcheck_info() (wolfSSL's DecodeCert, its AIA list, our copy of the
+    # caIssuers URL), certcheck_link() against a fixed root, and the bytes as an old
+    # /certs/roots.pem through certchain_append().
+    sos_fuzz(certchain ${SOS_CERTCHAIN_SRC})
+    sos_fuzz_use(certchain LINK wolfssl_host)
 endif()

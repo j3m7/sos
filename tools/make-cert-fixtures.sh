@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# The certificate fixtures in tests/data/certs/, made with OpenSSL: test-only roots,
+# intermediates and leaves that tests/test_certchain.c checks (src/tls/certcheck.c,
+# src/tls/certchain.c, src/tls/trust.c) and the certchain fuzz target's seeds start from.
+# docs/design/tls-roots-add.md §4.2, §11 phase 1.
+#
+#   tools/make-cert-fixtures.sh
+#
+# The files are committed; run this again only to change them. Keys are thrown away: nothing
+# here is trusted anywhere. Every certificate is valid until 2125 except the expired one, so
+# the tests don't depend on the date they run.
+#
+#   root_a.pem       self-signed CA, ECC P-256, "SOS Test Root A"
+#   inter_a.pem      CA signed by root A; AIA caIssuers http://ca.test/root_a.crt
+#   leaf_a.pem       "test.example", signed by inter A; AIA caIssuers http://ca.test/inter_a.crt
+#   root_b.pem       another self-signed CA, RSA 2048, "SOS Test Root B"
+#   cross_a.pem      root A's name and key, signed by root B (a cross-signature, not self-signed)
+#   expired_a.pem    CA signed by root A, expired in 2001
+#   root_p.pem       self-signed CA with pathlen:0, "SOS Test Root P"
+#   inter_p.pem      CA signed by root P: a CA below pathlen:0, so the link must fail
+#   leaf_p.pem       "p.example", signed by root P directly (allowed by pathlen:0)
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+out=tests/data/certs
+mkdir -p "$out"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+ec() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp/$1.key"; }
+rsa() { openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$tmp/$1.key"; }
+
+# Extension sections, one per kind of certificate.
+cat > "$tmp/ext.cnf" <<'EOF'
+[root]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+
+[root_p]
+basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+
+[inter_a]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+authorityInfoAccess = caIssuers;URI:http://ca.test/root_a.crt
+
+[ca]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+
+[leaf_a]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:test.example
+authorityKeyIdentifier = keyid
+authorityInfoAccess = OCSP;URI:http://ocsp.ca.test/, caIssuers;URI:http://ca.test/inter_a.crt
+
+[leaf_p]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:p.example
+authorityKeyIdentifier = keyid
+EOF
+
+# signed <name> <subject> <section> <issuer> [x509 options...]: signed by <issuer>.
+signed() {
+    local name=$1 subj=$2 section=$3 issuer=$4
+    shift 4
+    openssl req -new -key "$tmp/$name.key" -subj "$subj" -out "$tmp/$name.csr"
+    openssl x509 -req -in "$tmp/$name.csr" -CA "$out/$issuer.pem" -CAkey "$tmp/$issuer.key" \
+        -set_serial "0x$(openssl rand -hex 8)" -sha256 -extfile "$tmp/ext.cnf" \
+        -extensions "$section" "$@" -out "$out/$name.pem" 2>/dev/null
+}
+
+ec root_a
+openssl req -new -x509 -key "$tmp/root_a.key" -subj "/O=SOS Test/CN=SOS Test Root A" \
+    -days 36500 -sha256 -extensions root -config <(cat /etc/ssl/openssl.cnf "$tmp/ext.cnf") \
+    -out "$out/root_a.pem"
+ec inter_a
+signed inter_a "/O=SOS Test/CN=SOS Test Intermediate A" inter_a root_a -days 36500
+ec leaf_a
+signed leaf_a "/CN=test.example" leaf_a inter_a -days 36500
+
+rsa root_b
+openssl req -new -x509 -key "$tmp/root_b.key" -subj "/O=SOS Test/CN=SOS Test Root B" \
+    -days 36500 -sha256 -extensions root -config <(cat /etc/ssl/openssl.cnf "$tmp/ext.cnf") \
+    -out "$out/root_b.pem"
+
+# Root A's key and name, issued by root B.
+cp "$tmp/root_a.key" "$tmp/cross_a.key"
+signed cross_a "/O=SOS Test/CN=SOS Test Root A" ca root_b -days 36500
+
+ec expired_a
+signed expired_a "/O=SOS Test/CN=SOS Test Expired A" ca root_a \
+    -not_before 20000101000000Z -not_after 20010101000000Z
+
+ec root_p
+openssl req -new -x509 -key "$tmp/root_p.key" -subj "/O=SOS Test/CN=SOS Test Root P" \
+    -days 36500 -sha256 -extensions root_p -config <(cat /etc/ssl/openssl.cnf "$tmp/ext.cnf") \
+    -out "$out/root_p.pem"
+ec inter_p
+signed inter_p "/O=SOS Test/CN=SOS Test Intermediate P" ca root_p -days 36500
+ec leaf_p
+signed leaf_p "/CN=p.example" leaf_p root_p -days 36500
+
+for f in "$out"/*.pem; do
+    printf '%-24s %s\n' "$(basename "$f")" "$(openssl x509 -in "$f" -noout -subject -nameopt oneline)"
+done

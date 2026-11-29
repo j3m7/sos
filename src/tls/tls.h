@@ -5,7 +5,9 @@
 // Non-blocking: tls_open() starts DNS, TCP connect and the handshake, and tls_poll(), called
 // from the main loop, advances them. Main loop only (lwIP callbacks only buffer data).
 //
-// The server certificate is checked against the built-in roots (tls_roots.h) and the host name.
+// The server certificate is checked against the built-in roots (tls_roots.h), the approved
+// /certs/roots.pem (certstore.h) and the host name; each connection has its own trust anchors
+// (trust.h).
 // Certificate dates are checked only when the clock is set (timesync); before that, a chain
 // that is otherwise valid is accepted and the fact is logged, since the clock may be what this
 // connection is about to set (NTS).
@@ -62,11 +64,25 @@ typedef struct tls_conn tls_conn_t;
 // count, which covers every wolfSSL user (SSH sessions too). Call once in main().
 void tls_init(void);
 
-// Add a trust anchor (DER) to a TLS context. While the clock isn't set, a root's own dates
-// can't be checked, so they're ignored then, as verify_cb() does for the chain. Returns the
-// wolfSSL result (WOLFSSL_SUCCESS).
-struct WOLFSSL_CTX;
-int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len);
+// The server's certificate chain as received, one certificate per call (index i of count; 0 is
+// the server's own), DER. Called during the handshake, before wolfSSL's verdict, once per
+// connection; the bytes are valid only during the call.
+typedef void (*tls_chain_fn)(void *arg, unsigned i, unsigned count, const uint8_t *der,
+                             size_t len);
+
+#define TLS_EXTRA_ROOT_MAX 8192         // tls_opts_t.extra_root's largest size
+
+// tls_open_ex()'s options. Zero means none.
+typedef struct {
+    const char *alpn;           // NULL: none
+    // One more trust anchor (DER) for this connection only: copied, and loaded into this
+    // connection's own WOLFSSL_CTX next to the usual roots, never into another's (tls roots
+    // add's second handshake, docs/design/tls-roots-add.md §4.3).
+    const uint8_t *extra_root;
+    size_t extra_root_len;
+    tls_chain_fn chain_fn;      // gets the chain the server sent (tls roots add, §4.1)
+    void *chain_arg;
+} tls_opts_t;
 
 // Start a connection. alpn may be NULL. `use` says whose it is: TLS_USER connections (requests
 // someone started) may hold all but one of the slots, so the system's (NTS) always finds one
@@ -75,6 +91,10 @@ int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len);
 // handshake together.
 tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t timeout_ms,
                      tls_use_t use);
+
+// tls_open() with options (tls_opts_t; o may be NULL).
+tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
+                        uint32_t timeout_ms, tls_use_t use);
 
 // The same, without TLS: plain TCP to host:port. Never TLS_HANDSHAKE; TLS_READY once connected.
 // tls_stats() gives nothing of interest (no handshake, no certificate) and tls_session() NULL.

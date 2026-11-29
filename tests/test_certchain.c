@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for `tls roots add`'s building blocks (docs/design/tls-roots-add.md §11 phase 1),
+// with wolfSSL built with the firmware's settings (tests/wolfssh_host):
+// - src/tls/certcheck.c: what a certificate says, and whether one issued another;
+// - src/tls/certchain.c: DER to PEM, and the new /certs/roots.pem;
+// - src/tls/trust.c: a connection's trust anchors, the extra root in its own context only.
+// Over the fixtures in tests/data/certs (tools/make-cert-fixtures.sh), valid until 2125.
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/ssl.h>
+#include <wolfssl/wolfcrypt/error-crypt.h>
+#include <wolfssl/wolfcrypt/hash.h>
+
+#include "tls/certbundle.h"
+#include "tls/certchain.h"
+#include "tls/certcheck.h"
+#include "tls/certstore.h"
+#include "time/timesync.h"
+#include "tls/trust.h"
+#include "test.h"
+
+// --- stand-ins for trust.c's firmware neighbours ---------------------------------------------
+
+static bool clock_set = true;
+bool timesync_clock_set(void) {
+    return clock_set;
+}
+
+static unsigned card_loads;
+unsigned certstore_load(struct WOLFSSL_CTX *ctx) {
+    (void)ctx;
+    card_loads++;
+    return 0;                           // no card file
+}
+
+// --- fixtures ---------------------------------------------------------------------------------
+
+typedef struct {
+    uint8_t der[4096];
+    size_t len;
+} cert_t;
+
+static cert_t load(const char *name) {
+    cert_t c = {.len = 0};
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.pem", CERTS_DIR, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "can't open %s\n", path);
+        exit(1);
+    }
+    static uint8_t pem[16384];
+    size_t n = fread(pem, 1, sizeof(pem), f);
+    fclose(f);
+    certbundle_cert_t certs[1];
+    const char *why = NULL;
+    static uint8_t der[16384];
+    if (certbundle_parse(pem, n, der, sizeof(der), certs, 1, &why) != 1 ||
+        certs[0].len > sizeof(c.der)) {
+        fprintf(stderr, "%s: %s\n", path, why ? why : "too big");
+        exit(1);
+    }
+    memcpy(c.der, der + certs[0].off, certs[0].len);
+    c.len = certs[0].len;
+    return c;
+}
+
+static cert_t root_a, inter_a, leaf_a, root_b, cross_a, expired_a, root_p, inter_p, leaf_p;
+
+static void load_all(void) {
+    root_a = load("root_a");
+    inter_a = load("inter_a");
+    leaf_a = load("leaf_a");
+    root_b = load("root_b");
+    cross_a = load("cross_a");
+    expired_a = load("expired_a");
+    root_p = load("root_p");
+    inter_p = load("inter_p");
+    leaf_p = load("leaf_p");
+}
+
+// A copy with one byte of the signature (the last bytes of the DER) flipped.
+static cert_t tampered(const cert_t *c) {
+    cert_t t = *c;
+    t.der[t.len - 3] ^= 0x55;
+    return t;
+}
+
+static bool link(const cert_t *issuer, const cert_t *cert, const char **why) {
+    return certcheck_link(issuer->der, issuer->len, cert->der, cert->len, why);
+}
+
+// --- certcheck_info ---------------------------------------------------------------------------
+
+TEST(info_root) {
+    certcheck_info_t ci;
+    const char *why = "unset";
+    CHECK(certcheck_info(root_a.der, root_a.len, &ci, &why));
+    CHECK(!strcmp(ci.subject_cn, "SOS Test Root A"));
+    CHECK(!strcmp(ci.issuer_cn, "SOS Test Root A"));
+    CHECK(ci.ca && ci.self_issued && ci.self_signed);
+    CHECK(!strcmp(ci.key_type, "ECDSA"));
+    CHECK_EQ(ci.key_bits, 256);
+    CHECK(ci.not_before > 1700000000 && ci.not_after > 4800000000LL);  // ~2026 .. ~2125
+    CHECK(!ci.aia_url[0] && !ci.aia_skipped);
+
+    CHECK(certcheck_info(root_b.der, root_b.len, &ci, &why));
+    CHECK(!strcmp(ci.key_type, "RSA"));
+    CHECK_EQ(ci.key_bits, 2048);
+    CHECK(ci.self_signed);
+}
+
+TEST(info_aia) {
+    certcheck_info_t ci;
+    const char *why = NULL;
+    CHECK(certcheck_info(inter_a.der, inter_a.len, &ci, &why));
+    CHECK(!strcmp(ci.subject_cn, "SOS Test Intermediate A"));
+    CHECK(!strcmp(ci.issuer_cn, "SOS Test Root A"));
+    CHECK(ci.ca && !ci.self_issued && !ci.self_signed);
+    CHECK(!strcmp(ci.aia_url, "http://ca.test/root_a.crt"));
+
+    // The leaf has an OCSP entry first: only caIssuers counts.
+    CHECK(certcheck_info(leaf_a.der, leaf_a.len, &ci, &why));
+    CHECK(!strcmp(ci.subject_cn, "test.example"));
+    CHECK(!ci.ca);
+    CHECK(!strcmp(ci.aia_url, "http://ca.test/inter_a.crt"));
+}
+
+TEST(info_cross_signed_is_not_self_signed) {
+    // Root A's name and key, issued by root B: same subject as root A, not self-issued.
+    certcheck_info_t ci;
+    const char *why = NULL;
+    CHECK(certcheck_info(cross_a.der, cross_a.len, &ci, &why));
+    CHECK(!strcmp(ci.subject_cn, "SOS Test Root A"));
+    CHECK(!strcmp(ci.issuer_cn, "SOS Test Root B"));
+    CHECK(ci.ca && !ci.self_issued && !ci.self_signed);
+}
+
+TEST(info_tampered_root_is_not_self_signed) {
+    cert_t t = tampered(&root_a);
+    certcheck_info_t ci;
+    const char *why = NULL;
+    CHECK(certcheck_info(t.der, t.len, &ci, &why));      // still parses...
+    CHECK(ci.self_issued && !ci.self_signed);            // ...but doesn't verify itself
+}
+
+TEST(info_fingerprint) {
+    certcheck_info_t ci;
+    const char *why = NULL;
+    CHECK(certcheck_info(root_a.der, root_a.len, &ci, &why));
+    uint8_t want[32];
+    CHECK_EQ(wc_Sha256Hash(root_a.der, (word32)root_a.len, want), 0);
+    CHECK_MEM(ci.sha256, want, 32);
+}
+
+TEST(info_garbage) {
+    certcheck_info_t ci;
+    const char *why = NULL;
+    static const uint8_t junk[] = {0x30, 0x03, 0x02, 0x01, 0x05};
+    CHECK(!certcheck_info(junk, sizeof(junk), &ci, &why));
+    CHECK(why != NULL);
+    why = NULL;
+    CHECK(!certcheck_info(junk, 0, &ci, &why));
+    CHECK(why != NULL);
+    // Cut short.
+    why = NULL;
+    CHECK(!certcheck_info(root_a.der, root_a.len - 10, &ci, &why));
+}
+
+// --- certcheck_link ---------------------------------------------------------------------------
+
+TEST(link_good) {
+    const char *why = "unset";
+    CHECK(link(&root_a, &inter_a, &why));
+    CHECK(link(&inter_a, &leaf_a, &why));
+    CHECK(link(&root_b, &cross_a, &why));
+    CHECK(link(&root_a, &root_a, &why));                 // a root issues itself
+    CHECK(link(&cross_a, &inter_a, &why));               // same key and name as root A
+    CHECK(link(&root_p, &leaf_p, &why));                 // pathlen:0 allows a leaf
+}
+
+TEST(link_wrong_issuer) {
+    const char *why = NULL;
+    CHECK(!link(&root_b, &inter_a, &why));
+    CHECK(why && strstr(why, "name"));
+    why = NULL;
+    CHECK(!link(&root_a, &leaf_a, &why));                // skips a level
+    CHECK(why && strstr(why, "name"));
+}
+
+TEST(link_issuer_not_a_ca) {
+    const char *why = NULL;
+    CHECK(!link(&leaf_a, &inter_a, &why));
+    CHECK(why && strstr(why, "isn't a CA"));
+}
+
+TEST(link_bad_signature) {
+    // A tampered certificate: right names, wrong signature (a swapped AIA download, §5.2).
+    cert_t t = tampered(&inter_a);
+    const char *why = NULL;
+    CHECK(!link(&root_a, &t, &why));
+    CHECK(why != NULL);
+}
+
+TEST(link_expired) {
+    const char *why = NULL;
+    CHECK(!link(&root_a, &expired_a, &why));
+    CHECK(why && strstr(why, "expired"));
+    // Expired and tampered: still refused (whatever reason wolfSSL reports first).
+    cert_t t = tampered(&expired_a);
+    why = NULL;
+    CHECK(!link(&root_a, &t, &why));
+}
+
+TEST(link_pathlen) {
+    // A CA below a pathlen:0 CA.
+    const char *why = NULL;
+    CHECK(!link(&root_p, &inter_p, &why));
+    CHECK(why && strstr(why, "path length"));
+}
+
+// --- certchain --------------------------------------------------------------------------------
+
+static uint8_t file_out[CERTCHAIN_FILE_MAX];
+
+// Parse `file` and check it holds exactly `n` certificates equal to `want`.
+static bool holds(const uint8_t *file, size_t len, const cert_t *const *want, size_t n) {
+    static uint8_t der[CERTCHAIN_FILE_MAX];
+    certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
+    const char *why = NULL;
+    size_t got = certbundle_parse(file, len, der, sizeof(der), certs, CERTBUNDLE_MAX_CERTS, &why);
+    if (got != n)
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (certs[i].len != want[i]->len || memcmp(der + certs[i].off, want[i]->der, want[i]->len))
+            return false;
+    return true;
+}
+
+TEST(pem_matches_openssl_layout) {
+    char pem[8192];
+    size_t n = certchain_pem(root_a.der, root_a.len, pem, sizeof(pem));
+    CHECK(n > 0);
+    CHECK_EQ(n, certchain_pem_len(root_a.len));
+    CHECK(!strncmp(pem, "-----BEGIN CERTIFICATE-----\n", 28));
+    CHECK(!strncmp(pem + n - 26, "-----END CERTIFICATE-----\n", 26));
+    // Lines of 64 characters.
+    const char *line2 = strchr(pem, '\n') + 1;
+    CHECK(strchr(line2, '\n') - line2 == 64);
+    // Byte for byte what openssl wrote (tests/data/certs/root_a.pem is openssl's PEM).
+    char path[512];
+    snprintf(path, sizeof(path), "%s/root_a.pem", CERTS_DIR);
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (f) {
+        char file[8192];
+        size_t fn = fread(file, 1, sizeof(file), f);
+        fclose(f);
+        CHECK_EQ(fn, n);
+        CHECK_MEM(file, pem, n);
+    }
+    // Too small a buffer, empty input.
+    CHECK_EQ(certchain_pem(root_a.der, root_a.len, pem, n - 1), 0);
+    CHECK_EQ(certchain_pem(root_a.der, 0, pem, sizeof(pem)), 0);
+}
+
+TEST(pem_lengths) {
+    // Every remainder mod 3 and a line-length boundary (48 bytes = one full line).
+    static const uint8_t bytes[100] = {0x30};
+    char pem[1024];
+    for (size_t len = 1; len <= 100; len++) {
+        size_t n = certchain_pem(bytes, len, pem, sizeof(pem));
+        CHECK_EQ(n, certchain_pem_len(len));
+        CHECK(pem[n - 1] == '\n');
+    }
+}
+
+TEST(comment_sanitized) {
+    char out[CERTCHAIN_COMMENT_MAX + 1];
+    certchain_comment("ISRG Root X1, added for example.org", out);
+    CHECK(!strcmp(out, "ISRG Root X1, added for example.org"));
+    certchain_comment("a\nb\rc\x1b[2Jd\x80", out);
+    CHECK(!strcmp(out, "a?b?c?[2Jd?"));
+    certchain_comment("x-----BEGIN CERTIFICATE-----y", out);
+    CHECK(strstr(out, "--") == NULL);
+    CHECK(!strcmp(out, "x- - -BEGIN CERTIFICATE- - -y"));
+    certchain_comment("Apple Public EV Server RSA CA 1 - G1", out);
+    CHECK(!strcmp(out, "Apple Public EV Server RSA CA 1 - G1"));       // single dashes stay
+    char longtext[400];
+    memset(longtext, 'n', sizeof(longtext) - 1);
+    longtext[sizeof(longtext) - 1] = '\0';
+    certchain_comment(longtext, out);
+    CHECK_EQ(strlen(out), CERTCHAIN_COMMENT_MAX);
+}
+
+TEST(append_to_nothing) {
+    const char *why = "unset";
+    size_t n = certchain_append(NULL, 0, root_a.der, root_a.len, "SOS Test Root A, for test.example",
+                                file_out, sizeof(file_out), &why);
+    CHECK(n > 0);
+    CHECK(why == NULL);
+    CHECK(!strncmp((char *)file_out, "# SOS Test Root A, for test.example\n-----BEGIN", 46));
+    const cert_t *want[] = {&root_a};
+    CHECK(holds(file_out, n, want, 1));
+}
+
+TEST(append_to_pem_keeps_bytes) {
+    const char *old = "# my roots\n# ISRG etc\n";
+    static char oldfile[8192];
+    char pem[4096];
+    size_t pn = certchain_pem(root_b.der, root_b.len, pem, sizeof(pem));
+    snprintf(oldfile, sizeof(oldfile), "%s%.*s# trailing, no newline", old, (int)pn, pem);
+    size_t olen = strlen(oldfile);
+    const char *why = NULL;
+    size_t n = certchain_append((uint8_t *)oldfile, olen, root_a.der, root_a.len, "Root A",
+                                file_out, sizeof(file_out), &why);
+    CHECK(n > olen);
+    CHECK_MEM(file_out, oldfile, olen);                  // the old file, byte for byte
+    CHECK(file_out[olen] == '\n');                       // then the missing newline
+    CHECK(!strncmp((char *)file_out + olen + 1, "# Root A\n", 9));
+    const cert_t *want[] = {&root_b, &root_a};
+    CHECK(holds(file_out, n, want, 2));
+}
+
+TEST(append_to_der_converts) {
+    uint8_t old[8192];
+    memcpy(old, root_b.der, root_b.len);
+    memcpy(old + root_b.len, root_p.der, root_p.len);
+    size_t olen = root_b.len + root_p.len;
+    const char *why = NULL;
+    size_t n = certchain_append(old, olen, root_a.der, root_a.len, "Root A", file_out,
+                                sizeof(file_out), &why);
+    CHECK(n > 0);
+    CHECK(!strncmp((char *)file_out, "-----BEGIN CERTIFICATE-----\n", 28));   // now PEM
+    const cert_t *want[] = {&root_b, &root_p, &root_a};
+    CHECK(holds(file_out, n, want, 3));
+}
+
+TEST(append_refusals) {
+    const char *why = NULL;
+    // Already there.
+    uint8_t first[8192];
+    size_t fn = certchain_append(NULL, 0, root_a.der, root_a.len, "A", first, sizeof(first), &why);
+    CHECK(fn > 0);
+    why = NULL;
+    CHECK_EQ(certchain_append(first, fn, root_a.der, root_a.len, "A", file_out, sizeof(file_out),
+                              &why), 0);
+    CHECK(why && strstr(why, "already"));
+    // An old file that doesn't parse (a private key block, say).
+    const char *bad = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n";
+    why = NULL;
+    CHECK_EQ(certchain_append((const uint8_t *)bad, strlen(bad), root_a.der, root_a.len, "A",
+                              file_out, sizeof(file_out), &why), 0);
+    CHECK(why != NULL);
+    // No room.
+    why = NULL;
+    CHECK_EQ(certchain_append(NULL, 0, root_a.der, root_a.len, "A", file_out, 100, &why), 0);
+    CHECK(why && strstr(why, "64 KB"));
+    // Nothing to add.
+    why = NULL;
+    CHECK_EQ(certchain_append(NULL, 0, root_a.der, 0, "A", file_out, sizeof(file_out), &why), 0);
+    CHECK(why != NULL);
+}
+
+TEST(append_full_file) {
+    // 32 certificates already: the 33rd is refused. DER back to back (root_b repeated is fine
+    // for the parser, which counts blocks).
+    static uint8_t old[CERTCHAIN_FILE_MAX];
+    size_t olen = 0;
+    for (int i = 0; i < CERTBUNDLE_MAX_CERTS; i++) {
+        memcpy(old + olen, root_p.der, root_p.len);
+        olen += root_p.len;
+    }
+    const char *why = NULL;
+    CHECK_EQ(certchain_append(old, olen, root_a.der, root_a.len, "A", file_out, sizeof(file_out),
+                              &why), 0);
+    CHECK(why && strstr(why, "32"));
+    // 31 is fine.
+    why = NULL;
+    size_t n = certchain_append(old, olen - root_p.len, root_a.der, root_a.len, "A", file_out,
+                                sizeof(file_out), &why);
+    CHECK(n > 0);
+}
+
+TEST(append_comment_cannot_inject) {
+    // A name chosen by a server's operator, made to look like a PEM block: the result still
+    // holds exactly the old certificates and the new one.
+    char pem[4096];
+    size_t pn = certchain_pem(root_b.der, root_b.len, pem, sizeof(pem));
+    pem[pn] = '\0';
+    char comment[8192];
+    snprintf(comment, sizeof(comment), "evil\n%s", pem);
+    const char *why = NULL;
+    size_t n = certchain_append(NULL, 0, root_a.der, root_a.len, comment, file_out,
+                                sizeof(file_out), &why);
+    CHECK(n > 0);
+    const cert_t *want[] = {&root_a};
+    CHECK(holds(file_out, n, want, 1));
+}
+
+// --- trust.c: the extra root is that context's alone (§4.3) ----------------------------------
+
+// wolfSSL's verdict on `cert` with the CAs of `ctx`.
+static int verify_in(WOLFSSL_CTX *ctx, const cert_t *cert) {
+    WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
+    return wolfSSL_CertManagerVerifyBuffer(cm, cert->der, (long)cert->len, WOLFSSL_FILETYPE_ASN1);
+}
+
+static WOLFSSL_CTX *new_ctx(const cert_t *extra) {
+    WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    const char *what = NULL;
+    if (ctx && tls_trust_load(ctx, extra ? extra->der : NULL, extra ? extra->len : 0, &what) !=
+                   WOLFSSL_SUCCESS) {
+        fprintf(stderr, "tls_trust_load: %s\n", what ? what : "?");
+        wolfSSL_CTX_free(ctx);
+        return NULL;
+    }
+    return ctx;
+}
+
+TEST(extra_root_stays_in_its_context) {
+    card_loads = 0;
+    WOLFSSL_CTX *with = new_ctx(&root_a);
+    CHECK(with != NULL);
+    CHECK_EQ(card_loads, 1);                             // the card file is loaded too
+    CHECK_EQ(verify_in(with, &inter_a), WOLFSSL_SUCCESS);
+
+    // Another connection opened while the first is open, without the option: root A unknown.
+    WOLFSSL_CTX *other = new_ctx(NULL);
+    CHECK(other != NULL);
+    CHECK(verify_in(other, &inter_a) != WOLFSSL_SUCCESS);
+
+    wolfSSL_CTX_free(with);
+    wolfSSL_CTX_free(other);
+
+    // And one opened after the first is gone.
+    WOLFSSL_CTX *after = new_ctx(NULL);
+    CHECK(after != NULL);
+    CHECK(verify_in(after, &inter_a) != WOLFSSL_SUCCESS);
+    wolfSSL_CTX_free(after);
+}
+
+TEST(extra_root_bad) {
+    WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    CHECK(ctx != NULL);
+    static const uint8_t junk[] = {0x30, 0x03, 0x02, 0x01, 0x05};
+    const char *what = NULL;
+    CHECK(tls_trust_load(ctx, junk, sizeof(junk), &what) != WOLFSSL_SUCCESS);
+    CHECK(what && strstr(what, "extra"));
+    wolfSSL_CTX_free(ctx);
+}
+
+TEST(extra_root_clock_not_set) {
+    // Without the clock, a root's own dates are ignored when it's loaded (as for every root).
+    clock_set = false;
+    WOLFSSL_CTX *ctx = new_ctx(&root_a);
+    CHECK(ctx != NULL);
+    wolfSSL_CTX_free(ctx);
+    clock_set = true;
+}
+
+int main(void) {
+    wolfSSL_Init();
+    load_all();
+    RUN(info_root);
+    RUN(info_aia);
+    RUN(info_cross_signed_is_not_self_signed);
+    RUN(info_tampered_root_is_not_self_signed);
+    RUN(info_fingerprint);
+    RUN(info_garbage);
+    RUN(link_good);
+    RUN(link_wrong_issuer);
+    RUN(link_issuer_not_a_ca);
+    RUN(link_bad_signature);
+    RUN(link_expired);
+    RUN(link_pathlen);
+    RUN(pem_matches_openssl_layout);
+    RUN(pem_lengths);
+    RUN(comment_sanitized);
+    RUN(append_to_nothing);
+    RUN(append_to_pem_keeps_bytes);
+    RUN(append_to_der_converts);
+    RUN(append_refusals);
+    RUN(append_full_file);
+    RUN(append_comment_cannot_inject);
+    RUN(extra_root_stays_in_its_context);
+    RUN(extra_root_bad);
+    RUN(extra_root_clock_not_set);
+    wolfSSL_Cleanup();
+    printf("%d checks, %d failed\n", test_checks, test_failures);
+    return test_failures != 0;
+}
