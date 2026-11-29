@@ -12,7 +12,7 @@
 #   tools/board/smoke.py --list                         (the steps, without a board)
 #
 # It changes nothing but /smoke on the card (made, then removed) and the log: no settings, no
-# clock, no OTP, no flashing. The slot must be yours first (tools/board/lock.sh take --who NAME);
+# clock, no OTP, no flashing. The slot must be yours first (lock.sh take --who NAME --expect T);
 # the password comes only from the environment and is never printed. Exits 0 when every step
 # passes, 1 when one fails, 2 when it couldn't run.
 
@@ -225,6 +225,27 @@ def console_steps(run, port, password, ssh):
         con.close()                      # logout; closing the port locks the console as well
 
 
+def behind_main(image):
+    """How the image compares with current main: a board is handed back on main's image."""
+    def git(*a):
+        p = subprocess.run(["git", "-C", ROOT, *a], capture_output=True, text=True, timeout=60)
+        return p.stdout.strip() if p.returncode == 0 else None
+    git("fetch", "-q", "origin", "main")
+    main_c = git("rev-parse", "--short=12", "origin/main")
+    if not image or not main_c:
+        return "main: can't compare (no image commit, or origin/main unknown)"
+    if git("rev-parse", "--verify", "-q", f"{image}^{{commit}}") is None:
+        return f"main is {main_c}; the image's commit {image} isn't in this checkout (git fetch?)"
+    behind = git("rev-list", "--count", f"{image}..origin/main")
+    ahead = git("rev-list", "--count", f"origin/main..{image}")
+    if behind == "0" and ahead == "0":
+        return f"main is {main_c}: the board runs current main"
+    text = f"main is {main_c}: the image is {behind} commit(s) behind it"
+    if ahead != "0":
+        text += f" and {ahead} ahead (a branch build)"
+    return text
+
+
 def main():
     ap = argparse.ArgumentParser(description="Scripted smoke run on a test board.")
     ap.add_argument("--who", help="your name in the board slot (tools/board/lock.sh)")
@@ -251,7 +272,8 @@ def main():
     lock = os.path.join(ROOT, "tools", "board", "lock.sh")
     st = subprocess.run([lock, "status", "--board", args.board], capture_output=True, text=True)
     if f"held by {args.who}" not in st.stdout:
-        print(f"smoke: take the slot first: tools/board/lock.sh take --who {args.who!r}\n"
+        print(f"smoke: take the slot first: tools/board/lock.sh take --who {args.who!r} "
+              f"--expect 10m\n"
               f"  {st.stdout.strip()}", file=sys.stderr)
         return 2
     password = os.environ.get("SOS_CONSOLE_PASSWORD")
@@ -281,6 +303,7 @@ def main():
     f = run.facts
     print(f"image {f.get('image', '?')}, serial {f.get('serial', '?')}, "
           f"glitch detector resets since power-on: {f.get('glitch resets', '?')}")
+    print(behind_main(f.get("image")))
     for line in f.get("health warn", []):
         print(f"health WARN: {' '.join(line.split())}")
     failed = run.failed()

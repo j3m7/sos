@@ -294,7 +294,8 @@ if [[ ${target^^} == "$dev1_serial" ]]; then
         holder=$("$root/tools/board/lock.sh" holder --board dev-1 2>/dev/null) || holder=
         if [[ -z $holder ]]; then
             echo "dev-1: REFUSED. Nobody holds dev-1's slot. Take it first:" >&2
-            echo "  tools/board/lock.sh take --who <name> --pr <n>; then SOS_BOARD_WHO=<name>" >&2
+            echo "  tools/board/lock.sh take --who <name> --expect <time> --pr <n>;" >&2
+            echo "  then SOS_BOARD_WHO=<name>" >&2
             exit 3
         fi
         if [[ ${SOS_BOARD_WHO:-} != "$holder" ]]; then

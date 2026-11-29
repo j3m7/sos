@@ -41,6 +41,8 @@ bool cardkey_get(uint8_t out[CARDKEY_LEN]) {
 bool cardkey_ensure(void) {
     if (!have_base)
         return false;
-    // Saving makes the owner secret if there's none (core/settings.c).
+    // Saving makes the owner secret if there's none (core/settings.c), and keeps it only if the
+    // save went through: an owner secret present here is a stored one, so a card is never
+    // encrypted under a key that would be gone at the next boot (#372).
     return settings_has_owner_secret() || (settings_save() && settings_has_owner_secret());
 }

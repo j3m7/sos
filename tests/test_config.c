@@ -3160,6 +3160,108 @@ TEST(golden_plain_records_refused_when_plain_is) {
     }
 }
 
+// --- the owner secret is kept only once stored (#372) ------------------------------------------
+
+static int random_calls;
+static bool random_ok = true;
+static bool test_random(void *ctx, uint8_t *out, size_t len) {
+    (void)ctx;
+    random_calls++;
+    if (!random_ok)
+        return false;
+    for (size_t i = 0; i < len; i++)
+        out[i] = (uint8_t)(0x31 + i);
+    return true;
+}
+
+// A save that goes through keeps the new owner secret, and the record holds it.
+TEST(new_owner_secret_kept_when_saved) {
+    sos_config_t a, b;
+    sealed_start();
+    sample(&a, "Net");
+    CHECK(owner_is_zero(&a));
+    bool made = false;
+    random_ok = true;
+    CHECK(config_save_new_owner(&sealed_store, &a, test_random, NULL, &made));
+    CHECK(made);
+    CHECK_EQ(a.owner_secret[0], 0x31);
+    CHECK(config_load(&sealed_store, &b, NULL));
+    CHECK_MEM(b.owner_secret, a.owner_secret, sizeof(a.owner_secret));
+    // Saved again: the secret it has is kept, not replaced.
+    int calls = random_calls;
+    CHECK(config_save_new_owner(&sealed_store, &a, test_random, NULL, &made));
+    CHECK(!made);
+    CHECK_EQ(random_calls, calls);
+}
+
+// A save that is refused (both slots hold a newer firmware's records: the guard state) or fails
+// at the flash leaves NO owner secret behind: nothing that a card could be encrypted under and
+// lose at the next boot (#372).
+TEST(new_owner_secret_dropped_when_save_fails) {
+    sos_config_t a;
+    sealed_start();
+    sample(&a, "Net");
+    CHECK(config_save(&sealed_store, &a));
+    CHECK(config_save(&sealed_store, &a));
+    make_newer(&sealed_store, 0, CONFIG_SCHEMA + 1, CONFIG_SCHEMA + 1, 0);
+    make_newer(&sealed_store, 1, CONFIG_SCHEMA + 1, CONFIG_SCHEMA + 1, 0);
+    static uint8_t before[2][CONFIG_SLOT_SIZE];
+    memcpy(before, flash.slot, sizeof(before));
+    sample(&a, "Net");                              // a new board's configuration: no owner
+    bool made = true;
+    random_ok = true;
+    CHECK(!config_save_new_owner(&sealed_store, &a, test_random, NULL, &made));
+    CHECK(!made);
+    CHECK(owner_is_zero(&a));
+    CHECK_MEM(flash.slot, before, sizeof(before));
+    // The flash write failing: the same.
+    sealed_start();
+    sample(&a, "Net");
+    flash.fail = true;
+    CHECK(!config_save_new_owner(&sealed_store, &a, test_random, NULL, &made));
+    flash.fail = false;
+    CHECK(!made);
+    CHECK(owner_is_zero(&a));
+}
+
+// An owner secret the configuration already had (loaded from a record) stays when a save fails:
+// a saved record holds it.
+TEST(existing_owner_secret_kept_when_save_fails) {
+    sos_config_t a;
+    sealed_start();
+    sample(&a, "Net");
+    memset(a.owner_secret, 0x77, sizeof(a.owner_secret));
+    flash.fail = true;
+    bool made = true;
+    CHECK(!config_save_new_owner(&sealed_store, &a, test_random, NULL, &made));
+    flash.fail = false;
+    CHECK(!made);
+    CHECK_EQ(a.owner_secret[0], 0x77);
+}
+
+// No random numbers: the configuration is saved without an owner secret, as before; and a store
+// that doesn't seal never makes one (a plain record couldn't hold it).
+TEST(owner_secret_without_random_or_sealer) {
+    sos_config_t a, b;
+    sealed_start();
+    sample(&a, "Net");
+    bool made = true;
+    random_ok = false;
+    CHECK(config_save_new_owner(&sealed_store, &a, test_random, NULL, &made));
+    random_ok = true;
+    CHECK(!made);
+    CHECK(owner_is_zero(&a));
+    CHECK(config_load(&sealed_store, &b, NULL));
+    CHECK(owner_is_zero(&b));
+    blank_flash();
+    sample(&a, "Net");
+    int calls = random_calls;
+    CHECK(config_save_new_owner(&store, &a, test_random, NULL, &made));
+    CHECK(!made);
+    CHECK_EQ(random_calls, calls);
+    CHECK(owner_is_zero(&a));
+}
+
 TEST_MAIN(
     RUN(blank_flash_loads_defaults);
     RUN(save_and_load_round_trip);
@@ -3282,6 +3384,10 @@ TEST_MAIN(
     RUN(stray_first_password_is_dropped_on_load);
     RUN(schema10_record_upgrades);
     RUN(save_refuses_out_of_range_contents);
+    RUN(new_owner_secret_kept_when_saved);
+    RUN(new_owner_secret_dropped_when_save_fails);
+    RUN(existing_owner_secret_kept_when_save_fails);
+    RUN(owner_secret_without_random_or_sealer);
     RUN(golden_plain_records_load);
     RUN(golden_plain_records_refused_when_plain_is);
     RUN(golden_junk_padding_loads_as_defaults);

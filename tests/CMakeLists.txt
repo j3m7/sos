@@ -161,6 +161,12 @@ target_include_directories(test_config PRIVATE ${SOS_ROOT}/src)
 # The golden records of every legacy format (tools/make-config-fixtures.py).
 target_compile_definitions(test_config PRIVATE CONFIG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/config")
 add_test(NAME config COMMAND test_config)
+# The same code as -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON test images build it (#372): schema 13.
+add_executable(test_config_bump test_config_bump.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/config_legacy.c ${SOS_ROOT}/src/core/config_tlv.c)
+target_include_directories(test_config_bump PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_config_bump PRIVATE SOS_TEST_CONFIG_SCHEMA_BUMP=1)
+add_test(NAME config_bump COMMAND test_config_bump)
 
 # src/core/chipinfo.c: the RP2350 revision's name, shown by `version`.
 add_executable(test_chipinfo test_chipinfo.c ${SOS_ROOT}/src/core/chipinfo.c)

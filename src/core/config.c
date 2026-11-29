@@ -68,6 +68,11 @@ static bool migrate(sos_config_t *c, unsigned from) {
             // 11 -> 12: the SSH user name (tag 4) is retired; nothing reads it. Its value was
             // already left out at decoding.
             break;
+#ifdef SOS_TEST_CONFIG_SCHEMA_BUMP
+        case 12:
+            // 12 -> 13: test builds only (config.h); nothing changes.
+            break;
+#endif
         default:
             return false;
         }
@@ -843,6 +848,26 @@ bool config_save(const config_store_t *store, const sos_config_t *cfg) {
     if (sealed && plain_header(&s.info[other]) && s.info[other].kind != CONFIG_SLOT_NEWER)
         blank_slot(store, other);
     return true;
+}
+
+bool config_save_new_owner(const config_store_t *store, sos_config_t *cfg,
+                           bool (*random)(void *ctx, uint8_t *out, size_t len), void *ctx,
+                           bool *made) {
+    if (made)
+        *made = false;
+    // Only a sealed record holds an owner secret: with no sealer it couldn't be stored.
+    bool make = random && store->sealer &&
+                bytes_zero(cfg->owner_secret, sizeof(cfg->owner_secret));
+    if (make && !random(ctx, cfg->owner_secret, sizeof(cfg->owner_secret))) {
+        config_wipe(cfg->owner_secret, sizeof(cfg->owner_secret));
+        make = false;                   // saved without one, as before
+    }
+    bool ok = config_save(store, cfg);
+    if (make && !ok)
+        config_wipe(cfg->owner_secret, sizeof(cfg->owner_secret));    // not stored: not kept
+    if (made)
+        *made = make && ok;
+    return ok;
 }
 
 bool config_erase(const config_store_t *store) {

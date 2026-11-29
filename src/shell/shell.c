@@ -159,6 +159,10 @@ static void cmd_version(shell_t *sh) {
     // What this image was built with (docs/design/build-features.md §7): a stripped image never
     // looks like a full one with commands missing.
     shell_printf(sh, "features: %s\n", SOS_FEATURE_LIST);
+#ifdef SOS_TEST_CONFIG_SCHEMA_BUMP
+    shell_printf(sh, "TEST BUILD: writes config schema 13 (SOS_TEST_CONFIG_SCHEMA_BUMP): normal "
+                     "images keep its records and won't load them\n");
+#endif
 #if defined(SOS_TEST_COMMANDS) && defined(SOS_FORCE_CONSOLE_ONLY)
     shell_printf(sh, "build: test commands, console-only forced\n");
 #elif defined(SOS_TEST_COMMANDS)
