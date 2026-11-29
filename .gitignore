@@ -1,5 +1,7 @@
 build/
 build-*/
+/build
+/build-*
 compile_commands.json
 .cache/
 local.cmake

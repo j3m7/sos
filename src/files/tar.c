@@ -80,6 +80,7 @@ typedef struct {
     char part[PATH_LEN + sizeof(PART)];
     char known_dir[PATH_LEN];       // a directory known to exist (a file's parent, last time)
     char rel[TAR_NAME_MAX];         // the current entry's name, cleaned (tar_name_clean())
+    char work[PATH_LEN];            // start_entry(): j->dest resolved, then as the card spells it
     int64_t mtime;                  // the current entry's date
     unsigned files, dirs, skipped;
     uint64_t *seen;                 // hashes of the paths created, sorted
@@ -286,14 +287,14 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     }
     // Joined to the target, the path must stay under it. With ".." refused and no links on
     // FAT that holds by construction; checked all the same.
-    char norm[PATH_LEN];
+    char *norm = j->work;           // kept in the job, off core 0's stack (#306)
     size_t tlen = strlen(j->target);
     if (!path_join(j->target, j->rel, j->dest, sizeof(j->dest)) ||
         strlen(j->dest) + sizeof(PART) > sizeof(j->part)) {
         skip(sh, j, name, "name too long");
         return;
     }
-    if (!path_resolve("/", j->dest, norm, sizeof(norm)) || strcmp(norm, j->dest) ||
+    if (!path_resolve("/", j->dest, norm, sizeof(j->work)) || strcmp(norm, j->dest) ||
         (tlen > 1 && (strncmp(norm, j->target, tlen) || norm[tlen] != '/'))) {
         skip(sh, j, name, "unsafe path");
         return;
@@ -319,7 +320,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     FRESULT fr;
     j->replace = false;
     if (f_stat(j->dest, &fi) == FR_OK) {
-        char stored[PATH_LEN];
+        char *stored = j->work;     // norm is no longer needed
         stored_name(j, j->dest, stored);
         // Made by this run: as spelled here, or as the card spells it (a directory on the
         // way may have had another case already).

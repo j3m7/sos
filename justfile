@@ -19,11 +19,13 @@ build preset="debug":
     #!/usr/bin/env bash
     set -euo pipefail
     dir={{ if preset == "release" { "build-release" } else if preset == "minsize" { "build-minsize" } else { "build" } }}
+    tools/build-dir.sh "$dir"
     [[ -f $dir/build.ninja ]] || cmake --preset {{ quote(preset) }}
     cmake --build --preset {{ quote(preset) }}
 
 # Configure and build in another directory: `just build-in build-unsigned -DSOS_SIGN_KEY=none`
 build-in dir *cmake_args:
+    tools/build-dir.sh {{ quote(dir) }}
     cmake --preset debug -B {{ quote(dir) }} {{ cmake_args }}
     cmake --build {{ quote(dir) }}
 
@@ -34,6 +36,7 @@ features *names:
 
 # Host unit tests; extra arguments go to ctest, e.g. `just test -R config`
 test *ctest_args:
+    tools/build-dir.sh build-tests
     cmake -S tests -B build-tests
     cmake --build build-tests
     ctest --test-dir build-tests --output-on-failure {{ ctest_args }}
@@ -48,6 +51,7 @@ tidy *files:
 
 # libFuzzer on a parser (clang): http nts_ke nts_ntp certbundle config ping terminal words fsck fsck_exfat sums gz tar sshd_auth sftp_fs hostrec (docs/development.md)
 fuzz target seconds="60":
+    tools/build-dir.sh build-fuzz
     [[ -f build-fuzz/build.ninja ]] || CC=clang cmake -S tests -B build-fuzz -G Ninja -DSOS_FUZZ=ON
     cmake --build build-fuzz --target {{ quote("fuzz_" + target) }}
     mkdir -p {{ quote("build-fuzz/corpus/" + target) }} {{ quote("build-fuzz/crashes/" + target) }}
@@ -109,7 +113,24 @@ hw-sftp host *opts:
 clean dir="build":
     cmake --build {{ quote(dir) }} --target clean
 
-# Delete build/ and every build-*/ (not local.cmake, provision.conf or other ignored files)
+# Delete build/ and every build-*/ (not local.cmake, provision.conf or other ignored files);
+# a build directory kept off a shared folder (tools/build-dir.sh) goes with its symlink
 [confirm("Delete build/ and every build-*/ directory? [y/N]")]
 clean-all:
-    rm -rf build build-*/
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for dir in build build-*; do
+        [[ -d $dir ]] || continue
+        if [[ -L $dir ]]; then
+            if target=$(tools/build-dir.sh --owned "$dir"); then
+                rm -rf "$target"
+            else
+                echo "$dir: removing only the symlink (not one tools/build-dir.sh made here)"
+            fi
+        fi
+        rm -rf "$dir"
+    done
+
+# Delete build trees under ~/.cache/sos-build whose checkout is gone (e.g. a removed worktree)
+prune-builds:
+    tools/build-dir.sh --prune
