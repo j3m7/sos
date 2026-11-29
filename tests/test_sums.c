@@ -306,9 +306,11 @@ TEST(a_big_file_is_hashed_over_many_steps) {
     CHECK(steps > 10);                  // 4 KB per read, 20 ms per step, 1 ms per clock read
 }
 
+// A '\\' separates like '/' (FatFs, path_resolve()), so the file 'a\\b' names is /a/b; the
+// name is still said as typed, escaped.
 TEST(names_with_backslash_are_escaped_and_control_characters_refused) {
     setup();
-    card_add("/a\\b", "abc");
+    card_add("/a/b", "abc");
     run("sha256sum 'a\\b'");
     CHECK_OUT("\\" ABC256 "  a\\\\b\n");
     char line[64];
@@ -439,7 +441,7 @@ TEST(check_bsd_lines_for_each_algorithm) {
 
 TEST(check_escaped_names) {
     setup();
-    card_add("/a\\b", "abc");
+    card_add("/a/b", "abc");
     card_add("/SUMS", "\\" ABC256 "  a\\\\b\n\\" ABC256 "  new\\nline\n");
     run("sha256sum -c SUMS");
     CHECK_OUT("\\a\\\\b: OK\n\\new\\nline: unsafe path\n1 OK, 1 unsafe\n");
