@@ -42,7 +42,9 @@ typedef struct {
     tls_prof_ops_t longest;             // the longest call's
     uint32_t step_us[TLS_PROF_STEPS];   // each call's time, in order (the first TLS_PROF_STEPS)
     uint32_t step_bytes[TLS_PROF_STEPS]; // and the bytes io_recv() handed wolfSSL during it
+    uint16_t step_yielded;              // bit i: call i ended in a certificate yield
     unsigned steps;                     // calls made, even past TLS_PROF_STEPS
+    unsigned yields;                    // calls that ended in a certificate yield
     uint32_t bytes;                     // io_recv() bytes in the running call
     uint32_t longest_us;
     unsigned longest_step;              // 1-based
@@ -456,15 +458,20 @@ static uint8_t prof_begin(tls_conn_t *c) {
     return c->ssl->options.connectState;
 }
 
-// After it: add the step to the handshake's totals.
-static void prof_end(tls_conn_t *c, uint8_t from, uint32_t dt) {
+// After it: add the step to the handshake's totals. yielded: it returned between two
+// certificates of the chain (WC_PENDING_E, see handshake_step()).
+static void prof_end(tls_conn_t *c, uint8_t from, uint32_t dt, bool yielded) {
     tls_prof_current = NULL;
     tls_prof_t *p = &c->prof;
     if (p->steps < TLS_PROF_STEPS) {
         p->step_us[p->steps] = dt;
         p->step_bytes[p->steps] = p->bytes;
+        if (yielded)
+            p->step_yielded |= (uint16_t)(1u << p->steps);
     }
     p->steps++;
+    if (yielded)
+        p->yields++;
     for (unsigned i = 0; i < TLS_PROF_OPS; i++) {
         p->all.n[i] += p->step.n[i];
         p->all.us[i] += p->step.us[i];
@@ -479,8 +486,9 @@ static void prof_end(tls_conn_t *c, uint8_t from, uint32_t dt) {
 }
 
 // Log the handshake's profile, once, when it ends (done, failed, timed out or closed):
-//   tls prof <host> <outcome>: steps ms/B <ms>/<bytes> ...; longest #<n> state <a>-><b>;
-//       wolf heap peak <bytes>, net tag peak <bytes>
+//   tls prof <host> <outcome>: steps ms/B <ms>/<bytes>[y] ...; longest #<n> state <a>-><b>;
+//       <n> yields; wolf heap peak <bytes>, net tag peak <bytes>
+// (y: the call ended in a certificate yield)
 //   tls prof ops count:ms[:ms in the longest step]: <op> <n>:<ms>:<ms> ...
 //   tls prof chain <key>/<signature> ... (leaf first)
 static void prof_report(tls_conn_t *c, const char *outcome) {
@@ -501,12 +509,12 @@ static void prof_report(tls_conn_t *c, const char *outcome) {
     PROF_ADD("tls prof %s %s: steps ms/B", c->host, outcome);
     unsigned shown = p->steps < TLS_PROF_STEPS ? p->steps : TLS_PROF_STEPS;
     for (unsigned i = 0; i < shown; i++)
-        PROF_ADD(" %lu/%lu", (unsigned long)((p->step_us[i] + 500) / 1000),
-                 (unsigned long)p->step_bytes[i]);
+        PROF_ADD(" %lu/%lu%s", (unsigned long)((p->step_us[i] + 500) / 1000),
+                 (unsigned long)p->step_bytes[i], p->step_yielded & (1u << i) ? "y" : "");
     if (p->steps > shown)
         PROF_ADD(" +%u", p->steps - shown);
-    PROF_ADD("; longest #%u state %u->%u; wolf heap peak %lu, net tag peak %lu",
-             p->longest_step, p->longest_from, p->longest_to,
+    PROF_ADD("; longest #%u state %u->%u; %u yields; wolf heap peak %lu, net tag peak %lu",
+             p->longest_step, p->longest_from, p->longest_to, p->yields,
              (unsigned long)c->stats.heap_peak, (unsigned long)heap_tag_peak(HEAP_NET));
     log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "%s", line);
 
@@ -670,8 +678,9 @@ static void handshake_step(tls_conn_t *c) {
     uint32_t dt = (uint32_t)(time_us_64() - t0);
     if (dt > c->stats.longest_step_us)
         c->stats.longest_step_us = dt;
+    int err = r == WOLFSSL_SUCCESS ? 0 : wolfSSL_get_error(c->ssl, r);
 #ifdef SOS_TLS_PROFILE
-    prof_end(c, prof_from, dt);
+    prof_end(c, prof_from, dt, err == WC_PENDING_E);
 #endif
     if (r == WOLFSSL_SUCCESS) {
         if (c->alpn[0]) {
@@ -693,8 +702,11 @@ static void handshake_step(tls_conn_t *c) {
 #endif
         return;
     }
-    int err = wolfSSL_get_error(c->ssl, r);
-    if (err == WOLFSSL_ERROR_WANT_READ || err == WOLFSSL_ERROR_WANT_WRITE)
+    // WC_PENDING_E: wolfSSL stopped between two certificates of the server's chain
+    // (WOLFSSL_ASYNC_CERT_YIELD, config/user_settings.h) so that the main loop runs: one
+    // signature check per call instead of the whole chain. Nothing is pending anywhere; the next
+    // call (next pass of the main loop) carries on with the next certificate.
+    if (err == WOLFSSL_ERROR_WANT_READ || err == WOLFSSL_ERROR_WANT_WRITE || err == WC_PENDING_E)
         return;
     wolf_error(c, "TLS handshake", err);
 #ifdef SOS_TLS_PROFILE

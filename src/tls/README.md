@@ -60,6 +60,12 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
     connection.
   - The handshake keys are kept (`wolfSSL_KeepArrays`) so `time/nts.c` can use the keying
     material exporter.
+  - Each `tls_poll()` makes one `wolfSSL_connect()` call, which returns after each certificate
+    of the server's chain (`WOLFSSL_ASYNC_CERT_YIELD`, `config/user_settings.h`; #219): one
+    signature check per main-loop pass rather than the whole chain (~350 ms for
+    letsencrypt.org) in one. The yield is `WC_PENDING_E` with nothing pending; the next call
+    carries on. What is checked, and the verdict, are wolfSSL's as before
+    (`tests/test_tls_yield.c`).
 - **Server time limits:** servers drop clients that stall; `time.cloudflare.com` closes a key
   exchange after 2 s without progress. So:
   - The session and its roots (including the SD card read) are set up before the TCP connect,
