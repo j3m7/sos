@@ -182,17 +182,13 @@ static void term_out(shell_t *sh, const char *buf, size_t len) {
         len -= take;
         if (got)
             sh->at_line_start = text[got - 1] == '\n';
-        if (!sh->io->crlf) {
-            if (got)
-                sh->io->write(sh->ctx, text, (int)got);
-            continue;
-        }
+        // Batched for both kinds of channel: a few large writes, not one per chunk.
         if (n + 2 * got > sizeof(out)) {
             sh->io->write(sh->ctx, out, (int)n);
             n = 0;
         }
         for (size_t i = 0; i < got; i++) {
-            if (text[i] == '\n')
+            if (text[i] == '\n' && sh->io->crlf)
                 out[n++] = '\r';
             out[n++] = text[i];
         }

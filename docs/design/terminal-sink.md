@@ -167,6 +167,11 @@ wasn't what it held. The cost: a file whose name holds one can't be named by typ
 completion doesn't offer such names either, so `rm`/`mv` of such a file needs SFTP. That is a
 small loss, stated here so the review can object.
 
+The rule applies to secret answers too, since they arrive through the same `line_add()`: a
+password holding such a character can't be typed. Today that affects nothing: console passwords
+are printable ASCII (`passwd`), and WPA2 passphrases are printable ASCII by the standard. Only a
+WPA3 password holding an invisible or bidi character would be refused.
+
 ### 4.4 What doesn't change
 
 - Pipes, `>` and `tee`'s file: byte-exact, as in §2.
