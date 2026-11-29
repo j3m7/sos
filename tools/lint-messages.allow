@@ -1,0 +1,21 @@
+# Messages tools/lint-messages.py may leave on shell_printf(): one per line,
+#   <file> | <start of the message> | <why it can't reach a pipe or a > file>
+# A new entry needs its reason checked in review. Prefer shell_eprintf() in new code.
+
+# The line is refused while it is parsed, before the pipeline opens: output is still the terminal.
+src/shell/pipe.c | usage: <command> | grep | a stage's arguments, checked while the line is parsed, before the pipeline opens
+src/shell/pipe.c | usage: <command> | head | a stage's arguments, checked while the line is parsed, before the pipeline opens
+src/shell/pipe.c | usage: <command> | tail | a stage's arguments, checked while the line is parsed, before the pipeline opens
+src/shell/pipe.c | usage: <command> | wc | a stage's arguments, checked while the line is parsed, before the pipeline opens
+src/shell/pipe.c | usage: <command> | tee | a stage's arguments, checked while the line is parsed, before the pipeline opens
+src/shell/pipe.c | usage: <command> %s <path> | a redirect without its path, refused while the line is parsed
+src/shell/pipe.c | usage: <command> | more | a `| more` not at the end, refused while the line is parsed
+src/shell/shell_core.c | usage: <command> | more, or | a line with no command before its operator, refused while parsed
+
+# Full screen: the editor takes the terminal and is never part of a pipeline.
+src/edit/edit.c | usage: edit | full-screen command, never piped
+src/edit/edit.c | edit: | full-screen command, never piped
+
+# Console-only commands that change the card or arm its faults: they print no data to pipe.
+src/files/sdcard.c | usage: sd format | console-only, formats the card; no data output
+src/files/sdcard.c | usage: sd fault | console-only test command; no data output
