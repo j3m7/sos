@@ -71,6 +71,11 @@ void yield_chain_make(void) {
     keys[Y_INTER1] = EVP_EC_gen("P-384");
     keys[Y_INTER2] = EVP_EC_gen("P-384");
     keys[Y_LEAF] = EVP_EC_gen("P-256");
+    keys[Y_OLD] = EVP_EC_gen("P-256");
+    keys[Y_CROSS] = keys[Y_ROOT];               // the same key, another issuer
+    EVP_PKEY_up_ref(keys[Y_ROOT]);
+    keys[Y_IMP] = EVP_EC_gen("P-256");
+    keys[Y_LEAF_IMP] = EVP_EC_gen("P-256");
     for (int i = 0; i < Y_CERTS; i++)
         if (!keys[i]) {
             fprintf(stderr, "key generation failed\n");
@@ -81,6 +86,10 @@ void yield_chain_make(void) {
     make_cert(Y_INTER1, "SOS Yield Test Intermediate 1", Y_ROOT, NULL);
     make_cert(Y_INTER2, "SOS Yield Test Intermediate 2", Y_INTER1, NULL);
     make_cert(Y_LEAF, YIELD_HOST, Y_INTER2, YIELD_HOST);
+    make_cert(Y_OLD, "SOS Yield Test Old Root", Y_OLD, NULL);
+    make_cert(Y_CROSS, "SOS Yield Test Root", Y_OLD, NULL);
+    make_cert(Y_IMP, "SOS Yield Test Intermediate 2", Y_ROOT_OTHER, NULL);
+    make_cert(Y_LEAF_IMP, YIELD_HOST, Y_IMP, YIELD_HOST);
 }
 
 int yield_cert_der(yield_cert_t which, unsigned char *out, int cap) {

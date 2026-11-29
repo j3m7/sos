@@ -1803,6 +1803,22 @@ TEST(failed_line_says_its_file_is_incomplete) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+// A failed line without stages of its own (`srcfail | rd`) leaves nothing behind: a later line's
+// tee doesn't call its whole file incomplete (found on dev-1).
+TEST(a_failure_does_not_linger_into_the_next_line) {
+    start(&io_plain);
+    type("srcfail | rd\r");
+    run_out(10);
+    CHECK(strstr(fake.out, "rd: input failed\n") != NULL);
+    clear_out();
+    job_steps = 3;
+    type("job | tee /f | head 2\r");
+    run_out(10);
+    CHECK_OUT("job | tee /f | head 2\nstep 1\nstep 2\nsos> ");
+    CHECK(strstr(tee_card, "step 3\n") != NULL);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
 // head after a tee doesn't cut the file: the stream goes on to the end (binary-pipes.md §6).
 TEST(head_after_tee_drains_into_the_file) {
     start(&io_plain);
@@ -3701,6 +3717,7 @@ TEST_MAIN(
     RUN(chain_pages_with_more);
     RUN(failed_line_says_its_file_is_incomplete);
     RUN(head_after_tee_drains_into_the_file);
+    RUN(a_failure_does_not_linger_into_the_next_line);
     RUN(write_space_into_a_file_and_the_ticks);
     RUN(raw_write_translates_newlines);
     RUN(raw_job_gets_every_key);

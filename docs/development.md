@@ -410,6 +410,11 @@ the script, or, for a finding that is wrong in that place, add a
 skips this with a note. `just lint` (or `tools/lint-shell.sh`) checks every script in the working
 tree; `.shellcheckrc` holds the settings.
 
+`just lint` also runs `tools/lint-tests.sh`, which fails when a host test is defined but never
+run: a `TEST(name)` in `tests/*.c` with no `RUN(name)` in the same file (#340). GCC only warns
+about such a test, and its suite passes without it. The `tests_are_run` ctest runs the same
+check.
+
 ## Time zone bundle
 
 `tz/zones.bundle` gives each IANA time zone's current rule, one line per zone, for example

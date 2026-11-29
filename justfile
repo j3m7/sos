@@ -44,6 +44,7 @@ test *ctest_args:
 # shellcheck on the repository's shell scripts (settings in .shellcheckrc)
 lint:
     tools/lint-shell.sh
+    tools/lint-tests.sh
 
 # clang-tidy on SOS's C sources (checks in .clang-tidy); extra arguments: only those files
 tidy *files:
