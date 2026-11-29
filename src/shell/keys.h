@@ -47,6 +47,10 @@ enum {
     // row and param[1] the column, both from 1. The same bytes are Ctrl/Shift+F3 on some
     // terminals ("ESC [ 1 ; 5 R"), so treat it as an answer only after asking.
     KEY_CURSOR_POS,
+    // Never decoded from input: the shell gives it to a full-screen program (shell_raw_key) when
+    // its channel was replaced, an SSH shell attached again (ssh/detach.h). The program redraws
+    // for the new terminal (fsterm_attached).
+    KEY_ATTACHED,
 };
 
 // Decode one byte. A control character (below 0x20) in the middle of a sequence abandons the

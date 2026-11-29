@@ -320,6 +320,9 @@ bool shell_screen_held(const shell_t *sh);
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg);
 // A job is running or typed-ahead input is waiting to run.
 bool shell_busy(const shell_t *sh);
+// Give a full-screen program (shell_run_raw) a key that didn't come from the channel, such as
+// KEY_ATTACHED. Nothing happens if no full-screen program runs.
+void shell_raw_key(shell_t *sh, int key);
 
 // Bytes of output the channel takes now without waiting (jobs size their output by it).
 int shell_write_space(shell_t *sh);

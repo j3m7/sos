@@ -22,7 +22,7 @@ bool detach_key_matches(const ssh_shell_t *s, const uint8_t *key, size_t len) {
 }
 
 bool detach_wanted(const ssh_shell_t *s) {
-    return shell_worth_keeping(&s->sh) && !s->sh.key;  // full-screen programs: phase 3
+    return shell_worth_keeping(&s->sh);     // full-screen programs too: they redraw on attach
 }
 
 ssh_shell_t *detach_get(unsigned n) {
@@ -84,7 +84,7 @@ static void detached_write(void *ctx, const char *buf, int len) {
 }
 
 // The per-pass budget, as for a session, so a detached job can't hold up the main loop. A
-// full-screen program draws nothing while detached (it redraws on attach, phase 3).
+// full-screen program draws nothing while detached: it redraws whole on attach (KEY_ATTACHED).
 static int detached_write_space(void *ctx) {
     ssh_shell_t *s = ctx;
     if (s->sh.key)
@@ -184,6 +184,15 @@ void detach_attach(ssh_shell_t *s, const shell_io_t *io, void *ctx, int slot, ui
     duration(ago, sizeof(ago), now - s->detached_us);
     int n = snprintf(line, sizeof(line), "attached to d%u (detached %s ago)\r\n", label, ago);
     io->write(ctx, line, n);
+
+    if (s->sh.key) {                    // a full-screen program: it redraws, nothing to replay
+        heap_release(HEAP_SHELL, s->ring);
+        s->ring = NULL;
+        s->ring_start = s->ring_len = s->ring_dropped = 0;
+        s->idle_us = 0;
+        shell_raw_key(&s->sh, KEY_ATTACHED);
+        return;
+    }
 
     // The ring, from its first whole line when its start was overwritten (a cut line, or a cut
     // escape sequence, would show as garbage). Its bytes are already as the terminal wants them.

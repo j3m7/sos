@@ -167,8 +167,11 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
 14. **[ssh]** `ping 1.1.1.1 120`, press Ctrl-C, then close the terminal window.
     You should see: nothing is detached afterwards (`ssh` on the console lists no `d` entries):
     an idle prompt isn't kept.
-15. **[ssh]** `ls`, `edit /review/a.txt`, then close the terminal window.
-    You should see: no `d` entry in `ssh` (full-screen programs are not kept yet).
+15. **[ssh]** `edit /review/a.txt`, type a few characters without saving, then close the
+    terminal window. Log in again from a window of another size and `attach d1`.
+    You should see: `ssh` on the console lists `d1` as `running  edit /review/a.txt` before you
+    attach. After `attach d1` the editor is back, filling the new window, with your unsaved
+    characters; Ctrl-Q asks to be pressed twice (unsaved changes).
 16. With the second key, **[host]** `ssh -i <other key> $B`.
     You should see: no `detached:` lines in the greeting while `d1` of the first key exists
     (start one again as in step 9), and `attach` lists nothing.

@@ -143,6 +143,7 @@ bool shell_worth_keeping(const shell_t *sh) { (void)sh; return false; }  // no d
 const char *shell_last_command(const shell_t *sh) { (void)sh; return ""; }
 void shell_hide_input(shell_t *sh) { (void)sh; }
 void shell_show_input(shell_t *sh) { (void)sh; }
+void shell_raw_key(shell_t *sh, int key) { (void)sh; (void)key; }
 void shell_printf(shell_t *sh, const char *fmt, ...) {
     (void)sh;
     char line[512];

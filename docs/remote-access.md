@@ -50,8 +50,10 @@ question, the `lua` prompt), the shell is not ended. It is **detached**: the com
 running and the newest 4 KB of its output is kept. A shell at an idle prompt is ended as before.
 Being in the chat room alone doesn't keep a shell; a detached shell leaves the room.
 
-Full-screen programs (`edit`, `more`, `<command> | more`) are not kept yet. They end when the
-connection drops, as before.
+Full-screen programs (`edit`, `more`, `<command> | more`) are kept too: the editor keeps its
+unsaved changes, and a command under `more` keeps running. They draw nothing while detached, and
+redraw whole for your terminal when you attach, at its size, even if that differs from the old
+one.
 
 ```
 detached: d1  fetch https://example.org/big.tar.gz   12m ago, running

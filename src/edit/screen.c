@@ -182,6 +182,11 @@ void screen_invalidate(screen_t *s) {
     screen_changed(s);
 }
 
+void screen_new_terminal(screen_t *s) {
+    s->row_sent = s->row_len;
+    screen_invalidate(s);
+}
+
 void screen_resize(screen_t *s, int rows, int cols) {
     s->rows = rows < SCREEN_ROWS_MIN ? SCREEN_ROWS_MIN : rows > SCREEN_ROWS_MAX ? SCREEN_ROWS_MAX : rows;
     s->cols = cols < SCREEN_COLS_MIN ? SCREEN_COLS_MIN : cols > SCREEN_COLS_MAX ? SCREEN_COLS_MAX : cols;

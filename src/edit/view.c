@@ -50,6 +50,8 @@ static void view_key(shell_t *sh, int key, void *arg) {
     int rows, cols;
     if (v->quit)
         return;
+    if (fsterm_attached(sh, &v->term, &v->pg.scr, key))
+        return;
     if (fsterm_size_key(sh, &v->term, key, &rows, &cols)) {
         if (rows)
             pager_resize(&v->pg, rows, cols);

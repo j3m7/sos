@@ -582,6 +582,31 @@ TEST(frames_in_small_pieces_show_the_same) {
     free(text);
 }
 
+// An SSH shell attached again (ssh/detach.h): a new, blank terminal, with a row cut short on the
+// old one. screen_new_terminal() drops the rest of that row and redraws everything.
+TEST(a_new_terminal_gets_a_whole_frame) {
+    char *text = numbered(30, " of the text, a bit longer than the screen is wide");
+    open_text(text, 8, 30, 0);
+    static char out[24];
+    for (int i = 0; i < 3; i++)                     // a frame begun, a row cut, on the old one
+        t_feed(out, screen_draw(&pg.scr, out, sizeof(out)));
+    CHECK(!screen_drawn(&pg.scr));
+    t_reset(8, 30);                                 // the new terminal: nothing on it
+    screen_new_terminal(&pg.scr);
+    draw();
+    CHECK_LINE(0, "line 1 of the text, a bit long");
+    CHECK_LINE(6, "line 7 of the text, a bit long");
+    CHECK(strstr(status(), "q quits") != NULL);     // the status row too (still the hint)
+    // Also after a whole frame: every row is drawn again, not only the changed ones.
+    t_reset(8, 30);
+    screen_new_terminal(&pg.scr);
+    draw();
+    CHECK_LINE(0, "line 1 of the text, a bit long");
+    CHECK_LINE(3, "line 4 of the text, a bit long");
+    pager_free(&pg);
+    free(text);
+}
+
 TEST(a_big_terminal_is_used_whole) {
     char *text = numbered(500, "");
     open_text(text, 150, 300, 0);
@@ -853,6 +878,7 @@ TEST_MAIN(
     RUN(quit_resize_and_log_messages);
     RUN(a_read_error_is_reported);
     RUN(frames_in_small_pieces_show_the_same);
+    RUN(a_new_terminal_gets_a_whole_frame);
     RUN(a_big_terminal_is_used_whole);
     RUN(random_keys_keep_invariants);
     RUN(a_growing_source_gets_the_whole_window);

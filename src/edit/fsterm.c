@@ -28,6 +28,16 @@ void fsterm_enter(shell_t *sh, fsterm_t *t) {
     t->want_size = true;
 }
 
+bool fsterm_attached(shell_t *sh, fsterm_t *t, screen_t *scr, int key) {
+    if (key != KEY_ATTACHED)
+        return false;
+    put(sh, "\x1b[?1049h\x1b[?7l");
+    t->size_asked = false;              // a question to the old terminal gets no answer
+    t->want_size = true;                // no frame before the answer (fsterm_step)
+    screen_new_terminal(scr);
+    return true;
+}
+
 void fsterm_ask_size(fsterm_t *t) {
     t->want_size = true;
 }
