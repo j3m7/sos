@@ -259,6 +259,7 @@ static void fetch_token(imap_parser_t *p, unsigned at) {
                 return;
             }
             upper_copy(p->item, p->tok, p->tok_len);
+            p->lit_stream = false;              // set for exactly one value: this item's
             if (body_item(p->item)) {           // its value is data: straight to body()
                 memcpy(p->section, p->item, p->tok_len + 1);
                 p->lit_stream = p->h->body != NULL;
@@ -391,7 +392,10 @@ static void fetch_open(imap_parser_t *p, unsigned d, unsigned at) {
     uint8_t parent = p->kind[d];
     uint8_t k = K_SKIP;
     if (parent == K_ATTS && at % 2 == 1) {
-        if (!strcmp(p->item, "FLAGS")) {
+        if (body_item(p->item)) {               // message data must be a string, not a list
+            p->lit_stream = false;
+            bad(p, "a body section whose value is a list");
+        } else if (!strcmp(p->item, "FLAGS")) {
             k = K_FLAGS;
             p->f.has_flags = true;
         } else if (!strcmp(p->item, "MODSEQ")) {

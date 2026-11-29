@@ -350,6 +350,12 @@ TEST(fetch_errors) {
     CHECK(same("* 1 FETCH (\"UID\" 7)\r\n", "error a FETCH item that isn't a name\n"));
     CHECK(same("* 1 FETCH (UID 7) X\r\n", "error a FETCH response with words after its list\n"));
     CHECK(same("* 1 FETCH\r\n", "error a FETCH response without its list\n"));
+    // A list where a body's data should be: refused, and the next item's string isn't taken
+    // for body data (the streaming flag is for one value only).
+    CHECK(same("* 1 FETCH (BODY[] (x) INTERNALDATE \"d\")\r\na1 OK y\r\n",
+               "error a body section whose value is a list\nstatus a1 OK [] y\n"));
+    CHECK(same("* 1 FETCH (BODY[1] NIL UID 4 INTERNALDATE \"d\")\r\n",
+               "body 1 BODY[1] []\nfetch 1 uid=4 date=d\n"));
 }
 
 TEST(errors_are_reported_and_skipped) {
