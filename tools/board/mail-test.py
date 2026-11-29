@@ -318,17 +318,25 @@ def main():
         console_steps(ch, run, a, cfg)
         if not any(n == "mail add logs in and saves" and not ok for n, ok in run.results):
             ssh_steps(run, a)
-        print("== cleanup")
-        out = cmd(ch, run, "mail accounts")
-        if re.search(rf"^{ACCOUNT} ", out, re.M):
-            out = remove_account(ch, run)
-            run.check("mail remove", f"account '{ACCOUNT}' removed" in out)
-        out = cmd(ch, run, "mail accounts")
-        run.check("no test account after", not re.search(rf"^{ACCOUNT} ", out, re.M))
     except boardio.Error as e:
         print(f"mail-test: {run.mask(str(e))}", file=sys.stderr)
         run.check("the run finished", False)
     finally:
+        # Whatever happened above: no test account left behind (a question left open by a
+        # failed step is cancelled first).
+        print("== cleanup")
+        try:
+            ch.write("\x03")
+            ch.drain(quiet=0.5, limit=3.0)
+            out = cmd(ch, run, "mail accounts")
+            if re.search(rf"^{ACCOUNT} ", out, re.M):
+                out = remove_account(ch, run)
+                run.check("mail remove", f"account '{ACCOUNT}' removed" in out)
+            out = cmd(ch, run, "mail accounts")
+            run.check("no test account after", not re.search(rf"^{ACCOUNT} ", out, re.M))
+        except boardio.Error as e:
+            print(f"mail-test: cleanup: {run.mask(str(e))}", file=sys.stderr)
+            run.check("cleanup", False)
         ch.close()
 
     failed = [n for n, ok in run.results if not ok]
