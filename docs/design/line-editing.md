@@ -2,8 +2,8 @@
 
 Status (2026-11-29): proposal for #355. Reviewer's review of #359 is folded in (§2 one render
 per input batch, §3 sessions without a terminal and the lazy console query, §4 row tracking,
-§5 kill buffer wipes). Decisions D1-D5 (§7) are the user's; the recommendations are marked.
-Nothing is built.
+§5 kill buffer wipes), and the review passed. The user decided D1-D5 on 2026-11-29, each as
+recommended (§7). Nothing is built yet.
 
 Goal: a cursor in the shell's input line, with readline/emacs bindings (the table in #355), on
 the console and over SSH alike. Today the line only grows at its end: `process_input()`
@@ -142,17 +142,16 @@ old offset is still what's on screen: hide uses it, then the redraw uses the new
 - A fuzz target over random keys: the line stays valid UTF-8 and the cursor on a boundary.
 - dev-1: SSH (OpenSSH) and the console (picocom), with a line longer than the terminal.
 
-## 7. Decisions (the user's)
+## 7. Decisions (the user's, 2026-11-29)
 
-- **D1 Long lines:** A, wrap across rows (recommended), or B, one row scrolled sideways.
-- **D2 Secret prompts:** append/Backspace only (recommended, as #355 suggests), or full
-  editing.
-- **D3 Words:** bash's split (recommended): Ctrl-W to whitespace, Alt keys at
-  letters/digits; or one rule for all.
-- **D4 Console width:** ask the terminal lazily, once, when a line nears 80 columns, with a
-  fallback of 80 (recommended); or always 80.
-- **D5 Scope:** the #355 table first; Ctrl-L, Ctrl-T and Ctrl-R as a later phase
-  (recommended).
+- **D1 Long lines: wrap across rows** (§3).
+- **D2 Secret prompts: typing and Backspace only**; nothing typed there reaches the kill
+  buffer (§5).
+- **D3 Words: bash's split**: Ctrl-W back to whitespace; Alt-B/F/D and Alt-Backspace stop at
+  anything but letters and digits (§2).
+- **D4 Console width: lazy query** once per session when a line nears 80 columns, fallback 80
+  (§3).
+- **D5 Scope: the #355 table first**; Ctrl-L, Ctrl-T and Ctrl-R in a later phase (§8).
 
 ## 8. Phases
 
