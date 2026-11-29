@@ -16,6 +16,8 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The pages in byte order, whatever the locale (en_US and C sort log.txt and log-*.txt apart).
+export LC_COLLATE=C
 
 check=false
 [[ ${1:-} == --check ]] && check=true

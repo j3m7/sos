@@ -36,10 +36,11 @@ jobs:
         run: |
           set -o pipefail
           just test 2>&1 | tee test.log
-          # A suite whose dependency is missing is skipped with only a CMake warning: here
-          # that's a failure, so CI never passes on fewer tests than it should.
-          if grep -n 'skipped' test.log | grep -v 'tests passed'; then
-            echo "::error::host tests were skipped (see the CMake warnings above)"
+          # A suite whose dependency is missing is skipped with only a CMake warning, and
+          # ctest marks a test that didn't run: here either is a failure, so CI never passes on
+          # fewer tests than it should.
+          if grep -nE 'CMake Warning|\*\*\*Skipped|Not Run' test.log; then
+            echo "::error::host tests were skipped (see above)"
             exit 1
           fi
       - name: just lint
@@ -83,9 +84,10 @@ jobs:
           firmware: "true"
           ccache-key: features-${{ matrix.shard }}
       - name: tools/features.sh --shard ${{ matrix.shard }}/6
-        env:
-          SOS_CMAKE_ARGS: -DSOS_SIGN_KEY=${{ github.workspace }}/keys/dev-INSECURE-1.pem
-        run: tools/features.sh --shard ${{ matrix.shard }}/6
+        # $GITHUB_WORKSPACE, not github.workspace: in a container only the first is its path.
+        run: |
+          export SOS_CMAKE_ARGS="-DSOS_SIGN_KEY=$GITHUB_WORKSPACE/keys/dev-INSECURE-1.pem"
+          tools/features.sh --shard ${{ matrix.shard }}/6
       - name: build logs
         if: failure()
         uses: actions/upload-artifact@v4
