@@ -11,9 +11,16 @@
 #include <strings.h>
 
 #include "core/cardpaths.h"
+#include "core/heaptag.h"
 #include "files/path.h"
 
-#define SETS_MAX 32                     // staged sets the sweep settles per directory and pass
+// The sweep's work per directory and mount is bounded, so a directory full of leftovers (/var/tmp
+// is writable from SSH) can't hold a mount near the watchdog; the rest waits for the next mount.
+// It reads each directory once in full, then settles at most SETS_MAX sets (a rename and up to
+// three deletes each) and removes at most STRAYS_MAX other files (each found by a scan that
+// stops at the first one).
+#define SETS_MAX   32
+#define STRAYS_MAX 16
 
 static unsigned next_name;              // <n>: a counter, checked against what's there
 
@@ -137,14 +144,18 @@ FRESULT stage_commit(stage_t *s) {
         fr = FR_EXIST;                                                // a directory is in the way
     else if (fr == FR_NO_FILE)
         fr = FR_OK;
-    FIL d;
-    if (fr == FR_OK && (fr = f_open(&d, pdst, FA_WRITE | FA_CREATE_NEW)) == FR_OK) {   // 2
-        char rec[STAGE_PATH_MAX + 16];
-        int n = snprintf(rec, sizeof(rec), "%s\n%s\n", replace ? "replace" : "new", s->target);
-        UINT wrote = 0;
-        fr = f_write(&d, rec, (UINT)n, &wrote);
-        FRESULT cr = f_close(&d);
-        if (fr == FR_OK && wrote != (UINT)n)
+    // .new is closed: its FIL writes the record (one FIL in this frame, not two).
+    if (fr == FR_OK && (fr = f_open(&s->f, pdst, FA_WRITE | FA_CREATE_NEW)) == FR_OK) {  // 2
+        const char *kind = replace ? "replace\n" : "new\n";
+        size_t tl = strlen(s->target);
+        UINT w1 = 0, w2 = 0, w3 = 0;
+        fr = f_write(&s->f, kind, (UINT)strlen(kind), &w1);
+        if (fr == FR_OK)
+            fr = f_write(&s->f, s->target, (UINT)tl, &w2);
+        if (fr == FR_OK)
+            fr = f_write(&s->f, "\n", 1, &w3);
+        FRESULT cr = f_close(&s->f);
+        if (fr == FR_OK && (w1 != strlen(kind) || w2 != tl || w3 != 1))
             fr = FR_DENIED;                                           // card full
         if (fr == FR_OK)
             fr = cr;
@@ -177,6 +188,19 @@ typedef struct {
     bool has_new, has_dst, has_old;
 } set_t;
 
+// The sweep's memory, on the heap for the length of a sweep: mount can run from any shell's
+// command, deep in its stack, so the sweep keeps its frames small.
+typedef struct {
+    set_t sets[SETS_MAX];
+    bool kept[SETS_MAX];
+    FIL f;
+    FILINFO fi;
+    char buf[STAGE_PATH_MAX + 16];      // a .dst's bytes
+    char norm[STAGE_PATH_MAX];
+    char target[STAGE_PATH_MAX];
+    char path[STAGE_PATH_MAX + 32];
+} sweep_t;
+
 static void say(stage_say_fn fn, void *arg, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 static void say(stage_say_fn fn, void *arg, const char *fmt, ...) {
@@ -196,15 +220,13 @@ typedef enum { RECORD_OK, RECORD_EMPTY, RECORD_BAD } record_t;
 // itself (no "..", no "."), in the tree `tmp` stages for, and not in a staging directory.
 // RECORD_EMPTY: a .dst of no bytes, a cut inside step 2 (FatFs writes a file's data before the
 // size in its entry, so a record with a size is whole).
-static record_t read_record(const char *pdst, const char *tmp, bool *replace, char *target,
-                            size_t cap) {
-    FIL f;
-    char buf[STAGE_PATH_MAX + 16];
+static record_t read_record(sweep_t *w, const char *pdst, const char *tmp, bool *replace) {
+    char *buf = w->buf;
     UINT got = 0;
-    if (f_open(&f, pdst, FA_READ) != FR_OK)
+    if (f_open(&w->f, pdst, FA_READ) != FR_OK)
         return RECORD_BAD;
-    FRESULT fr = f_read(&f, buf, sizeof(buf) - 1, &got);
-    f_close(&f);
+    FRESULT fr = f_read(&w->f, buf, sizeof(w->buf) - 1, &got);
+    f_close(&w->f);
     if (fr != FR_OK)
         return RECORD_BAD;
     if (!got)
@@ -225,20 +247,20 @@ static record_t read_record(const char *pdst, const char *tmp, bool *replace, ch
     if (!end || end[1] != '\0')
         return RECORD_BAD;
     *end = '\0';
-    char norm[STAGE_PATH_MAX];
-    if (path[0] != '/' || !path_resolve("/", path, norm, sizeof(norm)) || strcmp(norm, path) ||
-        strlen(path) >= cap)
+    if (path[0] != '/' || !path_resolve("/", path, w->norm, sizeof(w->norm)) ||
+        strcmp(w->norm, path) || strlen(path) >= sizeof(w->target))
         return RECORD_BAD;
     const char *want = stage_dir_for(path);
     if (!want || strcmp(want, tmp))
         return RECORD_BAD;
-    snprintf(target, cap, "%s", path);
+    snprintf(w->target, sizeof(w->target), "%s", path);
     return RECORD_OK;
 }
 
 // Settle one set (fs-layout.md §4's table). True if it was left in place.
-static bool settle(const char *tmp, const set_t *s, stage_say_fn fn, void *arg) {
-    char pnew[48], pdst[48], pold[48], target[STAGE_PATH_MAX];
+static bool settle(sweep_t *w, const char *tmp, const set_t *s, stage_say_fn fn, void *arg) {
+    char pnew[48], pdst[48], pold[48];
+    const char *target = w->target;
     set_path(pnew, sizeof(pnew), tmp, s->name, ".new");
     set_path(pdst, sizeof(pdst), tmp, s->name, ".dst");
     set_path(pold, sizeof(pold), tmp, s->name, ".old");
@@ -252,7 +274,7 @@ static bool settle(const char *tmp, const set_t *s, stage_say_fn fn, void *arg) 
         return false;
     }
     bool replace = false;
-    record_t rec = read_record(pdst, tmp, &replace, target, sizeof(target));
+    record_t rec = read_record(w, pdst, tmp, &replace);
     if (rec == RECORD_EMPTY && !s->has_old) {
         // Cut inside step 2: nothing was moved yet, the target is as it was.
         f_unlink(pnew);
@@ -315,21 +337,21 @@ static set_t *set_of(set_t *sets, unsigned *n, const char *name) {
 }
 
 // The first file in `dir` that isn't part of a set left in place, or false if none.
-static bool next_stray(const char *dir, const set_t *sets, unsigned n, const bool *kept,
-                       char *out, size_t cap) {
+static bool next_stray(sweep_t *w, const char *dir, unsigned n) {
     DIR d;
-    FILINFO fi;
+    FILINFO *fi = &w->fi;
     bool found = false;
     if (f_opendir(&d, dir) != FR_OK)
         return false;
-    while (!found && f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-        if (fi.fattrib & AM_DIR)
+    while (!found && f_readdir(&d, fi) == FR_OK && fi->fname[0]) {
+        if (fi->fattrib & AM_DIR)
             continue;
         bool keep = false;
         for (unsigned i = 0; i < n && !keep; i++)
-            keep = kept[i] && !strncasecmp(fi.fname, sets[i].name, 8) && fi.fname[8] == '.';
+            keep = w->kept[i] && !strncasecmp(fi->fname, w->sets[i].name, 8) &&
+                   fi->fname[8] == '.';
         if (!keep) {
-            snprintf(out, cap, "%s/%s", dir, fi.fname);
+            snprintf(w->path, sizeof(w->path), "%s/%s", dir, fi->fname);
             found = true;
         }
     }
@@ -337,24 +359,23 @@ static bool next_stray(const char *dir, const set_t *sets, unsigned n, const boo
     return found;
 }
 
-static unsigned sweep_dir(const char *tmp, stage_say_fn fn, void *arg) {
-    set_t sets[SETS_MAX];
-    bool kept[SETS_MAX];
+static unsigned sweep_dir(sweep_t *w, const char *tmp, stage_say_fn fn, void *arg) {
+    set_t *sets = w->sets;
     unsigned n = 0, left = 0;
     DIR d;
-    FILINFO fi;
+    FILINFO *fi = &w->fi;
     if (f_opendir(&d, tmp) != FR_OK)
         return 0;
     // Read first, then act: changing a directory while reading it isn't safe in FatFs.
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-        const char *dot = strrchr(fi.fname, '.');
-        if ((fi.fattrib & AM_DIR) || !dot || dot - fi.fname != 8 || strlen(dot) != 4)
+    while (f_readdir(&d, fi) == FR_OK && fi->fname[0]) {
+        const char *dot = strrchr(fi->fname, '.');
+        if ((fi->fattrib & AM_DIR) || !dot || dot - fi->fname != 8 || strlen(dot) != 4)
             continue;
         bool is_new = !strcasecmp(dot, ".new"), is_dst = !strcasecmp(dot, ".dst");
         if (!is_new && !is_dst && strcasecmp(dot, ".old"))
             continue;
         char name[12];
-        memcpy(name, fi.fname, 8);
+        memcpy(name, fi->fname, 8);
         name[8] = '\0';
         set_t *s = set_of(sets, &n, name);
         if (!s)
@@ -368,18 +389,25 @@ static unsigned sweep_dir(const char *tmp, stage_say_fn fn, void *arg) {
     }
     f_closedir(&d);
     for (unsigned i = 0; i < n; i++) {
-        kept[i] = settle(tmp, &sets[i], fn, arg);
-        left += kept[i];
+        w->kept[i] = settle(w, tmp, &sets[i], fn, arg);
+        left += w->kept[i];
     }
-    // Anything else in a staging directory is removed, a file at a time (it's small).
-    char p[STAGE_PATH_MAX + 32];
-    for (int guard = 0; guard < 256 && next_stray(tmp, sets, n, kept, p, sizeof(p)); guard++)
-        if (f_unlink(p) != FR_OK)
+    // Anything else in a staging directory is removed, a file at a time.
+    for (int done = 0; done < STRAYS_MAX && next_stray(w, tmp, n); done++)
+        if (f_unlink(w->path) != FR_OK)
             break;
     return left;
 }
 
 unsigned stage_sweep(stage_say_fn fn, void *arg) {
-    return sweep_dir(CARD_SYS_TMP, fn, arg) + sweep_dir(CARD_CONF_TMP, fn, arg) +
-           sweep_dir(CARD_VAR_TMP, fn, arg);
+    sweep_t *w = heap_alloc(HEAP_FILES, sizeof(*w));
+    if (!w) {
+        if (fn)
+            fn("staging: out of memory; the sweep waits for the next mount", arg);
+        return 0;
+    }
+    unsigned left = sweep_dir(w, CARD_SYS_TMP, fn, arg) + sweep_dir(w, CARD_CONF_TMP, fn, arg) +
+                    sweep_dir(w, CARD_VAR_TMP, fn, arg);
+    heap_release(HEAP_FILES, w);
+    return left;
 }

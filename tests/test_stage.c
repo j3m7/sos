@@ -320,12 +320,38 @@ TEST(sweep_removes_strays) {
     fsck_disk_free(d);
 }
 
+// A staging directory full of leftovers (/var/tmp is writable from SSH): each sweep does a bounded
+// part of the work, and later mounts finish it.
+TEST(sweep_is_bounded_per_mount) {
+    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    CHECK(fsck_disk_mount(d));
+    f_mkdir("/sys/tmp");
+    for (int i = 0; i < 40; i++) {
+        char p[48];
+        snprintf(p, sizeof(p), "/sys/tmp/junk-%d", i);
+        CHECK(write_file(p, 10, (uint32_t)i));
+    }
+    unsigned sweeps = 0;
+    while (entries("/sys/tmp") && sweeps < 10) {
+        unsigned before = entries("/sys/tmp");
+        CHECK_EQ(stage_sweep(NULL, NULL), 0);
+        CHECK(before - entries("/sys/tmp") <= 16);      // STRAYS_MAX per directory and mount
+        sweeps++;
+    }
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    CHECK_EQ(sweeps, 3);                                // 16 + 16 + 8
+    CHECK_EQ(which(TARGET), 1);
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
 TEST_MAIN(
     RUN(tree_mapping);
     RUN(abort_leaves_the_target);
     RUN(cut_while_staging_leaves_the_old_file);
     RUN(sweep_checks_the_record);
     RUN(sweep_removes_strays);
+    RUN(sweep_is_bounded_per_mount);
     RUN(replace_survives_a_cut_anywhere_fat32);
     RUN(new_file_survives_a_cut_anywhere_fat32);
     RUN(replace_survives_a_cut_anywhere_exfat);
