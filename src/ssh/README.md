@@ -40,7 +40,9 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
 - **`sshd_start()`** creates the server once Wi-Fi is up and at least one key is trusted. Login
   needs one of the trusted keys from the settings; any user name is accepted.
 - **`sshd_poll()`** calls `ssh_server_service()` and serves each session. A new login gets a
-  fresh `shell_t` whose `shell_io_t` reads and writes the session channel (`admin` is false).
+  fresh shell (an `ssh_shell_t` from `detach.h`, allocated under `HEAP_SHELL` at login and freed
+  when the session ends) whose `shell_io_t` reads and writes the session channel (`admin` is
+  false).
   The shell is registered with `chat/` under the comment of the trusted key the login was
   signed with (pico-sshd keeps that key in `ssh_session_t.auth_key`), or `key <n>` if the
   key has no comment; after each `shell_poll()`, `chat_deliver()` prints messages from the
@@ -50,6 +52,41 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   long jobs such as `cat` slow down for a slow client instead of losing output.
 - **`ssh` command:** `sshd_status()` prints the host key fingerprint, statistics (including the
   longest single wolfSSH step, the guide to watchdog margin) and the active sessions.
+
+## Detached shells (`detach.c`)
+
+When a connection drops while its shell has something worth keeping, the shell goes on running
+instead of ending (docs/design/ssh-detach.md). `detach.c` holds the table and the ring; it has
+no pico-sdk or wolfSSH in it and is host tested (`tests/test_ssh_detach.c`). `sshd.c` does the
+session side.
+
+- **Worth keeping** (`detach_wanted()`, `shell_worth_keeping()`): a job runs (a full-screen
+  program included), input typed ahead waits, or a question is open. An idle shell just ends.
+- **Detaching:** `session_dropped()` calls `detach_shell()`. Up to `SOS_SSH_MAX_DETACHED` (2)
+  shells are kept; when all are taken, the one idle the longest makes room, but running work is
+  never ended for it ("no room": the new one ends instead, and the log says why). The shell is
+  rebound (`shell_rebind()`) to `detach_io`, which keeps the newest `SSH_DETACH_RING` (4 KB) of
+  output in a ring allocated at that moment. It gets the same output budget per pass as a
+  session (`SSH_DETACH_BUDGET`), so a detached job can't hold up the main loop. A full-screen
+  program draws nothing while detached.
+- **Freed by `detach_poll()`,** once a pass: a shell that ran `exit` or `logout`, one whose key
+  is no longer trusted, and one idle (no job, nothing typed ahead) for `SSH_DETACH_KEEP_US`
+  (30 minutes). `sshd_stop()` frees them all. Each is logged with the reason.
+- **Only the same key attaches.** The shell keeps the public key its login was signed with
+  (`ssh_shell_t.key`); `detach_key_matches()` compares it. A new login with that key is told
+  which detached shells it has (`d1`, `d2`: the last command, how long ago, its state).
+- **`attach`** (`ssh_cmd.c`'s `attach_command()`, then `sshd_attach()`): with no argument it
+  lists the caller's detached shells, and its other sessions that have something worth keeping.
+  `attach d<n>` takes detached shell n; `attach <n>` takes over session n's shell (a session whose
+  client may be gone), and that session is told and disconnected. The command runs
+  inside the shell that attaching frees, so `sshd_poll()` carries it out after that shell's pass
+  (`session_attach()`), checking again that the target is still there.
+- **What attaching shows** (`detach_attach()`): the job, open question, typed-ahead input and
+  history stay. The ring is replayed from its first whole line, after a `[... N bytes not shown
+  ...]` note when its start was overwritten, then the input line is drawn again. A full-screen
+  program gets `KEY_ATTACHED` instead and redraws itself; its ring is dropped unread.
+- **Listings:** `ssh` lists detached shells, naming their last command only to the console and
+  to their own key; `who` lists them too (`sshd_who_detached()`).
 
 ## Key exchange, and what the post-quantum part costs
 
@@ -114,8 +151,28 @@ can't overwrite a file, and reports failed removes and renames as successes.
 - **Open files:** files a transfer has open count as in use (`files_hold()`/`files_release()`),
   like a running `cp`. A client that disconnects mid-transfer releases them.
 
+How a session is driven is in `pico-sshd/server.c`'s `ssh_session_sftp()`: one request per call,
+at most `WOLFSSH_MAX_SFTP_RW` bytes of file data. Its rules for when to come back, all from
+#296's fuzzing (`THIRD_PARTY.md`, wolfSSH issues 7 and 8):
+
+- **A failed request ends the session.** wolfSSH 1.6.0 keeps some requests that fail without a
+  reply for a retry when a stale `WS_CHAN_RXD` is left in `ssh->error`, so the session would spin
+  forever. It is cleared before each `wolfSSH_SFTP_read()`, and the failure then closes the
+  session (#311).
+- **Waiting isn't retried every pass.** A call waiting on the client's window, the rest of a
+  request (`WS_WANT_READ`, `WS_WINDOW_FULL`) or TCP room (`WS_WANT_WRITE`) is `sftp_waiting()`:
+  a reply it holds or input it has taken in doesn't flag the session for the next pass. The recv
+  callback (input), the sent callback (the client ACKs) and the TCP poll (500 ms) wake it. Else
+  a client that keeps its window shut would spin the main loop (#326).
+- **Stuck sending waits even with input buffered.** `sftp_stuck_sending()` is `WS_WANT_WRITE`
+  with output wolfSSH still holds (`wolfSSH_OutputPending()`) and no room in TCP. wolfSSH reads
+  nothing more until that output has gone, so input in `rb_tcp_in` is no reason to come back;
+  the sent callback is (#334). `WS_WANT_WRITE` alone isn't enough: wolfSSH can leave it behind
+  with nothing queued, and treating that as stuck made 8 MB downloads about a quarter slower.
+
 ## Commands
 
-`ssh_cmd.c` holds the `key` and `ssh` commands (`key_command()`, `ssh_command()`, and their Tab
-words). `setup` adds a key with `key_add_line()`. `shell/shell.c` lists them in its command table
-(docs/design/build-features.md §4.1).
+`ssh_cmd.c` holds the `key`, `ssh` and `attach` commands (`key_command()`, `ssh_command()`,
+`attach_command()`, and their Tab words; `attach` offers the caller's `d<n>` and session
+numbers). `setup` adds a key with `key_add_line()`. `shell/shell.c` lists them in its command
+table (docs/design/build-features.md §4.1).
