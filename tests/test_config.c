@@ -2879,7 +2879,9 @@ TEST(tlv_newer_record_not_taken_exactly_is_kept) {
 // An absent field is the default, not a repair (Reviewer, #366): a newer record that leaves a
 // field out (here the retired SSH user name, tag 4) loads, with nothing reported repaired. (In
 // stage 2 the user name's load-time default applied after the record was taken; stage 3 has no
-// user name.)
+// user name.) The proof that stage 2 firmware reads stage 3's records is golden_f3_plain_records
+// and golden_f3_sealed_records: stage 3's payload equals the stage 2 golden payload, which
+// stage 2's decoder is tested against byte for byte, less tag 4.
 TEST(tlv_newer_record_missing_a_field_loads) {
     static tlv_buf_t t;
     t.n = 0;
@@ -2976,6 +2978,36 @@ TEST(retired_ssh_user_is_ignored) {
     tlv_str(&t, 4, "admin");
     put_tlv(&store, 0, t.b, t.n, 12, 11, 1);
     CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_INVALID);
+}
+
+// A first-network password without a first network (Reviewer, #370): older formats allowed it,
+// config_save() refuses it. Loading drops the stray password, so the record loads AND saves
+// again (otherwise every save, the boot-time re-save included, would fail).
+TEST(stray_first_password_is_dropped_on_load) {
+    sos_config_t a, b;
+    // A legacy record: raw layout, wifi_ssid empty, wifi_password set.
+    blank_flash();
+    sample(&a, "x");
+    memset(a.wifi[0].ssid, 0, sizeof(a.wifi[0].ssid));
+    CHECK(!config_save(&store, &a));                // refused as it stands
+    put_raw(&store, 0, &a, true, 2292, false, 1);
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_PLAIN);
+    CHECK(config_load(&store, &b, NULL));
+    CHECK_EQ(b.wifi[0].password[0], 0);
+    CHECK(config_save(&store, &b));
+    CHECK(config_needs_upgrade(&store) == false);
+    // A field record: tag 2 without tag 1.
+    static tlv_buf_t t;
+    t.n = 0;
+    tlv_str(&t, 2, "correct horse");
+    tlv_str(&t, 3, "pico");
+    blank_flash();
+    put_tlv(&store, 0, t.b, t.n, 12, 11, 1);
+    unsigned repaired = 99;
+    CHECK(config_load_repaired(&store, &b, NULL, &repaired));
+    CHECK_EQ(repaired, CONFIG_REPAIRED_FIELDS);
+    CHECK_EQ(b.wifi[0].password[0], 0);
+    CHECK(config_save(&store, &b));
 }
 
 // Stage 1's records (format 3, schema 10, the raw struct) load, need saving again, and are
@@ -3247,6 +3279,7 @@ TEST_MAIN(
     RUN(tlv_verifier_fields_come_together);
     RUN(tlv_newer_record_missing_a_field_loads);
     RUN(retired_ssh_user_is_ignored);
+    RUN(stray_first_password_is_dropped_on_load);
     RUN(schema10_record_upgrades);
     RUN(save_refuses_out_of_range_contents);
     RUN(golden_plain_records_load);

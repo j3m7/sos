@@ -321,7 +321,8 @@ network and tag 19 the others, so min_schema stays 11 and a schema 11 reader (st
 schema 12 record as it is. The one change is tag 4: no longer written, and ignored when read
 (not carried). A stage 2 board loading a schema 12 record fills the missing user name with its
 default at load (an absent field is not a repair, so the record isn't kept as newer), and writes
-tag 4 back if it saves; this firmware drops it again at its next save. The raw layouts (legacy,
+tag 4 back if it saves; this firmware drops it again at its next save. Until it saves, stage 2
+logs "the stored SSH user name is empty or invalid" at every boot (its load-time default). The raw layouts (legacy,
 schema 10) are frozen as `config_raw_t` in `config_priv.h`, and `config_from_raw()` turns them
 into today's struct.
 

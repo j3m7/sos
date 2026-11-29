@@ -203,7 +203,8 @@ bool config_contents_valid(const sos_config_t *c) {
         (c->console_password[0] && config_check_console_password(c->console_password)))
         return false;
     // Used networks first, each one valid after the first (the first is checked only for its
-    // terminator, as before: it may predate the checks).
+    // terminators: it may predate the checks); no password without an SSID, the first network
+    // included (loading clears a stray first password: config_from_raw, repair_values).
     bool used = true;
     for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
         const config_wifi_net_t *n = &c->wifi[i];
@@ -230,6 +231,10 @@ void config_from_raw(const config_raw_t *r, sos_config_t *out) {
     memcpy(out->wifi[0].ssid, r->wifi_ssid, sizeof(out->wifi[0].ssid));
     memcpy(out->wifi[0].password, r->wifi_password, sizeof(out->wifi[0].password));
     memcpy(&out->wifi[1], r->wifi_extra, sizeof(r->wifi_extra));
+    // A first password without a first network: nothing uses it, and config_save() refuses it
+    // (Reviewer, #370), so it isn't carried over.
+    if (!out->wifi[0].ssid[0])
+        memset(out->wifi[0].password, 0, sizeof(out->wifi[0].password));
     memcpy(out->hostname, r->hostname, sizeof(out->hostname));
     // r->ssh_user: retired (schema 12), not carried over.
     out->key_count = r->key_count;
@@ -319,6 +324,12 @@ static unsigned repair_values(sos_config_t *c) {
     }
     if (c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX) {
         c->log_rotate_minute = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    // A first password without a first network (tag 2 without tag 1): dropped, as config_save()
+    // refuses it (Reviewer, #370).
+    if (!c->wifi[0].ssid[0] && c->wifi[0].password[0]) {
+        memset(c->wifi[0].password, 0, sizeof(c->wifi[0].password));
         r = CONFIG_REPAIRED_FIELDS;
     }
     // The other networks: each valid one kept, in order; none without a first network.
