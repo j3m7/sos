@@ -14,7 +14,7 @@
 # take: exit 0 with the slot, 3 when someone else holds it (printed), unless --wait (checks
 # every 30 s, or every $SOS_BOARD_LOCK_POLL s). Taking a slot you already hold refreshes its
 # note. release: 4 when someone else holds it, unless --force. run: take, run CMD, release
-# (not when the slot was already yours), and exit with CMD's status.
+# (not when the slot was already yours; also on HUP, INT or TERM), and exit with CMD's status.
 # status: exit 0 when the board is free, 3 when held.
 #
 # The board defaults to dev-1. The slot is a record (who, PR, note, since) in
@@ -128,11 +128,11 @@ case $cmd in
         take
         flock -u 9
         if ! $mine_before; then
-            trap 'flock 9; release >&2; exit 130' INT TERM
+            trap 'flock 9; release >&2; exit 130' HUP INT TERM
         fi
         status=0
         "${run_cmd[@]}" || status=$?
-        trap - INT TERM
+        trap - HUP INT TERM
         if ! $mine_before; then
             flock 9
             release

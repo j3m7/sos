@@ -47,6 +47,20 @@ expect 3 "held by A" "still A's after the run" -- status
 expect 3 "held by A" "run by B is refused" -- run --who B -- true
 expect 0 "released by B" "--force releases it" -- release --who B --force
 
+# A hangup (the session's terminal closing) during run frees the slot run took, once the command
+# ends: exit 130.
+"$lock" run --who H -- sleep 1 >/dev/null 2>&1 &
+pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do      # until run has the slot
+    if ! "$lock" status >/dev/null; then break; fi
+    sleep 0.1
+done
+kill -HUP "$pid"
+wait "$pid"
+status=$?
+[[ $status -eq 130 ]] || { echo "FAIL: run after HUP: status $status (want 130)"; failed=$((failed + 1)); }
+expect 0 "dev-1: free" "HUP during run releases the slot" -- status
+
 # --wait: B gets the slot once A releases it (checked every second here).
 "$lock" take --who A >/dev/null
 ( sleep 1; "$lock" release --who A >/dev/null ) &
