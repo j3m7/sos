@@ -54,8 +54,9 @@ hashes into a production board's OTP.
 Every signed build checks the signature after sealing it (`tools/seal-check.sh`, #325):
 picotool 2.3.1's `seal` writes an invalid signature now and then (1 seal in 50 in a test), and
 a board with secure boot refuses such an image. If the `.elf`, `.bin` or `.uf2` doesn't verify
-(`picotool info -b`), the build seals it again and makes the outputs again, up to 3 times, and
-says so (`seal-check: ... sealing again`). If it still doesn't verify, the outputs are deleted
+(`picotool info -b`), the build seals it again from `sos.unsealed.elf` (a copy of the ELF as
+linked, kept before the first seal, since sealing a sealed image adds a second signature block
+rather than replacing the first) and makes the outputs again, up to 3 times, and says so (`seal-check: ... sealing again`). If it still doesn't verify, the outputs are deleted
 and the build fails; building again links and seals afresh.
 
 For any other board, make a key once, outside the repository, and keep it private (it is a secp256k1 private key in

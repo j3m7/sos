@@ -43,7 +43,7 @@ chmod +x "$tmp/picotool" "$tmp/objcopy"
 check() {
     local what=$1 bad=$2 want=$3 seals=$4 kept=$5 status=0 out
     mkdir -p "$tmp/b"
-    touch "$tmp/b/sos.elf" "$tmp/b/sos.bin" "$tmp/b/sos.hex" "$tmp/b/sos.uf2"
+    touch "$tmp/b/sos.elf" "$tmp/b/sos.unsealed.elf" "$tmp/b/sos.bin" "$tmp/b/sos.hex" "$tmp/b/sos.uf2"
     echo "$bad" > "$tmp/bad"
     : > "$tmp/log"
     out=$(bash "$root/tools/seal-check.sh" "$tmp/picotool" "$tmp/objcopy" key.pem "$tmp/b" sos \
@@ -67,14 +67,29 @@ check "bad twice: sealed twice" 2 0 2 yes
 check "bad three times: sealed three times, verified on the last check" 3 0 3 yes
 check "never verifies: outputs deleted, the build fails" 1000 1 3 no
 
-# The outputs are made again from the ELF after a seal, with the .uf2 arguments passed through.
+# No copy of the linked ELF to seal from: nothing is sealed on top of the bad seal, the outputs
+# are deleted and the build fails.
 mkdir -p "$tmp/b"
 touch "$tmp/b/sos.elf" "$tmp/b/sos.bin" "$tmp/b/sos.hex" "$tmp/b/sos.uf2"
 echo 1 > "$tmp/bad"
 : > "$tmp/log"
+status=0
+bash "$root/tools/seal-check.sh" "$tmp/picotool" "$tmp/objcopy" key.pem "$tmp/b" sos >/dev/null 2>&1 || status=$?
+if [[ $status -ne 1 || -e $tmp/b/sos.elf || -e $tmp/b/sos.bin ]] || grep -q '^picotool seal' "$tmp/log"; then
+    echo "FAIL: no unsealed ELF: status $status (wanted 1), outputs should be gone and nothing sealed"
+    sed 's/^/    log: /' "$tmp/log"
+    failed=$((failed + 1))
+fi
+rm -rf "$tmp/b"
+
+# The ELF is sealed from the linked copy, and the outputs are made again from it, with the .uf2 arguments passed through.
+mkdir -p "$tmp/b"
+touch "$tmp/b/sos.elf" "$tmp/b/sos.unsealed.elf" "$tmp/b/sos.bin" "$tmp/b/sos.hex" "$tmp/b/sos.uf2"
+echo 1 > "$tmp/bad"
+: > "$tmp/log"
 bash "$root/tools/seal-check.sh" "$tmp/picotool" "$tmp/objcopy" key.pem "$tmp/b" sos \
     --family rp2350-arm-s --platform rp2350 --abs-block >/dev/null 2>&1
-for want in "picotool seal --quiet $tmp/b/sos.elf $tmp/b/sos.elf key.pem --sign --hash" \
+for want in "picotool seal --quiet $tmp/b/sos.unsealed.elf $tmp/b/sos.elf key.pem --sign --hash" \
             "objcopy -Oihex $tmp/b/sos.elf $tmp/b/sos.hex" \
             "objcopy -Obinary $tmp/b/sos.elf $tmp/b/sos.bin" \
             "picotool uf2 convert --quiet $tmp/b/sos.elf $tmp/b/sos.uf2 --family rp2350-arm-s --platform rp2350 --abs-block"; do

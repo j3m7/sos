@@ -740,10 +740,20 @@ endif()
 # Seeds the guard: never protected, whatever the target's or the toolchain's default.
 set_property(SOURCE src/core/stackguard.c APPEND PROPERTY COMPILE_OPTIONS -fno-stack-protector)
 
+# Signed builds: keep a copy of the ELF as linked, before the SDK's seal below, so that
+# tools/seal-check.sh can seal it again from scratch (#325). POST_BUILD commands run in the
+# order they are added, so this one, added before pico_add_extra_outputs(), runs before the seal.
+if (SOS_SIGN_KEY)
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:sos> ${CMAKE_CURRENT_BINARY_DIR}/sos.unsealed.elf
+        BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/sos.unsealed.elf
+        VERBATIM)
+endif()
+
 pico_add_extra_outputs(sos)   # .uf2, .hex, .bin, .dis, .map
 
-# Signed builds: check the signature the SDK's seal wrote, and seal again if it doesn't verify
-# (#325: picotool 2.3.1's seal sometimes writes a bad one; tools/seal-check.sh). Added after
+# Signed builds: check the signature the SDK's seal wrote, and seal again from sos.unsealed.elf
+# if it doesn't verify (#325: picotool 2.3.1's seal sometimes writes a bad one; tools/seal-check.sh). Added after
 # pico_add_extra_outputs(), so it runs after the seal and the .bin, .hex and .uf2 made from it.
 # The .uf2 is made again with the arguments the SDK's pico_add_uf2_output() gives picotool.
 if (SOS_SIGN_KEY)
