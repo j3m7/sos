@@ -1,0 +1,273 @@
+# Config record format and migration: design note
+
+Status (2026-11-29): proposal. Nothing is decided yet; §7 lists the decisions. §5 recommends
+option C, built in stages so that work can stop after stage 1 (which is option A).
+
+## 1. What is stored today
+
+The configuration is one record ([src/core/config.c](../../src/core/config.c),
+[config.h](../../src/core/config.h)) kept in two alternating flash slots, sectors -3 and -2 from
+the end of flash ([flashlayout.h](../../src/core/flashlayout.h)). Each save goes to the other slot
+with a higher sequence number. Load picks the valid record with the highest number, except that a
+plain record comes before a sealed one.
+
+```
+record_header_t (16 B)                       payload
++-------+---------+--------+-----+-----+     +-------------------------------------------+
+| magic | version | length | seq | crc |     | first `length` bytes of sos_config_t       |
+| SOSC  | 1 plain |        |     |     |     |   plain: as is                             |
+|       | 2 sealed|        |     |     |     |   sealed: nonce | AES-GCM ciphertext | tag   |
++-------+---------+--------+-----+-----+     +-------------------------------------------+
+          AAD for the seal = magic..seq; CRC over magic..seq + payload as stored
+```
+
+- `version` says how the payload is stored (plain or sealed). It says nothing about which fields
+  the payload has.
+- **The payload length stands in for the schema version.** `record_lengths[]` lists the ten
+  lengths releases have written (1540, 1606, ... 2188, 2292). A record must have one of them.
+  Fields a shorter record lacks load as 0.
+- The payload is the raw bytes of `sos_config_t` as the compiler laid it out: padding, alignment
+  and little-endian byte order are part of the format. `tools/host/mkconfig.c` builds records
+  with the same code, so host and board agree because both are little-endian and lay the struct
+  out the same way.
+- Size: 2292 B of payload + 16 B header + 28 B seal overhead = 2336 B of a 4096 B slot. That
+  leaves 1760 B. The fixed arrays use space whether or not they hold anything: the 8 key entries
+  take 1368 B even when no key is set.
+
+## 2. The problems
+
+1. **No real metadata.** A record doesn't say which schema it follows, which firmware wrote it,
+   when, or which firmware is needed to read it. `config` health checks and `health state-dump`
+   can only show the kind, version (plain/sealed), length and sequence number.
+2. **Append-only, so nothing is ever removed or reshaped.** `ssh_user` is dead but has to stay
+   ("so older firmware still has one to match"). `wifi_ssid`/`wifi_password` can't become entry
+   0 of `wifi_extra[]`. A field can't grow (`CONFIG_KEY_BLOB_MAX` 128 rules out RSA keys for
+   good). A field can't change units or meaning.
+3. **0 has to mean "default".** A shorter record's missing fields read as 0, so every new field
+   is forced into that encoding. For example, `glitch_detector` stores 0 = default, 1..4 armed,
+   5..8 watching, 9 = off, and `config_glitch_mode()` has to translate it.
+4. **Padding bytes get reused, with fix-ups.** `rtc_offset`, `glitch_detector` and `temp_offset`
+   sit in former padding bytes. Because older records may hold junk there, `config_load_repaired()`
+   resets each one to the default when it's out of range. Each new use of padding adds another
+   special case like this.
+5. **There is no migration step.** Load copies bytes and validates them. Nowhere in the code can
+   "schema N means X; turn it into Y" be written, so a change of meaning isn't possible at all.
+6. **Downgrades lose the configuration, and can destroy the newer record.** Older firmware doesn't
+   know the newer length, so it reports `BAD_HEADER`, treats that as no record, and boots
+   unconfigured: no Wi-Fi, no keys, and no owner secret, so the encrypted card won't mount. Its
+   first save then targets slot 0, since `scan()` gives `newest = -1`. If slot 0 held the newer
+   record, that record is gone. The `config-downgrade` backup routine for dev-1 exists because of
+   this. Today one board runs SOS, but dev-1 is often flashed with branches based on an older
+   main, so this happens regularly.
+7. **One bad field invalidates the whole record.** `contents_valid()` is all-or-nothing. Only
+   `hostname` and `ssh_user` get repaired. Any other out-of-range field (a bad `wifi_country`,
+   say) makes the record `INVALID`, and the board starts with nothing.
+8. **Growth is limited.** The email work ([email.md](email.md) §9.3) leans toward putting account
+   passwords in this record, and accounts are a list. At 1760 B of headroom with fixed-size
+   arrays, a few accounts fit once and then the next feature runs out of room.
+
+Rules that any design must keep (from #64, #85, #88 and the current code):
+
+- The owner secret and the console verifier exist only in sealed records. `console_password`
+  exists only in plain ones (provisioning). These rules are enforced on both load and save.
+- Sealed with AES-256-GCM. The header is bound in as AAD, so a payload can't be moved under
+  another sequence number.
+- A/B slots: a power cut during a save leaves the previous record in place.
+- A plain record is accepted only on open boards, and is sealed and scrubbed at once.
+- `mkconfig` builds records with the board's code, from the text provisioning file.
+- The code is pure C and testable on the host, and `fuzz_config` covers the decoder.
+
+## 3. Applies to every option
+
+Whichever option is picked, these come with it.
+
+**3.1 A metadata header (header format 3).** It has a new header layout, recognised by the
+`version` field (3), so current firmware reports it as `BAD_HEADER`, which is what it does today
+with an unknown length:
+
+| Field | Size | Meaning |
+|---|---|---|
+| magic | 4 | `SOSC`, unchanged |
+| format | 2 | 3: this header (1/2 are the legacy plain/sealed headers) |
+| flags | 2 | bit 0 sealed; rest 0 |
+| seq | 4 | as today |
+| schema | 2 | the payload's schema version: what the fields mean |
+| min_schema | 2 | the oldest schema a reader must understand to use this record safely (see 3.3) |
+| payload_len | 4 | stored bytes after the header (not a lookup table) |
+| writer | 8 | first 8 bytes of the writing firmware's `sos_version` (short git hash) |
+| saved_at | 4 | UTC seconds when saved if the clock was set, else 0 |
+| crc | 4 | CRC-32 over everything before it and the payload |
+
+That is 36 B. Everything before `crc` is the AAD.
+
+**3.2 A migration chain.** `static bool (*const migrate[])(sos_config_t *)`: entry N turns a
+schema-N configuration into schema N+1. Load decodes, then runs the chain up to the current
+schema, then validates. Each step is a few lines with its own test.
+
+**3.3 Downgrade guard.** If a firmware finds an intact record (CRC right; for a sealed record, it
+opens) whose `min_schema` is above what it understands, it does **not** treat it as "no record":
+
+- it starts unconfigured, and logs `config: saved by newer firmware (<writer>, schema N); not
+  loaded and kept; flash newer firmware or run 'config reset'`;
+- it never writes into that slot by itself. Only `config reset` (explicit, and console-only
+  like every other config change) erases it.
+
+This fixes the "first save destroys the newer record" half of §2.6, but only for firmware built
+with the guard. Firmware already on main can't be changed after the fact (§6).
+
+**3.4 Free one-step rollback.** After a migration, the migrated record goes to the other slot
+and the old record stays in its slot until the next save. Older firmware flashed right after the
+upgrade finds the old record and loads it. Changes made since the upgrade are lost, but the board
+keeps its Wi-Fi, keys and owner secret.
+
+**3.5 Golden fixtures.** Commit real record bytes for each historic format: the ten lengths,
+plain, plus sealed under a fixed test key, in `tests/fixtures/config/`, with the values each
+should load to. Today's tests make "old" records by truncating the *current* struct
+(`set_length()`). That only works while the struct still describes old records, which stops being
+true as soon as any option below changes the layout.
+
+**3.6 Visibility.** The `config` health check and `health state-dump` show format, schema,
+min_schema, writer and saved_at for each slot. Load logs one line for each migration step it runs.
+
+## 4. Options
+
+All options keep `sos_config_t` as the **in-RAM** representation, so `settings()` callers
+(Wi-Fi, SSH, time, glitch detector, ...) don't change. The options differ only in how that
+struct is stored.
+
+### Option A: metadata only (the §3 header on today's payload)
+
+Keep the payload as the raw struct, append-only. Add the §3 header, the migration chain and the
+guard. `schema` replaces the length table: the schema number maps to a payload length.
+
+- Fixes: §2.1, §2.5 (semantic migrations become possible), half of §2.6 (newer records are
+  kept, not overwritten).
+- Doesn't fix: §2.2 to §2.4 (still append-only, 0 still means default, padding still reused),
+  §2.6's "older firmware can't read it", §2.7, §2.8.
+- Cost: small. About 150 lines changed in `config.c`, plus tests. One format break (§6).
+
+### Option B: frozen layouts per schema
+
+Like A, but the in-RAM struct is free to change. Each past schema's layout is frozen in
+`config_legacy.h` (`config_v10_t`, ...) and has a converter to the next. Load reads the stored
+layout and converts it up the chain. Save always writes the current layout.
+
+- Fixes what A fixes, plus §2.2 to §2.4: fields can be removed, renamed, resized or re-encoded,
+  and defaults are set by the converter, not forced to 0.
+- Doesn't fix: older firmware still can't read newer records (§2.6), §2.7, §2.8, and the
+  dependence on how the compiler lays out the struct.
+- Cost: modest code. Each frozen struct takes code space only for its converter. Old layouts can
+  be dropped when no board has them (the no-backward-compat rule allows that now).
+
+### Option C: tag-length-value payload (recommended)
+
+The payload becomes a list of fields, each `tag (u16) | len (u16) | value`. A table in
+`config.c` describes each tag: where it goes in `sos_config_t`, its type (string, u8/u16/u32,
+signed, bytes) and its bounds. Lists (keys, Wi-Fi networks, later mail accounts) are repeated
+tags. The value bytes are explicit little-endian, independent of how the compiler lays out the
+struct.
+
+Two flag bits in each tag make the security rules part of the format, instead of `memset`s
+scattered through load and save:
+
+- `SECRET` (bit 15): sealed records only. Dropped from a plain record on load, never written
+  plain. Covers the owner secret, the console verifier, and later mail passwords.
+- `PROVISION` (bit 14): plain records only. Dropped from a sealed record on load, never sealed.
+  Covers `console_password`.
+
+**Unknown tags are kept.** A firmware that finds a tag it doesn't know stores it as-is in a
+RAM side buffer and writes it back unchanged on save. The flag bits tell it how: an unknown
+`SECRET` tag is kept only while the record is sealed. So adding a field needs **no** schema bump,
+and firmware that is older but has C reads newer records and passes the new fields through.
+`schema` / `min_schema` (§3) are bumped only when the *meaning* of an existing tag changes, so
+older firmware knows when it must refuse the record.
+
+**Invalid fields are dropped one at a time.** A field outside its bounds goes back to its default
+and load reports it (generalising `CONFIG_REPAIRED_*`). The rest of the record loads. Only a bad
+CRC, a seal that doesn't open, or a malformed TLV structure invalidates the whole record.
+
+- Fixes: §2.1 to §2.7. §2.8 mostly: a typical record (one network, two keys) is about 500 B
+  instead of 2292, so lists can grow.
+- New: "full" becomes a possible error. A build-time `_Static_assert` checks that the
+  worst-case encoding (every list full, every string at its maximum) fits the slot, and the
+  `config_*_add()` functions refuse rather than produce a record that can't be saved. If mail
+  accounts push the worst case past 4 KB, each slot can become two sectors (a flash layout change
+  that only affects the config slots) without changing the encoding.
+- Cost: about 300 lines of encoder, decoder and table, replacing `contents_valid()`, the
+  `HAS_FIELD` logic and the padding fix-ups. `fuzz_config` moves to the new decoder (in a TLV
+  parser, the length fields are the risky part). A legacy reader for format 1/2 headers stays
+  for the one-time upgrade (§6).
+
+### Option D: key-value log across several sectors
+
+Replace the A/B record with a store like ESP-IDF's NVS or Zephyr's settings. Each setting is an
+entry appended to a log spread over N sectors, and live entries are compacted into a fresh sector
+when the log fills. Each entry is sealed on its own (28 B of overhead each), or entries are
+sealed in batches.
+
+- Fixes everything C fixes. Size is no longer a concern, and each setting is written on its own
+  (only the changed key is appended).
+- Costs a lot: new crash-safety arguments for compaction (today's A/B scheme is very simple to
+  reason about), a much larger fuzz surface, more flash sectors below the history sector (by the
+  `flashlayout.h` rule), and the most code of any option. Wear isn't a problem SOS has: a config
+  save is rare.
+- Only worth it if the configuration has to grow past a few KB. C with two-sector slots covers
+  growth up to about 8 KB.
+
+### Option E: C's design with a ready-made encoding (nanopb or CBOR)
+
+The same as C, but with a library encoding instead of our own TLV: protobuf through nanopb (a
+`.proto` file and a code generator), or CBOR through a small decoder.
+
+- Protobuf gives unknown-field pass-through and version tolerance by design. It adds a generator
+  step to the build and a dependency under `third_party/`.
+- Our own TLV is about 300 lines we fully control, fuzz, and can show on the board. A library is
+  more code to review than what it replaces, for a record of about 30 field types. It's worth
+  considering only if other subsystems (mail, Lua state) end up wanting the same serialisation.
+
+### Rejected: non-secret settings in a file on the card
+
+The configuration has to work before a card is mounted. Wi-Fi, keys and time come up without one,
+and the card's key depends on the owner secret, which is stored in the configuration. Splitting
+the settings in two would add a second source of truth and a second migration problem.
+
+## 5. Recommendation
+
+**Option C, in stages.** Each stage can be merged and is useful by itself:
+
+| Stage | Work | Useful alone |
+|---|---|---|
+| 0 | Golden fixtures for the ten current formats (§3.5) | Yes: guards the legacy reader every option keeps |
+| 1 | Format-3 header, migration chain, downgrade guard, health/state-dump fields (§3). Payload still the raw struct. **This is option A.** | Yes: metadata, semantic migrations, newer records kept on downgrade |
+| 2 | TLV payload with the tag table, `SECRET`/`PROVISION` flags, unknown-tag pass-through, field-level repair. `fuzz_config` moved to the new decoder | Yes: removes the append-only rules, makes room for mail accounts |
+| 3 | First real migrations: fold `wifi_ssid`/`wifi_password` into the networks list and drop `ssh_user` (needs D2) | Cleanup |
+| 4 | dev-1 board run: upgrade from its current record, a downgrade/upgrade cycle (§3.4), a guard refusal, health output | Required before merging stage 2 |
+
+Why C rather than B: B fixes the layout problems but still leaves older firmware unable to use
+newer records. On a board that is flashed with older branches several times a day, being able to
+read newer records is what actually removes the backup ritual. Why C rather than D: C keeps the
+A/B scheme, which is simple and already proven, and grows enough for what is planned.
+
+## 6. The one-time break
+
+Whatever is chosen, firmware built before stage 1 can't read a format-3 record. It reports
+`BAD_HEADER` and may overwrite slot 0, exactly as it does today when the length changes. That is
+acceptable under the no-backward-compat rule. Firmware with stage 1 reads every legacy record
+(format 1/2 and all ten lengths), migrates it, and from then on downgrades are guarded. Until all
+branches flashed to dev-1 include stage 1, keep backing up the config sectors before flashing.
+
+## 7. Decisions
+
+- **D1 Option:** C in stages (recommended), A only, B, or D.
+- **D2 Removing dead fields:** may stage 3 drop `ssh_user` and fold `wifi_ssid`/`wifi_password`
+  into the networks list? Recommended: yes. Only firmware from before #65 uses `ssh_user`, and it can't read newer records anyway.
+- **D3 When a migrated record is saved:** at boot right after loading (as plain→sealed does
+  today), or at the next config change. Recommended: at boot. §3.4 already keeps the pre-migration
+  record in the other slot, so saving at once costs no rollback.
+- **D4 Downgrade guard:** keep newer records untouched until `config reset` (recommended), or let
+  older firmware overwrite them as today.
+- **D5 Unknown tags (C):** keep and write back (recommended), or drop on the next save.
+- **D6 Invalid fields (C):** reset that field to its default and warn (recommended), or reject
+  the whole record as today.
+- **D7 Legacy reader lifetime:** keep the format 1/2 reader permanently (about 100 lines, and it
+  lets a board come back from any old image), or remove it once dev-1 has migrated.
