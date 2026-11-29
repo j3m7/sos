@@ -14,14 +14,15 @@ endif()
 string(REPLACE "\n" ";" lines "${out}")
 set(bad "")
 foreach(line ${lines})
-    string(REGEX REPLACE "^[ \t]*U[ \t]+" "" sym "${line}")
+    string(REGEX REPLACE "^[ \t]*[Uw][ \t]+" "" sym "${line}")    # undefined, or weak (w)
     string(STRIP "${sym}" sym)
     string(REGEX REPLACE "^_" "" bare "${sym}")     # Mach-O's leading underscore
     if (sym STREQUAL "" OR bare IN_LIST ALLOW OR sym IN_LIST ALLOW)
         continue()
     endif()
-    # The host build's instrumentation (tests/CMakeLists.txt turns on ASan and UBSan).
-    if (bare MATCHES "^_*(asan|ubsan|sanitizer|lsan|tsan|msan)_")
+    # The host build's instrumentation (tests/CMakeLists.txt turns on ASan and UBSan). clang's
+    # ASan also adds weak references to the __start_/__stop_asan_globals section bounds.
+    if (bare MATCHES "^_*((start|stop)_)?(asan|ubsan|sanitizer|lsan|tsan|msan)_")
         continue()
     endif()
     list(APPEND bad "${sym}")

@@ -491,7 +491,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_compile_options(wolfssl_host PRIVATE -w)
     # The firmware does its P-256/P-384 math in sp_cortexm.c (Cortex-M assembly); the host takes
     # sp_c32.c, whose bit-count trick multiplies a signed sp_digit and overflows (UBSan, found
-    # recording an ECDSA login). -fwrapv makes that defined, for this host-only file alone.
+    # recording an ECDSA login, #316, and on every P-256 certificate check in test_certchain,
+    # #315). -fwrapv makes that defined, for this host-only file alone.
     set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/sp_c32.c PROPERTIES
         COMPILE_OPTIONS -fwrapv)
 
@@ -523,6 +524,21 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         ${SOS_ROOT}/src)
     target_link_libraries(test_wolfssh_host PRIVATE wolfssh_host)
     add_test(NAME wolfssh_host COMMAND test_wolfssh_host)
+
+    # `tls roots add`'s building blocks (docs/design/tls-roots-add.md §11 phase 1):
+    # src/tls/certcheck.c, certchain.c and trust.c with the firmware's wolfSSL, over the
+    # certificates in tests/data/certs (tools/make-cert-fixtures.sh).
+    set(SOS_CERTCHAIN_SRC ${SOS_ROOT}/src/tls/certchain.c ${SOS_ROOT}/src/tls/certcheck.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/time/timeconv.c)
+    add_executable(test_certchain test_certchain.c ${SOS_CERTCHAIN_SRC}
+        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c)
+    target_include_directories(test_certchain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_certchain PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
+    target_link_libraries(test_certchain PRIVATE wolfssl_host)
+    add_test(NAME certchain COMMAND test_certchain)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -814,4 +830,13 @@ if (TARGET wolfssh_host)
     add_executable(ssh_record fuzz/ssh_record.c ${SSH_SERVER_SRC})
     target_include_directories(ssh_record PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(ssh_record PRIVATE wolfssh_host)
+endif()
+
+if (TARGET wolfssl_host)
+    # `tls roots add` (docs/design/tls-roots-add.md §11): a certificate from a server or an AIA
+    # download through certcheck_info() (wolfSSL's DecodeCert, its AIA list, our copy of the
+    # caIssuers URL), certcheck_link() against a fixed root, and the bytes as an old
+    # /certs/roots.pem through certchain_append().
+    sos_fuzz(certchain ${SOS_CERTCHAIN_SRC})
+    sos_fuzz_use(certchain LINK wolfssl_host)
 endif()
