@@ -747,9 +747,9 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_mail_folder_fatfs PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
     add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
-    # src/mail/sync.c: a folder synced end to end, a small IMAP server in the test and a FatFs
-    # card in RAM.
-    add_executable(test_mail_sync test_mail_sync.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
+    # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
+    # FatFs card in RAM.
+    add_executable(test_mail_sync test_mail_sync.c mail_fake_server.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
         ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
