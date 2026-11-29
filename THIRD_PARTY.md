@@ -142,9 +142,8 @@ Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around th
 
    When `server.c` treated `WS_WANT_WRITE` alone as "stuck sending", the download path made
    8 MB SFTP downloads on dev-1 about a quarter slower. Checking `wolfSSH_OutputPending()` and
-   TCP room as well removed the slowdown (#334); keep those checks until wolfSSH is fixed. A
-   report with the reproducer and a tested two-part fix is drafted, waiting for the user's
-   decision to post it.
+   TCP room as well removed the slowdown (#334); keep those checks until wolfSSH is fixed.
+   Reported upstream as wolfSSL/wolfssh#1401.
 9. An SFTP request with an empty path (a zero-length string) makes the server call `memcpy()`
    with a NULL source: `GetStringRef()` returns NULL for an empty string, and both
    `GetAndCleanPath()` (RMDIR, MKDIR, REMOVE, OPEN, OPENDIR, RENAME...) and REALPATH copy from
@@ -156,8 +155,7 @@ Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around th
    so RMDIR `""` removes that directory when it is empty. On SOS the start path is `/`, and
    FatFs won't unlink the root. RMDIR `""` and REMOVE `""` change nothing on the card, FAT32 or
    exFAT (`tests/test_sftp_empty_path.c`; `test_wolfssh_host` checks that `""` resolves to `/`).
-   A report with an upstream-only reproducer and a tested fix (skip the copy for a zero length)
-   is drafted, waiting for the user's decision to post it.
+   Reported upstream as wolfSSL/wolfssh#1400.
 
 ## Linked into the firmware (not copied)
 
