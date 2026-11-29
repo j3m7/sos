@@ -115,6 +115,12 @@ add_executable(test_lineedit_render test_lineedit_render.c ${SOS_ROOT}/src/shell
 target_include_directories(test_lineedit_render PRIVATE ${SOS_ROOT}/src)
 add_test(NAME lineedit_render COMMAND test_lineedit_render)
 
+# src/mail/: IMAP responses, commands and folder names (docs/design/email.md, #374).
+add_executable(test_imap test_imap.c ${SOS_ROOT}/src/mail/imap_parse.c
+    ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/mutf7.c)
+target_include_directories(test_imap PRIVATE ${SOS_ROOT}/src)
+add_test(NAME imap COMMAND test_imap)
+
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_charwidth PRIVATE ${SOS_ROOT}/src)
@@ -830,6 +836,8 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
+sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
+    ${SOS_ROOT}/src/mail/mutf7.c)
 sos_fuzz(lineedit ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
 sos_fuzz(lineedit_render ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
 sos_fuzz(tzrule ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
