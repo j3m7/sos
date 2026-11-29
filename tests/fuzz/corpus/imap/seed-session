@@ -1,0 +1,10 @@
+* OK [CAPABILITY IMAP4rev1 LITERAL+] ready
+* CAPABILITY IMAP4rev1 IDLE
+a1 OK [READ-WRITE] done
+* LIST (\HasNoChildren \Trash) "/" {5}
+Trash
+* SEARCH 1 2 3
+* STATUS INBOX (MESSAGES 2)
+* 9 EXISTS
++ go
+a2 NO [ALERT] nope
