@@ -450,22 +450,60 @@ each input is decoded in one piece and in pieces, which must agree) and `tar` (w
 `tar xf` read, the same way; every name the extraction rules accept must stay under the target
 directory).
 
-Three targets cover what an SSH client sends (issue #296). `sshd_auth`: the login name and the
+Six targets cover what an SSH client sends (issue #296). `sshd_auth`: the login name and the
 keys a client offers, through the authentication callback `src/ssh/sshd.c` gives the server,
 then a login's session as `ssh`, `who` and chat show it. The target includes `sshd.c` behind
 stand-ins for pico-sshd's functions, lwIP and wolfSSH's header (`tests/stubs/sshd/`). It must
 accept exactly the trusted keys, byte for byte. `sftp_fs`: what a logged-in SFTP client asks
 of the card (paths, open flags, handles, offsets, lengths), over a card in memory. Nothing that
 changes the card may reach FatFs with a protected path. The target checks that with its own
-model of how FatFs reads a path, written apart from `src/files/path.c`. `hostrec`: the host
-key's record in flash, with a stand-in sealer. wolfSSH itself (the packet layer and
-`wolfsftp.c`) and pico-sshd's `server.c` aren't fuzzed yet; that's the rest of #296.
+model of how FatFs reads a path (`tests/fuzz/fat_model.h`), written apart from
+`src/files/path.c`, in two modes: FAT32, where `..` goes to the parent, and exFAT, which has no
+dot entries, so FatFs stays where it is on a `..` (`/var/log/../x` is `/var/log/x`). A path is
+protected if it is under either, since a card may be either. The target's paths are as wolfSSH
+passes them on, with `.` and `..` already removed (`wolfSSH_RealPath()`). `path`: a typed path
+as the shell's file commands take it (`path_resolve()` against the working directory, then
+`path_is_protected()`), checked against the same model, and the argument as typed, unresolved,
+which `path_is_protected()` must also keep out (#299). `hostrec`: the host key's record in
+flash, with a stand-in sealer.
 
-For those, the host tests build wolfSSL and wolfSSH with the firmware's own settings:
-`tests/wolfssh_host/user_settings.h` includes `config/user_settings.h` and changes only what a
-host can't use (the libraries `wolfssl_host` and `wolfssh_host`). The RNG's seed there is a fixed
-sequence (`wolfssh_host_seed_reset()`), so the same input gives the same bytes from the server.
-`test_wolfssh_host` logs a wolfSSH client in to a wolfSSH server over memory, as on the board.
+Two more run wolfSSH itself. The host tests build wolfSSL and wolfSSH with the firmware's own
+settings: `tests/wolfssh_host/user_settings.h` includes `config/user_settings.h` and changes only
+what a host can't use (the libraries `wolfssl_host` and `wolfssh_host`). The RNG's seed there is
+a fixed sequence (`wolfssh_host_seed_reset()`), so the same input gives the same bytes from the
+server. `test_wolfssh_host` logs a wolfSSH client in to a wolfSSH server over memory, as on the
+board. Both targets use the server in `tests/fuzz/ssh_server.c`, set up the way pico-sshd sets
+one up, over a card in memory (`tests/fuzz/memcard.c`) that aborts if anything would change a
+protected path:
+
+- `ssh`: everything a client sends, from its version line on: algorithm negotiation and the
+  key exchange. After NEWKEYS the stream is encrypted, so mutations there fail the MAC. The
+  seeds are recorded OpenSSH sessions that replay byte for byte past login, because the
+  server's RNG is fixed. `tests/fuzz/record-ssh.sh` records them with `ssh` and `sftp` against
+  `ssh_record`, logging in with the test keys in `tests/fuzz/keys/`. Each seed's name says how
+  far it got (`seed-none-`, `seed-auth-`, `seed-login-`, `seed-sftp-`), and ctest's `ssh_seeds`
+  fails when one no longer gets that far. Record them again when that happens (after a change
+  to wolfSSH, its settings or `ssh_server.c`).
+- `sftp`: what a client sends once logged in, in the clear. The server starts where a login has
+  just finished, before any keys, and the input is a list of messages (a 16-bit length, then
+  the message), each sent as a packet. That reaches channel requests, the shell channel and
+  wolfSSH's SFTP server (`wolfsftp.c` through `src/ssh/sftp_wolf.c`) with no decryption in the
+  way. Its seeds come from `seeds.py`; ctest's `sftp_seeds` checks they still get as far as
+  their names say.
+
+`sshd_tcp` runs pico-sshd's real `server.c`, set up as `sshd.c` sets it up, with real wolfSSH,
+over a fake lwIP (`tests/fuzz/fake_lwip.c`,
+[design/sshd-server-fuzz.md](design/sshd-server-fuzz.md)). Its input is a script of TCP events
+on up to 4 connections against the 3 slots: connect, data, FIN, reset, ACK, poll, time,
+service passes, output bursts, and lwIP calls made to fail. The fake frees pcbs and pbufs when
+lwIP would, so a later use is an ASan report. It aborts on an lwIP call made from thread
+context without the lwIP lock, on heap use inside a callback (malloc and friends are wrapped),
+and on a window reopened past what was delivered. The target also checks that the server comes
+to rest with nothing arriving, and that once every client hangs up and the timeouts pass, every
+slot and pcb is given back. Its start states skip the key exchange (`keyed`: user auth in the
+clear) or the login (`logged in`), as the `sftp` target does. `SSHD_TCP_LOG=1` prints
+`server.c`'s log lines, to see what an input reaches. `ssh_server.c` still copies `server.c`'s
+SFTP and shell loops for `ssh` and `sftp`; moving them onto `server.c` is the design's phase 3.
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang

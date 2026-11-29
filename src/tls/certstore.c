@@ -22,6 +22,7 @@
 #include "files/sdcard.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
+#include "tls/certadd.h"
 #include "tls/certbundle.h"
 #include "tls/tls.h"
 #include "tls/trust.h"
@@ -271,13 +272,8 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
 
 static uint8_t pending_hash[32];
 
-static void on_approve(shell_t *sh, char *answer, void *arg) {
-    (void)arg;
-    if (!answer || strcmp(answer, "yes")) {
-        shell_printf(sh, "not approved\n");
-        return;
-    }
-    memcpy(settings()->certs_hash, pending_hash, sizeof(pending_hash));
+void certstore_pin(shell_t *sh, const uint8_t hash[32]) {
+    memcpy(settings()->certs_hash, hash, CONFIG_CERTS_HASH_LEN);
     if (!settings_save()) {
         if (settings_save_refused())
             shell_printf(sh, SETTINGS_REFUSED_FMT "the approval holds only until a reboot\n",
@@ -286,6 +282,41 @@ static void on_approve(shell_t *sh, char *answer, void *arg) {
             shell_printf(sh, "error: saving to flash failed; the approval will be lost at "
                              "reboot\n");
     }
+}
+
+certstore_base_t certstore_add_base(uint8_t **buf, size_t *len, const char **why) {
+    *buf = NULL;
+    *len = 0;
+    *why = NULL;
+    if (!pinned()) {
+        if (present(why)) {
+            *why = "it isn't approved: review it with 'tls roots approve', or remove it, first";
+            return CERTSTORE_BASE_REFUSED;
+        }
+        if (!sdcard_mounted()) {
+            *why = "no SD card";
+            return CERTSTORE_BASE_REFUSED;
+        }
+        return CERTSTORE_BASE_NONE;
+    }
+    certs_state_t st = read_checked(buf, len, why);
+    if (st == ST_OK)
+        return CERTSTORE_BASE_OK;
+    if (st == ST_MISSING && sdcard_mounted())
+        return CERTSTORE_BASE_NONE;             // approved, then removed: nothing is trusted
+    if (st == ST_CHANGED)
+        *why = "it has changed since it was approved: review it with 'tls roots approve', or "
+               "remove it, first";
+    return CERTSTORE_BASE_REFUSED;
+}
+
+static void on_approve(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    if (!answer || strcmp(answer, "yes")) {
+        shell_printf(sh, "not approved\n");
+        return;
+    }
+    certstore_pin(sh, pending_hash);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s approved for TLS", CERTSTORE_FILE);
     shell_printf(sh, "approved: TLS uses these roots from the next connection\n");
 }
@@ -390,9 +421,17 @@ void certstore_command(shell_t *sh, char *args) {
         cmd_status(sh);
         return;
     }
+    if (!strncmp(args, "add", 3) && (args[3] == ' ' || !args[3])) {
+#if SOS_HAVE_HTTP
+        certadd_command(sh, args + 3);
+#else
+        shell_printf(sh, "tls roots add: not in this build (it needs SOS_FEATURE_HTTP)\n");
+#endif
+        return;
+    }
     bool approve = !strcmp(args, "approve"), forget = !strcmp(args, "forget");
     if (!approve && !forget) {
-        shell_printf(sh, "usage: tls roots [approve | forget]\n");
+        shell_printf(sh, "usage: tls roots [approve | forget | add <host>[:port] [<root-url>]]\n");
         return;
     }
     if (!sh->io->admin) {

@@ -241,6 +241,14 @@ Keep one SSH session open beside the console.
 8. `cd /review`, then `cp /var/log/daemon.log big.txt` and press Ctrl-C while it copies (if it
    finishes first, `rm big.txt` and skip this step).
    You should see: the copy stops and `big.txt` isn't left behind.
+9. A file with escape sequences: `cd /review`, then
+   `lua -e "sos.write('/review/esc.txt', '\27]0;pwned\7 \27[31mred\27[0m \226\128\174 x\n')"`,
+   then `cat esc.txt`.
+   You should see: `.]0;pwned. .[31mred.[0m . x`. The terminal's title and colours stay as they
+   were.
+10. `cat esc.txt > copy.txt`, then `sha256sum esc.txt copy.txt`.
+    You should see: the same hash twice (a `>` file gets the exact bytes). `rm esc.txt copy.txt`
+    afterwards.
 
 ## 9. Pipes, pager and manual pages
 
@@ -449,10 +457,26 @@ Keep one SSH session open beside the console.
    (`-> https://...`).
 9. `fetch https://example.com/ /review/ex.html`
    You should see: fails at the handshake and names the issuer it couldn't verify (not one of
-   the two roots), unless dev-1 has an approved `/certs/roots.pem` that covers it.
+   the two roots), then `fetch: to trust its root, run 'tls roots add example.com' on the
+   console (man tls)`, unless dev-1 has an approved `/certs/roots.pem` that covers it.
+10. **[console]** `tls roots add letsencrypt.org`
+   You should see: `connecting to letsencrypt.org:443`, then `letsencrypt.org already verifies
+   with the roots this board trusts`. Nothing is added.
+11. **[console]** `tls roots add github.com`
+   You should see: the certificates github.com sent, then that the highest one is issued by
+   `USERTrust ECC Certification Authority` but names no URL, and `nothing added`.
+12. **[console]** `tls roots add www.python.org`
+   You should see: the two certificates sent, `fetching GlobalSign from http://...`, `got
+   GlobalSign`, `checking that www.python.org verifies with GlobalSign`, then the root's key,
+   expiry and SHA-256 and the question. Type `no` (or press Enter).
+   You should see: `not added`. `tls roots` shows the file as before.
+13. **[console]** `tls roots add example.com:99999`
+   You should see: refused: not a host name with an optional :port. Then `tls roots add
+   www.python.org`, and Ctrl-C while it's connecting: `stopped; nothing added`.
 
-Not covered: approving a new `/certs/roots.pem` (`tls roots approve`). It changes the saved
-configuration; follow [docs/tls.md](tls.md#trusted-root-certificates) if you want to review it.
+Not covered: answering `yes` to `tls roots add`, and approving a bundle with `tls roots
+approve`. Both change the saved configuration; follow [docs/tls.md](tls.md#trusted-root-certificates)
+if you want to review them, and `tls roots forget` afterwards if you don't want to keep them.
 
 ## 15. Lua
 

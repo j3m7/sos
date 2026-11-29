@@ -275,6 +275,13 @@ static void fake_answer(shell_t *sh, char *answer, void *arg) {
     shell_printf(sh, "answered <%s>\n", answer ? answer : "(cancelled)");
 }
 
+// What `hostile` prints: a title change (OSC ending in BEL), a raw C1 byte (CSI on 8-bit
+// terminals), UTF-8 C1, RIGHT-TO-LEFT OVERRIDE, invalid bytes and a cut sequence; then text that
+// passes: a tab, accented, CJK and an emoji.
+#define HOSTILE "\x1b]0;x\x07|\x9b|\xc2\x9b|\xe2\x80\xae|\xff|\xe2\x82\n" \
+                "\t\xc3\xa9\xe6\x97\xa5\xf0\x9f\x98\x80 \x1b[31mred\n"
+#define HOSTILE_SHOWN ".]0;x.|.|.|.|.|.\n\t\xc3\xa9\xe6\x97\xa5\xf0\x9f\x98\x80 .[31mred\n"
+
 // The command as the fake sees it: its name, then words_join()'s text (as shell.c's handlers
 // get it), e.g. "echo a   b" for `echo "a   b"`.
 bool shell_execute(shell_t *sh, int argc, char **argv) {
@@ -288,6 +295,24 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     n_executed++;
     if (!strcmp(cmd, "quiet"))
         return true;
+    if (!strcmp(cmd, "hostile")) {          // a file's bytes, as cat writes them
+        shell_write(sh, HOSTILE, sizeof(HOSTILE) - 1);
+        return true;
+    }
+    if (!strcmp(cmd, "split")) {            // one character in two writes
+        shell_write(sh, "\xc3", 1);
+        shell_write(sh, "\x96\n", 2);
+        return true;
+    }
+    if (!strcmp(cmd, "half")) {             // ends on half a character
+        shell_write(sh, "a\xc3", 2);
+        return true;
+    }
+    if (!strcmp(cmd, "ctl")) {              // a deliberate control sequence, then text
+        shell_term_ctl(sh, "\r\x1b[K");
+        shell_printf(sh, "x\n");
+        return true;
+    }
     if (!strcmp(cmd, "probe")) {            // records whether its output is piped
         piped_seen = shell_output_piped(sh);
         return true;
@@ -1964,7 +1989,7 @@ TEST(raw_write_translates_newlines) {
     start(&io_crlf);
     shell_write(&sh, "a\0b\n", 4);
     CHECK_EQ(fake.out_len, 5);
-    CHECK(!memcmp(fake.out, "a\0b\r\n", 5));
+    CHECK(!memcmp(fake.out, "a.b\r\n", 5));         // the NUL shows as '.' (terminal sink)
 }
 
 
@@ -3070,6 +3095,84 @@ TEST(tab_case_fix_keeps_the_quoting) {
     CHECK(line_is("cat \"case/x.\"Bin "));
 }
 
+// --- the terminal sink: what reaches the terminal is text (docs/design/terminal-sink.md) -----
+
+TEST(terminal_shows_controls_and_hidden_characters_as_dots) {
+    start(&io_plain);
+    type("hostile\r");
+    CHECK_OUT("hostile\n" HOSTILE_SHOWN "sos> ");
+}
+
+TEST(terminal_filter_runs_before_crlf) {
+    start(&io_crlf);
+    shell_write(&sh, "a\nb\r\n", 5);              // the file's CR goes, the channel's stays
+    CHECK_OUT("a\r\nb\r\n");
+}
+
+TEST(redirect_and_tee_keep_the_bytes) {
+    start(&io_plain);
+    type("hostile > /f\r");
+    CHECK_OUT("hostile > /f\nsos> ");
+    CHECK(tee_len == sizeof(HOSTILE) - 1 && !memcmp(tee_card, HOSTILE, tee_len));
+    clear_out();
+    type("hostile | tee /g\r");                     // the file raw, the screen filtered
+    CHECK_OUT("hostile | tee /g\n" HOSTILE_SHOWN "sos> ");
+    CHECK(tee_len == sizeof(HOSTILE) - 1 && !memcmp(tee_card, HOSTILE, tee_len));
+    clear_out();
+    type("hostile | grep red > /h\r");              // grep gets the bytes, and passes them on
+    CHECK(!strcmp(tee_card, "\t\xc3\xa9\xe6\x97\xa5\xf0\x9f\x98\x80 \x1b[31mred\n"));
+    clear_out();
+    type("hostile | grep red\r");                   // ... and the terminal shows them as text
+    CHECK_OUT("hostile | grep red\n\t\xc3\xa9\xe6\x97\xa5\xf0\x9f\x98\x80 .[31mred\nsos> ");
+}
+
+TEST(terminal_joins_a_character_split_between_writes) {
+    start(&io_plain);
+    type("split\r");
+    CHECK_OUT("split\n\xc3\x96\nsos> ");
+    clear_out();
+    type("half\r");                                 // the cut character shows before the prompt
+    CHECK_OUT("half\na.sos> ");
+}
+
+TEST(term_ctl_passes_unfiltered_and_not_into_a_pipe) {
+    start(&io_crlf);
+    type("ctl\r");
+    CHECK_OUT("ctl\r\n\r\x1b[Kx\r\nsos> ");
+    clear_out();
+    type("ctl > /f\r");                             // nothing of it in the file, nor on screen
+    CHECK_OUT("ctl > /f\r\nsos> ");
+    CHECK(!strcmp(tee_card, "x\n"));
+}
+
+TEST(rebind_drops_half_a_character_held_for_the_old_terminal) {
+    start(&io_crlf);
+    shell_write(&sh, "\xe2\x82", 2);               // held, waiting for its last byte
+    CHECK_OUT("");
+    shell_rebind(&sh, &io_crlf, &fake);
+    shell_write(&sh, "z", 1);
+    CHECK_OUT("z");                                 // no '.' on the new terminal
+}
+
+TEST(line_refuses_characters_the_terminal_would_not_show) {
+    start(&io_plain);
+    type("a\xe2\x80\xae" "b");                       // RIGHT-TO-LEFT OVERRIDE: not taken
+    CHECK(line_is("ab"));
+    CHECK_OUT("ab");
+    type("\xc2\x9b\xe2\x80\x8b\xe0\x80\x80\xed\xa0\x80");   // C1, ZWSP, overlong, surrogate
+    CHECK(line_is("ab"));
+    CHECK_OUT("ab");
+    type("\xc3");                                   // shown once whole
+    CHECK_OUT("ab");
+    type("\x96");
+    CHECK(line_is("ab\xc3\x96"));
+    CHECK_OUT("ab\xc3\x96");
+    clear_out();
+    type("\xe6\x97\xa5\x7f");                        // a wide character, and backspace
+    CHECK(line_is("ab\xc3\x96"));
+    CHECK_OUT("\xe6\x97\xa5\b \b\b \b");
+}
+
 TEST_MAIN(
     RUN(utf8_characters_are_taken);
     RUN(utf8_byte_at_a_time);
@@ -3238,4 +3341,11 @@ TEST_MAIN(
     RUN(tab_redirect_and_pipe_only_when_unquoted);
     RUN(tab_matches_earlier_words_de_quoted);
     RUN(tab_case_fix_keeps_the_quoting);
+    RUN(terminal_shows_controls_and_hidden_characters_as_dots);
+    RUN(terminal_filter_runs_before_crlf);
+    RUN(redirect_and_tee_keep_the_bytes);
+    RUN(terminal_joins_a_character_split_between_writes);
+    RUN(term_ctl_passes_unfiltered_and_not_into_a_pipe);
+    RUN(rebind_drops_half_a_character_held_for_the_old_terminal);
+    RUN(line_refuses_characters_the_terminal_would_not_show);
 )

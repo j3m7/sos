@@ -98,7 +98,7 @@ static void write_text(shell_t *sh, const char *s, size_t len) {
 
 static void clear_progress(shell_t *sh, fetch_job_t *j) {
     if (j->drawn)
-        shell_write(sh, "\r\x1b[K", 4);
+        shell_term_ctl(sh, "\r\x1b[K");
     j->drawn = false;
 }
 
@@ -113,13 +113,14 @@ static void draw_progress(shell_t *sh, fetch_job_t *j) {
     j->drawn_us = now;
     const http_resp_t *p = http_response(j->req);
     unsigned rate = rate_kbs(j->received, now - j->body_us);
+    shell_term_ctl(sh, "\r\x1b[K");
     if (p->has_length && p->length)
-        shell_printf(sh, "\r\x1b[K%llu of %llu KB (%u%%), %u KB/s",
+        shell_printf(sh, "%llu of %llu KB (%u%%), %u KB/s",
                      (unsigned long long)(j->received / 1024),
                      (unsigned long long)(p->length / 1024),
                      (unsigned)(j->received * 100 / p->length), rate);
     else
-        shell_printf(sh, "\r\x1b[K%llu KB, %u KB/s", (unsigned long long)(j->received / 1024),
+        shell_printf(sh, "%llu KB, %u KB/s", (unsigned long long)(j->received / 1024),
                      rate);
     j->drawn = true;
 }
@@ -149,8 +150,13 @@ static void tls_hint(shell_t *sh, const fetch_job_t *j) {
         write_text(sh, ts->untrusted_issuer, strlen(ts->untrusted_issuer));
         shell_write(sh, "\n", 1);
     }
-    shell_printf(sh, "fetch: this board has 2 built-in roots; to trust another, put it in "
-                     "/certs/roots.pem and run `tls roots approve` on the console (man tls)\n");
+    http_url_t u;                               // the host whose chain failed (the last hop)
+    if (!http_url_parse_any(http_url(j->req), &u, true))
+        shell_printf(sh, "fetch: to trust its root, run 'tls roots add %s' on the console "
+                         "(man tls)\n", u.host);
+    else
+        shell_printf(sh, "fetch: to trust its root, run 'tls roots add <host>' on the console "
+                         "(man tls)\n");
 }
 
 // Write the gathered body to the .part, hashing it. FR_OK, or why not.

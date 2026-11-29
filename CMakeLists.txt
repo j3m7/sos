@@ -363,6 +363,7 @@ set(SOS_SOURCES_HTTP
     src/net/fetch.c
     src/net/http.c
     src/net/http_msg.c
+    src/tls/certadd.c
 )
 set(SOS_SOURCES_NTS
     src/time/nts.c

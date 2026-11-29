@@ -5,11 +5,15 @@ SYNOPSIS
     cat <file>
 
 DESCRIPTION
-    Prints the file to the terminal as it is. A job: Ctrl-C stops it, and a
-    slow SSH client slows it down instead of losing output (about 130 KB/s
-    over SSH). For reading a long file a screen at a time, with search, use
-    'more'; it also keeps a file from sending the terminal a sequence, which
-    'cat' doesn't.
+    Prints the file. A job: Ctrl-C stops it, and a slow SSH client slows it
+    down instead of losing output (about 130 KB/s over SSH). For reading a
+    long file a screen at a time, with search, use 'more'.
+
+    On the terminal the file shows as text: controls and escape sequences,
+    invalid UTF-8 and invisible or bidi characters show as '.', so nothing in
+    a file can drive the terminal (retitle it, move the cursor, rewrite what
+    is on screen). Into a pipe or a file the bytes go as they are: 'cat a >
+    b' copies exactly, and 'cat f | grep x' matches the real bytes.
 
 SEE ALSO
     more, ls, echo
