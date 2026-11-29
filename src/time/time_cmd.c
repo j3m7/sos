@@ -41,8 +41,9 @@ static void cmd_time_auto(shell_t *sh, const char *value) {
         char *end;
         hours = strtoul(value, &end, 10);
         if (*end || end == value || hours < 1 || hours > CONFIG_NTP_SYNC_HOURS_MAX) {
-            shell_printf(sh, "not changed: give 'off' or hours from 1 to %u\n",
-                         CONFIG_NTP_SYNC_HOURS_MAX);
+            shell_eprintf(sh, "not changed: give 'off' or hours from 1 to %u\n",
+                          CONFIG_NTP_SYNC_HOURS_MAX);
+            shell_job_failed(sh);
             return;
         }
     }
@@ -73,10 +74,11 @@ static void cmd_time_cal(shell_t *sh, const char *value) {
     int steps = 0;
     if (strcmp(value, "off") &&
         (!timeconv_parse_ppm(value, &mppm) || !timeconv_cal_steps(mppm, &steps))) {
-        shell_printf(sh, "not changed: give 'off', or how fast the RTC runs in ppm, from %d to %d "
-                         "(negative: slow)\n",
-                     TIMECONV_CAL_STEPS_MIN * TIMECONV_CAL_STEP_MPPM / 1000,
-                     TIMECONV_CAL_STEPS_MAX * TIMECONV_CAL_STEP_MPPM / 1000);
+        shell_eprintf(sh, "not changed: give 'off', or how fast the RTC runs in ppm, from %d to %d "
+                          "(negative: slow)\n",
+                      TIMECONV_CAL_STEPS_MIN * TIMECONV_CAL_STEP_MPPM / 1000,
+                      TIMECONV_CAL_STEPS_MAX * TIMECONV_CAL_STEP_MPPM / 1000);
+        shell_job_failed(sh);
         return;
     }
     settings()->rtc_offset = (int8_t)steps;
@@ -113,7 +115,8 @@ static void cmd_time_server(shell_t *sh, const char *value) {
     } else {
         const char *err = config_check_ntp_server(value);
         if (err) {
-            shell_printf(sh, "not changed: %s\n", err);
+            shell_eprintf(sh, "not changed: %s\n", err);
+            shell_job_failed(sh);
             return;
         }
         snprintf(c->ntp_server, sizeof(c->ntp_server), "%s", value);
@@ -122,7 +125,7 @@ static void cmd_time_server(shell_t *sh, const char *value) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: nts server set to '%s'",
             c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER);
     show_ntp_server(sh);
-    shell_printf(sh, "used from the next sync ('time sync' to sync now)\n");
+    shell_eprintf(sh, "used from the next sync ('time sync' to sync now)\n");
 }
 
 #ifdef SOS_TEST_COMMANDS
@@ -139,11 +142,14 @@ static void cmd_time_load(shell_t *sh, const char *value) {
         uint8_t want = !strcmp(value, "7") ? RTC_LOAD_7PF
                        : !strcmp(value, "12.5") ? RTC_LOAD_12_5PF : 0;
         if (!want) {
-            shell_printf(sh, "usage: time load [7 | 12.5]\n");
+            shell_eprintf(sh, "usage: time load [7 | 12.5]\n");
+            shell_job_failed(sh);
             return;
         }
-        if (!timesync_set_load(want))
-            shell_printf(sh, "the RTC didn't take it\n");
+        if (!timesync_set_load(want)) {
+            shell_eprintf(sh, "the RTC didn't take it\n");
+            shell_job_failed(sh);
+        }
     }
     if (!rtc_load()) {
         shell_printf(sh, "rtc crystal load: no rtc\n");
@@ -161,18 +167,18 @@ void time_command(shell_t *sh, char *args) {
     if (!args)
         timesync_status(sh);
     else if (!strcmp(args, "sync"))
-        shell_printf(sh, timesync_request_nts()
-                     ? "nts: sync started; 'time' shows the result\n"
-                     : "nts: a sync is already running\n");
+        shell_eprintf(sh, timesync_request_nts()
+                      ? "nts: sync started; 'time' shows the result\n"
+                      : "nts: a sync is already running\n");
     else if (!strcmp(args, "sync sntp")) {
         // Unauthenticated: whoever answers sets the clock, which TLS checks certificate dates
         // against. So only on the console, like the configuration.
         if (!shell_require_admin(sh))
             return;
-        shell_printf(sh, timesync_request_sntp()
-                     ? "sntp: unauthenticated sync from " SOS_NTP_SERVER
-                       " started; 'time' shows the result\n"
-                     : "a sync is already running\n");
+        shell_eprintf(sh, timesync_request_sntp()
+                      ? "sntp: unauthenticated sync from " SOS_NTP_SERVER
+                        " started; 'time' shows the result\n"
+                      : "a sync is already running\n");
     } else if (!strncmp(args, "auto", 4) && (args[4] == ' ' || !args[4]))
         cmd_time_auto(sh, args + 4);
     else if (!strncmp(args, "server", 6) && (args[6] == ' ' || !args[6]))
@@ -185,9 +191,11 @@ void time_command(shell_t *sh, char *args) {
     else if (!strncmp(args, "load", 4) && (args[4] == ' ' || !args[4]))
         cmd_time_load(sh, args + 4);
 #endif
-    else
-        shell_printf(sh, "usage: time [sync [sntp] | auto [off | <hours>] | server [<name> | default] | "
-                         "cal [off | <ppm>] | zone [<name> | utc | list [<prefix>] | install]]\n");
+    else {
+        shell_eprintf(sh, "usage: time [sync [sntp] | auto [off | <hours>] | server [<name> | default] | "
+                          "cal [off | <ppm>] | zone [<name> | utc | list [<prefix>] | install]]\n");
+        shell_job_failed(sh);
+    }
 }
 
 // `nts` / `nts ke [host]` / `nts query`: NTS key exchange and authenticated time queries
@@ -199,14 +207,16 @@ void nts_command(shell_t *sh, char *args) {
     }
     if (!strcmp(args, "query")) {
         const char *err = nts_query_start();
-        if (err)
-            shell_printf(sh, "nts: %s\n", err);
-        else
-            shell_printf(sh, "nts: query started; 'nts' shows the result\n");
+        if (err) {
+            shell_eprintf(sh, "nts: %s\n", err);
+            shell_job_failed(sh);
+        } else
+            shell_eprintf(sh, "nts: query started; 'nts' shows the result\n");
         return;
     }
     if (strncmp(args, "ke", 2) || (args[2] != ' ' && args[2])) {
-        shell_printf(sh, "usage: nts [ke [<host>] | query]\n");
+        shell_eprintf(sh, "usage: nts [ke [<host>] | query]\n");
+        shell_job_failed(sh);
         return;
     }
     const char *host = args + 2;
@@ -217,12 +227,13 @@ void nts_command(shell_t *sh, char *args) {
     if (*host && !shell_require_admin(sh))
         return;
     if (*host && config_check_ntp_server(host)) {
-        shell_printf(sh, "bad host name: %s\n", config_check_ntp_server(host));
+        shell_eprintf(sh, "bad host name: %s\n", config_check_ntp_server(host));
+        shell_job_failed(sh);
         return;
     }
-    shell_printf(sh, nts_ke_start(*host ? host : NULL)
-                 ? "nts: key exchange started; 'nts' shows the result\n"
-                 : "nts: a key exchange or query is already running\n");
+    shell_eprintf(sh, nts_ke_start(*host ? host : NULL)
+                  ? "nts: key exchange started; 'nts' shows the result\n"
+                  : "nts: a key exchange or query is already running\n");
 }
 
 // NTS servers the board knows: the build's default and the one set with `time server`.

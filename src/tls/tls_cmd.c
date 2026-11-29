@@ -18,7 +18,8 @@ void tls_command(shell_t *sh, char *args) {
             rest++;
         certstore_command(sh, *rest ? rest : NULL);
     } else {
-        shell_printf(sh, "usage: tls roots [approve | forget | add <host>[:port] [<root-url>]]\n");
+        shell_eprintf(sh, "usage: tls roots [approve | forget | add <host>[:port] [<root-url>]]\n");
+        shell_job_failed(sh);
     }
 }
 
