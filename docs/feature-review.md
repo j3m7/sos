@@ -562,8 +562,8 @@ Keep one SSH session open beside the console.
    the check that imap.gmail.com verifies with it, and the question. Answer `no`: `not added`.
 
 16. `mail accounts`
-   You should see: the mail accounts on the card, one per line (name, `user@server:port`, From,
-   `keep 500`), and never a password; or `no accounts (mail add <name> on the console)`.
+   You should see: the mail accounts on the card, one per line (name, `server:port`, `user ...`,
+   `from ...`, `keep 500`), and never a password; or `no accounts (mail add <name> on the console)`.
 17. **[ssh]** `mail add review`
    You should see: `mail add: only on the serial console (the password is typed there)`.
 18. **[console]** `mail add review`, then answer `IMAP server:` with `imap.gmail.com`, `Port

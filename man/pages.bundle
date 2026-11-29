@@ -1295,7 +1295,7 @@ DESCRIPTION
     It then logs in to check them, and only if that works saves the
     account. Nothing is saved when the login fails or Ctrl-C stops it.
 
-    'mail accounts' lists the accounts: name, user, server, port, From
+    'mail accounts' lists the accounts: name, server and port, user, From
     address and how many messages each folder will keep (500). It never
     shows a password. '(password won't open)' after an account means the
     board can no longer open it: the configuration was erased, the card was

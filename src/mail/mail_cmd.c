@@ -192,8 +192,8 @@ static void start_login(shell_t *sh, login_job_t *j) {
         job_free(j);
         return;
     }
-    shell_printf(sh, "mail: logging in to %s:%u as %s...\n", j->a.host, (unsigned)j->a.port,
-                 j->a.user);
+    shell_eprintf(sh, "mail: logging in to %s:%u as %s...\n", j->a.host, (unsigned)j->a.port,
+                  j->a.user);
     shell_run_job(sh, login_step, j);
 }
 
@@ -405,8 +405,8 @@ static void list_one(const char *name, const mail_account_t *a, const char *err,
     char pw[MAIL_PASSWORD_MAX + 1];
     const char *closed = mailkey_open(a, pw, sizeof(pw));  // does it open? never shown
     keyprov_wipe(pw, sizeof(pw));
-    shell_printf(c->sh, "%-16s  %s@%s:%u  from %s  keep %u%s\n", a->name, a->user, a->host,
-                 (unsigned)a->port, a->from, a->cap,
+    shell_printf(c->sh, "%-16s  %s:%u  user %s  from %s  keep %u%s\n", a->name, a->host,
+                 (unsigned)a->port, a->user, a->from, a->cap,
                  closed ? "  (password won't open: add the account again)" : "");
 }
 
