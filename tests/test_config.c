@@ -2905,6 +2905,56 @@ TEST(golden_junk_padding_loads_as_defaults) {
     fixture_check_config(&c, 2184, false);
 }
 
+// The format 3 fixtures (written by tools/make-config-fixtures.py from the design note's
+// layouts, not from this code): stage 1's schema 10 and stage 2's schema 11 load field by
+// field, and this encoder writes exactly the schema 11 payload the generator did.
+TEST(golden_f3_plain_records) {
+    static const char *const names[] = { "f3-s10-plain.bin", "f3-s11-plain.bin" };
+    for (size_t i = 0; i < 2; i++) {
+        blank_flash();
+        CHECK(fixture_load_f3(names[i], flash.slot[0]) > 36);
+        config_slot_info_t info;
+        config_slot_info(&store, 0, &info);
+        CHECK_EQ(info.kind, CONFIG_SLOT_PLAIN);
+        CHECK_EQ(info.schema, 10 + i);
+        CHECK(!strcmp(info.writer, "fixture"));
+        CHECK_EQ(info.saved_at, 1764400000u);
+        static sos_config_t c;
+        uint32_t seq = 0;
+        unsigned repaired = 99;
+        CHECK(config_load_repaired(&store, &c, &seq, &repaired));
+        CHECK_EQ(seq, 20 + i);
+        CHECK_EQ(repaired, 0);
+        fixture_check_config(&c, 2292, false);
+        CHECK_EQ(config_needs_upgrade(&store), i == 0);
+        static uint8_t mine[CONFIG_SLOT_SIZE];
+        size_t len = config_tlv_encode(&c, false, mine, sizeof(mine));
+        if (i == 1) {
+            CHECK_EQ(len, rd32(0, 16));
+            CHECK_MEM(mine, flash.slot[0] + F3_HEADER, len);
+        }
+    }
+}
+
+// Schema 13 with min_schema 11: loads, and the newer firmware's fields are carried: the plain
+// one and the provisioning one in a plain record (the secret one was dropped), written back
+// with the record's own schema.
+TEST(golden_f3_newer_plain_record_is_carried) {
+    blank_flash();
+    CHECK(fixture_load_f3("f3-s13-plain.bin", flash.slot[0]) > 36);
+    static sos_config_t c;
+    CHECK(config_load(&store, &c, NULL));
+    fixture_check_config(&c, 2292, false);
+    CHECK_EQ(c.carry_schema, 13);
+    CHECK_EQ(c.carry_min_schema, 11);
+    CHECK(config_save(&store, &c));                 // slot 1
+    CHECK_EQ(rd16(1, 12), 13);
+    CHECK_EQ(rd16(1, 14), 11);
+    CHECK(slot_contains(1, "a newer setting"));
+    CHECK(slot_contains(1, "provision me"));
+    CHECK(!slot_contains(1, "a newer secret"));
+}
+
 // A secured board's store refuses every one of them.
 TEST(golden_plain_records_refused_when_plain_is) {
     config_store_t refusing = store;
@@ -3043,4 +3093,6 @@ TEST_MAIN(
     RUN(golden_plain_records_load);
     RUN(golden_plain_records_refused_when_plain_is);
     RUN(golden_junk_padding_loads_as_defaults);
+    RUN(golden_f3_plain_records);
+    RUN(golden_f3_newer_plain_record_is_carried);
 )

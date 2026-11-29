@@ -139,5 +139,23 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         len_of(nets[i].ssid, sizeof(nets[i].ssid));
         len_of(nets[i].password, sizeof(nets[i].password));
     }
+    // Carried fields stay inside carry[], and whatever loaded survives a save: encoded (as the
+    // plain record the fuzz store writes), decoded with nothing to repair, and encoded again,
+    // it gives the same bytes. (Compared as encodings: a raw-struct record may hold bytes past
+    // a string's terminator that no encoding keeps.)
+    if (cfg.carry_len > CONFIG_CARRY_MAX)
+        abort();
+    static uint8_t enc[CONFIG_SLOT_SIZE], again[CONFIG_SLOT_SIZE];
+    static sos_config_t back;
+    size_t len = config_tlv_encode(&cfg, false, enc, sizeof(enc));
+    if (len == SIZE_MAX)
+        abort();
+    memset(&back, 0, sizeof(back));
+    unsigned repaired = 0;
+    if (config_tlv_decode(enc, len, false, &back, &repaired) != CONFIG_TLV_OK || repaired)
+        abort();
+    size_t len2 = config_tlv_encode(&back, false, again, sizeof(again));
+    if (len2 != len || memcmp(enc, again, len) != 0)
+        abort();
     return 0;
 }

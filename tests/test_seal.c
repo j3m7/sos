@@ -603,6 +603,53 @@ TEST(golden_sealed_records_load) {
     }
 }
 
+// Format 3 sealed fixtures: stage 1's schema 10 and stage 2's schema 11 open and load; the
+// schema 11 plaintext is exactly what this encoder writes; schema 13 (min 11) carries the newer
+// firmware's plain and secret fields, not the provisioning one.
+TEST(golden_f3_sealed_records) {
+    start();
+    const config_store_t store = { s_read, s_write, NULL, &sealer, true, NULL, NULL };
+    static const char *const names[] = { "f3-s10-sealed.bin", "f3-s11-sealed.bin" };
+    for (unsigned i = 0; i < 2; i++) {
+        memset(slots, 0xff, sizeof(slots));
+        CHECK(fixture_load_f3(names[i], slots[0]) > 36);
+        config_slot_info_t info;
+        config_slot_info(&store, 0, &info);
+        CHECK_EQ(info.kind, CONFIG_SLOT_SEALED);
+        CHECK_EQ(info.schema, 10 + i);
+        static sos_config_t c;
+        CHECK(config_load(&store, &c, NULL));
+        fixture_check_config(&c, 2292, true);
+        if (i == 1) {
+            static uint8_t opened[CONFIG_SLOT_SIZE], mine[CONFIG_SLOT_SIZE];
+            uint32_t stored;
+            memcpy(&stored, slots[0] + 16, 4);
+            CHECK(seal_open(&ctx, slots[0], 32, slots[0] + 36, stored, opened));
+            size_t len = config_tlv_encode(&c, true, mine, sizeof(mine));
+            CHECK_EQ(len, stored - SEALER_OVERHEAD);
+            CHECK_MEM(mine, opened, len);
+        }
+    }
+    memset(slots, 0xff, sizeof(slots));
+    CHECK(fixture_load_f3("f3-s13-sealed.bin", slots[0]) > 36);
+    static sos_config_t c;
+    CHECK(config_load(&store, &c, NULL));
+    fixture_check_config(&c, 2292, true);
+    CHECK_EQ(c.carry_schema, 13);
+    CHECK(config_save(&store, &c));                 // slot 1, sealed
+    static uint8_t opened[CONFIG_SLOT_SIZE];
+    uint32_t stored;
+    memcpy(&stored, slots[1] + 16, 4);
+    CHECK(seal_open(&ctx, slots[1], 32, slots[1] + 36, stored, opened));
+    bool setting = false, secret = false, provision = false;
+    for (size_t i = 0; i + 12 <= stored - SEALER_OVERHEAD; i++) {
+        setting = setting || !memcmp(opened + i, "a newer setting", 15);
+        secret = secret || !memcmp(opened + i, "a newer secret", 14);
+        provision = provision || !memcmp(opened + i, "provision me", 12);
+    }
+    CHECK(setting && secret && !provision);
+}
+
 // Under any other key, or with no sealer, none of them opens, and nothing loads.
 TEST(golden_sealed_records_under_another_key) {
     start();
@@ -634,6 +681,7 @@ TEST_MAIN(
     RUN(configuration_sealed_with_aes_gcm);
     RUN(golden_sealed_records_load);
     RUN(golden_sealed_records_under_another_key);
+    RUN(golden_f3_sealed_records);
     RUN(hostkey_old_plain_record_is_read);
     RUN(hostkey_sealed_round_trip_and_layout);
     RUN(hostkey_sealed_record_that_does_not_open);

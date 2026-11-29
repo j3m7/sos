@@ -256,6 +256,63 @@ CRC, a seal that doesn't open, or a malformed TLV structure invalidates the whol
   parser, the length fields are the risky part). A legacy reader for format 1/2 headers stays
   for the one-time upgrade (§6) and is removed in stage 5 (D7).
 
+#### 4.1 Schema 11 as built (stage 2, `src/core/config_tlv.c`)
+
+The payload of a schema 11 record (format 3 header, §3.1) is a list of fields, each
+`tag (u16) | length (u16) | value`, all little-endian, in any order. A field at its default (0,
+empty string, all-zero bytes) is left out, and a missing field loads as its default. The tag's
+low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14 `PROVISION`
+(plain records only). These numbers are the format: never reuse or renumber one.
+
+| Id | Flags | Field | Value |
+|---|---|---|---|
+| 1 | | `wifi_ssid` | string, 1..32 bytes |
+| 2 | | `wifi_password` | string, ..63 |
+| 3 | | `hostname` | string, ..32 |
+| 4 | | `ssh_user` | string, ..32 (dead; dropped in stage 3) |
+| 5 | | a trusted key (repeated, ≤ 8) | blob length (u8, 1..128), blob, comment (..40, no NUL) |
+| 6 | | `ntp_sync_hours` | u16 |
+| 7 | | `ntp_server` | string, ..63 |
+| 8 | | `certs_hash` | 32 bytes (not key material) |
+| 9 | | `wifi_powersave` | u8 |
+| 10 | | `rtc_offset` | i8 |
+| 11 | | `wifi_country` | string, ..3 |
+| 12 | SECRET | `owner_secret` | 32 bytes (key material) |
+| 13 | SECRET | `console_iterations` | u32 |
+| 14 | SECRET | `console_salt` | 16 bytes (not key material) |
+| 15 | SECRET | `console_verifier` | 32 bytes (key material) |
+| 16 | PROVISION | `console_password` | string, ..64 |
+| 17 | | `glitch_detector` | u8 |
+| 18 | | `temp_offset` | i16 |
+| 19 | | another Wi-Fi network (repeated, ≤ 4, in order) | SSID length (u8, 1..32), SSID, passphrase (..63) |
+| 20 | | `log_rotate_days` | u16 |
+| 21 | | `log_rotate_minute` | u16 |
+| 22 | | `tz_name` | string, ..39 |
+| 23 | | `tz_rule` | string, ..63 |
+
+Strings are stored without a terminator and must not contain NUL. Reading:
+
+- **The whole record is refused** (`INVALID`) for a malformed list: a length past the end, bytes
+  left over that can't hold a tag and a length, a known id twice (lists aside) or under other
+  flags than the table's, more keys or networks than there is room for.
+- **One field is set back to its default** (D6, `CONFIG_REPAIRED_FIELDS`, logged at boot) when
+  its value has the wrong size, a string is too long or holds a NUL, a list entry doesn't parse,
+  or a value is out of the range `config_check_*` and the limits allow. A network with no first
+  network is dropped.
+- **A field of the wrong kind is dropped**: `SECRET` in a plain record, `PROVISION` in a sealed
+  one. This replaces the `memset`s of the raw schemas (§4, option C).
+- **Unknown ids are carried** (D5) in `sos_config_t.carry` (1 KB), under the same flag rules, and
+  written back after the known fields. A record whose unknown fields don't fit is kept as
+  `NEWER` if its schema is newer, else refused.
+
+Writing: `config_save()` refuses contents out of range before writing anything, encodes the known
+fields in table order, then the carried ones. The header gets schema 11 and min_schema 11, or,
+when fields are carried, the record's own newer schema and min_schema, so newer firmware finds
+its record as it left it. Schema 10 (stage 1's raw struct) still loads, and migrates to 11 with
+no change in memory (the step only changes the encoding). The longest possible payload
+(`config_tlv_worst_case()`, every list full, carry full) fits a sealed slot: a host test checks
+it.
+
 ### Option D: key-value log across several sectors
 
 Replace the A/B record with a store like ESP-IDF's NVS or Zephyr's settings. Each setting is an
