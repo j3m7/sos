@@ -24,6 +24,7 @@ static void put(shell_t *sh, const char *s) {
 
 void fsterm_enter(shell_t *sh, fsterm_t *t) {
     memset(t, 0, sizeof(*t));
+    shell_term_flush(sh);
     put(sh, "\x1b[?1049h\x1b[?7l");
     t->want_size = true;
 }

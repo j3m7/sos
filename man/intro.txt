@@ -73,6 +73,12 @@ DESCRIPTION
     and a path at the end of a line write the command's output to that file
     instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 
+    What reaches the terminal is text, whatever the command: controls, escape
+    sequences, invalid UTF-8 and invisible or bidi characters show as '.'. A
+    pipe or a '>' file gets the exact bytes. The line you type takes only
+    characters that show as themselves: invisible and bidi characters typed
+    or pasted are left out.
+
 QUOTING
     A line is split into words at spaces, as a Unix shell does it, and the
     words go to the command with single spaces between them: 'echo a   b'

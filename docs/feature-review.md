@@ -241,6 +241,14 @@ Keep one SSH session open beside the console.
 8. `cd /review`, then `cp /var/log/daemon.log big.txt` and press Ctrl-C while it copies (if it
    finishes first, `rm big.txt` and skip this step).
    You should see: the copy stops and `big.txt` isn't left behind.
+9. A file with escape sequences: `cd /review`, then
+   `lua -e "sos.write('/review/esc.txt', '\27]0;pwned\7 \27[31mred\27[0m \226\128\174 x\n')"`,
+   then `cat esc.txt`.
+   You should see: `.]0;pwned. .[31mred.[0m . x`. The terminal's title and colours stay as they
+   were.
+10. `cat esc.txt > copy.txt`, then `sha256sum esc.txt copy.txt`.
+    You should see: the same hash twice (a `>` file gets the exact bytes). `rm esc.txt copy.txt`
+    afterwards.
 
 ## 9. Pipes, pager and manual pages
 
