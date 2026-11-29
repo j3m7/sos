@@ -1,9 +1,9 @@
 # Binary data through pipes: design note for #320
 
-Status (2026-11-29): proposed. Nothing is built. Reviewer's first review is folded in (tar's
+Status (2026-11-29): agreed; nothing is built yet. Reviewer's reviews are folded in (tar's
 start-time sniff, bigjob's owner, draining past a file stage, `>` and the `.part` rules, the
-32 KB ring cap, phase 0). §9 decisions 1 to 4 are decided (the user, 2026-11-29); 5 to 8 are
-open, and no implementation starts until they are made. Issue: #320. Builds on
+32 KB ring cap, phase 0). All of §9 is decided (the user, 2026-11-29), each as recommended;
+Lua reading pipes is #336. Phase 0 can start once this note merges. Issue: #320. Builds on
 [shell-pipes.md](shell-pipes.md) (#182: filters on the producer's call stack, one job per
 shell), [shell-quoting.md](shell-quoting.md) (#199: `>`, `>>`, words) and
 [terminal-sink.md](terminal-sink.md) (#267: the dot filter sits only at `term_out()`).
@@ -309,13 +309,20 @@ command left running, every ring and stage freed) and no half-written file goes 
   archive's end marker) cancels the commands before it silently, unless a `tee`/`>` stage
   sits between them (next rule). A command cancelled this way prints nothing more: `fetch`'s
   summary line with the SHA-256 doesn't appear.
-- **A file stage upstream of an early end drains the stream.** In
+- **An early end after a file stage drains the stream.** In
   `fetch url - | tee x.tgz | tar x`, `tar x` stops at the archive's end marker, but the
   record padding and the gzip trailer are still to come. Cancelling `fetch` there would leave
-  `x.tgz` cut but looking finished. So when a command ends early and a `tee`/`>` stage sits
-  before it in the line, the commands before the file stage keep running to their own end. The
-  ring behind the ended command discards what reaches it, and the file gets the whole stream.
-  `fetch` then ends normally and prints its summary. Ctrl-C still stops everything at once.
+  `x.tgz` cut but looking finished. So when a stage ends early, a command (`tar t`/`tar x` at
+  the end marker) or a filter (`head` shutting the stream), and a `tee`/`>` stage sits before
+  it in the line, everything before the file stage keeps running to its own end. What reaches
+  the ended stage is discarded, and the file gets the whole stream. `fetch` then ends normally
+  and prints its summary. For a filter this **changes today's behaviour**: `cat big | tee f |
+  head 3` now drains `cat` so that `f` gets the whole file, where today `head` cuts `f` short.
+  Ctrl-C still stops everything at once.
+- **An early end before a file stage is a normal end for the stages after it.** In
+  `dmesg | head 5 > top.txt` or `cat log | grep err | head 100 > errs.txt`, `head` ends its
+  producer on purpose, and the file holds exactly what was asked for: the stages after `head`
+  get `end()` as usual, and no message is printed.
 - **Ctrl-C**: the line's job is cancelled. Each command's own cancel path runs, from the first
   to the last, so each deletes its `.part` and prints its usual `stopped; x removed` line. The
   filters close without `end()`; `^C` shows as today.
@@ -336,16 +343,16 @@ command left running, every ring and stage freed) and no half-written file goes 
 **Partial `>` and `tee` files.** These are written in place, not through a `.part`, so
 `ping x | tee log` stopped with Ctrl-C keeps its log, as on Unix. For a binary stream, a cut
 `dir.tar.gz` is a trap: it looks like a finished archive. Rule (decided, §9 decision 4):
-whenever a command before a `tee`/`>` stage was stopped before its own end, for any reason (an
-error, Ctrl-C, the session ending, a later filter such as `head` shutting the stream), each such
-stage that wrote anything says so once, through `shell_eprintf()`:
+when a line ends by an error, Ctrl-C or the session ending, each `tee`/`>` stage that wrote
+anything says so once, through `shell_eprintf()`:
 
 ```
 dir.tar.gz: incomplete, 81920 bytes written (the line was stopped)
 ```
 
-The file stays. With the draining rule above, an early clean end of a command *after* the file
-stage doesn't trigger it, because the file is complete.
+The file stays. An early clean end never triggers it: after a file stage, the stream is drained
+so the file is complete; before one, the file holds what the earlier stage passed on, by design
+(the two rules above).
 
 **`>` gives up the `.part` guarantees.** `>` opens its file with `FA_CREATE_ALWAYS` and writes
 in place. So `fetch <url> - > file` silently replaces an existing `file`, and a cut download
@@ -418,7 +425,7 @@ Lua already works as a producer: `print()` bytes reach `drain()` through a ring 
 waits on when full, and `shell_write()` passes them on exactly. A script's output can be piped
 to `gzip` or `sha256sum` once phase 1 and 2 land, with no Lua change.
 
-Reading a pipe from a script (`sos.stdin:read(n)`, `io.read()`) is left for later. It would
+Reading a pipe from a script (`sos.stdin:read(n)`, `io.read()`) is left for later: #336. It would
 follow the same model: `lua` gets `SHELL_STDIN`, and the core-0 side of `lua_step()` copies from
 the input ring into a second core-1 ring, with core 1 waiting on it as it waits on the output
 ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.
@@ -462,7 +469,8 @@ ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.
    *POSIX:* the shell opens and truncates the file before the command runs, and whatever was
    written stays, with no message.
 
-5. **`gzip` to stdout and `tar c` refuse to write to the terminal (§4).**
+5. **Decided (the user, 2026-11-29): refuse, no `-f`.**
+   **`gzip` to stdout and `tar c` refuse to write to the terminal (§4).**
    Recommendation: yes, with no `-f` override, checked with `shell_output_piped()`. `zcat`,
    `gunzip -c` and `fetch <url> -` stay allowed, with the #267 filter as the safety net.
    *POSIX/GNU:* POSIX doesn't specify `gzip`. GNU `gzip` refuses (`compressed data not written
@@ -470,14 +478,16 @@ ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.
    write an archive to a terminal outright (`Refusing to write archive contents to terminal`).
    Both allow it into a pipe or a file.
 
-6. **Terminal input is never a stdin (§2).**
+6. **Decided (the user, 2026-11-29): usage; the keyboard is never a stdin.**
+   **Terminal input is never a stdin (§2).**
    Recommendation: yes. `gzip`, `sha256sum` or `tar x` with no file and no pipe in print
    usage. The keyboard stays the shell's (Ctrl-C, typed-ahead lines).
    *POSIX:* a command's stdin is the terminal unless redirected; `sha256sum` alone waits for
    typed data until Ctrl-D. SOS has no Ctrl-D end-of-input, and reading typed binary data has
    no use.
 
-7. **`fetch` writes to stdout only when told with `-` (§7, phase 1).**
+7. **Decided (the user, 2026-11-29): only with `-`.**
+   **`fetch` writes to stdout only when told with `-` (§7, phase 1).**
    Recommendation: `fetch <url> -`. The alternative, the body to stdout whenever the output is
    piped and no file is named, would change what `fetch <url> | grep ...` does today (it filters
    fetch's messages while the body goes to the card) and make a missing file name silently mean
@@ -486,7 +496,8 @@ ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.
    *POSIX:* utility syntax guideline 13: an operand `-` means stdin or stdout. `wget -O -`
    follows it; `curl` writes to stdout by default and needs `-o` for a file.
 
-8. **Lua reads pipes later (§8).**
+8. **Decided (the user, 2026-11-29): later, tracked in #336.**
+   **Lua reads pipes later (§8).**
    Recommendation: later. Scripts already write into pipes byte-exact; reading needs a
    second cross-core ring and no script needs it.
    *POSIX:* a script's interpreter is an ordinary process and reads stdin like any other.
