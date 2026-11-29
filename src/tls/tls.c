@@ -355,9 +355,14 @@ static void note_untrusted(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
     if (s->untrusted)
         return;
     s->untrusted = true;
-    int depth = store->error_depth;
-    if (!store->certs || depth < 0 || depth >= store->totalCerts)
+    // The root to add is the issuer of the highest certificate the server sent. With
+    // WOLFSSL_ALT_CERT_CHAINS (config/user_settings.h) an unverifiable CA certificate is skipped
+    // and the failure comes at the leaf, so the failing certificate's issuer would name an
+    // intermediate.
+    // store->certs has MAX_CHAIN_DEPTH entries (config/user_settings.h; ProcessPeerCerts()).
+    if (!store->certs || store->totalCerts <= 0 || store->totalCerts > MAX_CHAIN_DEPTH)
         return;
+    int depth = store->totalCerts - 1;
     DecodedCert *dc = heap_alloc(HEAP_NET, sizeof(*dc));
     if (!dc)
         return;
