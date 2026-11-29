@@ -634,6 +634,10 @@ unsigned long get_rand_32(void);
 // trusting GTS Root R4 alone is enough, as in OpenSSL and browsers. tls.c's note_untrusted()
 // names the root from the highest certificate sent, since the failure now comes at the leaf.
 #define WOLFSSL_ALT_CERT_CHAINS
+// SOS: the most certificates a server's chain may hold: wolfSSL's own default (internal.h sets it
+// only if unset), defined here so tls.c's note_untrusted() reads the same bound wolfSSL sizes the
+// verify callback's certs[] with.
+#define MAX_CHAIN_DEPTH 9
 // #define HAVE_COMP_KEY
 
 /* TLS Session Cache */
