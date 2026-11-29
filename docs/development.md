@@ -271,6 +271,39 @@ returns `SD_BLOCK_DEVICE_ERROR_CRC` to its caller without reaching the driver, l
 `sd: fault: reading N sectors at S failed on purpose`. A read changes nothing on the card, so
 there is nothing to repair afterwards; FatFs reports the error to the command that read.
 
+## Test commands: a stack canary that fails
+
+The test image also has `crash canary` (#295), for seeing the stack canaries work on a board
+([how they work](security/design.md#stack-canaries)). It overruns a 16-byte buffer on the stack
+of a function built with a canary, by 48 bytes. The canary's check fails before the function
+returns, and the board resets at once. After it comes back:
+
+- the boot log has `last reset: stack smashing detected on core 0, at 0x1000.... (sp 0x2008....)`
+  as an error;
+- `uptime` says `(last reset: stack smashing)` and, on its own line, the same text as the log;
+- `uptime history` lists the boot with the reason `stack smashing`;
+- `health` shows the `resets` check as WARN: `last reset: stack smashing detected on core 0 (see
+  uptime)`.
+
+The boot log's `stack guard: the TRNG gave no bits at boot` warning, and a `trng` health check of
+WARN `stack guard seeded without the TRNG at boot; TRNG now passes`, mean the guard came from the
+fallback; on a healthy board neither appears.
+
+To check the record on core 1, run the same overrun from Lua, which runs on core 1 (the image
+needs Lua): `lua -e 'sos.crash_canary()'` (test builds only). The boot log then says `on core 1`,
+and `sp` is inside Lua's stack.
+
+The address is just after the failed check (the `bl __stack_chk_fail` at the end of the function
+that overran; the address minus 4 is that call). To name the function, with the image's ELF:
+
+```sh
+arm-none-eabi-addr2line -f -e build/sos.elf 0x1000....
+```
+
+Here it names `smash` in `src/core/fault.c`; `build/sos.dis` shows the same. An image built with
+`-DSOS_STACK_PROTECTOR=OFF` has no canaries: there the overrun returns to a corrupted return
+address and ends in a hard fault instead.
+
 ## Test commands: the RTC crystal's load
 
 `time load 7` and `time load 12.5` (console only) set the PCF8523's crystal load (CAP_SEL;

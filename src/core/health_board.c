@@ -43,6 +43,7 @@
 #include "core/log.h"
 #include "core/selftest.h"
 #include "core/sensors.h"
+#include "core/stackguard.h"
 #include "core/stackmon.h"
 #include "core/statecheck.h"
 #include "files/card_check.h"
@@ -265,6 +266,7 @@ static health_step_t check_trng(void **state, bool cancel, health_result_t *out)
         return HEALTH_DONE;
     hwtest_trng_t t;
     trng_run(&trng_check_cfg, TRNG_TIMEOUT_US, HWTEST_TRNG_CRNGT_MAX, &t);
+    t.guard_fallback = !stackguard_from_trng();
     hwtest_judge_trng(&t, out);
     return HEALTH_DONE;
 }

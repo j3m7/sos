@@ -22,6 +22,7 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include "core/fault.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/path.h"
@@ -310,6 +311,16 @@ static int l_spin(lua_State *L) {
     uint64_t until = time_us_64() + (uint64_t)ms * 1000;
     while (time_us_64() < until)
         tight_loop_contents();
+    return 0;
+}
+
+// sos.crash_canary(), test builds only (#295): `crash canary` on core 1. Overruns a stack buffer
+// in a protected function (fault.c), so the canary's check fails on this core and the board
+// resets; the next boot's "stack smashing detected on core 1, ..." shows the record names the
+// core. Doesn't return.
+static int l_crash_canary(lua_State *L) {
+    (void)L;
+    fault_test_canary();
     return 0;
 }
 #endif
@@ -1411,7 +1422,7 @@ static const luaL_Reg sos_lib[] = {
     {"ping", l_ping},
 #endif
 #ifdef SOS_TEST_COMMANDS
-    {"spin", l_spin},
+    {"spin", l_spin},     {"crash_canary", l_crash_canary},
 #endif
     {NULL, NULL},
 };

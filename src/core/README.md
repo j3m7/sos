@@ -486,7 +486,20 @@ survive a watchdog reset; the SDK uses 4-7) and resets the chip at once with
   table, so a fault in Lua on core 1 resets the device too, instead of leaving core 1 dead.
 - **Panic:** `PICO_PANIC_FUNCTION=sos_panic` (CMake). The record holds the caller's address and
   the address of the message, which the next boot prints if it is the same build.
-- `crash fault|stack|panic|hang` (console only) calls `fault_test()`.
+- **Stack canary:** `__stack_chk_fail()`, which a function built with `-fstack-protector-strong`
+  calls when its copy of the guard was overwritten (`stackguard.c` below). The record holds the
+  core, the address just after the failed check and the stack pointer; the next boot's reason is
+  `RESETWHY_STACK_SMASH` ("stack smashing"), with the record as its text.
+- `crash fault|stack|panic|hang` (console only) calls `fault_test()`; `crash canary` (test
+  builds) calls `fault_test_canary()`.
+
+## Stack guard (`stackguard.c`)
+
+Defines `__stack_chk_guard` and seeds it from the TRNG in an SDK runtime initialiser (priority
+`00510`, after the clocks, before `main()`); the lowest byte is always 0. Compiled without
+`-fstack-protector`, since it runs while the guard changes. If the TRNG fails, the guard comes
+from the ring oscillator and the timer, and `main()` logs a warning. See
+docs/security/design.md, "Stack canaries" (#295).
 
 ## Health checks (`health.c`, `health_board.c`, `hwtest.c`, `selftest.c`, `statecheck.c`, `bgcheck.c`, `fullcheck.c`, `countcheck.c`)
 

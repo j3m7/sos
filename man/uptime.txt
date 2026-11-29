@@ -18,6 +18,8 @@ DESCRIPTION
         (last reset: debugger)          a reset asked through SWD
         last reset: hard fault ...      a fault or panic, with the addresses
                                         to look up in build/sos.dis
+        last reset: stack smashing ...  a stack canary found a buffer overrun;
+                                        the address is that function's
 
     'uptime history' lists the boots kept in flash, newest first: when (if
     the clock was set), why, and how long the board had been up before it ('?'
