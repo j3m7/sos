@@ -84,7 +84,7 @@ static void f_retry(void) {
 
 
 static bool fail_renames;
-static bool have_rotated;               // the card has a /var/log/.rotated
+static bool have_rotated;               // the card has a /sys/log/.rotated
 static int64_t card_rotated;
 static int renames;
 
@@ -194,16 +194,16 @@ TEST(each_facility_has_its_file) {
     log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "user line");
     log_msg(SOS_LOG_INFO, "untagged line");
     settle();
-    CHECK(strstr(file("/var/log/kern.log"), "notice kern line\n"));
-    CHECK(strstr(file("/var/log/auth.log"), "notice auth line\n"));
-    CHECK(strstr(file("/var/log/daemon.log"), "info daemon line\n"));
-    CHECK(strstr(file("/var/log/user.log"), "notice user line\n"));
-    CHECK(strstr(file("/var/log/syslog"), "info untagged line\n"));
+    CHECK(strstr(file("/sys/log/kern.log"), "notice kern line\n"));
+    CHECK(strstr(file("/sys/log/auth.log"), "notice auth line\n"));
+    CHECK(strstr(file("/sys/log/daemon.log"), "info daemon line\n"));
+    CHECK(strstr(file("/sys/log/user.log"), "notice user line\n"));
+    CHECK(strstr(file("/sys/log/syslog"), "info untagged line\n"));
     // One file each, never two.
-    CHECK(!strstr(file("/var/log/auth.log"), "kern line"));
-    CHECK(!strstr(file("/var/log/syslog"), "auth line"));
-    CHECK(!strstr(file("/var/log/kern.log"), "untagged"));
-    CHECK_EQ(count(file("/var/log/auth.log"), "auth line"), 1);
+    CHECK(!strstr(file("/sys/log/auth.log"), "kern line"));
+    CHECK(!strstr(file("/sys/log/syslog"), "auth line"));
+    CHECK(!strstr(file("/sys/log/kern.log"), "untagged"));
+    CHECK_EQ(count(file("/sys/log/auth.log"), "auth line"), 1);
 }
 
 TEST(lines_have_utc_time_level_and_text) {
@@ -212,10 +212,10 @@ TEST(lines_have_utc_time_level_and_text) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "console: wrong password");
     now = 10000000;                     // written later: the time is still when it was logged
     logfile_poll();
-    CHECK(strstr(file("/var/log/auth.log"),
+    CHECK(strstr(file("/sys/log/auth.log"),
                   "2025-11-26T14:03:14.345Z warning console: wrong password\n"));
     // The level's tag in the history ("warning: ") isn't repeated.
-    CHECK(!strstr(file("/var/log/auth.log"), "warning: "));
+    CHECK(!strstr(file("/sys/log/auth.log"), "warning: "));
 }
 
 TEST(without_a_clock_times_are_since_boot) {
@@ -224,7 +224,7 @@ TEST(without_a_clock_times_are_since_boot) {
     now = 12345000;
     log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "no clock");
     logfile_poll();
-    CHECK(strstr(file("/var/log/kern.log"), "+12.345 err no clock\n"));
+    CHECK(strstr(file("/sys/log/kern.log"), "+12.345 err no clock\n"));
 }
 
 TEST(boot_marker_starts_each_file_once) {
@@ -233,10 +233,10 @@ TEST(boot_marker_starts_each_file_once) {
     logfile_poll();
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "two");
     logfile_poll();
-    const char *a = file("/var/log/auth.log");
+    const char *a = file("/sys/log/auth.log");
     CHECK_EQ(count(a, "--- boot: SOS test, last reset: power-on ---"), 1);
     CHECK(strstr(a, "--- boot") < strstr(a, "one"));
-    CHECK(file("/var/log/kern.log")[0] == '\0');    // no messages, no marker either
+    CHECK(file("/sys/log/kern.log")[0] == '\0');    // no messages, no marker either
 }
 
 TEST(warnings_are_written_at_once_others_wait) {
@@ -250,12 +250,12 @@ TEST(warnings_are_written_at_once_others_wait) {
     now += 1;
     logfile_poll();
     CHECK_EQ(appends, 1);
-    CHECK(strstr(file("/var/log/daemon.log"), "routine"));
+    CHECK(strstr(file("/sys/log/daemon.log"), "routine"));
 
     log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "trouble");
     logfile_poll();
     CHECK_EQ(appends, 2);
-    CHECK(strstr(file("/var/log/daemon.log"), "trouble"));
+    CHECK(strstr(file("/sys/log/daemon.log"), "trouble"));
 }
 
 TEST(a_full_buffer_is_written_and_nothing_is_lost) {
@@ -265,7 +265,7 @@ TEST(a_full_buffer_is_written_and_nothing_is_lost) {
     logfile_poll();
     CHECK(appends >= 1);                // full: written without waiting
     settle();
-    const char *u = file("/var/log/user.log");
+    const char *u = file("/sys/log/user.log");
     for (int i = 0; i < 40; i++) {
         char want[32];
         snprintf(want, sizeof(want), "line %02d ", i);
@@ -291,7 +291,7 @@ TEST(no_card_messages_wait_in_the_history) {
     card = true;
     generation++;
     logfile_poll();
-    CHECK(strstr(file("/var/log/auth.log"), "while no card"));
+    CHECK(strstr(file("/sys/log/auth.log"), "while no card"));
     logfile_status(&st);
     CHECK_EQ(st.state, LOGFILE_WRITING);
 }
@@ -306,9 +306,9 @@ TEST(messages_dropped_before_writing_are_counted_in_every_file) {
     logfile_status_t st;
     logfile_status(&st);
     CHECK(st.lost > 0);
-    const char *d = file("/var/log/daemon.log");
+    const char *d = file("/sys/log/daemon.log");
     CHECK(strstr(d, "messages lost before they were written]"));
-    CHECK(strstr(file("/var/log/auth.log"), "messages lost before they were written]"));
+    CHECK(strstr(file("/sys/log/auth.log"), "messages lost before they were written]"));
     CHECK(strstr(d, "flood 299"));
     CHECK(!strstr(d, "flood 000"));
     // Every message is either written or counted.
@@ -324,7 +324,7 @@ TEST(a_failed_write_stops_until_the_next_mount) {
     logfile_status(&st);
     CHECK_EQ(st.state, LOGFILE_STOPPED);
     CHECK(st.error && !strcmp(st.error, "disk error"));
-    CHECK(st.error_path && !strcmp(st.error_path, "/var/log/auth.log"));
+    CHECK(st.error_path && !strcmp(st.error_path, "/sys/log/auth.log"));
     CHECK(!st.temporary);
     CHECK(st.card_mounted);             // `log` says to unmount it first (#194)
     // The failure is in the history (for dmesg), and nothing is tried again meanwhile.
@@ -342,10 +342,10 @@ TEST(a_failed_write_stops_until_the_next_mount) {
     fail_writes = false;
     generation++;
     settle();
-    const char *a = file("/var/log/auth.log");
+    const char *a = file("/sys/log/auth.log");
     CHECK(strstr(a, "err first"));
     CHECK(strstr(a, "err second"));
-    CHECK(strstr(file("/var/log/daemon.log"), "log files stopped"));
+    CHECK(strstr(file("/sys/log/daemon.log"), "log files stopped"));
     logfile_status(&st);
     CHECK_EQ(st.state, LOGFILE_WRITING);
     CHECK(st.error == NULL);
@@ -387,12 +387,12 @@ TEST(a_temporary_failure_is_tried_again_without_a_mount) {
     logfile_status(&st);
     CHECK_EQ(st.state, LOGFILE_WRITING);
     CHECK(!st.temporary && !st.error);
-    const char *a = file("/var/log/auth.log");
+    const char *a = file("/sys/log/auth.log");
     CHECK(strstr(a, "err first"));
     CHECK(strstr(a, "err second"));
     CHECK_EQ(said("log: writing the files again"), 1);
-    CHECK(strstr(file("/var/log/daemon.log"), "trying again every 5 s"));
-    CHECK(strstr(file("/var/log/daemon.log"), "log: writing the files again"));
+    CHECK(strstr(file("/sys/log/daemon.log"), "trying again every 5 s"));
+    CHECK(strstr(file("/sys/log/daemon.log"), "log: writing the files again"));
 }
 
 // A real card error while retrying a temporary one: stopped until the next mount, and said so.
@@ -416,7 +416,7 @@ TEST(a_card_error_while_retrying_stops_until_a_mount) {
     fail_writes = false;
     generation++;
     settle();
-    CHECK(strstr(file("/var/log/auth.log"), "err first"));
+    CHECK(strstr(file("/sys/log/auth.log"), "err first"));
     CHECK_EQ(said("log: writing the files again"), 0);   // a mount's own marker says it
 }
 
@@ -440,7 +440,7 @@ TEST(file_level_filters) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "info, not written");
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "notice, written");
     settle();
-    const char *d = file("/var/log/daemon.log");
+    const char *d = file("/sys/log/daemon.log");
     CHECK(!strstr(d, "info, not written"));
     CHECK(strstr(d, "notice, written"));
 }
@@ -455,7 +455,7 @@ TEST(raising_the_file_level_keeps_its_own_record) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "after the change, not written");
     card = true;
     settle();
-    const char *a = file("/var/log/auth.log");
+    const char *a = file("/sys/log/auth.log");
     CHECK(strstr(a, "config: log file level err"));
     CHECK(!strstr(a, "after the change"));
 }
@@ -489,16 +489,16 @@ TEST(rotation_when_due) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "week two");
     logfile_poll();
     CHECK_EQ(renames, SOS_LOG_FACILITIES);
-    const char *old = file("/var/log/auth.log.1");
+    const char *old = file("/sys/log/auth.log.1");
     CHECK(strstr(old, "week one") && strstr(old, "just before"));
     CHECK(!strstr(old, "week two"));
-    const char *cur = file("/var/log/auth.log");
+    const char *cur = file("/sys/log/auth.log");
     CHECK(strstr(cur, "--- rotated; this boot: SOS test"));
     CHECK(strstr(cur, "week two"));
     CHECK_EQ(card_rotated, 1764720000);
     // The notice about it is in the new daemon.log.
     settle();
-    CHECK(strstr(file("/var/log/daemon.log"), "log: files rotated"));
+    CHECK(strstr(file("/sys/log/daemon.log"), "log: files rotated"));
     // A day later: not again. A week later: again, and week one's file is gone.
     int r = renames;
     now += (uint64_t)DAY_US;
@@ -508,8 +508,8 @@ TEST(rotation_when_due) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "week three");
     logfile_poll();
     CHECK_EQ(renames, r + SOS_LOG_FACILITIES);
-    CHECK(!strstr(file("/var/log/auth.log.1"), "week one"));
-    CHECK(strstr(file("/var/log/auth.log.1"), "week two"));
+    CHECK(!strstr(file("/sys/log/auth.log.1"), "week one"));
+    CHECK(strstr(file("/sys/log/auth.log.1"), "week two"));
 }
 
 // The kept time survives a reboot (a new writer reads it), and a rotation missed while the board
@@ -553,7 +553,7 @@ TEST(rotate_by_hand) {
     log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "before");   // buffered, not yet written
     logfile_poll();
     CHECK(logfile_rotate() == NULL);
-    CHECK(strstr(file("/var/log/user.log.1"), "before"));   // what was buffered went to the old file
+    CHECK(strstr(file("/sys/log/user.log.1"), "before"));   // what was buffered went to the old file
     CHECK_EQ(card_rotated, WALL_S(now));
     card = false;
     CHECK(!strcmp(logfile_rotate(), "no card mounted"));
@@ -567,7 +567,7 @@ TEST(a_failed_rename_stops_the_files) {
     logfile_status_t st;
     logfile_status(&st);
     CHECK_EQ(st.state, LOGFILE_STOPPED);
-    CHECK(!strcmp(st.error_path, "/var/log/syslog"));
+    CHECK(!strcmp(st.error_path, "/sys/log/syslog"));
 }
 
 // A time kept while the clock was wrong, more than a day ahead, doesn't hold rotation back.
@@ -613,7 +613,7 @@ TEST(no_card_retries_every_minute) {
     now += LOGFILE_RETRY_MS * 1000ull;
     logfile_poll();
     CHECK_EQ(retries, 2);
-    CHECK(strstr(file("/var/log/auth.log"), "waiting for a card"));
+    CHECK(strstr(file("/sys/log/auth.log"), "waiting for a card"));
     // Mounted: no more tries.
     now += 10 * LOGFILE_RETRY_MS * 1000ull;
     logfile_poll();
@@ -647,7 +647,7 @@ TEST(boot_marker_has_the_boot_time) {
     now = 30000000;                     // written 30 s after boot
     log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "x");
     logfile_poll();
-    CHECK(strstr(file("/var/log/kern.log"), "2025-11-26T14:03:12.000Z --- boot:"));
+    CHECK(strstr(file("/sys/log/kern.log"), "2025-11-26T14:03:12.000Z --- boot:"));
 }
 
 // Each mount's files start with a marker; "rotated" only after a rotation.
@@ -658,18 +658,18 @@ TEST(markers_after_a_card_change) {
     CHECK(logfile_rotate() == NULL);
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "after rotating");
     logfile_poll();
-    CHECK_EQ(count(file("/var/log/auth.log"), "--- rotated; this boot:"), 1);
+    CHECK_EQ(count(file("/sys/log/auth.log"), "--- rotated; this boot:"), 1);
     // Another card: auth.log gets a "card mounted" marker; kern.log, never written, a boot one.
     memset(files, 0, sizeof(files));
     generation++;
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "second card");
     log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "kern on the second card");
     settle();
-    const char *a = file("/var/log/auth.log");
+    const char *a = file("/sys/log/auth.log");
     CHECK_EQ(count(a, "--- card mounted; this boot: SOS test"), 1);
     CHECK(!strstr(a, "rotated"));
     CHECK(strstr(a, "--- card mounted") < strstr(a, "second card"));
-    CHECK_EQ(count(file("/var/log/kern.log"), "--- boot: SOS test"), 1);
+    CHECK_EQ(count(file("/sys/log/kern.log"), "--- boot: SOS test"), 1);
 }
 
 // Lowering the level again keeps its record too, though it's logged while the level is high.
@@ -679,7 +679,7 @@ TEST(lowering_the_file_level_keeps_its_own_record) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log file level info (until reboot)");
     logfile_set_level(SOS_LOG_INFO);
     settle();
-    CHECK(strstr(file("/var/log/auth.log"), "config: log file level info"));
+    CHECK(strstr(file("/sys/log/auth.log"), "config: log file level info"));
 }
 
 TEST(flush_writes_everything_now) {
@@ -688,7 +688,7 @@ TEST(flush_writes_everything_now) {
     logfile_poll();
     CHECK_EQ(appends, 0);               // would wait for LOGFILE_FLUSH_MS
     logfile_flush();
-    CHECK(strstr(file("/var/log/kern.log"), "reboot (from console)"));
+    CHECK(strstr(file("/sys/log/kern.log"), "reboot (from console)"));
     card = false;
     logfile_flush();                    // no card: nothing, no crash
 }
@@ -703,9 +703,9 @@ TEST(a_quiet_file_keeps_its_old_copy) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "auth between");
     logfile_poll();
     CHECK(logfile_rotate() == NULL);
-    CHECK(strstr(file("/var/log/kern.log.1"), "kern before"));   // kern: nothing new, kept
-    CHECK(strstr(file("/var/log/auth.log.1"), "auth between"));  // auth: replaced
-    CHECK(!strstr(file("/var/log/auth.log.1"), "auth before"));
+    CHECK(strstr(file("/sys/log/kern.log.1"), "kern before"));   // kern: nothing new, kept
+    CHECK(strstr(file("/sys/log/auth.log.1"), "auth between"));  // auth: replaced
+    CHECK(!strstr(file("/sys/log/auth.log.1"), "auth before"));
 }
 
 TEST(not_started) {
@@ -717,8 +717,8 @@ TEST(not_started) {
 }
 
 TEST(paths) {
-    CHECK(!strcmp(logfile_path(SOS_LOG_AUTH | SOS_LOG_ERR), "/var/log/auth.log"));
-    CHECK(!strcmp(logfile_path(SOS_LOG_NONE), "/var/log/syslog"));
+    CHECK(!strcmp(logfile_path(SOS_LOG_AUTH | SOS_LOG_ERR), "/sys/log/auth.log"));
+    CHECK(!strcmp(logfile_path(SOS_LOG_NONE), "/sys/log/syslog"));
     CHECK(logfile_path(7 << 3) == NULL);
 }
 

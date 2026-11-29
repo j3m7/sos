@@ -629,9 +629,9 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, why);
         goto out;
     }
-    FRESULT fr = f_mkdir("/certs");
-    if (fr != FR_OK && fr != FR_EXIST) {
-        shell_eprintf(sh, CMD ": /certs: %s\n", files_error((int)fr));
+    FRESULT fr = (FRESULT)files_make_dirs(CARD_TLS_DIR, true);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, CMD ": " CARD_TLS_DIR ": %s\n", files_error((int)fr));
         goto out;
     }
     // A part file from an earlier run is never installed: this run writes its own.

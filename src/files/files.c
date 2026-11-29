@@ -47,11 +47,13 @@ void files_release(void) {
         holders--;
 }
 
-// Protected paths (path_is_protected()): /certs holds the TLS trust anchors, /var/log the log
-// files. Only the console (physical access, the same boundary as the configuration) may change
-// them. SSH shells, SFTP and Lua (sh NULL) may read them but not change them: a session that
-// gets in can't erase its own traces from the log. For /certs, TLS also checks the contents
-// against a hash approved on the console, so this is a second line.
+// Protected paths (path_is_protected(); docs/design/fs-layout.md §3): /sys holds system data
+// (the log files among it), /var/conf the owner's settings (the TLS trust anchors, the mail
+// accounts). Only the console (physical access, the same boundary as the configuration) may
+// change them with file commands. SSH shells, SFTP and Lua (sh NULL) may read them but not
+// change them: a session that gets in can't erase its own traces from the log. For the roots
+// file, TLS also checks the contents against a hash approved on the console, so this is a
+// second line.
 bool files_write_allowed(const shell_t *sh, const char *path) {
     if (!path_is_protected(path))
         return true;
@@ -163,6 +165,28 @@ FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at) {
 //      one in the .part, and both are printed (FILES_KEPT).
 //   3. dest.old removed; if that fails it is only said (the new file is in place).
 // Without an old file only step 2 runs, and its failure is FILES_NOT_INSTALLED.
+int files_make_dirs(const char *path, bool self) {
+    char dir[PATH_LEN];
+    size_t len = strlen(path);
+    if (path[0] != '/' || len >= sizeof(dir))
+        return FR_INVALID_NAME;
+    for (size_t i = 1; i <= len; i++) {
+        if (path[i] != '/' && (path[i] != '\0' || !self))
+            continue;
+        memcpy(dir, path, i);
+        dir[i] = '\0';
+        FRESULT fr = f_mkdir(dir);
+        if (fr == FR_EXIST) {
+            FILINFO fi;
+            if (f_stat(dir, &fi) == FR_OK && !(fi.fattrib & AM_DIR))
+                return FR_EXIST;            // a file in the way
+        } else if (fr != FR_OK) {
+            return fr;
+        }
+    }
+    return FR_OK;
+}
+
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
                                    const char **why) {

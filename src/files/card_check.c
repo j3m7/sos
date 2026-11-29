@@ -3,7 +3,7 @@
 //
 // The `card` and `sd-bus` health checks' reads (docs/design/health.md §9.3, §9.9), moved from
 // core/statecheck_board.c and core/countcheck_board.c (docs/design/build-features.md §4.3).
-// - card: yields to whatever owns the card, never mounts one; hashes /certs/roots.pem 2 KB a
+// - card: yields to whatever owns the card, never mounts one; hashes /var/conf/tls/roots.pem 2 KB a
 //   step, holding the files layer (files_hold) in between so a format or unmount waits.
 //   core/statecheck.c judges.
 // - sd-bus: the counters files/sdcard.c keeps in RAM, nothing sent to the card.
@@ -98,7 +98,7 @@ static health_step_t card_start(void **state, health_result_t *out) {
         return HEALTH_DONE;
     }
     seen.var_log = path_kind(LOGFILE_DIR);
-    seen.certs = path_kind("/certs");
+    seen.certs = path_kind(CARD_TLS_DIR);
     seen.approved = approved();
     if (!seen.approved || seen.var_log != STATECHECK_PATH_DIR ||
         seen.certs == STATECHECK_PATH_FILE || seen.certs == STATECHECK_PATH_ERROR) {
