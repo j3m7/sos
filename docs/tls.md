@@ -65,8 +65,9 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
 
 1. Upload it with SFTP: `mkdir incoming` (once; a new card has no `/incoming`), then
    `put roots.pem incoming/roots.pem`.
-2. On the console: `mkdir /var`, `mkdir /var/conf` and `mkdir /var/conf/tls` (once, those that
-   are missing), then `mv /incoming/roots.pem /var/conf/tls/roots.pem`.
+2. On the console: `mv /incoming/roots.pem /var/conf/tls/roots.pem`. (`sd format` makes
+   `/var/conf/tls`; on a card formatted before that, first `mkdir /var`, `mkdir /var/conf` and
+   `mkdir /var/conf/tls`, those that are missing.)
 3. On the console: `tls roots approve`. It lists each certificate (common name, key type, whether
    it's a CA, expiry, SHA-256 fingerprint) and checks TLS can use it; type `yes` to trust them.
    The file's SHA-256 is saved with the configuration.

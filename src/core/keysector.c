@@ -80,3 +80,40 @@ bool keysector_scrub_retired(void) {
                 "(wiping it failed)");
     return ok;
 }
+
+// --- the host key's second copy (#410) ----------------------------------------------------------
+
+#define COPY_OFFSET FLASHLAYOUT_HOSTKEY_COPY_OFFSET
+
+// What is programmed: in RAM (the source of flash_range_program must be, core/flashop.h).
+static uint8_t copy_page[FLASH_PAGE_SIZE];
+
+const uint8_t *keysector_copy_page(void) {
+    return (const uint8_t *)(XIP_BASE + COPY_OFFSET);
+}
+
+static bool copy_erase_only;             // keysector_copy_write(NULL): erase, program nothing
+
+static void do_copy_write(void *param) {
+    (void)param;
+    flash_range_erase(COPY_OFFSET, FLASH_SECTOR_SIZE);
+    if (!copy_erase_only)
+        flash_range_program(COPY_OFFSET, copy_page, sizeof(copy_page));
+}
+
+bool keysector_copy_write(const uint8_t *data) {
+    if ((uintptr_t)&__flash_binary_end > XIP_BASE + COPY_OFFSET) {
+        log_msg(SOS_LOG_KERN | SOS_LOG_ERR,
+                "keys: firmware image overlaps the host key's second copy");
+        return false;
+    }
+    copy_erase_only = data == NULL;
+    if (data)
+        memcpy(copy_page, data, sizeof(copy_page));
+    else
+        memset(copy_page, 0xff, sizeof(copy_page));
+    bool ok = flashop_run(do_copy_write, NULL) &&
+              !memcmp(keysector_copy_page(), copy_page, sizeof(copy_page));
+    memset(copy_page, 0, sizeof(copy_page));      // keys don't stay in RAM
+    return ok;
+}

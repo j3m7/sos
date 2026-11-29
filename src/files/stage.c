@@ -181,6 +181,20 @@ FRESULT stage_commit(stage_t *s) {
     return FR_OK;
 }
 
+FRESULT stage_make_layout(void) {
+    static const char *const dirs[] = {
+        CARD_LOG_DIR, CARD_MAN_DIR, CARD_TZ_DIR, CARD_SYS_TMP,
+        CARD_TLS_DIR, CARD_MAIL_ACCOUNTS, CARD_CONF_TMP,
+        CARD_MAIL_STATE, CARD_LUA_LIB, CARD_INBOX, CARD_VAR_TMP,
+    };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        FRESULT fr = make_dirs(dirs[i]);
+        if (fr != FR_OK)
+            return fr;
+    }
+    return FR_OK;
+}
+
 // --- the sweep ------------------------------------------------------------------------------
 
 typedef struct {

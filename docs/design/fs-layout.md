@@ -10,10 +10,14 @@ then moved into place, and the staging directories are emptied at mount.
 The flash stores (configuration, host key, root secret, wrong-password count, history) are not
 in the file system and don't change here.
 
-Status (2026-11-29): phase 2 (paths, rules, the move) merged as #420; phase 3 (staging, the
-sweep) is being built; phase 4 not started. The layout and decisions D1-D4 were approved by
-the user. Reviewer reviewed the layout and the phases, and Email Support the mail parts, before
-this note was written (their points are in §3, §4 and §7).
+Status (2026-11-29): built and merged. Phase 1, this note (#414); phase 2, paths, the
+protection rules, the console `--from` installs and the move of dev-1's card (#420); phase 3,
+staged writes and the sweep at mount (#424); phase 4, the `sd format` skeleton (#425). The
+layout and decisions D1-D4 were approved by the user. Reviewer reviewed the layout and the
+phases, and Email Support the mail parts (their points are in §3, §4 and §7). Open, outside
+this work: the Lua security model (#413, #415), and whether `config reset` should delete
+`/var/conf` (§10). Where the code differs in detail from this note, the code and its comments
+(src/core/cardpaths.h, src/files/path.h, src/files/stage.h) are the reference.
 
 ## 1. What the card holds today
 

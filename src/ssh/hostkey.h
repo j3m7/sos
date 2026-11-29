@@ -27,8 +27,9 @@ bool hostkey_get(const uint8_t **der, uint32_t *len);
 // pointer to the key.
 void hostkey_owner_gone(void);
 
-// Erase the stored host key; a new one is generated on next boot.
-bool hostkey_erase(void);
+// There is no erase: the stored copies are sealed under the owner's key, so `config reset`
+// (which destroys the owner secret) already makes them unopenable, and the next owner's key
+// replaces them (#410 removed an unused hostkey_erase()).
 
 // For the `hostkey` health check (core/statecheck.h). The record is never opened for this:
 // page_matches compares a SHA-256 of the stored page (the sealed record, as stored) with the one
@@ -38,7 +39,6 @@ typedef struct {
     bool gave_up;               // none, for a reason that lasts until a reboot (or a refusal)
     bool unsealed;              // the key in use is a plain record, used as it is
     bool page_matches;          // have_key, and the stored page is the one loaded
-    bool erased;                // hostkey_erase() since then: the page is gone on purpose
 } hostkey_health_t;
 void hostkey_health(hostkey_health_t *out);
 

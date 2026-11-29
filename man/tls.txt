@@ -55,9 +55,9 @@ DESCRIPTION
       1. Upload it with SFTP: 'mkdir incoming' (once; a new card has no
          /incoming), then 'put roots.pem incoming/roots.pem'. Or download it
          with 'fetch' on the console, straight to /var/conf/tls/roots.pem.
-      2. On the console: 'mkdir /var', 'mkdir /var/conf' and
-         'mkdir /var/conf/tls' (once, those that are missing), then
-         'mv /incoming/roots.pem /var/conf/tls/roots.pem'.
+      2. On the console: 'mv /incoming/roots.pem /var/conf/tls/roots.pem'.
+         ('sd format' makes /var/conf/tls; on a card formatted before, first
+         'mkdir /var', 'mkdir /var/conf', 'mkdir /var/conf/tls' as needed.)
       3. On the console: 'tls roots approve'. It lists each certificate
          (common name, key type, whether it is a CA, expiry, SHA-256
          fingerprint), checks TLS can use it, and after 'yes' trusts exactly

@@ -987,6 +987,14 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
     if (mount(sh)) {
         shell_printf(sh, "formatted in %lu.%lu s\n", (unsigned long)(ms / 1000),
                      (unsigned long)(ms % 1000 / 100));
+        // The layout's directories (docs/design/fs-layout.md §5): /sys and /var with the
+        // stores' places, the staging directories and the inbox, so nothing waits for a
+        // console mkdir.
+        FRESULT lr = stage_make_layout();
+        if (lr == FR_OK)
+            shell_printf(sh, "made /sys and /var (the layout SOS keeps its data in)\n");
+        else
+            shell_printf(sh, "making /sys and /var failed: %s\n", FRESULT_str(lr));
         cmd_info(sh);
     }
     if (!format_plain)
