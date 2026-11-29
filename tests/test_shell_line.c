@@ -4,6 +4,7 @@
 // Unit tests for src/shell/shell_core.c: shell line editing and output.
 
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "core/heaptag.h"
 #include "files/path.h"
@@ -290,6 +291,141 @@ static void fake_answer(shell_t *sh, char *answer, void *arg) {
                 "\t\xc3\xa9\xe6\x97\xa5\xf0\x9f\x98\x80 \x1b[31mred\n"
 #define HOSTILE_SHOWN ".]0;x.|.|.|.|.|.\n\t\xc3\xa9\xe6\x97\xa5\xf0\x9f\x98\x80 .[31mred\n"
 
+// Commands for lines of several commands (docs/design/binary-pipes.md).
+// "src <n>": a job that writes n bytes (a, b, c, ... z, a, ...) as fast as its output takes them,
+// at most 700 a step; "srcfail": writes 500 bytes, then fails on its second step, saying so;
+// "srcsay": writes "data1", a message, "data2"; "sync <n>": writes n bytes at once, not a job.
+static size_t src_left, src_made;
+static int src_steps, src_cancels;
+static bool src_fail, src_say;
+
+static char pattern_at(size_t i) {
+    return (char)('a' + i % 26);
+}
+
+static bool fake_src(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel) {
+        src_cancels++;
+        shell_eprintf(s, "src: stopped\n");    // what a stopped producer says (if heard)
+        return false;
+    }
+    src_steps++;
+    if (src_say && src_steps == 1)
+        shell_eprintf(s, "src: going\n");
+    if (src_fail && src_steps == 2) {
+        shell_eprintf(s, "srcfail: broke\n");
+        shell_job_failed(s);
+        return false;
+    }
+    int space = shell_write_space(s);
+    size_t n = src_left < 700 ? src_left : 700;
+    if ((size_t)space < n)
+        n = space > 0 ? (size_t)space : 0;
+    char buf[700];
+    for (size_t i = 0; i < n; i++)
+        buf[i] = pattern_at(src_made + i);
+    shell_write(s, buf, n);
+    src_made += n;
+    src_left -= n;
+    return src_left > 0 || (src_fail && src_steps < 2);
+}
+
+// "rd": reads its pipe to the end, keeping what came, then prints how much; a failed input is
+// said as a message. "rdq": stops after its first bytes. "rdno": refuses to start.
+static char rd_got[40000];
+static size_t rd_len;
+static int rd_cancels;
+static bool rd_quick, rd_echo;                // rdecho: a line out for each piece read
+
+static bool fake_rd(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel) {
+        rd_cancels++;
+        return false;
+    }
+    for (int i = 0; i < 4; i++) {
+        char buf[600];
+        int n = shell_read_in(s, buf, sizeof(buf));
+        if (n == 0)
+            return true;
+        if (n == SHELL_IN_END) {
+            shell_printf(s, "rd: %zu bytes\n", rd_len);
+            return false;
+        }
+        if (n == SHELL_IN_FAILED) {
+            shell_eprintf(s, "rd: input failed\n");
+            shell_job_failed(s);
+            return false;
+        }
+        CHECK(rd_len + (size_t)n <= sizeof(rd_got));
+        memcpy(rd_got + rd_len, buf, (size_t)n);
+        rd_len += (size_t)n;
+        if (rd_echo)
+            shell_printf(s, "got %d\n", n);
+        if (rd_quick) {
+            shell_printf(s, "rdq: enough\n");
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool pattern_ok(const char *buf, size_t len) {
+    for (size_t i = 0; i < len; i++)
+        if (buf[i] != pattern_at(i))
+            return false;
+    return true;
+}
+
+static int chain_command(shell_t *s, const char *cmd) {
+    if (!strncmp(cmd, "src ", 4) || !strcmp(cmd, "srcfail") || !strncmp(cmd, "srcmsg ", 7)) {
+        src_fail = !strcmp(cmd, "srcfail");
+        src_say = !strncmp(cmd, "srcmsg ", 7);
+        src_left = src_fail ? 500 : (size_t)atoi(cmd + (src_say ? 7 : 4));
+        src_made = 0;
+        src_steps = src_cancels = 0;
+        shell_run_job(s, fake_src, NULL);
+        return 1;
+    }
+    if (!strcmp(cmd, "srcsay")) {
+        shell_write(s, "data1", 5);
+        shell_eprintf(s, "srcsay: a message\n");
+        shell_write(s, "data2", 5);
+        return 1;
+    }
+    if (!strncmp(cmd, "sync ", 5)) {
+        size_t n = (size_t)atoi(cmd + 5);
+        for (size_t i = 0; i < n; i++) {
+            char c = pattern_at(i);
+            shell_write(s, &c, 1);
+        }
+        return 1;
+    }
+    if (!strcmp(cmd, "srcno")) {            // a producer that refuses at its start
+        shell_eprintf(s, "srcno: refused\n");
+        shell_job_failed(s);
+        return 1;
+    }
+    if (!strcmp(cmd, "rd") || !strcmp(cmd, "rdq") || !strcmp(cmd, "rdecho")) {
+        if (!shell_input_piped(s)) {
+            shell_printf(s, "usage: <command> | rd\n");
+            return 1;
+        }
+        rd_quick = !strcmp(cmd, "rdq");
+        rd_echo = !strcmp(cmd, "rdecho");
+        rd_len = 0;
+        rd_cancels = 0;
+        shell_run_job(s, fake_rd, NULL);
+        return 1;
+    }
+    if (!strcmp(cmd, "rdno")) {
+        shell_printf(s, "rdno: refused\n");
+        return 1;
+    }
+    return 0;
+}
+
 // The command as the fake sees it: its name, then words_join()'s text (as shell.c's handlers
 // get it), e.g. "echo a   b" for `echo "a   b"`.
 bool shell_execute(shell_t *sh, int argc, char **argv) {
@@ -302,6 +438,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         strcpy(executed[n_executed], cmd);
     n_executed++;
     if (!strcmp(cmd, "quiet"))
+        return true;
+    if (chain_command(sh, cmd))
         return true;
     if (!strcmp(cmd, "hostile")) {          // a file's bytes, as cat writes them
         shell_write(sh, HOSTILE, sizeof(HOSTILE) - 1);
@@ -407,7 +545,12 @@ static const shell_cmd_t t_files[] = {
     C("ls"), {"lua", NULL, NULL, t_lua, SHELL_PATH}, {"log", NULL, NULL, t_log, 0},
     {"cat", NULL, NULL, NULL, SHELL_PATH}, {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
     {"echo", NULL, NULL, NULL, 0}, {0}};
-static const shell_cmd_t *const t_tables[] = {t_commands, t_files, NULL};
+static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHELL_STDIN)
+    {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdno", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
+static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, NULL};
 static bool no_tables;          // as on a locked console
 
 // The console's lock (login.c's, not linked here): refuses while no_tables, saying what it got.
@@ -1438,6 +1581,261 @@ TEST(pipe_to_tee_cancelled_by_ctrl_c_leaves_the_partial_file) {
     type("\x03");
     CHECK(!strncmp(tee_card, "step 1\n", 7));
     CHECK(!tee_open_now && !piped_now());
+}
+
+// --- lines of several commands (docs/design/binary-pipes.md) -------------------------------
+
+// Step the line until it ends (at most `max` passes).
+static void run_out(int max) {
+    for (int i = 0; i < max && sh.job; i++)
+        type("");
+}
+
+TEST(chain_passes_the_bytes_exactly_and_paces_the_writer) {
+    start(&io_space);
+    fake_space = 100;                       // a slow terminal: the ring, not it, paces src
+    type("src 20000 | rd\r");
+    CHECK(sh.chain != NULL && sh.job != NULL);
+    run_out(200);
+    CHECK_EQ(rd_len, 20000);
+    CHECK(pattern_ok(rd_got, rd_len));
+    CHECK(src_steps > 20000 / 700);         // held back by the ring's room at times
+    CHECK_OUT("src 20000 | rd\nrd: 20000 bytes\nsos> ");
+    CHECK(sh.chain == NULL && !sh.job && !piped_now());
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// A producer that isn't a job writes everything at once: the ring takes it (up to 32 KB).
+TEST(chain_takes_a_command_that_is_not_a_job) {
+    start(&io_plain);
+    type("sync 9000 | rd\r");
+    run_out(50);
+    CHECK_EQ(rd_len, 9000);
+    CHECK(pattern_ok(rd_got, rd_len));
+    CHECK_OUT("sync 9000 | rd\nrd: 9000 bytes\nsos> ");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// Past 32 KB it isn't cut silently: the writer fails. It failed at its start (it isn't a job),
+// so the reader is stopped without reading a byte, as for any producer that fails to start.
+TEST(chain_ring_over_32_kb_is_a_failure) {
+    start(&io_plain);
+    rd_len = 0;
+    type("sync 40000 | rd\r");
+    run_out(50);
+    CHECK_OUT("sync 40000 | rd\nsync: output over 32 KB for a pipe\nsos> ");
+    CHECK_EQ(rd_len, 0);
+    CHECK_EQ(rd_cancels, 1);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// Messages go to the terminal, never into the next command's input.
+TEST(chain_messages_skip_the_pipe) {
+    start(&io_plain);
+    type("srcsay | rd\r");
+    run_out(10);
+    CHECK_EQ(rd_len, 10);
+    CHECK(!memcmp(rd_got, "data1data2", 10));
+    CHECK_OUT("srcsay | rd\nsrcsay: a message\nrd: 10 bytes\nsos> ");
+}
+
+TEST(chain_writer_failure_reaches_the_reader) {
+    start(&io_plain);
+    type("srcfail | rd\r");
+    run_out(10);
+    CHECK_EQ(rd_len, 500);                  // what came before the failure
+    CHECK_OUT("srcfail | rd\nsrcfail: broke\nrd: input failed\nsos> ");
+    CHECK_EQ(src_cancels, 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// A reader that ends first stops the writer without a word (the SIGPIPE).
+TEST(chain_reader_ending_early_stops_the_writer_quietly) {
+    start(&io_plain);
+    type("src 100000 | rdq\r");
+    run_out(10);
+    CHECK_EQ(src_cancels, 1);
+    CHECK(src_made < 100000);
+    CHECK_OUT("src 100000 | rdq\nrdq: enough\nsos> ");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// ... unless a file stage sits between them: the file gets the whole stream.
+TEST(chain_reader_ending_early_drains_into_a_file_before_it) {
+    start(&io_plain);
+    type("src 20000 | tee /f | rdq\r");
+    run_out(200);
+    CHECK_EQ(src_cancels, 0);
+    CHECK_EQ(src_made, 20000);
+    CHECK_EQ(tee_len, 20000);
+    CHECK(pattern_ok(tee_card, tee_len));
+    CHECK(!tee_open_now);
+    CHECK_OUT("src 20000 | tee /f | rdq\nrdq: enough\nsos> ");    // no note: the file is whole
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// head at the end of the line, a tee between two commands before it: the file still gets the
+// whole stream (binary-pipes.md §6), and no note.
+TEST(chain_head_at_the_end_drains_into_an_earlier_file) {
+    start(&io_plain);
+    type("src 20000 | tee /f | rdecho | head 1\r");
+    run_out(200);
+    CHECK_EQ(src_cancels, 0);
+    CHECK_EQ(src_made, 20000);
+    CHECK_EQ(tee_len, 20000);
+    CHECK(pattern_ok(tee_card, tee_len));
+    CHECK_EQ(rd_len, 20000);                // the reader ran on, its output dropped
+    CHECK(!strncmp(fake.out, "src 20000 | tee /f | rdecho | head 1\ngot ", 41));
+    CHECK(strstr(fake.out, "incomplete") == NULL);
+    CHECK(strstr(strstr(fake.out, "got ") + 1, "got ") == NULL);    // one line shown
+    CHECK(!sh.job && sh.chain == NULL && !piped_now());
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    clear_out();
+    job_steps = 20;                         // and a later line's head still ends its job
+    type("job | head 2\r");
+    run_out(40);
+    CHECK_EQ(job_cancels, 1);
+    CHECK_OUT("job | head 2\nstep 1\nstep 2\nsos> ");
+}
+
+// A producer that refuses at its start: the reader is stopped without a word, as the line has
+// done nothing; a producer that isn't a job and succeeded feeds it as usual.
+TEST(chain_refused_producer_stops_the_reader_quietly) {
+    start(&io_plain);
+    type("srcno | rd\r");
+    CHECK_OUT("srcno | rd\nsrcno: refused\nsos> ");
+    CHECK_EQ(rd_cancels, 1);
+    CHECK(!sh.job && sh.chain == NULL);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// The readers start first; one that refuses means nothing ran.
+TEST(chain_refused_reader_runs_nothing) {
+    start(&io_plain);
+    n_executed = 0;
+    type("src 100 | rdno\r");
+    CHECK_OUT("src 100 | rdno\nrdno: refused\nsos> ");
+    CHECK_EQ(n_executed, 1);                // src never started
+    CHECK(sh.chain == NULL && !sh.job);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+TEST(chain_only_readers_follow_a_pipe) {
+    start(&io_plain);
+    type("src 100 | ls\r");
+    CHECK_OUT("src 100 | ls\nls: doesn't read a pipe\nsos> ");
+    CHECK(!sh.job);
+    clear_out();
+    type("src 1 | rd | rd | rd\r");
+    CHECK_OUT("src 1 | rd | rd | rd\nrd: 3 commands in a line at most\nsos> ");
+    clear_out();
+    type("src 1 | more | rd\r");
+    CHECK_OUT("src 1 | more | rd\nmore: only at the end of the line\nsos> ");
+    clear_out();
+    type("rd\r");                           // no pipe in: the usage, never the keyboard
+    CHECK_OUT("rd\nusage: <command> | rd\nsos> ");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// The last command's output goes through the filters typed after it.
+TEST(chain_last_command_feeds_the_filters) {
+    start(&io_plain);
+    type("src 3000 | rd | wc\r");
+    run_out(50);
+    CHECK_OUT("src 3000 | rd | wc\n1 3 15\nsos> ");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+TEST(chain_ctrl_c_stops_every_command) {
+    start(&io_plain);
+    type("src 100000 | rd\r");
+    type("");
+    type("\x03");
+    CHECK(!sh.job && sh.chain == NULL);
+    CHECK_EQ(src_cancels, 1);
+    CHECK_EQ(rd_cancels, 1);
+    CHECK(strstr(fake.out, "^C\nsrc: stopped\n") != NULL);   // said: it's no SIGPIPE
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// `| more` after several commands: the pager steps the whole line, and a message from a command
+// before the last lands in the pager's text, not in the next command's input.
+TEST(chain_pages_with_more) {
+    start(&io_plain);
+    type("srcsay | rd | more\r");
+    run_out(20);
+    CHECK_EQ(rd_len, 10);
+    CHECK(!memcmp(rd_got, "data1data2", 10));
+    CHECK(gp.on);
+    CHECK(strstr(gp.shown, "srcsay: a message\n") != NULL);
+    CHECK(strstr(gp.shown, "rd: 10 bytes\n") != NULL);
+    type("q");
+    CHECK(!gp.on && !shell_job_running(&sh) && sh.chain == NULL);
+    clear_out();
+    type("srcmsg 50000 | rd | more\r");    // q while it runs: every command ends, quietly
+    type("");                               // the message: the pager starts on it
+    type("");
+    CHECK(gp.live);
+    CHECK(!strcmp(gp.shown, "src: going\n"));
+    type("q");
+    CHECK(!gp.on && !shell_job_running(&sh) && sh.chain == NULL);
+    CHECK_EQ(src_cancels, 1);
+    CHECK_EQ(rd_cancels, 1);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// A failed line says that its `>` file is incomplete; a whole one says nothing.
+TEST(failed_line_says_its_file_is_incomplete) {
+    start(&io_plain);
+    type("srcfail > /f\r");
+    run_out(10);
+    CHECK_EQ(tee_len, 500);
+    CHECK(strstr(fake.out, "srcfail: broke\n/f: incomplete, 500 bytes written (the line was stopped)\n") != NULL);
+    clear_out();
+    type("src 900 > /f\r");
+    run_out(10);
+    CHECK_OUT("src 900 > /f\nsos> ");
+    clear_out();
+    type("src 100000 > /f\r");              // Ctrl-C: the same note, after the ^C
+    type("");
+    type("\x03");
+    CHECK(strstr(fake.out, "^C\n/f: incomplete, ") != NULL);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// A failed line without stages of its own (`srcfail | rd`) leaves nothing behind: a later line's
+// tee doesn't call its whole file incomplete (found on dev-1).
+TEST(a_failure_does_not_linger_into_the_next_line) {
+    start(&io_plain);
+    type("srcfail | rd\r");
+    run_out(10);
+    CHECK(strstr(fake.out, "rd: input failed\n") != NULL);
+    clear_out();
+    job_steps = 3;
+    type("job | tee /f | head 2\r");
+    run_out(10);
+    CHECK_OUT("job | tee /f | head 2\nstep 1\nstep 2\nsos> ");
+    CHECK(strstr(tee_card, "step 3\n") != NULL);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// head after a tee doesn't cut the file: the stream goes on to the end (binary-pipes.md §6).
+TEST(head_after_tee_drains_into_the_file) {
+    start(&io_plain);
+    job_steps = 20;
+    type("job | tee /f | head 2\r");
+    run_out(40);
+    CHECK_EQ(job_calls, 20);
+    CHECK_EQ(job_cancels, 0);
+    CHECK(strstr(tee_card, "step 20\n") != NULL);
+    CHECK_OUT("job | tee /f | head 2\nstep 1\nstep 2\nsos> ");
+    clear_out();
+    type("job | head 2 > /f\r");            // head before the file: a normal end, no note
+    run_out(40);
+    CHECK_EQ(job_cancels, 1);
+    CHECK(!strcmp(tee_card, "step 1\nstep 2\n"));
+    CHECK_OUT("job | head 2 > /f\nsos> ");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
 TEST(output_piped_is_true_only_while_a_line_has_stages) {
@@ -3303,6 +3701,23 @@ TEST_MAIN(
     RUN(init_resets_job_and_cwd);
     RUN(redraw_during_job_keeps_output);
     RUN(write_space);
+    RUN(chain_passes_the_bytes_exactly_and_paces_the_writer);
+    RUN(chain_takes_a_command_that_is_not_a_job);
+    RUN(chain_ring_over_32_kb_is_a_failure);
+    RUN(chain_messages_skip_the_pipe);
+    RUN(chain_writer_failure_reaches_the_reader);
+    RUN(chain_reader_ending_early_stops_the_writer_quietly);
+    RUN(chain_reader_ending_early_drains_into_a_file_before_it);
+    RUN(chain_head_at_the_end_drains_into_an_earlier_file);
+    RUN(chain_refused_producer_stops_the_reader_quietly);
+    RUN(chain_refused_reader_runs_nothing);
+    RUN(chain_only_readers_follow_a_pipe);
+    RUN(chain_last_command_feeds_the_filters);
+    RUN(chain_ctrl_c_stops_every_command);
+    RUN(chain_pages_with_more);
+    RUN(failed_line_says_its_file_is_incomplete);
+    RUN(head_after_tee_drains_into_the_file);
+    RUN(a_failure_does_not_linger_into_the_next_line);
     RUN(write_space_into_a_file_and_the_ticks);
     RUN(raw_write_translates_newlines);
     RUN(raw_job_gets_every_key);

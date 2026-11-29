@@ -25,6 +25,48 @@
 
 static void term_out(shell_t *sh, const char *buf, size_t len);
 
+// A line of more than one command (docs/design/binary-pipes.md §2): `fetch <url> - | tar x`.
+// The line is the shell's one job (chain_step()), which steps each command's own job in turn;
+// command k's output goes through the filters typed after it (seg[k]) into ring[k], which command
+// k + 1 reads with shell_read_in(). The last command's output goes through sh->pipe as any
+// line's does.
+typedef struct {
+    shell_job_fn step;          // its job, once it started one
+    void *arg;
+    bool running;               // its job runs
+    bool failed;                // it called shell_job_failed()
+    bool raw;                   // it asked for raw mode (refused in a line)
+    char name[16];              // for messages
+} chain_cmd_t;
+
+typedef struct chain {
+    int n;                      // commands
+    int cur;                    // the one running now (its start, its step), or -1: the shell
+    bool starting;              // shell_run_job() attaches to cmd[cur]
+    bool muted;                 // a command stopped silently: what it says goes nowhere
+    bool failed;                // a command failed
+    chain_cmd_t cmd[PIPE_CMDS_MAX];
+    pipeline_t seg[PIPE_CMDS_MAX - 1];
+    pipe_ring_t ring[PIPE_CMDS_MAX - 1];
+} chain_t;
+
+// How many commands (n, kept in range for the analyzer's sake: run_chain() checks it).
+static int chain_n(const chain_t *c) {
+    return c->n < PIPE_CMDS_MAX ? c->n : PIPE_CMDS_MAX;
+}
+
+// The command of a chain that runs now, or NULL (no chain, or the shell itself is writing).
+static chain_cmd_t *chain_cur(shell_t *sh) {
+    chain_t *c = sh->chain;
+    return c && c->cur >= 0 ? &c->cmd[c->cur] : NULL;
+}
+
+// Does what the shell prints now go into a ring (it comes from a command before the last)?
+static bool to_ring(const shell_t *sh) {
+    const chain_t *c = sh->chain;
+    return c && c->cur >= 0 && c->cur < c->n - 1 && !sh->pipe.aside;
+}
+
 // Is a line's output going through a pipeline now?
 static bool piped(const shell_t *sh) {
     return sh->pipe.first || sh->pipe.sink == PIPE_SINK_PAGER;
@@ -60,7 +102,8 @@ static void pipe_append(shell_t *sh, const char *buf, size_t len) {
 static void pipe_reset(pipeline_t *p) {
     p->buf = NULL;
     p->len = p->cap = 0;
-    p->cut = p->oom = p->pending = p->done = p->aside = false;
+    p->cut = p->oom = p->pending = p->done = p->aside = p->failed = false;
+    p->file_before = p->discard = false;
     p->paging = p->capturing = p->released = p->page_later = false;
     p->prod = NULL;
     p->prod_arg = NULL;
@@ -219,10 +262,32 @@ static bool to_pipe(const shell_t *sh) {
 // Everything the shell and its commands print: through the line's pipeline when there is one
 // (nothing on screen with `| more`), else to the terminal.
 static void write_out(shell_t *sh, const char *buf, size_t len) {
-    if (to_pipe(sh))
+    if (sh->chain && sh->chain->muted && chain_cur(sh))
+        return;
+    if (to_ring(sh))
+        pipe_write(&sh->chain->seg[sh->chain->cur], buf, len);
+    else if (to_pipe(sh))
         pipe_write(&sh->pipe, buf, len);
     else
         term_out(sh, buf, len);
+}
+
+// The sink of a chain's inner segment: ring[cur]. A ring that can't take it (past
+// SHELL_PIPE_MAX) ends the command as failed (binary-pipes.md §2), and the reader sees
+// PIPE_IN_FAILED.
+static void ring_out(shell_t *sh, const char *buf, size_t len) {
+    chain_t *c = sh->chain;
+    if (!c || c->cur < 0 || c->cur >= c->n - 1)
+        return;
+    pipe_ring_t *r = &c->ring[c->cur];
+    if (pipe_ring_put(r, buf, len))
+        return;
+    chain_cmd_t *m = &c->cmd[c->cur];
+    if (!m->failed)
+        shell_eprintf(sh, "%s: output over %u KB for a pipe\n", m->name,
+                      (unsigned)(SHELL_PIPE_MAX / 1024));
+    m->failed = true;
+    c->seg[c->cur].done = true;             // nothing more from it: chain_step() stops it
 }
 
 void shell_write(shell_t *sh, const char *buf, size_t len) {
@@ -230,7 +295,7 @@ void shell_write(shell_t *sh, const char *buf, size_t len) {
 }
 
 void shell_term_ctl(shell_t *sh, const char *seq) {
-    if (to_pipe(sh))
+    if (to_ring(sh) || to_pipe(sh) || (sh->chain && sh->chain->muted && chain_cur(sh)))
         return;
     shell_term_flush(sh);
     term_send(sh, seq, strlen(seq));
@@ -247,6 +312,29 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
     if ((size_t)n >= sizeof(buf))
         n = sizeof(buf) - 1;    // truncated; callers keep individual lines short
     write_out(sh, buf, (size_t)n);
+}
+
+void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
+    if (sh->chain && sh->chain->muted && chain_cur(sh))
+        return;
+    pipeline_t *p = &sh->pipe;
+    if (p->sink == PIPE_SINK_PAGER && p->buf && (!p->paging || p->capturing))
+        pipe_append(sh, buf, len);          // under `| more`: part of what the pager shows
+    else
+        term_out(sh, buf, len);
+}
+
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    if ((size_t)n >= sizeof(buf))
+        n = sizeof(buf) - 1;
+    shell_ewrite(sh, buf, (size_t)n);
 }
 
 static void prompt(shell_t *sh) {
@@ -549,6 +637,252 @@ static void pipe_resume(shell_t *sh) {
         shell_run_job(sh, prod, arg);
 }
 
+// The line's stages from w->v[from] (the last command's filters and sink) as sh->pipe. False
+// after saying why (nothing allocated).
+static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
+    pipeline_t *p = &sh->pipe;
+    if (!pipe_open(sh, p, w, from))
+        return false;
+    p->out = term_out;
+    if (p->sink == PIPE_SINK_PAGER) {
+        p->buf = heap_alloc(HEAP_EDIT, PIPE_STEP);
+        if (p->buf) {
+            p->cap = PIPE_STEP;
+            p->out = pipe_append;
+        } else {
+            p->sink = PIPE_SINK_TERMINAL;
+            shell_printf(sh, "%s: out of memory, running without the pager\n", p->name);
+        }
+    }
+    return true;
+}
+
+// The line's command (or chain) has started: with stages, the line ends when its job does.
+static void line_started(shell_t *sh) {
+    pipeline_t *p = &sh->pipe;
+    if (!piped(sh))                         // nothing to pipe through (the pager was out of
+        return;                             // memory), or the command ended the session
+    if (sh->answer)                         // it asks a question: not a thing to pipe
+        pipe_release(sh);
+    else if (sh->job && sh->key)            // a full-screen program: its own screen; what it
+        pipe_release(sh);                   // printed before (a warning) shows under it
+    else if (sh->job && !p->done) {         // a job: the line ends when it does, and with
+        p->pending = true;                  // `more` the pager starts on its first output
+        if (page_now(sh))
+            page_early(sh);
+    } else {
+        if (sh->job)                        // it has given all that is wanted (head)
+            end_job_quietly(sh);
+        pipe_finish(sh);
+    }
+}
+
+// --- a line of several commands (binary-pipes.md §2, §6) ------------------------------------
+
+static void chain_free(shell_t *sh) {
+    chain_t *c = sh->chain;
+    if (!c)
+        return;
+    for (int k = 0; k < chain_n(c) - 1; k++) {
+        pipe_close(&c->seg[k]);             // already ended, or closed here
+        pipe_ring_free(&c->ring[k]);
+    }
+    heap_release(HEAP_EDIT, c);
+    sh->chain = NULL;
+}
+
+// Command k's output has ended (it finished, failed or was stopped): its filters end (or close,
+// when it didn't finish), and the next command reads the end of its ring.
+static void output_ended(chain_t *c, int k, bool finished) {
+    if (k >= c->n - 1 || k >= PIPE_CMDS_MAX - 1)
+        return;
+    pipeline_t *s = &c->seg[k];
+    int was = c->cur;
+    c->cur = k;                             // what the filters flush still goes to ring[k]
+    s->failed = c->cmd[k].failed;
+    if (finished)
+        pipe_end(s);
+    else
+        pipe_close(s);
+    c->cur = was;
+    c->ring[k].end = true;
+    c->ring[k].failed = !finished || c->cmd[k].failed || c->ring[k].over;
+}
+
+// Stop command k without a word (a later command has ended or failed: the Unix SIGPIPE). `clean`:
+// its output is complete as it stands (head in its own filters had what it wanted).
+static void stop_quietly(shell_t *sh, chain_t *c, int k, bool clean) {
+    chain_cmd_t *m = &c->cmd[k];
+    if (!m->running)
+        return;
+    m->running = false;
+    c->cur = k;
+    c->muted = true;
+    m->step(sh, m->arg, true);
+    c->muted = false;
+    c->cur = -1;
+    output_ended(c, k, clean);
+}
+
+// Command k has ended by itself. A failure stops the commands before it; a clean end before
+// theirs (tar at its archive's end) stops them too, except up to a file stage, which gets the
+// whole stream (binary-pipes.md §6).
+static void cmd_ended(shell_t *sh, chain_t *c, int k) {
+    chain_cmd_t *m = &c->cmd[k];
+    output_ended(c, k, !m->failed);
+    if (m->failed)
+        c->failed = true;
+    if (k == 0)
+        return;
+    int keep = -1;                          // the commands up to here run on: a file stage
+    if (!m->failed)                         // follows the last of them
+        for (int j = k - 1; j >= 0 && keep < 0; j--)
+            if (pipe_writes_file(&c->seg[j]))
+                keep = j;
+    for (int j = k - 1; j > keep; j--)
+        stop_quietly(sh, c, j, false);
+    if (keep >= 0)
+        c->ring[keep].discard = true;       // what passes the file goes nowhere
+    else
+        c->ring[k - 1].discard = true;
+}
+
+// The line's job: one step of each command still running, in order.
+static bool chain_step(shell_t *sh, void *arg, bool cancel) {
+    chain_t *c = arg;
+    if (cancel) {
+        bool quiet = sh->pipe.done;         // head or a full capture ends it: no word from them
+        for (int k = 0; k < chain_n(c); k++) {
+            if (quiet) {
+                stop_quietly(sh, c, k, true);
+                continue;
+            }
+            chain_cmd_t *m = &c->cmd[k];
+            if (!m->running)
+                continue;
+            m->running = false;
+            c->cur = k;                     // Ctrl-C or the session's end: each says what it
+            m->step(sh, m->arg, true);      // removed
+            c->cur = -1;
+            output_ended(c, k, false);
+        }
+        chain_free(sh);
+        return false;
+    }
+    bool any = false;
+    for (int k = 0; k < chain_n(c); k++) {
+        chain_cmd_t *m = &c->cmd[k];
+        if (!m->running)
+            continue;
+        c->cur = k;
+        bool more = m->step(sh, m->arg, false);
+        c->cur = -1;
+        if (!more) {
+            m->running = false;
+            cmd_ended(sh, c, k);
+        } else if (k < c->n - 1 && k < PIPE_CMDS_MAX - 1 && c->seg[k].done) {
+            // head in its filters, or its ring is over
+            stop_quietly(sh, c, k, !m->failed);
+            cmd_ended(sh, c, k);
+        }
+    }
+    for (int k = 0; k < chain_n(c); k++)
+        any |= c->cmd[k].running;
+    if (any)
+        return true;
+    if (c->failed)
+        sh->pipe.failed = true;             // the last stage's file says it is incomplete
+    chain_free(sh);
+    return false;
+}
+
+// Start a line of `n` commands: the first is w->v[0 .. argc), the others start after the '|'s at
+// at[]. Each command's filters are opened first, then the commands start from the last to the
+// first (so the readers' checks run before anything is produced); if one refuses, those started
+// are stopped without a word and the line has done nothing.
+static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
+    if (n < 2 || n > PIPE_CMDS_MAX)         // pipe_find_commands() keeps it in range
+        return;
+    chain_t *c = heap_zalloc(HEAP_EDIT, sizeof(*c));
+    if (!c) {
+        shell_printf(sh, "out of memory\n");
+        return;
+    }
+    c->n = n;
+    c->cur = -1;
+    int start[PIPE_CMDS_MAX], words[PIPE_CMDS_MAX];
+    for (int k = 0; k < n; k++) {
+        start[k] = k ? at[k - 1] + 1 : 0;
+        words[k] = k ? 0 : argc;
+        while (k && start[k] + words[k] < w->n && w->v[start[k] + words[k]])
+            words[k]++;
+        snprintf(c->cmd[k].name, sizeof(c->cmd[k].name), "%s", w->v[start[k]]);
+    }
+    bool ok = true;
+    for (int k = 0; k < n - 1 && ok; k++) {    // the filters between commands
+        int from = start[k] + words[k], n_saved = w->n;
+        pipeline_t *s = &c->seg[k];
+        s->sh = sh;
+        s->out = ring_out;
+        if (from < at[k]) {
+            w->n = at[k];
+            ok = pipe_open(sh, s, w, from);
+            w->n = n_saved;
+            s->out = ring_out;
+            if (ok && (s->sink == PIPE_SINK_PAGER || s->to_file)) {
+                shell_printf(sh, "%s: only at the end of the line\n",
+                             s->sink == PIPE_SINK_PAGER ? "more" : ">");
+                ok = false;
+            }
+        }
+        if (ok && !pipe_ring_init(&c->ring[k])) {
+            shell_printf(sh, "out of memory\n");
+            ok = false;
+        }
+    }
+    int last = start[n - 1] + words[n - 1];
+    if (ok && last < w->n)
+        ok = line_pipe_open(sh, w, last);
+    for (int k = 0; ok && sh->pipe.first && k < n - 1; k++)    // head at the end drains into
+        sh->pipe.file_before |= pipe_writes_file(&c->seg[k]);  // a file earlier in the line
+    if (!ok) {
+        sh->chain = c;
+        chain_free(sh);
+        return;
+    }
+    sh->chain = c;
+    for (int k = n - 1; k >= 0 && ok; k--) {
+        c->cur = k;
+        c->starting = true;
+        bool found = shell_execute(sh, words[k], &w->v[start[k]]);
+        c->starting = false;
+        c->cur = -1;
+        chain_cmd_t *m = &c->cmd[k];
+        if (!found) {
+            shell_printf(sh, "%s: unknown command (try 'help')\n", m->name);
+            ok = false;
+        } else if (sh->answer || m->raw) {
+            shell_printf(sh, "%s: not in a pipeline\n", m->name);
+            sh->answer = NULL;
+            sh->ask_complete = NULL;
+            ok = false;
+        } else if (!m->running && (k > 0 || m->failed)) {
+            ok = false;                     // it refused (it said why): the readers are stopped
+        }                                   // before they would report a failed input
+    }
+    if (!ok) {
+        for (int k = 0; k < n; k++)
+            stop_quietly(sh, c, k, false);
+        pipe_drop(sh);
+        chain_free(sh);
+        return;
+    }
+    if (!c->cmd[0].running)                 // a command that isn't a job: its output is in
+        cmd_ended(sh, c, 0);                // the ring already
+    shell_run_job(sh, chain_step, c);
+    line_started(sh);
+}
+
 // Trim spaces, split the line into words (words.h) and hand the command to the command module.
 // A line with stages (`<command> | grep x | more`) or a redirect (`<command> > file`) runs the
 // command with its output going through them: to the terminal, into the file, or captured and
@@ -588,39 +922,22 @@ static void run_line(shell_t *sh, char *cmd) {
             shell_printf(sh, "%s: unknown command (try 'help')\n", w.v[0]);
         return;
     }
-    if (!pipe_open(sh, p, &w, argc))        // a stage doesn't parse: why, and nothing runs
+    int at[PIPE_CMDS_MAX - 1];
+    int more_cmds = pipe_find_commands(sh, &w, argc, at);
+    if (more_cmds < 0)                      // a command after '|' that doesn't read a pipe
         return;
-    p->out = term_out;
-    if (p->sink == PIPE_SINK_PAGER) {
-        p->buf = heap_alloc(HEAP_EDIT, PIPE_STEP);
-        if (p->buf) {
-            p->cap = PIPE_STEP;
-            p->out = pipe_append;
-        } else {
-            p->sink = PIPE_SINK_TERMINAL;
-            shell_printf(sh, "%s: out of memory, running without the pager\n", p->name);
-        }
+    if (more_cmds > 0) {
+        run_chain(sh, &w, argc, at, more_cmds + 1);
+        return;
     }
+    if (!line_pipe_open(sh, &w, argc))      // a stage doesn't parse: why, and nothing runs
+        return;
     if (!shell_execute(sh, argc, w.v)) {    // no such command: no stage runs (a redirect's file
         pipe_drop(sh);                      // isn't made), and the message is the terminal's
         shell_printf(sh, "%s: unknown command (try 'help')\n", w.v[0]);
         return;
     }
-    if (!piped(sh))                         // nothing to pipe through (the pager was out of
-        return;                             // memory), or the command ended the session
-    if (sh->answer)                         // it asks a question: not a thing to pipe
-        pipe_release(sh);
-    else if (sh->job && sh->key)            // a full-screen program: its own screen; what it
-        pipe_release(sh);                   // printed before (a warning) shows under it
-    else if (sh->job && !p->done) {         // a job: the line ends when it does, and with
-        p->pending = true;                  // `more` the pager starts on its first output
-        if (page_now(sh))
-            page_early(sh);
-    } else {
-        if (sh->job)                        // it has given all that is wanted (head)
-            end_job_quietly(sh);
-        pipe_finish(sh);
-    }
+    line_started(sh);
 }
 
 // --- input ---------------------------------------------------------------------
@@ -683,6 +1000,14 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
 }
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    chain_t *c = sh->chain;
+    if (c && c->starting && c->cur >= 0) {  // a command of a chain starts: its job is the line's
+        chain_cmd_t *m = &c->cmd[c->cur];
+        m->step = step;
+        m->arg = arg;
+        m->running = true;
+        return;
+    }
     sh->job = step;
     sh->job_arg = arg;
     sh->key = NULL;
@@ -690,7 +1015,11 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     shell_run_job(sh, step, arg);
-    sh->key = key;
+    chain_t *c = sh->chain;
+    if (c && c->starting && c->cur >= 0)
+        c->cmd[c->cur].raw = true;          // refused once it has started (run_chain())
+    else
+        sh->key = key;
 }
 
 bool shell_job_running(const shell_t *sh) {
@@ -702,7 +1031,30 @@ bool shell_raw_mode(const shell_t *sh) {
 }
 
 bool shell_output_piped(const shell_t *sh) {
-    return to_pipe(sh);
+    return to_ring(sh) || to_pipe(sh);
+}
+
+int shell_read_in(shell_t *sh, void *buf, size_t len) {
+    chain_t *c = sh->chain;
+    if (!c || c->cur <= 0)
+        return SHELL_IN_END;
+    return pipe_ring_get(&c->ring[c->cur - 1], buf, len);
+}
+
+bool shell_input_piped(const shell_t *sh) {
+    const chain_t *c = sh->chain;
+    return c && c->cur > 0;
+}
+
+void shell_job_failed(shell_t *sh) {
+    chain_t *c = sh->chain;
+    chain_cmd_t *m = chain_cur(sh);
+    if (m) {
+        m->failed = true;
+        c->failed = true;
+    }
+    if (!m || c->cur == c->n - 1)
+        sh->pipe.failed = true;
 }
 
 bool shell_screen_held(const shell_t *sh) {
@@ -714,6 +1066,10 @@ bool shell_busy(const shell_t *sh) {
 }
 
 int shell_write_space(shell_t *sh) {
+    if (to_ring(sh)) {                      // into the next command: the ring's room
+        chain_t *c = sh->chain;
+        return c->seg[c->cur].done ? PIPE_RING : (int)pipe_ring_room(&c->ring[c->cur]);
+    }
     // A capture waits for no channel; the pager over a running producer writes to the channel
     // between the producer's steps, and waits for it.
     if ((sh->pipe.sink == PIPE_SINK_PAGER && to_pipe(sh)) || !sh->io->write_space)
@@ -1238,9 +1594,13 @@ static void poll_job(shell_t *sh) {
     }
     if (cancel) {
         sh->ahead_len = 0;
-        if (sh->pipe.pending)               // a pipeline: held and captured output goes, ^C
-            pipe_drop(sh);                  // shows
-        shell_printf(sh, "%s^C\n", sh->at_line_start ? "" : "\n");
+        const char *mark = sh->at_line_start ? "^C\n" : "\n^C\n";
+        if (sh->pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
+            term_out(sh, mark, strlen(mark));   // then held and captured output goes (and a
+            pipe_drop(sh);                  // tee or `>` file says it is incomplete)
+        } else {
+            shell_printf(sh, "%s", mark);
+        }
     }
     bool more = sh->job(sh, sh->job_arg, cancel);
     if (more && !cancel && sh->pipe.pending && sh->pipe.done) {
@@ -1276,6 +1636,8 @@ void shell_poll(shell_t *sh) {
     int n;
     if (sh->pipe.first)         // a line runs: tee and `>` sync a stalled stream
         pipe_tick(&sh->pipe);
+    for (int k = 0; sh->chain && k < sh->chain->n - 1; k++)
+        pipe_tick(&sh->chain->seg[k]);
     if (sh->job) {
         if (sh->key)
             poll_raw(sh);

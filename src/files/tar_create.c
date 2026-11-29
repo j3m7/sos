@@ -61,6 +61,8 @@
 #define DIRS_OPEN   4               // and how many of them it keeps open at a time
 #define LINE_MAX    (TAR_NAME_MAX + 96)
 #define PART        ".part"
+#define QUEUE       (4 * BUF)       // to the output: what one piece of work may make (the
+                                    // archive's end is 10 KB of zeros), waiting for room
 
 typedef struct {
     DIR dir;
@@ -72,6 +74,10 @@ typedef struct {
 
 typedef struct {
     bool gz, force, verbose;
+    bool to_out;                    // the archive is the command's output, not a file
+    bool end_made;                  // to the output: the archive's end has been made
+    uint8_t *q;                     // to the output: bytes waiting for room (QUEUE, HEAP_FILES)
+    size_t q_len;
     bool said_strip;                // "removing leading /" said once
     bool in_open;                   // a file's data is being copied
     bool shrank;                    // and it ended early: zeros make up the rest
@@ -116,7 +122,10 @@ static void say(shell_t *sh, tarc_t *j, const char *name, const char *why) {
                      why ? why : "");
     if (w > 0)
         len += (size_t)w < sizeof(j->line) - len ? (size_t)w : sizeof(j->line) - len - 1;
-    shell_write(sh, j->line, len);
+    if (why)
+        shell_ewrite(sh, j->line, len);     // a message: never into a pipe or a > file
+    else
+        shell_write(sh, j->line, len);
 }
 
 static void skip(shell_t *sh, tarc_t *j, const char *name, const char *why) {
@@ -124,8 +133,19 @@ static void skip(shell_t *sh, tarc_t *j, const char *name, const char *why) {
     j->skipped++;
 }
 
-// Bytes for the .part. False (j->stop set) on a write error or a full card.
+// Bytes for the .part, or (to the output) for the queue. False (j->stop set) on a write error
+// or a full card.
 static bool put(tarc_t *j, const uint8_t *p, size_t n) {
+    if (j->to_out) {
+        if (j->q_len + n > QUEUE) {         // can't happen: the step waits for an empty queue
+            j->stop = "output queue full";
+            return false;
+        }
+        memcpy(j->q + j->q_len, p, n);
+        j->q_len += n;
+        j->out_bytes += n;
+        return true;
+    }
     UINT bw;
     FRESULT fr = f_write(&j->out, p, (UINT)n, &bw);
     if (fr == FR_OK && bw != n) {
@@ -295,7 +315,7 @@ static bool start_path(shell_t *sh, tarc_t *j) {
     bool stripped = false;
     const char *why = tar_name_clean(arg, j->rel, TAR_NAME_MAX - 1, &stripped);
     if (stripped && !j->said_strip) {
-        shell_printf(sh, "tar: removing leading / from names\n");
+        shell_eprintf(sh, "tar: removing leading / from names\n");
         j->said_strip = true;
     }
     if (why) {
@@ -388,59 +408,97 @@ static bool walk(shell_t *sh, tarc_t *j) {
 
 // --- the job -----------------------------------------------------------------------------------
 
-static bool job_end(tarc_t *j) {
+static bool job_end(shell_t *sh, tarc_t *j) {
+    heap_release(HEAP_FILES, j->q);
     while (j->depth > 0)
         pop(j);
     if (j->in_open)
         f_close(&j->in);
     if (j->gz)
         gzw_end(&j->gzw);
-    bigjob_end();
+    bigjob_end(sh);
     files_release();
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
     return false;
 }
 
-// Stopped (`why`): the .part deleted, what was done said.
+// Stopped (`why`): the .part deleted (to the output: the archive left incomplete), what was done
+// said.
 static bool stopped(shell_t *sh, tarc_t *j, const char *why) {
-    f_close(&j->out);
-    f_unlink(j->part);
-    shell_printf(sh, "stopped: %s; %s not made\n", why, j->arg);
-    return job_end(j);
-}
-
-// All the paths are in: the archive's end, then the .part into place.
-static bool finish(shell_t *sh, tarc_t *j) {
-    if (!j->files && !j->dirs) {
+    if (j->to_out) {
+        shell_eprintf(sh, "stopped: %s; the archive is incomplete\n", why);
+    } else {
         f_close(&j->out);
         f_unlink(j->part);
-        shell_printf(sh, "tar: nothing to archive; %s not made\n", j->arg);
-        return job_end(j);
+        shell_eprintf(sh, "stopped: %s; %s not made\n", why, j->arg);
     }
-    uint64_t end = tarw_end(j->written);
-    for (; end > TAR_BLOCK; end -= TAR_BLOCK)
-        if (!emit(j, zero_block, TAR_BLOCK, false))
+    shell_job_failed(sh);
+    return job_end(sh, j);
+}
+
+// All the paths are in: the archive's end, then the .part into place (to the output: once the
+// queue has gone out). True while the queue still waits.
+static bool finish(shell_t *sh, tarc_t *j) {
+    if (!j->files && !j->dirs) {
+        if (!j->to_out) {
+            f_close(&j->out);
+            f_unlink(j->part);
+        }
+        shell_eprintf(sh, "tar: nothing to archive; %s not made\n", j->arg);
+        shell_job_failed(sh);
+        return job_end(sh, j);
+    }
+    if (!j->end_made) {
+        j->end_made = true;
+        uint64_t end = tarw_end(j->written);
+        for (; end > TAR_BLOCK; end -= TAR_BLOCK)
+            if (!emit(j, zero_block, TAR_BLOCK, false))
+                return stopped(sh, j, j->stop);
+        if (!emit(j, zero_block, (size_t)end, true))
             return stopped(sh, j, j->stop);
-    if (!emit(j, zero_block, (size_t)end, true))
-        return stopped(sh, j, j->stop);
+    }
+    if (j->to_out) {
+        if (j->q_len)
+            return true;                    // create_step() sends it, then comes back here
+        shell_eprintf(sh, "%s: %u files, %u directories, %llu bytes (%u skipped)\n", "-",
+                      j->files, j->dirs, (unsigned long long)j->out_bytes, j->skipped);
+        return job_end(sh, j);
+    }
     FRESULT fr = f_close(&j->out);
     if (fr != FR_OK) {
         f_unlink(j->part);
-        shell_printf(sh, "tar: %s: %s\n", j->arg, files_error((int)fr));
-        return job_end(j);
+        shell_eprintf(sh, "tar: %s: %s\n", j->arg, files_error((int)fr));
+        shell_job_failed(sh);
+        return job_end(sh, j);
     }
     const char *why;
     files_install_t r = files_install_part(sh, "tar", "archive", j->part, j->arc, j->force, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
             f_unlink(j->part);
-        shell_printf(sh, "tar: %s: %s\n", j->arg, why);
-        return job_end(j);
+        shell_eprintf(sh, "tar: %s: %s\n", j->arg, why);
+        shell_job_failed(sh);
+        return job_end(sh, j);
     }
-    shell_printf(sh, "%s: %u files, %u directories, %llu bytes (%u skipped)\n", j->arg, j->files,
-                 j->dirs, (unsigned long long)j->out_bytes, j->skipped);
-    return job_end(j);
+    shell_eprintf(sh, "%s: %u files, %u directories, %llu bytes (%u skipped)\n", j->arg, j->files,
+                  j->dirs, (unsigned long long)j->out_bytes, j->skipped);
+    return job_end(sh, j);
+}
+
+// To the output: send what the queue holds, as far as the next command (or a file) takes it.
+// True when it is empty.
+static bool send_queue(shell_t *sh, tarc_t *j) {
+    while (j->q_len) {
+        int space = shell_write_space(sh);
+        if (space <= 0)
+            return false;
+        size_t n = (size_t)space < j->q_len ? (size_t)space : j->q_len;
+        shell_write(sh, (const char *)j->q, n);
+        memmove(j->q, j->q + n, j->q_len - n);
+        j->q_len -= n;
+    }
+    return true;
 }
 
 // One piece of work. False when the job is over (and ended).
@@ -463,6 +521,8 @@ static bool create_step(shell_t *sh, void *arg, bool cancel) {
         return stopped(sh, j, "Ctrl-C");
     uint64_t t0 = time_us_64();
     do {                                    // at least one piece of work a step
+        if (j->to_out && !send_queue(sh, j))
+            return true;                    // wait for the next command to read
         if (!advance(sh, j))
             return false;
     } while (time_us_64() - t0 < STEP_US);
@@ -494,44 +554,65 @@ static char **copy_names(const char *archive, int n, char **paths) {
 
 void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool force,
                 bool verbose, int n, char **paths) {
-    char arc[PATH_LEN], target[PATH_LEN];
-    if (!path_resolve(sh->cwd, archive, arc, sizeof(arc)) ||
+    bool to_out = archive == NULL;          // binary-pipes.md, phase 4
+    if (to_out && !shell_output_piped(sh)) {    // §4, decision 5
+        shell_eprintf(sh, "tar: an archive is not written to the terminal; use > <file>, "
+                          "| <command> or f <archive>\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (to_out)
+        archive = "-";
+    char arc[PATH_LEN] = "", target[PATH_LEN];
+    if ((!to_out && !path_resolve(sh->cwd, archive, arc, sizeof(arc))) ||
         !path_resolve(sh->cwd, dir ? dir : ".", target, sizeof(target))) {
-        shell_printf(sh, "tar: path too long\n");
+        shell_eprintf(sh, "tar: path too long\n");
+        shell_job_failed(sh);
         return;
     }
     if (!sdcard_mount(sh))
         return;
     FILINFO fi;
     if (strcmp(target, "/") && (f_stat(target, &fi) != FR_OK || !(fi.fattrib & AM_DIR))) {
-        shell_printf(sh, "tar: %s: no such directory\n", dir ? dir : target);
+        shell_eprintf(sh, "tar: %s: no such directory\n", dir ? dir : target);
+        shell_job_failed(sh);
         return;
     }
-    char part[PATH_LEN + sizeof(PART)];
-    snprintf(part, sizeof(part), "%s%s", arc, PART);
-    if (!strcmp(arc, "/") || !files_write_allowed(sh, arc) || !files_write_allowed(sh, part)) {
-        shell_printf(sh, "tar: %s: not allowed to change this path\n", archive);
+    char part[PATH_LEN + sizeof(PART)] = "";
+    if (!to_out)
+        snprintf(part, sizeof(part), "%s%s", arc, PART);
+    if (to_out) {
+        // no archive on the card: nothing to check, replace or protect
+    } else if (!strcmp(arc, "/") || !files_write_allowed(sh, arc) ||
+               !files_write_allowed(sh, part)) {
+        shell_eprintf(sh, "tar: %s: not allowed to change this path\n", archive);
+        shell_job_failed(sh);
         return;
     }
-    if (f_stat(arc, &fi) == FR_OK) {        // checked again at the end (files_install_part())
+    if (!to_out && f_stat(arc, &fi) == FR_OK) {     // checked again at the end (install)
         if (fi.fattrib & AM_DIR) {
-            shell_printf(sh, "tar: %s: is a directory\n", archive);
+            shell_eprintf(sh, "tar: %s: is a directory\n", archive);
+            shell_job_failed(sh);
             return;
         }
         if (!force) {
-            shell_printf(sh, "tar: %s: already exists (-f replaces it)\n", archive);
+            shell_eprintf(sh, "tar: %s: already exists (-f replaces it)\n", archive);
+            shell_job_failed(sh);
             return;
         }
     }
-    size_t need = sizeof(tarc_t) + (gz ? GZW_HEAP : 0), free_now = heap_free();
+    size_t need = sizeof(tarc_t) + (gz ? GZW_HEAP : 0) + (to_out ? QUEUE : 0);
+    size_t free_now = heap_free();
     if (free_now < need + HEAP_KEEP) {
-        shell_printf(sh, "tar: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
+        shell_eprintf(sh, "tar: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
                      (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
+        shell_job_failed(sh);
         return;
     }
-    const char *other = bigjob_try_begin("tar");
+    const char *other = bigjob_try_begin("tar", sh);
     if (other) {
-        shell_printf(sh, BIGJOB_BUSY_FMT, other);
+        shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+        shell_job_failed(sh);
         return;
     }
     tarc_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
@@ -541,20 +622,28 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
             gzw_end(&j->gzw);
         heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
-        bigjob_end();
-        shell_printf(sh, "tar: out of memory\n");
+        bigjob_end(sh);
+        shell_eprintf(sh, "tar: out of memory\n");
+        shell_job_failed(sh);
         return;
     }
-    FRESULT fr = f_open(&j->out, part, FA_WRITE | FA_CREATE_ALWAYS);
+    FRESULT fr = FR_OK;
+    if (to_out && !(j->q = heap_alloc(HEAP_FILES, QUEUE)))
+        fr = FR_NOT_ENOUGH_CORE;
+    else if (!to_out)
+        fr = f_open(&j->out, part, FA_WRITE | FA_CREATE_ALWAYS);
     if (fr != FR_OK) {
-        shell_printf(sh, "tar: %s: %s\n", path_basename(part), files_error((int)fr));
+        shell_eprintf(sh, "tar: %s: %s\n", path_basename(part), files_error((int)fr));
+        shell_job_failed(sh);
         if (gz)
             gzw_end(&j->gzw);
+        heap_release(HEAP_FILES, j->q);
         heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         return;
     }
+    j->to_out = to_out;
     j->gz = gz;
     j->force = force;
     j->verbose = verbose;

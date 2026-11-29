@@ -65,6 +65,12 @@ Pipes: a command's output can go through grep, head, tail and wc on its way, eac
 more' says how. A '>' and a path at the end of a line write the command's output to that file
 instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 
+Some commands also read a pipe: after a '|' they take what the command before writes, bytes and all
+('cat f.bin | sha256sum', 'fetch <url> - | sha256sum'); up to three commands in a line. Their
+messages and errors go to the terminal, not down the pipe. When one fails, the one after it is told
+(sha256sum then prints no hash), and a '>' or tee file of the line says it is incomplete. 'man
+<command>' says which read a pipe.
+
 What reaches the terminal is text, whatever the command: controls, escape sequences, invalid UTF-8
 and invisible or bidi characters show as '.'. A pipe or a '>' file gets the exact bytes. The line
 you type takes only characters that show as themselves: invisible and bidi characters typed or
@@ -132,7 +138,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `http get <url>`<br>`http head <url>`<br>`http post <url> <text>` | any | HTTPS requests, for testing the client ([page](../man/http.txt)) |
-| `fetch [-f] [-k] <url> [<file>]` | any | download a file over HTTPS or HTTP ([page](../man/fetch.txt)) |
+| `fetch [-f] [-k] <url> [<file>]`<br>`fetch [-k] <url> - \| <command>` | any | download a file over HTTPS or HTTP ([page](../man/fetch.txt)) |
 
 ## Files and SD card
 
@@ -147,13 +153,13 @@ pasted are left out.
 | `rm <path>` | any | delete a file or an empty directory ([page](../man/rm.txt)) |
 | `mkdir <dir>` | any | create a directory ([page](../man/mkdir.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
-| `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
-| `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
-| `sha512sum <file>...`<br>`sha512sum -c [--ignore-missing] <list>` | any | print or check SHA-512 checksums of files ([page](../man/sha512sum.txt)) |
-| `gunzip [-k] [-f] <file>...` | any | decompress gzip files on the card ([page](../man/gunzip.txt)) |
-| `zcat <file>` | any | print a gzip file decompressed ([page](../man/zcat.txt)) |
-| `gzip [-k] [-f] [-1..-9] <file>...` | any | compress files on the card ([page](../man/gzip.txt)) |
-| `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-f]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
+| `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
+| `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
+| `sha512sum <file>...`<br>`sha512sum -c [--ignore-missing] <list>`<br>`<command> \| sha512sum [-]` | any | print or check SHA-512 checksums of files ([page](../man/sha512sum.txt)) |
+| `gunzip [-k] [-f] <file>...`<br>`gunzip -c <file>...`<br>`<command> \| gunzip [-]` | any | decompress gzip files on the card ([page](../man/gunzip.txt)) |
+| `zcat <file>`<br>`<command> \| zcat [-]` | any | print a gzip file decompressed ([page](../man/zcat.txt)) |
+| `gzip [-k] [-f] [-1..-9] <file>...`<br>`gzip -c [-1..-9] <file>... > <file>`<br>`<command> \| gzip [-1..-9] [-] > <file>` | any | compress files on the card ([page](../man/gzip.txt)) |
+| `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-f]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...`<br>`<command> \| tar t\|x [-C <dir>] [-f]`<br>`tar c\|cz [-C <dir>] <path>... \| <command>` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
 | `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(console only to change)*<br>`sd unmount` *(console only)*<br>`sd check` *(console only)*<br>`sd check fix` *(console only)*<br>`sd test [<KB> [keep]]` *(console only)*<br>`sd format [exfat \| fat32] [plain]` *(console only)* | any (marked forms: console only) | the SD card: information, speed, unmounting, checks, benchmark, format ([page](../man/sd.txt)) |
 
 ## Editor

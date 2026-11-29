@@ -4,6 +4,8 @@
 // sha1sum, sha256sum, sha512sum (docs/design/archives.md §4):
 //   <cmd> <file>...                        print "<hex>  <name>" for each file
 //   <cmd> -c [--ignore-missing] <list>     check the files a list names
+//   ... | <cmd> [-]                        print "<hex>  -" for what is piped in
+//                                          (docs/design/binary-pipes.md, phase 1)
 //
 // A shell job, like cat: 4 KB read and hashed at a time, for STEP_US per main-loop pass, one
 // file at a time; Ctrl-C stops it. Hashing is wolfCrypt's, on core 0 (the main loop), except
@@ -54,6 +56,7 @@ typedef struct {
     bool check;                 // -c
     bool ignore_missing;
     // The file being hashed.
+    bool from_pipe;             // what is piped in, not a file (shell_read_in())
     bool open;
     FIL f;
     bool hw;                    // hashed on the SHA-256 block, not with `hash`
@@ -75,29 +78,44 @@ typedef struct {
     char names[];
 } sums_job_t;
 
+// Output, or a message (shell_ewrite(): never down a pipe).
+static void put(shell_t *sh, bool msg, const char *s, size_t len) {
+    if (msg)
+        shell_ewrite(sh, s, len);
+    else
+        shell_write(sh, s, len);
+}
+
 // Write a name as sums_name_char() shows it.
-static void put_name(shell_t *sh, const char *name) {
+static void put_name(shell_t *sh, bool msg, const char *name) {
     const char *run = name;
     for (const char *p = name;; p++) {
         const char *s = *p ? sums_name_char(*p) : "";
         if (!s)
             continue;
-        shell_write(sh, run, (size_t)(p - run));
+        put(sh, msg, run, (size_t)(p - run));
         if (!*p)
             return;
-        shell_write(sh, s, strlen(s));
+        put(sh, msg, s, strlen(s));
         run = p + 1;
     }
 }
 
 // "[<cmd>: ]<name>: <text>\n", the name shown safely (escaped and marked with '\', as GNU does).
+// With `cmd` it is a message (an error, said with shell_ewrite()); without, -c's result for a
+// file, which is output.
 static void say(shell_t *sh, const char *cmd, const char *name, const char *text) {
-    if (cmd)
-        shell_printf(sh, "%s: ", cmd);
+    bool msg = cmd != NULL;
+    if (msg) {
+        put(sh, msg, cmd, strlen(cmd));
+        put(sh, msg, ": ", 2);
+    }
     if (sums_name_flags(name) & SUMS_NAME_ESCAPED)
-        shell_write(sh, "\\", 1);
-    put_name(sh, name);
-    shell_printf(sh, ": %s\n", text);
+        put(sh, msg, "\\", 1);
+    put_name(sh, msg, name);
+    put(sh, msg, ": ", 2);
+    put(sh, msg, text, strlen(text));
+    put(sh, msg, "\n", 1);
 }
 
 // Room for a line of about `len` bytes (its "\n" becomes "\r\n").
@@ -109,13 +127,23 @@ static bool room_for(shell_t *sh, size_t len) {
 static void close_file(sums_job_t *j) {
     if (!j->open)
         return;
-    f_close(&j->f);
+    if (!j->from_pipe)
+        f_close(&j->f);
     if (j->hw)
         sha256hw_abort();               // released (a no-op after sha256hw_finish())
     else
         wc_HashFree(&j->hash, j->alg->type);
     j->hw = false;
     j->open = false;
+}
+
+// Start the hash of the open file (or of the pipe). NULL, or why not.
+static const char *start_hash(sums_job_t *j) {
+    j->hw = j->alg->type == WC_HASH_TYPE_SHA256 && sha256hw_begin();
+    if (!j->hw && wc_HashInit(&j->hash, j->alg->type) != 0)
+        return "the hash couldn't start";
+    j->open = true;
+    return NULL;
 }
 
 // Open `path` for hashing. NULL on success, else why not (FatFs's FR_NO_FILE for a directory
@@ -132,33 +160,61 @@ static const char *open_file(sums_job_t *j, const char *path, bool *missing) {
         *missing = fr == FR_NO_FILE || fr == FR_NO_PATH;
         return files_error(fr);
     }
-    j->hw = j->alg->type == WC_HASH_TYPE_SHA256 && sha256hw_begin();
-    if (!j->hw && wc_HashInit(&j->hash, j->alg->type) != 0) {
+    const char *why = start_hash(j);
+    if (why)
         f_close(&j->f);
-        return "the hash couldn't start";
-    }
-    j->open = true;
-    return NULL;
+    return why;
 }
 
 typedef enum { HASH_MORE, HASH_DONE, HASH_ERROR } hash_step_t;
 
-// Hash the open file until it ends or STEP_US has passed since t0. On HASH_ERROR, *why says
-// why and the file is closed.
-static hash_step_t hash_some(sums_job_t *j, uint64_t t0, const char **why) {
-    while (time_us_64() - t0 < STEP_US) {
-        UINT br;
-        FRESULT fr = f_read(&j->f, j->buf, sizeof(j->buf), &br);
-        if (fr != FR_OK) {
-            *why = files_error(fr);
+typedef enum { READ_OK, READ_WAIT, READ_ERROR } read_t;
+
+// Read the next piece of the open file, or of the pipe, into j->buf: READ_OK with *got bytes (0
+// at the end), READ_WAIT when the pipe has nothing yet, or READ_ERROR with *why set (the file is
+// closed then).
+static read_t read_some(shell_t *sh, sums_job_t *j, size_t *got, const char **why) {
+    *got = 0;
+    if (j->from_pipe) {
+        int n = shell_read_in(sh, j->buf, sizeof(j->buf));
+        if (n == SHELL_IN_END)
+            return READ_OK;
+        if (n < 0) {                        // SHELL_IN_FAILED
+            *why = "input failed";
             close_file(j);
-            return HASH_ERROR;
+            return READ_ERROR;
         }
+        if (n == 0)
+            return READ_WAIT;
+        *got = (size_t)n;
+        return READ_OK;
+    }
+    UINT br;
+    FRESULT fr = f_read(&j->f, j->buf, sizeof(j->buf), &br);
+    if (fr != FR_OK) {
+        *why = files_error(fr);
+        close_file(j);
+        return READ_ERROR;
+    }
+    *got = br;
+    return READ_OK;
+}
+
+// Hash the open file (or the pipe) until it ends, the pipe has nothing more yet, or STEP_US has
+// passed since t0. On HASH_ERROR, *why says why and the file is closed.
+static hash_step_t hash_some(shell_t *sh, sums_job_t *j, uint64_t t0, const char **why) {
+    while (time_us_64() - t0 < STEP_US) {
+        size_t br;
+        read_t r = read_some(sh, j, &br, why);
+        if (r == READ_ERROR)
+            return HASH_ERROR;
+        if (r == READ_WAIT)
+            return HASH_MORE;               // come back next pass
         if (br == 0)
             return HASH_DONE;
         if (j->hw)
             sha256hw_update(j->buf, br);
-        else if (wc_HashUpdate(&j->hash, j->alg->type, j->buf, br) != 0) {
+        else if (wc_HashUpdate(&j->hash, j->alg->type, j->buf, (word32)br) != 0) {
             *why = "the hash failed";
             close_file(j);
             return HASH_ERROR;
@@ -217,16 +273,18 @@ static bool print_step(shell_t *sh, sums_job_t *j) {
     while (time_us_64() - t0 < STEP_US) {
         if (!j->open && !room_for(sh, OUT_ROOM))
             return true;                // for what the next name may say
-        if (!j->open && !print_next(sh, j))
-            return false;
+        if (!j->open && (j->from_pipe || !print_next(sh, j)))
+            return false;                   // the pipe is hashed once
         if (!room_for(sh, OUT_ROOM))
             return true;                // a read error closes the file and says a line at once
         const char *why = NULL;
-        hash_step_t r = hash_some(j, t0, &why);
+        hash_step_t r = hash_some(sh, j, t0, &why);
         if (r == HASH_MORE)
             return true;
         if (r == HASH_ERROR) {
             say(sh, j->alg->cmd, j->name, why);
+            if (j->from_pipe)
+                shell_job_failed(sh);       // no hash of a cut stream (binary-pipes.md §6)
             continue;
         }
         if (!room_for(sh, 2 * j->alg->size + 3 + sums_name_len(j->name)))
@@ -241,7 +299,7 @@ static bool print_step(shell_t *sh, sums_job_t *j) {
             snprintf(hex + 2 * i, 3, "%02x", digest[i]);
         bool escaped = sums_name_flags(j->name) & SUMS_NAME_ESCAPED;
         shell_printf(sh, "%s%s  ", escaped ? "\\" : "", hex);
-        put_name(sh, j->name);
+        put_name(sh, false, j->name);
         shell_write(sh, "\n", 1);
     }
     return true;
@@ -355,7 +413,7 @@ static bool check_step(shell_t *sh, sums_job_t *j) {
         if (!room_for(sh, OUT_ROOM))
             return true;                // a read error closes the file and says a line at once
         const char *why = NULL;
-        hash_step_t r = hash_some(j, t0, &why);
+        hash_step_t r = hash_some(sh, j, t0, &why);
         if (r == HASH_MORE)
             return true;
         if (r == HASH_ERROR) {
@@ -384,7 +442,7 @@ static bool sums_step(shell_t *sh, void *arg, bool cancel) {
     sums_job_t *j = arg;
     if (cancel) {
         if (j->check)
-            shell_printf(sh, "%s: stopped\n", j->alg->cmd);
+            shell_eprintf(sh, "%s: stopped\n", j->alg->cmd);
         return job_end(j);
     }
     bool more = j->check ? check_step(sh, j) : print_step(sh, j);
@@ -394,8 +452,8 @@ static bool sums_step(shell_t *sh, void *arg, bool cancel) {
 // --- the command ---------------------------------------------------------------------------------
 
 static void usage(shell_t *sh, const alg_t *alg) {
-    shell_printf(sh, "usage: %s <file>...\n       %s -c [--ignore-missing] <list>\n", alg->cmd,
-                 alg->cmd);
+    shell_eprintf(sh, "usage: %s <file>...\n       %s -c [--ignore-missing] <list>\n"
+                      "       <command> | %s\n", alg->cmd, alg->cmd, alg->cmd);
 }
 
 static void sums_command(shell_t *sh, int argc, char **argv) {
@@ -405,7 +463,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
             alg = &algs[i];
     bool check = false, ignore_missing = false;
     int first = 1;
-    for (; first < argc && argv[first][0] == '-'; first++) {
+    for (; first < argc && argv[first][0] == '-' && argv[first][1]; first++) {
         if (!strcmp(argv[first], "--")) {
             first++;
             break;
@@ -415,12 +473,34 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         } else if (!strcmp(argv[first], "--ignore-missing")) {
             ignore_missing = true;
         } else {
-            shell_printf(sh, "%s: unknown option %s\n", alg->cmd, argv[first]);
+            shell_eprintf(sh, "%s: unknown option %s\n", alg->cmd, argv[first]);
             usage(sh, alg);
             return;
         }
     }
     int count = argc - first;
+    // What is piped in: no file, or `-`, and a pipe coming in (never the keyboard).
+    bool from_pipe = !check && !ignore_missing && shell_input_piped(sh) &&
+                     (count == 0 || (count == 1 && !strcmp(argv[first], "-")));
+    if (from_pipe) {
+        sums_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+        const char *why = "out of memory";
+        if (j) {
+            j->alg = alg;
+            why = start_hash(j);
+        }
+        if (why) {
+            shell_eprintf(sh, "%s: %s\n", alg->cmd, why);
+            heap_release(HEAP_FILES, j);
+            shell_job_failed(sh);
+            return;
+        }
+        j->from_pipe = true;
+        j->name = "-";
+        files_hold();
+        shell_run_job(sh, sums_step, j);
+        return;
+    }
     bool ok = count >= 1 && (!check || count == 1) && (check || !ignore_missing);
     size_t bytes = 0;
     for (int i = first; ok && i < argc; i++) {
@@ -429,7 +509,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     }
     if (!ok) {
         if (ignore_missing && !check)
-            shell_printf(sh, "%s: --ignore-missing is for -c\n", alg->cmd);
+            shell_eprintf(sh, "%s: --ignore-missing is for -c\n", alg->cmd);
         usage(sh, alg);
         return;
     }
@@ -437,7 +517,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         return;
     sums_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j) + bytes);
     if (!j) {
-        shell_printf(sh, "%s: out of memory\n", alg->cmd);
+        shell_eprintf(sh, "%s: out of memory\n", alg->cmd);
         return;
     }
     j->alg = alg;
@@ -455,7 +535,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         char path[PATH_LEN];
         j->list_name = j->names;
         if (!path_resolve(sh->cwd, j->list_name, path, sizeof(path))) {
-            shell_printf(sh, "path too long\n");
+            shell_eprintf(sh, "path too long\n");
             heap_release(HEAP_FILES, j);
             return;
         }
@@ -477,8 +557,8 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
 }
 
 const shell_cmd_t sums_commands[] = {
-    {"sha1sum", NULL, sums_command, NULL, SHELL_PATH},
-    {"sha256sum", NULL, sums_command, NULL, SHELL_PATH},
-    {"sha512sum", NULL, sums_command, NULL, SHELL_PATH},
+    {"sha1sum", NULL, sums_command, NULL, SHELL_PATH | SHELL_STDIN},
+    {"sha256sum", NULL, sums_command, NULL, SHELL_PATH | SHELL_STDIN},
+    {"sha512sum", NULL, sums_command, NULL, SHELL_PATH | SHELL_STDIN},
     {0},
 };

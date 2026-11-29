@@ -372,7 +372,12 @@ static bool walk(shell_t *sh, add_job_t *j) {
         return fail(sh, j, "%s is issued by %s but names no URL to fetch it from%s: find that "
                     "root and run '" CMD " %s <url>'", cn_or(ci->subject_cn), cn_or(ci->issuer_cn),
                     ci->aia_skipped ? " that can be used" : "", j->host);
-    shell_printf(sh, "fetching %s from %s\n", cn_or(ci->issuer_cn), url);
+    // A <root-url> holds whatever the person found: the issuer of the highest certificate, or a
+    // root that issues a lower one (§4.2.1). Name only the URL; the "got" line says what came.
+    if (url == j->root_url)
+        shell_printf(sh, "fetching the certificate at %s\n", url);
+    else
+        shell_printf(sh, "fetching %s from %s\n", cn_or(ci->issuer_cn), url);
     if (!start_fetch(sh, j, url))
         return false;
     j->phase = P_FETCH;

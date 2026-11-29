@@ -73,6 +73,13 @@ DESCRIPTION
     and a path at the end of a line write the command's output to that file
     instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 
+    Some commands also read a pipe: after a '|' they take what the command
+    before writes, bytes and all ('cat f.bin | sha256sum', 'fetch <url> - |
+    sha256sum'); up to three commands in a line. Their messages and errors
+    go to the terminal, not down the pipe. When one fails, the one after it
+    is told (sha256sum then prints no hash), and a '>' or tee file of the
+    line says it is incomplete. 'man <command>' says which read a pipe.
+
     What reaches the terminal is text, whatever the command: controls, escape
     sequences, invalid UTF-8 and invisible or bidi characters show as '.'. A
     pipe or a '>' file gets the exact bytes. The line you type takes only
