@@ -1,7 +1,9 @@
 # Binary data through pipes: design note for #320
 
-Status (2026-11-29): proposed. Nothing is built. §9 lists the decisions for the user; until
-they are made, no implementation starts. Issue: #320. Builds on
+Status (2026-11-29): proposed. Nothing is built. Reviewer's first review is folded in (tar's
+start-time sniff, bigjob's owner, draining past a file stage, `>` and the `.part` rules, the
+32 KB ring cap, phase 0). §9 decisions 1 to 4 are decided (the user, 2026-11-29); 5 to 8 are
+open, and no implementation starts until they are made. Issue: #320. Builds on
 [shell-pipes.md](shell-pipes.md) (#182: filters on the producer's call stack, one job per
 shell), [shell-quoting.md](shell-quoting.md) (#199: `>`, `>>`, words) and
 [terminal-sink.md](terminal-sink.md) (#267: the dot filter sits only at `term_out()`).
@@ -111,9 +113,9 @@ bool shell_input_piped(const shell_t *sh);
 | Cost | B on the RP2350 |
 |---|---|
 | Stack | Unchanged from today. Each command's step is called by the line's step, from `poll_job()`, as it is now; nothing nests inside another command's write. The last command's output goes through the filters exactly as today. The line's step adds one small frame (~32 B). |
-| RAM | A ring per pair of commands: 4 KB each, on `HEAP_EDIT`. `fetch - \| gunzip \| tar x` has two: 8 KB. The consumers keep their 4 KB read buffers (they copy out of the ring), so B costs ~16 KB more than A on that line. If that matters later, a peek/take call lets a consumer decode straight from the ring and drop its own buffer. A ring after a producer that isn't a job (`dmesg`, `echo`) grows to take its whole output, up to 32 KB (`SHELL_PIPE_MAX`, as `\| more`'s capture), since such a producer writes everything before any consumer runs. |
+| RAM | A ring per pair of commands: 4 KB each, on `HEAP_EDIT`. `fetch - \| gunzip \| tar x` has two: 8 KB. The consumers keep their 4 KB read buffers (they copy out of the ring), so B costs ~16 KB more than A on that line. If that matters later, a peek/take call lets a consumer decode straight from the ring and drop its own buffer. A ring after a producer that isn't a job (`dmesg`, `echo`) grows to take its whole output, up to 32 KB (`SHELL_PIPE_MAX`, as `\| more`'s capture), since such a producer writes everything before any consumer runs. Past 32 KB it is not cut silently, as `more`'s capture is: that would be data loss for a binary consumer. The rest is dropped, the producer is said to have failed (`<command>: output over 32 KB for a pipe`), and the consumer gets `SHELL_IN_FAILED` (§6). `dmesg` is at most 4 KB, but `log history` or a Lua print loop can exceed 32 KB. |
 | Time | Bounded, as each job is today: every command does at most `STEP_US` of work a pass and waits when its output ring is full (`zcat`'s branch of `put_out()` already does this against the terminal). A gzip bomb only fills rings and makes many steps. |
-| Code churn | Small in the consumers: the one read call becomes a source that is either the file or `shell_read_in()`, and "nothing yet" returns from the step (about 30–50 lines each in gzip.c, tar.c and sums.c). The output side of gzip and tar gains a "to stdout" branch beside the `.part` (gzip.c's `zcat` branch is that branch already). The shell carries most of it: command stages in `pipe_open()`, the rings, the line's step, routing by stage, and the end and error rules of §6, about 300–400 lines in pipe.c and shell_core.c, with host tests in test_pipe.c and test_shell_line.c. |
+| Code churn | Small in the consumers. gzip.c and sums.c read their input in one place each (`advance()`, `hash_some()`; sums.c's other read is `-c`'s list, which stays files-only). It becomes a source that is either the file or `shell_read_in()`, and "nothing yet" returns from the step (about 30–50 lines each). tar.c reads in two places: `refill()`, and the command's start-time sniff of the first 4 KB for gzip and its heap check, which moves into the step with a pipe (see "Starting a line" below): about 60–80 lines. The output side of gzip and tar gains a "to stdout" branch beside the `.part` (gzip.c's `zcat` branch is that branch already). The shell carries most of it: command stages in `pipe_open()`, the rings, the line's step, routing by stage, and the end and error rules of §6, about 300–400 lines in pipe.c and shell_core.c, with host tests in test_pipe.c and test_shell_line.c. |
 
 ### Recommendation: B
 
@@ -148,12 +150,45 @@ All commands of a line start when the line runs, left to right, each with its us
 (paths, `-f`, the heap). If one refuses, the ones already started are cancelled silently and
 the line has done nothing.
 
-`bigjob` today admits one big job across all shells; a line with `fetch`, `gunzip` and `tar`
-would refuse its own second command. The rule becomes **one big line**: the first big command
-of a line takes the slot for the line, the others in the same line pass, and the slot is
-released when the line ends. Each command's heap check still runs at its own start, so later
-commands see what earlier ones took, and `HEAP_KEEP` (64 KB) stays free once for the line.
-Approximate peaks, from the figures in archives.md:
+One exception: **`tar t`/`tar x` can't know at start whether a piped archive is gzipped.**
+With a file, tar reads the first 4 KB in the command itself (tar.c, after `f_open()`), sets
+`j->gz` from the magic bytes, and checks `GZ_HEAP + HEAP_KEEP` before the job exists. With a
+pipe, the ring is empty when the line starts, because the producer hasn't run. So, with a pipe
+in:
+
+- at start, tar checks its worst case (its job plus `GZ_HEAP`, plus `HEAP_KEEP`) and refuses
+  then if it doesn't fit, so a line that can't fit fails before anything runs;
+- the sniff moves into the step, at the first bytes. If the heap has shrunk since (another
+  shell took some) and `gz_init()` fails or the check fails, that is a §6 failure in the middle
+  of the line: `tar: not enough memory ...`, the commands before it are cancelled, and nothing
+  is on the card, since tar hasn't created a file yet.
+
+The check at start is not a reservation: nothing is allocated for the gzip case until the bytes
+show it is one.
+
+**One big line.** `bigjob` today admits one big job across all shells, and it has no owner:
+`bigjob_try_begin(name)` takes the slot, and `bigjob_end()` frees it, whoever calls it. Each
+command calls `bigjob_end()` when its own job ends (fetch.c, gzip.c, tar.c, tar_create.c). In a
+line, that breaks two ways: `gunzip`'s `bigjob_try_begin()` would be refused by `fetch`'s slot
+in the same line, and when `fetch` finishes first, its `bigjob_end()` would free the slot while
+`gunzip` and `tar` still hold ~70 KB, admitting another shell's `fetch`.
+
+The API gains an owner and a count:
+
+```c
+// Start the job `name` for `owner` (the shell). NULL if it may run: the slot was free, or
+// `owner` holds it already (its count goes up). Else the name the slot's holder gave first.
+const char *bigjob_try_begin(const char *name, const void *owner);
+// One of `owner`'s jobs ended: the slot is freed when its count reaches 0.
+void bigjob_end(const void *owner);
+```
+
+Each command passes its shell, so the commands of one line share the slot, and it is released
+when the last of them ends. Every existing call site changes by one argument. A refused command
+reports the first command of the holding line (`busy: fetch is running in another shell`), and
+`BIGJOB_BUSY_FMT` stays true, since the same shell is never refused. Each command's heap check
+still runs at its own start, so later commands see what earlier ones took, and `HEAP_KEEP`
+(64 KB) stays free once for the line. Approximate peaks, from the figures in archives.md:
 
 | Line | Heap while running |
 |---|---|
@@ -193,7 +228,9 @@ Take `fetch https://.../x.tar.gz - | gunzip | tar x`, and a card that stalls for
 4 KB buffer for a card write.
 
 **`tee` and `>`.** They stay synchronous and add no back-pressure of their own: a card stall
-in `tee` stalls the command that writes into it, as today. Two small fixes ride along:
+in `tee` stalls the command that writes into it, as today. Two small fixes ride along. They
+don't depend on the rest, so they are their own small PR (phase 0, §7), board-tested apart from
+the plumbing:
 
 - `shell_write_space()` with a file at the end of the line and no terminal output (a `>` sink)
   returns a fixed 4 KB rather than the terminal's room. Today `cat big > f` over SSH slows down
@@ -201,7 +238,8 @@ in `tee` stalls the command that writes into it, as today. Two small fixes ride 
 - **The one-second sync (#222) is driven by writes.** When a stream stalls, for example the
   server pausing, the last second of written data stays unsynced until the next write, and
   `ls` keeps showing `being written`. The line's step gives each `tee`/`>` stage a tick each
-  pass, which calls `files_sync_if_due()` if anything was written since the last sync. A
+  pass (in phase 0, from `poll_job()`, while a pipeline with a file stage is pending), which
+  calls `files_sync_if_due()` if anything was written since the last sync. A
   stalled stream is then on the card within a second, as a flowing one is. The `.part` writers
   (`gunzip`, `tar x`, `fetch`) sync on their own writes as before; a stalled `.part` is deleted
   if the line fails, so it needs no tick.
@@ -268,7 +306,16 @@ command left running, every ring and stage freed) and no half-written file goes 
   the last command are closed without `end()`.
 - **A command ends cleanly**: the next one gets `SHELL_IN_END` after the last byte. A consumer
   that ends while its producer still runs (`... | head 3` is a filter, but `tar t` stops at the
-  archive's end marker) cancels the commands before it silently.
+  archive's end marker) cancels the commands before it silently, unless a `tee`/`>` stage
+  sits between them (next rule). A command cancelled this way prints nothing more: `fetch`'s
+  summary line with the SHA-256 doesn't appear.
+- **A file stage upstream of an early end drains the stream.** In
+  `fetch url - | tee x.tgz | tar x`, `tar x` stops at the archive's end marker, but the
+  record padding and the gzip trailer are still to come. Cancelling `fetch` there would leave
+  `x.tgz` cut but looking finished. So when a command ends early and a `tee`/`>` stage sits
+  before it in the line, the commands before the file stage keep running to their own end. The
+  ring behind the ended command discards what reaches it, and the file gets the whole stream.
+  `fetch` then ends normally and prints its summary. Ctrl-C still stops everything at once.
 - **Ctrl-C**: the line's job is cancelled. Each command's own cancel path runs, from the first
   to the last, so each deletes its `.part` and prints its usual `stopped; x removed` line. The
   filters close without `end()`; `^C` shows as today.
@@ -288,19 +335,35 @@ command left running, every ring and stage freed) and no half-written file goes 
 
 **Partial `>` and `tee` files.** These are written in place, not through a `.part`, so
 `ping x | tee log` stopped with Ctrl-C keeps its log, as on Unix. For a binary stream, a cut
-`dir.tar.gz` is a trap: it looks like a finished archive. Proposal: when a line ends by an
-error or Ctrl-C, each `tee`/`>` stage that wrote anything says so once, through
-`shell_eprintf()`:
+`dir.tar.gz` is a trap: it looks like a finished archive. Rule (decided, §9 decision 4):
+whenever a command before a `tee`/`>` stage was stopped before its own end, for any reason (an
+error, Ctrl-C, the session ending, a later filter such as `head` shutting the stream), each such
+stage that wrote anything says so once, through `shell_eprintf()`:
 
 ```
 dir.tar.gz: incomplete, 81920 bytes written (the line was stopped)
 ```
 
-The file stays (§9, decision 4).
+The file stays. With the draining rule above, an early clean end of a command *after* the file
+stage doesn't trigger it, because the file is complete.
+
+**`>` gives up the `.part` guarantees.** `>` opens its file with `FA_CREATE_ALWAYS` and writes
+in place. So `fetch <url> - > file` silently replaces an existing `file`, and a cut download
+leaves a partial one (reported as above). That gives up the rule `fetch <url> <file>` keeps
+(archives.md §3, §10, settled in the review of #266): the body goes to a `.part`, and nothing
+existing is replaced without `-f`. This is Unix `>` behaviour, and it is stated here on purpose:
+the `fetch` man page steers people who want the guarantees to `fetch <url> <file>`, and `-` is
+for feeding another command (§9, decision 7).
 
 ## 7. Phases (question 3)
 
 Each phase is one PR, host tested, then run on dev-1 in a slot. Phase 1 stands on its own.
+
+### Phase 0: the file sink's space and the sync tick
+
+- §3's two fixes: `shell_write_space()` with a `>` sink, and the sync tick for `tee`/`>`.
+  Independent of the rest; tested on the board on their own (`cat big > f` over a slow SSH
+  client; `ls` showing a date within a second while a `tee` stream stalls).
 
 ### Phase 1: the plumbing, `sha*sum` of a pipe and `fetch <url> -`
 
@@ -309,7 +372,7 @@ Each phase is one PR, host tested, then run on dev-1 in a slot. Phase 1 stands o
 - shell_core.c: the line's step; routing of `write_out()` and `shell_write_space()` by the
   running stage; §6's propagation; Ctrl-C and `shell_end()` over all commands; the pager steps
   the line's job (`shell_pipe_feed()`); the file-sink space and sync tick of §3.
-- bigjob.c: one big line (§2).
+- bigjob.c: one big line, with the owner and count of §2; every call site passes its shell.
 - sums.c: no file, or `-`, with a pipe in reads stdin and prints `<hex>  -`. `-c` stays
   files-only.
 - fetch.c: `-` as the file writes the body to stdout, paced as in §3; messages to
@@ -362,7 +425,8 @@ ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.
 
 ## 9. Decisions for the user
 
-1. **How a command reads a pipe: option B, commands pull from a stdin (§2).**
+1. **Decided (the user, 2026-11-29): B.**
+   **How a command reads a pipe: option B, commands pull from a stdin (§2).**
    Recommendation: B. A (each command as a synchronous stage, like `grep`) costs the least RAM
    but does all of a consumer's work inside the producer's write: one 4 KB write into `gunzip`
    can mean 23 s of card writes and a watchdog reset, and gzip.c and tar.c would need a second,
@@ -373,14 +437,16 @@ ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.
    and the writer blocks when it is full. B is the same model with the line's step in
    place of the kernel's scheduler and `return` in place of blocking.
 
-2. **Messages from commands go to the terminal, not down the pipe (§5).**
+2. **Decided (the user, 2026-11-29): yes, `shell_eprintf()`.**
+   **Messages from commands go to the terminal, not down the pipe (§5).**
    Recommendation: yes, through a new `shell_eprintf()`, moved command by command, starting
    with the ones this work touches. Without it a binary pipe can't work: `fetch`'s redirect
    line would land inside the gzip stream.
    *POSIX:* every process has fd 2, stderr, which a pipe doesn't capture; `2>` redirects it.
    SOS would gain only the split, not `2>`.
 
-3. **A consumer told that its producer failed, rather than "end of input" (§6).**
+3. **Decided (the user, 2026-11-29): a distinct failure, `SHELL_IN_FAILED`.**
+   **A consumer told that its producer failed, rather than "end of input" (§6).**
    Recommendation: yes, `SHELL_IN_FAILED`: `sha256sum` prints no hash of a cut download, and
    `tar x` treats it as a read error. The alternative is the Unix behaviour below.
    *POSIX:* the reader of a pipe sees only end of file when the writer exits, whether it
@@ -388,7 +454,8 @@ ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.
    with `set -o pipefail` (in POSIX since the 2024 edition); `sha256sum` prints its hash either
    way.
 
-4. **Partial `>`/`tee` files after an error or Ctrl-C: keep them and say so (§6).**
+4. **Decided (the user, 2026-11-29): keep them and say so.**
+   **Partial `>`/`tee` files after an error or Ctrl-C: keep them and say so (§6).**
    Recommendation: keep the file and print `<file>: incomplete, N bytes written`. The other
    options are Unix's silence, or writing `>` through a `.part` installed only on success,
    which would lose the useful partial log of `ping | tee log` and can't work for `>>`.
@@ -414,7 +481,8 @@ ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.
    Recommendation: `fetch <url> -`. The alternative, the body to stdout whenever the output is
    piped and no file is named, would change what `fetch <url> | grep ...` does today (it filters
    fetch's messages while the body goes to the card) and make a missing file name silently mean
-   "stdout".
+   "stdout". Either way, `fetch <url> - > file` gives up `fetch`'s `.part` and no-replace rules
+   (§6): `>` replaces in place. The man page points to `fetch <url> <file>` for those.
    *POSIX:* utility syntax guideline 13: an operand `-` means stdin or stdout. `wget -O -`
    follows it; `curl` writes to stdout by default and needs `-o` for a file.
 
