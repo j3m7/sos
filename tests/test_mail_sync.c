@@ -29,6 +29,11 @@ static fsck_disk_t *disk;
 static mail_sync_t *y;
 static unsigned cap = 500;
 static uint32_t size_cap, bytes_cap;
+static uint64_t fake_us;
+static uint64_t tick_clock(void) {
+    return fake_us += 1000;                             // a millisecond a reading
+}
+static bool with_clock;
 
 static const char *maildir = "/var/mail/work";
 static const char *state_file = "/var/mail/_state/work/INBOX.state";
@@ -55,6 +60,7 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     mail_sync_opts_t o = {
         .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
         .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
+        .clock_us = with_clock ? tick_clock : NULL,
     };
     CHECK(mail_sync_start(y, &sess, &o));
     mail_sync_result_t r = MAIL_SYNC_RUNNING;
@@ -360,6 +366,21 @@ TEST(two_folders_share_the_cap) {
     CHECK_EQ(mail_sync_bytes_left((uint64_t)MAIL_SYNC_BYTES_CAP * 3), 0);
 }
 
+TEST(timings_with_a_clock) {
+    fresh_card();
+    add(1, 0, "a");
+    add(2, 0, "b");
+    with_clock = true;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    const mail_sync_stats_t *st = mail_sync_stats(y);
+    CHECK(st->dl_us >= 2000 && st->write_us >= 2000);   // two downloads, each with a write
+    CHECK(st->saves >= 1 && st->save_us >= 1000);
+    CHECK(st->write_us < st->dl_us);
+    with_clock = false;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->dl_us == 0 && mail_sync_stats(y)->saves == 0);
+}
+
 int main(void) {
     RUN(a_first_sync_and_the_next);
     RUN(the_cap_keeps_the_newest);
@@ -371,6 +392,7 @@ int main(void) {
     RUN(a_lying_server);
     RUN(the_sync_cap_holds_inside_a_message);
     RUN(two_folders_share_the_cap);
+    RUN(timings_with_a_clock);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
