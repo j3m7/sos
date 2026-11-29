@@ -1141,6 +1141,15 @@ static void lua_stop(shell_t *sh) {
 
 void lua_command(shell_t *sh, int argc, char **argv) {
     const char *opt = argc > 1 ? argv[1] : NULL;
+    // After a '|' only a script that runs here reads the pipe (sos.stdin): -b, ps, stop and the
+    // prompt are refused before they do anything, so an aborted line leaves no side effect.
+    if (shell_input_piped(sh) &&
+        (!opt || !strcmp(opt, "-b") || !strcmp(opt, "ps") || !strcmp(opt, "stop"))) {
+        shell_eprintf(sh, "lua: %s doesn't read a pipe; use lua <file> or lua -e <code>\n",
+                      !opt ? "the prompt" : opt);
+        shell_job_failed(sh);
+        return;
+    }
     if (opt && (!strcmp(opt, "ps") || !strcmp(opt, "stop"))) {
         if (argc != 2)
             shell_eprintf(sh, "usage: lua %s\n", opt);

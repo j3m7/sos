@@ -54,8 +54,9 @@ DESCRIPTION
 
     If that command fails, read returns nil and 'input failed', and
     lines() raises it as an error. Without a pipe, or in the background,
-    there is nothing to read: read returns nil at once. The prompt ('lua'
-    alone) can't be in a pipeline.
+    there is nothing to read: read returns nil at once. After a '|', only
+    'lua <file>' and 'lua -e <code>' are accepted: the prompt ('lua'
+    alone), -b, ps and stop are refused before they do anything.
 
     Scripts have the base, string, table, math, utf8 and coroutine libraries,
     'require' (modules from /lib and the working directory, Lua source only),
