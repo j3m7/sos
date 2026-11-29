@@ -3,7 +3,7 @@
 Status (2026-11-29): agreed; nothing is built yet. Reviewer's reviews are folded in (tar's
 start-time sniff, bigjob's owner, draining past a file stage, `>` and the `.part` rules, the
 32 KB ring cap, phase 0). All of §9 is decided (the user, 2026-11-29), each as recommended;
-Lua reading pipes is #336. Phase 0 can start once this note merges. Issue: #320. Builds on
+Lua reading pipes is #336. Phase 0 (§3's two fixes) is built. Issue: #320. Builds on
 [shell-pipes.md](shell-pipes.md) (#182: filters on the producer's call stack, one job per
 shell), [shell-quoting.md](shell-quoting.md) (#199: `>`, `>>`, words) and
 [terminal-sink.md](terminal-sink.md) (#267: the dot filter sits only at `term_out()`).
