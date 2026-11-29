@@ -31,6 +31,11 @@ working directory:
   run afterwards.
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
+- **What reaches the terminal is text.** `cat`, and every other command, shows controls,
+  escape sequences, invalid UTF-8 and invisible or bidi characters as `.` on the terminal, so a
+  file can't retitle it, move the cursor or rewrite what is on screen. A pipe or a `>` file gets
+  the exact bytes: `cat a > b` copies, `cat f | grep x` matches the real bytes
+  ([design](design/terminal-sink.md)).
 - **A file being written is synced once a second.** `tee`, `> file`, `cp` and SFTP uploads sync
   the file they write at most once a second while it grows, so `ls` shows its size and a reset
   loses at most the last second; until the first sync `ls` shows `being written` in place of the
