@@ -1,0 +1,189 @@
+# Email phase 2: IMAP client, Maildir sync and accounts (design note)
+
+Status (2026-11-29): proposal for phase 2 of #374. Decisions P1-P6 (§8) are the user's; the
+recommendations are marked. Builds on docs/design/email.md (§9 Maildir on the card), phase 0's
+measurements (#342, #357) and phase 1's parser (`src/mail/`, #375, #379).
+
+Phase 2 makes the board read mail: it adds accounts, keeps a capped copy of each folder on the
+card in Maildir++, and lets you list and read it offline. MIME decoding is phase 3; sending is
+phase 4.
+
+## 1. What phase 0 and phase 1 settled
+
+- IMAP over implicit TLS works from the board (seven providers; Gmail needs GTS Root R4, #349).
+  A connection peaks at 17-28 KB of wolfSSL heap; free heap stayed above 338 KB.
+- FatFs directory operations cost time in proportion to the folder (1.1 ms per directory
+  sector on dev-1). At 500 messages a rename into `cur/` takes 182 ms and a flag rename 353 ms. A
+  rename in a ~24,000-message folder would pass the 8 s watchdog. So the copy is **capped per
+  folder**, and **flags don't live in file names**.
+- The parser hands everything on as raw server data: names, subjects and file names are
+  filtered for the terminal and checked with `path_name_check()` before use (imap.h).
+
+## 2. Accounts: where they are kept (P4)
+
+An account is a name (≤16 bytes, `[a-z0-9-]`), the IMAP host and port, the user name, the From
+address, the per-folder cap, and the app password (≤128 bytes, no NUL). Only the password is
+secret, but the host matters as much: whoever can change it can send the board, and its app
+password, to their own server. Account setup is console-only (D2). Two places were weighed
+(the user asked for the card to be considered as well as Config Store's TLV plan):
+
+| | **A. The sealed config record** (repeated TLV tag, #351) | **B. A file per account on the card, password sealed** |
+|---|---|---|
+| Where | `config_tlv_fields[]`, sealed with the config; settings in the same entry or a card file | `/mail/accounts/<name>`: settings in clear, password sealed (below) |
+| Room | 4 accounts at most, and only with host and user on the card: name + password fill 596 B of stage 3's 62 B spare; host and user too would not fit | No limit worth stating; one small file each |
+| Compatibility | A new tag in the record; carried by stage 2+ firmware, but every record change sits under #351's image floors and downgrade rules | Nothing in the config record changes |
+| Host swap | Settings on the card must then be console-only anyway | The password's seal covers the host, port and user name (below): a changed file doesn't open; and the directory is console-only |
+| `config reset` | Erases the passwords | The seal key depends on the owner secret, which `config reset` erases: the passwords can't be opened any more (the files are deleted at the next `mail` command) |
+| Card moved to another board | The accounts stay with the board | The passwords don't open there: other root secret, other owner secret |
+| Card absent | Passwords present, mail absent: nothing to do anyway | Accounts absent with the mail: `mail` says "no card" |
+| Plain (unencrypted) card | n/a | The password is still sealed by the board; the mail itself is readable by whoever holds the card (`mail add` warns) |
+| Code | TLV kind, encode/decode, validity, repair, worst case, helpers (Config Store's list) | A key purpose, a small sealed-field format, the protected path, file parsing |
+
+**Recommended: B, the card.** Email already depends on the card, so keeping its accounts there
+costs no availability; it leaves the config record and its compatibility rules alone, lifts the
+4-account cap, and with the seal below it is as safe as the record on every point above, plus
+one the record doesn't have: a tampered account file can't redirect the password.
+
+**The seal (B):**
+- **Key:** a new key provider purpose at the end of the enum, `KEYPROV_MAIL_SEAL_BASE` ("SOS v1
+  mail secret seal"), derived at boot before `keyprov_lock()` and kept in RAM, as `hostkey.c` and
+  `cardkey.c` do. The account key is HKDF of that base with the **owner secret**, made the way
+  `files/cardkey.c` makes the card's wrap key. So it needs the owner secret, which exists only
+  once a configuration has been saved (#372: phase 2a depends on it); `config reset` destroys it,
+  which makes every sealed password unopenable (the same erasure the config record gives); and it
+  differs on every board.
+- **Field:** the password sealed with AES-256-GCM through the existing sealer (`core/seal.c`).
+  Its associated data is the file format's version, the account name, host, port and user name:
+  change any of them in the file, or swap two accounts' secrets, and the password no longer
+  opens, so it can never be sent to a host it wasn't set for.
+- **Path:** `/mail/accounts/` joins `/certs` and `/var/log` in `path_is_protected()`: readable from
+  SSH and SFTP, changed only on the console. Everything else under `/mail` stays writable (syncing
+  from SSH writes there).
+- **File:** short `key=value` lines, the first `v=1` (the format's version: this file has its own,
+  #351's machinery doesn't cover it), then `host=`, `port=`, `user=`, `from=`, `cap=` and
+  `secret=<hex of the sealed password>`; parsed strictly. Written to `<name>.part`, synced, then
+  renamed over the old one, so a reset never leaves half a file. A file that doesn't parse or
+  doesn't open is reported by `mail accounts` and not used.
+
+**Commands** (`mail add <name>` on the console): asks for the host (filled in from the address's
+domain for the known providers), the user name, the From address and the app password (a hidden
+question); checks the login once before saving, and says where the password is kept ("sealed on
+the card for this board; `config reset` makes it unusable"), with a warning on a plain card that
+the mail itself won't be encrypted. `mail accounts` lists them (never the password; a line for one
+that doesn't open). `mail remove <name>` deletes the file, and asks whether to delete the
+account's mail too.
+
+## 3. The client
+
+A state machine over `tls_conn_t` (like `net/http.c`), one connection per command: connect,
+greeting, `CAPABILITY` (again after login when the code was cut), `AUTHENTICATE PLAIN` (SASL-IR),
+the work, `LOGOUT`. Commands are built with `imap_cmd_*` (synchronizing literals wait for `+`),
+and responses read with `imap_feed()`. A `TLS_USER` slot and the big-job slot (#320) are held while
+it runs. Ctrl-C closes the connection and keeps everything already stored. Every step is
+bounded: the 8 s watchdog never sees a blocking call. Heap: the parser (~4 KB), a 4 KB I/O buffer,
+the folder's state table (8 bytes a message: ≤16 KB at the 2000 maximum), plus the TLS connection.
+
+## 4. Maildir++ on the card
+
+```
+/mail/accounts/<name>                       settings and sealed password (console-only, §2)
+/mail/<name>/{tmp,new,cur}/                 INBOX
+/mail/<name>/.<folder>/{tmp,new,cur}/       other folders (Maildir++)
+/mail/<name>/.sos/<folder>.state            the sync state of each folder (§5)
+```
+
+- **Folder names:** the server's name decoded from modified UTF-7 (phase 1), the delimiter it
+  reports becomes `.`, and `.` inside a name, the bytes FAT refuses (`\ / : * ? " < > |`) and
+  controls become `%XX`. Each piece goes through `path_name_check()`, so a server name like `..`
+  or `../certs` can't leave `/mail/<name>`. A name that is too long for FAT, or that collides with
+  another in FAT's case-insensitive names (`Work`, `work`), isn't synced, and `mail folders`
+  says why.
+- **Message files:** written to `tmp/` while they download (synced once a second, as `fetch`
+  does), then moved to `cur/` (P2 says how their names show flags). Name:
+  `<uid>.<uidvalidity>.sos` plus the info part; the UID makes a file findable without
+  scanning.
+- **Size:** a message over the per-message cap (P5) is stored as its header only, marked in the
+  state. `mail read` says so; phase 3 fetches its text part on demand.
+
+## 5. Sync
+
+The state file per folder holds UIDVALIDITY, the highest UID seen, MODSEQ when the server has
+CONDSTORE, and one record per kept message: UID, flags, local flag changes still to send, size,
+stored or header-only. Records are fixed size and sorted by UID. A sync loads the folder's table
+(at most the cap), works on it, and writes it back through `.state.part` + rename, so a reset
+never leaves half a table.
+
+`mail sync [-a account] [folder]` (any shell; a job; INBOX by default, `-A` for all subscribed
+folders):
+
+1. `SELECT` (or `EXAMINE` with nothing to send) gives EXISTS, UIDVALIDITY and UIDNEXT. A changed
+   UIDVALIDITY empties the local copy: the old UIDs mean nothing any more.
+2. **Push first:** local flag changes go out as `UID STORE`, and deletes as `UID MOVE` to the
+   account's Trash (P3).
+3. **What to keep:** the newest `cap` messages. `UID FETCH <first>:* (UID FLAGS RFC822.SIZE)` with
+   `<first>` the sequence number `max(1, EXISTS - cap + 1)`. On a 24,000-message INBOX that asks
+   about 500 messages, never all of them. The answer gives the current flags (server wins over
+   local changes already pushed) and shows what was expunged. A kept message the server no
+   longer lists is deleted locally; one that fell below the cap is deleted locally too (P1 says
+   how many stay).
+4. **Download** each kept message not yet on the card, newest first: `UID FETCH <uid>
+   BODY.PEEK[]` (or `BODY.PEEK[HEADER]` over the size cap), streamed from `body()` into its
+   `tmp/` file, then moved into `cur/`, its record added. `PEEK`: syncing doesn't mark mail read.
+5. Stops cleanly at Ctrl-C, a full card (the file in `tmp/` is deleted), the per-sync byte cap,
+   or a dropped connection: the state written so far stays valid, and the next sync goes on.
+
+Cost at the default cap of 500 on dev-1: from phase 0's figures, about 0.25 s of card time a
+message for the first sync (~2 minutes for 500, plus the download), and only new messages after
+that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s.
+
+## 6. Reading
+
+- `mail list [-a account] [folder]`: from the card, no network. Newest first, numbered 1, 2, ...
+  (P6): number, flags (`N` new, `F` flagged, `A` answered), date in the local time zone, sender,
+  subject. Names and subjects as sent (RFC 2047 decoding is phase 3), filtered for the terminal.
+- `mail read <n>`: the message in the pager. Phase 2 shows the header fields, then the body as
+  stored (quoted-printable and base64 are phase 3). It marks the message `\Seen` locally, pushed
+  at the next sync.
+- `mail delete <n>`, `mail move <n> <folder>`, `mail flag <n> [un]seen|[un]flagged`: change the
+  local state, and the card file for delete and move. Sent at the next sync.
+- `mail folders [-a account]`: the server's folders (LIST, with SPECIAL-USE), which are synced
+  and why not, and the unread count from the last sync.
+
+## 7. Security (additions to email.md §6)
+
+- `/mail/accounts/` is console-only to change, and the app password is sealed for this board and
+  owner, bound to its host and user (§2).
+- Server names reach the card only through §4's mapping and `path_name_check()`; message files
+  are named by the board (UIDs), never by the server.
+- Everything shown (lists, headers, bodies) goes through the terminal filter: the pager's cell
+  rules, `term_out()` for shell output.
+- The client never follows a referral or a redirect to another host; the login happens only after
+  the certificate and host-name check.
+
+## 8. Decisions (the user's)
+
+- **P1 Cap:** the newest **500** messages per folder by default, settable per account up to
+  **2000** (recommended); or another default.
+- **P2 Flags in file names, for other Maildir readers:** (a) none, flags only in `.state`;
+  (b) **the flags at download time in the name, never renamed after; `.state` is the truth
+  (recommended)**: other readers see what was true when it arrived, and no rename costs time;
+  (c) renamed on every change: standard, but 353 ms a change at 500 messages.
+- **P3 Delete:** **move to the account's Trash (SPECIAL-USE `\Trash`), as Gmail and phones do
+  (recommended)**; or flag `\Deleted` and expunge.
+- **P4 Where accounts are kept:** **B, a file per account on the card in a console-only
+  `/mail/accounts/`, the password sealed with a key from the board's root and owner secrets and
+  bound to the host and user (recommended)**; or A, the sealed config record (4 accounts at most,
+  settings still on the card).
+- **P5 Size cap:** messages over **1 MB** are stored as their header only until phase 3 can fetch
+  their text part (recommended); or another size.
+- **P6 Numbering:** **1 = the newest in the folder, recomputed each time (recommended)**; or IMAP
+  UIDs (stable, but long numbers).
+
+## 9. Phases (each a PR with Reviewer's review and a dev-1 run)
+
+- **2a Accounts:** the key purpose and sealed field (or, with A, the TLV tag on #370 with
+  Config Store reviewing), `/mail/accounts/`, `mail add|accounts|remove`, and the client up to a
+  checked login.
+- **2b Folders:** `mail folders` (LIST, STATUS), the name mapping.
+- **2c Sync and reading:** state files, `mail sync`, `mail list`, `mail read`.
+- **2d Changes:** `mail delete|move|flag`, pushed at sync.
