@@ -48,10 +48,13 @@ as it stands
 (`mail_sync_save_now()`). `test_mail_sync` runs it end to end against a small IMAP server in the
 test on a FatFs card in RAM.
 
-If a folder's state is lost (deleted from SSH, or a card that lost it), the next sync downloads
-again and adopts the files already in `cur/` whose names match. A message whose flags changed on
-the server since its download now gets a new name, so its old file stays behind, orphaned: a
-duplicate, never a lost message. `mail list` reads the state, so it doesn't show orphans.
+Prune only removes records, and the state without them is saved before any download; the files
+go at the end, in a reconcile pass over `cur/` that deletes every file whose name is ours but
+no record's (pruned, an old UIDVALIDITY's, or a message downloaded again under other flags after
+a lost state). So a cut anywhere leaves at most a file too many, which the next complete sync
+deletes, never a record without its file. Names that aren't ours are left alone. A listing
+during which the server expunged messages or shrank EXISTS deletes nothing that time
+(`stats.unreliable`). Found by `fuzz_mail_sync` (#430).
 
 `state.c` is the per-folder state file (src/mail/state.h has the layout), parsed strictly since
 `/var/mail` is writable from any shell (`fuzz_mail_state`: what parses writes back the same).

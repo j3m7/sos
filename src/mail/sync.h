@@ -11,14 +11,20 @@
 //      parse is no state).
 //   2. EXAMINE gives EXISTS, UIDVALIDITY and UIDNEXT. A UIDVALIDITY other than the state's
 //      empties the local copy (its files and records): the old UIDs mean nothing any more.
-//   3. FETCH <from>:* (UID FLAGS RFC822.SIZE) for the newest `cap` messages. A kept message the
-//      server no longer lists among them is deleted here; the flags of the rest are updated.
+//   3. FETCH <from>:* (UID FLAGS RFC822.SIZE) for the newest `cap` messages. A record the server
+//      no longer lists among them is removed, the flags of the rest updated, and the state saved
+//      before anything else (its file goes in step 5). An EXPUNGE or a smaller EXISTS while
+//      the listing is out makes it untrustworthy: then nothing is removed this time.
 //   4. Each listed message not yet on the card is downloaded, newest first: UID FETCH <uid>
 //      BODY.PEEK[] (BODY.PEEK[HEADER] over the size cap) into tmp/, then moved into cur/ and
 //      its record added. The state is written every few messages and at the end, through
 //      files/stage.h, so a reset loses at most those downloads.
-//   5. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap or a dropped connection
-//      stop it cleanly: the state written so far stays valid, and the next sync goes on.
+//   5. Once everything is downloaded, a reconcile pass over cur/ deletes each file whose name is
+//      ours but no record's (pruned, an old UIDVALIDITY's, flags changed after a lost state).
+//      So a cut anywhere leaves at most a file too many, never a record without its file.
+//   6. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap or a dropped connection
+//      stop it cleanly: the state written so far stays valid, and the next sync goes on (the
+//      reconcile pass then waits for a sync that completes).
 //
 // Every step is bounded: one FatFs call or one session step at a time.
 
@@ -60,6 +66,8 @@ typedef struct {
     uint32_t downloaded, header_only, removed;
     uint64_t bytes;                 // message bytes written this sync
     bool reset;                     // UIDVALIDITY changed: the local copy was emptied
+    bool unreliable;                // the folder changed while being listed: nothing removed
+    uint32_t cleaned;               // files in cur/ no record named, deleted (reconcile pass)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time
     // Timings (with opts.clock_us): downloads from UID FETCH sent to the file in cur/, the card
     // writes inside them, and the state saves.

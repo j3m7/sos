@@ -776,6 +776,9 @@ static void sync_report(shell_t *sh, sync_work_t *w, const sync_target_t *t) {
     shell_printf(sh, "; %u kept of %u on the server", (unsigned)st->listed, (unsigned)st->exists);
     if (st->reset)
         shell_printf(sh, " (the server reset the folder: its copy here started again)");
+    if (st->unreliable)
+        shell_printf(sh, " (the server changed the folder while it was listed: nothing removed "
+                         "this time)");
     if (st->stopped)
         shell_printf(sh, " (%s)", st->stop_why ? st->stop_why : "stopped");
     shell_printf(sh, "\n");
