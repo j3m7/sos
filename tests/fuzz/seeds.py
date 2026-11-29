@@ -773,6 +773,31 @@ def sshd_auth():
           a_step(1, b"m" * 40, a_key(bytes(143))) + a_step(0x81, b"x", a_trusted(0)))
 
 
+# --- path: [cwd length][cwd] then the argument (fuzz_path.c LLVMFuzzerTestOneInput) ------------
+
+def path():
+    cases = {
+        "absolute": (b"/", b"/var/log/auth.log"),
+        "relative": (b"/var", b"log/../log/./auth.log"),
+        "up": (b"/tmp/a", b"../../certs/roots.pem"),
+        "dots": (b"/", b"/a/./b/../c/"),
+        "case": (b"/", b"/CERTS./x"),
+        "spaces": (b"/", b"/var /LOG. /d"),
+        "backslash": (b"/", b"\\var\\log\\a"),
+        "backslash-dots": (b"/", b"/var\\..\\x"),       # /x on FAT32, /var/x on exFAT
+        "backslash-into": (b"/", b"/x\\..\\certs\\y"),
+        "299-backslash-dotdot": (b"/", b"/var/log/..\\probe298"),   # #299 as found on dev-1
+        "drive": (b"/", b"0:/certs/z"),
+        "control": (b"/", b"/certs\x01e"),
+        "near": (b"/", b"/var/logs/x"),
+        "cwd-dots": (b"/var/./log/../tmp/", b"x"),
+        "long": (b"/" + b"d" * 120, b"e/" * 70),
+        "utf8": (b"/", "/caf\u00e9/\u017fertificates".encode()),
+    }
+    for name, (cwd, arg) in cases.items():
+        write("path", name, bytes([len(cwd)]) + cwd + arg)
+
+
 # fuzz_sftp: messages a logged-in client sends (tests/fuzz/ssh_replay.h
 # ssh_server_replay_logged_in): each a 16-bit length and the message. ssh_replay_check
 # --logged-in checks each seed gets as far as its name says (seed-sftp-*, seed-login-*).
@@ -925,5 +950,5 @@ def certchain():
 
 
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
-          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain):
+          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path):
     f()

@@ -796,6 +796,9 @@ sos_fuzz(tar ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/tar_write.c
 sos_fuzz(sftp_fs ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/files/files.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
+# The shell's paths: path_resolve() and path_is_protected() against how FatFs reads the result
+# on FAT32 and exFAT (tests/fuzz/fat_model.h).
+sos_fuzz(path ${SOS_ROOT}/src/files/path.c)
 if (TARGET wolfcrypt_host)
     # The host key's record from flash (a fake sealer: the target is the layout, not AES-GCM);
     # and sshd.c, included, behind stand-ins for pico-sshd's functions, lwIP and wolfSSH's

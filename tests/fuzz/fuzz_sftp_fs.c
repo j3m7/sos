@@ -9,11 +9,11 @@
 // Input: a list of operations (open, pread, pwrite, close, remove, rename, mkdir, rmdir), each a
 // byte and its arguments from the input, run against a card in memory behind FatFs's functions
 // (tests/stubs/ff.h), with the real src/files/files.c and path.c behind sftp_fs.c. Checked:
-//   - nothing that changes the card reaches FatFs with a protected path. The check here is
-//     written apart from src/files/path.c, from how FatFs itself reads a path (ff.c
-//     get_ldnumber, follow_path, create_name, with SOS's ffconf.h: 4 volumes, relative paths,
-//     long names): a drive prefix, '\' as '/', the end at a control character, "." and "..",
-//     trailing spaces and dots dropped, ASCII case folded;
+//   - nothing that changes the card reaches FatFs with a protected path, on a FAT32 card or an
+//     exFAT one. The check (tests/fuzz/fat_model.h) is written apart from src/files/path.c,
+//     from how FatFs itself reads a path: a drive prefix, '\' as '/', the end at a control
+//     character, "." and ".." (which differ between FAT32 and exFAT), trailing spaces and dots
+//     dropped, ASCII case folded. Paths arrive as wolfSSH passes them on (take_path());
 //   - every buffer stays in bounds (each is allocated at its exact size) and results are in
 //     range: a handle 0..7 or -1, no more bytes than asked for;
 //   - every handle the input leaves open closes, and then nothing holds the card (files_busy()).
@@ -31,85 +31,24 @@
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 
+#include "fat_model.h"
 #include "fuzz.h"
 
-// --- how FatFs reads a path -----------------------------------------------------------------------
+// --- how FatFs reads a path (fat_model.h) --------------------------------------------------------
 
-#define MAX_DEPTH 32
-#define NAME_MAX_ 64
-
-typedef struct {
-    unsigned n;
-    char name[MAX_DEPTH][NAME_MAX_];      // lower case, trailing spaces and dots dropped
-} fat_path_t;
-
-static bool sep(char c) {
-    return c == '/' || c == '\\';
-}
-
-// The volume-0 path FatFs would act on, or false where it would fail (another or no such
-// volume, an invalid name, too deep or long for this check: the card stand-in then refuses).
-static bool fat_path(const char *p, fat_path_t *out) {
-    out->n = 0;
-    // get_ldnumber(): a ':' before the end (a character < ' ') ends a drive number.
-    const char *t = p;
-    while ((unsigned char)*t >= ' ' && *t != ':')
-        t++;
-    if (*t == ':') {
-        if (t - p != 1 || p[0] < '0' || p[0] > '3')
-            return false;                 // FR_INVALID_DRIVE
-        if (p[0] != '0')
-            return false;                 // another volume: not the card
-        p = t + 1;
-    }
-    // follow_path(): the current directory is the root (SOS never calls f_chdir).
-    for (;;) {
-        while (sep(*p))
-            p++;
-        if ((unsigned char)*p < ' ')
-            return true;
-        char name[NAME_MAX_ * 4];
-        size_t n = 0;
-        while ((unsigned char)*p >= ' ' && !sep(*p)) {
-            if (strchr("*:<>|\"?\x7f", *p))
-                return false;             // FR_INVALID_NAME
-            if (n + 1 >= sizeof(name))
-                return false;
-            name[n++] = *p++;
-        }
-        if ((n == 1 && name[0] == '.') || (n == 2 && name[0] == '.' && name[1] == '.')) {
-            if (n == 2 && out->n)
-                out->n--;                 // ".." at the root stays at the root
-            continue;
-        }
-        while (n && (name[n - 1] == ' ' || name[n - 1] == '.'))
-            n--;
-        if (!n || n >= NAME_MAX_ || out->n >= MAX_DEPTH)
-            return false;
-        for (size_t i = 0; i < n; i++)
-            out->name[out->n][i] = (name[i] >= 'A' && name[i] <= 'Z') ? (char)(name[i] + 32) : name[i];
-        out->name[out->n][n] = '\0';
-        out->n++;
-    }
-}
-
-// /certs and below, /var/log and below, and /var itself.
-static void check_unprotected(const char *path) {
-    fat_path_t fp;
-    if (!fat_path(path, &fp) || !fp.n)
-        return;
-    if (!strcmp(fp.name[0], "certs") ||
-        (!strcmp(fp.name[0], "var") && (fp.n == 1 || !strcmp(fp.name[1], "log"))))
+// Nothing that changes the card may reach FatFs with a protected path, on FAT32 or exFAT.
+static void check_unprotected(const char *path, bool new_name) {
+    if (fat_path_protected(path, new_name))
         abort();                          // a client changed a protected path
 }
 
-static bool fat_same(const fat_path_t *a, const fat_path_t *b) {
-    if (a->n != b->n)
-        return false;
-    for (unsigned i = 0; i < a->n; i++)
-        if (strcmp(a->name[i], b->name[i]))
-            return false;
-    return true;
+// What the card stand-in files a path under: as FatFs reads it on the board's exFAT card. (After
+// wolfSSH, a "." or ".." the two kinds could differ on is left only where a control character
+// ends the path, "/a/..\x01b", and FatFs refuses that as the last name on both.)
+#define CARD_PATH 256
+
+static bool card_path(const char *path, bool new_name, char out[CARD_PATH]) {
+    return fat_path(path, FAT_EXFAT, new_name, out, CARD_PATH) && strcmp(out, "/");
 }
 
 // --- a card in memory, behind FatFs's functions ------------------------------------------------
@@ -119,7 +58,7 @@ static bool fat_same(const fat_path_t *a, const fat_path_t *b) {
 
 static struct {
     bool used;
-    fat_path_t path;
+    char path[CARD_PATH];
     uint8_t data[FILE_MAX];
     size_t len;
 } card[CARD_FILES];
@@ -131,9 +70,9 @@ uint64_t time_us_64(void) {
     return now;
 }
 
-static int card_find(const fat_path_t *p) {
+static int card_find(const char *p) {
     for (int i = 0; i < CARD_FILES; i++)
-        if (card[i].used && fat_same(&card[i].path, p))
+        if (card[i].used && !strcmp(card[i].path, p))
             return i;
     return -1;
 }
@@ -144,11 +83,11 @@ FSIZE_t test_f_size(const FIL *fp) {
 
 FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
     if (mode & (FA_WRITE | FA_CREATE_NEW | FA_CREATE_ALWAYS | FA_OPEN_ALWAYS))
-        check_unprotected(path);
-    fat_path_t p;
-    if (!fat_path(path, &p) || !p.n)
+        check_unprotected(path, false);
+    char p[CARD_PATH];
+    if (!card_path(path, false, p))
         return FR_INVALID_NAME;
-    int i = card_find(&p);
+    int i = card_find(p);
     if (i < 0) {
         if (!(mode & (FA_CREATE_ALWAYS | FA_OPEN_ALWAYS | FA_CREATE_NEW)))
             return FR_NO_FILE;
@@ -157,7 +96,7 @@ FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
         if (i == CARD_FILES)
             return FR_DENIED;
         card[i].used = true;
-        card[i].path = p;
+        strcpy(card[i].path, p);
         card[i].len = 0;
     } else if ((mode & FA_OPEN_APPEND) != FA_OPEN_APPEND && (mode & FA_CREATE_ALWAYS)) {
         card[i].len = 0;
@@ -211,11 +150,11 @@ FRESULT f_sync(FIL *fp) {
 }
 
 FRESULT f_unlink(const char *path) {
-    check_unprotected(path);
-    fat_path_t p;
-    if (!fat_path(path, &p))
+    check_unprotected(path, false);
+    char p[CARD_PATH];
+    if (!card_path(path, false, p))
         return FR_INVALID_NAME;
-    int i = card_find(&p);
+    int i = card_find(p);
     if (i < 0)
         return FR_NO_FILE;
     card[i].used = false;               // (an open handle keeps its slot number: harmless here)
@@ -223,22 +162,22 @@ FRESULT f_unlink(const char *path) {
 }
 
 FRESULT f_rename(const char *path_old, const char *path_new) {
-    check_unprotected(path_old);
-    check_unprotected(path_new);
-    fat_path_t from, to;
-    if (!fat_path(path_old, &from) || !fat_path(path_new, &to) || !to.n)
+    check_unprotected(path_old, false);
+    check_unprotected(path_new, true);
+    char from[CARD_PATH], to[CARD_PATH];
+    if (!card_path(path_old, false, from) || !card_path(path_new, true, to))
         return FR_INVALID_NAME;
-    int i = card_find(&from);
+    int i = card_find(from);
     if (i < 0)
         return FR_NO_FILE;
-    if (card_find(&to) >= 0)
+    if (card_find(to) >= 0)
         return FR_EXIST;
-    card[i].path = to;
+    strcpy(card[i].path, to);
     return FR_OK;
 }
 
 FRESULT f_mkdir(const char *path) {
-    check_unprotected(path);
+    check_unprotected(path, false);
     return FR_DENIED;                   // (directories aren't modelled)
 }
 
@@ -257,19 +196,67 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)
 
 // --- the operations -------------------------------------------------------------------------------
 
-// A path from the input: a length byte, then that many bytes, in a buffer of exactly that size
-// plus the NUL (so reading past the end is ASan's to see). The caller frees it.
+// What wolfSSH hands sftp_fs.c for a path a client sent: wolfsftp.c's GetAndCleanPath() puts
+// every path through wolfSSH_RealPath() (ssh.c) first, with the default path "/" (pico-sshd's
+// server.c). It splits on '/' and '\\', drops empty names and ".", takes ".." up (never above
+// "/") and joins what's left with '/'; a path that doesn't fit its buffer is refused. So no "."
+// or ".." name reaches sftp_fs.c (a raw "/var/log/../x" would mean /var/log/x on exFAT; that's
+// for the shell's paths, fuzz_path.c). Returns false where wolfSSH refuses the request.
+#define WOLFSSH_PATH 256                // GetAndCleanPath()'s buffers: WOLFSSH_MAX_FILENAME
+
+static bool wolfssh_realpath(const char *in, char *out, size_t n) {
+    size_t len = 1;
+    out[0] = '/';
+    out[1] = '\0';
+    while (*in) {
+        while (fat_sep(*in))
+            in++;
+        const char *seg = in;
+        while (*in && !fat_sep(*in))
+            in++;
+        size_t slen = (size_t)(in - seg);
+        if (slen == 0 || (slen == 1 && seg[0] == '.'))
+            continue;
+        if (slen == 2 && seg[0] == '.' && seg[1] == '.') {
+            char *prev = strrchr(out, '/');
+            if (prev == out)
+                prev++;                 // keep the root's '/'
+            *prev = '\0';
+            len = (size_t)(prev - out);
+            continue;
+        }
+        size_t sepn = len != 1 ? 1 : 0;
+        if (slen >= n || len + sepn >= n - slen)
+            return false;               // WS_INVALID_PATH_E
+        if (sepn)
+            out[len++] = '/';
+        memcpy(out + len, seg, slen);
+        len += slen;
+        out[len] = '\0';
+    }
+    return true;
+}
+
+// A path from the input: a length byte, then that many bytes (a NUL inside ends it earlier, as
+// on the wire), then as wolfSSH passes it on, in a buffer of exactly its size plus the NUL (so
+// reading past the end is ASan's to see). NULL where wolfSSH would refuse it; the caller frees
+// it.
 static char *take_path(const uint8_t **data, size_t *size) {
     size_t n = fuzz_byte(data, size) % 96;
     if (n > *size)
         n = *size;
-    char *p = malloc(n + 1);
-    if (!p)
-        abort();
-    memcpy(p, *data, n);
-    p[n] = '\0';                        // a NUL inside the input ends it earlier, as on the wire
+    char raw[96], clean[WOLFSSH_PATH];
+    memcpy(raw, *data, n);
+    raw[n] = '\0';
     *data += n;
     *size -= n;
+    if (!wolfssh_realpath(raw, clean, sizeof(clean)))
+        return NULL;
+    size_t len = strlen(clean);
+    char *p = malloc(len + 1);
+    if (!p)
+        abort();
+    memcpy(p, clean, len + 1);
     return p;
 }
 
@@ -320,7 +307,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         case 0: {
             int flags = fuzz_byte(&data, &size) | (fuzz_byte(&data, &size) & 0x80) << 1;
             char *p = take_path(&data, &size);
-            int fd = sftp_fs_open(p, flags);
+            int fd = p ? sftp_fs_open(p, flags) : -1;
             free(p);
             if (fd < -1 || fd > 7 || (fd >= 0 && opened[fd]))
                 abort();
@@ -365,14 +352,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         case 6:
         case 7: {
             char *p = take_path(&data, &size);
-            int r = (op & 7) == 4 ? sftp_fs_remove(p) : (op & 7) == 6 ? sftp_fs_mkdir(p) : sftp_fs_rmdir(p);
+            if (p) {
+                int r = (op & 7) == 4 ? sftp_fs_remove(p) : (op & 7) == 6 ? sftp_fs_mkdir(p)
+                                                                        : sftp_fs_rmdir(p);
+                (void)r;
+            }
             free(p);
-            (void)r;
             break;
         }
         case 5: {
             char *from = take_path(&data, &size), *to = take_path(&data, &size);
-            int r = sftp_fs_rename(from, to);
+            int r = from && to ? sftp_fs_rename(from, to) : -1;
             free(from);
             free(to);
             (void)r;
