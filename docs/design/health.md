@@ -425,7 +425,13 @@ firmware's options for every primitive tested (`tests/wolfcrypt_host/user_settin
 what still differs and why it can't matter: the RNG's seed source, the AES assembly, the
 non-crypto platform settings; it forces the 32-bit field code a 64-bit host would otherwise
 replace). With the old test code, that build fails exactly as the board did (error -173), and
-`test_selftest` checks that blinding is on and that the field code is the board's.
+`test_selftest` checked that blinding was on and that the field code was the board's.
+
+*Since #219* the firmware does X25519 and Ed25519 in wolfSSL's Thumb-2 assembly, which has no
+blinding (its ladder is constant time), and `config/user_settings.h` turns blinding off for
+every file (`NO_CURVE25519_BLINDING`), as it changes `curve25519_key`. The host's wolfCrypt does
+the same, and `test_selftest` now checks that blinding is off. The test still gives the key an
+RNG when blinding is on, so it works either way.
 
 *Boot subset and time.* The boot subset covers what making keys and sealing at boot rely on:
 the hashes and HMAC (the DRBG, HKDF, the password verifier), GCM with its refusal (sealing),

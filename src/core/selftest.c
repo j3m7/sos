@@ -18,9 +18,10 @@
 // peers check those).
 //
 // Every call is the one SOS (or wolfSSH) makes, with the same options: X25519 through the _ex
-// calls with EC25519_LITTLE_ENDIAN, as wolfSSH does, and with an RNG on the private key, which
-// wolfCrypt's Curve25519 blinding needs (it is on in every build with an RNG and the C code; on
-// the board, wolfSSH's keys get theirs from wc_curve25519_make_key).
+// calls with EC25519_LITTLE_ENDIAN, as wolfSSH does, and with an RNG on the private key when
+// wolfCrypt blinds Curve25519 (WOLFSSL_CURVE25519_BLINDING: the C code with an RNG; wolfSSH's
+// keys get theirs from wc_curve25519_make_key). The firmware's Thumb-2 assembly has no blinding
+// and config/user_settings.h turns it off (#219), so today the RNG goes unused.
 
 #include "core/selftest.h"
 

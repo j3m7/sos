@@ -332,6 +332,16 @@ extern time_t ssh_server_my_time(time_t *);
 #define HAVE_ED25519_MAKE_KEY
 #define WOLFSSL_ED25519_STREAMING_VERIFY
 
+/* The field arithmetic is wolfSSL's Thumb-2 assembly (thumb2-curve25519_c.c, WOLFSSL_ARMASM
+   on the files CMakeLists.txt lists; #219), not fe_operations.c's C code nor the small code.
+   wolfSSL blinds Curve25519 only in the C code (WOLFSSL_CURVE25519_BLINDING, which adds an RNG
+   to curve25519_key; the assembly's ladder is constant time and has no blinding). Every file
+   must agree on the key's layout, and settings.h would leave blinding on in the files without
+   WOLFSSL_ARMASM (selftest.c, wolfSSH, internal.c), so it is off for all of them here. With it
+   off, X25519 keys are made with Ed25519's base point multiplication
+   (WOLFSSL_CURVE25519_USE_ED25519, settings.h). */
+#define NO_CURVE25519_BLINDING
+
     /* Optionally use small math (less flash usage, but much slower) */
 #if 0
 #define CURVED25519_SMALL

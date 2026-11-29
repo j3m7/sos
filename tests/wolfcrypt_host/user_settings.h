@@ -13,10 +13,11 @@
 // Curve25519 blinding there, which needs an RNG on the key; this file had WC_NO_RNG, so the host
 // ran the unblinded path and passed.
 //
-// Blinding on the board depends on WOLFSSL_ARMASM staying per file (aes.c and the assembly only,
-// CMakeLists.txt): wolfSSL's settings.h leaves blinding off when WOLFSSL_ARMASM is global. If it
-// ever becomes global, the board stops blinding while this file still blinds, and both builds
-// keep passing: nothing would notice. Change this file with it.
+// Since #219 the board does X25519 and Ed25519 in wolfSSL's Thumb-2 assembly, which has no
+// blinding, and config/user_settings.h turns blinding off for every file
+// (NO_CURVE25519_BLINDING) so that all agree on curve25519_key. This file does the same, so the
+// host runs the unblinded calls the board makes; if the board's setting changes, change this
+// file with it (test_selftest checks it).
 //
 // What still differs from the firmware, and why it can't matter to the tests:
 // - WOLFCRYPT_ONLY, and no ASN.1 (asn.c), RSA, DH, ECC, ML-KEM, ChaCha, AES-SIV, CMAC, SHA-3:
@@ -24,15 +25,15 @@
 // - The RNG's seed: getrandom() here (WOLFSSL_GETRANDOM, as NO_FILESYSTEM rules out
 //   /dev/urandom), wc_pico_rng_gen_block (pico_rand) on the board. Only the seed source; the
 //   Hash-DRBG on top is the same.
-// - AES: the firmware builds aes.c with WOLFSSL_ARMASM (Thumb-2 assembly, CMakeLists.txt); the
-//   host has the C code. Same results by definition; the board's own `crypto` check covers the
-//   assembly.
+// - AES, X25519 and Ed25519: the firmware builds them with WOLFSSL_ARMASM (Thumb-2 assembly,
+//   CMakeLists.txt); the host has the C code. Same results by definition; the board's own
+//   `crypto` and `crypto-ssh` checks cover the assembly.
 // - SHA-256's tables in RAM on the board (FLASH_QUALIFIER): placement only.
 // - TARGET_EMBEDDED's platform settings (WOLFSSL_RPIPICO, WOLFSSL_USER_IO, NO_WRITEV...): not
 //   crypto.
 // - NO_CURVED25519_128BIT: on the host only. Without it a 64-bit host would pick the 128-bit
-//   field code (fe_x25519_128.h); the board has no 128-bit type and uses the 32-bit C code, which
-//   this forces here too.
+//   field code (fe_x25519_128.h); this keeps the 32-bit C code, the closest to the board's
+//   32-bit assembly.
 
 #define WOLFCRYPT_ONLY
 #define NO_FILESYSTEM
@@ -49,13 +50,14 @@
 #define WOLFSSL_SHA512
 #define WOLFSSL_SHA384
 #define HAVE_HKDF
-#define HAVE_HASHDRBG           // the RNG is on, as on the board: Curve25519 blinding follows
+#define HAVE_HASHDRBG           // the RNG is on, as on the board
 #define HAVE_CURVE25519
 #define HAVE_ED25519
 #define HAVE_ED25519_KEY_IMPORT
 #define HAVE_ED25519_KEY_EXPORT
 #define HAVE_ED25519_MAKE_KEY
 #define WOLFSSL_ED25519_STREAMING_VERIFY
+#define NO_CURVE25519_BLINDING  // as on the board: the Thumb-2 assembly has none
 #define NO_DES3
 #define NO_MD5
 #define NO_DSA

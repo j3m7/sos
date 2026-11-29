@@ -40,11 +40,12 @@ TEST(all_pass) {
     CHECK_EQ(heap_tag_used(HEAP_NET), 0);           // the contexts are given back
 }
 
-// The firmware has an RNG, so wolfCrypt blinds Curve25519, and so does this build: the X25519
-// test has to give the key an RNG, as the board's first run showed (#242).
+// The options that decide which calls the X25519 test must make are the firmware's (#242: the
+// firmware blinded and the host didn't). Since #219 the firmware's Thumb-2 assembly has no
+// blinding, and NO_CURVE25519_BLINDING keeps it off in every file; so here.
 TEST(same_curve25519_options_as_the_firmware) {
-#ifndef WOLFSSL_CURVE25519_BLINDING
-    CHECK(!"WOLFSSL_CURVE25519_BLINDING is off: not the firmware's Curve25519");
+#ifdef WOLFSSL_CURVE25519_BLINDING
+    CHECK(!"WOLFSSL_CURVE25519_BLINDING is on: not the firmware's Curve25519");
 #endif
 #ifdef CURVED25519_128BIT
     CHECK(!"the 128-bit field code: not the firmware's");
