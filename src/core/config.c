@@ -317,8 +317,8 @@ const char *config_slot_kind_name(config_slot_kind_t kind) {
 
 void config_defaults(sos_config_t *cfg) {
     memset(cfg, 0, sizeof(*cfg));
-    strcpy(cfg->hostname, "sos");
-    strcpy(cfg->ssh_user, "admin");
+    strcpy(cfg->hostname, CONFIG_DEFAULT_HOSTNAME);
+    strcpy(cfg->ssh_user, CONFIG_DEFAULT_SSH_USER);
 }
 
 int config_stored(const config_store_t *store) {
@@ -327,14 +327,39 @@ int config_stored(const config_store_t *store) {
     return s.newest < 0 ? CONFIG_STORED_NONE : s.kind[s.newest];
 }
 
-bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq) {
+// A field the record stores but setup and mkconfig refuse the value of (config_check_*): its
+// default instead, so the same configuration isn't refused when typed and accepted when loaded.
+// The rest of the record loads; dropping all of it would lose the Wi-Fi networks and the keys
+// over one field. Returns the CONFIG_REPAIRED_* bits of what it replaced.
+static unsigned repair_fields(sos_config_t *cfg) {
+    unsigned repaired = 0;
+    if (config_check_hostname(cfg->hostname)) {
+        memset(cfg->hostname, 0, sizeof(cfg->hostname));
+        strcpy(cfg->hostname, CONFIG_DEFAULT_HOSTNAME);
+        repaired |= CONFIG_REPAIRED_HOSTNAME;
+    }
+    if (config_check_user(cfg->ssh_user)) {
+        memset(cfg->ssh_user, 0, sizeof(cfg->ssh_user));
+        strcpy(cfg->ssh_user, CONFIG_DEFAULT_SSH_USER);
+        repaired |= CONFIG_REPAIRED_SSH_USER;
+    }
+    return repaired;
+}
+
+bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
+                          unsigned *repaired) {
     slots_t s;
     config_defaults(cfg);
+    if (repaired)
+        *repaired = 0;
     scan(store, &s);
     if (s.newest < 0 || slot_read(store, (unsigned)s.newest, NULL, cfg) == CONFIG_STORED_NONE) {
         config_defaults(cfg);
         return false;
     }
+    unsigned fixed = repair_fields(cfg);
+    if (repaired)
+        *repaired = fixed;
     // This byte was padding before it became rtc_offset. A value out of range can only be left
     // over from that, so it means "none" instead of making the whole record invalid.
     if (cfg->rtc_offset < CONFIG_RTC_OFFSET_MIN || cfg->rtc_offset > CONFIG_RTC_OFFSET_MAX)
@@ -349,6 +374,10 @@ bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq) 
     if (seq)
         *seq = s.hdr[s.newest].seq;
     return true;
+}
+
+bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq) {
+    return config_load_repaired(store, cfg, seq, NULL);
 }
 
 // Replace a slot with an invalid header (zeroes) and nothing else. True only if the slot then
