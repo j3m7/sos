@@ -297,6 +297,19 @@ Strings are stored without a terminator and must not contain NUL. Reading:
   network is dropped.
 - **A field of the wrong kind is dropped**: `SECRET` in a plain record, `PROVISION` in a sealed
   one. This replaces the `memset`s of the raw schemas (§4, option C).
+- **The console verifier comes whole or not at all**: iterations (13), salt (14) and verifier (15)
+  must be all absent, or all present with the iterations in range. Any other combination,
+  including one left by dropping a field of the wrong size, refuses the record (`INVALID`, or
+  `NEWER` for a newer schema). Repairing them one at a time would leave an unlocked console
+  (iterations dropped) or one locked for good (salt or verifier dropped). `config_save()`
+  refuses such a configuration too.
+- **A newer schema's record is taken exactly or not at all**: when its min_schema lets this
+  firmware load it, any of the failures above (a malformed list, which includes more keys or
+  networks than this firmware has room for) and any repair (a field longer than this firmware's,
+  a value outside its range) keeps it as `NEWER` instead. Loading it repaired would write the
+  change back under the newer schema, and refusing it would let a save overwrite it and roll
+  back to the older slot (Reviewer, #366). So newer firmware may grow a list or a field without
+  raising min_schema, and older firmware keeps that record.
 - **Unknown ids are carried** (D5) in `sos_config_t.carry` (1 KB), under the same flag rules, and
   written back after the known fields. A record whose unknown fields don't fit is kept as
   `NEWER` if its schema is newer, else refused.
@@ -306,8 +319,8 @@ fields in table order, then the carried ones. The header gets schema 11 and min_
 when fields are carried, the record's own newer schema and min_schema, so newer firmware finds
 its record as it left it. Schema 10 (stage 1's raw struct) still loads, and migrates to 11 with
 no change in memory (the step only changes the encoding). The longest possible payload
-(`config_tlv_worst_case()`, every list full, carry full) fits a sealed slot: a host test checks
-it.
+(`config_tlv_worst_case()`, every list full, carry full) fits a sealed slot: `CONFIG_TLV_WORST_CASE`
+is checked at compile time, and a host test keeps the two equal.
 
 ### Option D: key-value log across several sectors
 
