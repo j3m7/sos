@@ -1328,8 +1328,13 @@ TEST(x_from_a_failed_pipe_leaves_no_part) {
 TEST(x_from_a_pipe_usage_and_memory) {
     setup();
     in_piped = false;
+    failed_calls = 0;
     run("tar x");
     CHECK_HAS("tar: no archive: give f <archive>, or pipe one in\n");
+    CHECK(failed_calls >= 1);               // a usage error fails the command: a reader after
+    failed_calls = 0;                       // it is stopped, not fed an empty input
+    run("tar q");
+    CHECK_EQ(failed_calls, 1);
     CHECK_HAS("       <command> | tar t|x [-C <dir>] [-f]\n");
     run("tar c dir");
     CHECK_HAS("usage: tar tf <archive>\n");

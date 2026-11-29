@@ -634,6 +634,7 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
 // --- the command -------------------------------------------------------------------------------
 
 static void usage(shell_t *sh) {
+    shell_job_failed(sh);                   // nothing comes: a pipe after it isn't fed
     shell_eprintf(sh, "usage: tar tf <archive>\n"
                      "       tar xf <archive> [-C <dir>] [-f]\n"
                      "       tar cf <archive> [-C <dir>] [-f] <path>...\n"
