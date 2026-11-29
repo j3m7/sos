@@ -517,6 +517,6 @@ const shell_cmd_t gzip_commands[] = {
 
 void gzip_help(shell_t *sh) {
     shell_printf(sh, "gunzip [-c] [-k] [-f] <file>...  decompress x.gz to x (-k keeps x.gz)\n");
-    shell_printf(sh, "zcat <file>       print a gzip file decompressed (Ctrl-C stops)\n");
+    shell_printf(sh, "zcat <file>       print a gzip file decompressed (Ctrl-C stops); ... | zcat\n");
     shell_printf(sh, "gzip [-c] [-k] [-f] [-1..-9] <file>...  compress x to x.gz (-k keeps x)\n");
 }
