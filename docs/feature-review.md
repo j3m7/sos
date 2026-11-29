@@ -571,10 +571,13 @@ Keep one SSH session open beside the console.
    You should see: `The app password is sealed for this board and kept on the card.` and
    `App password:`. Press Ctrl-C.
    You should see: `mail add: cancelled`, and `mail accounts` as in step 16.
-19. Only if step 16 listed an account: `mail check <name>`.
+19. Only if step 16 listed an account: `mail check <name>`, then `mail folders <name>`.
    You should see: `mail: logging in to <server>:993 as <user>...`, then `mail: <name>: logged in
    to <server> as <user> and out again (<n> ms)`. A `login refused: ...` means the server turned
-   the app password down (revoked, or IMAP off for the account).
+   the app password down (revoked, or IMAP off for the account). For `mail folders`: a line
+   `<name> (<server>): <n> folder(s)`, then one line per folder with its messages and unseen
+   counts (INBOX first on most servers), special folders marked `(sent)`, `(trash)` and so on,
+   and `(holds only folders)` for a folder like Gmail's `[Gmail]`.
 
 Not covered: answering `yes` to `tls roots add`, and approving a bundle with `tls roots
 approve`. Both change the saved configuration; follow [docs/tls.md](tls.md#trusted-root-certificates)

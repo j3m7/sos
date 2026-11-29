@@ -4,8 +4,19 @@ Email on the board: reading, composing and sending mail over TLS, with copies ke
 in Maildir++ (docs/design/email.md; tracking issue #374). It is built in phases, under the `MAIL`
 build feature. So far the `mail` command manages accounts (`mail add|accounts|check|remove`, phase
 2a): it logs in over IMAP to check an account, and keeps it on the card with its password sealed.
-Folders, sync and reading come next. The folder-name code (`mutf7.c`) is host-only until then.
-What exists now:
+`mail folders` (phase 2b) lists an account's folders with their counts and says which can't be
+kept on the card. Sync and reading come next. What exists now:
+
+## `folder.c`: folder names on the card (pure C, host tested, fuzzed)
+
+`mail_folder_map()` turns a server's folder name (modified UTF-7, with its hierarchy delimiter)
+into a Maildir++ directory name: `INBOX` is the Maildir itself (""), other folders `.` + levels
+joined with `.`, with `%`, `.`, the bytes FAT refuses, controls and a space at either end of a
+level written as `%XX`, then `path_name_check()`. It knows nothing of where the Maildir is.
+`fuzz_mail_folder` checks that the mapping can be undone (so two server names never share a
+directory) and that a mapped name never holds a separator. `mail_folder_same()` says when FAT
+would take two mapped names for one (case: ASCII and common two-byte letters); `mail folders`
+leaves both out of a pair like that rather than mix them.
 
 ## `mail_cmd.c`, `store.c`: the command and the account files (board)
 
@@ -20,6 +31,13 @@ only) deletes the file. One mail session runs at a time on the board (a TLS conn
 `HEAP_MAIL`).
 
 ## `session.c`: one IMAP session (pure C, host tested, fuzzed)
+
+Once logged in, the caller runs its own commands: `mail_session_command()` gives an
+`imap_cmd_t` to add arguments to, `mail_session_send()` sends it (a synchronizing literal waits
+for the server's `+`; with LITERAL+ it goes at once), and the session is READY again with
+`mail_session_result()` when the command completes. Untagged data (LIST, STATUS, FETCH, ...)
+goes to the handler given with `mail_session_handler()`. A refusal before a literal drops the
+rest of the command; a `+` with nothing waiting fails the session.
 
 The greeting, `CAPABILITY` unless the greeting carried it, `AUTHENTICATE PLAIN` (one line with
 SASL-IR, else after the server's `+`), `CAPABILITY` again after login when the server's answer

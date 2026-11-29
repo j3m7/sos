@@ -115,6 +115,8 @@ static void on_status(void *ctx, const char *tag, imap_status_t st, const char *
             if (capa)
                 caps_from_code(s, args);
         }
+        if (s->work && s->work->status && (s->st == MAIL_S_READY || s->st == MAIL_S_BUSY))
+            s->work->status(s->work_ctx, tag, st, code, code_cut, text);
         return;                         // other untagged OK/NO/BAD: information only
     }
     if (!s->tag[0] || strcmp(tag, s->tag) != 0) {
@@ -139,10 +141,70 @@ static void on_capability(void *ctx, const char *cap) {
     s->caps |= cap_bit(cap, strlen(cap));
 }
 
+// Untagged data for the caller's work.
+#define WORK(s) ((s)->work && ((s)->st == MAIL_S_READY || (s)->st == MAIL_S_BUSY) ? (s)->work : NULL)
+
+static void on_number(void *ctx, uint32_t n, const char *what) {
+    mail_session_t *s = ctx;
+    if (WORK(s) && s->work->number)
+        s->work->number(s->work_ctx, n, what);
+}
+
+static void on_list(void *ctx, unsigned attrs, char delim, const char *name, size_t len, bool cut) {
+    mail_session_t *s = ctx;
+    if (WORK(s) && s->work->list)
+        s->work->list(s->work_ctx, attrs, delim, name, len, cut);
+}
+
+static void on_search(void *ctx, uint32_t n) {
+    mail_session_t *s = ctx;
+    if (WORK(s) && s->work->search)
+        s->work->search(s->work_ctx, n);
+}
+
+static void on_status_item(void *ctx, const char *mailbox, const char *item, uint64_t value) {
+    mail_session_t *s = ctx;
+    if (WORK(s) && s->work->status_item)
+        s->work->status_item(s->work_ctx, mailbox, item, value);
+}
+
+static void on_error(void *ctx, const char *what) {
+    mail_session_t *s = ctx;
+    if (WORK(s) && s->work->error)
+        s->work->error(s->work_ctx, what);
+}
+
+static void on_fetch(void *ctx, const imap_fetch_t *f) {
+    mail_session_t *s = ctx;
+    if (WORK(s) && s->work->fetch)
+        s->work->fetch(s->work_ctx, f);
+}
+
+static void on_part(void *ctx, uint32_t seq, const imap_part_t *part) {
+    mail_session_t *s = ctx;
+    if (WORK(s) && s->work->part)
+        s->work->part(s->work_ctx, seq, part);
+}
+
+static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t *data, size_t n,
+                    bool done) {
+    mail_session_t *s = ctx;
+    if (WORK(s) && s->work->body)
+        s->work->body(s->work_ctx, seq, section, data, n, done);
+}
+
 static const imap_handler_t handler = {
     .status = on_status,
     .cont = on_cont,
     .capability = on_capability,
+    .number = on_number,
+    .list = on_list,
+    .search = on_search,
+    .status_item = on_status_item,
+    .error = on_error,
+    .fetch = on_fetch,
+    .part = on_part,
+    .body = on_body,
 };
 
 // --- sending -------------------------------------------------------------------------------------
@@ -150,15 +212,34 @@ static const imap_handler_t handler = {
 // Queue a command with no arguments, or with one raw argument (ours: printable ASCII).
 // A server that answers before what we sent has all gone out (the transport took only part of
 // it): the stream would be garbled, and part of the credentials could be left in the buffer.
+// How far the output may go now: up to the next synchronizing literal's wait, else all of it.
+static size_t out_limit(const mail_session_t *s) {
+    return s->wait_idx < s->waits ? s->wait_at[s->wait_idx] : s->out_len;
+}
+
 static bool output_pending(mail_session_t *s) {
-    if (s->out_pos >= s->out_len)
+    if (s->out_pos >= out_limit(s))
         return false;
     fail(s, "the server answered before the command had been sent", NULL);
     return true;
 }
 
+// The output buffer is free for a new command (nothing queued, held or not).
+static bool out_free(mail_session_t *s) {
+    if (!s->out_len)
+        return true;
+    fail(s, "a command was queued over one not yet sent", NULL);
+    return false;
+}
+
+static void out_clear(mail_session_t *s) {
+    wipe(s->out, sizeof(s->out));
+    s->out_len = s->out_pos = 0;
+    s->waits = s->wait_idx = 0;
+}
+
 static bool send_cmd(mail_session_t *s, const char *name, const char *arg) {
-    if (output_pending(s))
+    if (output_pending(s) || !out_free(s))
         return false;
     imap_cmd_t c;
     char tag[IMAP_TAG_MAX + 1];
@@ -180,7 +261,7 @@ static bool send_cmd(mail_session_t *s, const char *name, const char *arg) {
 }
 
 static void queue_line(mail_session_t *s, const char *line, size_t n) {
-    if (output_pending(s))
+    if (output_pending(s) || !out_free(s))
         return;
     memcpy(s->out, line, n);
     memcpy(s->out + n, "\r\n", 2);
@@ -238,20 +319,19 @@ static void start_auth(mail_session_t *s) {
 
 // Write what is queued. Once it has all gone, the buffer is wiped (it may hold the credentials).
 static void flush(mail_session_t *s) {
-    while (s->out_pos < s->out_len) {
-        int w = s->io.write(s->io.ctx, s->out + s->out_pos, s->out_len - s->out_pos);
+    size_t limit = out_limit(s);
+    while (s->out_pos < limit) {
+        int w = s->io.write(s->io.ctx, s->out + s->out_pos, limit - s->out_pos);
         if (w < 0) {
             fail(s, "the connection failed while sending", NULL);
             return;
         }
         if (w == 0)
             return;
-        s->out_pos += (size_t)w > s->out_len - s->out_pos ? s->out_len - s->out_pos : (size_t)w;
+        s->out_pos += (size_t)w > limit - s->out_pos ? limit - s->out_pos : (size_t)w;
     }
-    if (s->out_len) {
-        wipe(s->out, sizeof(s->out));
-        s->out_len = s->out_pos = 0;
-    }
+    if (s->out_len && s->out_pos == s->out_len)
+        out_clear(s);
 }
 
 // --- the state machine ---------------------------------------------------------------------------
@@ -343,6 +423,21 @@ static void after_events(mail_session_t *s) {
         if (s->done || s->cont)
             fail(s, "the server sent an answer to nothing", NULL);
         return;
+    case MAIL_S_BUSY:
+        if (s->cont && !s->done) {
+            s->cont = false;
+            if (s->wait_idx < s->waits && s->out_pos == s->wait_at[s->wait_idx])
+                s->wait_idx++;          // the server takes the literal: send on
+            else
+                fail(s, "the server asked for more than the command has", NULL);
+            return;
+        }
+        if (s->done) {
+            out_clear(s);               // refused before a literal went: the rest isn't sent
+            s->done = false;
+            s->st = MAIL_S_READY;
+        }
+        return;
     case MAIL_S_DONE:
     case MAIL_S_FAILED:
         return;
@@ -391,6 +486,51 @@ void mail_session_logout(mail_session_t *s, uint32_t now_ms) {
     s->last_ms = now_ms;
     if (send_cmd(s, "LOGOUT", NULL))
         s->st = MAIL_S_LOGOUT;
+}
+
+void mail_session_handler(mail_session_t *s, const imap_handler_t *h, void *ctx) {
+    s->work = h;
+    s->work_ctx = ctx;
+}
+
+imap_cmd_t *mail_session_command(mail_session_t *s, const char *name) {
+    if (s->st != MAIL_S_READY || s->out_len)
+        return NULL;
+    snprintf(s->next_tag, sizeof(s->next_tag), "a%u", ++s->tagn);
+    imap_cmd_start(&s->cmd, (char *)s->out, sizeof(s->out),
+                   (s->caps & MAIL_CAP_LITERALPLUS) != 0, s->next_tag, name);
+    return &s->cmd;
+}
+
+bool mail_session_send(mail_session_t *s, uint32_t now_ms) {
+    if (s->st != MAIL_S_READY || !s->next_tag[0])
+        return false;
+    size_t n = imap_cmd_end(&s->cmd);
+    if (n == 0) {
+        fail(s, "a command couldn't be built (too long, or an argument that can't be sent)",
+             NULL);
+        return false;
+    }
+    s->out_len = n;
+    s->out_pos = 0;
+    s->waits = s->cmd.waits;
+    s->wait_idx = 0;
+    memcpy(s->wait_at, s->cmd.wait_at, sizeof(s->wait_at));
+    memcpy(s->tag, s->next_tag, sizeof(s->tag));
+    s->next_tag[0] = '\0';
+    s->done = s->cont = false;
+    s->last_ms = now_ms;
+    s->st = MAIL_S_BUSY;
+    flush(s);
+    return s->st != MAIL_S_FAILED;
+}
+
+imap_status_t mail_session_result(const mail_session_t *s) {
+    return s->done_st;
+}
+
+const char *mail_session_text(const mail_session_t *s) {
+    return s->text;
 }
 
 const char *mail_session_error(const mail_session_t *s) {

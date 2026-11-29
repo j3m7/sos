@@ -134,6 +134,10 @@ add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/sessio
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_session COMMAND test_mail_session)
+add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_folder COMMAND test_mail_folder)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -882,6 +886,8 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c)
+sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c
+    ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c

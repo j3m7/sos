@@ -6,6 +6,7 @@
 //   mail add <name>        console only: asks for the server, user, From and app password, logs
 //                          in to check them, then seals the password and saves the account
 //   mail check <name>      log in with the stored password and out again
+//   mail folders <name>    the account's folders (LIST, STATUS), and which can't be kept on the card
 //   mail remove <name>     console only: delete the account file (the mail on the card stays)
 
 #ifndef SOS_MAIL_CMD_H
