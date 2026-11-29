@@ -63,6 +63,7 @@ What this note fixes:
 │   ├── lua/
 │   │   ├── lib/             modules (package.path)
 │   │   └── autorun.lua
+│   ├── inbox/               files uploaded for a console install (man.bundle, zones.bundle)
 │   └── tmp/                 staging for /var/mail and /var/lua
 └── everything else          the user's own files
 ```
@@ -110,7 +111,8 @@ Three rules replace the list:
 | `/var` itself | renaming or removing `/var` | console only |
 | `/var/conf` and everything below | roots, mail accounts, `/var/conf/tmp` | console only |
 
-`/var/mail/**`, `/var/lua/**` and `/var/tmp` stay writable from any shell, SFTP and Lua.
+`/var/mail/**`, `/var/lua/**`, `/var/inbox` and `/var/tmp` stay writable from any shell, SFTP
+and Lua.
 `files_write_allowed()` keeps its meaning. `path_is_protected()` matches `sys` as the first
 component, `var` with no second component, and `var` + `conf`. The existing rules for `\`, `.`,
 `..`, case and trailing dots and spaces stay, and so do the fuzz model and `test_path_fatfs`.
@@ -136,8 +138,10 @@ be made to write something the caller chose:
   (`src/time/tzzone.c:32`).
 - **The logger** writes caller-influenced text (`logger <msg>`) into files whose names the
   caller doesn't choose. That's fine: it is log content, not a file the caller names.
-- **A `/sys` writer never takes a source the caller supplies** (a URL, a path, a card file).
-  Reviews check this for every new one.
+- **A `/sys` writer never takes a source the caller supplies** (a URL, a path, a card file) from
+  a non-console shell. Reviews check this for every new one. The console may supply one: the
+  host tools' offline route (§8) uses `man install --from <file>` and
+  `time zone install --from <file>`, which are console-only.
 
 Optional, not part of this work: the time zone bundle comes from `main`, a moving target.
 Pinning it to the firmware's commit, as `man install` does, or checking a hash would make the
@@ -169,13 +173,50 @@ staged file is moved, not copied.
 
 `<n>` is a short unique name, so FatFs's lack of rename-over-existing never bites inside `tmp`.
 
-**The sweep at mount** empties the three staging directories. First it finishes or undoes any
-replace that a `.dst` names:
-- target missing and `.new` present: finish step 4;
-- target missing and only `.old` present: put `.old` back.
+`.dst` is written only after `.new` is complete, so a `.dst` means its `.new` was whole when
+the commit began.
 
-A `.new` with no `.dst` was never complete, and is deleted. Today's leftovers beside files
-(`.part`, `.~new`, `zones.~old`, `roots.pem.old`) can't occur in the new trees.
+**Writers are serialized by the main loop.** Step 1 may span many passes (a download), but steps
+2-5 run in one call, with nothing yielding between them. Core 1 (Lua) writes the card only
+through core 0. So two replaces of the same target never interleave: each has its own `<n>`,
+and the second commit replaces the first's result (the last writer wins). No lock is needed. A
+store whose writers must not race at all keeps one job at a time, as `man install` and
+`time zone install` already do. The logs don't use this scheme: they append, and rotation
+renames to `.1`.
+
+**The sweep at mount** empties the three staging directories. First it settles each replace a
+`.dst` names, from what a cut can leave:
+
+| Left in `tmp` | Target | Cut after | The sweep |
+|---|---|---|---|
+| `.new` | (any) | during step 1 or 2 | delete `.new`; the target is untouched |
+| `.new` `.dst` | present | step 2 | the replace never started: delete `.new`, then `.dst`; keep the target |
+| `.new` `.dst` | missing | step 2, a new file | finish: step 4, then step 5 |
+| `.new` `.dst` `.old` | missing | step 3 | finish: step 4, then step 5 |
+| `.dst` `.old` | present | step 4 | step 5: delete `.old`, then `.dst` |
+| `.dst` | present | step 5, between the deletes | delete `.dst` |
+| `.dst` `.old` | missing | — (`.new` vanished: card damage, or a console user deleted it) | put `.old` back as the target, then delete `.dst` |
+| `.new` `.dst` `.old` | present | **during** step 3 or 4 (see below) | touch nothing; log it; leave it for `sd check fix` |
+
+The last row exists because FatFs's `f_rename` adds the new directory entry before it removes
+the old one (#357). A cut inside step 3 or step 4 can leave two entries for one file. For
+example, after a cut inside step 4, `.new` and the target share the same clusters. Deleting
+either would free clusters the other still uses. So when the target, `.old` and `.new` are all
+present, the sweep leaves them, logs `staging: <n> needs sd check fix`, and moves on. Phase 3's
+host test cuts power after each step, and inside each rename (on the fake disk), and checks each
+row.
+
+**The sweep trusts `.dst` only within its own tree.** The staging directories are protected, so
+only SOS (or a console user) writes a `.dst`. Even so, the sweep resolves the path inside it
+(`path_resolve()`) and acts only if it is:
+- absolute, with no `..` left after resolving;
+- inside the same protected tree as the staging directory (`/sys/tmp` → `/sys/…`,
+  `/var/conf/tmp` → `/var/conf/…`, `/var/tmp` → `/var/mail/…` or `/var/lua/…`);
+- not inside a staging directory.
+
+Anything else is logged (`staging: <n>: target outside its tree, ignored`) and left in place
+for a console user to look at. `/var/tmp` is SSH-writable, so a `.dst` there can be forged, but
+it can only move files within `/var/mail` and `/var/lua`, which SSH can change anyway.
 
 **Limits:**
 - This protects file contents, not FAT's directory consistency. `f_rename` adds the new entry
@@ -187,7 +228,7 @@ A `.new` with no `.dst` was never complete, and is deleted. Today's leftovers be
 ## 5. Creating the trees
 
 - **`sd format`** creates the skeleton: `/sys/{log,man,tz,tmp}`,
-  `/var/{conf/{tls,mail,tmp},mail,lua/lib,tmp}`. The `card` health check then doesn't warn about
+  `/var/{conf/{tls,mail,tmp},mail,lua/lib,inbox,tmp}`. The `card` health check then doesn't warn about
   a missing log directory during the seconds after a format.
 - **On an existing card,** each writer creates what it needs, as the logger creates `/var/log`
   today:
@@ -257,9 +298,19 @@ The PR that lands the move says so.
     second rebases.
 - `man install` and `time zone install` write `/sys` directly (§3.1).
 - **Tools:**
-  - `tools/man-install.sh` and `tools/tz-install.sh` copy over SFTP. `/sys` refuses SFTP, so
-    they need another way in: console-side commands, or `man install` / `time zone install` on
-    the board. To be settled in phase 2.
+  - **The host tools stay, through an inbox.** `tools/man-install.sh` and `tools/tz-install.sh`
+    serve boards without internet, or with a commit not yet pushed, so a route from the
+    development machine stays useful. `/sys` refuses SFTP, so the scripts change:
+    1. Upload the bundle over SFTP into `/var/inbox` (SSH-writable, made by the skeleton):
+       `man/pages.bundle` → `/var/inbox/man.bundle`, `tz/zones.bundle` →
+       `/var/inbox/zones.bundle`.
+    2. Print the console command to finish: `man install --from /var/inbox/man.bundle`, or
+       `time zone install --from /var/inbox/zones.bundle`.
+
+    The `--from` forms are console-only (§3.1). They check the file exactly as a download is
+    checked, install it through `/sys/tmp`, and delete the inbox file. `/var/inbox` gets a
+    line in §2's tree. Pages then always arrive as the bundle; `man-install.sh` no longer copies
+    single `.txt` files.
   - `tools/board/smoke.py`.
 - **Docs and man pages that name the paths:**
   - docs/files.md, docs/system.md (and its stale line 135: "nothing is stored under it yet"
@@ -301,7 +352,6 @@ own.
 - **Should `config reset` delete `/var/conf`?** For the user, later. Today it leaves files whose
   secrets no longer open.
 - **Pinning the time zone source** (§3.1): optional.
-- **How the host tools install into `/sys`** (§8): phase 2.
 - **Related, not part of this work:**
   - flash-store findings from the same catalog: #409 (plain device key left in the key sector),
     #410 (host key A/B), #411 (`config reset` across a power cut), #412 (build-time check of
