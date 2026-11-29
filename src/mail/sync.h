@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Syncing one folder to the card (docs/design/email-sync.md §5), phase 2c: read-only on the
+// server (EXAMINE; local changes are pushed from phase 2d on). Over a logged-in session
+// (mail/session.h) and FatFs, so the host tests run it against a scripted server on a RAM-disk
+// card; the paths come from the caller (core/cardpaths.h on the board).
+//
+//   1. The Maildir <maildir>/{tmp,new,cur} and the state's directory are made if missing; files
+//      left in tmp/ by a cut sync are deleted. The folder's state is read (a file that doesn't
+//      parse is no state).
+//   2. EXAMINE gives EXISTS, UIDVALIDITY and UIDNEXT. A UIDVALIDITY other than the state's
+//      empties the local copy (its files and records): the old UIDs mean nothing any more.
+//   3. FETCH <from>:* (UID FLAGS RFC822.SIZE) for the newest `cap` messages. A kept message the
+//      server no longer lists among them is deleted here; the flags of the rest are updated.
+//   4. Each listed message not yet on the card is downloaded, newest first: UID FETCH <uid>
+//      BODY.PEEK[] (BODY.PEEK[HEADER] over the size cap) into tmp/, then moved into cur/ and
+//      its record added. The state is written every few messages and at the end, through
+//      files/stage.h, so a reset loses at most those downloads.
+//   5. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap or a dropped connection
+//      stop it cleanly: the state written so far stays valid, and the next sync goes on.
+//
+// Every step is bounded: one FatFs call or one session step at a time.
+
+#ifndef SOS_MAIL_SYNC_H
+#define SOS_MAIL_SYNC_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ff.h"
+#include "mail/session.h"
+#include "mail/state.h"
+
+#define MAIL_SYNC_PATH_MAX   320
+#define MAIL_SIZE_CAP        (1u << 20)         // P5: larger messages are kept as their header
+#define MAIL_SYNC_BYTES_CAP  (50u << 20)        // P7: per sync
+#define MAIL_SYNC_SAVE_EVERY 10                 // downloads between state writes
+#define MAIL_SYNC_SLACK      (16u << 10)        // bytes a message may exceed its announced size
+
+typedef enum { MAIL_SYNC_RUNNING, MAIL_SYNC_DONE, MAIL_SYNC_FAILED } mail_sync_result_t;
+
+typedef struct {
+    const char *folder;             // the server's name (as LIST gave it)
+    size_t folder_len;
+    const char *maildir;            // where the folder's Maildir goes ("/var/mail/work/.Sent")
+    const char *state_file;         // its state ("/var/mail/_state/work/.Sent.state"), in a
+                                    // staged tree (files/stage.h)
+    unsigned cap;                   // messages kept (P1)
+    uint32_t size_cap;              // MAIL_SIZE_CAP unless a test says otherwise
+    uint32_t bytes_cap;             // what's left of the sync's MAIL_SYNC_BYTES_CAP
+                                    // (mail_sync_bytes_left()); 0: all of it
+    uint64_t (*clock_us)(void);     // for the timings in the stats; NULL: none kept
+} mail_sync_opts_t;
+
+typedef struct {
+    uint32_t exists;                // EXISTS on the server
+    uint32_t listed;                // messages among the newest `cap`
+    uint32_t downloaded, header_only, removed;
+    uint64_t bytes;                 // message bytes written this sync
+    bool reset;                     // UIDVALIDITY changed: the local copy was emptied
+    bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time
+    // Timings (with opts.clock_us): downloads from UID FETCH sent to the file in cur/, the card
+    // writes inside them, and the state saves.
+    uint64_t dl_us, write_us, save_us;
+    uint32_t saves;
+    const char *stop_why;           // why it stopped early (NULL if it finished)
+} mail_sync_stats_t;
+
+typedef struct mail_sync mail_sync_t;
+
+// What's left of the per-sync cap (P7: one `mail sync`, however many folders) after `used`
+// bytes: the bytes_cap for the next folder, or 0 when nothing is (don't start it).
+uint32_t mail_sync_bytes_left(uint64_t used);
+
+// Size of a mail_sync_t for `cap` messages (the caller allocates it, so the heap tag is its).
+size_t mail_sync_size(unsigned cap);
+
+// Start syncing over s (MAIL_S_READY). The options' strings must stay valid until the end. False
+// (with mail_sync_error()) if the options are invalid.
+bool mail_sync_start(mail_sync_t *y, mail_session_t *s, const mail_sync_opts_t *o);
+
+// Advance. RUNNING until DONE or FAILED; the session is READY again after DONE.
+mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms);
+
+// Stop at the next safe point (after the message being downloaded, its tmp file deleted): the
+// state is written and the result is DONE with stats.stopped.
+void mail_sync_stop(mail_sync_t *y);
+
+const mail_sync_stats_t *mail_sync_stats(const mail_sync_t *y);
+const char *mail_sync_error(const mail_sync_t *y);
+
+// Ctrl-C, when the job is dropped at once: the message being downloaded is dropped (its tmp
+// file deleted) and the state as it stands is written now. False if there was nothing valid to
+// write yet (before the folder was opened) or the write failed. Then call mail_sync_end().
+bool mail_sync_save_now(mail_sync_t *y);
+
+// Close any open file (after FAILED, or to drop a sync under way). Safe to call more than once.
+void mail_sync_end(mail_sync_t *y);
+
+#endif
