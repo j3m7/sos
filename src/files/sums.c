@@ -330,8 +330,8 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
         if (n == SUMS_NEXT_MORE) {
             size_t room;
             char *to = sums_lines_room(&j->lines, &room);
-            if (j->list_pipe) {
-                int got = shell_read_in(sh, to, room);
+            if (j->list_pipe) {             // room >= 1: after SUMS_NEXT_MORE the buffer is
+                int got = shell_read_in(sh, to, room);  // never full (a long line is skipped)
                 if (got == 0)
                     return NEXT_WAIT;
                 if (got < 0) {                  // the end, or SHELL_IN_FAILED: what came so far

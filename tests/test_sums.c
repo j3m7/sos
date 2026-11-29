@@ -547,6 +547,27 @@ TEST(check_reads_the_list_from_a_pipe) {
     in_piped = false;
 }
 
+// Long lines in a piped list: one of 600 characters is a bad line like any other, one past
+// SUMS_LINE_MAX is said and skipped; the list goes on after both (room never runs out).
+TEST(check_piped_list_with_long_lines) {
+    setup();
+    strcpy(sh.cwd, "/apps");
+    static char list[8000];
+    size_t n = 0;
+    memset(list + n, 'x', 600);
+    n += 600;
+    list[n++] = '\n';
+    memset(list + n, 'y', 5000);
+    n += 5000;
+    list[n++] = '\n';
+    n += (size_t)snprintf(list + n, sizeof(list) - n, ABC256 "  abc\n");
+    pipe_in(list, n, false);
+    run("sha256sum -c");
+    CHECK_OUT("line 2: too long\nabc: OK\n1 OK, 2 improperly formatted\n");
+    CHECK_EQ(failed_calls, 0);
+    in_piped = false;
+}
+
 // A list cut by a failed writer never reads as all verified.
 TEST(check_of_a_failed_piped_list_fails) {
     setup();
@@ -744,6 +765,7 @@ TEST_MAIN(
     RUN(check_says_each_result_and_sums_them_up);
     RUN(check_reads_the_list_from_a_pipe);
     RUN(check_of_a_failed_piped_list_fails);
+    RUN(check_piped_list_with_long_lines);
     RUN(check_names_are_relative_to_the_list);
     RUN(check_ignore_missing);
     RUN(check_with_no_usable_line);
