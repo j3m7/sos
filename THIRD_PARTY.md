@@ -100,7 +100,8 @@ same code path; it uses 4096, which avoids it).
 ### wolfSSH: issues found adding SFTP (FatFs)
 
 Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around them in
-`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c` without patching wolfSSH. Not reported yet.
+`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c` without patching wolfSSH. Not reported upstream
+unless an item says so.
 
 1. `wolfssh/port.h`, FatFs port: `WPREAD`/`WPWRITE` drop the offset argument
    (`ff_pread(fd,b,s)`), so reads and writes happen wherever the file position is: resumed or
@@ -142,9 +143,20 @@ Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around th
 
    When `server.c` treated `WS_WANT_WRITE` alone as "stuck sending", the download path made
    8 MB SFTP downloads on dev-1 about a quarter slower. Checking `wolfSSH_OutputPending()` and
-   TCP room as well removed the slowdown (#334); keep those checks until wolfSSH is fixed. A
-   report with the reproducer and a tested two-part fix is drafted, waiting for the user's
-   decision to post it.
+   TCP room as well removed the slowdown (#334); keep those checks until wolfSSH is fixed.
+   Reported upstream as wolfSSL/wolfssh#1401.
+9. An SFTP request with an empty path (a zero-length string) makes the server call `memcpy()`
+   with a NULL source: `GetStringRef()` returns NULL for an empty string, and both
+   `GetAndCleanPath()` (RMDIR, MKDIR, REMOVE, OPEN, OPENDIR, RENAME...) and REALPATH copy from
+   it. It's undefined behaviour, though nothing is copied. It still reproduces on master
+   (f0d0527c). SOS's fuzz build turns off UBSan's nonnull check for `wolfsftp.c` alone
+   (`tests/CMakeLists.txt`; found by `fuzz_sftp`, #296).
+
+   Upstream on a POSIX filesystem also resolves the empty path to the session's start directory,
+   so RMDIR `""` removes that directory when it is empty. On SOS the start path is `/`, and
+   FatFs won't unlink the root. RMDIR `""` and REMOVE `""` change nothing on the card, FAT32 or
+   exFAT (`tests/test_sftp_empty_path.c`; `test_wolfssh_host` checks that `""` resolves to `/`).
+   Reported upstream as wolfSSL/wolfssh#1400.
 
 ## Linked into the firmware (not copied)
 
