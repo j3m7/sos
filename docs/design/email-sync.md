@@ -30,8 +30,8 @@ password, to their own server. Account setup is console-only (D2). Two places we
 | | **A. The sealed config record** (repeated TLV tag, #351) | **B. A file per account on the card, password sealed** |
 |---|---|---|
 | Where | `config_tlv_fields[]`, sealed with the config; settings in the same entry or a card file | `/mail/.accounts/<name>`: settings in clear, password sealed (below) |
-| Room | 4 accounts at most, and only with host and user on the card: name + password fill 596 B of stage 3's 62 B spare; host and user too would not fit | No limit worth stating; one small file each |
-| Compatibility | A new tag in the record; carried by stage 2+ firmware, but every record change sits under #351's image floors and downgrade rules | Nothing in the config record changes |
+| Room | 4 accounts at most, with host and user on the card: 4 × (name + password) = 596 B brings stage 3's worst-case payload to 3970 of 4032 B (62 B left); with host and user too, 4 accounts would not fit | No limit worth stating; one small file each |
+| Compatibility | A new tag, no schema bump and no new image floor: stage 2+ firmware carries fields it doesn't know (sealed, up to 1 KB, written back). Bounded by the slot and carry[] sizes | Nothing in the config record changes |
 | Host swap | Settings on the card must then be console-only anyway | The password's seal covers the host, port and user name (below): a changed file doesn't open; and the directory is console-only |
 | `config reset` | Erases the passwords | The seal key depends on the owner secret, which `config reset` erases: the passwords can't be opened any more (the files are deleted at the next `mail` command) |
 | Card moved to another board | The accounts stay with the board | The passwords don't open there: other root secret, other owner secret |
@@ -46,13 +46,19 @@ costs no availability; it leaves the config record and its compatibility rules a
 one the record doesn't have: a tampered account file can't redirect the password.
 
 **The seal (B):**
-- **Key:** a new key provider purpose at the end of the enum, `KEYPROV_MAIL_SEAL_BASE` ("SOS v1
-  mail secret seal"), derived at boot before `keyprov_lock()` and kept in RAM, as `hostkey.c` and
-  `cardkey.c` do. The account key is HKDF of that base with the **owner secret**, made the way
-  `files/cardkey.c` makes the card's wrap key. So it needs the owner secret, which exists only
-  once a configuration has been saved (#372: phase 2a depends on it); `config reset` destroys it,
-  which makes every sealed password unopenable (the same erasure the config record gives); and it
-  differs on every board.
+- **Key:** a new key provider purpose, `KEYPROV_MAIL_SEAL_BASE` ("SOS v1 mail secret seal"), added
+  last before the `KEYPROV_PURPOSES` sentinel. Its label is part of the stored format and never
+  changes once anything is sealed under it. It is derived at boot before `keyprov_lock()` and kept
+  in RAM, as `hostkey.c` and `cardkey.c` do. The account key is
+  HKDF-SHA256(ikm = that base, salt = the **owner secret**, info = "SOS v1 mail account key"): the
+  same idea as the card's wrap key, but its own construction (not `sdcrypt_wrap_key()`), so the
+  two can never coincide (their bases already differ by purpose).
+- **The owner secret first:** sealing refuses while the owner secret isn't stored (after #372, as
+  `cardkey` does: "a stored owner secret is required"); otherwise a refused configuration save
+  could leave passwords sealed under a key that is gone at the next boot. `mail add` then says to
+  save the configuration first. Phase 2a depends on #372. `config reset` destroys the owner
+  secret, which makes every sealed password unopenable (the same erasure the config record gives),
+  and the key differs on every board.
 - **Field:** the password sealed with AES-256-GCM through the existing sealer (`core/seal.c`).
   Its associated data is the file format's version, the account name, host, port and user name:
   change any of them in the file, or swap two accounts' secrets, and the password no longer
@@ -63,8 +69,13 @@ one the record doesn't have: a tampered account file can't redirect the password
   from SSH writes there). The leading dot keeps it apart from the accounts' own directories:
   an account name (`[a-z0-9-]`) can never be `.accounts`.
 - **File:** short `key=value` lines, the first `v=1` (the format's version: this file has its own,
-  #351's machinery doesn't cover it), then `host=`, `port=`, `user=`, `from=`, `cap=` and
-  `secret=<hex of the sealed password>`; parsed strictly. Written to `<name>.part`, synced, then
+  #351's machinery doesn't cover it), then `host=`, `port=`, `user=`, `from=`, `cap=` and `secret=`;
+  parsed strictly. `secret=` is the hex of seal.c's blob: nonce (12 bytes, random per seal),
+  ciphertext, tag (16 bytes), so the parser checks its length before opening it.
+- **The bytes bound:** the associated data is exactly the stored lines
+  `v=1\nname=<name>\nhost=<host>\nport=<port>\nuser=<user>\n`, the bytes as written and parsed
+  (no case folding, no trimming; the port in the file's own digits), so nothing can differ between
+  what was bound and what is used ("IMAP.example.com", a trailing space, "0993"). Written to `<name>.part`, synced, then
   renamed over the old one, so a reset never leaves half a file. A file that doesn't parse or
   doesn't open is reported by `mail accounts` and not used.
 
