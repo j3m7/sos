@@ -110,6 +110,10 @@ add_executable(test_lineedit test_lineedit.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_lineedit PRIVATE ${SOS_ROOT}/src)
 add_test(NAME lineedit COMMAND test_lineedit)
+add_executable(test_lineedit_render test_lineedit_render.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_lineedit_render PRIVATE ${SOS_ROOT}/src)
+add_test(NAME lineedit_render COMMAND test_lineedit_render)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -819,6 +823,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
 sos_fuzz(lineedit ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
+sos_fuzz(lineedit_render ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
 sos_fuzz(tzrule ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(tzbundle ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/time/timeconv.c)
