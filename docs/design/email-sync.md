@@ -199,6 +199,65 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
 - `mail folders [-a account]`: the server's folders (LIST, with SPECIAL-USE), which are synced
   and why not, and the unread count from the last sync.
 
+## 6a. Changes made on the board (2d)
+
+What `mail read`, `mail flag`, `mail delete` and `mail move` change locally, how a sync pushes
+it, and the order that keeps a cut harmless. The reconcile pass of #436 is the crash recovery
+for local renames: a file renamed to other flags while its record still names the old flags is
+adopted (its flags taken into the record), so a rename never has to be saved first.
+
+**Commands** (any shell; no network; refused while a `mail sync` or other mail session runs, the
+board's one mail lock, so a sync never reads a state another command is changing):
+
+- `mail read <account> <n> [folder]`: as in 2c, and marks the message `\Seen` if it wasn't.
+- `mail flag <account> <n> [un]seen|[un]flagged [folder]`.
+- `mail delete <account> <n> [folder]`: P3, to Trash at the next sync.
+- `mail move <account> <n> <to-folder> [folder]`: to another folder at the next sync.
+
+**Locally, in this order:**
+
+- *Flags:* rename the file to its new flags (`<uid>.<uv>.sos;2,<new>`), then set the record's
+  `name_flags`, toggle the changed bits in `pending`, and save the state. A cut after the
+  rename leaves a file the record doesn't name; the next complete sync adopts it (#436). Its
+  `pending` bit is lost with the cut, so that flag isn't pushed: the server's flags win at the
+  next listing, and the file keeps the local name until then. Acceptable: a cut between two
+  card operations a few hundred ms apart.
+- *Delete:* mark the record `MAIL_REC_DELETE` and clear `MAIL_REC_STORED`, save the state, then
+  delete the file. A cut after the save leaves a file whose record isn't STORED: the reconcile
+  pass deletes a file whose record is DELETE or MOVE (a rule added in 2d). Never a STORED
+  record without its file. `mail list` doesn't show DELETE or MOVE records.
+- *Move:* the same as delete with `MAIL_REC_MOVE` and `move_to`. The message reaches the target
+  folder's Maildir when that folder syncs. Nothing is copied locally: the target's UID for it is
+  the server's to give.
+
+**The folder index for `move_to`:** a record has one byte for the target. Targets are kept in
+`<state dir>/<account>/folders`: one server folder name per line, in order of first use, at most
+255. A move appends its target if new (staged write) before the record is saved. Lines are never
+removed while a record points at them; a sync that finds no pending move rewrites the file
+empty.
+
+**At sync** (step 2, before the listing; `SELECT` instead of `EXAMINE` when the folder has
+anything pending):
+
+1. Flags: for each record with `pending` bits, `UID STORE <uid> +FLAGS (...)` or `-FLAGS (...)`
+   (one command per distinct change, UIDs in a set). On OK the bits are cleared and the flags
+   updated. A NO leaves them for the next sync and is reported.
+2. Deletes: `UID MOVE <uids> <Trash>`, Trash being the folder LIST marks `\Trash` (SPECIAL-USE),
+   else one named `Trash` or `[Gmail]/Trash`. With no MOVE capability:
+   `UID COPY` then `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE` (UIDPLUS). Without UIDPLUS,
+   the messages are flagged `\Deleted` and left for the server or another client to expunge:
+   a plain `EXPUNGE` would also remove what other clients flagged. With no Trash folder, deletes
+   stay pending and the sync says so. On success the records are removed.
+3. Moves: `UID MOVE <uids> <target>` per target, with the same fallbacks. A target that no
+   longer exists leaves the moves pending, reported.
+4. The `EXPUNGE` and `EXISTS` answers update EXISTS, then the listing (step 3 of §5) as in 2c.
+   The listing's unreliable-EXPUNGE rule of #436 counts only expunges that arrive during the
+   listing itself, not these.
+
+Pushes count toward nothing in P7 (no download), and each command is one round trip. A record
+whose UID the listing no longer shows is dropped, with its pending changes: the message went
+away on the server, and the server wins.
+
 ## 7. Security (additions to email.md §6)
 
 - `/var/conf/mail/` is console-only to change, and the app password is sealed for this board and
