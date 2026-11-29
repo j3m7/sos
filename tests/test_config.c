@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/config.h"
+#include "core/config_priv.h"
 #include "config_fixtures.h"
 #include "test.h"
 
@@ -102,36 +103,78 @@ static void set_length(unsigned slot, uint16_t length) {
     fix_crc(slot);
 }
 
-// Turn the format 3 record config_save() just wrote in `slot` (through `st`) into the legacy
-// record older firmware would have written: the first `length` bytes of the same configuration,
-// the same sequence number, sealed again (legacy associated data) if it was sealed, erased flash
-// after it. The configuration's bytes are kept as they are (nothing stripped), so a test can
-// put what a record shouldn't carry in one.
-static void to_legacy(const config_store_t *st, unsigned slot, uint16_t length) {
-    static sos_config_t c;
-    static uint8_t rec[CONFIG_SLOT_SIZE];
+// The configuration in the format 3 record config_save() just wrote in `slot` (through `st`),
+// decoded as it is stored: no range checks, no repairs.
+static void decode_saved(const config_store_t *st, unsigned slot, sos_config_t *c) {
+    static uint8_t plain[CONFIG_SLOT_SIZE];
     uint8_t *r = flash.slot[slot];
     CHECK(rd16(slot, 4) == 3);
     bool sealed = rd16(slot, 6) & 1;
     uint32_t stored = rd32(slot, 16);
-    if (sealed)
-        CHECK(st->sealer->open(st->sealer->ctx, r, F3_AAD, r + F3_HEADER, stored, (uint8_t *)&c));
+    const uint8_t *payload = r + F3_HEADER;
+    size_t len = stored;
+    if (sealed) {
+        CHECK(st->sealer->open(st->sealer->ctx, r, F3_AAD, r + F3_HEADER, stored, plain));
+        payload = plain;
+        len = stored - SEALER_OVERHEAD;
+    }
+    memset(c, 0, sizeof(*c));
+    unsigned repaired = 0;
+    if (rd16(slot, 12) == 10)
+        memcpy(c, payload, len);
     else
-        memcpy(&c, r + F3_HEADER, sizeof(c));
-    uint16_t version = sealed ? 2 : 1;
-    uint32_t magic = 0x43534f53u, seq = rd32(slot, 8);
+        CHECK_EQ(config_tlv_decode(payload, len, sealed, c, &repaired), CONFIG_TLV_OK);
+}
+
+// Write *c into `slot` as a raw record: legacy (format 1/2, `length` bytes) or format 3 schema
+// 10 (stage 1: length 2292), plain or sealed through st's sealer, with sequence number seq and
+// erased flash after it. The bytes are taken as they are (nothing stripped), so a test can put
+// what a record shouldn't carry in one.
+static void put_raw(const config_store_t *st, unsigned slot, const sos_config_t *c, bool legacy,
+                    uint16_t length, bool sealed, uint32_t seq) {
+    static uint8_t rec[CONFIG_SLOT_SIZE];
     memset(rec, 0xff, sizeof(rec));
+    uint32_t magic = 0x43534f53u;
     memcpy(rec, &magic, 4);
-    memcpy(rec + 4, &version, 2);
-    memcpy(rec + 6, &length, 2);
     memcpy(rec + 8, &seq, 4);
+    size_t hlen = legacy ? LEGACY_HEADER : F3_HEADER, aad = legacy ? 12 : F3_AAD;
+    if (legacy) {
+        uint16_t version = sealed ? 2 : 1;
+        memcpy(rec + 4, &version, 2);
+        memcpy(rec + 6, &length, 2);
+    } else {
+        uint16_t format = 3, flags = sealed ? 1 : 0, schema = 10;
+        uint32_t stored = (uint32_t)length + (sealed ? SEALER_OVERHEAD : 0);
+        memcpy(rec + 4, &format, 2);
+        memcpy(rec + 6, &flags, 2);
+        memcpy(rec + 12, &schema, 2);
+        memcpy(rec + 14, &schema, 2);
+        memcpy(rec + 16, &stored, 4);
+        memset(rec + 20, 0, 12);                // writer, saved_at
+    }
     if (sealed)
-        CHECK(st->sealer->seal(st->sealer->ctx, rec, 12, (const uint8_t *)&c, length,
-                               rec + LEGACY_HEADER));
+        CHECK(st->sealer->seal(st->sealer->ctx, rec, aad, (const uint8_t *)c, length, rec + hlen));
     else
-        memcpy(rec + LEGACY_HEADER, &c, length);
-    memcpy(r, rec, sizeof(rec));
+        memcpy(rec + hlen, c, length);
+    memcpy(flash.slot[slot], rec, sizeof(rec));
     fix_crc(slot);
+}
+
+// Turn the record config_save() just wrote in `slot` into the legacy record older firmware
+// would have written: the first `length` bytes of the same configuration, the same sequence
+// number, sealed again if it was sealed.
+static void to_legacy(const config_store_t *st, unsigned slot, uint16_t length) {
+    static sos_config_t c;
+    decode_saved(st, slot, &c);
+    put_raw(st, slot, &c, true, length, rd16(slot, 6) & 1, rd32(slot, 8));
+}
+
+// ... or into the record stage 1 firmware would have written: format 3, schema 10, the raw
+// struct. Its contents are checked as a whole (config_contents_valid), as legacy ones are.
+static void to_schema10(const config_store_t *st, unsigned slot) {
+    static sos_config_t c;
+    decode_saved(st, slot, &c);
+    put_raw(st, slot, &c, false, 2292, rd16(slot, 6) & 1, rd32(slot, 8));
 }
 
 // Payload length of records saved by the first release (before ntp_sync_hours existed).
@@ -356,7 +399,7 @@ TEST(corrupt_newest_record_falls_back) {
     CHECK(config_save(&store, &a));             // slot 0, seq 1
     strcpy(a.wifi_ssid, "newer");
     CHECK(config_save(&store, &a));             // slot 1, seq 2
-    flash.slot[1][200] ^= 0x01;                 // one flipped bit in the payload
+    flash.slot[1][F3_HEADER + 10] ^= 0x01;      // one flipped bit in the payload
     CHECK(config_load(&store, &b, &seq));
     CHECK(!strcmp(b.wifi_ssid, "older"));
     CHECK_EQ(seq, 1);
@@ -401,6 +444,7 @@ TEST(key_count_beyond_array_rejected) {
         CHECK(config_key_add(&a, &k) == NULL);
     }
     CHECK(config_save(&store, &a));
+    to_schema10(&store, 0);                     // the raw struct, where a count can be wrong
     size_t count_off = F3_HEADER + offsetof(sos_config_t, key_count);
     flash.slot[0][count_off] = CONFIG_MAX_KEYS + 1;
     size_t extra = F3_HEADER + offsetof(sos_config_t, keys) +
@@ -473,10 +517,10 @@ TEST(record_length_out_of_range_rejected) {
     blank_flash();
     sample(&a, "x");
     CHECK(config_save(&store, &a));
-    to_legacy(&store, 0, sizeof(sos_config_t));
+    to_legacy(&store, 0, CONFIG_RAW_LENGTH);
     set_length(0, V1_LENGTH - 1);               // shorter than any release wrote
     CHECK(!config_load(&store, &b, NULL));
-    set_length(0, sizeof(sos_config_t) + 2);    // longer than this firmware knows
+    set_length(0, CONFIG_RAW_LENGTH + 2);       // longer than this firmware knows
     CHECK(!config_load(&store, &b, NULL));
     set_length(0, V1_LENGTH + 2);               // between releases: would cut ntp_server off
     CHECK(!config_load(&store, &b, NULL));
@@ -484,7 +528,7 @@ TEST(record_length_out_of_range_rejected) {
     CHECK(!config_load(&store, &b, NULL));
     set_length(0, V3_LENGTH);                   // the third release's length
     CHECK(config_load(&store, &b, NULL));
-    set_length(0, sizeof(sos_config_t));
+    set_length(0, CONFIG_RAW_LENGTH);
     CHECK(config_load(&store, &b, NULL));
 }
 
@@ -1002,8 +1046,10 @@ TEST(sealed_record_layout) {
     CHECK_EQ(slot_seq(0), 1);
     CHECK_EQ(rd16(0, 12), CONFIG_SCHEMA);                   // schema
     CHECK_EQ(rd16(0, 14), CONFIG_SCHEMA);                   // min_schema
-    CHECK_EQ(rd32(0, 16), sizeof(sos_config_t) + SEALER_OVERHEAD);     // payload_len
-    for (size_t i = F3_HEADER + sizeof(sos_config_t) + SEALER_OVERHEAD; i < CONFIG_SLOT_SIZE; i++)
+    static uint8_t fields[CONFIG_SLOT_SIZE];
+    size_t len = config_tlv_encode(&a, true, fields, sizeof(fields));
+    CHECK_EQ(rd32(0, 16), len + SEALER_OVERHEAD);           // payload_len: the fields, sealed
+    for (size_t i = F3_HEADER + len + SEALER_OVERHEAD; i < CONFIG_SLOT_SIZE; i++)
         CHECK_EQ(flash.slot[0][i], 0xff);
     CHECK(!slot_contains(0, "HomeNet"));
     CHECK(!slot_contains(0, "correct horse"));
@@ -1031,7 +1077,7 @@ TEST(sealed_torn_write_keeps_previous_version) {
     sample(&a, "first");
     CHECK(config_save(&sealed_store, &a));
     strcpy(a.wifi_ssid, "second");
-    flash.tear_after = 700;
+    flash.tear_after = F3_HEADER + 40;          // inside the payload
     CHECK(!config_save(&sealed_store, &a));
     CHECK(config_load(&sealed_store, &b, NULL));
     CHECK(!strcmp(b.wifi_ssid, "first"));
@@ -1061,7 +1107,7 @@ TEST(changed_sealed_record_does_not_load) {
     CHECK(config_save(&sealed_store, &a));
     static uint8_t good[CONFIG_SLOT_SIZE];
     memcpy(good, flash.slot[0], sizeof(good));
-    size_t tag = F3_HEADER + SEALER_NONCE_LEN + sizeof(sos_config_t);
+    size_t tag = F3_HEADER + rd32(0, 16) - SEALER_TAG_LEN;
 
     flash.slot[0][F3_HEADER + SEALER_NONCE_LEN + 40] ^= 1;  // a ciphertext bit
     CHECK(!config_load(&sealed_store, &b, NULL));           // the CRC notices
@@ -1564,12 +1610,13 @@ TEST(verifier_round_trips_sealed_and_the_password_is_not_stored) {
     CHECK_MEM(b.console_salt, a.console_salt, sizeof(a.console_salt));
     CHECK_MEM(b.console_verifier, a.console_verifier, sizeof(a.console_verifier));
     CHECK_EQ(b.console_password[0], '\0');              // never stored sealed
-    // Not there under the seal either: opened by hand, the field is zero.
-    static sos_config_t by_hand;
-    CHECK(fake_open(&fake, flash.slot[0], F3_AAD, flash.slot[0] + F3_HEADER,
-                    sizeof(sos_config_t) + SEALER_OVERHEAD, (uint8_t *)&by_hand));
-    for (unsigned i = 0; i < sizeof(by_hand.console_password); i++)
-        CHECK_EQ(by_hand.console_password[i], 0);
+    // Not there under the seal either: opened by hand, the fields don't hold it.
+    static uint8_t by_hand[CONFIG_SLOT_SIZE];
+    uint32_t stored = rd32(0, 16);
+    CHECK(fake_open(&fake, flash.slot[0], F3_AAD, flash.slot[0] + F3_HEADER, stored, by_hand));
+    const char *pw = "open sesame 123";
+    for (size_t i = 0; i + strlen(pw) <= stored - SEALER_OVERHEAD; i++)
+        CHECK(memcmp(by_hand + i, pw, strlen(pw)) != 0);
 }
 
 TEST(plain_record_carries_the_password_but_never_a_verifier) {
@@ -1677,7 +1724,7 @@ TEST(temp_offset_setting) {
     sos_config_t a, b;
     CHECK_EQ(offsetof(sos_config_t, temp_offset), 1794);
     CHECK_EQ(offsetof(sos_config_t, wifi_extra), 1796);     // still where it was
-    CHECK_EQ(sizeof(sos_config_t), 2292);
+    CHECK_EQ(offsetof(sos_config_t, carry_schema), 2292);
     sealed_start();
     sample(&a, "HomeNet");
     CHECK_EQ(a.temp_offset, 0);
@@ -1716,7 +1763,7 @@ static void check_net(const sos_config_t *c, unsigned i, const char *ssid, const
 TEST(wifi_extra_is_appended) {
     CHECK_EQ(offsetof(sos_config_t, wifi_extra), 1796);
     CHECK_EQ(sizeof(config_wifi_net_t), 97);
-    CHECK_EQ(sizeof(sos_config_t), 2292);
+    CHECK_EQ(offsetof(sos_config_t, carry_schema), 2292);
 }
 
 TEST(wifi_list_add_remove_prefer) {
@@ -1844,7 +1891,7 @@ TEST(records_from_before_log_rotation_load_with_defaults) {
 TEST(records_from_before_time_zone_load_as_utc) {
     sos_config_t a, b;
     CHECK_EQ(offsetof(sos_config_t, tz_name), 2188);
-    CHECK_EQ(sizeof(sos_config_t), 2292);
+    CHECK_EQ(offsetof(sos_config_t, carry_schema), 2292);
     sealed_start();
     sample(&a, "HomeNet");
     CHECK_EQ(a.tz_name[0], 0);
@@ -1959,7 +2006,7 @@ TEST(slot_info_sealed_pair_and_damage) {
     CHECK_EQ(info[0].seq, 1);
     CHECK_EQ(info[1].seq, 2);
     CHECK_EQ(info[1].format, 3);
-    CHECK_EQ(info[1].length, sizeof(sos_config_t) + SEALER_OVERHEAD);    // stored bytes
+    CHECK_EQ(info[1].length, rd32(1, 16));          // the stored bytes
     CHECK_EQ(config_in_use(info), 1);
     // A flipped payload byte in the older slot: its CRC.
     flash.slot[0][100] ^= 1;
@@ -1995,6 +2042,7 @@ TEST(slot_info_out_of_bounds_contents) {
     blank_flash();
     sample(&a, "Net");
     CHECK(config_save(&store, &a));                 // plain, slot 0
+    to_schema10(&store, 0);
     flash.slot[0][F3_HEADER + offsetof(sos_config_t, key_count)] = CONFIG_MAX_KEYS + 1;
     fix_crc(0);
     CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_INVALID);
@@ -2082,6 +2130,7 @@ TEST(format3_bad_headers) {
     blank_flash();
     sample(&a, "Net");
     CHECK(config_save(&store, &a));
+    to_schema10(&store, 0);                     // a fixed payload length to get wrong
     static uint8_t good[CONFIG_SLOT_SIZE];
     memcpy(good, flash.slot[0], sizeof(good));
     struct { size_t at; uint16_t v; } bad16[] = {
@@ -2096,7 +2145,7 @@ TEST(format3_bad_headers) {
         fix_crc(0);
         CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_BAD_HEADER);
     }
-    uint32_t bad32[] = { sizeof(sos_config_t) - 1, sizeof(sos_config_t) + 1,
+    uint32_t bad32[] = { CONFIG_RAW_LENGTH - 1, CONFIG_RAW_LENGTH + 1,
                          CONFIG_SLOT_SIZE - F3_HEADER + 1, 0xffffffffu };
     for (size_t i = 0; i < sizeof(bad32) / sizeof(bad32[0]); i++) {
         memcpy(flash.slot[0], good, sizeof(good));
@@ -2180,14 +2229,23 @@ TEST(newer_record_is_kept_and_saves_go_elsewhere) {
     CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_EMPTY);
 }
 
-// A raw-struct reader keeps any newer schema, whatever its min_schema, and a newer record with
-// the same payload length is kept too.
-TEST(newer_schema_kept_whatever_min_schema) {
-    sos_config_t a;
+// A newer schema loads when its min_schema is at most this firmware's (stage 2, §3.3); above
+// it, the record is kept and not loaded.
+TEST(newer_schema_loads_by_min_schema) {
+    sos_config_t a, b;
     blank_flash();
     sample(&a, "x");
     CHECK(config_save(&store, &a));
+    static uint8_t saved[CONFIG_SLOT_SIZE];
+    memcpy(saved, flash.slot[0], sizeof(saved));
     make_newer(&store, 0, CONFIG_SCHEMA + 3, CONFIG_SCHEMA, 0);
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_PLAIN);
+    CHECK(config_load(&store, &b, NULL));
+    CHECK(!strcmp(b.wifi_ssid, "x"));
+    CHECK_EQ(b.carry_schema, CONFIG_SCHEMA + 3);
+    CHECK_EQ(b.carry_min_schema, CONFIG_SCHEMA);
+    memcpy(flash.slot[0], saved, sizeof(saved));
+    make_newer(&store, 0, CONFIG_SCHEMA + 3, CONFIG_SCHEMA + 1, 0);
     CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_NEWER);
 }
 
@@ -2275,7 +2333,7 @@ TEST(legacy_record_needs_upgrade) {
     CHECK(!config_needs_upgrade(&sealed_store));    // nothing saved
     CHECK(config_save(&sealed_store, &a));
     CHECK(!config_needs_upgrade(&sealed_store));
-    to_legacy(&sealed_store, 0, sizeof(sos_config_t));
+    to_legacy(&sealed_store, 0, CONFIG_RAW_LENGTH);
     CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_SEALED);
     CHECK(config_needs_upgrade(&sealed_store));
     CHECK(config_load(&sealed_store, &b, NULL));
@@ -2296,7 +2354,7 @@ TEST(legacy_beside_newer_is_not_resaved) {
     sealed_start();
     sample(&a, "legacy");
     CHECK(config_save(&sealed_store, &a));          // slot 0
-    to_legacy(&sealed_store, 0, sizeof(sos_config_t));
+    to_legacy(&sealed_store, 0, CONFIG_RAW_LENGTH);
     strcpy(a.wifi_ssid, "migrated");
     CHECK(config_save(&sealed_store, &a));          // slot 1: the later image's save
     make_newer(&sealed_store, 1, CONFIG_SCHEMA + 1, CONFIG_SCHEMA + 1, 16);
@@ -2309,7 +2367,7 @@ TEST(legacy_beside_newer_is_not_resaved) {
     blank_flash();
     sample(&a, "legacy");
     CHECK(config_save(&sealed_store, &a));
-    to_legacy(&sealed_store, 0, sizeof(sos_config_t));
+    to_legacy(&sealed_store, 0, CONFIG_RAW_LENGTH);
     CHECK(config_needs_upgrade(&sealed_store));
 }
 
@@ -2370,6 +2428,558 @@ TEST(legacy_blanked_slot_is_empty) {
     CHECK_EQ(kind_of(&store, 1), CONFIG_SLOT_EMPTY);
 }
 
+// --- schema 11: tag-length-value (docs/design/config-format.md §4.1, #351 stage 2) -------------
+
+// The tag table: ids unique and in 14 bits; every bytes field says whether it holds key
+// material, and every one that does may only be stored sealed (a secret field added without
+// CONFIG_TAG_SECRET would be written plain on open boards).
+TEST(tlv_table_rules) {
+    for (size_t i = 0; i < config_tlv_field_count; i++) {
+        const config_tlv_field_t *f = &config_tlv_fields[i];
+        CHECK(CONFIG_TAG_ID(f->tag) != 0);
+        CHECK(!((f->tag & CONFIG_TAG_SECRET) && (f->tag & CONFIG_TAG_PROVISION)));
+        for (size_t j = 0; j < i; j++)
+            CHECK(CONFIG_TAG_ID(config_tlv_fields[j].tag) != CONFIG_TAG_ID(f->tag));
+        // Every bytes field says whether it holds key material; a field of any kind that does
+        // (a future string secret such as a mail password, design §4) may only be sealed.
+        if (f->kind == CONFIG_TLV_BYTES)
+            CHECK(f->key_material == CONFIG_TLV_KM_NO || f->key_material == CONFIG_TLV_KM_YES);
+        CHECK(f->key_material <= CONFIG_TLV_KM_YES);
+        if (f->key_material == CONFIG_TLV_KM_YES)
+            CHECK(f->tag & CONFIG_TAG_SECRET);
+        CHECK(f->offset + f->size <= offsetof(sos_config_t, carry_schema));
+    }
+    // The fields the plain/sealed rules name (config.h) carry the right flags.
+    static const struct { size_t offset; uint16_t flag; } rules[] = {
+        {offsetof(sos_config_t, owner_secret), CONFIG_TAG_SECRET},
+        {offsetof(sos_config_t, console_iterations), CONFIG_TAG_SECRET},
+        {offsetof(sos_config_t, console_salt), CONFIG_TAG_SECRET},
+        {offsetof(sos_config_t, console_verifier), CONFIG_TAG_SECRET},
+        {offsetof(sos_config_t, console_password), CONFIG_TAG_PROVISION},
+    };
+    for (size_t r = 0; r < sizeof(rules) / sizeof(rules[0]); r++) {
+        bool found = false;
+        for (size_t i = 0; i < config_tlv_field_count; i++)
+            if (config_tlv_fields[i].offset == rules[r].offset) {
+                found = true;
+                CHECK(config_tlv_fields[i].tag & rules[r].flag);
+            }
+        CHECK(found);
+    }
+    // Every byte of the configuration belongs to a field in the table (padding aside): a new
+    // field without an entry would be silently dropped by every save.
+    // (key_count is the keys' count, not a field of its own; the padding the compiler adds
+    // between fields is the only other gap allowed: none today.)
+    static uint8_t covered[offsetof(sos_config_t, carry_schema)];
+    memset(covered, 0, sizeof(covered));
+    for (size_t i = 0; i < config_tlv_field_count; i++)
+        memset(covered + config_tlv_fields[i].offset, 1, config_tlv_fields[i].size);
+    covered[offsetof(sos_config_t, key_count)] = 1;
+    unsigned uncovered = 0;
+    for (size_t i = 0; i < sizeof(covered); i++)
+        if (!covered[i])
+            uncovered++;
+    CHECK_EQ(uncovered, 0);
+}
+
+// The longest payload fits a slot, sealed, with the header.
+TEST(tlv_worst_case_fits) {
+    CHECK(config_tlv_worst_case() <= CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD);
+    CHECK_EQ(config_tlv_worst_case(), CONFIG_TLV_WORST_CASE);  // the compile-time check's sum
+}
+
+// A configuration with every field at its longest and every list full.
+static void fill_everything(sos_config_t *c) {
+    config_defaults(c);
+    memset(c->wifi_ssid, 'S', CONFIG_SSID_MAX);
+    memset(c->wifi_password, 'p', CONFIG_PASSWORD_MAX);
+    memset(c->hostname, 0, sizeof(c->hostname));
+    memset(c->hostname, 'h', CONFIG_HOSTNAME_MAX);
+    memset(c->ssh_user, 0, sizeof(c->ssh_user));
+    memset(c->ssh_user, 'u', CONFIG_USER_MAX);
+    for (unsigned i = 0; i < CONFIG_MAX_KEYS; i++) {
+        c->keys[i].len = CONFIG_KEY_BLOB_MAX;
+        memset(c->keys[i].blob, (int)(0x10 + i), CONFIG_KEY_BLOB_MAX);
+        memset(c->keys[i].comment, (int)('a' + i), CONFIG_KEY_COMMENT_MAX);
+    }
+    c->key_count = CONFIG_MAX_KEYS;
+    c->ntp_sync_hours = CONFIG_NTP_SYNC_HOURS_MAX;
+    memset(c->ntp_server, 'n', CONFIG_NTP_SERVER_MAX);
+    memset(c->certs_hash, 0xc5, sizeof(c->certs_hash));
+    c->wifi_powersave = 1;
+    c->rtc_offset = CONFIG_RTC_OFFSET_MIN;
+    strcpy(c->wifi_country, "ES");
+    memset(c->owner_secret, 0x0e, sizeof(c->owner_secret));
+    c->console_iterations = CONFIG_CONSOLE_ITERATIONS_MAX;
+    memset(c->console_salt, 0x5a, sizeof(c->console_salt));
+    memset(c->console_verifier, 0x7e, sizeof(c->console_verifier));
+    memset(c->console_password, 'w', CONFIG_CONSOLE_PW_MAX);
+    c->glitch_detector = CONFIG_GLITCH_DETECTOR_MAX;
+    c->temp_offset = -CONFIG_TEMP_OFFSET_MAX;
+    for (unsigned i = 0; i < CONFIG_WIFI_EXTRA; i++) {
+        memset(c->wifi_extra[i].ssid, (int)('A' + i), CONFIG_SSID_MAX);
+        memset(c->wifi_extra[i].password, (int)('q' + i), CONFIG_PASSWORD_MAX);
+    }
+    c->log_rotate_days = CONFIG_LOG_ROTATE_DAYS_MAX;
+    c->log_rotate_minute = CONFIG_LOG_ROTATE_MINUTE_MAX;
+    memset(c->tz_name, 'z', CONFIG_TZ_NAME_MAX);
+    memset(c->tz_rule, 'r', CONFIG_TZ_RULE_MAX);
+}
+
+// Every field round-trips; a plain record leaves out the owner secret and the verifier, a
+// sealed one the console password (the rules config.h states, now the tags' flags).
+TEST(tlv_round_trip_everything) {
+    static sos_config_t a, b, want;
+    sealed_start();
+    fill_everything(&a);
+    CHECK(config_save(&sealed_store, &a));
+    CHECK(rd32(0, 16) <= config_tlv_worst_case() + SEALER_OVERHEAD);
+    CHECK(config_load(&sealed_store, &b, NULL));
+    want = a;
+    memset(want.console_password, 0, sizeof(want.console_password));
+    CHECK_MEM(&b, &want, sizeof(b));
+
+    blank_flash();
+    CHECK(config_save(&store, &a));
+    CHECK(config_load(&store, &b, NULL));
+    want = a;
+    config_strip_plain(&want);
+    CHECK_MEM(&b, &want, sizeof(b));
+    CHECK(!slot_contains(0, "\x0e\x0e\x0e\x0e"));   // the owner secret isn't in the record
+}
+
+// A format 3 record of `schema`/`min_schema` around a payload given as bytes, plain or sealed
+// (through st's sealer), sequence number seq.
+static void put_tlv(const config_store_t *st, unsigned slot, const uint8_t *payload, size_t len,
+                    uint16_t schema, uint16_t min_schema, uint32_t seq) {
+    static uint8_t rec[CONFIG_SLOT_SIZE];
+    bool sealed = st->sealer != NULL;
+    memset(rec, 0xff, sizeof(rec));
+    uint32_t magic = 0x43534f53u, stored = (uint32_t)len + (sealed ? SEALER_OVERHEAD : 0);
+    uint16_t format = 3, flags = sealed ? 1 : 0;
+    memcpy(rec, &magic, 4);
+    memcpy(rec + 4, &format, 2);
+    memcpy(rec + 6, &flags, 2);
+    memcpy(rec + 8, &seq, 4);
+    memcpy(rec + 12, &schema, 2);
+    memcpy(rec + 14, &min_schema, 2);
+    memcpy(rec + 16, &stored, 4);
+    memset(rec + 20, 0, 12);
+    if (sealed)
+        CHECK(st->sealer->seal(st->sealer->ctx, rec, F3_AAD, payload, len, rec + F3_HEADER));
+    else
+        memcpy(rec + F3_HEADER, payload, len);
+    memcpy(flash.slot[slot], rec, sizeof(rec));
+    fix_crc(slot);
+}
+
+// Payload builder for the tests below.
+typedef struct {
+    uint8_t b[CONFIG_SLOT_SIZE];
+    size_t n;
+} tlv_buf_t;
+
+static void tlv_add(tlv_buf_t *t, uint16_t tag, const void *v, size_t len) {
+    CHECK(t->n + 4 + len <= sizeof(t->b));
+    t->b[t->n++] = (uint8_t)tag;
+    t->b[t->n++] = (uint8_t)(tag >> 8);
+    t->b[t->n++] = (uint8_t)len;
+    t->b[t->n++] = (uint8_t)(len >> 8);
+    memcpy(t->b + t->n, v, len);
+    t->n += len;
+}
+
+static void tlv_str(tlv_buf_t *t, uint16_t tag, const char *s) {
+    tlv_add(t, tag, s, strlen(s));
+}
+
+// The minimum of a usable record: a network and a hostname.
+static void tlv_base(tlv_buf_t *t) {
+    t->n = 0;
+    tlv_str(t, 1, "HomeNet");
+    tlv_str(t, 2, "correct horse");
+    tlv_str(t, 3, "pico");
+    tlv_str(t, 4, "admin");
+}
+
+static unsigned load_tlv(const config_store_t *st, const tlv_buf_t *t, sos_config_t *c,
+                         bool *loaded) {
+    put_tlv(st, 0, t->b, t->n, 11, 11, 1);
+    memset(flash.slot[1], 0xff, CONFIG_SLOT_SIZE);
+    unsigned repaired = 99;
+    *loaded = config_load_repaired(st, c, NULL, &repaired);
+    return repaired;
+}
+
+// A value out of its bounds, or of the wrong size, loads as the default and is reported; the
+// rest of the record loads (design D6).
+TEST(tlv_field_repair) {
+    static const struct { uint16_t tag; uint8_t v[4]; size_t len; } bad[] = {
+        {6, {0x10, 0x27}, 2},           // ntp_sync_hours 10000
+        {6, {24}, 1},                   // ntp_sync_hours, one byte
+        {9, {2}, 1},                    // wifi_powersave 2
+        {10, {100}, 1},                 // rtc_offset 100
+        {11, {'u', 's'}, 2},            // country, not capitals
+        {17, {10}, 1},                  // glitch_detector 10
+        {18, {0xe8, 0x03}, 2},          // temp_offset 1000
+        {20, {0x00, 0x04}, 2},          // log_rotate_days 1024
+        {21, {0xa0, 0x05}, 2},          // log_rotate_minute 1440
+        {7, {'a', '.', '.', 'b'}, 4},   // ntp_server with an empty label
+        {7, {'a', 0, 'b'}, 3},          // a NUL inside a string
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        static tlv_buf_t t;
+        sos_config_t c;
+        bool loaded;
+        blank_flash();
+        tlv_base(&t);
+        tlv_add(&t, bad[i].tag, bad[i].v, bad[i].len);
+        CHECK_EQ(load_tlv(&store, &t, &c, &loaded), CONFIG_REPAIRED_FIELDS);
+        CHECK(loaded);
+        CHECK(!strcmp(c.wifi_ssid, "HomeNet"));
+        CHECK(!strcmp(c.hostname, "pico"));
+        CHECK_EQ(c.ntp_sync_hours, 0);
+        CHECK_EQ(c.wifi_powersave, 0);
+        CHECK_EQ(c.rtc_offset, 0);
+        CHECK_EQ(c.wifi_country[0], 0);
+        CHECK_EQ(c.glitch_detector, 0);
+        CHECK_EQ(c.temp_offset, 0);
+        CHECK_EQ(c.ntp_server[0], 0);
+    }
+    // A string longer than its field, a key entry that doesn't parse, a network beside no
+    // first network: each dropped, the rest kept.
+    static tlv_buf_t t;
+    sos_config_t c;
+    bool loaded;
+    blank_flash();
+    tlv_base(&t);
+    char longhost[CONFIG_HOSTNAME_MAX + 2];
+    memset(longhost, 'h', sizeof(longhost) - 1);
+    longhost[sizeof(longhost) - 1] = 0;
+    t.n = 0;
+    tlv_str(&t, 1, "HomeNet");
+    tlv_str(&t, 3, longhost);
+    tlv_str(&t, 4, "admin");
+    uint8_t key_bad[] = { 200, 1, 2, 3 };       // blob length past the value
+    tlv_add(&t, 5, key_bad, sizeof(key_bad));
+    uint8_t key_ok[] = { 3, 1, 2, 3, 'c', 'm' };
+    tlv_add(&t, 5, key_ok, sizeof(key_ok));
+    CHECK_EQ(load_tlv(&store, &t, &c, &loaded), CONFIG_REPAIRED_FIELDS | CONFIG_REPAIRED_HOSTNAME);
+    CHECK(loaded);
+    CHECK(!strcmp(c.hostname, "sos"));
+    CHECK_EQ(c.key_count, 1);
+    CHECK_EQ(c.keys[0].len, 3);
+    CHECK(!strcmp(c.keys[0].comment, "cm"));
+    t.n = 0;
+    tlv_str(&t, 4, "admin");
+    uint8_t net[] = { 4, 'n', 'e', 't', '2', 'p', 'a', 's', 's', 'w', 'o', 'r', 'd' };
+    tlv_add(&t, 19, net, sizeof(net));          // no wifi_ssid (nor a hostname)
+    CHECK_EQ(load_tlv(&store, &t, &c, &loaded), CONFIG_REPAIRED_FIELDS | CONFIG_REPAIRED_HOSTNAME);
+    CHECK_EQ(config_wifi_count(&c), 0);
+    // A record that is fine reports nothing.
+    tlv_base(&t);
+    tlv_add(&t, 19, net, sizeof(net));
+    CHECK_EQ(load_tlv(&store, &t, &c, &loaded), 0);
+    CHECK_EQ(config_wifi_count(&c), 2);
+}
+
+// A malformed list makes the whole record no record.
+TEST(tlv_bad_structure) {
+    static tlv_buf_t t;
+    sos_config_t c;
+    bool loaded;
+    const uint8_t one = 1;
+    // A length past the end.
+    blank_flash();
+    tlv_base(&t);
+    t.b[t.n++] = 9;
+    t.b[t.n++] = 0;
+    t.b[t.n++] = 5;
+    t.b[t.n++] = 0;
+    t.b[t.n++] = 1;
+    load_tlv(&store, &t, &c, &loaded);
+    CHECK(!loaded);
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_INVALID);
+    // Three bytes left over: not even a tag and a length.
+    tlv_base(&t);
+    t.b[t.n++] = 1;
+    t.b[t.n++] = 0;
+    t.b[t.n++] = 0;
+    load_tlv(&store, &t, &c, &loaded);
+    CHECK(!loaded);
+    // A field twice.
+    tlv_base(&t);
+    tlv_str(&t, 3, "again");
+    load_tlv(&store, &t, &c, &loaded);
+    CHECK(!loaded);
+    // A known field under other flags (the owner secret without CONFIG_TAG_SECRET).
+    tlv_base(&t);
+    uint8_t secret[32] = { 1 };
+    tlv_add(&t, 12, secret, sizeof(secret));
+    load_tlv(&store, &t, &c, &loaded);
+    CHECK(!loaded);
+    // More keys, or more networks, than there is room for.
+    tlv_base(&t);
+    uint8_t key[] = { 1, 7 };
+    for (unsigned i = 0; i <= CONFIG_MAX_KEYS; i++)
+        tlv_add(&t, 5, key, sizeof(key));
+    load_tlv(&store, &t, &c, &loaded);
+    CHECK(!loaded);
+    tlv_base(&t);
+    uint8_t net[] = { 1, 'n' };
+    for (unsigned i = 0; i <= CONFIG_WIFI_EXTRA; i++)
+        tlv_add(&t, 19, net, sizeof(net));
+    load_tlv(&store, &t, &c, &loaded);
+    CHECK(!loaded);
+    // Empty is fine: all defaults.
+    t.n = 0;
+    load_tlv(&store, &t, &c, &loaded);
+    CHECK(loaded);
+    CHECK(!strcmp(c.hostname, "sos"));
+    (void)one;
+}
+
+// A plain record holding a sealed-only field, or a sealed one holding the provisioning
+// password: the field is dropped, the rest loads.
+TEST(tlv_fields_of_the_wrong_kind_are_dropped) {
+    static tlv_buf_t t;
+    sos_config_t c;
+    bool loaded;
+    uint8_t secret[32];
+    memset(secret, 0x42, sizeof(secret));
+    blank_flash();
+    tlv_base(&t);
+    tlv_add(&t, 12 | CONFIG_TAG_SECRET, secret, sizeof(secret));
+    uint8_t it[4] = { 0xa0, 0x0f, 0, 0 };
+    tlv_add(&t, 13 | CONFIG_TAG_SECRET, it, sizeof(it));
+    load_tlv(&store, &t, &c, &loaded);
+    CHECK(loaded);
+    CHECK(owner_is_zero(&c));
+    CHECK_EQ(c.console_iterations, 0);
+    sealed_start();
+    tlv_base(&t);
+    tlv_str(&t, 16 | CONFIG_TAG_PROVISION, "open sesame 123");
+    tlv_add(&t, 12 | CONFIG_TAG_SECRET, secret, sizeof(secret));
+    load_tlv(&sealed_store, &t, &c, &loaded);
+    CHECK(loaded);
+    CHECK_EQ(c.console_password[0], 0);
+    CHECK_EQ(c.owner_secret[0], 0x42);
+}
+
+// Fields a newer schema added are carried through load and save (D5), under the same
+// plain/sealed rules, and the record keeps the newer schema.
+TEST(tlv_unknown_fields_are_carried) {
+    static tlv_buf_t t;
+    sos_config_t c, d;
+    sealed_start();
+    tlv_base(&t);
+    tlv_str(&t, 300, "a newer setting");
+    tlv_str(&t, 301 | CONFIG_TAG_SECRET, "a newer secret");
+    tlv_str(&t, 302 | CONFIG_TAG_PROVISION, "provision me");
+    put_tlv(&sealed_store, 0, t.b, t.n, 13, 11, 5);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_SEALED);
+    CHECK(config_load(&sealed_store, &c, NULL));
+    CHECK_EQ(c.carry_schema, 13);
+    CHECK_EQ(c.carry_min_schema, 11);
+    CHECK(c.carry_len > 0);
+    // Saved sealed: the newer firmware's fields come back, the provisioning one doesn't.
+    strcpy(c.hostname, "changed");
+    CHECK(config_save(&sealed_store, &c));          // slot 1
+    CHECK_EQ(rd16(1, 12), 13);
+    CHECK_EQ(rd16(1, 14), 11);
+    CHECK(config_load(&sealed_store, &d, NULL));
+    CHECK(!strcmp(d.hostname, "changed"));
+    CHECK_EQ(d.carry_len, c.carry_len);
+    CHECK_MEM(d.carry, c.carry, c.carry_len);
+    static uint8_t opened[CONFIG_SLOT_SIZE];
+    uint32_t stored = rd32(1, 16);
+    CHECK(fake_open(&fake, flash.slot[1], F3_AAD, flash.slot[1] + F3_HEADER, stored, opened));
+    bool setting = false, secret = false, provision = false;
+    for (size_t i = 0; i + 12 <= stored - SEALER_OVERHEAD; i++) {
+        setting = setting || !memcmp(opened + i, "a newer setting", 15);
+        secret = secret || !memcmp(opened + i, "a newer secret", 14);
+        provision = provision || !memcmp(opened + i, "provision me", 12);
+    }
+    CHECK(setting && secret && !provision);
+    // Saved plain (the provisioning tool's store): the secret one is left out.
+    blank_flash();
+    CHECK(config_save(&store, &d));
+    CHECK(slot_contains(0, "a newer setting"));
+    CHECK(!slot_contains(0, "a newer secret"));
+    CHECK_EQ(rd16(0, 12), 13);
+}
+
+// Newer firmware's fields that don't fit in carry[] can't be written back: the record is kept
+// and not used. In a record of this firmware's own schema they make it invalid.
+TEST(tlv_carry_overflow) {
+    static tlv_buf_t t;
+    static uint8_t big[CONFIG_CARRY_MAX];
+    memset(big, 'x', sizeof(big));
+    blank_flash();
+    tlv_base(&t);
+    tlv_add(&t, 400, big, sizeof(big) - 4);         // exactly fills carry[]
+    put_tlv(&store, 0, t.b, t.n, 12, 11, 1);
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_PLAIN);
+    tlv_add(&t, 401, big, 1);
+    put_tlv(&store, 0, t.b, t.n, 12, 11, 1);
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_NEWER);
+    put_tlv(&store, 0, t.b, t.n, 11, 11, 1);
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_INVALID);
+}
+
+// A newer firmware's record this firmware can't take exactly as it is (Reviewer, #366): more
+// keys than it has room for, a known string longer than its field, a value outside its range.
+// Each is kept (NEWER, never written over), not repaired or called invalid. The same flaw in a
+// record of this firmware's own schema makes it invalid.
+TEST(tlv_newer_record_not_taken_exactly_is_kept) {
+    static tlv_buf_t t;
+    uint8_t key[] = { 1, 7 };
+    char longhost[CONFIG_HOSTNAME_MAX + 9];
+    memset(longhost, 'h', sizeof(longhost) - 1);
+    longhost[sizeof(longhost) - 1] = 0;
+    uint8_t glitch = 12;
+    for (int c = 0; c < 3; c++) {
+        tlv_base(&t);
+        if (c == 0)
+            for (unsigned i = 0; i <= CONFIG_MAX_KEYS; i++)
+                tlv_add(&t, 5, key, sizeof(key));
+        if (c == 1) {
+            t.n = 0;
+            tlv_str(&t, 1, "HomeNet");
+            tlv_str(&t, 3, longhost);
+            tlv_str(&t, 4, "admin");
+        }
+        if (c == 2)
+            tlv_add(&t, 17, &glitch, 1);
+        blank_flash();
+        sos_config_t a, b;
+        sample(&a, "older");
+        CHECK(config_save(&store, &a));             // slot 0, seq 1: an older record
+        put_tlv(&store, 1, t.b, t.n, 13, 11, 2);    // slot 1: the newer firmware's
+        static uint8_t newer[CONFIG_SLOT_SIZE];
+        memcpy(newer, flash.slot[1], sizeof(newer));
+        CHECK_EQ(kind_of(&store, 1), CONFIG_SLOT_NEWER);
+        CHECK(config_load(&store, &b, NULL));       // the older one, as after a downgrade
+        CHECK(!strcmp(b.wifi_ssid, "older"));
+        CHECK(config_save(&store, &b));             // in place: the newer one stays
+        CHECK_MEM(flash.slot[1], newer, sizeof(newer));
+        put_tlv(&store, 1, t.b, t.n, 11, 11, 3);    // the same in this firmware's schema
+        CHECK_EQ(kind_of(&store, 1), c == 0 ? CONFIG_SLOT_INVALID : CONFIG_SLOT_PLAIN);
+    }
+}
+
+// An absent field is the default, not a repair (Reviewer, #366): a newer record that leaves a
+// field out (stage 3 stops writing the retired SSH user name, tag 4) loads. Only the load-time
+// default of the user name applies, after the record was taken (repair_fields), so the rule
+// above (a repaired newer record is kept) doesn't catch it.
+TEST(tlv_newer_record_missing_a_field_loads) {
+    static tlv_buf_t t;
+    t.n = 0;
+    tlv_str(&t, 1, "HomeNet");
+    tlv_str(&t, 2, "correct horse");
+    tlv_str(&t, 3, "pico");                         // no tag 4
+    blank_flash();
+    put_tlv(&store, 0, t.b, t.n, 13, 11, 1);
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_PLAIN);
+    sos_config_t c;
+    unsigned repaired = 99;
+    CHECK(config_load_repaired(&store, &c, NULL, &repaired));
+    CHECK_EQ(repaired, CONFIG_REPAIRED_SSH_USER);   // the user name's default, logged
+    CHECK(!strcmp(c.ssh_user, "admin"));
+    CHECK(!strcmp(c.wifi_ssid, "HomeNet"));
+    CHECK_EQ(c.carry_schema, 13);
+}
+
+// The console verifier's three fields come together or not at all: a record where they don't
+// agree is refused (kept, if it is a newer firmware's), never repaired into an unlocked or a
+// locked-out console. A save of such a configuration is refused too.
+TEST(tlv_verifier_fields_come_together) {
+    static tlv_buf_t t;
+    uint8_t salt[16], verifier[32];
+    memset(salt, 0xa1, sizeof(salt));
+    memset(verifier, 0xb2, sizeof(verifier));
+    static const uint8_t it_ok[4] = { 0xa0, 0x0f, 0, 0 }, it_low[4] = { 10, 0, 0, 0 };
+    sos_config_t c;
+    bool loaded;
+    sealed_start();
+    // All three: a password is set.
+    tlv_base(&t);
+    tlv_add(&t, 13 | CONFIG_TAG_SECRET, it_ok, 4);
+    tlv_add(&t, 14 | CONFIG_TAG_SECRET, salt, sizeof(salt));
+    tlv_add(&t, 15 | CONFIG_TAG_SECRET, verifier, sizeof(verifier));
+    load_tlv(&sealed_store, &t, &c, &loaded);
+    CHECK(loaded);
+    CHECK_EQ(c.console_iterations, 4000);
+    // Each incomplete or out-of-range combination: refused.
+    static const struct { bool it, salt, ver; const uint8_t *iv; } bad[] = {
+        {false, true, true, NULL},          // no iterations: would unlock
+        {true, false, true, it_ok},         // no salt: would lock out
+        {true, true, false, it_ok},         // no verifier
+        {true, false, false, it_ok},        // iterations alone
+        {false, true, false, NULL},         // a salt alone
+        {true, true, true, it_low},         // iterations out of range
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        tlv_base(&t);
+        if (bad[i].it)
+            tlv_add(&t, 13 | CONFIG_TAG_SECRET, bad[i].iv, 4);
+        if (bad[i].salt)
+            tlv_add(&t, 14 | CONFIG_TAG_SECRET, salt, sizeof(salt));
+        if (bad[i].ver)
+            tlv_add(&t, 15 | CONFIG_TAG_SECRET, verifier, sizeof(verifier));
+        load_tlv(&sealed_store, &t, &c, &loaded);
+        CHECK(!loaded);
+        CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_INVALID);
+        put_tlv(&sealed_store, 0, t.b, t.n, 13, 11, 1);
+        CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_NEWER);
+    }
+    // A salt of the wrong size is dropped by the decoder: then the three don't agree either.
+    tlv_base(&t);
+    tlv_add(&t, 13 | CONFIG_TAG_SECRET, it_ok, 4);
+    tlv_add(&t, 14 | CONFIG_TAG_SECRET, salt, 8);
+    tlv_add(&t, 15 | CONFIG_TAG_SECRET, verifier, sizeof(verifier));
+    load_tlv(&sealed_store, &t, &c, &loaded);
+    CHECK(!loaded);
+    // And a save of a configuration whose three don't agree writes nothing.
+    sos_config_t a;
+    sample(&a, "x");
+    a.console_iterations = 4000;                    // no salt, no verifier
+    int writes = flash.writes;
+    CHECK(!config_save(&sealed_store, &a));
+    CHECK_EQ(flash.writes, writes);
+}
+
+// Stage 1's records (format 3, schema 10, the raw struct) load, need saving again, and are
+// then written as schema 11 with min_schema 11.
+TEST(schema10_record_upgrades) {
+    sos_config_t a, b;
+    sealed_start();
+    sample(&a, "stage1");
+    CHECK(config_save(&sealed_store, &a));
+    to_schema10(&sealed_store, 0);
+    CHECK_EQ(rd16(0, 12), 10);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_SEALED);
+    CHECK(config_needs_upgrade(&sealed_store));
+    CHECK(config_load(&sealed_store, &b, NULL));
+    CHECK_MEM(&b, &a, sizeof(a));
+    CHECK(config_save(&sealed_store, &b));
+    CHECK_EQ(rd16(1, 12), 11);
+    CHECK_EQ(rd16(1, 14), 11);
+    CHECK(!config_needs_upgrade(&sealed_store));
+}
+
+// A save refuses contents out of bounds before writing anything (D6 repairs only what was
+// stored).
+TEST(save_refuses_out_of_range_contents) {
+    sos_config_t a;
+    blank_flash();
+    sample(&a, "x");
+    a.ntp_sync_hours = CONFIG_NTP_SYNC_HOURS_MAX + 1;
+    int writes = flash.writes;
+    CHECK(!config_save(&store, &a));
+    CHECK_EQ(flash.writes, writes);
+}
+
 // --- golden fixtures (tests/data/config, tools/make-config-fixtures.py) ------------------------
 
 // Every plain record a release could have written loads, field by field, into the right place
@@ -2417,6 +3027,56 @@ TEST(golden_junk_padding_loads_as_defaults) {
     c.glitch_detector = 6;
     c.temp_offset = -23;
     fixture_check_config(&c, 2184, false);
+}
+
+// The format 3 fixtures (written by tools/make-config-fixtures.py from the design note's
+// layouts, not from this code): stage 1's schema 10 and stage 2's schema 11 load field by
+// field, and this encoder writes exactly the schema 11 payload the generator did.
+TEST(golden_f3_plain_records) {
+    static const char *const names[] = { "f3-s10-plain.bin", "f3-s11-plain.bin" };
+    for (size_t i = 0; i < 2; i++) {
+        blank_flash();
+        CHECK(fixture_load_f3(names[i], flash.slot[0]) > 36);
+        config_slot_info_t info;
+        config_slot_info(&store, 0, &info);
+        CHECK_EQ(info.kind, CONFIG_SLOT_PLAIN);
+        CHECK_EQ(info.schema, 10 + i);
+        CHECK(!strcmp(info.writer, "fixture"));
+        CHECK_EQ(info.saved_at, 1764400000u);
+        static sos_config_t c;
+        uint32_t seq = 0;
+        unsigned repaired = 99;
+        CHECK(config_load_repaired(&store, &c, &seq, &repaired));
+        CHECK_EQ(seq, 20 + i);
+        CHECK_EQ(repaired, 0);
+        fixture_check_config(&c, 2292, false);
+        CHECK_EQ(config_needs_upgrade(&store), i == 0);
+        static uint8_t mine[CONFIG_SLOT_SIZE];
+        size_t len = config_tlv_encode(&c, false, mine, sizeof(mine));
+        if (i == 1) {
+            CHECK_EQ(len, rd32(0, 16));
+            CHECK_MEM(mine, flash.slot[0] + F3_HEADER, len);
+        }
+    }
+}
+
+// Schema 13 with min_schema 11: loads, and the newer firmware's fields are carried: the plain
+// one and the provisioning one in a plain record (the secret one was dropped), written back
+// with the record's own schema.
+TEST(golden_f3_newer_plain_record_is_carried) {
+    blank_flash();
+    CHECK(fixture_load_f3("f3-s13-plain.bin", flash.slot[0]) > 36);
+    static sos_config_t c;
+    CHECK(config_load(&store, &c, NULL));
+    fixture_check_config(&c, 2292, false);
+    CHECK_EQ(c.carry_schema, 13);
+    CHECK_EQ(c.carry_min_schema, 11);
+    CHECK(config_save(&store, &c));                 // slot 1
+    CHECK_EQ(rd16(1, 12), 13);
+    CHECK_EQ(rd16(1, 14), 11);
+    CHECK(slot_contains(1, "a newer setting"));
+    CHECK(slot_contains(1, "provision me"));
+    CHECK(!slot_contains(1, "a newer secret"));
 }
 
 // A secured board's store refuses every one of them.
@@ -2534,7 +3194,7 @@ TEST_MAIN(
     RUN(format3_header_metadata);
     RUN(format3_bad_headers);
     RUN(newer_record_is_kept_and_saves_go_elsewhere);
-    RUN(newer_schema_kept_whatever_min_schema);
+    RUN(newer_schema_loads_by_min_schema);
     RUN(both_slots_newer_refuses_saves);
     RUN(downgrade_after_upgrade_loads_the_older_record);
     RUN(sealed_newer_record_must_open);
@@ -2544,7 +3204,22 @@ TEST_MAIN(
     RUN(legacy_beside_newer_is_not_resaved);
     RUN(newer_record_with_unknown_flag_is_kept);
     RUN(plain_sealed_in_place_beside_sealed_newer);
+    RUN(tlv_table_rules);
+    RUN(tlv_worst_case_fits);
+    RUN(tlv_round_trip_everything);
+    RUN(tlv_field_repair);
+    RUN(tlv_bad_structure);
+    RUN(tlv_fields_of_the_wrong_kind_are_dropped);
+    RUN(tlv_unknown_fields_are_carried);
+    RUN(tlv_carry_overflow);
+    RUN(tlv_newer_record_not_taken_exactly_is_kept);
+    RUN(tlv_verifier_fields_come_together);
+    RUN(tlv_newer_record_missing_a_field_loads);
+    RUN(schema10_record_upgrades);
+    RUN(save_refuses_out_of_range_contents);
     RUN(golden_plain_records_load);
     RUN(golden_plain_records_refused_when_plain_is);
     RUN(golden_junk_padding_loads_as_defaults);
+    RUN(golden_f3_plain_records);
+    RUN(golden_f3_newer_plain_record_is_carried);
 )

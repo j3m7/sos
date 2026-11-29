@@ -216,6 +216,13 @@ static void session_logout(void *ctx) {
     ssh_session_disconnect((ssh_session_t *)ctx);
 }
 
+// Line editing's width (shell_io_t.columns): the client's terminal from its pty-req and
+// window-changes, or -1 for a session without a pty (ssh -T: no cursor editing).
+static int session_columns(void *ctx) {
+    const ssh_session_t *ss = ctx;
+    return ss->pty ? (int)ss->term_cols : -1;
+}
+
 static const shell_io_t session_io = {
     .name = "ssh",
     .read = session_read,
@@ -224,6 +231,7 @@ static const shell_io_t session_io = {
     .crlf = true,               // raw channel: no stdio CRLF translation
     .admin = false,             // configuration changes only on the console
     .write_space = session_write_space,
+    .columns = session_columns,
 };
 
 // The shell of each session slot, allocated (HEAP_SHELL) when the slot gets a new shell login and

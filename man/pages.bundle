@@ -161,10 +161,14 @@ DESCRIPTION
     a power cut while saving keeps the previous version. Each record says which
     schema it follows, which firmware saved it and when ('health state-dump'
     on test builds shows it). A record from older firmware loads and is saved
-    again in the current format at boot. A record from newer firmware is kept
+    again in the current format at boot. A record from newer firmware loads
+    if it says this firmware may use it; the settings this firmware doesn't
+    know are then kept and written back with every save. Otherwise it is kept
     as it is and not loaded: the board starts unconfigured, a save goes to the
     other slot (or is refused if both hold one), and only 'config reset'
-    erases it. Firmware from before this scheme can't read the new records.
+    erases it. A stored setting that is out of range loads as its default and
+    the rest as stored (the boot log says so). Firmware from before this
+    scheme can't read the new records.
 
     'config reset' erases everything, after you type 'yes': no Wi-Fi network,
     no trusted keys (so no SSH), no console password, hostname 'sos'. It also
@@ -914,6 +918,25 @@ DESCRIPTION
     discards the line, cancels a question (setup, wifi set, ...) or stops a
     running job (ls, cat, cp, a Lua script). Ctrl-D on an empty line logs out.
     Commands typed while a job runs are kept and run after it.
+
+    Editing the line (as in bash), on the console and over SSH with a terminal:
+      Left/Right, Ctrl-B/Ctrl-F      a character back or forward
+      Alt-B/Alt-F, Ctrl-Left/Right   a word back or forward
+      Home/End, Ctrl-A/Ctrl-E        start or end of the line
+      Backspace                      delete the character before the cursor
+      Delete, Ctrl-D                 delete the character under the cursor
+                                     (Ctrl-D on an empty line still logs out)
+      Ctrl-W                         delete back to the previous space
+      Alt-Backspace, Alt-D           delete the word before or after the cursor
+      Ctrl-U, Ctrl-K                 delete to the start or the end of the line
+      Ctrl-Y                         put back what the last delete above took
+    Typing inserts at the cursor, and Enter runs the whole line wherever the
+    cursor is. Ctrl-W stops only at spaces, so a path goes whole; the Alt keys
+    also stop at '/' and '.'. A line longer than the terminal wraps across rows.
+    At password prompts only typing and Backspace work, and nothing typed
+    there is kept for Ctrl-Y. Without a terminal (ssh -T, scripts) the line
+    takes typing, Backspace and Tab only, as before. The text for Ctrl-Y is
+    forgotten at logout and when the session ends.
 
     Tab completes the command name and the subcommand words after it ('time s'
     Tab Tab lists 'sync server'; 'wifi st' Tab gives 'wifi stats '). When the

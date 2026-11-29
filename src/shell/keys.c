@@ -73,6 +73,10 @@ int keys_feed(keys_t *k, unsigned char c) {
     }
     if (k->state == ST_NONE)
         return c;
+    if (k->state == ST_ESC && c == 0x08) {      // ESC Ctrl-H: Alt+Backspace on some terminals
+        k->state = ST_NONE;
+        return KEY_WORD_BACKSPACE;
+    }
     if (c < 0x20) {                             // control character: abandon the sequence
         k->state = ST_NONE;
         return c;
@@ -89,6 +93,9 @@ int keys_feed(keys_t *k, unsigned char c) {
         } else if (c == 'b' || c == 'f') {      // Alt+B, Alt+F: a word back or forward
             k->state = ST_NONE;
             return c == 'b' ? KEY_WORD_LEFT : KEY_WORD_RIGHT;
+        } else if (c == 'd' || c == 0x7f) {     // Alt+D, Alt+Backspace: delete a word
+            k->state = ST_NONE;
+            return c == 'd' ? KEY_WORD_DELETE : KEY_WORD_BACKSPACE;
         } else if (c >= 0xc2 && c <= 0xf4) {    // Alt + a UTF-8 character: drop all of it
             k->state = ST_ALT_UTF8;
             k->skip = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : 1;

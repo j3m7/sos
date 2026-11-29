@@ -4,16 +4,12 @@ Decision (the user, 2026-11-29): **option C, in the stages of §5**, with the re
 §7 for D1-D6. D7 changed the same day: **the legacy format 1/2 reader is removed once dev-1 has
 migrated** (stage 5). Work is tracked in #351.
 
-Status (2026-11-29): Reviewer's review of #348 is folded in (§2.6 both overwrite cases, §2.7
-repairs, §3.1 AAD, §3.3 saves under the guard, §3.4 limits, §4 C flag coverage). Stage 0 merged
-(#354). Stage 1 built: format 3 written, legacy reader in `src/core/config_legacy.c`, the guard,
-an empty migration chain (schema 10 is the first format 3 schema). One deviation from §3.3: a
-raw-struct payload can't be read past its own schema, so stage 1 keeps **any** newer schema,
-whatever its `min_schema`. `min_schema` matters only to stage 2 and later readers (they can skip
-unknown fields). Unknown flag bits are checked only on this firmware's own schemas, so a newer
-record that uses a new flag is still kept. The D3 re-save at boot is skipped when it would go in
-place (the other slot holds a newer record): the old record is then the only copy older images
-can read, and stage 1 reads it as it is (Reviewer, #358).
+Status (2026-11-29): stages 0 (#354) and 1 (#358, dev-1 pass) merged. Stage 2 built: schema 11,
+the tag-length-value payload of §4.1 (`src/core/config_tlv.c`), min_schema honoured (a newer
+record whose min_schema is at most 11 loads and its unknown fields are carried), per-field repair
+(D6), schema 10 records migrate with no change in memory. Stage 1 notes: a raw-struct reader keeps
+any newer schema whatever its `min_schema`, and checks unknown flag bits only on its own schemas;
+the D3 re-save at boot is skipped when it would go in place (Reviewer, #358).
 
 ## 1. What is stored today
 
@@ -255,6 +251,76 @@ CRC, a seal that doesn't open, or a malformed TLV structure invalidates the whol
   `HAS_FIELD` logic and the padding fix-ups. `fuzz_config` moves to the new decoder (in a TLV
   parser, the length fields are the risky part). A legacy reader for format 1/2 headers stays
   for the one-time upgrade (§6) and is removed in stage 5 (D7).
+
+#### 4.1 Schema 11 as built (stage 2, `src/core/config_tlv.c`)
+
+The payload of a schema 11 record (format 3 header, §3.1) is a list of fields, each
+`tag (u16) | length (u16) | value`, all little-endian, in any order. A field at its default (0,
+empty string, all-zero bytes) is left out, and a missing field loads as its default. The tag's
+low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14 `PROVISION`
+(plain records only). These numbers are the format: never reuse or renumber one.
+
+| Id | Flags | Field | Value |
+|---|---|---|---|
+| 1 | | `wifi_ssid` | string, 1..32 bytes |
+| 2 | | `wifi_password` | string, ..63 |
+| 3 | | `hostname` | string, ..32 |
+| 4 | | `ssh_user` | string, ..32 (dead; dropped in stage 3) |
+| 5 | | a trusted key (repeated, ≤ 8) | blob length (u8, 1..128), blob, comment (..40, no NUL) |
+| 6 | | `ntp_sync_hours` | u16 |
+| 7 | | `ntp_server` | string, ..63 |
+| 8 | | `certs_hash` | 32 bytes (not key material) |
+| 9 | | `wifi_powersave` | u8 |
+| 10 | | `rtc_offset` | i8 |
+| 11 | | `wifi_country` | string, ..3 |
+| 12 | SECRET | `owner_secret` | 32 bytes (key material) |
+| 13 | SECRET | `console_iterations` | u32 |
+| 14 | SECRET | `console_salt` | 16 bytes (not key material) |
+| 15 | SECRET | `console_verifier` | 32 bytes (key material) |
+| 16 | PROVISION | `console_password` | string, ..64 |
+| 17 | | `glitch_detector` | u8 |
+| 18 | | `temp_offset` | i16 |
+| 19 | | another Wi-Fi network (repeated, ≤ 4, in order) | SSID length (u8, 1..32), SSID, passphrase (..63) |
+| 20 | | `log_rotate_days` | u16 |
+| 21 | | `log_rotate_minute` | u16 |
+| 22 | | `tz_name` | string, ..39 |
+| 23 | | `tz_rule` | string, ..63 |
+
+Strings are stored without a terminator and must not contain NUL. Reading:
+
+- **The whole record is refused** (`INVALID`) for a malformed list: a length past the end, bytes
+  left over that can't hold a tag and a length, a known id twice (lists aside) or under other
+  flags than the table's, more keys or networks than there is room for.
+- **One field is set back to its default** (D6, `CONFIG_REPAIRED_FIELDS`, logged at boot) when
+  its value has the wrong size, a string is too long or holds a NUL, a list entry doesn't parse,
+  or a value is out of the range `config_check_*` and the limits allow. A network with no first
+  network is dropped.
+- **A field of the wrong kind is dropped**: `SECRET` in a plain record, `PROVISION` in a sealed
+  one. This replaces the `memset`s of the raw schemas (§4, option C).
+- **The console verifier comes whole or not at all**: iterations (13), salt (14) and verifier (15)
+  must be all absent, or all present with the iterations in range. Any other combination,
+  including one left by dropping a field of the wrong size, refuses the record (`INVALID`, or
+  `NEWER` for a newer schema). Repairing them one at a time would leave an unlocked console
+  (iterations dropped) or one locked for good (salt or verifier dropped). `config_save()`
+  refuses such a configuration too.
+- **A newer schema's record is taken exactly or not at all**: when its min_schema lets this
+  firmware load it, any of the failures above (a malformed list, which includes more keys or
+  networks than this firmware has room for) and any repair (a field longer than this firmware's,
+  a value outside its range) keeps it as `NEWER` instead. Loading it repaired would write the
+  change back under the newer schema, and refusing it would let a save overwrite it and roll
+  back to the older slot (Reviewer, #366). So newer firmware may grow a list or a field without
+  raising min_schema, and older firmware keeps that record.
+- **Unknown ids are carried** (D5) in `sos_config_t.carry` (1 KB), under the same flag rules, and
+  written back after the known fields. A record whose unknown fields don't fit is kept as
+  `NEWER` if its schema is newer, else refused.
+
+Writing: `config_save()` refuses contents out of range before writing anything, encodes the known
+fields in table order, then the carried ones. The header gets schema 11 and min_schema 11, or,
+when fields are carried, the record's own newer schema and min_schema, so newer firmware finds
+its record as it left it. Schema 10 (stage 1's raw struct) still loads, and migrates to 11 with
+no change in memory (the step only changes the encoding). The longest possible payload
+(`config_tlv_worst_case()`, every list full, carry full) fits a sealed slot: `CONFIG_TLV_WORST_CASE`
+is checked at compile time, and a host test keeps the two equal.
 
 ### Option D: key-value log across several sectors
 

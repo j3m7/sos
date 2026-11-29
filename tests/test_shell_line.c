@@ -13,6 +13,7 @@
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "test.h"
+#include "vt_model.h"
 
 // --- fake channel ----------------------------------------------------------------------------
 
@@ -49,11 +50,28 @@ static void fake_logout(void *ctx) {
     ((fake_t *)ctx)->logouts++;
 }
 
+// Line editing's terminal width (shell_io_t.columns): fake_cols, 0 = a terminal of unknown width.
+static int fake_cols;
+static int fake_columns(void *ctx) {
+    (void)ctx;
+    return fake_cols;
+}
+static int no_terminal(void *ctx) {         // an SSH session without a pty
+    (void)ctx;
+    return -1;
+}
+
 static const shell_io_t io_plain = {        // like the USB console, but with a logout
     .name = "plain", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
+    .columns = fake_columns,
 };
 static const shell_io_t io_crlf = {         // like an SSH session
     .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = true,
+    .columns = fake_columns,
+};
+static const shell_io_t io_noterm = {       // an SSH session without a pty (ssh -T)
+    .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = true,
+    .columns = no_terminal,
 };
 static const shell_io_t io_console = {      // can't be logged out of
     .name = "console", .read = fake_read, .write = fake_write, .logout = NULL, .crlf = false,
@@ -617,6 +635,7 @@ static shell_t sh;
 // Fresh shell on the given channel; output from shell_init() is discarded.
 static void start(const shell_io_t *io) {
     memset(&fake, 0, sizeof(fake));
+    fake_cols = 0;
     n_executed = 0;
     no_tables = false;
     no_card = false;
@@ -681,7 +700,7 @@ TEST(init_prints_greeting_and_prompt) {
     memset(&fake, 0, sizeof(fake));
     shell_init(&sh, &io_plain, &fake);
     CHECK_OUT("\nSOS 0123456789ab\nType 'help' for commands.\nsos> ");
-    CHECK_EQ(sh.line_len, 0);
+    CHECK_EQ(sh.le.len, 0);
 }
 
 TEST(command_is_echoed_and_executed) {
@@ -732,7 +751,11 @@ TEST(spaces_are_trimmed) {
 
 TEST(backspace_and_delete_edit_the_line) {
     start(&io_plain);
-    type("ab\x7f" "c\bd\r");                // DEL removes b, BS removes c
+    type("ab");                             // a key at a time: each shown as it comes
+    type("\x7f");                           // DEL removes b
+    type("c");
+    type("\b");                             // BS removes c
+    type("d\r");
     CHECK_EQ(n_executed, 1);
     CHECK(!strcmp(executed[0], "ad"));
     CHECK_OUT("ab\b \bc\b \bd\n<ad>\nsos> ");
@@ -742,7 +765,7 @@ TEST(backspace_on_empty_line_does_nothing) {
     start(&io_plain);
     type("\x7f\b\x7f");
     CHECK_OUT("");
-    CHECK_EQ(sh.line_len, 0);
+    CHECK_EQ(sh.le.len, 0);
 }
 
 TEST(ctrl_c_discards_the_line) {
@@ -795,9 +818,10 @@ TEST(line_length_is_limited) {
     CHECK(fake.out[SHELL_LINE_MAX] == '\n');
 }
 
+// Without a terminal (no pty) the editing keys stay ignored, as before line editing.
 TEST(control_and_high_bytes_are_ignored) {
     static const char in[] = "a\x01" "b\0c\x02" "d\x80" "e\xff" "f\x7f\x7f" "g\t\r";
-    start(&io_plain);
+    start(&io_noterm);
     type_n(in, sizeof(in) - 1);
     CHECK_EQ(n_executed, 1);
     CHECK(!strcmp(executed[0], "abcdg"));                   // DEL DEL removed e and f
@@ -819,12 +843,12 @@ TEST(byte_at_a_time_matches_bulk) {
 
 // --- escape sequences (arrow keys etc.) -------------------------------------------------------
 
-TEST(arrow_keys_are_ignored) {
-    start(&io_plain);
+TEST(arrow_keys_are_ignored_without_a_terminal) {
+    start(&io_noterm);
     type("up\x1b[A\x1b[B\x1b[C\x1b[Dx\r");          // Up, Down, Right, Left
     CHECK_EQ(n_executed, 1);
     CHECK(!strcmp(executed[0], "upx"));
-    CHECK_OUT("upx\n<upx>\nsos> ");                  // nothing echoed for the keys
+    CHECK_OUT("upx\r\n<upx>\r\nsos> ");              // nothing echoed for the keys
 }
 
 TEST(csi_sequences_with_parameters_are_ignored) {
@@ -2632,11 +2656,14 @@ TEST(utf8_byte_at_a_time) {
 
 TEST(backspace_removes_a_whole_utf8_character) {
     start(&io_plain);
-    type("a\xc3\xb6\x7f" "b\r");                             // ö then Backspace
+    type("a\xc3\xb6");                                         // ö then Backspace
+    type("\x7f");
+    type("b\r");
     CHECK(!strcmp(executed[0], "ab"));
     CHECK_OUT("a\xc3\xb6\b \bb\n<ab>\nsos> ");
     start(&io_plain);
-    type("\xe4\xb8\xad\x7f\r");                              // a wide CJK character: 2 columns
+    type("\xe4\xb8\xad");                                      // a wide CJK character: 2 columns
+    type("\x7f\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("\xe4\xb8\xad\b \b\b \b\nsos> ");
 }
@@ -2679,7 +2706,7 @@ static bool history_has(const char *text) {
 
 // Is the line being typed exactly this?
 static bool line_is(const char *text) {
-    return sh.line_len == strlen(text) && !memcmp(sh.line, text, sh.line_len);
+    return sh.le.len == strlen(text) && !memcmp(sh.le.text, text, sh.le.len);
 }
 
 TEST(up_recalls_previous_commands) {
@@ -2759,7 +2786,7 @@ TEST(an_edited_recalled_line_is_a_new_command) {
 TEST(ctrl_c_after_up_starts_again_from_the_newest) {
     start(&io_plain);
     type("one\rtwo\r" UP UP "\x03");
-    CHECK_EQ(sh.line_len, 0);
+    CHECK_EQ(sh.le.len, 0);
     type(UP);
     CHECK(line_is("two"));
 }
@@ -2773,7 +2800,7 @@ TEST(answers_are_not_in_the_history) {
     clear_out();
     type(UP);                                        // during a question: nothing
     CHECK_OUT("");
-    CHECK_EQ(sh.line_len, 0);
+    CHECK_EQ(sh.le.len, 0);
     type("bob\r");
     CHECK_EQ(n_answers, 2);
     type(UP);
@@ -2795,12 +2822,12 @@ TEST(history_is_per_session_and_wiped) {
     type("again\r");
     shell_discard_input(&sh);                        // the console locking itself
     type(UP);
-    CHECK_EQ(sh.line_len, 0);
+    CHECK_EQ(sh.le.len, 0);
     CHECK_EQ(sh.history_len, 0);
     type("third\r");
     shell_clear_history(&sh);                        // `logout` on the console
     type(UP);
-    CHECK_EQ(sh.line_len, 0);
+    CHECK_EQ(sh.le.len, 0);
     for (size_t i = 0; i < sizeof(sh.history); i++)
         CHECK(sh.history[i] == 0);
 }
@@ -2821,8 +2848,8 @@ TEST(oldest_commands_make_room) {
         if (!fake.out_len)
             break;
         if (!seen)
-            memcpy(newest, sh.line, 3);
-        memcpy(oldest, sh.line, 3);
+            memcpy(newest, sh.le.text, 3);
+        memcpy(oldest, sh.le.text, 3);
         seen++;
     }
     CHECK_EQ(seen, 10);
@@ -2854,9 +2881,9 @@ TEST(cancelling_a_secret_question_wipes_the_half_typed_answer) {
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     type("hunt");
     shell_cancel_question(&sh);
-    CHECK_EQ(sh.line_len, 0);
-    for (size_t i = 0; i < sizeof(sh.line); i++)
-        CHECK(sh.line[i] == 0);
+    CHECK_EQ(sh.le.len, 0);
+    for (size_t i = 0; i < sizeof(sh.le.text); i++)
+        CHECK(sh.le.text[i] == 0);
     type("\r");
     CHECK_EQ(n_executed, 0);                         // nothing ran as a command
     CHECK(!history_has("hunt"));
@@ -3042,13 +3069,13 @@ TEST(tab_does_not_overflow_the_line) {
     memset(in, ' ', SHELL_LINE_MAX - 4);
     memcpy(in + SHELL_LINE_MAX - 4, "ti\t", 3);      // 254 bytes, "me " would make 257
     type_n(in, SHELL_LINE_MAX - 1);
-    CHECK_EQ(sh.line_len, SHELL_LINE_MAX - 2);
+    CHECK_EQ(sh.le.len, SHELL_LINE_MAX - 2);
     CHECK(fake.out[fake.out_len - 1] == '\a');
     start(&io_plain);
     memset(in, ' ', SHELL_LINE_MAX - 5);
     memcpy(in + SHELL_LINE_MAX - 5, "ti\t", 3);      // exactly fills it
     type_n(in, SHELL_LINE_MAX - 2);
-    CHECK_EQ(sh.line_len, SHELL_LINE_MAX);
+    CHECK_EQ(sh.le.len, SHELL_LINE_MAX);
 }
 
 TEST(tab_does_nothing_in_a_question) {
@@ -3056,7 +3083,7 @@ TEST(tab_does_nothing_in_a_question) {
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
     type("ti\t\t");
     CHECK_OUT("");                                   // not even a bell
-    CHECK_EQ(sh.line_len, 2);
+    CHECK_EQ(sh.le.len, 2);
     type("\r");
     CHECK_EQ(n_answers, 1);
     CHECK(!strcmp(answers[0], "ti"));
@@ -3165,7 +3192,7 @@ TEST(tab_file_names_match_in_any_ascii_case) {
     start(&io_plain);
     type("cat case/x.b\t");
     CHECK(line_is("cat case/x.Bin "));
-    CHECK_OUT("cat case/x.b\b\b\bx.Bin ");          // retyped in the name's case
+    CHECK_OUT("cat case/x.b\bBin ");                // retyped in the name's case, from the change
     start(&io_plain);
     type("cat case/read\t");                         // README.TXT, ReadMe.md
     CHECK(line_is("cat case/README."));              // the first one's case
@@ -3344,7 +3371,7 @@ TEST(tab_never_completes_a_secret_question) {
     type("C\t\t");
     CHECK_OUT("");
     CHECK_EQ(ssids_calls, 0);
-    CHECK_EQ(sh.line_len, 1);
+    CHECK_EQ(sh.le.len, 1);
 }
 
 TEST(tab_question_completes_the_last_word_when_asked_to) {
@@ -3663,12 +3690,265 @@ TEST(line_refuses_characters_the_terminal_would_not_show) {
     CHECK(line_is("ab\xc3\x96"));
     CHECK_OUT("ab\xc3\x96");
     clear_out();
-    type("\xe6\x97\xa5\x7f");                        // a wide character, and backspace
+    type("\xe6\x97\xa5");                            // a wide character, and backspace
+    type("\x7f");
     CHECK(line_is("ab\xc3\x96"));
     CHECK_OUT("\xe6\x97\xa5\b \b\b \b");
 }
 
+
+// --- line editing (#355, docs/design/line-editing.md) --------------------------------------------
+
+#define LEFT  "\x1b[D"
+#define RIGHT "\x1b[C"
+
+static vt_t vt_shell, vt_ref;
+
+// Everything sent since start() on a terminal `width` wide, against a fresh terminal given the
+// prompt and the line: the same screen (a space and an empty cell alike), the cursor at the line's.
+static bool screen_shows_line(unsigned width) {
+    vt_init(&vt_shell, width);
+    vt_feed(&vt_shell, SHELL_PROMPT, strlen(SHELL_PROMPT));
+    vt_feed(&vt_shell, fake.out, fake.out_len);
+    vt_init(&vt_ref, width);
+    vt_feed(&vt_ref, SHELL_PROMPT, strlen(SHELL_PROMPT));
+    vt_feed(&vt_ref, sh.le.text, sh.le.cursor);
+    unsigned r1, c1, r2, c2;
+    vt_cursor(&vt_ref, &r2, &c2);
+    vt_feed(&vt_ref, sh.le.text + sh.le.cursor, sh.le.len - sh.le.cursor);
+    vt_cursor(&vt_shell, &r1, &c1);
+    if (vt_shell.broken || !vt_same_screen(&vt_shell, &vt_ref) || r1 != r2 || c1 != c2) {
+        fprintf(stderr, "  screen differs (cursor %u,%u, want %u,%u)\n", r1, c1, r2, c2);
+        return false;
+    }
+    return true;
+}
+
+TEST(editing_moves_and_inserts) {
+    start(&io_crlf);
+    type("cho hi");
+    type("\x01");                                   // Ctrl-A, start
+    type("e");
+    CHECK(line_is("echo hi"));
+    CHECK_EQ(sh.le.cursor, 1);
+    CHECK(screen_shows_line(80));
+    type("\x05" LEFT LEFT "\x02");                  // Ctrl-E, Left, Left, Ctrl-B
+    type("X");
+    CHECK(line_is("echoX hi"));
+    CHECK(screen_shows_line(80));
+    type("\x1b[H" RIGHT "\x06");                    // Home, Right, Ctrl-F
+    CHECK_EQ(sh.le.cursor, 2);
+    type("\x1b[F!\r");                              // End
+    CHECK(!strcmp(executed[0], "echoX hi!"));
+}
+
+TEST(editing_deletes_and_kills) {
+    start(&io_crlf);
+    type("cp /var/log/a /tmp/b");
+    type("\x17");                                   // Ctrl-W: back to whitespace
+    CHECK(line_is("cp /var/log/a "));
+    type("\x1b\x7f");                               // Alt-Backspace: stops at punctuation
+    CHECK(line_is("cp /var/log/"));
+    type("\x01" "\x1b" "f");                        // Ctrl-A, Alt-F: after "cp"
+    type("\x1b" "d");                               // Alt-D: " /var"
+    CHECK(line_is("cp/log/"));
+    type("\x1b[3~");                                // Delete
+    CHECK(line_is("cp" "log/"));
+    type("\x04");                                   // Ctrl-D in a line: delete too
+    CHECK(line_is("cpog/"));
+    CHECK(screen_shows_line(80));
+    type("\x15");                                   // Ctrl-U: start to cursor
+    CHECK(line_is("og/"));
+    type("\x05\x19");                               // Ctrl-E, Ctrl-Y: "cp" back at the end
+    CHECK(line_is("og/cp"));
+    type("\x01\x0b");                               // Ctrl-A, Ctrl-K: everything
+    CHECK(line_is(""));
+    type("\x19");
+    CHECK(line_is("og/cp"));
+    CHECK(screen_shows_line(80));
+}
+
+TEST(editing_on_a_wrapped_line) {
+    start(&io_crlf);
+    fake_cols = 20;                                 // "sos> " + 30 characters: two rows
+    type("abcdefghijklmnopqrstuvwxyz0123");
+    CHECK(screen_shows_line(20));
+    type("\x01");
+    type("X");
+    CHECK(screen_shows_line(20));
+    type("\x1b" "f" "\x1b" "d");
+    CHECK(screen_shows_line(20));
+    type("\x05\x7f\x7f");
+    CHECK(screen_shows_line(20));
+    type(LEFT LEFT LEFT);
+    type("\x0b");
+    CHECK(screen_shows_line(20));
+}
+
+TEST(width_change_redraws_the_line) {
+    start(&io_crlf);
+    fake_cols = 20;
+    type("abcdefghijklmnopqrstuvwxyz");
+    clear_out();
+    fake_cols = 40;                                 // an SSH window-change
+    type("");
+    CHECK(strstr(fake.out, SHELL_PROMPT) != NULL);  // erased and drawn again at the new width
+    CHECK_EQ(sh.shown_width, 40);
+}
+
+TEST(tab_completes_at_the_cursor) {
+    start(&io_crlf);
+    type("cat r X");
+    type(LEFT LEFT);
+    type("\t");
+    CHECK(line_is("cat readme.txt  X"));
+    CHECK_EQ(sh.le.cursor, strlen("cat readme.txt "));
+    CHECK(screen_shows_line(80));
+}
+
+TEST(history_then_edit_in_the_middle) {
+    start(&io_crlf);
+    type("one\r");
+    clear_out();
+    type("\x1b[A");
+    CHECK(line_is("one"));
+    type(LEFT "X\r");
+    CHECK(!strcmp(executed[1], "onXe"));
+    type("\x1b[A");
+    CHECK(line_is("onXe"));
+}
+
+TEST(secret_prompt_ignores_editing_keys) {
+    start_ask(&io_crlf);
+    shell_ask(&sh, "Password: ", true, on_answer, NULL);
+    type("hunter");
+    type(LEFT "\x01\x17\x15\x0b\x1b" "d");          // moves and kills: nothing happens
+    CHECK_EQ(sh.le.kill_len, 0);
+    CHECK_EQ(sh.le.cursor, 6);
+    CHECK_OUT("");                                  // nothing shown
+    type("2\r");
+    CHECK(!strcmp(answers[0], "hunter2"));
+}
+
+TEST(output_mid_edit_puts_the_cursor_back) {
+    start(&io_crlf);
+    type("abcdef");
+    type(LEFT LEFT LEFT);
+    clear_out();
+    shell_hide_input(&sh);                          // a chat message or a log line arrives
+    shell_show_input(&sh);
+    CHECK_OUT("\r\x1b[Ksos> abcdef\b\b\b");
+}
+
+TEST(paste_in_the_middle_is_one_redraw) {
+    start(&io_crlf);
+    fake_cols = 200;
+    char tail[41], paste[500];
+    memset(tail, 't', 40);
+    tail[40] = '\0';
+    type_n(tail, 40);
+    type("\x01");
+    clear_out();
+    memset(paste, 'p', sizeof(paste));              // more than fits: the line takes 216
+    type_n(paste, sizeof(paste));
+    CHECK_EQ(sh.le.len, SHELL_LINE_MAX);
+    CHECK(fake.out_len <= SHELL_LINE_MAX + 32);     // the line from the change, once
+}
+
+// Without a terminal a long line is echoed as it is: no CR LF at a margin, no cursor moves, and
+// Backspace "\b \b" even where a terminal would have wrapped (Reviewer's review of #368).
+TEST(no_terminal_long_line_echoes_as_before) {
+    char line[200];
+    memset(line, 'k', sizeof(line));
+    start(&io_noterm);
+    type_n(line, sizeof(line));
+    CHECK_EQ(fake.out_len, sizeof(line));                   // the characters only
+    CHECK(!memcmp(fake.out, line, sizeof(line)));
+    clear_out();
+    type("\x7f\x7f\x7f");
+    CHECK_OUT("\b \b\b \b\b \b");
+    type("\x7f");
+    type("\xe6\x97\xa5");                                  // a wide character, then Backspace
+    type("\x7f");
+    CHECK(memchr(fake.out, 0x1b, fake.out_len) == NULL);
+    CHECK(strstr(fake.out, "\r\n") == NULL);
+    clear_out();
+    shell_hide_input(&sh);
+    shell_show_input(&sh);                                  // redrawn as plain text too
+    CHECK(strstr(fake.out, "\r\n") == NULL);
+    CHECK_EQ(sh.le.len, 196);
+}
+
+TEST(no_terminal_sends_no_escapes) {
+    start(&io_noterm);
+    type("abc" LEFT "\x01\x17" RIGHT "\x7f");
+    CHECK(line_is("ab"));
+    CHECK(memchr(fake.out, 0x1b, fake.out_len) == NULL);
+}
+
+TEST(kill_buffer_is_wiped) {
+    start(&io_crlf);
+    type("secret word");
+    type("\x17");
+    CHECK(sh.le.kill_len > 0);
+    shell_clear_history(&sh);                       // logout, session end, login
+    CHECK_EQ(sh.le.kill_len, 0);
+    for (size_t i = 0; i < sizeof(sh.le.kill); i++)
+        CHECK_EQ(sh.le.kill[i], 0);
+    start_ask(&io_crlf);
+    shell_ask(&sh, "Passphrase: ", false, on_answer, NULL);
+    type("pass phrase");
+    type("\x17");
+    CHECK(sh.le.kill_len > 0);
+    type("\x03");                                   // Ctrl-C at a question
+    CHECK_EQ(sh.le.kill_len, 0);
+}
+
+static bool sent_query(void) {
+    static const char q[] = "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8";
+    for (size_t i = 0; i + sizeof(q) - 1 <= fake.out_len; i++)
+        if (!memcmp(fake.out + i, q, sizeof(q) - 1))
+            return true;
+    return false;
+}
+
+TEST(console_asks_its_width_once_when_needed) {
+    char a[70];
+    memset(a, 'a', sizeof(a));
+    start(&io_console);                             // no columns(): the console
+    type_n(a, 60);
+    CHECK(!sent_query());                           // short lines never ask
+    clear_out();
+    type_n(a, 10);                                  // 5 + 70 columns: near 80
+    CHECK(sent_query());
+    type("\x1b[24;100R");                           // the answer
+    CHECK_EQ(sh.console_cols, 100);
+    clear_out();
+    type_n(a, 5);
+    CHECK(!sent_query());                           // once per session
+    start(&io_console);
+    type_n(a, 70);
+    for (int i = 0; i < 70; i++)                    // no answer within the wait
+        type("");
+    type("\x1b[24;100R");                           // late: just the bytes of a key
+    CHECK_EQ(sh.console_cols, 0);
+    CHECK_EQ(sh.le.len, 70);
+}
+
 TEST_MAIN(
+    RUN(editing_moves_and_inserts);
+    RUN(editing_deletes_and_kills);
+    RUN(editing_on_a_wrapped_line);
+    RUN(width_change_redraws_the_line);
+    RUN(tab_completes_at_the_cursor);
+    RUN(history_then_edit_in_the_middle);
+    RUN(secret_prompt_ignores_editing_keys);
+    RUN(output_mid_edit_puts_the_cursor_back);
+    RUN(paste_in_the_middle_is_one_redraw);
+    RUN(no_terminal_long_line_echoes_as_before);
+    RUN(no_terminal_sends_no_escapes);
+    RUN(kill_buffer_is_wiped);
+    RUN(console_asks_its_width_once_when_needed);
     RUN(utf8_characters_are_taken);
     RUN(utf8_byte_at_a_time);
     RUN(backspace_removes_a_whole_utf8_character);
@@ -3691,7 +3971,7 @@ TEST_MAIN(
     RUN(line_length_is_limited);
     RUN(control_and_high_bytes_are_ignored);
     RUN(byte_at_a_time_matches_bulk);
-    RUN(arrow_keys_are_ignored);
+    RUN(arrow_keys_are_ignored_without_a_terminal);
     RUN(csi_sequences_with_parameters_are_ignored);
     RUN(ss3_sequences_are_ignored);
     RUN(alt_key_is_ignored);

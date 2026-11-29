@@ -159,10 +159,10 @@ static int format(const msg_t *m, char *buf, size_t len) {
 }
 
 // Output room needed besides the message: clearing the line, then redrawing the prompt and
-// what's typed, with some slack for newline translation.
+// what's typed, with some slack for newline translation (and a wrapped line's cursor moves).
 static int redraw_cost(const shell_t *sh) {
     const char *prompt = sh->answer ? sh->ask_prompt : SHELL_PROMPT;
-    return 4 + (int)strlen(prompt ? prompt : "") + (int)sh->line_len + 8;
+    return 4 + (int)strlen(prompt ? prompt : "") + (int)sh->le.len + 8;
 }
 
 void chat_deliver(shell_t *sh) {

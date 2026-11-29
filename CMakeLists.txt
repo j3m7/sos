@@ -258,6 +258,7 @@ set(SOS_SOURCES
     src/core/log.c
     src/core/config.c
     src/core/config_legacy.c
+    src/core/config_tlv.c
     src/core/settings.c
     src/core/keysector.c
     src/core/rootsecret.c
@@ -309,6 +310,7 @@ set(SOS_SOURCES
     src/core/consoleonly_board.c
     src/shell/shell.c
     src/shell/keys.c
+    src/shell/lineedit.c
     src/shell/shell_core.c
     src/shell/pipe.c
     src/shell/words.c

@@ -20,6 +20,14 @@
 # Each file is the record as stored at the start of a slot: the 16-byte header, then the
 # payload (plain: `length` bytes; sealed: 12-byte nonce, ciphertext, 16-byte tag).
 #
+# Format 3 records (docs/design/config-format.md §3.1, §4.1), the same configuration:
+#   f3-s10-{plain,sealed}.bin        schema 10: stage 1's payload, the raw struct (2292 bytes)
+#   f3-s11-{plain,sealed}.bin        schema 11: tag-length-value, encoded here from the tag table
+#                                    in the design note (not from config_tlv.c)
+#   f3-s13-{plain,sealed}.bin        schema 13, min_schema 11: as schema 11 plus three fields a
+#                                    newer firmware added (ids 300, 301 SECRET, 302 PROVISION)
+# Writer "fixture", saved_at 1764400000.
+#
 # One more, plain-v08-2184-junkpad.bin: the v08 record with out-of-range bytes in the three
 # fields that took former padding bytes (rtc_offset, glitch_detector, temp_offset), as firmware
 # from before those fields could have left them. They must load as their defaults.
@@ -201,6 +209,85 @@ def record(index, length, sealed, junk=False):
     return aad + struct.pack("<I", crc) + body
 
 
+# --- format 3 ------------------------------------------------------------------------------------
+
+SECRET, PROVISION = 0x8000, 0x4000
+
+# The tag table of design §4.1: (id | flags, field, kind). Kinds: "str", "u8", "i8", "u16",
+# "i16", "u32", "bytes", "keys", "nets".
+TAGS = [
+    (1, "wifi_ssid", "str"), (2, "wifi_password", "str"), (3, "hostname", "str"),
+    (4, "ssh_user", "str"), (5, "keys", "keys"), (6, "ntp_sync_hours", "u16"),
+    (7, "ntp_server", "str"), (8, "certs_hash", "bytes"), (9, "wifi_powersave", "u8"),
+    (10, "rtc_offset", "i8"), (11, "wifi_country", "str"),
+    (12 | SECRET, "owner_secret", "bytes"), (13 | SECRET, "console_iterations", "u32"),
+    (14 | SECRET, "console_salt", "bytes"), (15 | SECRET, "console_verifier", "bytes"),
+    (16 | PROVISION, "console_password", "str"), (17, "glitch_detector", "u8"),
+    (18, "temp_offset", "i16"), (19, "wifi_extra", "nets"), (20, "log_rotate_days", "u16"),
+    (21, "log_rotate_minute", "u16"), (22, "tz_name", "str"), (23, "tz_rule", "str"),
+]
+NEWER_FIELDS = [(300, b"a newer setting"), (301 | SECRET, b"a newer secret"),
+                (302 | PROVISION, b"provision me")]
+
+
+def tlv(tag, value):
+    return struct.pack("<HH", tag, len(value)) + value
+
+
+def allowed(tag, sealed):
+    if tag & SECRET:
+        return sealed
+    if tag & PROVISION:
+        return not sealed
+    return True
+
+
+def tlv_payload(sealed, newer=False):
+    out = b""
+    for tag, name, kind in TAGS:
+        if not allowed(tag, sealed):
+            continue
+        v = VALUES[name]
+        if kind == "str":
+            text = v.split(b"\0", 1)[0]
+            if text:
+                out += tlv(tag, text)
+        elif kind in ("u8", "i8", "u16", "i16", "u32", "bytes"):
+            if any(v):
+                out += tlv(tag, v)
+        elif kind == "keys":
+            for k in range(VALUES["key_count"][0]):
+                e = v[k * KEY_SIZE:(k + 1) * KEY_SIZE]
+                blen = struct.unpack("<H", e[0:2])[0]
+                comment = e[130:171].split(b"\0", 1)[0]
+                out += tlv(tag, bytes([blen]) + e[2:2 + blen] + comment)
+        elif kind == "nets":
+            for n in range(4):
+                e = v[n * NET_SIZE:(n + 1) * NET_SIZE]
+                ssid = e[0:33].split(b"\0", 1)[0]
+                if not ssid:
+                    break
+                password = e[33:97].split(b"\0", 1)[0]
+                out += tlv(tag, bytes([len(ssid)]) + ssid + password)
+    if newer:
+        for tag, value in NEWER_FIELDS:
+            if allowed(tag, sealed):
+                out += tlv(tag, value)
+    return out
+
+
+def record3(seq, schema, min_schema, sealed, body, nonce_base):
+    stored = len(body) + (28 if sealed else 0)
+    aad = struct.pack("<IHHIHHI8sI", MAGIC, 3, 1 if sealed else 0, seq, schema, min_schema,
+                      stored, b"fixture", 1764400000)
+    assert len(aad) == 32
+    if sealed:
+        nonce = bytes((nonce_base + i) & 0xFF for i in range(12))
+        body = nonce + gcm_seal(TEST_KEY, nonce, aad, body)
+    crc = zlib.crc32(aad + body) & 0xFFFFFFFF
+    return aad + struct.pack("<I", crc) + body
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out = os.path.join(root, "tests", "data", "config")
@@ -212,7 +299,19 @@ def main():
                 f.write(record(i, length, sealed))
     with open(os.path.join(out, "plain-v08-2184-junkpad.bin"), "wb") as f:
         f.write(record(7, 2184, False, junk=True))
-    print("wrote %d records to %s" % (2 * len(LENGTHS) + 1, os.path.relpath(out, root)))
+    n = 2 * len(LENGTHS) + 1
+    for sealed in (False, True):
+        kind = "sealed" if sealed else "plain"
+        files = {
+            "f3-s10-%s.bin" % kind: record3(20, 10, 10, sealed, payload(2292, sealed), 0x40),
+            "f3-s11-%s.bin" % kind: record3(21, 11, 11, sealed, tlv_payload(sealed), 0x50),
+            "f3-s13-%s.bin" % kind: record3(22, 13, 11, sealed, tlv_payload(sealed, True), 0x60),
+        }
+        for name, data in files.items():
+            with open(os.path.join(out, name), "wb") as f:
+                f.write(data)
+            n += 1
+    print("wrote %d records to %s" % (n, os.path.relpath(out, root)))
 
 
 if __name__ == "__main__":

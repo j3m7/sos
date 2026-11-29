@@ -49,6 +49,23 @@ static bool fixture_load_file(const char *name, uint16_t length, bool sealed, ui
     return true;
 }
 
+// A format 3 fixture (f3-*.bin) into `slot`, erased flash after it. Its length, or 0 if the
+// file is missing or too big.
+static size_t fixture_load_f3(const char *name, uint8_t *slot) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", CONFIG_FIXTURES_DIR, name);
+    memset(slot, 0xff, CONFIG_SLOT_SIZE);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "missing fixture %s\n", path);
+        return 0;
+    }
+    size_t n = fread(slot, 1, CONFIG_SLOT_SIZE, f);
+    bool more = fgetc(f) != EOF;
+    fclose(f);
+    return more ? 0 : n;
+}
+
 // Fixture `index` (0-based: v01 ... v10), plain or sealed, as fixture_load_file().
 static bool fixture_load(unsigned index, bool sealed, uint8_t *slot) {
     char name[64];

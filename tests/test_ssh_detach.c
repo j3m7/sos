@@ -883,8 +883,8 @@ TEST(rebind_keeps_the_session) {
     CHECK(!strcmp(sh.ask_prompt, "Q? "));
     CHECK_EQ(sh.ahead_len, 3);
     CHECK(!memcmp(sh.ahead, "zz\r", 3));
-    CHECK_EQ(sh.line_len, 3);
-    CHECK(!memcmp(sh.line, "par", 3));
+    CHECK_EQ(sh.le.len, 3);
+    CHECK(!memcmp(sh.le.text, "par", 3));
     CHECK_EQ(sh.history_len, hist);
     CHECK(!strcmp(shell_last_command(&sh), "echo two"));
     CHECK(!strcmp(sh.cwd, "/data"));
