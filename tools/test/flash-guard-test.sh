@@ -68,7 +68,7 @@ printf '# the floor\n%s\n' "${floor_c:0:7}" > "$tmp/min-image"
 export SOS_FLASH_GIT=$repo SOS_FLASH_MIN_IMAGE=$tmp/min-image SOS_BOARD_SLOTS=$tmp/slots
 export SOS_BOARD_WHO=tester
 unset SOS_FLASH_NO_LOCK
-"$root/tools/board/lock.sh" take --who tester >/dev/null
+"$root/tools/board/lock.sh" take --who tester --expect 5 >/dev/null
 # version <text> : a version string as the build puts it in an image, between NULs.
 version() { printf '\0%s\0' "$1"; }
 
@@ -258,7 +258,7 @@ run 3 "Nobody holds dev-1's slot" "dev-1: a free slot" "${d1[@]}" -- "$tmp/dev1.
 run 0 "would flash" "another board: no slot needed" SOS_FLASH_KEYS="$tmp/keys" \
     SOS_FLASH_SERIAL=$board \
     -- "$tmp/old.bin"
-"$root/tools/board/lock.sh" take --who tester >/dev/null
+"$root/tools/board/lock.sh" take --who tester --expect 5 >/dev/null
 
 # With -n nothing is flashed, and it says what it would do.
 list "$hash1"

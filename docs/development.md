@@ -204,21 +204,49 @@ the hash of the key the refused image is signed with.
 ## Board slots
 
 A test board is used by one person or session at a time, for a slot: from flashing a branch's
-image to putting the main image back. `tools/board/lock.sh` keeps the slot so that nobody has to
-track it by hand. Every worktree of the clone sees the same slots (in `.git/board-slots/`).
+image to putting current main's image back. `tools/board/lock.sh` keeps the slot, the queue of
+those waiting for it, and the history of past slots, so that nobody tracks them by hand. Every
+worktree of the clone sees the same ones (in `.git/board-slots/`).
 
 ```sh
-tools/board/lock.sh status                                  # dev-1: free, or who has it
-tools/board/lock.sh take --who "Build Improvements" --pr 380 --note "smoke run"
+tools/board/lock.sh status          # the holder, the queue, the last releases
+tools/board/lock.sh take --who "Build Improvements" --expect 40m --pr 380 --note "smoke run"
+tools/board/lock.sh take --who NAME --expect 1h --pr N --wait    # join the queue
 tools/board/lock.sh release --who "Build Improvements"
-tools/board/lock.sh run --who NAME --pr N -- tools/flash.sh build/sos.elf   # for one command
+tools/board/lock.sh run --who NAME --expect 5m --pr N -- tools/flash.sh build/sos.bin
+tools/board/lock.sh queue           # who waits, in order, with estimated starts
+tools/board/lock.sh history -n 20   # past slots: who, PR, start, expected, held, how it ended
 ```
 
-- `take` exits 3 and shows the holder when someone else has the board. `--wait` checks every
-  30 s until it's free. Taking a slot you hold again keeps its start time and changes the note.
-- `release` exits 4 if the slot isn't yours. `--force` frees it anyway, for example a slot left
-  behind by a session that ended: ask its owner first.
-- `run` holds the slot only while the command runs, unless you already held it.
+`status` looks like this:
+
+```
+dev-1: held by Binary Pipes, PR #390, since 19:30 UTC (12 min of 45 min expected) - #390 run
+waiting:
+  1. Build Improvements, PR #393, 10 min expected, queued 19:31 UTC, est. start 20:15 UTC - smoke
+recent:
+  who                  PR     start        expected   held       ended     note
+  Config Store         #370   11-29 19:02  20 min     26 min     released  stage 3 run
+```
+
+- **`--expect` is required** for `take` and `run`: how long you expect to hold the board (40,
+  40m, 2h, 1h30m). The queue's estimated starts are built from it. Past it, `status` says
+  `OVERDUE by <time>`. Taking your own slot again updates the note and the expected time, and
+  keeps the start.
+- **The queue is first come, first served.** `take --wait` joins it, and a free slot goes to
+  the first waiter (checked every 30 s). A waiter that is stopped (Ctrl-C), or whose process is
+  gone, leaves the queue. A `take` without `--wait` while others wait is refused (exit 3);
+  `--force` goes ahead of the queue, but never takes a slot someone holds.
+- **Estimated start**: when the holder's expected time ends (or now, if it's past), plus the
+  expected times of those ahead in the queue.
+- `take` exits 3 when the board isn't free for you, and shows why. `release` exits 4 if the slot
+  isn't yours. `--force` frees it anyway, for example a slot left behind by a session that
+  ended: ask its owner first.
+- `run` holds the slot only while the command runs, unless you already held it, and releases
+  it on HUP, INT or TERM too.
+- **Every release is logged** (`.git/board-slots/dev-1.log`, the last 500): who, PR, note, start,
+  end, expected time, and how the slot ended (`released`, `forced`, or `signal` for a `run`
+  stopped by a signal).
 - `--board <name>` for a board other than dev-1.
 
 For dev-1, `tools/flash.sh` checks the slot (see below). Nothing else does: a terminal or
@@ -231,7 +259,7 @@ subset of the [feature review](feature-review.md), sections 3 to 16, for after a
 handing the board back:
 
 ```sh
-tools/board/lock.sh take --who NAME --pr N --note "smoke"
+tools/board/lock.sh take --who NAME --expect 10m --pr N --note "smoke"
 SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who NAME
 tools/board/lock.sh release --who NAME
 ```
@@ -247,8 +275,10 @@ tools/board/lock.sh release --who NAME
   `wall` that the SSH session must receive. `logout` at the end, and closing the port locks the
   console.
 
-It prints PASS or FAIL per step, then the image's commit, the glitch detector's reset count, any
-health WARN, and the total. It exits 0 when every step passes and 1 when one fails. It changes
+It prints PASS or FAIL per step, then the image's commit and how it compares with current main
+(`main is <x>: the image is <n> commit(s) behind it`, after a `git fetch`), the glitch
+detector's reset count, any health WARN, and the total. Hand the board back on current main:
+fetch main again at the end of a slot, since it moves. It exits 0 when every step passes and 1 when one fails. It changes
 no settings, the clock, OTP or the flash, and refuses to start unless the slot is held under
 `--who`. The console password comes only from `SOS_CONSOLE_PASSWORD`; `--no-console` runs the
 SSH steps alone. `--list` shows the steps. `--host`, `--port` and `--board` are for another
