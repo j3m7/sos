@@ -170,7 +170,8 @@ and the others symlinks to `~/.cache/sos-build/<checkout>/<name>` the first time
 `tools/features.sh` or `tools/tidy.sh` needs them. Every path stays the same (`build/sos.bin`,
 `just flash`, `cmake --build build`); only the objects, the dependency files and Ninja's logs
 move. Each worktree gets its own set; `just clean-all` deletes both the symlinks and what they
-point to.
+point to (a symlink it didn't make, only the link). `git worktree remove` leaves the worktree's
+set behind: `just prune-builds` deletes every set whose checkout no longer exists.
 
 `SOS_BUILD_ROOT=<dir>` puts them under `<dir>` instead, on any filesystem; `SOS_BUILD_ROOT=` (set
 but empty) builds in the checkout. A build directory that already exists, directory or symlink,

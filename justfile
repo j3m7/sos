@@ -121,6 +121,16 @@ clean-all:
     set -euo pipefail
     for dir in build build-*; do
         [[ -d $dir ]] || continue
-        if [[ -L $dir ]]; then rm -rf "$(readlink "$dir")"; fi
+        if [[ -L $dir ]]; then
+            if target=$(tools/build-dir.sh --owned "$dir"); then
+                rm -rf "$target"
+            else
+                echo "$dir: removing only the symlink (not one tools/build-dir.sh made here)"
+            fi
+        fi
         rm -rf "$dir"
     done
+
+# Delete build trees under ~/.cache/sos-build whose checkout is gone (e.g. a removed worktree)
+prune-builds:
+    tools/build-dir.sh --prune
