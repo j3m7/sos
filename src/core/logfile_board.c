@@ -34,6 +34,17 @@ static bool wall_us(int64_t *us) {
     return true;
 }
 
+// The last failure was a memory shortage (FatFs allocates its long-name buffer on the heap for
+// every open, FF_USE_LFN 3): the writer tries again later instead of waiting for a mount (#194).
+static bool last_temporary;
+
+static const char *failed(FRESULT fr) {
+    last_temporary = fr == FR_NOT_ENOUGH_CORE;
+    return files_error(fr);
+}
+
+static bool temporary(void) { return last_temporary; }
+
 // Make /var and /var/log; one that exists already is fine.
 static FRESULT make_dirs(const char *path) {
     char dir[32];
@@ -56,7 +67,7 @@ static bool append(const char *path, const char *data, size_t n, const char **wh
     if (fr == FR_NO_PATH && (fr = make_dirs(path)) == FR_OK)
         fr = f_open(&f, path, FA_OPEN_APPEND | FA_WRITE);
     if (fr != FR_OK) {
-        *why = files_error(fr);
+        *why = failed(fr);
         return false;
     }
     UINT done = 0;
@@ -67,7 +78,7 @@ static bool append(const char *path, const char *data, size_t n, const char **wh
     if (fr == FR_OK)
         fr = cr;
     if (fr != FR_OK) {
-        *why = files_error(fr);
+        *why = failed(fr);
         return false;
     }
     return true;
@@ -85,7 +96,7 @@ static bool rotate_file(const char *path, const char **why) {
     if (fr == FR_OK || fr == FR_NO_FILE)
         fr = f_rename(path, old);
     if (fr != FR_OK && fr != FR_NO_FILE) {     // no file to rotate is fine
-        *why = files_error(fr);
+        *why = failed(fr);
         return false;
     }
     return true;
@@ -130,7 +141,7 @@ static bool save_rotated(int64_t unix_s, const char **why) {
             fr = cr;
     }
     if (fr != FR_OK) {
-        *why = files_error(fr);
+        *why = failed(fr);
         return false;
     }
     return true;
@@ -144,7 +155,7 @@ static void retry_mount(void) { sdcard_mount_retry(); }
 
 static const logfile_hooks_t hooks = {
     now_us, wall_us, sdcard_mounted, sdcard_generation, append, boot_text, retry_mount,
-    rotate_file, load_rotated, save_rotated, sdcard_last_mount_us,
+    rotate_file, load_rotated, save_rotated, sdcard_last_mount_us, temporary,
 };
 
 void logfile_apply_settings(void) {

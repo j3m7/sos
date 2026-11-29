@@ -261,8 +261,18 @@ void settings_init(void) {
                 "a sealed configuration can't be read, and nothing can be saved");
 
     uint32_t seq;
-    if (config_load(&store, &live, &seq)) {
+    unsigned repaired;
+    if (config_load_repaired(&store, &live, &seq, &repaired)) {
         log_msg(SOS_LOG_AUTH | SOS_LOG_INFO, "config: loaded (revision %lu)", (unsigned long)seq);
+        // A field the stored record has no valid value for (written without setup or mkconfig):
+        // its default is in use, and the record isn't rewritten until something else saves.
+        if (repaired & CONFIG_REPAIRED_HOSTNAME)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+                    "config: the stored hostname is empty or invalid; using \"%s\"", live.hostname);
+        if (repaired & CONFIG_REPAIRED_SSH_USER)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+                    "config: the stored SSH user name is empty or invalid; using \"%s\"",
+                    live.ssh_user);
         if (config_stored(&store) == CONFIG_STORED_PLAIN) {
             // From older firmware or a provisioning image: store it sealed, and erase the
             // plain copy (config_save does both). A plain record has no owner secret, so this

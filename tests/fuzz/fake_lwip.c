@@ -278,7 +278,7 @@ err_t tcp_write(struct tcp_pcb *pcb, const void *data, u16_t len, u8_t flags) {
     }
     if (!len)
         return ERR_OK;
-    unsigned need = (len + TCP_MSS - 1) / TCP_MSS;
+    unsigned need = ((unsigned)len + TCP_MSS - 1) / TCP_MSS;
     if (len > TCP_SND_BUF - c->unacked || c->segs + need > TCP_SND_QUEUELEN)
         return ERR_MEM;                 // lwIP tcp_write_checks()
     if (c->out_len < FAKE_OUT_MAX) {

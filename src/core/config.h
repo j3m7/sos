@@ -25,6 +25,8 @@
 #define CONFIG_PASSWORD_MAX  63     // WPA2 passphrase limit
 #define CONFIG_HOSTNAME_MAX  32
 #define CONFIG_USER_MAX      32
+#define CONFIG_DEFAULT_HOSTNAME "sos"
+#define CONFIG_DEFAULT_SSH_USER "admin"
 #define CONFIG_MAX_KEYS      8
 #define CONFIG_KEY_BLOB_MAX  128    // SSH wire-format public key (Ed25519 51, ECDSA P-256 104)
 #define CONFIG_KEY_COMMENT_MAX 40
@@ -212,6 +214,17 @@ void config_defaults(sos_config_t *cfg);
 // after the sealing: by older firmware after a downgrade, or by provisioning). Returns false (and leaves *cfg as defaults) if neither slot
 // holds one. *seq, if not NULL, receives the record's sequence number.
 bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq);
+
+// config_load(), and *repaired (if not NULL) gets which fields of the loaded record were
+// replaced by their defaults, as CONFIG_REPAIRED_* bits (0 if none, and when false is returned).
+// A field is replaced when setup and mkconfig would refuse its value (config_check_*): an empty
+// or invalid hostname becomes "sos", an empty or invalid SSH user "admin". The rest of the record
+// loads as stored. Fields where empty is a valid value (Wi-Fi SSID and passphrase, NTP server,
+// country) are not touched here.
+#define CONFIG_REPAIRED_HOSTNAME 0x1u
+#define CONFIG_REPAIRED_SSH_USER 0x2u
+bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
+                          unsigned *repaired);
 
 // Save cfg to the slot not holding the newest valid record. Returns false if the write failed
 // or the written record doesn't read back as valid; the previous record is then still in place.
