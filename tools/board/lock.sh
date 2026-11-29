@@ -12,9 +12,9 @@
 #   tools/board/lock.sh run --who NAME [--pr N] [--note TEXT] [--board B] [--wait] -- CMD...
 #
 # take: exit 0 with the slot, 3 when someone else holds it (printed), unless --wait (checks
-# every 30 s). Taking a slot you already hold refreshes its note. release: 4 when someone else
-# holds it, unless --force. run: take, run CMD, release (not when the slot was already yours),
-# and exit with CMD's status.
+# every 30 s, or every $SOS_BOARD_LOCK_POLL s). Taking a slot you already hold refreshes its
+# note. release: 4 when someone else holds it, unless --force. run: take, run CMD, release
+# (not when the slot was already yours), and exit with CMD's status.
 # status: exit 0 when the board is free, 3 when held.
 #
 # The board defaults to dev-1. The slot is a record (who, PR, note, since) in
@@ -83,7 +83,7 @@ take() {
         fi
         show >&2
         flock -u 9
-        sleep 30
+        sleep "${SOS_BOARD_LOCK_POLL:-30}"
         flock 9
     done
     local since

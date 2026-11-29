@@ -9,7 +9,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 lock=$root/tools/board/lock.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export SOS_BOARD_SLOTS=$tmp/slots
+export SOS_BOARD_SLOTS=$tmp/slots SOS_BOARD_LOCK_POLL=1
 failed=0
 
 # expect <status> <text the output must hold> <what> -- <lock.sh args>
@@ -47,13 +47,13 @@ expect 3 "held by A" "still A's after the run" -- status
 expect 3 "held by A" "run by B is refused" -- run --who B -- true
 expect 0 "released by B" "--force releases it" -- release --who B --force
 
-# --wait: B gets the slot once A releases it (the check is every 30 s; A releases at once).
+# --wait: B gets the slot once A releases it (checked every second here).
 "$lock" take --who A >/dev/null
 ( sleep 1; "$lock" release --who A >/dev/null ) &
 start=$(date +%s)
 expect 0 "held by B" "--wait takes it after A's release" -- take --who B --wait
 wait
-(( $(date +%s) - start <= 40 )) || { echo "FAIL: --wait took too long"; failed=$((failed + 1)); }
+(( $(date +%s) - start <= 10 )) || { echo "FAIL: --wait took too long"; failed=$((failed + 1)); }
 "$lock" release --who B >/dev/null
 
 # Two takers at once: exactly one gets it.
