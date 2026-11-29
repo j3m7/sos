@@ -383,6 +383,8 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
     out[out_len] = '\0';
 }
 
+#include "shell_pipe_stub.h"
+
 void shell_printf(shell_t *sh, const char *fmt, ...) {
     char buf[512];
     va_list ap;
@@ -831,10 +833,10 @@ TEST(usage_dirs_memory_one_at_a_time) {
     run("tar tf u.tgz");
     CHECK_HAS("tar: not enough memory: gzip needs 40 KB more");
     heap_free_now = 300 * 1024;
-    CHECK(bigjob_try_begin("gunzip") == NULL);
+    CHECK(bigjob_try_begin("gunzip", NULL) == NULL);
     run("tar tf u.tar");
     CHECK_HAS("busy: gunzip is running in another shell\n");
-    bigjob_end();
+    bigjob_end(NULL);
     strcpy(sh.cwd, "/sub");
     card_add("/sub", true, "", 0);
     card_put("/sub/x.tar", "tar/b256.tar");
@@ -1158,10 +1160,10 @@ TEST(cf_stops) {
     check_released();
     card_room = 64u << 20;
     // Busy; protected paths; no -C directory; a directory in the archive's place.
-    CHECK(bigjob_try_begin("gzip") == NULL);
+    CHECK(bigjob_try_begin("gzip", NULL) == NULL);
     run("tar cf b.tar t");
     CHECK_HAS("busy: gzip is running in another shell\n");
-    bigjob_end();
+    bigjob_end(NULL);
     sh.io = &io_ssh;
     run("tar cf /certs/x.tar t");
     CHECK_HAS("tar: /certs/x.tar: not allowed to change this path\n");

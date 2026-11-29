@@ -244,6 +244,8 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
     out[out_len] = '\0';
 }
 
+#include "shell_pipe_stub.h"
+
 void shell_printf(shell_t *sh, const char *fmt, ...) {
     char buf[512];
     va_list ap;
@@ -483,12 +485,12 @@ TEST(memory_and_one_at_a_time) {
     CHECK_HAS("gunzip: not enough memory: needs ");
     CHECK(card_find("/a.gz") >= 0 && card_find("/a") < 0);
     heap_free_now = 300 * 1024;
-    CHECK(bigjob_try_begin("fetch") == NULL);
+    CHECK(bigjob_try_begin("fetch", NULL) == NULL);
     run("zcat a.gz");
     CHECK_HAS("busy: fetch is running in another shell\n");
     run("gunzip a.gz");
     CHECK_HAS("busy: fetch is running in another shell\n");
-    bigjob_end();
+    bigjob_end(NULL);
     CHECK(card_find("/a.gz") >= 0 && card_find("/a") < 0);
     check_released();
 }
@@ -649,10 +651,10 @@ TEST(gzip_memory_protection_and_usage) {
     CHECK_HAS("gzip: not enough memory: needs ");
     CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
     heap_free_now = 300 * 1024;
-    CHECK(bigjob_try_begin("tar") == NULL);
+    CHECK(bigjob_try_begin("tar", NULL) == NULL);
     run("gzip a");
     CHECK_HAS("busy: tar is running in another shell\n");
-    bigjob_end();
+    bigjob_end(NULL);
     CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
     card_put("/certs/r", "text.txt");
     sh.io = &io_ssh;

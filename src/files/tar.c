@@ -448,11 +448,11 @@ static bool flush_line(shell_t *sh, tarjob_t *j) {
 
 // --- the job -----------------------------------------------------------------------------------
 
-static bool job_end(tarjob_t *j) {
+static bool job_end(shell_t *sh, tarjob_t *j) {
     if (j->gz)
         gz_end(&j->gzs);
     f_close(&j->in);
-    bigjob_end();
+    bigjob_end(sh);
     files_release();
     heap_release(HEAP_FILES, j->seen);
     heap_release(HEAP_FILES, j);
@@ -470,7 +470,7 @@ static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
         shell_printf(sh, "%u files, %u directories, %u skipped\n", j->files, j->dirs, j->skipped);
     if (why)
         shell_printf(sh, "stopped: %s\n", why);
-    return job_end(j);
+    return job_end(sh, j);
 }
 
 static bool bad_header(shell_t *sh, tarjob_t *j) {
@@ -655,14 +655,14 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
                      (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
         return;
     }
-    const char *other = bigjob_try_begin("tar");
+    const char *other = bigjob_try_begin("tar", sh);
     if (other) {
         shell_printf(sh, BIGJOB_BUSY_FMT, other);
         return;
     }
     tarjob_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        bigjob_end();
+        bigjob_end(sh);
         shell_printf(sh, "tar: out of memory\n");
         return;
     }
@@ -673,7 +673,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     if (fr != FR_OK) {
         shell_printf(sh, "tar: %s: %s\n", argv[2], files_error((int)fr));
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         return;
     }
     j->gz = br >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
@@ -685,7 +685,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         gz_end(&j->gzs);
         f_close(&j->in);
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         return;
     }
     if (j->gz) {

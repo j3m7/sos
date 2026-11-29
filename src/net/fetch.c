@@ -4,7 +4,11 @@
 // `fetch`: see fetch.h and docs/design/archives.md §3.
 //
 // A shell job, like cp: each step polls the request and moves what has arrived into a 4 KB
-// buffer, written to the card (and hashed) when full, for up to STEP_US. The request is pulled,
+// buffer, written to the card (and hashed) when full, for up to STEP_US. With `-` for the file
+// (docs/design/binary-pipes.md, phase 1) the body goes to the command's output instead, as much
+// as the next command takes now (shell_write_space()), so a slow reader closes the TCP window;
+// there is no .part then, and an existing file is never involved. Everything fetch says is a
+// message (shell_eprintf()): it never mixes with the body. The request is pulled,
 // not pushed (net/http.h), so a slow card slows the server down. The pure parts (where a
 // redirect goes, the name a URL suggests, whether a name can be a file) are in http_msg.c and
 // files/path.c, host tested.
@@ -57,6 +61,7 @@ typedef struct {
     fetch_phase_t phase;
     bool force;
     bool progress;                  // draw the progress line (the console, not piped)
+    bool to_out;                    // `-`: the body is the command's output, not a file
     bool drawn;                     // a progress line is on screen
     bool open;                      // f is open
     bool created;                   // this job created the .part (and still owns it)
@@ -89,11 +94,11 @@ static void write_text(shell_t *sh, const char *s, size_t len) {
     char out[128 + 3];
     while (len) {
         size_t n = len < 128 ? len : 128;
-        shell_write(sh, out, termtext_filter(&t, (const uint8_t *)s, n, out));
+        shell_ewrite(sh, out, termtext_filter(&t, (const uint8_t *)s, n, out));
         s += n;
         len -= n;
     }
-    shell_write(sh, out, termtext_flush(&t, out));
+    shell_ewrite(sh, out, termtext_flush(&t, out));
 }
 
 static void clear_progress(shell_t *sh, fetch_job_t *j) {
@@ -115,12 +120,12 @@ static void draw_progress(shell_t *sh, fetch_job_t *j) {
     unsigned rate = rate_kbs(j->received, now - j->body_us);
     shell_term_ctl(sh, "\r\x1b[K");
     if (p->has_length && p->length)
-        shell_printf(sh, "%llu of %llu KB (%u%%), %u KB/s",
+        shell_eprintf(sh, "%llu of %llu KB (%u%%), %u KB/s",
                      (unsigned long long)(j->received / 1024),
                      (unsigned long long)(p->length / 1024),
                      (unsigned)(j->received * 100 / p->length), rate);
     else
-        shell_printf(sh, "%llu KB, %u KB/s", (unsigned long long)(j->received / 1024),
+        shell_eprintf(sh, "%llu KB, %u KB/s", (unsigned long long)(j->received / 1024),
                      rate);
     j->drawn = true;
 }
@@ -132,11 +137,11 @@ static void report_hops(shell_t *sh, fetch_job_t *j) {
         return;
     j->hops = n;
     const char *url = http_url(j->req);
-    shell_write(sh, "-> ", 3);
-    shell_write(sh, url, strlen(url));
-    shell_write(sh, "\n", 1);
+    shell_ewrite(sh, "-> ", 3);
+    shell_ewrite(sh, url, strlen(url));
+    shell_ewrite(sh, "\n", 1);
     if (http_plain(j->req))
-        shell_printf(sh, PLAIN_WARNING);
+        shell_eprintf(sh, PLAIN_WARNING);
 }
 
 // After a failed request: if the handshake failed for want of a trusted root, say which and
@@ -146,17 +151,31 @@ static void tls_hint(shell_t *sh, const fetch_job_t *j) {
     if (!ts || !ts->untrusted)
         return;
     if (ts->untrusted_issuer[0]) {
-        shell_printf(sh, "fetch: no trusted root for ");
+        shell_eprintf(sh, "fetch: no trusted root for ");
         write_text(sh, ts->untrusted_issuer, strlen(ts->untrusted_issuer));
-        shell_write(sh, "\n", 1);
+        shell_ewrite(sh, "\n", 1);
     }
     http_url_t u;                               // the host whose chain failed (the last hop)
     if (!http_url_parse_any(http_url(j->req), &u, true))
-        shell_printf(sh, "fetch: to trust its root, run 'tls roots add %s' on the console "
+        shell_eprintf(sh, "fetch: to trust its root, run 'tls roots add %s' on the console "
                          "(man tls)\n", u.host);
     else
-        shell_printf(sh, "fetch: to trust its root, run 'tls roots add <host>' on the console "
+        shell_eprintf(sh, "fetch: to trust its root, run 'tls roots add <host>' on the console "
                          "(man tls)\n");
+}
+
+static void hash(fetch_job_t *j, const uint8_t *p, size_t n) {
+    if (j->sha_hw)
+        sha256hw_update(p, n);
+    else
+        wc_Sha256Update(&j->sha, p, (word32)n);
+}
+
+// `-`: the bytes just read (at the start of the buffer) are the command's output.
+static void put_out(shell_t *sh, fetch_job_t *j, size_t n) {
+    hash(j, j->u.buf, n);
+    shell_write(sh, (const char *)j->u.buf, n);
+    j->written += n;
 }
 
 // Write the gathered body to the .part, hashing it. FR_OK, or why not.
@@ -169,10 +188,7 @@ static FRESULT flush(fetch_job_t *j) {
         fr = FR_DENIED;                         // card full
     if (fr != FR_OK)
         return fr;
-    if (j->sha_hw)
-        sha256hw_update(j->u.buf, j->buf_len);
-    else
-        wc_Sha256Update(&j->sha, j->u.buf, (word32)j->buf_len);
+    hash(j, j->u.buf, j->buf_len);
     j->written += j->buf_len;
     j->buf_len = 0;
     return files_sync_if_due(&j->f, &j->synced_at);
@@ -205,13 +221,18 @@ static void print_summary(shell_t *sh, fetch_job_t *j) {
     }
     for (size_t i = 0; i < sizeof(digest); i++)
         snprintf(hex + 2 * i, 3, "%02x", digest[i]);
-    shell_printf(sh, "saved %s: %llu bytes in %llu.%01llu s (%u KB/s)\n", j->path,
-                 (unsigned long long)j->written, (unsigned long long)(us / 1000000),
-                 (unsigned long long)(us / 100000 % 10), rate_kbs(j->written, us));
-    shell_printf(sh, "sha256: %s\n", hex);
+    if (j->to_out)
+        shell_eprintf(sh, "fetched %llu bytes in %llu.%01llu s (%u KB/s)\n",
+                      (unsigned long long)j->written, (unsigned long long)(us / 1000000),
+                      (unsigned long long)(us / 100000 % 10), rate_kbs(j->written, us));
+    else
+        shell_eprintf(sh, "saved %s: %llu bytes in %llu.%01llu s (%u KB/s)\n", j->path,
+                      (unsigned long long)j->written, (unsigned long long)(us / 1000000),
+                      (unsigned long long)(us / 100000 % 10), rate_kbs(j->written, us));
+    shell_eprintf(sh, "sha256: %s\n", hex);
     // Plain http without a length ended at the TCP close: a cut connection looks the same.
     if (http_plain(j->req) && http_response(j->req)->ended_by_close)
-        shell_printf(sh, "size not known: check its hash\n");
+        shell_eprintf(sh, "size not known: check its hash\n");
 }
 
 typedef enum {
@@ -224,7 +245,9 @@ typedef enum {
 // The job ends. Frees everything. Returns false (for the step).
 static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why) {
     clear_progress(sh, j);
-    if (how == END_DONE) {
+    if (how == END_DONE && j->to_out) {
+        print_summary(sh, j);
+    } else if (how == END_DONE) {
         FRESULT fr = flush(j);
         FRESULT cr = f_close(&j->f);
         j->open = false;
@@ -233,12 +256,12 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
         why = fr == FR_OK ? install(sh, j) : files_error(fr);
         if (why) {
             how = END_FAILED;
-            shell_printf(sh, "fetch: %s: %s\n", j->path, why);
+            shell_eprintf(sh, "fetch: %s: %s\n", j->path, why);
         } else {
             print_summary(sh, j);
         }
     } else if (how == END_FAILED) {
-        shell_printf(sh, "fetch: %s\n", why);
+        shell_eprintf(sh, "fetch: %s\n", why);
         if (j->phase == F_HEADERS)
             tls_hint(sh, j);
     }
@@ -249,11 +272,14 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     if (how != END_DONE && j->created)
         f_unlink(j->part);                      // a cut download never looks finished
     if (how != END_DONE && j->phase == F_BODY && !j->kept) {
-        shell_printf(sh, "fetch: %s after %llu bytes; nothing saved\n",
-                     how == END_STOPPED ? "stopped" : "failed", (unsigned long long)j->received);
+        shell_eprintf(sh, "fetch: %s after %llu bytes%s\n",
+                      how == END_STOPPED ? "stopped" : "failed", (unsigned long long)j->received,
+                      j->to_out ? "" : "; nothing saved");
     } else if (how == END_STOPPED) {
-        shell_printf(sh, "fetch: stopped; nothing saved\n");
+        shell_eprintf(sh, "fetch: stopped%s\n", j->to_out ? "" : "; nothing saved");
     }
+    if (how == END_FAILED || how == END_SAID)
+        shell_job_failed(sh);                   // a pipe after it gets SHELL_IN_FAILED
     if (j->sha_hw)
         sha256hw_abort();                       // not finished: an error, Ctrl-C, the session
     if (j->sha_ok)
@@ -261,7 +287,7 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     http_close(j->req);
     heap_release(HEAP_FILES, j);
     files_release();
-    bigjob_end();
+    bigjob_end(sh);
     return false;
 }
 
@@ -270,22 +296,24 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
 static bool headers_in(shell_t *sh, fetch_job_t *j) {
     const http_resp_t *p = http_response(j->req);
     if (p->status / 100 != 2) {
-        shell_printf(sh, "fetch: HTTP/1.%d %d ", p->minor, p->status);
+        shell_eprintf(sh, "fetch: HTTP/1.%d %d ", p->minor, p->status);
         write_text(sh, p->reason, strlen(p->reason));
-        shell_write(sh, "\n", 1);
+        shell_ewrite(sh, "\n", 1);
         j->phase = F_ERROR_BODY;
         return true;
     }
-    FRESULT fr = f_open(&j->f, j->part, FA_WRITE | FA_CREATE_ALWAYS);
-    if (fr != FR_OK) {
-        shell_printf(sh, "fetch: %s: %s\n", j->part, files_error(fr));
-        return false;
+    if (!j->to_out) {
+        FRESULT fr = f_open(&j->f, j->part, FA_WRITE | FA_CREATE_ALWAYS);
+        if (fr != FR_OK) {
+            shell_eprintf(sh, "fetch: %s: %s\n", j->part, files_error(fr));
+            return false;
+        }
+        j->open = j->created = true;
     }
-    j->open = j->created = true;
     j->sha_hw = sha256hw_begin();
     if (!j->sha_hw) {
         if (wc_InitSha256(&j->sha) != 0) {
-            shell_printf(sh, "fetch: the hash couldn't start\n");
+            shell_eprintf(sh, "fetch: the hash couldn't start\n");
             return false;
         }
         j->sha_ok = true;
@@ -311,10 +339,11 @@ static bool error_body(shell_t *sh, fetch_job_t *j) {
     char *text = (char *)j->u.buf + ERROR_BODY;
     size_t len = termtext_filter(&t, j->u.buf, j->buf_len, text);
     len += termtext_flush(&t, text + len);
-    shell_write(sh, text, len);
+    shell_ewrite(sh, text, len);
     if (len && text[len - 1] != '\n')
-        shell_write(sh, "\n", 1);
-    shell_printf(sh, "fetch: nothing saved\n");
+        shell_ewrite(sh, "\n", 1);
+    if (!j->to_out)
+        shell_eprintf(sh, "fetch: nothing saved\n");
     return false;
 }
 
@@ -336,7 +365,17 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
         }
         if (j->phase == F_ERROR_BODY)
             return error_body(sh, j) || finish(sh, j, END_SAID, NULL);
-        int n = http_read(j->req, j->u.buf + j->buf_len, sizeof(j->u.buf) - j->buf_len);
+        size_t want = sizeof(j->u.buf) - j->buf_len;
+        if (j->to_out) {                        // only what the next command takes now
+            int space = shell_write_space(sh);
+            if (!shell_output_piped(sh))
+                space /= 2;                     // the terminal: room for "\n" -> "\r\n"
+            if (space <= 0)
+                break;
+            if ((size_t)space < want)
+                want = (size_t)space;
+        }
+        int n = http_read(j->req, j->u.buf + j->buf_len, want);
         if (n < 0) {
             if (http_poll(j->req) != HTTP_DONE)
                 return finish(sh, j, END_FAILED, http_error(j->req));
@@ -344,8 +383,12 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
         }
         if (n == 0)
             break;
-        j->buf_len += (size_t)n;
         j->received += (size_t)n;
+        if (j->to_out) {
+            put_out(sh, j, (size_t)n);
+            continue;
+        }
+        j->buf_len += (size_t)n;
         if (j->buf_len == sizeof(j->u.buf)) {
             FRESULT fr = flush(j);
             if (fr != FR_OK)
@@ -357,7 +400,9 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void usage(shell_t *sh) {
-    shell_printf(sh, "usage: fetch [-f] [-k] <url> [<file>]\n");
+    shell_job_failed(sh);                       // nothing comes: a pipe after it isn't fed
+    shell_eprintf(sh, "usage: fetch [-f] [-k] <url> [<file>]\n"
+                      "       fetch [-k] <url> - | <command>\n");
 }
 
 // Where the body goes: <file>, the URL's name inside <file> if it's a directory, or the URL's
@@ -368,7 +413,7 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
     if (!bad)
         bad = path_name_check(name);
     if (!path_resolve(sh->cwd, file ? file : "", j->path, PATH_LEN)) {
-        shell_printf(sh, "fetch: path too long\n");
+        shell_eprintf(sh, "fetch: path too long\n");
         return false;
     }
     if (!sdcard_mount(sh))
@@ -377,35 +422,35 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
     bool dir = !strcmp(j->path, "/") || (f_stat(j->path, &fi) == FR_OK && (fi.fattrib & AM_DIR));
     if (dir) {
         if (bad) {
-            shell_printf(sh, "fetch: no file name from the URL (%s): give one after the URL\n",
+            shell_eprintf(sh, "fetch: no file name from the URL (%s): give one after the URL\n",
                          bad);
             return false;
         }
         char d[PATH_LEN];
         strcpy(d, j->path);
         if (!path_join(d, name, j->path, PATH_LEN)) {
-            shell_printf(sh, "fetch: path too long\n");
+            shell_eprintf(sh, "fetch: path too long\n");
             return false;
         }
     }
     size_t len = strlen(j->path);
     if (len + sizeof(PART_SUFFIX) > PATH_LEN) {
-        shell_printf(sh, "fetch: path too long\n");
+        shell_eprintf(sh, "fetch: path too long\n");
         return false;
     }
     memcpy(j->part, j->path, len);
     memcpy(j->part + len, PART_SUFFIX, sizeof(PART_SUFFIX));
     if (!files_write_allowed(sh, j->path) || !files_write_allowed(sh, j->part)) {
-        shell_printf(sh, "fetch: %s: not allowed to change this path\n", j->path);
+        shell_eprintf(sh, "fetch: %s: not allowed to change this path\n", j->path);
         return false;
     }
     if (f_stat(j->path, &fi) == FR_OK) {
         if (fi.fattrib & AM_DIR) {
-            shell_printf(sh, "fetch: %s: is a directory\n", j->path);
+            shell_eprintf(sh, "fetch: %s: is a directory\n", j->path);
             return false;
         }
         if (!j->force) {
-            shell_printf(sh, "fetch: %s: exists (-f replaces it)\n", j->path);
+            shell_eprintf(sh, "fetch: %s: exists (-f replaces it)\n", j->path);
             return false;
         }
     }
@@ -431,25 +476,29 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     const char *url = argv[i], *file = argv[i + 1];
+    bool to_out = file && !strcmp(file, "-");
 
-    const char *other = bigjob_try_begin("fetch");
+    const char *other = bigjob_try_begin("fetch", sh);
     if (other) {
-        shell_printf(sh, BIGJOB_BUSY_FMT, other);
+        shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+        shell_job_failed(sh);
         return;
     }
     fetch_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        shell_printf(sh, "fetch: out of memory\n");
-        bigjob_end();
+        shell_eprintf(sh, "fetch: out of memory\n");
+        bigjob_end(sh);
+        shell_job_failed(sh);
         return;
     }
     j->force = force;
+    j->to_out = to_out;
     const char *err = http_url_parse_any(url, &j->u.setup.url, true);
     if (err) {
-        shell_printf(sh, "fetch: %s\n", err);
+        shell_eprintf(sh, "fetch: %s\n", err);
         goto fail;
     }
-    if (!destination(sh, j, file))
+    if (!to_out && !destination(sh, j, file))
         goto fail;
     http_opts_t o = {
         .method = "GET",
@@ -460,17 +509,18 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
     };
     j->req = http_start(&o, &err);
     if (!j->req) {
-        shell_printf(sh, "fetch: %s\n", err);
+        shell_eprintf(sh, "fetch: %s\n", err);
         goto fail;
     }
     if (http_plain(j->req))
-        shell_printf(sh, PLAIN_WARNING);
-    j->progress = sh->io->admin && !shell_output_piped(sh);
+        shell_eprintf(sh, PLAIN_WARNING);
+    j->progress = sh->io->admin && !shell_output_piped(sh) && !to_out;
     j->buf_len = 0;                             // the setup data is done with
     files_hold();
     shell_run_job(sh, fetch_step, j);
     return;
 fail:
     heap_release(HEAP_FILES, j);
-    bigjob_end();
+    bigjob_end(sh);
+    shell_job_failed(sh);
 }

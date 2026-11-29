@@ -320,8 +320,8 @@ static bool advance(shell_t *sh, gzjob_t *j) {
 
 // --- the job -------------------------------------------------------------------------------------
 
-static bool job_end(gzjob_t *j) {
-    bigjob_end();
+static bool job_end(shell_t *sh, gzjob_t *j) {
+    bigjob_end(sh);
     files_release();
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
@@ -337,13 +337,13 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
                 shell_printf(sh, "%s: stopped; %s removed\n", j->cmd,
                              path_basename(j->part_path));
         }
-        return job_end(j);
+        return job_end(sh, j);
     }
     uint64_t t0 = time_us_64();
     do {                                    // at least one piece of work a step
         if (!j->open) {
             if (j->next == j->n)
-                return job_end(j);
+                return job_end(sh, j);
             start_file(sh, j);
         } else if (!advance(sh, j)) {
             return true;                    // zcat: the terminal is full
@@ -381,7 +381,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
                      cmd, (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
         return;
     }
-    const char *other = bigjob_try_begin(cmd);
+    const char *other = bigjob_try_begin(cmd, sh);
     if (other) {
         shell_printf(sh, BIGJOB_BUSY_FMT, other);
         return;
@@ -390,7 +390,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     char **names = j ? copy_names(n, files) : NULL;
     if (!names) {
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         shell_printf(sh, "%s: out of memory\n", cmd);
         return;
     }

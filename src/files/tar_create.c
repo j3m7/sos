@@ -388,14 +388,14 @@ static bool walk(shell_t *sh, tarc_t *j) {
 
 // --- the job -----------------------------------------------------------------------------------
 
-static bool job_end(tarc_t *j) {
+static bool job_end(shell_t *sh, tarc_t *j) {
     while (j->depth > 0)
         pop(j);
     if (j->in_open)
         f_close(&j->in);
     if (j->gz)
         gzw_end(&j->gzw);
-    bigjob_end();
+    bigjob_end(sh);
     files_release();
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
@@ -407,7 +407,7 @@ static bool stopped(shell_t *sh, tarc_t *j, const char *why) {
     f_close(&j->out);
     f_unlink(j->part);
     shell_printf(sh, "stopped: %s; %s not made\n", why, j->arg);
-    return job_end(j);
+    return job_end(sh, j);
 }
 
 // All the paths are in: the archive's end, then the .part into place.
@@ -416,7 +416,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
         f_close(&j->out);
         f_unlink(j->part);
         shell_printf(sh, "tar: nothing to archive; %s not made\n", j->arg);
-        return job_end(j);
+        return job_end(sh, j);
     }
     uint64_t end = tarw_end(j->written);
     for (; end > TAR_BLOCK; end -= TAR_BLOCK)
@@ -428,7 +428,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
     if (fr != FR_OK) {
         f_unlink(j->part);
         shell_printf(sh, "tar: %s: %s\n", j->arg, files_error((int)fr));
-        return job_end(j);
+        return job_end(sh, j);
     }
     const char *why;
     files_install_t r = files_install_part(sh, "tar", "archive", j->part, j->arc, j->force, &why);
@@ -436,11 +436,11 @@ static bool finish(shell_t *sh, tarc_t *j) {
         if (r == FILES_NOT_INSTALLED)
             f_unlink(j->part);
         shell_printf(sh, "tar: %s: %s\n", j->arg, why);
-        return job_end(j);
+        return job_end(sh, j);
     }
     shell_printf(sh, "%s: %u files, %u directories, %llu bytes (%u skipped)\n", j->arg, j->files,
                  j->dirs, (unsigned long long)j->out_bytes, j->skipped);
-    return job_end(j);
+    return job_end(sh, j);
 }
 
 // One piece of work. False when the job is over (and ended).
@@ -529,7 +529,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
                      (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
         return;
     }
-    const char *other = bigjob_try_begin("tar");
+    const char *other = bigjob_try_begin("tar", sh);
     if (other) {
         shell_printf(sh, BIGJOB_BUSY_FMT, other);
         return;
@@ -541,7 +541,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
             gzw_end(&j->gzw);
         heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         shell_printf(sh, "tar: out of memory\n");
         return;
     }
@@ -552,7 +552,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
             gzw_end(&j->gzw);
         heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         return;
     }
     j->gz = gz;

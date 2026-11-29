@@ -21,6 +21,10 @@
 #define PIPE_LINE_MAX   512     // grep's partial-line buffer; a longer line is cut into pieces
 #define PIPE_PATTERN_MAX 64     // grep's text
 #define TAIL_MAX        4096    // tail's ring: it keeps at most this many bytes
+#define PIPE_CMDS_MAX   3       // commands in one line (`fetch <url> - | gunzip | tar x`)
+#define PIPE_RING       4096    // a ring between two commands: what the writer is offered
+#define PIPE_IN_END     (-1)    // pipe_ring_get(): the input ended cleanly
+#define PIPE_IN_FAILED  (-2)    // ... or the command before failed or was stopped
 
 typedef struct shell shell_t;   // shell.h
 typedef struct pipe_stage pipe_stage_t;
@@ -60,6 +64,8 @@ struct pipeline {
     pipe_stage_t *first;        // the filters, or NULL when the line has none
     bool done;                  // a stage closed the stream (head) or the capture is full: drop
                                 // what follows, end the producer
+    bool failed;                // a command of the line failed (shell_job_failed()): a tee or
+                                // `>` file says, at the end, that it is incomplete
     pipe_sink_t sink;           // PIPE_SINK_PAGER only while capturing for `more`
     bool to_file;               // the line ends in `> path`: nothing reaches the terminal, so
                                 // its room is no measure of how much the line takes
@@ -148,10 +154,42 @@ void pipe_close(pipeline_t *p);
 // Once a main-loop pass while the line runs (shell_poll()): each stage's tick().
 void pipe_tick(pipeline_t *p);
 
+// Does the chain hold a `tee` or a `>` (a file stage)? A stage after one that ends early
+// doesn't cut the file: the stream is drained (binary-pipes.md §6).
+bool pipe_writes_file(const pipeline_t *p);
+
+// --- commands that read a pipe (binary-pipes.md §2) ----------------------------------------
+
+// The command stages of the line after its first command: w->v[start] is the first operator.
+// Fills at[] with the index of each '|' whose next word is a command flagged SHELL_STDIN, and
+// returns how many (0 to PIPE_CMDS_MAX - 1). -1 after printing why: a command after a '|' that
+// doesn't read a pipe, or too many.
+int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at);
+
+// A ring between two commands: the writer's output, the reader's input. Offers PIPE_RING bytes
+// of room; a writer that writes more (a command that isn't a job writes all of it before the
+// reader runs) grows it, up to SHELL_PIPE_MAX, past which it is `over`.
+typedef struct {
+    char *buf;                  // HEAP_EDIT
+    size_t cap, off, len;       // the bytes waiting are buf[off .. off + len)
+    bool end;                   // the writer has ended: nothing more comes
+    bool failed;                // ... and failed, or was stopped (the reader gets PIPE_IN_FAILED)
+    bool discard;               // the reader has ended: what is written goes nowhere
+    bool over;                  // a write didn't fit even at SHELL_PIPE_MAX
+} pipe_ring_t;
+
+bool pipe_ring_init(pipe_ring_t *r);                    // false: out of memory
+void pipe_ring_free(pipe_ring_t *r);
+size_t pipe_ring_room(const pipe_ring_t *r);            // what the writer may write now
+bool pipe_ring_put(pipe_ring_t *r, const char *buf, size_t len);   // false: over (dropped)
+int pipe_ring_get(pipe_ring_t *r, char *buf, size_t len);   // bytes, 0, or PIPE_IN_*
+
 // For filters: pass bytes on to the next stage, or to the sink when there is none.
 void pipe_emit(pipe_stage_t *st, const char *buf, size_t len);
 
-// For head: nothing more is wanted from upstream.
+// For head: nothing more is wanted from upstream. With a `tee` before it in the chain, the tee
+// stops passing bytes on but the stream goes on to the end, so the file is whole; else the
+// stream is closed (`done`).
 void pipe_shut(pipe_stage_t *st);
 
 #endif

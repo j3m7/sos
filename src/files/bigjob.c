@@ -5,17 +5,27 @@
 
 #include <stddef.h>
 
-static const char *running;
+static const char *running;             // the first name its owner gave
+static const void *holder;
+static unsigned count;                  // the holder's jobs
 
-const char *bigjob_try_begin(const char *name) {
-    if (running)
+const char *bigjob_try_begin(const char *name, const void *owner) {
+    if (count && owner != holder)
         return running;
-    running = name;
+    if (!count++) {
+        running = name;
+        holder = owner;
+    }
     return NULL;
 }
 
-void bigjob_end(void) {
-    running = NULL;
+void bigjob_end(const void *owner) {
+    if (!count || owner != holder)
+        return;
+    if (!--count) {
+        running = NULL;
+        holder = NULL;
+    }
 }
 
 const char *bigjob_running(void) {

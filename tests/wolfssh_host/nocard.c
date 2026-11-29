@@ -42,3 +42,4 @@ void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf
 void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 int shell_write_space(shell_t *sh) { (void)sh; return 1024; }
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)step; (void)arg; }
+#include "../shell_pipe_stub.h"

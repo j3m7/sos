@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     sha256sum <file>...
     sha256sum -c [--ignore-missing] <list>
+    <command> | sha256sum [-]
 
 DESCRIPTION
     Prints each file's SHA-256 and its name, one line per file, as GNU
@@ -16,6 +17,19 @@ DESCRIPTION
     others go on. 'sha256sum *.tar.gz > SHA256SUMS' needs the names written
     out (the shell has no wildcards), and the list it makes is one '-c'
     reads. sha1sum and sha512sum work the same way with their algorithms.
+
+    After a '|', with no file or with '-', it hashes what the command
+    before it writes, and prints '-' for the name:
+
+        sos> cat firmware.bin | sha256sum
+        6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b  -
+        sos> fetch https://example.org/x.bin - | sha256sum
+
+    If that command fails or is stopped before its end (a cut download, a
+    read error), no hash is printed, only 'sha256sum: -: input failed': a
+    hash of part of the data would look like an answer. Without a pipe,
+    'sha256sum' alone prints the usage (it never reads the keyboard), and
+    '-' is a file of that name.
 
     -c <list> reads a list of checksums and checks each file it names,
     one line per file:
@@ -73,8 +87,10 @@ NAMES
 NOTES
     A job: one file at a time, 4 KB read and hashed per step, so other
     shells and SSH keep going; Ctrl-C stops it ('-c' then says 'stopped'
-    instead of the counts). Hashing runs in software (wolfCrypt), not on
-    the RP2350's SHA-256 block.
+    instead of the counts). sha256sum hashes on the RP2350's SHA-256 block
+    when it is free, else in software (wolfCrypt); sha1sum and sha512sum
+    always in software. Messages ('no such file', 'input failed') go to the
+    terminal, never into a pipe or a '>' file; only the checksum lines do.
 
 SEE ALSO
     sha1sum, sha512sum, cat, ls, http
