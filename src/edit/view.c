@@ -136,7 +136,9 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
 // if the pager can't start.
 static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
     if (!pager_init(&v->pg, name, src, 0)) {
-        shell_printf(sh, "%s: out of memory\n", name);
+        shell_eprintf(sh, "%s: out of memory\n", name);
+
+        shell_job_failed(sh);
         view_free(v);
         return false;
     }
@@ -149,7 +151,9 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
     view_t *v = heap_zalloc(HEAP_EDIT, sizeof(*v));
     if (!v) {
-        shell_printf(sh, "%s: out of memory\n", name);
+        shell_eprintf(sh, "%s: out of memory\n", name);
+
+        shell_job_failed(sh);
         return;
     }
     if (!sdcard_mount(sh)) {
@@ -159,14 +163,18 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     FILINFO fi;
     FRESULT fr = f_stat(path, &fi);
     if (fr == FR_OK && (fi.fattrib & AM_DIR)) {
-        shell_printf(sh, "%s: %s: is a directory\n", name, path);
+        shell_eprintf(sh, "%s: %s: is a directory\n", name, path);
+
+        shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
         return;
     }
     if (fr == FR_OK)
         fr = f_open(&v->file, path, FA_READ);
     if (fr != FR_OK) {
-        shell_printf(sh, "%s: %s: %s\n", name, path, files_error(fr));
+        shell_eprintf(sh, "%s: %s: %s\n", name, path, files_error(fr));
+
+        shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
         return;
     }
@@ -178,13 +186,17 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
 
 void view_command(shell_t *sh, int argc, char **argv) {
     if (argc != 2 || !*argv[1]) {           // the file is one word (quoted, it may hold spaces)
-        shell_printf(sh, "usage: more <file>\n");
+        shell_eprintf(sh, "usage: more <file>\n");
+
+        shell_job_failed(sh);
         return;
     }
     const char *file = argv[1];
     char path[PATH_LEN];
     if (!path_resolve(sh->cwd, file, path, sizeof(path))) {
-        shell_printf(sh, "path too long\n");
+        shell_eprintf(sh, "path too long\n");
+
+        shell_job_failed(sh);
         return;
     }
     if (shell_output_piped(sh)) {           // `more <file> | tail 5`: the text, not the pager
@@ -197,7 +209,9 @@ void view_command(shell_t *sh, int argc, char **argv) {
 void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
     view_t *v = heap_zalloc(HEAP_EDIT, sizeof(*v));
     if (!v) {
-        shell_printf(sh, "%s: out of memory\n", name);
+        shell_eprintf(sh, "%s: out of memory\n", name);
+
+        shell_job_failed(sh);
         heap_release(HEAP_EDIT, text);
         return;
     }
@@ -209,7 +223,9 @@ void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
 bool edit_view_growing(shell_t *sh, const char *name, char *text, size_t len) {
     view_t *v = heap_zalloc(HEAP_EDIT, sizeof(*v));
     if (!v) {
-        shell_printf(sh, "%s: out of memory\n", name);
+        shell_eprintf(sh, "%s: out of memory\n", name);
+
+        shell_job_failed(sh);
         return false;
     }
     v->live = true;
@@ -222,7 +238,9 @@ bool edit_view_growing(shell_t *sh, const char *name, char *text, size_t len) {
 void edit_view(shell_t *sh, const char *name, const char *text, size_t len) {
     char *copy = heap_alloc(HEAP_EDIT, len ? len : 1);
     if (!copy) {
-        shell_printf(sh, "%s: out of memory\n", name);
+        shell_eprintf(sh, "%s: out of memory\n", name);
+
+        shell_job_failed(sh);
         return;
     }
     memcpy(copy, text, len);

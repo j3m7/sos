@@ -336,7 +336,7 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
             continue;
         }
         if (n == SUMS_NEXT_LONG) {
-            shell_printf(sh, "line %u: too long\n", j->lines.line);
+            shell_eprintf(sh, "line %u: too long\n", j->lines.line);
             j->bad++;
             return NEXT_SAID;
         }
@@ -393,7 +393,7 @@ static void check_summary(shell_t *sh, sums_job_t *j) {
         if (parts[i].count && n > 0 && (size_t)n < sizeof(line))
             n += snprintf(line + n, sizeof(line) - (size_t)n, ", %u %s", parts[i].count,
                           parts[i].what);
-    shell_printf(sh, "%s\n", line);
+    shell_eprintf(sh, "%s\n", line);       // the counts: a message, as GNU's warnings
 }
 
 static bool check_step(shell_t *sh, sums_job_t *j) {
