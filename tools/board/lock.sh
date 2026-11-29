@@ -266,10 +266,11 @@ take() {
             exit 3
         fi
         if ! $queued; then
+            # The trap first: a signal right after the line is written must still remove it.
+            trap 'kill $! 2>/dev/null; flock 9; dequeue '"$me"'; exit 130' HUP INT TERM
             printf "%s$US%s$US%s$US%s$US%s$US%s\n" "$me" "$(now)" "$exp_min" "$who" "$pr" "$note" \
                 >>"$queue"
             queued=true
-            trap 'kill $! 2>/dev/null; flock 9; dequeue '"$me"'; exit 130' HUP INT TERM
             status >&2
         fi
         flock -u 9
