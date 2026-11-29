@@ -14,7 +14,7 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   configuration change), `daemon` (Wi-Fi, SSH server, time, HTTPS, SD card, chat) or `user`
   (Lua scripts and `logger`).
 - **Log files on the SD card:** every message the history keeps is also written to the card,
-  to one file per facility: `/var/log/kern.log`, `auth.log`, `daemon.log`, `user.log`, and
+  to one file per facility: `/sys/log/kern.log`, `auth.log`, `daemon.log`, `user.log`, and
   `syslog` for messages without a facility (the last resort). Lines read
   `2026-11-26T14:03:12.345Z notice console: logged in` (UTC; `+12.345`, seconds since boot,
   while the clock isn't set), and each boot starts a file with a `--- boot: SOS <commit>, last
@@ -29,11 +29,11 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   the previous one) and a new one starts, so the card holds the current period and the one
   before. `log rotate` rotates now; `log rotate every <N>d` and `log rotate at <HH:MM>` change
   when (saved in the configuration; console only). The time of the last rotation is kept on
-  the card (`/var/log/.rotated`), so a reboot keeps the count and a rotation missed while the
+  the card (`/sys/log/.rotated`), so a reboot keeps the count and a rotation missed while the
   board was off happens at the first chance; without the clock set nothing rotates.
-- **Protected:** like `/certs`, `/var/log` can be read from anywhere (SSH, SFTP, Lua) but
-  changed only on the console, so a session that gets in can't erase its traces. `/var`
-  itself is protected too (renaming it would move `/var/log`); the rest of `/var` isn't.
+- **Protected:** `/sys/log`, like all of `/sys`, can be read from anywhere (SSH, SFTP, Lua)
+  but changed with file commands only on the console, so a session that gets in can't erase
+  its traces. The logger writes it whichever shell a message comes from.
 - `logger [-p <level>] <message>` adds a line to the log from any shell (facility `user`, at
   `notice` unless `-p` says otherwise), tagged with the shell it came from. At most 10 a second.
 - `log console <level>` sets what the console prints (default `notice`); `log history <level>`

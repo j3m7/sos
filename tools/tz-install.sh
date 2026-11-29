@@ -2,21 +2,33 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Copy the time zone bundle (tz/zones.bundle) to a board's SD card over SFTP, into /tz, where
-# `time zone` reads it: tools/tz-install.sh [user@]<host>. The board must trust your SSH key
-# (`key add`). The other way is `time zone install` on the board, which downloads it from
-# GitHub. Then `time zone <name>` on the console sets the zone (or takes its new rule).
+# Put the time zone bundle (tz/zones.bundle) on a board's SD card over SFTP, into the inbox
+# /var/inbox/zones.bundle: tools/tz-install.sh [user@]<host>. The board must trust your SSH key
+# (`key add`). Then, on the board's console:
+#
+#   time zone install --from /var/inbox/zones.bundle
+#
+# checks it, puts it in /sys/tz/zones.bundle and removes the inbox file. /sys can't be written
+# over SFTP, and only the console may name the source of what goes there
+# (docs/design/fs-layout.md §3.1). The other way is `time zone install` on the board, which
+# downloads it from GitHub. Then `time zone <name>` on the console sets the zone (or takes its
+# new rule).
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 host=${1:?usage: tools/tz-install.sh [user@]<host>}
 tools/tz-bundle.sh --check
-# Written beside it and renamed into place, as `time zone install` does: a copy cut short
-# leaves the old bundle.
-sftp -b - "$host" <<SFTP
--mkdir /tz
-put tz/zones.bundle /tz/zones.~new
--rm /tz/zones.bundle
-rename /tz/zones.~new /tz/zones.bundle
+# Written beside it and renamed into place: a copy cut short leaves no half bundle to install.
+if ! sftp -b - "$host" <<'SFTP'
+-mkdir /var/inbox
+put tz/zones.bundle /var/inbox/zones.bundle.part
+-rm /var/inbox/zones.bundle
+rename /var/inbox/zones.bundle.part /var/inbox/zones.bundle
 SFTP
-echo "installed tzdata $(cat tz/VERSION) in /tz/zones.bundle on $host"
+then
+    echo "couldn't put the bundle in /var/inbox. If the card has no /var, make it on the" >&2
+    echo "console: mkdir /var, then mkdir /var/inbox" >&2
+    exit 1
+fi
+echo "put tzdata $(cat tz/VERSION) in /var/inbox/zones.bundle on $host; now, on its console:"
+echo "  time zone install --from /var/inbox/zones.bundle"

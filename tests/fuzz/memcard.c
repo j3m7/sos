@@ -124,8 +124,10 @@ void memcard_reset(void) {
     memset(card, 0, sizeof(card));
     memset(dirs, 0, sizeof(dirs));
     static const struct { const char *path; const char *data; } start[] = {
-        {"/certs", NULL}, {"/certs/ca.pem", "-----BEGIN CERTIFICATE-----\n"},
-        {"/var", NULL}, {"/var/log", NULL}, {"/var/log/sos.log", "boot\n"},
+        {"/sys", NULL}, {"/sys/log", NULL}, {"/sys/log/syslog", "boot\n"},
+        {"/var", NULL}, {"/var/conf", NULL}, {"/var/conf/tls", NULL},
+        {"/var/conf/tls/roots.pem", "-----BEGIN CERTIFICATE-----\n"},
+        {"/var/mail", NULL}, {"/var/mail/work", NULL},
         {"/home", NULL}, {"/home/notes.txt", "notes\n"}, {"/up.txt", "hello\n"},
     };
     for (size_t i = 0; i < sizeof(start) / sizeof(start[0]); i++) {

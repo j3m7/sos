@@ -64,8 +64,8 @@ DESCRIPTION
     URLs must start with https:// or http:// and the path must already be
     percent-encoded. An https server's certificate must chain to one of the 2
     built-in roots (ISRG Root X1, which covers Let's Encrypt sites, and
-    SSL.com's ECC root) or to one in the approved /certs/roots.pem. Many
-    download hosts chain to other roots: the request then fails at the
+    SSL.com's ECC root) or to one in the approved /var/conf/tls/roots.pem.
+    Many download hosts chain to other roots: the request then fails at the
     handshake, and fetch names the issuer it couldn't verify. 'tls roots add
     <host>' on the console finds that root and adds it ('man tls').
 
@@ -90,12 +90,12 @@ TO A PIPE
     leaves a partial one (the shell says '<file>: incomplete'). For a
     file, 'fetch <url> <file>' keeps the .part and the -f rule.
 
-    Writes follow the same rules as 'cp': /certs, /var/log and
-    /mail/_accts only from the console, the file is synced about once a
-    second, and the card can't be unmounted meanwhile. One fetch runs at a
-    time across all shells: another is refused with 'busy: fetch is running
-    in another shell'. It counts as one of the two HTTP requests that can run
-    at once ('man http'), https or plain.
+    Writes follow the same rules as 'cp': /sys and /var/conf only from the
+    console, the file is synced about once a second, and the card can't be
+    unmounted meanwhile. One fetch runs at a time across all shells: another
+    is refused with 'busy: fetch is running in another shell'. It counts as
+    one of the two HTTP requests that can run at once ('man http'), https or
+    plain.
 
 SEE ALSO
     http, tls, cp

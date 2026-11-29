@@ -72,7 +72,7 @@ once a second, for the status bar; and giving the screen back at the end.
   needs), and if no block of that size can be had the room is halved, down to 1 KB. Typing past
   the room says so; save and open again for more. A file that leaves less than 1 KB of room, or
   more than `EDITOR_MAX_TEXT`, is refused with the sizes.
-- **Saving:** through `files_write_allowed()` (so `/certs` is console-only), into `<file>.~edit`,
+- **Saving:** through `files_write_allowed()` (so `/sys` and `/var/conf` are console-only), into `<file>.~edit`,
   then the old file is removed and the new one renamed into place. The file isn't held open
   between saves. If the rename fails the text stays "modified", so quitting warns and Ctrl-S
   tries again. Power lost between the two leaves only `<file>.~edit`: `edit <file>` then opens

@@ -846,8 +846,8 @@ TEST(shared_refusals_are_messages_and_fail_the_command) {
     CHECK(i < 0 || card[i].len == 0);
     messages = failed_calls = 0;
     sh.io = &io_ssh_files;
-    run("mkdir /certs/x");                  // a protected path, from SSH
-    CHECK(strstr(out, "mkdir: /certs/x: not allowed to change this path\n") != NULL);
+    run("mkdir /sys/x");                  // a protected path, from SSH
+    CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path\n") != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
     sh.io = &io_console;
 }

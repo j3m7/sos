@@ -3,7 +3,7 @@
 ## Trusted root certificates
 
 TLS (used by NTS and the HTTPS client) trusts the built-in roots and, optionally, extra ones
-from the card in `/certs/roots.pem`: a PEM bundle (text between the certificates, as in system
+from the card in `/var/conf/tls/roots.pem`: a PEM bundle (text between the certificates, as in system
 CA files, is fine) or DER certificates, up to 64 KB and 32 certificates. The file is used only
 while it's exactly the file approved on the console.
 
@@ -27,7 +27,7 @@ Root: GlobalSign
   www.python.org verifies with it (checked by a second connection)
   note: fetched over plain http; the signature checks above are what make that safe
 Compare the fingerprint with a source you trust, for example tools/root-lookup.sh CBB522D7 on your computer.
-Add it to /certs/roots.pem and trust the file? Type 'yes':
+Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
 ```
 
 - **How it finds the root:** from the highest certificate the server sends, it downloads each
@@ -55,24 +55,26 @@ Add it to /certs/roots.pem and trust the file? Type 'yes':
   a certificate in a chain that it can't verify, as long as the server's own certificate
   verifies to a trusted root (design: [tls-roots-add.md §4.2.1](design/tls-roots-add.md)).
 - **Rules:** console only; the clock must be set; port 4460 uses NTS-KE's ALPN. An existing
-  `/certs/roots.pem` must be approved: one that isn't, or has changed, is refused until you've
+  `/var/conf/tls/roots.pem` must be approved: one that isn't, or has changed, is refused until you've
   reviewed it with `tls roots approve` or removed it. After `yes` the root is appended (with a
-  `# <name>, added for <host> on <date>` line) and the new file approved. Nothing is written
-  before `yes`.
+  `# <name>, added for <host> on <date>` line) and the new file approved. A missing file is
+  made, with `/var/conf/tls` and the directories above it. Nothing is written before `yes`.
 - Design: [docs/design/tls-roots-add.md](design/tls-roots-add.md).
 
 ### A bundle made elsewhere
 
 1. Upload it with SFTP: `mkdir incoming` (once; a new card has no `/incoming`), then
    `put roots.pem incoming/roots.pem`.
-2. On the console: `mkdir /certs` (once), then `mv /incoming/roots.pem /certs/roots.pem`.
+2. On the console: `mkdir /var`, `mkdir /var/conf` and `mkdir /var/conf/tls` (once, those that
+   are missing), then `mv /incoming/roots.pem /var/conf/tls/roots.pem`.
 3. On the console: `tls roots approve`. It lists each certificate (common name, key type, whether
    it's a CA, expiry, SHA-256 fingerprint) and checks TLS can use it; type `yes` to trust them.
    The file's SHA-256 is saved with the configuration.
 
-- **Only the console can change `/certs`.** SSH shells and SFTP can read it but not write,
-  delete or rename anything in it, under any spelling FatFs accepts (`/CERTS.`, `\certs`,
-  `/x/../certs`).
+- **Only the console can change `/var/conf`**, which holds the settings kept on the card (the
+  roots file, mail accounts). SSH shells, SFTP and Lua can read it but not write, delete or
+  rename anything in it, under any spelling FatFs accepts (`/VAR/Conf.`, `\var\conf`,
+  `/x/../var/conf`).
 - **A changed file isn't used** until it's approved again: TLS then logs a warning once and uses
   the built-in roots alone. The same happens if the file or the card is missing, so NTS keeps
   working without the card.

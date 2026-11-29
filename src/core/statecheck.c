@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/cardpaths.h"
 #include "core/rootsecret.h"
 
 // The result's status and text. Its line is cut to fit, as any text is.
@@ -403,11 +404,11 @@ void statecheck_judge_card(const statecheck_card_t *c, health_result_t *out) {
         return;
     }
     if (c->var_log == STATECHECK_PATH_MISSING) {
-        result(out, HEALTH_WARN, "/var/log missing: the log files aren't being written");
+        result(out, HEALTH_WARN, CARD_LOG_DIR " missing: the log files aren't being written");
         return;
     }
     if (c->var_log == STATECHECK_PATH_FILE) {
-        result(out, HEALTH_WARN, "/var/log is a file: no log files; rm it on the console");
+        result(out, HEALTH_WARN, CARD_LOG_DIR " is a file: no log files; rm it on the console");
         return;
     }
     if (c->var_log == STATECHECK_PATH_ERROR || c->certs == STATECHECK_PATH_ERROR) {
@@ -415,21 +416,21 @@ void statecheck_judge_card(const statecheck_card_t *c, health_result_t *out) {
         return;
     }
     if (c->certs == STATECHECK_PATH_FILE) {
-        result(out, HEALTH_WARN, "/certs is a file: remove it with rm on the console");
+        result(out, HEALTH_WARN, CARD_TLS_DIR " is a file: remove it with rm on the console");
         return;
     }
     char head[32];
     snprintf(head, sizeof(head), "%s %s", c->fs ? c->fs : "?", c->encrypted ? "encrypted" : "plain");
     if (!c->approved) {
         if (c->certs == STATECHECK_PATH_DIR)
-            result(out, HEALTH_PASS, "%s; /var/log ok; unapproved roots: built-in only", head);
+            result(out, HEALTH_PASS, "%s; " CARD_LOG_DIR " ok; unapproved roots: built-in only", head);
         else
-            result(out, HEALTH_PASS, "%s; /var/log ok; no /certs: built-in roots only", head);
+            result(out, HEALTH_PASS, "%s; " CARD_LOG_DIR " ok; no roots file: built-in only", head);
         return;
     }
     switch (c->roots) {
     case STATECHECK_ROOTS_MATCH:
-        result(out, HEALTH_PASS, "%s; /var/log ok; roots.pem matches its approval", head);
+        result(out, HEALTH_PASS, "%s; " CARD_LOG_DIR " ok; roots.pem matches its approval", head);
         break;
     case STATECHECK_ROOTS_CHANGED:
         result(out, HEALTH_WARN, "roots.pem changed since approval: built-in roots only");

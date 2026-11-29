@@ -13,7 +13,7 @@ columns, and CRLF line ends are kept.
   leaves half a file; after a power cut, `edit <file>` picks the text up from the `.~edit` copy.
 - While the editor runs on the console, log messages wait (the status bar counts them) and appear
   when it quits; `wall` and `chat` messages wait too.
-- `/certs` can be opened from SSH but saved only from the console.
+- Files under `/sys` and `/var/conf` can be opened from SSH but saved only from the console.
 
 The keys and details are in the manual page [man/edit.txt](../man/edit.txt) and
 [`src/edit/`](../src/edit/README.md).
@@ -42,7 +42,9 @@ has its lines. Their pages are [grep](../man/grep.txt), [head](../man/head.txt),
 ## Manual pages
 
 `man` lists the manual pages and `man <topic>` reads one in the pager: one page per command,
-written in [`man/`](../man/README.md) and kept on the SD card as `/man/<topic>.txt`. A board without
-them is offered a download: `man install` fetches them from this repository on GitHub over HTTPS,
-matching the firmware's commit; `tools/man-install.sh <host>` copies them over SFTP instead. See
+written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`. A board
+without them is offered a download: `man install` fetches them from this repository on GitHub over
+HTTPS, matching the firmware's commit, from any shell. Without the network,
+`tools/man-install.sh <host>` copies the bundle over SFTP to `/var/inbox/man.bundle`, and
+`man install --from /var/inbox/man.bundle` on the console installs it. See
 [man/README.md](../man/README.md) and [man/man.txt](../man/man.txt).

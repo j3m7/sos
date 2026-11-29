@@ -7,7 +7,7 @@ SYNOPSIS
 DESCRIPTION
     Moves or renames. Moving to a directory keeps the name. A file a running
     command has open can't be moved. Only the console may move anything into
-    or out of /certs.
+    or out of /sys or /var/conf, or move /var itself.
 
 SEE ALSO
     cp, rm, ls

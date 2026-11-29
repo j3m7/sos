@@ -2,10 +2,11 @@
 
 One plain-text page per command, `man/<topic>.txt`, read on the board with `man <topic>`
 (`man` alone lists them), and rendered into [`docs/commands.md`](../docs/commands.md) as the
-command reference, so each command is documented once. The firmware holds no page: they live on the SD card in `/man`, put
+command reference, so each command is documented once. The firmware holds no page: they live on the SD card in `/sys/man`, put
 there by `man install` on the board, which downloads `man/pages.bundle` from this repository
 on GitHub (the commit the firmware was built from, or `main`), or by `tools/man-install.sh
-<host>` over SFTP.
+<host>`, which copies the bundle over SFTP to `/var/inbox/man.bundle` for
+`man install --from /var/inbox/man.bundle` on the console.
 
 ## Writing a page
 
@@ -47,7 +48,10 @@ SEE ALSO
 
 ## On the board
 
-`man install` writes each page to `/man/<topic>.~new` and renames it into place when it is
+`man install` writes each page to `/sys/man/<topic>.~new` and renames it into place when it is
 complete, so a download that fails midway leaves the earlier pages whole; it says how many pages
-it installed. `man <topic>` pages the file through `more`'s pager (`src/edit/view.c`), so a page
+it installed. It works from any shell: `/sys` is otherwise changed only on the console, but the
+source is fixed in the firmware. `man install --from <file>` (console only, since it names the
+source) reads the bundle from a file on the card instead, and removes the file when done.
+`man <topic>` pages the file through `more`'s pager (`src/edit/view.c`), so a page
 can't send the terminal a sequence. See `src/man/man.c`.

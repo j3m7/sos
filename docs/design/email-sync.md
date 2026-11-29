@@ -29,7 +29,7 @@ password, to their own server. Account setup is console-only (D2). Two places we
 
 | | **A. The sealed config record** (repeated TLV tag, #351) | **B. A file per account on the card, password sealed** |
 |---|---|---|
-| Where | `config_tlv_fields[]`, sealed with the config; settings in the same entry or a card file | `/mail/_accts/<name>`: settings in clear, password sealed (below) |
+| Where | `config_tlv_fields[]`, sealed with the config; settings in the same entry or a card file | `/var/conf/mail/<name>`: settings in clear, password sealed (below) |
 | Room | 4 accounts at most, with host and user on the card: 4 × (name + password) = 596 B brings stage 3's worst-case payload to 3970 of 4032 B (62 B left); with host and user too, 4 accounts would not fit | No limit worth stating; one small file each |
 | Compatibility | A new tag, no schema bump and no new image floor: stage 2+ firmware carries fields it doesn't know (sealed, up to 1 KB, written back). Bounded by the slot and carry[] sizes | Nothing in the config record changes |
 | Host swap | Settings on the card must then be console-only anyway | The password's seal covers the host, port and user name (below): a changed file doesn't open; and the directory is console-only |
@@ -66,14 +66,15 @@ one the record doesn't have: a tampered account file can't redirect the password
   change any of them in the file, or swap two accounts' secrets, and the password no longer
   opens, so it can never be sent to a host it wasn't set for. `from` and `cap` are deliberately
   not bound: changing them can't send the password anywhere.
-- **Path:** `/mail/_accts/` joins `/certs` and `/var/log` in `path_is_protected()`: readable from
-  SSH and SFTP, changed only on the console. Everything else under `/mail` stays writable (syncing
-  from SSH writes there). The `_` keeps it apart from the accounts' own directories: an account
-  name (`[a-z0-9-]`) can never be `_accts`. The name is a valid 8.3 name on purpose: FatFs gives
-  a long name that isn't 8.3 (such as `.accounts`) a short alias (`~1.ACC`), opens a path by
-  either name, and `path_is_protected()` compares names, so on FAT32 the alias would reach the
+- **Path:** `/var/conf/mail/`, under `/var/conf`, which `path_is_protected()` covers with
+  everything in it (docs/design/fs-layout.md §3): readable from SSH and SFTP, changed only on
+  the console. The mail itself is in `/var/mail`, which stays writable (syncing from SSH writes
+  there). The protected names (`var`, `conf`) are valid 8.3 names on purpose: FatFs gives a long
+  name that isn't 8.3 (such as `.accounts`) a short alias (`~1.ACC`), opens a path by either
+  name, and `path_is_protected()` compares names, so on FAT32 the alias would reach the
   directory past the check (#400 review). An 8.3 name has no alias; `test_path_fatfs` checks
-  every name FatFs keeps for it on a real FAT32 image.
+  every name FatFs keeps for it on a real FAT32 image. Names below `/var/conf` may be long: the
+  rule covers everything under it.
 - **File:** short `key=value` lines, the first `v=1` (the format's version: this file has its own,
   #351's machinery doesn't cover it), then `host=`, `port=`, `user=`, `from=`, `cap=` and `secret=`;
   parsed strictly. `secret=` is the hex of seal.c's blob: nonce (12 bytes, random per seal),
@@ -112,11 +113,15 @@ and `tar` waiting in every shell. Instead it checks, before starting, that its f
 ## 4. Maildir++ on the card
 
 ```
-/mail/_accts/<name>                       settings and sealed password (console-only, §2)
-/mail/<name>/{tmp,new,cur}/                 INBOX
-/mail/<name>/.<folder>/{tmp,new,cur}/       other folders (Maildir++)
-/mail/<name>/.sos/<folder>.state            the sync state of each folder (§5)
+/var/conf/mail/<name>                       settings and sealed password (console-only, §2)
+/var/mail/<name>/{tmp,new,cur}/             INBOX
+/var/mail/<name>/.<folder>/{tmp,new,cur}/   other folders (Maildir++)
+/var/mail/_state/<name>/<folder>.state      the sync state of each folder (§5)
 ```
+
+The sync state is kept outside the Maildir tree, so a server folder named `sos` can't clash with
+it and PC Maildir readers don't list it as a folder. `_state` can't be an account name
+(`[a-z0-9-]`). The layout is docs/design/fs-layout.md §2.
 
 - **Folder names:** the server's name decoded from modified UTF-7 (phase 1), the delimiter it
   reports becomes `.`, and `%` itself, `.` inside a name, the bytes FAT refuses
@@ -124,7 +129,7 @@ and `tar` waiting in every shell. Instead it checks, before starting, that its f
   `a%2Eb` and `a.b` on the server stay two names on the card. A collision found after mapping (or
   in FAT's case-insensitive names, below) is refused. Each piece goes through `path_name_check()`,
   so a server name like `..`
-  or `../certs` can't leave `/mail/<name>`. A name that is too long for FAT, or that collides with
+  or `../conf` can't leave `/var/mail/<name>`. A name that is too long for FAT, or that collides with
   another in FAT's case-insensitive names (`Work`, `work`), isn't synced, and `mail folders`
   says why.
 - **Message files:** written to `tmp/` while they download (synced once a second, as `fetch`
@@ -185,7 +190,7 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
 
 ## 7. Security (additions to email.md §6)
 
-- `/mail/_accts/` is console-only to change, and the app password is sealed for this board and
+- `/var/conf/mail/` is console-only to change, and the app password is sealed for this board and
   owner, bound to its host and user (§2).
 - Server names reach the card only through §4's mapping and `path_name_check()`; message files
   are named by the board (UIDs), never by the server.
@@ -205,7 +210,7 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
   renamed after; `.state` is the truth.
 - **P3 Delete:** move to the account's Trash (SPECIAL-USE `\Trash`).
 - **P4 Where accounts are kept:** a file per account on the card in a console-only
-  `/mail/_accts/`, the password sealed for this board and owner and bound to the host and user
+  `/var/conf/mail/`, the password sealed for this board and owner and bound to the host and user
   (§2, B). Phase 2a depends on #372.
 - **P5 Size cap:** messages over **1 MB** are stored as their header only until phase 3.
 - **P6 Numbering:** 1 = the newest in the folder, recomputed each time.
@@ -216,7 +221,7 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
 ## 9. Phases (each a PR with Reviewer's review and a dev-1 run)
 
 - **2a Accounts:** the key purpose and sealed field (or, with A, the TLV tag on #370 with
-  Config Store reviewing), `/mail/_accts/`, `mail add|accounts|remove`, and the client up to a
+  Config Store reviewing), `/var/conf/mail/`, `mail add|accounts|remove`, and the client up to a
   checked login.
 - **2b Folders:** `mail folders` (LIST, STATUS), the name mapping.
 - **2c Sync and reading:** state files, `mail sync`, `mail list`, `mail read`.

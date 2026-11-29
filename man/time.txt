@@ -11,6 +11,7 @@ SYNOPSIS
     time zone [<name> | utc]            (change: console only)
     time zone list [<prefix>]
     time zone install
+    time zone install --from <file>     (console only)
 
 DESCRIPTION
     All times are UTC: the clock, the RTC, file times, logs. A time zone only
@@ -71,8 +72,8 @@ DESCRIPTION
 TIME ZONES
     'time zone <name>' sets the zone 'time' shows local time in, by its IANA
     name (Europe/Madrid, America/New_York; case doesn't matter, and a space
-    may stand for '_'). The name is looked up in /tz/zones.bundle on the
-    card, and the name and the zone's rule (a POSIX TZ string such as
+    may stand for '_'). The name is looked up in /sys/tz/zones.bundle on
+    the card, and the name and the zone's rule (a POSIX TZ string such as
     CET-1CEST,M3.5.0,M10.5.0/3) are saved, so local time shows with the card
     out too. A name that isn't found gets the closest ones, and on the
     console Tab completes the names from the card ('time zone Europe/Ma'
@@ -89,12 +90,21 @@ TIME ZONES
     pages them.
 
     'time zone install' downloads tz/zones.bundle from the main branch of
-    the SOS repository on GitHub into /tz (the board needs the network),
+    the SOS repository on GitHub into /sys/tz (the board needs the network),
     checks every line of it, and says whether the saved zone's rule changed.
-    It works from any shell, SSH included, on purpose: the card can be
-    written over SFTP anyway, and only 'time zone <name>' on the console
-    changes the setting. From a computer, tools/tz-install.sh <host> copies
-    it over SFTP. The bundle is built from IANA's signed tzdata releases.
+    It works from any shell, SSH included, on purpose: the source is a fixed
+    URL in the firmware, so the caller can't choose what is written, and
+    only 'time zone <name>' on the console changes the setting. The bundle
+    is built from IANA's signed tzdata releases.
+
+    'time zone install --from <file>' (console only: it names the source of
+    the bundle) installs a bundle that is already on the card, such as
+    /var/inbox/zones.bundle: it is checked as a download is, put in
+    /sys/tz/zones.bundle, and the file is removed. From a computer,
+    tools/tz-install.sh <host> copies the bundle over SFTP to
+    /var/inbox/zones.bundle; then, on the console:
+
+        time zone install --from /var/inbox/zones.bundle
 
     Only what is shown changes. Log files, file times (ls, SFTP), chat and
     wall stamps and log rotation stay UTC and say so.

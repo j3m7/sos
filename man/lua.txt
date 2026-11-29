@@ -33,16 +33,16 @@ DESCRIPTION
     goes to the log, a line at a time (dmesg; at most 10 lines a second, the
     rest counted as dropped), and its end is logged. 'lua ps' shows the
     running script, 'lua stop' stops it wherever it runs. If the card has
-    /autorun.lua it starts in the background a few seconds after boot, except
-    after a crash or watchdog reset (then start it by hand). Use 'lua ./ps' to
-    run a file called ps.
+    /var/lua/autorun.lua it starts in the background a few seconds after boot,
+    except after a crash or watchdog reset (then start it by hand). Use
+    'lua ./ps' to run a file called ps.
 
     After a '|', a script reads what the command before writes with
     sos.stdin.read([n]) (up to n bytes, 4096 at most, as soon as there
     are any; nil at the end) or sos.stdin.lines() (each line without its
     newline):
 
-      sos> cat /var/log/daemon.log | lua count.lua
+      sos> cat /sys/log/daemon.log | lua count.lua
 
     where count.lua holds
 
@@ -59,9 +59,10 @@ DESCRIPTION
     alone), -b, ps and stop are refused before they do anything.
 
     Scripts have the base, string, table, math, utf8 and coroutine libraries,
-    'require' (modules from /lib and the working directory, Lua source only),
-    and the 'sos' library: sos.read/write/append/list/remove/mkdir,
-    rename/copy/stat/exists and sos.sd.info for files; sos.time, sos.uptime,
+    'require' (modules from /var/lua/lib and the working directory, Lua
+    source only), and the 'sos' library:
+    sos.read/write/append/list/remove/mkdir, rename/copy/stat/exists and
+    sos.sd.info for files; sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'time zone'), sos.clock,
     sos.clock_sync, sos.who, sos.ssh.status, sos.tls.roots, sos.wall,

@@ -270,7 +270,7 @@ int main(void) {
     chat_register(&console_shell, 0, "console", "console");
     // From here on, log lines are printed by log_flush() in the loop, between commands.
     log_set_deferred(true);
-    logfile_start();                    // and written to /var/log on the SD card, when there's one
+    logfile_start();                    // and written to /sys/log on the SD card, when there's one
 
 #if SOS_HAVE_SSH
     bool sshd_failed = false;

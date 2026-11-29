@@ -28,29 +28,29 @@ bool path_join(const char *dir, const char *name, char *out, size_t n);
 // otherwise), invalid UTF-8, or over 255 UTF-16 units (FF_MAX_LFN).
 const char *path_name_check(const char *name);
 
-// The protected paths, which only the console may change (files_write_allowed()):
-// - /certs: the TLS trust anchors (root certificates);
-// - /var/log: the log files (core/logfile.h), so a session that gets in can't erase its own
-//   traces; and /var itself, whose renaming or removal would take /var/log along (the rest of
-//   /var isn't protected);
-// - /mail/_accts: the mail accounts (src/mail/, docs/design/email-sync.md §2), so a session
-//   can't point an account at another server; and /mail itself, for the same reason as /var (the
-//   rest of /mail, the mail and its sync state, isn't protected: syncing from SSH writes it).
-//   "_accts" is a valid 8.3 name, so FatFs gives it no short alias (a name like ".accounts" would
-//   get "~1.ACC", which opens the same directory and isn't the protected name).
-#define PATH_PROTECTED_DIR "certs"
-#define PATH_LOG_PARENT    "var"
-#define PATH_LOG_DIR       "log"
-#define PATH_MAIL_PARENT   "mail"
-#define PATH_MAIL_ACCOUNTS "_accts"
+// The protected paths, which only the console may change (files_write_allowed();
+// docs/design/fs-layout.md §3, core/cardpaths.h):
+// - /sys and everything in it: system data (the logs, so a session that gets in can't erase its
+//   own traces; the manual pages; the time zone bundle). SOS's own commands write it from any
+//   shell, but only from fixed sources (fs-layout.md §3.1); file commands only on the console.
+// - /var itself, whose renaming or removal would take /var/conf along. The rest of /var (mail,
+//   Lua scripts, the inbox) isn't protected: syncing mail from SSH writes it.
+// - /var/conf and everything in it: the owner's settings (trusted roots, mail accounts), so a
+//   session can't add a root or point an account at another server.
+// Each is a valid 8.3 name, so FatFs gives it no short alias that would get past the check (a
+// name like ".accounts" would get "~1.ACC", which opens the same directory). Names below a
+// protected directory may be long: the rule covers everything under it, aliases included.
+#define PATH_SYS_DIR  "sys"
+#define PATH_VAR_DIR  "var"
+#define PATH_CONF_DIR "conf"
 
 // True if `path` (absolute) is protected (see above), as FatFs would resolve it on a FAT32 or
 // an exFAT card: '\' separates like '/', "." is followed, ".." goes up (FAT32) or stays where it
-// is (exFAT, which has no ".." entries: "/certs/../x" is protected), names match
-// case-insensitively, and trailing spaces and dots are ignored ("/CERTS.", "/x/../Certs\\a",
-// "/VAR/Log./auth.log" are protected). Also true
+// is (exFAT, which has no ".." entries: "/sys/../x" is protected), names match
+// case-insensitively, and trailing spaces and dots are ignored ("/SYS.", "/x/../Sys\\a",
+// "/VAR/Conf./tls/roots.pem" are protected). Also true
 // (refuse) for paths too long to check, for any ':' (a FatFs drive prefix) and for any control
-// character (FatFs ends the path there, so "/certs\x01" is "/certs" to it).
+// character (FatFs ends the path there, so "/sys\x01" is "/sys" to it).
 bool path_is_protected(const char *path);
 
 #endif
