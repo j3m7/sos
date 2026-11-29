@@ -31,9 +31,10 @@ typedef struct {
 // The record in use is config_in_use()'s, what config_load() took at boot. Slots are named A and
 // B (0 and 1). PASS: in use sealed, the other empty or an older sealed record. WARN: in use plain
 // (not sealed yet; or written after a sealed one: a downgrade, provisioning or an interrupted
-// seal), the other slot damaged, sealed under another key, or a refused plain record left; no
-// record in use but a refused plain one. FAIL: no usable record but a damaged or unopened one, or
-// the slots unusable. SKIP: both empty.
+// seal), the other slot damaged, sealed under another key, holding a record from newer firmware
+// (kept), or a refused plain record left; no record in use but a refused plain one. FAIL: no
+// usable record but one from newer firmware, a damaged or an unopened one, or the slots
+// unusable. SKIP: both empty.
 void statecheck_judge_config(const statecheck_config_t *c, health_result_t *out);
 
 // --- rootsecret: the root secret's source against the OTP flags --------------------------------

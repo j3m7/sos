@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <strings.h>
 
 #include "core/sensors.h"
@@ -234,9 +235,15 @@ static bool image_write(void *ctx, unsigned slot, const void *data, size_t len) 
     return true;
 }
 
+static uint32_t host_now(void) {
+    return (uint32_t)time(NULL);
+}
+
 bool mkconfig_image(const sos_config_t *cfg, uint8_t image[MKCONFIG_IMAGE_SIZE]) {
     // No sealer: the image is a plain record, which an open board seals at its first boot.
-    const config_store_t store = {image_read, image_write, image, NULL, false};
+    // The header says the provisioning tool wrote it, and when (the host's clock).
+    const config_store_t store = {image_read, image_write, image, NULL, false, "mkconfig",
+                                  host_now};
     sos_config_t back;
     memset(image, 0xff, MKCONFIG_IMAGE_SIZE);
     return config_save(&store, cfg) && config_load(&store, &back, NULL) &&

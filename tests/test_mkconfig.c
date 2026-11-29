@@ -42,7 +42,7 @@ TEST(full_file_loads_like_on_the_device) {
                  "temp_cal = 1.8\n", &cfg));
     static uint8_t image[MKCONFIG_IMAGE_SIZE];
     CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false};
+    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
     uint32_t seq = 0;
     CHECK(config_load(&store, &back, &seq));
     CHECK_EQ(seq, 1);
@@ -58,6 +58,14 @@ TEST(full_file_loads_like_on_the_device) {
     CHECK_EQ(back.ntp_sync_hours, 24);
     CHECK_EQ(back.rtc_offset, 21);                      // 92 ppm fast: 21 steps of 4.34 ppm
     CHECK_EQ(back.temp_offset, 18);                     // temp_cal = 1.8
+    // A format 3 record, plain, saying the provisioning tool wrote it and when.
+    config_slot_info_t info;
+    config_slot_info(&store, 0, &info);
+    CHECK_EQ(info.kind, CONFIG_SLOT_PLAIN);
+    CHECK_EQ(info.format, 3);
+    CHECK_EQ(info.schema, CONFIG_SCHEMA);
+    CHECK(!strcmp(info.writer, "mkconfig"));
+    CHECK(info.saved_at > 1700000000u);                 // the host's clock: after 2023
     // The second slot is erased, so nothing the board had saved survives.
     for (size_t i = CONFIG_SLOT_SIZE; i < MKCONFIG_IMAGE_SIZE; i++)
         if (image[i] != 0xff) {
@@ -119,7 +127,7 @@ TEST(console_password_line) {
     CHECK(!strcmp(cfg.console_password, "open sesame 123"));
     static uint8_t image[MKCONFIG_IMAGE_SIZE];
     CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false};
+    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
     CHECK(config_load(&store, &back, NULL));
     CHECK(!strcmp(back.console_password, "open sesame 123"));
     CHECK_EQ(back.console_iterations, 0);               // no verifier: the tool can't make one
@@ -139,7 +147,7 @@ TEST(time_zone_line) {
     CHECK(!strcmp(cfg.tz_rule, "CET-1CEST,M3.5.0,M10.5.0/3"));
     static uint8_t image[MKCONFIG_IMAGE_SIZE];
     CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false};
+    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
     CHECK(config_load(&store, &back, NULL));
     CHECK(!strcmp(back.tz_name, "Europe/Madrid"));
     CHECK(!strcmp(back.tz_rule, "CET-1CEST,M3.5.0,M10.5.0/3"));
@@ -188,7 +196,7 @@ TEST(several_wifi_networks_in_order) {
                  "wifi_password = battery staple\n", &cfg));
     static uint8_t image[MKCONFIG_IMAGE_SIZE];
     CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false};
+    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
     CHECK(config_load(&store, &back, NULL));
     CHECK_EQ(config_wifi_count(&back), 3);
     CHECK(!strcmp(back.wifi_ssid, "home"));

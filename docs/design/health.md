@@ -638,7 +638,9 @@ sequence number), which is what `config_load()` takes at boot. `settings.c` expo
 Kinds: `empty` (header all 0xff or all zero: erased, or blanked by `config reset`), `junk` (no
 magic, not empty), `bad-header` (magic, unknown version or length), `bad-crc`, `refused` (a plain
 record, CRC right, on a store that refuses plain), `unopened` (sealed, CRC right, doesn't open),
-`invalid` (opens, contents out of bounds), `plain`, `sealed`.
+`invalid` (opens, contents out of bounds), `plain`, `sealed`, and since format 3 (#351,
+docs/design/config-format.md §3.3) `newer firmware` (intact, but a schema this firmware can't
+read: kept, never in use).
 
 | Status | When | Text (dev-1 or example) |
 |---|---|---|
@@ -649,6 +651,8 @@ record, CRC right, on a store that refuses plain), `unopened` (sealed, CRC right
 | WARN | in use: sealed; other slot `unopened` | `...; slot A sealed under another key (old root secret?)` |
 | WARN | in use: sealed; other slot `refused`. Only on a store that refuses plain records (a console-only board): on one that accepts them, the plain record would be the one in use (above). `config_scrub_plain()` erases it at boot, so one still there means that erase failed | `...; slot A: refused plain record left (console-only)` |
 | WARN | nothing in use, a `refused` record (console-only board) | `plain record refused (console-only board); running unconfigured` |
+| WARN | in use: sealed; other slot from newer firmware (kept, §3.3) | `rev 4 sealed (A); B newer firmware's (schema 11), kept` |
+| FAIL | nothing in use, a slot from newer firmware (it wins over damaged or unopened ones) | `A: newer firmware's (schema 11), kept; unconfigured` |
 | FAIL | nothing in use, a slot `unopened` | `sealed record doesn't open (another root secret?); running unconfigured` |
 | FAIL | nothing in use, a slot damaged (any damaged kind) | `slot A damaged (bad CRC), no usable record; running on defaults` |
 | FAIL | flash not usable | `firmware overlaps the config slots; settings aren't saved` |
@@ -824,7 +828,8 @@ it.
 #### Diagnostic and tests
 
 **`health state-dump`** (test builds only; reads only; allowed over SSH too, since it prints no
-secret): each config slot's kind, version, length, sequence number and the time to read it; the
+secret): each config slot's kind, format (and sealed or not), length, sequence number, schema
+and min_schema, writer and save time (format 3), and the time to read it; the
 slot in use; the root secret source and boot-time OTP findings; each boot key slot's first 8
 hash bytes, valid/invalid bits, which dev key it is, and per-row ECC results; the failcount
 sector's marker and track counts; the host key page's kind and whether its digest matches.

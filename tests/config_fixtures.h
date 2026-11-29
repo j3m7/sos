@@ -26,12 +26,12 @@ static const uint16_t fixture_lengths[] = {
 };
 #define FIXTURE_COUNT (sizeof(fixture_lengths) / sizeof(fixture_lengths[0]))
 
-// Fill `slot` (CONFIG_SLOT_SIZE bytes) with fixture `index` (0-based) at its start and erased
-// flash (0xff) after it. False if the file is missing or doesn't fit.
-static bool fixture_load(unsigned index, bool sealed, uint8_t *slot) {
+// Fill `slot` (CONFIG_SLOT_SIZE bytes) with the fixture file `name` (a legacy record of
+// `length` configuration bytes) at its start and erased flash (0xff) after it. False if the
+// file is missing or isn't that record's size.
+static bool fixture_load_file(const char *name, uint16_t length, bool sealed, uint8_t *slot) {
     char path[512];
-    snprintf(path, sizeof(path), "%s/%s-v%02u-%u.bin", CONFIG_FIXTURES_DIR,
-             sealed ? "sealed" : "plain", index + 1, (unsigned)fixture_lengths[index]);
+    snprintf(path, sizeof(path), "%s/%s", CONFIG_FIXTURES_DIR, name);
     memset(slot, 0xff, CONFIG_SLOT_SIZE);
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -41,12 +41,20 @@ static bool fixture_load(unsigned index, bool sealed, uint8_t *slot) {
     size_t n = fread(slot, 1, CONFIG_SLOT_SIZE, f);
     bool more = fgetc(f) != EOF;
     fclose(f);
-    size_t want = 16 + (size_t)fixture_lengths[index] + (sealed ? 28 : 0);
+    size_t want = 16 + (size_t)length + (sealed ? 28 : 0);
     if (more || n != want) {
         fprintf(stderr, "fixture %s: %zu bytes, expected %zu\n", path, n, want);
         return false;
     }
     return true;
+}
+
+// Fixture `index` (0-based: v01 ... v10), plain or sealed, as fixture_load_file().
+static bool fixture_load(unsigned index, bool sealed, uint8_t *slot) {
+    char name[64];
+    snprintf(name, sizeof(name), "%s-v%02u-%u.bin", sealed ? "sealed" : "plain", index + 1,
+             (unsigned)fixture_lengths[index]);
+    return fixture_load_file(name, fixture_lengths[index], sealed, slot);
 }
 
 // Does a record of `length` bytes hold all of the field at [offset, offset + size)?
