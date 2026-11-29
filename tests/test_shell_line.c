@@ -219,7 +219,7 @@ static bool gp_step(shell_t *s, void *arg, bool cancel) {
     char *t;
     size_t n;
     if (gp.live && (cancel || gp.quit)) {
-        gp.last = shell_pipe_feed(s, SHELL_FEED_CANCEL, &t, &n);
+        gp.last = shell_pipe_feed(s, cancel ? SHELL_FEED_CANCEL : SHELL_FEED_QUIT, &t, &n);
         CHECK(gp.last == SHELL_FED_GONE && t == NULL);
         gp.live = false;
     }
@@ -1544,6 +1544,54 @@ TEST(pipe_to_tee_then_more_pages_what_it_wrote) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+// q in the pager with a tee before it: the command runs on to its end into the file, as the
+// shell's job; nothing more reaches the screen, and no note (#364 §7, the user's decision).
+TEST(pipe_to_tee_then_more_q_drains_into_the_file) {
+    start(&io_plain);
+    job_steps = 6;
+    type("job | tee /j | more\r");
+    type("");                                   // step 1: the pager takes over
+    type("");                                   // step 2
+    CHECK(gp.live);
+    clear_out();
+    type("q");                                  // leaves; the job isn't cancelled
+    CHECK(!gp.on);
+    CHECK_EQ(job_cancels, 0);
+    CHECK(strstr(fake.out, "writing the rest into the file; Ctrl-C stops\n") != NULL);
+    CHECK(shell_job_running(&sh));
+    for (int i = 0; i < 10 && shell_job_running(&sh); i++)
+        type("");
+    CHECK(!shell_job_running(&sh));
+    CHECK(!strcmp(tee_card, "step 1\nstep 2\nstep 3\nstep 4\nstep 5\nstep 6\n"));
+    CHECK(strstr(fake.out, "step 3") == NULL);  // nothing past the tee on the screen
+    CHECK(strstr(fake.out, "incomplete") == NULL);
+    CHECK(strstr(fake.out, "sos> ") != NULL);
+    CHECK(!tee_open_now && !piped_now());
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+
+    start(&io_plain);                           // Ctrl-C while it drains: stopped, with the note
+    job_steps = 100;
+    type("job | tee /j | more\r");
+    type("");
+    type("");
+    type("q");
+    type("");
+    type("\x03");
+    CHECK_EQ(job_cancels, 1);
+    CHECK(strstr(fake.out, "/j: incomplete, ") != NULL);
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+
+    start(&io_plain);                           // no file stage: q stops it as before
+    job_steps = 100;
+    type("job | more\r");
+    type("");
+    type("");
+    type("q");
+    CHECK_EQ(job_cancels, 1);
+    CHECK(!shell_job_running(&sh));
+}
+
 TEST(pipe_to_tee_refused_runs_nothing) {
     start(&io_plain);
     tee_refuse = true;
@@ -1696,6 +1744,19 @@ TEST(chain_head_at_the_end_drains_into_an_earlier_file) {
     run_out(40);
     CHECK_EQ(job_cancels, 1);
     CHECK_OUT("job | head 2\nstep 1\nstep 2\nsos> ");
+}
+
+// The shell's own refusals while a chain starts come after the line's `>` file is set up: they
+// are messages, so the file never gets them (#364 §6).
+TEST(chain_refusals_stay_out_of_the_file) {
+    start(&io_plain);
+    tee_len = 0;
+    tee_card[0] = '\0';
+    type("nosuch | rd > /f\r");
+    CHECK(strstr(fake.out, "nosuch: unknown command (try 'help')\n") != NULL);
+    CHECK(strstr(tee_card, "unknown") == NULL);
+    CHECK(!sh.job && sh.chain == NULL);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
 // A producer that refuses at its start: the reader is stopped without a word, as the line has
@@ -3669,6 +3730,7 @@ TEST_MAIN(
     RUN(pipe_to_more_with_filters_pages_as_it_runs);
     RUN(pipe_to_tee_writes_the_file_and_shows_the_output);
     RUN(pipe_to_tee_then_more_pages_what_it_wrote);
+    RUN(pipe_to_tee_then_more_q_drains_into_the_file);
     RUN(pipe_to_tee_refused_runs_nothing);
     RUN(pipe_to_tee_write_error_ends_the_job_once);
     RUN(pipe_to_tee_cancelled_by_ctrl_c_leaves_the_partial_file);
@@ -3710,6 +3772,7 @@ TEST_MAIN(
     RUN(chain_reader_ending_early_drains_into_a_file_before_it);
     RUN(chain_head_at_the_end_drains_into_an_earlier_file);
     RUN(chain_refused_producer_stops_the_reader_quietly);
+    RUN(chain_refusals_stay_out_of_the_file);
     RUN(chain_refused_reader_runs_nothing);
     RUN(chain_only_readers_follow_a_pipe);
     RUN(chain_last_command_feeds_the_filters);

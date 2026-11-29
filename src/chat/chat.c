@@ -285,11 +285,13 @@ static void send(shell_t *sh, peer_t *self, int kind, const char *text);
 void chat_cmd_wall(shell_t *sh, char *args) {
     peer_t *self = find(sh);
     if (!args) {
-        shell_printf(sh, "usage: wall <message>\n");
+        shell_eprintf(sh, "usage: wall <message>\n");
+        shell_job_failed(sh);
         return;
     }
     if (!self) {
-        shell_printf(sh, "wall: this shell can't send messages\n");
+        shell_eprintf(sh, "wall: this shell can't send messages\n");
+        shell_job_failed(sh);
         return;
     }
     unsigned others = 0;
@@ -297,7 +299,8 @@ void chat_cmd_wall(shell_t *sh, char *args) {
         if (peers[i].sh && &peers[i] != self)
             others++;
     if (!others) {
-        shell_printf(sh, "wall: nobody else is logged in\n");
+        shell_eprintf(sh, "wall: nobody else is logged in\n");
+        shell_job_failed(sh);
         return;
     }
     send(sh, self, MSG_WALL, args);
@@ -327,7 +330,7 @@ static void sent(shell_t *sh, peer_t *self, int kind, const char *text) {
         for (unsigned i = 0; i < CHAT_MAX_PEERS; i++)
             if (peers[i].sh && &peers[i] != self)
                 others++;
-        shell_printf(sh, "sent to %u shell%s\n", others, others == 1 ? "" : "s");
+        shell_eprintf(sh, "sent to %u shell%s\n", others, others == 1 ? "" : "s");
     } else {
         ask_again(sh);
     }
@@ -342,7 +345,8 @@ static bool wait_for_room(shell_t *sh, void *arg, bool cancel) {
         return false;
     if (cancel) {
         if (self->wait_kind == MSG_WALL) {
-            shell_printf(sh, "wall: not sent\n");
+            shell_eprintf(sh, "wall: not sent\n");
+            shell_job_failed(sh);
         } else if (self->in_room) {
             leave_room(self);
             shell_printf(sh, "(left the chat)\n");
@@ -394,11 +398,13 @@ static void chat_line(shell_t *sh, char *line, void *arg) {
 void chat_cmd_chat(shell_t *sh, char *args) {
     peer_t *self = find(sh);
     if (args) {
-        shell_printf(sh, "usage: chat\n");
+        shell_eprintf(sh, "usage: chat\n");
+        shell_job_failed(sh);
         return;
     }
     if (!self) {
-        shell_printf(sh, "chat: this shell can't join the chat\n");
+        shell_eprintf(sh, "chat: this shell can't join the chat\n");
+        shell_job_failed(sh);
         return;
     }
     // The last few chat lines still in the ring.

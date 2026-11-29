@@ -103,7 +103,7 @@ static void pipe_reset(pipeline_t *p) {
     p->buf = NULL;
     p->len = p->cap = 0;
     p->cut = p->oom = p->pending = p->done = p->aside = p->failed = false;
-    p->file_before = p->discard = false;
+    p->file_before = p->discard = p->drain = false;
     p->paging = p->capturing = p->released = p->page_later = false;
     p->prod = NULL;
     p->prod_arg = NULL;
@@ -167,7 +167,7 @@ static void pipe_finish(shell_t *sh) {
         return;
     if (len == 0) {
         heap_release(HEAP_EDIT, text);
-        shell_printf(sh, "%s: no output\n", sh->pipe.name);
+        shell_eprintf(sh, "%s: no output\n", sh->pipe.name);
         return;
     }
     shell_page(sh, sh->pipe.name, text, len);
@@ -456,8 +456,10 @@ void shell_show_input(shell_t *sh) {
 void shell_logout(shell_t *sh) {
     if (sh->io->logout)
         sh->io->logout(sh->ctx);
-    else
-        shell_printf(sh, "logout: the %s session can't be ended\n", sh->io->name);
+    else {
+        shell_eprintf(sh, "logout: the %s session can't be ended\n", sh->io->name);
+        shell_job_failed(sh);
+    }
 }
 
 // --- command history (Up/Down) ----------------------------------------------------------------
@@ -596,6 +598,19 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
     shell_job_fn step = p->prod;
     void *arg = p->prod_arg;
     bool more = false;
+    if (how == SHELL_FEED_QUIT && pipe_drain(p)) {
+        // q over a file stage: the pager leaves, its capture goes, and the producer runs on into
+        // the file as the shell's job (poll_raw() starts it once the pager is gone).
+        heap_release(HEAP_EDIT, p->buf);
+        p->buf = NULL;
+        p->len = p->cap = 0;
+        p->sink = PIPE_SINK_TERMINAL;
+        p->out = term_out;
+        p->drain = true;            // `paging` stays set until the pager has gone: what it writes
+        return SHELL_FED_GONE;      // on its way out is the screen's, not the line's
+    }
+    if (how == SHELL_FEED_QUIT)
+        how = SHELL_FEED_CANCEL;
     p->capturing = true;
     if (how == SHELL_FEED_STEP) {
         more = step(sh, arg, false);
@@ -651,7 +666,7 @@ static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
             p->out = pipe_append;
         } else {
             p->sink = PIPE_SINK_TERMINAL;
-            shell_printf(sh, "%s: out of memory, running without the pager\n", p->name);
+            shell_eprintf(sh, "%s: out of memory, running without the pager\n", p->name);
         }
     }
     return true;
@@ -805,7 +820,7 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
         return;
     chain_t *c = heap_zalloc(HEAP_EDIT, sizeof(*c));
     if (!c) {
-        shell_printf(sh, "out of memory\n");
+        shell_eprintf(sh, "out of memory\n");
         return;
     }
     c->n = n;
@@ -830,13 +845,13 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
             w->n = n_saved;
             s->out = ring_out;
             if (ok && (s->sink == PIPE_SINK_PAGER || s->to_file)) {
-                shell_printf(sh, "%s: only at the end of the line\n",
-                             s->sink == PIPE_SINK_PAGER ? "more" : ">");
+                shell_eprintf(sh, "%s: only at the end of the line\n",
+                              s->sink == PIPE_SINK_PAGER ? "more" : ">");
                 ok = false;
             }
         }
         if (ok && !pipe_ring_init(&c->ring[k])) {
-            shell_printf(sh, "out of memory\n");
+            shell_eprintf(sh, "out of memory\n");
             ok = false;
         }
     }
@@ -859,10 +874,10 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
         c->cur = -1;
         chain_cmd_t *m = &c->cmd[k];
         if (!found) {
-            shell_printf(sh, "%s: unknown command (try 'help')\n", m->name);
+            shell_eprintf(sh, "%s: unknown command (try 'help')\n", m->name);
             ok = false;
         } else if (sh->answer || m->raw) {
-            shell_printf(sh, "%s: not in a pipeline\n", m->name);
+            shell_eprintf(sh, "%s: not in a pipeline\n", m->name);
             sh->answer = NULL;
             sh->ask_complete = NULL;
             ok = false;
@@ -1569,6 +1584,18 @@ static void poll_raw(shell_t *sh) {
             pipe_resume(sh);
             if (sh->job)
                 return;
+        }
+        if (sh->pipe.drain && sh->pipe.prod) {  // q over a file stage: finish into the file
+            pipeline_t *p = &sh->pipe;
+            shell_job_fn prod = p->prod;
+            void *arg = p->prod_arg;
+            p->prod = NULL;
+            p->prod_arg = NULL;
+            p->drain = false;
+            p->paging = false;                  // the pager is gone: the job's output is the line's
+            shell_eprintf(sh, "writing the rest into the file; Ctrl-C stops\n");
+            shell_run_job(sh, prod, arg);
+            return;
         }
         if (!sh->at_line_start)
             write_out(sh, "\n", 1);

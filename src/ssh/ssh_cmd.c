@@ -41,11 +41,12 @@ bool key_add_line(shell_t *sh, const char *line) {
     if (!err)
         err = config_key_add(settings(), &key);
     if (err) {
-        shell_printf(sh, "not added: %s\n", err);
+        shell_eprintf(sh, "not added: %s\n", err);
+        shell_job_failed(sh);
         return false;
     }
     shell_save_settings(sh);
-    shell_printf(sh, "trusted:\n");
+    shell_eprintf(sh, "trusted:\n");
     print_key(sh, settings()->key_count - 1, &key);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
             "config: trusted key added (%s)", key.comment[0] ? key.comment : "no comment");
@@ -57,7 +58,7 @@ static void on_key_line(shell_t *sh, char *answer, void *arg) {
     if (answer && *answer)
         key_add_line(sh, answer);
     else if (answer)
-        shell_printf(sh, "nothing added\n");
+        shell_eprintf(sh, "nothing added\n");
 }
 
 void key_command(shell_t *sh, char *args) {
@@ -78,16 +79,18 @@ void key_command(shell_t *sh, char *args) {
         char *end;
         long n = rest ? strtol(rest, &end, 10) : 0;
         if (!rest || *end || n < 1 || !config_key_remove(settings(), (unsigned)(n - 1))) {
-            shell_printf(sh, "usage: key del <n>, n as shown by 'key list'\n");
+            shell_eprintf(sh, "usage: key del <n>, n as shown by 'key list'\n");
+            shell_job_failed(sh);
             return;
         }
         shell_save_settings(sh);
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: trusted key %ld removed", n);
-        shell_printf(sh, "removed key %ld\n", n);
+        shell_eprintf(sh, "removed key %ld\n", n);
         if (!settings()->key_count)
-            shell_printf(sh, "warning: no trusted keys left; SSH logins are no longer possible\n");
+            shell_eprintf(sh, "warning: no trusted keys left; SSH logins are no longer possible\n");
     } else {
-        shell_printf(sh, "usage: key [list] | key add [line] | key del <n>\n");
+        shell_eprintf(sh, "usage: key [list] | key add [line] | key del <n>\n");
+        shell_job_failed(sh);
     }
 }
 
@@ -95,7 +98,8 @@ void ssh_command(shell_t *sh, char *args) { (void)args; sshd_status(sh); }
 
 void attach_command(shell_t *sh, int argc, char **argv) {
     if (argc > 2) {
-        shell_printf(sh, "usage: attach [d<n> | <n>]\n");
+        shell_eprintf(sh, "usage: attach [d<n> | <n>]\n");
+        shell_job_failed(sh);
         return;
     }
     sshd_attach(sh, argc == 2 ? argv[1] : NULL);
