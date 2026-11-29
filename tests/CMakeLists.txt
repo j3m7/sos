@@ -26,6 +26,10 @@ foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 
+# Every TEST() in tests/*.c is RUN() by its suite: one that isn't compiles and passes unseen
+# (#340). tools/lint-tests.sh, also part of `just lint`.
+add_test(NAME tests_are_run COMMAND ${SOS_ROOT}/tools/lint-tests.sh ${SOS_ROOT})
+
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
 add_executable(test_ringbuffer test_ringbuffer.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
     ${SOS_ROOT}/src/core/heaptag.c)
@@ -135,6 +139,8 @@ add_test(NAME bigjob COMMAND test_bigjob)
 # src/core/config.c: persistent configuration (A/B flash records, key parsing, validation).
 add_executable(test_config test_config.c ${SOS_ROOT}/src/core/config.c)
 target_include_directories(test_config PRIVATE ${SOS_ROOT}/src)
+# The golden records of every legacy format (tools/make-config-fixtures.py).
+target_compile_definitions(test_config PRIVATE CONFIG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/config")
 add_test(NAME config COMMAND test_config)
 
 # src/core/chipinfo.c: the RP2350 revision's name, shown by `version`.
@@ -445,6 +451,8 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     add_executable(test_seal test_seal.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/ssh/hostkey_record.c)
     target_include_directories(test_seal PRIVATE ${SOS_ROOT}/src)
+    target_compile_definitions(test_seal PRIVATE
+        CONFIG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/config")
     target_link_libraries(test_seal PRIVATE wolfcrypt_host OpenSSL::Crypto)
     add_test(NAME seal COMMAND test_seal)
 

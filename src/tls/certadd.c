@@ -8,8 +8,13 @@
 //            (tls_open_ex()'s chain callback); it must fail for want of a trusted root (§4.1);
 //   fetch:   from the highest certificate sent, up through issuer certificates (the AIA caIssuers
 //            URL, or <root-url> for the first one), each checked as a link (certcheck_link()),
-//            until a self-signed root (§4.2);
+//            until a self-signed root (§4.2). A root from <root-url> may instead issue a lower
+//            certificate the server sent: the self-signed twin of a cross-signed certificate at
+//            the top (GTS Root R4 for imap.gmail.com, sent as issued by GlobalSign Root CA);
 //   prove:   a second connection with that root added for it alone must verify fully (§4.3).
+//   twin:    when the root came from above a cross-signed-looking top certificate, the URL the
+//            certificate below it names is fetched once more: a self-signed root there that
+//            issues it is shown as the alternative, with the command that adds it instead.
 // Then the root is shown and the job ends with a question (§4.4). Only 'yes' writes: the file is
 // read and checked against its approval again, the root appended from that buffer, written to
 // roots.pem.part, put in place and its hash pinned (§4.5).
@@ -62,6 +67,7 @@ typedef enum {
     P_CAPTURE,
     P_FETCH,
     P_PROVE,
+    P_TWIN,
 } add_phase_t;
 
 typedef struct {
@@ -90,6 +96,12 @@ typedef struct {
     uint8_t body[CERT_MAX + 1];
     size_t body_len;
     uint8_t der[CERT_MAX + 1];          // the fetched certificate, parsed
+
+    // The twin check (after the proof): the URL tried, and a root found there.
+    bool twin_found;
+    char twin_url[CERTCHECK_URL_MAX + 1];
+    char twin_cn[CERTCHECK_NAME_MAX + 1];
+    uint8_t twin_sha256[32];
 } add_job_t;
 
 // The root waiting for 'yes' (one question at a time: the console's). Static, so a question
@@ -257,6 +269,9 @@ static bool capture_step(shell_t *sh, add_job_t *j) {
 // --- prove (§4.3) and ask (§4.4) -----------------------------------------------------------------
 
 static void on_answer(shell_t *sh, char *answer, void *arg);
+static bool show_and_ask(shell_t *sh, add_job_t *j);
+static bool start_twin(add_job_t *j);
+static bool start_fetch(shell_t *sh, add_job_t *j, const char *url);
 
 static bool prove_step(shell_t *sh, add_job_t *j) {
     tls_state_t st = tls_poll(j->conn);
@@ -267,7 +282,13 @@ static bool prove_step(shell_t *sh, add_job_t *j) {
                     tls_error(j->conn));
     tls_close(j->conn);
     j->conn = NULL;
+    if (start_twin(j))
+        return true;
+    return show_and_ask(sh, j);
+}
 
+// The proven root, and the question.
+static bool show_and_ask(shell_t *sh, add_job_t *j) {
     const certcheck_info_t *ci = &j->cur_info;
     shell_printf(sh, "\nRoot: %s\n", cn_or(ci->subject_cn));
     shell_printf(sh, "  %s", ci->key_type);
@@ -287,6 +308,21 @@ static bool prove_step(shell_t *sh, add_job_t *j) {
                      "tools/root-lookup.sh ");
     print_hex(sh, ci->sha256, 4, false);
     shell_printf(sh, " on your computer.\n");
+    if (j->twin_found) {
+        certcheck_info_t ti;
+        const char *why;
+        unsigned top = j->chain_n - 1;
+        const char *top_cn = certcheck_info(j->chain + j->chain_off[top], j->chain_len[top], &ti,
+                                            &why) ? cn_or(ti.subject_cn) : "?";
+        shell_printf(sh, "Also: %s, the highest certificate %s sent, is a root of its own (SHA-256 ",
+                     top_cn, j->host);
+        print_hex(sh, j->twin_sha256, 4, false);
+        shell_printf(sh, "...), sent as issued by %s. To trust %s instead, answer no and run\n"
+                         "  " CMD " %s", cn_or(ci->subject_cn), j->twin_cn, j->host);
+        if (j->port != 443)
+            shell_printf(sh, ":%u", j->port);
+        shell_printf(sh, " %s\n", j->twin_url);
+    }
 
     drop_pending();
     pending = heap_alloc(HEAP_NET, sizeof(*pending));
@@ -336,8 +372,22 @@ static bool walk(shell_t *sh, add_job_t *j) {
         return fail(sh, j, "%s is issued by %s but names no URL to fetch it from%s: find that "
                     "root and run '" CMD " %s <url>'", cn_or(ci->subject_cn), cn_or(ci->issuer_cn),
                     ci->aia_skipped ? " that can be used" : "", j->host);
+    // A <root-url> holds whatever the person found: the issuer of the highest certificate, or a
+    // root that issues a lower one (§4.2.1). Name only the URL; the "got" line says what came.
+    if (url == j->root_url)
+        shell_printf(sh, "fetching the certificate at %s\n", url);
+    else
+        shell_printf(sh, "fetching %s from %s\n", cn_or(ci->issuer_cn), url);
+    if (!start_fetch(sh, j, url))
+        return false;
+    j->phase = P_FETCH;
+    return true;
+}
+
+// Start downloading one certificate from url into j->body (http, https, redirects). False and
+// *err if it can't start.
+static bool begin_get(add_job_t *j, const char *url, const char **err) {
     snprintf(j->url, sizeof(j->url), "%s", url);
-    shell_printf(sh, "fetching %s from %s\n", cn_or(ci->issuer_cn), j->url);
     http_opts_t o = {
         .method = "GET",
         .url = j->url,
@@ -345,13 +395,94 @@ static bool walk(shell_t *sh, add_job_t *j) {
         .max_redirects = REDIRECTS_MAX,
         .allow_plain = true,
     };
-    const char *err;
-    j->req = http_start(&o, &err);
-    if (!j->req)
-        return fail(sh, j, "%s: %s", j->url, err);
+    j->req = http_start(&o, err);
     j->body_len = 0;
-    j->phase = P_FETCH;
+    return j->req != NULL;
+}
+
+// The same for the walk: false after fail() if it can't start.
+static bool start_fetch(shell_t *sh, add_job_t *j, const char *url) {
+    const char *err;
+    if (!begin_get(j, url, &err))
+        return fail(sh, j, "%s: %s", j->url, err);
     return true;
+}
+
+// The highest certificate sent issued, as the server sent it, by the root just proven: it may be
+// a cross-signed copy of a root of its own (§4.2.1). The certificate below it names, in its AIA
+// URL, where its issuer is published; fetch that once to look for a self-signed twin. Only when
+// the root was fetched from above the chain, the top is a CA that isn't self-signed, and that URL
+// isn't one already used. True if the fetch started (P_TWIN); never fails the job.
+static bool start_twin(add_job_t *j) {
+    if (j->fetches == 0 || j->chain_n < 2)
+        return false;
+    unsigned top = j->chain_n - 1;
+    certcheck_info_t ti, bi;
+    const char *why;
+    if (!certcheck_info(j->chain + j->chain_off[top], j->chain_len[top], &ti, &why) ||
+        !ti.ca || ti.self_signed ||
+        !certcheck_info(j->chain + j->chain_off[top - 1], j->chain_len[top - 1], &bi, &why) ||
+        !bi.aia_url[0] || !strcmp(bi.aia_url, ti.aia_url) || !strcmp(bi.aia_url, j->root_url))
+        return false;
+    const char *err;
+    if (!begin_get(j, bi.aia_url, &err))
+        return false;
+    j->phase = P_TWIN;
+    return true;
+}
+
+// The twin's body is in (or the fetch ended): note a self-signed root that issues the
+// certificate below the top, then go on to the question either way.
+static bool twin_done(shell_t *sh, add_job_t *j, bool ok) {
+    if (ok) {
+        certbundle_cert_t certs[2];
+        const char *why = NULL;
+        size_t n = certbundle_parse(j->body, j->body_len, j->der, sizeof(j->der), certs, 2, &why);
+        certcheck_info_t fi;
+        unsigned below = j->chain_n - 2;
+        if (n == 1 && certcheck_info(j->der + certs[0].off, certs[0].len, &fi, &why) &&
+            fi.self_signed && memcmp(fi.sha256, j->cur_info.sha256, sizeof(fi.sha256)) != 0 &&
+            certcheck_link(j->der + certs[0].off, certs[0].len, j->chain + j->chain_off[below],
+                           j->chain_len[below], &why)) {
+            j->twin_found = true;
+            snprintf(j->twin_url, sizeof(j->twin_url), "%s", j->url);
+            memcpy(j->twin_cn, fi.subject_cn, sizeof(j->twin_cn));
+            memcpy(j->twin_sha256, fi.sha256, sizeof(j->twin_sha256));
+        }
+    }
+    http_close(j->req);
+    j->req = NULL;
+    return show_and_ask(sh, j);
+}
+
+static bool twin_step(shell_t *sh, add_job_t *j) {
+    http_state_t s = http_poll(j->req);
+    if (s == HTTP_FAILED)
+        return twin_done(sh, j, false);
+    if (s < HTTP_BODY)
+        return true;
+    if (http_response(j->req)->status / 100 != 2)
+        return twin_done(sh, j, false);
+    for (;;) {
+        int n = http_read(j->req, j->body + j->body_len, sizeof(j->body) - j->body_len);
+        if (n < 0)
+            return twin_done(sh, j, http_poll(j->req) == HTTP_DONE);
+        if (n == 0)
+            return true;
+        j->body_len += (size_t)n;
+        if (j->body_len > CERT_MAX)
+            return twin_done(sh, j, false);
+    }
+}
+
+// Which certificate the server sent below the top does `root` issue? Its index, or -1.
+static int issues_lower(const add_job_t *j, const uint8_t *root, size_t root_len) {
+    for (int k = (int)j->chain_n - 2; k >= 0; k--) {
+        const char *why;
+        if (certcheck_link(root, root_len, j->chain + j->chain_off[k], j->chain_len[k], &why))
+            return k;
+    }
+    return -1;
 }
 
 // The body is in: one certificate, DER or PEM, that issues j->cur.
@@ -368,9 +499,26 @@ static bool fetched(shell_t *sh, add_job_t *j) {
     certcheck_info_t fi;
     if (!certcheck_info(j->der + certs[0].off, certs[0].len, &fi, &why))
         return fail(sh, j, "%s: %s (a PKCS#7 bundle isn't supported)", j->url, why);
-    if (!certcheck_link(j->der + certs[0].off, certs[0].len, j->cur, j->cur_len, &why))
-        return fail(sh, j, "%s: %s doesn't issue %s: %s", j->url, cn_or(fi.subject_cn),
-                    cn_or(j->cur_info.subject_cn), why);
+    if (!certcheck_link(j->der + certs[0].off, certs[0].len, j->cur, j->cur_len, &why)) {
+        // <root-url> may name a root that issues a lower certificate the server sent: the
+        // self-signed twin of a cross-signed certificate at the top (§4.2.1). The certificates
+        // above the one it issues are left out; the second connection proves the result.
+        int k = j->fetches == 0 && j->root_url[0] && fi.self_signed
+                    ? issues_lower(j, j->der + certs[0].off, certs[0].len) : -1;
+        if (k < 0)
+            return fail(sh, j, "%s: %s doesn't issue %s: %s", j->url, cn_or(fi.subject_cn),
+                        cn_or(j->cur_info.subject_cn), why);
+        certcheck_info_t ki;
+        const char *kwhy;
+        const char *kcn = certcheck_info(j->chain + j->chain_off[k], j->chain_len[k], &ki, &kwhy)
+                              ? cn_or(ki.subject_cn) : "?";
+        j->fetches++;
+        if (!set_cur(j, j->der + certs[0].off, certs[0].len, &why))
+            return fail(sh, j, "%s: %s", j->url, why);
+        shell_printf(sh, "  got %s, a root: it issues %s (certificate %d sent); the certificate(s) "
+                         "above that are left out\n", cn_or(j->cur_info.subject_cn), kcn, k + 1);
+        return walk(sh, j);
+    }
     j->fetches++;
     if (!set_cur(j, j->der + certs[0].off, certs[0].len, &why))
         return fail(sh, j, "%s: %s", j->url, why);
@@ -417,6 +565,8 @@ static bool add_step(shell_t *sh, void *arg, bool cancel) {
         return fetch_step(sh, j);
     case P_PROVE:
         return prove_step(sh, j);
+    case P_TWIN:
+        return twin_step(sh, j);
     }
     return finish(j);
 }

@@ -2268,6 +2268,11 @@ DESCRIPTION
     Some servers' certificates name no URL for their issuer (github.com, for
     one): the command then stops and names the issuer; find that root's
     certificate (the CA's site publishes it) and give its URL as <root-url>.
+    Some servers send a root as issued by an older root (imap.gmail.com sends
+    GTS Root R4 issued by GlobalSign Root CA): the command then also names the
+    newer root and the command that adds it instead. A <root-url> may name a
+    root that issues a lower certificate the server sent, e.g.
+      tls roots add imap.gmail.com:993 http://i.pki.goog/r4.crt
     The clock must be set ('time sync'), and the existing /certs/roots.pem
     must be approved: a file that isn't, or has changed since, is refused
     until 'tls roots approve' has shown it to you or it is removed. Nothing

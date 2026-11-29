@@ -643,6 +643,7 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     p->first = NULL;
     p->done = p->discard = p->file_before = false;
+    p->failed = false;          // a failure of an earlier line without stages must not linger
     p->sink = PIPE_SINK_TERMINAL;
     p->to_file = false;
     p->sh = sh;
