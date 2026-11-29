@@ -773,6 +773,32 @@ def sshd_auth():
           a_step(1, b"m" * 40, a_key(bytes(143))) + a_step(0x81, b"x", a_trusted(0)))
 
 
+# --- certchain: [len A, 2 bytes big-endian] then certificate A, then B (the rest) ----------------
+
+def certchain():
+    certs = os.path.join(HERE, "..", "data", "certs")
+
+    def der(name):
+        out = subprocess.run(["openssl", "x509", "-in", os.path.join(certs, name + ".pem"),
+                              "-outform", "der"], check=True, capture_output=True).stdout
+        return out
+
+    def pem(name):
+        with open(os.path.join(certs, name + ".pem"), "rb") as f:
+            return f.read()
+
+    def two(a, b):
+        return struct.pack(">H", len(a)) + a + b
+
+    write("certchain", "root-inter", two(der("root_a"), der("inter_a")))
+    write("certchain", "inter-leaf-aia", two(der("inter_a"), der("leaf_a")))
+    write("certchain", "cross", two(der("root_b"), der("cross_a")))
+    write("certchain", "pathlen", two(der("root_p"), der("inter_p")))
+    write("certchain", "expired", two(der("root_a"), der("expired_a")))
+    write("certchain", "append-pem", two(der("root_a"), pem("root_b") + b"# note\n" + pem("root_p")))
+    write("certchain", "append-der", two(der("root_a"), der("root_b") + der("root_p")))
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
-          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth):
+          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, certchain):
     f()
