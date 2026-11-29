@@ -1,0 +1,81 @@
+# Nightly fuzzing: every libFuzzer target in tests/CMakeLists.txt (sos_fuzz(<name> ...)) for
+# five minutes, with the sanitizers, starting from the corpus kept by the night before plus the
+# seeds in tests/fuzz/corpus/. A crash fails that target's job and its inputs are uploaded as
+# an artifact (fuzz-crashes-<target>); nothing is reported anywhere else. Reproduce one with
+# `build-fuzz/fuzz_<target> <crash file>` after `just fuzz <target> 1` (docs/development.md,
+# "Fuzzing"). Not a required check: CI's jobs replay the seeds on every PR already.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: seconds per target
+        default: "300"
+  # A change to this workflow tries it, briefly.
+  pull_request:
+    paths:
+      - .github/workflows/fuzz.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  targets:
+    name: fuzz targets
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: list
+        run: |
+          list=$(grep -oP '^\s*sos_fuzz\(\K[a-z0-9_]+' tests/CMakeLists.txt | sort -u |
+                 python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "targets: $list"
+
+  fuzz:
+    name: fuzz ${{ matrix.target }}
+    needs: targets
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.list) }}
+    env:
+      SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && '30' || inputs.seconds || '300' }}
+    steps:
+      - name: git (for the checkout's submodules)
+        run: |
+          pacman -Sy --noconfirm git >/dev/null
+          git config --global init.defaultBranch main   # quiets git's hint in the checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          ccache-key: fuzz-${{ matrix.target }}
+      - name: corpus from earlier nights
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build-fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: just fuzz ${{ matrix.target }} ${{ env.SECONDS_PER_TARGET }}
+        run: just fuzz "${{ matrix.target }}" "$SECONDS_PER_TARGET"
+      - name: crash inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashes-${{ matrix.target }}
+          path: build-fuzz/crashes/${{ matrix.target }}/
+          if-no-files-found: ignore
