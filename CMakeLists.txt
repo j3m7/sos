@@ -662,12 +662,15 @@ endif()
 
 # Test commands (issue #188): -DSOS_TEST_COMMANDS=ON adds `mem hold` and `mem release` on the
 # console, which take heap memory and keep it so the out-of-memory paths can be made to happen
-# on a board, and `sd fault` (#213), which fails a card write or resets the board before one.
+# on a board, `sd fault` (#213), which fails a card write or resets the board before one, and
+# `mdbench` and `imaptest` (email phase 0, docs/design/email.md §7).
 # Off by default; not for a board in use.
-option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, sd fault)" OFF)
+option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, sd fault, mdbench, imaptest)" OFF)
 if (SOS_TEST_COMMANDS)
-    target_sources(sos PRIVATE src/core/memhold.c src/files/sdfault.c)
-    set_source_files_properties(src/core/memhold.c src/files/sdfault.c
+    target_sources(sos PRIVATE src/core/memhold.c src/files/sdfault.c src/files/mdbench.c
+        src/net/imaptest.c)
+    set_source_files_properties(src/core/memhold.c src/files/sdfault.c src/files/mdbench.c
+        src/net/imaptest.c
         PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
@@ -723,6 +726,7 @@ if (SOS_STACK_PROTECTOR)
         ${SOS_VERSION_C}
         src/ssh/sftp_wolf.c
         src/core/memhold.c src/files/sdfault.c                  # SOS_TEST_COMMANDS
+        src/files/mdbench.c src/net/imaptest.c                  # SOS_TEST_COMMANDS
         src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c

@@ -60,6 +60,14 @@ bool fsck_disk_mount(fsck_disk_t *d);
 void fsck_disk_unmount(void);
 FATFS *fsck_disk_fs(void);
 
+// What FatFs asked of the disk through disk_read()/disk_write(), counted since the program
+// started; a caller zeroes it to measure a stretch (tests/maildir_bench.c).
+typedef struct {
+    uint64_t read_calls, read_sectors;
+    uint64_t write_calls, write_sectors;
+} fsck_disk_io_t;
+extern fsck_disk_io_t fsck_disk_io;
+
 // --- the builder ----------------------------------------------------------------------------
 
 // f_mkfs on a new disk with `sd format`'s MKFS_PARM (on_format_confirm() in src/files/sdcard.c:

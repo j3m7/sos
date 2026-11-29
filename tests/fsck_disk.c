@@ -254,15 +254,21 @@ DSTATUS disk_status(BYTE pdrv) {
     return pdrv == 0 && cur ? 0 : STA_NOINIT;
 }
 
+fsck_disk_io_t fsck_disk_io;
+
 DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
     if (pdrv || !cur)
         return RES_PARERR;
+    fsck_disk_io.read_calls++;
+    fsck_disk_io.read_sectors += count;
     return fsck_disk_read(cur, sector, count, buff) ? RES_OK : RES_PARERR;
 }
 
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
     if (pdrv || !cur)
         return RES_PARERR;
+    fsck_disk_io.write_calls++;
+    fsck_disk_io.write_sectors += count;
     return fsck_disk_write(cur, sector, count, buff) ? RES_OK : RES_PARERR;
 }
 

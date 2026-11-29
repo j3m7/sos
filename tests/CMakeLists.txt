@@ -672,6 +672,13 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
     target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
     add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
+
+    # tests/maildir_bench.c: email phase 0 (docs/design/email.md §9.2), sectors per Maildir
+    # operation on FAT32 and exFAT. A measuring tool run by hand, not a test.
+    add_executable(maildir_bench maildir_bench.c fsck_disk.c)
+    target_include_directories(maildir_bench PRIVATE ${SOS_ROOT}/src)
+    target_compile_options(maildir_bench PRIVATE -O2)
+    target_link_libraries(maildir_bench PRIVATE fatfs_host)
 else()
     message(WARNING "SDCARD_ROOT (${SDCARD_ROOT}) has no FatFs (src/ff15/source/ff.c): test_fsck, test_fsck_exfat, test_fsck_faults and test_fsck_repair are skipped")
 endif()

@@ -45,6 +45,10 @@
 #include "core/log.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
+#include "files/mdbench.h"
+#if SOS_HAVE_TLS
+#include "net/imaptest.h"
+#endif
 #endif
 #include "core/logfile.h"
 #include "core/otpread.h"
@@ -2139,6 +2143,10 @@ static const shell_cmd_t commands[] = {
 #endif
 #ifdef SOS_TEST_COMMANDS
     {"mem", run_mem, NULL, mem_words, 0},
+    {"mdbench", NULL, mdbench_command, NULL, 0},
+#if SOS_HAVE_TLS
+    {"imaptest", NULL, imaptest_command, NULL, 0},
+#endif
 #else
     {"mem", run_mem, NULL, NULL, 0},
 #endif
