@@ -127,7 +127,8 @@ static bool install_start(shell_t *sh, install_job_t *j) {
     const char *err;
     j->req = http_start(&o, &err);
     if (!j->req) {
-        shell_printf(sh, "man install: %s\n", err);
+        shell_eprintf(sh, "man install: %s\n", err);
+        shell_job_failed(sh);
         return false;
     }
     j->shown = false;
@@ -163,7 +164,8 @@ static void finish_page(shell_t *sh, install_job_t *j) {
             fr = f_rename(tmp, final);
     }
     if (fr != FR_OK) {
-        shell_printf(sh, "man install: %s: %s\n", final, files_error(fr));
+        shell_eprintf(sh, "man install: %s: %s\n", final, files_error(fr));
+        shell_job_failed(sh);
         f_unlink(tmp);
         j->skipped++;
     } else {
@@ -185,14 +187,16 @@ static void start_page(shell_t *sh, install_job_t *j, char *topic) {
     page_path(tmp, sizeof(tmp), topic, MAN_NEW_EXT);
     page_path(final, sizeof(final), topic, MAN_EXT);
     if (!files_write_allowed(sh, tmp) || !files_write_allowed(sh, final)) {
-        shell_printf(sh, "man install: %s: this path can only be changed on the console\n", final);
+        shell_eprintf(sh, "man install: %s: this path can only be changed on the console\n", final);
+        shell_job_failed(sh);
         j->skipped++;
         return;
     }
     if (!j->dir_made) {
         FRESULT fr = f_mkdir(MAN_DIR);
         if (fr != FR_OK && fr != FR_EXIST) {
-            shell_printf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fr));
+            shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fr));
+            shell_job_failed(sh);
             j->failed = true;
             return;
         }
@@ -200,7 +204,8 @@ static void start_page(shell_t *sh, install_job_t *j, char *topic) {
     }
     FRESULT fr = f_open(&j->f, tmp, FA_WRITE | FA_CREATE_ALWAYS);
     if (fr != FR_OK) {
-        shell_printf(sh, "man install: %s: %s\n", tmp, files_error(fr));
+        shell_eprintf(sh, "man install: %s: %s\n", tmp, files_error(fr));
+        shell_job_failed(sh);
         j->skipped++;
         return;
     }
@@ -213,8 +218,9 @@ static void write_text(shell_t *sh, install_job_t *j, const char *s, size_t n) {
     UINT wrote;
     FRESULT fr = f_write(&j->f, s, (UINT)n, &wrote);
     if (fr != FR_OK || wrote != n) {
-        shell_printf(sh, "man install: writing %s: %s\n", j->topic,
+        shell_eprintf(sh, "man install: writing %s: %s\n", j->topic,
                      fr != FR_OK ? files_error(fr) : "card full");
+        shell_job_failed(sh);
         drop_page(j);
         j->skipped++;
         j->failed = true;
@@ -278,10 +284,10 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
         drop_page(j);                       // cut short: the pages before it stay whole
     http_close(j->req);
     if (ok) {
-        shell_printf(sh, "man install: %u page%s installed in " MAN_DIR "%s\n", j->pages,
+        shell_eprintf(sh, "man install: %u page%s installed in " MAN_DIR "%s\n", j->pages,
                      j->pages == 1 ? "" : "s", j->skipped ? " (some skipped, see above)" : "");
         if (j->pages)
-            shell_printf(sh, "'man' lists them, 'man <topic>' shows one\n");
+            shell_eprintf(sh, "'man' lists them, 'man <topic>' shows one\n");
     }
     files_release();
     heap_release(HEAP_FILES, j);
@@ -296,7 +302,8 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
     while (time_us_64() - t0 < MAN_STEP_US) {
         http_state_t s = http_poll(j->req);
         if (s == HTTP_FAILED) {
-            shell_printf(sh, "man install: %s: %s\n", j->url, http_error(j->req));
+            shell_eprintf(sh, "man install: %s: %s\n", j->url, http_error(j->req));
+            shell_job_failed(sh);
             return install_end(sh, j, false);
         }
         if (s < HTTP_BODY)
@@ -307,7 +314,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
             if (status == 404 && j->from_commit) {
                 // The pages of this commit aren't on GitHub (not pushed, or older than the
                 // pages): main's are the next best.
-                shell_printf(sh, "no pages for commit %s on GitHub, trying main\n", j->ref);
+                shell_eprintf(sh, "no pages for commit %s on GitHub, trying main\n", j->ref);
                 http_close(j->req);
                 j->req = NULL;
                 snprintf(j->ref, sizeof(j->ref), "main");
@@ -321,15 +328,17 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
                 return true;
             }
             if (status != 200) {
-                shell_printf(sh, "man install: %s: HTTP %d\n", j->url, status);
+                shell_eprintf(sh, "man install: %s: HTTP %d\n", j->url, status);
+                shell_job_failed(sh);
                 return install_end(sh, j, false);
             }
-            shell_printf(sh, "downloading %s\n", j->url);
+            shell_eprintf(sh, "downloading %s\n", j->url);
         }
         int n = http_read(j->req, j->buf, sizeof(j->buf));
         if (n < 0) {
             if (http_poll(j->req) != HTTP_DONE) {
-                shell_printf(sh, "man install: %s: %s\n", j->url, http_error(j->req));
+                shell_eprintf(sh, "man install: %s: %s\n", j->url, http_error(j->req));
+                shell_job_failed(sh);
                 return install_end(sh, j, false);
             }
             return install_end(sh, j, !j->failed);
@@ -347,12 +356,14 @@ static void install(shell_t *sh) {
     if (!sdcard_mount(sh))
         return;
     if (!files_write_allowed(sh, MAN_DIR)) {
-        shell_printf(sh, "man install: %s can only be changed on the console\n", MAN_DIR);
+        shell_eprintf(sh, "man install: %s can only be changed on the console\n", MAN_DIR);
+        shell_job_failed(sh);
         return;
     }
     install_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        shell_printf(sh, "man install: out of memory\n");
+        shell_eprintf(sh, "man install: out of memory\n");
+        shell_job_failed(sh);
         return;
     }
     j->from_commit = bundle_url(j->ref, sizeof(j->ref), j->url, sizeof(j->url));
@@ -371,23 +382,30 @@ static void on_install_answer(shell_t *sh, char *answer, void *arg) {
     if (answer && (!strcasecmp(answer, "y") || !strcasecmp(answer, "yes")))
         install(sh);
     else
-        shell_printf(sh, MAN_HOW_TO_INSTALL);
+        shell_eprintf(sh, MAN_HOW_TO_INSTALL);
 }
 
 static void offer_install(shell_t *sh) {
+    if (shell_output_piped(sh)) {           // `man x | head`: no question in a pipeline
+        shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+        shell_job_failed(sh);
+        return;
+    }
     char url[128], ref[16];
     bundle_url(ref, sizeof(ref), url, sizeof(url));
-    shell_printf(sh, "No manual pages on the card. Download them from GitHub?\n  %s\n", url);
+    shell_eprintf(sh, "No manual pages on the card. Download them from GitHub?\n  %s\n", url);
     shell_ask(sh, "Download now? [y/N] ", false, on_install_answer, NULL);
 }
 #else
 // No HTTP client in this image (SOS_FEATURE_HTTP off): the pages come over SFTP or by hand.
 static void install(shell_t *sh) {
-    shell_printf(sh, "man install: not in this build (no HTTP client); " MAN_HOW_TO_INSTALL);
+    shell_eprintf(sh, "man install: not in this build (no HTTP client); " MAN_HOW_TO_INSTALL);
+    shell_job_failed(sh);
 }
 
 static void offer_install(shell_t *sh) {
-    shell_printf(sh, MAN_HOW_TO_INSTALL);
+    shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+    shell_job_failed(sh);
 }
 #endif
 
@@ -455,14 +473,15 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
             FILINFO fi;
             FRESULT fr = f_readdir(&j->dir, &fi);
             if (fr != FR_OK) {
-                shell_printf(sh, "man: %s\n", files_error(fr));
+                shell_eprintf(sh, "man: %s\n", files_error(fr));
+                shell_job_failed(sh);
                 return list_done(sh, j);
             }
             if (!fi.fname[0]) {
                 f_closedir(&j->dir);
                 j->dir_open = false;
                 if (!j->count) {            // (have_pages() saw some: gone meanwhile)
-                    shell_printf(sh, MAN_HOW_TO_INSTALL);
+                    shell_eprintf(sh, MAN_HOW_TO_INSTALL);
                     return list_done(sh, j);
                 }
                 qsort(j->names, j->count, sizeof(j->names[0]), by_name);
@@ -487,7 +506,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // wait for the client to read
         if (j->next == j->count) {
             if (j->more)
-                shell_printf(sh, "... and more: only %u are listed\n", MAN_PAGES_MAX);
+                shell_eprintf(sh, "... and more: only %u are listed\n", MAN_PAGES_MAX);
             return list_done(sh, j);
         }
         const char *name = j->names[j->next++];
@@ -512,12 +531,14 @@ static void list_pages(shell_t *sh) {
     }
     list_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        shell_printf(sh, "man: out of memory\n");
+        shell_eprintf(sh, "man: out of memory\n");
+        shell_job_failed(sh);
         return;
     }
     FRESULT fr = f_opendir(&j->dir, MAN_DIR);
     if (fr != FR_OK) {
-        shell_printf(sh, "man: %s: %s\n", MAN_DIR, files_error(fr));
+        shell_eprintf(sh, "man: %s: %s\n", MAN_DIR, files_error(fr));
+        shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
     }
@@ -540,16 +561,19 @@ static void show_page(shell_t *sh, const char *topic) {
             offer_install(sh);
             return;
         }
-        shell_printf(sh, "man: no page for '%s' ('man' lists the pages, 'help' the commands)\n",
+        shell_eprintf(sh, "man: no page for '%s' ('man' lists the pages, 'help' the commands)\n",
                      topic);
+        shell_job_failed(sh);
         return;
     }
     if (fr != FR_OK) {
-        shell_printf(sh, "man: %s: %s\n", path, files_error(fr));
+        shell_eprintf(sh, "man: %s: %s\n", path, files_error(fr));
+        shell_job_failed(sh);
         return;
     }
     if ((fi.fattrib & AM_DIR) || fi.fsize == 0) {
-        shell_printf(sh, "man: %s: not a page\n", path);
+        shell_eprintf(sh, "man: %s: not a page\n", path);
+        shell_job_failed(sh);
         return;
     }
     if (shell_output_piped(sh)) {           // `man wifi | head 12`: the text, not the pager
@@ -593,8 +617,9 @@ void man_command(shell_t *sh, char *args) {
         return;
     }
     if (strchr(args, ' ') || !man_topic_ok(args)) {
-        shell_printf(sh, "usage: man [<topic>]   a topic is a command name, like 'man wifi'\n"
+        shell_eprintf(sh, "usage: man [<topic>]   a topic is a command name, like 'man wifi'\n"
                          "       man install     download the pages from GitHub\n");
+        shell_job_failed(sh);
         return;
     }
     show_page(sh, args);

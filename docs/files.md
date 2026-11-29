@@ -100,10 +100,12 @@ tar c logs | gzip > /backup/logs.tar.gz
   a pipe`); without a pipe in, a reader prints its usage (it never reads the keyboard).
 - Each command only gets as much as the next takes: `fetch -` reads from the network only what
   the reader has room for, so a slow reader slows the server rather than filling memory.
-- Messages (errors, `fetch`'s redirects and summary) go to the terminal, never down the pipe or
-  into a `>` file. Under `| more` they appear in the pager's text. That holds for `cat`,
-  `fetch`, `gzip`/`gunzip`/`zcat`, `tar` and the checksum commands; other commands still print
-  their errors as output for now, so `ls nosuch | sha256sum` hashes the error text.
+- Messages (errors, usage, warnings, `fetch`'s redirects and summary, `http get`'s status line)
+  go to the terminal, never down the pipe or into a `>` file, for every command (#364). Under
+  `| more` they appear in the pager's text. A command that fails tells the line, so
+  `ls nosuch | sha256sum` prints the error and no hash.
+- Quitting the pager with `q` in `... | tee f | more` lets the command run on to its end into
+  `f` (the shell says `writing the rest into the file; Ctrl-C stops`), so the file is whole.
 - When a command fails or is stopped, the command after it is told (`sha256sum` then prints no
   hash), the commands before it stop quietly, and a `tee` or `>` file of the line says
   `<file>: incomplete, <n> bytes written`. When a reader ends before its writer (it has all it

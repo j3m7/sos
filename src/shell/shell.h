@@ -253,7 +253,11 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 typedef enum {
     SHELL_FEED_STEP,            // run one step of it, its output going to the capture
     SHELL_FEED_STOP,            // end it now, silently, and keep the text (Ctrl-C in the pager)
-    SHELL_FEED_CANCEL,          // end it and drop the text (q, the session ended)
+    SHELL_FEED_CANCEL,          // end it and drop the text (the session ended)
+    SHELL_FEED_QUIT,            // q: as CANCEL, except that with a tee before the pager (or a
+                                // file earlier in the line) the command runs on to its end into
+                                // the file, as the shell's job, once the pager has left
+                                // (binary-pipes.md §6, #364 §7)
 } shell_feed_t;
 
 // What came of it.

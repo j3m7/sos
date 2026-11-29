@@ -69,6 +69,8 @@ struct pipeline {
     bool file_before;           // a file stage sits earlier in the line (between two commands):
                                 // head here doesn't end the line, which drains into the file
     bool discard;               // ... and has shut: what comes is dropped, the line goes on
+    bool drain;                 // q left the pager over a file stage: the producer runs on to
+                                // its end as the shell's job (shell_core.c), nothing shown
     pipe_sink_t sink;           // PIPE_SINK_PAGER only while capturing for `more`
     bool to_file;               // the line ends in `> path`: nothing reaches the terminal, so
                                 // its room is no measure of how much the line takes
@@ -156,6 +158,11 @@ void pipe_close(pipeline_t *p);
 
 // Once a main-loop pass while the line runs (shell_poll()): each stage's tick().
 void pipe_tick(pipeline_t *p);
+
+// Nothing more past the file stage, but the stream goes on into the file: the last tee stops
+// passing bytes on, or (a file earlier in the line) everything here is dropped. False when the
+// line has no file stage (then there is nothing to drain into).
+bool pipe_drain(pipeline_t *p);
 
 // Does the chain hold a `tee` or a `>` (a file stage)? A stage after one that ends early
 // doesn't cut the file: the stream is drained (binary-pipes.md §6).

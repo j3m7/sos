@@ -5,6 +5,12 @@
 //
 //   TEST(name) { CHECK(cond); CHECK_EQ(actual, expected); }
 //   TEST_MAIN(RUN(name); RUN(other);)
+//
+// A suite runs every RUN() with no arguments. With arguments it runs only the named tests, and
+// with --except first, all but those: tests/CMakeLists.txt splits a slow suite into several
+// ctest cases this way, so that `ctest -j` runs them side by side. Code in TEST_MAIN outside a
+// RUN() (setup) runs every time. A name no RUN() has fails the suite, so a renamed test can't
+// drop out of a split unseen.
 
 #ifndef SOS_TEST_H
 #define SOS_TEST_H
@@ -14,6 +20,32 @@
 
 static int test_checks, test_failures;
 static const char *test_current;
+static int test_argc, test_except;
+static char **test_argv;
+static unsigned char test_named[64];     // argv[i] matched a RUN()
+
+static inline int test_selected(const char *name) {
+    if (test_argc <= 1)
+        return 1;
+    for (int i = 1 + test_except; i < test_argc; i++) {
+        if (!strcmp(test_argv[i], name)) {
+            test_named[i] = 1;
+            return !test_except;
+        }
+    }
+    return test_except;
+}
+
+static inline int test_unknown_names(void) {
+    int unknown = 0;
+    for (int i = 1 + test_except; i < test_argc; i++) {
+        if (!test_named[i]) {
+            fprintf(stderr, "no test named %s\n", test_argv[i]);
+            unknown++;
+        }
+    }
+    return unknown;
+}
 
 #define TEST(name) static void name(void)
 
@@ -45,11 +77,25 @@ static const char *test_current;
         }                                                                                   \
     } while (0)
 
-#define RUN(name) do { test_current = #name; name(); } while (0)
+#define RUN(name) do {                                                                      \
+        if (test_selected(#name)) {                                                         \
+            test_current = #name;                                                           \
+            name();                                                                         \
+        }                                                                                   \
+    } while (0)
 
 #define TEST_MAIN(...)                                                                      \
-    int main(void) {                                                                        \
+    int main(int argc, char **argv) {                                                       \
+        if (argc > (int)sizeof(test_named)) {                                               \
+            fprintf(stderr, "%s: too many test names\n", argv[0]);                          \
+            return 2;                                                                       \
+        }                                                                                   \
+        test_argc = argc;                                                                   \
+        test_argv = argv;                                                                   \
+        test_except = argc > 1 && !strcmp(argv[1], "--except");                             \
         __VA_ARGS__                                                                         \
+        if (test_unknown_names())                                                           \
+            return 2;                                                                       \
         printf("%d checks, %d failed\n", test_checks, test_failures);                       \
         return test_failures ? 1 : 0;                                                       \
     }

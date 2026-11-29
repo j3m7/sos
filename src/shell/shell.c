@@ -506,8 +506,9 @@ static void cmd_temp_cal(shell_t *sh, const char *value) {
     int ref = 0, raw = 0, offset = 0;
     if (strcmp(value, "off")) {
         if (!sensors_parse_temp(value, &ref)) {
-            shell_printf(sh, "not changed: give 'off', or what a thermometer beside the board "
-                             "reads now, in degrees C\n(e.g. 23.5)\n");
+            shell_eprintf(sh, "not changed: give 'off', or what a thermometer beside the board "
+                              "reads now, in degrees C\n(e.g. 23.5)\n");
+            shell_job_failed(sh);
             return;
         }
         raw = sensors_read_temp_uncalibrated();
@@ -515,9 +516,10 @@ static void cmd_temp_cal(shell_t *sh, const char *value) {
         sensors_format_temp(r, sizeof(r), raw);
         sensors_format_temp(ref_t, sizeof(ref_t), ref);
         if (offset < -CONFIG_TEMP_OFFSET_MAX || offset > CONFIG_TEMP_OFFSET_MAX) {
-            shell_printf(sh, "not changed: the sensor reads %s, and %s is more than %d degrees "
-                             "from it.\nCheck the reference, and that the board has cooled to "
-                             "room temperature.\n", r, ref_t, CONFIG_TEMP_OFFSET_MAX / 10);
+            shell_eprintf(sh, "not changed: the sensor reads %s, and %s is more than %d degrees "
+                              "from it.\nCheck the reference, and that the board has cooled to "
+                              "room temperature.\n", r, ref_t, CONFIG_TEMP_OFFSET_MAX / 10);
+            shell_job_failed(sh);
             return;
         }
     }
@@ -541,8 +543,10 @@ static void cmd_temp(shell_t *sh, char *args) {
     if (args) {
         if (!strncmp(args, "cal", 3) && (args[3] == ' ' || !args[3]))
             cmd_temp_cal(sh, args + 3);
-        else
-            shell_printf(sh, "usage: temp [cal [off | <degrees>]]\n");
+        else {
+            shell_eprintf(sh, "usage: temp [cal [off | <degrees>]]\n");
+            shell_job_failed(sh);
+        }
         return;
     }
     char t[SENSORS_TEXT_MAX], d[SENSORS_TEXT_MAX + 1];
@@ -689,8 +693,9 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         mem_held_summary(sh);
         return;
     }
-    shell_printf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
-                     "| mem release [first [<seconds>]]\n");
+    shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
+                      "| mem release [first [<seconds>]]\n");
+    shell_job_failed(sh);
 }
 #endif
 
@@ -705,7 +710,8 @@ static void cmd_dmesg(shell_t *sh, char *args) {
         if (opt && name && !strcmp(opt, "-f") && !strtok(NULL, " "))
             only = log_facility_parse(name);
         if (only < 0) {
-            shell_printf(sh, "usage: dmesg [-f none|kern|auth|daemon|user]\n");
+            shell_eprintf(sh, "usage: dmesg [-f none|kern|auth|daemon|user]\n");
+            shell_job_failed(sh);
             return;
         }
     }
@@ -739,11 +745,13 @@ static void cmd_logger(shell_t *sh, char *args) {
             msg++;
     }
     if (level < 0 || !msg || !*msg) {
-        shell_printf(sh, "usage: logger [-p err|warning|notice|info|debug] <message>\n");
+        shell_eprintf(sh, "usage: logger [-p err|warning|notice|info|debug] <message>\n");
+        shell_job_failed(sh);
         return;
     }
     if (!log_quota_take(&sh->logger_quota, LOGGER_PER_SEC)) {
-        shell_printf(sh, "logger: more than %d messages a second; not logged\n", LOGGER_PER_SEC);
+        shell_eprintf(sh, "logger: more than %d messages a second; not logged\n", LOGGER_PER_SEC);
+        shell_job_failed(sh);
         return;
     }
     unsigned refused = log_quota_dropped(&sh->logger_quota);
@@ -791,9 +799,10 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
     sos_config_t *cfg = settings();
     if (!what) {
         const char *err = logfile_rotate();
-        if (err)
-            shell_printf(sh, "not rotated: %s\n", err);
-        else
+        if (err) {
+            shell_eprintf(sh, "not rotated: %s\n", err);
+            shell_job_failed(sh);
+        } else
             shell_printf(sh, "rotated: each file in %s is now <name>.1\n", LOGFILE_DIR);
         return;
     }
@@ -802,8 +811,9 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
         unsigned long days = strtoul(value, &end, 10);
         if (end == value || (*end && strcmp(end, "d")) || days < 1 ||
             days > CONFIG_LOG_ROTATE_DAYS_MAX) {
-            shell_printf(sh, "not changed: give days from 1 to %u, e.g. 'log rotate every 7d'\n",
-                         CONFIG_LOG_ROTATE_DAYS_MAX);
+            shell_eprintf(sh, "not changed: give days from 1 to %u, e.g. 'log rotate every 7d'\n",
+                          CONFIG_LOG_ROTATE_DAYS_MAX);
+            shell_job_failed(sh);
             return;
         }
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log rotation every %lu day%s", days,
@@ -818,14 +828,16 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
             ok = end - mm == 2 && !*end && h < 24 && m < 60;
         }
         if (!ok) {
-            shell_printf(sh, "not changed: give a UTC time of day as HH:MM, e.g. 'log rotate at "
-                             "03:30'\n");
+            shell_eprintf(sh, "not changed: give a UTC time of day as HH:MM, e.g. 'log rotate at "
+                              "03:30'\n");
+            shell_job_failed(sh);
             return;
         }
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log rotation at %02lu:%02lu UTC", h, m);
         cfg->log_rotate_minute = (uint16_t)(h * 60 + m);
     } else {
-        shell_printf(sh, "usage: log rotate [every <days>d | at <HH:MM>]\n");
+        shell_eprintf(sh, "usage: log rotate [every <days>d | at <HH:MM>]\n");
+        shell_job_failed(sh);
         return;
     }
     save(sh);
@@ -875,8 +887,9 @@ static void cmd_log(shell_t *sh, char *args) {
     }
     int l = level ? log_level_parse(level) : -1;
     if (l < 0 || (strcmp(what, "console") && strcmp(what, "history") && strcmp(what, "file"))) {
-        shell_printf(sh, "usage: log [console|history|file err|warning|notice|info|debug | "
-                         "rotate [every <days>d | at <HH:MM>]]\n");
+        shell_eprintf(sh, "usage: log [console|history|file err|warning|notice|info|debug | "
+                          "rotate [every <days>d | at <HH:MM>]]\n");
+        shell_job_failed(sh);
         return;
     }
     // The log is the record of logins and configuration changes: a session can read it
@@ -906,7 +919,8 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
         return;
     const char *err = check(value);
     if (err) {
-        shell_printf(sh, "not changed: %s\n", err);
+        shell_eprintf(sh, "not changed: %s\n", err);
+        shell_job_failed(sh);
         return;
     }
     snprintf(field, size, "%s", value);
@@ -914,14 +928,14 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s set to '%s'", what, field);
 #if SOS_HAVE_NET
     if (field == settings()->hostname)
-        shell_printf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
+        shell_eprintf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
 #endif
 }
 
 static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
-        shell_printf(sh, "not reset\n");
+        shell_eprintf(sh, "not reset\n");
         return;
     }
     int old_temp_offset = settings()->temp_offset;
@@ -933,10 +947,12 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
     if (erased)
         shell_printf(sh, "configuration erased: no Wi-Fi network and no trusted keys; run "
                          "'setup'\n");
-    else
-        shell_printf(sh, "error: erasing the saved configuration failed (see dmesg). It's "
-                         "cleared in memory, but\nthe saved one is still in flash and comes "
-                         "back at the next boot.\n");
+    else {
+        shell_eprintf(sh, "error: erasing the saved configuration failed (see dmesg). It's "
+                          "cleared in memory, but\nthe saved one is still in flash and comes "
+                          "back at the next boot.\n");
+        shell_job_failed(sh);
+    }
 #if SOS_HAVE_NET
     wifi_apply_power();
 #endif
@@ -1018,8 +1034,10 @@ static void cmd_glitch(shell_t *sh, char *args) {
         if (glitchdet_apply(CONFIG_GLITCH_DEFAULT_MODE))
             shell_printf(sh, "glitch detector back to the default: armed at sensitivity %u, now "
                              "and at boot\n", (unsigned)CONFIG_GLITCH_DEFAULT_MODE - 1);
-        else
-            shell_printf(sh, "saved, but arming it didn't take (see dmesg)\n");
+        else {
+            shell_eprintf(sh, "saved, but arming it didn't take (see dmesg)\n");
+            shell_job_failed(sh);
+        }
     } else if (!strcmp(sub, "on") && arg && arg[0] >= '0' && arg[0] <= '3' && !arg[1]) {
         unsigned setting = (unsigned)(arg[0] - '0') + 1;
         // Saved first: if arming resets the board at once, the guard at boot deals with it.
@@ -1032,8 +1050,10 @@ static void cmd_glitch(shell_t *sh, char *args) {
                              "If it resets the board, `glitch off` turns it off; after %u resets "
                              "in a row right\nafter starting, a boot leaves it unarmed so that "
                              "you can.\n", arg[0], GLITCHDET_GUARD_RESETS);
-        else
-            shell_printf(sh, "saved, but arming it didn't take (see dmesg)\n");
+        else {
+            shell_eprintf(sh, "saved, but arming it didn't take (see dmesg)\n");
+            shell_job_failed(sh);
+        }
     } else if (!strcmp(sub, "watch") && arg && arg[0] >= '0' && arg[0] <= '3' && !arg[1]) {
         unsigned setting = (unsigned)(arg[0] - '0') + 5;
         settings()->glitch_detector = (uint8_t)setting;
@@ -1043,23 +1063,26 @@ static void cmd_glitch(shell_t *sh, char *args) {
         if (glitchdet_apply(setting))
             shell_printf(sh, "watching at sensitivity %c, now and at boot: a trigger is logged "
                              "and shown by `glitch`; the board isn't reset\n", arg[0]);
-        else
-            shell_printf(sh, "saved, but setting the sensitivity didn't take (see dmesg)\n");
+        else {
+            shell_eprintf(sh, "saved, but setting the sensitivity didn't take (see dmesg)\n");
+            shell_job_failed(sh);
+        }
     } else if (!strcmp(sub, "trig") && !arg) {
         if (glitchdet_armed_sensitivity() < 0 && glitchdet_watching_sensitivity() < 0) {
-            shell_printf(sh, "the detector is off, so nothing would be seen\n");
+            shell_eprintf(sh, "the detector is off, so nothing would be seen\n");
             return;
         }
         if (glitchdet_armed_sensitivity() >= 0) {
-            shell_printf(sh, "simulating a detector trigger: the board resets now\n");
+            shell_eprintf(sh, "simulating a detector trigger: the board resets now\n");
             sleep_ms(50);
         } else {
-            shell_printf(sh, "simulating a detector trigger: it should be logged within a "
-                             "second\n");
+            shell_eprintf(sh, "simulating a detector trigger: it should be logged within a "
+                              "second\n");
         }
         glitchdet_simulate();
     } else {
-        shell_printf(sh, "usage: glitch [watch <0-3> | on <0-3> | off | default | trig]\n");
+        shell_eprintf(sh, "usage: glitch [watch <0-3> | on <0-3> | off | default | trig]\n");
+        shell_job_failed(sh);
     }
 }
 
@@ -1165,7 +1188,7 @@ static bool burn_job(shell_t *sh, void *arg, bool cancel) {
 static void on_burn_word(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, burn_rehearse ? "REHEARSE" : "BURN")) {
-        shell_printf(sh, "not confirmed: nothing was written\n");
+        shell_eprintf(sh, "not confirmed: nothing was written\n");
         return;
     }
     burn_deadline_ms = to_ms_since_boot(get_absolute_time()) + BURN_WAIT_MS;
@@ -1195,7 +1218,8 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
         what++;
     bool plan = !strcmp(what, "plan");
     if (*what && !plan && strcmp(what, "rehearse")) {
-        shell_printf(sh, "usage: rootsecret burn [plan | rehearse]\n");
+        shell_eprintf(sh, "usage: rootsecret burn [plan | rehearse]\n");
+        shell_job_failed(sh);
         return;
     }
     rootburn_report_t rep;
@@ -1271,8 +1295,8 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
                              ? "locked until the next reset"
                              : "still readable by the firmware (boot hasn't finished)");
         if (args && *args)
-            shell_printf(sh, "(`rootsecret forget` is for a flash record; this board doesn't "
-                             "use one)\n");
+            shell_eprintf(sh, "(`rootsecret forget` is for a flash record; this board doesn't "
+                              "use one)\n");
         return;
     }
     if (!args || !*args) {
@@ -1294,16 +1318,19 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
         return;
     }
     if (strcmp(args, "forget")) {
-        shell_printf(sh, "usage: rootsecret [forget]\n");
+        shell_eprintf(sh, "usage: rootsecret [forget]\n");
+        shell_job_failed(sh);
         return;
     }
     if (!sh->io->admin) {
-        shell_printf(sh, "the root secret can only be cleared on the serial console\n");
+        shell_eprintf(sh, "the root secret can only be cleared on the serial console\n");
+        shell_job_failed(sh);
         return;
     }
     if (consoleonly()) {
-        shell_printf(sh, "this is a console-only board: its root secret record isn't cleared "
-                         "from here\n");
+        shell_eprintf(sh, "this is a console-only board: its root secret record isn't cleared "
+                          "from here\n");
+        shell_job_failed(sh);
         return;
     }
     if (state != ROOTSECRET_INVALID || !rootflash_usable()) {
@@ -1329,7 +1356,8 @@ static void cmd_config(shell_t *sh, char *args) {
         return;
     }
     if (args && *args) {
-        shell_printf(sh, "usage: config [reset]\n");
+        shell_eprintf(sh, "usage: config [reset]\n");
+        shell_job_failed(sh);
         return;
     }
     const sos_config_t *c = settings();
@@ -1596,7 +1624,7 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
     const char *err = settings_console_set_password(new_password);
     wipe_text(new_password, sizeof(new_password));
     if (err) {
-        shell_printf(sh, "not set: %s\n", err);
+        shell_eprintf(sh, "not set: %s\n", err);
         return;
     }
     save(sh);
@@ -1650,7 +1678,8 @@ static void on_current_password(shell_t *sh, char *answer, void *arg) {
 
 static void cmd_passwd(shell_t *sh) {
     if (!sh->io->admin) {
-        shell_printf(sh, "the console password can only be changed on the serial console\n");
+        shell_eprintf(sh, "the console password can only be changed on the serial console\n");
+        shell_job_failed(sh);
         return;
     }
     if (settings_console_has_password())
@@ -1695,7 +1724,8 @@ static void setup_network(shell_t *sh) {
 
 // The pipeline stages (shell/pipe.h) aren't commands: typed first on a line, they say so.
 static void run_stage(shell_t *sh, const char *name, const char *form) {
-    shell_printf(sh, "%s: only after a pipe (<command> | %s)\n", name, form);
+    shell_eprintf(sh, "%s: only after a pipe (<command> | %s)\n", name, form);
+    shell_job_failed(sh);
 }
 static void run_grep(shell_t *sh, char *args) { (void)args; run_stage(sh, "grep", "grep <text>"); }
 static void run_head(shell_t *sh, char *args) { (void)args; run_stage(sh, "head", "head [<n>]"); }
@@ -1758,9 +1788,10 @@ static void cmd_uptime_history(shell_t *sh) {
 static void run_uptime(shell_t *sh, char *args) {
     if (args && !strcmp(args, "history"))
         cmd_uptime_history(sh);
-    else if (args)
-        shell_printf(sh, "usage: uptime [history]\n");
-    else
+    else if (args) {
+        shell_eprintf(sh, "usage: uptime [history]\n");
+        shell_job_failed(sh);
+    } else
         cmd_uptime(sh);
 }
 static void run_power(shell_t *sh, char *args) { (void)args; cmd_power(sh); }
@@ -1773,7 +1804,8 @@ static void run_mem(shell_t *sh, char *args) {
 #ifdef SOS_TEST_COMMANDS
     cmd_mem_test(sh, args);
 #else
-    shell_printf(sh, "usage: mem\n");
+    shell_eprintf(sh, "usage: mem\n");
+    shell_job_failed(sh);
 #endif
 }
 static void run_bootkey(shell_t *sh, char *args) { (void)args; cmd_bootkey(sh); }
@@ -1805,7 +1837,8 @@ static void crash_brownout(shell_t *sh) {
 #endif
                      : NULL;
     if (busy) {
-        shell_printf(sh, "crash brownout: refused: %s\n", busy);
+        shell_eprintf(sh, "crash brownout: refused: %s\n", busy);
+        shell_job_failed(sh);
         return;
     }
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "crash brownout (test): the detector's threshold raised "
@@ -1818,8 +1851,9 @@ static void crash_brownout(shell_t *sh) {
     powman_hw->bod = POWMAN_PASSWORD_BITS | (0x11u << POWMAN_BOD_VSEL_LSB) | POWMAN_BOD_EN_BITS;
     busy_wait_ms(100);                  // the detector acts within about 40 us
     powman_hw->bod = POWMAN_PASSWORD_BITS | (was & 0xffffu);
-    shell_printf(sh, "crash brownout: the detector didn't reset the chip (BOD 0x%08lx put back)\n",
-                 (unsigned long)was);
+    shell_eprintf(sh, "crash brownout: the detector didn't reset the chip (BOD 0x%08lx put back)\n",
+                  (unsigned long)was);
+    shell_job_failed(sh);
 }
 #endif
 
@@ -1829,12 +1863,13 @@ static void crash_brownout(shell_t *sh) {
 // "last reset: stack smashing detected on core 0, at 0x...". The log line is flushed first, as
 // for `crash brownout`.
 static void crash_canary(shell_t *sh) {
-    shell_printf(sh, "crash canary: overrunning a stack buffer; the board resets\n");
+    shell_eprintf(sh, "crash canary: overrunning a stack buffer; the board resets\n");
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "crash canary (test): overrunning a stack buffer");
     logfile_flush();
     sleep_ms(100);
     fault_test_canary();
-    shell_printf(sh, "crash canary: the overrun returned: this image has no stack canaries\n");
+    shell_eprintf(sh, "crash canary: the overrun returned: this image has no stack canaries\n");
+    shell_job_failed(sh);
 }
 #endif
 
@@ -1854,12 +1889,13 @@ static void run_crash(shell_t *sh, char *args) {
 #endif
     if (args)
         fault_test(args);
-    shell_printf(sh, "usage: crash fault|stack|panic|hang  (testing: stops the firmware)\n");
+    shell_eprintf(sh, "usage: crash fault|stack|panic|hang  (testing: stops the firmware)\n");
+    shell_job_failed(sh);
 }
 
 static void run_reboot(shell_t *sh, char *args) {
     (void)args;
-    shell_printf(sh, "rebooting...\n");
+    shell_eprintf(sh, "rebooting...\n");
     const char *who = chat_name(sh);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s%s%s)", sh->io->name,
             who && strcmp(who, sh->io->name) ? " " : "",
@@ -1888,7 +1924,7 @@ static bool health_job(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     if (cancel) {
         health_job_step(0, true);
-        shell_printf(sh, "stopped\n");
+        shell_eprintf(sh, "stopped\n");
         return false;
     }
     if (shell_write_space(sh) < HEALTH_JOB_ROOM)
@@ -1913,7 +1949,8 @@ static void health_inject_cmd(shell_t *sh, const char *what, const char *how) {
     else
         ok = false;
     if (!ok) {
-        shell_printf(sh, "usage: health inject <name> fail|clear | health inject gate keys|crypto\n");
+        shell_eprintf(sh, "usage: health inject <name> fail|clear | health inject gate keys|crypto\n");
+        shell_job_failed(sh);
         return;
     }
     health_print_row(sh, (unsigned)health_find(!strcmp(what, "gate")
@@ -1972,12 +2009,14 @@ static void cmd_health(shell_t *sh, char *args) {
     (void)w4;
 #endif
     if (!run && !full && !inject && !times && !diag && !walk && !fill && !fault) {
-        shell_printf(sh, "usage: health [run [<name>] | full]\n");
+        shell_eprintf(sh, "usage: health [run [<name>] | full]\n");
+        shell_job_failed(sh);
         return;
     }
     // They take the CPU for a while (and later phases' full checks, the card): console only.
     if (!sh->io->admin) {
-        shell_printf(sh, "checks can only be run on the serial console\n");
+        shell_eprintf(sh, "checks can only be run on the serial console\n");
+        shell_job_failed(sh);
         return;
     }
 #ifdef SOS_TEST_COMMANDS
@@ -1993,14 +2032,16 @@ static void cmd_health(shell_t *sh, char *args) {
         else if (!fault_wifi && !w4 && fullcheck_board_arm_fault(w2, w3))
             shell_printf(sh, "armed for the next run of %s\n", w2);
         else
-            shell_printf(sh, "usage: health fault ram once|twice | health fault image | "
+            shell_eprintf(sh, "usage: health fault ram once|twice | health fault image | "
                              "health fault wifi timeout|bus <n>\n");
+            shell_job_failed(sh);
         return;
     }
     // Measurements for a board run (docs/design/health.md §9.2): they hold the loop a moment.
     if (times || diag) {
         if (health_job_running()) {
-            shell_printf(sh, "checks are already running\n");
+            shell_eprintf(sh, "checks are already running\n");
+            shell_job_failed(sh);
             return;
         }
         if (times)
@@ -2025,7 +2066,8 @@ static void cmd_health(shell_t *sh, char *args) {
     const char *err = health_job_start(full ? HEALTH_JOB_FULL : HEALTH_JOB_RUN, run ? w2 : NULL,
                                        health_job_done, sh);
     if (err) {
-        shell_printf(sh, "%s\n", err);
+        shell_eprintf(sh, "%s\n", err);
+        shell_job_failed(sh);
         return;
     }
     health_job_t0 = time_us_64();
