@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "pico/time.h"
 
@@ -451,10 +452,15 @@ static void folders_list(void *ctx, unsigned attrs, char delim, const char *name
 
 static void folders_item(void *ctx, const char *mailbox, const char *item, uint64_t value) {
     folders_t *fs = ctx;
-    (void)mailbox;                      // the one STATUS out is about fs->cur
     if (fs->phase != 2 || fs->cur >= fs->n)
         return;
+    // One STATUS is out at a time (the session takes no command while BUSY), about fs->cur; an
+    // answer naming another mailbox isn't counted.
     folder_t *f = &fs->f[fs->cur];
+    bool inbox = f->len == 5 && !strncasecmp(fs->names + f->off, "INBOX", 5) &&
+                 !strcasecmp(mailbox, "INBOX");     // INBOX has no case (RFC 3501 §5.1)
+    if (!inbox && (strlen(mailbox) != f->len || memcmp(mailbox, fs->names + f->off, f->len) != 0))
+        return;
     uint32_t v = value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
     if (!strcmp(item, "MESSAGES"))
         f->messages = v, f->has_status = true;
@@ -522,6 +528,10 @@ static bool folders_work(shell_t *sh, login_job_t *j) {
     if (fs->phase == 0) {
         mail_session_handler(&j->s, &folders_handler, fs);
         imap_cmd_t *c = mail_session_command(&j->s, "LIST");
+        if (!c) {
+            fail(sh, "mail folders", j->a.name, "the session isn't ready for LIST");
+            return true;
+        }
         imap_cmd_string(c, "", 0);
         imap_cmd_string(c, "*", 1);
         fs->phase = 1;
@@ -544,6 +554,10 @@ static bool folders_work(shell_t *sh, login_job_t *j) {
         fs->cur = fs->next++;
         folder_t *f = &fs->f[fs->cur];
         imap_cmd_t *c = mail_session_command(&j->s, "STATUS");
+        if (!c) {                               // only when not READY: can't happen here
+            fail(sh, "mail folders", j->a.name, "the session isn't ready for STATUS");
+            return true;
+        }
         imap_cmd_string(c, fs->names + f->off, f->len);
         imap_cmd_raw(c, "(MESSAGES UNSEEN)");
         return !mail_session_send(&j->s, now_ms());

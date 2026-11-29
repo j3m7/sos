@@ -2,8 +2,12 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A server's folder name as a Maildir++ directory name on the card (docs/design/email-sync.md
-// §4). Pure C, host-tested and fuzzed; it knows nothing of where the account's Maildir is (the
-// caller joins the result to it).
+// §4). Pure C (with FatFs's case table, ffunicode.c), host-tested and fuzzed; it knows nothing
+// of where the account's Maildir is (the caller joins the result to it).
+//
+// INBOX's children keep INBOX as their first level (".INBOX.Sub"), apart from a top-level "Sub";
+// Dovecot's default puts them at ".Sub", so a Maildir reader set up like it shows them under
+// "INBOX".
 //
 //   INBOX (any case)       ""            the Maildir itself
 //   Work/2024 (delim '/')  ".Work.2024"  each level a component, joined with '.'
@@ -36,9 +40,9 @@ const char *mail_folder_map(const char *name, size_t n, char delim, char *out, s
 // bytes: filter before showing). False if it doesn't decode (then out holds the raw name, cut).
 bool mail_folder_display(const char *name, size_t n, char *out, size_t cap);
 
-// Would FAT see the two mapped names as one (the same apart from case)? Folds ASCII and the
-// common two-byte UTF-8 letters (Latin-1, Latin Extended-A pairs, Greek, Cyrillic); a pair that
-// differs only in other letters' case isn't caught here.
+// Would FAT see the two mapped names as one (the same apart from case)? Folds every character
+// with FatFs's own ff_wtoupper(), so the answer is FatFs's (test_mail_folder_fatfs creates both
+// directories on FAT32 and exFAT images to check).
 bool mail_folder_same(const char *a, const char *b);
 
 #endif

@@ -98,6 +98,12 @@ TEST(case_collisions) {
     CHECK(mail_folder_same(".\xc5\xb8", ".\xc3\xbf"));                            // Ÿ ÿ
     CHECK(!mail_folder_same(".\xc3\x97", ".\xc3\xb7"));                           // × ÷
     CHECK(!mail_folder_same(".a%2Eb", ".a.b"));
+    // Scripts beyond the first tables (#419 review): FatFs folds them, so must this.
+    CHECK(mail_folder_same(".\xd4\xb1", ".\xd5\xa1"));                       // Armenian Ա ա
+    CHECK(mail_folder_same(".\xef\xbc\xa1", ".\xef\xbd\x81"));              // full-width Ａ ａ
+    CHECK(mail_folder_same(".\xc6\x87", ".\xc6\x88"));                       // Latin Ext-B Ƈ ƈ
+    CHECK(mail_folder_same(".\xe2\xb2\x80", ".\xe2\xb2\x81"));              // Coptic Ⲁ ⲁ
+    CHECK(!mail_folder_same(".\xf0\x90\x90\x80", ".\xf0\x90\x90\xa8"));    // Deseret: not folded by FatFs
     CHECK(mail_folder_same("", ""));
 }
 

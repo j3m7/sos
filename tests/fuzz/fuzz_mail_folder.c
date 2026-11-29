@@ -35,6 +35,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     if (!mail_folder_same(out, out))
         abort();
+    // Symmetric, against the name with its ASCII letters' case swapped (FAT: the same directory).
+    char swapped[MAIL_FOLDER_MAX + 1];
+    for (size_t i = 0;; i++) {
+        char c = out[i];
+        swapped[i] = (char)((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ? c ^ 0x20 : c);
+        if (!c)
+            break;
+    }
+    if (!mail_folder_same(out, swapped) || !mail_folder_same(swapped, out))
+        abort();
     if (out[0] == '\0')
         return 0;                               // INBOX
     if (out[0] != '.' || strchr(out, '/') || strchr(out, '\\') || path_name_check(out))

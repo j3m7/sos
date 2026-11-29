@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "ff.h"
 #include "files/path.h"
 #include "mail/imap.h"
 #include "mail/mutf7.h"
@@ -108,34 +109,28 @@ bool mail_folder_display(const char *name, size_t n, char *out, size_t cap) {
     return false;
 }
 
-// The next character of a UTF-8 string, case-folded where folder.h says; *s moves past it.
+// The next character of a UTF-8 string as FatFs compares names: a code point in the BMP through
+// ff_wtoupper() (ffunicode.c, the table FAT32 long names and exFAT's up-case table use), one
+// above it as itself (FatFs folds UTF-16 units; a surrogate has no case). *s moves past it. The
+// mapped names are valid UTF-8 (path_name_check()), but a stray byte is taken as itself.
 static uint32_t next_folded(const char **s) {
     const unsigned char *p = (const unsigned char *)*s;
     uint32_t c = p[0];
-    if (c >= 'A' && c <= 'Z') {
-        (*s)++;
-        return c + 32;
-    }
-    if ((c & 0xe0) == 0xc0 && (p[1] & 0xc0) == 0x80) {
+    size_t len = 1;
+    if (c >= 0xc0 && c < 0xe0 && (p[1] & 0xc0) == 0x80) {
         c = (c & 0x1f) << 6 | (p[1] & 0x3f);
-        *s += 2;
-        if ((c >= 0xc0 && c <= 0xde && c != 0xd7) || (c >= 0x391 && c <= 0x3a9 && c != 0x3a2) ||
-            (c >= 0x410 && c <= 0x42f))
-            return c + 32;                      // Latin-1, Greek, Cyrillic capitals
-        if (c >= 0x400 && c <= 0x40f)
-            return c + 80;                      // Cyrillic Ѐ..Џ
-        // Latin Extended-A: capital and small in pairs. Capitals are even in 0x100..0x137 and
-        // 0x14a..0x177, odd in 0x139..0x148 and 0x179..0x17e; Ÿ (0x178) pairs with ÿ (0xff).
-        if ((c >= 0x100 && c <= 0x137 && c != 0x130 && c != 0x131) || (c >= 0x14a && c <= 0x177))
-            return c | 1;
-        if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17e))
-            return (c & 1) ? c + 1 : c;
-        if (c == 0x178)
-            return 0xff;
-        return c;
+        len = 2;
+    } else if (c >= 0xe0 && c < 0xf0 && (p[1] & 0xc0) == 0x80 && (p[2] & 0xc0) == 0x80) {
+        c = (c & 0x0f) << 12 | (uint32_t)(p[1] & 0x3f) << 6 | (p[2] & 0x3f);
+        len = 3;
+    } else if (c >= 0xf0 && c < 0xf8 && (p[1] & 0xc0) == 0x80 && (p[2] & 0xc0) == 0x80 &&
+               (p[3] & 0xc0) == 0x80) {
+        c = (c & 0x07) << 18 | (uint32_t)(p[1] & 0x3f) << 12 | (uint32_t)(p[2] & 0x3f) << 6 |
+            (p[3] & 0x3f);
+        len = 4;
     }
-    (*s)++;
-    return c;                                   // any other byte as itself
+    *s += len;
+    return c <= 0xffff ? (uint32_t)ff_wtoupper(c) : c;
 }
 
 bool mail_folder_same(const char *a, const char *b) {

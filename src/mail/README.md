@@ -13,10 +13,14 @@ kept on the card. Sync and reading come next. What exists now:
 into a Maildir++ directory name: `INBOX` is the Maildir itself (""), other folders `.` + levels
 joined with `.`, with `%`, `.`, the bytes FAT refuses, controls and a space at either end of a
 level written as `%XX`, then `path_name_check()`. It knows nothing of where the Maildir is.
+INBOX's children keep INBOX as their first level (`.INBOX.Sub`), apart from a top-level `Sub`;
+Dovecot's default puts them at `.Sub`, so a Maildir reader set up like it shows them under
+`INBOX`.
 `fuzz_mail_folder` checks that the mapping can be undone (so two server names never share a
 directory) and that a mapped name never holds a separator. `mail_folder_same()` says when FAT
-would take two mapped names for one (case: ASCII and common two-byte letters); `mail folders`
-leaves both out of a pair like that rather than mix them.
+would take two mapped names for one: it folds case with FatFs's own `ff_wtoupper()`, and
+`test_mail_folder_fatfs` checks it against real FAT32 and exFAT images for every case pair in
+FatFs's table. `mail folders` leaves both of such a pair out rather than mix them.
 
 ## `mail_cmd.c`, `store.c`: the command and the account files (board)
 
