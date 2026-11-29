@@ -1,0 +1,8 @@
+* OK hi
+* CAPABILITY IMAP4rev1 AUTH=PLAIN
+a1 OK c
++ 
+a2 OK in
+* CAPABILITY IMAP4rev1
+a3 OK c
+* BYE x

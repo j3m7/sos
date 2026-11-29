@@ -1268,6 +1268,71 @@ DESCRIPTION
 
 SEE ALSO
     dmesg, logger, http, mem, health
+@@ mail
+NAME
+    mail - e-mail accounts (IMAP over TLS)
+
+SYNOPSIS
+    mail accounts
+    mail add <name>                       (console only)
+    mail check <name>
+    mail remove <name>                    (console only)
+
+DESCRIPTION
+    Mail on the board is being built in phases. So far there are only
+    accounts: adding one, listing them, and checking that a login works.
+    Reading and syncing mail come later.
+
+    An account has a name (1-16 of a-z, 0-9 and '-'), an IMAP server, a
+    port (993: IMAP over TLS; plain IMAP isn't offered), the user name to
+    log in with, the From address for mail you send, and an app password.
+    Gmail, iCloud, Yahoo, Fastmail and most others want an app password
+    made in the account's security settings, not the account's own
+    password. The login is AUTHENTICATE PLAIN, inside TLS.
+
+    'mail add <name>' asks for the server, port, user name, From address
+    (the user name if left empty) and the app password, which isn't echoed.
+    It then logs in to check them, and only if that works saves the
+    account. Nothing is saved when the login fails or Ctrl-C stops it.
+
+    'mail accounts' lists the accounts: name, user, server, port, From
+    address and how many messages each folder will keep (500). It never
+    shows a password. '(password won't open)' after an account means the
+    board can no longer open it: the configuration was erased, the card was
+    moved from another board, or the file was changed. Add it again.
+
+    'mail check <name>' logs in with the stored password and out again,
+    and says how long that took. Any shell may run it: the password only
+    ever goes to the server the account names.
+
+    'mail remove <name>' asks, then deletes the account. Mail the account
+    downloaded stays on the card.
+
+WHERE ACCOUNTS ARE KEPT
+    Each account is a file, /mail/_accts/<name>, on the SD card. Only the
+    console may change /mail/_accts (and /mail itself): over SSH and SFTP
+    they can be read but not written, so a session that gets in can't point
+    an account at another server.
+
+    The password in the file is sealed (AES-256-GCM) with a key that comes
+    from this board's root secret and its configuration's owner secret, and
+    it is bound to the account's name, server, port and user name. So the
+    card alone gives nobody the password, a file edited to name another
+    server won't open, and 'config reset' (which erases the owner secret)
+    makes every stored password unopenable. 'mail add' refuses until the
+    board has been set up and its configuration saved.
+
+CONSOLE ONLY
+    'mail add' and 'mail remove'.
+
+ERRORS
+    'login refused: ...' is the server's answer: a wrong or revoked app
+    password, or IMAP turned off in the account's settings. A certificate
+    the board can't check names the root to add with 'tls roots add'.
+    Only one mail command runs at a time on the board.
+
+SEE ALSO
+    tls, config, setup
 @@ man
 NAME
     man - the manual: list the pages, read one, or install them
