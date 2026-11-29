@@ -1,6 +1,6 @@
 # Filtering what reaches the terminal: design note
 
-Proposal (#267, awaiting the user's decision): **everything a command prints passes through
+Decision (the user's, 2026-11-28; #267): **everything a command prints passes through
 `termtext_filter()` on its way to the terminal, in `term_out()`, the one place where the shell's
 output becomes the channel's.** A pipe or a `>` file still gets the exact bytes. The few writers
 that send control bytes on purpose (the `fetch` progress line, the bell, backspace in the line
@@ -8,7 +8,7 @@ editor) use a separate call, `shell_term_ctl()`. The full-screen programs and th
 messages already write to the channel directly and don't change.
 
 Status (2026-11-28): Reviewer's review of #319 passed, and its points are folded in (§4.1 reset
-and order, §7 tests). §8 has the decisions that are the user's; implementation waits for them.
+and order, §7 tests). §8 question 1 is decided (filter everything); 2 and 3 are open.
 
 ## 1. The problem
 
@@ -230,7 +230,14 @@ One implementation PR, after this note is agreed.
 
 ## 8. Decisions for the user
 
-1. **Filter everything at the sink, or only commands that pass others' bytes through?** The
+1. **Decided (the user, 2026-11-28): filter everything at the sink.** The user's long-term
+   goal of binary data through pipes (#320) argues for it: the filter touches only the terminal
+   end, so bytes between stages and into files stay exact, and every binary producer added
+   later is covered without a per-command flag. This is the POSIX `cat -v` / `ls -q` behaviour
+   applied automatically on the terminal; `shell_output_piped()` plays the role of `!isatty()`,
+   so a binary producer can still refuse terminal output, as `gzip` does.
+
+   The question as asked: **Filter everything at the sink, or only commands that pass others' bytes through?** The
    issue left this open. Recommendation: everything (§2), for three reasons. File names and
    quoted arguments reach the screen through many commands (`ls`, `tar`, error messages), and a
    per-command flag would miss some; the deliberate control writers are few and listed (§3);
