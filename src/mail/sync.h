@@ -16,8 +16,9 @@
 //      before anything else (its file goes in step 5). An EXPUNGE or a smaller EXISTS while
 //      the listing is out makes it untrustworthy: then nothing is removed this time.
 //   4. Each listed message not yet on the card is downloaded, newest first: UID FETCH <uid>
-//      BODY.PEEK[] (BODY.PEEK[HEADER] over the size cap) into tmp/, then moved into cur/ and
-//      its record added. The state is written every few messages and at the end, through
+//      BODY.PEEK[] (BODY.PEEK[HEADER] over the size cap) into tmp/, written in 4 KB blocks,
+//      then moved into cur/ and its record added. One already in cur/ under its exact name (a
+//      state lost after its download) is taken as it is, not downloaded again. The state is written every few messages and at the end, through
 //      files/stage.h, so a reset loses at most those downloads.
 //   5. Once everything is downloaded, a reconcile pass over cur/ deletes each file whose name is
 //      ours but no record's (pruned, an old UIDVALIDITY's, a second copy after a lost state),
@@ -45,6 +46,9 @@
 #define MAIL_SYNC_BYTES_CAP  (50u << 20)        // P7: per sync
 #define MAIL_SYNC_SAVE_EVERY 10                 // downloads between state writes
 #define MAIL_SYNC_SLACK      (16u << 10)        // bytes a message may exceed its announced size
+#define MAIL_SYNC_WRITE_BUF  4096               // a download's data reaches the card in blocks
+                                                // this size (in the sync's block: its heap check
+                                                // counts it)
 
 typedef enum { MAIL_SYNC_RUNNING, MAIL_SYNC_DONE, MAIL_SYNC_FAILED } mail_sync_result_t;
 
@@ -69,7 +73,8 @@ typedef struct {
     bool reset;                     // UIDVALIDITY changed: the local copy was emptied
     bool unreliable;                // the folder changed while being listed: nothing removed
     uint32_t cleaned;               // files in cur/ no record named, deleted (reconcile pass)
-    uint32_t adopted;               // renamed files taken as their record's (reconcile pass)
+    uint32_t adopted;               // files already in cur/ taken as their message's: under its
+                                    // exact name before downloading, or renamed (reconcile)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time
     // Timings (with opts.clock_us): downloads from UID FETCH sent to the file in cur/, the card
     // writes inside them, and the state saves.

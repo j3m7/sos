@@ -51,6 +51,10 @@ struct mail_sync {
     uint16_t dl_flags;
     bool dl_header;
     char dl_tmp[MAIL_SYNC_PATH_MAX], dl_cur[MAIL_SYNC_PATH_MAX];
+    // The download's data on its way to the card, in whole blocks (#433: one small f_write per
+    // piece the parser hands on cost about half of each message's time on an encrypted card).
+    uint8_t wbuf[MAIL_SYNC_WRITE_BUF];
+    size_t wlen;
     // tmp/ cleanup
     DIR d;
     bool d_open;
@@ -172,6 +176,20 @@ static void on_fetch(void *ctx, const imap_fetch_t *f) {
         l->flags = (uint16_t)f->flags;
 }
 
+// What the buffer holds, to the file.
+static void write_out(mail_sync_t *y) {
+    if (!y->wlen || !y->f_open || y->write_failed)
+        return;
+    UINT wrote = 0;
+    uint64_t t0 = y->o.clock_us ? y->o.clock_us() : 0;
+    FRESULT fr = f_write(&y->f, y->wbuf, (UINT)y->wlen, &wrote);
+    if (y->o.clock_us)
+        y->stats.write_us += y->o.clock_us() - t0;
+    if (fr != FR_OK || wrote != y->wlen)
+        y->write_failed = true;
+    y->wlen = 0;
+}
+
 // The data of the one UID FETCH out. Only its section (BODY[] or BODY[HEADER]) is taken, from
 // the first message number it comes with, once: a server that sends another section, another
 // message's data or the same section again is ignored. And never more than the message may be:
@@ -197,17 +215,17 @@ static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t 
         y->over_sync = n > sync_left;
         return;
     }
-    UINT wrote = 0;
-    uint64_t t0 = y->o.clock_us ? y->o.clock_us() : 0;
-    FRESULT fr = f_write(&y->f, data, (UINT)n, &wrote);
-    if (y->o.clock_us)
-        y->stats.write_us += y->o.clock_us() - t0;
-    if (fr != FR_OK || wrote != n) {
-        y->write_failed = true;
-        return;
-    }
     y->dl_bytes += (uint32_t)n;
     y->stats.bytes += n;
+    while (n && !y->write_failed) {
+        size_t k = sizeof(y->wbuf) - y->wlen < n ? sizeof(y->wbuf) - y->wlen : n;
+        memcpy(y->wbuf + y->wlen, data, k);
+        y->wlen += k;
+        data += k;
+        n -= k;
+        if (y->wlen == sizeof(y->wbuf))
+            write_out(y);
+    }
 }
 
 static const imap_handler_t handler = {
@@ -582,6 +600,23 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
         fail(y, "a message's file name doesn't fit", NULL);
         return;
     }
+    // Already in cur/ under exactly this name (the state was lost after its download): taken as
+    // it is, not downloaded again.
+    FILINFO have;
+    if (f_stat(y->dl_cur, &have) == FR_OK) {
+        mail_rec_t r = {
+            .uid = l->uid, .size = l->size, .flags = l->flags,
+            .state = (uint8_t)(MAIL_REC_STORED | (y->dl_header ? MAIL_REC_HEADER_ONLY : 0)),
+            .name_flags = (uint8_t)(l->flags & 0x1f),
+        };
+        if (!mail_fstate_add(&y->st, &r)) {
+            fail(y, "a message's record can't be added", NULL);
+            return;
+        }
+        y->stats.adopted++;
+        y->since_save++;
+        return;                             // the next one, next step
+    }
     FRESULT fr = f_open(&y->f, y->dl_tmp, FA_WRITE | FA_CREATE_ALWAYS);
     if (fr != FR_OK) {
         stop_now(y, fr == FR_DENIED ? "the card is full" : fr_text(fr));
@@ -604,6 +639,9 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
 static void close_download(mail_sync_t *y) {
     if (!y->f_open)
         return;
+    if (!y->discard && !y->too_much)
+        write_out(y);                       // the rest of a message that's kept
+    y->wlen = 0;
     if (f_close(&y->f) != FR_OK)
         y->write_failed = true;
     y->f_open = false;
@@ -673,6 +711,7 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
         return MAIL_SYNC_FAILED;
     }
     if (y->stop && y->phase == PH_DL_WAIT && y->f_open) {
+        y->discard = true;                  // nothing more of it is written
         close_download(y);                  // the rest of this message is read and dropped
         f_unlink(y->dl_tmp);
         y->discard = true;
@@ -710,6 +749,7 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
 }
 
 bool mail_sync_save_now(mail_sync_t *y) {
+    y->wlen = 0;                            // the message being downloaded is dropped
     if (y->f_open) {
         f_close(&y->f);
         y->f_open = false;
@@ -737,6 +777,7 @@ const char *mail_sync_error(const mail_sync_t *y) {
 }
 
 void mail_sync_end(mail_sync_t *y) {
+    y->wlen = 0;
     if (y->f_open) {
         f_close(&y->f);
         y->f_open = false;
