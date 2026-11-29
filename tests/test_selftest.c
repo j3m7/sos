@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for src/core/selftest.c, the `crypto` and `crypto-ssh` health checks' known-answer
-// tests, against wolfCrypt built for the host with the firmware's options for every primitive
-// tested (tests/wolfcrypt_host/user_settings.h): every vector passes, and a fault made in each
+// tests, against wolfSSL built for the host with the firmware's own settings
+// (tests/wolfssh_host/user_settings.h, wolfssl_host): every vector passes, and a fault made in each
 // test in turn (a flipped bit in what it computed, or a refusal test fed the unchanged input) is
 // caught by that test. The heap is heaptag.c's, so a leak shows in its counters.
 
@@ -36,19 +36,21 @@ TEST(all_pass) {
     if (why)
         fprintf(stderr, "  failed: %s\n", why);
     CHECK(why == NULL);
-    CHECK_EQ(selftest_count(), 13);
+    CHECK_EQ(selftest_count(), 17);
     CHECK_EQ(heap_tag_used(HEAP_NET), 0);           // the contexts are given back
 }
 
-// The options that decide which calls the X25519 test must make are the firmware's (#242: the
-// firmware blinded and the host didn't). Since #219 the firmware's Thumb-2 assembly has no
-// blinding, and NO_CURVE25519_BLINDING keeps it off in every file; so here.
-TEST(same_curve25519_options_as_the_firmware) {
+// The options that decide which calls the tests must make are the firmware's (#242: the
+// firmware blinded Curve25519 and the host didn't). Since #219 the firmware's Thumb-2 assembly
+// has no blinding, and NO_CURVE25519_BLINDING keeps it off in every file; so here. The field
+// code itself is the host's C code (the board's assembly can't run here), and RSA is SP's C
+// code where the board has its assembly: the same sizes take the same SP path.
+TEST(same_options_as_the_firmware) {
 #ifdef WOLFSSL_CURVE25519_BLINDING
     CHECK(!"WOLFSSL_CURVE25519_BLINDING is on: not the firmware's Curve25519");
 #endif
-#ifdef CURVED25519_128BIT
-    CHECK(!"the 128-bit field code: not the firmware's");
+#if !defined(WOLFSSL_HAVE_SP_RSA) || !defined(WOLFSSL_SP_4096) || !defined(WOLFSSL_RSA_PUBLIC_ONLY)
+    CHECK(!"not the firmware's RSA: SP RSA with 4096 bits, public key only");
 #endif
 #ifdef CURVE25519_SMALL
     CHECK(!"CURVE25519_SMALL: not the firmware's");
@@ -58,8 +60,9 @@ TEST(same_curve25519_options_as_the_firmware) {
 
 TEST(each_fault_is_caught_where_it_is) {
     unsigned n = selftest_count();
-    const char *seen[16] = {0};
-    static char copies[16][64];
+    CHECK(n <= 24);
+    const char *seen[24] = {0};
+    static char copies[24][64];
     for (unsigned i = 0; i < n; i++) {
         selftest_fault((int)i);
         const char *why = NULL;
@@ -80,6 +83,9 @@ TEST(each_fault_is_caught_where_it_is) {
     CHECK(seen[9] && !strcmp(seen[9], "ed25519 gave a wrong signature"));
     CHECK(seen[11] && !strcmp(seen[11], "ed25519 verify accepted a changed message"));
     CHECK(seen[12] && !strcmp(seen[12], "x25519 gave a wrong shared secret"));
+    CHECK(seen[13] && !strcmp(seen[13], "rsa-2048 gave a wrong digest"));
+    CHECK(seen[14] && !strcmp(seen[14], "rsa-2048 accepted a changed signature"));
+    CHECK(seen[16] && !strcmp(seen[16], "rsa-4096 accepted a changed signature"));
     for (unsigned i = 0; i < n; i++)
         CHECK(seen[i] && strlen(seen[i]) < 64);    // each fits a check's text
 }
@@ -90,7 +96,7 @@ TEST(boot_subset) {
     for (unsigned i = 0; i < selftest_count(); i++) {
         const selftest_info_t *t = selftest_info(i);
         bool slow = t->group == SELFTEST_ED_SIGN || t->group == SELFTEST_ED_VERIFY ||
-                    t->group == SELFTEST_X25519;
+                    t->group == SELFTEST_X25519 || t->group == SELFTEST_RSA;
         CHECK_EQ(t->boot, !slow);
         boot += t->boot;
     }
@@ -115,11 +121,19 @@ TEST(text_with_times) {
     char small[40];
     selftest_text(small, sizeof(small), 4, 183000, us2, runs2);
     CHECK(!strcmp(small, "4 known answers in 183 ms: ed-sign 19"));
+    // crypto-ssh with RSA: a 64-byte text keeps the groups that fit.
+    uint32_t us3[SELFTEST_GROUPS] = {0, 0, 0, 0, 8000, 30000, 9000, 12000};
+    unsigned runs3[SELFTEST_GROUPS] = {0, 0, 0, 0, 1, 2, 1, 4};
+    selftest_text(out, sizeof(out), 8, 59000, us3, runs3);
+    CHECK(!strcmp(out, "8 known answers in 59 ms: ed-sign 8.0 ed-verify 30 x25519 9.0"));
+    unsigned runs4[SELFTEST_GROUPS] = {[SELFTEST_RSA] = 4};
+    selftest_text(out, sizeof(out), 4, 12000, us3, runs4);
+    CHECK(!strcmp(out, "4 known answers in 12 ms: rsa 12"));
 }
 
 TEST_MAIN(
     wolfCrypt_Init();
-    RUN(same_curve25519_options_as_the_firmware);
+    RUN(same_options_as_the_firmware);
     RUN(all_pass);
     RUN(each_fault_is_caught_where_it_is);
     RUN(boot_subset);

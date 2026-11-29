@@ -3,8 +3,10 @@
 //
 // wolfCrypt built for the host tests: only what the device code under test uses (AES-XTS and
 // AES-GCM for src/files/sdcrypt.c, HKDF-SHA256 for src/core/keyprov.c, SHA-1/256/384/512 and
-// HMAC for src/lua/lua_hash.c, Ed25519 and X25519 for src/core/selftest.c's known answers, and
-// Base64 for src/ssh/sshd.c's key fingerprints).
+// HMAC for src/lua/lua_hash.c, Ed25519 and X25519, and Base64 for src/ssh/sshd.c's key
+// fingerprints). src/core/selftest.c's known answers built against this file until #219; with
+// RSA among them they now build against wolfssl_host (tests/wolfssh_host/user_settings.h), which
+// is the firmware's config/user_settings.h itself.
 //
 // For every primitive these tests run, the options are the firmware's (config/user_settings.h),
 // so that a test passing here means the same code path passes on the board: the `crypto` health
@@ -17,7 +19,7 @@
 // blinding, and config/user_settings.h turns blinding off for every file
 // (NO_CURVE25519_BLINDING) so that all agree on curve25519_key. This file does the same, so the
 // host runs the unblinded calls the board makes; if the board's setting changes, change this
-// file with it (test_selftest checks it).
+// file with it.
 //
 // What still differs from the firmware, and why it can't matter to the tests:
 // - WOLFCRYPT_ONLY, and no ASN.1 (asn.c), RSA, DH, ECC, ML-KEM, ChaCha, AES-SIV, CMAC, SHA-3:
