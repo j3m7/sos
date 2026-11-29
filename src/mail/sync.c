@@ -58,6 +58,10 @@ struct mail_sync {
     _Alignas(8) uint8_t room[];
 };
 
+uint32_t mail_sync_bytes_left(uint64_t used) {
+    return used >= MAIL_SYNC_BYTES_CAP ? 0 : (uint32_t)(MAIL_SYNC_BYTES_CAP - used);
+}
+
 size_t mail_sync_size(unsigned cap) {
     if (cap > MAIL_STATE_MAX)
         cap = MAIL_STATE_MAX;

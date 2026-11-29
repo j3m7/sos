@@ -640,6 +640,7 @@ typedef struct {
     char only[IMAP_TOKEN_MAX + 1];      // the folder named on the command line ("" for P8's)
     sync_target_t target[SYNC_TARGETS];
     unsigned nt, t;
+    uint64_t bytes;                     // downloaded by the folders done so far (P7 is per sync)
     bool failed;
 } sync_work_t;
 
@@ -765,6 +766,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
             return true;                    // the session may be gone: no next folder
         }
         sync_report(sh, w, t);
+        w->bytes += mail_sync_stats(w->y)->bytes;
         mail_sync_end(w->y);
         w->t++;
         w->phase = 2;
@@ -801,9 +803,16 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     if (w->t >= w->nt)
         return true;
     sync_target_t *t = &w->target[w->t];
+    uint32_t left = mail_sync_bytes_left(w->bytes);
+    if (left == 0) {                        // the sync's cap is spent: the rest waits
+        for (; w->t < w->nt; w->t++)
+            say_folder(sh, w->target[w->t].name, w->target[w->t].len,
+                       "not synced this time: the per-sync limit of downloads was reached");
+        return true;
+    }
     mail_sync_opts_t o = {
         .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
-        .state_file = t->state, .cap = j->a.cap,
+        .state_file = t->state, .cap = j->a.cap, .bytes_cap = left,
     };
     if (!mail_sync_start(w->y, &j->s, &o)) {
         fail(sh, "mail sync", j->a.name, mail_sync_error(w->y));

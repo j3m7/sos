@@ -49,7 +49,8 @@ typedef struct {
                                     // staged tree (files/stage.h)
     unsigned cap;                   // messages kept (P1)
     uint32_t size_cap;              // MAIL_SIZE_CAP unless a test says otherwise
-    uint32_t bytes_cap;             // MAIL_SYNC_BYTES_CAP unless a test says otherwise
+    uint32_t bytes_cap;             // what's left of the sync's MAIL_SYNC_BYTES_CAP
+                                    // (mail_sync_bytes_left()); 0: all of it
 } mail_sync_opts_t;
 
 typedef struct {
@@ -63,6 +64,10 @@ typedef struct {
 } mail_sync_stats_t;
 
 typedef struct mail_sync mail_sync_t;
+
+// What's left of the per-sync cap (P7: one `mail sync`, however many folders) after `used`
+// bytes: the bytes_cap for the next folder, or 0 when nothing is (don't start it).
+uint32_t mail_sync_bytes_left(uint64_t used);
 
 // Size of a mail_sync_t for `cap` messages (the caller allocates it, so the heap tag is its).
 size_t mail_sync_size(unsigned cap);

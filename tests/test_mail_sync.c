@@ -153,8 +153,10 @@ static mail_sync_t *y;
 static unsigned cap = 500;
 static uint32_t size_cap, bytes_cap;
 
-#define MAILDIR "/var/mail/work"
-#define STATE   "/var/mail/_state/work/INBOX.state"
+static const char *maildir = "/var/mail/work";
+static const char *state_file = "/var/mail/_state/work/INBOX.state";
+#define MAILDIR maildir
+#define STATE   state_file
 
 static void add(uint32_t uid, unsigned flags, const char *subject) {
     msgs[nmsgs].uid = uid;
@@ -184,7 +186,7 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     free(y);
     y = malloc(mail_sync_size(cap));
     mail_sync_opts_t o = {
-        .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE,
+        .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
         .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
     };
     CHECK(mail_sync_start(y, &sess, &o));
@@ -204,7 +206,7 @@ static bool on_card(uint32_t uid, unsigned flags) {
     char name[MAIL_FILE_NAME_MAX + 1], p[128];
     FILINFO fi;
     mail_maildir_name(uid, uidvalidity, flags & 0x1f, name, sizeof(name));
-    snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
+    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
     return f_stat(p, &fi) == FR_OK;
 }
 
@@ -218,6 +220,12 @@ static unsigned files_in(const char *dir) {
         n++;
     f_closedir(&d);
     return n;
+}
+
+static unsigned files_in_sub(const char *sub) {
+    char p[128];
+    snprintf(p, sizeof(p), "%s%s", maildir, sub);
+    return files_in(p);
 }
 
 static mail_rec_t recs[MAIL_STATE_MAX];
@@ -257,8 +265,8 @@ TEST(a_first_sync_and_the_next) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->downloaded, 3);
     CHECK(on_card(10, IMAP_FLAG_SEEN) && on_card(11, 0) && on_card(12, IMAP_FLAG_FLAGGED));
-    CHECK_EQ(files_in(MAILDIR "/tmp"), 0);
-    CHECK_EQ(files_in(MAILDIR "/new"), 0);
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    CHECK_EQ(files_in_sub("/new"), 0);
     CHECK(load());
     CHECK_EQ(loaded.n, 3);
     CHECK_EQ(loaded.uidvalidity, 1000);
@@ -267,7 +275,7 @@ TEST(a_first_sync_and_the_next) {
     // The file holds the message as sent.
     char name[64], p[128];
     mail_maildir_name(11, 1000, 0, name, sizeof(name));
-    snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
+    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
     FIL f;
     char got[256] = "";
     UINT n = 0;
@@ -306,10 +314,10 @@ TEST(the_cap_keeps_the_newest) {
     add(8, 0, "m");
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(!on_card(3, 0) && !on_card(4, 0) && on_card(5, 0) && on_card(8, 0));
-    CHECK_EQ(files_in(MAILDIR "/cur"), 4);
+    CHECK_EQ(files_in_sub("/cur"), 4);
     nmsgs = 0;                                          // the folder emptied
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 0);
+    CHECK_EQ(files_in_sub("/cur"), 0);
 }
 
 TEST(a_new_uidvalidity_starts_again) {
@@ -322,7 +330,7 @@ TEST(a_new_uidvalidity_starts_again) {
     msgs[1].uid = 6;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(mail_sync_stats(y)->reset);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 2);
+    CHECK_EQ(files_in_sub("/cur"), 2);
     CHECK(on_card(5, 0) && on_card(6, 0));
     CHECK(load());
     CHECK_EQ(loaded.uidvalidity, 2000);
@@ -354,16 +362,16 @@ TEST(stops_and_goes_on) {
     bytes_cap = 0;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->downloaded, 5 - first);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 5);
+    CHECK_EQ(files_in_sub("/cur"), 5);
 
     fresh_card();                                       // Ctrl-C
     for (uint32_t u = 1; u <= 5; u++)
         add(u, 0, "m");
     CHECK_EQ(sync_once(true), MAIL_SYNC_DONE);
     CHECK(mail_sync_stats(y)->stopped);
-    CHECK_EQ(files_in(MAILDIR "/tmp"), 0);
+    CHECK_EQ(files_in_sub("/tmp"), 0);
     CHECK(load());
-    CHECK_EQ(loaded.n, files_in(MAILDIR "/cur"));
+    CHECK_EQ(loaded.n, files_in_sub("/cur"));
 }
 
 TEST(a_lost_or_broken_state) {
@@ -376,13 +384,15 @@ TEST(a_lost_or_broken_state) {
     CHECK(f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
     f_write(&f, "junk", 4, &w);
     f_close(&f);
-    CHECK(f_open(&f, MAILDIR "/tmp/leftover", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    char leftover[128];
+    snprintf(leftover, sizeof(leftover), "%s/tmp/leftover", maildir);
+    CHECK(f_open(&f, leftover, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
     f_close(&f);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // starts again; the files were there
     CHECK(load());
     CHECK_EQ(loaded.n, 2);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 2);
-    CHECK_EQ(files_in(MAILDIR "/tmp"), 0);              // the leftover is gone
+    CHECK_EQ(files_in_sub("/cur"), 2);
+    CHECK_EQ(files_in_sub("/tmp"), 0);              // the leftover is gone
     FILINFO fi;
     CHECK_EQ(files_in("/var/tmp"), 0);                  // nothing left staged
     CHECK(f_stat(STATE, &fi) == FR_OK);
@@ -394,14 +404,14 @@ TEST(a_message_gone_meanwhile) {
     fetch_fails = true;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
-    CHECK_EQ(files_in(MAILDIR "/tmp"), 0);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 0);
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    CHECK_EQ(files_in_sub("/cur"), 0);
 }
 
 static bool card_file_is(uint32_t uid, const char *want) {
     char name[64], p[128], got[512] = "";
     mail_maildir_name(uid, uidvalidity, 0, name, sizeof(name));
-    snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
+    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
     FIL f;
     UINT n = 0;
     if (f_open(&f, p, FA_READ) != FR_OK)
@@ -418,8 +428,8 @@ TEST(a_lying_server) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(mail_sync_stats(y)->stopped);
     CHECK(strstr(mail_sync_stats(y)->stop_why, "more for a message than it announced") != NULL);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 0);
-    CHECK_EQ(files_in(MAILDIR "/tmp"), 0);
+    CHECK_EQ(files_in_sub("/cur"), 0);
+    CHECK_EQ(files_in_sub("/tmp"), 0);
     CHECK(mail_sync_stats(y)->bytes < 40000);
 
     fresh_card();                                       // the section again: ignored
@@ -438,7 +448,7 @@ TEST(a_lying_server) {
     add(1, 0, "a");
     lie = LIE_SECTION;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 0);
+    CHECK_EQ(files_in_sub("/cur"), 0);
 
     fresh_card();                                       // no EXISTS: refused, nothing deleted
     add(1, 0, "a");
@@ -446,7 +456,7 @@ TEST(a_lying_server) {
     lie = NO_EXISTS;
     CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
     CHECK(strstr(mail_sync_error(y), "EXISTS") != NULL);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 1);
+    CHECK_EQ(files_in_sub("/cur"), 1);
 }
 
 TEST(the_sync_cap_holds_inside_a_message) {
@@ -456,7 +466,32 @@ TEST(the_sync_cap_holds_inside_a_message) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(mail_sync_stats(y)->stopped);
     CHECK(mail_sync_stats(y)->bytes <= 30);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 0);
+    CHECK_EQ(files_in_sub("/cur"), 0);
+}
+
+// P7 is per `mail sync`: two folders share one cap (mail_cmd.c passes what's left).
+TEST(two_folders_share_the_cap) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 3; u++)
+        add(u, 0, "m");
+    bytes_cap = 200;                                    // the whole sync's, for this test
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // the first folder
+    uint64_t used = mail_sync_stats(y)->bytes;
+    CHECK(used > 0 && used <= 200);
+    maildir = "/var/mail/work/.Sent";                   // the second, with what's left
+    state_file = "/var/mail/_state/work/.Sent.state";
+    uint32_t left = 200 - (uint32_t)used;
+    bytes_cap = left;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->bytes <= left);
+    CHECK(used + mail_sync_stats(y)->bytes <= 200);
+    CHECK(mail_sync_stats(y)->stopped);
+    maildir = "/var/mail/work";
+    state_file = "/var/mail/_state/work/INBOX.state";
+    CHECK_EQ(mail_sync_bytes_left(0), MAIL_SYNC_BYTES_CAP);
+    CHECK_EQ(mail_sync_bytes_left(MAIL_SYNC_BYTES_CAP - 5), 5);
+    CHECK_EQ(mail_sync_bytes_left(MAIL_SYNC_BYTES_CAP), 0);
+    CHECK_EQ(mail_sync_bytes_left((uint64_t)MAIL_SYNC_BYTES_CAP * 3), 0);
 }
 
 int main(void) {
@@ -469,6 +504,7 @@ int main(void) {
     RUN(a_message_gone_meanwhile);
     RUN(a_lying_server);
     RUN(the_sync_cap_holds_inside_a_message);
+    RUN(two_folders_share_the_cap);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
