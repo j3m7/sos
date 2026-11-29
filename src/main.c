@@ -21,6 +21,7 @@
 #include "core/board.h"
 #include "core/fault.h"
 #include "core/glitchdet.h"
+#include "core/keysector.h"
 #include "core/history.h"
 #include "core/resetwhy.h"
 #include "core/health.h"
@@ -237,6 +238,7 @@ int main(void) {
     rootsource_init();                  // OTP, the flash record, or nothing: starts the key provider
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
+    keysector_scrub_retired();          // an old firmware's SD device key, in the clear (#409)
     sensors_init();                     // a temperature, kept from before the detector is armed
     glitchdet_start(config_glitch_mode(settings()->glitch_detector));   // armed unless set otherwise
     timesync_apply_cal();               // the RTC's calibration is a setting

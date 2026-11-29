@@ -15,10 +15,10 @@
 // `man install` fetches one file, man/pages.bundle, built from the repository's pages by
 // tools/man-bundle.sh: a line "@@ <topic>" starts each page. It is taken from the commit the
 // firmware was built from, so the pages match the running firmware, or from main if the build
-// isn't a pushed commit (or the commit has no pages yet). Each page is written to
-// /man/<topic>.~new and renamed into place when it is complete, so a download that fails
-// midway leaves the pages before it whole and drops the one it was on; /man is made at the
-// first page, so a download that fails before any leaves nothing behind.
+// isn't a pushed commit (or the commit has no pages yet). Each page is staged in /sys/tmp and
+// moved into place when it is complete (files/stage.h), so a download that fails midway leaves
+// the pages before it whole and drops the one it was on, and a power cut leaves each page old or
+// new; /sys/man is made at the first page, so a download that fails before any leaves nothing.
 
 #include "man/man.h"
 
@@ -37,6 +37,7 @@
 #include "edit/edit.h"
 #include "files/files.h"
 #include "files/path.h"
+#include "files/stage.h"
 #include "files/sdcard.h"
 #include "man/man_topic.h"
 #if SOS_HAVE_HTTP
@@ -46,7 +47,6 @@
 #include "shell/termtext.h"
 
 #define MAN_DIR         CARD_MAN_DIR
-#define MAN_NEW_EXT     ".~new"         // a page being downloaded
 #define MAN_PAGES_MAX   96              // pages the listing can sort
 #define MAN_HEAD_BYTES  256             // the start of a page: NAME and its description line
 #define MAN_DESC_MAX    64              // description shown in the listing
@@ -116,7 +116,7 @@ typedef struct {
     bool in_hdr;
     bool skip_line;                         // a '@' line too long for hdr: not a page, dropped
     bool dir_made;                          // MAN_DIR exists (made at the first page)
-    FIL f;
+    stage_t st;                             // the page being written, staged in /sys/tmp
     bool f_open;
     char topic[MAN_TOPIC_MAX + 1];          // the page being written
     unsigned pages, skipped;
@@ -154,34 +154,19 @@ static bool install_start(shell_t *sh, install_job_t *j) {
 static void drop_page(install_job_t *j) {
     if (!j->f_open)
         return;
-    f_close(&j->f);
+    stage_abort(&j->st);
     j->f_open = false;
-    char tmp[sizeof(MAN_DIR) + MAN_TOPIC_MAX + sizeof(MAN_NEW_EXT)];
-    page_path(tmp, sizeof(tmp), j->topic, MAN_NEW_EXT);
-    f_unlink(tmp);
 }
 
 // The page being written is complete: into place.
 static void finish_page(shell_t *sh, install_job_t *j) {
     if (!j->f_open)
         return;
-    char tmp[sizeof(MAN_DIR) + MAN_TOPIC_MAX + sizeof(MAN_NEW_EXT)];
-    char final[sizeof(MAN_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
-    page_path(tmp, sizeof(tmp), j->topic, MAN_NEW_EXT);
-    page_path(final, sizeof(final), j->topic, MAN_EXT);
-    FRESULT fr = f_close(&j->f);
+    FRESULT fr = stage_commit(&j->st);     // the old page stays until the new one replaces it
     j->f_open = false;
-    if (fr == FR_OK) {
-        FRESULT ur = f_unlink(final);
-        if (ur != FR_OK && ur != FR_NO_FILE)
-            fr = ur;
-        else
-            fr = f_rename(tmp, final);
-    }
     if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: %s: %s\n", final, files_error(fr));
+        shell_eprintf(sh, "man install: %s: %s\n", j->st.target, files_error(fr));
         shell_job_failed(sh);
-        f_unlink(tmp);
         j->skipped++;
     } else {
         j->pages++;
@@ -196,10 +181,8 @@ static void start_page(shell_t *sh, install_job_t *j, char *topic) {
         j->skipped++;
         return;
     }
-    char tmp[sizeof(MAN_DIR) + MAN_TOPIC_MAX + sizeof(MAN_NEW_EXT)];
     char final[sizeof(MAN_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
     snprintf(j->topic, sizeof(j->topic), "%s", topic);
-    page_path(tmp, sizeof(tmp), topic, MAN_NEW_EXT);
     page_path(final, sizeof(final), topic, MAN_EXT);
     if (!j->dir_made) {
         // /sys is written by SOS from any shell, but only from the fixed source (the firmware's
@@ -213,9 +196,9 @@ static void start_page(shell_t *sh, install_job_t *j, char *topic) {
         }
         j->dir_made = true;
     }
-    FRESULT fr = f_open(&j->f, tmp, FA_WRITE | FA_CREATE_ALWAYS);
+    FRESULT fr = stage_open(&j->st, final);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: %s: %s\n", tmp, files_error(fr));
+        shell_eprintf(sh, "man install: %s: %s\n", final, files_error(fr));
         shell_job_failed(sh);
         j->skipped++;
         return;
@@ -227,7 +210,7 @@ static void write_text(shell_t *sh, install_job_t *j, const char *s, size_t n) {
     if (!j->f_open || !n)
         return;
     UINT wrote;
-    FRESULT fr = f_write(&j->f, s, (UINT)n, &wrote);
+    FRESULT fr = f_write(&j->st.f, s, (UINT)n, &wrote);
     if (fr != FR_OK || wrote != n) {
         shell_eprintf(sh, "man install: writing %s: %s\n", j->topic,
                      fr != FR_OK ? files_error(fr) : "card full");

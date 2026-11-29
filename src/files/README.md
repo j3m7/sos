@@ -291,6 +291,29 @@ includes, no SOS warnings).
   message go through `shell_eprintf()`/`shell_ewrite()`; with `v` the names do too when the
   archive is the output (#365, as GNU tar does), and are output otherwise (`say()`).
 
+## `stage.c`: staged writes and the sweep at mount (pure C over FatFs, host tested)
+
+Files SOS keeps under `/sys`, `/var/conf`, `/var/mail` and `/var/lua` are written through a
+stage (docs/design/fs-layout.md §4):
+- **`stage_open()`** opens `<tmp>/<n>.new` in the staging directory with the target's protection
+  (`stage_dir_for()`: `/sys/tmp`, `/var/conf/tmp` or `/var/tmp`). `<n>` is 8 hex digits, a
+  counter checked against what's there. The caller writes with `f_write(&st.f, ...)`.
+- **`stage_close()`** (optional) closes it for a caller that checks the complete file first
+  (`stage_new_path()`): `time zone install` reads the whole bundle before it commits.
+- **`stage_commit()`** runs steps 2-5 in one call: the `.dst` record (`new` or `replace`, then
+  the target's path), the target to `.old`, `.new` to the target, then the deletes.
+  **`stage_abort()`** removes `.new`.
+- **`stage_sweep()`** runs at each mount (`sdcard.c`, after the mount line). It settles each set
+  by the table in the design note, logs what it did (`sd: staging: ...`), and empties the three
+  directories. It leaves a set where a cut inside a rename may have left two entries on the
+  same clusters (`needs sd check fix`), and one whose record is outside its tree.
+
+Callers: `man install` (each page), `time zone install` (download and `--from`), `tls roots add`.
+Mail accounts still write beside their file inside `/var/conf/mail`, which is protected; they can
+move to a stage later. `tests/test_stage.c` cuts power after every sector of a commit, and of a
+sweep, on FAT32 and exFAT. It checks the target is the old file or the new one, whole, and runs
+sd check on every image.
+
 ## `path.c`: paths (pure C, host tested)
 
 - **`path_resolve()`** turns a path typed in a shell into an absolute one, with `.` and `..`
