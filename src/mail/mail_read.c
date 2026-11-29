@@ -109,6 +109,14 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
         return NULL;
     }
     FSIZE_t size = f_size(&f);
+    // The directory is writable from any shell: a state file larger than any real one is refused
+    // before anything is allocated for it.
+    if (size > MAIL_STATE_FILE_MAX) {
+        f_close(&f);
+        shell_eprintf(sh, "%s: the folder's state isn't valid (too large); sync it again\n", cmd);
+        shell_job_failed(sh);
+        return NULL;
+    }
     uint32_t n = size >= MAIL_STATE_HEADER ? (uint32_t)((size - MAIL_STATE_HEADER) / 16) : 0;
     if (n > MAIL_STATE_MAX)
         n = MAIL_STATE_MAX;

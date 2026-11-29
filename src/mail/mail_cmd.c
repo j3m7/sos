@@ -14,18 +14,22 @@
 
 #include "core/heaptag.h"
 #include "core/keyprov.h"
+#include "core/heap.h"
 #include "core/log.h"
 #include "ff.h"
 #include "files/sdcard.h"
+#include "files/stage.h"
 #include "mail/account.h"
 #include "mail/folder.h"
 #include "mail/mail_read.h"
+#include "mail/maildir.h"
 #include "mail/mailkey.h"
 #include "mail/session.h"
 #include "mail/store.h"
 #include "mail/sync.h"
 #include "shell/termtext.h"
 #include "tls/tls.h"
+#include "tls/tls_admit.h"
 
 #define CONNECT_TIMEOUT_MS 20000
 
@@ -498,6 +502,8 @@ static void folders_map(folders_t *fs) {
         f->why = f->cut ? "the server's name is too long"
                         : mail_folder_map(fs->names + f->off, f->len, f->delim, out, sizeof(out));
         size_t n = strlen(out) + 1;
+        if (!f->why && n - 1 + sizeof(".state") - 1 > 255)
+            f->why = "the name is too long for the card";  // its state file's name would be
         if (!f->why && n > sizeof(fs->mapped) - fs->mapped_used)
             f->why = "too many long names to list";
         if (f->why)
@@ -613,16 +619,27 @@ static void mail_folders(shell_t *sh, const char *name) {
 }
 
 // --- mail sync: LIST, then each chosen folder through mail/sync.h -----------------------------------
+//
+// LIST's table (folders_t, about 30 KB) is only needed to choose the folders: the chosen ones are
+// copied out and the table freed before the first folder syncs.
 
-#define SYNC_TARGETS 4
+#define SYNC_TARGETS  4
+#define MAIL_HEAP_KEEP (32u << 10)          // left free for everything else while a sync runs
 
 typedef struct {
-    folders_t *fs;                      // LIST's answer (HEAP_MAIL)
+    char name[IMAP_TOKEN_MAX + 1];      // the server's name
+    uint16_t len;
+    char maildir[MAIL_SYNC_PATH_MAX];
+    char state[MAIL_SYNC_PATH_MAX];
+} sync_target_t;
+
+typedef struct {
+    folders_t *fs;                      // LIST's answer until the targets are chosen (HEAP_MAIL)
     mail_sync_t *y;                     // the folder being synced (HEAP_MAIL)
     unsigned phase;                     // 0 LIST to send, 1 LIST out, 2 next target, 3 syncing
     char only[IMAP_TOKEN_MAX + 1];      // the folder named on the command line ("" for P8's)
-    unsigned target[SYNC_TARGETS], nt, t;
-    char maildir[MAIL_SYNC_PATH_MAX], state[MAIL_SYNC_PATH_MAX];
+    sync_target_t target[SYNC_TARGETS];
+    unsigned nt, t;
     bool failed;
 } sync_work_t;
 
@@ -631,8 +648,10 @@ static void sync_end(login_job_t *j, bool cancelled) {
     if (!w)
         return;
     if (w->y) {
-        if (cancelled)
-            mail_sync_save_now(w->y);       // what was downloaded is kept, its records saved
+        // Ctrl-C: what was downloaded is kept and its records saved (one staged write), unless
+        // the card has gone: then there is nowhere to write and nothing to wait for.
+        if (cancelled && sdcard_mounted())
+            mail_sync_save_now(w->y);
         mail_sync_end(w->y);
         heap_release(HEAP_MAIL, w->y);
         w->y = NULL;
@@ -645,8 +664,31 @@ static bool is_inbox_name(const char *s, size_t n) {
     return n == 5 && !strncasecmp(s, "INBOX", 5);
 }
 
+static void say_folder(shell_t *sh, const char *name, size_t len, const char *what) {
+    char shown[IMAP_TOKEN_MAX * 3 + 1];
+    mail_folder_display(name, len, shown, sizeof(shown));
+    shell_eprintf(sh, "mail sync: ");
+    put_text(sh, shown);
+    shell_eprintf(sh, ": %s\n", what);
+}
+
+// A target's paths. NULL, or why they can't be used (the name too long for the card).
+static const char *target_paths(const char *account, const char *mapped, sync_target_t *t) {
+    const char *base = mapped[0] ? mapped : "INBOX";
+    if (strlen(base) + sizeof(".state") - 1 > 255)
+        return "the name is too long for the card";
+    int a = snprintf(t->maildir, sizeof(t->maildir), "%s/%s%s%s", MAIL_DIR, account,
+                     mapped[0] ? "/" : "", mapped);
+    int b = snprintf(t->state, sizeof(t->state), "%s/%s/%s.state", MAIL_STATE_DIR, account, base);
+    // The longest file under the Maildir: <maildir>/cur/<name>.
+    if (a <= 0 || (size_t)a + 5 + MAIL_FILE_NAME_MAX >= sizeof(t->maildir) || b <= 0 ||
+        (size_t)b >= sizeof(t->state) || (size_t)b >= STAGE_PATH_MAX)
+        return "the name is too long for the card";
+    return NULL;
+}
+
 // The folders to sync: the one named (by its server name or as shown), else INBOX and the
-// folder marked \Sent (P8).
+// folder marked \Sent (P8). Copied out of LIST's table, which is then freed.
 static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
     folders_t *fs = w->fs;
     w->nt = 0;
@@ -665,16 +707,23 @@ static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
         }
         if (!want)
             continue;
-        if (!holds_mail(f) || f->why) {
-            shell_eprintf(sh, "mail sync: ");
-            char shown[IMAP_TOKEN_MAX * 3 + 1];
-            mail_folder_display(name, f->len, shown, sizeof(shown));
-            put_text(sh, shown);
-            shell_eprintf(sh, ": not synced: %s\n", f->why ? f->why : "it holds only folders");
+        const char *why = !holds_mail(f) ? "it holds only folders" : f->why;
+        sync_target_t *t = &w->target[w->nt];
+        if (!why)
+            why = target_paths(j->a.name, mapped_name(fs, f), t);
+        if (why) {
+            char what[160];
+            snprintf(what, sizeof(what), "not synced: %s", why);
+            say_folder(sh, name, f->len, what);
             continue;
         }
-        w->target[w->nt++] = i;
+        memcpy(t->name, name, f->len);
+        t->name[f->len] = '\0';
+        t->len = f->len;
+        w->nt++;
     }
+    heap_release(HEAP_MAIL, w->fs);
+    w->fs = NULL;
     if (w->nt == 0) {
         fail(sh, "mail sync", j->a.name,
              w->only[0] ? "no such folder that can be synced (mail folders lists them)"
@@ -683,10 +732,10 @@ static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
     }
 }
 
-static void sync_report(shell_t *sh, sync_work_t *w, const folder_t *f) {
+static void sync_report(shell_t *sh, sync_work_t *w, const sync_target_t *t) {
     const mail_sync_stats_t *st = mail_sync_stats(w->y);
     char shown[IMAP_TOKEN_MAX * 3 + 1];
-    mail_folder_display(w->fs->names + f->off, f->len, shown, sizeof(shown));
+    mail_folder_display(t->name, t->len, shown, sizeof(shown));
     put_out(sh, shown);
     shell_printf(sh, ": %u new", (unsigned)st->downloaded);
     if (st->header_only)
@@ -703,24 +752,19 @@ static void sync_report(shell_t *sh, sync_work_t *w, const folder_t *f) {
 
 static bool sync_work(shell_t *sh, login_job_t *j) {
     sync_work_t *w = j->work_state;
-    folders_t *fs = w->fs;
     if (w->phase == 3) {
-        folder_t *f = &fs->f[w->target[w->t]];
+        sync_target_t *t = &w->target[w->t];
         mail_sync_result_t r = mail_sync_step(w->y, now_ms());
         if (r == MAIL_SYNC_RUNNING)
             return false;
         if (r == MAIL_SYNC_FAILED) {
-            shell_eprintf(sh, "mail sync: ");
-            char shown[IMAP_TOKEN_MAX * 3 + 1];
-            mail_folder_display(fs->names + f->off, f->len, shown, sizeof(shown));
-            put_text(sh, shown);
-            shell_eprintf(sh, ": %s\n", mail_sync_error(w->y));
+            say_folder(sh, t->name, t->len, mail_sync_error(w->y));
             shell_job_failed(sh);
             w->failed = true;
             mail_sync_end(w->y);
             return true;                    // the session may be gone: no next folder
         }
-        sync_report(sh, w, f);
+        sync_report(sh, w, t);
         mail_sync_end(w->y);
         w->t++;
         w->phase = 2;
@@ -729,7 +773,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     if (j->s.st != MAIL_S_READY)
         return false;
     if (w->phase == 0) {
-        mail_session_handler(&j->s, &folders_handler, fs);
+        mail_session_handler(&j->s, &folders_handler, w->fs);
         imap_cmd_t *c = mail_session_command(&j->s, "LIST");
         if (!c) {
             fail(sh, "mail sync", j->a.name, "the session isn't ready for LIST");
@@ -737,7 +781,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         }
         imap_cmd_string(c, "", 0);
         imap_cmd_string(c, "*", 1);
-        fs->phase = w->phase = 1;
+        w->fs->phase = w->phase = 1;
         return !mail_session_send(&j->s, now_ms());
     }
     if (w->phase == 1) {
@@ -746,7 +790,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
             fail(sh, "mail sync", j->a.name, mail_session_text(&j->s));
             return true;
         }
-        folders_map(fs);
+        folders_map(w->fs);
         sync_choose(sh, j, w);
         if (w->failed)
             return true;
@@ -756,20 +800,10 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     // phase 2: the next target, or done.
     if (w->t >= w->nt)
         return true;
-    folder_t *f = &fs->f[w->target[w->t]];
-    const char *mapped = mapped_name(fs, f);
-    int a = snprintf(w->maildir, sizeof(w->maildir), "%s/%s%s%s", MAIL_DIR, j->a.name,
-                     mapped[0] ? "/" : "", mapped);
-    int b = snprintf(w->state, sizeof(w->state), "%s/%s/%s.state", MAIL_STATE_DIR, j->a.name,
-                     mapped[0] ? mapped : "INBOX");
-    if (a <= 0 || (size_t)a >= sizeof(w->maildir) || b <= 0 || (size_t)b >= sizeof(w->state)) {
-        shell_eprintf(sh, "mail sync: a folder's path is too long for the card\n");
-        w->t++;
-        return false;
-    }
+    sync_target_t *t = &w->target[w->t];
     mail_sync_opts_t o = {
-        .folder = fs->names + f->off, .folder_len = f->len, .maildir = w->maildir,
-        .state_file = w->state, .cap = j->a.cap,
+        .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
+        .state_file = t->state, .cap = j->a.cap,
     };
     if (!mail_sync_start(w->y, &j->s, &o)) {
         fail(sh, "mail sync", j->a.name, mail_sync_error(w->y));
@@ -786,9 +820,18 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     const char *err = mail_store_load(name, &j->a);
     if (!err)
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
-    sync_work_t *w = NULL;
     if (!err && folder && strlen(folder) > IMAP_TOKEN_MAX)
         err = "the folder name is too long";
+    // What a sync holds at once (email-sync.md §3), and the TLS connection still to come.
+    size_t need = sizeof(sync_work_t) + sizeof(folders_t) + mail_sync_size(j->a.cap) +
+                  TLS_HEAP_NEEDED + MAIL_HEAP_KEEP;
+    char why[96];
+    if (!err && heap_free() < need) {
+        snprintf(why, sizeof(why), "not enough free memory for a sync (%u KB needed, %u KB free)",
+                 (unsigned)(need >> 10), (unsigned)(heap_free() >> 10));
+        err = why;
+    }
+    sync_work_t *w = NULL;
     if (!err) {
         w = heap_zalloc(HEAP_MAIL, sizeof(*w));
         j->work_state = w;

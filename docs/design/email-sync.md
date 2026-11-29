@@ -102,13 +102,16 @@ greeting, `CAPABILITY` (again after login when the code was cut), `AUTHENTICATE 
 the work, `LOGOUT`. Commands are built with `imap_cmd_*` (synchronizing literals wait for `+`),
 and responses read with `imap_feed()`. A `TLS_USER` slot is held while it runs. Ctrl-C closes the
 connection and keeps everything already stored. Every step is bounded: the 8 s watchdog never sees
-a blocking call. Heap: the parser (~4 KB), a 4 KB I/O buffer and the folder's state table
-(16-byte records: 8 KB at the default cap of 500, ≤32 KB at the 2000 maximum), allocated once at
-the start, plus the TLS connection (17-28 KB at its peak in phase 0): at most ~70 KB, against the
-~340 KB free phase 0 saw. A sync **doesn't take the big-job slot** (#320): that slot is for jobs
+a blocking call. Heap, as built in 2c: the session (parser and buffers, about 5 KB); the sync's
+own block, sized by the cap: 44 bytes a message (its record, the server's listing, the state
+file's bytes) plus about 1.5 KB, so about 23 KB at the default cap of 500 and about 89 KB at the
+2000 maximum; the LIST table (about 30 KB) only while the folders are chosen, freed before the
+first one syncs; and the TLS connection (17-28 KB at its peak in phase 0): about 60 KB at 500
+and 125 KB at 2000, against the ~340 KB free phase 0 saw. A sync **doesn't take the big-job slot** (#320): that slot is for jobs
 whose heap swings by tens of KB, and a first sync takes minutes, which would keep `fetch`, `gzip`
-and `tar` waiting in every shell. Instead it checks, before starting, that its fixed heap plus
-`TLS_HEAP_NEEDED` is free, and refuses with a message otherwise.
+and `tar` waiting in every shell. Instead it checks, before starting, that its blocks plus
+`TLS_HEAP_NEEDED` and 32 KB more for everything else are free, and refuses with a message
+otherwise.
 
 ## 4. Maildir++ on the card
 

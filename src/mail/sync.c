@@ -31,6 +31,7 @@ struct mail_sync {
     // The state, and what the server says.
     mail_fstate_t st;
     uint32_t uidvalidity, uidnext;
+    bool got_exists;
     uint32_t from, list_n;              // the listed range: sequence numbers from .. from+n-1
     listed_t *list;                     // by sequence number - from; then compacted by UID
     uint32_t i;                         // the phase's position (records, list)
@@ -39,6 +40,11 @@ struct mail_sync {
     // The download under way.
     FIL f;
     bool f_open, discard, write_failed, got_body;
+    bool body_done;                     // the requested section has ended: anything more is extra
+    bool too_much;                      // more than the message may be (P5) or the sync (P7)
+    bool over_sync;                     // ...because of the sync's cap
+    uint32_t dl_seq;                    // the sequence number its data came with (0: none yet)
+    uint32_t dl_bytes, dl_limit;        // this message's bytes so far, and the most it may have
     uint32_t dl_uid, dl_size;
     uint16_t dl_flags;
     bool dl_header;
@@ -134,14 +140,17 @@ static void on_status(void *ctx, const char *tag, imap_status_t st, const char *
 
 static void on_number(void *ctx, uint32_t n, const char *what) {
     mail_sync_t *y = ctx;
-    if (!strcmp(what, "EXISTS"))
+    if (!strcmp(what, "EXISTS")) {
         y->stats.exists = n;
+        y->got_exists = true;
+    }
 }
 
 static void on_fetch(void *ctx, const imap_fetch_t *f) {
     mail_sync_t *y = ctx;
-    if (y->phase != PH_LIST_WAIT || !f->has_uid || f->uid == 0 || f->seq < y->from ||
-        f->seq - y->from >= y->list_n)
+    // UID 2^32-1 is refused: nothing could follow it (UIDNEXT would wrap).
+    if (y->phase != PH_LIST_WAIT || !f->has_uid || f->uid == 0 || f->uid == UINT32_MAX ||
+        f->seq < y->from || f->seq - y->from >= y->list_n)
         return;
     listed_t *l = &y->list[f->seq - y->from];
     l->uid = f->uid;
@@ -151,23 +160,39 @@ static void on_fetch(void *ctx, const imap_fetch_t *f) {
         l->flags = (uint16_t)f->flags;
 }
 
+// The data of the one UID FETCH out. Only its section (BODY[] or BODY[HEADER]) is taken, from
+// the first message number it comes with, once: a server that sends another section, another
+// message's data or the same section again is ignored. And never more than the message may be:
+// its announced size (with slack) or, header only, the size cap (P5); nor past the per-sync cap
+// (P7). Past either, the download is dropped and the sync stops.
 static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t *data, size_t n,
                     bool done) {
     mail_sync_t *y = ctx;
-    (void)seq;
-    (void)section;
-    if (y->phase != PH_DL_WAIT)
+    if (y->phase != PH_DL_WAIT || y->body_done)
         return;
+    const char *want = y->dl_header ? "BODY[HEADER]" : "BODY[]";
+    if (strcmp(section, want) != 0 || (y->dl_seq && seq != y->dl_seq))
+        return;
+    y->dl_seq = seq;
     y->got_body = true;
-    (void)done;
-    if (!y->f_open || y->discard || y->write_failed || n == 0)
+    if (done)
+        y->body_done = true;
+    if (!y->f_open || y->discard || y->write_failed || y->too_much || n == 0)
         return;
+    uint64_t sync_left = y->stats.bytes < y->o.bytes_cap ? y->o.bytes_cap - y->stats.bytes : 0;
+    if (n > y->dl_limit - y->dl_bytes || n > sync_left) {
+        y->too_much = true;
+        y->over_sync = n > sync_left;
+        return;
+    }
     UINT wrote = 0;
     FRESULT fr = f_write(&y->f, data, (UINT)n, &wrote);
-    if (fr != FR_OK || wrote != n)
+    if (fr != FR_OK || wrote != n) {
         y->write_failed = true;
-    else
-        y->stats.bytes += n;
+        return;
+    }
+    y->dl_bytes += (uint32_t)n;
+    y->stats.bytes += n;
 }
 
 static const imap_handler_t handler = {
@@ -194,8 +219,11 @@ static void load_state(mail_sync_t *y) {
 // /var/mail), then moved into place, so a power cut leaves the old state or the new one, and the
 // sweep at mount settles whatever a cut left.
 static bool save_state(mail_sync_t *y) {
-    uint32_t top = y->st.n ? y->st.r[y->st.n - 1].uid + 1 : 0;
-    y->st.uidnext = y->uidnext > top ? y->uidnext : top;
+    // UIDNEXT: the server's, or past the highest record (on_fetch refuses UID 2^32-1, so this
+    // fits; a state file can still hold it: then UIDNEXT is unknown, 0).
+    uint64_t top = y->st.n ? (uint64_t)y->st.r[y->st.n - 1].uid + 1 : 0;
+    uint64_t next = y->uidnext > top ? y->uidnext : top;
+    y->st.uidnext = next > UINT32_MAX ? 0 : (uint32_t)next;
     size_t n = mail_fstate_write(&y->st, y->file, y->file_cap);
     if (n == 0) {
         fail(y, "the state can't be written", "internal");
@@ -337,6 +365,10 @@ static void examined(mail_sync_t *y) {
         fail(y, "the server gave the folder no UIDVALIDITY", NULL);
         return;
     }
+    if (!y->got_exists) {                   // else every kept message would look gone
+        fail(y, "the server didn't say how many messages the folder has (EXISTS)", NULL);
+        return;
+    }
     if (y->st.uidvalidity && y->st.uidvalidity != y->uidvalidity && y->st.n) {
         y->stats.reset = true;              // the old UIDs mean nothing any more
         y->i = y->st.n;
@@ -462,7 +494,16 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
     y->dl_size = l->size;
     y->dl_flags = l->flags;
     y->dl_header = l->size > y->o.size_cap;
-    y->discard = y->write_failed = y->got_body = false;
+    y->discard = y->write_failed = y->got_body = y->body_done = y->too_much = false;
+    y->over_sync = false;
+    y->dl_seq = 0;
+    y->dl_bytes = 0;
+    // The most it may be: header only, the size cap; else its announced size and some slack (a
+    // server may count line ends differently), never past the cap plus that slack.
+    uint32_t slack = MAIL_SYNC_SLACK;
+    uint32_t full = l->size + (l->size / 16 > slack ? l->size / 16 : slack);
+    y->dl_limit = y->dl_header ? y->o.size_cap
+                               : (full < y->o.size_cap + slack ? full : y->o.size_cap + slack);
     if (!msg_path(y, y->dl_tmp, "/tmp/", l->uid, l->flags) ||
         !msg_path(y, y->dl_cur, "/cur/", l->uid, l->flags)) {
         fail(y, "a message's file name doesn't fit", NULL);
@@ -498,11 +539,17 @@ static void close_download(mail_sync_t *y) {
 static void downloaded(mail_sync_t *y) {
     close_download(y);
     bool ok = mail_session_result(y->s) == IMAP_OK && y->got_body && !y->write_failed &&
-              !y->discard;
+              !y->discard && !y->too_much;
     if (!ok) {
         f_unlink(y->dl_tmp);
         if (y->write_failed) {
             stop_now(y, "the card is full");
+            return;
+        }
+        if (y->too_much) {
+            stop_now(y, y->over_sync
+                            ? "the per-sync limit of downloads was reached; the next sync goes on"
+                            : "the server sent more for a message than it announced; stopped");
             return;
         }
         if (y->discard) {

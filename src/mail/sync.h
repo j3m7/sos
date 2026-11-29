@@ -37,6 +37,7 @@
 #define MAIL_SIZE_CAP        (1u << 20)         // P5: larger messages are kept as their header
 #define MAIL_SYNC_BYTES_CAP  (50u << 20)        // P7: per sync
 #define MAIL_SYNC_SAVE_EVERY 10                 // downloads between state writes
+#define MAIL_SYNC_SLACK      (16u << 10)        // bytes a message may exceed its announced size
 
 typedef enum { MAIL_SYNC_RUNNING, MAIL_SYNC_DONE, MAIL_SYNC_FAILED } mail_sync_result_t;
 

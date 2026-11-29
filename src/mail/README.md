@@ -48,6 +48,11 @@ as it stands
 (`mail_sync_save_now()`). `test_mail_sync` runs it end to end against a small IMAP server in the
 test on a FatFs card in RAM.
 
+If a folder's state is lost (deleted from SSH, or a card that lost it), the next sync downloads
+again and adopts the files already in `cur/` whose names match. A message whose flags changed on
+the server since its download now gets a new name, so its old file stays behind, orphaned: a
+duplicate, never a lost message. `mail list` reads the state, so it doesn't show orphans.
+
 `state.c` is the per-folder state file (src/mail/state.h has the layout), parsed strictly since
 `/var/mail` is writable from any shell (`fuzz_mail_state`: what parses writes back the same).
 `maildir.c` names message files `<uid>.<uidvalidity>.sos;2,<flags>` (';' for ':', which FAT

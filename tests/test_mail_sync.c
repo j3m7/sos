@@ -27,6 +27,7 @@ static struct {
 static unsigned nmsgs;
 static uint32_t uidvalidity = 1000;
 static bool fetch_fails;            // UID FETCH answers NO
+static enum { HONEST, LIE_BIG, LIE_TWICE, LIE_OTHER_SEQ, LIE_SECTION, NO_EXISTS } lie;
 
 static struct {
     char in[1 << 16];               // what the server sends
@@ -63,8 +64,10 @@ static void answer(const char *line) {
         say("%s OK [CAPABILITY IMAP4rev1 LITERAL+] in\r\n", tag);
     } else if (!strcmp(cmd, "EXAMINE")) {
         uint32_t next = nmsgs ? msgs[nmsgs - 1].uid + 1 : 1;
-        say("* %u EXISTS\r\n* OK [UIDVALIDITY %u] ok\r\n* OK [UIDNEXT %u] ok\r\n"
-            "%s OK [READ-ONLY] done\r\n", nmsgs, (unsigned)uidvalidity, (unsigned)next, tag);
+        if (lie != NO_EXISTS)
+            say("* %u EXISTS\r\n", nmsgs);
+        say("* OK [UIDVALIDITY %u] ok\r\n* OK [UIDNEXT %u] ok\r\n"
+            "%s OK [READ-ONLY] done\r\n", (unsigned)uidvalidity, (unsigned)next, tag);
     } else if (!strcmp(cmd, "FETCH")) {
         unsigned from = (unsigned)atoi(rest);
         for (unsigned s = from; s >= 1 && s <= nmsgs; s++)
@@ -86,11 +89,23 @@ static void answer(const char *line) {
                 const char *end = strstr(b, "\r\n\r\n");
                 n = end ? (size_t)(end - b) + 4 : n;
             }
-            say("* %u FETCH (UID %u %s {%zu}\r\n", s, uid, header ? "BODY[HEADER]" : "BODY[]",
-                n);
+            if (lie == LIE_BIG) {           // announced small, sent huge
+                size_t big = 40000;
+                say("* %u FETCH (UID %u BODY[] {%zu}\r\n", s, uid, big);
+                memset(srv.in + srv.in_len, 'x', big);
+                srv.in_len += big;
+                say(")\r\n");
+                continue;
+            }
+            const char *sect = lie == LIE_SECTION ? "BODY[1]" : header ? "BODY[HEADER]" : "BODY[]";
+            say("* %u FETCH (UID %u %s {%zu}\r\n", s, uid, sect, n);
             memcpy(srv.in + srv.in_len, b, n);
             srv.in_len += n;
             say(")\r\n");
+            if (lie == LIE_TWICE || lie == LIE_OTHER_SEQ) {   // more data, to be ignored
+                say("* %u FETCH (UID %u BODY[] {5}\r\nEXTRA)\r\n",
+                    lie == LIE_TWICE ? s : s + 1, uid);
+            }
         }
         say(fetch_fails ? "%s NO gone\r\n" : "%s OK done\r\n", tag);
     } else if (!strcmp(cmd, "LOGOUT")) {
@@ -231,6 +246,7 @@ static void fresh_card(void) {
     cap = 500;
     size_cap = bytes_cap = 0;
     fetch_fails = false;
+    lie = HONEST;
 }
 
 TEST(a_first_sync_and_the_next) {
@@ -382,6 +398,67 @@ TEST(a_message_gone_meanwhile) {
     CHECK_EQ(files_in(MAILDIR "/cur"), 0);
 }
 
+static bool card_file_is(uint32_t uid, const char *want) {
+    char name[64], p[128], got[512] = "";
+    mail_maildir_name(uid, uidvalidity, 0, name, sizeof(name));
+    snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
+    FIL f;
+    UINT n = 0;
+    if (f_open(&f, p, FA_READ) != FR_OK)
+        return false;
+    f_read(&f, got, sizeof(got) - 1, &n);
+    f_close(&f);
+    return !strcmp(got, want);
+}
+
+TEST(a_lying_server) {
+    fresh_card();                                       // much more than RFC822.SIZE said
+    add(1, 0, "a");
+    lie = LIE_BIG;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->stopped);
+    CHECK(strstr(mail_sync_stats(y)->stop_why, "more for a message than it announced") != NULL);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 0);
+    CHECK_EQ(files_in(MAILDIR "/tmp"), 0);
+    CHECK(mail_sync_stats(y)->bytes < 40000);
+
+    fresh_card();                                       // the section again: ignored
+    add(1, 0, "a");
+    lie = LIE_TWICE;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(card_file_is(1, msgs[0].body));
+
+    fresh_card();                                       // another message's data: ignored
+    add(1, 0, "a");
+    lie = LIE_OTHER_SEQ;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(card_file_is(1, msgs[0].body));
+
+    fresh_card();                                       // another section only: not stored
+    add(1, 0, "a");
+    lie = LIE_SECTION;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 0);
+
+    fresh_card();                                       // no EXISTS: refused, nothing deleted
+    add(1, 0, "a");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    lie = NO_EXISTS;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+    CHECK(strstr(mail_sync_error(y), "EXISTS") != NULL);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 1);
+}
+
+TEST(the_sync_cap_holds_inside_a_message) {
+    fresh_card();
+    add(1, 0, "a");
+    bytes_cap = 30;                                     // less than the one message
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->stopped);
+    CHECK(mail_sync_stats(y)->bytes <= 30);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 0);
+}
+
 int main(void) {
     RUN(a_first_sync_and_the_next);
     RUN(the_cap_keeps_the_newest);
@@ -390,6 +467,8 @@ int main(void) {
     RUN(stops_and_goes_on);
     RUN(a_lost_or_broken_state);
     RUN(a_message_gone_meanwhile);
+    RUN(a_lying_server);
+    RUN(the_sync_cap_holds_inside_a_message);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
