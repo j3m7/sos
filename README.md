@@ -73,9 +73,9 @@ flashing, provisioning and testing.
 | [Console and configuration](docs/configuration.md) | the serial console, `setup`, Wi-Fi and keys, the console password, provisioning a board from a file |
 | [Command reference](docs/commands.md) | every shell command, and which work only on the console |
 | [Remote access](docs/remote-access.md) | the SSH server, messages and chat between sessions |
-| [Files (SD card)](docs/files.md) | file commands, encrypted cards, SFTP |
+| [Files (SD card)](docs/files.md) | file commands, checksums, gzip and tar, pipes of bytes, checking the card, encrypted cards, SFTP |
 | [Timekeeping](docs/time.md) | the RTC, authenticated network time (NTS), RTC calibration |
-| [TLS and HTTPS](docs/tls.md) | trusted root certificates, the HTTPS client, downloading files (`fetch`) |
+| [TLS and HTTPS](docs/tls.md) | trusted root certificates and adding one (`tls roots add`), the HTTPS client, downloading files (`fetch`) |
 | [Editor, pager and manual pages](docs/editor.md) | `edit`, `more` and `\| more`, `man` and installing the pages |
 | [Lua scripts](docs/lua.md) | running scripts, autorun, the `sos` library, modules, HTTPS from Lua |
 | [Logging, watchdog, temperature and memory](docs/system.md) | the system log and log files, the watchdog and crash reports, chip temperature calibration, memory layout |

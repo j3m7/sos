@@ -34,10 +34,11 @@ build-in dir *cmake_args:
 features *names:
     tools/features.sh {{ names }}
 
-# Four feature combinations for a check before a PR: everything on, minimal, offline and the
-# plain Pico 2; CI builds them all (`just features`, the same lock)
+# Five feature combinations for a check before a PR: everything on, minimal, offline, the plain
+# Pico 2, and everything with the test commands (code only they compile, as `health fault`);
+# CI builds them all (`just features`, the same lock)
 features-fast:
-    tools/features.sh full minimal offline pico2
+    tools/features.sh full minimal offline pico2 full-test
 
 # Host unit tests, built with Ninja and run in parallel; extra arguments go to ctest, e.g.
 # `just test -R config` (`just test -j1` runs them one at a time)

@@ -579,7 +579,8 @@ fails here fails locally too. Its jobs, side by side:
 `.github/actions/setup` installs the tools: Arch packages, the Pico SDK 2.3.1 and picotool 2.3.1
 (built once, then cached), and one ccache per job. The submodules under `lib/` are checked out
 at their pinned commits, so CI doesn't use `local.cmake`. No job touches a board or needs a
-secret. A pull request runs the workflow as it is on `main` merged with the branch, so a branch
+secret. A newer push to a pull request cancels its run still going; runs on `main` are never
+cancelled, so every commit there is tested to the end. A pull request runs the workflow as it is on `main` merged with the branch, so a branch
 made before the workflow existed gets CI too. A push to such a branch without a pull request
 doesn't.
 

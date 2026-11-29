@@ -16,10 +16,13 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or PR cancels the run still going.
+# A newer push to the same PR cancels the run still going there. A push to main never cancels
+# or replaces another: each main commit gets a group of its own (its SHA), so every one is
+# tested to the end. (With one group per ref, GitHub keeps a single pending run and cancels
+# the rest, even without cancel-in-progress.)
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   host:

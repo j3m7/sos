@@ -12,6 +12,19 @@ Up and Down recall the commands typed in this session, on the console and over S
 history is kept in RAM only (about 1.3 KB per session), never holds answers such as passwords,
 and is wiped when the console locks, logs out or logs in, and when an SSH session ends.
 
+The line is edited as in bash, on the console and over SSH with a terminal: Left/Right
+(Ctrl-B/Ctrl-F) and Alt-B/Alt-F (Ctrl-Left/Right) move by character and word, Home/End
+(Ctrl-A/Ctrl-E) go to either end, Delete or Ctrl-D deletes under the cursor (Ctrl-D on an empty
+line still logs out), Ctrl-W, Alt-Backspace, Alt-D, Ctrl-U and Ctrl-K delete, and Ctrl-Y puts
+back what the last of those took. Typing inserts at the cursor and Enter runs the whole line.
+`man intro` has the full table. A line longer than the terminal wraps across rows: over SSH the
+width comes from the client and follows window resizes; the console asks its terminal once per
+session, when a line first nears 80 columns (80 if it doesn't answer), so after resizing the
+console's window a long line can show wrongly until the next session (the line itself is still
+right). Password prompts take only typing and Backspace. Without a terminal (`ssh -T`, scripts)
+the line takes typing, Backspace and Tab only. Ctrl-L, Ctrl-T and Ctrl-R are not built
+([#371](https://github.com/j3m7/sos/issues/371)).
+
 `help` lists the commands. [docs/commands.md](commands.md) is the full reference, and marks
 which commands work only on the console. The greeting above the first prompt (and after each SSH
 login) names the commit the firmware was built from, e.g. `SOS 9332d0364fb3`; `version` shows it
@@ -126,9 +139,27 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   from someone who has the board; it's the format a secured board uses (issue #64). A record
   that isn't sealed (saved by older firmware, or written by provisioning) is loaded by an open
   board, stored sealed at once, and its unsealed copy erased.
-  The record format only grows at the end: a record saved by older firmware still loads, with
-  newer settings at their defaults. Firmware older than a saved record ignores it and starts
-  empty; so does firmware from before sealing, for any sealed record.
+- Format and versions: each record (format 3) has a header that says which schema its
+  settings follow, the oldest schema a reader must understand to use it, which firmware saved
+  it and when (`health state-dump` on test builds shows it; `health` checks both slots).
+  - A record from older firmware loads, with newer settings at their defaults, and is saved
+    again in the current format at boot. The old record stays in the other slot, except a plain
+    one, which is erased once the configuration is stored sealed (it may hold the Wi-Fi
+    password); and when the other slot holds a newer firmware's record, the save at boot is
+    skipped, since it would replace the only old copy.
+  - A record from newer firmware loads if it says this firmware may use it, and the settings
+    this firmware doesn't know are kept and written back with every save. Otherwise (or if it
+    holds a value this firmware would have to repair) it is kept as it is and not loaded: the
+    board starts unconfigured, a save goes to the other slot (or is refused if both slots hold
+    such a record), and only `config reset` erases it.
+  - In a record of the current field format (schema 11 on), a stored setting that is out of
+    range loads as its default and the rest as stored (the boot log says so). The console
+    password's stored fields go together: if they don't match, the record is refused.
+  - Records from firmware before the current field format are still read for now: formats 1
+    and 2, and format 3 schema 10. In those, any bad field makes the whole record unreadable.
+    Those readers are removed in stage 5 of [#351](https://github.com/j3m7/sos/issues/351),
+    after which such a record is not loaded (the board starts unconfigured). Firmware from
+    before format 3 can't read format 3 records and starts unconfigured.
 - The firmware has no configuration of its own. With nothing saved (a new board, or after
   `config reset`) there is no network and no trusted key, so no SSH, until `setup` on the
   console or provisioning.
@@ -165,7 +196,10 @@ new password the first time its console is used. **Provisioning makes the board 
 - `ninja flash` doesn't touch the configuration, so provisioning is needed once per board, and
   again after `config reset`, a full flash erase, or to put a board into a known state for a
   test.
-- Provision from the source tree the board's firmware was built from: firmware older than the
-  record's format ignores it and starts empty.
+- Provision from the source tree the board's firmware was built from: firmware too old for the
+  record's schema keeps it but doesn't load it (see above), and firmware from before format 3
+  can't read it; either way the board starts unconfigured. A board that refuses plain records
+  (a board with the console-only marker in OTP: `version` says `console-only setup: yes`)
+  refuses a provisioned record too.
 - Like the console, this needs physical access, which already allows reflashing. Nothing on
   the network can provision a board.

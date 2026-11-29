@@ -123,9 +123,10 @@ without the pager says `more: not in this build`. A Pico 2 W built without NET d
 and `power` can't read VSYS or USB power (they go through the chip).
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
-the sizes; any warning fails it. `just features-fast` builds four of them (`full`, `minimal`,
-`offline`, `pico2`) in about a minute and a half: run it before review on a change that adds an
-`#if SOS_HAVE_<NAME>`. CI builds every combination on each pull request
+the sizes; any warning fails it. `just features-fast` builds five of them (`full`, `minimal`,
+`offline`, `pico2`, and `full-test` for the code only the test commands compile) in under two
+minutes: run it before review on a change that adds an `#if SOS_HAVE_<NAME>` or touches the
+test commands. CI builds every combination on each pull request
 ([development](development.md#ci)).
 
 Only one run builds at a time on the machine, whichever checkout it starts from: the script locks
