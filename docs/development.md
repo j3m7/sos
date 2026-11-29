@@ -183,6 +183,28 @@ To get a key's hash for the list without a board:
 `openssl ec -in <key>.pem -pubout -outform DER | tail -c 64 | sha256sum`. A refusal also prints
 the hash of the key the refused image is signed with.
 
+## Board slots
+
+A test board is used by one person or session at a time, for a slot: from flashing a branch's
+image to putting the main image back. `tools/board/lock.sh` keeps the slot so that nobody has to
+track it by hand. Every worktree of the clone sees the same slots (in `.git/board-slots/`).
+
+```sh
+tools/board/lock.sh status                                  # dev-1: free, or who has it
+tools/board/lock.sh take --who "Build Improvements" --pr 380 --note "smoke run"
+tools/board/lock.sh release --who "Build Improvements"
+tools/board/lock.sh run --who NAME --pr N -- tools/flash.sh build/sos.elf   # for one command
+```
+
+- `take` exits 3 and shows the holder when someone else has the board. `--wait` checks every
+  30 s until it's free. Taking a slot you hold again keeps its start time and changes the note.
+- `release` exits 4 if the slot isn't yours. `--force` frees it anyway, for example a slot left
+  behind by a session that ended: ask its owner first.
+- `run` holds the slot only while the command runs, unless you already held it.
+- `--board <name>` for a board other than dev-1.
+
+The slot is only a record: it doesn't stop `tools/flash.sh` or a terminal from reaching the board.
+
 ## Glitch detector resets
 
 SOS arms the RP2350's glitch detector by software at boot, at the highest sensitivity, on every
