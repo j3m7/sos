@@ -773,6 +773,131 @@ def sshd_auth():
           a_step(1, b"m" * 40, a_key(bytes(143))) + a_step(0x81, b"x", a_trusted(0)))
 
 
+# fuzz_sftp: messages a logged-in client sends (tests/fuzz/ssh_replay.h
+# ssh_server_replay_logged_in): each a 16-bit length and the message. ssh_replay_check
+# --logged-in checks each seed gets as far as its name says (seed-sftp-*, seed-login-*).
+def ssh_str(b):
+    return struct.pack(">I", len(b)) + b
+
+
+def m(body):
+    return struct.pack(">H", len(body)) + body
+
+
+def chan_open(kind=b"session", window=0x200000, packet=0x8000):
+    return m(bytes([90]) + ssh_str(kind) + struct.pack(">III", 0, window, packet))
+
+
+def chan_req(kind, extra=b"", reply=True):
+    return m(bytes([98]) + struct.pack(">I", 0) + ssh_str(kind) + bytes([reply]) + extra)
+
+
+def chan_data(data):
+    return m(bytes([94]) + struct.pack(">I", 0) + ssh_str(data))
+
+
+def fx(type_, req, body=b""):
+    """An SFTP packet; req None for INIT."""
+    payload = bytes([type_]) + (b"" if req is None else struct.pack(">I", req)) + body
+    return struct.pack(">I", len(payload)) + payload
+
+
+def handle(n):
+    return ssh_str(struct.pack(">II", n, 0))     # wolfSSH's: a counter, low word first
+
+
+def attrs(size=None, perm=None, times=None):
+    flags, body = 0, b""
+    if size is not None:
+        flags |= 1
+        body += struct.pack(">Q", size)
+    if perm is not None:
+        flags |= 4
+        body += struct.pack(">I", perm)
+    if times is not None:
+        flags |= 8
+        body += struct.pack(">II", *times)
+    return struct.pack(">I", flags) + body
+
+
+SFTP_INIT = fx(1, None, struct.pack(">I", 3))
+FXF_READ, FXF_WRITE, FXF_APPEND, FXF_CREAT, FXF_TRUNC, FXF_EXCL = 1, 2, 4, 8, 0x10, 0x20
+
+
+def sftp_session(*packets, split=None):
+    """The subsystem, INIT, then the packets as channel data: one message each, or the stream
+    cut every `split` bytes (SFTP packets across channel messages)."""
+    stream = SFTP_INIT + b"".join(packets)
+    out = chan_open() + chan_req(b"subsystem", ssh_str(b"sftp"))
+    if split:
+        return out + b"".join(chan_data(stream[i:i + split]) for i in range(0, len(stream), split))
+    return out + chan_data(SFTP_INIT) + b"".join(chan_data(p) for p in packets)
+
+
+def sftp():
+    p = lambda s: ssh_str(s.encode())
+    files = [
+        fx(16, 1, p(".")),                                          # REALPATH
+        fx(17, 2, p("/up.txt")), fx(7, 3, p("/home")),              # STAT, LSTAT
+        fx(3, 4, p("/up.txt") + struct.pack(">I", FXF_READ) + attrs()),            # OPEN: 0
+        fx(5, 5, handle(0) + struct.pack(">QI", 0, 64)),            # READ
+        fx(8, 6, handle(0)),                                        # FSTAT
+        fx(4, 7, handle(0)),                                        # CLOSE
+        fx(3, 8, p("/new.txt") + struct.pack(">I", FXF_WRITE | FXF_CREAT | FXF_TRUNC) +
+           attrs(perm=0o644)),                                      # OPEN: 1
+        fx(6, 9, handle(1) + struct.pack(">Q", 0) + ssh_str(b"written\n")),        # WRITE
+        fx(6, 10, handle(1) + struct.pack(">Q", 100) + ssh_str(b"past the end")),
+        fx(10, 11, handle(1) + attrs(times=(1700000000, 1700000000))),           # FSETSTAT
+        fx(4, 12, handle(1)),
+        fx(11, 13, p("/")), fx(12, 14, handle(2)), fx(12, 15, handle(2)),         # OPENDIR 2
+        fx(4, 16, handle(2)),
+        fx(14, 17, p("/dir") + attrs()), fx(18, 18, p("/new.txt") + p("/dir/moved.txt")),
+        fx(9, 19, p("/dir/moved.txt") + attrs(perm=0o444)),       # SETSTAT
+        fx(13, 20, p("/dir/moved.txt")), fx(15, 21, p("/dir")),    # REMOVE, RMDIR
+        fx(19, 22, p("/up.txt")), fx(20, 23, p("/link") + p("/up.txt")),          # READLINK, SYMLINK
+        fx(200, 24, p("statvfs@openssh.com") + p("/")),            # EXTENDED
+        fx(200, 25, p("posix-rename@openssh.com") + p("/up.txt") + p("/up2.txt")),
+        fx(17, 26, p("/up2.txt")),
+    ]
+    write("sftp", "sftp-files", sftp_session(*files))
+    write("sftp", "sftp-split", sftp_session(*files, split=7))
+    # What the protected-path checks refuse: writes into /certs and /var/log, /var itself,
+    # renames in and out, and the spellings FatFs reads its own way.
+    guarded = [
+        fx(3, 1, p("/certs/x.pem") + struct.pack(">I", FXF_WRITE | FXF_CREAT) + attrs()),
+        fx(3, 2, p("/var/log/sos.log") + struct.pack(">I", FXF_WRITE | FXF_APPEND) + attrs()),
+        fx(13, 3, p("/var/log/sos.log")), fx(15, 4, p("/var")), fx(15, 5, p("/var/log")),
+        fx(18, 6, p("/up.txt") + p("/certs/up.txt")),
+        fx(18, 7, p("/certs/ca.pem") + p("/ca.pem")),
+        fx(14, 8, p("/CERTS/new") + attrs()), fx(14, 9, p("/var/./log/x") + attrs()),
+        fx(13, 10, p("/home/../certs/ca.pem")), fx(13, 11, p("/certs\\ca.pem")),
+        fx(13, 12, p("/x\\..\\certs\\ca.pem")), fx(13, 13, p("0:/certs/ca.pem")),
+        fx(13, 14, p("/certs./ca.pem")), fx(13, 15, p("/certs /ca.pem")),
+        fx(9, 16, p("/certs/ca.pem") + attrs(perm=0o777)),
+        fx(200, 17, p("posix-rename@openssh.com") + p("/up.txt") + p("/var/log/x")),
+    ]
+    write("sftp", "sftp-protected", sftp_session(*guarded))
+    # The channel layer: a shell, window and packet sizes, data before and after EOF, a second
+    # channel, refused requests, a global request, a rekey's start, ignore/debug.
+    write("sftp", "login-shell",
+          chan_open(window=64, packet=32) + chan_req(b"pty-req", ssh_str(b"xterm") +
+                                                     struct.pack(">IIII", 80, 24, 0, 0) +
+                                                     ssh_str(b"")) +
+          chan_req(b"env", ssh_str(b"LANG") + ssh_str(b"C")) + chan_req(b"shell") +
+          chan_data(b"help\r") + m(bytes([93]) + struct.pack(">II", 0, 4096)) +
+          chan_req(b"window-change", struct.pack(">IIII", 100, 30, 0, 0), reply=False) +
+          chan_req(b"exec", ssh_str(b"ls")) + chan_open(b"direct-tcpip") +
+          m(bytes([80]) + ssh_str(b"keepalive@openssh.com") + b"\x01") +
+          m(bytes([2]) + ssh_str(b"ignored")) + m(bytes([4, 1]) + ssh_str(b"debug") +
+                                                   ssh_str(b"")) +
+          m(bytes([96]) + struct.pack(">I", 0)) + chan_data(b"after eof") +
+          m(bytes([97]) + struct.pack(">I", 0)))
+    write("sftp", "sftp-then-close",
+          sftp_session(fx(16, 1, ssh_str(b"/"))) + m(bytes([96]) + struct.pack(">I", 0)) +
+          m(bytes([97]) + struct.pack(">I", 0)) + m(bytes([1]) + struct.pack(">I", 11) +
+                                                     ssh_str(b"bye") + ssh_str(b"")))
+
+
 # --- certchain: [len A, 2 bytes big-endian] then certificate A, then B (the rest) ----------------
 
 def certchain():
@@ -800,5 +925,5 @@ def certchain():
 
 
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
-          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, certchain):
+          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain):
     f()
