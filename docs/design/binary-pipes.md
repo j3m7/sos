@@ -1,10 +1,12 @@
 # Binary data through pipes: design note for #320
 
-Status (2026-11-29): agreed. Reviewer's reviews are folded in (tar's start-time sniff, bigjob's
-owner, draining past a file stage, `>` and the `.part` rules, the 32 KB ring cap, phase 0). All
-of §9 is decided (the user, 2026-11-29), each as recommended; Lua reading pipes is #336. Phase 0
-(§3's two fixes) is merged (#339); phase 1 (the plumbing, `sha*sum` of a pipe, `fetch -`) phase 2 (`gunzip`, `zcat`,
-`gzip` on a pipe, `-c`) and phase 3 (`tar t`/`tar x` from a pipe) are built. Where phase 1 differs from the text below (the commands start from the last to the
+Status (2026-11-29): agreed, and phases 0 to 4 are built. Reviewer's reviews are folded in
+(tar's start-time sniff, bigjob's owner, draining past a file stage, `>` and the `.part` rules,
+the 32 KB ring cap, phase 0). All of §9 is decided (the user, 2026-11-29), each as recommended;
+Lua reading pipes is #336. Phase 0 (§3's two fixes) is merged (#339); phase 1 (the plumbing,
+`sha*sum` of a pipe, `fetch -`), phase 2 (`gunzip`, `zcat`, `gzip` on a pipe, `-c`), phase 3
+(`tar t`/`tar x` from a pipe) and phase 4 (`tar c` to the output) are #343, #345, #347 and the
+phase 4 PR. Where phase 1 differs from the text below (the commands start from the last to the
 first, §2; messages under `| more` join the pager's text, §5), the code is the reference and
 those paragraphs say so. Issue: #320. Builds on
 [shell-pipes.md](shell-pipes.md) (#182: filters on the producer's call stack, one job per

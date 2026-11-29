@@ -397,6 +397,9 @@ Keep one SSH session open beside the console.
 23. `cat /review/back.tgz | tee /review/copy.tgz | tar t | head 1`, then
    `sha256sum /review/back.tgz /review/copy.tgz`
    You should see: one entry, then two equal hashes (the tee got the whole stream).
+24. `tar c /review/p | gzip > /review/p.tgz`, `tar tf /review/p.tgz | wc`, and `tar c /review/p`
+   You should see: a listing as long as the tree; the last refused (`an archive is not written
+   to the terminal`).
 
 ## 13. Time
 

@@ -639,12 +639,13 @@ static void usage(shell_t *sh) {
                      "       tar xf <archive> [-C <dir>] [-f]\n"
                      "       tar cf <archive> [-C <dir>] [-f] <path>...\n"
                      "       tar czf <archive> [-C <dir>] [-f] <path>...\n"
-                     "       <command> | tar t|x [-C <dir>] [-f]\n");
+                     "       <command> | tar t|x [-C <dir>] [-f]\n"
+                     "       tar c|cz [-C <dir>] <path>... | <command>\n");
 }
 
 // The mode word: one of t, x and c; f, z and v; in any order, with or without a leading '-'.
 // `mode` is set to 't', 'x' or 'c'; *f to whether an archive name follows. Without f, t and x
-// read a pipe (binary-pipes.md, phase 3).
+// read a pipe and c writes to the output (binary-pipes.md, phases 3 and 4).
 static bool parse_mode(const char *w, char *mode, bool *f, bool *gz, bool *verbose) {
     *f = false;
     int modes = 0;
@@ -666,7 +667,7 @@ static bool parse_mode(const char *w, char *mode, bool *f, bool *gz, bool *verbo
             return false;
         }
     }
-    return modes == 1 && (*f || *mode != 'c');
+    return modes == 1;
 }
 
 static void run_tar(shell_t *sh, int argc, char **argv) {
@@ -679,22 +680,23 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         return;
     }
     int first = f ? 3 : 2;                  // the words after the archive
-    // The archive is the pipe: no f, or f -, for t and x (c to the output comes in phase 4).
-    bool from_pipe = mode != 'c' && (!f || !strcmp(argv[2], "-"));
+    // No f, or f -: t and x read the archive from the pipe, c writes it to the output.
+    bool dash = !f || !strcmp(argv[2], "-");
+    bool from_pipe = mode != 'c' && dash;
     if (from_pipe && !shell_input_piped(sh)) {
         shell_eprintf(sh, "tar: no archive: give f <archive>, or pipe one in\n");
         usage(sh);
         return;
     }
     bool list = mode == 't';
-    int n = 0;                              // c: the paths, moved to the front of argv + 3
+    int n = 0;                              // c: the paths, moved to argv + first
     for (int i = first; i < argc; i++) {
         if (!list && !strcmp(argv[i], "-C") && i + 1 < argc && argv[i + 1][0] && !dir) {
             dir = argv[++i];
         } else if (!list && !strcmp(argv[i], "-f")) {
             force = true;
         } else if (mode == 'c' && argv[i][0] && strcmp(argv[i], "-C")) {
-            argv[3 + n++] = argv[i];
+            argv[first + n++] = argv[i];
         } else {
             usage(sh);
             return;
@@ -704,7 +706,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         if (!n)
             usage(sh);
         else
-            tar_create(sh, argv[2], dir, gz, force, verbose, n, argv + 3);
+            tar_create(sh, dash ? NULL : argv[2], dir, gz, force, verbose, n, argv + first);
         return;
     }
     char arc[PATH_LEN] = "", target[PATH_LEN];
@@ -808,4 +810,5 @@ void tar_help(shell_t *sh) {
     shell_printf(sh, "tar xf <archive> [-C <dir>] [-f]  extract it (-f replaces existing files)\n");
     shell_printf(sh, "... | tar t|x [-C <dir>] [-f]  list or extract an archive piped in\n");
     shell_printf(sh, "tar cf|czf <archive> [-C <dir>] <path>...  make one (czf: gzipped)\n");
+    shell_printf(sh, "tar c|cz [-C <dir>] <path>... | ...  make one to a pipe or a > file\n");
 }
