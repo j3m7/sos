@@ -81,7 +81,8 @@ console script that never types an editing key never causes a query either (belo
    that, or the cursor is about to move across a row boundary; only then, once per session (and
    again on Ctrl-L), the shell asks: `ESC 7`, `ESC[999;999H ESC[6n`, `ESC 8` (save the cursor,
    ask from the far corner, restore; a prompt can't skip the restore the way a full-screen
-   program can). It waits a short time (~300 ms) for the reply:
+   program can). It waits a short time (~300 ms) for the reply: a state with a deadline that
+   `shell_poll()` checks, never a busy-wait, so the main loop and other sessions keep running:
    - only a `KEY_CURSOR_POS` that arrives during that wait is the answer; after it, the same
      bytes are just keys (`fsterm.c`'s rule);
    - bytes typed meanwhile stay input, in order;
