@@ -885,8 +885,11 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
     int last = start[n - 1] + words[n - 1];
     if (ok && last < w->n)
         ok = line_pipe_open(sh, w, last);
-    for (int k = 0; ok && sh->pipe.first && k < n - 1; k++)    // head at the end drains into
-        sh->pipe.file_before |= pipe_writes_file(&c->seg[k]);  // a file earlier in the line
+    // head (or the pager's q, or its full capture) at the end drains into a file earlier in the
+    // line: only when the line has stages of its own at the end, a filter or `more`.
+    bool stages = sh->pipe.first || sh->pipe.sink == PIPE_SINK_PAGER;
+    for (int k = 0; ok && stages && k < n - 1; k++)
+        sh->pipe.file_before |= pipe_writes_file(&c->seg[k]);
     if (!ok) {
         sh->chain = c;
         chain_free(sh);

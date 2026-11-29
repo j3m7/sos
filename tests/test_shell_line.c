@@ -1585,6 +1585,25 @@ TEST(pipe_to_tee_then_more_full_capture_drains_into_the_file) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+// The same in a chain: the tee sits between two commands, the pager after the last (found on
+// dev-1: the line never ended).
+TEST(chain_q_drains_into_an_earlier_file) {
+    start(&io_plain);
+    type("srcmsg 20000 | tee /j | rd | more\r");
+    type("");                                   // the message: the pager starts on it
+    type("");
+    CHECK(gp.live);
+    type("q");
+    CHECK(!gp.on);
+    for (int i = 0; i < 400 && shell_job_running(&sh); i++)
+        type("");
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(src_cancels, 0);
+    CHECK_EQ(tee_len, 20000);
+    CHECK(sh.chain == NULL && !piped_now());
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
 // q in the pager with a tee before it: the command runs on to its end into the file, as the
 // shell's job; nothing more reaches the screen, and no note (#364 §7, the user's decision).
 TEST(pipe_to_tee_then_more_q_drains_into_the_file) {
@@ -4029,6 +4048,7 @@ TEST_MAIN(
     RUN(pipe_to_tee_then_more_pages_what_it_wrote);
     RUN(pipe_to_tee_then_more_full_capture_drains_into_the_file);
     RUN(pipe_to_tee_then_more_q_drains_into_the_file);
+    RUN(chain_q_drains_into_an_earlier_file);
     RUN(pipe_to_tee_refused_runs_nothing);
     RUN(pipe_to_tee_write_error_ends_the_job_once);
     RUN(pipe_to_tee_cancelled_by_ctrl_c_leaves_the_partial_file);
