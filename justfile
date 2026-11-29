@@ -34,12 +34,21 @@ build-in dir *cmake_args:
 features *names:
     tools/features.sh {{ names }}
 
-# Host unit tests; extra arguments go to ctest, e.g. `just test -R config`
+# Host unit tests, built with Ninja and run in parallel; extra arguments go to ctest, e.g.
+# `just test -R config` (`just test -j1` runs them one at a time)
 test *ctest_args:
+    #!/usr/bin/env bash
+    set -euo pipefail
     tools/build-dir.sh build-tests
-    cmake -S tests -B build-tests
+    # A build-tests/ made with another generator (Unix Makefiles, before Ninja) is configured
+    # again from scratch: CMake can't change the generator of a build directory.
+    if [[ -f build-tests/CMakeCache.txt ]] &&
+            ! grep -qx 'CMAKE_GENERATOR:INTERNAL=Ninja' build-tests/CMakeCache.txt; then
+        rm -rf build-tests/CMakeCache.txt build-tests/CMakeFiles
+    fi
+    cmake -G Ninja -S tests -B build-tests
     cmake --build build-tests
-    ctest --test-dir build-tests --output-on-failure {{ ctest_args }}
+    ctest --test-dir build-tests --output-on-failure -j"$(nproc)" {{ ctest_args }}
 
 # shellcheck on the repository's shell scripts (settings in .shellcheckrc)
 lint:

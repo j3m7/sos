@@ -676,7 +676,15 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # Thousands of full checks of a 130000-cluster image: optimized, the sanitizers still on.
     target_compile_options(test_fsck_repair PRIVATE -O2)
     target_link_libraries(test_fsck_repair PRIVATE fatfs_host)
-    add_test(NAME fsck_repair COMMAND test_fsck_repair)
+    # Split three ways for `ctest -j` (tests/test.h): the two random-damage runs take most of
+    # the time. Each part ends with steps_within_budget, which checks the repairs it ran.
+    add_test(NAME fsck_repair_random COMMAND test_fsck_repair random_damage steps_within_budget)
+    add_test(NAME fsck_repair_exfat_random
+        COMMAND test_fsck_repair exfat_random_damage steps_within_budget)
+    add_test(NAME fsck_repair COMMAND test_fsck_repair --except random_damage exfat_random_damage)
+    # Started first on a first run (later runs use ctest's own timings).
+    set_tests_properties(fsck_repair_random fsck_repair_exfat_random fsck_repair fsck tzrule
+        PROPERTIES COST 100)
 
     # src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
     # resolves it to "/") changes nothing, on FAT32 or exFAT (#296). FatFs's own headers come
