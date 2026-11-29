@@ -5,6 +5,7 @@
 #define SOS_FLASHOP_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // Erasing or programming the flash the firmware runs from. The SDK's flash_safe_execute() stops
@@ -23,5 +24,15 @@ typedef struct {
 } flashop_stats_t;
 
 flashop_stats_t flashop_stats(void);
+
+// Is [src, src + len) inside [lo, hi)? Programming flash reads its source while the flash can't
+// be read, so the source must be in RAM: a buffer in flash (a const array, say) locks the chip up
+// mid-write, at every boot if the write runs at boot (#421's first board run). flashop.c wraps
+// flash_range_program() (-Wl,--wrap) with this check against SRAM_BASE/SRAM_END, for every
+// caller: a bad source is refused, the write doesn't happen, and flashop_run() returns false and
+// says why, instead of the board locking up.
+static inline bool flashop_source_in_ram(uintptr_t src, size_t len, uintptr_t lo, uintptr_t hi) {
+    return src >= lo && src <= hi && len <= hi - src;
+}
 
 #endif
