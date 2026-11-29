@@ -249,19 +249,32 @@ if [[ ${target^^} == "$dev1_serial" ]]; then
         echo "dev-1: can't read the minimum image commit from $min_file" >&2
         exit 1
     fi
-    # The version string: 12 hex digits, maybe "-dirty", alone between NULs. Only candidates
-    # that are commits here count, so a stray 12-digit string elsewhere in the image doesn't.
-    commits=()
+    # The version string: 12 hex digits, maybe "-dirty", alone between NULs (stray hex in the
+    # image, such as certificate dates, isn't). Each must be a commit of this repository.
+    versions=() commits=() unknown=()
     while IFS= read -r c; do
-        full=$(git -C "$git_dir" rev-parse --verify -q "${c%-dirty}^{commit}" 2>/dev/null) ||
-            continue
-        [[ " ${commits[*]} " == *" $full "* ]] || commits+=("$full")
-    done < <(tr -c '0-9a-z-' '\n' < "$image" | grep -xE '[0-9a-f]{12}(-dirty)?' | sort -u)
+        versions+=("$c")
+        if full=$(git -C "$git_dir" rev-parse --verify -q "${c%-dirty}^{commit}" 2>/dev/null); then
+            [[ " ${commits[*]} " == *" $full "* ]] || commits+=("$full")
+        else
+            unknown+=("${c%-dirty}")
+        fi
+    done < <(tr '\0' '\n' < "$image" | grep -axE '[0-9a-f]{12}(-dirty)?' | sort -u)
+    if [[ ${#versions[@]} -eq 0 ]]; then
+        echo "dev-1: REFUSED. $image has no version string (12 hex digits from" >&2
+        echo "  cmake/version.cmake), so which commit it's built from can't be checked against" >&2
+        echo "  ${floor:0:12} (tools/board/min-image). Is it an SOS build?" >&2
+        exit 3
+    fi
+    if [[ ${#commits[@]} -eq 0 ]]; then
+        echo "dev-1: REFUSED. $image is built from commit ${unknown[*]}, not found in this" >&2
+        echo "  checkout ($git_dir): git fetch? It must contain ${floor:0:12}" >&2
+        echo "  (tools/board/min-image), and that can't be checked without the commit." >&2
+        exit 3
+    fi
     if [[ ${#commits[@]} -ne 1 ]]; then
-        echo "dev-1: REFUSED. Can't tell which commit $image is built from" >&2
-        echo "  (${#commits[@]} commits of this repository named in it). Every image for dev-1" >&2
-        echo "  must contain ${floor:0:12} (tools/board/min-image): build from a checkout that" >&2
-        echo "  has merged current main." >&2
+        echo "dev-1: REFUSED. $image names ${#commits[@]} commits of this repository" >&2
+        echo "  (${versions[*]}), so which one it's built from is unclear." >&2
         exit 3
     fi
     if ! git -C "$git_dir" merge-base --is-ancestor "$floor" "${commits[0]}"; then

@@ -187,7 +187,8 @@ other boards skip them:
   config stage 2, since 2026-11-29). Older firmware can't read dev-1's saved configuration and
   locks the card. The commit is the version string the build puts in the image
   (`cmake/version.cmake`). An image with none, with more than one, or with one this checkout
-  doesn't have is refused. When a change makes older firmware unsafe on dev-1, raise the floor
+  doesn't have (`git fetch` first: the refusal names the commit) is refused. When a change makes
+  older firmware unsafe on dev-1, raise the floor
   in its own commit.
 - **The board's slot.** The caller must hold dev-1's slot ([Board slots](#board-slots)) and say
   under which name: `SOS_BOARD_WHO=<name> ninja flash`. If nobody holds the slot, or someone

@@ -235,10 +235,11 @@ run 0 "image built from ${new_c:0:12}" "dev-1: a -dirty build of a new commit" "
     -- "$tmp/dirty.bin"
 run 3 "which doesn't contain" "dev-1: an older image" "${d1[@]}" -- "$tmp/old.bin"
 run 3 "which doesn't contain" "dev-1: a branch without the floor" "${d1[@]}" -- "$tmp/side.bin"
-run 3 "Can't tell which commit" "dev-1: no version in the image" "${d1[@]}" -- "$tmp/noversion.bin"
-run 3 "Can't tell which commit" "dev-1: a version that isn't a commit" "${d1[@]}" \
+run 3 "has no version string" "dev-1: no version in the image" "${d1[@]}" -- "$tmp/noversion.bin"
+run 3 "commit 0123456789ab, not found in this" "dev-1: a commit not fetched here" "${d1[@]}" \
     -- "$tmp/notcommit.bin"
-run 3 "(2 commits" "dev-1: two commits named" "${d1[@]}" -- "$tmp/twoversions.bin"
+run 3 "git fetch?" "dev-1: ... with the hint" "${d1[@]}" -- "$tmp/notcommit.bin"
+run 3 "names 2 commits" "dev-1: two commits named" "${d1[@]}" -- "$tmp/twoversions.bin"
 run 0 "would flash" "another board: no minimum" SOS_FLASH_KEYS="$tmp/keys" SOS_FLASH_SERIAL=$board \
     -- "$tmp/old.bin"
 printf '# nothing\n' > "$tmp/min-empty"
