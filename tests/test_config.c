@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/config.h"
+#include "config_fixtures.h"
 #include "test.h"
 
 // Public keys generated with ssh-keygen for these tests (no private parts anywhere).
@@ -1982,9 +1983,63 @@ TEST(slot_info_in_use_wraps_around) {
     CHECK(!strcmp(config_slot_kind_name(CONFIG_SLOT_BAD_CRC), "bad CRC"));
 }
 
+// --- golden fixtures (tests/data/config, tools/make-config-fixtures.py) ------------------------
+
+// Every plain record a release could have written loads, field by field, into the right place
+// (docs/design/config-format.md §3.5). The fixtures are written from the legacy byte offsets, not
+// from sos_config_t, so this keeps checking the legacy reader after the struct changes.
+TEST(golden_plain_records_load) {
+    for (unsigned i = 0; i < FIXTURE_COUNT; i++) {
+        blank_flash();
+        CHECK(fixture_load(i, false, flash.slot[0]));
+        config_slot_info_t info;
+        config_slot_info(&store, 0, &info);
+        CHECK_EQ(info.kind, CONFIG_SLOT_PLAIN);
+        CHECK_EQ(info.version, 1);
+        CHECK_EQ(info.length, fixture_lengths[i]);
+        CHECK_EQ(info.seq, i + 1);
+        sos_config_t c;
+        uint32_t seq = 0;
+        unsigned repaired = 99;
+        CHECK(config_load_repaired(&store, &c, &seq, &repaired));
+        CHECK_EQ(seq, i + 1);
+        CHECK_EQ(repaired, 0);
+        fixture_check_config(&c, fixture_lengths[i], false);
+        // The same record in slot 1 loads the same.
+        blank_flash();
+        CHECK(fixture_load(i, false, flash.slot[1]));
+        sos_config_t d;
+        CHECK(config_load(&store, &d, NULL));
+        CHECK_MEM(&d, &c, sizeof(c));
+    }
+}
+
+// A secured board's store refuses every one of them.
+TEST(golden_plain_records_refused_when_plain_is) {
+    config_store_t refusing = store;
+    refusing.refuse_plain = true;
+    for (unsigned i = 0; i < FIXTURE_COUNT; i++) {
+        blank_flash();
+        CHECK(fixture_load(i, false, flash.slot[0]));
+        config_slot_info_t info;
+        config_slot_info(&refusing, 0, &info);
+        CHECK_EQ(info.kind, CONFIG_SLOT_REFUSED);
+        sos_config_t c;
+        CHECK(!config_load(&refusing, &c, NULL));
+        CHECK(!strcmp(c.hostname, CONFIG_DEFAULT_HOSTNAME));
+    }
+}
+
 TEST_MAIN(
     RUN(blank_flash_loads_defaults);
     RUN(save_and_load_round_trip);
+    RUN(invalid_hostname_loads_as_default);
+    RUN(repair_is_not_written_back_by_load);
+    RUN(hostname_at_the_limit_loads_as_stored);
+    RUN(invalid_ssh_user_loads_as_default);
+    RUN(valid_fields_are_not_reported_repaired);
+    RUN(all_zero_record_loads_with_defaults);
+    RUN(old_record_with_empty_hostname_loads_as_default);
     RUN(saves_alternate_slots);
     RUN(torn_write_keeps_previous_version);
     RUN(failed_write_keeps_previous_version);
@@ -2071,4 +2126,6 @@ TEST_MAIN(
     RUN(slot_info_out_of_bounds_contents);
     RUN(slot_info_plain_refused_and_in_use_rules);
     RUN(slot_info_in_use_wraps_around);
+    RUN(golden_plain_records_load);
+    RUN(golden_plain_records_refused_when_plain_is);
 )

@@ -13,6 +13,7 @@
 #include <openssl/hmac.h>
 
 #include "core/config.h"
+#include "config_fixtures.h"
 #include "core/seal.h"
 #include "ssh/hostkey_record.h"
 #include "test.h"
@@ -565,6 +566,53 @@ TEST(hostkey_decisions) {
             }
 }
 
+// --- golden sealed records (tests/data/config, tools/make-config-fixtures.py) -----------------------
+
+// Every sealed record a release could have written (sealed under start()'s key by OpenSSL, not
+// by seal.c) opens and loads field by field (docs/design/config-format.md §3.5).
+TEST(golden_sealed_records_load) {
+    start();
+    const config_store_t store = { s_read, s_write, NULL, &sealer, true };
+    for (unsigned i = 0; i < FIXTURE_COUNT; i++) {
+        memset(slots, 0xff, sizeof(slots));
+        CHECK(fixture_load(i, true, slots[0]));
+        config_slot_info_t info;
+        config_slot_info(&store, 0, &info);
+        CHECK_EQ(info.kind, CONFIG_SLOT_SEALED);
+        CHECK_EQ(info.version, 2);
+        CHECK_EQ(info.length, fixture_lengths[i]);
+        CHECK_EQ(info.seq, i + 1);
+        sos_config_t c;
+        uint32_t seq = 0;
+        CHECK(config_load(&store, &c, &seq));
+        CHECK_EQ(seq, i + 1);
+        fixture_check_config(&c, fixture_lengths[i], true);
+        // Nothing of the configuration is readable in flash.
+        CHECK(!flash_contains("correct horse"));
+        CHECK(!flash_contains("fixture-net"));
+    }
+}
+
+// Under any other key, or with no sealer, none of them opens, and nothing loads.
+TEST(golden_sealed_records_under_another_key) {
+    start();
+    ctx.key[0] ^= 1;
+    const config_store_t store = { s_read, s_write, NULL, &sealer, false };
+    const config_store_t no_sealer = { s_read, s_write, NULL, NULL, false };
+    for (unsigned i = 0; i < FIXTURE_COUNT; i++) {
+        memset(slots, 0xff, sizeof(slots));
+        CHECK(fixture_load(i, true, slots[0]));
+        config_slot_info_t info;
+        config_slot_info(&store, 0, &info);
+        CHECK_EQ(info.kind, CONFIG_SLOT_UNOPENED);
+        config_slot_info(&no_sealer, 0, &info);
+        CHECK_EQ(info.kind, CONFIG_SLOT_UNOPENED);
+        sos_config_t c;
+        CHECK(!config_load(&store, &c, NULL));
+        CHECK(config_sealed_unopened(&store));
+    }
+}
+
 TEST_MAIN(
     RUN(blob_layout_matches_openssl);
     RUN(known_answer);
@@ -574,6 +622,8 @@ TEST_MAIN(
     RUN(another_key_fails_to_open);
     RUN(no_key_or_no_random_numbers);
     RUN(configuration_sealed_with_aes_gcm);
+    RUN(golden_sealed_records_load);
+    RUN(golden_sealed_records_under_another_key);
     RUN(hostkey_old_plain_record_is_read);
     RUN(hostkey_sealed_round_trip_and_layout);
     RUN(hostkey_sealed_record_that_does_not_open);
