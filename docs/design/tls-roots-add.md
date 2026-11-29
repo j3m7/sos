@@ -39,8 +39,9 @@ For servers whose chain names a URL for its issuer (most do), `<root-url>` isn't
   `yes`, and stores the hash in the config (`certs_hash`). TLS uses the file only while its hash
   matches. Approving and forgetting need `sh->io->admin` (the console).
 - **Writes to `/certs`** are console-only through `files_write_allowed()` and
-  `path_is_protected()`, except that **#299** (open) lets a backslash `..` reach `/certs` on exFAT
-  cards from SSH. That gives no trust (the hash must still match) but can break the file.
+  `path_is_protected()`. #299, a backslash `..` that reached `/certs` on exFAT cards from SSH, was
+  open when this note was written and is fixed by #312. Even then it gave no trust (the hash must
+  still match); it could only break the file.
 - **Failure reporting:** `verify_cb` in [src/tls/tls.c](../../src/tls/tls.c) records the issuer
   of the highest certificate that has no trusted signer (`tls_stats_t.untrusted_issuer`); `fetch`
   prints it. The certificates themselves aren't kept.
@@ -250,7 +251,7 @@ trust that root is your decision.
 - **#299 doesn't change this.** `add` writes a fixed path (`CERTSTORE_FILE`), not a
   user-supplied one, so it doesn't go through `path_resolve()`. And trust never depended on the
   write protection: an SSH user who rewrites the file through #299 only makes it "changed"
-  (built-in roots only), as today. Fixing #299 is still needed so that SSH can't break the file.
+  (built-in roots only), as today. #312 has since fixed #299, so SSH can't break the file either.
 - **`add` is console-only**, like `approve`. A script, Lua or SSH can't run it.
 
 ### 5.4 Limits and timeouts
