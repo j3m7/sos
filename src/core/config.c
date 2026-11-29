@@ -40,6 +40,7 @@ _Static_assert(HEADER_LEN + CONFIG_RAW_LENGTH + SEALER_OVERHEAD <= CONFIG_SLOT_S
 // A schema 11 record fits too: tests/test_config.c checks config_tlv_worst_case() against
 // PAYLOAD_MAX, and config_save() refuses one that wouldn't.
 #define PAYLOAD_MAX (CONFIG_SLOT_SIZE - HEADER_LEN - SEALER_OVERHEAD)
+_Static_assert(CONFIG_TLV_WORST_CASE <= PAYLOAD_MAX, "the longest schema 11 payload fits, sealed");
 
 // The first schema written as format 3, and the payload a schema has (0: none in format 3).
 #define SCHEMA_FIRST_F3 10
@@ -215,14 +216,6 @@ static unsigned repair_values(sos_config_t *c) {
         memset(c->wifi_country, 0, sizeof(c->wifi_country));
         r = CONFIG_REPAIRED_FIELDS;
     }
-    if (c->console_iterations != 0 && (c->console_iterations < CONFIG_CONSOLE_ITERATIONS_MIN ||
-                                       c->console_iterations > CONFIG_CONSOLE_ITERATIONS_MAX)) {
-        // The verifier is three fields that only make sense together.
-        c->console_iterations = 0;
-        memset(c->console_salt, 0, sizeof(c->console_salt));
-        memset(c->console_verifier, 0, sizeof(c->console_verifier));
-        r = CONFIG_REPAIRED_FIELDS;
-    }
     if (c->console_password[0] && config_check_console_password(c->console_password)) {
         memset(c->console_password, 0, sizeof(c->console_password));
         r = CONFIG_REPAIRED_FIELDS;
@@ -260,6 +253,27 @@ static unsigned repair_values(sos_config_t *c) {
     for (unsigned i = kept; i < CONFIG_WIFI_EXTRA; i++)
         memset(&c->wifi_extra[i], 0, sizeof(c->wifi_extra[i]));
     return r;
+}
+
+static bool bytes_zero(const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (p[i])
+            return false;
+    return true;
+}
+
+// The console password's verifier is three fields that only make sense together: none of them
+// (no password), or iterations in range with a salt and a verifier. Anything else isn't
+// repaired field by field: dropping the iterations alone would unlock the console, dropping
+// the salt or the verifier alone would lock it for good. The record is refused instead
+// (design §4.1).
+static bool verifier_consistent(const sos_config_t *c) {
+    bool salt = !bytes_zero(c->console_salt, sizeof(c->console_salt));
+    bool verifier = !bytes_zero(c->console_verifier, sizeof(c->console_verifier));
+    if (c->console_iterations == 0)
+        return !salt && !verifier;
+    return salt && verifier && c->console_iterations >= CONFIG_CONSOLE_ITERATIONS_MIN &&
+           c->console_iterations <= CONFIG_CONSOLE_ITERATIONS_MAX;
 }
 
 // Open a sealed record's payload into io: true if it opens (plaintext payload_len -
@@ -356,13 +370,23 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
     int rc = config_tlv_decode(payload, len, sealed, tmp, &r);
     if (sealed)
         config_wipe(io, sizeof(io));
+    if (rc == CONFIG_TLV_OK && !verifier_consistent(tmp))
+        rc = CONFIG_TLV_BAD;
+    if (rc == CONFIG_TLV_OK)
+        r |= repair_values(tmp);
+    // A newer firmware's record this firmware can't take exactly as it is (its lists grew, a
+    // field grew or holds a value only the newer firmware allows, its fields don't fit in
+    // carry[]) is kept and not used: loading it repaired would write the change back under the
+    // newer schema, and calling it invalid would let a save overwrite it and roll back to the
+    // older slot (Reviewer, #366).
+    if (newer && (rc != CONFIG_TLV_OK || r)) {
+        config_wipe(tmp, sizeof(*tmp));
+        return CONFIG_SLOT_NEWER;
+    }
     if (rc != CONFIG_TLV_OK) {
         config_wipe(tmp, sizeof(*tmp));
-        // Newer firmware's fields that don't fit in carry[]: this firmware can't write them
-        // back, so it doesn't use the record (and so never writes over it).
-        return rc == CONFIG_TLV_NO_ROOM && newer ? CONFIG_SLOT_NEWER : CONFIG_SLOT_INVALID;
+        return CONFIG_SLOT_INVALID;
     }
-    r |= repair_values(tmp);
     if (newer) {
         tmp->carry_schema = h.schema;
         tmp->carry_min_schema = h.min_schema;
@@ -648,7 +672,7 @@ bool config_scrub_plain(const config_store_t *store) {
 bool config_save(const config_store_t *store, const sos_config_t *cfg) {
     // Contents out of bounds are refused before anything is written: a record would load them
     // as defaults (design D6), so the previous configuration stays instead.
-    if (!config_contents_valid(cfg, CONFIG_RAW_LENGTH))
+    if (!config_contents_valid(cfg, CONFIG_RAW_LENGTH) || !verifier_consistent(cfg))
         return false;
     slots_t s;
     scan(store, &s);

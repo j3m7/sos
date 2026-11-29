@@ -2440,13 +2440,13 @@ TEST(tlv_table_rules) {
         CHECK(!((f->tag & CONFIG_TAG_SECRET) && (f->tag & CONFIG_TAG_PROVISION)));
         for (size_t j = 0; j < i; j++)
             CHECK(CONFIG_TAG_ID(config_tlv_fields[j].tag) != CONFIG_TAG_ID(f->tag));
-        if (f->kind == CONFIG_TLV_BYTES) {
+        // Every bytes field says whether it holds key material; a field of any kind that does
+        // (a future string secret such as a mail password, design §4) may only be sealed.
+        if (f->kind == CONFIG_TLV_BYTES)
             CHECK(f->key_material == CONFIG_TLV_KM_NO || f->key_material == CONFIG_TLV_KM_YES);
-            if (f->key_material == CONFIG_TLV_KM_YES)
-                CHECK(f->tag & CONFIG_TAG_SECRET);
-        } else {
-            CHECK_EQ(f->key_material, 0);
-        }
+        CHECK(f->key_material <= CONFIG_TLV_KM_YES);
+        if (f->key_material == CONFIG_TLV_KM_YES)
+            CHECK(f->tag & CONFIG_TAG_SECRET);
         CHECK(f->offset + f->size <= offsetof(sos_config_t, carry_schema));
     }
     // The fields the plain/sealed rules name (config.h) carry the right flags.
@@ -2468,22 +2468,24 @@ TEST(tlv_table_rules) {
     }
     // Every byte of the configuration belongs to a field in the table (padding aside): a new
     // field without an entry would be silently dropped by every save.
-    static uint8_t covered[2292];
+    // (key_count is the keys' count, not a field of its own; the padding the compiler adds
+    // between fields is the only other gap allowed: none today.)
+    static uint8_t covered[offsetof(sos_config_t, carry_schema)];
     memset(covered, 0, sizeof(covered));
     for (size_t i = 0; i < config_tlv_field_count; i++)
         memset(covered + config_tlv_fields[i].offset, 1, config_tlv_fields[i].size);
-    static const size_t padding[] = { offsetof(sos_config_t, keys) - 1 };  // after key_count
+    covered[offsetof(sos_config_t, key_count)] = 1;
     unsigned uncovered = 0;
     for (size_t i = 0; i < sizeof(covered); i++)
-        if (!covered[i] && i != offsetof(sos_config_t, key_count))
+        if (!covered[i])
             uncovered++;
-    (void)padding;
     CHECK_EQ(uncovered, 0);
 }
 
 // The longest payload fits a slot, sealed, with the header.
 TEST(tlv_worst_case_fits) {
     CHECK(config_tlv_worst_case() <= CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD);
+    CHECK_EQ(config_tlv_worst_case(), CONFIG_TLV_WORST_CASE);  // the compile-time check's sum
 }
 
 // A configuration with every field at its longest and every list full.
@@ -2825,6 +2827,106 @@ TEST(tlv_carry_overflow) {
     CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_INVALID);
 }
 
+// A newer firmware's record this firmware can't take exactly as it is (Reviewer, #366): more
+// keys than it has room for, a known string longer than its field, a value outside its range.
+// Each is kept (NEWER, never written over), not repaired or called invalid. The same flaw in a
+// record of this firmware's own schema makes it invalid.
+TEST(tlv_newer_record_not_taken_exactly_is_kept) {
+    static tlv_buf_t t;
+    uint8_t key[] = { 1, 7 };
+    char longhost[CONFIG_HOSTNAME_MAX + 9];
+    memset(longhost, 'h', sizeof(longhost) - 1);
+    longhost[sizeof(longhost) - 1] = 0;
+    uint8_t glitch = 12;
+    for (int c = 0; c < 3; c++) {
+        tlv_base(&t);
+        if (c == 0)
+            for (unsigned i = 0; i <= CONFIG_MAX_KEYS; i++)
+                tlv_add(&t, 5, key, sizeof(key));
+        if (c == 1) {
+            t.n = 0;
+            tlv_str(&t, 1, "HomeNet");
+            tlv_str(&t, 3, longhost);
+            tlv_str(&t, 4, "admin");
+        }
+        if (c == 2)
+            tlv_add(&t, 17, &glitch, 1);
+        blank_flash();
+        sos_config_t a, b;
+        sample(&a, "older");
+        CHECK(config_save(&store, &a));             // slot 0, seq 1: an older record
+        put_tlv(&store, 1, t.b, t.n, 13, 11, 2);    // slot 1: the newer firmware's
+        static uint8_t newer[CONFIG_SLOT_SIZE];
+        memcpy(newer, flash.slot[1], sizeof(newer));
+        CHECK_EQ(kind_of(&store, 1), CONFIG_SLOT_NEWER);
+        CHECK(config_load(&store, &b, NULL));       // the older one, as after a downgrade
+        CHECK(!strcmp(b.wifi_ssid, "older"));
+        CHECK(config_save(&store, &b));             // in place: the newer one stays
+        CHECK_MEM(flash.slot[1], newer, sizeof(newer));
+        put_tlv(&store, 1, t.b, t.n, 11, 11, 3);    // the same in this firmware's schema
+        CHECK_EQ(kind_of(&store, 1), c == 0 ? CONFIG_SLOT_INVALID : CONFIG_SLOT_PLAIN);
+    }
+}
+
+// The console verifier's three fields come together or not at all: a record where they don't
+// agree is refused (kept, if it is a newer firmware's), never repaired into an unlocked or a
+// locked-out console. A save of such a configuration is refused too.
+TEST(tlv_verifier_fields_come_together) {
+    static tlv_buf_t t;
+    uint8_t salt[16], verifier[32];
+    memset(salt, 0xa1, sizeof(salt));
+    memset(verifier, 0xb2, sizeof(verifier));
+    static const uint8_t it_ok[4] = { 0xa0, 0x0f, 0, 0 }, it_low[4] = { 10, 0, 0, 0 };
+    sos_config_t c;
+    bool loaded;
+    sealed_start();
+    // All three: a password is set.
+    tlv_base(&t);
+    tlv_add(&t, 13 | CONFIG_TAG_SECRET, it_ok, 4);
+    tlv_add(&t, 14 | CONFIG_TAG_SECRET, salt, sizeof(salt));
+    tlv_add(&t, 15 | CONFIG_TAG_SECRET, verifier, sizeof(verifier));
+    load_tlv(&sealed_store, &t, &c, &loaded);
+    CHECK(loaded);
+    CHECK_EQ(c.console_iterations, 4000);
+    // Each incomplete or out-of-range combination: refused.
+    static const struct { bool it, salt, ver; const uint8_t *iv; } bad[] = {
+        {false, true, true, NULL},          // no iterations: would unlock
+        {true, false, true, it_ok},         // no salt: would lock out
+        {true, true, false, it_ok},         // no verifier
+        {true, false, false, it_ok},        // iterations alone
+        {false, true, false, NULL},         // a salt alone
+        {true, true, true, it_low},         // iterations out of range
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        tlv_base(&t);
+        if (bad[i].it)
+            tlv_add(&t, 13 | CONFIG_TAG_SECRET, bad[i].iv, 4);
+        if (bad[i].salt)
+            tlv_add(&t, 14 | CONFIG_TAG_SECRET, salt, sizeof(salt));
+        if (bad[i].ver)
+            tlv_add(&t, 15 | CONFIG_TAG_SECRET, verifier, sizeof(verifier));
+        load_tlv(&sealed_store, &t, &c, &loaded);
+        CHECK(!loaded);
+        CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_INVALID);
+        put_tlv(&sealed_store, 0, t.b, t.n, 13, 11, 1);
+        CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_NEWER);
+    }
+    // A salt of the wrong size is dropped by the decoder: then the three don't agree either.
+    tlv_base(&t);
+    tlv_add(&t, 13 | CONFIG_TAG_SECRET, it_ok, 4);
+    tlv_add(&t, 14 | CONFIG_TAG_SECRET, salt, 8);
+    tlv_add(&t, 15 | CONFIG_TAG_SECRET, verifier, sizeof(verifier));
+    load_tlv(&sealed_store, &t, &c, &loaded);
+    CHECK(!loaded);
+    // And a save of a configuration whose three don't agree writes nothing.
+    sos_config_t a;
+    sample(&a, "x");
+    a.console_iterations = 4000;                    // no salt, no verifier
+    int writes = flash.writes;
+    CHECK(!config_save(&sealed_store, &a));
+    CHECK_EQ(flash.writes, writes);
+}
+
 // Stage 1's records (format 3, schema 10, the raw struct) load, need saving again, and are
 // then written as schema 11 with min_schema 11.
 TEST(schema10_record_upgrades) {
@@ -3088,6 +3190,8 @@ TEST_MAIN(
     RUN(tlv_fields_of_the_wrong_kind_are_dropped);
     RUN(tlv_unknown_fields_are_carried);
     RUN(tlv_carry_overflow);
+    RUN(tlv_newer_record_not_taken_exactly_is_kept);
+    RUN(tlv_verifier_fields_come_together);
     RUN(schema10_record_upgrades);
     RUN(save_refuses_out_of_range_contents);
     RUN(golden_plain_records_load);

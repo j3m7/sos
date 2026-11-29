@@ -76,8 +76,19 @@ int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c
 size_t config_tlv_encode(const sos_config_t *c, bool sealed, uint8_t *out, size_t cap);
 
 // The longest payload config_tlv_encode() can produce: every list full, every string at its
-// longest, carry[] full.
+// longest, carry[] full. config_tlv_worst_case() computes it from the table; the macro is the
+// same sum written out, for a compile-time check (config.c), and a host test keeps the two
+// equal.
 size_t config_tlv_worst_case(void);
+#define CONFIG_TLV_WORST_CASE                                                                   \
+    ((4 + CONFIG_SSID_MAX) + (4 + CONFIG_PASSWORD_MAX) + (4 + CONFIG_HOSTNAME_MAX) +           \
+     (4 + CONFIG_USER_MAX) +                                                                    \
+     CONFIG_MAX_KEYS * (4 + 1 + CONFIG_KEY_BLOB_MAX + CONFIG_KEY_COMMENT_MAX) +                 \
+     (4 + 2) + (4 + CONFIG_NTP_SERVER_MAX) + (4 + CONFIG_CERTS_HASH_LEN) + (4 + 1) + (4 + 1) +  \
+     (4 + 3) + (4 + CONFIG_OWNER_SECRET_LEN) + (4 + 4) + (4 + CONFIG_CONSOLE_SALT_LEN) +        \
+     (4 + CONFIG_CONSOLE_VERIFIER_LEN) + (4 + CONFIG_CONSOLE_PW_MAX) + (4 + 1) + (4 + 2) +      \
+     CONFIG_WIFI_EXTRA * (4 + 1 + CONFIG_SSID_MAX + CONFIG_PASSWORD_MAX) + (4 + 2) + (4 + 2) +  \
+     (4 + CONFIG_TZ_NAME_MAX) + (4 + CONFIG_TZ_RULE_MAX) + CONFIG_CARRY_MAX)
 
 // CRC-32 (IEEE 802.3, as zlib) continued over len more bytes.
 uint32_t config_crc_update(uint32_t crc, const void *data, size_t len);
