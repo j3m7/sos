@@ -7,8 +7,8 @@ last ones change or erase things and are marked.
 - **This is a review, not a test gate.** If what you see differs from "You should see", write
   it in the [notes](#notes) at the end (section and step number, what you saw) and go on. Stop
   only where a step says **Stop**.
-- Board: dev-1 (serial `F94525FD61D9A1CC`), on a main image at or after `6a99ef1` (#284), with an SD
-  card in. Another board works too: change the serial below.
+- Board: dev-1 (serial `F94525FD61D9A1CC`), on a main image at or after the commit in
+  `tools/board/min-image`, with an SD card in. Another board works too: change the serial below.
 - What each feature does in detail is in its manual page (`man <command>` on the board, or
   [man/](../man/)) and the guides listed in the [README](../README.md#documentation). Where a
   step says "as `man x` says", that page is the reference.
@@ -17,12 +17,14 @@ last ones change or erase things and are marked.
 
 ## Before you start
 
-- [ ] Ask the Reviewer session for a dev-1 slot of about three hours, so it can fit the queue
-  (other PRs' board runs, the #275 drift reading) around it, and check nothing else is using
-  the board.
-- [ ] The board runs current main: `version` on its console names a commit at or after
-  `6a99ef1`. If not, flash main in your slot first (while a drift measurement runs on dev-1,
-  only images with #284 may go on it).
+- [ ] Take dev-1's slot for about three hours:
+  `tools/board/lock.sh take --who "<your name>" --expect 3h --wait`. It waits for the sessions
+  ahead of you; when it returns, the board is yours. **Stop** if it fails: the Reviewer
+  session sorts out contention.
+- [ ] The board runs current main: `version` on its console names a commit at or after the one
+  in `tools/board/min-image`. If not, flash main in your slot first, with
+  `SOS_BOARD_WHO="<your name>"` set (`tools/flash.sh` refuses an older image or a slot that
+  isn't yours).
 - [ ] You know the console password, and your SSH key is one the board trusts.
 - [ ] You have `sftp`, `ssh` and `picocom` on this machine, and a terminal at least 80x24.
 
@@ -77,6 +79,25 @@ want to see it).
    You should see: the page names.
 6. `help`
    You should see: the commands this channel may use. Compare with `help` over SSH in section 5.
+7. Type `echo one two three` (no Enter), press Ctrl-A, Alt-F twice, then type `X`.
+   You should see: the cursor goes to the start, then to the end of `echo`, then of `one`, and
+   the line reads `echo oneX two three`.
+8. Press Ctrl-K, then Ctrl-Y, then Enter.
+   You should see: ` two three` deleted, put back, and `oneX two three` printed.
+9. Type `cat /review/a/b.txt`, press Ctrl-W, then Ctrl-U.
+   You should see: Ctrl-W deletes the whole path (it stops only at spaces), leaving `cat `;
+   Ctrl-U clears the rest.
+10. Type `echo ` and then about 100 more characters (or paste them), so the line runs past the
+   terminal's width. Press Left until the cursor crosses back onto the first row, then Home,
+   then End, then Enter.
+   You should see: the line wraps onto a second row; the cursor moves up and down across the
+   row boundary; Enter prints the whole text. On the console the first long line makes the shell
+   ask the terminal its width once; nothing of that shows. (After resizing the console's window,
+   long lines can show wrongly until the next session; the line itself stays right.)
+11. **[ssh]** `ssh -T $B` and type `version`, Left, Enter.
+   You should see: `version`'s output: without a terminal the editing keys do nothing (the
+   line takes only typing, Backspace and Tab), so Left didn't move into the word. Exit with
+   `logout`.
 
 ## 3. System information
 
@@ -288,6 +309,11 @@ Keep one SSH session open beside the console.
    You should see: lines added while you read; q stops the ping.
 12. `more /var/log/daemon.log`
    You should see: the file a screen at a time, whatever its size.
+13. `ls /review/nosuch | sha256sum`, then `ls /review/nosuch | wc`
+   You should see: `ls: /review/nosuch: no such file` on the terminal and nothing else (`ls`
+   refused at its start, so `sha256sum` is stopped quietly: no hash, no message); then the
+   same `ls` line and counts of `0 0 0`: the error never goes down the pipe. (A command that
+   fails partway is different: section 12 step 27.)
 
 ## 10. Editor
 
@@ -401,6 +427,25 @@ Keep one SSH session open beside the console.
 24. `tar c /review/p | gzip > /review/p.tgz`, `tar tf /review/p.tgz | wc`, and `tar c /review/p`
    You should see: a listing as long as the tree; the last refused (`an archive is not written
    to the terminal`).
+25. `tar cv /review/p | gzip > /review/v.tgz`, then `tar tf /review/v.tgz | wc`
+   You should see: each name on the terminal as it is added (with the archive going down the
+   pipe, `v` sends the names to the terminal, not into the archive); then as many lines as
+   there were names.
+26. `cd /review`, then `cat SUMS | sha256sum -c --ignore-missing`
+   You should see: `r.bin: OK` and the counts, as step 3 gave: the list came from the pipe, and
+   its names are taken relative to the working directory.
+27. `fetch https://nosuch.invalid/SUMS - | sha256sum -c`
+   You should see: fetch's error, then `sha256sum: -: input failed: the list is incomplete`: a
+   list cut short never reads as verified. (With a list on a server the board trusts,
+   `fetch <url> - | sha256sum -c` checks the files it names in the working directory.)
+28. `cat /review/r.bin | tee /review/t.bin | more`, then `q` at once.
+   You should see: the pager closes, `writing the rest into the file; Ctrl-C stops`, and the
+   prompt once the copy is done (a few seconds). `sha256sum /review/r.bin /review/t.bin` gives
+   two equal hashes: `q` stopped the reading, not the file.
+29. The same line again, `q`, then Ctrl-C while it is still writing.
+   You should see: `/review/t.bin: incomplete, <n> bytes written (the line was stopped)`, and
+   `ls /review` shows `t.bin` shorter than `r.bin`. (If the copy finished before your
+   Ctrl-C, there is no note: try again quicker, or with a bigger file.)
 
 ## 13. Time
 
@@ -501,6 +546,20 @@ Keep one SSH session open beside the console.
 13. **[console]** `tls roots add example.com:99999`
    You should see: refused: not a host name with an optional :port. Then `tls roots add
    www.python.org`, and Ctrl-C while it's connecting: `stopped; nothing added`.
+14. **[console]** `tls roots add imap.gmail.com:993`
+   You should see one of two things:
+   - `imap.gmail.com already verifies with the roots this board trusts` (a session working on
+     mail has added GTS Root R4): nothing added; skip to step 15.
+   - the certificates sent, the proof, and GlobalSign Root CA offered, then `Also: GTS Root R4,
+     the highest certificate imap.gmail.com sent, is a root of its own (SHA-256 ...), sent as
+     issued by GlobalSign Root CA. To trust GTS Root R4 instead, answer no and run`, with the
+     command `tls roots add imap.gmail.com:993 http://...` on the next line. Answer `no`.
+     You should see: `not added`.
+15. Only if step 14 offered the command: run `tls roots add imap.gmail.com:993
+   http://i.pki.goog/r4.crt`.
+   You should see: `fetching the certificate at http://i.pki.goog/r4.crt`, then `got GTS Root
+   R4, a root: it issues WE2 (certificate 2 sent); the certificate(s) above that are left out`,
+   the check that imap.gmail.com verifies with it, and the question. Answer `no`: `not added`.
 
 Not covered: answering `yes` to `tls roots add`, and approving a bundle with `tls roots
 approve`. Both change the saved configuration; follow [docs/tls.md](tls.md#trusted-root-certificates)
@@ -553,7 +612,17 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: stopped from another shell; nothing running, and its end in the log.
 15. `lua -e 'while true do end'`, then Ctrl-C.
    You should see: the script stops; the console stayed responsive meanwhile.
-16. `ls /autorun.lua`
+16. `echo 'local n = 0 for l in sos.stdin.lines() do n = n + 1 end print(n)' > /review/n.lua`,
+   then `dmesg | lua /review/n.lua` and `dmesg | wc`
+   You should see: the script prints the same number of lines as `wc` counts (give or take a
+   log line written between the two).
+17. `lua -e 'print(sos.stdin.read())'`, then `dmesg | lua`
+   You should see: `nil` (no pipe, nothing to read); then `lua: the prompt doesn't read a
+   pipe; use lua <file> or lua -e <code>`.
+18. `fetch https://nosuch.invalid/ - | lua -e 'print(sos.stdin.read())'`
+   You should see: fetch's error, then `nil` and `input failed`, tab-separated (the command
+   before failed partway).
+19. `ls /autorun.lua`
    You should see: whether dev-1 has an autorun script. Don't add one without telling the
    Reviewer: it runs at every boot.
 
@@ -629,6 +698,8 @@ Each command here only reads.
 | 3 | `rootsecret` | `in OTP`, with whether its page is locked for this boot |
 | 4 | `bootkey` | the firmware's key hash, the boot key slots, secure boot on, and `MATCH` |
 | 5 | `glitch` | armed at sensitivity 3, the number of detector resets since power-on, and the last one's details if any |
+| 6 | `health \| grep config` | `config` `PASS`, with `rev <n> sealed, in use (A)` (or `(B)`), then `B rev <m> sealed` or `B empty` for the other slot. A `WARN` or `FAIL` names what the other slot holds |
+| 7 | `health state-dump \| grep config` (images built with `SOS_TEST_COMMANDS` only; skip otherwise) | one `config slot A:` and one `config slot B:` line, each with its kind (`sealed`, `empty`, ...), then `format 3 sealed`, `length`, `seq`, `schema <s>/<min>` (the schema it follows and the oldest one that may read it: `12/11` on main at the time of writing), the `writer` (the commit that saved it) and `saved` (UTC seconds); then `config in use: slot A` or `slot B`, the one with the higher `seq` |
 
 If `glitch` shows a detector reset you didn't cause, note it: issue #100 tracks them.
 
@@ -768,7 +839,7 @@ at a time, and tell the Reviewer before you start this section.
   if you made it.
 - [ ] The board is on the full main image (section 20 step 19 if you did section 20) and logged
   out (`logout` on the console).
-- [ ] Tell the Reviewer the slot is free.
+- [ ] Release the slot: `tools/board/lock.sh release --who "<your name>"`.
 
 ## Notes
 

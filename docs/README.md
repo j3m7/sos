@@ -8,8 +8,11 @@ datasheets and manuals.
 For development environment options (dependencies outside the repository, developing in a VM,
 SWD debugging), see [development.md](development.md).
 
-Design notes for work that is decided but not yet built live in [design/](design/)
-(e.g. [shell-pipes.md](design/shell-pipes.md), #182; [health.md](design/health.md), #233).
+Design notes live in [design/](design/): one per feature, written before it is built and kept
+afterwards for the reasoning (e.g. [shell-pipes.md](design/shell-pipes.md), #182;
+[health.md](design/health.md), #233). Most say at the top what is built, with the pull
+requests, and what is still open; where a built feature and its note differ in detail, the code
+is the reference.
 
 Datasheets and manuals for the SOS hardware (Raspberry Pi Pico 2 W + Adafruit PiCowbell Adalogger).
 Downloaded 2026-11-23.

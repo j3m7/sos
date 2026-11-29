@@ -115,29 +115,72 @@ holds now and its peak; `mem` lists them. Notes:
   SDK, the SD card and Wi-Fi drivers) plus malloc's bookkeeping per block.
 - **New code** should allocate through a tag, adding one to `heap_tag_t` if none fits.
 
+## Crypto heap (`cryptoheap.c`)
+
+Every allocation wolfSSL, wolfCrypt and wolfSSH make goes through counting allocators
+(`wolfSSL_SetAllocators()`), under `HEAP_NET`. Not only TLS's: sealing, the boot known-answer
+tests, `sos.hash` and making the host key use them too, so `cryptoheap_init()` runs in every
+build, in `main()` before `wolfCrypt_Init()` (moved out of `tls.c`, #286,
+[docs/design/build-features.md](../../docs/design/build-features.md) §4.2).
+`cryptoheap_in_use()` is what the libraries hold now, kept apart from `HEAP_NET`'s counter,
+which also counts SOS's own SSH, TLS and certificate blocks. One watcher
+(`cryptoheap_watch()`) is told the total after each allocation: `tls.c` keeps each
+connection's peak with it.
+
 ## Configuration
 
 Two layers:
 
-- **`config.c`, the record format (pure C, host tested).** `sos_config_t` holds the Wi-Fi
-  network, hostname, up to 8 trusted keys, the NTS settings and the approved
-  root-certificate hash. It also has the checks and parsers for each field, such as
+- **`config.c`, the record format (pure C, host tested).** `sos_config_t` holds the
+  settings: up to 5 Wi-Fi networks (`wifi[0]` first), hostname, up to 8 trusted keys, the NTS
+  settings, the approved root-certificate hash, the console password's verifier, the time zone,
+  the calibrations, and so on. It also has the checks and parsers for each field, such as
   `config_key_parse()` for an `authorized_keys` line.
   - **A/B slots:** a record goes into one of two flash slots, with a sequence number and a CRC.
     Each save goes to the slot that doesn't hold the current record, so a power cut mid-save
     leaves the previous version.
-  - **Append-only format:** new fields only go at the end, and the stored length says which
-    version wrote the record. `record_lengths` lists every released size (1540, 1606, 1638,
-    ... 2184, 2188 with the log rotation settings, and 2292 with the time zone).
-    A record from older firmware loads with the newer fields at their defaults; firmware that
-    doesn't know a record's length ignores it. `_Static_assert`s pin the offsets of released
-    fields.
-  - **Sealed or plain:** the header's version says which. Version 2 is sealed: after the same
-    16-byte header come a nonce, the ciphertext and a tag, with the header (magic, version,
-    length, sequence number) as associated data, so a sealed payload can't be put under another
-    sequence number. Version 1 is plain, as older firmware and the provisioning tool write it.
-    `config.c` seals through `sealer_t` (`sealer.h`) and has no cryptography in it: the device
-    plugs in AES-256-GCM (`seal.c`), the tests a fake, the provisioning tool nothing.
+  - **Format 3** (`config.c`; design in [docs/design/config-format.md](../../docs/design/config-format.md),
+    #351): a 36-byte header (`record_header_t`: magic `SOSC`, format 3, flags (`FLAG_SEALED`),
+    sequence number, `schema`, `min_schema`, payload length, `writer` (8 characters of the
+    saving firmware's commit), `saved_at` (UTC seconds, 0 without a clock), CRC), then the
+    payload. The header up to the CRC is the associated data of a sealed payload, so a payload
+    can't be moved under another sequence number or schema. Every format keeps its number at
+    offset 4 (`CONFIG_FORMAT_OFFSET`), which is how a reader tells format 3 from the legacy
+    formats 1 (plain) and 2 (sealed). `_Static_assert`s pin the header's layout.
+  - **Schemas:** `schema` says what the fields mean, `min_schema` the oldest schema a reader
+    must understand to use the record. This firmware writes `CONFIG_SCHEMA` (12) with
+    `CONFIG_SCHEMA_MIN_WRITE` (11). Schema 11 on, the payload is a list of
+    `tag | length | value` fields (`config_tlv.c`, table `config_tlv_fields[]`; the tag numbers
+    are part of the format and written down in the design note's §4.1). A tag's top bits say where it may be stored: `CONFIG_TAG_SECRET`
+    only sealed, `CONFIG_TAG_PROVISION` only plain; a field of the wrong kind is dropped on
+    load and never written. In a field record a value out of bounds loads as its default
+    (`CONFIG_REPAIRED_FIELDS`) and the rest as stored.
+  - **Older schemas** load through `migrate()`, one `case N:` per step from schema N to N + 1,
+    and `settings.c` saves the record again at boot when `config_needs_upgrade()` says so,
+    leaving the old record in the other slot (a plain one is erased once the configuration is
+    stored sealed). Until stage 5 of #351 the raw records are read
+    too: schema 10 (the struct's bytes, frozen as `config_raw_t` in `config_priv.h`) and the
+    legacy formats 1 and 2 (`config_legacy.c`), which load as schema 10
+    (`CONFIG_SCHEMA_LEGACY`). In those any bad field makes the whole record unreadable. Stage 5
+    removes `config_legacy.c`, `config_raw_t` and its helpers, and `migrate()`'s case 10.
+  - **Newer schemas, and the downgrade guard:** a record whose `schema` is above
+    `CONFIG_SCHEMA` loads if its `min_schema` is at most `CONFIG_SCHEMA`; the fields this
+    firmware has no entry for are kept in `sos_config_t.carry` and written back with every
+    save. Otherwise (a higher `min_schema`, an unknown flag, a value this firmware would
+    have to repair, a field list it can't hold, such as more keys or networks than it has room
+    for, or unknown fields that don't fit in `carry[]`, 1 KB) the slot is `CONFIG_SLOT_NEWER`: not loaded, and never written over except
+    by `config_erase()` (`config reset`). A save goes to the other slot, even over the record in
+    use there, and with both slots newer it is refused (`config_newer_present()` says why).
+    The upgrade save at boot is skipped when the other slot is newer, since it would replace
+    the only copy older images can read. Test builds with `-DSOS_TEST_CONFIG_SCHEMA_BUMP=ON`
+    write schema 13 (min 13), to put a board in this state without an older image (#372).
+  - **Sealed or plain:** the header's `FLAG_SEALED`. A sealed payload is a nonce, the
+    ciphertext and a tag. `config.c` seals through `sealer_t` (`sealer.h`) and has no
+    cryptography in it: the device plugs in AES-256-GCM (`seal.c`), the tests a fake, the
+    provisioning tool nothing (it writes plain records).
+  - **`config_priv.h`** is what `config.c`, `config_tlv.c` and `config_legacy.c` share
+    (magic, format numbers, the raw layout until stage 5, the field table's types); other code
+    uses `config.h`.
   - **A plain record on a board that seals** loads, and the next save (which `settings.c` does
     at once) stores it sealed and erases the slot that held it, checking that it reads blank.
     If power is lost in between, the next boot does it again.
@@ -146,25 +189,36 @@ Two layers:
     firmware after a downgrade (which numbers from 1 again) or by provisioning, so it's the
     configuration the user set last. The sealed save that follows is numbered above both.
     `config_scrub_plain()` erases only what has a plain record's header and doesn't load
-    (damaged), next to the sealed configuration.
-  - **What each slot holds** (`config_slot_info()`, for the `config` health check): its kind
-    (empty, junk, bad header, bad CRC, refused plain, doesn't open, out of bounds, plain,
-    sealed) and sequence number, never its contents; `config_in_use()` picks the slot loading
-    takes by the same rule. `slot_read()`, which loading uses, is a mapping of it.
-  - **A secured board** (`refuse_plain`, not set anywhere yet) doesn't see plain records at
-    all: they take no part in choosing the newest record, so a planted one can't hide the sealed
+    (damaged), next to the sealed configuration; a plain record from newer firmware
+    (`CONFIG_SLOT_NEWER`) is left alone, by it and by the erase after sealing. It recognises an
+    old format 1 plain header too, which may hold a password (after stage 5 as well).
+  - **What each slot holds** (`config_slot_info()`, for the `config` health check and
+    `health state-dump`): its kind (empty, junk, bad header, bad CRC, refused plain, doesn't
+    open, out of bounds, plain, sealed, newer firmware), and from the header the format,
+    sealed, length, schema and min_schema, writer, saved_at and sequence number, never its
+    contents. Loading and slot info both go through `slot_inspect()`; `stored_kind()` maps a
+    kind to `CONFIG_STORED_*`, and `config_in_use()` picks the slot loading takes by the same
+    rule.
+  - **A console-only board** (`refuse_plain`, set by `settings_init()` from `consoleonly.c`)
+    doesn't see plain records at all: they take no part in choosing the newest record, so a planted one can't hide the sealed
     configuration.
-  - **The owner secret** (`owner_secret`, the last field) ties the board's encrypted SD cards
-    to this configuration (`files/cardkey.h`). It exists only in sealed records: `config.c`
-    zeroes it when it loads a plain record and never writes it in one, so a configuration that
-    arrives plain (provisioning, older firmware) can't carry or plant one. `settings.c` makes a
-    new one whenever it saves a configuration that has none. `config reset` destroys it.
+  - **The owner secret** (`owner_secret`) ties the board's encrypted SD cards to this
+    configuration (`files/cardkey.h`). It exists only in sealed records: its tag is
+    `CONFIG_TAG_SECRET`, so decoding drops it from a plain record and the encoder never writes
+    it in one (for the raw formats, until stage 5, `config.c` zeroes it on loading a plain
+    record), so a configuration that
+    arrives plain (provisioning, older firmware) can't carry or plant one. `settings.c` saves
+    through `config_save_new_owner()`, which makes one when the configuration has none and keeps
+    it only once the record holding it is stored (#394): `cfg` never holds an owner secret that
+    isn't saved. `config reset` destroys it.
   - **The console password** is stored as a verifier (`console_iterations`, `console_salt`,
     `console_verifier`; `pwverify.c`, pure C over wolfCrypt, host tested): PBKDF2-HMAC-SHA256
     of the password, then HMAC-SHA256 under `KEYPROV_CONSOLE_PASSWORD`. Like the owner secret
     it exists only in sealed records. The other way round, `console_password` exists only in a
     plain record: the provisioning tool puts the password to set there, `settings.c` turns it
-    into the verifier before sealing, and it's never written sealed.
+    into the verifier before sealing, and it's never written sealed (its tag is
+    `CONFIG_TAG_PROVISION`). In a field record the three verifier fields go together: if they
+    don't match, the record is refused.
   - **A sealed record that doesn't open** (another root secret, or changed) counts as no
     record. It isn't erased automatically; the log says it's there
     (`config_sealed_unopened()`). Later saves take its slot in their turn.
@@ -174,8 +228,8 @@ Two layers:
   then call `settings_save()`.
   - **Where it lives:** the two slots are the flash sectors just below the SSH host key:
     `… firmware … | root secret | slot A | slot B | key sector |` (end of flash).
-  - **Nothing saved** (a new board, after `config reset`, or records this firmware can't
-    read): the configuration is `config_defaults()`, with no network and no trusted keys. The
+  - **Nothing saved** (a new board, after `config reset`, records this firmware can't read,
+    or a record from newer firmware, which logs its own error): the configuration is `config_defaults()`, with no network and no trusted keys. The
     firmware carries no configuration of its own.
   - **Provisioning:** `tools/provision.sh` (`ninja provision`) builds a record on the host
     with `config.c` itself (`tools/host/mkconfig.c`) and loads it into slot A with `picotool`,

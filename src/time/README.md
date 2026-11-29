@@ -6,8 +6,13 @@ sync:   NTS-KE over TLS ──► cookies + keys ──► 4 NTS-protected NTP q
         ──► system clock + AON timer + RTC
 ```
 
-All times are UTC. Times before the firmware's configure time (`SOS_BUILD_EPOCH`), or after
-2099 (the RTC's limit), are rejected as implausible.
+All times are UTC: the clock, the RTC, file times and logs. A time zone only changes what is
+shown (below). Times before the firmware's configure time (`SOS_BUILD_EPOCH`), or after 2099
+(the RTC's limit), are rejected as implausible.
+
+`utc_libc.c` replaces the C library's `localtime_r()` and `mktime()` (`-Wl,--wrap`) with UTC
+versions: the SD card library and wolfSSH's SFTP server call them, and the library's own pulled
+in its TZ parsing and `sscanf()`, about 10 KB (#123).
 
 ## `rtc.c` and `timeconv.c`
 
@@ -75,6 +80,50 @@ All times are UTC. Times before the firmware's configure time (`SOS_BUILD_EPOCH`
     Naming another host is console only.
   - An NTS NAK is not authenticated, so it only counts if no valid reply follows before the
     query times out; then the keys are dropped and the sync does one new key exchange.
+
+## Time zones: display only (`tzrule.c`, `tzbundle.c`, `tzzone.c`)
+
+The zone is a name and a POSIX TZ rule (`CET-1CEST,M3.5.0,M10.5.0/3`), saved in the
+configuration (`tz_name`, `tz_rule`) so local time shows with the card out. Nothing stored
+changes with it. User-facing behaviour is in docs/time.md and `man time`.
+
+- **`tzrule.c`** (pure C, host tested, fuzzed) parses a rule with `tzrule_parse()`: POSIX's
+  grammar (`<+1030>`-style names included) with the RFC 9636 extension zic writes: change
+  times from -167 to 167 hours. A dst part without its two change dates is refused. A rule
+  that doesn't parse leaves `*r` as UTC, so callers fall back to UTC. `tzrule_at()` gives the
+  offset, whether it is daylight saving time, and the abbreviation at a UTC time. Offsets are
+  kept as seconds east of UTC, POSIX's sign turned round. A rule says what a zone does now and
+  from now on, not its history, so past dates in a zone that has changed its rules show with
+  today's rule.
+- **`tzbundle.c`** (pure C, host tested, fuzzed) reads `/tz/zones.bundle`: a header line
+  `# tzdata <version>: ...`, then one `<name> <rule>` per line. `tools/tz-bundle.sh` builds it
+  from IANA's signed release (checked against `tz/maintainers.asc`, whose fingerprint the
+  script pins; zic built from the release's tzcode), taking the footer zic writes into each
+  zone. Lines come through a reader the caller gives (`f_gets()` on the board, `fgets()` in
+  tests and `tools/host/mkconfig.c`), in pieces if need be (`tzbundle_next_line()`; `f_gets()`
+  fills 4 bytes less than its buffer). The card is anyone's to write, so a line too long or not
+  `<name> <rule>` is skipped, and a rule is used only once `tzrule_parse()` takes it.
+  `tzbundle_find()` matches a name case aside, with a space taken as `_`, and when there is no
+  match offers the closest names (`tzbundle_distance()`, `madrid` is 0 from `Europe/Madrid`).
+- **`tzzone.c`** is `time zone` (`tzzone_command()`) and the `local:` line of `time`
+  (`tzzone_print_local()`):
+  - `time zone <name>` (console only) looks the name up in the card's bundle and saves its
+    spelling and rule; `time zone utc` (console only) clears both. Both are logged under
+    `LOG_AUTH`. `time zone` alone shows the zone and says whether the card's bundle has a
+    different rule for it; the saved rule stays in use until `time zone <name>` is run again.
+  - `time zone list [<prefix>]` lists the card's zones, and `time zone install` downloads the
+    bundle from the repository's main branch on GitHub (`TZZONE_URL`), both as jobs. The download
+    goes to a temporary file, must read back as a bundle with no unusable lines, and then
+    replaces the old one, which is moved aside until the new one is in place. Without
+    `SOS_FEATURE_HTTP`, install says to copy the file instead (`tools/tz-install.sh` does it
+    over SFTP).
+  - Tab after `time zone` (`tzzone_tab()`) offers `list` and `install`, and on the console `utc`
+    and the bundle's zone names (read whole each time, about 100 ms; nothing without a mounted
+    card).
+  - A saved rule that no longer parses makes `local:` say so instead of showing a wrong time.
+- **Other users:** Lua's `sos.localdate`, `sos.localtime` and `sos.zone` (`lua/lua_core1.c`)
+  use the zone the script started with, through `tzrule_at()`. The provisioning file's `tz =`
+  is looked up in the bundle by `tools/host/mkconfig.c` with `tzbundle_find()`.
 
 ## Before the clock is set
 

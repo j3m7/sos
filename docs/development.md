@@ -41,6 +41,36 @@ The submodules can then stay uninitialized. `git submodule status` shows the pin
 when they change, check out the same commits in your copies. `-DWOLFSSL_ROOT=...` on the
 command line or a git-ignored `CMakeUserPresets.json` work too.
 
+## Before a pull request
+
+`just pr-ready` runs the checks a branch needs before review and says what else it needs:
+
+```
+PASS  main merged  origin/main 6eefcb1b515b is in my-branch
+PASS  just test
+PASS  just lint
+PASS  clang-tidy (changed sources)
+PASS  features-fast (full minimal offline pico2 full-test)
+
+needs: a dev-1 run before merging (firmware changed):
+  ...
+pr-ready: ready
+```
+
+- **main merged:** `origin/main` (fetched first) must be in the branch. It isn't merged for you.
+- **just test** and **just lint**, always.
+- **clang-tidy** on the C sources the branch changes (`tools/tidy-changed.sh`), and on all of
+  them when it changes a header or the tidy setup. Skipped when no C source changed.
+- **features-fast**, when the branch changes firmware (`src/`, `config/`, CMake files, `lib/`).
+  It waits for another run's lock. `just pr-ready --quick` skips it.
+- **man bundle**, when `man/` changed.
+- **needs:** a dev-1 run when firmware or flash tooling (`tools/flash.sh`, `tools/board/`, the
+  seal and provisioning scripts) changed, with the slot, flash, smoke and release steps; review
+  only otherwise. Then the PR text rule (`Fixes #N` only to close an issue, else `Part of #N`).
+
+A failed step prints the last line of its output and where the full log is. Exit status 0 when
+nothing failed. `--no-fetch` compares with the `origin/main` already fetched.
+
 ## Signed builds
 
 The build can sign the firmware image, which is what a board with secure boot will require
@@ -78,9 +108,13 @@ A key given on the command line wins over `local.cmake`, for that build director
 key or an unsigned image can be built beside the everyday one without editing anything:
 
 ```sh
+tools/build-dir.sh build-key2 build-unsigned        # first, as for any build directory of your own
 cmake --preset debug -B build-key2 -DSOS_SIGN_KEY=<keys-dir>/other.pem    # signed with another key
 cmake --preset debug -B build-unsigned -DSOS_SIGN_KEY=none                 # not signed
 ```
+
+Run `tools/build-dir.sh <name>` before any `cmake -B <name>` of your own: on a shared folder it
+keeps the build directory on this machine's disk ([Build directories](building.md#build-directories)).
 
 CMake says which it is when it configures (`SOS: the image is signed with ...` or `is not
 signed`). To see which key an image is really signed with, `tools/flash.sh -n <dir>/sos.bin`
@@ -434,7 +468,7 @@ linker's `--wrap` sends nine wolfCrypt entry points to `src/tls/tls_profile.c` (
 core 0, and pass every other call (SSH, self-tests) straight on.
 
 ```sh
-cmake --preset debug -B build-prof -DSOS_TLS_PROFILE=ON && ninja -C build-prof sos
+tools/build-dir.sh build-prof && cmake --preset debug -B build-prof -DSOS_TLS_PROFILE=ON && ninja -C build-prof sos
 ```
 
 Flash it, then on the console:
@@ -550,19 +584,23 @@ named files only.
 wrong in one place, prefer a change the analyzer can follow (an explicit terminator, a zeroed
 buffer); failing that, put `// NOLINT(<check>): <why>` on the line.
 
-The host tests also build with clang (`CC=clang cmake -S tests -B build-tests-clang`), which
+The host tests also build with clang (`tools/build-dir.sh build-tests-clang`, then
+`CC=clang cmake -S tests -B build-tests-clang`), which
 warns about a few things GCC doesn't.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request and every push to `main`, on
-GitHub-hosted runners, in an `archlinux` container. Arch has the same compilers as the
-development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that fails here fails
-locally too. Its jobs, side by side:
+`.github/workflows/ci.yml` runs on every pull request, every push to `main` and nightly on
+`main` (09:23 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same
+compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
+fails here fails locally too. Its jobs, side by side:
 
 - **host tests and lint:** `just test` and `just lint`. A host suite skipped for a missing
   dependency (a CMake warning locally) fails the job.
-- **clang-tidy:** `just tidy`.
+- **clang-tidy:** on a pull request, `tools/tidy-changed.sh` checks the C sources the PR changes,
+  and all of them if it changes a header, `.clang-tidy`, `tools/tidy.sh` or a CMake file. On
+  `main` and in the nightly run, the full `just tidy`. `tools/tidy-changed.sh origin/main` does
+  the PR check locally.
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
   combination and the cache check. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
@@ -571,9 +609,15 @@ locally too. Its jobs, side by side:
 `.github/actions/setup` installs the tools: Arch packages, the Pico SDK 2.3.1 and picotool 2.3.1
 (built once, then cached), and one ccache per job. The submodules under `lib/` are checked out
 at their pinned commits, so CI doesn't use `local.cmake`. No job touches a board or needs a
-secret. A pull request runs the workflow as it is on `main` merged with the branch, so a branch
+secret. A newer push to a pull request cancels its run still going; runs on `main` are never
+cancelled, so every commit there is tested to the end. A pull request runs the workflow as it is on `main` merged with the branch, so a branch
 made before the workflow existed gets CI too. A push to such a branch without a pull request
 doesn't.
+
+`main` is protected: a pull request merges (`gh pr merge N --merge`) only when all 8 checks
+above are green, documentation-only ones included. Wait for them; don't try to get around it.
+GitHub deletes a pull request's branch on merge, so after a merge delete only your local branch
+(`git branch -D <branch>`), with the worktree (`git worktree remove`).
 
 Arch is a rolling release: a new GCC can bring new warnings to CI before this machine updates.
 Fix the warnings, as you would after a local update.

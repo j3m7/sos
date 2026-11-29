@@ -7,13 +7,14 @@ You stay the identity check: the board proves that the root is the one the serve
 compare its fingerprint with an independent source before trusting it. No list of trusted roots
 is compiled into the firmware (the user's rule: no external data baked in).
 
-Status (2026-11-28): design agreed (Reviewer's review of #304, points folded in: §4.2, §4.3,
-§4.5, §5.3, §5.4, §7, §10.1, §11). Phase 1 built; two corrections from it are in §1, §4.2 and
-§7 (no `WOLFSSL_ASN_CA_ISSUER`; the path-length check needs `CHAIN_CERT_TYPE`). Phase 1 merged
-as #315. Phase 2 (the command) is built as src/tls/certadd.c; where it differs in detail from
-this note, the code and its comments are the reference (one such: an `.old` left by an earlier
-replacement is removed before writing when the file is in place, and refused when the file is
-missing, since it then holds the only copy of the old file).
+Status (2026-11-29): built and merged. Design agreed on #304 (Reviewer's points folded in:
+§4.2, §4.3, §4.5, §5.3, §5.4, §7, §10.1, §11); phase 1 (#315), with two corrections in §1, §4.2
+and §7 (no `WOLFSSL_ASN_CA_ISSUER`; the path-length check needs `CHAIN_CERT_TYPE`); phase 2, the
+command in src/tls/certadd.c (#323); cross-signed roots and `<root-url>` naming a lower
+certificate's issuer (#349, #356). Where the code differs in detail from this note, the code and
+its comments are the reference (one such: an `.old` left by an earlier replacement is removed
+before writing when the file is in place, and refused when the file is missing, since it then
+holds the only copy of the old file).
 
 The workflow it replaces is upload over SFTP, `mv` into `/certs`, then `tls roots approve`, after
 finding the right root on another machine. The new one:

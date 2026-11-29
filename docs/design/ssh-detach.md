@@ -13,9 +13,10 @@ does not change.
 There is no detach key and no `detach` command. Closing the terminal, losing Wi-Fi or typing
 ssh's `~.` is how you detach.
 
-Status (2026-11-28): phase 1 is PR #301; phases 2 and 3 are being built. Where phase 2's code differs
-from this note, the code and its header comments (src/ssh/detach.h, src/ssh/sshd.h) are the
-reference, and §12 lists the differences.
+Status (2026-11-29): built and merged: phase 1 (#301), phase 2, detached shells and `attach`
+(#308), and phase 3, full-screen programs surviving a drop (#309). Nothing open. Where the code
+differs from this note, the code and its header comments (src/ssh/detach.h, src/ssh/sshd.h)
+are the reference, and §12 lists the differences.
 
 ## 1. What exists today
 

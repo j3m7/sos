@@ -25,6 +25,25 @@ translation (`crlf`), and `admin` (true for the console only).
   counted only for `WIDTH_WAIT` passes; 80 otherwise. Enter and Ctrl-C move the cursor to the
   end of the line first; `line` gets the entered text, NUL-terminated. The kill buffer is
   wiped with the history and when Ctrl-C cancels a question.
+  `lineedit.c` (pure C, host tested and fuzzed) holds the state and the edits, and never writes
+  to a terminal: the cursor is a byte offset on a character boundary, never between a character
+  and its combining marks. Moves: a character (Left/Right, Ctrl-B/F), a word (Alt-B/F,
+  Ctrl-Left/Right), the ends (Home/End, Ctrl-A/E). Kills put the text they take in the one-entry
+  kill buffer, replacing it: Ctrl-W back to whitespace (a path or URL goes whole), Alt-Backspace
+  and Alt-D by letters and digits (any non-ASCII character counts as one, so `https://a.b/c`
+  stops at each `/` and `.`), Ctrl-U to the start, Ctrl-K to the end; Ctrl-Y yanks it back at
+  the cursor. `edit_key()` in shell_core.c maps the keys. The renderer is the drawing half of
+  lineedit.c: `lineedit_draw()` draws a whole line, `lineedit_render()` brings the screen from
+  one view to another, and `lineedit_erase()` takes it back to the prompt; they hand bytes to an
+  emit function marked as text or control. Cursor editing is `editing()`: off at a secret prompt
+  (append and Backspace only, so the screen shows nothing of the length or position) and
+  without a terminal (`columns()` -1: an `ssh -T` session), where `plain_echo()` echoes as
+  before line editing, with no layout and no control sequences but `"\b \b"`, so a script that
+  pastes a long line can compare the echo. SSH's width is the session's `term_cols` from
+  pty-req and window-change (`session_columns()` in `ssh/sshd.c`); the console's query is sent
+  once a line reaches `WIDTH_ASK_AT` (72) columns, its answer (`KEY_CURSOR_POS`, 10 columns or
+  more) is kept in `console_cols`, and without one in `WIDTH_WAIT` (64) passes the session stays
+  at `WIDTH_FALLBACK` (80).
 - **History:** each command run (trimmed; not a repeat of the one before) goes into the
   session's `history`, `SHELL_HISTORY_BYTES` of packed strings, oldest dropped first. Up and
   Down replace the line with older and newer entries through `shell_hide_input()` /
@@ -97,7 +116,8 @@ translation (`crlf`), and `admin` (true for the console only).
   checks the rule: in debug builds at startup, and in `tests/test_files.c`.
 - **Pipes:** `<command> | grep x | head 5 | more` and `<command> > file` (`pipe.c`, pure C, host
   tested; design in `docs/design/shell-pipes.md`). `|` is always a pipe and the word after it
-  must be a stage name; `> file` / `>> file` at the end is a quiet `tee`. `pipe_open()` checks
+  must be a stage name or a command flagged `SHELL_STDIN` (below); `> file` / `>> file` at the
+  end is a quiet `tee`. `pipe_open()` checks
   the line and opens every stage from its words before the command runs (one that doesn't
   parse prints why and nothing runs). The command is the only job; `write_out()`
   hands what it prints to the filters, on its call stack, and the last one emits to the sink:
@@ -123,6 +143,49 @@ translation (`crlf`), and `admin` (true for the console only).
   capturing or in raw mode (the pager, so console log lines are held too); output between
   `shell_hide_input()` and `shell_show_input()` (chat messages) skips the filters. A locked
   console runs the command without its stages.
+- **Commands that read a pipe** (#320, `docs/design/binary-pipes.md`): a command flagged
+  `SHELL_STDIN` (`sha1sum`, `sha256sum`, `sha512sum`, `gunzip`, `zcat`, `gzip`, `tar`, `lua`) may follow a `|`:
+  `fetch <url> - | gunzip | tar x`. `pipe_find_commands()` finds them; a command after `|`
+  without the flag gets "`<name>`: doesn't read a pipe", and a line takes at most
+  `PIPE_CMDS_MAX` (3) commands. Such a line is a chain (`shell_t.chain`, `run_chain()`): the
+  shell's one job, `chain_step()`, steps each command's job in turn. Command k's output goes
+  through the filters typed after it into a ring (`pipe_ring_t`, `PIPE_RING` bytes of room, grown
+  up to `SHELL_PIPE_MAX`, past which the command fails with "output over 32 KB for a pipe");
+  the last command's output goes through `shell_t.pipe` as any line's does, so `more` and `>`
+  are allowed only at the end ("only at the end of the line"). The commands start from the last
+  to the first, so a reader's checks run before anything is produced; one that refuses, asks a
+  question or enters raw mode ("not in a pipeline") stops the others without a word. A reader
+  calls `shell_read_in(sh, buf, len)` from its job's step: > 0 the bytes, 0 none yet (return
+  from the step, never wait in a loop), `SHELL_IN_END` the input ended cleanly,
+  `SHELL_IN_FAILED` the command before failed or was stopped, so what came is incomplete.
+  Without a pipe in it returns `SHELL_IN_END`. `shell_input_piped()` says a pipe comes in (the
+  counterpart of `shell_output_piped()`); the keyboard is never an input, so a command that
+  reads stdin without a pipe says its usage. A command that ends early (tar at its archive's
+  end) stops the commands before it quietly, as Unix's SIGPIPE, except up to a file stage.
+- **Messages:** `shell_eprintf()` and `shell_ewrite()` are the shell's stderr: they go to the
+  terminal (through the terminal filter, as all terminal output), or into the pager's text under
+  `| more`, but never down the pipe to the next stage or command, nor into a `tee` or `>` file,
+  where they would corrupt the data. With no pipeline they are `shell_printf()` and
+  `shell_write()`. A chain command stopped without a word (`stop_quietly()`) says nothing
+  while it cleans up (`muted`).
+- **Failure:** a command that failed (and said why) calls `shell_job_failed()` from the command
+  or its job's step, before it ends. In a chain the commands before it are stopped and the ones
+  after it read `SHELL_IN_FAILED`; the line's `pipeline_t.failed` is set, and a `tee` or `>`
+  file that got some bytes says at the end "`<file>`: incomplete, N bytes written (the line was
+  stopped)" (`tee_incomplete()` in pipe.c). Ctrl-C and the session's end say the same of a
+  partial file, which stays, as in Unix. A failed write of the file says why instead
+  ("tee: `<path>`: ..."), once.
+- **Draining into a file:** a stage that wants no more (`head`, and q in the pager) doesn't cut
+  a file earlier in the line: `pipe_shut()` and `pipe_drain()` stop the last `tee` passing bytes
+  on (or, with the file in an earlier segment, set `discard`) and the stream runs on into the
+  file. q in the pager is `SHELL_FEED_QUIT`: without a file stage it is `SHELL_FEED_CANCEL`;
+  with one, `shell_pipe_feed()` drops the capture and sets `drain`, and once the pager has gone
+  `poll_raw()` says "writing the rest into the file; Ctrl-C stops" and runs the command on as
+  the shell's job, its output going nowhere but the file.
+- **`>` isn't paced by the terminal:** when the line ends in `> path` (`to_file`),
+  `shell_write_space()` gives the command `SHELL_FILE_SPACE` (4096) instead of the channel's
+  room, since nothing goes to the channel; a slow SSH client doesn't slow the write. Under a
+  pager the command gets 1024, and inside a chain the room of its ring.
 
 ## `login.c`: the console's lock (pure C over the shell API, host tested)
 
@@ -222,3 +285,18 @@ command takes its words, `runv`, so that a quoted path reaches it whole), and a
 `shell_values_t` where its values are known only at run time. If it takes
 more than a few milliseconds, make it a job so the watchdog and the other sessions keep running.
 If it changes the configuration or other protected state, call `require_admin()`.
+
+In a line its output may be another command's input or a file, so:
+
+- Print data with `shell_printf()`/`shell_write()`, and errors, warnings and progress with
+  `shell_eprintf()`/`shell_ewrite()`, which never go down the pipe or into a file.
+- When it fails, say why and call `shell_job_failed()` before it ends (from the command or its
+  job's step), so the line stops and a file it was writing is reported incomplete.
+- If it can read a pipe (`cat f | sha256sum`), flag it `SHELL_STDIN` and make it a job: read
+  with `shell_read_in()` from the step, return on 0, finish on `SHELL_IN_END`, and on
+  `SHELL_IN_FAILED` don't report a result for the cut input (`sha256sum` calls
+  `shell_job_failed()`). Use `shell_input_piped()` to choose between the pipe and its file
+  arguments; without either, print its usage. A command that asks a question or enters raw mode
+  is refused in such a line.
+- Pace a job's output with `shell_write_space()`, not the channel's own room: it is the ring's
+  room in a chain and `SHELL_FILE_SPACE` for `>`.
