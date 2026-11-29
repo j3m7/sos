@@ -8,6 +8,10 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Nightly, on main: the full clang-tidy and everything else, and a moving archlinux image's
+  # new compiler meets the code even on a day with no merge.
+  schedule:
+    - cron: "23 9 * * *"
 
 permissions:
   contents: read
@@ -61,11 +65,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          fetch-depth: 2      # a PR's merge commit and its first parent, the base
       - uses: ./.github/actions/setup
         with:
           firmware: "true"
           ccache-key: tidy
-      - name: just tidy
+      # A pull request: the sources it changes (all of them when a header or the tidy setup
+      # changes). main and the nightly run: every source.
+      - name: clang-tidy (changed sources)
+        if: github.event_name == 'pull_request'
+        run: tools/tidy-changed.sh HEAD^1
+      - name: just tidy (all sources)
+        if: github.event_name != 'pull_request'
         run: just tidy
 
   features:
