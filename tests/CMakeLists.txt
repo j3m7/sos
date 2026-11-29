@@ -823,52 +823,64 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
 endif()
 
-# wolfSSH's server as the board runs it (tests/fuzz/ssh_server.c), over a card in memory with a
-# protected-path oracle (tests/fuzz/memcard.c). fuzz_ssh: what a client sends, from the version
-# line on; seeds are recorded OpenSSH sessions (tests/fuzz/record-ssh.sh). fuzz_sftp: what a
-# logged-in client sends, in the clear (channels, SFTP); seeds from tests/fuzz/seeds.py.
+# pico-sshd's real server.c, with real wolfSSH, over a fake lwIP (tests/fuzz/fake_lwip.c) and a
+# card in memory with a protected-path oracle (tests/fuzz/memcard.c), set up as sshd.c sets it
+# up: tests/fuzz/sshd_harness.c (docs/design/sshd-server-fuzz.md). Three targets drive it:
+# sshd_tcp, scripts of TCP events on several connections; ssh, what one client sends from the
+# version line on (seeds: OpenSSH sessions, tests/fuzz/record-ssh.sh); sftp, what a logged-in
+# client sends in the clear (seeds from tests/fuzz/seeds.py). wolfSSH_new() is wrapped for the
+# start states, malloc and friends for the no-heap-in-callbacks check; server.c's 32-bit
+# warnings (format, range, 64-to-32) mean nothing on the host.
 if (TARGET wolfssh_host)
-    set(SSH_SERVER_SRC ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/ssh_server.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c ${WOLFSSH_HOST_SFTP_SRC})
-    foreach (t ssh sftp)
-        sos_fuzz(${t} ${SSH_SERVER_SRC})
-        sos_fuzz_use(${t} INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs LINK wolfssh_host)
+    set(SSHD_HARNESS_SRC ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/sshd_harness.c
+        ${SOS_ROOT}/src/ssh/pico-sshd/server.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
+        ${WOLFSSH_HOST_SFTP_SRC})
+    set(SSHD_HARNESS_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src/ssh/pico-sshd/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host)
+    set(sshd_harness_targets)
+    sos_fuzz(sshd_tcp ${SSHD_HARNESS_SRC})
+    sos_fuzz(ssh ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/ssh_server.c ${SSHD_HARNESS_SRC})
+    sos_fuzz(sftp ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/ssh_server.c ${SSHD_HARNESS_SRC})
+    foreach (t sshd_tcp ssh sftp)
+        sos_fuzz_use(${t} INCLUDE ${SSHD_HARNESS_INCLUDE} LINK wolfssh_host)
+        list(APPEND sshd_harness_targets replay_${t})
+        if (SOS_FUZZ)
+            list(APPEND sshd_harness_targets fuzz_${t})
+        endif()
     endforeach()
-    # The seeds still get as far as their names say (tests/fuzz/ssh_replay_check.c).
-    add_executable(ssh_replay_check fuzz/ssh_replay_check.c ${SSH_SERVER_SRC})
-    target_include_directories(ssh_replay_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
-        ${SOS_ROOT}/src)
-    target_link_libraries(ssh_replay_check PRIVATE wolfssh_host)
+    # The ssh and sftp seeds still get as far as their names say (tests/fuzz/ssh_replay_check.c).
+    add_executable(ssh_replay_check fuzz/ssh_replay_check.c fuzz/ssh_server.c ${SSHD_HARNESS_SRC})
     add_test(NAME ssh_seeds COMMAND ssh_replay_check ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/ssh)
     add_test(NAME sftp_seeds COMMAND ssh_replay_check --logged-in
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sftp)
-    # The recorder of those sessions (not a test).
-    add_executable(ssh_record fuzz/ssh_record.c ${SSH_SERVER_SRC})
-    target_include_directories(ssh_record PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-    target_link_libraries(ssh_record PRIVATE wolfssh_host)
-
-    # pico-sshd's real server.c over a fake lwIP (tests/fuzz/fake_lwip.c), with real wolfSSH:
-    # scripts of TCP events on several connections (docs/design/sshd-server-fuzz.md).
-    # wolfSSH_new() is wrapped for the start states, malloc and friends for the no-heap-in-
-    # callbacks check; server.c's 32-bit warnings (format, range, 64-to-32) mean nothing on the host.
-    sos_fuzz(sshd_tcp ${SOS_ROOT}/src/ssh/pico-sshd/server.c
-        ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c ${WOLFSSH_HOST_SFTP_SRC})
-    sos_fuzz_use(sshd_tcp INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src/ssh/pico-sshd/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host LINK wolfssh_host)
-    set(sshd_tcp_targets replay_sshd_tcp)
-    if (SOS_FUZZ)
-        list(APPEND sshd_tcp_targets fuzz_sshd_tcp)
-    endif()
-    foreach (t IN LISTS sshd_tcp_targets)
+    # The recorder of OpenSSH sessions (tests/fuzz/record-sshd.sh: scripts for sshd_tcp;
+    # record-ssh.sh: --raw, the client's bytes for ssh), and the check that sshd_tcp's recorded
+    # seeds (seed-rec-*) still get as far as their names say.
+    add_executable(sshd_tcp_record fuzz/fuzz_sshd_tcp.c fuzz/listdir.c ${SSHD_HARNESS_SRC})
+    target_compile_definitions(sshd_tcp_record PRIVATE SSHD_TCP_RECORD)
+    add_test(NAME sshd_tcp_seeds COMMAND sshd_tcp_record --check
+        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sshd_tcp)
+    foreach (t ssh_replay_check sshd_tcp_record)
+        target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
+        target_link_libraries(${t} PRIVATE wolfssh_host)
+        list(APPEND sshd_harness_targets ${t})
+    endforeach()
+    foreach (t IN LISTS sshd_harness_targets)
         target_compile_definitions(${t} PRIVATE FAKE_LWIP_WRAP_MALLOC MEMCARD_NO_TIME)
         target_link_options(${t} PRIVATE -Wl,--wrap=wolfSSH_new -Wl,--wrap=malloc
             -Wl,--wrap=free -Wl,--wrap=calloc -Wl,--wrap=realloc)
     endforeach()
+    set(server_c_quiet -Wno-format -Wno-missing-format-attribute -Wno-format-nonliteral)
+    if (CMAKE_C_COMPILER_ID MATCHES "Clang")
+        list(APPEND server_c_quiet -Wno-tautological-constant-out-of-range-compare
+            -Wno-shorten-64-to-32)
+    else()      # gcc's names for the same (the firmware build, 32-bit, keeps them all)
+        list(APPEND server_c_quiet -Wno-type-limits -Wno-conversion)
+    endif()
     set_source_files_properties(${SOS_ROOT}/src/ssh/pico-sshd/server.c
-        TARGET_DIRECTORY ${sshd_tcp_targets} PROPERTIES COMPILE_OPTIONS
-        "-Wno-format;-Wno-tautological-constant-out-of-range-compare;-Wno-shorten-64-to-32;-Wno-missing-format-attribute;-Wno-format-nonliteral")
+        TARGET_DIRECTORY ${sshd_harness_targets} PROPERTIES COMPILE_OPTIONS "${server_c_quiet}")
 endif()
 
 if (TARGET wolfssl_host)

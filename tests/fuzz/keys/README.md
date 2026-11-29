@@ -8,4 +8,5 @@ They open nothing else. Never add them to a board's `authorized_keys`, and never
 anywhere a key has to keep anything out.
 
 The server holds their public halves (`*.pub`) as base64 constants. If you replace a key, update
-`trusted_b64` in `tests/fuzz/ssh_server.c` and run `tests/fuzz/record-ssh.sh` again.
+`trusted_b64` in `tests/fuzz/sshd_harness.c` and run `tests/fuzz/record-ssh.sh` and
+`tests/fuzz/record-sshd.sh` again.

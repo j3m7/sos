@@ -475,18 +475,19 @@ settings: `tests/wolfssh_host/user_settings.h` includes `config/user_settings.h`
 what a host can't use (the libraries `wolfssl_host` and `wolfssh_host`). The RNG's seed there is
 a fixed sequence (`wolfssh_host_seed_reset()`), so the same input gives the same bytes from the
 server. `test_wolfssh_host` logs a wolfSSH client in to a wolfSSH server over memory, as on the
-board. Both targets use the server in `tests/fuzz/ssh_server.c`, set up the way pico-sshd sets
-one up, over a card in memory (`tests/fuzz/memcard.c`) that aborts if anything would change a
-protected path:
+board. Both targets run pico-sshd's real `server.c` over the fake lwIP described below
+(`tests/fuzz/ssh_server.c` on `tests/fuzz/sshd_harness.c`), set up as `sshd.c` sets it up, over a
+card in memory (`tests/fuzz/memcard.c`) that aborts if anything would change a protected path.
+The harness's checks (the server comes to rest, every slot is given back) apply to them too:
 
 - `ssh`: everything a client sends, from its version line on: algorithm negotiation and the
   key exchange. After NEWKEYS the stream is encrypted, so mutations there fail the MAC. The
   seeds are recorded OpenSSH sessions that replay byte for byte past login, because the
   server's RNG is fixed. `tests/fuzz/record-ssh.sh` records them with `ssh` and `sftp` against
-  `ssh_record`, logging in with the test keys in `tests/fuzz/keys/`. Each seed's name says how
+  `sshd_tcp_record --raw`, logging in with the test keys in `tests/fuzz/keys/`. Each seed's name says how
   far it got (`seed-none-`, `seed-auth-`, `seed-login-`, `seed-sftp-`), and ctest's `ssh_seeds`
   fails when one no longer gets that far. Record them again when that happens (after a change
-  to wolfSSH, its settings or `ssh_server.c`).
+  to wolfSSH, its settings or `server.c`).
 - `sftp`: what a client sends once logged in, in the clear. The server starts where a login has
   just finished, before any keys, and the input is a list of messages (a 16-bit length, then
   the message), each sent as a packet. That reaches channel requests, the shell channel and
@@ -505,8 +506,11 @@ and on a window reopened past what was delivered. The target also checks that th
 to rest with nothing arriving, and that once every client hangs up and the timeouts pass, every
 slot and pcb is given back. Its start states skip the key exchange (`keyed`: user auth in the
 clear) or the login (`logged in`), as the `sftp` target does. `SSHD_TCP_LOG=1` prints
-`server.c`'s log lines, to see what an input reaches. `ssh_server.c` still copies `server.c`'s
-SFTP and shell loops for `ssh` and `sftp`; moving them onto `server.c` is the design's phase 3.
+`server.c`'s log lines, to see what an input reaches. Its `seed-rec-*` seeds are OpenSSH
+sessions recorded through `server.c` and the fake lwIP (`tests/fuzz/record-sshd.sh`, the
+`sshd_tcp_record` tool), so the fresh state gets past the key exchange too. Each is named by how
+far it gets (`none`, `auth`, `login` or `sftp`), and ctest's `sshd_tcp_seeds` checks they still do;
+record them again when it fails. The `ssh` and `sftp` targets run on the same harness.
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang

@@ -20,8 +20,11 @@
 // open between passes, so unmounting or formatting the card is never blocked. With no card
 // mounted, messages wait in the history; those it drops meanwhile are counted and the files say
 // so. A mount is tried quietly every LOGFILE_RETRY_MS meanwhile (not after `sd unmount`), so a
-// card put back in is written to without anyone typing a command. After a failed write the writer stops, says so once in the log, and starts again at the
-// next mount. Platform access goes through hooks, so the module runs in host tests.
+// card put back in is written to without anyone typing a command. After a failed write the writer
+// stops, says so once in the log, and starts again at the next mount; a failure that is only
+// temporary (memory short: FatFs allocates its long-name buffer for every open) is tried again
+// every LOGFILE_RETRY_TEMP_MS instead, with no mount needed (#194). Platform access goes through
+// hooks, so the module runs in host tests.
 //
 // Rotation: every `days` days at a time of day (UTC; default every 7 days at 00:00), each file
 // is renamed to <name>.1, replacing the one before, and a new one is started. The next rotation
@@ -44,6 +47,7 @@
 #define LOGFILE_LINE_MAX  208       // time, level, a full log line, newline
 #define LOGFILE_FLUSHES_PER_POLL 2  // file writes in one main-loop pass, at most
 #define LOGFILE_RETRY_MS  60000     // with no card mounted, try mounting one this often
+#define LOGFILE_RETRY_TEMP_MS 5000  // after a temporary failure, write again this long after it
 
 typedef struct {
     uint64_t (*now_us)(void);                       // time since boot
@@ -70,19 +74,25 @@ typedef struct {
     // LOGFILE_RETRY_MS after any attempt, not only its own: a retry in the same main-loop pass
     // as `sd speed`'s failed mount made 8 s, the watchdog's limit, and reset the board.
     uint64_t (*last_mount_us)(void);
+    // True if the last failed append, rotate_file or save_rotated failed only for a while
+    // (memory short), so trying again later may work without a mount. NULL: never.
+    bool (*temporary)(void);
 } logfile_hooks_t;
 
 typedef enum {
     LOGFILE_OFF,                // not started
     LOGFILE_NO_CARD,            // no card mounted: messages wait in the history
     LOGFILE_WRITING,
-    LOGFILE_STOPPED,            // a write failed; starts again at the next mount
+    LOGFILE_STOPPED,            // a write failed; starts again at the next mount (or, temporary,
+                                // after LOGFILE_RETRY_TEMP_MS)
 } logfile_state_t;
 
 typedef struct {
     logfile_state_t state;
     const char *error;          // LOGFILE_STOPPED: what failed
     const char *error_path;
+    bool temporary;             // LOGFILE_STOPPED: tried again by itself, no mount needed
+    bool card_mounted;          // a card is mounted (stopped with one: unmount it to start again)
     uint32_t bytes;             // written this boot
     uint32_t lines;
     uint32_t lost;              // messages dropped from the history before they were written

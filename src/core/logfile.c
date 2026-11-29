@@ -36,12 +36,16 @@ static bool rotated_known;              // `rotated` was read from the card (or 
 static int64_t rotated;
 static uint32_t rotated_generation;     // the mount it was read on
 static uint64_t last_retry_us;
+static bool stopped_temporary;          // the stop was temporary: write again after a while
+static uint64_t stopped_us;             // when it stopped (temporary)
+static bool resumed_said;               // a temporary stop's "writing again" is still owed
 
 void logfile_init(const logfile_hooks_t *h) {
     hooks = h;
     memset(bufs, 0, sizeof(bufs));
     state = LOGFILE_NO_CARD;
     error = error_path = NULL;
+    stopped_temporary = resumed_said = false;
     bytes = lines = lost = 0;
     rotated_known = false;
     seen_generation = 0;
@@ -98,6 +102,8 @@ void logfile_status(logfile_status_t *st) {
     st->state = hooks ? state : LOGFILE_OFF;
     st->error = error;
     st->error_path = error_path;
+    st->temporary = state == LOGFILE_STOPPED && stopped_temporary;
+    st->card_mounted = hooks && hooks->card_ready();
     st->bytes = bytes;
     st->lines = lines;
     st->lost = lost;
@@ -186,16 +192,38 @@ static bool room_everywhere(void) {
     return true;
 }
 
-// A write, rename or the rotation time failed: stop until the next mount. Into the history only:
-// the writer is stopped, so this can't loop. The files get it after the next mount.
+// A write, rename or the rotation time failed: stop until the next mount, or, when the failure
+// was temporary (memory short, #194), until LOGFILE_RETRY_TEMP_MS have passed. Into the history
+// only: the writer is stopped, so this can't loop. The files get it once writing works again. A
+// temporary failure that repeats while retrying isn't logged again: one line per shortage.
 static void stop(const char *what, const char *path, const char *why) {
+    bool again = stopped_temporary;         // retrying after a temporary stop
     state = LOGFILE_STOPPED;
     stopped_generation = hooks->card_generation();
+    stopped_temporary = hooks->temporary && hooks->temporary();
+    stopped_us = hooks->now_us();
     error = why;
     error_path = path;
+    if (stopped_temporary) {
+        if (!again)
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                    "log: %s %s failed (%s); trying again every %u s", what, path, why,
+                    LOGFILE_RETRY_TEMP_MS / 1000);
+        resumed_said = true;
+        return;
+    }
+    resumed_said = false;
     log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
             "log: %s %s failed (%s); log files stopped until the card is mounted again", what,
             path, why);
+}
+
+// While stopped: true if it's time to try again (another mount, or a temporary stop's wait over).
+static bool may_resume(void) {
+    if (hooks->card_generation() != stopped_generation)
+        return true;
+    return stopped_temporary &&
+           hooks->now_us() - stopped_us >= (uint64_t)LOGFILE_RETRY_TEMP_MS * 1000;
 }
 
 // Write a buffer out. False if the write failed (the writer has stopped).
@@ -211,6 +239,11 @@ static bool flush(int f) {
     bytes += (uint32_t)b->len;
     b->len = 0;
     b->urgent = false;
+    if (resumed_said) {                     // into the history; the files get it next flush
+        resumed_said = false;
+        stopped_temporary = false;
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "log: writing the files again");
+    }
     return true;
 }
 
@@ -223,9 +256,11 @@ void logfile_poll(void) {
     if (!hooks)
         return;
     if (state == LOGFILE_STOPPED) {
-        if (hooks->card_generation() == stopped_generation)
+        if (!may_resume())
             return;
-        error = error_path = NULL;          // mounted again since: try again
+        error = error_path = NULL;          // mounted again since, or a temporary wait over
+        if (hooks->card_generation() != stopped_generation)
+            stopped_temporary = resumed_said = false;   // a fresh mount: say nothing more
     }
     if (!hooks->card_ready()) {
         uint64_t now = hooks->now_us();
@@ -333,8 +368,9 @@ const char *logfile_rotate(void) {
 static const char *rotate(bool take_first) {
     if (!hooks)
         return "the log files aren't started";
-    if (state == LOGFILE_STOPPED && hooks->card_generation() == stopped_generation)
-        return error;
+    if (state == LOGFILE_STOPPED && hooks->card_generation() == stopped_generation &&
+        !stopped_temporary)
+        return error;                       // (a temporary stop: by hand, try now)
     if (!hooks->card_ready())
         return "no card mounted";
     // What's buffered belongs to the old files.

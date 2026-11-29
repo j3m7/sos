@@ -113,6 +113,130 @@ TEST(save_and_load_round_trip) {
     CHECK_EQ(seq, 1);
 }
 
+// A record written without setup or mkconfig (anyone with USB access can) may hold values they
+// refuse. Those fields load as their defaults, the rest as stored.
+TEST(invalid_hostname_loads_as_default) {
+    static const char *const bad[] = {
+        "", "-pico", "pico-", "pi co", "pico.local", "pico_1", "\xc3\xa9",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        sos_config_t a, b;
+        unsigned repaired = 99;
+        blank_flash();
+        sample(&a, "home");
+        strcpy(a.hostname, bad[i]);
+        CHECK(config_save(&store, &a));
+        CHECK(config_load_repaired(&store, &b, NULL, &repaired));
+        CHECK(!strcmp(b.hostname, "sos"));
+        CHECK_EQ(repaired, CONFIG_REPAIRED_HOSTNAME);
+        // Nothing else changed.
+        CHECK(!strcmp(b.wifi_ssid, "home"));
+        CHECK(!strcmp(b.wifi_password, "correct horse"));
+        CHECK(!strcmp(b.ssh_user, "julio"));
+        CHECK_EQ(b.key_count, 1);
+        CHECK(!config_check_hostname(b.hostname));
+    }
+}
+
+// Loading repairs the copy in RAM only: nothing is written to flash until something saves.
+TEST(repair_is_not_written_back_by_load) {
+    sos_config_t a, b;
+    static uint8_t before[2][CONFIG_SLOT_SIZE];
+    blank_flash();
+    sample(&a, "home");
+    a.hostname[0] = '\0';
+    a.ssh_user[0] = '\0';
+    CHECK(config_save(&store, &a));
+    memcpy(before, flash.slot, sizeof(before));
+    int writes = flash.writes;
+    unsigned repaired = 0;
+    CHECK(config_load_repaired(&store, &b, NULL, &repaired));
+    CHECK(repaired != 0);
+    CHECK(config_load(&store, &b, NULL));
+    CHECK_EQ(flash.writes, writes);                 // the store's write() was never called
+    CHECK_MEM(flash.slot, before, sizeof(before));  // and flash is as it was
+    CHECK(!strcmp(b.hostname, "sos"));
+    // The next save is what persists it.
+    CHECK(config_save(&store, &b));
+    CHECK(config_load_repaired(&store, &b, NULL, &repaired));
+    CHECK_EQ(repaired, 0);
+}
+
+TEST(hostname_at_the_limit_loads_as_stored) {
+    sos_config_t a, b;
+    unsigned repaired = 99;
+    blank_flash();
+    sample(&a, "home");
+    memset(a.hostname, 'h', CONFIG_HOSTNAME_MAX);
+    a.hostname[CONFIG_HOSTNAME_MAX] = '\0';
+    CHECK(config_save(&store, &a));
+    CHECK(config_load_repaired(&store, &b, NULL, &repaired));
+    CHECK_EQ(repaired, 0);
+    CHECK_MEM(&b, &a, sizeof(a));
+}
+
+TEST(invalid_ssh_user_loads_as_default) {
+    static const char *const bad[] = { "", "bad user", "root;rm", "a/b" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        sos_config_t a, b;
+        unsigned repaired = 99;
+        blank_flash();
+        sample(&a, "home");
+        strcpy(a.ssh_user, bad[i]);
+        CHECK(config_save(&store, &a));
+        CHECK(config_load_repaired(&store, &b, NULL, &repaired));
+        CHECK(!strcmp(b.ssh_user, "admin"));
+        CHECK_EQ(repaired, CONFIG_REPAIRED_SSH_USER);
+        CHECK(!strcmp(b.hostname, "pico"));
+        CHECK(!strcmp(b.wifi_ssid, "home"));
+        CHECK_EQ(b.key_count, 1);
+    }
+}
+
+TEST(valid_fields_are_not_reported_repaired) {
+    sos_config_t a, b;
+    unsigned repaired = 99;
+    blank_flash();
+    sample(&a, "home");
+    CHECK(config_save(&store, &a));
+    CHECK(config_load_repaired(&store, &b, NULL, &repaired));
+    CHECK_EQ(repaired, 0);
+    CHECK_MEM(&b, &a, sizeof(a));
+    CHECK(config_load_repaired(&store, &b, NULL, NULL));        // *repaired is optional
+}
+
+// The all-zero configuration (the fuzzer's seed): empty hostname, user and SSID. It loads, with
+// the hostname and user as defaults; empty is valid for the Wi-Fi SSID, so that stays empty.
+TEST(all_zero_record_loads_with_defaults) {
+    sos_config_t a, b;
+    unsigned repaired = 99;
+    blank_flash();
+    memset(&a, 0, sizeof(a));
+    CHECK(config_save(&store, &a));
+    CHECK(config_load_repaired(&store, &b, NULL, &repaired));
+    CHECK(!strcmp(b.hostname, "sos"));
+    CHECK(!strcmp(b.ssh_user, "admin"));
+    CHECK_EQ(repaired, CONFIG_REPAIRED_HOSTNAME | CONFIG_REPAIRED_SSH_USER);
+    CHECK_EQ(b.wifi_ssid[0], 0);
+    CHECK_EQ(b.wifi_password[0], 0);
+    CHECK_EQ(b.key_count, 0);
+}
+
+// A record from an older release (no later fields) is repaired too.
+TEST(old_record_with_empty_hostname_loads_as_default) {
+    sos_config_t a, b;
+    unsigned repaired = 99;
+    blank_flash();
+    sample(&a, "home");
+    a.hostname[0] = '\0';
+    CHECK(config_save(&store, &a));
+    set_length(0, V1_LENGTH);
+    CHECK(config_load_repaired(&store, &b, NULL, &repaired));
+    CHECK(!strcmp(b.hostname, "sos"));
+    CHECK_EQ(repaired, CONFIG_REPAIRED_HOSTNAME);
+    CHECK(!strcmp(b.wifi_ssid, "home"));
+}
+
 TEST(saves_alternate_slots) {
     sos_config_t a, b;
     uint32_t seq;
