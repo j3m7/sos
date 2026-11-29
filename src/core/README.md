@@ -549,11 +549,12 @@ host's wolfCrypt by `tests/test_selftest.c`).
   proportion over 3072 raw oscillator bits read from the TRNG block under pico_rand's spin lock,
   one sample per 256 cycles, the corrector and the block's autocorrelation test bypassed, its
   CRNGT on; H = 0.5, alpha = 2^-30; the block is reset before and after), `crypto` (holds KEYS
-  and CRYPTO: the boot subset of `selftest.c`'s 13 known answers, SHA-256, SHA-512, HMAC,
+  and CRYPTO: the boot subset of `selftest.c`'s 17 known answers, SHA-256, SHA-512, HMAC,
   AES-GCM with a refusal test, XTS and the Ed25519 public key). The rest (Ed25519 signing,
-  verifying with a refusal test, X25519: tens of ms each) is `crypto-ssh`, a background check
-  30 s after boot and then daily, holding the same gates. At boot `crypto` runs in one call;
-  elsewhere both run one known answer per step. About 2 KB of heap while they run. Their text
+  verifying with a refusal test, X25519: tens of ms each; with TLS, RSA-2048 and RSA-4096
+  verify, each with a refusal test) is `crypto-ssh`, a background check 30 s after boot and
+  then daily, holding the same gates. At boot `crypto` runs in one call; elsewhere both run one
+  known answer per step. About 2 KB of heap while they run (2.6 KB with RSA). Their text
   gives the time per group, and a passing run is logged at info. Thresholds and cutoffs are in
   `hwtest.h`.
 - **Checks of stored state** (phase 3, docs/design/health.md §9.3): `config`, `rootsecret`,

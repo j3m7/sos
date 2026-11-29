@@ -271,10 +271,12 @@ static health_step_t check_trng(void **state, bool cancel, health_result_t *out)
     return HEALTH_DONE;
 }
 
-// crypto and crypto-ssh: selftest.c's known answers, about 2 KB of heap while they run.
+// crypto and crypto-ssh: selftest.c's known answers, about 2 KB of heap while they run (2.6 KB
+// with TLS's RSA key, and SP's 2.5 KB of RSA-4096 working space during that test).
 // `crypto` (boot tier) is the boot subset: what making keys and sealing at boot rely on.
 // `crypto-ssh` (background, first 30 s after boot, then daily) is the rest: Ed25519 signing and
-// verifying and X25519, tens of milliseconds each, too slow for the boot tier's 100 ms. Both
+// verifying and X25519, tens of milliseconds each, too slow for the boot tier's 100 ms, and with
+// TLS RSA-2048 and RSA-4096 verify (certificate chains). Both
 // hold KEYS and CRYPTO. At boot `crypto` runs in one call (a boot check must); anywhere else
 // each runs one test per step, so no step holds the main loop for more than one test. The
 // text gives the time per group; a passing run is also logged at info, so dmesg keeps the

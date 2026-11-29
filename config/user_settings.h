@@ -140,11 +140,23 @@ extern time_t ssh_server_my_time(time_t *);
 /* ------------------------------------------------------------------------- */
 /* Wolf Single Precision Math */
 #if 1
-#define SP_INT_BITS 4096 /* RSA-4096 verify on generic math (no SP RSA code) */
-//#define WOLFSSL_HAVE_SP_RSA
-//#define WOLFSSL_HAVE_SP_DH
+#define SP_INT_BITS 4096 /* generic math up to RSA-4096: key sizes SP has no code for */
+/* RSA verify (TLS certificate chains, CertificateVerify) for 2048-, 3072- and 4096-bit keys in
+   SP's Cortex-M assembly (sp_cortexm.c), not the generic sp_int.c code: RSA-4096 took 82 ms and
+   RSA-2048 22 ms on the generic code (#219). Other key sizes still take the generic code.
+   WOLFSSL_HAVE_SP_DH is here only because sp_cortexm.c doesn't build without it under
+   WOLFSSL_RSA_PUBLIC_ONLY with WOLFSSL_SP_4096: the 4096-bit multiply uses sp_2048_mask_64,
+   which is built only for DH or RSA private keys. NO_DH stays: nothing calls the DH code, and
+   the linker drops it (no byte of it is in the image).
+   Only with TLS (SOS_HAVE_TLS, cmake/features.cmake; undefined outside the firmware build):
+   without it nothing verifies RSA, but wolfSSH's ECDSA logins go through wc_SignatureVerifyHash,
+   whose RSA branch would keep 33 KB of SP RSA code in the image. */
+#if !defined(SOS_HAVE_TLS) || SOS_HAVE_TLS
+#define WOLFSSL_HAVE_SP_RSA
+#define WOLFSSL_HAVE_SP_DH
+#define WOLFSSL_SP_4096 /* RSA-4096 (RSA-2048 and -3072 come with WOLFSSL_HAVE_SP_RSA) */
+#endif
 #define WOLFSSL_HAVE_SP_ECC
-// #define WOLFSSL_SP_4096 /* Enable RSA/RH 4096-bit support */
 #define WOLFSSL_SP_384 /* ECC 384-bit SECP384R1 support (TLS certificate chains) */
 
 // #define WOLFSSL_SP_CACHE_RESISTANT
@@ -324,6 +336,16 @@ extern time_t ssh_server_my_time(time_t *);
 #define HAVE_ED25519_KEY_EXPORT
 #define HAVE_ED25519_MAKE_KEY
 #define WOLFSSL_ED25519_STREAMING_VERIFY
+
+/* The field arithmetic is wolfSSL's Thumb-2 assembly (thumb2-curve25519_c.c, WOLFSSL_ARMASM
+   on the files CMakeLists.txt lists; #219), not fe_operations.c's C code nor the small code.
+   wolfSSL blinds Curve25519 only in the C code (WOLFSSL_CURVE25519_BLINDING, which adds an RNG
+   to curve25519_key; the assembly's ladder is constant time and has no blinding). Every file
+   must agree on the key's layout, and settings.h would leave blinding on in the files without
+   WOLFSSL_ARMASM (selftest.c, wolfSSH, internal.c), so it is off for all of them here. With it
+   off, X25519 keys are made with Ed25519's base point multiplication
+   (WOLFSSL_CURVE25519_USE_ED25519, settings.h). */
+#define NO_CURVE25519_BLINDING
 
     /* Optionally use small math (less flash usage, but much slower) */
 #if 0

@@ -14,7 +14,7 @@
 // The tests run one at a time (selftest_run), so a caller can spread them over several steps
 // and time each. The boot subset (selftest_info()->boot) covers what making keys and sealing at
 // boot rely on and fits the boot tier's budget; the rest (Ed25519 signing and verifying, X25519:
-// the SSH primitives, tens of milliseconds each) run after boot.
+// the SSH primitives, tens of milliseconds each; RSA verify for TLS) run after boot.
 
 #ifndef SOS_SELFTEST_H
 #define SOS_SELFTEST_H
@@ -32,6 +32,7 @@ typedef enum {
     SELFTEST_ED_SIGN,
     SELFTEST_ED_VERIFY,     // a good signature, and a changed message refused
     SELFTEST_X25519,
+    SELFTEST_RSA,           // 2048 and 4096 bits: a good signature, and a changed one refused
     SELFTEST_GROUPS
 } selftest_group_t;
 
@@ -45,7 +46,8 @@ unsigned selftest_count(void);
 const selftest_info_t *selftest_info(unsigned index);  // NULL past the end
 const char *selftest_group_name(selftest_group_t g);    // "sha", "ed-verify"
 
-// The contexts the tests use (about 2 KB of heap, HEAP_NET, while open). NULL: no memory.
+// The contexts the tests use (about 2 KB of heap, 2.6 KB with TLS's RSA key; HEAP_NET, while
+// open). NULL: no memory.
 // Needs wolfCrypt_Init() first.
 typedef struct selftest selftest_t;
 selftest_t *selftest_open(void);
