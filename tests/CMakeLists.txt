@@ -725,6 +725,18 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
+    # src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
+    # test_mail_folder_fatfs checks it against real FAT32 and exFAT images.
+    add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
+        ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/files/path.c)
+    target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_mail_folder PRIVATE fatfs_host)
+    add_test(NAME mail_folder COMMAND test_mail_folder)
+    add_executable(test_mail_folder_fatfs test_mail_folder_fatfs.c fsck_disk.c
+        ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/files/path.c)
+    target_include_directories(test_mail_folder_fatfs PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
+    add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
     # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
     # (docs/design/fs-layout.md §4), on FAT32 and exFAT images.
     add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c
@@ -899,6 +911,11 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c)
+if (EXISTS ${FATFS_DIR}/ffunicode.c)
+    sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c
+        ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)
+    sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+endif()
 sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c

@@ -165,7 +165,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `mail accounts`<br>`mail add <name>` *(console only)*<br>`mail check <name>`<br>`mail remove <name>` *(console only)* | any (marked forms: console only) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
+| `mail accounts`<br>`mail add <name>` *(console only)*<br>`mail check <name>`<br>`mail folders <name>`<br>`mail remove <name>` *(console only)* | any (marked forms: console only) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
 
 ## Files and SD card
 

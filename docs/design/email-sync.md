@@ -123,7 +123,9 @@ The sync state is kept outside the Maildir tree, so a server folder named `sos` 
 it and PC Maildir readers don't list it as a folder. `_state` can't be an account name
 (`[a-z0-9-]`). The layout is docs/design/fs-layout.md §2.
 
-- **Folder names:** the server's name decoded from modified UTF-7 (phase 1), the delimiter it
+- **Folder names:** INBOX is the Maildir itself, and its children keep it as their first level
+  (`.INBOX.Sub`, apart from a top-level `Sub`; Dovecot's default would use `.Sub`). Otherwise
+  the server's name decoded from modified UTF-7 (phase 1), the delimiter it
   reports becomes `.`, and `%` itself, `.` inside a name, the bytes FAT refuses
   (`\ / : * ? " < > |`) and controls become `%XX`. Escaping `%` makes the mapping reversible:
   `a%2Eb` and `a.b` on the server stay two names on the card. A collision found after mapping (or

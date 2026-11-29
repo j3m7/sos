@@ -33,7 +33,8 @@
 #define MAIL_SESSION_LOGIN_MS   60000   // from the start to logged in, however the server paces it
 #define MAIL_SESSION_TEXT_MAX   159
 #define MAIL_SESSION_READ_MAX   2048    // bytes read per step at most
-#define MAIL_SESSION_OUT_MAX    512     // the longest command (AUTHENTICATE PLAIN with SASL-IR)
+#define MAIL_SESSION_OUT_MAX    768     // the longest command (AUTHENTICATE PLAIN with SASL-IR; a
+                                        // STATUS with a folder name sent as a literal)
 
 // The connection. read: > 0 bytes read, 0 none yet, < 0 closed or failed. write: bytes accepted
 // (0: would block), < 0 failed.
@@ -48,7 +49,8 @@ typedef enum {
     MAIL_S_CAPA,        // CAPABILITY sent (before login, or after it when the login's answer
                         // didn't say what the server offers now)
     MAIL_S_AUTH,        // AUTHENTICATE PLAIN sent
-    MAIL_S_READY,       // logged in: the work goes here (later phases), or mail_session_logout()
+    MAIL_S_READY,       // logged in: mail_session_command() for the work, or mail_session_logout()
+    MAIL_S_BUSY,        // a command of the caller's is out; READY again when it completes
     MAIL_S_LOGOUT,      // LOGOUT sent
     MAIL_S_DONE,        // logged out cleanly
     MAIL_S_FAILED,      // see mail_session_error()
@@ -88,6 +90,12 @@ typedef struct {
     size_t sasl_len;
     uint8_t out[MAIL_SESSION_OUT_MAX];  // what is still to be written
     size_t out_len, out_pos;
+    unsigned waits, wait_idx;           // synchronizing literals: send up to wait_at[wait_idx],
+    size_t wait_at[IMAP_CMD_WAITS];     // then wait for the server's "+"
+    imap_cmd_t cmd;                     // the caller's command being built
+    char next_tag[IMAP_TAG_MAX + 1];
+    const imap_handler_t *work;         // where untagged data goes while READY or BUSY
+    void *work_ctx;
     char text[MAIL_SESSION_TEXT_MAX + 1];   // the last completion's text (filtered)
     char alert[MAIL_SESSION_TEXT_MAX + 1];  // the last [ALERT] (filtered), "" if none
     char error[MAIL_SESSION_TEXT_MAX + 1 + 64];
@@ -105,6 +113,25 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms);
 // From MAIL_S_READY: send LOGOUT. The session is then MAIL_S_DONE once the server has answered
 // (or closed after its BYE).
 void mail_session_logout(mail_session_t *s, uint32_t now_ms);
+
+// --- the work, once logged in ---
+//
+// Untagged responses (LIST, STATUS, EXISTS, FETCH, ...) go to `h` (with ctx), from now on. The
+// session keeps CAPABILITY, BYE and completions to itself.
+void mail_session_handler(mail_session_t *s, const imap_handler_t *h, void *ctx);
+
+// From MAIL_S_READY: start command `name` (an atom). Add its arguments to what this returns with
+// imap_cmd_raw/number/string, then mail_session_send(). NULL if the session isn't ready.
+imap_cmd_t *mail_session_command(mail_session_t *s, const char *name);
+
+// Send the command built. The session is MAIL_S_BUSY until the server completes it, then
+// MAIL_S_READY with mail_session_result() and mail_session_text(). A command that went bad
+// (didn't fit, an argument that can't be sent) fails the session: false.
+bool mail_session_send(mail_session_t *s, uint32_t now_ms);
+
+// The last command's completion (OK, NO or BAD) and its text (filtered).
+imap_status_t mail_session_result(const mail_session_t *s);
+const char *mail_session_text(const mail_session_t *s);
 
 // Why the session failed ("" if it hasn't).
 const char *mail_session_error(const mail_session_t *s);

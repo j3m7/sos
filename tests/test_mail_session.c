@@ -347,6 +347,137 @@ TEST(a_dripping_server_meets_the_login_deadline) {
     CHECK(now - 1000 <= MAIL_SESSION_LOGIN_MS + 20000);
 }
 
+// --- the work after login ---
+
+static struct {
+    int lists, items;
+    char last_list[64];
+    char delim;
+    unsigned attrs;
+    uint64_t messages;
+} got;
+
+static void w_list(void *ctx, unsigned attrs, char delim, const char *name, size_t n, bool cut) {
+    (void)ctx;
+    (void)cut;
+    got.lists++;
+    got.attrs = attrs;
+    got.delim = delim;
+    snprintf(got.last_list, sizeof(got.last_list), "%.*s", (int)n, name);
+}
+
+static void w_item(void *ctx, const char *mailbox, const char *item, uint64_t value) {
+    (void)ctx;
+    (void)mailbox;
+    got.items++;
+    if (!strcmp(item, "MESSAGES"))
+        got.messages = value;
+}
+
+static const imap_handler_t work = {.list = w_list, .status_item = w_item};
+
+static void ready(const char *caps) {
+    reset();
+    memset(&got, 0, sizeof(got));
+    start();
+    say(GREETING_CAPS);
+    run();
+    char line[160];
+    snprintf(line, sizeof(line), "a1 OK [CAPABILITY %s] in\r\n", caps);
+    say(line);
+    CHECK_EQ(run(), MAIL_S_READY);
+    took();
+    mail_session_handler(&s, &work, NULL);
+}
+
+TEST(a_command_and_its_data) {
+    ready("IMAP4rev1");
+    imap_cmd_t *c = mail_session_command(&s, "LIST");
+    CHECK(c != NULL);
+    imap_cmd_string(c, "", 0);
+    imap_cmd_string(c, "*", 1);
+    CHECK(mail_session_send(&s, now));
+    CHECK_EQ(s.st, MAIL_S_BUSY);
+    CHECK(mail_session_command(&s, "NOOP") == NULL);     // one at a time
+    CHECK(!strcmp(took(), "a2 LIST \"\" \"*\"\r\n"));
+    say("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n"
+        "* LIST (\\HasNoChildren \\Sent) \"/\" \"[Gmail]/Sent Mail\"\r\n"
+        "a2 OK done\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+    CHECK_EQ(got.lists, 2);
+    CHECK(!strcmp(got.last_list, "[Gmail]/Sent Mail"));
+    CHECK(got.attrs & IMAP_LIST_SENT);
+    CHECK_EQ(got.delim, '/');
+    CHECK_EQ(mail_session_result(&s), IMAP_OK);
+    c = mail_session_command(&s, "STATUS");
+    imap_cmd_string(c, "INBOX", 5);
+    imap_cmd_raw(c, "(MESSAGES UNSEEN)");
+    CHECK(mail_session_send(&s, now));
+    CHECK(!strcmp(took(), "a3 STATUS \"INBOX\" (MESSAGES UNSEEN)\r\n"));
+    say("* STATUS \"INBOX\" (MESSAGES 24012 UNSEEN 12)\r\na3 OK\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+    CHECK_EQ(got.messages, 24012);
+    CHECK_EQ(got.items, 2);
+    c = mail_session_command(&s, "STATUS");                    // a NO is a result, not a failure
+    imap_cmd_string(c, "Gone", 4);
+    imap_cmd_raw(c, "(MESSAGES)");
+    mail_session_send(&s, now);
+    say("a4 NO [NONEXISTENT] no such folder\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+    CHECK_EQ(mail_session_result(&s), IMAP_NO);
+    CHECK(!strcmp(mail_session_text(&s), "no such folder"));
+}
+
+TEST(a_literal_waits_for_the_plus) {
+    ready("IMAP4rev1");                                        // no LITERAL+
+    imap_cmd_t *c = mail_session_command(&s, "STATUS");
+    imap_cmd_string(c, "caf\xc3\xa9", 5);                    // 8-bit: a literal
+    imap_cmd_raw(c, "(MESSAGES)");
+    CHECK(mail_session_send(&s, now));
+    CHECK(!strcmp(took(), "a2 STATUS {5}\r\n"));
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    CHECK_EQ(srv.out_len, 0);                                  // held until the "+"
+    say("+ go ahead\r\n");
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    CHECK(!strcmp(took(), "caf\xc3\xa9 (MESSAGES)\r\n"));
+    say("a2 OK\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+
+    c = mail_session_command(&s, "STATUS");                    // refused before the literal
+    imap_cmd_string(c, "caf\xc3\xa9", 5);
+    imap_cmd_raw(c, "(MESSAGES)");
+    mail_session_send(&s, now);
+    took();
+    say("a3 NO too long\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+    CHECK_EQ(mail_session_result(&s), IMAP_NO);
+    CHECK_EQ(srv.out_len, 0);                                  // the rest never went
+    CHECK_EQ(s.out_len, 0);
+
+    say("+ more\r\n");                                       // a "+" with nothing waiting
+    CHECK_EQ(run(), MAIL_S_FAILED);
+}
+
+TEST(literal_plus_sends_at_once) {
+    ready("IMAP4rev1 LITERAL+");
+    imap_cmd_t *c = mail_session_command(&s, "STATUS");
+    imap_cmd_string(c, "caf\xc3\xa9", 5);
+    imap_cmd_raw(c, "(MESSAGES)");
+    mail_session_send(&s, now);
+    CHECK(!strcmp(took(), "a2 STATUS {5+}\r\ncaf\xc3\xa9 (MESSAGES)\r\n"));
+    say("+ unexpected\r\n");
+    CHECK_EQ(run(), MAIL_S_FAILED);
+    CHECK(!strcmp(mail_session_error(&s), "the server asked for more than the command has"));
+}
+
+TEST(a_bad_command_fails_the_session) {
+    ready("IMAP4rev1");
+    imap_cmd_t *c = mail_session_command(&s, "STATUS");
+    imap_cmd_string(c, "a\0b", 3);                            // a NUL can't be sent
+    CHECK(!mail_session_send(&s, now));
+    CHECK_EQ(s.st, MAIL_S_FAILED);
+}
+
 int main(void) {
     RUN(a_login_with_sasl_ir_is_one_line);
     RUN(any_split_gives_the_same_session);
@@ -361,6 +492,10 @@ int main(void) {
     RUN(an_answer_before_the_command_went_out);
     RUN(a_stalled_write_then_the_rest);
     RUN(a_dripping_server_meets_the_login_deadline);
+    RUN(a_command_and_its_data);
+    RUN(a_literal_waits_for_the_plus);
+    RUN(literal_plus_sends_at_once);
+    RUN(a_bad_command_fails_the_session);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

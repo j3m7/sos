@@ -6,7 +6,8 @@
 // other write would block (backpressure, partial lines); bits 2-7, seconds the clock moves each
 // step (so the silence limit and the login deadline are reached). Checked, whatever the server
 // says:
-//   - the session ends (done, failed, or ready and then logged out) in bounded steps;
+//   - the session ends (done, failed, or ready, one STATUS with a literal, then logged out) in
+//     bounded steps;
 //   - the credentials go out at most once, and only right after "AUTHENTICATE PLAIN" (in its
 //     line, with SASL-IR) or as a line of their own after a "+";
 //   - once the session ends, the client's copies of the credentials (the encoded line and the
@@ -83,11 +84,24 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     uint32_t now = 0;
     if (!mail_session_start(&s, &io, USER, PW, strlen(PW), now))
         abort();
-    bool logged_out = false;
+    bool logged_out = false, worked = false;
+    static const imap_handler_t work = {0};         // the data itself isn't the point here
     for (size_t i = 0; i < 8 * size + 200; i++) {
         mail_state_t st = mail_session_step(&s, now);
         now += tick;
-        if (st == MAIL_S_READY && !logged_out) {
+        if (st == MAIL_S_READY && !worked) {
+            // One command of the caller's, with a synchronizing literal (8-bit name), so the
+            // busy state, the wait for "+" and a refusal before the literal are reached.
+            worked = true;
+            mail_session_handler(&s, &work, NULL);
+            imap_cmd_t *c = mail_session_command(&s, "STATUS");
+            if (!c)
+                abort();
+            imap_cmd_string(c, "caf\xc3\xa9", 5);
+            imap_cmd_raw(c, "(MESSAGES UNSEEN)");
+            if (!mail_session_send(&s, now) && s.st != MAIL_S_FAILED)
+                abort();
+        } else if (st == MAIL_S_READY && !logged_out) {
             mail_session_logout(&s, now);
             logged_out = true;
         }

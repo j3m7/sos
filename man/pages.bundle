@@ -1279,12 +1279,13 @@ SYNOPSIS
     mail accounts
     mail add <name>                       (console only)
     mail check <name>
+    mail folders <name>
     mail remove <name>                    (console only)
 
 DESCRIPTION
-    Mail on the board is being built in phases. So far there are only
-    accounts: adding one, listing them, and checking that a login works.
-    Reading and syncing mail come later.
+    Mail on the board is being built in phases. So far there are accounts
+    (adding one, listing them, checking that a login works) and a look at
+    an account's folders. Reading and syncing mail come later.
 
     An account has a name (1-16 of a-z, 0-9 and '-'), an IMAP server, a
     port (993: IMAP over TLS; plain IMAP isn't offered), the user name to
@@ -1307,6 +1308,21 @@ DESCRIPTION
     'mail check <name>' logs in with the stored password and out again,
     and says how long that took. Any shell may run it: the password only
     ever goes to the server the account names.
+
+    'mail folders <name>' logs in and lists the account's folders: how many
+    messages each holds and how many are unseen, its special use (sent,
+    drafts, trash, junk, archive, all mail, flagged) and whether it holds
+    only other folders. It writes nothing to the card, and any shell may
+    run it. Names are shown decoded (an IMAP name such as 'Archiv&AOQ-' as
+    'Archivä').
+
+    It also says which folders sync won't be able to keep on the card, and
+    why. On the card a folder is a directory, with '.' between levels and
+    '%', '.', the characters FAT refuses (\ / : * ? " < > |) and control
+    characters written as %XX. A folder whose name is too long for the
+    card, or that differs from another only in upper and lower case (FAT
+    can't tell 'Work' from 'work'), isn't kept: both of such a pair are
+    left out rather than mixed.
 
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.
