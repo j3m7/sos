@@ -313,6 +313,55 @@ bit and put it back. `time load` shows the load in force and the build's. The ch
 drift baseline, as a boot that changes it does. It is not a setting: the configuration isn't
 touched, and the next boot sets the build's `SOS_RTC_LOAD_PF` again.
 
+## Profiling the TLS handshake
+
+An image configured with `-DSOS_TLS_PROFILE=ON` (off by default; issue #219) times wolfCrypt's
+slow operations during each TLS handshake and logs a profile when the handshake ends. The
+linker's `--wrap` sends nine wolfCrypt entry points to `src/tls/tls_profile.c` (the list is in
+`CMakeLists.txt`); the timers count only during a handshake's `wolfSSL_connect()` calls, on
+core 0, and pass every other call (SSH, self-tests) straight on.
+
+```sh
+cmake --preset debug -B build-prof -DSOS_TLS_PROFILE=ON && ninja -C build-prof sos
+```
+
+Flash it, then on the console:
+
+```
+log history debug
+http get https://letsencrypt.org/robots.txt
+dmesg -f daemon
+```
+
+The profile is logged at debug level (facility daemon), which the history doesn't keep by
+default; `log console debug` prints it as it happens instead, and `log file debug` writes it to
+`/var/log/daemon.log`. Three lines per handshake:
+
+```
+tls prof letsencrypt.org done: steps ms/B 1/0 0/0 413/4310 3/0; longest #3 state 1->9; wolf heap peak 41230, net tag peak 52114
+tls prof ops n:ms:longest: x25519k 1:9:0 x25519s 1:9:9 ecdsav 1:20:20 rsav 2:30:30 certp 2:40:40 dec 1:2:2
+tls prof chain p256/ecdsa384 p384/rsa256
+```
+
+- **steps**: each `wolfSSL_connect()` call in order (the first 16), its time in ms and the bytes
+  wolfSSL read during it. `longest` names the longest call and wolfSSL's `connectState` before
+  and after it (`enum ConnectState` in wolfssl/internal.h). The outcome is `done`, `failed` or
+  `unfinished` (timed out, or closed during the handshake). The heap figures are this
+  connection's wolfSSL peak since `tls_open()` (as `http` prints it) and the `ssh/tls` tag's peak
+  since boot.
+- **ops**: per operation, calls, ms in the whole handshake, and ms in the longest step. `x25519k`
+  / `x25519s` X25519 key share and shared secret, `p256k` / `p256s` the same for P-256,
+  `ecdsav` ECDSA verifications, `rsav` RSA PKCS#1 v1.5 verifications, `pssv` RSA-PSS
+  CertificateVerify, `psscv` RSA-PSS certificate signatures, `certp` the certificates' parse
+  *including* their signature checks (so `certp` overlaps the verify rows), `dec` the profiler's
+  own decoding of the chain for the third line (subtract it).
+- **chain**: the server's certificates, leaf first, as key/signature algorithm.
+
+`--wrap` only redirects calls between object files: work a wolfCrypt file does inside itself
+(the ECC and RSA math under the wrapped calls) is inside those totals, but whatever runs in
+wolfSSL's own code between them (hashing the transcript, HKDF, decrypting records, X.509 name
+and extension parsing outside `certp`) is only the remainder of the step's time.
+
 ## Editor
 
 `.vscode/` configures VS Code to use [clangd](https://clangd.llvm.org/) (extension
