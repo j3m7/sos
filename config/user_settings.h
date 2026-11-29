@@ -147,11 +147,16 @@ extern time_t ssh_server_my_time(time_t *);
    WOLFSSL_HAVE_SP_DH is here only because sp_cortexm.c doesn't build without it under
    WOLFSSL_RSA_PUBLIC_ONLY with WOLFSSL_SP_4096: the 4096-bit multiply uses sp_2048_mask_64,
    which is built only for DH or RSA private keys. NO_DH stays: nothing calls the DH code, and
-   the linker drops it (no byte of it is in the image). */
+   the linker drops it (no byte of it is in the image).
+   Only with TLS (SOS_HAVE_TLS, cmake/features.cmake; undefined outside the firmware build):
+   without it nothing verifies RSA, but wolfSSH's ECDSA logins go through wc_SignatureVerifyHash,
+   whose RSA branch would keep 33 KB of SP RSA code in the image. */
+#if !defined(SOS_HAVE_TLS) || SOS_HAVE_TLS
 #define WOLFSSL_HAVE_SP_RSA
 #define WOLFSSL_HAVE_SP_DH
-#define WOLFSSL_HAVE_SP_ECC
 #define WOLFSSL_SP_4096 /* RSA-4096 (RSA-2048 and -3072 come with WOLFSSL_HAVE_SP_RSA) */
+#endif
+#define WOLFSSL_HAVE_SP_ECC
 #define WOLFSSL_SP_384 /* ECC 384-bit SECP384R1 support (TLS certificate chains) */
 
 // #define WOLFSSL_SP_CACHE_RESISTANT
