@@ -16,7 +16,7 @@ DESCRIPTION
     > /x.txt' gives it one empty line). The command's own messages (its
     usage, its errors) go into the file too; only an unknown command is said
     on the screen, and then no file is made. Only the console may write
-    under /certs, /var/log and /mail/.accounts.
+    under /certs, /var/log and /mail/_accts.
 
 SEE ALSO
     cat, edit, tee

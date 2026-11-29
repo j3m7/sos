@@ -100,7 +100,7 @@ static inline bool fat_path(const char *p, fat_fs_t fs, bool new_name, char *out
 }
 
 // Is a fat_path() result protected: /certs and below, /var/log and below, /var itself,
-// /mail/.accounts and below, and /mail itself?
+// /mail/_accts and below, and /mail itself?
 static inline bool fat_protected(const char *fp) {
     const char *first = fp + 1;
     size_t first_len = strcspn(first, "/");
@@ -109,7 +109,7 @@ static inline bool fat_protected(const char *fp) {
     if (first_len == 4 && !strncmp(first, "mail", 4)) {
         if (!first[4])
             return true;
-        return !strncmp(first + 5, ".accounts", 9) && (first[14] == '\0' || first[14] == '/');
+        return !strncmp(first + 5, "_accts", 6) && (first[11] == '\0' || first[11] == '/');
     }
     if (first_len != 3 || strncmp(first, "var", 3))
         return false;

@@ -8,10 +8,12 @@
 //                             salt = the owner secret (core/config.h),
 //                             info = "SOS v1 mail account key")
 //
-// The password is sealed with AES-256-GCM (core/seal.h) under the account key, with the
-// account's bound lines (mail_account_aad(): v, name, host, port, user) as associated data. So:
+// One account key per board and owner, the same for all its accounts (the info is constant):
+// what ties a password to its account is the associated data. The password is sealed with
+// AES-256-GCM (core/seal.h) under that key, with a random nonce and the account's bound lines
+// (mail_account_aad(): v, name, host, port, user) as associated data. So:
 // - a card read elsewhere doesn't give the password: the key needs this board's root secret;
-// - `config reset` erases the owner secret, and with it every account key: the passwords on
+// - `config reset` erases the owner secret, and with it the account key: the passwords on
 //   the card can't be opened any more (crypto-erasure, as for encrypted cards);
 // - an account file edited to send the password to another host, port or user, or renamed to
 //   another account, no longer opens.

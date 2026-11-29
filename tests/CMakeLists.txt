@@ -696,6 +696,13 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_fsck_faults PRIVATE fatfs_host)
     add_test(NAME fsck_faults COMMAND test_fsck_faults)
 
+    # src/files/path.c: the protected directories on a real FAT32 image, by every name FatFs
+    # keeps for them (long and 8.3: a short alias must not get past path_is_protected()).
+    add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c)
+    target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
+    add_test(NAME path_fatfs COMMAND test_path_fatfs)
+
     # src/files/fsck_repair.c: sd check fix's repairs, through the harness above.
     add_executable(test_fsck_repair test_fsck_repair.c fsck_disk.c fsck_faults.c fsck_damage.c
         ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c

@@ -94,24 +94,25 @@ TEST(protected_dir) {
     CHECK(!path_is_protected("/x.certs"));
 }
 
-// The mail accounts (docs/design/email-sync.md §2): /mail/.accounts and below, and /mail itself;
+// The mail accounts (docs/design/email-sync.md §2): /mail/_accts and below, and /mail itself;
 // the rest of /mail (the mail, the sync state) stays writable from SSH.
 TEST(protected_mail_accounts) {
     CHECK(path_is_protected("/mail"));
-    CHECK(path_is_protected("/mail/.accounts"));
-    CHECK(path_is_protected("/mail/.accounts/work"));
-    CHECK(path_is_protected("/MAIL/.Accounts/work"));        // case-insensitive
-    CHECK(path_is_protected("/mail/.accounts./work"));       // trailing dots stripped
-    CHECK(path_is_protected("/mail\\.accounts\\work"));
-    CHECK(path_is_protected("/mail/work/../.accounts/x"));   // ".." followed
-    CHECK(path_is_protected("/mail/.accounts/..\\x"));       // exFAT: stays in .accounts
+    CHECK(path_is_protected("/mail/_accts"));
+    CHECK(path_is_protected("/mail/_accts/work"));
+    CHECK(path_is_protected("/MAIL/_Accts/work"));           // case-insensitive
+    CHECK(path_is_protected("/mail/_accts./work"));          // trailing dots stripped
+    CHECK(path_is_protected("/mail/_ACCTS/work"));           // its 8.3 name, which is itself
+    CHECK(path_is_protected("/mail\\_accts\\work"));
+    CHECK(path_is_protected("/mail/work/../_accts/x"));      // ".." followed
+    CHECK(path_is_protected("/mail/_accts/..\\x"));          // exFAT: stays in _accts
     CHECK(!path_is_protected("/mail/work"));                 // an account's mail: writable
     CHECK(!path_is_protected("/mail/work/cur/1.2.sos"));
     CHECK(!path_is_protected("/mail/.sos/INBOX.state"));
-    CHECK(!path_is_protected("/mail/accounts"));             // no dot: not the accounts
-    CHECK(!path_is_protected("/mail/.accountsx/y"));
-    CHECK(!path_is_protected("/mailx/.accounts/y"));
-    CHECK(!path_is_protected("/docs/mail/.accounts"));
+    CHECK(!path_is_protected("/mail/accts"));                // no "_": not the accounts
+    CHECK(!path_is_protected("/mail/_acctsx/y"));
+    CHECK(!path_is_protected("/mailx/_accts/y"));
+    CHECK(!path_is_protected("/docs/mail/_accts"));
 }
 
 TEST(protected_dir_fatfs_aliases) {

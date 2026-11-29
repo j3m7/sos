@@ -122,7 +122,7 @@ TEST(names) {
     CHECK(mail_name_ok("abcdefghijklmnop"));                         // 16
     CHECK(!mail_name_ok("abcdefghijklmnopq"));
     CHECK(!mail_name_ok(""));
-    CHECK(!mail_name_ok(".accounts"));
+    CHECK(!mail_name_ok("_accts"));
     CHECK(!mail_name_ok("Work"));
     CHECK(!mail_name_ok("a/b"));
     CHECK(!mail_name_ok(".."));

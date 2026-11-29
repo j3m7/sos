@@ -119,7 +119,7 @@ static int hex_value(char c) {
 }
 
 const char *mail_account_parse(const char *name, const char *text, size_t n, mail_account_t *a) {
-    static char hex[2 * MAIL_SEALED_MAX + 2];
+    static char hex[2 * MAIL_SEALED_MAX + 2];   // static: the main loop only, one at a time
     memset(a, 0, sizeof(*a));
     if (!mail_name_ok(name))
         return "the account name isn't 1-16 of a-z, 0-9 and '-'";

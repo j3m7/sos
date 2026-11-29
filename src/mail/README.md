@@ -54,16 +54,16 @@ for the server's `+`. The client's own fixed text (`imap_cmd_raw()`) must be pri
 
 ## `account.c`: account files (pure C, host tested, fuzzed)
 
-One file per account, `/mail/.accounts/<name>`, in a strict `key=value` layout (account.h has it
+One file per account, `/mail/_accts/<name>`, in a strict `key=value` layout (account.h has it
 line by line): every value has one spelling, so what parses formats back to the same bytes and
 the lines the password is bound to are exactly what the file says. `/mail` and
-`/mail/.accounts` are protected paths (files/path.h): only the console changes them, so a
+`/mail/_accts` are protected paths (files/path.h): only the console changes them, so a
 session that gets in over SSH can't point an account at another server. The rest of `/mail`
 (the mail and its sync state) isn't protected.
 
 ## `mailseal.c`, `mailkey.c`: the sealed password
 
-The app password is kept on the card sealed (AES-256-GCM, core/seal.h) under an account key:
+The app password is kept on the card sealed (AES-256-GCM, core/seal.h) under the account key (one per board and owner):
 HKDF-SHA256 of the mail seal base (`KEYPROV_MAIL_SEAL_BASE`, from the root secret, derived at
 boot before the key provider locks) salted with the owner secret. The associated data is the
 account's `v`, `name`, `host`, `port` and `user` lines, so an edited or renamed file doesn't open,
