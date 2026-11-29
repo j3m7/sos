@@ -1394,6 +1394,27 @@ TEST(c_to_the_output_is_the_archive) {
     }
 }
 
+// -v with the archive as the output: the names go to the terminal, never into the stream (#363).
+TEST(cv_to_the_output_keeps_the_names_out_of_the_archive) {
+    setup();
+    static tt_entry_t e[32];
+    c_tree(e);
+    run("tar cf a.tar t");
+    size_t len;
+    const uint8_t *a = card_data("/a.tar", &len);
+    uint8_t *want = malloc(len);
+    memcpy(want, a, len);
+    out_piped = msgs_apart = true;
+    err_len = 0;
+    run("tar cv t");
+    CHECK_EQ(out_len, len);
+    CHECK(out_len == len && !memcmp(out, want, len));
+    CHECK(strstr(err, "t/\nt/a.txt\n") != NULL);
+    free(want);
+    out_piped = msgs_apart = false;
+    check_released();
+}
+
 // Back through a pipe: tar c | tar x makes the same tree.
 TEST(c_to_the_output_reads_back) {
     setup();
@@ -1445,6 +1466,7 @@ TEST_MAIN(
     names();
     RUN(the_table_follows_the_rule);
     RUN(c_to_the_output_is_the_archive);
+    RUN(cv_to_the_output_keeps_the_names_out_of_the_archive);
     RUN(c_to_the_output_reads_back);
     RUN(c_to_the_output_stopped);
     RUN(x_and_t_from_a_pipe);
