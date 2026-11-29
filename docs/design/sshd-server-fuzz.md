@@ -285,3 +285,26 @@ Recordings stay under `just fuzz`'s `-max_len` (8400 bytes), so there is no reke
 second key exchange makes it 13 KB, and the `ssh` target covers rekeys. With these seeds the
 target starts at coverage 1216 and passes phase 1's 20-minute figure (1287) within 3 minutes.
 
+## 11. As built (phase 3)
+
+`ssh` and `sftp` run on the real `server.c`. The guts of `fuzz_sshd_tcp.c` moved into
+`tests/fuzz/sshd_harness.c` (`sh_begin()`, `sh_event()`, `sh_end()`), which all three targets
+and the recorder use. `tests/fuzz/ssh_server.c` now only turns `ssh_replay.h`'s two inputs into
+scripts on connection 0: the raw client stream in 4 KB data events, or the logged-in records in
+whole-record data events, each followed by service passes and an ACK. The copied worker and
+SFTP loops, the copied callbacks, `ssh_server.h` and `ssh_record.c` are gone, and the harness's
+checks now apply to `ssh` and `sftp` too.
+
+- The 23 `ssh` seeds recorded against the old copied server replayed through `server.c` to the
+  same states before anything was recorded again. The host key, the randomness and the bytes
+  the server sends up to login are the same. `record-ssh.sh` now records with
+  `sshd_tcp_record --raw` (the client's bytes only), and re-recording gives the same states.
+- With #311's two lines taken out of `server.c`, `fuzz_sftp` catches that hang on its inputs
+  in `server.c` itself (the harness's "stays busy" check). The bug is now fuzzed where it
+  lives.
+- The recorder and the harness count a fourth state, `auth` (a key accepted and verified, from
+  `server.c`'s `auth_key`, but no session), so `sshd_tcp`'s exec recording is
+  `seed-rec-auth-exec`.
+- `server.c`'s host-only warning flags are per compiler (`-Wtype-limits` and `-Wconversion` are
+  gcc's names for what clang calls range and 64-to-32).
+

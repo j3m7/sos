@@ -5,9 +5,9 @@
 # Records the sshd_tcp target's seeds through pico-sshd's real server.c: OpenSSH's ssh and
 # sftp, one session each, against tests/fuzz/fuzz_sshd_tcp.c's recorder on 127.0.0.1 (fixed host
 # key and randomness, the fake lwIP), saved as tests/fuzz/corpus/sshd_tcp/seed-rec-<how far>-
-# <name>, how far being none, login or sftp. ctest's sshd_tcp_seeds checks they still get that
-# far. Run it again when that fails (wolfSSH, its settings or server.c changed what the server
-# sends); OpenSSH's own randomness makes every recording different.
+# <name>, how far being none, auth, login or sftp. ctest's sshd_tcp_seeds checks they still get
+# that far. Run it again when that fails (wolfSSH, its settings or server.c changed what the
+# server sends); OpenSSH's own randomness makes every recording different.
 #
 #   tests/fuzz/record-sshd.sh       (needs ssh, sftp, ssh-keygen; builds build-tests/sshd_tcp_record)
 #
@@ -55,7 +55,7 @@ record() {
     local got
     got=$(tail -1 "$tmp/log")
     case $got in
-        none|login|sftp) ;;
+        none|auth|login|sftp) ;;
         *) echo "record-sshd: $name: the recorder said: $got" >&2; exit 1 ;;
     esac
     cp "$tmp/script" "$out/seed-rec-$got-$name"
