@@ -3,8 +3,11 @@
 
 #include "core/flashop.h"
 
+#include "hardware/flash.h"
 #include "pico/flash.h"
 #include "pico/stdlib.h"
+
+#include "core/log.h"
 
 // How long to wait for the other core to stop before giving up.
 #define LOCKOUT_TIMEOUT_MS 1000
@@ -17,6 +20,25 @@ typedef struct {
 
 static flashop_stats_t stats;
 
+// Set when a flash_range_program() call is refused (its source isn't in RAM: flashop.h).
+static volatile bool bad_source;
+
+// -Wl,--wrap=flash_range_program (CMakeLists.txt): every program call in the image comes here.
+// It runs inside flashop_run()'s callback but OUTSIDE flash_range_program's own critical
+// section: before the real function turns XIP off (and the callback resumes after it is back
+// on), so this wrapper may live in flash. Keep the check here: moved into the real function's
+// critical section it would itself have to run from RAM. It can't log (interrupts are off), so
+// it only records the refusal for flashop_run().
+void __real_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count);
+void __wrap_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count);
+void __wrap_flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count) {
+    if (!flashop_source_in_ram((uintptr_t)data, count, SRAM_BASE, SRAM_END)) {
+        bad_source = true;
+        return;
+    }
+    __real_flash_range_program(flash_offs, data, count);
+}
+
 // Runs with interrupts off and the other core stopped: the time measured is exactly that time.
 // The timer is read from its registers and keeps counting meanwhile.
 static void timed(void *arg) {
@@ -28,8 +50,15 @@ static void timed(void *arg) {
 
 bool flashop_run(void (*fn)(void *), void *param) {
     timed_t t = { fn, param, 0 };
+    bad_source = false;
     if (flash_safe_execute(timed, &t, LOCKOUT_TIMEOUT_MS) != PICO_OK)
         return false;
+    if (bad_source) {
+        log_msg(SOS_LOG_KERN | SOS_LOG_ERR,
+                "flash: refused to program from a buffer outside RAM (a bug: it would lock the "
+                "chip up); nothing was written");
+        return false;
+    }
     stats.count++;
     stats.last_us = t.us;
     if (t.us > stats.max_us)
