@@ -8,6 +8,7 @@ set(PICO_PLATFORM rp2350-arm-s CACHE STRING "Target platform")
 # PICO_SDK_FETCH_FROM_GIT=ON to download it.
 include(pico_sdk_import.cmake)
 
+include(cmake/ccache.cmake)           # before project(): every target compiles through ccache
 project(sos C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -494,8 +495,11 @@ else()
     message(FATAL_ERROR "SOS_RTC_LOAD_PF must be 7 or 12.5, not '${SOS_RTC_LOAD_PF}'")
 endif()
 # Lower bound for any accepted time. Taken at configure time; SOURCE_DATE_EPOCH overrides it for
-# reproducible builds.
+# reproducible builds. Only the files that read it get it: on every file's command line, a new
+# value at each configure would keep ccache from matching any of them (cmake/ccache.cmake).
 string(TIMESTAMP SOS_BUILD_EPOCH "%s" UTC)
+set_source_files_properties(src/time/timesync.c src/core/fault.c PROPERTIES
+    COMPILE_DEFINITIONS SOS_BUILD_EPOCH=${SOS_BUILD_EPOCH}LL)
 target_compile_definitions(sos PRIVATE
     SOS_SSH_MAX_SESSIONS=${SOS_SSH_MAX_SESSIONS}
     SOS_WATCHDOG_MS=${SOS_WATCHDOG_MS}
@@ -503,7 +507,6 @@ target_compile_definitions(sos PRIVATE
     SOS_NTS_SERVER="${SOS_NTS_SERVER}"
     SOS_NTP_SERVER="${SOS_NTP_SERVER}"
     SOS_RTC_LOAD_DPF=${SOS_RTC_LOAD_DPF}
-    SOS_BUILD_EPOCH=${SOS_BUILD_EPOCH}LL
     PICO_STACK_SIZE=${SOS_CORE0_STACK_SIZE}
     PICO_CORE1_STACK_SIZE=0x1000    # all of SCRATCH_X; the SDK would otherwise reuse PICO_STACK_SIZE
     PICO_USE_STACK_GUARDS=1         # MSPLIM: stack overflow faults instead of corrupting the heap

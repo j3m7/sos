@@ -130,6 +130,37 @@ The [`justfile`](../justfile) has shortcuts for these and the other everyday com
 flashing, provisioning, hardware tests, cleaning), if [just](https://github.com/casey/just) 1.30 or newer
 is installed: `just` lists them. It is optional: each recipe runs the commands documented here.
 
+### Compiler cache
+
+When [ccache](https://ccache.dev/) 4.8 or newer is installed, the firmware, the host tests and
+the fuzz builds compile through it ([`cmake/ccache.cmake`](../cmake/ccache.cmake)); the
+configure output says `Compiler cache: ccache <version>`. The cache is ccache's own and shared
+by every build directory and worktree, so a new worktree's first build, a re-run of
+`just features` or a branch switch recompiles only what changed. A cached compile gives the
+same object code and repeats its warnings, so the warning checks still see them.
+
+Measured on 2026-11-28 on the development VM (8 cores, sources on a virtiofs shared folder,
+nothing else running):
+
+| Build | Without ccache | Empty cache | Full cache |
+|---|---|---|---|
+| `just features` (21 images) | 875 s | 761 s | 188 s |
+| clean `build/` (debug) | 45 s | 82 s | 15 s |
+
+A full cache is the usual case: a re-run, a rebuild after `git switch` or a merge, or a new
+worktree's build. Each miss costs more than a plain compile, because ccache runs the preprocessor
+first (slow on a shared folder); `just features` gets that back, as most files preprocess the
+same in every combination. Entries are shared between build directories at the same depth:
+`build/` in two worktrees share, `build/` and `build-features/full/` don't (their relative paths
+differ). The image is the same with or without the cache; only the signature, which differs at
+every signing, changes.
+
+Configure with `-DSOS_CCACHE=OFF` to build without it (a build directory already configured
+keeps its choice until then). `ccache -s` shows the hits and the cache's size; ccache keeps it
+under 5 GB by default, dropping the oldest entries. The cache lives in `~/.cache/ccache` unless
+`CCACHE_DIR` says otherwise: in a VM whose working folder is shared from the host (virtiofs),
+keep it on the VM's own disk, where each hit is cheaper.
+
 ### The board's RTC crystal
 
 `SOS_RTC_LOAD_PF` names the load capacitance of the RTC's 32.768 kHz crystal: `12.5` (the default,
