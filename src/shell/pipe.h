@@ -128,10 +128,10 @@ const char *pipe_file_close(pipe_file_t *f);
 // more); `more` only last and never with a redirect; a redirect takes one path and ends the
 // line, and becomes a quiet tee (the file only, nothing passed on) after the last filter. The
 // whole line is checked before any stage opens. The filters go on HEAP_EDIT, and the sink is
-// the pager with `more` last, else the terminal; `to_file` is set when a redirect ends the line. False after printing why (a grammar error, a
-// stage's usage, a refused path) or when memory ran out: then nothing is allocated. Sets
-// `first`, `sink`, `to_file`, `sh`, and clears `done`; the caller sets `out`. The stages copy what they
-// keep of the words.
+// the pager with `more` last, else the terminal; `to_file` is set when a redirect ends the
+// line. False after printing why (a grammar error, a stage's usage, a refused path) or when
+// memory ran out: then nothing is allocated. Sets `first`, `sink`, `to_file`, `sh`, and clears
+// `done`; the caller sets `out`. The stages copy what they keep of the words.
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start);
 
 // Bytes from the producer, into the first stage (or the sink when there is none). Dropped once
