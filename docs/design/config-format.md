@@ -1,9 +1,11 @@
 # Config record format and migration: design note
 
-Status (2026-11-29): proposal. Reviewer's review of #348 is folded in (§2.6 both overwrite
-cases, §2.7 repairs, §3.1 AAD, §3.3 saves under the guard, §3.4 limits, §4 C flag coverage).
-Nothing is decided yet; §7 lists the decisions. §5 recommends
-option C, built in stages so that work can stop after stage 1 (which is option A).
+Decision (the user, 2026-11-29): **option C, in the stages of §5**, with every recommendation of
+§7 (D1-D7). Work is tracked in #351.
+
+Status (2026-11-29): Reviewer's review of #348 is folded in (§2.6 both overwrite cases, §2.7
+repairs, §3.1 AAD, §3.3 saves under the guard, §3.4 limits, §4 C flag coverage). No stage is
+built yet.
 
 ## 1. What is stored today
 
@@ -195,7 +197,7 @@ layout and converts it up the chain. Save always writes the current layout.
 - Cost: modest code. Each frozen struct takes code space only for its converter. Old layouts can
   be dropped when no board has them (the no-backward-compat rule allows that now).
 
-### Option C: tag-length-value payload (recommended)
+### Option C: tag-length-value payload (**decided**)
 
 The payload becomes a list of fields, each `tag (u16) | len (u16) | value`. A table in
 `config.c` describes each tag: where it goes in `sos_config_t`, its type (string, u8/u16/u32,
@@ -307,17 +309,21 @@ and from then on downgrades are guarded (§3.3). Until all branches flashed to d
 
 ## 7. Decisions
 
-- **D1 Option:** C in stages (recommended), A only, B, or D.
+All decided by the user on 2026-11-29, each as recommended. The other choices are kept below for
+the record.
+
+- **D1 Option:** C in stages (**decided**), A only, B, or D.
 - **D2 Removing dead fields:** may stage 3 drop `ssh_user` and fold `wifi_ssid`/`wifi_password`
-  into the networks list? Recommended: yes. Only firmware from before #65 uses `ssh_user`, and
+  into the networks list? **Decided: yes.** Only firmware from before #65 uses `ssh_user`, and
   it can't read newer records anyway.
 - **D3 When a migrated record is saved:** at boot right after loading (as plain→sealed does
-  today), or at the next config change. Recommended: at boot. §3.4 already keeps the pre-migration
+  today), or at the next config change. **Decided: at boot.** §3.4 already keeps the pre-migration
   record in the other slot, so saving at once costs no rollback.
-- **D4 Downgrade guard:** keep newer records untouched until `config reset` (recommended), or let
+- **D4 Downgrade guard:** keep newer records untouched until `config reset` (**decided**), or let
   older firmware overwrite them as today.
-- **D5 Unknown tags (C):** keep and write back (recommended), or drop on the next save.
-- **D6 Invalid fields (C):** reset that field to its default and warn (recommended), or reject
+- **D5 Unknown tags (C):** keep and write back (**decided**), or drop on the next save.
+- **D6 Invalid fields (C):** reset that field to its default and warn (**decided**), or reject
   the whole record as today.
-- **D7 Legacy reader lifetime:** keep the format 1/2 reader permanently (about 100 lines, and it
-  lets a board come back from any old image), or remove it once dev-1 has migrated.
+- **D7 Legacy reader lifetime:** keep the format 1/2 reader permanently (**decided**: about 100
+  lines, and it lets a board come back from any old image), or remove it once dev-1 has
+  migrated.
