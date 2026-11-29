@@ -146,8 +146,8 @@ Each connection's context loads two sets of roots:
   The root is then shown (name, key, expiry, SHA-256, and a note if it came over plain http)
   with a request to compare the fingerprint with a source of the person's own, and a question.
   Only `yes` writes: the file is read and checked against its approval again, the root appended
-  (`certchain_append()`, with a comment naming the host and date), written to `roots.pem.part`,
-  put in place with `files_install_part()`, and the hash of exactly those bytes pinned. Nothing
+  (`certchain_append()`, with a comment naming the host and date), staged in `/var/conf/tmp`
+  and moved into place (`files/stage.h`), and the hash of exactly those bytes pinned. Nothing
   in the command makes a root trusted by itself; the person's comparison does.
 
 ## `tls_profile.c`: handshake profiling (`SOS_TLS_PROFILE` builds only)

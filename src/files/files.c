@@ -155,16 +155,6 @@ FRESULT files_sync_if_due(FIL *f, uint64_t *synced_at) {
     return f_sync(f);
 }
 
-// Replacing a file (`replace`, and `dest` exists) moves it aside first, so that whichever step
-// fails, neither the old file nor the new one is lost:
-//   1. dest -> dest.old. An existing dest.old is never overwritten: FatFs refuses to rename onto
-//      it (FR_EXIST), and that is a failure of this step. On failure the new file stays in the
-//      .part, and both names are printed (FILES_KEPT).
-//   2. part -> dest. On failure dest.old is renamed back to dest (FILES_NOT_INSTALLED, the
-//      caller deletes the .part); if even that fails, the old file is at dest.old and the new
-//      one in the .part, and both are printed (FILES_KEPT).
-//   3. dest.old removed; if that fails it is only said (the new file is in place).
-// Without an old file only step 2 runs, and its failure is FILES_NOT_INSTALLED.
 int files_make_dirs(const char *path, bool self) {
     char dir[PATH_LEN];
     size_t len = strlen(path);
@@ -187,6 +177,16 @@ int files_make_dirs(const char *path, bool self) {
     return FR_OK;
 }
 
+// Replacing a file (`replace`, and `dest` exists) moves it aside first, so that whichever step
+// fails, neither the old file nor the new one is lost:
+//   1. dest -> dest.old. An existing dest.old is never overwritten: FatFs refuses to rename onto
+//      it (FR_EXIST), and that is a failure of this step. On failure the new file stays in the
+//      .part, and both names are printed (FILES_KEPT).
+//   2. part -> dest. On failure dest.old is renamed back to dest (FILES_NOT_INSTALLED, the
+//      caller deletes the .part); if even that fails, the old file is at dest.old and the new
+//      one in the .part, and both are printed (FILES_KEPT).
+//   3. dest.old removed; if that fails it is only said (the new file is in place).
+// Without an old file only step 2 runs, and its failure is FILES_NOT_INSTALLED.
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
                                    const char **why) {

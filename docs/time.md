@@ -157,8 +157,8 @@ local:  2026-11-27 14:03:05 CET (UTC+01:00, Europe/Madrid)
   europe/ | more` pages them.
 - **`time zone install`** downloads `tz/zones.bundle` from this repository's main branch on
   GitHub (not from the firmware's commit, so a board gets a tzdata update without a reflash). It
-  writes `/sys/tz/zones.~new`, checks that every line is a zone with a rule the board can use,
-  then renames it into place, so a failed download leaves the old bundle. It then says whether
+  stages it in `/sys/tmp`, checks that every line is a zone with a rule the board can use, then
+  moves it into place, so a failed download, or a power cut at any point, leaves the old bundle. It then says whether
   the saved zone's rule changed. It works from any shell, SSH included, although `/sys` is
   otherwise changed only on the console: the source is a fixed URL in the firmware, so the
   caller can't choose what is written, and only `time zone <name>` on the console changes the
