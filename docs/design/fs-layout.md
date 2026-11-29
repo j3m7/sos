@@ -11,7 +11,7 @@ The flash stores (configuration, host key, root secret, wrong-password count, hi
 in the file system and don't change here.
 
 Status (2026-11-29): phase 2 (paths, rules, the move) merged as #420; phase 3 (staging, the
-sweep) is being built; phase 4 not started. The layout and decisions D1-D4 were approved by
+sweep) merged as #424; phase 4 (the format skeleton, `stage_make_layout()`) is being built. The layout and decisions D1-D4 were approved by
 the user. Reviewer reviewed the layout and the phases, and Email Support the mail parts, before
 this note was written (their points are in §3, §4 and §7).
 

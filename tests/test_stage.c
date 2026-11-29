@@ -345,8 +345,28 @@ TEST(sweep_is_bounded_per_mount) {
     fsck_disk_free(d);
 }
 
+TEST(layout_made_on_a_new_card) {
+    fsck_disk_t *d = fsck_disk_fat32(1);
+    CHECK(d != NULL);
+    CHECK(fsck_disk_mount(d));
+    CHECK(stage_make_layout() == FR_OK);
+    CHECK(stage_make_layout() == FR_OK);            // again: nothing to do
+    static const char *const dirs[] = {
+        "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var/conf/tls", "/var/conf/mail",
+        "/var/conf/tmp", "/var/mail/_state", "/var/lua/lib", "/var/inbox", "/var/tmp",
+    };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        FILINFO fi;
+        CHECK(f_stat(dirs[i], &fi) == FR_OK && (fi.fattrib & AM_DIR));
+    }
+    CHECK_EQ(stage_sweep(NULL, NULL), 0);           // empty staging directories: nothing
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
 TEST_MAIN(
     RUN(tree_mapping);
+    RUN(layout_made_on_a_new_card);
     RUN(abort_leaves_the_target);
     RUN(cut_while_staging_leaves_the_old_file);
     RUN(sweep_checks_the_record);

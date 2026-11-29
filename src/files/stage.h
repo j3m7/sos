@@ -64,6 +64,11 @@ FRESULT stage_commit(stage_t *s);
 // Give up: close and delete .new. The target is untouched.
 void stage_abort(stage_t *s);
 
+// The layout's directories (docs/design/fs-layout.md §2, §5), as `sd format` makes them on a new
+// card: /sys/{log,man,tz,tmp}, /var/conf/{tls,mail,tmp}, /var/mail/_state, /var/lua/lib,
+// /var/inbox and /var/tmp. Ones that exist are fine. FR_OK, or the first failure.
+FRESULT stage_make_layout(void);
+
 // At mount: settle and empty the three staging directories (the table in fs-layout.md §4).
 // `say` gets one line per thing worth logging (a replace finished or undone, a record ignored,
 // a set left for sd check fix); NULL: nothing said. Returns how many sets were left in place.
