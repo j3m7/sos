@@ -45,6 +45,14 @@
 #
 # It guards this script only. `picotool load` typed by hand goes around it.
 #
+# Flashing dev-1 (SOS_FLASH_SERIAL=F94525FD61D9A1CC), two more checks; other boards skip them:
+#   - The image must be built from a commit at or after the one in tools/board/min-image
+#     (older images can't read the board's saved configuration). The commit is the version
+#     string the build puts in the image (cmake/version.cmake); an image whose commit can't be
+#     found or isn't in this repository is refused.
+#   - The caller must hold dev-1's slot (tools/board/lock.sh) and say so: SOS_BOARD_WHO=<the
+#     name the slot is held under>. SOS_FLASH_NO_LOCK=1 flashes without it, for emergencies.
+#
 #   -n  check only: say what would happen, send nothing to the board
 #   -w  where to build the helper (default: a temporary directory)
 #
@@ -227,6 +235,63 @@ else
         echo "  a board whose OTP holds its hash runs anyone's firmware. Take it out of" >&2
         echo "  $keys for this board unless the board is meant to be open;" >&2
         echo "  a new development board goes in development_boards in tools/flash.sh." >&2
+    fi
+fi
+
+# dev-1: a recent enough image, and the board's slot (see the top of this file).
+dev1_serial=F94525FD61D9A1CC
+target=${SOS_FLASH_SERIAL:-}
+if [[ ${target^^} == "$dev1_serial" ]]; then
+    git_dir=${SOS_FLASH_GIT:-$root}               # the test's own repository
+    min_file=${SOS_FLASH_MIN_IMAGE:-$root/tools/board/min-image}
+    floor=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$min_file" 2>/dev/null | head -1)
+    if [[ -z $floor ]] || ! floor=$(git -C "$git_dir" rev-parse --verify -q "$floor^{commit}"); then
+        echo "dev-1: can't read the minimum image commit from $min_file" >&2
+        exit 1
+    fi
+    # The version string: 12 hex digits, maybe "-dirty", alone between NULs. Only candidates
+    # that are commits here count, so a stray 12-digit string elsewhere in the image doesn't.
+    commits=()
+    while IFS= read -r c; do
+        full=$(git -C "$git_dir" rev-parse --verify -q "${c%-dirty}^{commit}" 2>/dev/null) ||
+            continue
+        [[ " ${commits[*]} " == *" $full "* ]] || commits+=("$full")
+    done < <(tr -c '0-9a-z-' '\n' < "$image" | grep -xE '[0-9a-f]{12}(-dirty)?' | sort -u)
+    if [[ ${#commits[@]} -ne 1 ]]; then
+        echo "dev-1: REFUSED. Can't tell which commit $image is built from" >&2
+        echo "  (${#commits[@]} commits of this repository named in it). Every image for dev-1" >&2
+        echo "  must contain ${floor:0:12} (tools/board/min-image): build from a checkout that" >&2
+        echo "  has merged current main." >&2
+        exit 3
+    fi
+    if ! git -C "$git_dir" merge-base --is-ancestor "$floor" "${commits[0]}"; then
+        echo "dev-1: REFUSED. $image is built from ${commits[0]:0:12}, which doesn't contain" >&2
+        echo "  ${floor:0:12} (tools/board/min-image): older firmware can't read dev-1's saved" >&2
+        echo "  configuration. Merge current main and build again." >&2
+        exit 3
+    fi
+    echo "dev-1: image built from ${commits[0]:0:12}, which contains ${floor:0:12}"
+
+    if [[ -n ${SOS_FLASH_NO_LOCK:-} ]]; then
+        echo "dev-1: ************************************************************" >&2
+        echo "dev-1: SLOT NOT CHECKED (SOS_FLASH_NO_LOCK is set). Someone else may be" >&2
+        echo "dev-1: using the board: \`tools/board/lock.sh status\` says who." >&2
+        echo "dev-1: ************************************************************" >&2
+    else
+        holder=$("$root/tools/board/lock.sh" holder --board dev-1 2>/dev/null) || holder=
+        if [[ -z $holder ]]; then
+            echo "dev-1: REFUSED. Nobody holds dev-1's slot. Take it first:" >&2
+            echo "  tools/board/lock.sh take --who <name> --pr <n>; then SOS_BOARD_WHO=<name>" >&2
+            exit 3
+        fi
+        if [[ ${SOS_BOARD_WHO:-} != "$holder" ]]; then
+            echo "dev-1: REFUSED. dev-1's slot is held by \"$holder\"" >&2
+            echo "  (SOS_BOARD_WHO is \"${SOS_BOARD_WHO:-}\"). Wait for it, or set" >&2
+            echo "  SOS_BOARD_WHO to the name you hold it under. SOS_FLASH_NO_LOCK=1 overrides," >&2
+            echo "  for emergencies." >&2
+            exit 3
+        fi
+        echo "dev-1: slot held by $holder"
     fi
 fi
 

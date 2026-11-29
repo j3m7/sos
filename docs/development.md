@@ -179,6 +179,23 @@ refuse first.
   ask the board which keys it holds. An `open` board, no list, or `SOS_FLASH_UNGUARDED=1`
   means no check at all, the signature's included.
 
+**dev-1 only** (`SOS_FLASH_SERIAL=F94525FD61D9A1CC`), two more checks before anything is sent;
+other boards skip them:
+
+- **A recent enough image.** The image must be built from a commit that contains the one in
+  [`tools/board/min-image`](../tools/board/min-image) (`git merge-base --is-ancestor`; 23c3531,
+  config stage 2, since 2026-11-29). Older firmware can't read dev-1's saved configuration and
+  locks the card. The commit is the version string the build puts in the image
+  (`cmake/version.cmake`). An image with none, with more than one, or with one this checkout
+  doesn't have is refused. When a change makes older firmware unsafe on dev-1, raise the floor
+  in its own commit.
+- **The board's slot.** The caller must hold dev-1's slot ([Board slots](#board-slots)) and say
+  under which name: `SOS_BOARD_WHO=<name> ninja flash`. If nobody holds the slot, or someone
+  else does, flashing is refused with the holder's name. `SOS_FLASH_NO_LOCK=1` skips this
+  check, for emergencies, with a loud message.
+
+Both refusals exit 3, like the key guard's, and `ninja flash-check` runs them as well.
+
 To get a key's hash for the list without a board:
 `openssl ec -in <key>.pem -pubout -outform DER | tail -c 64 | sha256sum`. A refusal also prints
 the hash of the key the refused image is signed with.
@@ -203,7 +220,8 @@ tools/board/lock.sh run --who NAME --pr N -- tools/flash.sh build/sos.elf   # fo
 - `run` holds the slot only while the command runs, unless you already held it.
 - `--board <name>` for a board other than dev-1.
 
-The slot is only a record: it doesn't stop `tools/flash.sh` or a terminal from reaching the board.
+For dev-1, `tools/flash.sh` checks the slot (see below). Nothing else does: a terminal or
+`picotool` typed by hand still reaches the board.
 
 ## Glitch detector resets
 

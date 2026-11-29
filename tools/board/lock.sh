@@ -7,6 +7,7 @@
 # worktree) sees the same one (docs/development.md, "Board slots").
 #
 #   tools/board/lock.sh status [--board B]
+#   tools/board/lock.sh holder [--board B]
 #   tools/board/lock.sh take --who NAME [--pr N] [--note TEXT] [--board B] [--wait]
 #   tools/board/lock.sh release --who NAME [--board B] [--force]
 #   tools/board/lock.sh run --who NAME [--pr N] [--note TEXT] [--board B] [--wait] -- CMD...
@@ -15,7 +16,8 @@
 # every 30 s, or every $SOS_BOARD_LOCK_POLL s). Taking a slot you already hold refreshes its
 # note. release: 4 when someone else holds it, unless --force. run: take, run CMD, release
 # (not when the slot was already yours; also on HUP, INT or TERM), and exit with CMD's status.
-# status: exit 0 when the board is free, 3 when held.
+# status: exit 0 when the board is free, 3 when held. holder: prints only the holder's name
+# (tools/flash.sh reads it), exit 3 when the board is free.
 #
 # The board defaults to dev-1. The slot is a record (who, PR, note, since) in
 # <git common dir>/board-slots/<board>, or in $SOS_BOARD_SLOTS when that is set; a flock on
@@ -25,7 +27,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '9,12p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '9,13p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -119,6 +121,9 @@ case $cmd in
         show
         [[ -s $slot ]] && exit 3
         exit 0 ;;
+    holder)
+        [[ -s $slot ]] || exit 3
+        holder ;;
     take) take ;;
     release) release ;;
     run)
