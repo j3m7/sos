@@ -391,8 +391,8 @@ DESCRIPTION
     built-in roots (ISRG Root X1, which covers Let's Encrypt sites, and
     SSL.com's ECC root) or to one in the approved /certs/roots.pem. Many
     download hosts chain to other roots: the request then fails at the
-    handshake, and fetch names the issuer it couldn't verify. Add that root
-    to /certs/roots.pem and run 'tls roots approve' on the console ('man tls').
+    handshake, and fetch names the issuer it couldn't verify. 'tls roots add
+    <host>' on the console finds that root and adds it ('man tls').
 
     Writes follow the same rules as 'cp': /certs and /var/log only from the
     console, the file is synced about once a second, and the card can't be
@@ -2137,6 +2137,7 @@ NAME
 
 SYNOPSIS
     tls roots
+    tls roots add <host>[:port] [<root-url>]   (console only)
     tls roots approve      (console only)
     tls roots forget       (console only)
 
@@ -2146,10 +2147,41 @@ DESCRIPTION
     X1, Let's Encrypt) and, optionally, extra ones from the card in
     /certs/roots.pem: a PEM bundle (text between the certificates is fine) or
     DER certificates, up to 64 KB and 32 certificates. The file is used only
-    while it is exactly the file approved on the console:
+    while it is exactly the file approved on the console.
+
+    When a site fails with "no trusted root", 'tls roots add <host>' finds the
+    root it chains to and adds it:
+
+      1. It connects to <host> (port 443, or :port; 4460 is NTS-KE) and keeps
+         the certificates the server sends.
+      2. From the highest one, it downloads each issuer's certificate from the
+         URL inside the certificate (often plain http), or from <root-url> if
+         given, until it reaches a self-signed root: at most 3 downloads. Each
+         must have signed the one below it, and dates and path length limits
+         are checked, so a certificate changed on the way is refused.
+      3. It connects again with that root trusted for that connection only:
+         <host> must verify with it, host name and dates included.
+      4. It shows the root: name, key, expiry and SHA-256 fingerprint. Compare
+         the fingerprint with a source of your own before you type 'yes': the
+         board proves that this is the root <host> uses, not that you should
+         trust it. On a computer, tools/root-lookup.sh <first 8 hex digits>
+         looks it up in that computer's trusted roots.
+      5. After 'yes' it adds the root to /certs/roots.pem (made if missing)
+         and approves the new file, as 'tls roots approve' would.
+
+    Some servers' certificates name no URL for their issuer (github.com, for
+    one): the command then stops and names the issuer; find that root's
+    certificate (the CA's site publishes it) and give its URL as <root-url>.
+    The clock must be set ('time sync'), and the existing /certs/roots.pem
+    must be approved: a file that isn't, or has changed since, is refused
+    until 'tls roots approve' has shown it to you or it is removed. Nothing
+    is written before 'yes'; Ctrl-C stops it at any point.
+
+    A bundle made elsewhere can be used too:
 
       1. Upload it with SFTP: 'mkdir incoming' (once; a new card has no
-         /incoming), then 'put roots.pem incoming/roots.pem'.
+         /incoming), then 'put roots.pem incoming/roots.pem'. Or download it
+         with 'fetch' on the console, straight to /certs/roots.pem.
       2. On the console: 'mkdir /certs' (once), then
          'mv /incoming/roots.pem /certs/roots.pem'.
       3. On the console: 'tls roots approve'. It lists each certificate
@@ -2169,7 +2201,7 @@ DESCRIPTION
     host name are still checked) and logs it.
 
 SEE ALSO
-    time, http, config
+    time, http, fetch, config
 @@ uptime
 NAME
     uptime - time since boot, and what the last reset was

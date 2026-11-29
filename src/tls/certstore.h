@@ -21,8 +21,26 @@ struct WOLFSSL_CTX;
 // of state (e.g. the file changed since approval) once, not per connection.
 unsigned certstore_load(struct WOLFSSL_CTX *ctx);
 
-// `tls roots [approve | forget]`. Approving and forgetting need the console.
+// `tls roots [approve | forget | add ...]`. Approving, forgetting and adding need the console.
 void certstore_command(shell_t *sh, char *args);
+
+// For `tls roots add` (certadd.c): the file a new root is added to. CERTSTORE_BASE_OK: the file
+// matches its approval and *buf holds it (len bytes; release it, HEAP_NET), read now, so what is
+// written next is what was checked. CERTSTORE_BASE_NONE: there is no file (nothing approved, or
+// the approved file is gone): the new file holds only the new root. CERTSTORE_BASE_REFUSED, with
+// *why: a file that isn't approved or has changed since (it must be reviewed with `approve`, or
+// removed, first: an unreviewed file is never approved along with a new root), no card, or a
+// file that can't be read.
+typedef enum {
+    CERTSTORE_BASE_NONE,
+    CERTSTORE_BASE_OK,
+    CERTSTORE_BASE_REFUSED,
+} certstore_base_t;
+certstore_base_t certstore_add_base(uint8_t **buf, size_t *len, const char **why);
+
+// Pin `hash` as the approved file's and save the configuration, as `approve` does after 'yes';
+// a failed or refused save is said on `sh`.
+void certstore_pin(shell_t *sh, const uint8_t hash[32]);
 
 // What `tls roots` shows, as values (for Lua's sos.tls.roots()): the built-in roots are
 // tls_roots[] (tls/tls_roots.h); this reads and checks the card's file as `tls roots` does.

@@ -149,8 +149,13 @@ static void tls_hint(shell_t *sh, const fetch_job_t *j) {
         write_text(sh, ts->untrusted_issuer, strlen(ts->untrusted_issuer));
         shell_write(sh, "\n", 1);
     }
-    shell_printf(sh, "fetch: this board has 2 built-in roots; to trust another, put it in "
-                     "/certs/roots.pem and run `tls roots approve` on the console (man tls)\n");
+    http_url_t u;                               // the host whose chain failed (the last hop)
+    if (!http_url_parse_any(http_url(j->req), &u, true))
+        shell_printf(sh, "fetch: to trust its root, run 'tls roots add %s' on the console "
+                         "(man tls)\n", u.host);
+    else
+        shell_printf(sh, "fetch: to trust its root, run 'tls roots add <host>' on the console "
+                         "(man tls)\n");
 }
 
 // Write the gathered body to the .part, hashing it. FR_OK, or why not.
