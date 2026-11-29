@@ -114,7 +114,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
     if (v->live && (cancel || v->quit)) {   // the command goes first, silently, with its text
         char *text;
         size_t len;
-        shell_pipe_feed(sh, SHELL_FEED_CANCEL, &text, &len);
+        shell_pipe_feed(sh, cancel ? SHELL_FEED_CANCEL : SHELL_FEED_QUIT, &text, &len);
         v->live = false;
     }
     if (!cancel && !v->quit && v->live && !view_feed(sh, v))

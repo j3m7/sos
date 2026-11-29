@@ -153,6 +153,16 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
     va_end(ap);
     check_text(line, sizeof(line) - 1);         // what `ssh` prints of a client's login name
 }
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {     // attach's messages: checked alike
+    (void)sh;
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    check_text(line, sizeof(line) - 1);
+}
+void shell_job_failed(shell_t *sh) { (void)sh; }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 void lua_host_forget(shell_t *sh) { (void)sh; }
 // Each session's shell is on the heap (HEAP_SHELL): calloc, so ASan sees leaks and overruns.
