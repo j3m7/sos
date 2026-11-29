@@ -1033,6 +1033,29 @@ def sshd_tcp():
           fail(0, 0, 2) + burst(0, 3000) + service(2) + poll(0) + service(2) + ack(0) +
           fail(0, 1, 2) + burst(0, 3000) + service(2) + ack(0) + close_later(0) +
           fail(0, 2, 1) + data(0, chan_data(b"exit\r")) + service(4) + poll(0) + service(2))
+    # SFTP with the client's window nearly shut: the reply waits, and the session must wait
+    # for the window adjust (recv) or the poll, not retry every pass; then the adjust comes.
+    small = (chan_open(window=32) + chan_req(b"subsystem", ssh_str(b"sftp")) +
+             chan_data(SFTP_INIT) + chan_data(fx(16, 1, ssh_str(b"."))) +
+             chan_data(fx(17, 2, ssh_str(b"/up.txt"))))
+    write("sshd_tcp", "sftp-shut-window",
+          bytes([LOGGED_IN]) + conn(0) + service() + data(0, small) + service(16) + ack(0) +
+          service(16))
+    write("sshd_tcp", "sftp-window-reopens",
+          bytes([LOGGED_IN]) + conn(0) + service() + data(0, small) + service(16) + ack(0) +
+          service(4) + data(0, m(bytes([93]) + struct.pack(">II", 0, 65536))) + service(4) +
+          ack(0) + service(2))       # no time passes: the adjust's recv wakes it, not the poll
+    # SFTP replies that fill TCP's send buffer while the client ACKs nothing: the session
+    # waits for the sent callback (WS_WANT_WRITE), then the ACKs let it finish.
+    p8 = lambda s: ssh_str(s.encode())
+    big = [fx(3, 1, p8("/big") + struct.pack(">I", FXF_WRITE | FXF_CREAT | FXF_TRUNC) + attrs()),
+           fx(6, 2, handle(0) + struct.pack(">Q", 0) + ssh_str(b"b" * 8000)), fx(4, 3, handle(0)),
+           fx(3, 4, p8("/big") + struct.pack(">I", FXF_READ) + attrs())]
+    big += [fx(5, 5 + i, handle(1) + struct.pack(">QI", 0, 8000)) for i in range(3)]
+    write("sshd_tcp", "sftp-tcp-full",
+          bytes([LOGGED_IN]) + conn(0) + service() + data(0, sftp_session(*big, split=2048)) +
+          service(16) +
+          service(16) + ack(0, 4000) + service(4) + ack(0) + service(4) + ack(0) + service(4))
     write("sshd_tcp", "busy-write-fails",
           bytes([FRESH]) + conn(0) + conn(1) + conn(2) + service() + fail(3, 0, 1) + conn(3, 0) +
           service() + reset(0) + service(2))
