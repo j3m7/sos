@@ -54,9 +54,13 @@ keysector_state_t keysector_retired_state(void) {
     return keysector_page_state(keysector_page(KEYSECTOR_RETIRED), FLASH_PAGE_SIZE);
 }
 
+// What is programmed over the retired page. In RAM, NOT const: a const array lives in flash, and
+// flash can't be read while it is being programmed (the source of flash_range_program must be
+// RAM: the board locked up when it wasn't, #421's first board run).
+static uint8_t zeros[FLASH_PAGE_SIZE];
+
 static void do_zero(void *param) {
     (void)param;
-    static const uint8_t zeros[FLASH_PAGE_SIZE];
     flash_range_program(KEYSECTOR_OFFSET + KEYSECTOR_RETIRED * FLASH_PAGE_SIZE, zeros,
                         sizeof(zeros));
 }
