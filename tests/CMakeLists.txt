@@ -751,7 +751,9 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # card in RAM.
     add_executable(test_mail_sync test_mail_sync.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
         ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
-        ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
+        ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_sync PRIVATE fatfs_host)
     add_test(NAME mail_sync COMMAND test_mail_sync)

@@ -170,7 +170,7 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     y = malloc(mail_sync_size(cap));
     mail_sync_opts_t o = {
         .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE,
-        .tmp_dir = "/var/tmp", .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
+        .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
     };
     CHECK(mail_sync_start(y, &sess, &o));
     mail_sync_result_t r = MAIL_SYNC_RUNNING;
@@ -367,9 +367,9 @@ TEST(a_lost_or_broken_state) {
     CHECK_EQ(loaded.n, 2);
     CHECK_EQ(files_in(MAILDIR "/cur"), 2);
     CHECK_EQ(files_in(MAILDIR "/tmp"), 0);              // the leftover is gone
-    f_unlink(STATE);                                    // a write cut between its renames
     FILINFO fi;
-    CHECK(f_stat(STATE, &fi) != FR_OK);
+    CHECK_EQ(files_in("/var/tmp"), 0);                  // nothing left staged
+    CHECK(f_stat(STATE, &fi) == FR_OK);
 }
 
 TEST(a_message_gone_meanwhile) {

@@ -769,7 +769,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     }
     mail_sync_opts_t o = {
         .folder = fs->names + f->off, .folder_len = f->len, .maildir = w->maildir,
-        .state_file = w->state, .tmp_dir = MAIL_TMP_DIR, .cap = j->a.cap,
+        .state_file = w->state, .cap = j->a.cap,
     };
     if (!mail_sync_start(w->y, &j->s, &o)) {
         fail(sh, "mail sync", j->a.name, mail_sync_error(w->y));

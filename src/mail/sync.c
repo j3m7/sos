@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "files/stage.h"
 #include "mail/maildir.h"
 
 typedef enum {
@@ -176,13 +177,10 @@ static const imap_handler_t handler = {
 // --- the state file ------------------------------------------------------------------------------
 
 static void load_state(mail_sync_t *y) {
-    char p[MAIL_SYNC_PATH_MAX];
     FIL f;
     y->st.n = 0;
     y->st.uidvalidity = 0;
     FRESULT fr = f_open(&f, y->o.state_file, FA_READ);
-    if (fr == FR_NO_FILE && path(p, y->o.state_file, ".old", NULL))
-        fr = f_open(&f, p, FA_READ);        // a write cut between its two renames
     if (fr != FR_OK)
         return;
     UINT got = 0;
@@ -192,38 +190,30 @@ static void load_state(mail_sync_t *y) {
         y->st.n = 0;                        // no usable state: the folder starts again
 }
 
-// Write the state: into the staging directory, then into place (the old one aside meanwhile).
+// Write the state through files/stage.h: staged in the tree's staging directory (/var/tmp for
+// /var/mail), then moved into place, so a power cut leaves the old state or the new one, and the
+// sweep at mount settles whatever a cut left.
 static bool save_state(mail_sync_t *y) {
     uint32_t top = y->st.n ? y->st.r[y->st.n - 1].uid + 1 : 0;
     y->st.uidnext = y->uidnext > top ? y->uidnext : top;
     size_t n = mail_fstate_write(&y->st, y->file, y->file_cap);
-    char part[MAIL_SYNC_PATH_MAX], old[MAIL_SYNC_PATH_MAX];
-    if (n == 0 || !path(part, y->o.tmp_dir, "/mail-sync.state.part", NULL) ||
-        !path(old, y->o.state_file, ".old", NULL)) {
+    if (n == 0) {
         fail(y, "the state can't be written", "internal");
         return false;
     }
-    FIL f;
-    FRESULT fr = f_open(&f, part, FA_WRITE | FA_CREATE_ALWAYS);
-    UINT wrote = 0;
+    stage_t stage;
+    FRESULT fr = stage_open(&stage, y->o.state_file);
     if (fr == FR_OK) {
-        fr = f_write(&f, y->file, (UINT)n, &wrote);
-        FRESULT fc = f_close(&f);
+        UINT wrote = 0;
+        fr = f_write(&stage.f, y->file, (UINT)n, &wrote);
+        if (fr == FR_OK && wrote != n)
+            fr = FR_DENIED;
         if (fr == FR_OK)
-            fr = wrote == n ? fc : FR_DENIED;
+            fr = stage_commit(&stage);
+        else
+            stage_abort(&stage);
     }
-    if (fr == FR_OK) {
-        f_unlink(old);
-        FRESULT fo = f_rename(y->o.state_file, old);
-        if (fo != FR_OK && fo != FR_NO_FILE)
-            fr = fo;
-    }
-    if (fr == FR_OK)
-        fr = f_rename(part, y->o.state_file);
-    if (fr == FR_OK)
-        f_unlink(old);
     if (fr != FR_OK) {
-        f_unlink(part);
         fail(y, "the folder's state can't be saved", fr_text(fr));
         return false;
     }
@@ -248,7 +238,8 @@ bool mail_sync_start(mail_sync_t *y, mail_session_t *s, const mail_sync_opts_t *
     y->list = (listed_t *)(void *)(y->room + cap * sizeof(mail_rec_t));
     y->file = y->room + cap * sizeof(mail_rec_t) + cap * sizeof(listed_t);
     y->file_cap = MAIL_STATE_HEADER + (size_t)MAIL_STATE_RECORD * cap;
-    if (cap == 0 || !o->folder || !o->folder_len || !o->maildir || !o->state_file || !o->tmp_dir) {
+    if (cap == 0 || !o->folder || !o->folder_len || !o->maildir || !o->state_file ||
+        !stage_dir_for(o->state_file)) {
         fail(y, "the sync's options aren't valid", NULL);
         return false;
     }
@@ -303,8 +294,6 @@ static void step_dirs(mail_sync_t *y) {
             fr = make_dirs(p);
         }
     }
-    if (fr == FR_OK)
-        fr = make_dirs(y->o.tmp_dir);
     if (fr != FR_OK) {
         fail(y, "the folder's directories can't be made", fr_text(fr));
         return;

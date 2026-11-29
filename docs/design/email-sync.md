@@ -149,8 +149,8 @@ changes still to send (2 + 2), stored or header-only and a local delete or move 
 move's target folder index (1), the flags in the file's name as downloaded (1: P2 never renames
 it, so this finds the file without scanning the directory), spare (1). src/mail/state.h has the
 exact layout. Records are fixed size and sorted by UID. A sync loads the folder's table
-(at most the cap), works on it, and writes it back through `.state.part` + rename, so a reset
-never leaves half a table.
+(at most the cap), works on it, and writes it back through `files/stage.h` (staged in
+`/var/tmp`, then moved into place; fs-layout.md §4), so a reset never leaves half a table.
 
 `mail sync <account> [folder]` (any shell; a job; with no folder, what P8 says; `-a` and `-A`
 for all subscribed folders wait for the default-account file and a later phase). 2c syncs

@@ -15,8 +15,8 @@
 //      server no longer lists among them is deleted here; the flags of the rest are updated.
 //   4. Each listed message not yet on the card is downloaded, newest first: UID FETCH <uid>
 //      BODY.PEEK[] (BODY.PEEK[HEADER] over the size cap) into tmp/, then moved into cur/ and
-//      its record added. The state is written every few messages and at the end, so a reset
-//      loses at most those downloads.
+//      its record added. The state is written every few messages and at the end, through
+//      files/stage.h, so a reset loses at most those downloads.
 //   5. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap or a dropped connection
 //      stop it cleanly: the state written so far stays valid, and the next sync goes on.
 //
@@ -44,8 +44,8 @@ typedef struct {
     const char *folder;             // the server's name (as LIST gave it)
     size_t folder_len;
     const char *maildir;            // where the folder's Maildir goes ("/var/mail/work/.Sent")
-    const char *state_file;         // its state ("/var/mail/_state/work/.Sent.state")
-    const char *tmp_dir;            // staging for the state file ("/var/tmp")
+    const char *state_file;         // its state ("/var/mail/_state/work/.Sent.state"), in a
+                                    // staged tree (files/stage.h)
     unsigned cap;                   // messages kept (P1)
     uint32_t size_cap;              // MAIL_SIZE_CAP unless a test says otherwise
     uint32_t bytes_cap;             // MAIL_SYNC_BYTES_CAP unless a test says otherwise

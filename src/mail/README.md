@@ -43,7 +43,8 @@ read (a file that doesn't parse is no state), a new UIDVALIDITY empties the loca
 <from>:* (UID FLAGS RFC822.SIZE)` lists the newest `cap`, what left the list is deleted, and
 what's missing is downloaded newest first (`UID FETCH <uid> BODY.PEEK[]`, `[HEADER]` over 1 MB)
 into `tmp/`, then moved to `cur/`. The state is written every 10 downloads and at the end,
-staged in `/var/tmp` with the old file moved aside beside it; Ctrl-C saves it as it stands
+through `files/stage.h` (staged in `/var/tmp`, settled by the sweep at mount); Ctrl-C saves it
+as it stands
 (`mail_sync_save_now()`). `test_mail_sync` runs it end to end against a small IMAP server in the
 test on a FatFs card in RAM.
 
