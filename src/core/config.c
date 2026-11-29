@@ -195,8 +195,10 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
     info->saved_at = h.saved_at;
     info->seq = h.seq;
     memset(tmp, 0, sizeof(*tmp));
-    if ((h.flags & ~FLAG_SEALED) || h.payload_len > CONFIG_SLOT_SIZE - HEADER_LEN ||
-        h.min_schema == 0 || h.min_schema > h.schema || h.schema < SCHEMA_FIRST_F3 ||
+    // Flags this firmware doesn't know are checked only for its own schemas (below): newer
+    // firmware may define one, and its record must still be kept (§3.3).
+    if (h.payload_len > CONFIG_SLOT_SIZE - HEADER_LEN || h.min_schema == 0 ||
+        h.min_schema > h.schema || h.schema < SCHEMA_FIRST_F3 ||
         (info->sealed && h.payload_len < SEALER_OVERHEAD))
         return CONFIG_SLOT_BAD_HEADER;
     uint32_t crc = config_crc_update(0, record, HEADER_AAD);
@@ -223,7 +225,8 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
         return CONFIG_SLOT_NEWER;
     }
     size_t length = schema_payload(h.schema);
-    if (!length || h.payload_len != length + (sealed ? SEALER_OVERHEAD : 0))
+    if ((h.flags & ~FLAG_SEALED) || !length ||
+        h.payload_len != length + (sealed ? SEALER_OVERHEAD : 0))
         return CONFIG_SLOT_BAD_HEADER;
     if (!sealed) {
         memcpy(tmp, record + HEADER_LEN, length);
@@ -389,7 +392,12 @@ bool config_needs_upgrade(const config_store_t *store) {
     if (s.newest < 0)
         return false;
     const config_slot_info_t *in_use = &s.info[s.newest];
-    return in_use->format != CONFIG_FORMAT_3 || in_use->schema < CONFIG_SCHEMA;
+    if (in_use->format == CONFIG_FORMAT_3 && in_use->schema >= CONFIG_SCHEMA)
+        return false;
+    // The save would go in place (config_save): the other slot holds a record from newer
+    // firmware. Then the record in use is the only copy older images can read, and an
+    // unattended rewrite at boot would risk it for nothing: this firmware reads it as it is.
+    return s.info[1 - s.newest].kind != CONFIG_SLOT_NEWER;
 }
 
 void config_defaults(sos_config_t *cfg) {

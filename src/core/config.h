@@ -237,8 +237,13 @@ const char *config_slot_kind_name(config_slot_kind_t kind);
 bool config_newer_present(const config_store_t *store, config_slot_info_t *out);
 
 // True if the record config_load() takes was written in an older format or schema (a legacy
-// record, or format 3 below CONFIG_SCHEMA): settings_init() saves it again at once, so it is
-// stored as this firmware writes (design D3).
+// record, or format 3 below CONFIG_SCHEMA) and saving it again would go to the other slot:
+// settings_init() then saves it again at once, so it is stored as this firmware writes and the
+// old record stays beside it (design D3, §3.4). False when the other slot holds a record from
+// newer firmware: that save would replace the old record in place, its only copy older images
+// can read, so it isn't made at boot.
+// (A record that is only plain, or has no owner secret, is still saved at boot by
+// settings_init(): those saves are needed, in place or not.)
 bool config_needs_upgrade(const config_store_t *store);
 
 // Defaults: hostname "sos", user "admin", no Wi-Fi, no keys.

@@ -1973,8 +1973,9 @@ TEST(slot_info_sealed_pair_and_damage) {
     uint16_t v = 7;
     memcpy(flash.slot[0] + 4, &v, 2);
     CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_BAD_HEADER);
-    v = 1234;
+    v = 1234;                                       // unknown flags (CRC right)
     memcpy(flash.slot[1] + 6, &v, 2);
+    fix_crc(1);
     CHECK_EQ(kind_of(&sealed_store, 1), CONFIG_SLOT_BAD_HEADER);
 }
 
@@ -2286,6 +2287,78 @@ TEST(legacy_record_needs_upgrade) {
     CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_SEALED);
 }
 
+// Reviewer's case on #358: a legacy record kept for rollback beside a newer firmware's record
+// (a later image migrated it into the other slot), then this firmware flashed back. The record
+// loads, but isn't saved again at boot: that save would go in place, over the only copy older
+// images can read (config_needs_upgrade is settings_init's D3 decision).
+TEST(legacy_beside_newer_is_not_resaved) {
+    sos_config_t a, b;
+    sealed_start();
+    sample(&a, "legacy");
+    CHECK(config_save(&sealed_store, &a));          // slot 0
+    to_legacy(&sealed_store, 0, sizeof(sos_config_t));
+    strcpy(a.wifi_ssid, "migrated");
+    CHECK(config_save(&sealed_store, &a));          // slot 1: the later image's save
+    make_newer(&sealed_store, 1, CONFIG_SCHEMA + 1, CONFIG_SCHEMA + 1, 16);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_SEALED);
+    CHECK_EQ(kind_of(&sealed_store, 1), CONFIG_SLOT_NEWER);
+    CHECK(config_load(&sealed_store, &b, NULL));
+    CHECK(!strcmp(b.wifi_ssid, "legacy"));
+    CHECK(!config_needs_upgrade(&sealed_store));
+    // Without the newer record beside it, the same legacy record is saved again.
+    blank_flash();
+    sample(&a, "legacy");
+    CHECK(config_save(&sealed_store, &a));
+    to_legacy(&sealed_store, 0, sizeof(sos_config_t));
+    CHECK(config_needs_upgrade(&sealed_store));
+}
+
+// A newer record may use a flag this firmware doesn't know: still kept (§3.3). On this
+// firmware's own schema an unknown flag is a bad header (format3_bad_headers).
+TEST(newer_record_with_unknown_flag_is_kept) {
+    sos_config_t a;
+    blank_flash();
+    sample(&a, "x");
+    CHECK(config_save(&store, &a));
+    make_newer(&store, 0, CONFIG_SCHEMA + 1, CONFIG_SCHEMA + 1, 0);
+    uint16_t flags = 0x4;
+    memcpy(flash.slot[0] + 6, &flags, 2);
+    fix_crc(0);
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_NEWER);
+    CHECK(config_save(&store, &a));                 // goes to slot 1
+    CHECK_EQ(kind_of(&store, 0), CONFIG_SLOT_NEWER);
+}
+
+// A plain record in use (provisioning, or older firmware) beside a sealed newer one: sealing it
+// goes in place, and the newer record survives, the post-seal erase included (it isn't plain).
+TEST(plain_sealed_in_place_beside_sealed_newer) {
+    sos_config_t a, b;
+    sealed_start();
+    sample(&a, "Net");
+    CHECK(config_save(&sealed_store, &a));          // sealed, slot 0
+    static uint8_t sealed_rec[CONFIG_SLOT_SIZE];
+    memcpy(sealed_rec, flash.slot[0], sizeof(sealed_rec));
+    memset(flash.slot[0], 0xff, CONFIG_SLOT_SIZE);
+    strcpy(a.wifi_ssid, "provisioned");
+    CHECK(config_save(&store, &a));                 // plain, slot 0 ...
+    memcpy(flash.slot[1], flash.slot[0], CONFIG_SLOT_SIZE);     // ... moved to slot 1
+    memcpy(flash.slot[0], sealed_rec, sizeof(sealed_rec));
+    make_newer(&sealed_store, 0, CONFIG_SCHEMA + 1, CONFIG_SCHEMA + 1, 64);
+    static uint8_t newer[CONFIG_SLOT_SIZE];
+    memcpy(newer, flash.slot[0], sizeof(newer));
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_NEWER);
+    CHECK_EQ(config_stored(&sealed_store), CONFIG_STORED_PLAIN);
+    CHECK(config_load(&sealed_store, &b, NULL));
+    CHECK(config_save(&sealed_store, &b));          // sealed, in place in slot 1
+    CHECK_MEM(flash.slot[0], newer, sizeof(newer));
+    CHECK_EQ(slot_version(1), 2);
+    CHECK(!slot_contains(1, "correct horse"));
+    CHECK(config_scrub_plain(&sealed_store));
+    CHECK_MEM(flash.slot[0], newer, sizeof(newer));
+    CHECK(config_load(&sealed_store, &a, NULL));
+    CHECK(!strcmp(a.wifi_ssid, "provisioned"));
+}
+
 // A slot blanked by firmware before format 3 (16 zero bytes, then erased flash) reads as empty,
 // as it does after config_erase today.
 TEST(legacy_blanked_slot_is_empty) {
@@ -2468,6 +2541,9 @@ TEST_MAIN(
     RUN(plain_newer_record_and_the_scrub);
     RUN(legacy_record_needs_upgrade);
     RUN(legacy_blanked_slot_is_empty);
+    RUN(legacy_beside_newer_is_not_resaved);
+    RUN(newer_record_with_unknown_flag_is_kept);
+    RUN(plain_sealed_in_place_beside_sealed_newer);
     RUN(golden_plain_records_load);
     RUN(golden_plain_records_refused_when_plain_is);
     RUN(golden_junk_padding_loads_as_defaults);

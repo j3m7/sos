@@ -9,9 +9,11 @@ repairs, §3.1 AAD, §3.3 saves under the guard, §3.4 limits, §4 C flag covera
 (#354). Stage 1 built: format 3 written, legacy reader in `src/core/config_legacy.c`, the guard,
 an empty migration chain (schema 10 is the first format 3 schema). One deviation from §3.3: a
 raw-struct payload can't be read past its own schema, so stage 1 keeps **any** newer schema,
-whatever its `min_schema`; `min_schema` starts to matter with the TLV payload (stage 2), which
-must raise `min_schema` above 10 so that stage 1 firmware keeps its records rather than
-misreading them.
+whatever its `min_schema`. `min_schema` matters only to stage 2 and later readers (they can skip
+unknown fields). Unknown flag bits are checked only on this firmware's own schemas, so a newer
+record that uses a new flag is still kept. The D3 re-save at boot is skipped when it would go in
+place (the other slot holds a newer record): the old record is then the only copy older images
+can read, and stage 1 reads it as it is (Reviewer, #358).
 
 ## 1. What is stored today
 
@@ -320,7 +322,7 @@ The format 1/2 reader lives only as long as the one board with a legacy record n
 (D7). To make its removal a clean delete:
 
 - In stages 1-4 it stays **isolated**: its own file, `src/core/config_legacy.c`, behind one
-  entry point (`config_legacy_read()`: a format 1/2 slot in, a `sos_config_t` and the
+  entry point (`config_legacy_inspect()`: a format 1/2 slot in, a `sos_config_t` and the
   slot kind out). Neither the format-3 code nor the migration chain calls into its internals,
   and the shared helpers it uses (CRC, field checks) live outside it.
 - Stage 5 deletes that file and its call. After that, a format 1/2 header is
