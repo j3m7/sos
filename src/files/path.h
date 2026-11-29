@@ -10,8 +10,9 @@
 #include <stddef.h>
 
 // Resolve `path` against the working directory `cwd` (absolute, e.g. "/" or "/docs") into an
-// absolute, normalized path: "." and empty components dropped, ".." goes up (never above "/"),
-// no trailing '/'. Returns false if the result doesn't fit in `out` (size `n`).
+// absolute, normalized path: '\\' separates like '/' (as in FatFs), "." and empty components
+// dropped, ".." goes up (never above "/"), no trailing '/'; the result has only '/' and no "."
+// or ".." components. Returns false if the result doesn't fit in `out` (size `n`).
 bool path_resolve(const char *cwd, const char *path, char *out, size_t n);
 
 // The last component of a normalized path ("" for "/").
@@ -36,9 +37,11 @@ const char *path_name_check(const char *name);
 #define PATH_LOG_PARENT    "var"
 #define PATH_LOG_DIR       "log"
 
-// True if `path` (absolute) is protected (see above), as FatFs would resolve it: '\' separates
-// like '/', "." and ".." are followed, names match case-insensitively, and trailing spaces and
-// dots are ignored ("/CERTS.", "/x/../Certs\\a", "/VAR/Log./auth.log" are protected). Also true
+// True if `path` (absolute) is protected (see above), as FatFs would resolve it on a FAT32 or
+// an exFAT card: '\' separates like '/', "." is followed, ".." goes up (FAT32) or stays where it
+// is (exFAT, which has no ".." entries: "/certs/../x" is protected), names match
+// case-insensitively, and trailing spaces and dots are ignored ("/CERTS.", "/x/../Certs\\a",
+// "/VAR/Log./auth.log" are protected). Also true
 // (refuse) for paths too long to check, for any ':' (a FatFs drive prefix) and for any control
 // character (FatFs ends the path there, so "/certs\x01" is "/certs" to it).
 bool path_is_protected(const char *path);

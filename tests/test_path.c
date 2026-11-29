@@ -41,6 +41,19 @@ TEST(dots_and_slashes) {
     CHECK_RESOLVE("/ab", "../ab/../cd", "/cd");
 }
 
+// '\' separates like '/', as FatFs reads it, so no ".." is left for FatFs to follow: on exFAT,
+// where directories have no ".." entry, it would stay put instead (#299).
+TEST(backslash_separates) {
+    CHECK_RESOLVE("/", "/var/log/..\\x", "/var/x");
+    CHECK_RESOLVE("/", "/certs/..\\roots.pem", "/roots.pem");
+    CHECK_RESOLVE("/var/log", "..\\x", "/var/x");
+    CHECK_RESOLVE("/docs", "\\a\\b", "/a/b");   // a leading '\' is the root
+    CHECK_RESOLVE("/docs", "a\\.\\b\\", "/docs/a/b");
+    CHECK_RESOLVE("/", "a\\\\b//\\c", "/a/b/c");
+    CHECK_RESOLVE("/a/b", "..\\..\\..", "/");
+    CHECK_RESOLVE("/", "\\", "/");
+}
+
 TEST(too_long_is_refused) {
     char small[8];
     CHECK(path_resolve("/", "abcdef", small, sizeof(small)));     // "/abcdef" + NUL = 8
@@ -95,9 +108,14 @@ TEST(protected_dir_fatfs_aliases) {
     CHECK(path_is_protected("/docs/../certs/x"));   // ".." is followed
     CHECK(path_is_protected("/docs\\..\\certs"));
     CHECK(path_is_protected("/a/b/../../certs"));
+    // ".." leaves the directory on FAT32 but stays in it on exFAT, which has no ".." entries:
+    // FatFs would open /var/log/x and /certs/roots.pem there (#299).
+    CHECK(path_is_protected("/var/log/..\\x"));
+    CHECK(path_is_protected("/certs/..\\roots.pem"));
     // Names FatFs treats as different, so not protected.
     CHECK(!path_is_protected("/ certs/x"));         // leading spaces are kept
-    CHECK(!path_is_protected("/certs/../x"));       // leaves the directory
+    CHECK(path_is_protected("/certs/../x"));        // /certs/x on exFAT (see above)
+    CHECK(!path_is_protected("/x/../y"));           // /y on FAT32, /x/y on exFAT
     CHECK(!path_is_protected("/.. /certs"));        // ".. " is a (bad) name, not the parent...
     CHECK(path_is_protected("/../certs"));          // ...but ".." is, clamped at the root
     CHECK(!path_is_protected("/cert\xc5\xbf"));     // U+017F isn't case-folded to 's' by FatFs
@@ -131,7 +149,7 @@ TEST(log_dir_fatfs_aliases) {
     CHECK(path_is_protected("/var/tmp/../log/x"));
     CHECK(path_is_protected("/docs/../var/log"));
     CHECK(path_is_protected("/var/log/../log/x"));
-    CHECK(!path_is_protected("/var/log/../tmp"));   // leaves it
+    CHECK(path_is_protected("/var/log/../tmp"));    // /var/log/tmp on exFAT
     CHECK(path_is_protected("/VAR."));
     CHECK(path_is_protected("/var/log\x01"));      // fails closed like /certs
 }
@@ -193,6 +211,7 @@ TEST(name_check) {
 TEST_MAIN(
     RUN(relative_and_absolute);
     RUN(dots_and_slashes);
+    RUN(backslash_separates);
     RUN(too_long_is_refused);
     RUN(basename);
     RUN(join);
