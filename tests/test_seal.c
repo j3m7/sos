@@ -225,8 +225,8 @@ TEST(configuration_sealed_with_aes_gcm) {
     sos_config_t a, b;
     uint32_t seq = 0;
     config_defaults(&a);
-    strcpy(a.wifi_ssid, "HomeNet");
-    strcpy(a.wifi_password, "correct horse");
+    strcpy(a.wifi[0].ssid, "HomeNet");
+    strcpy(a.wifi[0].password, "correct horse");
 
     // As older firmware (or provisioning) left it: plain, readable in flash.
     CHECK(config_save(&plain_store, &a));
@@ -621,13 +621,16 @@ TEST(golden_f3_sealed_records) {
         CHECK(config_load(&store, &c, NULL));
         fixture_check_config(&c, 2292, true);
         if (i == 1) {
-            static uint8_t opened[CONFIG_SLOT_SIZE], mine[CONFIG_SLOT_SIZE];
+            static uint8_t opened[CONFIG_SLOT_SIZE], mine[CONFIG_SLOT_SIZE],
+                want[CONFIG_SLOT_SIZE];
             uint32_t stored;
             memcpy(&stored, slots[0] + 16, 4);
             CHECK(seal_open(&ctx, slots[0], 32, slots[0] + 36, stored, opened));
             size_t len = config_tlv_encode(&c, true, mine, sizeof(mine));
-            CHECK_EQ(len, stored - SEALER_OVERHEAD);
-            CHECK_MEM(mine, opened, len);
+            // Schema 12: the schema 11 fields less the retired SSH user name (tag 4).
+            size_t wlen = fixture_tlv_without(opened, stored - SEALER_OVERHEAD, 4, want);
+            CHECK_EQ(len, wlen);
+            CHECK_MEM(mine, want, len);
         }
     }
     memset(slots, 0xff, sizeof(slots));

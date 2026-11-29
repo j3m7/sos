@@ -102,6 +102,7 @@ enum {
     CONFIG_TLV_BYTES,       // exactly size bytes
     CONFIG_TLV_KEY,         // one trusted key per field: blob length (u8), blob, comment
     CONFIG_TLV_NET,         // one extra Wi-Fi network per field: SSID length (u8), SSID, passphrase
+    CONFIG_TLV_RETIRED,     // a field no longer used: skipped when read, never written
 };
 // Whether a bytes field holds key material: every CONFIG_TLV_BYTES entry says one or the other
 // (a host test refuses 0), and every one that does must carry CONFIG_TAG_SECRET.
@@ -140,7 +141,6 @@ size_t config_tlv_encode(const sos_config_t *c, bool sealed, uint8_t *out, size_
 size_t config_tlv_worst_case(void);
 #define CONFIG_TLV_WORST_CASE                                                                   \
     ((4 + CONFIG_SSID_MAX) + (4 + CONFIG_PASSWORD_MAX) + (4 + CONFIG_HOSTNAME_MAX) +           \
-     (4 + CONFIG_USER_MAX) +                                                                    \
      CONFIG_MAX_KEYS * (4 + 1 + CONFIG_KEY_BLOB_MAX + CONFIG_KEY_COMMENT_MAX) +                 \
      (4 + 2) + (4 + CONFIG_NTP_SERVER_MAX) + (4 + CONFIG_CERTS_HASH_LEN) + (4 + 1) + (4 + 1) +  \
      (4 + 3) + (4 + CONFIG_OWNER_SECRET_LEN) + (4 + 4) + (4 + CONFIG_CONSOLE_SALT_LEN) +        \

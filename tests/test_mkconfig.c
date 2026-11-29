@@ -46,12 +46,12 @@ TEST(full_file_loads_like_on_the_device) {
     uint32_t seq = 0;
     CHECK(config_load(&store, &back, &seq));
     CHECK_EQ(seq, 1);
-    CHECK(!strcmp(back.wifi_ssid, "My Network"));       // inner space kept, ends trimmed
-    CHECK(!strcmp(back.wifi_password, "correct horse"));
+    CHECK(!strcmp(back.wifi[0].ssid, "My Network"));       // inner space kept, ends trimmed
+    CHECK(!strcmp(back.wifi[0].password, "correct horse"));
     CHECK_EQ(back.wifi_powersave, 1);
     CHECK(!strcmp(back.wifi_country, "US"));
     CHECK(!strcmp(back.hostname, "bench1"));
-    CHECK(!strcmp(back.ssh_user, "dev"));
+    // ssh_user = dev: retired, accepted and ignored (an old file still parses).
     CHECK_EQ(back.key_count, 1);
     CHECK(!strcmp(back.keys[0].comment, "me@host"));
     CHECK(!strcmp(back.ntp_server, "time.example.org"));
@@ -78,9 +78,8 @@ TEST(empty_file_gives_defaults) {
     sos_config_t cfg;
     CHECK(!parse("# nothing\n", &cfg));
     CHECK(!strcmp(cfg.hostname, "sos"));
-    CHECK(!strcmp(cfg.ssh_user, "admin"));
     CHECK_EQ(cfg.key_count, 0);
-    CHECK_EQ(cfg.wifi_ssid[0], 0);
+    CHECK_EQ(cfg.wifi[0].ssid[0], 0);
 }
 
 TEST(errors_name_the_line) {
@@ -199,20 +198,20 @@ TEST(several_wifi_networks_in_order) {
     const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
     CHECK(config_load(&store, &back, NULL));
     CHECK_EQ(config_wifi_count(&back), 3);
-    CHECK(!strcmp(back.wifi_ssid, "home"));
-    CHECK(!strcmp(back.wifi_password, "correct horse"));
-    CHECK(!strcmp(back.wifi_extra[0].ssid, "phone"));
-    CHECK_EQ(back.wifi_extra[0].password[0], 0);
-    CHECK(!strcmp(back.wifi_extra[1].ssid, "work"));
-    CHECK(!strcmp(back.wifi_extra[1].password, "battery staple"));
+    CHECK(!strcmp(back.wifi[0].ssid, "home"));
+    CHECK(!strcmp(back.wifi[0].password, "correct horse"));
+    CHECK(!strcmp(back.wifi[1].ssid, "phone"));
+    CHECK_EQ(back.wifi[1].password[0], 0);
+    CHECK(!strcmp(back.wifi[2].ssid, "work"));
+    CHECK(!strcmp(back.wifi[2].password, "battery staple"));
 }
 
 // As files written for one network had it: the password may come first.
 TEST(password_before_the_ssid) {
     sos_config_t cfg;
     CHECK(!parse("wifi_password = correct horse\nwifi_ssid = home\n", &cfg));
-    CHECK(!strcmp(cfg.wifi_ssid, "home"));
-    CHECK(!strcmp(cfg.wifi_password, "correct horse"));
+    CHECK(!strcmp(cfg.wifi[0].ssid, "home"));
+    CHECK(!strcmp(cfg.wifi[0].password, "correct horse"));
 }
 
 TEST(bad_wifi_lists_name_the_line) {

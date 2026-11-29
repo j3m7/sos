@@ -1416,7 +1416,7 @@ static void console_opened(shell_t *sh) {
 // one provisioned without a password. Whoever is at the console sets it now.
 static void console_first_use(shell_t *sh) {
     shell_greet(sh);
-    if (!settings()->wifi_ssid[0] && !settings()->key_count) {
+    if (!settings()->wifi[0].ssid[0] && !settings()->key_count) {
         cmd_setup(sh);                  // a board that was never set up: the whole of setup
         return;
     }
@@ -1543,7 +1543,7 @@ static void on_setup_ssid(shell_t *sh, char *answer, void *arg) {
         shell_printf(sh, "setup cancelled; nothing changed\n");
         return;
     }
-    if (!*answer && settings()->wifi_ssid[0]) {      // keep the current network
+    if (!*answer && settings()->wifi[0].ssid[0]) {      // keep the current network
         ask_setup_key(sh);
         return;
     }
@@ -1681,8 +1681,8 @@ static void setup_network(shell_t *sh) {
     memset(&setup_state, 0, sizeof(setup_state));
 #if SOS_HAVE_NET
     static char prompt[CONFIG_SSID_MAX + 40];
-    if (settings()->wifi_ssid[0])
-        snprintf(prompt, sizeof(prompt), "Wi-Fi network (SSID) [%s]: ", settings()->wifi_ssid);
+    if (settings()->wifi[0].ssid[0])
+        snprintf(prompt, sizeof(prompt), "Wi-Fi network (SSID) [%s]: ", settings()->wifi[0].ssid);
     else
         snprintf(prompt, sizeof(prompt), "Wi-Fi network (SSID): ");
     wifi_ask_ssid(sh, prompt, on_setup_ssid, NULL);

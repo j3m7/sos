@@ -4,7 +4,8 @@ Decision (the user, 2026-11-29): **option C, in the stages of §5**, with the re
 §7 for D1-D6. D7 changed the same day: **the legacy format 1/2 reader is removed once dev-1 has
 migrated** (stage 5). Work is tracked in #351.
 
-Status (2026-11-29): stages 0 (#354) and 1 (#358, dev-1 pass) merged. Stage 2 built: schema 11,
+Status (2026-11-29): stages 0 (#354) and 1 (#358, dev-1 pass) merged. Stage 3 built (schema 12,
+§4.1: `wifi[]` in memory, `ssh_user` retired, wire unchanged otherwise). Stage 2 built: schema 11,
 the tag-length-value payload of §4.1 (`src/core/config_tlv.c`), min_schema honoured (a newer
 record whose min_schema is at most 11 loads and its unknown fields are carried), per-field repair
 (D6), schema 10 records migrate with no change in memory. Stage 1 notes: a raw-struct reader keeps
@@ -252,7 +253,7 @@ CRC, a seal that doesn't open, or a malformed TLV structure invalidates the whol
   parser, the length fields are the risky part). A legacy reader for format 1/2 headers stays
   for the one-time upgrade (§6) and is removed in stage 5 (D7).
 
-#### 4.1 Schema 11 as built (stage 2, `src/core/config_tlv.c`)
+#### 4.1 Schemas 11 and 12 as built (stages 2 and 3, `src/core/config_tlv.c`)
 
 The payload of a schema 11 record (format 3 header, §3.1) is a list of fields, each
 `tag (u16) | length (u16) | value`, all little-endian, in any order. A field at its default (0,
@@ -265,7 +266,7 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 1 | | `wifi_ssid` | string, 1..32 bytes |
 | 2 | | `wifi_password` | string, ..63 |
 | 3 | | `hostname` | string, ..32 |
-| 4 | | `ssh_user` | string, ..32 (dead; dropped in stage 3) |
+| 4 | | `ssh_user` | **retired in schema 12**: ignored when read, never written |
 | 5 | | a trusted key (repeated, ≤ 8) | blob length (u8, 1..128), blob, comment (..40, no NUL) |
 | 6 | | `ntp_sync_hours` | u16 |
 | 7 | | `ntp_server` | string, ..63 |
@@ -280,7 +281,7 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 16 | PROVISION | `console_password` | string, ..64 |
 | 17 | | `glitch_detector` | u8 |
 | 18 | | `temp_offset` | i16 |
-| 19 | | another Wi-Fi network (repeated, ≤ 4, in order) | SSID length (u8, 1..32), SSID, passphrase (..63) |
+| 19 | | another Wi-Fi network (repeated, ≤ 4, in order, after tags 1 and 2) | SSID length (u8, 1..32), SSID, passphrase (..63) |
 | 20 | | `log_rotate_days` | u16 |
 | 21 | | `log_rotate_minute` | u16 |
 | 22 | | `tz_name` | string, ..39 |
@@ -313,6 +314,16 @@ Strings are stored without a terminator and must not contain NUL. Reading:
 - **Unknown ids are carried** (D5) in `sos_config_t.carry` (1 KB), under the same flag rules, and
   written back after the known fields. A record whose unknown fields don't fit is kept as
   `NEWER` if its schema is newer, else refused.
+
+**Schema 12 (stage 3, D2).** In memory the networks are one list, `wifi[5]` (`wifi[0]` the first),
+and the SSH user name is gone. On the wire nothing moves: tags 1 and 2 still hold the first
+network and tag 19 the others, so min_schema stays 11 and a schema 11 reader (stage 2) loads a
+schema 12 record as it is. The one change is tag 4: no longer written, and ignored when read
+(not carried). A stage 2 board loading a schema 12 record fills the missing user name with its
+default at load (an absent field is not a repair, so the record isn't kept as newer), and writes
+tag 4 back if it saves; this firmware drops it again at its next save. The raw layouts (legacy,
+schema 10) are frozen as `config_raw_t` in `config_priv.h`, and `config_from_raw()` turns them
+into today's struct.
 
 Writing: `config_save()` refuses contents out of range before writing anything, encodes the known
 fields in table order, then the carried ones. The header gets schema 11 and min_schema 11, or,

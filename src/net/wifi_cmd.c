@@ -273,8 +273,8 @@ void wifi_command(shell_t *sh, char *args) {
         config_wifi_prefer(settings(), (unsigned)i);
         shell_save_settings(sh);
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "config: Wi-Fi network '%s' preferred", settings()->wifi_ssid);
-        if (wifi_up() && strcmp(wifi_ssid(), settings()->wifi_ssid))
+                "config: Wi-Fi network '%s' preferred", settings()->wifi[0].ssid);
+        if (wifi_up() && strcmp(wifi_ssid(), settings()->wifi[0].ssid))
             shell_printf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
     } else if (!strcmp(args, "connect")) {
         if (shell_require_admin(sh))

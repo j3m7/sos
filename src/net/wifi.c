@@ -643,7 +643,7 @@ const char *wifi_ssid(void) {
 
 const char *wifi_state(void) {
     switch (state) {
-    case W_OFF:        return settings()->wifi_ssid[0] ? "stopped" : "not configured";
+    case W_OFF:        return settings()->wifi[0].ssid[0] ? "stopped" : "not configured";
     case W_SCANNING:   return "scanning";
     case W_VERIFY:     return "connecting";
     case W_CONNECTING: return "connecting";
@@ -655,7 +655,7 @@ const char *wifi_state(void) {
 
 void wifi_counts(wifi_counts_t *out) {
     *out = (wifi_counts_t){
-        .configured = settings()->wifi_ssid[0] != '\0',
+        .configured = settings()->wifi[0].ssid[0] != '\0',
         .running = state != W_OFF,
         .up = state == W_UP,
         .down_since_s = down_since_s,
