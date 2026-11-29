@@ -1,7 +1,9 @@
 # Line editing in the shell: design note
 
-Status (2026-11-29): proposal for #355. Decisions D1-D5 (§7) are the user's; the
-recommendations are marked. Nothing is built.
+Status (2026-11-29): proposal for #355. Reviewer's review of #359 is folded in (§2 one render
+per input batch, §3 sessions without a terminal and the lazy console query, §4 row tracking,
+§5 kill buffer wipes). Decisions D1-D5 (§7) are the user's; the recommendations are marked.
+Nothing is built.
 
 Goal: a cursor in the shell's input line, with readline/emacs bindings (the table in #355), on
 the console and over SSH alike. Today the line only grows at its end: `process_input()`
@@ -38,17 +40,28 @@ kill[SHELL_LINE_MAX], kill_len   one-entry kill buffer (Ctrl-W/U/K, Alt-D/Alt-Ba
 - **Words**, as bash: Ctrl-W deletes back to whitespace (`unix-word-rubout`, so a path goes
   whole); Alt-B/F/D and Alt-Backspace use letters and digits (any non-ASCII character counts
   as one), so `fetch https://a.b/c` stops at each `/` and `.`.
-- **Rendering** is separate from editing: from the state before and after a key, the prompt's
-  width and the terminal's width, `lineedit_render()` produces the bytes to send: text, and
-  cursor moves through `shell_term_ctl()`. Keeping it pure makes every redraw testable without
-  a terminal.
-- **Bytes per key are small:** moving sends a cursor move, not the line; an insert or delete
-  in the middle redraws from the cursor to the end only, then moves back. SSH's 2 KB per-pass
-  budget is never near: the worst case is one full line (≤ SHELL_LINE_MAX columns) plus moves.
+- **Rendering** is separate from editing: from the state before and after, the prompt's width
+  and the terminal's width, `lineedit_render()` produces the bytes to send: text, and cursor
+  moves through `shell_term_ctl()`. Keeping it pure makes every redraw testable without a
+  terminal.
+- **One render per input batch, not per key.** `process_input()` applies all the keys of one
+  call to the state, then renders once from the state before the batch to the state after.
+  Rendering per key would redraw the tail of the line once per character of a paste or a
+  typed-ahead burst: 200 characters pasted before a 200-character tail is ~40 KB, far past
+  SSH's 2 KB per-pass budget and ~3.5 s at the console's 115200 baud. Batched, one batch costs
+  at most one redraw of the line (≤ SHELL_LINE_MAX columns plus moves). Enter, Tab, Ctrl-C and
+  history keys end a batch: what they print must follow an up-to-date line.
+- **Moves are cheap:** a cursor move sends a cursor move, not the line; an insert or delete in
+  the middle redraws from the first changed column to the end only, then moves back.
 
 ## 3. Lines longer than the terminal (D1)
 
 Both choices need the width.
+
+**Only an interactive terminal gets cursor editing.** An SSH session without a pty-req
+(`ssh -T`, which SOS's own board scripts use) is not interactive: it keeps today's behaviour,
+append and Backspace with no cursor sequences, and the shell never asks it for a width. A
+console script that never types an editing key never causes a query either (below).
 
 - **A (recommended): wrap across rows, as bash and OpenSSH users expect.** The line keeps the
   terminal's own wrapping; cursor moves become row/column moves computed from the width
@@ -64,12 +77,24 @@ Both choices need the width.
    stores it (`WOLFSSH_TERM`, already on in config/user_settings.h) and hands it to
    `wolfSSH_SetTerminalResizeCb()`'s callback, which wolfSSH calls for both requests; there is
    no getter, so the session keeps the width the callback gives. Exact and free.
-2. **Console:** ask the terminal at each prompt only when the width isn't known, with the
-   pager's sequence, and update on a reply. Answers come back through `keys_feed()` as
-   `KEY_CURSOR_POS` (accepted only after asking, as `fsterm.c` does).
+2. **Console, lazily:** the console's width is assumed to be 80 until a line is about to reach
+   that, or the cursor is about to move across a row boundary; only then, once per session (and
+   again on Ctrl-L), the shell asks: `ESC 7`, `ESC[999;999H ESC[6n`, `ESC 8` (save the cursor,
+   ask from the far corner, restore; a prompt can't skip the restore the way a full-screen
+   program can). It waits a short time (~300 ms) for the reply:
+   - only a `KEY_CURSOR_POS` that arrives during that wait is the answer; after it, the same
+     bytes are just keys (`fsterm.c`'s rule);
+   - bytes typed meanwhile stay input, in order;
+   - no reply: the session keeps 80 and doesn't ask again until Ctrl-L. So a scripted console
+     session sees the query bytes at most once, and only if it edits a long line, and a late
+     reply can't land in a job's stashed input.
 3. **Fallback: 80 columns.** A terminal that never answers and is narrower will show a long
-   line wrongly while editing; the line itself is still right. Ctrl-L (redraw, optional in
-   #355) asks again.
+   line wrongly while editing; the line itself is still right. Ctrl-L asks again.
+4. **Width changes mid-edit** (an SSH window-change): the renderer recomputes where every
+   character sits from the new width and redraws the whole line.
+
+Follow-up, not in #355: the SSH width from the resize callback could also serve the pager and
+the editor, which ask the terminal today.
 
 ## 4. Output in the middle of editing
 
@@ -78,6 +103,10 @@ Log lines on the console and chat messages arrive while a line is being typed:
 several rows: hide moves up to the prompt's row and erases to the end of the screen
 (`ESC[J`); show redraws prompt and line, then moves the cursor back to its column. Same
 renderer.
+
+**Rows:** the renderer keeps the cursor's row offset from the prompt's row (what it last put on
+screen, from the width it used then); hide moves up that many rows. When the width changes, the
+old offset is still what's on screen: hide uses it, then the redraw uses the new width.
 
 ## 5. Special cases
 
@@ -94,7 +123,8 @@ renderer.
   stays logout or end of input.
 - **Enter** anywhere in the line runs the whole line.
 - **Kill buffer:** wiped (`wipe()`) with the history in `shell_clear_history()`, at logout and
-  at session end.
+  at session end, and whenever Ctrl-C clears the line at a question: a command line or an
+  answer can hold a secret too (a Wi-Fi passphrase typed on the console).
 
 ## 6. Tests
 
@@ -104,7 +134,10 @@ renderer.
   rows both ways).
 - `tests/test_shell_line.c`: bindings through `process_input()`; Tab at the cursor; history
   after an edit; the secret prompt (cursor keys ignored, nothing in the kill buffer); output
-  arriving mid-edit; the wipe at session end.
+  arriving mid-edit; the wipes at session end and at Ctrl-C on a question; a 500-byte paste
+  into the middle of a line (output bounded by one redraw); a session without a pty (no
+  control sequences, no query); the console query (sent once, only when needed, a late reply
+  treated as keys).
 - A fuzz target over random keys: the line stays valid UTF-8 and the cursor on a boundary.
 - dev-1: SSH (OpenSSH) and the console (picocom), with a line longer than the terminal.
 
@@ -115,7 +148,8 @@ renderer.
   editing.
 - **D3 Words:** bash's split (recommended): Ctrl-W to whitespace, Alt keys at
   letters/digits; or one rule for all.
-- **D4 Console width:** ask the terminal when unknown, fallback 80 (recommended); or always 80.
+- **D4 Console width:** ask the terminal lazily, once, when a line nears 80 columns, with a
+  fallback of 80 (recommended); or always 80.
 - **D5 Scope:** the #355 table first; Ctrl-L, Ctrl-T and Ctrl-R as a later phase
   (recommended).
 
