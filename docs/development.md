@@ -794,6 +794,20 @@ sessions recorded through `server.c` and the fake lwIP (`tests/fuzz/record-sshd.
 far it gets (`none`, `auth`, `login` or `sftp`), and ctest's `sshd_tcp_seeds` checks they still do;
 record them again when it fails. The `ssh` and `sftp` targets run on the same harness.
 
+`mail_sync` drives the mail sync engine (`src/mail/sync.c`) against a hostile IMAP server
+(`tests/mail_fake_server.c`, shared with `test_mail_sync`) on a FatFs RAM card (#430). The
+input chooses a folder (UIDs, sizes, flags, UIDVALIDITY), up to three syncs with changes in
+between (new mail, expunges, a new UIDVALIDITY, a lost or damaged state file, a stop part way),
+and one byte per server answer that makes it lie: bodies larger or shorter than announced, data
+for the wrong message or section, no EXISTS or UIDVALIDITY, expunges mid-answer, NO, junk lines,
+dropped connections. After every sync it aborts unless the files in `cur/` are within their
+messages' limits and the cap, the sync's byte cap held, `tmp/` is empty after a finished sync,
+the state file parses and agrees with `cur/`, prune kept every listed message, and nothing was
+written outside the folder and its state. The file's header lists the checks and the three
+that stay relaxed until the engine's follow-up fixes land. `FMS_DEBUG=1` prints each sync and
+each lie, to read a crash. Its `seed-*` inputs come from `seeds.py`; the `crash-*` ones are the
+engine issues it found.
+
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```
