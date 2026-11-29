@@ -1,7 +1,7 @@
 # Host-side unit tests. A separate project from the firmware: built with the host compiler,
 # not the Pico SDK toolchain.
 #
-#   cmake -S tests -B build-tests && cmake --build build-tests && ctest --test-dir build-tests
+#   just test   (Ninja, ctest -j; docs/building.md "Unit tests")
 
 cmake_minimum_required(VERSION 3.13)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/ccache.cmake)   # before project()
