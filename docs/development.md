@@ -78,9 +78,13 @@ A key given on the command line wins over `local.cmake`, for that build director
 key or an unsigned image can be built beside the everyday one without editing anything:
 
 ```sh
+tools/build-dir.sh build-key2 build-unsigned        # first, as for any build directory of your own
 cmake --preset debug -B build-key2 -DSOS_SIGN_KEY=<keys-dir>/other.pem    # signed with another key
 cmake --preset debug -B build-unsigned -DSOS_SIGN_KEY=none                 # not signed
 ```
+
+Run `tools/build-dir.sh <name>` before any `cmake -B <name>` of your own: on a shared folder it
+keeps the build directory on this machine's disk ([Build directories](building.md#build-directories)).
 
 CMake says which it is when it configures (`SOS: the image is signed with ...` or `is not
 signed`). To see which key an image is really signed with, `tools/flash.sh -n <dir>/sos.bin`
@@ -434,7 +438,7 @@ linker's `--wrap` sends nine wolfCrypt entry points to `src/tls/tls_profile.c` (
 core 0, and pass every other call (SSH, self-tests) straight on.
 
 ```sh
-cmake --preset debug -B build-prof -DSOS_TLS_PROFILE=ON && ninja -C build-prof sos
+tools/build-dir.sh build-prof && cmake --preset debug -B build-prof -DSOS_TLS_PROFILE=ON && ninja -C build-prof sos
 ```
 
 Flash it, then on the console:
@@ -550,7 +554,8 @@ named files only.
 wrong in one place, prefer a change the analyzer can follow (an explicit terminator, a zeroed
 buffer); failing that, put `// NOLINT(<check>): <why>` on the line.
 
-The host tests also build with clang (`CC=clang cmake -S tests -B build-tests-clang`), which
+The host tests also build with clang (`tools/build-dir.sh build-tests-clang`, then
+`CC=clang cmake -S tests -B build-tests-clang`), which
 warns about a few things GCC doesn't.
 
 ## CI
@@ -578,6 +583,11 @@ secret. A newer push to a pull request cancels its run still going; runs on `mai
 cancelled, so every commit there is tested to the end. A pull request runs the workflow as it is on `main` merged with the branch, so a branch
 made before the workflow existed gets CI too. A push to such a branch without a pull request
 doesn't.
+
+`main` is protected: a pull request merges (`gh pr merge N --merge`) only when all 8 checks
+above are green, documentation-only ones included. Wait for them; don't try to get around it.
+GitHub deletes a pull request's branch on merge, so after a merge delete only your local branch
+(`git branch -D <branch>`), with the worktree (`git worktree remove`).
 
 Arch is a rolling release: a new GCC can bring new warnings to CI before this machine updates.
 Fix the warnings, as you would after a local update.

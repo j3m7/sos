@@ -224,8 +224,14 @@ Any other value stops the configure step.
 cmake --build --preset debug --target flash
 ```
 
-This runs `picotool load -f -v -x`, which reboots a running SOS image into BOOTSEL over USB,
-loads, verifies and starts it. For a board running some other firmware, hold BOOTSEL while
+This runs `tools/flash.sh`, which checks the image and then runs `picotool load -f -v -x`: that
+reboots a running SOS image into BOOTSEL over USB, loads, verifies and starts it. The checks,
+before anything is sent: the image's signing key against this machine's list of accepted key
+hashes, if it has one (the flash guard, see
+[development.md](development.md#flashing-and-the-flash-guard)), and that the signature verifies
+(#333). For dev-1 two more: the image's commit is at or after `tools/board/min-image`, and you
+hold dev-1's slot (`tools/board/lock.sh`) and name it in `SOS_BOARD_WHO` (#392).
+`--target flash-check` (`tools/flash.sh -n`) says what would happen and sends nothing. For a board running some other firmware, hold BOOTSEL while
 plugging it in first. Flashing leaves the board's saved configuration and SSH host key
 alone; a new board has neither a network nor a trusted key until it's set up
 (`setup` on the console, or [provisioning](configuration.md#provisioning)).
@@ -257,28 +263,45 @@ cmake -G Ninja -S tests -B build-tests && cmake --build build-tests &&
     ctest --test-dir build-tests -j"$(nproc)"
 ```
 
-They cover:
+They cover (one `tests/test_<name>.c` per suite, about 85 of them):
 
-- **Shell:** line editing, questions and output (`src/shell/shell_core.c`, with the commands
-  faked), terminal key decoding (`src/shell/keys.c`), character widths (`src/shell/charwidth.c`),
-  and the filter that keeps outside text from sending the terminal escape sequences
-  (`src/shell/termtext.c`).
-- **Editor:** its text, keys and screen (`src/edit/editor.c`).
-- **Messages:** `wall`, `chat` and `who` between shells (`src/chat/chat.c`).
-- **SSH:** the session I/O ring buffer (`src/ssh/pico-sshd/ringbuffer.c`, including a randomized
-  comparison against a reference model).
-- **Storage:** the configuration store (`src/core/config.c`, with a fake flash that can fail or
-  lose power mid-write), path handling for the file commands (`src/files/path.c`), and SD card
-  encryption (`src/files/sdcrypt.c`, with wolfCrypt built for the host and cross-checked against
-  `tools/host/sdcrypt.c`, which uses OpenSSL's libcrypto; that suite needs the wolfSSL source and
-  OpenSSL's development files, and is skipped with a warning without them).
-- **Time:** date and RTC register conversions (`src/time/timeconv.c`, compared against the host C
-  library), the NTS key-exchange messages and NTS-protected NTP packets (`src/time/nts_ke.c`,
-  `src/time/nts_ntp.c`).
-- **TLS and HTTPS:** the root certificate bundle parser (`src/tls/certbundle.c`), which new TLS
-  connections may open (`src/tls/tls_admit.c`), and the HTTPS client's URLs, requests and
-  response parser (`src/net/http_msg.c`, including corrupted responses fed in random pieces).
-- **Other:** the log (`src/core/log.c`) and the provisioning tool (`tools/host/mkconfig.c`).
+- **Shell:** the line and its output (`shell_line`, with the commands faked), line editing and
+  its renderer (`lineedit`, `lineedit_render`), words and quoting (`words`), pipes and
+  pipe readers (`pipe`), terminal keys (`keys`), character widths (`charwidth`), the terminal
+  filter (`termtext`), the console login (`login`), the pager (`pager`) and `man` topics
+  (`man_topic`).
+- **Editor and messages:** `editor`; `wall`, `chat` and `who` (`chat`).
+- **SSH:** the session ring buffer (`ringbuffer`, against a reference model), detached sessions
+  (`ssh_detach`), SFTP (`sftp_fs`, `sftp_empty_path`), the host key (`hostkey`), and wolfSSH
+  built for the host (`wolfssh_host`).
+- **Files:** the file commands and paths (`files`, `path`), long jobs (`bigjob`), checksums
+  (`sums`, `sums_parse`, `sha256hw`), gzip (`gz`, `gzw`, `gzip`), tar (`tar`, `tar_parse`,
+  `tar_write`, against fixtures from GNU tar and Python's tarfile), SD card encryption
+  (`sdcrypt`, cross-checked against `tools/host/sdcrypt.c`; needs the wolfSSL source and
+  OpenSSL's development files, and is skipped with a warning without them), card faults
+  (`sdfault`), and `sd check` and its repairs (`fsck`, `fsck_exfat`, `fsck_plan`, `fsck_faults`,
+  `fsck_repair` on generated damage).
+- **Configuration and security:** the configuration store (`config`, with a fake flash that can
+  fail or lose power mid-write, golden records of every older format from
+  `tools/make-config-fixtures.py`; `config_bump` for the downgrade guard), the provisioning tool
+  (`mkconfig`), sealing (`seal`), the console password verifier (`pwverify`), the wrong-password
+  count (`failcount`), the key provider and root secret (`keyprov`, `roototp`, `rootburn`), the
+  console-only marker (`consoleonly`) and the boot key check (`bootkey`).
+- **Health and system:** the checks and their judges (`health`, `hwtest`, `selftest`,
+  `statecheck`, `bgcheck`, `fullcheck`, `countcheck`, `memtest`, `heapwalk`), heap tags
+  (`heaptag`), reset reasons (`resetwhy`), the history sector (`history`: reset history and
+  the RTC drift baseline), sensors (`sensors`), the chip name (`chipinfo`), the
+  log and log files (`log`, `logfile`).
+- **Time:** date and RTC conversions (`timeconv`, against the host C library), NTS (`nts_ke`,
+  `nts_ntp`), time zone rules and the bundle (`tzrule`, `tzbundle`).
+- **TLS, HTTPS and the network:** root bundles and chains (`certbundle`, `certchain`, from
+  `tests/data/certs`), connection admission (`tls_admit`), handshakes against a local server
+  that yield (`tls_yield`), HTTP messages (`http_msg`, including corrupted responses fed in
+  random pieces), ping (`ping_msg`), Wi-Fi network names and choice (`wifi_names`,
+  `wifi_pick`).
+- **Lua:** `lua_codec`, `lua_date`, `lua_hash`, `lua_info`, `lua_json`, `lua_complete` and
+  `lua_stdin`.
+- **Mail:** the IMAP parser and command builder (`imap`; host-only code).
 
 `tests/test.h` is a minimal harness; add a suite as `tests/test_<name>.c` and register it in
 `tests/CMakeLists.txt`. Tests run in parallel, so a suite that writes files must use its own

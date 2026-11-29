@@ -10,14 +10,11 @@ This note sets the rules so that the phases (§10) can be built without deciding
 Where this note and the code differ in detail, the code and its header comments are the
 reference.
 
-Status (2026-11-27): phase 1 merged (#237); phase 2, the boot tier's hardware and crypto checks,
-built (§9.2); its first board run (#242) failed `crypto` and `trng`, fixed in §9.2, and waits for
-the second. Phase 3, checks of stored state: designed in §9.3 (approved, #254), built (§9.4),
-waiting for its board run. Phase 4, the background tier: designed in §9.5 (approved with
-changes, #255), built (§9.6), waiting for its board run. Phase 5, the full tier: designed in
-§9.7 (approved, #262, with the image hash source decided by the user), built (§9.8), waiting
-for its board run. Phase 6, the counters: designed in §9.9 (approved with changes, #268),
-built (§9.10), waiting for its board run.
+Status (2026-11-29): all six phases built, board-tested and merged; #233 is closed. Phase 1,
+the framework (#237); phase 2, the boot tier's hardware and crypto checks (#242, §9.2); phase
+3, checks of stored state (#254, §9.3-§9.4); phase 4, the background tier (#255, §9.5-§9.6);
+phase 5, the full tier (#262, §9.7-§9.8); phase 6, the counters (#268, §9.9-§9.10). Since then
+each feature's read steps live in that feature (#287, build features phase 2b).
 
 Since docs/design/build-features.md phase 2b (2026-11-28) the reads of the checks that belong to
 a feature live in that feature: `hostkey` in `ssh/hostkey_check.c`, `card` and `sd-bus` in

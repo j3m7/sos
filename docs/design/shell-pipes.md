@@ -16,8 +16,9 @@ write (`grep`, `head`, `tail`, `wc`) are functions of a byte stream and need no 
 own; the only consumer that must run *while* the producer runs is the pager, and it is a raw-mode
 job already. So: filters are plain functions, and the pager steps the producer itself.
 
-Status (2026-11-26): phases 1 and 2 are built (PR #192 for #184, PR #189 for #185); phase 3
-(#186) is merged (PR #196); phase 4 (#187) is `tee` (this PR). Where this note and the code
+Status (2026-11-29): all four phases are built and merged: phases 1 and 2 (PR #192 for #184,
+PR #189 for #185), phase 3 (#186, PR #196), phase 4, `tee` (#187, PR #202). Commands that read
+a pipe came later, with [binary-pipes.md](binary-pipes.md) (#320). Where this note and the code
 differ in detail (phase 2 extends the line count rather than resetting it, and has the F key;
 phase 3 starts the pager on the producer's first output rather than at once, keeps the producer
 in `shell_t.pipe` rather than in `view_t`, and steps it through `shell_pipe_feed()` in

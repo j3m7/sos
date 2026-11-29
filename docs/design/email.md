@@ -1,9 +1,12 @@
 # Email on the board: feasibility study
 
-Status (2026-11-29): feasibility only; nothing is built. The user made the five decisions in
-§8 on 2026-11-29: no Microsoft, usable from SSH, copies on the card in Maildir, several
-accounts, new mail only when asked. Goal: read, compose and send email from an SOS shell,
-with IMAP preferred and TLS required. Reviewer's review of #341 is folded in.
+Status (2026-11-29): phase 1, the IMAP parser and command builder, is merged (#375, #379;
+host-only, src/mail/). Phase 2 (IMAP client, Maildir sync, accounts) is designed in
+[email-sync.md](email-sync.md) and being built; phases 3 to 5 are not started. Tracking: #374.
+The user made the five decisions in §8 on 2026-11-29: no Microsoft, usable from SSH, copies on
+the card in Maildir, several accounts, new mail only when asked. Goal: read, compose and send
+email from an SOS shell, with IMAP preferred and TLS required. Reviewer's review of #341 is
+folded in.
 
 **Verdict: feasible on the current firmware, with one exception.** IMAP and SMTP over
 implicit TLS (ports 993 and 465) fit the TLS client SOS already has, unchanged: every server
