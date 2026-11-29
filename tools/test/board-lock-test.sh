@@ -8,9 +8,12 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 lock=$root/tools/board/lock.sh
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$tmp"' EXIT
 export SOS_BOARD_SLOTS=$tmp/slots SOS_BOARD_LOCK_POLL=1
+unset SOS_BOARD_LOCK_NOW
 failed=0
+
+fail() { echo "FAIL: $*"; failed=$((failed + 1)); }
 
 # expect <status> <text the output must hold> <what> -- <lock.sh args>
 expect() {
@@ -19,66 +22,151 @@ expect() {
     out=$("$lock" "$@" 2>&1)
     status=$?
     if [[ $status -ne $want || $out != *"$text"* ]]; then
-        echo "FAIL: $what: status $status (want $want), output: $out"
-        failed=$((failed + 1))
+        fail "$what: status $status (want $want), output: $out"
     fi
 }
 
+# until_holder <name>: waits up to 10 s for <name> to hold the slot.
+until_holder() {
+    local _
+    for _ in $(seq 1 50); do
+        [[ $("$lock" holder 2>/dev/null) == "$1" ]] && return 0
+        sleep 0.2
+    done
+    fail "$1 never got the slot (holder: $("$lock" holder 2>/dev/null))"
+}
+
+# until_queued <n>: waits up to 10 s for the queue to hold <n> waiters.
+until_queued() {
+    local _
+    for _ in $(seq 1 50); do
+        [[ $(grep -c . "$SOS_BOARD_SLOTS/dev-1.queue" 2>/dev/null) == "$1" ]] && return 0
+        sleep 0.2
+    done
+    fail "the queue never reached $1"
+}
+
+# The basics.
 expect 0 "dev-1: free" "a new board is free" -- status
 expect 3 "" "holder of a free board" -- holder
-expect 2 "take needs --who" "take needs a name" -- take
-expect 0 "held by A, PR #12" "A takes it" -- take --who A --pr 12 --note "flash test"
-expect 3 "held by A, PR #12" "status says who" -- status
+expect 2 "take needs --who" "take needs a name" -- take --expect 10
+expect 2 "needs --expect TIME" "take needs an expected time" -- take --who A
+expect 2 "give minutes" "a bad expected time" -- take --who A --expect soon
+expect 2 "up to 24 h" "too long" -- take --who A --expect 25h
+expect 0 "held by A, PR #12" "A takes it" -- take --who A --expect 40 --pr 12 --note "flash test"
+expect 3 "(0 min of 40 min expected) - flash test" "status: held of expected" -- status
 expect 0 "A" "holder prints the name" -- holder
-expect 3 "flash test" "B can't take it, and sees A's note" -- take --who B
-expect 0 "held by A" "A takes it again (refresh)" -- take --who A --pr 12 --note "second run"
-expect 3 "second run" "the note is refreshed" -- status
+expect 3 "flash test" "B can't take it, and sees A's note" -- take --who B --expect 5
+expect 0 "held by A" "A takes it again (refresh)" -- take --who A --pr 12 --expect 1h30m --note "second"
+expect 3 "of 1 h 30 min expected) - second" "the note and expected time are refreshed" -- status
+start=$(sed -n 's/^since_s=//p' "$SOS_BOARD_SLOTS/dev-1")
+SOS_BOARD_LOCK_NOW=$((start + 100 * 60)) expect 3 "(1 h 40 min of 1 h 30 min expected) OVERDUE by 10 min" \
+    "overdue" -- status
+SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) "$lock" status | grep -q OVERDUE && fail "not overdue at 30 min"
 expect 4 "not yours" "B can't release it" -- release --who B
 expect 0 "dev-2: free" "another board is separate" -- status --board dev-2
 expect 0 "released by A" "A releases it" -- release --who A
 expect 0 "already free" "releasing a free board" -- release --who A
 expect 2 "bad board name" "a board name with a slash" -- status --board ../x
 
-# run: the slot only for the command, and the command's status.
+# History: one line per release, every way a slot ends.
+expect 0 "released" "history after a release" -- history
+"$lock" history | grep -qE '^A +#12 .* 1 h 30 min +0 min +released +second$' ||
+    fail "history line for A: $("$lock" history)"
+"$lock" take --who C --expect 5 >/dev/null
+expect 0 "released by D" "--force releases another's slot" -- release --who D --force
+"$lock" history | grep -qE '^C .* forced ' || fail "a forced release is logged as forced"
 expect 7 "released by B" "run returns the command's status and releases" -- \
-    run --who B -- sh -c 'exit 7'
-expect 0 "dev-1: free" "free after run" -- status
-"$lock" take --who A >/dev/null
-expect 0 "held by A" "run while A holds it keeps A's slot" -- run --who A -- true
-expect 3 "held by A" "still A's after the run" -- status
-expect 3 "held by A" "run by B is refused" -- run --who B -- true
-expect 0 "released by B" "--force releases it" -- release --who B --force
-
-# A hangup (the session's terminal closing) during run frees the slot run took, once the command
-# ends: exit 130.
-"$lock" run --who H -- sleep 1 >/dev/null 2>&1 &
+    run --who B --expect 5 -- sh -c 'exit 7'
+"$lock" history | tail -1 | grep -qE '^B .* released ' || fail "run's release is logged"
+"$lock" run --who H --expect 5 -- sleep 1 >/dev/null 2>&1 &
 pid=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do      # until run has the slot
-    if ! "$lock" status >/dev/null; then break; fi
-    sleep 0.1
-done
+until_holder H
 kill -HUP "$pid"
 wait "$pid"
 status=$?
-[[ $status -eq 130 ]] || { echo "FAIL: run after HUP: status $status (want 130)"; failed=$((failed + 1)); }
+[[ $status -eq 130 ]] || fail "run after HUP: status $status (want 130)"
 expect 0 "dev-1: free" "HUP during run releases the slot" -- status
+"$lock" history | tail -1 | grep -qE '^H .* signal ' || fail "a signal's release is logged as signal"
+expect 0 "recent:" "status lists recent releases" -- status
+[[ $("$lock" history -n 2 | wc -l) -eq 3 ]] || fail "history -n 2: a header and two lines"
 
-# --wait: B gets the slot once A releases it (checked every second here).
-"$lock" take --who A >/dev/null
-( sleep 1; "$lock" release --who A >/dev/null ) &
-start=$(date +%s)
-expect 0 "held by B" "--wait takes it after A's release" -- take --who B --wait
-wait
-(( $(date +%s) - start <= 10 )) || { echo "FAIL: --wait took too long"; failed=$((failed + 1)); }
-"$lock" release --who B >/dev/null
+# run while you hold the slot keeps it; run by someone else is refused.
+"$lock" take --who A --expect 10 >/dev/null
+expect 0 "held by A" "run while A holds it keeps A's slot" -- run --who A --expect 10 -- true
+expect 3 "held by A" "still A's after the run" -- status
+expect 3 "held by A" "run by B is refused" -- run --who B --expect 5 -- true
+
+# The queue: first come, first served, with estimated starts.
+SOS_BOARD_LOCK_POLL=1 "$lock" take --who W1 --expect 20 --pr 7 --wait >/dev/null 2>&1 &
+w1=$!
+until_queued 1
+SOS_BOARD_LOCK_POLL=1 "$lock" take --who W2 --expect 15 --wait >/dev/null 2>&1 &
+w2=$!
+until_queued 2
+start=$(sed -n 's/^since_s=//p' "$SOS_BOARD_SLOTS/dev-1")
+t1=$(date -u -d "@$((start + 10 * 60))" +%H:%M) t2=$(date -u -d "@$((start + 30 * 60))" +%H:%M)
+out=$(SOS_BOARD_LOCK_NOW=$start "$lock" queue)
+[[ $out == *"1. W1, PR #7, 20 min expected"*"est. start $t1 UTC"*"2. W2, 15 min expected"*"est. start $t2 UTC"* ]] ||
+    fail "queue order and estimated starts: $out"
+expect 3 "waiting:" "status lists the queue" -- status
+expect 0 "released by A" "A releases" -- release --who A
+expect 3 "" "a take without --wait while others wait is refused" -- take --who C --expect 5
+until_holder W1
+expect 3 "1. W2" "W2 is still waiting" -- status
+"$lock" release --who W1 >/dev/null
+until_holder W2
+wait "$w1" "$w2"
+"$lock" release --who W2 >/dev/null
+
+# --force goes ahead of the queue for a free slot (never for a held one).
+"$lock" take --who A --expect 10 >/dev/null
+SOS_BOARD_LOCK_POLL=1 "$lock" take --who W3 --expect 10 --wait >/dev/null 2>&1 &
+w3=$!
+until_queued 1
+expect 3 "held by A" "--force doesn't take a held slot" -- take --who C --expect 5 --force
+"$lock" release --who A >/dev/null
+expect 0 "held by C" "--force takes a free slot ahead of the queue" -- take --who C --expect 5 --force
+"$lock" release --who C >/dev/null
+until_holder W3
+wait "$w3"
+"$lock" release --who W3 >/dev/null
+
+# A waiter whose process is gone leaves the queue.
+"$lock" take --who A --expect 10 >/dev/null
+SOS_BOARD_LOCK_POLL=1 "$lock" take --who GONE --expect 10 --wait >/dev/null 2>&1 &
+gone=$!
+until_queued 1
+kill -9 "$gone"
+wait "$gone" 2>/dev/null
+expect 0 "queue: empty" "a dead waiter is removed" -- queue
+# A waiter stopped (TERM here: a background job ignores INT; Ctrl-C at a terminal takes the
+# same path) takes itself out.
+SOS_BOARD_LOCK_POLL=30 "$lock" take --who INT --expect 10 --wait >/dev/null 2>&1 &
+intw=$!
+until_queued 1
+t0=$(date +%s)
+kill -TERM "$intw"
+wait "$intw" 2>/dev/null
+(( $(date +%s) - t0 <= 3 )) || fail "a stopped waiter took more than 3 s to leave (it waited out its poll)"
+[[ $(grep -c . "$SOS_BOARD_SLOTS/dev-1.queue") == 0 ]] || fail "an interrupted waiter leaves the queue"
+"$lock" release --who A >/dev/null
+
+# The log stays bounded.
+for _ in $(seq 1 650); do printf '1\0372\0375\037X\037\037released\037\n'; done \
+    >>"$SOS_BOARD_SLOTS/dev-1.log"
+"$lock" take --who A --expect 1 >/dev/null
+"$lock" release --who A >/dev/null
+n=$(wc -l <"$SOS_BOARD_SLOTS/dev-1.log")
+((n <= 600)) || fail "the log has $n lines after trimming"
 
 # Two takers at once: exactly one gets it.
 for who in X Y Z; do
-    ( "$lock" take --who "$who" >/dev/null 2>&1; echo $? >"$tmp/$who" ) &
+    ( "$lock" take --who "$who" --expect 5 >/dev/null 2>&1; echo $? >"$tmp/$who" ) &
 done
 wait
 won=$(grep -lx 0 "$tmp"/X "$tmp"/Y "$tmp"/Z | wc -l)
-[[ $won -eq 1 ]] || { echo "FAIL: $won of 3 simultaneous takers got the slot"; failed=$((failed + 1)); }
+[[ $won -eq 1 ]] || fail "$won of 3 simultaneous takers got the slot"
 
 if [[ $failed -gt 0 ]]; then
     echo "$failed failed"
