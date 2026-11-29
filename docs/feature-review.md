@@ -310,9 +310,10 @@ Keep one SSH session open beside the console.
 12. `more /var/log/daemon.log`
    You should see: the file a screen at a time, whatever its size.
 13. `ls /review/nosuch | sha256sum`, then `ls /review/nosuch | wc`
-   You should see: `ls: /review/nosuch: no such file` on the terminal, then
-   `sha256sum: -: input failed` and no hash; then the same `ls` line and counts of `0 0 0`:
-   the error never goes down the pipe.
+   You should see: `ls: /review/nosuch: no such file` on the terminal and nothing else (`ls`
+   refused at its start, so `sha256sum` is stopped quietly: no hash, no message); then the
+   same `ls` line and counts of `0 0 0`: the error never goes down the pipe. (A command that
+   fails partway is different: section 12 step 27.)
 
 ## 10. Editor
 
@@ -444,7 +445,7 @@ Keep one SSH session open beside the console.
 29. The same line again, `q`, then Ctrl-C while it is still writing.
    You should see: `/review/t.bin: incomplete, <n> bytes written (the line was stopped)`, and
    `ls /review` shows `t.bin` shorter than `r.bin`. (If the copy finished before your
-   Ctrl-C, there is no note: try again, quicker.)
+   Ctrl-C, there is no note: try again quicker, or with a bigger file.)
 
 ## 13. Time
 
@@ -618,8 +619,9 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 17. `lua -e 'print(sos.stdin.read())'`, then `dmesg | lua`
    You should see: `nil` (no pipe, nothing to read); then `lua: the prompt doesn't read a
    pipe; use lua <file> or lua -e <code>`.
-18. `ls /review/nosuch | lua -e 'print(sos.stdin.read())'`
-   You should see: the `ls` error, then `nil` and `input failed`, tab-separated.
+18. `fetch https://nosuch.invalid/ - | lua -e 'print(sos.stdin.read())'`
+   You should see: fetch's error, then `nil` and `input failed`, tab-separated (the command
+   before failed partway).
 19. `ls /autorun.lua`
    You should see: whether dev-1 has an autorun script. Don't add one without telling the
    Reviewer: it runs at every boot.
