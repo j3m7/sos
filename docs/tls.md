@@ -47,6 +47,13 @@ Add it to /certs/roots.pem and trust the file? Type 'yes':
   issuer's URL. The command stops and names the issuer: find that root's certificate (the CA
   publishes it) and give its URL, e.g.
   `tls roots add github.com http://crt.usertrust.com/USERTrustECCCertificationAuthority.crt`.
+- **Cross-signed roots:** some servers send a root as issued by an older one. imap.gmail.com
+  sends GTS Root R4 issued by GlobalSign Root CA, so the walk ends at GlobalSign Root CA. The
+  command then says so and prints the command for the newer root, e.g.
+  `tls roots add imap.gmail.com:993 http://i.pki.goog/r4.crt`: a `<root-url>` may name a root
+  that issues a lower certificate the server sent, and the copy above it is ignored. TLS skips
+  a certificate in a chain that it can't verify, as long as the server's own certificate
+  verifies to a trusted root (design: [tls-roots-add.md §4.2.1](design/tls-roots-add.md)).
 - **Rules:** console only; the clock must be set; port 4460 uses NTS-KE's ALPN. An existing
   `/certs/roots.pem` must be approved: one that isn't, or has changed, is refused until you've
   reviewed it with `tls roots approve` or removed it. After `yes` the root is appended (with a

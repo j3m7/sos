@@ -350,13 +350,21 @@ static void note_leaf(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
 // reports, which is the highest in the chain, as it checks from the top down), so a failure can
 // say which root is missing. store->certs[error_depth] is the certificate being checked (0: the
 // leaf).
+// The size of the store's certs[]: wolfSSL's MAX_CHAIN_DEPTH (wolfssl/internal.h, not included
+// here), which ProcessPeerCerts() allocates it with.
+#define WOLF_CHAIN_CERTS 9
+
 static void note_untrusted(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
     tls_stats_t *s = &c->stats;
     if (s->untrusted)
         return;
     s->untrusted = true;
-    int depth = store->error_depth;
-    if (!store->certs || depth < 0 || depth >= store->totalCerts)
+    // The root to add is the issuer of the highest certificate the server sent. With
+    // WOLFSSL_ALT_CERT_CHAINS (config/user_settings.h) an unverifiable CA certificate is skipped
+    // and the failure comes at the leaf, so the failing certificate's issuer would name an
+    // intermediate.
+    int depth = store->totalCerts - 1;
+    if (!store->certs || depth < 0 || depth >= WOLF_CHAIN_CERTS)
         return;
     DecodedCert *dc = heap_alloc(HEAP_NET, sizeof(*dc));
     if (!dc)

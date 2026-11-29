@@ -627,6 +627,13 @@ unsigned long get_rand_32(void);
 // SOS: the verify callback also sees the accepted leaf certificate (src/tls/tls.c note_leaf():
 // its names and dates for sos.http's tls.cert); the verdict stays wolfSSL's.
 #define WOLFSSL_ALWAYS_VERIFY_CB
+// SOS: a CA certificate in the server's chain that no trusted certificate signs is skipped, not
+// fatal, and never trusted (wolfSSL doesn't add it as a signer); the server's own certificate
+// must still verify up to a trusted root through the others. For a server that sends a root as
+// cross-signed by an older one (imap.gmail.com: GTS Root R4 issued by GlobalSign Root CA), so
+// trusting GTS Root R4 alone is enough, as in OpenSSL and browsers. tls.c's note_untrusted()
+// names the root from the highest certificate sent, since the failure now comes at the leaf.
+#define WOLFSSL_ALT_CERT_CHAINS
 // #define HAVE_COMP_KEY
 
 /* TLS Session Cache */

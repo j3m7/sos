@@ -76,7 +76,10 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
   - When a server closes during the handshake or a read, the log says how long after
     accepting the connection it did so.
 - **Certificate checks:** the chain must end at a trusted root (below), and match the host
-  name. While the clock isn't set, `verify_cb()` accepts a chain whose only fault is its
+  name. A CA certificate in the chain that nothing trusted signs is skipped, not fatal
+  (`WOLFSSL_ALT_CERT_CHAINS`), and never trusted: a server that sends a root cross-signed by an
+  older one (imap.gmail.com: GTS Root R4 issued by GlobalSign Root CA) verifies with either
+  root. `note_untrusted()` names the root to add from the highest certificate sent. While the clock isn't set, `verify_cb()` accepts a chain whose only fault is its
   dates, and roots load without checking their own dates (`tls_load_root()`); the connection
   then logs `certificate dates not checked`.
 - **Heap accounting:** `core/cryptoheap.c` installs wolfSSL allocators that track the heap in
