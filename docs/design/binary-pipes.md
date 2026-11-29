@@ -1,14 +1,26 @@
 # Binary data through pipes: design note for #320
 
-Status (2026-11-29): agreed, and phases 0 to 4 are built. Reviewer's reviews are folded in
-(tar's start-time sniff, bigjob's owner, draining past a file stage, `>` and the `.part` rules,
-the 32 KB ring cap, phase 0). All of §9 is decided (the user, 2026-11-29), each as recommended;
-Lua reading pipes is #336. Phase 0 (§3's two fixes) is merged (#339); phase 1 (the plumbing,
-`sha*sum` of a pipe, `fetch -`), phase 2 (`gunzip`, `zcat`, `gzip` on a pipe, `-c`), phase 3
-(`tar t`/`tar x` from a pipe) and phase 4 (`tar c` to the output) are #343, #345, #347 and the
-phase 4 PR. Where phase 1 differs from the text below (the commands start from the last to the
-first, §2; messages under `| more` join the pager's text, §5), the code is the reference and
-those paragraphs say so. Issue: #320. Builds on
+Status (2026-11-29): done. Reviewer's reviews are folded in (tar's start-time sniff, bigjob's
+owner, draining past a file stage, `>` and the `.part` rules, the 32 KB ring cap, phase 0). All
+of §9 is decided (the user, 2026-11-29), each as recommended. Phase 0 (§3's two fixes) is #339;
+phase 1 (the plumbing, `sha*sum` of a pipe, `fetch -`), phase 2 (`gunzip`, `zcat`, `gzip` on a
+pipe, `-c`), phase 3 (`tar t`/`tar x` from a pipe) and phase 4 (`tar c` to the output) are #343,
+#345, #347 and #350. Where phase 1 differs from the text below (the commands start from the last
+to the first, §2; messages under `| more` join the pager's text, §5), the code is the reference
+and those paragraphs say so.
+
+Follow-ups, all merged:
+- #363 (#365): `tar cv` with the archive as the output sends its names to the terminal.
+- #364 (#367, #369, #373, and the fix #380): every command's messages are stderr, and a failing
+  command calls `shell_job_failed()`. The drain rule of §6 now also covers `q` in the pager (the
+  user's choice) and a full 32 KB capture, whenever a tee or `>` comes before the stage that
+  stops. A chain's own refusals (`unknown command`, `not in a pipeline`) stay out of a `>` file.
+- #336 (#378): Lua reads a pipe with `sos.stdin.read([n])` and `sos.stdin.lines()` (§8);
+  `lua -b`, `ps`, `stop` and the prompt refuse a pipe.
+Open: #385 (`sha256sum -c` reading its list from a pipe), #387 (readers decoding straight from
+the ring), #388 (two board checks).
+
+Issue: #320. Builds on
 [shell-pipes.md](shell-pipes.md) (#182: filters on the producer's call stack, one job per
 shell), [shell-quoting.md](shell-quoting.md) (#199: `>`, `>>`, words) and
 [terminal-sink.md](terminal-sink.md) (#267: the dot filter sits only at `term_out()`).
@@ -433,12 +445,13 @@ Lua already works as a producer: `print()` bytes reach `drain()` through a ring 
 waits on when full, and `shell_write()` passes them on exactly. A script's output can be piped
 to `gzip` or `sha256sum` once phase 1 and 2 land, with no Lua change.
 
-Reading a pipe from a script was left for later (#336) and is now built as `sos.stdin.read([n])` and
-`sos.stdin.lines()` (docs/lua.md): the LR_STDIN request, answered from the script's job step. It
-was sketched as
-follow the same model: `lua` gets `SHELL_STDIN`, and the core-0 side of `lua_step()` copies from
-the input ring into a second core-1 ring, with core 1 waiting on it as it waits on the output
-ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.
+Reading a pipe from a script was left for later and built in #378 (#336), as `sos.stdin.read([n])`
+and `sos.stdin.lines()` (docs/lua.md). `lua` has `SHELL_STDIN`; core 1 asks with a new request,
+`LR_STDIN`, through the existing mailbox, and core 0 answers it from `lua_step()`, the script's
+own job step, where `shell_read_in()` knows the script is the command reading the pipe (with
+nothing there yet, the request waits for the next pass). This replaced the second core-1 ring
+first sketched here: the request's 4 KB data buffer serves instead. A failed input gives
+`nil, "input failed"` from `read()` and an error from `lines()`.
 
 ## 9. Decisions for the user
 
