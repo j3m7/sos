@@ -517,11 +517,13 @@ void sshd_poll(void) {
 void sshd_attach(shell_t *sh, const char *arg) {
     ssh_shell_t *self = shell_of(sh);
     if (!self) {
-        shell_printf(sh, "attach: SSH sessions only\n");
+        shell_eprintf(sh, "attach: SSH sessions only\n");
+        shell_job_failed(sh);
         return;
     }
     if (self->slot < 0) {
-        shell_printf(sh, "attach: this shell is detached\n");
+        shell_eprintf(sh, "attach: this shell is detached\n");
+        shell_job_failed(sh);
         return;
     }
     if (!arg) {
@@ -536,7 +538,7 @@ void sshd_attach(shell_t *sh, const char *arg) {
             shown++;
         }
         if (!shown)
-            shell_printf(sh, "attach: no detached shells of yours\n");
+            shell_eprintf(sh, "attach: no detached shells of yours\n");
         return;
     }
     char *end;
@@ -545,7 +547,8 @@ void sshd_attach(shell_t *sh, const char *arg) {
         const ssh_shell_t *t = n >= 1 && n <= SOS_SSH_MAX_DETACHED && !*end && arg[1]
                                    ? detach_get((unsigned)n - 1) : NULL;
         if (!t || !detach_key_matches(t, self->key, self->key_len)) {
-            shell_printf(sh, "attach: no detached shell %s of yours ('attach' lists them)\n", arg);
+            shell_eprintf(sh, "attach: no detached shell %s of yours ('attach' lists them)\n", arg);
+            shell_job_failed(sh);
             return;
         }
         attach_request[self->slot] = (int)n;
@@ -554,12 +557,15 @@ void sshd_attach(shell_t *sh, const char *arg) {
     unsigned long k = strtoul(arg, &end, 10);
     const ssh_shell_t *t = k >= 1 && k <= SOS_SSH_MAX_SESSIONS && !*end ? slot_shell[k - 1] : NULL;
     if (t == self) {
-        shell_printf(sh, "attach: that is this session\n");
+        shell_eprintf(sh, "attach: that is this session\n");
+        shell_job_failed(sh);
     } else if (!t || !detach_key_matches(t, self->key, self->key_len)) {
-        shell_printf(sh, "attach: '%s' is neither d<n> nor a session of yours ('attach' lists "
-                         "them)\n", arg);
+        shell_eprintf(sh, "attach: '%s' is neither d<n> nor a session of yours ('attach' lists "
+                          "them)\n", arg);
+        shell_job_failed(sh);
     } else if (!detach_wanted(t)) {
-        shell_printf(sh, "attach: session %lu has nothing to keep\n", k);
+        shell_eprintf(sh, "attach: session %lu has nothing to keep\n", k);
+        shell_job_failed(sh);
     } else {
         attach_request[self->slot] = -(int)k;
     }

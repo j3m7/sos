@@ -852,7 +852,29 @@ TEST(shared_refusals_are_messages_and_fail_the_command) {
     sh.io = &io_console;
 }
 
+// ls of something missing: a message and a failed command; a `>` file gets no error text and
+// a mkdir/rm/mv failure fails the command too (#364 phase 2).
+TEST(file_command_errors_are_messages) {
+    setup();
+    messages = failed_calls = 0;
+    run("ls /nosuch > /f");
+    CHECK(strstr(out, "ls: /nosuch: ") != NULL);
+    CHECK(messages >= 1 && failed_calls >= 1);
+    int i = card_find("/f");
+    CHECK(i < 0 || card[i].len == 0);
+    messages = failed_calls = 0;
+    run("rm /nosuch");
+    CHECK(strstr(out, "rm: /nosuch: ") != NULL && failed_calls == 1);
+    failed_calls = 0;
+    run("mv /nosuch /x");
+    CHECK(strstr(out, "mv: ") != NULL && failed_calls == 1);
+    failed_calls = 0;
+    run("cd /nosuch");
+    CHECK(strstr(out, "cd: /nosuch: no such directory\n") != NULL && failed_calls == 1);
+}
+
 TEST_MAIN(
+    RUN(file_command_errors_are_messages);
     RUN(shared_refusals_are_messages_and_fail_the_command);
     RUN(files_commands_follow_the_table_rule);
     RUN(table_check_finds_the_entry_that_breaks_the_rule);

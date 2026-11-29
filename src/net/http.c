@@ -386,17 +386,18 @@ typedef struct {
 // Write server-supplied text through the terminal filter (shell/termtext.h): no escape
 // sequences, raw or UTF-8-encoded C1 controls included. In pieces, and with shell_write
 // rather than shell_printf, whose 256-byte buffer would cut long values short
-// (Content-Security-Policy, say).
-static void write_text(shell_t *sh, const char *s, size_t len) {
+// (Content-Security-Policy, say). `msg`: as a message (shell_ewrite()), not output.
+static void write_text(shell_t *sh, const char *s, size_t len, bool msg) {
+    void (*put)(shell_t *, const char *, size_t) = msg ? shell_ewrite : shell_write;
     termtext_t t = TERMTEXT_INIT;
     char out[128 + 3];
     while (len) {
         size_t n = len < 128 ? len : 128;
-        shell_write(sh, out, termtext_filter(&t, (const uint8_t *)s, n, out));
+        put(sh, out, termtext_filter(&t, (const uint8_t *)s, n, out));
         s += n;
         len -= n;
     }
-    shell_write(sh, out, termtext_flush(&t, out));
+    put(sh, out, termtext_flush(&t, out));
 }
 
 static void print_headers(shell_t *sh, const http_resp_t *p) {
@@ -406,7 +407,7 @@ static void print_headers(shell_t *sh, const http_resp_t *p) {
         const char *colon = memchr(s, ':', (size_t)(nl - s));
         shell_write(sh, s, (size_t)(colon - s));            // a token: plain ASCII
         shell_write(sh, ": ", 2);
-        write_text(sh, colon + 1, (size_t)(nl - colon));    // the value and its '\n'
+        write_text(sh, colon + 1, (size_t)(nl - colon), false); // the value and its '\n'
         s = nl + 1;
     }
 }
@@ -427,12 +428,14 @@ static bool http_job_end(shell_t *sh, http_job_t *j) {
         j->last = j->text[t - 1];
     }
     if (j->shown && j->last && j->last != '\n')
-        shell_printf(sh, "\n");
+        shell_ewrite(sh, "\n", 1);         // for the screen: never added to the body piped
+    // The ending is a message: with `get`/`post` only the body goes down a pipe or into a file.
     if (r->state == HTTP_FAILED) {
-        shell_printf(sh, "http: %s\n", http_error(r));
+        shell_eprintf(sh, "http: %s\n", http_error(r));
+        shell_job_failed(sh);
     } else {
         const tls_stats_t *ts = http_tls_stats(r);
-        shell_printf(sh, "--- %d, %llu bytes, %u ms (headers after %u ms; TLS handshake %u ms, "
+        shell_eprintf(sh, "--- %d, %llu bytes, %u ms (headers after %u ms; TLS handshake %u ms, "
                      "wolfSSL heap peak %u KB)\n",
                      r->resp.status, (unsigned long long)r->resp.body_received,
                      (unsigned)http_elapsed_ms(r), (unsigned)http_headers_ms(r),
@@ -442,7 +445,7 @@ static bool http_job_end(shell_t *sh, http_job_t *j) {
             char until[24] = "?";
             if (ts->cert_not_after)
                 timeconv_format(ts->cert_not_after, until, sizeof(until));
-            shell_printf(sh, "--- certificate: %s, from %s, valid until %s UTC\n",
+            shell_eprintf(sh, "--- certificate: %s, from %s, valid until %s UTC\n",
                          ts->cert_subject, ts->cert_issuer, until);
         }
     }
@@ -466,10 +469,16 @@ static bool http_step(shell_t *sh, void *arg, bool cancel) {
         if (s < HTTP_BODY)
             return true;
         if (!j->shown) {
+            // The status line: `head`'s output, with the headers; for `get`/`post` a message,
+            // so that a pipe carries the body alone (`http get <url> | sha256sum`).
             const http_resp_t *p = http_response(j->req);
-            shell_printf(sh, "HTTP/1.%d %d ", p->minor, p->status);
-            write_text(sh, p->reason, strlen(p->reason));
-            shell_write(sh, "\n", 1);
+            bool msg = !j->head;
+            char line[32];
+            int len = snprintf(line, sizeof(line), "HTTP/1.%d %d ", p->minor, p->status);
+            if (len > 0)
+                (msg ? shell_ewrite : shell_write)(sh, line, (size_t)len);
+            write_text(sh, p->reason, strlen(p->reason), msg);
+            (msg ? shell_ewrite : shell_write)(sh, "\n", 1);
             if (j->head)
                 print_headers(sh, p);
             j->shown = true;
@@ -496,20 +505,23 @@ void http_command(shell_t *sh, char *args) {
     char *url = verb ? strtok(NULL, " ") : NULL;
     char *text = url ? strtok(NULL, "") : NULL;
     if (!verb || !url) {
-        shell_printf(sh, usage);
+        shell_eprintf(sh, "%s", usage);
+        shell_job_failed(sh);
         return;
     }
     const char *method = !strcmp(verb, "get") ? "GET" : !strcmp(verb, "head") ? "HEAD"
                        : !strcmp(verb, "post") ? "POST" : NULL;
     if (!method || (!strcmp(method, "POST")) != (text != NULL)) {
-        shell_printf(sh, usage);
+        shell_eprintf(sh, "%s", usage);
+        shell_job_failed(sh);
         return;
     }
     // Any shell, SSH included: SSH users are the device's trusted owners, and Lua scripts they
     // start can make the same requests (sos.http).
     http_job_t *j = heap_zalloc(HEAP_HTTP, sizeof(*j));
     if (!j) {
-        shell_printf(sh, "http: out of memory\n");
+        shell_eprintf(sh, "http: out of memory\n");
+        shell_job_failed(sh);
         return;
     }
     http_opts_t o = {
@@ -522,7 +534,8 @@ void http_command(shell_t *sh, char *args) {
     const char *err;
     j->req = http_start(&o, &err);
     if (!j->req) {
-        shell_printf(sh, "http: %s\n", err);
+        shell_eprintf(sh, "http: %s\n", err);
+        shell_job_failed(sh);
         heap_release(HEAP_HTTP, j);
         return;
     }

@@ -122,9 +122,12 @@ static void bad(imap_parser_t *p, const char *what) {
         p->h->error(p->ctx, what);
 }
 
-static void append(char *buf, size_t *len, size_t cap, char c) {
-    if (*len < cap)
+static bool append(char *buf, size_t *len, size_t cap, char c) {
+    if (*len < cap) {
         buf[(*len)++] = c;
+        return true;
+    }
+    return false;
 }
 
 static void reset_response(imap_parser_t *p) {
@@ -135,6 +138,7 @@ static void reset_response(imap_parser_t *p) {
     p->word = 0;
     p->tag[0] = '\0';
     p->code_len = p->text_len = 0;
+    p->code_cut = false;
     p->attrs = 0;
     p->delim = '\0';
     p->name_len = 0;
@@ -527,10 +531,11 @@ static void g_token(imap_parser_t *p) {
         } else if (tok_is(p, "+")) {
             p->resp = R_CONT;
             p->want_text = true;
+        } else if (p->tok_kind == TK_ATOM && p->tok_total > IMAP_TAG_MAX) {
+            bad(p, "a tag longer than 15 characters");      // not ours: never cut to match one
         } else if (p->tok_kind == TK_ATOM) {
-            size_t n = p->tok_len < IMAP_TAG_MAX ? p->tok_len : IMAP_TAG_MAX;
-            memcpy(p->tag, p->tok, n);
-            p->tag[n] = '\0';
+            memcpy(p->tag, p->tok, p->tok_len);
+            p->tag[p->tok_len] = '\0';
             p->resp = R_TAGGED;
         } else {
             bad(p, "a response that doesn't start with a tag, * or +");
@@ -658,7 +663,7 @@ static void g_end(imap_parser_t *p) {
         switch (p->resp) {
         case R_STATUS:
             if (h->status)
-                h->status(p->ctx, p->tag, p->st, p->code, p->text);
+                h->status(p->ctx, p->tag, p->st, p->code, p->code_cut, p->text);
             break;
         case R_CONT:
             if (h->cont)
@@ -731,12 +736,39 @@ static void after_token(imap_parser_t *p) {
     p->want_text = false;
 }
 
+static bool control(unsigned char c) {
+    return c < 0x20 || c == 0x7f;
+}
+
+// Inside BODY[...] an atom takes spaces and parentheses too ("BODY[HEADER.FIELDS (SUBJECT)]"),
+// never a '{', '"', control byte or line end: a literal always starts a literal.
 static bool atom_char(const imap_parser_t *p, unsigned char c) {
-    if (c == '\r' || c == '\n')
+    if (control(c) || c == '{' || c == '"')
         return false;
     if (p->brackets)
-        return c != '"';                        // inside BODY[...]: spaces and parentheses too
-    return c > ' ' && c != '(' && c != ')' && c != '{' && c != '"' && c != 0x7f;
+        return true;
+    return c != ' ' && c != '(' && c != ')';
+}
+
+// A '[' starts a section only after BODY, BODY.PEEK, BINARY, BINARY.PEEK or BINARY.SIZE: in any
+// other atom (a keyword, a Gmail label, a mailbox name) it is an ordinary character, and spaces,
+// parentheses and literals keep their meaning. (Counting every '[' let a keyword like "$x["
+// turn a following literal - message content - into protocol: #375 review.)
+static bool section_start(const imap_parser_t *p) {
+    static const char *const names[] = {"BODY", "BODY.PEEK", "BINARY", "BINARY.PEEK",
+                                        "BINARY.SIZE"};
+    if (p->tok_total != p->tok_len)
+        return false;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        size_t n = strlen(names[i]), k = 0;
+        if (n != p->tok_len)
+            continue;
+        while (k < n && upper(p->tok[k]) == names[i][k])
+            k++;
+        if (k == n)
+            return true;
+    }
+    return false;
 }
 
 // "{n}" CRLF read: the n bytes of data follow (none for {0}).
@@ -776,12 +808,15 @@ static bool lex_byte(imap_parser_t *p, unsigned char c) {
         } else if (c == '{') {
             p->lit_len = 0;
             p->lit_digits = false;
+            p->lit_plus = false;
             p->lex = L_LITNUM;
         } else if (c == '~') {
             p->lex = L_TILDE;
+        } else if (control(c)) {
+            bad(p, "a control byte outside a string");      // consumed: not an atom
         } else {
             tok_start(p, TK_ATOM);
-            p->brackets = 0;
+            p->brackets = false;
             p->lex = L_ATOM;
             return true;
         }
@@ -790,24 +825,25 @@ static bool lex_byte(imap_parser_t *p, unsigned char c) {
         if (c == '{') {
             p->lit_len = 0;
             p->lit_digits = false;
+            p->lit_plus = false;
             p->lex = L_LITNUM;
             return false;
         }
         tok_start(p, TK_ATOM);                  // just an atom starting with '~'
         tok_add(p, '~');
-        p->brackets = 0;
+        p->brackets = false;
         p->lex = L_ATOM;
         return true;
     case L_ATOM:
         if (atom_char(p, c)) {
-            if (c == '[')
-                p->brackets++;
+            if (c == '[' && !p->brackets && section_start(p))
+                p->brackets = true;
             else if (c == ']' && p->brackets)
-                p->brackets--;
+                p->brackets = false;
             tok_add(p, (char)c);
             return false;
         }
-        p->brackets = 0;
+        p->brackets = false;
         tok_done(p);
         if (c == ' ') {
             after_token(p);
@@ -836,11 +872,13 @@ static bool lex_byte(imap_parser_t *p, unsigned char c) {
             p->lex = L_START;
             return true;
         }
-        tok_add(p, (char)c);                    // \\ and \" (anything else as it is)
+        if (c != '\\' && c != '"')
+            bad(p, "a quoted string with an escape other than \\\\ or \\\"");
+        tok_add(p, (char)c);
         p->lex = L_QUOTED;
         return false;
     case L_LITNUM:
-        if (c >= '0' && c <= '9') {
+        if (c >= '0' && c <= '9' && !p->lit_plus) {
             uint32_t d = (uint32_t)(c - '0');
             if (p->lit_len > (IMAP_LITERAL_MAX - d) / 10) {
                 fail(p, "a literal larger than 64 MB");
@@ -848,8 +886,8 @@ static bool lex_byte(imap_parser_t *p, unsigned char c) {
             }
             p->lit_len = p->lit_len * 10 + d;
             p->lit_digits = true;
-        } else if (c == '+' && p->lit_digits) {
-            // "{n+}": a non-synchronizing literal (what clients send; taken from servers too)
+        } else if (c == '+' && p->lit_digits && !p->lit_plus) {
+            p->lit_plus = true;                 // "{n+}": non-synchronizing (taken from servers too)
         } else if (c == '}' && p->lit_digits) {
             p->lex = L_LITCR;
         } else {
@@ -901,7 +939,8 @@ static bool lex_byte(imap_parser_t *p, unsigned char c) {
             p->lex = L_START;
             return true;
         }
-        append(p->code, &p->code_len, IMAP_TEXT_MAX, (char)c);
+        if (!append(p->code, &p->code_len, IMAP_TEXT_MAX, (char)c))
+            p->code_cut = true;
         return false;
     case L_TEXT:
         if (c == '\r' || c == '\n') {

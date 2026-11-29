@@ -599,7 +599,8 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
     FIL f;
     FRESULT fr = f_open(&f, name, FA_CREATE_ALWAYS | FA_WRITE);
     if (fr != FR_OK) {
-        shell_printf(sh, "open for write: %s\n", FRESULT_str(fr));
+        shell_eprintf(sh, "open for write: %s\n", FRESULT_str(fr));
+        shell_job_failed(sh);
         return;
     }
     uint64_t t0 = time_us_64(), worst = 0;
@@ -620,7 +621,8 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         fr = cr;
     uint64_t wus = time_us_64() - t0;
     if (fr != FR_OK) {
-        shell_printf(sh, "write: %s\n", FRESULT_str(fr));
+        shell_eprintf(sh, "write: %s\n", FRESULT_str(fr));
+        shell_job_failed(sh);
         return;
     }
     fr = f_open(&f, name, FA_READ);
@@ -656,12 +658,14 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
 static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
     int blocks = size_kb ? atoi(size_kb) / 4 : 64;     // default 256 KB
     if (blocks < 1 || blocks > 16384 || (keep && strcmp(keep, "keep"))) {
-        shell_printf(sh, "usage: sd test [KB [keep]], 4 to 65536 KB; keep leaves /sos-test.txt\n");
+        shell_eprintf(sh, "usage: sd test [KB [keep]], 4 to 65536 KB; keep leaves /sos-test.txt\n");
+        shell_job_failed(sh);
         return;
     }
     // One long call: SSH sessions and the console wait until it's done (up to minutes).
     if (!sh->io->admin) {
-        shell_printf(sh, "the card test can only be run on the serial console\n");
+        shell_eprintf(sh, "the card test can only be run on the serial console\n");
+        shell_job_failed(sh);
         return;
     }
     if (!mount(sh))
@@ -669,7 +673,8 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
     // The block is only needed while the test runs, so it isn't kept as a static buffer.
     uint8_t *buf = heap_alloc(HEAP_FILES, TEST_BLOCK);
     if (!buf) {
-        shell_printf(sh, "sd test: out of memory\n");
+        shell_eprintf(sh, "sd test: out of memory\n");
+        shell_job_failed(sh);
         return;
     }
     test_run(sh, (uint32_t)blocks, keep, buf);
@@ -773,11 +778,13 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
     }
     float f = strtof(mhz, NULL);
     if (f < 1 || f > 75) {
-        shell_printf(sh, "usage: sd speed [MHz], 1 to 75\n");
+        shell_eprintf(sh, "usage: sd speed [MHz], 1 to 75\n");
+        shell_job_failed(sh);
         return;
     }
     if (!sh->io->admin) {
-        shell_printf(sh, "the SPI clock can only be changed on the serial console\n");
+        shell_eprintf(sh, "the SPI clock can only be changed on the serial console\n");
+        shell_job_failed(sh);
         return;
     }
     if (files_in_use(sh))
@@ -908,7 +915,8 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
         return;
     }
     if (checking) {
-        shell_printf(sh, CHECKING_MSG "\n");
+        shell_eprintf(sh, CHECKING_MSG "\n");
+        shell_job_failed(sh);
         return;
     }
     if (files_in_use(sh))
@@ -1161,7 +1169,7 @@ static void check_progress(check_job_t *j) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "sd: %s: %s", check_tag(), head);
     }
     if (res->passes > 1 && j->sh)
-        shell_printf(j->sh, "pass %lu/%lu\n", (unsigned long)res->pass,
+        shell_eprintf(j->sh, "pass %lu/%lu\n", (unsigned long)res->pass,
                      (unsigned long)res->passes);
     j->pass_shown = res->pass;
 }
@@ -1172,10 +1180,14 @@ static void check_progress(check_job_t *j) {
 // reinitialized at the next mount, and no quiet remount by the log writer (whoever checked the
 // card may be about to take it out). Prints (to `sh` if there is one) and logs the last line.
 // Returns false, for the job's step to return.
-static bool check_end(shell_t *sh, check_job_t *j, const char *fmt, ...)
-    __attribute__((format(printf, 3, 4)));
+// `ok`: the line is the result (output); else it says why there is none (a message, and the
+// command failed). check_end() and check_done() below pick one.
+static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, ...)
+    __attribute__((format(printf, 4, 5)));
+#define check_end(sh, j, ...)  check_finish(sh, j, false, __VA_ARGS__)
+#define check_done(sh, j, ...) check_finish(sh, j, true, __VA_ARGS__)
 
-static bool check_end(shell_t *sh, check_job_t *j, const char *fmt, ...) {
+static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, ...) {
     // Formatted first: the arguments may point into the job's memory (the checker's summary or
     // why), which is wiped and freed below.
     char line[FSCK_LINE_MAX];
@@ -1199,8 +1211,12 @@ static bool check_end(shell_t *sh, check_job_t *j, const char *fmt, ...) {
     checking = false;
     check_stop = false;
     unmounted_by_hand = true;
-    if (sh)
+    if (sh && ok) {
         shell_printf(sh, "%s\n", line);
+    } else if (sh) {
+        shell_eprintf(sh, "%s\n", line);
+        shell_job_failed(sh);
+    }
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", check_tag(), line);
     check_fix = false;
     return false;
@@ -1240,7 +1256,7 @@ static bool fix_plan(shell_t *sh, check_job_t *j) {
     fsck_plan_brief(p, brief, sizeof(brief));
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: plan: %s", brief);
     if (!fsck_plan_writes(p))
-        return check_end(sh, j, "nothing to repair");
+        return check_done(sh, j, "nothing to repair");
     shell_printf(sh, "Ctrl-C stops the repair: wherever it stops, the card is no worse than "
                      "before.\n");
     // Input typed during the check would answer the question before the plan was read: drop it,
@@ -1265,7 +1281,7 @@ static bool fix_next(shell_t *sh, check_job_t *j, int r) {
         if (j->ran == FSCK_PHASE_FINAL)
             return check_end(sh, j, "the repair is done (%lu sector%s written), but the final "
                              "check failed: %s", w, w == 1 ? "" : "s", why);
-        shell_printf(sh, "%lu sector%s written before it stopped\n", w, w == 1 ? "" : "s");
+        shell_eprintf(sh, "%lu sector%s written before it stopped\n", w, w == 1 ? "" : "s");
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: check fix: %lu sector%s written before it "
                 "stopped", w, w == 1 ? "" : "s");
         return check_end(sh, j, "stopped: %s; " CHECK_NO_WORSE, why);
@@ -1282,7 +1298,7 @@ static bool fix_next(shell_t *sh, check_job_t *j, int r) {
         shell_printf(sh, "still to repair: %s (run sd check fix again)\n", line);
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: check fix: still to repair: %s", line);
     }
-    return check_end(sh, j, "after repair: %s", fsck_repair_result(j->r)->summary);
+    return check_done(sh, j, "after repair: %s", fsck_repair_result(j->r)->summary);
 }
 
 // One step of the checker (or repair), its budget adapted toward the job's target: doubled under
@@ -1322,10 +1338,10 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
     const fsck_result_t *res = fsck_result(j->f);
     char line[FSCK_SUMMARY_MAX + 64];
     if (r == FSCK_DONE)
-        snprintf(line, sizeof(line), "%s", res->summary);
-    else    // before the passes began (no volume, a boot sector refused): nothing checked
-        snprintf(line, sizeof(line), "%s: %s", res->passes ? "failed" : "not checked",
-                 res->why ? res->why : "?");
+        return check_done(sh, j, "%s", res->summary);
+    // before the passes began (no volume, a boot sector refused): nothing checked
+    snprintf(line, sizeof(line), "%s: %s", res->passes ? "failed" : "not checked",
+             res->why ? res->why : "?");
     return check_end(sh, j, "%s", line);
 }
 
@@ -1422,17 +1438,20 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     bool fix = arg && !strcmp(arg, "fix");
     if ((arg && !fix) || arg2) {
-        shell_printf(sh, "usage: sd check [fix]\n");
+        shell_eprintf(sh, "usage: sd check [fix]\n");
+        shell_job_failed(sh);
         return;
     }
     // It shuts every other user out of the card until it ends.
     if (!sh->io->admin) {
-        shell_printf(sh, "the card can only be %s on the serial console\n",
+        shell_eprintf(sh, "the card can only be %s on the serial console\n",
                      fix ? "repaired" : "checked");
+        shell_job_failed(sh);
         return;
     }
     if (card.state.mounted) {
-        shell_printf(sh, "the card is mounted: run 'sd unmount' first\n");
+        shell_eprintf(sh, "the card is mounted: run 'sd unmount' first\n");
+        shell_job_failed(sh);
         return;
     }
     if (files_in_use(sh))
@@ -1635,11 +1654,13 @@ void sdcard_command(shell_t *sh, char *args) {
     char *arg2 = arg ? strtok(NULL, " ") : NULL;
     check_orphaned();
     if (checking) {
-        shell_printf(sh, CHECKING_MSG "\n");
+        shell_eprintf(sh, CHECKING_MSG "\n");
+        shell_job_failed(sh);
         return;
     }
     if (!driver_init()) {
-        shell_printf(sh, "sd: driver init failed\n");
+        shell_eprintf(sh, "sd: driver init failed\n");
+        shell_job_failed(sh);
         return;
     }
     if (!sub || !strcmp(sub, "info"))
@@ -1662,7 +1683,8 @@ void sdcard_command(shell_t *sh, char *args) {
         // It's for taking the card out, which needs someone at the device anyway; a session
         // could otherwise unmount it under everyone else.
         if (!sh->io->admin) {
-            shell_printf(sh, "the card can only be unmounted on the serial console\n");
+            shell_eprintf(sh, "the card can only be unmounted on the serial console\n");
+            shell_job_failed(sh);
             return;
         }
         f_unmount(sd_get_drive_prefix(&card));
@@ -1672,9 +1694,11 @@ void sdcard_command(shell_t *sh, char *args) {
         card.state.m_Status |= STA_NOINIT;  // a swapped card is initialized afresh
         card.state.sectors = 0;             // and its size isn't the old card's
         shell_printf(sh, "unmounted; safe to remove the card\n");
-    } else
-        shell_printf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [exfat|fat32] [plain]|"
-                         "unmount|check [fix]" SD_USAGE_FAULT "]\n");
+    } else {
+        shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [exfat|fat32] [plain]|"
+                          "unmount|check [fix]" SD_USAGE_FAULT "]\n");
+        shell_job_failed(sh);
+    }
 }
 
 // --- for the `card` health check ----------------------------------------------------------------

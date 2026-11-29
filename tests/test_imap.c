@@ -32,12 +32,12 @@ static const char *st_name(imap_status_t st) {
 }
 
 static void on_status(void *ctx, const char *tag, imap_status_t st, const char *code,
-                      const char *text) {
+                      bool code_cut, const char *text) {
     (void)ctx;
     char t[32];
     snprintf(t, sizeof(t), "%s %s", *tag ? tag : "*", st_name(st));
     char line[600];
-    snprintf(line, sizeof(line), "status %s [%s] %s", t, code, text);
+    snprintf(line, sizeof(line), "status %s [%s%s] %s", t, code, code_cut ? "..." : "", text);
     say(line, "", "");
 }
 
@@ -370,6 +370,46 @@ TEST(errors_are_reported_and_skipped) {
     CHECK(same("a1 OK bare LF\na2 OK y\r\n", "status a1 OK [] bare LF\nstatus a2 OK [] y\n"));
 }
 
+// The #375 review's finding: a '[' in an ordinary atom (a keyword, a label) turned framing off to
+// the line's end, so a literal - message content anyone can send - came out as a tagged OK.
+TEST(brackets_only_in_body_sections) {
+    CHECK(same("* 1 FETCH (FLAGS (\\Seen $x[) BODY[TEXT] {13}\r\na9 OK pwned\r\n)\r\n"
+               "a1 OK done\r\n", "status a1 OK [] done\n"));
+    CHECK(same("* LIST () \"/\" a[b\r\n", "list 0 / a[b\n"));
+    CHECK(same("* LIST () \"/\" [Gmail]\r\n", "list 0 / [Gmail]\n"));
+    CHECK(same("* SEARCH 1 x[ 2\r\na1 OK y\r\n",
+               "search 1\nerror a SEARCH result that isn't a number\nstatus a1 OK [] y\n"));
+    // Inside a section, spaces and parentheses are the section's; a '{' still starts a literal.
+    CHECK(same("* 2 FETCH (BODY.PEEK[HEADER.FIELDS (SUBJECT)] {3}\r\na1 )\r\na1 OK z\r\n",
+               "status a1 OK [] z\n"));
+    CHECK(same("* 3 FETCH (BODY[1 {4}\r\nab)c] x)\r\na1 OK z\r\n", "status a1 OK [] z\n"));
+    CHECK(same("* 4 FETCH (body[] {2}\r\n)()\r\na1 OK z\r\n", "status a1 OK [] z\n"));
+}
+
+TEST(long_codes_are_marked_cut) {
+    static char in[700];
+    int n = snprintf(in, sizeof(in), "a1 OK [CAPABILITY IMAP4rev1");
+    while (n < 400)
+        n += snprintf(in + n, sizeof(in) - (size_t)n, " X-SOMETHING");
+    snprintf(in + n, sizeof(in) - (size_t)n, " LITERAL+] Logged in\r\n");
+    parse(in);
+    CHECK(strstr(tr, "...] Logged in\n") != NULL);   // the client asks with CAPABILITY instead
+    CHECK(strstr(tr, "LITERAL+") == NULL);
+}
+
+TEST(stray_bytes_and_long_tags) {
+    CHECK(same("* SEARCH 1\x01 2\r\na1 OK y\r\n",
+               "search 1\nerror a control byte outside a string\nstatus a1 OK [] y\n"));
+    CHECK(same("\x7f\r\na1 OK y\r\n", "error a control byte outside a string\nstatus a1 OK [] y\n"));
+    CHECK(same("a1234567890123456 OK y\r\na1 OK z\r\n",           // 17 characters
+               "error a tag longer than 15 characters\nstatus a1 OK [] z\n"));
+    CHECK(same("a12345678901234 OK y\r\n", "status a12345678901234 OK [] y\n"));  // 15: fine
+    CHECK(same("* LIST () \"/\" \"a\\xb\"\r\na1 OK y\r\n",
+               "error a quoted string with an escape other than \\\\ or \\\"\nstatus a1 OK [] y\n"));
+    parse("* 1 FETCH (BODY[] {5+++}\r\nabcde)\r\n");
+    CHECK(imap_failed(&parser));
+}
+
 TEST(nesting_is_bounded) {
     char in[256];
     size_t n = 0;
@@ -579,6 +619,9 @@ int main(void) {
     RUN(body_sections_are_streamed);
     RUN(fetch_errors);
     RUN(errors_are_reported_and_skipped);
+    RUN(brackets_only_in_body_sections);
+    RUN(long_codes_are_marked_cut);
+    RUN(stray_bytes_and_long_tags);
     RUN(nesting_is_bounded);
     RUN(tokens_are_bounded);
     RUN(what_stops_the_parser);

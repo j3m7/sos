@@ -276,11 +276,11 @@ void certstore_pin(shell_t *sh, const uint8_t hash[32]) {
     memcpy(settings()->certs_hash, hash, CONFIG_CERTS_HASH_LEN);
     if (!settings_save()) {
         if (settings_save_refused())
-            shell_printf(sh, SETTINGS_REFUSED_FMT "the approval holds only until a reboot\n",
-                         settings_save_refused());
+            shell_eprintf(sh, SETTINGS_REFUSED_FMT "the approval holds only until a reboot\n",
+                          settings_save_refused());
         else
-            shell_printf(sh, "error: saving to flash failed; the approval will be lost at "
-                             "reboot\n");
+            shell_eprintf(sh, "error: saving to flash failed; the approval will be lost at "
+                              "reboot\n");
     }
 }
 
@@ -313,12 +313,12 @@ certstore_base_t certstore_add_base(uint8_t **buf, size_t *len, const char **why
 static void on_approve(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
-        shell_printf(sh, "not approved\n");
+        shell_eprintf(sh, "not approved\n");
         return;
     }
     certstore_pin(sh, pending_hash);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s approved for TLS", CERTSTORE_FILE);
-    shell_printf(sh, "approved: TLS uses these roots from the next connection\n");
+    shell_eprintf(sh, "approved: TLS uses these roots from the next connection\n");
 }
 
 static void cmd_approve(shell_t *sh) {
@@ -327,9 +327,10 @@ static void cmd_approve(shell_t *sh) {
     const char *why = NULL;
     certs_state_t st = read_file(&file, &len, &why);
     if (st != ST_OK) {
-        shell_printf(sh, "%s: %s\n", CERTSTORE_FILE, why);
+        shell_eprintf(sh, "%s: %s\n", CERTSTORE_FILE, why);
+        shell_job_failed(sh);
         if (st == ST_MISSING)
-            shell_printf(sh, HOW_TO_ADD);
+            shell_eprintf(sh, HOW_TO_ADD);
         return;
     }
     static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
@@ -338,7 +339,8 @@ static void cmd_approve(shell_t *sh) {
     sha256(file, len, pending_hash);            // exactly the bytes listed here
     heap_release(HEAP_NET, file);
     if (!der) {
-        shell_printf(sh, "%s: %s\n", CERTSTORE_FILE, why);
+        shell_eprintf(sh, "%s: %s\n", CERTSTORE_FILE, why);
+        shell_job_failed(sh);
         return;
     }
 
@@ -360,7 +362,7 @@ static void cmd_approve(shell_t *sh) {
         wolfSSL_CTX_free(ctx);
     heap_release(HEAP_NET, der);
     if (!usable) {
-        shell_printf(sh, "none of them can be used by TLS: not approved\n");
+        shell_eprintf(sh, "none of them can be used by TLS: not approved\n");
         return;
     }
     shell_printf(sh, "File SHA-256: ");
@@ -425,17 +427,20 @@ void certstore_command(shell_t *sh, char *args) {
 #if SOS_HAVE_HTTP
         certadd_command(sh, args + 3);
 #else
-        shell_printf(sh, "tls roots add: not in this build (it needs SOS_FEATURE_HTTP)\n");
+        shell_eprintf(sh, "tls roots add: not in this build (it needs SOS_FEATURE_HTTP)\n");
+        shell_job_failed(sh);
 #endif
         return;
     }
     bool approve = !strcmp(args, "approve"), forget = !strcmp(args, "forget");
     if (!approve && !forget) {
-        shell_printf(sh, "usage: tls roots [approve | forget | add <host>[:port] [<root-url>]]\n");
+        shell_eprintf(sh, "usage: tls roots [approve | forget | add <host>[:port] [<root-url>]]\n");
+        shell_job_failed(sh);
         return;
     }
     if (!sh->io->admin) {
-        shell_printf(sh, "trusted certificates can only be changed on the serial console\n");
+        shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
+        shell_job_failed(sh);
         return;
     }
     if (approve) {
@@ -445,11 +450,11 @@ void certstore_command(shell_t *sh, char *args) {
     memset(settings()->certs_hash, 0, CONFIG_CERTS_HASH_LEN);
     if (!settings_save()) {
         if (settings_save_refused())
-            shell_printf(sh, SETTINGS_REFUSED_FMT "the change holds only until a reboot\n",
-                         settings_save_refused());
+            shell_eprintf(sh, SETTINGS_REFUSED_FMT "the change holds only until a reboot\n",
+                          settings_save_refused());
         else
-            shell_printf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
+            shell_eprintf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
     }
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s no longer trusted", CERTSTORE_FILE);
-    shell_printf(sh, "forgotten: TLS uses the built-in roots only\n");
+    shell_eprintf(sh, "forgotten: TLS uses the built-in roots only\n");
 }
