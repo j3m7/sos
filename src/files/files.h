@@ -30,8 +30,9 @@ void files_release(void);
 
 // The single place deciding whether a path on the card may be changed: called with the
 // absolute path before every write, create, delete, rename (both names), mkdir and attribute
-// change, by the shell file commands (`sh`: the session's shell) and SFTP (`sh` NULL). /certs
-// (path_is_protected()) may only be changed from an admin shell (the console).
+// change, by the shell file commands (`sh`: the session's shell) and SFTP (`sh` NULL). /sys, /var
+// itself and /var/conf (path_is_protected()) may only be changed from an admin shell (the
+// console).
 bool files_write_allowed(const shell_t *sh, const char *path);
 
 // FatFs writes a file's directory entry (its size and date) only at f_sync() or f_close(), so
@@ -65,6 +66,12 @@ typedef enum {
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
                                    const char **why);
+
+// Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
+// with `self` true, `path` itself too. A directory that exists already is fine. Returns a FatFs
+// result (FRESULT): FR_OK, or why one couldn't be made (FR_EXIST if a file is in the way).
+// It doesn't check files_write_allowed(): callers that write for a person check first.
+int files_make_dirs(const char *path, bool self);
 
 // A short description of a FatFs result (FRESULT), e.g. "no such file".
 const char *files_error(int fr);

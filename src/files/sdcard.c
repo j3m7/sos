@@ -27,6 +27,7 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/random.h>
 
+#include "core/cardpaths.h"
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
@@ -595,9 +596,11 @@ static void test_line(uint32_t n, char *line) {
 // The test itself, with `buf` (TEST_BLOCK bytes) from cmd_test().
 static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *buf) {
     const uint32_t lines_per_block = TEST_BLOCK / TEST_LINE;
-    const char *name = "/sos-test.txt";
+    const char *name = CARD_SD_TEST_FILE;
     FIL f;
-    FRESULT fr = f_open(&f, name, FA_CREATE_ALWAYS | FA_WRITE);
+    FRESULT fr = (FRESULT)files_make_dirs(name, false);
+    if (fr == FR_OK)
+        fr = f_open(&f, name, FA_CREATE_ALWAYS | FA_WRITE);
     if (fr != FR_OK) {
         shell_eprintf(sh, "open for write: %s\n", FRESULT_str(fr));
         shell_job_failed(sh);
@@ -658,7 +661,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
 static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
     int blocks = size_kb ? atoi(size_kb) / 4 : 64;     // default 256 KB
     if (blocks < 1 || blocks > 16384 || (keep && strcmp(keep, "keep"))) {
-        shell_eprintf(sh, "usage: sd test [KB [keep]], 4 to 65536 KB; keep leaves /sos-test.txt\n");
+        shell_eprintf(sh, "usage: sd test [KB [keep]], 4 to 65536 KB; keep leaves " CARD_SD_TEST_FILE "\n");
         shell_job_failed(sh);
         return;
     }

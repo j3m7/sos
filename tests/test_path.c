@@ -83,113 +83,115 @@ TEST(join) {
 }
 
 TEST(protected_dir) {
-    CHECK(path_is_protected("/certs"));
-    CHECK(path_is_protected("/certs/roots.pem"));
-    CHECK(path_is_protected("/certs/sub/dir/x"));
+    CHECK(path_is_protected("/sys"));
+    CHECK(path_is_protected("/sys/log/auth.log"));
+    CHECK(path_is_protected("/sys/sub/dir/x"));
     CHECK(!path_is_protected("/"));
-    CHECK(!path_is_protected("/docs/certs"));       // only the top-level directory
-    CHECK(!path_is_protected("/certsx"));
-    CHECK(!path_is_protected("/cert"));
-    CHECK(!path_is_protected("/certs-old/x"));
-    CHECK(!path_is_protected("/x.certs"));
-}
-
-// The mail accounts (docs/design/email-sync.md §2): /mail/_accts and below, and /mail itself;
-// the rest of /mail (the mail, the sync state) stays writable from SSH.
-TEST(protected_mail_accounts) {
-    CHECK(path_is_protected("/mail"));
-    CHECK(path_is_protected("/mail/_accts"));
-    CHECK(path_is_protected("/mail/_accts/work"));
-    CHECK(path_is_protected("/MAIL/_Accts/work"));           // case-insensitive
-    CHECK(path_is_protected("/mail/_accts./work"));          // trailing dots stripped
-    CHECK(path_is_protected("/mail/_ACCTS/work"));           // its 8.3 name, which is itself
-    CHECK(path_is_protected("/mail\\_accts\\work"));
-    CHECK(path_is_protected("/mail/work/../_accts/x"));      // ".." followed
-    CHECK(path_is_protected("/mail/_accts/..\\x"));          // exFAT: stays in _accts
-    CHECK(!path_is_protected("/mail/work"));                 // an account's mail: writable
-    CHECK(!path_is_protected("/mail/work/cur/1.2.sos"));
-    CHECK(!path_is_protected("/mail/.sos/INBOX.state"));
-    CHECK(!path_is_protected("/mail/accts"));                // no "_": not the accounts
-    CHECK(!path_is_protected("/mail/_acctsx/y"));
-    CHECK(!path_is_protected("/mailx/_accts/y"));
-    CHECK(!path_is_protected("/docs/mail/_accts"));
+    CHECK(!path_is_protected("/docs/sys"));       // only the top-level directory
+    CHECK(!path_is_protected("/sysx"));
+    CHECK(!path_is_protected("/sy"));
+    CHECK(!path_is_protected("/sys-old/x"));
+    CHECK(!path_is_protected("/x.sys"));
 }
 
 TEST(protected_dir_fatfs_aliases) {
     // Names FatFs resolves to the same directory.
-    CHECK(path_is_protected("/CERTS/x"));           // case-insensitive
-    CHECK(path_is_protected("/Certs"));
-    CHECK(path_is_protected("/certs./x"));          // trailing dots and spaces are stripped
-    CHECK(path_is_protected("/certs ./x"));
-    CHECK(path_is_protected("/certs. . ."));
-    CHECK(path_is_protected("\\certs\\x"));         // '\' is a separator too
-    CHECK(path_is_protected("/certs\\x"));
-    CHECK(path_is_protected("//certs//x"));
-    CHECK(path_is_protected("/./certs/./x"));
-    CHECK(path_is_protected("/docs/../certs/x"));   // ".." is followed
-    CHECK(path_is_protected("/docs\\..\\certs"));
-    CHECK(path_is_protected("/a/b/../../certs"));
+    CHECK(path_is_protected("/SYS/x"));           // case-insensitive
+    CHECK(path_is_protected("/Sys"));
+    CHECK(path_is_protected("/sys./x"));          // trailing dots and spaces are stripped
+    CHECK(path_is_protected("/sys ./x"));
+    CHECK(path_is_protected("/sys. . ."));
+    CHECK(path_is_protected("\\sys\\x"));         // '\' is a separator too
+    CHECK(path_is_protected("/sys\\x"));
+    CHECK(path_is_protected("//sys//x"));
+    CHECK(path_is_protected("/./sys/./x"));
+    CHECK(path_is_protected("/docs/../sys/x"));   // ".." is followed
+    CHECK(path_is_protected("/docs\\..\\sys"));
+    CHECK(path_is_protected("/a/b/../../sys"));
     // ".." leaves the directory on FAT32 but stays in it on exFAT, which has no ".." entries:
-    // FatFs would open /var/log/x and /certs/roots.pem there (#299).
-    CHECK(path_is_protected("/var/log/..\\x"));
-    CHECK(path_is_protected("/certs/..\\roots.pem"));
+    // FatFs would open /var/conf/x and /sys/log/auth.log there (#299).
+    CHECK(path_is_protected("/var/conf/..\\x"));
+    CHECK(path_is_protected("/sys/..\\roots.pem"));
     // Names FatFs treats as different, so not protected.
-    CHECK(!path_is_protected("/ certs/x"));         // leading spaces are kept
-    CHECK(path_is_protected("/certs/../x"));        // /certs/x on exFAT (see above)
+    CHECK(!path_is_protected("/ sys/x"));         // leading spaces are kept
+    CHECK(path_is_protected("/sys/../x"));        // /sys/x on exFAT (see above)
     CHECK(!path_is_protected("/x/../y"));           // /y on FAT32, /x/y on exFAT
-    CHECK(!path_is_protected("/.. /certs"));        // ".. " is a (bad) name, not the parent...
-    CHECK(path_is_protected("/../certs"));          // ...but ".." is, clamped at the root
-    CHECK(!path_is_protected("/cert\xc5\xbf"));     // U+017F isn't case-folded to 's' by FatFs
+    CHECK(!path_is_protected("/.. /sys"));        // ".. " is a (bad) name, not the parent...
+    CHECK(path_is_protected("/../sys"));          // ...but ".." is, clamped at the root
+    CHECK(!path_is_protected("/sy\xc5\xbf"));       // U+017F isn't case-folded to 's' by FatFs
 }
 
-TEST(log_dir_is_protected) {
-    CHECK(path_is_protected("/var/log"));
-    CHECK(path_is_protected("/var/log/"));
-    CHECK(path_is_protected("/var/log/auth.log"));
-    CHECK(path_is_protected("/var/log/auth.log.1"));
-    CHECK(path_is_protected("/var/log/.rotated"));
-    CHECK(path_is_protected("/var"));               // renaming /var would take /var/log along
+TEST(conf_dir_is_protected) {
+    CHECK(path_is_protected("/var/conf"));
+    CHECK(path_is_protected("/var/conf/"));
+    CHECK(path_is_protected("/var/conf/tls/roots.pem"));
+    CHECK(path_is_protected("/var/conf/mail/work"));
+    CHECK(path_is_protected("/var/conf/tmp/x"));
+    CHECK(path_is_protected("/var"));               // renaming /var would take /var/conf along
     CHECK(path_is_protected("/var/"));
     CHECK(!path_is_protected("/var/tmp"));          // the rest of /var isn't
     CHECK(!path_is_protected("/var/tmp/x"));
-    CHECK(!path_is_protected("/var/logs"));
-    CHECK(!path_is_protected("/var/lo"));
-    CHECK(!path_is_protected("/docs/var/log/x"));   // only at the top
+    CHECK(!path_is_protected("/var/confs"));
+    CHECK(!path_is_protected("/var/con"));
+    CHECK(!path_is_protected("/docs/var/conf/x"));   // only at the top
     CHECK(!path_is_protected("/variant"));
-    CHECK(!path_is_protected("/log"));
+    CHECK(!path_is_protected("/conf"));
 }
 
-TEST(log_dir_fatfs_aliases) {
-    CHECK(path_is_protected("/VAR/LOG/auth.log"));
-    CHECK(path_is_protected("/Var/Log"));
-    CHECK(path_is_protected("/var./log./x"));
-    CHECK(path_is_protected("/var /log /x"));
-    CHECK(path_is_protected("\\var\\log\\auth.log"));
-    CHECK(path_is_protected("/var//log"));
-    CHECK(path_is_protected("/var/./log/x"));
-    CHECK(path_is_protected("/var/tmp/../log/x"));
-    CHECK(path_is_protected("/docs/../var/log"));
-    CHECK(path_is_protected("/var/log/../log/x"));
-    CHECK(path_is_protected("/var/log/../tmp"));    // /var/log/tmp on exFAT
+TEST(conf_dir_fatfs_aliases) {
+    CHECK(path_is_protected("/VAR/CONF/auth.log"));
+    CHECK(path_is_protected("/Var/Conf"));
+    CHECK(path_is_protected("/var./conf./x"));
+    CHECK(path_is_protected("/var /conf /x"));
+    CHECK(path_is_protected("\\var\\conf\\auth.log"));
+    CHECK(path_is_protected("/var//conf"));
+    CHECK(path_is_protected("/var/./conf/x"));
+    CHECK(path_is_protected("/var/tmp/../conf/x"));
+    CHECK(path_is_protected("/docs/../var/conf"));
+    CHECK(path_is_protected("/var/conf/../conf/x"));
+    CHECK(path_is_protected("/var/conf/../mail"));   // /var/conf/mail on exFAT
     CHECK(path_is_protected("/VAR."));
-    CHECK(path_is_protected("/var/log\x01"));      // fails closed like /certs
+    CHECK(path_is_protected("/var/conf\x01"));      // fails closed like /sys
 }
 
 TEST(protected_dir_fails_closed) {
-    CHECK(path_is_protected("0:/certs"));           // drive prefix
+    CHECK(path_is_protected("0:/sys"));           // drive prefix
     CHECK(path_is_protected("/0:/docs"));           // any ':' at all
     char lng[600];
     memset(lng, 'a', sizeof(lng) - 1);
     lng[0] = '/';
     lng[sizeof(lng) - 1] = '\0';
     CHECK(path_is_protected(lng));                  // too long to check
-    // FatFs ends a path at a control character: "/certs\x01" is "/certs" to it.
-    CHECK(path_is_protected("/certs\x01"));
-    CHECK(path_is_protected("/certs\x01zz/y"));
-    CHECK(path_is_protected("/certs\tz"));
-    CHECK(path_is_protected("certs\x1f"));
+    // FatFs ends a path at a control character: "/sys\x01" is "/sys" to it.
+    CHECK(path_is_protected("/sys\x01"));
+    CHECK(path_is_protected("/sys\x01zz/y"));
+    CHECK(path_is_protected("/sys\tz"));
+    CHECK(path_is_protected("sys\x1f"));
     CHECK(path_is_protected("/docs/a\nb"));         // anywhere in the path
     CHECK(path_is_protected("/docs\x7f"));
+}
+
+// The owner's data under /var stays writable from SSH (docs/design/fs-layout.md §3): mail, its
+// sync state, Lua, the inbox, the staging directory. Only /var itself and /var/conf aren't.
+TEST(var_data_is_writable) {
+    CHECK(!path_is_protected("/var/mail"));
+    CHECK(!path_is_protected("/var/mail/work/cur/1.2.sos"));
+    CHECK(!path_is_protected("/var/mail/_state/work/INBOX.state"));
+    CHECK(!path_is_protected("/var/lua/autorun.lua"));
+    CHECK(!path_is_protected("/var/lua/lib/json.lua"));
+    CHECK(!path_is_protected("/var/inbox/man.bundle"));
+    CHECK(!path_is_protected("/var/tmp/x"));
+    CHECK(path_is_protected("/var/conf/mail/work"));        // the accounts are settings
+    CHECK(path_is_protected("/var/mail/../conf/mail/work"));
+}
+
+// The places stores used to live are the user's own now (fs-layout.md §6): not protected.
+TEST(old_store_paths_are_not_protected) {
+    CHECK(!path_is_protected("/certs/roots.pem"));
+    CHECK(!path_is_protected("/var/log/auth.log"));
+    CHECK(!path_is_protected("/mail/_accts/work"));
+    CHECK(!path_is_protected("/man/ls.txt"));
+    CHECK(!path_is_protected("/tz/zones.bundle"));
 }
 
 TEST(name_check) {
@@ -237,9 +239,10 @@ TEST_MAIN(
     RUN(basename);
     RUN(join);
     RUN(protected_dir);
-    RUN(log_dir_is_protected);
-    RUN(log_dir_fatfs_aliases);
-    RUN(protected_mail_accounts);
+    RUN(conf_dir_is_protected);
+    RUN(conf_dir_fatfs_aliases);
+    RUN(var_data_is_writable);
+    RUN(old_store_paths_are_not_protected);
     RUN(protected_dir_fatfs_aliases);
     RUN(protected_dir_fails_closed);
     RUN(name_check);

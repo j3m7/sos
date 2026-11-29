@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A mail account file, /mail/_accts/<name> (docs/design/email-sync.md §2): its format, parsed
-// strictly, and the bytes its sealed password is bound to. Pure C, host-tested and fuzzed. The
+// A mail account file, /var/conf/mail/<name> (CARD_MAIL_ACCOUNTS, core/cardpaths.h;
+// docs/design/email-sync.md §2): its format, parsed strictly, and the bytes its sealed password is bound to. Pure C, host-tested and fuzzed. The
 // sealing itself is mail/mailkey.h's.
 //
 // The file, one "key=value" line each, in this order, each ending in '\n', nothing else:
@@ -53,7 +53,8 @@ typedef struct {
     size_t sealed_len;                      // 0: no secret yet (before sealing)
 } mail_account_t;
 
-// An account name: 1-16 of a-z, 0-9 and '-' (so never "_accts", never a path).
+// An account name: 1-16 of a-z, 0-9 and '-' (so never a reserved name such as "_state", never
+// a path).
 bool mail_name_ok(const char *name);
 
 // A host name as the file keeps it: lower case, letters, digits, '-' and '.', 1-63, no empty

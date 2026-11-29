@@ -160,7 +160,7 @@ def file_steps(run, ssh, host, user):
         [r"^saved /smoke/r\.txt: [1-9]\d* bytes", r"^sha256: [0-9a-f]{64}$"]))
 
     def gzip_round_trip():
-        ssh.run("cp /var/log/daemon.log /smoke/d.log", timeout=60)
+        ssh.run("cp /sys/log/daemon.log /smoke/d.log", timeout=60)
         before = re.search(r"^([0-9a-f]{64})  ", ssh.run("sha256sum /smoke/d.log"), re.M)
         if not before:
             return False, "no hash of /smoke/d.log"

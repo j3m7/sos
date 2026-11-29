@@ -99,23 +99,18 @@ static inline bool fat_path(const char *p, fat_fs_t fs, bool new_name, char *out
     return true;
 }
 
-// Is a fat_path() result protected: /certs and below, /var/log and below, /var itself,
-// /mail/_accts and below, and /mail itself?
+// Is a fat_path() result protected (docs/design/fs-layout.md §3): /sys and below, /var itself,
+// /var/conf and below?
 static inline bool fat_protected(const char *fp) {
     const char *first = fp + 1;
     size_t first_len = strcspn(first, "/");
-    if (first_len == 5 && !strncmp(first, "certs", 5))
+    if (first_len == 3 && !strncmp(first, "sys", 3))
         return true;
-    if (first_len == 4 && !strncmp(first, "mail", 4)) {
-        if (!first[4])
-            return true;
-        return !strncmp(first + 5, "_accts", 6) && (first[11] == '\0' || first[11] == '/');
-    }
     if (first_len != 3 || strncmp(first, "var", 3))
         return false;
     if (!first[3])
         return true;
-    return !strncmp(first + 4, "log", 3) && (first[7] == '\0' || first[7] == '/');
+    return !strncmp(first + 4, "conf", 4) && (first[8] == '\0' || first[8] == '/');
 }
 
 // Would FatFs change a protected path for p on a FAT32 card or on an exFAT one? SOS cards may

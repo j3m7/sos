@@ -16,6 +16,7 @@
 #include "core/log.h"
 #include "core/settings.h"
 #include "files/files.h"
+#include "files/path.h"
 #include "files/sdcard.h"
 #if SOS_HAVE_HTTP
 #include "net/http.h"
@@ -128,7 +129,8 @@ static void set(shell_t *sh, const char *name) {
     tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
     if (look_up(TZZONE_BUNDLE, name, &res, &f) != FR_OK) {
         shell_eprintf(sh, "not changed: no zone bundle on the card ('time zone install' downloads "
-                          "it, or copy it over SFTP: tools/tz-install.sh <host>)\n");
+                          "it; or tools/tz-install.sh <host>, then 'time zone install --from "
+                          CARD_INBOX "/zones.bundle' on the console)\n");
         shell_job_failed(sh);
         return;
     }
@@ -248,8 +250,144 @@ static void list(shell_t *sh, const char *prefix) {
     heap_release(HEAP_FILES, j);
 }
 
-#if SOS_HAVE_HTTP
 // --- installing ---------------------------------------------------------------------------------
+
+// A complete bundle is in TZZONE_NEW (a download, or a copy of a file given with --from): check it
+// is a bundle, every line of it a zone, and put it in place. Then say what it means for the zone
+// set. False (said, and TZZONE_NEW removed) if it isn't put in place.
+static bool put_new_in_place(shell_t *sh) {
+    tzbundle_find_t f;
+    tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
+    FRESULT fr = look_up(TZZONE_NEW, "", &res, &f);    // no zone is called "": reads it all
+    if (fr != FR_OK || res == TZBUNDLE_NOT_A_BUNDLE || f.skipped || !f.zones) {
+        if (fr != FR_OK) {
+            shell_eprintf(sh, "time zone install: " TZZONE_NEW ": %s\n", files_error(fr));
+            shell_job_failed(sh);
+        } else {
+            shell_eprintf(sh, "time zone install: what came isn't a zone bundle (%u zones, %u "
+                              "other lines); the card's is unchanged\n", f.zones, f.skipped);
+            shell_job_failed(sh);
+        }
+        f_unlink(TZZONE_NEW);
+        return false;
+    }
+    // The old bundle is moved aside, not removed, until the new one is in its place: a failure
+    // in between puts it back, so the card always has one.
+    f_unlink(TZZONE_OLD);                           // left by an install cut short
+    fr = f_rename(TZZONE_BUNDLE, TZZONE_OLD);
+    bool had_old = fr == FR_OK;
+    if (fr == FR_OK || fr == FR_NO_FILE)
+        fr = f_rename(TZZONE_NEW, TZZONE_BUNDLE);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "time zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
+        shell_job_failed(sh);
+        f_unlink(TZZONE_NEW);
+        if (had_old && f_rename(TZZONE_OLD, TZZONE_BUNDLE) != FR_OK)
+            shell_eprintf(sh, "the old bundle is in " TZZONE_OLD "; run install again\n");
+        return false;
+    }
+    if (had_old)
+        f_unlink(TZZONE_OLD);
+    shell_eprintf(sh, "time zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE "\n", f.version,
+                  f.zones);
+    const sos_config_t *c = settings();
+    if (!c->tz_name[0]) {
+        shell_eprintf(sh, "'time zone list' lists them, 'time zone <name>' sets one\n");
+    } else if (look_up(TZZONE_BUNDLE, c->tz_name, &res, &f) != FR_OK ||
+               res == TZBUNDLE_NOT_A_BUNDLE) {
+        shell_eprintf(sh, "couldn't read it back to check %s's rule\n", c->tz_name);
+    } else if (res == TZBUNDLE_NOT_FOUND) {
+        shell_eprintf(sh, "it has no zone %s; the saved rule stays in use\n", c->tz_name);
+    } else if (!strcmp(f.rule, c->tz_rule)) {
+        shell_eprintf(sh, "the rule for %s is unchanged\n", c->tz_name);
+    } else {
+        shell_eprintf(sh, "the rule for %s is now %s (saved: %s); 'time zone %s' on the console "
+                          "takes it\n", c->tz_name, f.rule, c->tz_rule, c->tz_name);
+    }
+    return true;
+}
+
+// `time zone install --from <file>` (console only: the only shell that may name the source of a
+// /sys file, docs/design/fs-layout.md §3.1): a bundle someone put on the card, as
+// tools/tz-install.sh does into /var/inbox. It is copied into TZZONE_NEW, checked as a download
+// is, and the file given is removed once the bundle is in place.
+static void install_from(shell_t *sh, const char *arg) {
+    if (!sh->io->admin) {
+        shell_eprintf(sh, "time zone install --from: console only (it names the source of the "
+                          "bundle)\n");
+        shell_job_failed(sh);
+        return;
+    }
+    char src[256];
+    if (!*arg || !path_resolve(sh->cwd, arg, src, sizeof(src))) {
+        shell_eprintf(sh, "usage: time zone install --from <file>\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!sdcard_mount(sh))
+        return;
+    FILINFO fi;
+    FRESULT fr = f_stat(src, &fi);
+    if (fr == FR_OK && (fi.fattrib & AM_DIR))
+        fr = FR_NO_FILE;
+    if (fr == FR_OK && fi.fsize > TZZONE_SIZE_MAX) {
+        shell_eprintf(sh, "time zone install: %s: over %u KB: not a zone bundle\n", src,
+                      TZZONE_SIZE_MAX / 1024);
+        shell_job_failed(sh);
+        return;
+    }
+    // On the heap, not the stack: two FILs and the buffer are over the frame limit.
+    struct {
+        FIL in, out;
+        char buf[1024];
+    } *c = fr == FR_OK ? heap_alloc(HEAP_FILES, sizeof(*c)) : NULL;
+    if (fr == FR_OK && !c) {
+        shell_eprintf(sh, "time zone install: out of memory\n");
+        shell_job_failed(sh);
+        return;
+    }
+    bool in_open = false;
+    if (fr == FR_OK && (fr = f_open(&c->in, src, FA_READ)) == FR_OK)
+        in_open = true;
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "time zone install: %s: %s\n", src, files_error(fr));
+        shell_job_failed(sh);
+    } else if ((fr = (FRESULT)files_make_dirs(TZZONE_DIR, true)) != FR_OK ||
+               (fr = f_open(&c->out, TZZONE_NEW, FA_WRITE | FA_CREATE_ALWAYS)) != FR_OK) {
+        shell_eprintf(sh, "time zone install: " TZZONE_NEW ": %s\n", files_error(fr));
+        shell_job_failed(sh);
+    } else {
+        for (;;) {
+            UINT got = 0, wrote = 0;
+            fr = f_read(&c->in, c->buf, sizeof(c->buf), &got);
+            if (fr != FR_OK || !got)
+                break;
+            fr = f_write(&c->out, c->buf, got, &wrote);
+            if (fr == FR_OK && wrote != got)
+                fr = FR_DENIED;             // card full
+            if (fr != FR_OK)
+                break;
+        }
+        FRESULT cr = f_close(&c->out);
+        if (fr == FR_OK)
+            fr = cr;
+        if (fr != FR_OK) {
+            shell_eprintf(sh, "time zone install: copying %s: %s\n", src, files_error(fr));
+            shell_job_failed(sh);
+            f_unlink(TZZONE_NEW);
+        }
+    }
+    if (in_open)
+        f_close(&c->in);
+    if (c)
+        heap_release(HEAP_FILES, c);
+    if (fr == FR_OK && put_new_in_place(sh) && strcasecmp(src, TZZONE_BUNDLE) != 0) {
+        if (f_unlink(src) == FR_OK)
+            shell_eprintf(sh, "removed %s\n", src);
+    }
+}
+
+#if SOS_HAVE_HTTP
 
 typedef struct {
     http_req_t *req;
@@ -271,8 +409,7 @@ static bool install_end(install_job_t *j) {
     return false;
 }
 
-// The download is complete in TZZONE_NEW: check it is a bundle, every line of it a zone, and put
-// it in place. Then say what it means for the zone set.
+// The download is complete in TZZONE_NEW: put it in place (put_new_in_place()).
 static bool install_done(shell_t *sh, install_job_t *j) {
     FRESULT fr = f_close(&j->f);
     j->f_open = false;
@@ -282,54 +419,7 @@ static bool install_done(shell_t *sh, install_job_t *j) {
         f_unlink(TZZONE_NEW);
         return install_end(j);
     }
-    tzbundle_find_t f;
-    tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
-    fr = look_up(TZZONE_NEW, "", &res, &f);         // no zone is called "": reads it all
-    if (fr != FR_OK || res == TZBUNDLE_NOT_A_BUNDLE || f.skipped || !f.zones) {
-        if (fr != FR_OK) {
-            shell_eprintf(sh, "time zone install: " TZZONE_NEW ": %s\n", files_error(fr));
-            shell_job_failed(sh);
-        } else {
-            shell_eprintf(sh, "time zone install: what came isn't a zone bundle (%u zones, %u "
-                              "other lines); the card's is unchanged\n", f.zones, f.skipped);
-            shell_job_failed(sh);
-        }
-        f_unlink(TZZONE_NEW);
-        return install_end(j);
-    }
-    // The old bundle is moved aside, not removed, until the new one is in its place: a failure
-    // in between puts it back, so the card always has one.
-    f_unlink(TZZONE_OLD);                           // left by an install cut short
-    fr = f_rename(TZZONE_BUNDLE, TZZONE_OLD);
-    bool had_old = fr == FR_OK;
-    if (fr == FR_OK || fr == FR_NO_FILE)
-        fr = f_rename(TZZONE_NEW, TZZONE_BUNDLE);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "time zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
-        shell_job_failed(sh);
-        f_unlink(TZZONE_NEW);
-        if (had_old && f_rename(TZZONE_OLD, TZZONE_BUNDLE) != FR_OK)
-            shell_eprintf(sh, "the old bundle is in " TZZONE_OLD "; run install again\n");
-        return install_end(j);
-    }
-    if (had_old)
-        f_unlink(TZZONE_OLD);
-    shell_eprintf(sh, "time zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE "\n", f.version,
-                  f.zones);
-    const sos_config_t *c = settings();
-    if (!c->tz_name[0]) {
-        shell_eprintf(sh, "'time zone list' lists them, 'time zone <name>' sets one\n");
-    } else if (look_up(TZZONE_BUNDLE, c->tz_name, &res, &f) != FR_OK ||
-               res == TZBUNDLE_NOT_A_BUNDLE) {
-        shell_eprintf(sh, "couldn't read it back to check %s's rule\n", c->tz_name);
-    } else if (res == TZBUNDLE_NOT_FOUND) {
-        shell_eprintf(sh, "it has no zone %s; the saved rule stays in use\n", c->tz_name);
-    } else if (!strcmp(f.rule, c->tz_rule)) {
-        shell_eprintf(sh, "the rule for %s is unchanged\n", c->tz_name);
-    } else {
-        shell_eprintf(sh, "the rule for %s is now %s (saved: %s); 'time zone %s' on the console "
-                          "takes it\n", c->tz_name, f.rule, c->tz_rule, c->tz_name);
-    }
+    put_new_in_place(sh);
     return install_end(j);
 }
 
@@ -355,8 +445,8 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
                 shell_job_failed(sh);
                 return install_end(j);
             }
-            FRESULT fr = f_mkdir(TZZONE_DIR);
-            if (fr == FR_OK || fr == FR_EXIST)
+            FRESULT fr = (FRESULT)files_make_dirs(TZZONE_DIR, true);
+            if (fr == FR_OK)
                 fr = f_open(&j->f, TZZONE_NEW, FA_WRITE | FA_CREATE_ALWAYS);
             if (fr != FR_OK) {
                 shell_eprintf(sh, "time zone install: " TZZONE_NEW ": %s\n", files_error(fr));
@@ -418,10 +508,11 @@ static void install(shell_t *sh) {
     shell_run_job(sh, install_step, j);
 }
 #else
-// No HTTP client in this image (SOS_FEATURE_HTTP off): the bundle comes over SFTP or by hand.
+// No HTTP client in this image (SOS_FEATURE_HTTP off): the bundle comes from a computer.
 static void install(shell_t *sh) {
-    shell_eprintf(sh, "time zone install: not in this build (no HTTP client); copy "
-                      TZZONE_BUNDLE " to the card instead\n");
+    shell_eprintf(sh, "time zone install: not in this build (no HTTP client); put the bundle "
+                      "on the card (tools/tz-install.sh) and run 'time zone install --from "
+                      "<file>' on the console\n");
     shell_job_failed(sh);
 }
 #endif
@@ -440,9 +531,8 @@ static void tab_name(const char *name, void *arg) {
 
 void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     fn("list", NULL, arg);
-#if SOS_HAVE_HTTP
-    fn("install", NULL, arg);
-#endif
+    if (SOS_HAVE_HTTP || sh->io->admin)     // without HTTP, only the console's --from installs
+        fn("install", NULL, arg);
     if (!sh->io->admin)                     // setting a zone is console only
         return;
     fn("utc", NULL, arg);
@@ -478,6 +568,8 @@ void tzzone_command(shell_t *sh, const char *args) {
         list(sh, list_prefix);
     else if (after_install && !*after_install)
         install(sh);
+    else if (after_install && word(after_install, "--from"))
+        install_from(sh, word(after_install, "--from"));
     else if (!strcasecmp(args, "utc"))
         clear(sh);
     else if (strlen(args) > TZBUNDLE_NAME_MAX) {

@@ -98,7 +98,7 @@ DESCRIPTION
 
     'sd test [<KB> [keep]]' is a write and read benchmark: 4 to 65536 KB,
     default 256; everything else waits until it finishes. 'keep' leaves
-    /sos-test.txt on the card.
+    /sys/tmp/sd-test on the card.
 
     'sd format' erases the whole card (all partitions) and formats it with
     one partition, exFAT by default, after you type 'yes'. The card is

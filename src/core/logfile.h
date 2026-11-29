@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Log files on the SD card (#104): every message the log keeps also goes to a file in /var/log
+// Log files on the SD card (#104): every message the log keeps also goes to a file in /sys/log
 // picked by its facility, so the log survives a reboot:
 //
-//   kern     /var/log/kern.log         boot, resets, faults, glitch detector, root secret
-//   auth     /var/log/auth.log         logins, passwords, every configuration change
-//   daemon   /var/log/daemon.log       Wi-Fi, SSH server, time, HTTPS, SD card, chat
-//   user     /var/log/user.log         Lua scripts, `logger`
-//   none     /var/log/syslog           messages with no facility: the last resort
+//   kern     /sys/log/kern.log         boot, resets, faults, glitch detector, root secret
+//   auth     /sys/log/auth.log         logins, passwords, every configuration change
+//   daemon   /sys/log/daemon.log       Wi-Fi, SSH server, time, HTTPS, SD card, chat
+//   user     /sys/log/user.log         Lua scripts, `logger`
+//   none     /sys/log/syslog           messages with no facility: the last resort
 //
 // Each message goes to one file. Lines read "2026-11-26T14:03:12.345Z notice console: logged in"
 // (UTC), or "+12.345 ..." (seconds since boot) while the clock isn't set. The first lines a file
@@ -40,8 +40,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "core/cardpaths.h"
 
-#define LOGFILE_DIR       "/var/log"
+#define LOGFILE_DIR       CARD_LOG_DIR
 #define LOGFILE_BUF       1024      // bytes buffered per file
 #define LOGFILE_FLUSH_MS  5000      // the longest a line waits in a buffer
 #define LOGFILE_LINE_MAX  208       // time, level, a full log line, newline
