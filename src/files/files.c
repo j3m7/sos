@@ -62,7 +62,8 @@ bool files_write_allowed(const shell_t *sh, const char *path) {
 static bool may_write(shell_t *sh, const char *cmd, const char *path) {
     if (files_write_allowed(sh, path))
         return true;
-    shell_printf(sh, "%s: %s: not allowed to change this path\n", cmd, path);
+    shell_eprintf(sh, "%s: %s: not allowed to change this path\n", cmd, path);
+    shell_job_failed(sh);
     return false;
 }
 
@@ -84,10 +85,11 @@ const char *files_error(int fr) {
 // Resolve an argument against the shell's working directory and make sure the card is mounted.
 static bool resolve(shell_t *sh, const char *arg, char *out) {
     if (!path_resolve(sh->cwd, arg ? arg : "", out, PATH_LEN)) {
-        shell_printf(sh, "path too long\n");
+        shell_eprintf(sh, "path too long\n");
+        shell_job_failed(sh);
         return false;
     }
-    return sdcard_mount(sh);
+    return sdcard_mount(sh);                // says why, and fails the command, if it can't
 }
 
 static bool is_dir(const char *path) {
@@ -104,7 +106,8 @@ static bool into_dir(shell_t *sh, const char *src, char *dst) {
     char dir[PATH_LEN];
     strcpy(dir, dst);
     if (!path_join(dir, path_basename(src), dst, PATH_LEN)) {
-        shell_printf(sh, "path too long\n");
+        shell_eprintf(sh, "path too long\n");
+        shell_job_failed(sh);
         return false;
     }
     return true;
@@ -116,8 +119,10 @@ static bool path_args(shell_t *sh, int argc, char **argv, int min, int max, cons
     bool ok = argc - 1 >= min && argc - 1 <= max;
     for (int i = 1; ok && i < argc; i++)
         ok = *argv[i] != '\0';
-    if (!ok)
-        shell_printf(sh, "usage: %s\n", usage);
+    if (!ok) {
+        shell_eprintf(sh, "usage: %s\n", usage);
+        shell_job_failed(sh);
+    }
     return ok;
 }
 
@@ -180,9 +185,9 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
         }
         fr = f_rename(dest, old);
         if (fr != FR_OK) {
-            shell_printf(sh, "%s: %s: can't move it aside to %s: %s\n", cmd, dest, old,
+            shell_eprintf(sh, "%s: %s: can't move it aside to %s: %s\n", cmd, dest, old,
                          files_error((int)fr));
-            shell_printf(sh, "%s: the %s is in %s\n", cmd, what, part);
+            shell_eprintf(sh, "%s: the %s is in %s\n", cmd, what, part);
             *why = "not replaced";
             return FILES_KEPT;
         }
@@ -192,14 +197,14 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     if (fr != FR_OK) {
         *why = files_error((int)fr);
         if (aside && f_rename(old, dest) != FR_OK) {
-            shell_printf(sh, "%s: the old file is in %s\n", cmd, old);
-            shell_printf(sh, "%s: the %s is in %s\n", cmd, what, part);
+            shell_eprintf(sh, "%s: the old file is in %s\n", cmd, old);
+            shell_eprintf(sh, "%s: the %s is in %s\n", cmd, what, part);
             return FILES_KEPT;
         }
         return FILES_NOT_INSTALLED;
     }
     if (aside && (fr = f_unlink(old)) != FR_OK)
-        shell_printf(sh, "%s: %s: %s (the old file; remove it by hand)\n", cmd, old,
+        shell_eprintf(sh, "%s: %s: %s (the old file; remove it by hand)\n", cmd, old,
                      files_error((int)fr));
     *why = NULL;
     return FILES_INSTALLED;
