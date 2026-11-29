@@ -25,6 +25,11 @@ working directory:
 | `sd check` | console only, on an unmounted card: check its file system (exFAT or FAT32), reporting problems without writing |
 | `sd check fix` | console only, on an unmounted card: check, show what it would repair, and after `yes` repair what loses no data (FAT32 for now) |
 
+Several of these also work in a pipe, on bytes: `fetch <url> -`, `gzip -c` and `gunzip -c` write
+to their output, and `sha256sum`, `gunzip`, `gzip` and `tar` read what the command before them
+writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
+[Pipes of bytes](#pipes-of-bytes).
+
 - **Long commands run in steps.** `ls`, `cat`, `cp`, `gunzip`, `zcat`, `gzip` and `tar` do a
   little work per pass of the main loop, so SSH sessions, the console and the watchdog keep
   going; Ctrl-C stops them (a stopped `cp` removes its partial copy). Commands typed meanwhile
