@@ -245,6 +245,8 @@ add_test(NAME consoleonly COMMAND test_consoleonly)
 find_program(BASH_EXE bash)
 if (BASH_EXE)
     add_test(NAME flash_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/flash-guard-test.sh)
+    # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
+    add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
 endif()
 
 # src/core/heaptag.c: heap use by feature (the `mem` command's breakdown).

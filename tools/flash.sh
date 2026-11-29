@@ -40,6 +40,9 @@
 # to a board that isn't listed below as a development board gets a warning: anyone can sign
 # with those keys.
 #
+# The signature must also verify (picotool info -b; #325): a seal that wrote a bad signature
+# gives an image signed "with" an accepted key that no board will start.
+#
 # It guards this script only. `picotool load` typed by hand goes around it.
 #
 #   -n  check only: say what would happen, send nothing to the board
@@ -182,6 +185,30 @@ else
         exit 3
     fi
     echo "flash guard: signed with a key accepted for $whose ($hash)"
+
+    # The signature itself (#325): an accepted key isn't enough. picotool's seal sometimes
+    # writes a signature that doesn't verify, and a board with secure boot refuses such an
+    # image and stays in the USB bootloader. picotool checks it (with the key in the image,
+    # which is the one accepted above); "hash", when the image has one, must verify too.
+    # SOS_FLASH_PICOTOOL: another picotool (the test's stand-in).
+    pt=${SOS_FLASH_PICOTOOL:-picotool}
+    if ! command -v "$pt" >/dev/null; then
+        echo "flash guard: REFUSED. picotool ($pt) isn't installed, so the signature of" >&2
+        echo "  $image can't be checked." >&2
+        exit 3
+    fi
+    status=0
+    info=$("$pt" info "$image" -b 2>&1) || status=$?
+    sig=$(sed -n 's/^ *signature: *//p' <<<"$info" | head -1)
+    ihash=$(sed -n 's/^ *hash: *//p' <<<"$info" | head -1)
+    if [[ $status -ne 0 || $sig != verified || ( -n $ihash && $ihash != verified ) ]]; then
+        echo "flash guard: REFUSED. $image's signature doesn't verify" >&2
+        echo "  (picotool: signature ${sig:-not shown}${ihash:+, hash $ihash})." >&2
+        echo "  A board with secure boot would not start it. picotool's seal sometimes writes a" >&2
+        echo "  bad signature (#325): build again, and check with: picotool info $image -b" >&2
+        exit 3
+    fi
+    echo "flash guard: signature verified"
 
     # The public development keys (keys/dev-INSECURE-*.pem): anyone can sign with them, so a
     # board whose OTP holds one of these hashes runs anyone's firmware. Fine on a development

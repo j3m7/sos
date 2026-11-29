@@ -3,9 +3,12 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Test of the guard in tools/flash.sh: which images it accepts for which key lists. It runs
-# flash.sh with -n (check only), so no board and no picotool are needed. The images are a few
-# bytes built here from the block format (RP2350 datasheet section 5.9): one unsigned, two
-# signed with made-up keys. Exits with the number of failed checks.
+# flash.sh with -n (check only), so no board is needed. The images are a few bytes built here
+# from the block format (RP2350 datasheet section 5.9): one unsigned, two signed with made-up
+# keys. Their signatures are made up too, so the signature check (#325) goes to a stand-in
+# picotool that says what FAKE_SIG and FAKE_HASH tell it. When the real picotool is installed,
+# it also seals a small image with a public development key and checks that the guard takes it,
+# and refuses it with one byte of the signature changed. Exits with the number of failed checks.
 #
 # Usage: tools/test/flash-guard-test.sh
 
@@ -39,6 +42,16 @@ hash1=$(bytes "$(rep 11 64)" | sha256sum); hash1=${hash1%% *}
 hash2=$(bytes "$(rep 22 64)" | sha256sum); hash2=${hash2%% *}
 head -c 64 /dev/zero > "$tmp/zeros.bin"
 
+# The stand-in picotool: `info <image> -b` prints the two lines the guard reads.
+cat > "$tmp/fakepicotool" <<'FAKE'
+#!/usr/bin/env bash
+[[ ${FAKE_FAIL:-} ]] && { echo "ERROR: fake failure" >&2; exit 1; }
+echo "Program Information"
+[[ ${FAKE_HASH:-verified} == none ]] || echo " hash:          ${FAKE_HASH:-verified}"
+echo " signature:     ${FAKE_SIG:-verified}"
+FAKE
+chmod +x "$tmp/fakepicotool"
+
 # run <expected status> <text expected in the output> <description> [VAR=value...] -- <image>
 run() {
     local want=$1 text=$2 what=$3 out status=0
@@ -47,7 +60,7 @@ run() {
     while [[ $1 != -- ]]; do env+=("$1"); shift; done
     shift
     out=$(env -u SOS_FLASH_UNGUARDED XDG_CONFIG_HOME="$tmp/noconfig" SOS_FLASH_SERIAL=$board \
-          "${env[@]}" \
+          SOS_FLASH_PICOTOOL="$tmp/fakepicotool" "${env[@]}" \
           "$flash" -n -w "$tmp/work" "$1" 2>&1) || status=$?
     if [[ $status -ne $want || $out != *"$text"* ]]; then
         echo "FAIL: $what: status $status (wanted $want), output:"
@@ -170,7 +183,7 @@ no_warning() {
     while [[ $1 != -- ]]; do env+=("$1"); shift; done
     shift
     out=$(env -u SOS_FLASH_UNGUARDED XDG_CONFIG_HOME="$tmp/noconfig" SOS_FLASH_SERIAL=$board \
-          "${env[@]}" "$flash" -n -w "$tmp/work" "$1" 2>&1)
+          SOS_FLASH_PICOTOOL="$tmp/fakepicotool" "${env[@]}" "$flash" -n -w "$tmp/work" "$1" 2>&1)
     if [[ $? -ne 0 || $out == *WARNING* ]]; then
         echo "FAIL: $what: warned or refused:"
         echo "$out" | sed 's/^/    /'
@@ -183,6 +196,52 @@ no_warning "no warning for another key" SOS_FLASH_KEYS="$tmp/keys" -- "$tmp/key1
 # With -n nothing is flashed, and it says what it would do.
 list "$hash1"
 run 0 "would flash" "dry run" SOS_FLASH_KEYS="$tmp/keys" -- "$tmp/key1.bin"
+
+# The signature must verify, not only be made with an accepted key (#325).
+list "$hash1"
+run 0 "signature verified" "a verified signature is said" SOS_FLASH_KEYS="$tmp/keys" -- "$tmp/key1.bin"
+run 3 "signature doesn't verify" "a bad signature" SOS_FLASH_KEYS="$tmp/keys" FAKE_SIG=incorrect -- "$tmp/key1.bin"
+run 3 "picotool: signature incorrect" "the reason is shown" SOS_FLASH_KEYS="$tmp/keys" FAKE_SIG=incorrect -- "$tmp/key1.bin"
+run 3 "hash incorrect" "a bad hash" SOS_FLASH_KEYS="$tmp/keys" FAKE_HASH=incorrect -- "$tmp/key1.bin"
+run 0 "signature verified" "no hash line: the signature alone" SOS_FLASH_KEYS="$tmp/keys" FAKE_HASH=none -- "$tmp/key1.bin"
+run 3 "signature not shown" "picotool fails" SOS_FLASH_KEYS="$tmp/keys" FAKE_FAIL=1 -- "$tmp/key1.bin"
+run 3 "isn't installed" "no picotool" SOS_FLASH_KEYS="$tmp/keys" SOS_FLASH_PICOTOOL="$tmp/absent-picotool" -- "$tmp/key1.bin"
+run 0 "flash guard: off" "no list: no check, no picotool needed" SOS_FLASH_KEYS="$tmp/absent" SOS_FLASH_PICOTOOL="$tmp/absent-picotool" -- "$tmp/key1.bin"
+list "[$board]" "open"
+run 0 "listed as open" "an open board: not checked" SOS_FLASH_KEYS="$tmp/keys" FAKE_SIG=incorrect -- "$tmp/key1.bin"
+
+# With the real picotool: a small image sealed (signed and hashed, as the build does) with the
+# public development key keys/dev-INSECURE-1.pem, then the same with one signature byte changed.
+if command -v picotool >/dev/null; then
+    bytes $start $imagedef "ff010000" "$end" > "$tmp/plain.bin"
+    head -c 256 /dev/zero >> "$tmp/plain.bin"
+    if picotool seal --quiet "$tmp/plain.bin" "$tmp/sealed.bin" "$root/keys/dev-INSECURE-1.pem" \
+            --sign --hash >/dev/null 2>&1; then
+        # The SIGNATURE item: its header (type 0x09, 0x21 words), 64 key bytes, then 64 bytes of
+        # signature; flip one of those.
+        at=$(od -An -v -tx1 -w4 "$tmp/sealed.bin" | grep -n '^ 09 21' | head -1 | cut -d: -f1)
+        if [[ -n $at ]]; then
+            sig_byte=$(( (at - 1) * 4 + 4 + 64 + 10 ))
+            cp "$tmp/sealed.bin" "$tmp/badsig.bin"
+            old=$(od -An -tu1 -j "$sig_byte" -N1 "$tmp/badsig.bin" | tr -d ' ')
+            printf '%b' "\\$(printf '%03o' $((old ^ 1)))" |
+                dd of="$tmp/badsig.bin" bs=1 seek="$sig_byte" conv=notrunc status=none
+            list "[$dev1]" "$devhash1"
+            run 0 "signature verified" "real picotool: a sealed image" SOS_FLASH_KEYS="$tmp/keys" \
+                SOS_FLASH_SERIAL=$dev1 SOS_FLASH_PICOTOOL=picotool -- "$tmp/sealed.bin"
+            run 3 "signature doesn't verify" "real picotool: one signature byte changed" \
+                SOS_FLASH_KEYS="$tmp/keys" SOS_FLASH_SERIAL=$dev1 SOS_FLASH_PICOTOOL=picotool -- "$tmp/badsig.bin"
+        else
+            echo "FAIL: real picotool: no SIGNATURE item found in the sealed image"
+            failed=$((failed + 1))
+        fi
+    else
+        echo "FAIL: real picotool: sealing a small image failed"
+        failed=$((failed + 1))
+    fi
+else
+    echo "flash guard: picotool not installed: the real-signature checks are skipped"
+fi
 
 if [[ $failed -eq 0 ]]; then
     echo "flash guard: all checks passed"
