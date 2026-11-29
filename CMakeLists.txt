@@ -182,10 +182,10 @@ target_sources(sos-ringbuffer INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico
 add_library(sos-ssh INTERFACE)
 target_sources(sos-ssh INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c)
 target_link_libraries(sos-ssh INTERFACE sos-ringbuffer pico_rand pico_aon_timer wolfssl wolfssh)
-# The server's log formats go to the log module's vsnprintf as they are (#105): have the
-# compiler check each LOG_MSG() against its arguments. (The copied code isn't built with -Wall.)
-set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c
-    PROPERTIES COMPILE_OPTIONS "-Wformat")
+# These two files are built with SOS's warnings too (SOS_FIRMWARE_WARNINGS, set below, where they
+# are given to SOS_SOURCES): the copied server is no longer upstream's, and it is the first code
+# to see SSH traffic. -Wformat=2 checks each of the server's LOG_MSG() formats against its
+# arguments, which go to the log module's vsnprintf as they are (#105).
 
 # --- The libraries' reports counted by function (docs/design/health.md §9.9) --------------------
 # Phase 6's counters count the SD card library's debug and error lines, and the CYW43 driver's
@@ -449,6 +449,12 @@ target_sources(sos PRIVATE ${SOS_AES_ASM_SRC})
 include(cmake/warnings.cmake)
 set(SOS_FIRMWARE_WARNINGS ${SOS_WARNINGS} -Wstack-usage=1536)
 set_source_files_properties(${SOS_SOURCES} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+# The copied pico-sshd files come in through the sos-ssh and sos-ringbuffer interface libraries,
+# not SOS_SOURCES. The property is per source file, so it holds whichever features link them.
+set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/ringbuffer.c
+    PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
 # The SDK's stdatomic.h (via wolfSSL) tests #if PICO_RP2040, which isn't defined on RP2350:
 # -Wundef flags it in every file that includes it. The SDK only tests it with #if, so 0 means
 # what undefined did.
@@ -642,6 +648,8 @@ endif()
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
     target_sources(sos PRIVATE src/core/memhold.c src/files/sdfault.c)
+    set_source_files_properties(src/core/memhold.c src/files/sdfault.c
+        PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
