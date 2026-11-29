@@ -36,7 +36,8 @@ password, to their own server. Account setup is console-only (D2). Two places we
 | `config reset` | Erases the passwords | The seal key depends on the owner secret, which `config reset` erases: the passwords can't be opened any more (the files are deleted at the next `mail` command) |
 | Card moved to another board | The accounts stay with the board | The passwords don't open there: other root secret, other owner secret |
 | Card absent | Passwords present, mail absent: nothing to do anyway | Accounts absent with the mail: `mail` says "no card" |
-| Plain (unencrypted) card | n/a | The password is still sealed by the board; the mail itself is readable by whoever holds the card (`mail add` warns) |
+| Plain (unencrypted) card | n/a | The password is still sealed by the board, unreadable with the card key or on a PC; the mail itself is readable by whoever holds the card (`mail add` warns) |
+| An old copy put back | Flash slots could be rewritten by someone with the board (the guard and sealing limit it) | Someone with the card can restore an older file: it brings back the old host with the old password it was sealed for, nothing mixed; an app password changed since is revoked at the provider anyway |
 | Code | TLV kind, encode/decode, validity, repair, worst case, helpers (Config Store's list) | A key purpose, a small sealed-field format, the protected path, file parsing |
 
 **Recommended: B, the card.** Email already depends on the card, so keeping its accounts there
