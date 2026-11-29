@@ -548,6 +548,25 @@ TEST(a_lost_state_keeps_what_is_there) {
     CHECK(on_card(1, 0) && on_card(2, IMAP_FLAG_SEEN));
 }
 
+// Build Improvements' fuzzer: a file renamed to other flags (D) and the state lost; the server
+// still lists the message without them. After the sync, cur/ names exactly the records' files.
+TEST(a_renamed_file_and_a_lost_state) {
+    fresh_card();
+    add(1, 0, "a");
+    cap = 3;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    char from[160], to[160];
+    snprintf(from, sizeof(from), "%s/cur/1.1000.sos;2,", maildir);
+    snprintf(to, sizeof(to), "%s/cur/1.1000.sos;2,D", maildir);
+    CHECK(f_rename(from, to) == FR_OK);
+    f_unlink(STATE);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    printf("  downloaded %u adopted %u cleaned %u\n", (unsigned)mail_sync_stats(y)->downloaded,
+           (unsigned)mail_sync_stats(y)->adopted, (unsigned)mail_sync_stats(y)->cleaned);
+    CHECK(records_have_files());
+    CHECK_EQ(files_in_sub("/cur"), 1);
+}
+
 TEST(other_files_are_left_alone) {
     fresh_card();
     add(1, 0, "a");
@@ -583,6 +602,7 @@ int main(void) {
     RUN(a_renamed_file_is_adopted_and_a_duplicate_deleted);
     RUN(large_messages_through_the_write_buffer);
     RUN(a_lost_state_keeps_what_is_there);
+    RUN(a_renamed_file_and_a_lost_state);
     RUN(other_files_are_left_alone);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);

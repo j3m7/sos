@@ -18,8 +18,9 @@
 //   4. Each listed message not yet on the card is downloaded, newest first: UID FETCH <uid>
 //      BODY.PEEK[] (BODY.PEEK[HEADER] over the size cap) into tmp/, written in 4 KB blocks,
 //      then moved into cur/ and its record added. One already in cur/ under its exact name (a
-//      state lost after its download) is taken as it is, not downloaded again. The state is written every few messages and at the end, through
-//      files/stage.h, so a reset loses at most those downloads.
+//      state lost after its download) is taken as it is, not downloaded again. The state is
+//      written every few messages and at the end, through files/stage.h, so a reset loses at
+//      most those downloads.
 //   5. Once everything is downloaded, a reconcile pass over cur/ deletes each file whose name is
 //      ours but no record's (pruned, an old UIDVALIDITY's, a second copy after a lost state),
 //      and adopts a file renamed to other flags when it is its message's only one.
