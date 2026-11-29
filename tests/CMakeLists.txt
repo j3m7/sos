@@ -105,6 +105,12 @@ add_executable(test_keys test_keys.c ${SOS_ROOT}/src/shell/keys.c)
 target_include_directories(test_keys PRIVATE ${SOS_ROOT}/src)
 add_test(NAME keys COMMAND test_keys)
 
+# src/shell/lineedit.c: the shell's input line as an edit buffer (docs/design/line-editing.md).
+add_executable(test_lineedit test_lineedit.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_lineedit PRIVATE ${SOS_ROOT}/src)
+add_test(NAME lineedit COMMAND test_lineedit)
+
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_charwidth PRIVATE ${SOS_ROOT}/src)
@@ -812,6 +818,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
+sos_fuzz(lineedit ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
 sos_fuzz(tzrule ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(tzbundle ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/time/timeconv.c)

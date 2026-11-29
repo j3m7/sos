@@ -84,6 +84,9 @@ TEST(word_and_text_keys) {
     CHECK_EQ(one("\x1bOd"), KEY_WORD_LEFT);
     CHECK_EQ(one("\x1b" "b"), KEY_WORD_LEFT);          // Alt+B, Alt+F (macOS Option+arrows)
     CHECK_EQ(one("\x1b" "f"), KEY_WORD_RIGHT);
+    CHECK_EQ(one("\x1b" "d"), KEY_WORD_DELETE);        // Alt+D, Alt+Backspace (line editing)
+    CHECK_EQ(one("\x1b\x7f"), KEY_WORD_BACKSPACE);
+    CHECK_EQ(one("\x1bOd"), KEY_WORD_LEFT);            // SS3 d stays rxvt's Ctrl+Left
     CHECK_EQ(one("\x1b[1;5H"), KEY_CTRL_HOME);      // Ctrl+Home, three ways
     CHECK_EQ(one("\x1b[1;5~"), KEY_CTRL_HOME);
     CHECK_EQ(one("\x1b[7^"), KEY_CTRL_HOME);
@@ -96,6 +99,11 @@ TEST(word_and_text_keys) {
     CHECK_EQ(feed(&k, "\x1b" "bx", out, 4), 2);        // the key after Alt+B is its own
     CHECK_EQ(out[0], KEY_WORD_LEFT);
     CHECK_EQ(out[1], 'x');
+    CHECK_EQ(feed(&k, "\x1b\x7f\x7f", out, 4), 2);   // Alt+Backspace, then Backspace
+    CHECK_EQ(out[0], KEY_WORD_BACKSPACE);
+    CHECK_EQ(out[1], 0x7f);
+    CHECK_EQ(feed(&k, "\x1b\x08", out, 4), 1);        // ESC Ctrl-H: a control byte, as before
+    CHECK_EQ(out[0], 0x08);
 }
 
 TEST(cursor_position_report) {
