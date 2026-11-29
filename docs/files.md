@@ -70,6 +70,9 @@ sha256sum -c --ignore-missing SHA256SUMS
 - Names in a list are relative to the **list's** directory. Absolute names and names with `..`
   are refused (`unsafe path`): a list from a server can't make the board read outside its
   directory.
+- With `-c` after a `|` (no list name, or `-`), the list itself comes from the pipe, its names
+  relative to the working directory: `fetch <url>/SHA256SUMS - | sha256sum -c`. A list cut by a
+  failed command says `input failed: the list is incomplete` and never reads as all verified.
 - After a `|` they hash what the command before writes (`cat f.bin | sha256sum`,
   `fetch <url> - | sha256sum`) and print `-` for the name. If that command fails or is stopped,
   no hash is printed, only `sha256sum: -: input failed`. See [Pipes of bytes](#pipes-of-bytes).

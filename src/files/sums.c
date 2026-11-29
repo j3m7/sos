@@ -6,6 +6,7 @@
 //   <cmd> -c [--ignore-missing] <list>     check the files a list names
 //   ... | <cmd> [-]                        print "<hex>  -" for what is piped in
 //                                          (docs/design/binary-pipes.md, phase 1)
+//   ... | <cmd> -c [--ignore-missing] [-]  check the files the list piped in names (#385)
 //
 // A shell job, like cat: 4 KB read and hashed at a time, for STEP_US per main-loop pass, one
 // file at a time; Ctrl-C stops it. Hashing is wolfCrypt's, on core 0 (the main loop), except
@@ -68,7 +69,9 @@ typedef struct {
     // Checking.
     FIL list;
     bool list_eof;
-    const char *list_name;      // as given
+    bool list_pipe;             // the list is what is piped in (shell_read_in()), not a file
+    bool list_failed;           // ... and the command before failed: the list is incomplete
+    const char *list_name;      // as given ("-" for a pipe)
     char dir[PATH_LEN];         // the list's directory: names are relative to it
     sums_lines_t lines;
     sums_line_t entry;
@@ -237,7 +240,8 @@ static bool finish_file(sums_job_t *j, uint8_t *out) {
 static bool job_end(sums_job_t *j) {
     close_file(j);
     if (j->check)
-        f_close(&j->list);
+        if (!j->list_pipe)
+            f_close(&j->list);
     heap_release(HEAP_FILES, j);
     files_release();
     return false;
@@ -311,6 +315,7 @@ typedef enum {
     NEXT_OPENED,                // a listed file is open, to hash
     NEXT_SAID,                  // a line was said and counted: call again (after room_for())
     NEXT_END,                   // the list ended, or couldn't be read (said)
+    NEXT_WAIT,                  // a piped list has nothing more yet: come back next pass
 } next_t;
 
 // Go on to the next line of the list that names a file, and open the file. A line that isn't
@@ -325,6 +330,18 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
         if (n == SUMS_NEXT_MORE) {
             size_t room;
             char *to = sums_lines_room(&j->lines, &room);
+            if (j->list_pipe) {             // room >= 1: after SUMS_NEXT_MORE the buffer is
+                int got = shell_read_in(sh, to, room);  // never full (a long line is skipped)
+                if (got == 0)
+                    return NEXT_WAIT;
+                if (got < 0) {                  // the end, or SHELL_IN_FAILED: what came so far
+                    j->list_failed = got != SHELL_IN_END;   // is all there will be
+                    j->list_eof = true;
+                } else {
+                    j->lines.len += (size_t)got;
+                }
+                continue;
+            }
             UINT br;
             FRESULT fr = f_read(&j->list, to, (UINT)room, &br);
             if (fr != FR_OK) {
@@ -378,7 +395,14 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
 }
 
 static void check_summary(shell_t *sh, sums_job_t *j) {
-    if (!j->ok && !j->failed && !j->missing && !j->unreadable && !j->unsafe) {
+    bool none = !j->ok && !j->failed && !j->missing && !j->unreadable && !j->unsafe;
+    if (j->list_failed) {               // a cut list never reads as all verified
+        say(sh, j->alg->cmd, j->list_name, "input failed: the list is incomplete");
+        shell_job_failed(sh);
+        if (none)
+            return;
+    }
+    if (none) {
         say(sh, j->alg->cmd, j->list_name, j->ignored ? "no file was verified (all missing)"
                                                       : "no checksums found");
         return;
@@ -407,6 +431,8 @@ static bool check_step(shell_t *sh, sums_job_t *j) {
                 check_summary(sh, j);
                 return false;
             }
+            if (n == NEXT_WAIT)
+                return true;
             if (n == NEXT_SAID)
                 continue;
         }
@@ -453,7 +479,8 @@ static bool sums_step(shell_t *sh, void *arg, bool cancel) {
 
 static void usage(shell_t *sh, const alg_t *alg) {
     shell_eprintf(sh, "usage: %s <file>...\n       %s -c [--ignore-missing] <list>\n"
-                      "       <command> | %s\n", alg->cmd, alg->cmd, alg->cmd);
+                      "       <command> | %s [-c [--ignore-missing]]\n", alg->cmd, alg->cmd,
+                  alg->cmd);
 }
 
 static void sums_command(shell_t *sh, int argc, char **argv) {
@@ -501,7 +528,10 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, sums_step, j);
         return;
     }
-    bool ok = count >= 1 && (!check || count == 1) && (check || !ignore_missing);
+    // -c with the list piped in: no name, or `-`, and a pipe coming in.
+    bool list_pipe = check && shell_input_piped(sh) &&
+                     (count == 0 || (count == 1 && !strcmp(argv[first], "-")));
+    bool ok = (count >= 1 || list_pipe) && (!check || count <= 1) && (check || !ignore_missing);
     size_t bytes = 0;
     for (int i = first; ok && i < argc; i++) {
         ok = argv[i][0] != '\0';
@@ -531,7 +561,11 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     }
     j->next = j->names;
     j->left = count;
-    if (check) {
+    if (list_pipe) {                    // names relative to the working directory
+        j->list_pipe = true;
+        j->list_name = "-";
+        snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
+    } else if (check) {
         char path[PATH_LEN];
         j->list_name = j->names;
         if (!path_resolve(sh->cwd, j->list_name, path, sizeof(path))) {

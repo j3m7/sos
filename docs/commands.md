@@ -167,9 +167,9 @@ pasted are left out.
 | `rm <path>` | any | delete a file or an empty directory ([page](../man/rm.txt)) |
 | `mkdir <dir>` | any | create a directory ([page](../man/mkdir.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
-| `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
-| `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
-| `sha512sum <file>...`<br>`sha512sum -c [--ignore-missing] <list>`<br>`<command> \| sha512sum [-]` | any | print or check SHA-512 checksums of files ([page](../man/sha512sum.txt)) |
+| `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
+| `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]`<br>`<command> \| sha1sum -c [--ignore-missing] [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
+| `sha512sum <file>...`<br>`sha512sum -c [--ignore-missing] <list>`<br>`<command> \| sha512sum [-]`<br>`<command> \| sha512sum -c [--ignore-missing] [-]` | any | print or check SHA-512 checksums of files ([page](../man/sha512sum.txt)) |
 | `gunzip [-k] [-f] <file>...`<br>`gunzip -c <file>...`<br>`<command> \| gunzip [-]` | any | decompress gzip files on the card ([page](../man/gunzip.txt)) |
 | `zcat <file>`<br>`<command> \| zcat [-]` | any | print a gzip file decompressed ([page](../man/zcat.txt)) |
 | `gzip [-k] [-f] [-1..-9] <file>...`<br>`gzip -c [-1..-9] <file>... > <file>`<br>`<command> \| gzip [-1..-9] [-] > <file>` | any | compress files on the card ([page](../man/gzip.txt)) |

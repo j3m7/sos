@@ -1808,6 +1808,7 @@ SYNOPSIS
     sha1sum <file>...
     sha1sum -c [--ignore-missing] <list>
     <command> | sha1sum [-]
+    <command> | sha1sum -c [--ignore-missing] [-]
 
 DESCRIPTION
     Like sha256sum, with SHA-1: 40 hex digits, and BSD list lines start
@@ -1829,6 +1830,7 @@ SYNOPSIS
     sha256sum <file>...
     sha256sum -c [--ignore-missing] <list>
     <command> | sha256sum [-]
+    <command> | sha256sum -c [--ignore-missing] [-]
 
 DESCRIPTION
     Prints each file's SHA-256 and its name, one line per file, as GNU
@@ -1854,6 +1856,17 @@ DESCRIPTION
     hash of part of the data would look like an answer. Without a pipe,
     'sha256sum' alone prints the usage (it never reads the keyboard), and
     '-' is a file of that name.
+
+    With -c and no list (or '-'), after a '|', the list is what the
+    command before writes, and its names are relative to the working
+    directory:
+
+        sos> cd /apps
+        sos> fetch https://example.org/SHA256SUMS - | sha256sum -c
+
+    If that command fails partway, the files listed so far are checked
+    and 'input failed: the list is incomplete' follows the counts, so a
+    cut list never reads as all verified.
 
     -c <list> reads a list of checksums and checks each file it names,
     one line per file:
@@ -1926,6 +1939,7 @@ SYNOPSIS
     sha512sum <file>...
     sha512sum -c [--ignore-missing] <list>
     <command> | sha512sum [-]
+    <command> | sha512sum -c [--ignore-missing] [-]
 
 DESCRIPTION
     Like sha256sum, with SHA-512: 128 hex digits, and BSD list lines start
