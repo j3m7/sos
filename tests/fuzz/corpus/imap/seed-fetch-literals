@@ -1,0 +1,7 @@
+* 1 FETCH (UID 7 BODY[HEADER.FIELDS (SUBJECT)] {9}
+(a)
+b"c
+ FLAGS (\Seen))
+* 2 FETCH (BINARY[1] ~{3}
+)
+a3 OK z

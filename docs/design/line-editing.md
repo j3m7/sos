@@ -173,4 +173,4 @@ old offset is still what's on screen: hide uses it, then the redraw uses the new
 2. The renderer for one row and for wrapped lines; widths from SSH and the console query.
 3. Wiring into `process_input()`, hide/show input, Tab at the cursor, questions, the secret
    prompt; `test_shell_line.c`; the man page (`man/intro.txt`) and bundle. dev-1 run.
-4. (Later, if wanted) Ctrl-L, Ctrl-T, Ctrl-R.
+4. (Later, if wanted) Ctrl-L, Ctrl-T, Ctrl-R: #371, not scheduled.
