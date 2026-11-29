@@ -190,10 +190,10 @@ static void send_next(shell_t *sh, ping_run_t *r) {
     if (!sh)
         return;
     const char *why = send_error(err);
-    if (why)
-        shell_printf(sh, "seq=%u not sent: %s\n", seq, why);
+    if (why)                                // a message; the replies and timeouts are output
+        shell_eprintf(sh, "seq=%u not sent: %s\n", seq, why);
     else
-        shell_printf(sh, "seq=%u not sent: error %d\n", seq, (int)err);
+        shell_eprintf(sh, "seq=%u not sent: error %d\n", seq, (int)err);
 }
 
 // Request `seq` is out: has its reply or an error about it come, or its time run out?
@@ -251,9 +251,11 @@ static bool advance(shell_t *sh, ping_run_t *r) {
             return true;
         if (!done || !ok) {
             r->failure = done ? "DNS lookup failed" : "DNS lookup timed out";
-            if (sh)
-                shell_printf(sh, "ping: DNS lookup of %s %s\n", r->host,
-                             done ? "failed" : "timed out");
+            if (sh) {
+                shell_eprintf(sh, "ping: DNS lookup of %s %s\n", r->host,
+                              done ? "failed" : "timed out");
+                shell_job_failed(sh);
+            }
             return false;
         }
         if (sh) {
@@ -380,13 +382,15 @@ void ping_command(shell_t *sh, char *args) {
     unsigned count;
     const char *bad = ping_parse_args(args, &host, &count);
     if (bad) {
-        shell_printf(sh, "%s\n", bad);
+        shell_eprintf(sh, "%s\n", bad);
+        shell_job_failed(sh);
         return;
     }
     const char *err;
     ping_run_t *r = ping_begin(host, count, &err);
     if (!r) {
-        shell_printf(sh, "ping: %s\n", err);
+        shell_eprintf(sh, "ping: %s\n", err);
+        shell_job_failed(sh);
         return;
     }
     shell_run_job(sh, ping_step, r);

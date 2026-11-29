@@ -1888,7 +1888,7 @@ static bool health_job(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     if (cancel) {
         health_job_step(0, true);
-        shell_printf(sh, "stopped\n");
+        shell_eprintf(sh, "stopped\n");
         return false;
     }
     if (shell_write_space(sh) < HEALTH_JOB_ROOM)
@@ -1913,7 +1913,8 @@ static void health_inject_cmd(shell_t *sh, const char *what, const char *how) {
     else
         ok = false;
     if (!ok) {
-        shell_printf(sh, "usage: health inject <name> fail|clear | health inject gate keys|crypto\n");
+        shell_eprintf(sh, "usage: health inject <name> fail|clear | health inject gate keys|crypto\n");
+        shell_job_failed(sh);
         return;
     }
     health_print_row(sh, (unsigned)health_find(!strcmp(what, "gate")
@@ -1972,12 +1973,14 @@ static void cmd_health(shell_t *sh, char *args) {
     (void)w4;
 #endif
     if (!run && !full && !inject && !times && !diag && !walk && !fill && !fault) {
-        shell_printf(sh, "usage: health [run [<name>] | full]\n");
+        shell_eprintf(sh, "usage: health [run [<name>] | full]\n");
+        shell_job_failed(sh);
         return;
     }
     // They take the CPU for a while (and later phases' full checks, the card): console only.
     if (!sh->io->admin) {
-        shell_printf(sh, "checks can only be run on the serial console\n");
+        shell_eprintf(sh, "checks can only be run on the serial console\n");
+        shell_job_failed(sh);
         return;
     }
 #ifdef SOS_TEST_COMMANDS
@@ -1993,14 +1996,16 @@ static void cmd_health(shell_t *sh, char *args) {
         else if (!fault_wifi && !w4 && fullcheck_board_arm_fault(w2, w3))
             shell_printf(sh, "armed for the next run of %s\n", w2);
         else
-            shell_printf(sh, "usage: health fault ram once|twice | health fault image | "
+            shell_eprintf(sh, "usage: health fault ram once|twice | health fault image | "
                              "health fault wifi timeout|bus <n>\n");
+            shell_job_failed(sh);
         return;
     }
     // Measurements for a board run (docs/design/health.md §9.2): they hold the loop a moment.
     if (times || diag) {
         if (health_job_running()) {
-            shell_printf(sh, "checks are already running\n");
+            shell_eprintf(sh, "checks are already running\n");
+            shell_job_failed(sh);
             return;
         }
         if (times)
@@ -2025,7 +2030,8 @@ static void cmd_health(shell_t *sh, char *args) {
     const char *err = health_job_start(full ? HEALTH_JOB_FULL : HEALTH_JOB_RUN, run ? w2 : NULL,
                                        health_job_done, sh);
     if (err) {
-        shell_printf(sh, "%s\n", err);
+        shell_eprintf(sh, "%s\n", err);
+        shell_job_failed(sh);
         return;
     }
     health_job_t0 = time_us_64();
