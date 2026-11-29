@@ -140,11 +140,18 @@ extern time_t ssh_server_my_time(time_t *);
 /* ------------------------------------------------------------------------- */
 /* Wolf Single Precision Math */
 #if 1
-#define SP_INT_BITS 4096 /* RSA-4096 verify on generic math (no SP RSA code) */
-//#define WOLFSSL_HAVE_SP_RSA
-//#define WOLFSSL_HAVE_SP_DH
+#define SP_INT_BITS 4096 /* generic math up to RSA-4096: key sizes SP has no code for */
+/* RSA verify (TLS certificate chains, CertificateVerify) for 2048-, 3072- and 4096-bit keys in
+   SP's Cortex-M assembly (sp_cortexm.c), not the generic sp_int.c code: RSA-4096 took 82 ms and
+   RSA-2048 22 ms on the generic code (#219). Other key sizes still take the generic code.
+   WOLFSSL_HAVE_SP_DH is here only because sp_cortexm.c doesn't build without it under
+   WOLFSSL_RSA_PUBLIC_ONLY with WOLFSSL_SP_4096: the 4096-bit multiply uses sp_2048_mask_64,
+   which is built only for DH or RSA private keys. NO_DH stays: nothing calls the DH code, and
+   the linker drops it (no byte of it is in the image). */
+#define WOLFSSL_HAVE_SP_RSA
+#define WOLFSSL_HAVE_SP_DH
 #define WOLFSSL_HAVE_SP_ECC
-// #define WOLFSSL_SP_4096 /* Enable RSA/RH 4096-bit support */
+#define WOLFSSL_SP_4096 /* RSA-4096 (RSA-2048 and -3072 come with WOLFSSL_HAVE_SP_RSA) */
 #define WOLFSSL_SP_384 /* ECC 384-bit SECP384R1 support (TLS certificate chains) */
 
 // #define WOLFSSL_SP_CACHE_RESISTANT
