@@ -33,6 +33,7 @@
 #include "lua/lua_date.h"
 #include "lua/lua_hash.h"
 #include "lua/lua_json.h"
+#include "lua/lua_stdin.h"
 #include "lua/lua_health.h"
 #include "lua/lua_info.h"
 #if SOS_HAVE_HTTP
@@ -1581,8 +1582,31 @@ static void setup_package(lua_State *L) {
     lua_pop(L, 2);                                      // old searchers, package
 }
 
+// --- sos.stdin: what is piped into the script (#336) -----------------------------------------
+
+// sos.stdin.read([n]): up to n bytes (1 to 4096; 4096 by default) of what the command before
+// wrote, as soon as there are any; nil at the end (or when nothing is piped in); nil and
+// "input failed" when the command before failed or was stopped.
+static int l_stdin_read(lua_State *L) {
+    lua_Integer n = luaL_optinteger(L, 1, LUA_REQ_DATA);
+    luaL_argcheck(L, n >= 1 && n <= LUA_REQ_DATA, 1, "from 1 to 4096 bytes");
+    lua_req.type = LR_STDIN;
+    lua_req.offset = (uint32_t)n;
+    request();
+    if (lua_req.result < 0)
+        return fail(L);
+    if (lua_req.len == 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, (const char *)lua_req.data, lua_req.len);
+    return 1;
+}
+
 static int open_sos(lua_State *L) {
     luaL_newlib(L, sos_lib);
+    lua_stdin_push(L, l_stdin_read);
+    lua_setfield(L, -2, "stdin");
 #if SOS_HAVE_HTTP
     luaL_newlib(L, http_lib);
     lua_setfield(L, -2, "http");

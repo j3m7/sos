@@ -55,6 +55,8 @@ lua_out_t lua_out;
 static shell_t *owner;                  // shell that started the script; NULL once it's gone
 static char *owner_code;                // `lua -e` source, freed when the script ends
 static bool background;                 // started with `lua -b` or at boot: output to the log
+static bool stdin_piped;                // a pipe comes into the script (`<command> | lua f`):
+                                        // sos.stdin reads it from lua_step(); else it's empty
 static char job_desc[48];               // what's running, for `lua ps` and its start and end
 // What the job's own log lines are tagged with: the script's path, or "lua -e" for code given
 // on the command line (its code would make a long, noisy prefix on every line).
@@ -563,7 +565,17 @@ static void serve(bool main_loop) {
 #if !SOS_HAVE_HTTP && !SOS_HAVE_NET
     (void)main_loop;                    // only the network's requests wait for the main loop
 #endif
-    if (is_http(lua_req.type)) {
+    if (lua_req.type == LR_STDIN) {
+        // Answered from lua_step(), the script's own step, which can read the pipe; here only
+        // when there is nothing to wait for: no pipe (the end), or the script is stopping.
+        lua_req.result = 0;
+        lua_req.error[0] = '\0';
+        lua_req.len = 0;
+        if (stdin_piped && !lua_job.cancel && script_alive())
+            return;
+        if (lua_job.cancel || !script_alive())
+            req_error("interrupted");
+    } else if (is_http(lua_req.type)) {
 #if SOS_HAVE_HTTP
         if (!main_loop)
             return;
@@ -661,6 +673,7 @@ static void finish(void) {
     owner = NULL;
     repl = false;
     background = false;
+    stdin_piped = false;
     __dmb();
     lua_job.state = LJ_IDLE;
 }
@@ -799,6 +812,33 @@ static void drain(shell_t *sh) {
     }
 }
 
+// sos.stdin's request, from the script's own step: the shell then knows the script is the command
+// reading the pipe (shell_read_in()). Nothing there yet: the request waits for the next pass.
+static void serve_stdin(shell_t *sh) {
+    if (!lua_req.pending || lua_req.done || lua_req.type != LR_STDIN || !stdin_piped)
+        return;
+    uint32_t want = lua_req.offset;
+    if (want == 0 || want > LUA_REQ_DATA)
+        want = LUA_REQ_DATA;
+    int n = shell_read_in(sh, lua_req.data, want);
+    if (n == 0)
+        return;
+    lua_req.error[0] = '\0';
+    if (n == SHELL_IN_END) {
+        lua_req.len = 0;
+        lua_req.result = 0;
+    } else if (n < 0) {
+        lua_req.len = 0;
+        req_error("input failed");          // SHELL_IN_FAILED: what came is incomplete
+    } else {
+        lua_req.len = (uint32_t)n;
+        lua_req.result = n;
+    }
+    __dmb();
+    lua_req.done = true;
+    __sev();
+}
+
 // Shell job: show the script's output; when it's done, say how it ended.
 static bool lua_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
@@ -808,6 +848,7 @@ static bool lua_step(shell_t *sh, void *arg, bool cancel) {
         owner = NULL;                           // lua_host_poll() finishes up
         return false;
     }
+    serve_stdin(sh);                            // sos.stdin: the pipe is read from here
     lua_host_poll(false);                       // answer a request without waiting a pass
     drain(sh);
     if (lua_job.state != LJ_DONE || lua_out.head != lua_out.tail)
@@ -1136,8 +1177,11 @@ void lua_command(shell_t *sh, int argc, char **argv) {
             return;
         }
     }
+    // A pipe into a script that runs here (not in the background, not the prompt): sos.stdin.
+    stdin_piped = !bg && (code || file) && shell_input_piped(sh);
     err = start_job(sh, code, file ? path : NULL, sh->cwd, bg);
     if (err) {
+        stdin_piped = false;
         shell_eprintf(sh, "lua: %s\n", err);
         shell_job_failed(sh);
         return;
