@@ -145,6 +145,38 @@ If no self-signed root is reached (no AIA, a dead URL, or too many hops), the co
 names the issuer it was looking for, and the URL that failed if there was one, and suggests
 running it again with `<root-url>`.
 
+#### 4.2.1 Cross-signed roots
+
+Some servers send a root as cross-signed by an older root, so that clients that only know the
+older one can still verify. imap.gmail.com (2026-11-29) sends its certificate, `WE2`, and
+`GTS Root R4` *issued by GlobalSign Root CA*; the self-signed GTS Root R4 is published at
+`http://i.pki.goog/r4.crt` (WE2's own AIA URL). Step 2 walks from the highest certificate and
+so reaches GlobalSign Root CA, which some trust stores no longer carry. To trust GTS Root R4:
+
+- **`<root-url>` may name a root that issues a lower certificate the server sent.** If the
+  certificate from `<root-url>` doesn't issue the highest one, but is self-signed and passes
+  the step 4 link check against a lower certificate the server sent, it becomes the candidate,
+  and the certificates above the one it issues are left out. The proof (§4.3) is unchanged:
+  the site must verify with that root alone.
+- **The TLS client skips CA certificates it can't verify** (`WOLFSSL_ALT_CERT_CHAINS`,
+  config/user_settings.h): without it, the cross-signed copy fails with "no signer" and ends
+  the handshake even with GTS Root R4 trusted. wolfSSL never adds such a certificate as a
+  signer; the server's own certificate must still verify to a trusted root through the others,
+  as in OpenSSL and browsers. `tls.c` then names the root to add from the highest certificate
+  sent (`tls_stats_t.untrusted_issuer`), since the failure comes at the leaf.
+- **The command points it out.** After the proof, when the root was fetched from above a
+  top certificate that is a CA but not self-signed, the AIA URL of the certificate below the
+  top is fetched once more. A self-signed root there that issues that certificate, other than
+  the root just proven, is shown with the command that adds it instead:
+
+```
+Also: GTS Root R4, the highest certificate imap.gmail.com sent, is a root of its own (SHA-256
+349DFA40...), sent as issued by GlobalSign Root CA. To trust GTS Root R4 instead, answer no and run
+  tls roots add imap.gmail.com:993 http://i.pki.goog/r4.crt
+```
+
+  A failed or unusable download there just leaves the line out.
+
 ### 4.3 Prove the candidate
 
 Open a **second** TLS connection to `<host>` with the roots trusted now **plus the candidate**.

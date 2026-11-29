@@ -52,7 +52,7 @@ typedef struct {
                                 // cut at 127 characters (a long name may end mid-component)
     // The handshake failed because a certificate in the server's chain isn't signed by any
     // trusted root (ASN_NO_SIGNER_E): untrusted is set, and untrusted_issuer names the issuer
-    // of the first such certificate (the highest in the chain), as cert_issuer is written, or
+    // of the highest certificate the server sent, as cert_issuer is written, or
     // is empty if it couldn't be read. That's the root to add (`tls roots approve`).
     bool untrusted;
     char untrusted_issuer[128];

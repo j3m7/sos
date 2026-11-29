@@ -10,6 +10,12 @@
 //
 // The chain has letsencrypt.org's shape, made fresh for each run: an RSA root signs a P-384
 // intermediate, which signs a second P-384 intermediate, which signs the P-256 leaf.
+//
+// Cross-signed chains (WOLFSSL_ALT_CERT_CHAINS, docs/design/tls-roots-add.md §4.2.1): a CA
+// certificate that nothing trusted verifies is skipped instead of failing the handshake, and
+// never trusted. The cross_* tests show both halves: a chain with a cross-signed root on top
+// verifies with either root, and a leaf whose only path goes through an unverifiable CA is
+// still refused.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -139,6 +145,46 @@ TEST(wrong_name_is_refused) {
     CHECK_EQ(r.err, DOMAIN_NAME_MISMATCH);
 }
 
+// The server sends the root cross-signed by an old root on top (imap.gmail.com's shape); the
+// client trusts only the root's self-signed twin. The copy is skipped, the chain verifies.
+static const yield_cert_t crossed[] = {Y_LEAF, Y_INTER2, Y_INTER1, Y_CROSS};
+
+TEST(cross_signed_top_verifies_with_the_twin) {
+    result_t r = handshake(crossed, 4, false, Y_ROOT, YIELD_HOST);
+    CHECK(r.done);
+    CHECK_EQ(r.err, 0);
+}
+
+// ...and with the old root, as a client that only knows that one would.
+TEST(cross_signed_top_verifies_with_the_old_root) {
+    result_t r = handshake(crossed, 4, false, Y_OLD, YIELD_HOST);
+    CHECK(r.done);
+    CHECK_EQ(r.err, 0);
+}
+
+// ...and with neither root trusted, it's refused.
+TEST(cross_signed_top_untrusted_is_refused) {
+    result_t r = handshake(crossed, 4, false, Y_ROOT_OTHER, YIELD_HOST);
+    CHECK(!r.done);
+    CHECK_EQ(r.err, ASN_NO_SIGNER_E);
+}
+
+// A leaf whose only path goes through a CA nothing trusted signs (named like intermediate 2,
+// issued by a root that isn't trusted), sent next to a good intermediate 1: skipping the
+// unverifiable CA must not let the leaf through.
+TEST(cross_leaf_through_unverifiable_ca_is_refused) {
+    const yield_cert_t chain[] = {Y_LEAF_IMP, Y_IMP, Y_INTER1};
+    result_t r = handshake(chain, 3, false, Y_ROOT, YIELD_HOST);
+    CHECK(!r.done);
+    CHECK_EQ(r.err, ASN_NO_SIGNER_E);
+    // The same with the impostor alone, and with the real root and the impostor's root's twin
+    // both missing from it: the leaf still has no trusted path.
+    const yield_cert_t alone[] = {Y_LEAF_IMP, Y_IMP};
+    r = handshake(alone, 2, false, Y_ROOT, YIELD_HOST);
+    CHECK(!r.done);
+    CHECK_EQ(r.err, ASN_NO_SIGNER_E);
+}
+
 // Freed between two certificates (tls_close() during the handshake): no leak, no fault (ASan).
 TEST(freed_after_a_yield) {
     result_t r = handshake_ex(full, 3, false, Y_ROOT, YIELD_HOST, 1);
@@ -155,6 +201,10 @@ int main(void) {
     RUN(bad_signature_is_refused);
     RUN(wrong_name_is_refused);
     RUN(freed_after_a_yield);
+    RUN(cross_signed_top_verifies_with_the_twin);
+    RUN(cross_signed_top_verifies_with_the_old_root);
+    RUN(cross_signed_top_untrusted_is_refused);
+    RUN(cross_leaf_through_unverifiable_ca_is_refused);
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
