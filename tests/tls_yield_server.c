@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// tests/test_tls_yield.c's server side (tls_yield_server.h): OpenSSL only.
+
+#include "tls_yield_server.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <openssl/bio.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
+
+static EVP_PKEY *keys[Y_CERTS];
+static X509 *certs[Y_CERTS];
+
+static void add_ext(X509 *x, X509 *issuer, int nid, const char *value) {
+    X509V3_CTX ctx;
+    X509V3_set_ctx(&ctx, issuer, x, NULL, NULL, 0);
+    X509_EXTENSION *ext = X509V3_EXT_conf_nid(NULL, &ctx, nid, value);
+    if (!ext || !X509_add_ext(x, ext, -1)) {
+        fprintf(stderr, "extension %d failed\n", nid);
+        exit(1);
+    }
+    X509_EXTENSION_free(ext);
+}
+
+// Certificate `which` for keys[which], issued by `issuer` (itself: self-signed); dns: a leaf.
+static void make_cert(yield_cert_t which, const char *cn, yield_cert_t issuer, const char *dns) {
+    static long serial = 1;
+    X509 *x = X509_new();
+    X509_set_version(x, 2);
+    ASN1_INTEGER_set(X509_get_serialNumber(x), serial++);
+    X509_gmtime_adj(X509_getm_notBefore(x), -3600);
+    X509_gmtime_adj(X509_getm_notAfter(x), 86400);
+    X509_set_pubkey(x, keys[which]);
+    X509_NAME *name = X509_NAME_new();
+    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, (const unsigned char *)cn, -1, -1, 0);
+    X509_set_subject_name(x, name);         // a copy
+    X509_NAME_free(name);
+    X509 *by = issuer == which ? x : certs[issuer];
+    X509_set_issuer_name(x, X509_get_subject_name(by));
+    add_ext(x, by, NID_subject_key_identifier, "hash");
+    if (issuer != which)
+        add_ext(x, by, NID_authority_key_identifier, "keyid:always");
+    if (dns) {
+        char san[128];
+        snprintf(san, sizeof(san), "DNS:%s", dns);
+        add_ext(x, by, NID_basic_constraints, "critical,CA:FALSE");
+        add_ext(x, by, NID_key_usage, "critical,digitalSignature");
+        add_ext(x, by, NID_ext_key_usage, "serverAuth");
+        add_ext(x, by, NID_subject_alt_name, san);
+    } else {
+        add_ext(x, by, NID_basic_constraints, "critical,CA:TRUE");
+        add_ext(x, by, NID_key_usage, "critical,keyCertSign,cRLSign");
+    }
+    if (!X509_sign(x, keys[issuer], issuer == which ? EVP_sha256() : EVP_sha384())) {
+        fprintf(stderr, "signing %s failed\n", cn);
+        exit(1);
+    }
+    certs[which] = x;
+}
+
+void yield_chain_make(void) {
+    keys[Y_ROOT] = EVP_RSA_gen(2048);
+    keys[Y_ROOT_OTHER] = EVP_RSA_gen(2048);
+    keys[Y_INTER1] = EVP_EC_gen("P-384");
+    keys[Y_INTER2] = EVP_EC_gen("P-384");
+    keys[Y_LEAF] = EVP_EC_gen("P-256");
+    for (int i = 0; i < Y_CERTS; i++)
+        if (!keys[i]) {
+            fprintf(stderr, "key generation failed\n");
+            exit(1);
+        }
+    make_cert(Y_ROOT, "SOS Yield Test Root", Y_ROOT, NULL);
+    make_cert(Y_ROOT_OTHER, "SOS Yield Test Root", Y_ROOT_OTHER, NULL);
+    make_cert(Y_INTER1, "SOS Yield Test Intermediate 1", Y_ROOT, NULL);
+    make_cert(Y_INTER2, "SOS Yield Test Intermediate 2", Y_INTER1, NULL);
+    make_cert(Y_LEAF, YIELD_HOST, Y_INTER2, YIELD_HOST);
+}
+
+int yield_cert_der(yield_cert_t which, unsigned char *out, int cap) {
+    int len = i2d_X509(certs[which], NULL);
+    if (len <= 0 || len > cap)
+        return 0;
+    return i2d_X509(certs[which], &out);
+}
+
+struct yield_server {
+    SSL_CTX *ctx;
+    SSL *ssl;
+    BIO *in, *out;      // memory BIOs: from the client, for the client
+};
+
+// A copy of x with one byte of the signature (the end of the DER) flipped.
+static X509 *tampered(X509 *x) {
+    unsigned char *der = NULL;
+    int len = i2d_X509(x, &der);
+    der[len - 3] ^= 0x55;
+    const unsigned char *p = der;
+    X509 *t = d2i_X509(NULL, &p, len);
+    OPENSSL_free(der);
+    return t;
+}
+
+yield_server_t *yield_server_new(const yield_cert_t *chain, int n, bool tamper) {
+    yield_server_t *s = calloc(1, sizeof(*s));
+    s->ctx = SSL_CTX_new(TLS_server_method());
+    SSL_CTX_set_min_proto_version(s->ctx, TLS1_3_VERSION);
+    if (SSL_CTX_use_certificate(s->ctx, certs[chain[0]]) != 1 ||
+        SSL_CTX_use_PrivateKey(s->ctx, keys[chain[0]]) != 1) {
+        fprintf(stderr, "server certificate setup failed\n");
+        exit(1);
+    }
+    for (int i = 1; i < n; i++) {
+        X509 *x = certs[chain[i]];
+        if (tamper && i == 1) {
+            x = tampered(x);
+        } else {
+            X509_up_ref(x);
+        }
+        SSL_CTX_add_extra_chain_cert(s->ctx, x);   // takes the reference
+    }
+    s->ssl = SSL_new(s->ctx);
+    s->in = BIO_new(BIO_s_mem());
+    s->out = BIO_new(BIO_s_mem());
+    BIO_set_mem_eof_return(s->in, -1);
+    BIO_set_mem_eof_return(s->out, -1);
+    SSL_set_bio(s->ssl, s->in, s->out);
+    SSL_set_accept_state(s->ssl);
+    return s;
+}
+
+void yield_server_step(yield_server_t *s) {
+    if (!SSL_is_init_finished(s->ssl))
+        SSL_do_handshake(s->ssl);
+    ERR_clear_error();
+}
+
+int yield_server_take(yield_server_t *s, char *buf, int sz) {
+    return BIO_read(s->out, buf, sz);
+}
+
+int yield_server_give(yield_server_t *s, const char *buf, int sz) {
+    return BIO_write(s->in, buf, sz);
+}
+
+int yield_server_send(yield_server_t *s, const char *text) {
+    return SSL_write(s->ssl, text, (int)strlen(text));
+}
+
+void yield_server_free(yield_server_t *s) {
+    SSL_free(s->ssl);
+    SSL_CTX_free(s->ctx);
+    free(s);
+}

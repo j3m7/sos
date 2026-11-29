@@ -349,14 +349,17 @@ default; `log console debug` prints it as it happens instead, and `log file debu
 `/var/log/daemon.log`. Three lines per handshake:
 
 ```
-tls prof letsencrypt.org done: steps ms/B 1/0 0/0 413/4310 3/0; longest #3 state 1->9; wolf heap peak 41230, net tag peak 52114
+tls prof letsencrypt.org done: steps ms/B 1/0 0/0 40/4310y 80/0y 41/0 3/0; longest #4 state 1->1; 2 yields; wolf heap peak 41230, net tag peak 52114
 tls prof ops n:ms:longest: x25519k 1:9:0 x25519s 1:9:9 ecdsav 1:20:20 rsav 2:30:30 certp 2:40:40 dec 1:2:2
 tls prof chain p256/ecdsa384 p384/rsa256
 ```
 
 - **steps**: each `wolfSSL_connect()` call in order (the first 16), its time in ms and the bytes
-  wolfSSL read during it. `longest` names the longest call and wolfSSL's `connectState` before
-  and after it (`enum ConnectState` in wolfssl/internal.h). The outcome is `done`, `failed` or
+  wolfSSL read during it; `y` marks a call that ended in a certificate yield (wolfSSL returns
+  after each certificate of the chain, `WOLFSSL_ASYNC_CERT_YIELD`, so a chain of n certificates
+  takes n of them; `yields` counts them). `longest` names the longest call and wolfSSL's
+  `connectState` before and after it (`enum ConnectState` in wolfssl/internal.h; the calls
+  inside the server's flight all stay at 1). The outcome is `done`, `failed` or
   `unfinished` (timed out, or closed during the handshake). The heap figures are this
   connection's wolfSSL peak since `tls_open()` (as `http` prints it) and the `ssh/tls` tag's peak
   since boot.

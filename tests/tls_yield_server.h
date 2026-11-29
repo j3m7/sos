@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// tests/test_tls_yield.c's server side: a certificate chain and a TLS 1.3 server, both
+// OpenSSL, over memory. In a file of its own because OpenSSL's headers and wolfSSL's can't be
+// included together.
+
+#ifndef SOS_TLS_YIELD_SERVER_H
+#define SOS_TLS_YIELD_SERVER_H
+
+#include <stdbool.h>
+
+// The certificates: an RSA-2048 root signs a P-384 intermediate (1), which signs a P-384
+// intermediate (2), which signs the P-256 leaf for YIELD_HOST. ROOT_OTHER: another root with
+// the same name and a different key.
+typedef enum { Y_ROOT, Y_ROOT_OTHER, Y_INTER1, Y_INTER2, Y_LEAF, Y_CERTS } yield_cert_t;
+
+#define YIELD_HOST "test.sos.example"
+
+// Make the keys and certificates, valid for a day from an hour ago. Exits if it fails.
+void yield_chain_make(void);
+
+// A certificate's DER; its length, or 0 if cap is too small.
+int yield_cert_der(yield_cert_t which, unsigned char *out, int cap);
+
+typedef struct yield_server yield_server_t;
+
+// A server that sends chain[0..n) (leaf first) with the leaf's key; tamper: one byte of the
+// signature of chain[1] flipped.
+yield_server_t *yield_server_new(const yield_cert_t *chain, int n, bool tamper);
+void yield_server_step(yield_server_t *s);                         // handshake or nothing
+int yield_server_take(yield_server_t *s, char *buf, int sz);        // bytes for the client
+int yield_server_give(yield_server_t *s, const char *buf, int sz);  // bytes from the client
+int yield_server_send(yield_server_t *s, const char *text);         // application data
+void yield_server_free(yield_server_t *s);
+
+#endif

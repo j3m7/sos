@@ -543,6 +543,17 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_include_directories(test_selftest PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_selftest PRIVATE wolfssl_host)
     add_test(NAME selftest COMMAND test_selftest)
+
+    # The TLS handshake's per-certificate yield (#219, WOLFSSL_ASYNC_CERT_YIELD in
+    # config/user_settings.h): the firmware's wolfSSL client against an OpenSSL server over
+    # memory, with a fresh chain of letsencrypt.org's shape; the verdicts must not change.
+    if (TARGET OpenSSL::SSL)
+        add_executable(test_tls_yield test_tls_yield.c tls_yield_server.c)
+        target_link_libraries(test_tls_yield PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
+        add_test(NAME tls_yield COMMAND test_tls_yield)
+    else()
+        message(WARNING "tls_yield test skipped: it needs OpenSSL's libssl")
+    endif()
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the

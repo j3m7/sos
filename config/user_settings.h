@@ -55,6 +55,31 @@ extern "C"
 #define WOLFSSL_AES_COUNTER
 #define WOLFSSL_AES_DIRECT
 #define WOLFSSL_AES_XTS         /* SD card encryption (src/files/sdcrypt.c) */
+/* One wolfSSL_connect() call per certificate of the server's chain (#219): verifying a chain
+   (3x P-384 and an RSA-4096 for letsencrypt.org) took ~350 ms in one call, holding the main loop.
+   WOLFSSL_ASYNC_CERT_YIELD makes ProcessPeerCerts() return WC_PENDING_E after each chain
+   certificate and after the leaf, with no event queued: tls.c just calls wolfSSL_connect()
+   again on the next pass. What is verified, and the verdict, are unchanged.
+   It exists only under WOLFSSL_ASYNC_CRYPT, which is here for it alone: WC_ASYNC_NO_CRYPT,
+   _PKI and _HASH turn off every asynchronous wolfCrypt operation (none sets
+   WC_ASYNC_ENABLE_*), so all crypto still runs to the end in the call that starts it, for TLS,
+   wolfSSH and SOS alike. WOLFSSL_ASYNC_CRYPT needs a "backend": HAVE_PK_CALLBACKS is the
+   smallest (no callback is ever set, so nothing goes through it); the software backend
+   (WOLFSSL_ASYNC_CRYPT_SW) doesn't link under WOLFSSL_RSA_PUBLIC_ONLY. async.c's thread and
+   sleep helpers are POSIX-only and unused. Cost (debug build): ~7 KB of code, and a 36-152 B
+   async context in each wolfCrypt object (WOLFSSL +160 B, Aes +112, Hmac +152, SHA-256 +36).
+   Only with TLS (as SP RSA below): without it there is nothing to split. */
+#if !defined(SOS_HAVE_TLS) || SOS_HAVE_TLS
+#define WOLFSSL_ASYNC_CRYPT
+#define WOLFSSL_ASYNC_CERT_YIELD
+#define WC_ASYNC_NO_CRYPT
+#define WC_ASYNC_NO_PKI
+#define WC_ASYNC_NO_HASH
+#define HAVE_PK_CALLBACKS
+#define WC_NO_ASYNC_THREADING
+#define WC_NO_ASYNC_SLEEP
+#define NO_ECC_CACHE_CURVE      /* WOLFSSL_ASYNC_CRYPT would turn it on: keep the curves as before */
+#endif
 /* Lookup tables in SRAM for the files CMakeLists.txt marks (sha256.c). AES uses wolfSSL's Thumb-2
    assembly (CMakeLists.txt), whose tables are fine in flash; the C AES's were not. */
 #ifdef SOS_WOLFCRYPT_TABLES_IN_RAM
