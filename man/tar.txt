@@ -21,7 +21,9 @@ DESCRIPTION
 
     The mode word is written as on Unix: tf, xf, cf, and also -tf, -xf,
     xzf, tzf, czf; z is needed only to make a gzipped archive, and v (xvf,
-    cvf) prints each name as it is extracted or added.
+    cvf) prints each name as it is extracted or added. When 'tar cv' writes
+    the archive to its output (below), the names go to the terminal, not
+    into the archive.
     Archives made by GNU tar, bsdtar and others are read: ustar, GNU (long
     names), pax (long names and sizes) and old v7 headers.
 
