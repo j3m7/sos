@@ -123,8 +123,17 @@ without the pager says `more: not in this build`. A Pico 2 W built without NET d
 and `power` can't read VSYS or USB power (they go through the chip).
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
-the sizes; any warning fails it. Run it before review on a change that adds an
-`#if SOS_HAVE_<NAME>`.
+the sizes; any warning fails it. `just features-fast` builds four of them (`full`, `minimal`,
+`offline`, `pico2`) in about a minute and a half: run it before review on a change that adds an
+`#if SOS_HAVE_<NAME>`. CI builds every combination on each pull request
+([development](development.md#ci)).
+
+Only one run builds at a time on the machine, whichever checkout it starts from: the script locks
+`$XDG_RUNTIME_DIR/sos-features.lock` (`/tmp` without it). A second run prints who holds the lock
+and exits 3, or waits with `tools/features.sh --wait ...`. A combination that passes has its build
+directory deleted and its log (`build-features/<name>.log`) kept. Set `SOS_FEATURES_KEEP=1` to
+keep the directories: a re-run in an existing directory rebuilds only what changed, while a new
+one takes about 15 s per combination with a full ccache.
 
 The [`justfile`](../justfile) has shortcuts for these and the other everyday commands (tests,
 flashing, provisioning, hardware tests, cleaning), if [just](https://github.com/casey/just) 1.30 or newer
