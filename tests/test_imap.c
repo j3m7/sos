@@ -328,6 +328,34 @@ TEST(bodystructure_sections_are_bounded) {
     CHECK(same(in, "fetch 1\n"));          // 1.1.1...: too deep to name, not reported
 }
 
+// #379 review: a part is reported only from a list that was a leaf; nothing carries over from an
+// earlier part or an earlier message.
+TEST(no_stale_parts) {
+    CHECK(same("* 1 FETCH (BODYSTRUCTURE (\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL "
+               "\"7bit\" 3 1))\r\n* 2 FETCH (BODYSTRUCTURE ())\r\n",
+               "part 1 1 text/plain cs=utf-8 enc=7bit size=3 name= disp=\nfetch 1\nfetch 2\n"));
+    CHECK(same("* 3 FETCH (BODYSTRUCTURE ((\"text\" \"plain\" NIL NIL NIL \"7bit\" 3 1) () "
+               "\"mixed\"))\r\n",
+               "part 3 1 text/plain cs= enc=7bit size=3 name= disp=\nfetch 3\n"));
+    CHECK(same("* 4 FETCH (BODYSTRUCTURE ((\"image\" \"png\" NIL NIL NIL \"base64\" 9) (()) "
+               "\"mixed\"))\r\n",
+               "part 4 1 image/png cs= enc=base64 size=9 name= disp=\nfetch 4\n"));
+}
+
+// A body stream always ends with its done, even when the response breaks off; a word where
+// data should be is an error; and nothing streams outside a body item's own value.
+TEST(body_streams_always_end) {
+    CHECK(same("* 1 FETCH (BODY[] \"abc\r\n",
+               "body 1 BODY[] [abc]\nerror a quoted string cut by a line end\n"));
+    CHECK(same("* 1 FETCH (BODY[] abc)\r\n", "error a body section whose value is a word\n"));
+    CHECK(same("* 1 FETCH (BODY[1]) {5}\r\nhello\r\na1 OK y\r\n",
+               "error a FETCH response with words after its list\nstatus a1 OK [] y\n"));
+    CHECK(same("* 1 FETCH (UID 1 FLAGS (a b) FLAGS (\\Seen) ENVELOPE (NIL NIL NIL NIL NIL "
+               "((NIL NIL \"x\" \"y\")) NIL NIL NIL NIL) ENVELOPE (NIL \"s\" NIL NIL NIL NIL NIL NIL "
+               "NIL NIL))\r\n",                // a second FLAGS / ENVELOPE replaces the first
+               "fetch 1 uid=1 flags=1+0 env=[|s|| 0|0||]\n"));
+}
+
 TEST(body_sections_are_streamed) {
     CHECK(same("* 5 FETCH (UID 9 BODY[1.2] {11}\r\nhello\r\nworl BODY[]<0> \"a\\\"b\" "
                "BODY[TEXT] NIL RFC822.HEADER {2}\r\n\r\n)\r\n",
@@ -350,6 +378,8 @@ TEST(fetch_errors) {
     CHECK(same("* 1 FETCH (\"UID\" 7)\r\n", "error a FETCH item that isn't a name\n"));
     CHECK(same("* 1 FETCH (UID 7) X\r\n", "error a FETCH response with words after its list\n"));
     CHECK(same("* 1 FETCH\r\n", "error a FETCH response without its list\n"));
+    CHECK(same("* 0 FETCH (UID 1)\r\n* 0 EXPUNGE\r\n* 0 EXISTS\r\n",
+               "error message number 0\nerror message number 0\nEXISTS 0\n"));
     // A list where a body's data should be: refused, and the next item's string isn't taken
     // for body data (the streaming flag is for one value only).
     CHECK(same("* 1 FETCH (BODY[] (x) INTERNALDATE \"d\")\r\na1 OK y\r\n",
@@ -625,6 +655,8 @@ int main(void) {
     RUN(bodystructure_single_part);
     RUN(bodystructure_nested_multipart);
     RUN(bodystructure_sections_are_bounded);
+    RUN(no_stale_parts);
+    RUN(body_streams_always_end);
     RUN(body_sections_are_streamed);
     RUN(fetch_errors);
     RUN(errors_are_reported_and_skipped);

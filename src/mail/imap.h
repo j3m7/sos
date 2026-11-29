@@ -14,8 +14,13 @@
 // way to find the next response (an oversized literal, a broken line end) stops it
 // (imap_failed()), and the client then drops the connection.
 //
-// What the server sends is someone else's data: strings are passed on as bytes with their length,
-// never assumed to be text the terminal may show (the caller filters, docs/design/email.md §6).
+// What the server sends is someone else's data, and so is every string the parser hands on: names,
+// subjects, addresses, flags, codes, texts, a part's file name and its type. They are raw bytes:
+// control characters and escape sequences included ("\x1b[2J" in a sender's name), and a file
+// name may be "../../boot.lua". The parser only keeps them in bounds. The caller filters them
+// before the terminal sees them (shell output goes through term_out(), docs/design/
+// terminal-sink.md) and checks a name with path_name_check() before it names anything on the
+// card (docs/design/email.md §6).
 
 #ifndef SOS_MAIL_IMAP_H
 #define SOS_MAIL_IMAP_H
@@ -185,6 +190,7 @@ typedef struct {
     unsigned addr_seen;                 // addresses in it so far
     char addr_name[IMAP_FIELD_MAX + 1], addr_mbox[IMAP_FIELD_MAX + 1], addr_host[IMAP_FIELD_MAX + 1];
     imap_part_t part;                   // the leaf part being read
+    bool part_live;                     // it has its type: the list is a leaf, report it
     bool body_rfc822;                   // it is a message/rfc822 part
     bool body_text;                     // it is a text/* part
     char param_key[32];

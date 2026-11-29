@@ -106,7 +106,17 @@ static bool tok_nil(const imap_parser_t *p) {
     return tok_is(p, "NIL");
 }
 
+// A body section being streamed ends early: its last call (done) still comes, as imap.h promises.
+static void stream_end(imap_parser_t *p) {
+    if (p->streaming) {
+        p->streaming = false;
+        p->h->body(p->ctx, p->f.seq, p->section, NULL, 0, true);
+    }
+    p->lit_stream = false;
+}
+
 static void fail(imap_parser_t *p, const char *why) {
+    stream_end(p);
     if (!p->failed) {
         p->failed = true;
         p->why = why;
@@ -115,6 +125,7 @@ static void fail(imap_parser_t *p, const char *why) {
 
 // The response can't be read: say so once, and ignore the rest of it.
 static void bad(imap_parser_t *p, const char *what) {
+    stream_end(p);
     if (p->skip)
         return;
     p->skip = true;
@@ -146,6 +157,8 @@ static void reset_response(imap_parser_t *p) {
     p->name[0] = p->item[0] = '\0';
     p->lit_stream = false;
     p->section[0] = '\0';
+    memset(&p->part, 0, sizeof(p->part));      // nothing carries over to the next response
+    p->part_live = false;
 }
 
 // --- grammar -------------------------------------------------------------------------------------
@@ -267,6 +280,10 @@ static void fetch_token(imap_parser_t *p, unsigned at) {
             return;
         }
         if (body_item(p->item)) {               // the value, already streamed (or NIL)
+            if (p->tok_kind == TK_ATOM && !tok_nil(p)) {
+                bad(p, "a body section whose value is a word");
+                return;
+            }
             if (tok_nil(p) && p->h->body)
                 p->h->body(p->ctx, f->seq, p->section, NULL, 0, true);
             p->lit_stream = false;
@@ -385,6 +402,7 @@ static void body_open(imap_parser_t *p, unsigned d, bool child) {
     p->kind[d + 1] = K_BODY;
     p->sect_len[d + 1] = (uint8_t)(len > IMAP_SECTION_MAX ? IMAP_SECTION_MAX + 1 : len);
     p->children[d + 1] = 0;
+    p->part_live = false;                       // a leaf only once its type comes (part_begin)
 }
 
 // What a list opening at depth d + 1, as element `at` of the list at depth d, is.
@@ -398,10 +416,12 @@ static void fetch_open(imap_parser_t *p, unsigned d, unsigned at) {
         } else if (!strcmp(p->item, "FLAGS")) {
             k = K_FLAGS;
             p->f.has_flags = true;
+            p->f.flags = p->f.keywords = 0;     // a second FLAGS replaces the first
         } else if (!strcmp(p->item, "MODSEQ")) {
             k = K_MODSEQ;
         } else if (!strcmp(p->item, "ENVELOPE")) {
             k = K_ENV;
+            memset(&p->f.env, 0, sizeof(p->f.env));     // so does a second ENVELOPE
         } else if (!strcmp(p->item, "BODYSTRUCTURE") || !strcmp(p->item, "BODY")) {
             body_open(p, d, false);
             return;
@@ -433,6 +453,7 @@ static void fetch_open(imap_parser_t *p, unsigned d, unsigned at) {
 // A leaf body's first token: a new part (its section from the list's).
 static void part_begin(imap_parser_t *p) {
     memset(&p->part, 0, sizeof(p->part));
+    p->part_live = true;
     p->body_text = p->body_rfc822 = false;
     unsigned len = p->sect_len[p->depth];
     if (len == 0) {
@@ -480,8 +501,11 @@ static void fetch_close(imap_parser_t *p, unsigned d) {
         }
         break;
     case K_BODY:                                // a leaf part, read: report it
-        if (p->part.section[0] && p->part.type[0] && p->h->part)
+        // Only a list that was a leaf (its type came): an empty body list "()" or one whose
+        // first element was skipped reports nothing, never the last part read.
+        if (p->part_live && p->part.section[0] && p->part.type[0] && p->h->part)
             p->h->part(p->ctx, f->seq, &p->part);
+        p->part_live = false;
         break;
     default:
         break;
@@ -561,7 +585,9 @@ static void g_token(imap_parser_t *p) {
         }
         return;
     case R_NUMBER:
-        if (tok_is(p, "EXISTS") || tok_is(p, "EXPUNGE") || tok_is(p, "RECENT")) {
+        if ((tok_is(p, "FETCH") || tok_is(p, "EXPUNGE")) && p->num == 0) {
+            bad(p, "message number 0");         // sequence numbers start at 1 (EXISTS may be 0)
+        } else if (tok_is(p, "EXISTS") || tok_is(p, "EXPUNGE") || tok_is(p, "RECENT")) {
             upper_copy(p->item, p->tok, p->tok_len);
             p->resp = R_NUMKW;
         } else if (tok_is(p, "FETCH")) {
@@ -655,6 +681,7 @@ static void g_close(imap_parser_t *p) {
     }
     if (p->resp == R_FETCH && !p->skip)
         fetch_close(p, p->depth);
+    p->lit_stream = false;                      // a body item with no value: nothing streams
     p->depth--;
 }
 
@@ -711,8 +738,9 @@ static void tok_start(imap_parser_t *p, uint8_t kind) {
     p->tok_kind = kind;
     p->tok_len = 0;
     p->tok_total = 0;
-    // A body item's value (BODY[...] "..." or {n}): its data goes to body() as it comes.
-    p->streaming = kind != TK_ATOM && p->lit_stream && !p->skip;
+    // A body item's value (BODY[...] "..." or {n}), inside the FETCH list: its data goes to
+    // body() as it comes.
+    p->streaming = kind != TK_ATOM && p->lit_stream && !p->skip && p->depth > 0;
 }
 
 static void tok_add(imap_parser_t *p, char c) {
