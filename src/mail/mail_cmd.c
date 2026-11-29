@@ -19,6 +19,7 @@
 #include "files/sdcard.h"
 #include "mail/account.h"
 #include "mail/folder.h"
+#include "mail/mail_read.h"
 #include "mail/mailkey.h"
 #include "mail/session.h"
 #include "mail/store.h"
@@ -905,7 +906,9 @@ static void mail_remove(shell_t *sh, const char *name) {
 
 static void usage(shell_t *sh) {
     shell_eprintf(sh, "usage: mail accounts | mail add <name> | mail check <name> | "
-                      "mail folders <name> | mail sync <name> [<folder>] | mail remove <name>\n");
+                      "mail folders <name> | mail sync <name> [<folder>] |\n"
+                      "       mail list <name> [<folder>] | mail read <name> <n> [<folder>] |\n"
+                      "       mail remove <name>\n");
     shell_job_failed(sh);
 }
 
@@ -923,6 +926,10 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_folders(sh, argv[2]);
     else if (!strcmp(sub, "sync") && (argc == 3 || argc == 4))
         mail_sync_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
+    else if (!strcmp(sub, "list") && (argc == 3 || argc == 4))
+        mail_list_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
+    else if (!strcmp(sub, "read") && (argc == 4 || argc == 5))
+        mail_read_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL);
     else
         usage(sh);
 }
@@ -950,6 +957,8 @@ static const shell_word_t mail_words[] = {
     {"check", SHELL_VALUES_OF(account_names), 0},
     {"folders", SHELL_VALUES_OF(account_names), 0},
     {"sync", SHELL_VALUES_OF(account_names), 0},
+    {"list", SHELL_VALUES_OF(account_names), 0},
+    {"read", SHELL_VALUES_OF(account_names), 0},
     {"remove", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
     {NULL, NULL, 0},
 };
@@ -963,4 +972,5 @@ void mail_help(shell_t *sh) {
     shell_printf(sh, "mail accounts     mail accounts on the card (mail add|check|remove <name>)\n");
     shell_printf(sh, "mail folders <name>  an account's folders, with message counts\n");
     shell_printf(sh, "mail sync <name> [<folder>]  copy new mail to the card (INBOX and Sent)\n");
+    shell_printf(sh, "mail list <name> [<folder>]  the mail on the card; mail read <name> <n>\n");
 }

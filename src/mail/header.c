@@ -102,7 +102,10 @@ bool mail_date_parse(const char *s, int64_t *t) {
     else if (year < 1000)
         year += 1900;
     s = skip_cfws(s);
-    if (!number(&s, 2, 2, &hour) || *s++ != ':' || !number(&s, 2, 2, &min))
+    if (!number(&s, 2, 2, &hour) || *s != ':')
+        return false;
+    s++;
+    if (!number(&s, 2, 2, &min))
         return false;
     if (*s == ':') {
         s++;

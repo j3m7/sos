@@ -436,7 +436,9 @@ set(SOS_SOURCES_MAIL
     src/mail/folder.c
     src/mail/imap_cmd.c
     src/mail/imap_parse.c
+    src/mail/header.c
     src/mail/mail_cmd.c
+    src/mail/mail_read.c
     src/mail/maildir.c
     src/mail/mailkey.c
     src/mail/mailseal.c

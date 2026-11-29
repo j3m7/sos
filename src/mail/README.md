@@ -5,7 +5,8 @@ in Maildir++ (docs/design/email.md; tracking issue #374). It is built in phases,
 build feature. So far the `mail` command manages accounts (`mail add|accounts|check|remove`, phase
 2a): it logs in over IMAP to check an account, and keeps it on the card with its password sealed.
 `mail folders` (phase 2b) lists an account's folders with their counts and says which can't be
-kept on the card. Sync and reading come next. What exists now:
+kept on the card. `mail sync`, `mail list` and `mail read` (2c) copy folders to the card and read
+them there. Changes (delete, move, flags) come with 2d. What exists now:
 
 ## `folder.c`: folder names on the card (pure C, host tested, fuzzed)
 
@@ -33,6 +34,30 @@ login worked. `mail check` opens the stored password and logs in with it; `mail 
 the accounts and says when a password no longer opens, never showing it; `mail remove` (console
 only) deletes the file. One mail session runs at a time on the board (a TLS connection and
 `HEAP_MAIL`).
+
+## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)
+
+`sync.c` syncs one folder over a logged-in session and FatFs, read-only on the server in 2c
+(`EXAMINE`): the Maildir and the state's directory made, leftovers in `tmp/` deleted, the state
+read (a file that doesn't parse is no state), a new UIDVALIDITY empties the local copy, `FETCH
+<from>:* (UID FLAGS RFC822.SIZE)` lists the newest `cap`, what left the list is deleted, and
+what's missing is downloaded newest first (`UID FETCH <uid> BODY.PEEK[]`, `[HEADER]` over 1 MB)
+into `tmp/`, then moved to `cur/`. The state is written every 10 downloads and at the end,
+staged in `/var/tmp` with the old file moved aside beside it; Ctrl-C saves it as it stands
+(`mail_sync_save_now()`). `test_mail_sync` runs it end to end against a small IMAP server in the
+test on a FatFs card in RAM.
+
+`state.c` is the per-folder state file (src/mail/state.h has the layout), parsed strictly since
+`/var/mail` is writable from any shell (`fuzz_mail_state`: what parses writes back the same).
+`maildir.c` names message files `<uid>.<uidvalidity>.sos;2,<flags>` (';' for ':', which FAT
+refuses); the flags are those at download and the name never changes (P2), so the record keeps
+them (`name_flags`) to find the file.
+
+## `mail_read.c`, `header.c`: reading the card (2c)
+
+`mail list` and `mail read` need no network: the folder's state, and for each message the first
+2 KB of its file, through `header.c` (a field unfolded, NULs dropped; RFC 5322 dates to UTC,
+shown in the board's zone). `fuzz_mail_header` checks the fields stay bounded and single-line.
 
 ## `session.c`: one IMAP session (pure C, host tested, fuzzed)
 
