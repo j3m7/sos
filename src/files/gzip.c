@@ -373,7 +373,8 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
         if (!j->open) {
             if (j->next == j->n)
                 return job_end(sh, j);
-            start_file(sh, j);
+            if (!start_file(sh, j) && j->to_out)
+                shell_job_failed(sh);       // `zcat nosuch | ...`: the output lacks that file
         } else if (!advance(sh, j)) {
             return true;                    // zcat: the terminal is full
         }

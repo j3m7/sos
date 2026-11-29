@@ -103,6 +103,7 @@ static void pipe_reset(pipeline_t *p) {
     p->buf = NULL;
     p->len = p->cap = 0;
     p->cut = p->oom = p->pending = p->done = p->aside = p->failed = false;
+    p->file_before = p->discard = false;
     p->paging = p->capturing = p->released = p->page_later = false;
     p->prod = NULL;
     p->prod_arg = NULL;
@@ -842,6 +843,8 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
     int last = start[n - 1] + words[n - 1];
     if (ok && last < w->n)
         ok = line_pipe_open(sh, w, last);
+    for (int k = 0; ok && sh->pipe.first && k < n - 1; k++)    // head at the end drains into
+        sh->pipe.file_before |= pipe_writes_file(&c->seg[k]);  // a file earlier in the line
     if (!ok) {
         sh->chain = c;
         chain_free(sh);
@@ -863,9 +866,9 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
             sh->answer = NULL;
             sh->ask_complete = NULL;
             ok = false;
-        } else if (k > 0 && !m->running) {
-            ok = false;                     // a reader refused (it said why)
-        }
+        } else if (!m->running && (k > 0 || m->failed)) {
+            ok = false;                     // it refused (it said why): the readers are stopped
+        }                                   // before they would report a failed input
     }
     if (!ok) {
         for (int k = 0; k < n; k++)

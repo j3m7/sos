@@ -480,7 +480,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     }
     int count = argc - first;
     // What is piped in: no file, or `-`, and a pipe coming in (never the keyboard).
-    bool from_pipe = !check && shell_input_piped(sh) &&
+    bool from_pipe = !check && !ignore_missing && shell_input_piped(sh) &&
                      (count == 0 || (count == 1 && !strcmp(argv[first], "-")));
     if (from_pipe) {
         sums_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
