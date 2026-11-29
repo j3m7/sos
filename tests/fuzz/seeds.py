@@ -9,6 +9,7 @@
 #
 #   python3 -B tests/fuzz/seeds.py      (-B: no __pycache__ next to it)
 
+import base64
 import os
 import struct
 import subprocess
@@ -949,6 +950,94 @@ def certchain():
     write("certchain", "append-der", two(der("root_a"), der("root_b") + der("root_p")))
 
 
+# --- sshd_tcp: a start state, then TCP events (fuzz_sshd_tcp.c) -----------------------------------
+
+def sshd_tcp():
+    FRESH, KEYED, LOGGED_IN = 0, 1, 2
+    conn = lambda ci, addr=None: bytes([0x00 | ci, ci if addr is None else addr])
+    data = lambda ci, body, pieces=1: (bytes([0x10 | ci]) + struct.pack(">HB", len(body), pieces - 1)
+                                       + body)
+    fin = lambda ci: bytes([0x20 | ci])
+    reset = lambda ci: bytes([0x30 | ci])
+    ack = lambda ci, n=0xffff: bytes([0x40 | ci]) + struct.pack(">H", n)
+    poll = lambda ci: bytes([0x50 | ci])
+    later = lambda ms: bytes([0x60]) + struct.pack(">H", ms // 10)
+    service = lambda n=1: bytes([0x70, n - 1])
+    burst = lambda ci, n: bytes([0x80 | ci]) + struct.pack(">H", n)
+    fail = lambda ci, call, count: bytes([0x90 | ci, call, count])
+    close_later = lambda ci: bytes([0xa0 | ci, 1])
+    shell = (chan_open() + chan_req(b"pty-req", ssh_str(b"xterm") + struct.pack(">IIII", 80, 24, 0, 0)
+                                    + ssh_str(b"")) + chan_req(b"shell"))
+    ed25519 = base64.b64decode("AAAAC3NzaC1lZDI1NTE5AAAAIFSZu/mT5O1ktlLiD/B0Vs9WHXwpiJ5qThRd6tCU21Jz")
+
+    def userauth(blob, sig=None, alg=b"ssh-ed25519", user=b"julio"):
+        body = (bytes([50]) + ssh_str(user) + ssh_str(b"ssh-connection") + ssh_str(b"publickey") +
+                bytes([sig is not None]) + ssh_str(alg) + ssh_str(blob))
+        if sig is not None:
+            body += ssh_str(ssh_str(alg) + ssh_str(sig))
+        return m(body)
+
+    version = b"SSH-2.0-OpenSSH_9.9\r\n"
+    write("sshd_tcp", "fresh-version",
+          bytes([FRESH]) + conn(0) + service() + data(0, version) + service(4) + fin(0) + service())
+    write("sshd_tcp", "fresh-garbage",
+          bytes([FRESH]) + conn(0) + data(0, version + bytes(range(256)) * 4, 3) + service(8))
+    # A fourth connection while three slots are taken: the busy reply, then it hangs up.
+    write("sshd_tcp", "busy",
+          bytes([FRESH]) + conn(0) + conn(1) + conn(2) + service() + conn(3, 0) + service() +
+          ack(3) + data(3, version) + fin(3) + service(2))
+    write("sshd_tcp", "refused-address", bytes([FRESH]) + conn(0, 3) + service())
+    # 30 connections from one address end before logging in: the next one is refused.
+    write("sshd_tcp", "penalty",
+          bytes([FRESH]) + (conn(0) + service() + fin(0) + service(2)) * 30 + conn(0) + service())
+    write("sshd_tcp", "reset-in-kex",
+          bytes([FRESH]) + conn(0) + data(0, version) + service(2) + reset(0) + service(2))
+    write("sshd_tcp", "grace-timeout",
+          bytes([FRESH]) + conn(0) + data(0, version) + service() + later(31000) + service(2))
+    # Keyed: user auth in the clear, past the key exchange.
+    write("sshd_tcp", "keyed-userauth",
+          bytes([KEYED]) + conn(0) + service() +
+          data(0, m(bytes([5]) + ssh_str(b"ssh-userauth")) + userauth(ed25519) +
+               userauth(ed25519, bytes(64)) + userauth(ed25519[:20]) +
+               userauth(b"\x00\x00\x00\x07ssh-rsa", alg=b"ssh-rsa") +
+               userauth(ed25519, bytes(64), user=b"x" * 64)) + service(4))
+    write("sshd_tcp", "keyed-too-many",
+          bytes([KEYED]) + conn(0) + service() +
+          data(0, m(bytes([5]) + ssh_str(b"ssh-userauth")) +
+               b"".join(userauth(bytes([i]) * 51) for i in range(8))) + service(4))
+    # Logged in: a shell that echoes, then exits; SFTP.
+    write("sshd_tcp", "login-shell",
+          bytes([LOGGED_IN]) + conn(0) + service() + data(0, shell + chan_data(b"hello\r")) +
+          service(3) + ack(0) + data(0, chan_data(b"exit\r")) + service(3) + ack(0) + fin(0) +
+          service())
+    write("sshd_tcp", "login-sftp",
+          bytes([LOGGED_IN]) + conn(0) + service() +
+          data(0, sftp_session(fx(16, 1, ssh_str(b".")), fx(17, 2, ssh_str(b"/up.txt")),
+                               fx(3, 3, ssh_str(b"/up.txt") + struct.pack(">I", FXF_READ) + attrs()),
+                               fx(5, 4, handle(0) + struct.pack(">QI", 0, 64)),
+                               fx(4, 5, handle(0))), 2) + service(6) + ack(0) + fin(0) + service())
+    # Output the client doesn't take: drained on FIN, or the write gives up (stall).
+    write("sshd_tcp", "drain",
+          bytes([LOGGED_IN]) + conn(0) + service() + data(0, shell) + service(2) + burst(0, 16000) +
+          fin(0) + service(4) + later(1000) + service(2))
+    write("sshd_tcp", "stall",
+          bytes([LOGGED_IN]) + conn(0) + service() + data(0, shell) + service(2) +
+          burst(0, 16000) + service(16) + burst(0, 16000) + later(600) + service(16))
+    # Three logged in; one exits; a fourth connection reclaims the closing slot.
+    write("sshd_tcp", "reclaim",
+          bytes([LOGGED_IN]) + b"".join(conn(i) + service() + data(i, shell) for i in range(3)) +
+          service(3) + data(0, chan_data(b"exit\r")) + service(2) + conn(3, 1) + service(3))
+    # lwIP saying no: tcp_write, tcp_output and tcp_close fail; a close that frees later.
+    write("sshd_tcp", "lwip-fails",
+          bytes([LOGGED_IN]) + conn(0) + service() + data(0, shell) + service(2) + ack(0) +
+          fail(0, 0, 2) + burst(0, 3000) + service(2) + poll(0) + service(2) + ack(0) +
+          fail(0, 1, 2) + burst(0, 3000) + service(2) + ack(0) + close_later(0) +
+          fail(0, 2, 1) + data(0, chan_data(b"exit\r")) + service(4) + poll(0) + service(2))
+    write("sshd_tcp", "busy-write-fails",
+          bytes([FRESH]) + conn(0) + conn(1) + conn(2) + service() + fail(3, 0, 1) + conn(3, 0) +
+          service() + reset(0) + service(2))
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
-          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path):
+          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp):
     f()

@@ -833,6 +833,29 @@ if (TARGET wolfssh_host)
     add_executable(ssh_record fuzz/ssh_record.c ${SSH_SERVER_SRC})
     target_include_directories(ssh_record PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(ssh_record PRIVATE wolfssh_host)
+
+    # pico-sshd's real server.c over a fake lwIP (tests/fuzz/fake_lwip.c), with real wolfSSH:
+    # scripts of TCP events on several connections (docs/design/sshd-server-fuzz.md).
+    # wolfSSH_new() is wrapped for the start states, malloc and friends for the no-heap-in-
+    # callbacks check; server.c's 32-bit warnings (format, range, 64-to-32) mean nothing on the host.
+    sos_fuzz(sshd_tcp ${SOS_ROOT}/src/ssh/pico-sshd/server.c
+        ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c ${WOLFSSH_HOST_SFTP_SRC})
+    sos_fuzz_use(sshd_tcp INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src/ssh/pico-sshd/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host LINK wolfssh_host)
+    set(sshd_tcp_targets replay_sshd_tcp)
+    if (SOS_FUZZ)
+        list(APPEND sshd_tcp_targets fuzz_sshd_tcp)
+    endif()
+    foreach (t IN LISTS sshd_tcp_targets)
+        target_compile_definitions(${t} PRIVATE FAKE_LWIP_WRAP_MALLOC MEMCARD_NO_TIME)
+        target_link_options(${t} PRIVATE -Wl,--wrap=wolfSSH_new -Wl,--wrap=malloc
+            -Wl,--wrap=free -Wl,--wrap=calloc -Wl,--wrap=realloc)
+    endforeach()
+    set_source_files_properties(${SOS_ROOT}/src/ssh/pico-sshd/server.c
+        TARGET_DIRECTORY ${sshd_tcp_targets} PROPERTIES COMPILE_OPTIONS
+        "-Wno-format;-Wno-tautological-constant-out-of-range-compare;-Wno-shorten-64-to-32;-Wno-missing-format-attribute;-Wno-format-nonliteral")
 endif()
 
 if (TARGET wolfssl_host)
