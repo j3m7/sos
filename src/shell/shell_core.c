@@ -142,10 +142,14 @@ static void end_job_quietly(shell_t *sh) {
 
 // --- output --------------------------------------------------------------------
 
-// The terminal: the channel, with its newline translation.
-static void term_out(shell_t *sh, const char *buf, size_t len) {
-    if (len)
-        sh->at_line_start = buf[len - 1] == '\n';
+// The terminal: the channel, with its newline translation. What reaches it is text: every byte
+// passes through termtext_filter() first (docs/design/terminal-sink.md), so a file's escape
+// sequences, C1 and bidi controls show as '.' and can't drive the terminal. The filter runs
+// before "\n" becomes "\r\n", so the CRs added here aren't dropped by it. Deliberate control
+// bytes go through shell_term_ctl() instead.
+#define TERM_CHUNK 84               // filtered: <= 87 bytes, <= 174 after CRLF, in out[256]
+
+static void term_send(shell_t *sh, const char *buf, size_t len) {
     if (!sh->io->crlf) {
         sh->io->write(sh->ctx, buf, (int)len);
         return;
@@ -165,6 +169,45 @@ static void term_out(shell_t *sh, const char *buf, size_t len) {
     }
     if (n)
         sh->io->write(sh->ctx, out, (int)n);
+}
+
+static void term_out(shell_t *sh, const char *buf, size_t len) {
+    char text[TERM_CHUNK + 3];
+    char out[256];
+    size_t n = 0;
+    while (len) {
+        size_t take = len < TERM_CHUNK ? len : TERM_CHUNK;
+        size_t got = termtext_filter(&sh->tt, (const uint8_t *)buf, take, text);
+        buf += take;
+        len -= take;
+        if (got)
+            sh->at_line_start = text[got - 1] == '\n';
+        if (!sh->io->crlf) {
+            if (got)
+                sh->io->write(sh->ctx, text, (int)got);
+            continue;
+        }
+        if (n + 2 * got > sizeof(out)) {
+            sh->io->write(sh->ctx, out, (int)n);
+            n = 0;
+        }
+        for (size_t i = 0; i < got; i++) {
+            if (text[i] == '\n')
+                out[n++] = '\r';
+            out[n++] = text[i];
+        }
+    }
+    if (n)
+        sh->io->write(sh->ctx, out, (int)n);
+}
+
+void shell_term_flush(shell_t *sh) {
+    char text[3];
+    size_t got = termtext_flush(&sh->tt, text);
+    if (got) {
+        sh->at_line_start = false;
+        term_send(sh, text, got);
+    }
 }
 
 // Does what the shell prints now go into the line's pipeline? Not output from outside the line
@@ -188,6 +231,13 @@ void shell_write(shell_t *sh, const char *buf, size_t len) {
     write_out(sh, buf, len);
 }
 
+void shell_term_ctl(shell_t *sh, const char *seq) {
+    if (to_pipe(sh))
+        return;
+    shell_term_flush(sh);
+    term_send(sh, seq, strlen(seq));
+}
+
 void shell_printf(shell_t *sh, const char *fmt, ...) {
     char buf[256];
     va_list ap;
@@ -202,6 +252,7 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 }
 
 static void prompt(shell_t *sh) {
+    shell_term_flush(sh);       // a command that ended on half a character
     shell_printf(sh, "%s", sh->answer ? sh->ask_prompt : SHELL_PROMPT);
 }
 
@@ -302,6 +353,7 @@ void shell_hide_input(shell_t *sh) {
             write_out(sh, "\n", 1);
         return;
     }
+    shell_term_flush(sh);
     sh->io->write(sh->ctx, "\r\x1b[K", 4);    // to column 0, erase the line
 }
 
@@ -581,6 +633,7 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->line_len = 0;
     sh->last_was_cr = false;
     sh->keys = (keys_t)KEYS_INIT;
+    sh->tt = (termtext_t)TERMTEXT_INIT;     // dropped: nothing of a last session's output
     sh->tab_pressed = false;
     sh->logger_quota = (log_quota_t){0};    // a reused SSH slot starts with its own count
     sh->answer = NULL;
@@ -603,6 +656,8 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     // decoder state would garble the first keys of the new one.
     sh->last_was_cr = false;
     sh->keys = (keys_t)KEYS_INIT;
+    // Half a character held for the old terminal: dropped, not shown as '.' on the new one.
+    sh->tt = (termtext_t)TERMTEXT_INIT;
     sh->tab_pressed = false;
 }
 
@@ -733,7 +788,11 @@ static bool last_char_partial(const shell_t *sh) {
     return want > sh->line_len - start;
 }
 
-// Take a byte of a printable character into the line, echoing it unless secret.
+// Take a byte of a printable character into the line. A character is echoed (unless secret) once
+// its last byte is in, and kept only if the terminal shows it as itself: invalid UTF-8, C1
+// controls and what termtext_hidden() names (bidi controls, zero-width characters) are dropped,
+// so the screen and the line never differ and backspace erases what is there
+// (docs/design/terminal-sink.md §4.3).
 static void line_add(shell_t *sh, unsigned char c) {
     unsigned need = utf8_len(c);
     if ((c & 0xc0) == 0x80) {           // continuation: only of a character under way
@@ -751,8 +810,20 @@ static void line_add(shell_t *sh, unsigned char c) {
     }
     history_edited(sh);
     sh->line[sh->line_len++] = (char)c;
+    if (last_char_partial(sh))
+        return;                         // shown when complete
+    unsigned want;
+    size_t start = last_char(sh, &want);
+    size_t n = sh->line_len - start;
+    termtext_t t = TERMTEXT_INIT;
+    char shown[4 + 3];
+    if (termtext_filter(&t, (const uint8_t *)sh->line + start, n, shown) != n ||
+        memcmp(shown, sh->line + start, n) != 0) {
+        sh->line_len = start;
+        return;
+    }
     if (!sh->secret)
-        write_out(sh, (const char *)&c, 1);
+        write_out(sh, sh->line + start, n);
 }
 
 // Backspace: remove the line's last character, and as many columns of it on screen.
@@ -776,7 +847,7 @@ static void line_backspace(shell_t *sh) {
     sh->line_len = start;
     if (!sh->secret)
         for (int i = 0; i < width; i++)
-            shell_printf(sh, "\b \b");
+            shell_term_ctl(sh, "\b \b");
 }
 
 // --- Tab completion ------------------------------------------------------------------------------
@@ -954,7 +1025,7 @@ static void line_tab(shell_t *sh, bool again) {
         return;
     size_t typed = at.typed;
     if (n == 0) {
-        write_out(sh, "\a", 1);
+        shell_term_ctl(sh, "\a");
         return;
     }
     // Two names can share the first bytes of different characters: stop before those.
@@ -975,7 +1046,7 @@ static void line_tab(shell_t *sh, bool again) {
         size_t add = sh->answer ? m.common - typed
                                 : tab_spell(&at, m.first + typed, m.common - typed, out, room);
         if (add == SIZE_MAX || add + (end != '\0') > room) {
-            write_out(sh, "\a", 1);
+            shell_term_ctl(sh, "\a");
             return;
         }
         if (sh->answer)
@@ -1003,7 +1074,7 @@ static void line_tab(shell_t *sh, bool again) {
         if (changed) {
             size_t cols = text_columns(sh->line + from, sh->line_len - from);
             for (size_t k = 0; k < cols; k++)
-                write_out(sh, "\b", 1);
+                shell_term_ctl(sh, "\b");
             write_out(sh, sh->line + from, sh->line_len - from);
         }
         write_out(sh, out, add);
@@ -1012,7 +1083,7 @@ static void line_tab(shell_t *sh, bool again) {
     }
     if (!again) {
         sh->tab_pressed = true;
-        write_out(sh, "\a", 1);
+        shell_term_ctl(sh, "\a");
         return;
     }
     tab_list_t l = {.sh = sh, .width = m.widest + 2};

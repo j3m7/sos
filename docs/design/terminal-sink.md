@@ -10,6 +10,10 @@ messages already write to the channel directly and don't change.
 Status (2026-11-28): Reviewer's review of #319 passed, and its points are folded in (§4.1 reset
 and order, §7 tests). §8 is decided (the user, 2026-11-28): filter everything, Lua `print()` is
 filtered (`sos.term` later if needed), the command line refuses hidden code points.
+Phase 1 (the implementation) built: it found a fifth deliberate writer, the case fix of tab
+completion (§3). `line_add()` keeps a character only if the filter shows it as itself, which also
+covers invalid UTF-8 that the old continuation-byte check let through (overlong forms,
+surrogates).
 
 ## 1. The problem
 
@@ -86,6 +90,7 @@ Writers that put control bytes through `write_out()` on purpose (the full list, 
 | `fetch.c` `draw_progress()`, `clear_progress()` | `\r\x1b[K` | redraws the progress line in place |
 | `shell_core.c` tab completion (3 places) | `\a` | bell when completion can't go further |
 | `shell_core.c` `line_backspace()` | `\b \b` | erases the last character |
+| `shell_core.c` tab completion's case fix | `\b` (a run of them) | backs up to retype a name in the card's case (found in phase 1: a `write_out()` call the survey's grep didn't cover) |
 | `shell_core.c` `line_add()` | each typed byte | echo (§5) |
 
 ## 4. Changes

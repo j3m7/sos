@@ -98,7 +98,7 @@ static void write_text(shell_t *sh, const char *s, size_t len) {
 
 static void clear_progress(shell_t *sh, fetch_job_t *j) {
     if (j->drawn)
-        shell_write(sh, "\r\x1b[K", 4);
+        shell_term_ctl(sh, "\r\x1b[K");
     j->drawn = false;
 }
 
@@ -113,13 +113,14 @@ static void draw_progress(shell_t *sh, fetch_job_t *j) {
     j->drawn_us = now;
     const http_resp_t *p = http_response(j->req);
     unsigned rate = rate_kbs(j->received, now - j->body_us);
+    shell_term_ctl(sh, "\r\x1b[K");
     if (p->has_length && p->length)
-        shell_printf(sh, "\r\x1b[K%llu of %llu KB (%u%%), %u KB/s",
+        shell_printf(sh, "%llu of %llu KB (%u%%), %u KB/s",
                      (unsigned long long)(j->received / 1024),
                      (unsigned long long)(p->length / 1024),
                      (unsigned)(j->received * 100 / p->length), rate);
     else
-        shell_printf(sh, "\r\x1b[K%llu KB, %u KB/s", (unsigned long long)(j->received / 1024),
+        shell_printf(sh, "%llu KB, %u KB/s", (unsigned long long)(j->received / 1024),
                      rate);
     j->drawn = true;
 }

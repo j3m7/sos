@@ -65,6 +65,11 @@ Pipes: a command's output can go through grep, head, tail and wc on its way, eac
 more' says how. A '>' and a path at the end of a line write the command's output to that file
 instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 
+What reaches the terminal is text, whatever the command: controls, escape sequences, invalid UTF-8
+and invisible or bidi characters show as '.'. A pipe or a '>' file gets the exact bytes. The line
+you type takes only characters that show as themselves: invisible and bidi characters typed or
+pasted are left out.
+
 ## System
 
 | Command | Where | What it does |
