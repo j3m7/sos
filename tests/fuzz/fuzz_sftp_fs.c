@@ -237,6 +237,8 @@ static bool wolfssh_realpath(const char *in, char *out, size_t n) {
     return true;
 }
 
+#include "../shell_pipe_stub.h"
+
 // A path from the input: a length byte, then that many bytes (a NUL inside ends it earlier, as
 // on the wire), then as wolfSSH passes it on, in a buffer of exactly its size plus the NUL (so
 // reading past the end is ASan's to see). NULL where wolfSSH would refuse it; the caller frees

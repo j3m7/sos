@@ -432,8 +432,10 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
         UINT n = space < (int)sizeof(j->buf) ? (UINT)space : sizeof(j->buf);
         UINT br;
         FRESULT fr = f_read(&j->f, j->buf, n, &br);
-        if (fr != FR_OK)
-            shell_printf(sh, "\ncat: %s\n", files_error(fr));
+        if (fr != FR_OK) {
+            shell_eprintf(sh, "\ncat: %s\n", files_error(fr));
+            shell_job_failed(sh);
+        }
         if (fr != FR_OK || br == 0)
             finished = true;                        // error or end of file
         else
@@ -447,16 +449,20 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
 
 void files_cat(shell_t *sh, const char *who, const char *arg) {
     char path[PATH_LEN];
-    if (!resolve(sh, arg, path))
+    if (!resolve(sh, arg, path)) {
+        shell_job_failed(sh);
         return;
+    }
     cat_job_t *j = heap_alloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        shell_printf(sh, "%s: out of memory\n", who);
+        shell_eprintf(sh, "%s: out of memory\n", who);
+        shell_job_failed(sh);
         return;
     }
     FRESULT fr = f_open(&j->f, path, FA_READ);
     if (fr != FR_OK) {
-        shell_printf(sh, "%s: %s: %s\n", who, arg, files_error(fr));
+        shell_eprintf(sh, "%s: %s: %s\n", who, arg, files_error(fr));
+        shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
     }

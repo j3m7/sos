@@ -390,7 +390,7 @@ static void cmd_help(shell_t *sh) {
 #endif
 #if SOS_HAVE_HTTP
     shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
-    shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops)\n");
+    shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops); - for a pipe\n");
 #endif
     if (sh->io->admin) {
         shell_printf(sh, "setup             guided configuration\n");

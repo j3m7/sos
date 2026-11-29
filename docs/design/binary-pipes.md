@@ -1,9 +1,12 @@
 # Binary data through pipes: design note for #320
 
-Status (2026-11-29): agreed; nothing is built yet. Reviewer's reviews are folded in (tar's
-start-time sniff, bigjob's owner, draining past a file stage, `>` and the `.part` rules, the
-32 KB ring cap, phase 0). All of §9 is decided (the user, 2026-11-29), each as recommended;
-Lua reading pipes is #336. Phase 0 (§3's two fixes) is built. Issue: #320. Builds on
+Status (2026-11-29): agreed. Reviewer's reviews are folded in (tar's start-time sniff, bigjob's
+owner, draining past a file stage, `>` and the `.part` rules, the 32 KB ring cap, phase 0). All
+of §9 is decided (the user, 2026-11-29), each as recommended; Lua reading pipes is #336. Phase 0
+(§3's two fixes) is merged (#339); phase 1 (the plumbing, `sha*sum` of a pipe, `fetch -`) is
+built. Where phase 1 differs from the text below (the commands start from the last to the
+first, §2; messages under `| more` join the pager's text, §5), the code is the reference and
+those paragraphs say so. Issue: #320. Builds on
 [shell-pipes.md](shell-pipes.md) (#182: filters on the producer's call stack, one job per
 shell), [shell-quoting.md](shell-quoting.md) (#199: `>`, `>>`, words) and
 [terminal-sink.md](terminal-sink.md) (#267: the dot filter sits only at `term_out()`).
@@ -146,9 +149,11 @@ What B does *not* change:
 
 ### Starting a line, and the heap
 
-All commands of a line start when the line runs, left to right, each with its usual checks
-(paths, `-f`, the heap). If one refuses, the ones already started are cancelled silently and
-the line has done nothing.
+All commands of a line start when the line runs, each with its usual checks (paths, `-f`, the
+heap). Built in phase 1: they start from the last to the first, so a reader's checks (its
+options, its heap, its paths) run before the producer has done anything, and a producer that
+isn't a job (`dmesg`) writes into a ring whose reader is ready. If one refuses, the ones already
+started are cancelled silently and the line has done nothing.
 
 One exception: **`tar t`/`tar x` can't know at start whether a piped archive is gzipped.**
 With a file, tar reads the first 4 KB in the command itself (tar.c, after `f_open()`), sets
@@ -286,8 +291,9 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...);
 - The commands this work touches (`fetch`, `gzip`/`gunzip`/`zcat`, `tar`, `sha*sum`) move
   their messages to it in the phase that touches them. Other commands keep `shell_printf()` for
   now: their messages are text in text pipes, and moving them is mechanical and can follow.
-- While the pager owns the screen (`| more`), messages wait and are printed when it leaves,
-  as chat messages do (`shell_screen_held()`).
+- Under `| more`, messages join the pager's text where they happen (built in phase 1, in
+  place of holding them until the pager leaves): what a command says while it runs is read
+  with its output, as `2>&1` would show it on Unix, and nothing is drawn over the pager.
 - `tar t`'s listing and `sha256sum`'s `<hex>  <name>` lines are output, not messages, and stay
   on stdout so they can be piped and filtered.
 

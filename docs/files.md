@@ -70,9 +70,41 @@ sha256sum -c --ignore-missing SHA256SUMS
 - Names in a list are relative to the **list's** directory. Absolute names and names with `..`
   are refused (`unsafe path`): a list from a server can't make the board read outside its
   directory.
+- After a `|` they hash what the command before writes (`cat f.bin | sha256sum`,
+  `fetch <url> - | sha256sum`) and print `-` for the name. If that command fails or is stopped,
+  no hash is printed, only `sha256sum: -: input failed`. See [Pipes of bytes](#pipes-of-bytes).
 - A job like `cat`: one file at a time, 4 KB per step, Ctrl-C stops it. Hashing is wolfCrypt's,
   in software on core 0, except that `sha256sum` (and `fetch`'s SHA-256) uses the RP2350's
   SHA-256 block when no other shell is using it: the same result, faster.
+
+## Pipes of bytes
+
+A pipe carries bytes exactly, and some commands read one: `sha1sum`, `sha256sum` and
+`sha512sum` so far (design: [docs/design/binary-pipes.md](design/binary-pipes.md), #320).
+`fetch <url> -` sends a download down a pipe instead of saving it:
+
+```
+cat firmware.bin | sha256sum
+fetch https://example.org/x.bin - | sha256sum
+fetch https://example.org/x.bin - | tee /apps/x.bin | sha256sum
+```
+
+- Up to three commands in a line, each after a `|`, with filters (`grep`, `tee`, ...) between
+  them if wanted. A command that doesn't read a pipe is refused after a `|` (`ls: doesn't read
+  a pipe`); without a pipe in, a reader prints its usage (it never reads the keyboard).
+- Each command only gets as much as the next takes: `fetch -` reads from the network only what
+  the reader has room for, so a slow reader slows the server rather than filling memory.
+- Messages (errors, `fetch`'s redirects and summary) go to the terminal, never down the pipe or
+  into a `>` file. Under `| more` they appear in the pager's text. That holds for `cat`,
+  `fetch`, `gzip`/`gunzip`/`zcat`, `tar` and the checksum commands; other commands still print
+  their errors as output for now, so `ls nosuch | sha256sum` hashes the error text.
+- When a command fails or is stopped, the command after it is told (`sha256sum` then prints no
+  hash), the commands before it stop quietly, and a `tee` or `>` file of the line says
+  `<file>: incomplete, <n> bytes written`. When a reader ends before its writer (it has all it
+  wants) and a `tee` or `>` sits between them, the writer still runs to its end, so the file is
+  whole; `head` after a `tee` works the same way.
+- `fetch <url> - > <file>` writes in place, as any `>`: no `.part`, and an existing file is
+  replaced without `-f`. `fetch <url> <file>` keeps those rules.
 
 ## gzip files
 

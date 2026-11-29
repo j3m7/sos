@@ -152,6 +152,8 @@ static void setup(void) {
     card_add("/old", "hello");
 }
 
+#include "shell_pipe_stub.h"
+
 static int put(int fd, const char *s, unsigned int at) {
     const unsigned int ofst[2] = {at, 0};
     return sftp_fs_pwrite(fd, (const unsigned char *)s, (int)strlen(s), ofst);
