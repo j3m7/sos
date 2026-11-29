@@ -38,6 +38,7 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_WIFI] = "wifi",
     [HEAP_HEALTH] = "health",
     [HEAP_ZLIB] = "zlib",
+    [HEAP_SHELL] = "shell",
 };
 
 // The tags whose only users are a feature's own files (CMakeLists.txt, SOS_SOURCES_<NAME>).
@@ -52,6 +53,7 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_WIFI] = SOS_HAVE_NET,
     [HEAP_HEALTH] = true,
     [HEAP_ZLIB] = SOS_HAVE_ARCHIVE,
+    [HEAP_SHELL] = SOS_HAVE_SSH,
 };
 
 static void grew(heap_tag_t tag, size_t n) {

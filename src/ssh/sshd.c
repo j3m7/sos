@@ -21,9 +21,13 @@
 
 #include "chat/chat.h"
 #include "core/config.h"
+#include "core/heaptag.h"
 #include "core/log.h"
 #include "core/settings.h"
 #include "files/sdcard.h"
+#if SOS_HAVE_LUA
+#include "lua/lua_host.h"
+#endif
 
 #define SSH_KEY_TYPE        "ssh-ed25519"     // the host key's type
 
@@ -34,9 +38,11 @@
 _Static_assert(SOS_SSH_MAX_SESSIONS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
 
 static ssh_server_t *server;
-// One shell per session slot, restarted whenever the slot gets a new login.
-static shell_t session_shells[SOS_SSH_MAX_SESSIONS];
-static uint32_t session_shell_ids[SOS_SSH_MAX_SESSIONS];   // session_id each shell serves; 0 = none
+// The shell of each session slot, allocated (HEAP_SHELL) when the slot gets a new shell login and
+// freed when that session ends; NULL for a free slot, an SFTP session, or a login that got no
+// shell (out of memory). A shell is never moved while allocated: Lua and chat keep its address.
+static shell_t *slot_shell[SOS_SSH_MAX_SESSIONS];
+static uint32_t session_ids[SOS_SSH_MAX_SESSIONS];  // session_id each slot serves; 0 = none
 // Output each session's shell has produced in the current shell_poll() call. Once it reaches
 // SESSION_POLL_OUTPUT_BUDGET the shell gets no more input until the next main-loop pass, so a
 // burst of piped commands can't hold up the USB console and the other sessions for seconds.
@@ -239,9 +245,19 @@ static void session_register(shell_t *sh, ssh_session_t *ss) {
                 "chat: no room to register session %u", ss->index + 1);
 }
 
+// The slot's session has ended (or the slot was given to a new login): end its shell, if it has
+// one, and free it.
 static void session_end(unsigned i) {
-    shell_end(&session_shells[i]);          // cancel a running job (closes its files)
-    chat_unregister(&session_shells[i]);
+    shell_t *sh = slot_shell[i];
+    if (!sh)
+        return;                             // SFTP, or a login that got no shell
+    shell_end(sh);                          // cancel a running job (closes its files)
+    chat_unregister(sh);
+#if SOS_HAVE_LUA
+    lua_host_forget(sh);                    // a Lua prompt there ends; nothing points here after
+#endif
+    heap_release(HEAP_SHELL, sh);
+    slot_shell[i] = NULL;
 }
 
 static const shell_io_t session_io = {
@@ -254,13 +270,30 @@ static const shell_io_t session_io = {
     .write_space = session_write_space,
 };
 
+// A new shell login on slot i: allocate its shell and start it. If there is no memory for it,
+// say so and end the session.
+static void session_start(unsigned i, ssh_session_t *ss) {
+    shell_t *sh = heap_zalloc(HEAP_SHELL, sizeof(*sh));
+    if (!sh) {
+        static const char msg[] = "out of memory: no shell for this session\r\n";
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "sshd: out of memory for session %u's shell",
+                i + 1);
+        ssh_session_write(ss, msg, (int)sizeof(msg) - 1);
+        ssh_session_send_output(ss);
+        ssh_session_disconnect(ss);
+        return;
+    }
+    slot_shell[i] = sh;
+    shell_init(sh, &session_io, ss);
+    session_register(sh, ss);
+}
+
 void sshd_stop(void) {
     if (!server)
         return;
     for (unsigned i = 0; i < server->max_sessions; i++) {
-        if (session_shell_ids[i])
-            session_end(i);
-        session_shell_ids[i] = 0;
+        session_end(i);
+        session_ids[i] = 0;
     }
     ssh_server_destroy(server);         // closes the connections and the listener
     server = NULL;
@@ -276,29 +309,30 @@ void sshd_poll(void) {
     for (unsigned i = 0; i < server->max_sessions; i++) {
         ssh_session_t *ss = ssh_server_session(server, i);
         if (ss->cstate != CS_CONNECT) {
-            if (session_shell_ids[i])       // (harmless for an SFTP slot: no job, not registered)
-                session_end(i);
-            session_shell_ids[i] = 0;
+            session_end(i);
+            session_ids[i] = 0;
             continue;
         }
         if (ss->sftp) {                     // served by the SSH server itself (no shell)
-            if (session_shell_ids[i] != ss->session_id) {
-                session_shell_ids[i] = ss->session_id;
+            if (session_ids[i] != ss->session_id) {
+                session_end(i);             // the slot's earlier login, if it had a shell
+                session_ids[i] = ss->session_id;
                 sdcard_mount(NULL);         // SFTP works on the SD card
             }
             continue;
         }
-        if (session_shell_ids[i] != ss->session_id) {
-            if (session_shell_ids[i])
-                session_end(i);
-            session_shell_ids[i] = ss->session_id;
-            shell_init(&session_shells[i], &session_io, ss);
-            session_register(&session_shells[i], ss);
+        if (session_ids[i] != ss->session_id) {
+            session_end(i);
+            session_ids[i] = ss->session_id;
+            session_start(i, ss);
         }
+        shell_t *sh = slot_shell[i];
+        if (!sh)
+            continue;                       // no memory for its shell: being disconnected
         session_poll_output[i] = 0;
-        shell_poll(&session_shells[i]);
-        chat_deliver(&session_shells[i]);   // messages from the others, as far as they fit
-        ss->busy = shell_busy(&session_shells[i]);  // a client's EOF waits for running commands
+        shell_poll(sh);
+        chat_deliver(sh);                   // messages from the others, as far as they fit
+        ss->busy = shell_busy(sh);          // a client's EOF waits for running commands
         ssh_session_send_output(ss);        // everything the shell wrote, in as few packets as fit
     }
 }
@@ -342,7 +376,7 @@ void sshd_status(shell_t *sh) {
         }
         uint64_t secs = (time_us_64() - ss->accept_start_us) / 1000000;
         shell_printf(sh, "  %c %u  %-36s %-10s %-5s %llum%02llus\n",
-                     sh == &session_shells[i] ? '*' : ' ', i + 1, who,
+                     sh == slot_shell[i] ? '*' : ' ', i + 1, who,
                      ssh_server_connection_state_name(ss->cstate), ss->sftp ? "sftp" : "shell",
                      secs / 60, secs % 60);
     }

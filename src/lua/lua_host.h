@@ -26,4 +26,9 @@ uint32_t lua_host_job_seconds(void);
 // A script (or the prompt) is running or ending.
 bool lua_host_running(void);
 
+// `sh` is about to be freed (an SSH session's shell, after shell_end()): forget it if it started
+// the running script, and end the Lua prompt there, as lua_host_poll() would on its next pass.
+// shell_end() has already cancelled a script running as its job.
+void lua_host_forget(shell_t *sh);
+
 #endif
