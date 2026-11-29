@@ -167,8 +167,9 @@ DESCRIPTION
     as it is and not loaded: the board starts unconfigured, a save goes to the
     other slot (or is refused if both hold one), and only 'config reset'
     erases it. A stored setting that is out of range loads as its default and
-    the rest as stored (the boot log says so). Firmware from before this
-    scheme can't read the new records.
+    the rest as stored (the boot log says so). Records from firmware older
+    than the current field format aren't read: the board starts unconfigured.
+    Firmware from before this scheme can't read the new records.
 
     'config reset' erases everything, after you type 'yes': no Wi-Fi network,
     no trusted keys (so no SSH), no console password, hostname 'sos'. It also

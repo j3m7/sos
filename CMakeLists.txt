@@ -258,7 +258,6 @@ set(SOS_SOURCES
     src/main.c
     src/core/log.c
     src/core/config.c
-    src/core/config_legacy.c
     src/core/config_tlv.c
     src/core/settings.c
     src/core/keysector.c

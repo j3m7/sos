@@ -9,8 +9,8 @@
 
 // --- format 3 (docs/design/config-format.md §3) -------------------------------------------------
 //
-// A stored record: this header, then the payload. The payload is the configuration as
-// sos_config_t holds it (schema 10), plain or sealed (nonce, ciphertext, tag), with the header
+// A stored record: this header, then the payload. The payload is the configuration's fields
+// (config_tlv.c), plain or sealed (nonce, ciphertext, tag), with the header
 // up to the CRC as the associated data: a sealed payload can't be moved under another header
 // (an older sequence number, another schema), and in a sealed record the writer and the time
 // are as authenticated as the rest. In a plain record they are as good as the CRC: they catch
@@ -35,19 +35,14 @@ typedef struct {
 _Static_assert(HEADER_LEN == 36 && HEADER_AAD == 32, "the header's layout is part of the format");
 _Static_assert(offsetof(record_header_t, format) == CONFIG_FORMAT_OFFSET,
                "every format keeps its number at the same place");
-_Static_assert(HEADER_LEN + CONFIG_RAW_LENGTH + SEALER_OVERHEAD <= CONFIG_SLOT_SIZE,
-               "a schema 10 record fits in one slot");
-// A schema 11 record fits too: tests/test_config.c checks config_tlv_worst_case() against
-// PAYLOAD_MAX, and config_save() refuses one that wouldn't.
+// A record fits in one slot: CONFIG_TLV_WORST_CASE (checked below, and against
+// config_tlv_worst_case() by tests/test_config.c); config_save() refuses one that wouldn't.
 #define PAYLOAD_MAX (CONFIG_SLOT_SIZE - HEADER_LEN - SEALER_OVERHEAD)
 _Static_assert(CONFIG_TLV_WORST_CASE <= PAYLOAD_MAX, "the longest schema 11 payload fits, sealed");
 
-// The first schema written as format 3, and the payload a schema has (0: none in format 3).
-#define SCHEMA_FIRST_F3 10
-_Static_assert(CONFIG_SCHEMA_LEGACY == SCHEMA_FIRST_F3, "format 3 starts where legacy stops");
-static size_t schema_payload(unsigned schema) {
-    return schema == 10 ? CONFIG_RAW_LENGTH : 0;
-}
+// The first schema this firmware reads: 11, the first field payload. Schema 10 (stage 1's raw
+// struct) is no longer read since stage 5 of #351: such a record is a bad header.
+#define SCHEMA_FIRST_F3 11
 
 // Erased or blanked: these first bytes all 0xff, or all zero (what blank_slot writes; the same
 // 16 bytes as before format 3, so slots blanked by older firmware still read as empty).
@@ -61,9 +56,6 @@ static bool migrate(sos_config_t *c, unsigned from) {
     (void)c;
     for (unsigned s = from; s < CONFIG_SCHEMA; s++) {
         switch (s) {
-        case 10:
-            // 10 -> 11: the payload became fields; what each one means didn't change.
-            break;
         case 11:
             // 11 -> 12: the SSH user name (tag 4) is retired; nothing reads it. Its value was
             // already left out at decoding.
@@ -111,84 +103,11 @@ void config_strip_plain(sos_config_t *c) {
     memset(c->console_verifier, 0, sizeof(c->console_verifier));
 }
 
-void config_raw_strip_plain(config_raw_t *r) {
-    memset(r->owner_secret, 0, sizeof(r->owner_secret));
-    r->console_iterations = 0;
-    memset(r->console_salt, 0, sizeof(r->console_salt));
-    memset(r->console_verifier, 0, sizeof(r->console_verifier));
-}
-
-void config_raw_strip_sealed(config_raw_t *r) {
-    memset(r->console_password, 0, sizeof(r->console_password));
-}
-
-// True if a raw record of `length` bytes contains all of `field`.
-#define HAS_FIELD(length, field) \
-    ((length) >= offsetof(config_raw_t, field) + sizeof(((config_raw_t *)0)->field))
-
 static bool terminated(const char *s, size_t size) {
     return memchr(s, '\0', size) != NULL;
 }
 
-// Are the first `length` bytes of a raw configuration within bounds? (config_priv.h)
-bool config_raw_valid(const config_raw_t *c, size_t length) {
-    // Later fields: only check those the record contains (the rest load as 0).
-    if (HAS_FIELD(length, ntp_sync_hours) && c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX)
-        return false;
-    if (HAS_FIELD(length, ntp_server) &&
-        (!terminated(c->ntp_server, sizeof(c->ntp_server)) ||
-         (c->ntp_server[0] && config_check_ntp_server(c->ntp_server))))
-        return false;
-    if (HAS_FIELD(length, wifi_powersave) && c->wifi_powersave > 1)
-        return false;
-    if (HAS_FIELD(length, log_rotate_days) && (c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX ||
-                                               c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX))
-        return false;
-    if (HAS_FIELD(length, tz_rule) && (!terminated(c->tz_name, sizeof(c->tz_name)) ||
-                                       !terminated(c->tz_rule, sizeof(c->tz_rule))))
-        return false;
-    if (HAS_FIELD(length, wifi_country) &&
-        (!terminated(c->wifi_country, sizeof(c->wifi_country)) ||
-         config_check_country(c->wifi_country)))
-        return false;
-    if (HAS_FIELD(length, console_iterations) && c->console_iterations != 0 &&
-        (c->console_iterations < CONFIG_CONSOLE_ITERATIONS_MIN ||
-         c->console_iterations > CONFIG_CONSOLE_ITERATIONS_MAX))
-        return false;
-    if (HAS_FIELD(length, console_password) &&
-        (!terminated(c->console_password, sizeof(c->console_password)) ||
-         (c->console_password[0] && config_check_console_password(c->console_password))))
-        return false;
-    if (HAS_FIELD(length, wifi_extra)) {
-        // Used entries first, none without a first network, each one valid.
-        bool used = c->wifi_ssid[0] != 0;
-        for (unsigned i = 0; i < CONFIG_WIFI_EXTRA; i++) {
-            const config_wifi_net_t *n = &c->wifi_extra[i];
-            if (!terminated(n->ssid, sizeof(n->ssid)) ||
-                !terminated(n->password, sizeof(n->password)))
-                return false;
-            if (!n->ssid[0]) {
-                used = false;
-                if (n->password[0])
-                    return false;
-            } else if (!used || config_check_ssid(n->ssid) || config_check_password(n->password)) {
-                return false;
-            }
-        }
-    }
-    if (!terminated(c->wifi_ssid, sizeof(c->wifi_ssid)) ||
-        !terminated(c->wifi_password, sizeof(c->wifi_password)) ||
-        !terminated(c->hostname, sizeof(c->hostname)) ||
-        !terminated(c->ssh_user, sizeof(c->ssh_user)) || c->key_count > CONFIG_MAX_KEYS)
-        return false;
-    for (unsigned i = 0; i < c->key_count; i++)
-        if (c->keys[i].len == 0 || c->keys[i].len > CONFIG_KEY_BLOB_MAX ||
-            !terminated(c->keys[i].comment, sizeof(c->keys[i].comment)))
-            return false;
-    return true;
-}
-
-// Is a configuration within bounds? The raw checks on today's struct (config_priv.h).
+// Is a configuration within bounds? (config_priv.h)
 bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
         c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX ||
@@ -209,7 +128,7 @@ bool config_contents_valid(const sos_config_t *c) {
         return false;
     // Used networks first, each one valid after the first (the first is checked only for its
     // terminators: it may predate the checks); no password without an SSID, the first network
-    // included (loading clears a stray first password: config_from_raw, repair_values).
+    // included (loading clears a stray first password: repair_values).
     bool used = true;
     for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
         const config_wifi_net_t *n = &c->wifi[i];
@@ -231,37 +150,6 @@ bool config_contents_valid(const sos_config_t *c) {
     return true;
 }
 
-void config_from_raw(const config_raw_t *r, sos_config_t *out) {
-    memset(out, 0, sizeof(*out));
-    memcpy(out->wifi[0].ssid, r->wifi_ssid, sizeof(out->wifi[0].ssid));
-    memcpy(out->wifi[0].password, r->wifi_password, sizeof(out->wifi[0].password));
-    memcpy(&out->wifi[1], r->wifi_extra, sizeof(r->wifi_extra));
-    // A first password without a first network: nothing uses it, and config_save() refuses it
-    // (Reviewer, #370), so it isn't carried over.
-    if (!out->wifi[0].ssid[0])
-        memset(out->wifi[0].password, 0, sizeof(out->wifi[0].password));
-    memcpy(out->hostname, r->hostname, sizeof(out->hostname));
-    // r->ssh_user: retired (schema 12), not carried over.
-    out->key_count = r->key_count;
-    memcpy(out->keys, r->keys, sizeof(out->keys));
-    out->ntp_sync_hours = r->ntp_sync_hours;
-    memcpy(out->ntp_server, r->ntp_server, sizeof(out->ntp_server));
-    memcpy(out->certs_hash, r->certs_hash, sizeof(out->certs_hash));
-    out->wifi_powersave = r->wifi_powersave;
-    out->rtc_offset = r->rtc_offset;
-    memcpy(out->wifi_country, r->wifi_country, sizeof(out->wifi_country));
-    memcpy(out->owner_secret, r->owner_secret, sizeof(out->owner_secret));
-    out->console_iterations = r->console_iterations;
-    memcpy(out->console_salt, r->console_salt, sizeof(out->console_salt));
-    memcpy(out->console_verifier, r->console_verifier, sizeof(out->console_verifier));
-    memcpy(out->console_password, r->console_password, sizeof(out->console_password));
-    out->glitch_detector = r->glitch_detector;
-    out->temp_offset = r->temp_offset;
-    out->log_rotate_days = r->log_rotate_days;
-    out->log_rotate_minute = r->log_rotate_minute;
-    memcpy(out->tz_name, r->tz_name, sizeof(out->tz_name));
-    memcpy(out->tz_rule, r->tz_rule, sizeof(out->tz_rule));
-}
 
 
 // --- records ------------------------------------------------------------------------------------
@@ -277,17 +165,15 @@ static union {
 } scratch;
 
 // A slot's worth of bytes: where config_save() builds the record it writes, and where
-// slot_inspect() opens a sealed payload (a schema 11 one to decode it, a newer firmware's to
-// know that it opens). Same rules as the scratch: never both at once, wiped.
-// It also holds a raw record (legacy, schema 10) while it is checked and converted.
+// slot_inspect() opens a sealed payload (a field one to decode it, a newer firmware's to know
+// that it opens). Same rules as the scratch: never both at once, wiped.
 static union {
     uint8_t bytes[CONFIG_SLOT_SIZE];
-    config_raw_t raw;
 } io;
 
-// Values out of their bounds in a decoded schema 11 configuration: each field goes back to its
-// default (design D6), and CONFIG_REPAIRED_FIELDS says so. The checks are the ones
-// config_contents_valid() makes on the raw schemas, where any of them fails the whole record.
+// Values out of their bounds in a decoded configuration: each field goes back to its default
+// (design D6), and CONFIG_REPAIRED_FIELDS says so. The checks are the ones config_contents_valid()
+// makes before a save, where any of them refuses the save.
 // (hostname: repair_fields() at load, with its own bit.)
 static unsigned repair_values(sos_config_t *c) {
     unsigned r = 0;
@@ -434,32 +320,6 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
     if (h.flags & ~FLAG_SEALED)
         return CONFIG_SLOT_BAD_HEADER;
 
-    if (h.schema == 10) {
-        // Stage 1's payload: the raw struct, checked as a whole.
-        size_t length = schema_payload(h.schema);
-        if (h.payload_len != length + (sealed ? SEALER_OVERHEAD : 0))
-            return CONFIG_SLOT_BAD_HEADER;
-        config_raw_t *raw = &io.raw;
-        memset(raw, 0, sizeof(*raw));
-        if (!sealed) {
-            memcpy(raw, record + HEADER_LEN, length);
-            config_raw_strip_plain(raw);
-        } else if (!store->sealer->open(store->sealer->ctx, record, HEADER_AAD,
-                                        record + HEADER_LEN, h.payload_len, (uint8_t *)raw)) {
-            config_wipe(&io, sizeof(io));
-            return CONFIG_SLOT_UNOPENED;
-        } else {
-            config_raw_strip_sealed(raw);
-        }
-        bool ok = config_raw_valid(raw, length);
-        if (ok)
-            config_from_raw(raw, tmp);
-        config_wipe(&io, sizeof(io));
-        if (!ok)
-            return CONFIG_SLOT_INVALID;
-        return sealed ? CONFIG_SLOT_SEALED : CONFIG_SLOT_PLAIN;
-    }
-
     // Schema 11 and later (a newer one whose min_schema this firmware meets): fields.
     const uint8_t *payload = record + HEADER_LEN;
     size_t len = h.payload_len;
@@ -531,12 +391,17 @@ static config_slot_kind_t slot_inspect(const config_store_t *store, unsigned slo
     config_slot_kind_t kind;
     unsigned from;
     if (format == CONFIG_FORMAT_LEGACY_PLAIN || format == CONFIG_FORMAT_LEGACY_SEALED) {
-        kind = config_legacy_inspect(store, record, info, &io.raw);
-        if (kind == CONFIG_SLOT_PLAIN || kind == CONFIG_SLOT_SEALED)
-            config_from_raw(&io.raw, tmp);
-        config_wipe(&io, sizeof(io));
-        from = CONFIG_SCHEMA_LEGACY;
-    } else if (format == CONFIG_FORMAT_3) {
+        // Firmware before format 3: no longer read (stage 5 of #351). Its header's length,
+        // sequence number and kind are reported (state-dump; the scrub erases a plain one),
+        // nothing of the payload is looked at.
+        uint16_t length;
+        memcpy(&length, record + 6, sizeof(length));
+        memcpy(&info->seq, record + 8, sizeof(info->seq));
+        info->length = length;
+        info->sealed = format == CONFIG_FORMAT_LEGACY_SEALED;
+        return info->kind = CONFIG_SLOT_BAD_HEADER;
+    }
+    if (format == CONFIG_FORMAT_3) {
         kind = f3_inspect(store, record, info, tmp, &r);
         from = info->schema;
     } else {
@@ -656,7 +521,7 @@ bool config_needs_upgrade(const config_store_t *store) {
     if (s.newest < 0)
         return false;
     const config_slot_info_t *in_use = &s.info[s.newest];
-    if (in_use->format == CONFIG_FORMAT_3 && in_use->schema >= CONFIG_SCHEMA)
+    if (in_use->schema >= CONFIG_SCHEMA)
         return false;
     // The save would go in place (config_save): the other slot holds a record from newer
     // firmware. Then the record in use is the only copy older images can read, and an

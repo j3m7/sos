@@ -73,8 +73,7 @@ typedef struct {
 } config_wifi_net_t;
 
 // The configuration as the firmware uses it. Since schema 11 nothing stores this struct as it
-// is (records hold its fields, config_tlv.c), so fields may be added, moved or changed here;
-// the raw layouts older records have are frozen in config_priv.h (config_raw_t).
+// is (records hold its fields, config_tlv.c), so fields may be added, moved or changed here.
 typedef struct {
     // The saved Wi-Fi networks, in the order they are preferred: wifi[0] is the first (empty
     // SSID = no network configured). Used entries come first. Edit them with the
@@ -162,14 +161,14 @@ static inline unsigned config_glitch_mode(unsigned stored) {
 // (docs/design/config-format.md §3, §4.1). Records are written as format 3 with this schema;
 // older schemas load through the migration chain in config.c. A newer one loads if its
 // min_schema is at most this (its unknown fields carried, see carry[]), else it is kept and not
-// loaded (CONFIG_SLOT_NEWER). Legacy records (format 1/2, from firmware before format 3) load
-// as schema 10. Schema 10: the payload is the raw struct (config_raw_t); 11: tag-length-value;
-// 12: the same fields without the retired SSH user name (tag 4), which no reader needs (#351
-// stage 3). A schema 11 reader can still use a schema 12 record: min_schema stays 11.
+// loaded (CONFIG_SLOT_NEWER). Schema 11: tag-length-value; 12: the same fields without the
+// retired SSH user name (tag 4), which no reader needs (#351 stage 3). A schema 11 reader can
+// still use a schema 12 record: min_schema stays 11. Records from before the field payload
+// (formats 1/2, and format 3 schema 10) are not read since stage 5 of #351: bad headers.
 #ifndef SOS_TEST_CONFIG_SCHEMA_BUMP
 #define CONFIG_SCHEMA 12
 // The oldest schema a reader must understand to use what this firmware writes: 11, the first
-// tag-length-value payload (schema 10 readers took the raw struct and can't read it).
+// tag-length-value payload (schema 10 firmware took the raw struct and can't read it).
 #define CONFIG_SCHEMA_MIN_WRITE 11
 #else
 // TEST BUILDS ONLY (-DSOS_TEST_CONFIG_SCHEMA_BUMP=ON, refused without SOS_TEST_COMMANDS and in
@@ -230,12 +229,12 @@ typedef enum {
 typedef struct {
     config_slot_kind_t kind;
     // From the header, meaningful from BAD_HEADER on:
-    uint16_t format;            // 1 legacy plain, 2 legacy sealed, 3
+    uint16_t format;            // 3; 1 or 2 for a legacy header (not read: BAD_HEADER)
     bool sealed;                // the header says sealed
-    // The header's length: legacy, the configuration's bytes; format 3, the bytes stored after
-    // the header (sealed: with the nonce and tag).
+    // The header's length: format 3, the bytes stored after the header (sealed: with the nonce
+    // and tag); legacy, the configuration's bytes.
     uint16_t length;
-    uint16_t schema;            // format 3: the header's; legacy: the release's length, 1..10
+    uint16_t schema;            // format 3 only (else 0)
     uint16_t min_schema;        // format 3 only (else 0)
     char writer[CONFIG_WRITER_LEN + 1];     // format 3 only (else empty); NUL-terminated
     uint32_t saved_at;          // format 3 only: UTC seconds, 0 = clock not set
@@ -255,8 +254,8 @@ const char *config_slot_kind_name(config_slot_kind_t kind);
 // gets that slot's info (the first such slot).
 bool config_newer_present(const config_store_t *store, config_slot_info_t *out);
 
-// True if the record config_load() takes was written in an older format or schema (a legacy
-// record, or format 3 below CONFIG_SCHEMA) and saving it again would go to the other slot:
+// True if the record config_load() takes was written with an older schema (below CONFIG_SCHEMA)
+// and saving it again would go to the other slot:
 // settings_init() then saves it again at once, so it is stored as this firmware writes and the
 // old record stays beside it (design D3, §3.4). False when the other slot holds a record from
 // newer firmware: that save would replace the old record in place, its only copy older images

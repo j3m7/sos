@@ -578,9 +578,10 @@ TEST(hostkey_decisions) {
 
 // --- golden sealed records (tests/data/config, tools/make-config-fixtures.py) -----------------------
 
-// Every sealed record a release could have written (sealed under start()'s key by OpenSSL, not
-// by seal.c) opens and loads field by field (docs/design/config-format.md §3.5).
-TEST(golden_sealed_records_load) {
+// Every sealed record firmware before format 3 could have written: no longer read since stage
+// 5 of #351, so not opened at all: a bad header (format 2, its length and sequence number
+// reported), nothing loads, and it isn't "a sealed record that doesn't open" either.
+TEST(golden_sealed_legacy_records_refused) {
     start();
     const config_store_t store = { s_read, s_write, NULL, &sealer, true, NULL, NULL };
     for (unsigned i = 0; i < FIXTURE_COUNT; i++) {
@@ -588,29 +589,31 @@ TEST(golden_sealed_records_load) {
         CHECK(fixture_load(i, true, slots[0]));
         config_slot_info_t info;
         config_slot_info(&store, 0, &info);
-        CHECK_EQ(info.kind, CONFIG_SLOT_SEALED);
+        CHECK_EQ(info.kind, CONFIG_SLOT_BAD_HEADER);
         CHECK_EQ(info.format, 2);
+        CHECK(info.sealed);
         CHECK_EQ(info.length, fixture_lengths[i]);
         CHECK_EQ(info.seq, i + 1);
         sos_config_t c;
-        uint32_t seq = 0;
-        CHECK(config_load(&store, &c, &seq));
-        CHECK_EQ(seq, i + 1);
-        fixture_check_config(&c, fixture_lengths[i], true);
-        // Nothing of the configuration is readable in flash.
-        CHECK(!flash_contains("correct horse"));
-        CHECK(!flash_contains("fixture-net"));
+        CHECK(!config_load(&store, &c, NULL));
+        CHECK(!config_sealed_unopened(&store));
     }
 }
 
-// Format 3 sealed fixtures: stage 1's schema 10 and stage 2's schema 11 open and load; the
-// schema 11 plaintext is exactly what this encoder writes; schema 13 (min 11) carries the newer
-// firmware's plain and secret fields, not the provisioning one.
+// Format 3 sealed fixtures: stage 1's schema 10 is no longer read (stage 5: a bad header);
+// stage 2's schema 11 opens and loads, and its plaintext is exactly what this encoder writes
+// (less tag 4); schema 13 (min 11) carries the newer firmware's plain and secret fields, not
+// the provisioning one.
 TEST(golden_f3_sealed_records) {
     start();
     const config_store_t store = { s_read, s_write, NULL, &sealer, true, NULL, NULL };
-    static const char *const names[] = { "f3-s10-sealed.bin", "f3-s11-sealed.bin" };
-    for (unsigned i = 0; i < 2; i++) {
+    memset(slots, 0xff, sizeof(slots));
+    CHECK(fixture_load_f3("f3-s10-sealed.bin", slots[0]) > 36);
+    config_slot_info_t s10;
+    config_slot_info(&store, 0, &s10);
+    CHECK_EQ(s10.kind, CONFIG_SLOT_BAD_HEADER);
+    static const char *const names[] = { NULL, "f3-s11-sealed.bin" };
+    for (unsigned i = 1; i < 2; i++) {
         memset(slots, 0xff, sizeof(slots));
         CHECK(fixture_load_f3(names[i], slots[0]) > 36);
         config_slot_info_t info;
@@ -653,25 +656,6 @@ TEST(golden_f3_sealed_records) {
     CHECK(setting && secret && !provision);
 }
 
-// Under any other key, or with no sealer, none of them opens, and nothing loads.
-TEST(golden_sealed_records_under_another_key) {
-    start();
-    ctx.key[0] ^= 1;
-    const config_store_t store = { s_read, s_write, NULL, &sealer, false, NULL, NULL };
-    const config_store_t no_sealer = { s_read, s_write, NULL, NULL, false, NULL, NULL };
-    for (unsigned i = 0; i < FIXTURE_COUNT; i++) {
-        memset(slots, 0xff, sizeof(slots));
-        CHECK(fixture_load(i, true, slots[0]));
-        config_slot_info_t info;
-        config_slot_info(&store, 0, &info);
-        CHECK_EQ(info.kind, CONFIG_SLOT_UNOPENED);
-        config_slot_info(&no_sealer, 0, &info);
-        CHECK_EQ(info.kind, CONFIG_SLOT_UNOPENED);
-        sos_config_t c;
-        CHECK(!config_load(&store, &c, NULL));
-        CHECK(config_sealed_unopened(&store));
-    }
-}
 
 TEST_MAIN(
     RUN(blob_layout_matches_openssl);
@@ -682,8 +666,7 @@ TEST_MAIN(
     RUN(another_key_fails_to_open);
     RUN(no_key_or_no_random_numbers);
     RUN(configuration_sealed_with_aes_gcm);
-    RUN(golden_sealed_records_load);
-    RUN(golden_sealed_records_under_another_key);
+    RUN(golden_sealed_legacy_records_refused);
     RUN(golden_f3_sealed_records);
     RUN(hostkey_old_plain_record_is_read);
     RUN(hostkey_sealed_round_trip_and_layout);
