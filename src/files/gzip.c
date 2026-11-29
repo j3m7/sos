@@ -47,13 +47,15 @@
 
 typedef struct {
     const char *cmd;                // "gunzip", "zcat" or "gzip": messages, and the bigjob slot
-    bool zcat, gzip, keep, force;
+    bool to_out;                    // the output is the command's (zcat, -c, a pipe): no file
+    bool gzip, keep, force;
     int level;                      // gzip: 1 to 9
     char **names;                   // the file arguments as typed (copies), names[n] NULL
     int n, next;                    // how many; the next to start
 
     // The file being decoded (open).
     bool open;
+    bool from_pipe;                 // the input is the pipe (shell_read_in()), not a file
     const char *arg;                // as typed, for messages
     FIL in, out;
     char out_path[PATH_LEN], part_path[PATH_LEN], in_path[PATH_LEN];
@@ -74,9 +76,10 @@ typedef struct {
 
 // Close the file being decoded. Without `keep_output`, delete the .part.
 static FRESULT close_file(gzjob_t *j, bool keep_output) {
-    f_close(&j->in);
+    if (!j->from_pipe)
+        f_close(&j->in);
     FRESULT fr = FR_OK;
-    if (!j->zcat) {
+    if (!j->to_out) {
         fr = f_close(&j->out);
         if (!keep_output || fr != FR_OK)
             f_unlink(j->part_path);
@@ -91,7 +94,11 @@ static FRESULT close_file(gzjob_t *j, bool keep_output) {
 
 static void file_failed(shell_t *sh, gzjob_t *j, const char *why) {
     close_file(j, false);
-    shell_printf(sh, "%s%s: %s: %s\n", j->zcat ? "\n" : "", j->cmd, j->arg, why);
+    // On the terminal, after output that may not end its line.
+    bool nl = j->to_out && !shell_output_piped(sh);
+    shell_eprintf(sh, "%s%s: %s: %s\n", nl ? "\n" : "", j->cmd, j->arg, why);
+    if (j->to_out)
+        shell_job_failed(sh);               // what went down the pipe is incomplete
 }
 
 // The input ended cleanly: gunzip and gzip rename the .part into place and delete the input.
@@ -100,10 +107,10 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     uint64_t in_bytes = j->gzip ? j->gzw.in_total : j->gz.in_total;
     uint64_t out_bytes = j->gzip ? j->gzw.out_total : j->gz.out_total;
     FRESULT fr = close_file(j, true);
-    if (j->zcat)
+    if (j->to_out)
         return;
     if (fr != FR_OK) {
-        shell_printf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error((int)fr));
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error((int)fr));
         return;
     }
     const char *why;
@@ -112,24 +119,24 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
             f_unlink(j->part_path);
-        shell_printf(sh, "%s: %s: %s\n", j->cmd, j->out_path, why);
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->out_path, why);
         return;                             // the input is kept
     }
     if (zeros)
-        shell_printf(sh, "gunzip: %s: ignoring trailing zeros\n", j->arg);
+        shell_eprintf(sh, "gunzip: %s: ignoring trailing zeros\n", j->arg);
     if (!j->keep && (fr = f_unlink(j->in_path)) != FR_OK)
-        shell_printf(sh, "%s: %s: not deleted: %s\n", j->cmd, j->arg, files_error((int)fr));
+        shell_eprintf(sh, "%s: %s: not deleted: %s\n", j->cmd, j->arg, files_error((int)fr));
     uint64_t us = time_us_64() - j->t0;
     unsigned long long ms = (unsigned long long)(us / 1000);
     if (j->gzip) {                          // speed: of the input, as for gunzip's output
-        shell_printf(sh, "%s: %llu bytes from %llu (%llu%%) in %llu ms (%llu KB/s)\n",
+        shell_eprintf(sh, "%s: %llu bytes from %llu (%llu%%) in %llu ms (%llu KB/s)\n",
                      path_basename(j->out_path), (unsigned long long)out_bytes,
                      (unsigned long long)in_bytes,
                      (unsigned long long)(in_bytes ? out_bytes * 100 / in_bytes : 100), ms,
                      (unsigned long long)(us ? in_bytes * 1000000 / 1024 / us : 0));
         return;
     }
-    shell_printf(sh, "%s: %llu bytes in %llu ms (%llu KB/s)\n", path_basename(j->out_path),
+    shell_eprintf(sh, "%s: %llu bytes in %llu ms (%llu KB/s)\n", path_basename(j->out_path),
                  (unsigned long long)out_bytes, ms,
                  (unsigned long long)(us ? out_bytes * 1000000 / 1024 / us : 0));
 }
@@ -138,7 +145,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
 static bool may_write(shell_t *sh, const gzjob_t *j, const char *path) {
     if (files_write_allowed(sh, path))
         return true;
-    shell_printf(sh, "%s: %s: not allowed to change this path\n", j->cmd, path);
+    shell_eprintf(sh, "%s: %s: not allowed to change this path\n", j->cmd, path);
     return false;
 }
 
@@ -148,23 +155,23 @@ static bool output_names(shell_t *sh, gzjob_t *j) {
     if (j->gzip) {
         FILINFO fi;
         if (f_stat(j->in_path, &fi) == FR_OK && (fi.fattrib & AM_DIR)) {
-            shell_printf(sh, "gzip: %s: is a directory\n", j->arg);
+            shell_eprintf(sh, "gzip: %s: is a directory\n", j->arg);
             return false;
         }
         if (gzw_has_gz_suffix(j->in_path)) {
-            shell_printf(sh, "gzip: %s: already has a .gz suffix\n", j->arg);
+            shell_eprintf(sh, "gzip: %s: already has a .gz suffix\n", j->arg);
             return false;
         }
         if (!gzw_output_name(j->in_path, j->out_path, sizeof(j->out_path))) {
-            shell_printf(sh, "gzip: %s: path too long\n", j->arg);
+            shell_eprintf(sh, "gzip: %s: path too long\n", j->arg);
             return false;
         }
     } else if (!gz_output_name(j->in_path, j->out_path, sizeof(j->out_path))) {
-        shell_printf(sh, "gunzip: %s: unknown suffix (.gz or .tgz)\n", j->arg);
+        shell_eprintf(sh, "gunzip: %s: unknown suffix (.gz or .tgz)\n", j->arg);
         return false;
     }
     if (strlen(j->out_path) + strlen(PART) >= sizeof(j->part_path)) {
-        shell_printf(sh, "%s: %s: path too long\n", j->cmd, j->arg);
+        shell_eprintf(sh, "%s: %s: path too long\n", j->cmd, j->arg);
         return false;
     }
     strcpy(j->part_path, j->out_path);
@@ -172,44 +179,8 @@ static bool output_names(shell_t *sh, gzjob_t *j) {
     return true;
 }
 
-// Open the next file and its output. False after saying why (the job goes on to the next).
-static bool start_file(shell_t *sh, gzjob_t *j) {
-    j->arg = j->names[j->next++];
-    if (!path_resolve(sh->cwd, j->arg, j->in_path, sizeof(j->in_path))) {
-        shell_printf(sh, "%s: %s: path too long\n", j->cmd, j->arg);
-        return false;
-    }
-    if (!sdcard_mount(sh))
-        return false;
-    if (!j->zcat) {
-        if (!output_names(sh, j))
-            return false;
-        if (!may_write(sh, j, j->out_path) || !may_write(sh, j, j->part_path) ||
-            (!j->keep && !may_write(sh, j, j->in_path)))
-            return false;
-        FILINFO fi;                         // checked again at the end (files_install_part())
-        bool exists = f_stat(j->out_path, &fi) == FR_OK;
-        if (exists && (fi.fattrib & AM_DIR)) {
-            shell_printf(sh, "%s: %s: is a directory\n", j->cmd, path_basename(j->out_path));
-            return false;
-        }
-        if (exists && !j->force) {
-            shell_printf(sh, "%s: %s: already exists (-f replaces it)\n", j->cmd,
-                         path_basename(j->out_path));
-            return false;
-        }
-    }
-    FRESULT fr = f_open(&j->in, j->in_path, FA_READ);
-    if (fr != FR_OK) {
-        shell_printf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error((int)fr));
-        return false;
-    }
-    if (!j->zcat && (fr = f_open(&j->out, j->part_path, FA_WRITE | FA_CREATE_ALWAYS)) != FR_OK) {
-        shell_printf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
-                     files_error((int)fr));
-        f_close(&j->in);
-        return false;
-    }
+// Ready the decoder or encoder for the file just opened (or the pipe).
+static bool start_coder(shell_t *sh, gzjob_t *j) {
     if (j->gzip ? !gzw_init(&j->gzw, j->level) : !gz_init(&j->gz)) {
         j->open = true;
         file_failed(sh, j, j->gzip ? j->gzw.error : j->gz.error);
@@ -223,13 +194,58 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     return true;
 }
 
-// Write what is decoded or encoded. gunzip, gzip: all of it to the .part. zcat: what the
-// terminal takes now (half its space: "\n" becomes "\r\n"). False after an error (the file is
-// closed then).
+// Open the next file and its output. False after saying why (the job goes on to the next).
+static bool start_file(shell_t *sh, gzjob_t *j) {
+    j->arg = j->names[j->next++];
+    if (j->from_pipe)                       // "-": what is piped in, to the output
+        return start_coder(sh, j);
+    if (!path_resolve(sh->cwd, j->arg, j->in_path, sizeof(j->in_path))) {
+        shell_eprintf(sh, "%s: %s: path too long\n", j->cmd, j->arg);
+        return false;
+    }
+    if (!sdcard_mount(sh))
+        return false;
+    if (!j->to_out) {
+        if (!output_names(sh, j))
+            return false;
+        if (!may_write(sh, j, j->out_path) || !may_write(sh, j, j->part_path) ||
+            (!j->keep && !may_write(sh, j, j->in_path)))
+            return false;
+        FILINFO fi;                         // checked again at the end (files_install_part())
+        bool exists = f_stat(j->out_path, &fi) == FR_OK;
+        if (exists && (fi.fattrib & AM_DIR)) {
+            shell_eprintf(sh, "%s: %s: is a directory\n", j->cmd, path_basename(j->out_path));
+            return false;
+        }
+        if (exists && !j->force) {
+            shell_eprintf(sh, "%s: %s: already exists (-f replaces it)\n", j->cmd,
+                         path_basename(j->out_path));
+            return false;
+        }
+    }
+    FRESULT fr = f_open(&j->in, j->in_path, FA_READ);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error((int)fr));
+        return false;
+    }
+    if (!j->to_out && (fr = f_open(&j->out, j->part_path, FA_WRITE | FA_CREATE_ALWAYS)) != FR_OK) {
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
+                     files_error((int)fr));
+        f_close(&j->in);
+        return false;
+    }
+    return start_coder(sh, j);
+}
+
+// Write what is decoded or encoded. gunzip, gzip: all of it to the .part. zcat, -c and a pipe:
+// what the output takes now (the next command's room, or half the terminal's: "\n" becomes
+// "\r\n"). False after an error (the file is closed then).
 static bool put_out(shell_t *sh, gzjob_t *j) {
     size_t n = j->out_len - j->out_pos;
-    if (j->zcat) {
-        int space = shell_write_space(sh) / 2;
+    if (j->to_out) {
+        int space = shell_write_space(sh);
+        if (!shell_output_piped(sh))
+            space /= 2;
         if (space < 64)
             return true;                    // wait for the client to read
         if (n > (size_t)space)
@@ -283,6 +299,19 @@ static bool advance(shell_t *sh, gzjob_t *j) {
         file_failed(sh, j, j->failed);
         return true;
     }
+    if (j->in_pos == j->in_len && !j->eof && j->from_pipe) {
+        int n = shell_read_in(sh, j->in_buf, sizeof(j->in_buf));
+        if (n == 0)
+            return false;                   // nothing piped in yet: come back next pass
+        if (n < 0 && n != SHELL_IN_END) {   // SHELL_IN_FAILED
+            file_failed(sh, j, "input failed");
+            return true;
+        }
+        j->in_pos = 0;
+        j->in_len = n > 0 ? (size_t)n : 0;
+        j->eof = n == SHELL_IN_END;
+        return true;
+    }
     if (j->in_pos == j->in_len && !j->eof) {
         UINT br;
         FRESULT fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
@@ -305,7 +334,7 @@ static bool advance(shell_t *sh, gzjob_t *j) {
         bool ok = gz_feed(&j->gz, &in, &left, j->out_buf, sizeof(j->out_buf), &j->out_len);
         j->in_pos = j->in_len - left;
         j->out_pos = 0;
-        if (!ok && j->zcat)
+        if (!ok && j->to_out)
             j->failed = j->gz.error;        // after what came before the error
         else if (!ok)
             file_failed(sh, j, j->gz.error);
@@ -333,8 +362,8 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel) {
         if (j->open) {
             close_file(j, false);
-            if (!j->zcat)
-                shell_printf(sh, "%s: stopped; %s removed\n", j->cmd,
+            if (!j->to_out)
+                shell_eprintf(sh, "%s: stopped; %s removed\n", j->cmd,
                              path_basename(j->part_path));
         }
         return job_end(sh, j);
@@ -371,46 +400,62 @@ static char **copy_names(int n, char **argv) {
     return names;
 }
 
-static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level, int n,
-                  char **files) {
+// Start the job over `n` files (`files`), or over what is piped in (`n` 0). `to_out`: the
+// output is the command's (zcat, -c, a pipe), not a file.
+static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level, bool to_out,
+                  int n, char **files) {
     bool gzip = !strcmp(cmd, "gzip");
+    bool from_pipe = n == 0;
+    if (gzip && (to_out || from_pipe) && !shell_output_piped(sh)) {   // binary-pipes.md §4
+        shell_eprintf(sh, "gzip: compressed data not written to the terminal; use > <file> or "
+                          "| <command>\n");
+        shell_job_failed(sh);
+        return;
+    }
     size_t need = sizeof(gzjob_t) + (gzip ? GZW_HEAP : GZ_HEAP);
     size_t free_now = heap_free();
     if (free_now < need + HEAP_KEEP) {
-        shell_printf(sh, "%s: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
-                     cmd, (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
+        shell_eprintf(sh, "%s: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
+                      cmd, (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
+        shell_job_failed(sh);
         return;
     }
     const char *other = bigjob_try_begin(cmd, sh);
     if (other) {
-        shell_printf(sh, BIGJOB_BUSY_FMT, other);
+        shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+        shell_job_failed(sh);
         return;
     }
+    static char dash[] = "-";
+    char *pipe_name[1] = {dash};
     gzjob_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
-    char **names = j ? copy_names(n, files) : NULL;
+    char **names = j ? copy_names(from_pipe ? 1 : n, from_pipe ? pipe_name : files) : NULL;
     if (!names) {
         heap_release(HEAP_FILES, j);
         bigjob_end(sh);
-        shell_printf(sh, "%s: out of memory\n", cmd);
+        shell_eprintf(sh, "%s: out of memory\n", cmd);
+        shell_job_failed(sh);
         return;
     }
     j->cmd = cmd;
-    j->zcat = !strcmp(cmd, "zcat");
+    j->to_out = to_out || from_pipe;
+    j->from_pipe = from_pipe;
     j->gzip = gzip;
     j->level = level;
-    j->keep = keep;
+    j->keep = keep || j->to_out;            // -c never deletes its input
     j->force = force;
     j->names = names;
-    j->n = n;
+    j->n = from_pipe ? 1 : n;
     files_hold();
     shell_run_job(sh, gz_step, j);
 }
 
-// gunzip [-k] [-f] <file>... and gzip [-k] [-f] [-1..-9] <file>...: options first, single or
-// together (-kf9); `--` ends them. The last level given counts.
+// gunzip [-c] [-k] [-f] <file>... and gzip [-c] [-k] [-f] [-1..-9] <file>...: options first,
+// single or together (-kf9); `--` ends them. The last level given counts. After a '|', with no
+// file or with '-': what is piped in, to the output (binary-pipes.md, phase 2).
 static void run_options(shell_t *sh, const char *cmd, int argc, char **argv) {
     bool gzip = !strcmp(cmd, "gzip");
-    bool keep = false, force = false, ok = true;
+    bool keep = false, force = false, to_out = false, ok = true;
     int level = GZW_LEVEL;
     int i = 1;
     for (; ok && i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
@@ -423,6 +468,8 @@ static void run_options(shell_t *sh, const char *cmd, int argc, char **argv) {
                 keep = true;
             else if (*o == 'f')
                 force = true;
+            else if (*o == 'c')
+                to_out = true;
             else if (gzip && *o >= '1' && *o <= '9')
                 level = *o - '0';
             else
@@ -431,12 +478,15 @@ static void run_options(shell_t *sh, const char *cmd, int argc, char **argv) {
     }
     for (int k = i; ok && k < argc; k++)
         ok = argv[k][0] != '\0';
-    if (!ok || i == argc) {
-        shell_printf(sh, "usage: %s\n", gzip ? "gzip [-k] [-f] [-1..-9] <file>..."
-                                             : "gunzip [-k] [-f] <file>...");
+    bool from_pipe = shell_input_piped(sh) && (i == argc || (i == argc - 1 && !strcmp(argv[i], "-")));
+    if (!ok || (i == argc && !from_pipe)) {
+        shell_eprintf(sh, "usage: %s\n       <command> | %s\n",
+                      gzip ? "gzip [-c] [-k] [-f] [-1..-9] <file>..."
+                           : "gunzip [-c] [-k] [-f] <file>...", cmd);
+        shell_job_failed(sh);
         return;
     }
-    start(sh, cmd, keep, force, level, argc - i, argv + i);
+    start(sh, cmd, keep, force, level, to_out, from_pipe ? 0 : argc - i, argv + i);
 }
 
 static void run_gunzip(shell_t *sh, int argc, char **argv) {
@@ -448,22 +498,24 @@ static void run_gzip(shell_t *sh, int argc, char **argv) {
 }
 
 static void run_zcat(shell_t *sh, int argc, char **argv) {
-    if (argc != 2 || !argv[1][0]) {
-        shell_printf(sh, "usage: zcat <file>\n");
+    bool from_pipe = shell_input_piped(sh) && (argc == 1 || (argc == 2 && !strcmp(argv[1], "-")));
+    if (!from_pipe && (argc != 2 || !argv[1][0])) {
+        shell_eprintf(sh, "usage: zcat <file>\n       <command> | zcat\n");
+        shell_job_failed(sh);
         return;
     }
-    start(sh, "zcat", false, false, 0, 1, argv + 1);
+    start(sh, "zcat", false, false, 0, true, from_pipe ? 0 : 1, argv + 1);
 }
 
 const shell_cmd_t gzip_commands[] = {
-    {"gunzip", NULL, run_gunzip, NULL, SHELL_PATH},
-    {"zcat", NULL, run_zcat, NULL, SHELL_PATH},
-    {"gzip", NULL, run_gzip, NULL, SHELL_PATH},
+    {"gunzip", NULL, run_gunzip, NULL, SHELL_PATH | SHELL_STDIN},
+    {"zcat", NULL, run_zcat, NULL, SHELL_PATH | SHELL_STDIN},
+    {"gzip", NULL, run_gzip, NULL, SHELL_PATH | SHELL_STDIN},
     {0},
 };
 
 void gzip_help(shell_t *sh) {
-    shell_printf(sh, "gunzip [-k] [-f] <file>...  decompress x.gz to x (-k keeps x.gz)\n");
+    shell_printf(sh, "gunzip [-c] [-k] [-f] <file>...  decompress x.gz to x (-k keeps x.gz)\n");
     shell_printf(sh, "zcat <file>       print a gzip file decompressed (Ctrl-C stops)\n");
-    shell_printf(sh, "gzip [-k] [-f] [-1..-9] <file>...  compress x to x.gz (-k keeps x)\n");
+    shell_printf(sh, "gzip [-c] [-k] [-f] [-1..-9] <file>...  compress x to x.gz (-k keeps x)\n");
 }

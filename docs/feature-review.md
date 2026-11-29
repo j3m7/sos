@@ -334,6 +334,11 @@ Keep one SSH session open beside the console.
    You should see: `d.log.gz` in place of `d.log`, smaller.
 6. `zcat /review/d.log.gz | head 3`
    You should see: the first three lines of the log.
+6a. `cat /review/d.log.gz | gunzip | wc`, then `zcat /review/d.log.gz | wc`
+   You should see: the same counts twice.
+6b. `dmesg | gzip > /review/dm.gz`, then `zcat /review/dm.gz | head 3`; and `dmesg | gzip`
+   You should see: the start of the log back; the last refused (`compressed data not written to
+   the terminal`).
 7. `gunzip -k /review/d.log.gz`, `ls /review`
    You should see: `d.log` back, `d.log.gz` kept.
 8. `gzip /review/d.log`
