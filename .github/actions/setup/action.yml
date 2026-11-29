@@ -21,7 +21,9 @@ runs:
         if [[ "${{ inputs.firmware }}" == true ]]; then
           pkgs+=(arm-none-eabi-gcc arm-none-eabi-newlib)
         fi
-        pacman -Syu --noconfirm --needed "${pkgs[@]}" >/dev/null
+        # Only what the image lacks: --needed would warn about each one it already has.
+        mapfile -t missing < <(pacman -T "${pkgs[@]}" || true)
+        pacman -Syu --noconfirm "${missing[@]}" >/dev/null
         # archlinux:latest moves: the versions in every run's log, so that a sudden red can be
         # traced to an image change.
         echo "::group::tool versions"
@@ -33,7 +35,7 @@ runs:
 
     # picotool and the SDK: the versions the development machine uses (docs/building.md).
     - name: Pico SDK and picotool cache
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           /opt/pico-sdk
@@ -60,7 +62,7 @@ runs:
         /opt/picotool/bin/picotool version
 
     - name: ccache
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ccache
         key: ccache-${{ inputs.ccache-key }}-${{ github.run_id }}-${{ github.run_attempt }}
