@@ -30,6 +30,13 @@ endforeach()
 # (#340). tools/lint-tests.sh, also part of `just lint`.
 add_test(NAME tests_are_run COMMAND ${SOS_ROOT}/tools/lint-tests.sh ${SOS_ROOT})
 
+# A usage line or a command's error printed with shell_printf() reaches a pipe or a `>` file;
+# shell_eprintf() keeps it out (#369). tools/lint-messages.py, also part of `just lint`.
+find_program(PYTHON3_EXE python3)
+if (PYTHON3_EXE)
+    add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
+endif()
+
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
 add_executable(test_ringbuffer test_ringbuffer.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
     ${SOS_ROOT}/src/core/heaptag.c)

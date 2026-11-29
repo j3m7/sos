@@ -611,6 +611,16 @@ run: a `TEST(name)` in `tests/*.c` with no `RUN(name)` in the same file (#340). 
 about such a test, and its suite passes without it. The `tests_are_run` ctest runs the same
 check.
 
+And `tools/lint-messages.py`: a usage line or a command's own error printed with
+`shell_printf()` goes into a pipe or a `>` file when the output is redirected, and corrupts the
+data; `shell_eprintf()` keeps it on the terminal (#369). It flags `shell_printf(sh, "usage: ...")`
+anywhere in `src/`, and `shell_printf(sh, "<name>: ...")` in the handler of command `<name>` (from
+the `shell_cmd_t` tables) and the functions of its file it calls. A hit that can't reach a pipe
+goes in `tools/lint-messages.allow` as `<file> | <start of the message> | <why>`, for example a
+stage's usage, refused while the line is parsed and before the pipeline opens. Review checks the
+reason of every new entry. An entry that no longer matches anything fails the check too. The
+`lint_messages` ctest runs it.
+
 ## Time zone bundle
 
 `tz/zones.bundle` gives each IANA time zone's current rule, one line per zone, for example
