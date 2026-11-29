@@ -21,6 +21,55 @@
 #include "core/config_priv.h"
 #include "test.h"
 
+// The raw layout firmware up to schema 10 stored (formats 1/2, and format 3 schema 10). SOS no
+// longer reads it (stage 5 of #351); the tests keep this frozen copy to build such records and
+// check that they are refused.
+#define CONFIG_RAW_SSID_MAX 32
+#define CONFIG_RAW_USER_MAX 32
+typedef struct {
+    char wifi_ssid[CONFIG_RAW_SSID_MAX + 1];
+    char wifi_password[CONFIG_PASSWORD_MAX + 1];
+    char hostname[CONFIG_HOSTNAME_MAX + 1];
+    char ssh_user[CONFIG_RAW_USER_MAX + 1];         // retired (schema 12): read, never used
+    uint8_t key_count;
+    config_key_t keys[CONFIG_MAX_KEYS];
+    uint16_t ntp_sync_hours;
+    char ntp_server[CONFIG_NTP_SERVER_MAX + 1];
+    uint8_t certs_hash[CONFIG_CERTS_HASH_LEN];
+    uint8_t wifi_powersave;
+    int8_t rtc_offset;                              // a former padding byte
+    char wifi_country[4];
+    uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN];
+    uint32_t console_iterations;
+    uint8_t console_salt[CONFIG_CONSOLE_SALT_LEN];
+    uint8_t console_verifier[CONFIG_CONSOLE_VERIFIER_LEN];
+    char console_password[CONFIG_CONSOLE_PW_MAX + 1];
+    uint8_t glitch_detector;                        // a former padding byte
+    int16_t temp_offset;                            // two former padding bytes
+    config_wifi_net_t wifi_extra[CONFIG_WIFI_EXTRA];
+    uint16_t log_rotate_days;
+    uint16_t log_rotate_minute;
+    char tz_name[CONFIG_TZ_NAME_MAX + 1];
+    char tz_rule[CONFIG_TZ_RULE_MAX + 1];
+} config_raw_t;
+
+#define CONFIG_RAW_LENGTH sizeof(config_raw_t)
+_Static_assert(sizeof(config_raw_t) == 2292, "schema 10 is frozen");
+_Static_assert(offsetof(config_raw_t, ntp_sync_hours) == 1540 &&
+               offsetof(config_raw_t, certs_hash) == 1606 &&
+               offsetof(config_raw_t, wifi_powersave) == 1638 &&
+               offsetof(config_raw_t, wifi_country) == 1640 &&
+               offsetof(config_raw_t, owner_secret) == 1644 &&
+               offsetof(config_raw_t, console_iterations) == 1676 &&
+               offsetof(config_raw_t, glitch_detector) == 1793 &&
+               offsetof(config_raw_t, temp_offset) == 1794 &&
+               offsetof(config_raw_t, wifi_extra) == 1796 &&
+               offsetof(config_raw_t, log_rotate_days) == 2184 &&
+               offsetof(config_raw_t, tz_name) == 2188,
+               "the raw layout is frozen (the legacy lengths end at these fields)");
+_Static_assert(CONFIG_RAW_SSID_MAX == CONFIG_SSID_MAX, "a network's SSID kept its size");
+
+
 // The payload lengths, oldest first, as the files are numbered (v01 ... v10).
 static const uint16_t fixture_lengths[] = {
     1540, 1606, 1638, 1640, 1644, 1676, 1796, 2184, 2188, 2292,

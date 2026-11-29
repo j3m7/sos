@@ -8,8 +8,9 @@ Status (2026-11-29): stages 0 to 4 done, tracked in #351: stage 0, golden fixtur
 stage 1, the format 3 header, migration chain and downgrade guard (#358); stage 2, schema 11,
 the tag-length-value payload of §4.1 (`src/core/config_tlv.c`), min_schema honoured, unknown
 fields carried, per-field repair (D6) (#366); stage 3, schema 12, `wifi[]` in memory and
-`ssh_user` retired (#370); stage 4, the dev-1 runs, done in each of those PRs. Open: stage 5,
-removing the format 1/2 reader (`src/core/config_legacy.c`) and the schema 10 reader. Stage 1
+`ssh_user` retired (#370); stage 4, the dev-1 runs, done in each of those PRs; stage 5, the
+format 1/2 reader (`src/core/config_legacy.c`) and the schema 10 reader removed, as §6.1 says
+(the user decided on 2026-11-29 that schema 10 goes too). Stage 1
 notes: a raw-struct reader keeps any newer schema whatever its `min_schema`, and checks unknown
 flag bits only on its own schemas; the D3 re-save at boot is skipped when it would go in place
 (Reviewer, #358).
@@ -324,9 +325,9 @@ schema 12 record as it is. The one change is tag 4: no longer written, and ignor
 (not carried). A stage 2 board loading a schema 12 record fills the missing user name with its
 default at load (an absent field is not a repair, so the record isn't kept as newer), and writes
 tag 4 back if it saves; this firmware drops it again at its next save. Until it saves, stage 2
-logs "the stored SSH user name is empty or invalid" at every boot (its load-time default). The raw layouts (legacy,
-schema 10) are frozen as `config_raw_t` in `config_priv.h`, and `config_from_raw()` turns them
-into today's struct.
+logs "the stored SSH user name is empty or invalid" at every boot (its load-time default). Until
+stage 5, the raw layouts (legacy, schema 10) were frozen as `config_raw_t` in `config_priv.h` and
+converted into today's struct; stage 5 removed them (§6.1).
 
 Writing: `config_save()` refuses contents out of range before writing anything, encodes the known
 fields in table order, then the carried ones. The header gets schema 11 and min_schema 11, or,
@@ -397,6 +398,13 @@ and from then on downgrades are guarded (§3.3). Until all branches flashed to d
 1, keep backing up the config sectors before flashing (the dev-1 queue enforces this).
 
 ### 6.1 Removing the legacy reader (stage 5)
+
+Done (#351 stage 5): `config_legacy.c`, `config_raw_t` and its helpers, and the schema 10 path
+are gone; the first schema read is 11. Legacy and schema 10 records are bad headers, never
+loaded or guarded, while a legacy *plain* header is still recognised so the scrub and the erase
+after sealing remove it (it may hold the Wi-Fi password). The tests keep a frozen copy of the
+raw layout (`tests/config_fixtures.h`) to build such records, and the fixtures are negative
+tests now. The plan as it was written:
 
 The format 1/2 reader lives only as long as the one board with a legacy record needs it
 (D7). To make its removal a clean delete:
