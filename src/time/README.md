@@ -95,13 +95,13 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   kept as seconds east of UTC, POSIX's sign turned round. A rule says what a zone does now and
   from now on, not its history, so past dates in a zone that has changed its rules show with
   today's rule.
-- **`tzbundle.c`** (pure C, host tested, fuzzed) reads `/tz/zones.bundle`: a header line
+- **`tzbundle.c`** (pure C, host tested, fuzzed) reads `/sys/tz/zones.bundle`: a header line
   `# tzdata <version>: ...`, then one `<name> <rule>` per line. `tools/tz-bundle.sh` builds it
   from IANA's signed release (checked against `tz/maintainers.asc`, whose fingerprint the
   script pins; zic built from the release's tzcode), taking the footer zic writes into each
   zone. Lines come through a reader the caller gives (`f_gets()` on the board, `fgets()` in
   tests and `tools/host/mkconfig.c`), in pieces if need be (`tzbundle_next_line()`; `f_gets()`
-  fills 4 bytes less than its buffer). The card is anyone's to write, so a line too long or not
+  fills 4 bytes less than its buffer). A card can be written on a PC, so a line too long or not
   `<name> <rule>` is skipped, and a rule is used only once `tzrule_parse()` takes it.
   `tzbundle_find()` matches a name case aside, with a space taken as `_`, and when there is no
   match offers the closest names (`tzbundle_distance()`, `madrid` is 0 from `Europe/Madrid`).
@@ -114,9 +114,13 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   - `time zone list [<prefix>]` lists the card's zones, and `time zone install` downloads the
     bundle from the repository's main branch on GitHub (`TZZONE_URL`), both as jobs. The download
     goes to a temporary file, must read back as a bundle with no unusable lines, and then
-    replaces the old one, which is moved aside until the new one is in place. Without
-    `SOS_FEATURE_HTTP`, install says to copy the file instead (`tools/tz-install.sh` does it
-    over SFTP).
+    replaces the old one, which is moved aside until the new one is in place. It writes
+    `/sys/tz` directly from any shell, since the source is fixed (docs/design/fs-layout.md
+    §3.1).
+  - `time zone install --from <file>` (console only: it names the source) copies a bundle on
+    the card into the same temporary file, checks it as a download is, puts it in place and
+    removes the file given. `tools/tz-install.sh` uploads one to `/var/inbox/zones.bundle` over
+    SFTP for it. Without `SOS_FEATURE_HTTP`, `time zone install` says to do that instead.
   - Tab after `time zone` (`tzzone_tab()`) offers `list` and `install`, and on the console `utc`
     and the bundle's zone names (read whole each time, about 100 ms; nothing without a mounted
     card).

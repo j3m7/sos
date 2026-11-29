@@ -33,7 +33,8 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   math, utf8, coroutine, package) plus `sos`. There's no `io`, `os` or `debug`.
 - **`require`:** the standard package library, with `package.searchers` replaced by
   `{preload, sd}`. The sd searcher tries each `package.path` template (default
-  `/lib/?.lua;/lib/?/init.lua;./?.lua;./?/init.lua`, set in `lua_port.h`) by reading the file
+  `/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua`, set in `lua_port.h` from
+  `core/cardpaths.h`) by reading the file
   through core 0, like `sos.read`. Only "no such file" (`LUA_REQ_NOT_FOUND`) moves on to the next
   template; any other failure, such as no SD card, is raised. `package.searchpath` is replaced to
   search the card too. Chunks load as text only, and there are no C modules (`package.loadlib`
@@ -63,7 +64,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
 
 - **The `lua` command** (`lua -e '…'` or `lua <file>`) runs the script as a shell job: the
   shell drains the output ring buffer as fast as its channel takes it.
-- **Background scripts** (`lua -b <file>`, and `/autorun.lua` at boot) have no owner shell:
+- **Background scripts** (`lua -b <file>`, and `/var/lua/autorun.lua` at boot) have no owner shell:
   `background` is set instead, and `script_alive()` (owner or background) is what lets requests
   change files. `lua_host_poll()` drains their output into the log a line at a time (control
   characters as `.`; long lines continue on the next), and logs how they ended. Each pass drains
@@ -73,13 +74,13 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   a prompt stopped while its shell waits for a line is closed from `lua_host_poll()`, which hands
   the shell back (`shell_cancel_question()`).
 - **Autorun:** `autorun_check()` runs once, 3 s after boot, from `lua_host_poll()`. It starts
-  `/autorun.lua` if the card has one, unless the last reset was a fault (`fault_last()`) or the
+  `/var/lua/autorun.lua` if the card has one, unless the last reset was a fault (`fault_last()`) or the
   watchdog (`wdog_caused_reset()`): a script that brings the device down then doesn't run again
   at every boot.
 - **`sos.reboot`** (`LR_REBOOT`): `serve_reboot()` logs the script's tag and reason (kern, so
   it's in the same log as `reboot`) and restarts with `wdog_reboot()`, which `reboot` uses too.
   It refuses in the first `LUA_REBOOT_MIN_S` (10 minutes) after boot, logging the refusal: a
-  normal restart doesn't count as a crash, so `/autorun.lua` runs again, and without the wait a
+  normal restart doesn't count as a crash, so `/var/lua/autorun.lua` runs again, and without the wait a
   script that reboots at once would loop.
 - **The prompt** (`lua` alone) is a question (`shell_ask_eof`) whose answers are lines of Lua.
   Each line runs as a short shell job (`repl_step`): it hands the line to core 1
@@ -121,8 +122,8 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   ends, or when the script ends. The whole body goes into one Lua string, limited by `max_body` (default 32 KB),
   so a script stays within its 128 KB.
 - **File rights:** script file changes pass `files_write_allowed()` with no shell, so a script
-  has SFTP's rights even when started on the console. The console's extra rights (`/certs`)
-  are for what the person types there, not for code they run. Once the script's shell is gone,
+  has SFTP's rights even when started on the console. The console's extra rights (`/sys`,
+  `/var/conf`) are for what the person types there, not for code they run. Once the script's shell is gone,
   its requests change nothing.
 
 ## Files

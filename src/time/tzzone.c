@@ -129,7 +129,8 @@ static void set(shell_t *sh, const char *name) {
     tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
     if (look_up(TZZONE_BUNDLE, name, &res, &f) != FR_OK) {
         shell_eprintf(sh, "not changed: no zone bundle on the card ('time zone install' downloads "
-                          "it, or copy it over SFTP: tools/tz-install.sh <host>)\n");
+                          "it; or tools/tz-install.sh <host>, then 'time zone install --from "
+                          CARD_INBOX "/zones.bundle' on the console)\n");
         shell_job_failed(sh);
         return;
     }

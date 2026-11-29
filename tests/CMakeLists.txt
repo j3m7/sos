@@ -811,7 +811,7 @@ target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_link_libraries(test_tar PRIVATE zlib_host)
 add_test(NAME tar COMMAND test_tar)
 
-# src/man/man_topic.c: manual page topics, and the topic a file in /man holds (Tab after `man`).
+# src/man/man_topic.c: manual page topics, and the topic a file in /sys/man holds (Tab after `man`).
 add_executable(test_man_topic test_man_topic.c ${SOS_ROOT}/src/man/man_topic.c)
 target_include_directories(test_man_topic PRIVATE ${SOS_ROOT}/src)
 add_test(NAME man_topic COMMAND test_man_topic)

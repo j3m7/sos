@@ -5,6 +5,7 @@ SYNOPSIS
     man
     man <topic>
     man install
+    man install --from <file>           (console only)
 
 DESCRIPTION
     'man' lists the pages on the card with a line on each; 'man <topic>' shows
@@ -17,16 +18,26 @@ DESCRIPTION
     ('man wifi | more' pages the text as any command's output.) 'man' alone
     and 'man install' are not affected.
 
-    The pages live on the SD card as /man/<topic>.txt; the firmware holds
+    The pages live on the SD card as /sys/man/<topic>.txt; the firmware holds
     none. When there are none, 'man' offers to download them. 'man install'
     downloads them from the SOS repository on GitHub over HTTPS (the board
     needs the network): one file, man/pages.bundle, from the commit this
     firmware was built from so the pages match it, or from main
     if that commit's pages aren't on GitHub. Each page is written to
-    /man/<topic>.~new and renamed into place when complete, so a download
-    that fails midway leaves the earlier pages whole. The other way is
-    tools/man-install.sh <host> on the development machine, which copies the
-    pages over SFTP.
+    /sys/man/<topic>.~new and renamed into place when complete, so a
+    download that fails midway leaves the earlier pages whole. It works from
+    any shell, SSH included: /sys is otherwise changed only on the console,
+    but the source is fixed in the firmware, so the caller can't choose what
+    is written.
+
+    'man install --from <file>' installs a pages bundle that is already on
+    the card, such as /var/inbox/man.bundle, into /sys/man, and removes the
+    file when done. Console only: it names the source of the pages. The
+    way to get the bundle there is tools/man-install.sh <host> on the
+    development machine, which copies man/pages.bundle over SFTP to
+    /var/inbox/man.bundle; then, on the console:
+
+        man install --from /var/inbox/man.bundle
 
 SEE ALSO
     help, more, intro

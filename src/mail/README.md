@@ -54,12 +54,12 @@ for the server's `+`. The client's own fixed text (`imap_cmd_raw()`) must be pri
 
 ## `account.c`: account files (pure C, host tested, fuzzed)
 
-One file per account, `/mail/_accts/<name>`, in a strict `key=value` layout (account.h has it
+One file per account, `/var/conf/mail/<name>`, in a strict `key=value` layout (account.h has it
 line by line): every value has one spelling, so what parses formats back to the same bytes and
-the lines the password is bound to are exactly what the file says. `/mail` and
-`/mail/_accts` are protected paths (files/path.h): only the console changes them, so a
-session that gets in over SSH can't point an account at another server. The rest of `/mail`
-(the mail and its sync state) isn't protected.
+the lines the password is bound to are exactly what the file says. `/var/conf` is a protected
+path (files/path.h): only the console changes it, so a session that gets in over SSH can't
+point an account at another server. The mail, in `/var/mail/<account>/`, and its sync state, in
+`/var/mail/_state/<account>/`, aren't protected (docs/design/fs-layout.md §2).
 
 ## `mailseal.c`, `mailkey.c`: the sealed password
 

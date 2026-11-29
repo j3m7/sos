@@ -126,18 +126,18 @@ Write down any WARN or FAIL with its reason.
    You should see: only logins and configuration changes.
 3. `logger review step 4.3`, then `dmesg -f user`
    You should see: `logger (console): review step 4.3` (no level shown: dmesg tags only
-   warnings and errors). Its level, `notice`, is in `/var/log/user.log` (next steps).
+   warnings and errors). Its level, `notice`, is in `/sys/log/user.log` (next steps).
 4. `log`
    You should see: the console, history and file levels, the log files on the card and the
    rotation schedule (every 7 days at 00:00 UTC unless changed).
-5. `ls /var/log`
+5. `ls /sys/log`
    You should see: `kern.log`, `auth.log`, `daemon.log`, `user.log` (and maybe `syslog`,
    `.1` files from an earlier rotation).
-6. `tail` works only after a pipe, so: `cat /var/log/user.log | tail 3`
+6. `tail` works only after a pipe, so: `cat /sys/log/user.log | tail 3`
    You should see: your `logger` line among the last three, with a UTC timestamp.
-7. **[ssh]** `rm /var/log/user.log`
-   You should see: `rm: /var/log/user.log: not allowed to change this path` (only the console
-   changes `/var/log`).
+7. **[ssh]** `rm /sys/log/user.log`
+   You should see: `rm: /sys/log/user.log: not allowed to change this path` (only the console
+   changes `/sys`).
 
 ## 5. SSH
 
@@ -260,7 +260,7 @@ Keep one SSH session open beside the console.
    You should see: only `a.txt`.
 7. `cd ..`, `rm /review`
    You should see: refused: the directory isn't empty.
-8. `cd /review`, then `cp /var/log/daemon.log big.txt` and press Ctrl-C while it copies (if it
+8. `cd /review`, then `cp /sys/log/daemon.log big.txt` and press Ctrl-C while it copies (if it
    finishes first, `rm big.txt` and skip this step).
    You should see: the copy stops and `big.txt` isn't left behind.
 9. A file with escape sequences: `cd /review`, then
@@ -271,13 +271,28 @@ Keep one SSH session open beside the console.
 10. `cat esc.txt > copy.txt`, then `sha256sum esc.txt copy.txt`.
     You should see: the same hash twice (a `>` file gets the exact bytes). `rm esc.txt copy.txt`
     afterwards.
+11. `ls /sys`
+    You should see: `log`, and `man` and `tz` once the manual pages and the time zone bundle
+    are installed (`tmp` too after an `sd test`).
+12. **[ssh]** `mkdir /sys/x`
+    You should see: `mkdir: /sys/x: not allowed to change this path` (only the console changes
+    `/sys`).
+13. **[ssh]** `mkdir /var/conf/x`
+    You should see: `mkdir: /var/conf/x: not allowed to change this path` (only the console
+    changes `/var/conf`).
+14. **[ssh]** `echo x > /var/inbox/t.txt`, `cat /var/inbox/t.txt`, then `rm /var/inbox/t.txt`.
+    If the first says `no such directory`, make it on the console first: `mkdir /var` (if
+    missing), then `mkdir /var/inbox`.
+    You should see: `x`, and no error: `/var/inbox` is writable from any shell.
 
 ## 9. Pipes, pager and manual pages
 
 1. **[console]** `man`
    You should see: the list of pages. If it says there are none, `man install` and check it
    downloads them (needs GitHub's root trusted; if it fails at the TLS handshake, note it and use
-   `tools/man-install.sh $B` from **[host]**).
+   `tools/man-install.sh $B` from **[host]**: it copies the bundle to `/var/inbox/man.bundle`,
+   then `man install --from /var/inbox/man.bundle` on the console installs it and removes the
+   file).
 2. `man intro`
    You should see: the page in the pager. Space and b page, j and k scroll, g and G go to the
    ends.
@@ -307,7 +322,7 @@ Keep one SSH session open beside the console.
    You should see: the log in the pager, the first frame showing the key hint. q quits.
 11. `ping 1.1.1.1 20 | more`
    You should see: lines added while you read; q stops the ping.
-12. `more /var/log/daemon.log`
+12. `more /sys/log/daemon.log`
    You should see: the file a screen at a time, whatever its size.
 13. `ls /review/nosuch | sha256sum`, then `ls /review/nosuch | wc`
    You should see: `ls: /review/nosuch: no such file` on the terminal and nothing else (`ls`
@@ -343,8 +358,8 @@ Keep one SSH session open beside the console.
    You should see: the same hash again. (`sha256sum` uses the chip's SHA-256 hardware, #281,
    so this also checks that path. While something else holds it, such as a running `fetch`, it
    falls back to software: slower, same result. `sha1sum` and `sha512sum` stay in software.)
-5. **[host]** `sftp $B`, then `put r.bin /certs/x.bin`, `bye`
-   You should see: refused: only the console changes `/certs`.
+5. **[host]** `sftp $B`, then `put r.bin /var/conf/x.bin` and `put r.bin /sys/x.bin`, `bye`
+   You should see: both refused: only the console changes `/var/conf` and `/sys`.
 
 ## 12. Checksums, gzip and tar
 
@@ -357,7 +372,7 @@ Keep one SSH session open beside the console.
 4. `sha1sum /review/a.txt`, `sha512sum /review/a.txt`
    You should see: GNU-format lines (`<hex>  <name>`); compare with the same commands on a
    copy on **[host]** if you like.
-5. `cp /var/log/daemon.log /review/d.log`, `gzip /review/d.log`, `ls /review`
+5. `cp /sys/log/daemon.log /review/d.log`, `gzip /review/d.log`, `ls /review`
    You should see: `d.log.gz` in place of `d.log`, smaller.
 6. `zcat /review/d.log.gz | head 3`
    You should see: the first three lines of the log.
@@ -493,9 +508,9 @@ Keep one SSH session open beside the console.
 
 1. **[console]** `tls roots`
    You should see: `built-in: SSL.com Root Certification Authority ECC, ISRG Root X1`, then an
-   `sd:` line with the state of `/certs/roots.pem`. What follows
+   `sd:` line with the state of `/var/conf/tls/roots.pem`. What follows
    depends on whether the file is there:
-   - no file: `sd:       /certs/roots.pem none approved (no such file)`, then `nothing to
+   - no file: `sd:       /var/conf/tls/roots.pem none approved (no such file)`, then `nothing to
      approve: put a PEM bundle of root certificates there first (see 'man tls')`
    - file there, not approved: `'tls roots approve' on the console trusts the file`
    - approved: `approved, <n> certificate(s)`, then `pinned:` and the start of its hash
@@ -503,7 +518,7 @@ Keep one SSH session open beside the console.
      approval: not used (SHA-256 differs; re-approve it on the console)`, then `pinned:`. The board falls back to the built-in roots. dev-1
      has had no approval since its config reset on 2026-11-28, so these won't show there.
 2. Only if step 1 said `nothing to approve`: `tls roots approve`
-   You should see: `/certs/roots.pem: no such file`, then the same `put a PEM bundle ...` line.
+   You should see: `/var/conf/tls/roots.pem: no such file`, then the same `put a PEM bundle ...` line.
    Nothing is saved. Skip this step if the file is there: approving it changes the saved
    configuration.
 3. `http head https://letsencrypt.org/`
@@ -531,7 +546,8 @@ Keep one SSH session open beside the console.
 9. `fetch https://example.com/ /review/ex.html`
    You should see: fails at the handshake and names the issuer it couldn't verify (not one of
    the two roots), then `fetch: to trust its root, run 'tls roots add example.com' on the
-   console (man tls)`, unless dev-1 has an approved `/certs/roots.pem` that covers it.
+   console (man tls)`, unless dev-1 has an approved `/var/conf/tls/roots.pem` that covers
+   it.
 10. **[console]** `tls roots add letsencrypt.org`
    You should see: `connecting to letsencrypt.org:443`, then `letsencrypt.org already verifies
    with the roots this board trusts`. Nothing is added.
@@ -573,13 +589,15 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: `1024.0`, `10`, Tab completing `string.format`, and the shell prompt.
 3. Make a module and a script:
    ```
-   mkdir /lib
-   echo 'return { hello = function(w) return "hello, " .. w end }' > /lib/greet.lua
+   mkdir /var
+   mkdir /var/lua
+   mkdir /var/lua/lib
+   echo 'return { hello = function(w) return "hello, " .. w end }' > /var/lua/lib/greet.lua
    echo 'print(require("greet").hello("pico"))' > /review/g.lua
    lua /review/g.lua
    ```
-   You should see: `hello, pico`. (Skip `mkdir /lib` if it exists; remove `/lib/greet.lua` at
-   the end if you made it.)
+   You should see: `hello, pico`. (Skip each `mkdir` whose directory exists; remove
+   `/var/lua/lib/greet.lua` at the end.)
 4. `lua -e 'print(sos.hash("sha256", "abc"))'`
    You should see: `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`.
 5. `lua -e 'print(sos.json.encode({a=1, b={true, false}}))'`
@@ -622,7 +640,7 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 18. `fetch https://nosuch.invalid/ - | lua -e 'print(sos.stdin.read())'`
    You should see: fetch's error, then `nil` and `input failed`, tab-separated (the command
    before failed partway).
-19. `ls /autorun.lua`
+19. `ls /var/lua/autorun.lua`
    You should see: whether dev-1 has an autorun script. Don't add one without telling the
    Reviewer: it runs at every boot.
 
@@ -770,7 +788,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    You should see: `more: not in this build (no pager)`.
 17. `lua`, `tar tf x`, `edit x`, `chat`
    You should see: each answers `<command>: unknown command (try 'help')`.
-18. `ls /`, `cat /var/log/user.log | tail 3`
+18. `ls /`, `cat /sys/log/user.log | tail 3`
    You should see: the card's files: file commands are always built, and the card still opens.
 19. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash $SOS_FLASH_SERIAL build`.
@@ -791,7 +809,7 @@ at a time, and tell the Reviewer before you start this section.
   3. `crash hang`. You should see: nothing for about 8 s, then a watchdog reset; `uptime`
      shows `(last reset: watchdog timeout)`.
   4. Don't run three crashes in a row within three minutes of each other: that counts as a
-     boot loop (and `/autorun.lua` is skipped after each).
+     boot loop (and `/var/lua/autorun.lua` is skipped after each).
 - **Glitch detector:** `glitch trig` resets the board through the detector (it is armed).
   You should see: after login, `glitch` counts one more reset and names the detector. Note on
   issue #100 that this one was forced.
@@ -835,7 +853,7 @@ at a time, and tell the Reviewer before you start this section.
 
 ## When you finish
 
-- [ ] `/review` removed (section 16), `~/sos-review` on this machine removed, the time zone back as it was, `/lib/greet.lua` removed
+- [ ] `/review` removed (section 16), `~/sos-review` on this machine removed, the time zone back as it was, `/var/lua/lib/greet.lua` removed
   if you made it.
 - [ ] The board is on the full main image (section 20 step 19 if you did section 20) and logged
   out (`logout` on the console).
