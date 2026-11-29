@@ -252,8 +252,22 @@ TEST(the_same_seed_gives_the_same_server_bytes) {
     free(b.to_client.data);
 }
 
+// An SFTP path request with an empty path (RMDIR "", REMOVE "") resolves against the session's
+// start path, which server.c sets to "/": the request reaches sftp_fs with "/" itself, whose
+// effect on the card test_sftp_empty_path checks (#296).
+TEST(an_empty_sftp_path_resolves_to_the_start_path) {
+    char out[64];
+    char empty[] = "";
+    char dot[] = ".";
+    CHECK_EQ(wolfSSH_RealPath("/", empty, out, sizeof(out)), WS_SUCCESS);
+    CHECK(!strcmp(out, "/"));
+    CHECK_EQ(wolfSSH_RealPath("/", dot, out, sizeof(out)), WS_SUCCESS);
+    CHECK(!strcmp(out, "/"));
+}
+
 TEST_MAIN(
     RUN(a_trusted_key_logs_in_over_the_firmwares_key_exchange);
     RUN(a_key_that_isnt_trusted_is_refused);
     RUN(the_same_seed_gives_the_same_server_bytes);
+    RUN(an_empty_sftp_path_resolves_to_the_start_path);
 )

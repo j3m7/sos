@@ -659,6 +659,19 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_compile_options(test_fsck_repair PRIVATE -O2)
     target_link_libraries(test_fsck_repair PRIVATE fatfs_host)
     add_test(NAME fsck_repair COMMAND test_fsck_repair)
+
+    # src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
+    # resolves it to "/") changes nothing, on FAT32 or exFAT (#296). FatFs's own headers come
+    # before tests/stubs, whose ff.h is test_sftp_fs's stand-in.
+    add_executable(test_sftp_empty_path test_sftp_empty_path.c fsck_disk.c
+        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_sftp_empty_path BEFORE PRIVATE ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_sftp_empty_path PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+    target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
+    add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
 else()
     message(WARNING "SDCARD_ROOT (${SDCARD_ROOT}) has no FatFs (src/ff15/source/ff.c): test_fsck, test_fsck_exfat, test_fsck_faults and test_fsck_repair are skipped")
 endif()
