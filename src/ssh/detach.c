@@ -124,6 +124,10 @@ bool detach_shell(ssh_shell_t *s, uint64_t now, const char **why) {
         *why = "already detached";
         return false;
     }
+    if (!free_shell) {                  // detach_set_free() not called: it could never be freed
+        *why = "not set up";
+        return false;
+    }
     int entry = -1;
     for (unsigned i = 0; i < SOS_SSH_MAX_DETACHED && entry < 0; i++)
         if (!detached[i])

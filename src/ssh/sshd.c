@@ -138,9 +138,12 @@ static int auth_cb(void *ctx, const byte *login, word32 login_len,
 
 // --- public API --------------------------------------------------------------
 
+static void free_shell(ssh_shell_t *s, const char *reason);
+
 bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     if (server)
         return true;
+    detach_set_free(free_shell);            // how detach.c ends a detached shell it lets go
     compute_host_fingerprint(hostkey, hostkey_len);
 
     if (!(server = ssh_server_new(SOS_SSH_MAX_SESSIONS, 4096, 8192))) {

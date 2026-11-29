@@ -313,6 +313,25 @@ TEST(detach_keeps_question_and_history) {
     CHECK(was_freed("alice", "end of test"));
 }
 
+// Without a free function nothing detached could ever be freed (sshd once forgot to set it: a
+// released shell then left the table unfreed and unlogged), so detaching is refused.
+TEST(no_free_function_no_detach) {
+    setup();
+    detach_set_free(NULL);
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true, .text = "tick\n"};
+    shell_run_job(&s->sh, job_step, &j);
+    const char *why = NULL;
+    CHECK(!detach_shell(s, 5, &why));
+    CHECK(why && !strcmp(why, "not set up"));
+    CHECK_EQ(detach_count(), 0);
+    CHECK(s->sh.io == &io);                         // untouched
+    j.run = false;
+    drop(s);
+    detach_set_free(free_hook);
+    finish();
+}
+
 TEST(detached_job_keeps_running) {
     setup();
     ssh_shell_t *s = new_shell("alice", &fk[0], 1);
@@ -828,6 +847,7 @@ TEST(rebind_keeps_the_session) {
 TEST_MAIN(
     RUN(wanted_only_with_something_to_keep);
     RUN(detach_keeps_question_and_history);
+    RUN(no_free_function_no_detach);
     RUN(detached_job_keeps_running);
     RUN(ring_keeps_the_newest_bytes);
     RUN(attach_replays_and_redraws);

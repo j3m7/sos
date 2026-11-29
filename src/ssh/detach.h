@@ -58,7 +58,8 @@ bool detach_wanted(const ssh_shell_t *s);
 // and no longer polls it from its slot): give it a free entry, freeing the oldest idle detached
 // shell when all are taken, allocate its ring and point it at the detached channel. False, with s
 // untouched and *why set ("no room": every entry holds a shell that is still busy; "out of
-// memory"), when it can't be detached: the caller ends it as before.
+// memory"; "not set up": detach_set_free() was never called), when it can't be detached: the
+// caller ends it as before.
 bool detach_shell(ssh_shell_t *s, uint64_t now, const char **why);
 
 // Detached shell n (0 .. SOS_SSH_MAX_DETACHED - 1), labelled d<n+1> in listings; NULL if free.
