@@ -281,8 +281,8 @@ Keep one SSH session open beside the console.
     You should see: `mkdir: /var/conf/x: not allowed to change this path` (only the console
     changes `/var/conf`).
 14. **[ssh]** `echo x > /var/inbox/t.txt`, `cat /var/inbox/t.txt`, then `rm /var/inbox/t.txt`.
-    If the first says `no such directory`, make it on the console first: `mkdir /var` (if
-    missing), then `mkdir /var/inbox`.
+    If the first says `no such directory` (a card formatted before the layout's skeleton), make
+    it on the console first: `mkdir /var` (if missing), then `mkdir /var/inbox`.
     You should see: `x`, and no error: `/var/inbox` is writable from any shell.
 
 ## 9. Pipes, pager and manual pages

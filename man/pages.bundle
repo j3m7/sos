@@ -1845,8 +1845,11 @@ DESCRIPTION
     offline, it is the only way to read the card if the board is lost or its
     configuration erased (tools/host/sdcrypt.c, or cryptsetup). It can't be
     shown again later. Old files on the card aren't erased: what was written
-    unencrypted before stays readable until overwritten. SSH sessions pause
-    until the format finishes.
+    unencrypted before stays readable until overwritten. The new card gets
+    the directories SOS keeps its data in, /sys and /var (/sys/log, /sys/man,
+    /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/lua/lib,
+    /var/inbox and the staging directories). SSH sessions pause until the
+    format finishes.
 
     An encrypted card's key is stored on the card, wrapped with a key made
     from the board's root secret and the owner secret in its configuration,
@@ -2484,9 +2487,9 @@ DESCRIPTION
       1. Upload it with SFTP: 'mkdir incoming' (once; a new card has no
          /incoming), then 'put roots.pem incoming/roots.pem'. Or download it
          with 'fetch' on the console, straight to /var/conf/tls/roots.pem.
-      2. On the console: 'mkdir /var', 'mkdir /var/conf' and
-         'mkdir /var/conf/tls' (once, those that are missing), then
-         'mv /incoming/roots.pem /var/conf/tls/roots.pem'.
+      2. On the console: 'mv /incoming/roots.pem /var/conf/tls/roots.pem'.
+         ('sd format' makes /var/conf/tls; on a card formatted before, first
+         'mkdir /var', 'mkdir /var/conf', 'mkdir /var/conf/tls' as needed.)
       3. On the console: 'tls roots approve'. It lists each certificate
          (common name, key type, whether it is a CA, expiry, SHA-256
          fingerprint), checks TLS can use it, and after 'yes' trusts exactly
