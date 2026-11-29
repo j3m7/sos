@@ -433,7 +433,9 @@ Lua already works as a producer: `print()` bytes reach `drain()` through a ring 
 waits on when full, and `shell_write()` passes them on exactly. A script's output can be piped
 to `gzip` or `sha256sum` once phase 1 and 2 land, with no Lua change.
 
-Reading a pipe from a script (`sos.stdin:read(n)`, `io.read()`) is left for later: #336. It would
+Reading a pipe from a script was left for later (#336) and is now built as `sos.stdin.read([n])` and
+`sos.stdin.lines()` (docs/lua.md): the LR_STDIN request, answered from the script's job step. It
+was sketched as
 follow the same model: `lua` gets `SHELL_STDIN`, and the core-0 side of `lua_step()` copies from
 the input ring into a second core-1 ring, with core 1 waiting on it as it waits on the output
 ring today. Nothing in phases 1 to 4 blocks it, and no script needs it yet.

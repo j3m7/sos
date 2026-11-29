@@ -2216,7 +2216,7 @@ static const shell_cmd_t commands[] = {
     {"hostname", run_hostname, NULL, NULL, 0},
     {"sd", sdcard_command, NULL, sd_words, 0},
 #if SOS_HAVE_LUA
-    {"lua", NULL, lua_command, lua_words, SHELL_PATH},
+    {"lua", NULL, lua_command, lua_words, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_EDITOR
     {"edit", NULL, edit_command, NULL, SHELL_PATH},

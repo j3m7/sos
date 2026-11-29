@@ -606,6 +606,11 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_info PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_info PRIVATE lua_host)
     add_test(NAME lua_info COMMAND test_lua_info)
+    # src/lua/lua_stdin.c: sos.stdin's read() and lines() (#336), with a real Lua state.
+    add_executable(test_lua_stdin test_lua_stdin.c ${SOS_ROOT}/src/lua/lua_stdin.c)
+    target_include_directories(test_lua_stdin PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_stdin PRIVATE lua_host)
+    add_test(NAME lua_stdin COMMAND test_lua_stdin)
     add_executable(test_lua_date test_lua_date.c ${SOS_ROOT}/src/lua/lua_date.c
                    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c)
     target_include_directories(test_lua_date PRIVATE ${SOS_ROOT}/src)
