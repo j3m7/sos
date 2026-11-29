@@ -53,11 +53,12 @@ const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st)
         const uint8_t *p = buf + MAIL_STATE_HEADER + (size_t)i * MAIL_STATE_RECORD;
         mail_rec_t r = {
             .uid = get32(p), .size = get32(p + 4), .flags = get16(p + 8),
-            .pending = get16(p + 10), .state = p[12], .move_to = p[13],
+            .pending = get16(p + 10), .state = p[12], .move_to = p[13], .name_flags = p[14],
         };
         if (r.uid <= last)
             return "the records aren't in UID order";
-        if (get16(p + 14) != 0 || !state_ok(r.state) || (!(r.state & MAIL_REC_MOVE) && r.move_to))
+        if (p[15] != 0 || (r.name_flags & ~0x1fu) || !state_ok(r.state) ||
+            (!(r.state & MAIL_REC_MOVE) && r.move_to))
             return "a record isn't valid";
         if (uidnext && r.uid >= uidnext)
             return "a record's UID is past UIDNEXT";
@@ -77,7 +78,8 @@ size_t mail_fstate_write(const mail_fstate_t *st, uint8_t *out, size_t cap) {
         return 0;
     for (uint32_t i = 0; i < st->n; i++)
         if (st->r[i].uid == 0 || (i && st->r[i].uid <= st->r[i - 1].uid) ||
-            !state_ok(st->r[i].state) || (st->uidnext && st->r[i].uid >= st->uidnext))
+            !state_ok(st->r[i].state) || (st->r[i].name_flags & ~0x1fu) ||
+            (st->uidnext && st->r[i].uid >= st->uidnext))
             return 0;
     memset(out, 0, len);
     memcpy(out, magic, sizeof(magic));
@@ -95,6 +97,7 @@ size_t mail_fstate_write(const mail_fstate_t *st, uint8_t *out, size_t cap) {
         put16(p + 10, r->pending);
         p[12] = r->state;
         p[13] = (r->state & MAIL_REC_MOVE) ? r->move_to : 0;
+        p[14] = r->name_flags;
     }
     return len;
 }
@@ -121,7 +124,8 @@ mail_rec_t *mail_fstate_find(mail_fstate_t *st, uint32_t uid) {
 
 bool mail_fstate_add(mail_fstate_t *st, const mail_rec_t *rec) {
     bool found;
-    if (rec->uid == 0 || st->n >= st->cap || st->n >= MAIL_STATE_MAX || !state_ok(rec->state))
+    if (rec->uid == 0 || st->n >= st->cap || st->n >= MAIL_STATE_MAX || !state_ok(rec->state) ||
+        (rec->name_flags & ~0x1fu))
         return false;
     uint32_t i = locate(st, rec->uid, &found);
     if (found)

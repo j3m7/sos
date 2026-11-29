@@ -739,6 +739,14 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_mail_folder_fatfs PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
     add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
+    # src/mail/sync.c: a folder synced end to end, a small IMAP server in the test and a FatFs
+    # card in RAM.
+    add_executable(test_mail_sync test_mail_sync.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
+        ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
+        ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
+    target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_mail_sync PRIVATE fatfs_host)
+    add_test(NAME mail_sync COMMAND test_mail_sync)
 
     # src/files/fsck_repair.c: sd check fix's repairs, through the harness above.
     add_executable(test_fsck_repair test_fsck_repair.c fsck_disk.c fsck_faults.c fsck_damage.c

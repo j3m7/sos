@@ -23,7 +23,9 @@
 //     pending      2   local flag changes not yet sent: bit i set = flag i to be toggled
 //     state        1   MAIL_REC_* bits
 //     move_to      1   with MAIL_REC_MOVE: the target folder's index in the account's list
-//     spare        2   0
+//     name_flags   1   the flags in the message file's name, as downloaded (P2: never renamed),
+//                      so its file can be named without scanning: IMAP_FLAG_* bits 0-4 only
+//     spare        1   0
 //
 // The file is exactly 32 + 16 × count bytes, count is at most MAIL_STATE_MAX.
 
@@ -50,6 +52,7 @@ typedef struct {
     uint32_t uid, size;
     uint16_t flags, pending;
     uint8_t state, move_to;
+    uint8_t name_flags;
 } mail_rec_t;
 
 typedef struct {

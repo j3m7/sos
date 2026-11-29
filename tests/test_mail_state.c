@@ -38,6 +38,7 @@ TEST(round_trip) {
     r.state = MAIL_REC_STORED | MAIL_REC_MOVE;
     r.move_to = 3;
     r.pending = 1;
+    r.name_flags = 0x11;
     CHECK(mail_fstate_find(&st, 3500) == NULL);           // 4000 - 7k never hits 3500
     CHECK(mail_fstate_add(&st, &r));
     size_t n = mail_fstate_write(&st, file, sizeof(file));
@@ -102,6 +103,12 @@ TEST(what_doesnt_parse) {
     CHECK(mail_fstate_parse(copy, n, &back) != NULL);
     memcpy(copy, file, n);
     copy[MAIL_STATE_HEADER + 13] = 2;                            // move_to without MOVE
+    CHECK(mail_fstate_parse(copy, n, &back) != NULL);
+    memcpy(copy, file, n);
+    copy[MAIL_STATE_HEADER + 14] = 0x20;                         // a name flag past DFRST's bits
+    CHECK(mail_fstate_parse(copy, n, &back) != NULL);
+    memcpy(copy, file, n);
+    copy[MAIL_STATE_HEADER + 15] = 1;                            // the spare byte
     CHECK(mail_fstate_parse(copy, n, &back) != NULL);
     memcpy(copy, file, n);
     copy[24] = 4;                                                // count says 4
