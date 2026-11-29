@@ -94,9 +94,13 @@ static void pipe_append(shell_t *sh, const char *buf, size_t len) {
     pipeline_t *p = &sh->pipe;
     if (p->cut)
         return;
+    // A full capture ends the producer, unless a file stage comes before the pager: then the
+    // stream goes on into the file and only the capture stops (binary-pipes.md §6).
+    bool file = pipe_writes_file(p) || p->file_before;
     if (p->len + len > SHELL_PIPE_MAX) {
         len = SHELL_PIPE_MAX - p->len;
-        p->cut = p->done = true;
+        p->cut = true;
+        p->done = !file;
     }
     if (p->len + len > p->cap) {
         size_t cap = p->cap;
@@ -104,7 +108,8 @@ static void pipe_append(shell_t *sh, const char *buf, size_t len) {
             cap += PIPE_STEP;
         char *b = heap_realloc(HEAP_EDIT, p->buf, cap);
         if (!b) {                       // the rest is lost: say so in the text
-            p->cut = p->oom = p->done = true;
+            p->cut = p->oom = true;
+            p->done = !file;
             return;
         }
         p->buf = b;

@@ -155,7 +155,7 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 // The card behind `tee`: one file, in memory (the stub of files.c's pipe_file_*()).
-static char tee_card[SHELL_PIPE_MAX + 64];
+static char tee_card[2 * SHELL_PIPE_MAX + 64];
 static size_t tee_len;
 static char tee_path[SHELL_PATH_MAX];
 static bool tee_append, tee_refuse, tee_open_now;
@@ -1565,6 +1565,23 @@ TEST(pipe_to_tee_then_more_pages_what_it_wrote) {
     CHECK(!strcmp(tee_card, "step 1\nstep 2\nstep 3\n"));
     type("q");
     CHECK(!tee_open_now);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// A full capture (32 KB) with a tee before the pager doesn't end the command: the file gets the
+// whole stream and only the capture stops, with its note (found on dev-1, #364 §7).
+TEST(pipe_to_tee_then_more_full_capture_drains_into_the_file) {
+    start(&io_plain);
+    type("src 50000 | tee /j | more\r");
+    for (int i = 0; i < 600 && (!gp.on || gp.live); i++)    // until the command has ended
+        type("");
+    CHECK_EQ(src_cancels, 0);
+    CHECK_EQ(src_made, 50000);
+    CHECK_EQ(tee_len, 50000);
+    CHECK(pattern_ok(tee_card, tee_len));
+    CHECK(strstr(gp.shown, "[output cut here: the pager takes 32 KB at most]") != NULL);
+    type("q");
+    CHECK(!gp.on);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
@@ -4010,6 +4027,7 @@ TEST_MAIN(
     RUN(pipe_to_more_with_filters_pages_as_it_runs);
     RUN(pipe_to_tee_writes_the_file_and_shows_the_output);
     RUN(pipe_to_tee_then_more_pages_what_it_wrote);
+    RUN(pipe_to_tee_then_more_full_capture_drains_into_the_file);
     RUN(pipe_to_tee_then_more_q_drains_into_the_file);
     RUN(pipe_to_tee_refused_runs_nothing);
     RUN(pipe_to_tee_write_error_ends_the_job_once);
