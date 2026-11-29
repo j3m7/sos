@@ -147,7 +147,7 @@ static void end_job_quietly(shell_t *sh) {
 // sequences, C1 and bidi controls show as '.' and can't drive the terminal. The filter runs
 // before "\n" becomes "\r\n", so the CRs added here aren't dropped by it. Deliberate control
 // bytes go through shell_term_ctl() instead.
-#define TERM_CHUNK 84               // filtered: <= 87 bytes, <= 174 after CRLF, in out[256]
+#define TERM_CHUNK 84               // input bytes filtered at a time (<= 87 out)
 
 static void term_send(shell_t *sh, const char *buf, size_t len) {
     if (!sh->io->crlf) {
@@ -182,12 +182,13 @@ static void term_out(shell_t *sh, const char *buf, size_t len) {
         len -= take;
         if (got)
             sh->at_line_start = text[got - 1] == '\n';
-        // Batched for both kinds of channel: a few large writes, not one per chunk.
-        if (n + 2 * got > sizeof(out)) {
-            sh->io->write(sh->ctx, out, (int)n);
-            n = 0;
-        }
+        // Batched for both kinds of channel, and sent only when full: on SSH each write can
+        // become an encrypted packet, so smaller writes cost throughput.
         for (size_t i = 0; i < got; i++) {
+            if (n + 2 > sizeof(out)) {
+                sh->io->write(sh->ctx, out, (int)n);
+                n = 0;
+            }
             if (text[i] == '\n' && sh->io->crlf)
                 out[n++] = '\r';
             out[n++] = text[i];
