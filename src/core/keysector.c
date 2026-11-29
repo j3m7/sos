@@ -18,6 +18,8 @@ _Static_assert(KEYSECTOR_PAGES * FLASH_PAGE_SIZE <= FLASH_SECTOR_SIZE, "pages fi
 
 static uint8_t pages[KEYSECTOR_PAGES * FLASH_PAGE_SIZE];
 
+extern char __flash_binary_end;         // the image's end (the linker's): it must stay below
+
 const uint8_t *keysector_page(unsigned page) {
     return (const uint8_t *)(XIP_BASE + KEYSECTOR_OFFSET + page * FLASH_PAGE_SIZE);
 }
@@ -29,7 +31,6 @@ static void do_write(void *param) {
 }
 
 bool keysector_write(unsigned page, const uint8_t *data) {
-    extern char __flash_binary_end;
     if (page >= KEYSECTOR_PAGES)
         return false;
     if ((uintptr_t)&__flash_binary_end > XIP_BASE + KEYSECTOR_OFFSET) {
@@ -37,6 +38,8 @@ bool keysector_write(unsigned page, const uint8_t *data) {
         return false;
     }
     memcpy(pages, keysector_page(0), sizeof(pages));
+    // Never carried forward (#409): an old firmware's device key may be in it.
+    memset(pages + KEYSECTOR_RETIRED * FLASH_PAGE_SIZE, 0xff, FLASH_PAGE_SIZE);
     if (data)
         memcpy(pages + page * FLASH_PAGE_SIZE, data, FLASH_PAGE_SIZE);
     else
@@ -44,5 +47,32 @@ bool keysector_write(unsigned page, const uint8_t *data) {
     bool ok = flashop_run(do_write, NULL) &&
               !memcmp(keysector_page(0), pages, sizeof(pages));
     memset(pages, 0, sizeof(pages));        // keys don't stay in RAM
+    return ok;
+}
+
+keysector_state_t keysector_retired_state(void) {
+    return keysector_page_state(keysector_page(KEYSECTOR_RETIRED), FLASH_PAGE_SIZE);
+}
+
+static void do_zero(void *param) {
+    (void)param;
+    static const uint8_t zeros[FLASH_PAGE_SIZE];
+    flash_range_program(KEYSECTOR_OFFSET + KEYSECTOR_RETIRED * FLASH_PAGE_SIZE, zeros,
+                        sizeof(zeros));
+}
+
+bool keysector_scrub_retired(void) {
+    if (keysector_retired_state() != KEYSECTOR_PAGE_DATA)
+        return true;
+    if ((uintptr_t)&__flash_binary_end > XIP_BASE + KEYSECTOR_OFFSET)
+        return false;                   // the image reaches the key sector: no store here
+    bool ok = flashop_run(do_zero, NULL) && keysector_retired_state() == KEYSECTOR_PAGE_ZEROED;
+    if (ok)
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                "keys: wiped an old firmware's SD device key left in the key sector (#409)");
+    else
+        log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
+                "keys: an old firmware's SD device key is still in the key sector "
+                "(wiping it failed)");
     return ok;
 }

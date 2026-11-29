@@ -264,7 +264,7 @@ void hostkey_owner_gone(void) {
 bool hostkey_erase(void) {
     have_digest = false;                // whatever the page holds now isn't what was loaded
     erased = true;                      // on purpose: the health check says so, not "changed"
-    return keysector_write(KEYSECTOR_HOSTKEY, NULL);      // keeps the device key
+    return keysector_write(KEYSECTOR_HOSTKEY, NULL);
 }
 
 void hostkey_health(hostkey_health_t *out) {
