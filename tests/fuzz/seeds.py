@@ -786,6 +786,7 @@ def path():
         "backslash": (b"/", b"\\var\\log\\a"),
         "backslash-dots": (b"/", b"/var\\..\\x"),       # /x on FAT32, /var/x on exFAT
         "backslash-into": (b"/", b"/x\\..\\certs\\y"),
+        "299-backslash-dotdot": (b"/", b"/var/log/..\\probe298"),   # #299 as found on dev-1
         "drive": (b"/", b"0:/certs/z"),
         "control": (b"/", b"/certs\x01e"),
         "near": (b"/", b"/var/logs/x"),
