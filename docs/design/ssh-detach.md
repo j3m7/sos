@@ -13,7 +13,9 @@ does not change.
 There is no detach key and no `detach` command. Closing the terminal, losing Wi-Fi or typing
 ssh's `~.` is how you detach.
 
-Status (2026-11-28): design agreed; phase 1 next.
+Status (2026-11-28): phase 1 is PR #301; phase 2 is being built. Where phase 2's code differs
+from this note, the code and its header comments (src/ssh/detach.h, src/ssh/sshd.h) are the
+reference, and §12 lists the differences.
 
 ## 1. What exists today
 
@@ -329,3 +331,22 @@ shows the new length on attach.
 - Shells, attached or detached, are allocated as needed, not kept static.
 - An open question makes a shell worth keeping (§2), so the Lua prompt's state survives a drop.
 - Defaults: `SOS_SSH_MAX_DETACHED` = 2, `SSH_DETACH_KEEP` = 30 min, `SSH_DETACH_RING` = 4 KB.
+
+## 12. As built (phase 2)
+
+- **Labels.** Detached shells are `d1`, `d2` (their entry), and live sessions keep their slot
+  number. So `attach d1` attaches a detached shell and `attach 2` takes over session 2. The
+  greeting says `attach with 'attach d<n>'`.
+- **The key is stored as is.** It is the wire-format blob, up to 128 B as pico-sshd records it,
+  not its SHA-256. "Still trusted" is then a `config_key_find()` per pass over the few trusted
+  keys, with no hashing.
+- **Take-over moves the shell straight across.** The shell goes from the old slot to the new
+  one with `shell_rebind()`, without passing through the detached table. A take-over therefore
+  never fails for lack of room or of a ring. The old slot's `session_id` stays, so no new shell
+  starts there before its connection closes.
+- **`attach` is carried out after the pass.** The command runs inside the shell that attaching
+  frees, so it only records the request. `sshd_poll()` carries it out once that shell's
+  `shell_poll()` has returned, checking again what it names.
+- **Chat.** `chat_unregister()` also drops the chat prompt when the shell is at it, so being in
+  the room alone doesn't make a shell worth keeping.
+

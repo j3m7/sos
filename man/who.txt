@@ -13,5 +13,8 @@ DESCRIPTION
     with ('alice@laptop'; 'key <n>' if it has none), the console is 'console',
     and a second login with the same key gets its slot added ('alice@laptop/2').
 
+    A shell kept after its SSH connection dropped is listed as 'd1 <name>
+    (detached 12m)'. 'attach' gets it back.
+
 SEE ALSO
-    wall, chat, ssh
+    wall, chat, ssh, attach

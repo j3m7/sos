@@ -42,6 +42,74 @@ ssh <device-ip>
 - `help` lists commands; `ssh` shows the active sessions (yours marked `*`) and `who` who is
   logged in; `logout` or Ctrl-D ends the session.
 
+## Detached sessions
+
+When an SSH connection drops (you kill the client, Wi-Fi is lost, you type ssh's `~.`) while its
+shell has a running command, commands typed ahead, or an open question (`cp`'s overwrite
+question, the `lua` prompt), the shell is not ended. It is **detached**: the command keeps
+running and the newest 4 KB of its output is kept. A shell at an idle prompt is ended as before.
+Being in the chat room alone doesn't keep a shell; a detached shell leaves the room.
+
+Full-screen programs (`edit`, `more`, `<command> | more`) are not kept yet. They end when the
+connection drops, as before.
+
+```
+detached: d1  fetch https://example.org/big.tar.gz   12m ago, running
+detached: d2  lua                                    40m ago, question open
+attach with 'attach d<n>'
+```
+
+At login, the greeting lists the detached shells that belong to your key, as above. `attach`
+gets one back:
+
+- `attach` alone lists your detached shells (`d1`, `d2`) and your other live sessions that are
+  worth keeping, by session number as `ssh` shows them. With only one, it still just lists it.
+- `attach d1` ends your current shell and puts you in the detached one. It prints `attached to
+  d1 (detached 12m ago)`, then `[... <n> bytes not shown ...]` if output was dropped, then the
+  kept output, then the prompt or the open question again. The history, the running command and
+  an open question all carry over.
+- `attach 2` takes over live session 2 when it is yours and worth keeping. Use it after Wi-Fi
+  drops: the board notices a vanished client only after about 2 minutes (TCP keepalive). The old
+  connection gets `[taken over by a new login from <ip>]` and is closed. You aren't asked to
+  confirm.
+
+`attach` works over SSH only; on the console it says `attach: SSH sessions only`.
+
+Rules:
+
+- Only a login with **the same key** that started a shell can see it or attach to it. Other
+  keys see nothing at login, and their `attach` lists nothing of yours.
+- At most 2 detached shells. If both hold shells that are still running, a third drop ends its
+  shell as before and the log says so. An idle detached shell is freed to make room.
+- A detached shell is freed when it has been idle (nothing running) for 30 minutes, when it runs
+  `exit` or `logout` that you typed ahead before the drop, when its key is removed with `key
+  del`, when the SSH server stops, and at reboot. Nothing survives a reboot.
+- `ssh` lists detached shells under the sessions (`  d1 laptop  detached  12m  running  fetch
+  https://...`), and `who` shows them as `  d1 <name>  (detached 12m)`. In Lua,
+  `sos.ssh.status()` has a `detached` field with their number.
+- Each login's shell takes about 2.3 KB of heap, shown as the `shell` line of `mem`. A detached
+  shell adds its 4 KB of kept output there.
+
+Example: start a download, close the laptop, and pick it up again later.
+
+```
+sos> fetch https://example.org/big.tar.gz /big.tar.gz
+[the terminal is closed here; later, log in again with the same key]
+detached: d1  fetch https://example.org/big.tar.gz /big.tar.gz   25m ago, running
+attach with 'attach d<n>'
+sos> attach d1
+attached to d1 (detached 25m ago)
+saved /big.tar.gz: 48211968 bytes in 1714.2 s (27 KB/s)
+sha256: 3f1c...
+sos>
+```
+
+If Wi-Fi dropped instead, the board only notices after about 2 minutes. Log in again before that,
+and the greeting lists nothing yet: `attach` shows the old session by its number, and `attach
+<n>` takes it over.
+
+See [man/attach.txt](../man/attach.txt) and the [design note](design/ssh-detach.md).
+
 ## Messages between sessions
 
 The people logged in (the console and each SSH shell) can message each other:

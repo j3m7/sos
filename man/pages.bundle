@@ -1,4 +1,54 @@
 # SOS manual pages, built by tools/man-bundle.sh from man/*.txt; '@@ <topic>' starts a page.
+@@ attach
+NAME
+    attach - get back a shell that an SSH connection left running
+
+SYNOPSIS
+    attach
+    attach d<n>
+    attach <n>
+
+DESCRIPTION
+    When an SSH connection drops (the client is killed, Wi-Fi is lost, you
+    type ssh's '~.') while its shell has a command running, commands typed
+    ahead or an open question, the shell is kept instead of ended: the
+    command goes on, and the newest 4 KB of its output is saved. Such a shell
+    is 'detached'. A shell at an idle prompt is ended, as is one in a
+    full-screen program ('edit', 'more'). At most 2 shells are kept.
+
+    'attach' alone lists your detached shells (d1, d2) and your other live
+    sessions that are worth keeping, each with its command and its state
+    (running, or question open). With only one, it still just lists it. At
+    login the greeting lists your detached shells too.
+
+    'attach d<n>' ends your current shell and puts you in detached shell d<n>.
+    It prints 'attached to d1 (detached 12m ago)', then '[... <n> bytes not
+    shown ...]' if output was lost, then the saved output, then the prompt or
+    the open question again. The history, the running command and the question
+    carry over.
+
+    'attach <n>' takes over live session n (the number 'ssh' shows) when it is
+    yours and worth keeping. Use it after Wi-Fi drops: the board only notices
+    a vanished client after about 2 minutes. The old connection is told '[taken
+    over by a new login from <ip>]' and closed. You aren't asked to confirm.
+
+    Only a login with the same key that started a shell can see it or attach
+    to it. A detached shell is freed when nothing has run in it for 30
+    minutes, when it ran 'exit' or 'logout' typed ahead, when its key is
+    removed with 'key del', when the SSH server stops, and at reboot. If both
+    are still running, a third dropped shell is ended as before.
+
+    'attach' works over SSH only; on the console it says 'attach: SSH
+    sessions only'.
+
+EXAMPLES
+    attach
+        d1  fetch https://example.org/big.tar.gz   12m ago, running
+        2   cp a b  on session 2 from 192.168.1.79, running
+    attach d1
+
+SEE ALSO
+    ssh, who, key, mem
 @@ bootkey
 NAME
     bootkey - would this firmware still start with secure boot on?
@@ -1740,7 +1790,9 @@ DESCRIPTION
     because all were busy, connections refused from a penalized address or
     dropped before login, logins so far, and each session: user and address,
     state, shell or SFTP, how long. Yours is marked '*'. The longest single
-    SSH work step is shown too, a guide to the watchdog's margin.
+    SSH work step is shown too, a guide to the watchdog's margin. Shells kept
+    after their connection dropped are listed under the sessions, as 'd1',
+    'd2', with their age, state and command (see 'attach').
 
     The server starts once the board has a Wi-Fi network and at least one
     trusted key. Only public-key login is accepted, with one of the keys 'key
@@ -1757,8 +1809,12 @@ DESCRIPTION
 
     SFTP is served on the same port with the same login, rooted at the card.
 
+    A connection that drops while its shell is running something leaves the
+    shell behind, detached, and 'attach' gets it back (at most 2 shells, 30
+    minutes once idle).
+
 SEE ALSO
-    key, who, config, net
+    attach, key, who, config, net
 @@ tail
 NAME
     tail - the last lines of a command's output
@@ -2243,8 +2299,11 @@ DESCRIPTION
     with ('alice@laptop'; 'key <n>' if it has none), the console is 'console',
     and a second login with the same key gets its slot added ('alice@laptop/2').
 
+    A shell kept after its SSH connection dropped is listed as 'd1 <name>
+    (detached 12m)'. 'attach' gets it back.
+
 SEE ALSO
-    wall, chat, ssh
+    wall, chat, ssh, attach
 @@ wifi
 NAME
     wifi - Wi-Fi networks, state and radio settings

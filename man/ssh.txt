@@ -9,7 +9,9 @@ DESCRIPTION
     because all were busy, connections refused from a penalized address or
     dropped before login, logins so far, and each session: user and address,
     state, shell or SFTP, how long. Yours is marked '*'. The longest single
-    SSH work step is shown too, a guide to the watchdog's margin.
+    SSH work step is shown too, a guide to the watchdog's margin. Shells kept
+    after their connection dropped are listed under the sessions, as 'd1',
+    'd2', with their age, state and command (see 'attach').
 
     The server starts once the board has a Wi-Fi network and at least one
     trusted key. Only public-key login is accepted, with one of the keys 'key
@@ -26,5 +28,9 @@ DESCRIPTION
 
     SFTP is served on the same port with the same login, rooted at the card.
 
+    A connection that drops while its shell is running something leaves the
+    shell behind, detached, and 'attach' gets it back (at most 2 shells, 30
+    minutes once idle).
+
 SEE ALSO
-    key, who, config, net
+    attach, key, who, config, net
