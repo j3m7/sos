@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# smoke.py module: Lua, docs/feature-review.md section 15. Over SSH, in /smoke-lua. What it
+# doesn't do: the interactive prompt's Tab completion, sos.http against the 90 KB front page,
+# and autorun.lua. require() is tried with package.path set to /smoke-lua, so /lib is left alone;
+# the background-script steps skip themselves when a script already runs (an autorun, say),
+# so that `lua stop` never stops someone else's.
+
+import re
+import time
+
+SECTION = "15"
+DIR = "/smoke-lua"
+FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "f.txt"]
+
+
+def run_expect(cmd, patterns):
+    def check(ssh):
+        out = ssh.run(cmd, timeout=60)
+        missing = [p for p in patterns if not re.search(p, out, re.M)]
+        return (not missing), "" if not missing else f"no match for {missing[0]!r}: {out[:200]!r}"
+    return check
+
+
+def module():
+    def check(ssh):
+        ssh.run("echo 'return { hello = function(w) return \"hello, \" .. w end }' "
+                "> /smoke-lua/greet.lua")
+        ssh.run("echo 'package.path = \"/smoke-lua/?.lua;\" .. package.path "
+                "print(require(\"greet\").hello(\"pico\"))' > /smoke-lua/g.lua")
+        return run_expect("lua /smoke-lua/g.lua", [r"^hello, pico$"])(ssh)
+    return check
+
+
+def hashfile():
+    def check(ssh):
+        ssh.run("echo smoke-lua hashfile > /smoke-lua/f.txt")
+        m = re.search(r"^([0-9a-f]{64})  ", ssh.run("sha256sum /smoke-lua/f.txt"), re.M)
+        if not m:
+            return False, "no sha256sum of /smoke-lua/f.txt"
+        return run_expect("lua -e 'print(sos.hashfile(\"/smoke-lua/f.txt\"))'",
+                          [rf"^{m.group(1)}$"])(ssh)
+    return check
+
+
+def stdin_lines():
+    def check(ssh):
+        ssh.run("echo 'local n = 0 for l in sos.stdin.lines() do n = n + 1 end print(n)' "
+                "> /smoke-lua/n.lua")
+        n = ssh.run("help | lua /smoke-lua/n.lua").strip()
+        wc = ssh.run("help | wc").split()
+        if not wc or n != wc[0]:
+            return False, f"the script counted {n!r}, wc {wc[:1]}"
+        return True, ""
+    return check
+
+
+def background():
+    def check(ssh):
+        if re.search(r"\S+\.lua", ssh.run("lua ps")):
+            return True, "skipped: a script already runs in the background"
+        ssh.run("echo 'sos.every(2, function() sos.log(\"smoke tick\") end)' > /smoke-lua/tick.lua")
+        ssh.run("lua -b /smoke-lua/tick.lua")
+        ps = ssh.run("lua ps")
+        if "/smoke-lua/tick.lua" not in ps:
+            ssh.run("lua stop")
+            return False, f"lua ps doesn't list it: {ps[:200]!r}"
+        time.sleep(5)
+        log = ssh.run("dmesg -f user | tail 5")
+        ssh.run("lua stop")
+        after = ssh.run("lua ps")
+        if "smoke tick" not in log:
+            return False, f"no tick in the log: {log[-200:]!r}"
+        if "/smoke-lua/tick.lua" in after:
+            return False, "still running after lua stop"
+        return True, ""
+    return check
+
+
+def interrupt():
+    def check(ssh):
+        ssh.run("lua -e 'while true do end'", timeout=30, keys="\x03", keys_after=2.0)
+        # Back at the prompt (run() returned), and the shell answers.
+        return run_expect("lua -e 'print(\"alive\")'", [r"^alive$"])(ssh)
+    return check
+
+
+STEPS = [
+    ("json", ("lua -e 'print(sos.json.encode({a=1, b={true, false}}))'",
+              [r'"a":1', r'"b":\[true,false\]'])),
+    ("require", module()),
+    ("http no redirect", ("lua -e 'local r = sos.http.get(\"https://letsencrypt.org/docs\") "
+                          "print(r.status, r.redirects)'", [r"^301\t0$"])),
+    ("http redirects", ("lua -e 'local r = sos.http.get(\"https://letsencrypt.org/docs\", "
+                        "{redirects = 5}) print(r.status, r.redirects, r.url)'",
+                        [r"^200\t[12]\thttps://letsencrypt\.org/docs/$"])),
+    ("http untrusted", ("lua -e 'print(sos.http.get(\"https://github.com/\"))'",
+                        [r"^nil\tTLS handshake: .* \(-188\)$"])),
+    ("hashfile", hashfile()),
+    ("date", ("lua -e 'print(sos.date(\"%Y-%m-%d %H:%M:%S\"))'",
+              [r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$"])),
+    ("stdin lines", stdin_lines()),
+    ("stdin no pipe", ("lua -e 'print(sos.stdin.read())'", [r"^nil$"])),
+    ("prompt refuses a pipe", ("help | lua", [r"the prompt doesn't read a pipe"])),
+    ("failed producer", ("fetch https://nosuch.invalid/ - | lua -e 'print(sos.stdin.read())'",
+                         [r"^nil\tinput failed$"])),
+    ("background", background()),
+    ("Ctrl-C", interrupt()),
+]
