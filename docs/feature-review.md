@@ -216,8 +216,9 @@ Keep one SSH session open beside the console.
    You should see: signal, noise and packet counters. `wifi stats chip` adds the raw counters.
 3. `ping 1.1.1.1`
    You should see: four replies, one a second, with round-trip times and the loss.
-4. `ping letsencrypt.org 2`
-   You should see: the name resolved, two replies.
+4. `ping one.one.one.one 2`
+   You should see: the name resolved (`one.one.one.one (1.1.1.1)` or `1.0.0.1`), two replies.
+   Not every host answers pings: `ping letsencrypt.org` resolves but times out.
 5. `wifi add`, then at the network name question press Tab twice, then Ctrl-C.
    You should see: the networks around, strongest first, with their signal; Ctrl-C cancels
    without saving anything.
