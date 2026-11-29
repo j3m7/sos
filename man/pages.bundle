@@ -1329,6 +1329,9 @@ ERRORS
     'login refused: ...' is the server's answer: a wrong or revoked app
     password, or IMAP turned off in the account's settings. A certificate
     the board can't check names the root to add with 'tls roots add'.
+    Right after boot, before the time is synced, logins are refused: the
+    server's certificate dates can't be checked without the clock, and an
+    app password isn't sent until they can. A login has 60 s to finish.
     Only one mail command runs at a time on the board.
 
 SEE ALSO

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/session.c with anything as the server's side. Input: [read size][write size][bytes the
-// server sends...]. Checked, whatever the server says:
+// src/mail/session.c with anything as the server's side. Input: [read size][write size][mode]
+// [bytes the server sends...]. mode: bit 0, every other read finds nothing yet; bit 1, every
+// other write would block (backpressure, partial lines); bits 2-7, seconds the clock moves each
+// step (so the silence limit and the login deadline are reached). Checked, whatever the server
+// says:
 //   - the session ends (done, failed, or ready and then logged out) in bounded steps;
 //   - the credentials go out at most once, and only right after "AUTHENTICATE PLAIN" (in its
 //     line, with SASL-IR) or as a line of their own after a "+";
@@ -24,11 +27,14 @@
 
 static const uint8_t *in;
 static size_t in_len, rchunk, wchunk;
+static unsigned mode, rcalls, wcalls;
 static char out[1 << 16];
 static size_t out_len;
 
 static int rd(void *ctx, uint8_t *buf, size_t cap) {
     (void)ctx;
+    if ((mode & 1) && (rcalls++ & 1))
+        return 0;
     if (in_len == 0)
         return -1;
     size_t n = in_len < cap ? in_len : cap;
@@ -42,6 +48,8 @@ static int rd(void *ctx, uint8_t *buf, size_t cap) {
 
 static int wr(void *ctx, const uint8_t *buf, size_t n) {
     (void)ctx;
+    if ((mode & 2) && (wcalls++ & 1))
+        return 0;
     if (n > wchunk)
         n = wchunk;
     if (n > sizeof(out) - 1 - out_len)
@@ -64,6 +72,9 @@ static mail_session_t s;
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     rchunk = 1 + fuzz_byte(&data, &size) % 64;
     wchunk = 1 + fuzz_byte(&data, &size) % 64;
+    mode = fuzz_byte(&data, &size);
+    rcalls = wcalls = 0;
+    uint32_t tick = (mode >> 2) * 1000u;
     in = data;
     in_len = size;
     out_len = 0;
@@ -73,8 +84,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (!mail_session_start(&s, &io, USER, PW, strlen(PW), now))
         abort();
     bool logged_out = false;
-    for (size_t i = 0; i < 4 * size + 100; i++) {
+    for (size_t i = 0; i < 8 * size + 200; i++) {
         mail_state_t st = mail_session_step(&s, now);
+        now += tick;
         if (st == MAIL_S_READY && !logged_out) {
             mail_session_logout(&s, now);
             logged_out = true;
@@ -103,7 +115,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         bool alone = first == out || first[-1] == '\n';
         if (!in_line && !alone)
             abort();
-        if (strncmp(first + strlen(B64), "\r\n", 2) != 0)
+        // The line ends there, or was cut off there (the session failed while the transport
+        // held back the rest).
+        const char *after = first + strlen(B64);
+        if (*after && strncmp(after, "\r\n", strlen(after) < 2 ? strlen(after) : 2) != 0)
             abort();
     }
     if (memmem(out, out_len, PW, strlen(PW)))

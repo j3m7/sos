@@ -8,8 +8,10 @@
 // host-tested and fuzzed with any bytes as the server's.
 //
 // Non-blocking, for the main loop: mail_session_step() does a bounded amount of reading and
-// writing and returns the state. Time comes from the caller (now_ms), and a server that says
-// nothing for MAIL_SESSION_TIMEOUT_MS fails the session.
+// writing and returns the state. Time comes from the caller (now_ms): a server that says nothing
+// for MAIL_SESSION_TIMEOUT_MS fails the session, and so does a login not done within
+// MAIL_SESSION_LOGIN_MS. A server that answers a command before the transport has taken all of
+// it fails it too (and the buffer is wiped).
 //
 // The password goes in once, at mail_session_start(): it is encoded into the AUTHENTICATE line at
 // once and the copy is wiped as soon as that line has been handed to the transport (or the
@@ -27,7 +29,8 @@
 #include "mail/account.h"
 #include "mail/imap.h"
 
-#define MAIL_SESSION_TIMEOUT_MS 30000
+#define MAIL_SESSION_TIMEOUT_MS 30000   // silence while waiting for an answer
+#define MAIL_SESSION_LOGIN_MS   60000   // from the start to logged in, however the server paces it
 #define MAIL_SESSION_TEXT_MAX   159
 #define MAIL_SESSION_READ_MAX   2048    // bytes read per step at most
 #define MAIL_SESSION_OUT_MAX    512     // the longest command (AUTHENTICATE PLAIN with SASL-IR)
@@ -70,6 +73,7 @@ typedef struct {
     mail_io_t io;
     mail_state_t st;
     uint32_t last_ms;                   // when the server last said something (or we started)
+    uint32_t start_ms;
     unsigned tagn;                      // the last tag used: "a<tagn>"
     char tag[IMAP_TAG_MAX + 1];         // the command waiting for its completion ("" if none)
     // Events from the parser, handled after each feed.

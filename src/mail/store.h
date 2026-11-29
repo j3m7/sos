@@ -14,7 +14,8 @@
 
 #define MAIL_DIR       "/mail"
 #define MAIL_ACCTS_DIR "/mail/_accts"
-#define MAIL_ACCOUNTS_MAX 16                // accounts listed (and added) at most
+#define MAIL_ACCOUNTS_MAX 16                // files mail_store_each() reports at most (adding has
+                                            // no limit: email-sync.md §2)
 
 // Read the account `name`. NULL and *a filled, or what's wrong ("no such account", a parse
 // error, no card).

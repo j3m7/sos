@@ -95,8 +95,11 @@ static void tls_failed(shell_t *sh, login_job_t *j) {
             put_text(sh, ts->untrusted_issuer);
             shell_ewrite(sh, "\n", 1);
         }
-        shell_eprintf(sh, "mail: to trust its root, run 'tls roots add %s' on the console "
-                          "(man tls)\n", j->a.host);
+        char port[8] = "";                      // tls roots add checks port 443 unless told
+        if (j->a.port != 443)
+            snprintf(port, sizeof(port), ":%u", (unsigned)j->a.port);
+        shell_eprintf(sh, "mail: to trust its root, run 'tls roots add %s%s' on the console "
+                          "(man tls)\n", j->a.host, port);
     }
     shell_job_failed(sh);
 }
@@ -136,6 +139,15 @@ static bool login_step(shell_t *sh, void *arg, bool cancel) {
         }
         if (st != TLS_READY)
             return true;
+        // With the clock unset, tls/ accepts a certificate without checking its dates (an
+        // expired one too). Good enough for a page, not for sending an app password.
+        const tls_stats_t *ts = tls_stats(j->tls);
+        if (ts && ts->dates_unchecked) {
+            fail(sh, "mail", j->a.name, "the clock isn't set yet, so the server's certificate "
+                 "can't be checked; try again once the time is synced (time)");
+            job_free(j);
+            return false;
+        }
         mail_io_t io = {io_read, io_write, j->tls};
         bool ok = mail_session_start(&j->s, &io, j->a.user, j->pw, j->pw_len, now_ms());
         keyprov_wipe(j->pw, sizeof(j->pw));
@@ -350,6 +362,10 @@ static void mail_add(shell_t *sh, const char *name) {
         fail(sh, "mail add", name, "the account exists (mail remove it first)");
         return;
     }
+    if (busy) {                                 // checked again when the password is in
+        fail(sh, "mail add", NULL, "busy: a mail command is running in another shell");
+        return;
+    }
     memset(&form, 0, sizeof(form));
     strcpy(form.name, name);
     form.cap = MAIL_CAP_DEFAULT;
@@ -403,6 +419,9 @@ static void mail_accounts(shell_t *sh) {
     }
     if (c.n == 0)
         shell_printf(sh, "no accounts (mail add <name> on the console)\n");
+    else if (c.n == MAIL_ACCOUNTS_MAX)
+        shell_printf(sh, "(the first %d files; there may be more in %s)\n", MAIL_ACCOUNTS_MAX,
+                     MAIL_ACCTS_DIR);
 }
 
 static char remove_name[MAIL_NAME_MAX + 1];     // the account a `mail remove` question is about

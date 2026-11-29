@@ -148,7 +148,18 @@ static const imap_handler_t handler = {
 // --- sending -------------------------------------------------------------------------------------
 
 // Queue a command with no arguments, or with one raw argument (ours: printable ASCII).
+// A server that answers before what we sent has all gone out (the transport took only part of
+// it): the stream would be garbled, and part of the credentials could be left in the buffer.
+static bool output_pending(mail_session_t *s) {
+    if (s->out_pos >= s->out_len)
+        return false;
+    fail(s, "the server answered before the command had been sent", NULL);
+    return true;
+}
+
 static bool send_cmd(mail_session_t *s, const char *name, const char *arg) {
+    if (output_pending(s))
+        return false;
     imap_cmd_t c;
     char tag[IMAP_TAG_MAX + 1];
     snprintf(tag, sizeof(tag), "a%u", ++s->tagn);
@@ -169,6 +180,8 @@ static bool send_cmd(mail_session_t *s, const char *name, const char *arg) {
 }
 
 static void queue_line(mail_session_t *s, const char *line, size_t n) {
+    if (output_pending(s))
+        return;
     memcpy(s->out, line, n);
     memcpy(s->out + n, "\r\n", 2);
     s->out_len = n + 2;
@@ -236,7 +249,7 @@ static void flush(mail_session_t *s) {
         s->out_pos += (size_t)w > s->out_len - s->out_pos ? s->out_len - s->out_pos : (size_t)w;
     }
     if (s->out_len) {
-        wipe(s->out, s->out_len);
+        wipe(s->out, sizeof(s->out));
         s->out_len = s->out_pos = 0;
     }
 }
@@ -249,7 +262,7 @@ bool mail_session_start(mail_session_t *s, const mail_io_t *io, const char *user
     imap_init(&s->p, &handler, s);
     s->io = *io;
     s->st = MAIL_S_GREETING;
-    s->last_ms = now_ms;
+    s->last_ms = s->start_ms = now_ms;
     size_t u = strlen(user);
     if (u == 0 || u > MAIL_USER_MAX || n == 0 || n > MAIL_PASSWORD_MAX ||
         memchr(password, '\0', n)) {
@@ -267,6 +280,8 @@ bool mail_session_start(mail_session_t *s, const mail_io_t *io, const char *user
 }
 
 static void after_events(mail_session_t *s) {
+    if ((s->done || s->cont) && output_pending(s))
+        return;                         // an answer to a command not yet sent whole
     switch (s->st) {
     case MAIL_S_GREETING:
         if (!s->greeted)
@@ -361,9 +376,12 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
         flush(s);
     }
     wipe(buf, sizeof(buf));
-    if (s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE && s->st != MAIL_S_READY &&
-        (uint32_t)(now_ms - s->last_ms) > MAIL_SESSION_TIMEOUT_MS)
+    bool waiting = s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE && s->st != MAIL_S_READY;
+    if (waiting && (uint32_t)(now_ms - s->last_ms) > MAIL_SESSION_TIMEOUT_MS)
         fail(s, "no answer from the server", "timed out");
+    // A server that drips a byte at a time never goes silent: the login has a deadline of its own.
+    else if (waiting && !s->logged_in && (uint32_t)(now_ms - s->start_ms) > MAIL_SESSION_LOGIN_MS)
+        fail(s, "the login took too long", "timed out");
     return s->st;
 }
 

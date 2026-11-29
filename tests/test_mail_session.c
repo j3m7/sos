@@ -25,6 +25,8 @@ static struct {
     size_t wchunk;              // bytes per write accepted; 0: all
     bool closed;                // reads fail once `in` is used up
     bool write_fails;
+    size_t wlimit;              // total bytes accepted before writes return 0 (0: no limit)
+    size_t wtotal;
     char out[4096];
     size_t out_len;
 } srv;
@@ -46,6 +48,13 @@ static int srv_write(void *ctx, const uint8_t *buf, size_t n) {
     (void)ctx;
     if (srv.write_fails)
         return -1;
+    if (srv.wlimit) {
+        if (srv.wtotal >= srv.wlimit)
+            return 0;                   // would block
+        if (n > srv.wlimit - srv.wtotal)
+            n = srv.wlimit - srv.wtotal;
+        srv.wtotal += n;
+    }
     if (srv.wchunk && n > srv.wchunk)
         n = srv.wchunk;
     memcpy(srv.out + srv.out_len, buf, n);
@@ -287,6 +296,57 @@ TEST(credentials_it_cant_send) {
     mail_session_wipe(&s);
 }
 
+TEST(an_answer_before_the_command_went_out) {
+    reset();
+    srv.wlimit = 10;                    // the AUTHENTICATE line stalls after 10 bytes
+    start();
+    say(GREETING_CAPS);
+    CHECK_EQ(run(), MAIL_S_AUTH);
+    say("a1 OK [CAPABILITY IMAP4rev1] in\r\n");
+    CHECK_EQ(run(), MAIL_S_FAILED);
+    if (strcmp(mail_session_error(&s), "the server answered before the command had been sent"))
+        printf("  got \"%s\"\n", mail_session_error(&s));
+    CHECK(!strcmp(mail_session_error(&s), "the server answered before the command had been sent"));
+    for (size_t i = 0; i < sizeof(s.out); i++)
+        if (s.out[i]) {
+            CHECK(!"out wiped");
+            break;
+        }
+    CHECK(nothing_secret_left());
+}
+
+TEST(a_stalled_write_then_the_rest) {
+    reset();
+    srv.wlimit = 10;
+    start();
+    say(GREETING_CAPS);
+    CHECK_EQ(run(), MAIL_S_AUTH);
+    CHECK_EQ(srv.out_len, 10);
+    srv.wlimit = 0;                     // the transport takes the rest
+    CHECK_EQ(run(), MAIL_S_AUTH);
+    CHECK(!strcmp(took(), "a1 AUTHENTICATE PLAIN " B64 "\r\n"));
+    CHECK(nothing_secret_left());
+}
+
+TEST(a_dripping_server_meets_the_login_deadline) {
+    reset();
+    start();
+    say("* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR] hi\r\n");
+    run();
+    // A byte every 20 s keeps it from going silent, but the login can't take forever.
+    const char *drip = "* OK still thinking about it\r\n";
+    mail_state_t st = MAIL_S_AUTH;
+    for (size_t i = 0; drip[i] && st == MAIL_S_AUTH; i++) {
+        now += 20000;
+        char one[2] = {drip[i], '\0'};
+        say(one);
+        st = mail_session_step(&s, now);
+    }
+    CHECK_EQ(st, MAIL_S_FAILED);
+    CHECK(!strcmp(mail_session_error(&s), "the login took too long: timed out"));
+    CHECK(now - 1000 <= MAIL_SESSION_LOGIN_MS + 20000);
+}
+
 int main(void) {
     RUN(a_login_with_sasl_ir_is_one_line);
     RUN(any_split_gives_the_same_session);
@@ -298,6 +358,9 @@ int main(void) {
     RUN(an_unsolicited_bye_when_ready);
     RUN(server_texts_are_kept_printable);
     RUN(credentials_it_cant_send);
+    RUN(an_answer_before_the_command_went_out);
+    RUN(a_stalled_write_then_the_rest);
+    RUN(a_dripping_server_meets_the_login_deadline);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }
