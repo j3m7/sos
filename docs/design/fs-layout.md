@@ -225,9 +225,12 @@ The PR that lands the move says so.
     writable `lib/`.
   - Left unchanged on purpose, pending a Lua security design (#413, the user's decision).
 - **`/var/mail/**` and `/var/mail/_state/**` are writable from SSH**, so `mail sync` can run
-  there. Deleting mail or state only causes downloads again; changed flags affect only this
-  owner's view, and the server's flags win at the next sync where the design says so. The
-  account files, which hold the server, user and password, are under `/var/conf`.
+  there. Deleting mail or state only causes downloads again. Changes made on the board (delete,
+  move, flags) are recorded in the state and pushed to the server at the next sync (phase 2d),
+  so someone who can write `_state` can queue server-side changes, deletions included. That
+  gives nothing new: `mail delete` is usable from SSH anyway (D2 of the email design), and that
+  is why SSH-writable state is acceptable (Email Support). The account files, which hold the
+  server, user and password, are under `/var/conf`.
 - **`/sys` from SSH (§3.1):** only installs from fixed sources, and the logger.
 - **`config reset`:**
   - It leaves the card's files as they are.
