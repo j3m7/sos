@@ -144,6 +144,10 @@ add_test(NAME mail_state COMMAND test_mail_state)
 add_executable(test_mail_maildir test_mail_maildir.c ${SOS_ROOT}/src/mail/maildir.c)
 target_include_directories(test_mail_maildir PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_maildir COMMAND test_mail_maildir)
+add_executable(test_mail_header test_mail_header.c ${SOS_ROOT}/src/mail/header.c
+    ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_mail_header PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_header COMMAND test_mail_header)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -919,6 +923,7 @@ if (EXISTS ${FATFS_DIR}/ffunicode.c)
     sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
 endif()
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
+sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c

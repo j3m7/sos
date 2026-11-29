@@ -80,6 +80,11 @@ void mail_sync_stop(mail_sync_t *y);
 const mail_sync_stats_t *mail_sync_stats(const mail_sync_t *y);
 const char *mail_sync_error(const mail_sync_t *y);
 
+// Ctrl-C, when the job is dropped at once: the message being downloaded is dropped (its tmp
+// file deleted) and the state as it stands is written now. False if there was nothing valid to
+// write yet (before the folder was opened) or the write failed. Then call mail_sync_end().
+bool mail_sync_save_now(mail_sync_t *y);
+
 // Close any open file (after FAILED, or to drop a sync under way). Safe to call more than once.
 void mail_sync_end(mail_sync_t *y);
 

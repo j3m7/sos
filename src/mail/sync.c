@@ -597,6 +597,25 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
          : y->phase == PH_FAILED ? MAIL_SYNC_FAILED : MAIL_SYNC_RUNNING;
 }
 
+bool mail_sync_save_now(mail_sync_t *y) {
+    if (y->f_open) {
+        f_close(&y->f);
+        y->f_open = false;
+        f_unlink(y->dl_tmp);
+    }
+    // The state is worth writing once the folder has been opened and its UIDVALIDITY checked.
+    bool valid = y->phase >= PH_LIST && y->phase <= PH_SAVE && y->phase != PH_RESET;
+    if (!valid)
+        return false;
+    y->stats.stopped = true;
+    if (!y->stats.stop_why)
+        y->stats.stop_why = "stopped";
+    if (!save_state(y))
+        return false;
+    y->phase = PH_DONE;
+    return true;
+}
+
 const mail_sync_stats_t *mail_sync_stats(const mail_sync_t *y) {
     return &y->stats;
 }

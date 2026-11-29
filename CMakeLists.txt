@@ -437,11 +437,14 @@ set(SOS_SOURCES_MAIL
     src/mail/imap_cmd.c
     src/mail/imap_parse.c
     src/mail/mail_cmd.c
+    src/mail/maildir.c
     src/mail/mailkey.c
     src/mail/mailseal.c
     src/mail/mutf7.c
     src/mail/session.c
+    src/mail/state.c
     src/mail/store.c
+    src/mail/sync.c
 )
 foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL)
     if (SOS_FEATURE_${f})
