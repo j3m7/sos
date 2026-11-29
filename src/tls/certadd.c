@@ -578,6 +578,17 @@ void certadd_command(shell_t *sh, char *args) {
         shell_printf(sh, CMD ": the clock isn't set: run 'time sync' first\n");
         return;
     }
+    // The same check as before writing (add_root(), which makes it again): said now, it saves
+    // the connections and the question when the answer could only be a refusal.
+    uint8_t *base_buf;
+    size_t base_len;
+    const char *base_why;
+    certstore_base_t base = certstore_add_base(&base_buf, &base_len, &base_why);
+    heap_release(HEAP_NET, base_buf);
+    if (base == CERTSTORE_BASE_REFUSED) {
+        shell_printf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, base_why ? base_why : "can't be used");
+        return;
+    }
     drop_pending();                             // a question left unanswered by an earlier run
     add_job_t *j = heap_zalloc(HEAP_NET, sizeof(*j));
     if (!j) {
