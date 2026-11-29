@@ -13,6 +13,7 @@
 #include <openssl/hmac.h>
 
 #include "core/config.h"
+#include "core/config_priv.h"
 #include "config_fixtures.h"
 #include "core/seal.h"
 #include "ssh/hostkey_record.h"
@@ -242,11 +243,19 @@ TEST(configuration_sealed_with_aes_gcm) {
     CHECK_MEM(&a, &b, sizeof(a));
 
     // The record's header is what's authenticated: the payload (after the 36-byte format 3
-    // header) opens by hand with the header up to the CRC (32 bytes) as associated data, and
-    // gives the configuration.
+    // header, payload_len bytes) opens by hand with the header up to the CRC (32 bytes) as
+    // associated data, and its fields give the configuration.
+    static uint8_t opened[CONFIG_SLOT_SIZE];
     static sos_config_t by_hand;
-    CHECK(seal_open(&ctx, slots[1], 32, slots[1] + 36, sizeof(sos_config_t) + SEALER_OVERHEAD,
-                    (uint8_t *)&by_hand));
+    uint32_t stored;
+    memcpy(&stored, slots[1] + 16, 4);
+    CHECK(stored > SEALER_OVERHEAD && stored <= CONFIG_SLOT_SIZE - 36);
+    CHECK(seal_open(&ctx, slots[1], 32, slots[1] + 36, stored, opened));
+    unsigned repaired = 0;
+    memset(&by_hand, 0, sizeof(by_hand));
+    CHECK_EQ(config_tlv_decode(opened, stored - SEALER_OVERHEAD, true, &by_hand, &repaired),
+             CONFIG_TLV_OK);
+    CHECK_EQ(repaired, 0);
     CHECK_MEM(&by_hand, &a, sizeof(a));
 
     // Another root secret (another key): no configuration, and the record is left alone.

@@ -56,6 +56,8 @@
 #define CONFIG_GLITCH_DETECTOR_OFF     9
 #define CONFIG_GLITCH_DETECTOR_MAX     9
 #define CONFIG_GLITCH_DEFAULT_MODE     4        // armed at sensitivity 3
+// Room for fields from newer firmware this firmware carries without knowing them (carry[]).
+#define CONFIG_CARRY_MAX 1024
 // Saved Wi-Fi networks: the first in wifi_ssid/wifi_password, the others in wifi_extra[].
 #define CONFIG_WIFI_EXTRA 4
 #define CONFIG_WIFI_NETS  (1 + CONFIG_WIFI_EXTRA)
@@ -141,6 +143,15 @@ typedef struct {
     // Only shown times use it; everything stored stays UTC. A rule that doesn't parse shows UTC.
     char tz_name[CONFIG_TZ_NAME_MAX + 1];
     char tz_rule[CONFIG_TZ_RULE_MAX + 1];
+    // Everything above is the configuration. What follows isn't a setting: it is what a
+    // record from newer firmware held that this firmware doesn't know (fields with tags it has
+    // no entry for), carried through load and save unchanged so that newer firmware finds them
+    // again (docs/design/config-format.md §4, option C; design D5). Empty for records this
+    // firmware or older firmware wrote. Never shown; config_defaults() clears it.
+    uint16_t carry_schema;              // that record's schema and min_schema (0: none)
+    uint16_t carry_min_schema;
+    uint16_t carry_len;                 // bytes used in carry[]
+    uint8_t carry[CONFIG_CARRY_MAX];    // the unknown fields, as stored (tag, length, value)
 } sos_config_t;
 
 // The stored setting as glitchdet_start() and glitchdet_apply() take it: 0 = off, 1..4 = armed
@@ -156,11 +167,15 @@ static inline unsigned config_glitch_mode(unsigned stored) {
 #define CONFIG_SLOT_SIZE 4096               // one flash sector per slot
 
 // The schema this firmware reads and writes: what the fields of a record mean
-// (docs/design/config-format.md §3). Records are written as format 3 with this schema; older
-// schemas load through the migration chain in config.c; a newer one is kept and not loaded
-// (CONFIG_SLOT_NEWER). Legacy records (format 1/2, from firmware before format 3) load as
-// schema 10.
-#define CONFIG_SCHEMA 10
+// (docs/design/config-format.md §3, §4.1). Records are written as format 3 with this schema;
+// older schemas load through the migration chain in config.c. A newer one loads if its
+// min_schema is at most this (its unknown fields carried, see carry[]), else it is kept and not
+// loaded (CONFIG_SLOT_NEWER). Legacy records (format 1/2, from firmware before format 3) load
+// as schema 10. Schema 10: the payload is the raw struct (up to tz_rule); 11: tag-length-value.
+#define CONFIG_SCHEMA 11
+// The oldest schema a reader must understand to use what this firmware writes: 11, the first
+// tag-length-value payload (schema 10 readers took the raw struct and can't read it).
+#define CONFIG_SCHEMA_MIN_WRITE 11
 #define CONFIG_WRITER_LEN 8                 // the writer field: the firmware's commit, cut short
 
 typedef struct {
@@ -263,12 +278,16 @@ bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq);
 // country) are not touched here.
 #define CONFIG_REPAIRED_HOSTNAME 0x1u
 #define CONFIG_REPAIRED_SSH_USER 0x2u
+// A schema 11 record: some other field held a value out of its bounds (or of the wrong size)
+// and loads as its default; the rest loads as stored (design D6).
+#define CONFIG_REPAIRED_FIELDS   0x4u
 bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
                           unsigned *repaired);
 
 // Save cfg to the slot not holding the newest valid record, as format 3, schema CONFIG_SCHEMA.
-// Returns false if the write failed or the written record doesn't read back as valid; the
-// previous record is then still in place. With a sealer the record is sealed, and once it's
+// Returns false, writing nothing, if cfg's contents are out of bounds (config_check_* and the
+// field limits), and false if the write failed or the written record doesn't read back as
+// valid; the previous record is then still in place. With a sealer the record is sealed, and once it's
 // stored a plain record in the other slot is erased, so a configuration that arrived plain
 // doesn't stay readable.
 // A slot holding a record from newer firmware (CONFIG_SLOT_NEWER) is never written: the save
