@@ -500,6 +500,73 @@ TEST(a_renamed_file_is_adopted_and_a_duplicate_deleted) {
     CHECK(f_stat(from, &fi) != FR_OK && f_stat(to, &fi) == FR_OK);
 }
 
+// #433: the data goes to the card in 4 KB blocks; messages across and exactly on a block edge
+// come out byte for byte.
+TEST(large_messages_through_the_write_buffer) {
+    fresh_card();
+    fake_imap_add_sized(&srv, 1, 0, 10000);
+    fake_imap_add_sized(&srv, 2, 0, MAIL_SYNC_WRITE_BUF * 2);
+    fake_imap_add_sized(&srv, 3, 0, 1);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 3);
+    static char want[16384], got[16384];
+    for (unsigned i = 0; i < 3; i++) {
+        size_t n = 0;
+        const char *body = fake_imap_body(&srv, i, want, &n);
+        char name[64], p[160];
+        mail_maildir_name(srv.msgs[i].uid, srv.uidvalidity, 0, name, sizeof(name));
+        snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+        FIL f;
+        UINT r = 0;
+        CHECK(f_open(&f, p, FA_READ) == FR_OK);
+        CHECK_EQ(f_size(&f), n);
+        f_read(&f, got, sizeof(got), &r);
+        f_close(&f);
+        CHECK_EQ(r, n);
+        CHECK(!memcmp(got, body, n));
+    }
+}
+
+// After a lost state, a message whose file is in cur/ under its exact name isn't downloaded
+// again; nor does a refused download (NO: gone?) then cost the file that's there.
+TEST(a_lost_state_keeps_what_is_there) {
+    fresh_card();
+    add(1, 0, "a");
+    add(2, IMAP_FLAG_SEEN, "b");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    f_unlink(STATE);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
+    CHECK_EQ(mail_sync_stats(y)->adopted, 2);
+    CHECK_EQ(files_in_sub("/cur"), 2);
+    CHECK(records_have_files());
+    f_unlink(STATE);
+    srv.lie = FAKE_FETCH_NO;                            // the server would refuse every download
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    srv.lie = 0;
+    CHECK_EQ(mail_sync_stats(y)->adopted, 2);
+    CHECK(on_card(1, 0) && on_card(2, IMAP_FLAG_SEEN));
+}
+
+// Build Improvements' fuzzer: a file renamed to other flags (D) and the state lost; the server
+// still lists the message without them. After the sync, cur/ names exactly the records' files.
+TEST(a_renamed_file_and_a_lost_state) {
+    fresh_card();
+    add(1, 0, "a");
+    cap = 3;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    char from[160], to[160];
+    snprintf(from, sizeof(from), "%s/cur/1.1000.sos;2,", maildir);
+    snprintf(to, sizeof(to), "%s/cur/1.1000.sos;2,D", maildir);
+    CHECK(f_rename(from, to) == FR_OK);
+    f_unlink(STATE);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    printf("  downloaded %u adopted %u cleaned %u\n", (unsigned)mail_sync_stats(y)->downloaded,
+           (unsigned)mail_sync_stats(y)->adopted, (unsigned)mail_sync_stats(y)->cleaned);
+    CHECK(records_have_files());
+    CHECK_EQ(files_in_sub("/cur"), 1);
+}
+
 TEST(other_files_are_left_alone) {
     fresh_card();
     add(1, 0, "a");
@@ -533,6 +600,9 @@ int main(void) {
     RUN(pruned_records_go_before_their_files);
     RUN(an_expunge_while_listing_removes_nothing);
     RUN(a_renamed_file_is_adopted_and_a_duplicate_deleted);
+    RUN(large_messages_through_the_write_buffer);
+    RUN(a_lost_state_keeps_what_is_there);
+    RUN(a_renamed_file_and_a_lost_state);
     RUN(other_files_are_left_alone);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);

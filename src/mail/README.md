@@ -42,7 +42,8 @@ only) deletes the file. One mail session runs at a time on the board (a TLS conn
 read (a file that doesn't parse is no state), a new UIDVALIDITY empties the local copy, `FETCH
 <from>:* (UID FLAGS RFC822.SIZE)` lists the newest `cap`, what left the list is deleted, and
 what's missing is downloaded newest first (`UID FETCH <uid> BODY.PEEK[]`, `[HEADER]` over 1 MB)
-into `tmp/`, then moved to `cur/`. The state is written every 10 downloads and at the end,
+into `tmp/` in 4 KB blocks (#433: one write per parser piece was half of each message's time),
+then moved to `cur/`; a message already in `cur/` under its exact name is adopted instead. The state is written every 10 downloads and at the end,
 through `files/stage.h` (staged in `/var/tmp`, settled by the sweep at mount); Ctrl-C saves it
 as it stands
 (`mail_sync_save_now()`). `test_mail_sync` runs it end to end against a small IMAP server in the
