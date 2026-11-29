@@ -188,7 +188,7 @@ new password the first time its console is used. **Provisioning makes the board 
 - `ninja flash` doesn't touch the configuration, so provisioning is needed once per board, and
   again after `config reset`, a full flash erase, or to put a board into a known state for a
   test.
-- Provision from the source tree the board's firmware was built from: firmware older than the
+- Provision from the source tree the board's firmware was built from: firmware too old for the
   record's schema keeps it but doesn't load it (see above), and firmware from before format 3
   can't read it; either way the board starts unconfigured.
 - Like the console, this needs physical access, which already allows reflashing. Nothing on
