@@ -6,23 +6,33 @@
 #include <stdint.h>
 #include <string.h>
 
-bool path_resolve(const char *cwd, const char *path, char *out, size_t n) {
+static bool is_sep(char c) {
+    return c == '/' || c == '\\';
+}
+
+// path_resolve(), with ".." going up (dotdot_up) or staying where it is, as FatFs reads it on
+// exFAT, whose directories have no ".." entry.
+static bool resolve(const char *cwd, const char *path, char *out, size_t n, bool dotdot_up) {
     if (n < 2)
         return false;
     size_t len = 0;                         // out holds "" for "/" while building
-    // Relative paths start from cwd, absolute ones from the root.
-    for (int pass = (path[0] == '/') ? 1 : 0; pass < 2; pass++) {
+    // '\' separates like '/', as in FatFs: "/var/log/..\x" is "/var/x" here as it is to the
+    // checks, and no ".." reaches FatFs, which on exFAT (no dot entries) would stay in
+    // /var/log instead (#299). Relative paths start from cwd, absolute ones from the root.
+    for (int pass = is_sep(path[0]) ? 1 : 0; pass < 2; pass++) {
         const char *p = pass == 0 ? cwd : path;
         while (*p) {
-            while (*p == '/')
+            while (is_sep(*p))
                 p++;
             const char *start = p;
-            while (*p && *p != '/')
+            while (*p && !is_sep(*p))
                 p++;
             size_t clen = (size_t)(p - start);
             if (clen == 0 || (clen == 1 && start[0] == '.'))
                 continue;
             if (clen == 2 && start[0] == '.' && start[1] == '.') {
+                if (!dotdot_up)
+                    continue;
                 while (len > 0 && out[len - 1] != '/')
                     len--;
                 if (len > 0)
@@ -40,6 +50,10 @@ bool path_resolve(const char *cwd, const char *path, char *out, size_t n) {
         out[len++] = '/';
     out[len] = '\0';
     return true;
+}
+
+bool path_resolve(const char *cwd, const char *path, char *out, size_t n) {
+    return resolve(cwd, path, out, n, true);
 }
 
 const char *path_basename(const char *path) {
@@ -68,28 +82,10 @@ static bool name_is(const char *c, size_t n, const char *want) {
     return true;
 }
 
-bool path_is_protected(const char *path) {
-    // norm zeroed: what's read below always ends in a NUL, whatever path_resolve() leaves.
-    char raw[512], norm[512] = {0};
-    size_t len = strlen(path);
-    if (len >= sizeof(raw))
-        return true;                            // too long to check: refuse
-    for (size_t i = 0; i < len; i++) {
-        char c = path[i];
-        if (c == ':')
-            return true;                        // drive prefix ("0:/certs"); invalid in names
-        // FatFs ends the path at any control character ("/certs\x01" is "/certs" to it), so
-        // what follows wouldn't be what gets checked here: refuse.
-        if ((unsigned char)c < 0x20 || c == 0x7f)
-            return true;
-        raw[i] = c == '\\' ? '/' : c;
-    }
-    raw[len] = '\0';
-    if (!path_resolve("/", raw, norm, sizeof(norm)))
-        return true;
-
-    // The first two components. /certs and what's in it; /var/log and what's in it; and /var
-    // itself (renaming or removing it would take /var/log along), but not the rest of /var.
+// Is the resolved path `norm` protected? The first two components count: /certs and what's in
+// it; /var/log and what's in it; and /var itself (renaming or removing it would take /var/log
+// along), but not the rest of /var.
+static bool norm_is_protected(const char *norm) {
     const char *first = norm + 1;
     size_t first_len = strcspn(first, "/");
     const char *second = first[first_len] ? first + first_len + 1 : NULL;
@@ -98,6 +94,31 @@ bool path_is_protected(const char *path) {
         return true;
     if (name_is(first, first_len, PATH_LOG_PARENT))
         return !second || !second_len || name_is(second, second_len, PATH_LOG_DIR);
+    return false;
+}
+
+bool path_is_protected(const char *path) {
+    size_t len = strlen(path);
+    for (size_t i = 0; i < len; i++) {
+        char c = path[i];
+        if (c == ':')
+            return true;                        // drive prefix ("0:/certs"); invalid in names
+        // FatFs ends the path at any control character ("/certs\x01" is "/certs" to it), so
+        // what follows wouldn't be what gets checked here: refuse.
+        if ((unsigned char)c < 0x20 || c == 0x7f)
+            return true;
+    }
+    // ".." as FatFs follows it on a FAT32 card (to the parent) and on an exFAT one (it stays:
+    // "/var/log/../x" is /var/log/x there). A caller that resolved the path first has no ".."
+    // left; one that didn't is still checked against what FatFs will do (#299).
+    for (int up = 0; up < 2; up++) {
+        // norm zeroed: what's read always ends in a NUL, whatever resolve() leaves.
+        char norm[512] = {0};
+        if (!resolve("/", path, norm, sizeof(norm), up))
+            return true;                        // too long to check: refuse
+        if (norm_is_protected(norm))
+            return true;
+    }
     return false;
 }
 
