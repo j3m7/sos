@@ -333,6 +333,7 @@ NAME
 
 SYNOPSIS
     fetch [-f] [-k] <url> [<file>]
+    fetch [-k] <url> - | <command>
 
 DESCRIPTION
     Downloads <url> and saves the body exactly as received. Without <file>,
@@ -356,10 +357,10 @@ DESCRIPTION
     filters text, and saves nothing.
 
     On the console a progress line (bytes, percent of the announced size,
-    rate) is redrawn twice a second; over SSH or into a pipe only the summary
-    is printed. The summary gives the size, time and rate, and the SHA-256 of
-    what was written, computed as it was written, to compare with a
-    published hash:
+    rate) is redrawn twice a second; over SSH, into a pipe or with '-' only
+    the summary is printed. The summary gives the size, time and rate, and
+    the SHA-256 of what was written, computed as it was written, to compare
+    with a published hash:
 
       sos> fetch https://example.org/pkg-1.2.tar.gz /apps
       -> https://cdn.example.org/pkg-1.2.tar.gz
@@ -397,6 +398,27 @@ DESCRIPTION
     download hosts chain to other roots: the request then fails at the
     handshake, and fetch names the issuer it couldn't verify. 'tls roots add
     <host>' on the console finds that root and adds it ('man tls').
+
+TO A PIPE
+    With '-' for the file, the body is fetch's output instead: it goes to
+    the command after the '|', exactly as received, and nothing is saved:
+
+      sos> fetch https://example.org/x.bin - | sha256sum
+      sos> fetch https://example.org/x.tar.gz - | tar x
+
+    fetch takes from the network only what the next command takes, so a
+    slow one (a card write) holds the server back rather than filling
+    memory. Everything fetch says, the redirects, the summary ('fetched
+    <n> bytes ...' and its SHA-256) and errors, goes to the terminal, never
+    into the pipe. A failed or stopped download tells the next command so:
+    sha256sum then prints no hash. When the next command ends first (tar at
+    the end of its archive), fetch is stopped without a word and prints no
+    summary.
+
+    'fetch <url> - > <file>' works, but as any '>' it writes the file in
+    place: an existing file is replaced without -f, and a cut download
+    leaves a partial one (the shell says '<file>: incomplete'). For a
+    file, 'fetch <url> <file>' keeps the .part and the -f rule.
 
     Writes follow the same rules as 'cp': /certs and /var/log only from the
     console, the file is synced about once a second, and the card can't be
@@ -907,6 +929,13 @@ DESCRIPTION
     error | more'). They work only after a '|'; 'man more' says how. A '>'
     and a path at the end of a line write the command's output to that file
     instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
+
+    Some commands also read a pipe: after a '|' they take what the command
+    before writes, bytes and all ('cat f.bin | sha256sum', 'fetch <url> - |
+    sha256sum'); up to three commands in a line. Their messages and errors
+    go to the terminal, not down the pipe. When one fails, the one after it
+    is told (sha256sum then prints no hash), and a '>' or tee file of the
+    line says it is incomplete. 'man <command>' says which read a pipe.
 
     What reaches the terminal is text, whatever the command: controls, escape
     sequences, invalid UTF-8 and invisible or bidi characters show as '.'. A
@@ -1691,6 +1720,7 @@ NAME
 SYNOPSIS
     sha1sum <file>...
     sha1sum -c [--ignore-missing] <list>
+    <command> | sha1sum [-]
 
 DESCRIPTION
     Like sha256sum, with SHA-1: 40 hex digits, and BSD list lines start
@@ -1711,6 +1741,7 @@ NAME
 SYNOPSIS
     sha256sum <file>...
     sha256sum -c [--ignore-missing] <list>
+    <command> | sha256sum [-]
 
 DESCRIPTION
     Prints each file's SHA-256 and its name, one line per file, as GNU
@@ -1723,6 +1754,19 @@ DESCRIPTION
     others go on. 'sha256sum *.tar.gz > SHA256SUMS' needs the names written
     out (the shell has no wildcards), and the list it makes is one '-c'
     reads. sha1sum and sha512sum work the same way with their algorithms.
+
+    After a '|', with no file or with '-', it hashes what the command
+    before it writes, and prints '-' for the name:
+
+        sos> cat firmware.bin | sha256sum
+        6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b  -
+        sos> fetch https://example.org/x.bin - | sha256sum
+
+    If that command fails or is stopped before its end (a cut download, a
+    read error), no hash is printed, only 'sha256sum: -: input failed': a
+    hash of part of the data would look like an answer. Without a pipe,
+    'sha256sum' alone prints the usage (it never reads the keyboard), and
+    '-' is a file of that name.
 
     -c <list> reads a list of checksums and checks each file it names,
     one line per file:
@@ -1780,8 +1824,10 @@ NAMES
 NOTES
     A job: one file at a time, 4 KB read and hashed per step, so other
     shells and SSH keep going; Ctrl-C stops it ('-c' then says 'stopped'
-    instead of the counts). Hashing runs in software (wolfCrypt), not on
-    the RP2350's SHA-256 block.
+    instead of the counts). sha256sum hashes on the RP2350's SHA-256 block
+    when it is free, else in software (wolfCrypt); sha1sum and sha512sum
+    always in software. Messages ('no such file', 'input failed') go to the
+    terminal, never into a pipe or a '>' file; only the checksum lines do.
 
 SEE ALSO
     sha1sum, sha512sum, cat, ls, http
@@ -1792,6 +1838,7 @@ NAME
 SYNOPSIS
     sha512sum <file>...
     sha512sum -c [--ignore-missing] <list>
+    <command> | sha512sum [-]
 
 DESCRIPTION
     Like sha256sum, with SHA-512: 128 hex digits, and BSD list lines start

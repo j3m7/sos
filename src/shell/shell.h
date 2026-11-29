@@ -42,6 +42,8 @@ typedef struct shell shell_t;
 #define SHELL_HIDDEN 0x02      // never offered by Tab (an alias, a testing command)
 #define SHELL_PATH   0x04      // the words after it are paths on the SD card: Tab completes them
 #define SHELL_DIR    0x08      // with SHELL_PATH: paths of directories (Tab offers only those)
+#define SHELL_STDIN  0x10      // a command that reads a pipe: it may follow a '|'
+                               // (shell_read_in(), docs/design/binary-pipes.md)
 #define SHELL_NOSPACE  0x20    // a word Tab ends with nothing, not a space ("https://")
 #define SHELL_VALUES   0x40    // marks a shell_values_t (below); not for other entries
 
@@ -153,6 +155,9 @@ struct shell {
     // `<command> | grep x | more`: the filters the command's output goes through, and the sink
     // (the terminal, or the capture for the pager), see pipe.h.
     pipeline_t pipe;
+    // A line with more than one command (`fetch <url> - | tar x`): the commands, the filters
+    // between them and the rings that join them (shell_core.c). NULL otherwise.
+    struct chain *chain;
 };
 
 #define SHELL_PIPE_MAX (32 * 1024)  // the capture for `| more` takes this much at most
@@ -320,6 +325,29 @@ bool shell_raw_mode(const shell_t *sh);
 // has ended, and for the pager's own output while it shows a producer that still runs: that is
 // the screen, not the pipeline. Meant to be asked from the command and from its job's steps.
 bool shell_output_piped(const shell_t *sh);
+
+// Reading a pipe (docs/design/binary-pipes.md §2), for commands flagged SHELL_STDIN that follow
+// a '|' in a line (`cat f | sha256sum`). Up to `len` bytes of what the command before wrote, into
+// `buf`: > 0, the bytes; 0, none yet (return from the job's step and read again next pass, never
+// wait in a loop); SHELL_IN_END, the input ended cleanly; SHELL_IN_FAILED, the command before
+// failed or was stopped, so what came is incomplete (§6). SHELL_IN_END when nothing is piped in.
+#define SHELL_IN_END    PIPE_IN_END
+#define SHELL_IN_FAILED PIPE_IN_FAILED
+int shell_read_in(shell_t *sh, void *buf, size_t len);
+// Is a pipe coming into the command that runs now? The counterpart of shell_output_piped(). The
+// keyboard is never an input: a command reading stdin without a pipe says its usage.
+bool shell_input_piped(const shell_t *sh);
+
+// Messages, not output (a stderr, binary-pipes.md §5): to the terminal (filtered, as all
+// terminal output), or into the pager's text under `| more`, but never down the line's pipe or
+// into a `>` file, where they would corrupt the data. Without a pipeline, as shell_printf().
+void shell_eprintf(shell_t *sh, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void shell_ewrite(shell_t *sh, const char *buf, size_t len);
+
+// The command running now has failed (said why): in a line, the commands before it are stopped
+// and the ones after it read SHELL_IN_FAILED; a `tee` or `>` file of the line says it is
+// incomplete (binary-pipes.md §6). Call from the command or its job's step, before it ends.
+void shell_job_failed(shell_t *sh);
 // The screen isn't for messages now: a full-screen program owns it (raw mode), or a command's
 // output is being captured for the pager (`| more`). Messages from other shells wait.
 bool shell_screen_held(const shell_t *sh);

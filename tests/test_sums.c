@@ -194,6 +194,79 @@ int shell_write_space(shell_t *sh) {
     return space;
 }
 
+// Messages reach the terminal too (out, in order with the output), and are also kept apart in
+// err, so a test can tell them from output.
+static char err[4096];
+static size_t err_len;
+
+void shell_ewrite(shell_t *s, const char *buf, size_t len) {
+    shell_write(s, buf, len);           // on the terminal, among the output
+    if (err_len + len >= sizeof(err))
+        len = sizeof(err) - 1 - err_len;
+    memcpy(err + err_len, buf, len);
+    err_len += len;
+    err[err_len] = '\0';
+}
+
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_ewrite(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+}
+
+// The pipe into the command: `in_data` comes `in_chunk` bytes a read, with a read that finds
+// nothing yet between pieces (as when the writer is slower), then the end, or a failure when
+// `in_fails`.
+static const char *in_data;
+static size_t in_len, in_pos, in_chunk = 1000;
+static bool in_piped, in_fails, in_gap;
+static int failed_calls, empty_reads;
+
+bool shell_input_piped(const shell_t *s) {
+    (void)s;
+    return in_piped;
+}
+
+int shell_read_in(shell_t *s, void *buf, size_t len) {
+    (void)s;
+    if (!in_piped)
+        return SHELL_IN_END;
+    if (in_pos == in_len)
+        return in_fails ? SHELL_IN_FAILED : SHELL_IN_END;
+    in_gap = !in_gap;
+    if (in_gap) {
+        empty_reads++;
+        return 0;
+    }
+    size_t n = in_len - in_pos;
+    if (n > in_chunk)
+        n = in_chunk;
+    if (n > len)
+        n = len;
+    memcpy(buf, in_data + in_pos, n);
+    in_pos += n;
+    return (int)n;
+}
+
+void shell_job_failed(shell_t *s) {
+    (void)s;
+    failed_calls++;
+}
+
+static void pipe_in(const char *data, size_t len, bool fails) {
+    in_data = data;
+    in_len = len;
+    in_pos = 0;
+    in_piped = true;
+    in_fails = fails;
+    in_gap = false;
+    failed_calls = empty_reads = 0;
+}
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 1;; steps++) {
         if (cancel_at && steps == cancel_at) {
@@ -215,6 +288,8 @@ static void run(const char *line) {
     snprintf(buf, sizeof(buf), "%s", line);
     out_len = 0;
     out[0] = '\0';
+    err_len = 0;
+    err[0] = '\0';
     CHECK(words_split(buf, &w) == NULL);
     for (const shell_cmd_t *c = sums_commands; c->name; c++)
         if (!strcmp(w.v[0], c->name)) {
@@ -266,7 +341,7 @@ TEST(commands_follow_the_table_rule) {
     CHECK(shell_tables_check(tables) == NULL);
     int n = 0;
     for (const shell_cmd_t *c = sums_commands; c->name; c++, n++)
-        CHECK(c->runv && (c->flags & SHELL_PATH));
+        CHECK(c->runv && (c->flags & SHELL_PATH) && (c->flags & SHELL_STDIN));
     CHECK_EQ(n, 3);
 }
 
@@ -355,20 +430,81 @@ TEST(ctrl_c_stops_a_hash) {
 TEST(usage_and_options) {
     setup();
     run("sha256sum");
-    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n");
+    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum\n");
     run("sha256sum ''");
-    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n");
+    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum\n");
     run("sha1sum -x abc");
     CHECK_OUT("sha1sum: unknown option -x\n"
-              "usage: sha1sum <file>...\n       sha1sum -c [--ignore-missing] <list>\n");
+              "usage: sha1sum <file>...\n       sha1sum -c [--ignore-missing] <list>\n       <command> | sha1sum\n");
     run("sha256sum -c a b");
-    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n");
+    CHECK_OUT("usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum\n");
     run("sha256sum --ignore-missing abc");
     CHECK_OUT("sha256sum: --ignore-missing is for -c\n"
-              "usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n");
+              "usage: sha256sum <file>...\n       sha256sum -c [--ignore-missing] <list>\n       <command> | sha256sum\n");
     card_add("/-c", "abc");
     run("sha256sum -- -c");
     CHECK_OUT(ABC256 "  -c\n");
+}
+
+// --- a pipe (docs/design/binary-pipes.md, phase 1) ---------------------------------------------
+
+TEST(a_pipe_is_hashed_as_dash) {
+    setup();
+    static char million[1000000];
+    memset(million, 'a', sizeof(million));
+    pipe_in(million, sizeof(million), false);
+    run("sha256sum");
+    CHECK_OUT(MILLION256 "  -\n");
+    CHECK(empty_reads > 100);           // it waited for the writer, a pass at a time
+    CHECK_EQ(failed_calls, 0);
+    pipe_in("abc", 3, false);
+    run("sha1sum -");
+    CHECK_OUT(ABC1 "  -\n");
+    pipe_in("", 0, false);
+    run("sha512sum");
+    CHECK(strstr(out, "  -\n") != NULL);
+    in_piped = false;
+}
+
+// The writer failed or was stopped: no hash of what came, a message, and the line knows.
+TEST(a_failed_pipe_gives_no_hash) {
+    setup();
+    pipe_in("abc", 3, true);
+    run("sha256sum");
+    CHECK_OUT("sha256sum: -: input failed\n");
+    CHECK(!strcmp(err, out));           // a message, not output
+    CHECK_EQ(failed_calls, 1);
+    in_piped = false;
+}
+
+// Files named with a pipe in are hashed as usual; `-` without a pipe is a file name, and no
+// file with no pipe is the usage (the keyboard is never an input).
+TEST(names_with_a_pipe_in_are_files) {
+    setup();
+    pipe_in("xyz", 3, false);
+    run("sha256sum abc");
+    CHECK_OUT(ABC256 "  abc\n");
+    CHECK_EQ(in_pos, 0);                // the pipe wasn't read
+    in_piped = false;
+    run("sha256sum");
+    CHECK(strstr(err, "usage: sha256sum") == err);
+    run("sha256sum -");
+    CHECK_OUT("sha256sum: -: no such file\n");
+    pipe_in("xyz", 3, false);
+    run("sha256sum --ignore-missing");      // a bad option isn't ignored with a pipe in
+    CHECK(strstr(out, "sha256sum: --ignore-missing is for -c\n") == out);
+    CHECK_EQ(in_pos, 0);
+    in_piped = false;
+}
+
+TEST(ctrl_c_stops_hashing_a_pipe) {
+    setup();
+    static char million[1000000];
+    pipe_in(million, sizeof(million), false);
+    cancel_at = 3;
+    run("sha256sum");
+    CHECK_OUT("");
+    in_piped = false;
 }
 
 // --- checking -----------------------------------------------------------------------------------
@@ -558,6 +694,10 @@ TEST_MAIN(
     RUN(commands_follow_the_table_rule);
     RUN(each_algorithm_prints_the_fips_vector);
     RUN(names_are_printed_as_given_and_the_rest_continue);
+    RUN(a_pipe_is_hashed_as_dash);
+    RUN(a_failed_pipe_gives_no_hash);
+    RUN(names_with_a_pipe_in_are_files);
+    RUN(ctrl_c_stops_hashing_a_pipe);
     RUN(a_big_file_is_hashed_over_many_steps);
     RUN(names_with_backslash_are_escaped_and_control_characters_refused);
     RUN(a_read_error_is_said);

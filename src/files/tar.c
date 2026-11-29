@@ -116,7 +116,7 @@ static void say(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
     add(j, &len, ": ", false);
     add(j, &len, why, false);
     add(j, &len, "\n", false);
-    shell_write(sh, j->line, len);
+    shell_ewrite(sh, j->line, len);         // a message: never into a pipe or a > file
 }
 
 static void skip(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
@@ -169,7 +169,7 @@ static void seen_add(shell_t *sh, tarjob_t *j, const char *path) {
             p = heap_realloc(HEAP_FILES, j->seen, cap * sizeof(*p));
         if (!p) {
             if (!j->said_seen)
-                shell_printf(sh, "tar: too many names to remember: from here an existing file "
+                shell_eprintf(sh, "tar: too many names to remember: from here an existing file "
                                  "is replaced only with -f, and case clashes aren't caught\n");
             j->said_seen = true;
             return;
@@ -272,7 +272,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     if (!why)
         why = tar_name_clean(name, j->rel, sizeof(j->rel), &stripped);
     if (stripped && !j->said_strip) {
-        shell_printf(sh, "tar: removing leading / from names\n");
+        shell_eprintf(sh, "tar: removing leading / from names\n");
         j->said_strip = true;
     }
     if (why) {
@@ -448,11 +448,11 @@ static bool flush_line(shell_t *sh, tarjob_t *j) {
 
 // --- the job -----------------------------------------------------------------------------------
 
-static bool job_end(tarjob_t *j) {
+static bool job_end(shell_t *sh, tarjob_t *j) {
     if (j->gz)
         gz_end(&j->gzs);
     f_close(&j->in);
-    bigjob_end();
+    bigjob_end(sh);
     files_release();
     heap_release(HEAP_FILES, j->seen);
     heap_release(HEAP_FILES, j);
@@ -467,10 +467,12 @@ static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
         j->out_open = false;
     }
     if (!j->list)
-        shell_printf(sh, "%u files, %u directories, %u skipped\n", j->files, j->dirs, j->skipped);
-    if (why)
-        shell_printf(sh, "stopped: %s\n", why);
-    return job_end(j);
+        shell_eprintf(sh, "%u files, %u directories, %u skipped\n", j->files, j->dirs, j->skipped);
+    if (why) {
+        shell_eprintf(sh, "stopped: %s\n", why);
+        shell_job_failed(sh);               // a listing or extraction cut short
+    }
+    return job_end(sh, j);
 }
 
 static bool bad_header(shell_t *sh, tarjob_t *j) {
@@ -575,7 +577,7 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
 // --- the command -------------------------------------------------------------------------------
 
 static void usage(shell_t *sh) {
-    shell_printf(sh, "usage: tar tf <archive>\n"
+    shell_eprintf(sh, "usage: tar tf <archive>\n"
                      "       tar xf <archive> [-C <dir>] [-f]\n"
                      "       tar cf <archive> [-C <dir>] [-f] <path>...\n"
                      "       tar czf <archive> [-C <dir>] [-f] <path>...\n");
@@ -639,31 +641,36 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     char arc[PATH_LEN], target[PATH_LEN];
     if (!path_resolve(sh->cwd, argv[2], arc, sizeof(arc)) ||
         !path_resolve(sh->cwd, dir ? dir : ".", target, sizeof(target))) {
-        shell_printf(sh, "tar: path too long\n");
+        shell_eprintf(sh, "tar: path too long\n");
+        shell_job_failed(sh);
         return;
     }
     if (!sdcard_mount(sh))
         return;
     FILINFO fi;
     if (!list && (f_stat(target, &fi) != FR_OK || !(fi.fattrib & AM_DIR)) && strcmp(target, "/")) {
-        shell_printf(sh, "tar: %s: no such directory\n", dir ? dir : target);
+        shell_eprintf(sh, "tar: %s: no such directory\n", dir ? dir : target);
+        shell_job_failed(sh);
         return;
     }
     size_t need = sizeof(tarjob_t), free_now = heap_free();
     if (free_now < need + HEAP_KEEP) {
-        shell_printf(sh, "tar: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
+        shell_eprintf(sh, "tar: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
                      (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
+        shell_job_failed(sh);
         return;
     }
-    const char *other = bigjob_try_begin("tar");
+    const char *other = bigjob_try_begin("tar", sh);
     if (other) {
-        shell_printf(sh, BIGJOB_BUSY_FMT, other);
+        shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+        shell_job_failed(sh);
         return;
     }
     tarjob_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        bigjob_end();
-        shell_printf(sh, "tar: out of memory\n");
+        bigjob_end(sh);
+        shell_eprintf(sh, "tar: out of memory\n");
+        shell_job_failed(sh);
         return;
     }
     FRESULT fr = f_open(&j->in, arc, FA_READ);
@@ -671,21 +678,23 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     if (fr == FR_OK && (fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br)) != FR_OK)
         f_close(&j->in);
     if (fr != FR_OK) {
-        shell_printf(sh, "tar: %s: %s\n", argv[2], files_error((int)fr));
+        shell_eprintf(sh, "tar: %s: %s\n", argv[2], files_error((int)fr));
+        shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         return;
     }
     j->gz = br >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
     free_now = heap_free();
     if (j->gz && (free_now < GZ_HEAP + HEAP_KEEP || !gz_init(&j->gzs))) {
-        shell_printf(sh, "tar: not enough memory: gzip needs %u KB more and keeps %u KB free; "
+        shell_eprintf(sh, "tar: not enough memory: gzip needs %u KB more and keeps %u KB free; "
                          "%u KB free\n", GZ_HEAP / 1024, HEAP_KEEP / 1024,
                      (unsigned)(free_now / 1024));
+        shell_job_failed(sh);
         gz_end(&j->gzs);
         f_close(&j->in);
         heap_release(HEAP_FILES, j);
-        bigjob_end();
+        bigjob_end(sh);
         return;
     }
     if (j->gz) {

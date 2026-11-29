@@ -10,6 +10,7 @@
 #include "shell/complete.h"
 #include "shell/shell.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -24,12 +25,31 @@ void pipe_emit(pipe_stage_t *st, const char *buf, size_t len) {
         st->pipe->out(st->pipe->sh, buf, len);
 }
 
+static const pipe_filter_t tee_filter;
+static void tee_cut(pipe_stage_t *st);
+
 void pipe_shut(pipe_stage_t *st) {
-    st->pipe->done = true;
+    pipe_stage_t *tee = NULL;               // the last tee before `st`
+    for (pipe_stage_t *s = st->pipe->first; s && s != st; s = s->next)
+        if (s->f == &tee_filter)
+            tee = s;
+    if (tee)
+        tee_cut(tee);                       // the file gets the rest; nothing more reaches `st`
+    else if (st->pipe->file_before)
+        st->pipe->discard = true;           // the same, for a file earlier in the line
+    else
+        st->pipe->done = true;
+}
+
+bool pipe_writes_file(const pipeline_t *p) {
+    for (const pipe_stage_t *s = p->first; s; s = s->next)
+        if (s->f == &tee_filter)
+            return true;
+    return false;
 }
 
 void pipe_write(pipeline_t *p, const char *buf, size_t len) {
-    if (p->done || !len)
+    if (p->done || p->discard || !len)
         return;
     if (p->first)
         p->first->f->write(p->first, buf, len);
@@ -40,7 +60,7 @@ void pipe_write(pipeline_t *p, const char *buf, size_t len) {
 static void close_all(pipeline_t *p) {
     pipe_stage_t *st = p->first;
     p->first = NULL;
-    p->done = false;
+    p->done = p->discard = false;
     while (st) {
         pipe_stage_t *next = st->next;
         st->f->close(st);
@@ -409,20 +429,31 @@ typedef struct {
     bool append;
     bool quiet;                 // passes nothing on: the shell's `> path` (the line's last stage)
     bool done;                  // closed (the output ended, or a write failed): don't open again
+    bool cut;                   // a later stage wants no more (head): pass nothing on, keep writing
+    bool ended;                 // end() ran: the stream reached its end
+    bool said;                  // an error was said: no note of an incomplete file on top
+    size_t written;             // bytes written to the file (saturates; 8-byte types would raise
+                                // the struct's alignment above pipe_stage_t's)
     char path[SHELL_PATH_MAX + 1];  // as typed, for the messages
     char abs[PIPE_FILE_PATH];   // resolved and checked when the line was parsed
 } tee_t;
 
-static const pipe_filter_t tee_filter;
 static void tee_tick(pipe_stage_t *st);
 
-// Say why, straight to the sink (the terminal, or the pager's text under `| more`): not down
-// the line, where a later filter could drop it, and not into the file, which is closed by now.
+// Say why as a message (shell_eprintf(): the terminal, or the pager's text under `| more`): not
+// down the line, where a later filter could drop it or a command take it for data, and not into
+// the file, which is closed by now.
 static void tee_say(tee_t *t, const char *what) {
-    char msg[SHELL_PATH_MAX + 80];
-    int n = snprintf(msg, sizeof(msg), "tee: %s: %s\n", t->path, what);
-    if (n > 0)
-        t->st.pipe->out(t->st.pipe->sh, msg, (size_t)n < sizeof(msg) ? (size_t)n : sizeof(msg) - 1);
+    t->said = true;
+    shell_eprintf(t->st.pipe->sh, "tee: %s: %s\n", t->path, what);
+}
+
+// The line was stopped (an error, Ctrl-C, the session's end) after the file got some of the
+// stream: say so, since a cut file can look finished (binary-pipes.md §6).
+static void tee_incomplete(tee_t *t) {
+    if (t->written && !t->said)
+        shell_eprintf(t->st.pipe->sh, "%s: incomplete, %zu bytes written (the line was stopped)\n",
+                      t->path, t->written);
 }
 
 // Close the file (once); a failure to write it out is reported unless one was already.
@@ -447,18 +478,23 @@ static const char *tee_put(tee_t *t, const char *buf, size_t len) {
         if (!t->file)
             return why;
     }
-    return len ? pipe_file_write(t->file, buf, len) : NULL;
+    if (!len)
+        return NULL;
+    const char *err = pipe_file_write(t->file, buf, len);
+    if (!err)
+        t->written = t->written + len < t->written ? SIZE_MAX : t->written + len;
+    return err;
 }
 
 static void tee_write(pipe_stage_t *st, const char *buf, size_t len) {
     tee_t *t = (tee_t *)st;
     const char *err = tee_put(t, buf, len);
-    if (!t->quiet)
+    if (!t->quiet && !t->cut)
         pipe_emit(st, buf, len);            // what the sink was owed from this write
     if (err) {                              // once: the file is closed, the line ends
         tee_finish(t, false);
         tee_say(t, err);
-        pipe_shut(st);
+        st->pipe->done = true;
     }
 }
 
@@ -467,9 +503,12 @@ static void tee_end(pipe_stage_t *st) {
     const char *err = NULL;
     if (!t->done && !t->file)               // no output at all: the file still gets made, empty
         err = tee_put(t, "", 0);
+    t->ended = true;
     tee_finish(t, true);
     if (err)
         tee_say(t, err);
+    else if (st->pipe->failed)              // a command of the line failed
+        tee_incomplete(t);
 }
 
 // A stalled stream: what was written is synced within a second, as a flowing one is. A failure
@@ -482,13 +521,20 @@ static void tee_tick(pipe_stage_t *st) {
     if (err) {
         tee_finish(t, false);
         tee_say(t, err);
-        pipe_shut(st);
+        st->pipe->done = true;
     }
 }
 
 static void tee_close(pipe_stage_t *st) {
-    tee_finish((tee_t *)st, false);         // cancelled: a partial file stays, as in Unix
+    tee_t *t = (tee_t *)st;
+    tee_finish(t, false);                   // cancelled: a partial file stays, as in Unix, and
+    if (!t->ended)                          // is said to be one
+        tee_incomplete(t);
     stage_free(st);
+}
+
+static void tee_cut(pipe_stage_t *st) {
+    ((tee_t *)st)->cut = true;
 }
 
 // A tee stage for `path`, checked now (a refusal is said before the command runs); NULL after
@@ -596,7 +642,8 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
 
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     p->first = NULL;
-    p->done = false;
+    p->done = p->discard = p->file_before = false;
+    p->failed = false;          // a failure of an earlier line without stages must not linger
     p->sink = PIPE_SINK_TERMINAL;
     p->to_file = false;
     p->sh = sh;
@@ -651,6 +698,102 @@ fail:
     p->sink = PIPE_SINK_TERMINAL;
     p->to_file = false;
     return false;
+}
+
+// --- commands that read a pipe ---------------------------------------------------------------
+
+// A command's entry, or NULL (the tables are shell.c's, or a test's).
+static const shell_cmd_t *find_command(const shell_t *sh, const char *name) {
+    const shell_cmd_t *const *tables = shell_command_tables(sh);
+    for (; tables && *tables; tables++)
+        for (const shell_cmd_t *c = *tables; c->name; c++)
+            if (!strcmp(c->name, name))
+                return c;
+    return NULL;
+}
+
+int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at) {
+    int n = 0;
+    for (int i = start; i < w->n; i++) {
+        if (w->kind[i] != WORD_PIPE || !w->v[i + 1])
+            continue;
+        const char *name = w->v[i + 1];
+        if (find_filter(name) || !strcmp(name, sink_more))
+            continue;
+        const shell_cmd_t *c = find_command(sh, name);
+        if (!c)
+            continue;                       // check_stages() says it isn't a filter
+        if (!(c->flags & SHELL_STDIN)) {
+            shell_printf(sh, "%s: doesn't read a pipe\n", name);
+            return -1;
+        }
+        if (n == PIPE_CMDS_MAX - 1) {
+            shell_printf(sh, "%s: %d commands in a line at most\n", name, PIPE_CMDS_MAX);
+            return -1;
+        }
+        at[n++] = i;
+    }
+    return n;
+}
+
+bool pipe_ring_init(pipe_ring_t *r) {
+    *r = (pipe_ring_t){0};
+    r->buf = heap_alloc(HEAP_EDIT, PIPE_RING);
+    if (!r->buf)
+        return false;
+    r->cap = PIPE_RING;
+    return true;
+}
+
+void pipe_ring_free(pipe_ring_t *r) {
+    heap_release(HEAP_EDIT, r->buf);
+    *r = (pipe_ring_t){0};
+}
+
+size_t pipe_ring_room(const pipe_ring_t *r) {
+    if (r->discard || r->end)
+        return PIPE_RING;                   // written to nowhere: don't hold the writer back
+    return r->len < PIPE_RING ? PIPE_RING - r->len : 0;
+}
+
+bool pipe_ring_put(pipe_ring_t *r, const char *buf, size_t len) {
+    if (r->discard || r->end || !len)
+        return true;
+    if (r->over)
+        return false;
+    if (r->off + r->len + len > r->cap && r->off) {     // move what waits to the front
+        memmove(r->buf, r->buf + r->off, r->len);
+        r->off = 0;
+    }
+    if (r->len + len > r->cap) {
+        size_t cap = r->cap;
+        while (cap < r->len + len && cap < SHELL_PIPE_MAX)
+            cap *= 2;
+        char *b = cap >= r->len + len ? heap_realloc(HEAP_EDIT, r->buf, cap) : NULL;
+        if (!b) {
+            r->over = true;                 // past SHELL_PIPE_MAX, or memory ran out
+            return false;
+        }
+        r->buf = b;
+        r->cap = cap;
+    }
+    memcpy(r->buf + r->off + r->len, buf, len);
+    r->len += len;
+    return true;
+}
+
+int pipe_ring_get(pipe_ring_t *r, char *buf, size_t len) {
+    if (!r->len)
+        return !r->end ? 0 : r->failed ? PIPE_IN_FAILED : PIPE_IN_END;
+    size_t n = len < r->len ? len : r->len;
+    if (n > INT32_MAX)
+        n = INT32_MAX;
+    memcpy(buf, r->buf + r->off, n);
+    r->off += n;
+    r->len -= n;
+    if (!r->len)
+        r->off = 0;
+    return (int)n;
 }
 
 // --- Tab -------------------------------------------------------------------------------------

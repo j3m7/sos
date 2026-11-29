@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     sha512sum <file>...
     sha512sum -c [--ignore-missing] <list>
+    <command> | sha512sum [-]
 
 DESCRIPTION
     Like sha256sum, with SHA-512: 128 hex digits, and BSD list lines start

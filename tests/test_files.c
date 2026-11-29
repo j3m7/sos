@@ -257,6 +257,8 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
         term_out(s, buf, len);
 }
 
+#include "shell_pipe_stub.h"
+
 static void term_out(shell_t *s, const char *buf, size_t len) {
     (void)s;
     if (out_len + len >= sizeof(out))

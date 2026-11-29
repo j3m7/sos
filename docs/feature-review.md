@@ -456,6 +456,14 @@ Keep one SSH session open beside the console.
    `sha256:`.
 7. `fetch https://letsencrypt.org/ /review/le.html` again.
    You should see: refused because the file exists; `-f` replaces it.
+7a. `fetch https://letsencrypt.org/ - | sha256sum`, then `sha256sum /review/le.html`
+   You should see: `fetched ... bytes` and its `sha256:` (messages), then `<hex>  -`: the same
+   hex three times (if the page didn't change between the two downloads).
+7b. `cat /review/le.html | sha256sum`, and `fetch https://letsencrypt.org/ - | tee
+   /review/le3.html | sha256sum`
+   You should see: the same hex again, and `le3.html` the same size as `le.html`.
+7c. `fetch https://nosuch.invalid/ - | sha256sum`
+   You should see: fetch's error, then `sha256sum: -: input failed`; no hash.
 8. `fetch http://letsencrypt.org/ /review/le2.html`
    You should see: `http: not encrypted; check its hash` and a redirect to https followed
    (`-> https://...`).
