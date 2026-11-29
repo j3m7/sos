@@ -166,10 +166,20 @@ static inline unsigned config_glitch_mode(unsigned stored) {
 // as schema 10. Schema 10: the payload is the raw struct (config_raw_t); 11: tag-length-value;
 // 12: the same fields without the retired SSH user name (tag 4), which no reader needs (#351
 // stage 3). A schema 11 reader can still use a schema 12 record: min_schema stays 11.
+#ifndef SOS_TEST_CONFIG_SCHEMA_BUMP
 #define CONFIG_SCHEMA 12
 // The oldest schema a reader must understand to use what this firmware writes: 11, the first
 // tag-length-value payload (schema 10 readers took the raw struct and can't read it).
 #define CONFIG_SCHEMA_MIN_WRITE 11
+#else
+// TEST BUILDS ONLY (-DSOS_TEST_CONFIG_SCHEMA_BUMP=ON, refused without SOS_TEST_COMMANDS and in
+// release builds): reads and writes schema 13 with min_schema 13, the same fields as 12, so
+// that every normal image sees its records as a newer firmware's (CONFIG_SLOT_NEWER). It exists
+// to put a board in the downgrade-guard state without flashing an image below the board floor
+// (#372).
+#define CONFIG_SCHEMA 13
+#define CONFIG_SCHEMA_MIN_WRITE 13
+#endif
 #define CONFIG_WRITER_LEN 8                 // the writer field: the firmware's commit, cut short
 
 typedef struct {
@@ -286,6 +296,16 @@ bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32
 // goes to the other slot even if that replaces the record in use there, and with both slots
 // holding one it is refused (false; config_newer_present() says why).
 bool config_save(const config_store_t *store, const sos_config_t *cfg);
+
+// config_save(), first giving cfg an owner secret if it has none, `random` is given (fills len
+// bytes, true on success) and the store seals (only a sealed record holds one). If the save fails, a secret made here is wiped from cfg again:
+// cfg never holds an owner secret that isn't stored, so "the configuration has an owner secret"
+// means "a saved record holds it" (#372). *made (if not NULL) is true only when a new secret
+// was made AND stored. If the random source fails, the configuration is saved without one (as
+// before: a setting change isn't refused for it); *made stays false.
+bool config_save_new_owner(const config_store_t *store, sos_config_t *cfg,
+                           bool (*random)(void *ctx, uint8_t *out, size_t len), void *ctx,
+                           bool *made);
 
 // Erase a slot that has a plain record's header but isn't a record this store loads (damaged,
 // or any plain record in a store that refuses them), while the other slot holds the
