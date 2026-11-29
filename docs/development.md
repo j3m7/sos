@@ -51,6 +51,13 @@ For a development board, use the public dev keys in [`keys/`](../keys/README.md)
 (`-DSOS_SIGN_KEY=$PWD/keys/dev-INSECURE-1.pem`). They are not secret, so never put their
 hashes into a production board's OTP.
 
+Every signed build checks the signature after sealing it (`tools/seal-check.sh`, #325):
+picotool 2.3.1's `seal` writes an invalid signature now and then (1 seal in 50 in a test), and
+a board with secure boot refuses such an image. If the `.elf`, `.bin` or `.uf2` doesn't verify
+(`picotool info -b`), the build seals it again and makes the outputs again, up to 3 times, and
+says so (`seal-check: ... sealing again`). If it still doesn't verify, the outputs are deleted
+and the build fails; building again links and seals afresh.
+
 For any other board, make a key once, outside the repository, and keep it private (it is a secp256k1 private key in
 PEM form):
 
@@ -156,17 +163,20 @@ refuse first.
   with sections, a board takes its own section's keys only, and **a board with no section is
   refused**: the list is then the list of boards this machine flashes. A hash before the
   first section is an error. A section with `open` turns the check off for that board.
-- **What is refused** before anything is sent to the board: an image that is unsigned, or
-  signed with a key the list doesn't give for that board. The message says which, with the
-  hash of the image's key. A list with a line it can't read is an error for every board.
+- **What is refused** before anything is sent to the board: an image that is unsigned,
+  signed with a key the list doesn't give for that board, or **whose signature doesn't
+  verify** (`picotool info -b` must say `signature: verified`, and `hash: verified` when the
+  image has a hash; #325). The message says which, with the hash of the image's key or what
+  picotool said. A list with a line it can't read is an error for every board. The signature
+  check needs `picotool` installed (flashing does anyway); without it the image is refused.
 - **Without a list** there is no guard: the image is flashed as before, and the output says the
   signature was not checked.
 - **`ninja flash-check`** runs the check and flashes nothing.
 - **`SOS_FLASH_UNGUARDED=1`** flashes without the check.
 - **What it doesn't cover:** `picotool load` typed by hand, and `tools/provision.sh`, which
   writes a configuration record and no firmware. It trusts the serial it is given: it doesn't
-  ask the board which keys it holds. It compares the key's hash; it doesn't verify the
-  signature (`picotool info -a build/sos.elf` does).
+  ask the board which keys it holds. An `open` board, no list, or `SOS_FLASH_UNGUARDED=1`
+  means no check at all, the signature's included.
 
 To get a key's hash for the list without a board:
 `openssl ec -in <key>.pem -pubout -outform DER | tail -c 64 | sha256sum`. A refusal also prints

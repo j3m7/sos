@@ -742,6 +742,41 @@ set_property(SOURCE src/core/stackguard.c APPEND PROPERTY COMPILE_OPTIONS -fno-s
 
 pico_add_extra_outputs(sos)   # .uf2, .hex, .bin, .dis, .map
 
+# Signed builds: check the signature the SDK's seal wrote, and seal again if it doesn't verify
+# (#325: picotool 2.3.1's seal sometimes writes a bad one; tools/seal-check.sh). Added after
+# pico_add_extra_outputs(), so it runs after the seal and the .bin, .hex and .uf2 made from it.
+# The .uf2 is made again with the arguments the SDK's pico_add_uf2_output() gives picotool.
+if (SOS_SIGN_KEY)
+    get_target_property(sos_uf2_family sos PICOTOOL_UF2_FAMILY)
+    if (NOT sos_uf2_family)
+        set(sos_uf2_family ${PICOTOOL_DEFAULT_FAMILY})
+        if (NOT sos_uf2_family)
+            set(sos_uf2_family ${PICO_PLATFORM})
+        endif()
+    endif()
+    get_target_property(sos_uf2_platform sos PICOTOOL_UF2_PLATFORM)
+    if (NOT sos_uf2_platform)
+        set(sos_uf2_platform ${PICOTOOL_DEFAULT_PLATFORM})
+        if (NOT sos_uf2_platform)
+            string(REGEX MATCH "^[^-]+" sos_uf2_platform ${PICO_PLATFORM})
+        endif()
+    endif()
+    get_target_property(sos_uf2_extra sos PICOTOOL_EXTRA_UF2_ARGS)
+    if (NOT sos_uf2_extra)
+        set(sos_uf2_extra "")
+    endif()
+    if (PICO_RP2350_A2_SUPPORTED AND NOT "--abs-block" IN_LIST sos_uf2_extra)
+        list(APPEND sos_uf2_extra "--abs-block")
+    endif()
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/seal-check.sh $<TARGET_FILE:picotool>
+                ${CMAKE_OBJCOPY} ${SOS_SIGN_KEY} ${CMAKE_CURRENT_BINARY_DIR} sos
+                --family ${sos_uf2_family} --platform ${sos_uf2_platform} ${sos_uf2_extra}
+        COMMENT "Checking the image's signature (#325)"
+        COMMAND_EXPAND_LISTS
+        VERBATIM)
+endif()
+
 # `ninja -C build provision` : write the board's configuration from provision.conf (or
 # $SOS_PROVISION_FILE) with tools/provision.sh. `flash` leaves the saved configuration alone.
 set(SOS_FLASH_BYTES 4194304)

@@ -171,9 +171,10 @@ and if every private key is lost the board keeps its last firmware for ever.
 
 ### The flash guard (#80, #81)
 
-`ninja flash` and `tools/flash.sh` refuse an image that isn't signed with an accepted key, so
-that a checkout with a missing build setting can't leave a secured board in the bootloader by
-accident. The accepted keys are a list of public key hashes kept per machine
+`ninja flash` and `tools/flash.sh` refuse an image that isn't signed with an accepted key, or
+whose signature doesn't verify (#325: picotool's seal sometimes writes a bad one; signed builds
+also check and seal again themselves, `tools/seal-check.sh`), so that a checkout with a missing
+build setting or an unlucky seal can't leave a secured board in the bootloader by accident. The accepted keys are a list of public key hashes kept per machine
 (`$SOS_FLASH_KEYS`, or `sos/flash-keys` under `$XDG_CONFIG_HOME`, by default
 `~/.config/sos/flash-keys`): a list, because a board may accept two keys; hashes, so the guard
 works where no private key is present. The list can have a `[<serial>]` section per board.
