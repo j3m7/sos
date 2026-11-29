@@ -132,7 +132,7 @@ without `temp cal` still reads the configuration (and ignores it).
 | SCRATCH_Y (4 KB) | free |
 | Flash, last 4 KB sector | keys: SSH host key (page 0); page 1 held the SD cards' device key of older firmware and is left as it is |
 | Flash, 2 sectors below it | configuration (A/B records) |
-| Flash, the sector below those | the board's root secret (open boards; nothing is stored under it yet), see [`src/core/README.md`](../src/core/README.md) |
+| Flash, the sector below those | the board's root secret (open boards; the configuration, host key, console password verifier and SD card keys are sealed under keys derived from it), see [`src/core/README.md`](../src/core/README.md) |
 | Flash, the sector below that | wrong console passwords (`failflash.c`) |
 | Flash, the sector below that | reset history and the RTC drift baseline (`history_board.c`, `uptime history`) |
 
