@@ -7,14 +7,14 @@ subsystems is visible at the top of the file.
 
 | Directory | Subsystem |
 |---|---|
-| [`core/`](core/README.md) | System log, configuration (format and flash storage), root secret (flash or OTP) and key provider, wrong-password count, key sector, flash write timing, heap, build version, chip revision name, OTP reading and the boot key check, the console-only marker, glitch detector, watchdog, fault record, stack monitor |
-| [`shell/`](shell/README.md) | Command shell: line editing, questions, long-running jobs, the commands |
-| [`net/`](net/README.md) | Wi-Fi station connection, HTTPS client |
-| [`ssh/`](ssh/README.md) | SSH server (shell sessions and SFTP), host key; `pico-sshd/` is the adapted upstream server |
-| [`files/`](files/README.md) | SD card, FatFs file commands, path handling and the write check |
+| [`core/`](core/README.md) | System log, configuration (format and flash storage), root secret (flash or OTP) and key provider, wrong-password count, key sector, flash write timing, heap, build version, chip revision name, OTP reading and the boot key check, the console-only marker, glitch detector, watchdog, fault record and stack canaries, stack monitor, crypto heap accounting, health self-checks |
+| [`shell/`](shell/README.md) | Command shell: line editing, questions, long-running jobs, pipes (text filters and commands that read a pipe), the commands |
+| [`net/`](net/README.md) | Wi-Fi station connection, HTTPS client, network health checks |
+| [`ssh/`](ssh/README.md) | SSH server (shell sessions, detached sessions and `attach`, SFTP), host key; `pico-sshd/` is the adapted upstream server |
+| [`files/`](files/README.md) | SD card, FatFs file commands, path handling and the write check, checksums, gzip and tar, `sd check` and the card's health checks |
 | [`edit/`](edit/README.md) | Full-screen text editor (`edit`) |
-| [`time/`](time/README.md) | RTC, system clock, NTS (authenticated NTP) and SNTP |
-| [`tls/`](tls/README.md) | TLS 1.3 client and its trusted root certificates |
+| [`time/`](time/README.md) | RTC, system clock, NTS (authenticated NTP) and SNTP, time zones |
+| [`tls/`](tls/README.md) | TLS 1.3 client, its trusted root certificates and adding one (`tls roots add`) |
 | [`lua/`](lua/README.md) | Lua scripts on core 1 |
 | [`chat/`](chat/README.md) | Messages between the people logged in: `wall`, `chat`, `who` |
 | [`mail/`](mail/README.md) | Email: the IMAP response parser and command builder, folder names (phases: #374) |
