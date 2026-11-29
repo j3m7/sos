@@ -1985,6 +1985,13 @@ TEST(slot_info_in_use_wraps_around) {
 TEST_MAIN(
     RUN(blank_flash_loads_defaults);
     RUN(save_and_load_round_trip);
+    RUN(invalid_hostname_loads_as_default);
+    RUN(repair_is_not_written_back_by_load);
+    RUN(hostname_at_the_limit_loads_as_stored);
+    RUN(invalid_ssh_user_loads_as_default);
+    RUN(valid_fields_are_not_reported_repaired);
+    RUN(all_zero_record_loads_with_defaults);
+    RUN(old_record_with_empty_hostname_loads_as_default);
     RUN(saves_alternate_slots);
     RUN(torn_write_keeps_previous_version);
     RUN(failed_write_keeps_previous_version);
