@@ -219,8 +219,8 @@ static bool flash_contains(const char *text) {
 TEST(configuration_sealed_with_aes_gcm) {
     start();
     memset(slots, 0xff, sizeof(slots));
-    const config_store_t plain_store = { s_read, s_write, NULL, NULL, false };
-    const config_store_t store = { s_read, s_write, NULL, &sealer, false };
+    const config_store_t plain_store = { s_read, s_write, NULL, NULL, false, NULL, NULL };
+    const config_store_t store = { s_read, s_write, NULL, &sealer, false, NULL, NULL };
     sos_config_t a, b;
     uint32_t seq = 0;
     config_defaults(&a);
@@ -241,10 +241,11 @@ TEST(configuration_sealed_with_aes_gcm) {
     CHECK_EQ(seq, 2);
     CHECK_MEM(&a, &b, sizeof(a));
 
-    // The record's header is what's authenticated: the payload opens by hand with the first 12
-    // bytes of the slot as associated data, and gives the configuration.
+    // The record's header is what's authenticated: the payload (after the 36-byte format 3
+    // header) opens by hand with the header up to the CRC (32 bytes) as associated data, and
+    // gives the configuration.
     static sos_config_t by_hand;
-    CHECK(seal_open(&ctx, slots[1], 12, slots[1] + 16, sizeof(sos_config_t) + SEALER_OVERHEAD,
+    CHECK(seal_open(&ctx, slots[1], 32, slots[1] + 36, sizeof(sos_config_t) + SEALER_OVERHEAD,
                     (uint8_t *)&by_hand));
     CHECK_MEM(&by_hand, &a, sizeof(a));
 
@@ -572,14 +573,14 @@ TEST(hostkey_decisions) {
 // by seal.c) opens and loads field by field (docs/design/config-format.md §3.5).
 TEST(golden_sealed_records_load) {
     start();
-    const config_store_t store = { s_read, s_write, NULL, &sealer, true };
+    const config_store_t store = { s_read, s_write, NULL, &sealer, true, NULL, NULL };
     for (unsigned i = 0; i < FIXTURE_COUNT; i++) {
         memset(slots, 0xff, sizeof(slots));
         CHECK(fixture_load(i, true, slots[0]));
         config_slot_info_t info;
         config_slot_info(&store, 0, &info);
         CHECK_EQ(info.kind, CONFIG_SLOT_SEALED);
-        CHECK_EQ(info.version, 2);
+        CHECK_EQ(info.format, 2);
         CHECK_EQ(info.length, fixture_lengths[i]);
         CHECK_EQ(info.seq, i + 1);
         sos_config_t c;
@@ -597,8 +598,8 @@ TEST(golden_sealed_records_load) {
 TEST(golden_sealed_records_under_another_key) {
     start();
     ctx.key[0] ^= 1;
-    const config_store_t store = { s_read, s_write, NULL, &sealer, false };
-    const config_store_t no_sealer = { s_read, s_write, NULL, NULL, false };
+    const config_store_t store = { s_read, s_write, NULL, &sealer, false, NULL, NULL };
+    const config_store_t no_sealer = { s_read, s_write, NULL, NULL, false, NULL, NULL };
     for (unsigned i = 0; i < FIXTURE_COUNT; i++) {
         memset(slots, 0xff, sizeof(slots));
         CHECK(fixture_load(i, true, slots[0]));

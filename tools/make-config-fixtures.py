@@ -19,6 +19,10 @@
 #
 # Each file is the record as stored at the start of a slot: the 16-byte header, then the
 # payload (plain: `length` bytes; sealed: 12-byte nonce, ciphertext, 16-byte tag).
+#
+# One more, plain-v08-2184-junkpad.bin: the v08 record with out-of-range bytes in the three
+# fields that took former padding bytes (rtc_offset, glitch_detector, temp_offset), as firmware
+# from before those fields could have left them. They must load as their defaults.
 
 import base64
 import ctypes
@@ -122,14 +126,22 @@ for name, (off, size) in FIELDS.items():
     assert len(VALUES[name]) == size, name
 
 
-def payload(length, sealed):
+# Out-of-range values in the former padding bytes (junkpad fixture).
+JUNK = {
+    "rtc_offset": struct.pack("<b", 127),       # -64..63 allowed
+    "glitch_detector": bytes([0xEE]),           # 0..9 allowed
+    "temp_offset": struct.pack("<h", 0x7FFF),   # -150..150 allowed
+}
+
+
+def payload(length, sealed, junk=False):
     p = bytearray(length)
     for name, (off, size) in FIELDS.items():
         if off + size > length:
             continue                # a field is either wholly in a record or not at all
         if name in (PLAIN_ONLY if sealed else SEALED_ONLY):
             continue                # what that kind of record never holds: zero
-        p[off:off + size] = VALUES[name]
+        p[off:off + size] = JUNK[name] if junk and name in JUNK else VALUES[name]
     return bytes(p)
 
 
@@ -177,11 +189,11 @@ def gcm_seal(key, nonce, aad, plain):
 
 # --- records ------------------------------------------------------------------------------------
 
-def record(index, length, sealed):
+def record(index, length, sealed, junk=False):
     seq = index + 1
     version = VERSION_SEALED if sealed else VERSION_PLAIN
     aad = struct.pack("<IHHI", MAGIC, version, length, seq)
-    body = payload(length, sealed)
+    body = payload(length, sealed, junk)
     if sealed:
         nonce = bytes((0x10 + index + i) & 0xFF for i in range(12))
         body = nonce + gcm_seal(TEST_KEY, nonce, aad, body)
@@ -198,7 +210,9 @@ def main():
             name = "%s-v%02d-%d.bin" % ("sealed" if sealed else "plain", i + 1, length)
             with open(os.path.join(out, name), "wb") as f:
                 f.write(record(i, length, sealed))
-    print("wrote %d records to %s" % (2 * len(LENGTHS), os.path.relpath(out, root)))
+    with open(os.path.join(out, "plain-v08-2184-junkpad.bin"), "wb") as f:
+        f.write(record(7, 2184, False, junk=True))
+    print("wrote %d records to %s" % (2 * len(LENGTHS) + 1, os.path.relpath(out, root)))
 
 
 if __name__ == "__main__":

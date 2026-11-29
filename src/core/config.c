@@ -5,86 +5,75 @@
 
 #include <string.h>
 
-#define CONFIG_MAGIC          0x43534f53u   // "SOSC"
-// The header's version says how the payload is stored:
-#define CONFIG_VERSION_PLAIN  1     // as it is (older firmware, the provisioning tool)
-#define CONFIG_VERSION_SEALED 2     // sealed through the store's sealer (core/sealer.h)
+#include "core/config_priv.h"
 
-// Payload lengths written by each release, oldest first; a record must have one of them, so a
-// field is never cut off partway. When adding fields to sos_config_t, append the new size.
-#define CONFIG_V1_LENGTH offsetof(sos_config_t, ntp_sync_hours)    // up to the end of keys[]
-_Static_assert(CONFIG_V1_LENGTH == 1540, "fields before ntp_sync_hours must not move");
-#define CONFIG_V2_LENGTH offsetof(sos_config_t, certs_hash)        // + ntp_sync_hours, ntp_server
-_Static_assert(CONFIG_V2_LENGTH == 1606, "fields before certs_hash must not move");
-#define CONFIG_V3_LENGTH offsetof(sos_config_t, wifi_powersave)    // + certs_hash
-_Static_assert(CONFIG_V3_LENGTH == 1638, "fields before wifi_powersave must not move");
-#define CONFIG_V4_LENGTH offsetof(sos_config_t, wifi_country)      // + wifi_powersave, rtc_offset
-_Static_assert(CONFIG_V4_LENGTH == 1640, "fields before wifi_country must not move");
-#define CONFIG_V5_LENGTH offsetof(sos_config_t, owner_secret)      // + wifi_country
-_Static_assert(CONFIG_V5_LENGTH == 1644, "fields before owner_secret must not move");
-#define CONFIG_V6_LENGTH offsetof(sos_config_t, console_iterations) // + owner_secret
-_Static_assert(CONFIG_V6_LENGTH == 1676, "fields before console_iterations must not move");
-#define CONFIG_V7_LENGTH offsetof(sos_config_t, wifi_extra)       // + console fields, glitch_detector
-_Static_assert(CONFIG_V7_LENGTH == 1796, "fields before wifi_extra must not move");
-_Static_assert(offsetof(sos_config_t, glitch_detector) == 1793, "it takes a former padding byte");
-_Static_assert(offsetof(sos_config_t, temp_offset) == 1794, "it takes two former padding bytes");
-#define CONFIG_V8_LENGTH offsetof(sos_config_t, log_rotate_days)  // + wifi_extra
-_Static_assert(CONFIG_V8_LENGTH == 2184, "fields before log_rotate_days must not move");
-#define CONFIG_V9_LENGTH offsetof(sos_config_t, tz_name)          // + log rotation settings
-_Static_assert(CONFIG_V9_LENGTH == 2188, "fields before tz_name must not move");
-_Static_assert(sizeof(sos_config_t) == 2292, "the record's size is part of the format");
-static const uint16_t record_lengths[] = {
-    CONFIG_V1_LENGTH,
-    CONFIG_V2_LENGTH,
-    CONFIG_V3_LENGTH,
-    CONFIG_V4_LENGTH,
-    CONFIG_V5_LENGTH,
-    CONFIG_V6_LENGTH,
-    CONFIG_V7_LENGTH,
-    CONFIG_V8_LENGTH,       // + wifi_extra
-    CONFIG_V9_LENGTH,       // + log_rotate_days, log_rotate_minute
-    sizeof(sos_config_t),   // + tz_name, tz_rule
-};
-
-static bool known_length(uint16_t length) {
-    for (size_t i = 0; i < sizeof(record_lengths) / sizeof(record_lengths[0]); i++)
-        if (length == record_lengths[i])
-            return true;
-    return false;
-}
-
-// True if a record of `length` bytes contains all of `field`.
-#define HAS_FIELD(length, field) \
-    ((length) >= offsetof(sos_config_t, field) + sizeof(((sos_config_t *)0)->field))
-
-// A stored record: this header, then the payload. A plain record's payload is the first
-// `length` bytes of sos_config_t. A sealed record's is those bytes sealed: nonce, ciphertext,
-// tag (length + SEALER_OVERHEAD bytes), with the header up to the CRC as the associated data,
-// so a sealed payload can't be moved under another header (an older sequence number, say).
+// --- format 3 (docs/design/config-format.md §3) -------------------------------------------------
+//
+// A stored record: this header, then the payload. The payload is the configuration as
+// sos_config_t holds it (schema 10), plain or sealed (nonce, ciphertext, tag), with the header
+// up to the CRC as the associated data: a sealed payload can't be moved under another header
+// (an older sequence number, another schema), and in a sealed record the writer and the time
+// are as authenticated as the rest. In a plain record they are as good as the CRC: they catch
+// accidents, not tampering.
 typedef struct {
-    uint32_t magic;
-    uint16_t version;       // CONFIG_VERSION_PLAIN or CONFIG_VERSION_SEALED
-    uint16_t length;        // configuration bytes: one of record_lengths
-    uint32_t seq;           // higher = newer (compared with wrap-around)
-    uint32_t crc;           // CRC-32 over magic..seq and the payload as stored
+    uint32_t magic;             // CONFIG_MAGIC
+    uint16_t format;            // CONFIG_FORMAT_3
+    uint16_t flags;             // FLAG_SEALED; the other bits 0
+    uint32_t seq;               // higher = newer (compared with wrap-around)
+    uint16_t schema;            // what the fields mean
+    uint16_t min_schema;        // the oldest schema a reader must understand to use the record
+    uint32_t payload_len;       // bytes stored after the header
+    char writer[CONFIG_WRITER_LEN];     // who saved it (config_store_t.writer); zero-padded
+    uint32_t saved_at;          // UTC seconds when saved, 0 if the clock wasn't set
+    uint32_t crc;               // CRC-32 over everything before it and the payload as stored
 } record_header_t;
 
+#define FLAG_SEALED 0x1u
 #define HEADER_LEN sizeof(record_header_t)
-#define HEADER_AAD offsetof(record_header_t, crc)       // magic, version, length, seq
+#define HEADER_AAD offsetof(record_header_t, crc)
 #define RECORD_MAX (HEADER_LEN + sizeof(sos_config_t) + SEALER_OVERHEAD)
 
-_Static_assert(HEADER_LEN == 16 && HEADER_AAD == 12, "the header's layout is part of the format");
+_Static_assert(HEADER_LEN == 36 && HEADER_AAD == 32, "the header's layout is part of the format");
+_Static_assert(offsetof(record_header_t, format) == CONFIG_FORMAT_OFFSET,
+               "every format keeps its number at the same place");
 _Static_assert(RECORD_MAX <= CONFIG_SLOT_SIZE, "config record must fit in one slot");
 
-static void wipe(void *p, size_t len) {
+// The first schema written as format 3, and the payload a schema has (0: none in format 3).
+#define SCHEMA_FIRST_F3 10
+_Static_assert(CONFIG_SCHEMA_LEGACY == SCHEMA_FIRST_F3, "format 3 starts where legacy stops");
+static size_t schema_payload(unsigned schema) {
+    return schema == 10 ? sizeof(sos_config_t) : 0;
+}
+
+// Erased or blanked: these first bytes all 0xff, or all zero (what blank_slot writes; the same
+// 16 bytes as before format 3, so slots blanked by older firmware still read as empty).
+#define BLANK_LEN 16
+
+// The migration chain: turn a configuration of schema `from` into CONFIG_SCHEMA, one step at a
+// time (docs/design/config-format.md §3.2). Each step is a case: `case N:` turns schema N into
+// N + 1. False if a step is missing or fails. Today there is none: schema 10 is the first
+// format 3 schema and the one written.
+static bool migrate(sos_config_t *c, unsigned from) {
+    (void)c;
+    for (unsigned s = from; s < CONFIG_SCHEMA; s++) {
+        switch (s) {
+        default:
+            return false;
+        }
+    }
+    return true;
+}
+
+// --- shared with the legacy reader (config_priv.h) ----------------------------------------------
+
+void config_wipe(void *p, size_t len) {
     volatile uint8_t *v = p;
     while (len--)
         *v++ = 0;
 }
 
-// --- CRC-32 (IEEE 802.3, as used by zlib) -------------------------------------------------------
-
-static uint32_t crc32_update(uint32_t crc, const void *data, size_t len) {
+// CRC-32 (IEEE 802.3, as used by zlib).
+uint32_t config_crc_update(uint32_t crc, const void *data, size_t len) {
     const uint8_t *p = data;
     crc = ~crc;
     while (len--) {
@@ -96,24 +85,30 @@ static uint32_t crc32_update(uint32_t crc, const void *data, size_t len) {
 }
 
 uint32_t config_crc32(const void *data, size_t len) {
-    return crc32_update(0, data, len);
+    return config_crc_update(0, data, len);
 }
 
-// Over the header up to the CRC and `stored` payload bytes; call only with a length already
-// checked to be in range.
-static uint32_t record_crc(const uint8_t *record, size_t stored) {
-    uint32_t crc = crc32_update(0, record, HEADER_AAD);
-    return crc32_update(crc, record + HEADER_LEN, stored);
+void config_strip_plain(sos_config_t *c) {
+    memset(c->owner_secret, 0, sizeof(c->owner_secret));
+    c->console_iterations = 0;
+    memset(c->console_salt, 0, sizeof(c->console_salt));
+    memset(c->console_verifier, 0, sizeof(c->console_verifier));
 }
 
-// --- records ------------------------------------------------------------------------------------
+void config_strip_sealed(sos_config_t *c) {
+    memset(c->console_password, 0, sizeof(c->console_password));
+}
+
+// True if a record of `length` bytes contains all of `field`.
+#define HAS_FIELD(length, field) \
+    ((length) >= offsetof(sos_config_t, field) + sizeof(((sos_config_t *)0)->field))
 
 static bool terminated(const char *s, size_t size) {
     return memchr(s, '\0', size) != NULL;
 }
 
-// Are the first `length` bytes of a configuration within bounds?
-static bool contents_valid(const sos_config_t *c, uint16_t length) {
+// Are the first `length` bytes of a configuration within bounds? (config_priv.h)
+bool config_contents_valid(const sos_config_t *c, size_t length) {
     // Later fields: only check those the record contains (the rest load as 0).
     if (HAS_FIELD(length, ntp_sync_hours) && c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX)
         return false;
@@ -170,118 +165,181 @@ static bool contents_valid(const sos_config_t *c, uint16_t length) {
     return true;
 }
 
-// One configuration's worth of working space, too big for the stack: where slot_read() opens a
-// record to check it, and where config_save() prepares what it writes. Never both at once
+
+// --- records ------------------------------------------------------------------------------------
+
+// One configuration's worth of working space, too big for the stack: where slot_inspect() opens
+// a record to check it, and where config_save() prepares what it writes. Never both at once
 // (loads and saves are single-threaded, and config_save() is done with it before it reads the
 // slot back), and wiped after each use: it holds the configuration in the clear.
 static sos_config_t scratch;
 
-// What a slot holds (config_slot_info): one of config_slot_kind_t, with *hdr the header. A
-// record is PLAIN or SEALED only if its header and CRC check out, it opens (a sealed one), and its
-// contents are within bounds; a plain record in a store that refuses them is REFUSED, a sealed
-// one in a store without a sealer UNOPENED. *out (if not NULL) gets the configuration of a PLAIN
-// or SEALED record, with the fields a shorter record lacks as 0; otherwise nothing of the record
-// leaves this function (the scratch is wiped).
-static config_slot_kind_t slot_inspect(const config_store_t *store, unsigned slot,
-                                       record_header_t *hdr, sos_config_t *out) {
-    sos_config_t *tmp = &scratch;
-    const uint8_t *record = store->read(store->ctx, slot);
+// A slot's worth of bytes: where config_save() builds the record it writes, and where
+// slot_inspect() opens a sealed record from newer firmware (which may be longer than
+// sos_config_t) to know that it opens. Same rules as the scratch: never both at once, wiped.
+static uint8_t io[CONFIG_SLOT_SIZE];
+
+// A format 3 record (the magic and CONFIG_FORMAT_3 checked): its kind, *info from the header.
+// For PLAIN and SEALED, *tmp holds the configuration (schema info->schema, checked); otherwise
+// *tmp is wiped.
+static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t *record,
+                                     config_slot_info_t *info, sos_config_t *tmp) {
     record_header_t h;
     memcpy(&h, record, sizeof(h));
-    if (hdr)
-        *hdr = h;
-    if (h.magic != CONFIG_MAGIC) {
-        bool ones = true, zeros = true;
-        for (size_t i = 0; i < HEADER_LEN; i++) {
-            ones = ones && record[i] == 0xff;
-            zeros = zeros && record[i] == 0;
-        }
-        return ones || zeros ? CONFIG_SLOT_EMPTY : CONFIG_SLOT_JUNK;
-    }
-    if (!known_length(h.length) ||
-        (h.version != CONFIG_VERSION_PLAIN && h.version != CONFIG_VERSION_SEALED))
+    info->sealed = (h.flags & FLAG_SEALED) != 0;
+    info->length = h.payload_len > UINT16_MAX ? UINT16_MAX : (uint16_t)h.payload_len;
+    info->schema = h.schema;
+    info->min_schema = h.min_schema;
+    memcpy(info->writer, h.writer, CONFIG_WRITER_LEN);
+    info->writer[CONFIG_WRITER_LEN] = 0;
+    info->saved_at = h.saved_at;
+    info->seq = h.seq;
+    memset(tmp, 0, sizeof(*tmp));
+    if ((h.flags & ~FLAG_SEALED) || h.payload_len > CONFIG_SLOT_SIZE - HEADER_LEN ||
+        h.min_schema == 0 || h.min_schema > h.schema || h.schema < SCHEMA_FIRST_F3 ||
+        (info->sealed && h.payload_len < SEALER_OVERHEAD))
         return CONFIG_SLOT_BAD_HEADER;
-    bool sealed = h.version == CONFIG_VERSION_SEALED;
-    size_t stored = (size_t)h.length + (sealed ? SEALER_OVERHEAD : 0);
-    if (h.crc != record_crc(record, stored))
+    uint32_t crc = config_crc_update(0, record, HEADER_AAD);
+    if (h.crc != config_crc_update(crc, record + HEADER_LEN, h.payload_len))
         return CONFIG_SLOT_BAD_CRC;
+    bool sealed = info->sealed;
     if (!sealed && store->refuse_plain)
         return CONFIG_SLOT_REFUSED;
     if (sealed && !store->sealer)
         return CONFIG_SLOT_UNOPENED;
 
-    memset(tmp, 0, sizeof(*tmp));
+    if (h.schema > CONFIG_SCHEMA) {
+        // Newer firmware's: kept, not loaded (§3.3). This firmware's payload is the raw struct,
+        // which can't be read past its own schema, so any newer schema is kept, whatever its
+        // min_schema; readers that can skip unknown fields (stage 2) look at min_schema. A
+        // sealed one must open first: only a record made with this board's key is protected.
+        if (sealed) {
+            bool opens = store->sealer->open(store->sealer->ctx, record, HEADER_AAD,
+                                             record + HEADER_LEN, h.payload_len, io);
+            config_wipe(io, sizeof(io));
+            if (!opens)
+                return CONFIG_SLOT_UNOPENED;
+        }
+        return CONFIG_SLOT_NEWER;
+    }
+    size_t length = schema_payload(h.schema);
+    if (!length || h.payload_len != length + (sealed ? SEALER_OVERHEAD : 0))
+        return CONFIG_SLOT_BAD_HEADER;
     if (!sealed) {
-        memcpy(tmp, record + HEADER_LEN, h.length);
-        // A plain record doesn't carry an owner secret or a password verifier, whatever its
-        // bytes say.
-        memset(tmp->owner_secret, 0, sizeof(tmp->owner_secret));
-        tmp->console_iterations = 0;
-        memset(tmp->console_salt, 0, sizeof(tmp->console_salt));
-        memset(tmp->console_verifier, 0, sizeof(tmp->console_verifier));
+        memcpy(tmp, record + HEADER_LEN, length);
+        config_strip_plain(tmp);
     } else if (!store->sealer->open(store->sealer->ctx, record, HEADER_AAD, record + HEADER_LEN,
-                                    stored, (uint8_t *)tmp)) {
-        wipe(tmp, sizeof(*tmp));
+                                    h.payload_len, (uint8_t *)tmp)) {
+        config_wipe(tmp, sizeof(*tmp));
         return CONFIG_SLOT_UNOPENED;
     } else {
-        // And a sealed one no password in the clear.
-        memset(tmp->console_password, 0, sizeof(tmp->console_password));
+        config_strip_sealed(tmp);
     }
-    bool ok = contents_valid(tmp, h.length);
-    if (ok && out)
-        memcpy(out, tmp, sizeof(*out));
-    wipe(tmp, sizeof(*tmp));
-    if (!ok)
+    if (!config_contents_valid(tmp, length)) {
+        config_wipe(tmp, sizeof(*tmp));
         return CONFIG_SLOT_INVALID;
+    }
     return sealed ? CONFIG_SLOT_SEALED : CONFIG_SLOT_PLAIN;
 }
 
-// What a slot holds that this store can use: nothing, a plain record or a sealed one.
-static int slot_read(const config_store_t *store, unsigned slot, record_header_t *hdr,
-                     sos_config_t *out) {
-    switch (slot_inspect(store, slot, hdr, out)) {
-    case CONFIG_SLOT_PLAIN:  return CONFIG_STORED_PLAIN;
-    case CONFIG_SLOT_SEALED: return CONFIG_STORED_SEALED;
-    default:                 return CONFIG_STORED_NONE;
+// What a slot holds (config_slot_info): one of config_slot_kind_t, with *info the header's
+// fields. A record is PLAIN or SEALED only if its header and CRC check out, it opens (a sealed
+// one), its contents are within bounds and it migrates to CONFIG_SCHEMA; a plain record in a
+// store that refuses them is REFUSED, a sealed one in a store without a sealer UNOPENED. *out
+// (if not NULL) gets the configuration of a PLAIN or SEALED record, migrated, with the fields a
+// shorter record lacks as 0; otherwise nothing of the record leaves this function (the scratch
+// is wiped).
+static config_slot_kind_t slot_inspect(const config_store_t *store, unsigned slot,
+                                       config_slot_info_t *info, sos_config_t *out) {
+    sos_config_t *tmp = &scratch;
+    const uint8_t *record = store->read(store->ctx, slot);
+    memset(info, 0, sizeof(*info));
+    uint32_t magic;
+    memcpy(&magic, record, sizeof(magic));
+    if (magic != CONFIG_MAGIC) {
+        bool ones = true, zeros = true;
+        for (size_t i = 0; i < BLANK_LEN; i++) {
+            ones = ones && record[i] == 0xff;
+            zeros = zeros && record[i] == 0;
+        }
+        return info->kind = ones || zeros ? CONFIG_SLOT_EMPTY : CONFIG_SLOT_JUNK;
     }
+    uint16_t format;
+    memcpy(&format, record + CONFIG_FORMAT_OFFSET, sizeof(format));
+    info->format = format;
+    config_slot_kind_t kind;
+    unsigned from;
+    if (format == CONFIG_FORMAT_LEGACY_PLAIN || format == CONFIG_FORMAT_LEGACY_SEALED) {
+        kind = config_legacy_inspect(store, record, info, tmp);
+        from = CONFIG_SCHEMA_LEGACY;
+    } else if (format == CONFIG_FORMAT_3) {
+        kind = f3_inspect(store, record, info, tmp);
+        from = info->schema;
+    } else {
+        return info->kind = CONFIG_SLOT_BAD_HEADER;
+    }
+    if ((kind == CONFIG_SLOT_PLAIN || kind == CONFIG_SLOT_SEALED) && !migrate(tmp, from))
+        kind = CONFIG_SLOT_INVALID;
+    if ((kind == CONFIG_SLOT_PLAIN || kind == CONFIG_SLOT_SEALED) && out)
+        memcpy(out, tmp, sizeof(*out));
+    config_wipe(tmp, sizeof(*tmp));
+    return info->kind = kind;
+}
+
+// What a slot holds that this store can use: nothing, a plain record or a sealed one.
+static int stored_kind(config_slot_kind_t kind) {
+    return kind == CONFIG_SLOT_PLAIN    ? CONFIG_STORED_PLAIN
+         : kind == CONFIG_SLOT_SEALED ? CONFIG_STORED_SEALED
+                                      : CONFIG_STORED_NONE;
 }
 
 static bool seq_newer(uint32_t a, uint32_t b) {
     return (int32_t)(a - b) > 0;
 }
 
-typedef struct {
-    int kind[2];
-    record_header_t hdr[2];
-    int newest;                 // the slot holding the record to use, or -1
-    uint32_t next_seq;          // the sequence number for the next save: above every usable record
-} slots_t;
-
-// Which record is the current one. Between two of the same kind, the higher sequence number.
-// Between a plain and a sealed one, the plain one, whatever the numbers: once a configuration
-// is sealed its plain copy is erased, so a plain record next to a sealed one was written
-// afterwards, by older firmware after a downgrade (which starts numbering at 1 again) or by
-// provisioning. (Or the sealing was interrupted before the erase: then both hold the same
-// configuration.) A store that refuses plain records never gets here with one: slot_read()
-// doesn't report them.
-static void scan(const config_store_t *store, slots_t *s) {
-    config_slot_info_t info[2];
-    for (unsigned i = 0; i < 2; i++) {
-        info[i].kind = slot_inspect(store, i, &s->hdr[i], NULL);
-        info[i].seq = s->hdr[i].seq;
-        s->kind[i] = info[i].kind == CONFIG_SLOT_PLAIN    ? CONFIG_STORED_PLAIN
-                   : info[i].kind == CONFIG_SLOT_SEALED ? CONFIG_STORED_SEALED
-                                                        : CONFIG_STORED_NONE;
-    }
-    bool v0 = s->kind[0] != CONFIG_STORED_NONE, v1 = s->kind[1] != CONFIG_STORED_NONE;
-    bool one_newer = seq_newer(s->hdr[1].seq, s->hdr[0].seq);
-    s->newest = config_in_use(info);
-    if (v0 && v1)
-        s->next_seq = s->hdr[one_newer ? 1 : 0].seq + 1;
-    else
-        s->next_seq = s->newest < 0 ? 1 : s->hdr[s->newest].seq + 1;
+// A plain record's header (any format), valid or not: it may hold a password.
+static bool plain_header(const config_slot_info_t *info) {
+    return info->format == CONFIG_FORMAT_LEGACY_PLAIN ||
+           (info->format == CONFIG_FORMAT_3 && !info->sealed);
 }
 
+typedef struct {
+    config_slot_info_t info[2];
+    int kind[2];                // CONFIG_STORED_*
+    int newest;                 // the slot holding the record to use, or -1
+    // The sequence number for the next save: above every usable record and every record from
+    // newer firmware, so that after an upgrade back the latest save wins.
+    uint32_t next_seq;
+} slots_t;
+
+static bool counts_for_seq(config_slot_kind_t kind) {
+    return kind == CONFIG_SLOT_PLAIN || kind == CONFIG_SLOT_SEALED || kind == CONFIG_SLOT_NEWER;
+}
+
+// Which record is the current one (config_in_use), and the next sequence number.
+static void scan(const config_store_t *store, slots_t *s) {
+    for (unsigned i = 0; i < 2; i++) {
+        slot_inspect(store, i, &s->info[i], NULL);
+        s->kind[i] = stored_kind(s->info[i].kind);
+    }
+    s->newest = config_in_use(s->info);
+    bool c0 = counts_for_seq(s->info[0].kind), c1 = counts_for_seq(s->info[1].kind);
+    if (c0 && c1)
+        s->next_seq = (seq_newer(s->info[1].seq, s->info[0].seq) ? s->info[1].seq
+                                                                  : s->info[0].seq) + 1;
+    else if (c0 || c1)
+        s->next_seq = s->info[c0 ? 0 : 1].seq + 1;
+    else
+        s->next_seq = 1;
+}
+
+// Between two of the same kind, the higher sequence number. Between a plain and a sealed one,
+// the plain one, whatever the numbers: once a configuration is sealed its plain copy is erased,
+// so a plain record next to a sealed one was written afterwards, by older firmware after a
+// downgrade (which starts numbering at 1 again) or by provisioning. (Or the sealing was
+// interrupted before the erase: then both hold the same configuration.) A store that refuses
+// plain records never gets here with one: slot_inspect() reports them REFUSED. Records from
+// newer firmware are never in use.
 int config_in_use(const config_slot_info_t info[2]) {
     bool v0 = info[0].kind == CONFIG_SLOT_PLAIN || info[0].kind == CONFIG_SLOT_SEALED;
     bool v1 = info[1].kind == CONFIG_SLOT_PLAIN || info[1].kind == CONFIG_SLOT_SEALED;
@@ -293,11 +351,7 @@ int config_in_use(const config_slot_info_t info[2]) {
 }
 
 void config_slot_info(const config_store_t *store, unsigned slot, config_slot_info_t *out) {
-    record_header_t h;
-    out->kind = slot_inspect(store, slot & 1u, &h, NULL);
-    out->version = h.version;
-    out->length = h.length;
-    out->seq = h.seq;
+    slot_inspect(store, slot & 1u, out, NULL);
 }
 
 const char *config_slot_kind_name(config_slot_kind_t kind) {
@@ -311,8 +365,31 @@ const char *config_slot_kind_name(config_slot_kind_t kind) {
     case CONFIG_SLOT_INVALID:    return "out of bounds";
     case CONFIG_SLOT_PLAIN:      return "plain";
     case CONFIG_SLOT_SEALED:     return "sealed";
+    case CONFIG_SLOT_NEWER:      return "newer firmware";
     }
     return "?";
+}
+
+bool config_newer_present(const config_store_t *store, config_slot_info_t *out) {
+    for (unsigned i = 0; i < 2; i++) {
+        config_slot_info_t info;
+        slot_inspect(store, i, &info, NULL);
+        if (info.kind == CONFIG_SLOT_NEWER) {
+            if (out)
+                *out = info;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool config_needs_upgrade(const config_store_t *store) {
+    slots_t s;
+    scan(store, &s);
+    if (s.newest < 0)
+        return false;
+    const config_slot_info_t *in_use = &s.info[s.newest];
+    return in_use->format != CONFIG_FORMAT_3 || in_use->schema < CONFIG_SCHEMA;
 }
 
 void config_defaults(sos_config_t *cfg) {
@@ -353,7 +430,9 @@ bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32
     if (repaired)
         *repaired = 0;
     scan(store, &s);
-    if (s.newest < 0 || slot_read(store, (unsigned)s.newest, NULL, cfg) == CONFIG_STORED_NONE) {
+    config_slot_info_t info;
+    if (s.newest < 0 ||
+        stored_kind(slot_inspect(store, (unsigned)s.newest, &info, cfg)) == CONFIG_STORED_NONE) {
         config_defaults(cfg);
         return false;
     }
@@ -372,7 +451,7 @@ bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32
     if (cfg->temp_offset < -CONFIG_TEMP_OFFSET_MAX || cfg->temp_offset > CONFIG_TEMP_OFFSET_MAX)
         cfg->temp_offset = 0;
     if (seq)
-        *seq = s.hdr[s.newest].seq;
+        *seq = info.seq;
     return true;
 }
 
@@ -380,33 +459,25 @@ bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq) 
     return config_load_repaired(store, cfg, seq, NULL);
 }
 
-// Replace a slot with an invalid header (zeroes) and nothing else. True only if the slot then
-// reads that way: the write erases the whole slot first, so what was there is gone.
+// Replace a slot with an invalid header (BLANK_LEN zeroes) and nothing else. True only if the
+// slot then reads that way: the write erases the whole slot first, so what was there is gone.
 static bool blank_slot(const config_store_t *store, unsigned slot) {
-    static const uint8_t blank[HEADER_LEN];     // zeroes: an invalid header
+    static const uint8_t blank[BLANK_LEN];      // zeroes: an invalid header
     if (!store->write(store->ctx, slot, blank, sizeof(blank)))
         return false;
     const uint8_t *now = store->read(store->ctx, slot);
     if (memcmp(now, blank, sizeof(blank)) != 0)
         return false;
-    for (size_t i = HEADER_LEN; i < CONFIG_SLOT_SIZE; i++)
+    for (size_t i = BLANK_LEN; i < CONFIG_SLOT_SIZE; i++)
         if (now[i] != 0xff)
             return false;
     return true;
 }
 
 bool config_sealed_unopened(const config_store_t *store) {
-    for (unsigned i = 0; i < 2; i++) {
-        const uint8_t *record = store->read(store->ctx, i);
-        record_header_t h;
-        memcpy(&h, record, sizeof(h));
-        if (h.magic == CONFIG_MAGIC && h.version == CONFIG_VERSION_SEALED &&
-            known_length(h.length) &&
-            h.crc == record_crc(record, (size_t)h.length + SEALER_OVERHEAD) &&
-            slot_read(store, i, NULL, NULL) == CONFIG_STORED_NONE)
-            return true;
-    }
-    return false;
+    slots_t s;
+    scan(store, &s);
+    return s.info[0].kind == CONFIG_SLOT_UNOPENED || s.info[1].kind == CONFIG_SLOT_UNOPENED;
 }
 
 bool config_scrub_plain(const config_store_t *store) {
@@ -417,11 +488,14 @@ bool config_scrub_plain(const config_store_t *store) {
     bool clean = true;
     for (unsigned i = 0; i < 2; i++) {
         // Anything with a plain record's header: it may hold a password.
-        if (s.hdr[i].magic != CONFIG_MAGIC || s.hdr[i].version != CONFIG_VERSION_PLAIN)
+        if (!plain_header(&s.info[i]))
             continue;
         // Not a plain record this store would load: that one is the current configuration
-        // (see scan) and goes only when config_save() has stored it sealed. And only when the
-        // other slot holds the configuration sealed: never erase the only copy.
+        // (see scan) and goes only when config_save() has stored it sealed. Not one from newer
+        // firmware either: those are kept (§3.3). And only when the other slot holds the
+        // configuration sealed: never erase the only copy.
+        if (s.info[i].kind == CONFIG_SLOT_NEWER)
+            continue;
         if (s.kind[i] == CONFIG_STORED_NONE && s.kind[1 - i] == CONFIG_STORED_SEALED &&
             blank_slot(store, i))
             continue;
@@ -431,64 +505,67 @@ bool config_scrub_plain(const config_store_t *store) {
 }
 
 bool config_save(const config_store_t *store, const sos_config_t *cfg) {
-    static uint8_t rec[RECORD_MAX];     // too big for the stack; saves are rare and single-threaded
     slots_t s;
     scan(store, &s);
+    bool newer0 = s.info[0].kind == CONFIG_SLOT_NEWER, newer1 = s.info[1].kind == CONFIG_SLOT_NEWER;
+    if (newer0 && newer1)
+        return false;                   // both kept for newer firmware (§3.3)
+    unsigned target = s.newest == 0 ? 1 : 0;
+    if (target == 0 ? newer0 : newer1)
+        target = 1 - target;            // replaces the record in use: the newer one stays
 
+    bool sealed = store->sealer != NULL;
     record_header_t h = {
         .magic = CONFIG_MAGIC,
-        .version = store->sealer ? CONFIG_VERSION_SEALED : CONFIG_VERSION_PLAIN,
-        .length = sizeof(sos_config_t),
+        .format = CONFIG_FORMAT_3,
+        .flags = sealed ? FLAG_SEALED : 0,
         .seq = s.next_seq,
+        .schema = CONFIG_SCHEMA,
+        .min_schema = CONFIG_SCHEMA,
+        .payload_len = (uint32_t)(sizeof(sos_config_t) + (sealed ? SEALER_OVERHEAD : 0)),
+        .saved_at = store->now ? store->now() : 0,
     };
-    size_t stored = sizeof(sos_config_t);
-    memset(rec, 0, sizeof(rec));
-    memcpy(rec, &h, HEADER_LEN);
-    // What is written: cfg less what this kind never holds. slot_read() (in scan() above) is
-    // done with the scratch, and it is wiped again before slot_read() checks the write below.
+    if (store->writer)
+        strncpy(h.writer, store->writer, sizeof(h.writer));     // zero-padded, unterminated
+    memset(io, 0, sizeof(io));
+    memcpy(io, &h, HEADER_LEN);
+    // What is written: cfg less what this kind never holds. slot_inspect() (in scan() above) is
+    // done with the scratch, and it is wiped again before slot_inspect() checks the write below.
     sos_config_t *out = &scratch;
     memcpy(out, cfg, sizeof(*out));
-    if (store->sealer) {
-        // The password itself is never stored sealed (the verifier is).
-        memset(out->console_password, 0, sizeof(out->console_password));
-        bool sealed = store->sealer->seal(store->sealer->ctx, rec, HEADER_AAD,
-                                          (const uint8_t *)out, sizeof(*out), rec + HEADER_LEN);
-        wipe(out, sizeof(*out));
-        if (!sealed)
+    if (sealed) {
+        config_strip_sealed(out);       // the password itself is never stored sealed
+        bool ok = store->sealer->seal(store->sealer->ctx, io, HEADER_AAD, (const uint8_t *)out,
+                                      sizeof(*out), io + HEADER_LEN);
+        config_wipe(out, sizeof(*out));
+        if (!ok) {
+            config_wipe(io, sizeof(io));
             return false;
-        stored += SEALER_OVERHEAD;
+        }
     } else {
-        // The owner secret and the password verifier are never written plain.
-        memset(out->owner_secret, 0, sizeof(out->owner_secret));
-        out->console_iterations = 0;
-        memset(out->console_salt, 0, sizeof(out->console_salt));
-        memset(out->console_verifier, 0, sizeof(out->console_verifier));
-        memcpy(rec + HEADER_LEN, out, sizeof(*out));
-        wipe(out, sizeof(*out));
+        config_strip_plain(out);        // the owner secret and verifier are never written plain
+        memcpy(io + HEADER_LEN, out, sizeof(*out));
+        config_wipe(out, sizeof(*out));
     }
-    h.crc = record_crc(rec, stored);
-    memcpy(rec, &h, HEADER_LEN);
+    uint32_t crc = config_crc_update(0, io, HEADER_AAD);
+    h.crc = config_crc_update(crc, io + HEADER_LEN, h.payload_len);
+    memcpy(io, &h, HEADER_LEN);
 
-    unsigned target = s.newest == 0 ? 1 : 0;
-    bool ok = store->write(store->ctx, target, rec, HEADER_LEN + stored);
-    wipe(rec, sizeof(rec));
+    bool ok = store->write(store->ctx, target, io, HEADER_LEN + h.payload_len);
+    config_wipe(io, sizeof(io));
     if (!ok)
         return false;
-    record_header_t back;
-    int want = store->sealer ? CONFIG_STORED_SEALED : CONFIG_STORED_PLAIN;
-    if (slot_read(store, target, &back, NULL) != want || back.seq != h.seq)
+    config_slot_info_t back;
+    config_slot_kind_t want = sealed ? CONFIG_SLOT_SEALED : CONFIG_SLOT_PLAIN;
+    if (slot_inspect(store, target, &back, NULL) != want || back.seq != h.seq)
         return false;
     // The configuration is now stored sealed: the plain record it came from (from older
     // firmware or provisioning), in the other slot, must not stay readable. If this fails or
     // power is lost first, the plain record is still the current one at the next boot (see
-    // scan) and is sealed again.
-    if (store->sealer) {
-        unsigned other = 1 - target;
-        record_header_t oh;
-        memcpy(&oh, store->read(store->ctx, other), sizeof(oh));
-        if (oh.magic == CONFIG_MAGIC && oh.version == CONFIG_VERSION_PLAIN)
-            blank_slot(store, other);
-    }
+    // scan) and is sealed again. A plain record from newer firmware is kept (§3.3).
+    unsigned other = 1 - target;
+    if (sealed && plain_header(&s.info[other]) && s.info[other].kind != CONFIG_SLOT_NEWER)
+        blank_slot(store, other);
     return true;
 }
 
@@ -730,7 +807,7 @@ static void wifi_pack(sos_config_t *cfg, config_wifi_net_t all[CONFIG_WIFI_NETS]
     strcpy(cfg->wifi_ssid, all[0].ssid);
     strcpy(cfg->wifi_password, all[0].password);
     memcpy(cfg->wifi_extra, &all[1], sizeof(cfg->wifi_extra));
-    wipe(all, CONFIG_WIFI_NETS * sizeof(all[0]));
+    config_wipe(all, CONFIG_WIFI_NETS * sizeof(all[0]));
 }
 
 unsigned config_wifi_count(const sos_config_t *cfg) {
@@ -774,7 +851,7 @@ const char *config_wifi_add(sos_config_t *cfg, const char *ssid, const char *pas
     config_wifi_net_t all[CONFIG_WIFI_NETS];
     unsigned n = wifi_unpack(cfg, all);
     if (n == CONFIG_WIFI_NETS) {
-        wipe(all, sizeof(all));
+        config_wipe(all, sizeof(all));
         return "the network list is full (5 networks)";
     }
     strcpy(all[n].ssid, ssid);
@@ -803,7 +880,7 @@ bool config_wifi_remove(sos_config_t *cfg, unsigned index) {
     config_wifi_net_t all[CONFIG_WIFI_NETS];
     unsigned n = wifi_unpack(cfg, all);
     if (index >= n) {
-        wipe(all, sizeof(all));
+        config_wipe(all, sizeof(all));
         return false;
     }
     memmove(&all[index], &all[index + 1], (CONFIG_WIFI_NETS - index - 1) * sizeof(all[0]));
@@ -816,13 +893,13 @@ bool config_wifi_prefer(sos_config_t *cfg, unsigned index) {
     config_wifi_net_t all[CONFIG_WIFI_NETS], moved;
     unsigned n = wifi_unpack(cfg, all);
     if (index >= n) {
-        wipe(all, sizeof(all));
+        config_wipe(all, sizeof(all));
         return false;
     }
     moved = all[index];
     memmove(&all[1], &all[0], index * sizeof(all[0]));
     all[0] = moved;
-    wipe(&moved, sizeof(moved));
+    config_wipe(&moved, sizeof(moved));
     wifi_pack(cfg, all);
     return true;
 }

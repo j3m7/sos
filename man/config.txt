@@ -15,9 +15,13 @@ DESCRIPTION
 
     The record is stored sealed under a key derived from the board's root
     secret, in two alternating flash sectors with a sequence number and CRC, so
-    a power cut while saving keeps the previous version. Its format only grows
-    at the end: older firmware's records still load; firmware older than a
-    record ignores it and starts empty.
+    a power cut while saving keeps the previous version. Each record says which
+    schema it follows, which firmware saved it and when ('health state-dump'
+    on test builds shows it). A record from older firmware loads and is saved
+    again in the current format at boot. A record from newer firmware is kept
+    as it is and not loaded: the board starts unconfigured, a save goes to the
+    other slot (or is refused if both hold one), and only 'config reset'
+    erases it. Firmware from before this scheme can't read the new records.
 
     'config reset' erases everything, after you type 'yes': no Wi-Fi network,
     no trusted keys (so no SSH), no console password, hostname 'sos'. It also

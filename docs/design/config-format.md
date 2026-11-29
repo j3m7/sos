@@ -5,8 +5,13 @@ Decision (the user, 2026-11-29): **option C, in the stages of §5**, with the re
 migrated** (stage 5). Work is tracked in #351.
 
 Status (2026-11-29): Reviewer's review of #348 is folded in (§2.6 both overwrite cases, §2.7
-repairs, §3.1 AAD, §3.3 saves under the guard, §3.4 limits, §4 C flag coverage). No stage is
-built yet.
+repairs, §3.1 AAD, §3.3 saves under the guard, §3.4 limits, §4 C flag coverage). Stage 0 merged
+(#354). Stage 1 built: format 3 written, legacy reader in `src/core/config_legacy.c`, the guard,
+an empty migration chain (schema 10 is the first format 3 schema). One deviation from §3.3: a
+raw-struct payload can't be read past its own schema, so stage 1 keeps **any** newer schema,
+whatever its `min_schema`; `min_schema` starts to matter with the TLV payload (stage 2), which
+must raise `min_schema` above 10 so that stage 1 firmware keeps its records rather than
+misreading them.
 
 ## 1. What is stored today
 

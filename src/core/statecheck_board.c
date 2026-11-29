@@ -212,9 +212,11 @@ static void dump_config(health_print_fn print, void *arg) {
         uint64_t t0 = time_us_64();
         settings_config_slot(i, &info[i]);
         unsigned us = (unsigned)(time_us_64() - t0);
-        dump(print, arg, "config slot %c: %-13s version %u length %u seq %lu  (%u us)", i ? 'B' : 'A',
-             config_slot_kind_name(info[i].kind), info[i].version, info[i].length,
-             (unsigned long)info[i].seq, us);
+        dump(print, arg, "config slot %c: %-14s format %u%s length %u seq %lu schema %u/%u "
+             "writer %s saved %lu  (%u us)", i ? 'B' : 'A', config_slot_kind_name(info[i].kind),
+             info[i].format, info[i].sealed ? " sealed" : "", info[i].length,
+             (unsigned long)info[i].seq, info[i].schema, info[i].min_schema,
+             info[i].writer[0] ? info[i].writer : "-", (unsigned long)info[i].saved_at, us);
     }
     int use = config_in_use(info);
     dump(print, arg, "config in use: %s", use < 0 ? "none" : use ? "slot B" : "slot A");
