@@ -596,6 +596,24 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     shell_clear_history(sh);    // a new session doesn't see the last one's commands
 }
 
+void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
+    sh->io = io;
+    sh->ctx = ctx;
+    // The old channel may have gone in the middle of an escape sequence or a CR LF pair: its
+    // decoder state would garble the first keys of the new one.
+    sh->last_was_cr = false;
+    sh->keys = (keys_t)KEYS_INIT;
+    sh->tab_pressed = false;
+}
+
+bool shell_worth_keeping(const shell_t *sh) {
+    return shell_busy(sh) || sh->answer != NULL;
+}
+
+const char *shell_last_command(const shell_t *sh) {
+    return sh->history_len ? history_entry(sh, 0) : "";
+}
+
 void shell_greet(shell_t *sh) {
     shell_printf(sh, "\nSOS %s\nType 'help' for commands.\n", sos_version);
 }

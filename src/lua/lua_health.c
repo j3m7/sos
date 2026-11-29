@@ -335,6 +335,7 @@ static void ssh_table(lua_info_t *w) {
     lua_info_int(w, "refused_busy", s.refused_busy);
     lua_info_int(w, "refused_penalty", s.refused_penalty);
     lua_info_int(w, "dropped_stale", s.dropped_stale);
+    lua_info_int(w, "detached", s.detached);
     lua_info_open(w, "sessions");
     for (unsigned i = 0; i < s.max_sessions; i++) {
         sshd_session_info_t ss;

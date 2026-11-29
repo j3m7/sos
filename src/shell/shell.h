@@ -164,6 +164,18 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx);
 void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx);
 void shell_greet(shell_t *sh);
 
+// Move a shell to another channel (a detached SSH shell, docs/design/ssh-detach.md): only the
+// old channel's input decoding is reset; the job, a question, typed-ahead input, the line being
+// typed and the history stay. Unlike shell_bind(), which starts a session afresh.
+void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx);
+
+// Something would be lost if the session ended now: a job runs, input typed ahead waits, or a
+// question is open.
+bool shell_worth_keeping(const shell_t *sh);
+
+// The newest command in the history ("" if none), e.g. what a job runs, for listings.
+const char *shell_last_command(const shell_t *sh);
+
 // Process any input waiting on the channel, or run the next step of a job. Never blocks; call
 // regularly from the main loop.
 void shell_poll(shell_t *sh);

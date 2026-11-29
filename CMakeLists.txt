@@ -353,6 +353,7 @@ set(SOS_SOURCES_NTS
 )
 set(SOS_SOURCES_SSH
     src/ssh/sshd.c
+    src/ssh/detach.c
     src/ssh/ssh_cmd.c
     src/ssh/hostkey.c
     src/ssh/hostkey_check.c

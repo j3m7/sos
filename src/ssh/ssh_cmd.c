@@ -93,6 +93,16 @@ void key_command(shell_t *sh, char *args) {
 
 void ssh_command(shell_t *sh, char *args) { (void)args; sshd_status(sh); }
 
+void attach_command(shell_t *sh, int argc, char **argv) {
+    if (argc > 2) {
+        shell_printf(sh, "usage: attach [d<n> | <n>]\n");
+        return;
+    }
+    sshd_attach(sh, argc == 2 ? argv[1] : NULL);
+}
+
+const shell_values_t attach_labels = SHELL_VALUES_INIT(sshd_attach_values);
+
 // `key del <n>`: the trusted keys' numbers, as `key list` shows them, with their comments.
 static void tab_key_numbers(shell_t *sh, shell_value_fn fn, void *arg) {
     (void)sh;

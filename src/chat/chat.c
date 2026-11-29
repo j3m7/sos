@@ -10,6 +10,9 @@
 #include <string.h>
 
 #include "shell/termtext.h"
+#if SOS_HAVE_SSH
+#include "ssh/sshd.h"
+#endif
 
 enum { MSG_WALL, MSG_CHAT, MSG_JOIN, MSG_LEAVE };
 
@@ -248,10 +251,16 @@ static void leave_room(peer_t *p) {
     post(p, MSG_LEAVE, NULL);
 }
 
+static void chat_line(shell_t *sh, char *line, void *arg);
+
 void chat_unregister(shell_t *sh) {
     peer_t *p = find(sh);
     if (!p)
         return;
+    // At the chat prompt: its question goes too, so the room alone doesn't make a dropped SSH
+    // session worth keeping (ssh/detach.h). A session that has ended has no question left.
+    if (sh->answer == chat_line)
+        shell_cancel_question(sh);
     leave_room(p);
     p->sh = NULL;
 }
@@ -293,8 +302,6 @@ void chat_cmd_wall(shell_t *sh, char *args) {
     }
     send(sh, self, MSG_WALL, args);
 }
-
-static void chat_line(shell_t *sh, char *line, void *arg);
 
 // Tab at the chat prompt, on the last word: the room's commands, and the names of the others in
 // the room. Names are already filtered for the terminal (clean()); one with a space can't be
@@ -447,6 +454,9 @@ void chat_cmd_who(shell_t *sh, char *args) {
                          p->name, p->from, p->in_room ? "chat" : "", t);
         }
     }
+#if SOS_HAVE_SSH
+    sshd_who_detached(sh);              // detached SSH shells aren't in the table
+#endif
 }
 
 int chat_wall_from(const char *name, const char *text) {

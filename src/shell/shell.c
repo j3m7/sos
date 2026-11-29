@@ -2120,6 +2120,7 @@ static const shell_cmd_t commands[] = {
 #endif
 #if SOS_HAVE_SSH
     {"ssh", ssh_command, NULL, NULL, 0},
+    {"attach", NULL, attach_command, SHELL_VALUES_OF(attach_labels), 0},
 #endif
 #if SOS_HAVE_CHAT
     {"who", chat_cmd_who, NULL, NULL, 0},

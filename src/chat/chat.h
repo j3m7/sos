@@ -42,7 +42,9 @@ void chat_init(const chat_hooks_t *hooks);
 // a "/<slot>" suffix if another peer already has that name), `from` where it's connected from.
 // False if the table is full.
 bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *from);
-// The shell's session has ended (call it next to shell_end): leaves the room, announcing it.
+// The shell's session has ended (call it next to shell_end), or its SSH connection dropped and
+// it is being detached: leaves the room, announcing it, and drops the chat prompt if the shell
+// is at it.
 void chat_unregister(shell_t *sh);
 
 // Print what's new for this shell, as much as its channel takes now. Call after shell_poll().

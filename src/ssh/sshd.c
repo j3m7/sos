@@ -5,6 +5,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "pico/cyw43_arch.h"
@@ -25,6 +26,7 @@
 #include "core/log.h"
 #include "core/settings.h"
 #include "files/sdcard.h"
+#include "ssh/detach.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_host.h"
 #endif
@@ -38,11 +40,6 @@
 _Static_assert(SOS_SSH_MAX_SESSIONS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
 
 static ssh_server_t *server;
-// The shell of each session slot, allocated (HEAP_SHELL) when the slot gets a new shell login and
-// freed when that session ends; NULL for a free slot, an SFTP session, or a login that got no
-// shell (out of memory). A shell is never moved while allocated: Lua and chat keep its address.
-static shell_t *slot_shell[SOS_SSH_MAX_SESSIONS];
-static uint32_t session_ids[SOS_SSH_MAX_SESSIONS];  // session_id each slot serves; 0 = none
 // Output each session's shell has produced in the current shell_poll() call. Once it reaches
 // SESSION_POLL_OUTPUT_BUDGET the shell gets no more input until the next main-loop pass, so a
 // burst of piped commands can't hold up the USB console and the other sessions for seconds.
@@ -216,50 +213,6 @@ static void session_logout(void *ctx) {
     ssh_session_disconnect((ssh_session_t *)ctx);
 }
 
-// Who a new session is, for wall/chat/who: the comment of the trusted key it logged in with
-// ("key <n>" without one), or the slot if that key has been removed since. Where it's from.
-static void session_register(shell_t *sh, ssh_session_t *ss) {
-    char name[CONFIG_KEY_COMMENT_MAX + 16];
-    char from[48] = "ssh";
-    const sos_config_t *cfg = settings();
-    snprintf(name, sizeof(name), "ssh%u", ss->index + 1);
-    for (unsigned k = 0; k < cfg->key_count && ss->auth_key_len; k++) {
-        const config_key_t *key = &cfg->keys[k];
-        if (key->len == ss->auth_key_len && !memcmp(key->blob, ss->auth_key, key->len)) {
-            if (key->comment[0])
-                snprintf(name, sizeof(name), "%s", key->comment);
-            else
-                snprintf(name, sizeof(name), "key %u", k + 1);
-            break;
-        }
-    }
-    ip_addr_t ip;
-    uint16_t port;
-    if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK) {
-        char ipstr[IPADDR_STRLEN_MAX];
-        ipaddr_ntoa_r(&ip, ipstr, sizeof(ipstr));
-        snprintf(from, sizeof(from), "ssh %s", ipstr);
-    }
-    if (!chat_register(sh, ss->index + 1, name, from))
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                "chat: no room to register session %u", ss->index + 1);
-}
-
-// The slot's session has ended (or the slot was given to a new login): end its shell, if it has
-// one, and free it.
-static void session_end(unsigned i) {
-    shell_t *sh = slot_shell[i];
-    if (!sh)
-        return;                             // SFTP, or a login that got no shell
-    shell_end(sh);                          // cancel a running job (closes its files)
-    chat_unregister(sh);
-#if SOS_HAVE_LUA
-    lua_host_forget(sh);                    // a Lua prompt there ends; nothing points here after
-#endif
-    heap_release(HEAP_SHELL, sh);
-    slot_shell[i] = NULL;
-}
-
 static const shell_io_t session_io = {
     .name = "ssh",
     .read = session_read,
@@ -270,11 +223,133 @@ static const shell_io_t session_io = {
     .write_space = session_write_space,
 };
 
+// The shell of each session slot, allocated (HEAP_SHELL) when the slot gets a new shell login and
+// freed when that session ends, or detached (ssh/detach.h); NULL for a free slot, an SFTP
+// session, a login that got no shell (out of memory), or one whose shell was taken over.
+static ssh_shell_t *slot_shell[SOS_SSH_MAX_SESSIONS];
+static uint32_t session_ids[SOS_SSH_MAX_SESSIONS];  // session_id each slot serves; 0 = none
+// `attach` on slot i, done once its shell's pass has returned (the command runs inside that
+// shell, which attaching frees): 0 = none, n > 0 = detached shell d<n>, n < 0 = take over the
+// shell of session -n.
+static int attach_request[SOS_SSH_MAX_SESSIONS];
+
+static ssh_shell_t *shell_of(const shell_t *sh) {
+    for (unsigned i = 0; i < SOS_SSH_MAX_SESSIONS; i++)
+        if (slot_shell[i] && &slot_shell[i]->sh == sh)
+            return slot_shell[i];
+    for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++)
+        if (detach_get(n) && &detach_get(n)->sh == sh)
+            return detach_get(n);
+    return NULL;
+}
+
+static void client_address(ssh_session_t *ss, char *out, size_t len) {
+    ip_addr_t ip;
+    uint16_t port;
+    snprintf(out, len, "?");
+    if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
+        ipaddr_ntoa_r(&ip, out, (int)len);
+}
+
+// Who a session is, for wall/chat/who and the listings: the comment of the trusted key it logged
+// in with ("key <n>" without one), or the slot if that key has been removed since.
+static void key_name(ssh_session_t *ss, char *out, size_t len) {
+    const sos_config_t *cfg = settings();
+    snprintf(out, len, "ssh%u", ss->index + 1);
+    for (unsigned k = 0; k < cfg->key_count && ss->auth_key_len; k++) {
+        const config_key_t *key = &cfg->keys[k];
+        if (key->len == ss->auth_key_len && !memcmp(key->blob, ss->auth_key, key->len)) {
+            if (key->comment[0])
+                snprintf(out, len, "%s", key->comment);
+            else
+                snprintf(out, len, "key %u", k + 1);
+            break;
+        }
+    }
+}
+
+static void session_register(ssh_shell_t *s, unsigned slot) {
+    char from[64];
+    snprintf(from, sizeof(from), "ssh %s", s->from);
+    if (!chat_register(&s->sh, slot + 1, s->who, from))
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "chat: no room to register session %u", slot + 1);
+}
+
+// "12m", "1h05m".
+static void duration(char *out, size_t len, uint64_t us) {
+    uint64_t m = us / 60000000;
+    if (m < 60)
+        snprintf(out, len, "%um", (unsigned)m);
+    else
+        snprintf(out, len, "%uh%02um", (unsigned)(m / 60), (unsigned)(m % 60));
+}
+
+// Free a shell: end it (a job is cancelled and closes its files), and nothing may point at it
+// after. `reason`, for a detached shell, goes to the log.
+static void free_shell(ssh_shell_t *s, const char *reason) {
+    if (reason)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: detached shell of %s ended: %s", s->who,
+                reason);
+    shell_end(&s->sh);
+    chat_unregister(&s->sh);
+#if SOS_HAVE_LUA
+    lua_host_forget(&s->sh);                // a Lua prompt there ends
+#endif
+    heap_release(HEAP_SHELL, s);
+}
+
+// The slot's session has ended, or the slot was given to a new login: free its shell, if any.
+static void session_end(unsigned i) {
+    ssh_shell_t *s = slot_shell[i];
+    slot_shell[i] = NULL;
+    attach_request[i] = 0;
+    if (s)
+        free_shell(s, NULL);
+}
+
+// The slot's connection is gone: detach its shell if it has something worth keeping, else end it.
+static void session_dropped(unsigned i) {
+    ssh_shell_t *s = slot_shell[i];
+    if (!s)
+        return;
+    slot_shell[i] = NULL;
+    attach_request[i] = 0;
+    chat_unregister(&s->sh);                // leaves the room (and its prompt) either way
+    if (detach_wanted(s)) {
+        const char *why;
+        if (detach_shell(s, time_us_64(), &why)) {
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u detached (%s, %s: %s)",
+                    i + 1, s->who, detach_state(s), shell_last_command(&s->sh));
+            return;
+        }
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sshd: session %u not detached (%s): ended",
+                i + 1, why);
+    }
+    free_shell(s, NULL);
+}
+
+// One line per detached shell of this key, for the login notice and `attach`.
+static unsigned list_detached(shell_t *sh, const ssh_shell_t *self, const char *prefix) {
+    unsigned shown = 0;
+    uint64_t now = time_us_64();
+    for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
+        const ssh_shell_t *d = detach_get(n);
+        if (!d || !detach_key_matches(d, self->key, self->key_len))
+            continue;
+        char ago[16];
+        duration(ago, sizeof(ago), now - d->detached_us);
+        shell_printf(sh, "%sd%u  %-36s %s ago, %s\n", prefix, n + 1, shell_last_command(&d->sh),
+                     ago, detach_state(d));
+        shown++;
+    }
+    return shown;
+}
+
 // A new shell login on slot i: allocate its shell and start it. If there is no memory for it,
 // say so and end the session.
 static void session_start(unsigned i, ssh_session_t *ss) {
-    shell_t *sh = heap_zalloc(HEAP_SHELL, sizeof(*sh));
-    if (!sh) {
+    ssh_shell_t *s = heap_zalloc(HEAP_SHELL, sizeof(*s));
+    if (!s) {
         static const char msg[] = "out of memory: no shell for this session\r\n";
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "sshd: out of memory for session %u's shell",
                 i + 1);
@@ -283,14 +358,89 @@ static void session_start(unsigned i, ssh_session_t *ss) {
         ssh_session_disconnect(ss);
         return;
     }
-    slot_shell[i] = sh;
-    shell_init(sh, &session_io, ss);
-    session_register(sh, ss);
+    size_t key_len = ss->auth_key_len < sizeof(s->key) ? ss->auth_key_len : sizeof(s->key);
+    memcpy(s->key, ss->auth_key, key_len);
+    s->key_len = (uint16_t)key_len;
+    key_name(ss, s->who, sizeof(s->who));
+    client_address(ss, s->from, sizeof(s->from));
+    s->slot = (int)i;
+    slot_shell[i] = s;
+    shell_init(&s->sh, &session_io, ss);
+    session_register(s, i);
+    if (detach_count()) {
+        shell_hide_input(&s->sh);
+        if (list_detached(&s->sh, s, "detached: "))
+            shell_printf(&s->sh, "attach with 'attach d<n>'\n");
+        shell_show_input(&s->sh);
+    }
+}
+
+// Carry out slot i's `attach`, now that its shell's pass has returned: the shell that ran it is
+// freed and the one asked for takes the slot. What it names is checked again: a pass has gone by.
+static void session_attach(unsigned i, ssh_session_t *ss) {
+    int req = attach_request[i];
+    attach_request[i] = 0;
+    ssh_shell_t *self = slot_shell[i];
+    ssh_shell_t *t = NULL;
+    unsigned k = 0;
+    if (req > 0) {
+        t = detach_get((unsigned)req - 1);
+    } else {
+        k = (unsigned)-req - 1;
+        t = k < SOS_SSH_MAX_SESSIONS && k != i ? slot_shell[k] : NULL;
+        if (t && !detach_wanted(t))
+            t = NULL;
+    }
+    if (!t || !detach_key_matches(t, self->key, self->key_len)) {
+        shell_hide_input(&self->sh);
+        shell_printf(&self->sh, "attach: it has gone in the meantime\n");
+        shell_show_input(&self->sh);
+        return;
+    }
+    char addr[48];
+    client_address(ss, addr, sizeof(addr));
+    if (req < 0) {                          // take over a session whose client may be gone
+        ssh_session_t *old = ssh_server_session(server, k);
+        char msg[96];
+        int n = snprintf(msg, sizeof(msg), "\r\n[taken over by a new login from %s]\r\n", addr);
+        chat_unregister(&t->sh);
+        slot_shell[k] = NULL;               // its session_id stays: no new shell starts there
+        attach_request[k] = 0;
+        old->busy = false;                  // its closing waits for no shell of ours
+        ssh_session_write(old, msg, n);
+        ssh_session_send_output(old);
+        ssh_session_disconnect(old);
+    }
+    session_end(i);                         // the shell that ran `attach`
+    ss->busy = false;
+    static const char erase[] = "\r\x1b[K"; // its prompt, drawn after the command
+    ssh_session_write(ss, erase, (int)sizeof(erase) - 1);
+    snprintf(t->from, sizeof(t->from), "%s", addr);
+    slot_shell[i] = t;
+    if (req > 0) {
+        detach_attach(t, &session_io, ss, (int)i, time_us_64());
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u attached to d%d (%s)", i + 1,
+                req, t->who);
+    } else {
+        t->slot = (int)i;
+        shell_rebind(&t->sh, &session_io, ss);
+        shell_printf(&t->sh, "took over session %u\n", k + 1);
+        shell_hide_input(&t->sh);
+        shell_show_input(&t->sh);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u took over session %u (%s)",
+                i + 1, k + 1, t->who);
+    }
+    session_register(t, i);
+}
+
+static bool key_trusted(const uint8_t *key, size_t len) {
+    return config_key_find(settings(), key, len);
 }
 
 void sshd_stop(void) {
     if (!server)
         return;
+    detach_free_all("the SSH server stopped");
     for (unsigned i = 0; i < server->max_sessions; i++) {
         session_end(i);
         session_ids[i] = 0;
@@ -309,7 +459,7 @@ void sshd_poll(void) {
     for (unsigned i = 0; i < server->max_sessions; i++) {
         ssh_session_t *ss = ssh_server_session(server, i);
         if (ss->cstate != CS_CONNECT) {
-            session_end(i);
+            session_dropped(i);
             session_ids[i] = 0;
             continue;
         }
@@ -326,14 +476,108 @@ void sshd_poll(void) {
             session_ids[i] = ss->session_id;
             session_start(i, ss);
         }
-        shell_t *sh = slot_shell[i];
-        if (!sh)
-            continue;                       // no memory for its shell: being disconnected
-        session_poll_output[i] = 0;
-        shell_poll(sh);
-        chat_deliver(sh);                   // messages from the others, as far as they fit
-        ss->busy = shell_busy(sh);          // a client's EOF waits for running commands
+        ssh_shell_t *s = slot_shell[i];
+        if (s) {
+            session_poll_output[i] = 0;
+            shell_poll(&s->sh);
+            if (attach_request[i])
+                session_attach(i, ss);
+            s = slot_shell[i];
+        }
+        if (!s) {                           // no memory for it, or taken over: being disconnected
+            ss->busy = false;
+            continue;
+        }
+        chat_deliver(&s->sh);               // messages from the others, as far as they fit
+        ss->busy = shell_busy(&s->sh);      // a client's EOF waits for running commands
         ssh_session_send_output(ss);        // everything the shell wrote, in as few packets as fit
+    }
+    detach_poll(time_us_64(), key_trusted);
+}
+
+// --- attach ------------------------------------------------------------------------------------
+
+void sshd_attach(shell_t *sh, const char *arg) {
+    ssh_shell_t *self = shell_of(sh);
+    if (!self) {
+        shell_printf(sh, "attach: SSH sessions only\n");
+        return;
+    }
+    if (self->slot < 0) {
+        shell_printf(sh, "attach: this shell is detached\n");
+        return;
+    }
+    if (!arg) {
+        unsigned shown = list_detached(sh, self, "");
+        for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
+            const ssh_shell_t *t = slot_shell[k];
+            if (!t || t == self || !detach_wanted(t) ||
+                !detach_key_matches(t, self->key, self->key_len))
+                continue;
+            shell_printf(sh, "%-3u %-36s on session %u from %s, %s\n", k + 1,
+                         shell_last_command(&t->sh), k + 1, t->from, detach_state(t));
+            shown++;
+        }
+        if (!shown)
+            shell_printf(sh, "attach: no detached shells of yours\n");
+        return;
+    }
+    char *end;
+    if (arg[0] == 'd') {
+        unsigned long n = strtoul(arg + 1, &end, 10);
+        const ssh_shell_t *t = n >= 1 && n <= SOS_SSH_MAX_DETACHED && !*end && arg[1]
+                                   ? detach_get((unsigned)n - 1) : NULL;
+        if (!t || !detach_key_matches(t, self->key, self->key_len)) {
+            shell_printf(sh, "attach: no detached shell %s of yours ('attach' lists them)\n", arg);
+            return;
+        }
+        attach_request[self->slot] = (int)n;
+        return;
+    }
+    unsigned long k = strtoul(arg, &end, 10);
+    const ssh_shell_t *t = k >= 1 && k <= SOS_SSH_MAX_SESSIONS && !*end ? slot_shell[k - 1] : NULL;
+    if (t == self) {
+        shell_printf(sh, "attach: that is this session\n");
+    } else if (!t || !detach_key_matches(t, self->key, self->key_len)) {
+        shell_printf(sh, "attach: '%s' is neither d<n> nor a session of yours ('attach' lists "
+                         "them)\n", arg);
+    } else if (!detach_wanted(t)) {
+        shell_printf(sh, "attach: session %lu has nothing to keep\n", k);
+    } else {
+        attach_request[self->slot] = -(int)k;
+    }
+}
+
+void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg) {
+    const ssh_shell_t *self = shell_of(sh);
+    if (!self || self->slot < 0)
+        return;
+    char label[8];
+    for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
+        const ssh_shell_t *d = detach_get(n);
+        if (d && detach_key_matches(d, self->key, self->key_len)) {
+            snprintf(label, sizeof(label), "d%u", n + 1);
+            fn(label, shell_last_command(&d->sh), arg);
+        }
+    }
+    for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
+        const ssh_shell_t *t = slot_shell[k];
+        if (t && t != self && detach_wanted(t) && detach_key_matches(t, self->key, self->key_len)) {
+            snprintf(label, sizeof(label), "%u", k + 1);
+            fn(label, shell_last_command(&t->sh), arg);
+        }
+    }
+}
+
+void sshd_who_detached(shell_t *sh) {
+    uint64_t now = time_us_64();
+    for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
+        const ssh_shell_t *d = detach_get(n);
+        if (!d)
+            continue;
+        char t[16];
+        duration(t, sizeof(t), now - d->detached_us);
+        shell_printf(sh, "  d%u %-24s (detached %s)\n", n + 1, d->who, t);
     }
 }
 
@@ -376,9 +620,23 @@ void sshd_status(shell_t *sh) {
         }
         uint64_t secs = (time_us_64() - ss->accept_start_us) / 1000000;
         shell_printf(sh, "  %c %u  %-36s %-10s %-5s %llum%02llus\n",
-                     sh == slot_shell[i] ? '*' : ' ', i + 1, who,
+                     slot_shell[i] && sh == &slot_shell[i]->sh ? '*' : ' ', i + 1, who,
                      ssh_server_connection_state_name(ss->cstate), ss->sftp ? "sftp" : "shell",
                      secs / 60, secs % 60);
+    }
+
+    // Detached shells: what they run only to the console and to their own key.
+    const ssh_shell_t *self = shell_of(sh);
+    uint64_t now = time_us_64();
+    for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
+        const ssh_shell_t *d = detach_get(n);
+        if (!d)
+            continue;
+        char t[16];
+        duration(t, sizeof(t), now - d->detached_us);
+        bool mine = sh->io->admin || (self && detach_key_matches(d, self->key, self->key_len));
+        shell_printf(sh, "    d%u %-36s %-10s %-5s %s%s%s\n", n + 1, d->who, "detached", t,
+                     detach_state(d), mine ? "  " : "", mine ? shell_last_command(&d->sh) : "");
     }
 }
 
@@ -396,6 +654,7 @@ bool sshd_info(sshd_info_t *info) {
     info->refused_penalty = server->rejected_penalty;
     info->dropped_stale = server->dropped_stale;
     info->logins = server->logins;
+    info->detached = detach_count();
     return true;
 }
 

@@ -135,6 +135,14 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
 void shell_poll(shell_t *sh) { (void)sh; }
 bool shell_busy(const shell_t *sh) { (void)sh; return false; }
 void shell_end(shell_t *sh) { (void)sh; }
+void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
+    sh->io = io;
+    sh->ctx = ctx;
+}
+bool shell_worth_keeping(const shell_t *sh) { (void)sh; return false; }  // no detaching here
+const char *shell_last_command(const shell_t *sh) { (void)sh; return ""; }
+void shell_hide_input(shell_t *sh) { (void)sh; }
+void shell_show_input(shell_t *sh) { (void)sh; }
 void shell_printf(shell_t *sh, const char *fmt, ...) {
     (void)sh;
     char line[512];
@@ -147,6 +155,7 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 void lua_host_forget(shell_t *sh) { (void)sh; }
 // Each session's shell is on the heap (HEAP_SHELL): calloc, so ASan sees leaks and overruns.
+void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_zalloc(heap_tag_t tag, size_t n) { (void)tag; return calloc(1, n); }
 void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
 
