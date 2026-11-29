@@ -80,7 +80,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 ## Pipes of bytes
 
 A pipe carries bytes exactly, and some commands read one: `sha1sum`, `sha256sum`, `sha512sum`,
-`gunzip`, `zcat` and `gzip` (design: [docs/design/binary-pipes.md](design/binary-pipes.md),
+`gunzip`, `zcat`, `gzip` and `tar t`/`tar x` (design: [docs/design/binary-pipes.md](design/binary-pipes.md),
 #320). `gunzip -c` and `gzip -c` write to their output instead of a file; `gzip` never writes
 compressed data to the terminal.
 `fetch <url> -` sends a download down a pipe instead of saving it:
@@ -91,6 +91,7 @@ fetch https://example.org/x.bin - | sha256sum
 fetch https://example.org/x.bin - | tee /apps/x.bin | sha256sum
 fetch https://example.org/data.csv.gz - | gunzip > /data.csv
 dmesg | gzip > /dmesg.gz
+fetch https://example.org/pkg.tar.gz - | tar x -C /apps
 ```
 
 - Up to three commands in a line, each after a `|`, with filters (`grep`, `tee`, ...) between
