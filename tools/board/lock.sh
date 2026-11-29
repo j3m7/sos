@@ -2,39 +2,52 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Who has a test board: a slot that lasts from `take` to `release`, across as many commands
-# and sessions as the work needs. One slot per board; every checkout of this clone (each
-# worktree) sees the same one (docs/development.md, "Board slots").
+# Who has a test board, for how long, who is waiting, and who had it: one slot per board, from
+# `take` to `release`, across as many commands and sessions as the work needs. Every checkout
+# of this clone (each worktree) sees the same slots (docs/development.md, "Board slots").
 #
 #   tools/board/lock.sh status [--board B]
 #   tools/board/lock.sh holder [--board B]
-#   tools/board/lock.sh take --who NAME [--pr N] [--note TEXT] [--board B] [--wait]
+#   tools/board/lock.sh queue [--board B]
+#   tools/board/lock.sh history [--board B] [-n N]
+#   tools/board/lock.sh take --who NAME --expect TIME [--pr N] [--note TEXT] [--board B]
+#                           [--wait] [--force]
 #   tools/board/lock.sh release --who NAME [--board B] [--force]
-#   tools/board/lock.sh run --who NAME [--pr N] [--note TEXT] [--board B] [--wait] -- CMD...
+#   tools/board/lock.sh run --who NAME --expect TIME [--pr N] [--note TEXT] [--board B]
+#                          [--wait] -- CMD...
 #
-# take: exit 0 with the slot, 3 when someone else holds it (printed), unless --wait (checks
-# every 30 s, or every $SOS_BOARD_LOCK_POLL s). Taking a slot you already hold refreshes its
-# note. release: 4 when someone else holds it, unless --force. run: take, run CMD, release
-# (not when the slot was already yours; also on HUP, INT or TERM), and exit with CMD's status.
-# status: exit 0 when the board is free, 3 when held. holder: prints only the holder's name
-# (tools/flash.sh reads it), exit 3 when the board is free.
+# TIME: how long you expect to hold the slot: 40 (minutes), 40m, 2h or 1h30m.
 #
-# The board defaults to dev-1. The slot is a record (who, PR, note, since) in
-# <git common dir>/board-slots/<board>, or in $SOS_BOARD_SLOTS when that is set; a flock on
-# the directory makes take and release atomic. The record says nothing about the board itself:
-# flashing and testing are still up to the holder.
+# take: exit 0 with the slot, 3 when it isn't free for you (status printed). A free slot goes
+# to the first in the queue: a take without --wait while others wait is refused, unless
+# --force (which never takes a slot someone holds). --wait joins the queue and waits for your
+# turn, checking every 30 s ($SOS_BOARD_LOCK_POLL); first come, first served, and a waiter
+# whose process is gone leaves the queue. Taking a slot you already hold keeps its start time
+# and changes its note and expected time.
+# release: 4 when someone else holds the slot, unless --force.
+# run: take, run CMD, release (not when the slot was already yours; also on HUP, INT or
+# TERM), and exit with CMD's status.
+# status: the holder (time held, of the time expected; OVERDUE past it), the queue with
+# estimated starts, and the last releases; exit 0 when the board is free, 3 when held.
+# holder: only the holder's name (tools/flash.sh reads it); exit 3 when free.
+# queue: the waiters in order, each with an estimated start. history: the last N (10) slots.
+#
+# Files, in <git common dir>/board-slots/ or $SOS_BOARD_SLOTS: <board> (the slot),
+# <board>.queue, <board>.log (one line per release, trimmed to the last 500). A flock on the
+# directory keeps every change atomic. The slot is a record: only tools/flash.sh (for dev-1)
+# checks it before using the board.
 
 set -euo pipefail
 
 usage() {
-    sed -n '9,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '9,19p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
 [[ $# -ge 1 ]] || usage
 cmd=$1
 shift
-board=dev-1 who='' pr='' note='' wait=false force=false
+board=dev-1 who='' pr='' note='' expect='' wait=false force=false count=10
 run_cmd=()
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -42,6 +55,8 @@ while [[ $# -gt 0 ]]; do
         --who) who=${2:?}; shift 2 ;;
         --pr) pr=${2:?}; shift 2 ;;
         --note) note=${2:?}; shift 2 ;;
+        --expect) expect=${2:?}; shift 2 ;;
+        -n) count=${2:?}; shift 2 ;;
         --wait) wait=true; shift ;;
         --force) force=true; shift ;;
         --) shift; run_cmd=("$@"); break ;;
@@ -49,6 +64,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ $board =~ ^[A-Za-z0-9._-]+$ ]] || { echo "lock: bad board name: $board" >&2; exit 2; }
+[[ $count =~ ^[0-9]+$ ]] || { echo "lock: -n wants a number" >&2; exit 2; }
+# The queue and the log keep a record per line, its fields separated by US (0x1f, which read
+# splits on without merging empty fields, as it would tabs): none in the fields, no newlines.
+US=$'\x1f'
+who=${who//[$US$'\n']/ } pr=${pr//[$US$'\n']/ } note=${note//[$US$'\n']/ }
 
 if [[ -n ${SOS_BOARD_SLOTS:-} ]]; then
     dir=$SOS_BOARD_SLOTS
@@ -56,92 +76,269 @@ else
     dir=$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)/board-slots
 fi
 mkdir -p "$dir"
-slot=$dir/$board
+slot=$dir/$board queue=$dir/$board.queue log=$dir/$board.log
+touch "$queue" "$log"
 
-# Holds the directory's flock for the rest of the script.
+# Holds the directory's flock for the rest of the script (released around waits).
 exec 9>"$dir/.lock"
 flock 9
 
-holder() { sed -n 's/^who=//p' "$slot" 2>/dev/null; }
+now() { echo "${SOS_BOARD_LOCK_NOW:-$(date +%s)}"; }        # the test sets the clock
 
-show() {
-    if [[ -s $slot ]]; then
-        local since
-        since=$(sed -n 's/^since=//p' "$slot")
-        echo "$board: held by $(holder)$(sed -n 's/^pr=\(..*\)/, PR #\1/p' "$slot")" \
-            "since $since ($(( ($(date +%s) - $(date -d "$since" +%s)) / 60 )) min)" \
-            "$(sed -n 's/^note=\(..*\)/- \1/p' "$slot")"
-    else
-        echo "$board: free"
+# minutes <TIME>: TIME in minutes, or nothing when it isn't one.
+minutes() {
+    local t=$1
+    if [[ $t =~ ^([0-9]+)m?$ ]]; then
+        echo $((10#${BASH_REMATCH[1]}))
+    elif [[ $t =~ ^([0-9]+)h(([0-9]+)m?)?$ ]]; then
+        echo $((10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[3]:-0}))
     fi
 }
 
-take() {
-    [[ -n $who ]] || { echo "lock: take needs --who" >&2; exit 2; }
-    while [[ -s $slot && $(holder) != "$who" ]]; do
-        if ! $wait; then
-            show >&2
-            exit 3
-        fi
-        show >&2
-        flock -u 9
-        sleep "${SOS_BOARD_LOCK_POLL:-30}"
-        flock 9
+# span <minutes>: "40 min", "2 h", "1 h 30 min".
+span() {
+    local m=$1
+    if ((m < 60)); then echo "$m min"
+    elif ((m % 60 == 0)); then echo "$((m / 60)) h"
+    else echo "$((m / 60)) h $((m % 60)) min"; fi
+}
+
+hhmm() { date -u -d "@$1" +%H:%M; }
+field() { sed -n "s/^$1=//p" "$slot" 2>/dev/null || true; }
+holder() { field who; }
+
+# The slot's start (epoch), from since_s, or since for a slot an older script wrote.
+since_s() {
+    local s
+    s=$(field since_s)
+    [[ -n $s ]] || s=$(date -d "$(field since)" +%s 2>/dev/null || now)
+    echo "$s"
+}
+
+# Waiters whose process is gone leave the queue.
+prune() {
+    local line pid kept=()
+    while IFS= read -r line; do
+        [[ -n $line ]] || continue
+        pid=${line%%"$US"*}
+        if kill -0 "$pid" 2>/dev/null; then kept+=("$line"); fi
+    done <"$queue"
+    if ((${#kept[@]})); then printf '%s\n' "${kept[@]}" >"$queue.new"; else : >"$queue.new"; fi
+    mv "$queue.new" "$queue"
+}
+queue_head_pid() { head -1 "$queue" | cut -d "$US" -f1; }
+queue_len() { grep -c . "$queue" || true; }
+dequeue() {     # dequeue <pid>
+    grep -v "^$1$US" "$queue" >"$queue.new" || true
+    mv "$queue.new" "$queue"
+}
+
+# The line about the holder, or "free".
+holder_line() {
+    if [[ ! -s $slot ]]; then
+        echo "$board: free"
+        return
+    fi
+    local start exp held line
+    start=$(since_s) exp=$(field expect)
+    held=$((($(now) - start) / 60))
+    line="$board: held by $(holder)"
+    [[ -n $(field pr) ]] && line+=", PR #$(field pr)"
+    line+=", since $(hhmm "$start") UTC"
+    if [[ -n $exp ]]; then
+        line+=" ($(span "$held") of $(span "$exp") expected)"
+        ((held > exp)) && line+=" OVERDUE by $(span $((held - exp)))"
+    else
+        line+=" ($(span "$held"), no expected time)"
+    fi
+    [[ -n $(field note) ]] && line+=" - $(field note)"
+    echo "$line"
+}
+
+# The queue, each waiter with an estimated start: when the holder's expected time ends (now,
+# if it is past or the slot is free), plus the expected times of those ahead.
+show_queue() {
+    local t=$1 at line pid queued exp qwho qpr qnote n=0
+    at=$(now)
+    if [[ -s $slot && -n $(field expect) ]]; then
+        local end
+        end=$(($(since_s) + $(field expect) * 60))
+        ((end > at)) && at=$end
+    fi
+    while IFS=$US read -r pid queued exp qwho qpr qnote; do
+        [[ -n $pid ]] || continue
+        n=$((n + 1))
+        printf '%s%d. %s%s, %s expected, queued %s UTC, est. start %s UTC%s\n' "$t" "$n" "$qwho" \
+            "${qpr:+, PR #$qpr}" "$(span "$exp")" "$(hhmm "$queued")" "$(hhmm "$at")" \
+            "${qnote:+ - $qnote}"
+        at=$((at + exp * 60))
+    done <"$queue"
+    ((n)) || echo "${t}queue: empty"
+}
+
+history_lines() {      # history_lines <n>
+    local start end exp hwho hpr how hnote
+    printf '%-20s %-6s %-12s %-10s %-10s %-9s %s\n' who PR start expected held ended note
+    tail -n "$1" "$log" | while IFS=$US read -r start end exp hwho hpr how hnote; do
+        [[ -n $start ]] || continue
+        printf '%-20s %-6s %-12s %-10s %-10s %-9s %s\n' "$hwho" "${hpr:+#$hpr}" \
+            "$(date -u -d "@$start" +'%m-%d %H:%M')" \
+            "$( [[ -n $exp ]] && span "$exp" || echo -)" "$(span $(((end - start) / 60)))" \
+            "$how" "$hnote"
     done
+}
+
+status() {
+    holder_line
+    if [[ -s $queue ]]; then
+        echo "waiting:"
+        show_queue "  "
+    fi
+    if [[ -s $log ]]; then
+        echo "recent:"
+        history_lines 3 | sed 's/^/  /'
+    fi
+}
+
+# Appends the released slot to the log, then keeps the log to its last 500 lines.
+log_release() {     # log_release <how>
+    local start
+    start=$(since_s)
+    printf "%s$US%s$US%s$US%s$US%s$US%s$US%s\n" "$start" "$(now)" "$(field expect)" "$(holder)" \
+        "$(field pr)" "$1" "$(field note)" >>"$log"
+    if (($(wc -l <"$log") > 600)); then
+        tail -n 500 "$log" >"$log.new"
+        mv "$log.new" "$log"
+    fi
+}
+
+need_expect() {
+    [[ -n $who ]] || { echo "lock: $cmd needs --who" >&2; exit 2; }
+    if [[ -z $expect ]]; then
+        echo "lock: $cmd needs --expect TIME: how long you expect to hold the board" >&2
+        echo "  (40, 40m, 2h, 1h30m); others in the queue see it as your estimated end" >&2
+        exit 2
+    fi
+    exp_min=$(minutes "$expect")
+    if [[ -z $exp_min ]] || ((exp_min < 1 || exp_min > 24 * 60)); then
+        echo "lock: --expect $expect: give minutes (40, 40m) or hours (2h, 1h30m), up to 24 h" >&2
+        exit 2
+    fi
+}
+
+write_slot() {
     local since
-    since=$(sed -n 's/^since=//p' "$slot" 2>/dev/null || true)
+    since=$(field since_s)
+    [[ -n $since && $(holder) == "$who" ]] || since=$(now)
     {
         echo "who=$who"
         echo "pr=$pr"
         echo "note=$note"
-        echo "since=${since:-$(date -u +%FT%TZ)}"
+        echo "expect=$exp_min"
+        echo "since_s=$since"
+        echo "since=$(date -u -d "@$since" +%FT%TZ)"
         echo "checkout=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || pwd)"
     } >"$slot.new"
     mv "$slot.new" "$slot"
-    show
 }
 
-release() {
+take() {
+    need_expect
+    local me=$$ queued=false
+    while true; do
+        prune
+        if [[ -s $slot && $(holder) == "$who" ]]; then
+            break                                       # yours already: refresh it
+        fi
+        if [[ ! -s $slot ]]; then
+            local head
+            head=$(queue_head_pid)
+            if [[ -z $head || $head == "$me" ]] || { $force && ! $queued; }; then
+                break
+            fi
+        fi
+        if ! $wait; then
+            status >&2
+            if [[ ! -s $slot ]]; then
+                echo "lock: $(queue_len) waiting for $board; take --wait joins the queue," >&2
+                echo "  --force goes ahead of it" >&2
+            fi
+            exit 3
+        fi
+        if ! $queued; then
+            printf "%s$US%s$US%s$US%s$US%s$US%s\n" "$me" "$(now)" "$exp_min" "$who" "$pr" "$note" \
+                >>"$queue"
+            queued=true
+            trap 'kill $! 2>/dev/null; flock 9; dequeue '"$me"'; exit 130' HUP INT TERM
+            status >&2
+        fi
+        flock -u 9
+        # In the background, so that a signal's trap runs at once rather than after the sleep.
+        sleep "${SOS_BOARD_LOCK_POLL:-30}" 9>&- &
+        wait $! || true
+        flock 9
+    done
+    if $queued; then
+        dequeue "$me"
+        trap - HUP INT TERM
+    fi
+    write_slot
+    holder_line
+}
+
+release() {     # release [how]
     [[ -n $who ]] || { echo "lock: release needs --who" >&2; exit 2; }
     if [[ ! -s $slot ]]; then
         echo "$board: already free"
         return
     fi
-    if [[ $(holder) != "$who" ]] && ! $force; then
-        show >&2
-        echo "lock: not yours; --force releases it anyway" >&2
-        exit 4
+    local how=${1:-released}
+    if [[ $(holder) != "$who" ]]; then
+        if ! $force; then
+            holder_line >&2
+            echo "lock: not yours; --force releases it anyway" >&2
+            exit 4
+        fi
+        how=forced
     fi
+    log_release "$how"
     rm -f "$slot"
     echo "$board: released by $who"
 }
 
 case $cmd in
     status)
-        show
+        prune
+        status
         [[ -s $slot ]] && exit 3
         exit 0 ;;
     holder)
         [[ -s $slot ]] || exit 3
         holder ;;
+    queue)
+        prune
+        show_queue "" ;;
+    history)
+        history_lines "$count" ;;
     take) take ;;
     release) release ;;
     run)
         [[ ${#run_cmd[@]} -gt 0 ]] || usage
+        need_expect
         mine_before=false
         [[ -s $slot && $(holder) == "$who" ]] && mine_before=true
         take
         flock -u 9
         if ! $mine_before; then
-            trap 'flock 9; release >&2; exit 130' HUP INT TERM
+            trap 'flock 9; release signal >&2; exit 130' HUP INT TERM
         fi
-        status=0
-        "${run_cmd[@]}" || status=$?
+        rc=0
+        "${run_cmd[@]}" || rc=$?
         trap - HUP INT TERM
         if ! $mine_before; then
             flock 9
             release
         fi
-        exit "$status" ;;
+        exit "$rc" ;;
     *) usage ;;
 esac
