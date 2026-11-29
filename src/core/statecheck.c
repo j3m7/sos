@@ -376,11 +376,8 @@ void statecheck_judge_hostkey(const statecheck_hostkey_t *h, health_result_t *ou
         return;
     }
     const char *fp = h->fingerprint ? h->fingerprint : "sshd not started";
-    // An erase the user asked for is a WARN; the FAIL is kept for a page that changed without
-    // hostkey.c writing it, the finding it is for.
-    if (h->erased)
-        result(out, HEALTH_WARN, "erased: new key at next boot; sshd serves the old one");
-    else if (!h->page_matches)
+    // The FAIL is for a page that changed without hostkey.c writing it.
+    if (!h->page_matches)
         result(out, HEALTH_FAIL, "stored record changed since loaded; sshd serves the key in RAM");
     else if (h->unsealed)
         result(out, HEALTH_WARN, "stored unsealed (no root secret); %s", fp);

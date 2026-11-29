@@ -543,7 +543,7 @@ TEST(failcount_fail_unusable) {
 // --- hostkey ---------------------------------------------------------------------------------
 
 TEST(hostkey_paths) {
-    statecheck_hostkey_t h = {true, true, false, false, true, "SHA256:abcdef", false};
+    statecheck_hostkey_t h = {true, true, false, false, true, "SHA256:abcdef"};
     statecheck_judge_hostkey(&h, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
     CHECK(!strcmp(r.text, "sealed, as loaded; SHA256:abcdef"));
@@ -555,11 +555,7 @@ TEST(hostkey_paths) {
     statecheck_judge_hostkey(&h, &r);
     CHECK_EQ(r.status, HEALTH_FAIL);
     CHECK(says("sshd serves the key in RAM"));
-    h.erased = true;                        // `hostkey_erase()`: on purpose, so not the FAIL
-    statecheck_judge_hostkey(&h, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(!strcmp(r.text, "erased: new key at next boot; sshd serves the old one"));
-    statecheck_hostkey_t none = {true, false, true, false, false, NULL, false};
+    statecheck_hostkey_t none = {true, false, true, false, false, NULL};
     statecheck_judge_hostkey(&none, &r);
     CHECK_EQ(r.status, HEALTH_FAIL);
     CHECK(says("sshd isn't running"));
@@ -570,7 +566,7 @@ TEST(hostkey_paths) {
     statecheck_judge_hostkey(&none, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
     CHECK(says("not set up"));
-    statecheck_hostkey_t nosshd = {true, true, false, false, true, NULL, false};
+    statecheck_hostkey_t nosshd = {true, true, false, false, true, NULL};
     statecheck_judge_hostkey(&nosshd, &r);
     CHECK(says("sshd not started"));
 }

@@ -10,9 +10,13 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include <string.h>
+
+#include "core/keysector.h"
 #include "core/settings.h"
 #include "core/statecheck.h"
 #include "ssh/hostkey.h"
+#include "ssh/hostkey_record.h"
 #include "ssh/sshd.h"
 
 // --- hostkey ---------------------------------------------------------------------------------
@@ -25,7 +29,6 @@ static void hostkey_gather(statecheck_hostkey_t *h) {
     h->gave_up = k.gave_up;
     h->unsealed = k.unsealed;
     h->page_matches = k.page_matches;
-    h->erased = k.erased;
     const char *fp = sshd_host_fingerprint();
     h->fingerprint = fp && fp[0] ? fp : NULL;
 }
@@ -59,5 +62,11 @@ void hostkey_check_dump(health_print_fn print, void *arg) {
     dump(print, arg, "hostkey: owner %d, key %d, gave up %d, unsealed %d, page as loaded %d, %s",
          h.have_owner, h.have_key, h.gave_up, h.unsealed, h.page_matches,
          h.fingerprint ? h.fingerprint : "(sshd not started)");
+    // The two copies (#410): byte for byte the same on a healthy board.
+    const uint8_t *a = keysector_page(KEYSECTOR_HOSTKEY), *b = keysector_copy_page();
+    dump(print, arg, "hostkey copies: first %s, second %s, %s",
+         hostrec_kind(a) == HOSTREC_NONE ? "none" : "a record",
+         hostrec_kind(b) == HOSTREC_NONE ? "none" : "a record",
+         memcmp(a, b, HOSTREC_PAGE) ? "DIFFERENT" : "identical");
 }
 #endif

@@ -130,11 +130,12 @@ without `temp cal` still reads the configuration (and ignores it).
 | Main RAM (512 KB) | data, heap, and the core 0 stack (top 8 KB, `SOS_CORE0_STACK_SIZE`) |
 | SCRATCH_X (4 KB) | core 1 stack (`PICO_CORE1_STACK_SIZE`), as in the SDK default; while Lua runs, core 1 uses a 32 KB stack from the heap instead |
 | SCRATCH_Y (4 KB) | free |
-| Flash, last 4 KB sector | keys: SSH host key (page 0); page 1 held the SD cards' device key of older firmware and is left as it is |
+| Flash, last 4 KB sector | keys: SSH host key, first copy (page 0); page 1 held the SD cards' device key of older firmware, wiped at boot since #409 |
 | Flash, 2 sectors below it | configuration (A/B records) |
 | Flash, the sector below those | the board's root secret (open boards; the configuration, host key, console password verifier and SD card keys are sealed under keys derived from it), see [`src/core/README.md`](../src/core/README.md) |
 | Flash, the sector below that | wrong console passwords (`failflash.c`) |
 | Flash, the sector below that | reset history and the RTC drift baseline (`history_board.c`, `uptime history`) |
+| Flash, the sector below that | the SSH host key's second copy (#410): written before the first, so a power cut while either is rewritten leaves the other; the copy that opens under the current owner is used and the other repaired to match |
 
 The offsets are in `src/core/flashlayout.h`, which checks at build time that each store is
 below the one before it. Every store checks at boot that the image ends below its sector, and
@@ -144,7 +145,7 @@ it, never reads or writes it.
 The build checks it too (#412): after every link, `cmake/image-fits.cmake` compares the final
 `sos.bin` (sealed, as `flash` writes it) with the lowest store, the highest
 `FLASHLAYOUT_SECTOR_FROM_END(n)` in `flashlayout.h`, so a new store moves the limit. It prints
-the headroom (`image: 1424 KB of 4072 KB before the flash stores at 0x3fa000`). An image that
+the headroom (`image: 1424 KB of 4068 KB before the flash stores at 0x3f9000`). An image that
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
