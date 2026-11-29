@@ -29,6 +29,29 @@
 #include "time/timesync.h"
 #include "tls/trust.h"
 
+#ifdef SOS_TLS_PROFILE
+#include <wolfssl/internal.h>           // ssl->options.connectState
+#include "core/heaptag.h"
+#include "tls/tls_profile.h"
+
+// One handshake's profile (tls_profile.h), logged when it ends (prof_report()).
+#define TLS_PROF_STEPS 16
+typedef struct {
+    tls_prof_ops_t all;                 // the whole handshake
+    tls_prof_ops_t step;                // the running wolfSSL_connect() call
+    tls_prof_ops_t longest;             // the longest call's
+    uint32_t step_us[TLS_PROF_STEPS];   // each call's time, in order (the first TLS_PROF_STEPS)
+    uint32_t step_bytes[TLS_PROF_STEPS]; // and the bytes io_recv() handed wolfSSL during it
+    unsigned steps;                     // calls made, even past TLS_PROF_STEPS
+    uint32_t bytes;                     // io_recv() bytes in the running call
+    uint32_t longest_us;
+    unsigned longest_step;              // 1-based
+    uint8_t longest_from, longest_to;   // wolfSSL's connectState before and after it
+    bool reported;
+    char chain[80];                     // the certificates' key and signature types, leaf first
+} tls_prof_t;
+#endif
+
 #define TLS_HOST_MAX  63
 #define TLS_ALPN_MAX  31
 
@@ -66,6 +89,9 @@ struct tls_conn {
     int64_t heap_base;
     tls_stats_t stats;
     char error[96];
+#ifdef SOS_TLS_PROFILE
+    tls_prof_t prof;
+#endif
 };
 
 // Live connections, for the DNS callback (lwIP can't cancel a lookup, so its answer may arrive
@@ -252,6 +278,9 @@ static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     if (c->pcb)
         tcp_recved(c->pcb, (u16_t)n);           // n <= rx size < 64K
     cyw43_arch_lwip_end();
+#ifdef SOS_TLS_PROFILE
+    c->prof.bytes += (uint32_t)n;
+#endif
     return (int)n;
 }
 
@@ -342,6 +371,159 @@ static void note_untrusted(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
     heap_release(HEAP_NET, dc);
 }
 
+#ifdef SOS_TLS_PROFILE
+// --- handshake profile (SOS_TLS_PROFILE; tls_profile.h) ---------------------------------------
+
+static const char *prof_sig_name(word32 oid) {
+    switch (oid) {
+    case CTC_SHA256wRSA: return "rsa256";
+    case CTC_SHA384wRSA: return "rsa384";
+    case CTC_SHA512wRSA: return "rsa512";
+    case CTC_RSASSAPSS: return "pss";
+    case CTC_SHA256wECDSA: return "ecdsa256";
+    case CTC_SHA384wECDSA: return "ecdsa384";
+    case CTC_ED25519: return "ed25519";
+    default: return NULL;
+    }
+}
+
+// One certificate's key ("rsa2048", "p256") and signature ("ecdsa384") for prof.chain.
+static void prof_cert(char *out, size_t cap, const DecodedCert *dc) {
+    char key[16];
+    if (dc->keyOID == RSAk) {
+        word32 idx = 0, n_len = 0, e_len = 0;
+        const byte *n = NULL, *e = NULL;
+        if (wc_RsaPublicKeyDecode_ex(dc->publicKey, &idx, dc->pubKeySize, &n, &n_len, &e,
+                                     &e_len) == 0 && n) {
+            while (n_len && *n == 0) {
+                n++;
+                n_len--;
+            }
+            snprintf(key, sizeof(key), "rsa%lu", (unsigned long)n_len * 8);
+        } else {
+            snprintf(key, sizeof(key), "rsa?");
+        }
+    } else if (dc->keyOID == ECDSAk) {
+        snprintf(key, sizeof(key), "%s", dc->pkCurveOID == ECC_SECP256R1_OID ? "p256"
+                                         : dc->pkCurveOID == ECC_SECP384R1_OID ? "p384"
+                                                                               : "ec?");
+    } else if (dc->keyOID == ED25519k) {
+        snprintf(key, sizeof(key), "ed25519");
+    } else {
+        snprintf(key, sizeof(key), "k%lu", (unsigned long)dc->keyOID);
+    }
+    const char *sig = prof_sig_name(dc->signatureOID);
+    if (sig)
+        snprintf(out, cap, "%s/%s", key, sig);
+    else
+        snprintf(out, cap, "%s/s%lu", key, (unsigned long)dc->signatureOID);
+}
+
+// Note the chain the server sent (store->certs, leaf first), once per handshake. Its own time is
+// counted as TLS_PROF_CHAIN_DECODE, so it can be told apart from wolfSSL's.
+static void prof_chain(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
+    if (c->prof.chain[0] || !store->certs)
+        return;
+    uint64_t t0 = time_us_64();
+    DecodedCert *dc = heap_alloc(HEAP_NET, sizeof(*dc));
+    if (!dc)
+        return;
+    size_t len = 0;
+    for (int i = 0; i < store->totalCerts && len + 1 < sizeof(c->prof.chain); i++) {
+        char one[32] = "?";
+        wc_InitDecodedCert(dc, store->certs[i].buffer, store->certs[i].length, NULL);
+        if (wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL) == 0)
+            prof_cert(one, sizeof(one), dc);
+        wc_FreeDecodedCert(dc);
+        int w = snprintf(c->prof.chain + len, sizeof(c->prof.chain) - len, "%s%s",
+                         i ? " " : "", one);
+        if (w < 0)
+            break;
+        len += (size_t)w;
+    }
+    heap_release(HEAP_NET, dc);
+    if (tls_prof_current) {
+        tls_prof_current->n[TLS_PROF_CHAIN_DECODE]++;
+        tls_prof_current->us[TLS_PROF_CHAIN_DECODE] += (uint32_t)(time_us_64() - t0);
+    }
+}
+
+// Before a wolfSSL_connect() call: start the step's table; returns the connect state.
+static uint8_t prof_begin(tls_conn_t *c) {
+    memset(&c->prof.step, 0, sizeof(c->prof.step));
+    c->prof.bytes = 0;
+    tls_prof_current = &c->prof.step;
+    return c->ssl->options.connectState;
+}
+
+// After it: add the step to the handshake's totals.
+static void prof_end(tls_conn_t *c, uint8_t from, uint32_t dt) {
+    tls_prof_current = NULL;
+    tls_prof_t *p = &c->prof;
+    if (p->steps < TLS_PROF_STEPS) {
+        p->step_us[p->steps] = dt;
+        p->step_bytes[p->steps] = p->bytes;
+    }
+    p->steps++;
+    for (unsigned i = 0; i < TLS_PROF_OPS; i++) {
+        p->all.n[i] += p->step.n[i];
+        p->all.us[i] += p->step.us[i];
+    }
+    if (dt >= p->longest_us) {
+        p->longest_us = dt;
+        p->longest_step = p->steps;
+        p->longest = p->step;
+        p->longest_from = from;
+        p->longest_to = c->ssl->options.connectState;
+    }
+}
+
+// Log the handshake's profile, once, when it ends (done, failed, timed out or closed):
+//   tls prof <host> <outcome>: steps ms/B <ms>/<bytes> ...; longest #<n> state <a>-><b>;
+//       wolf heap peak <bytes>, net tag peak <bytes>
+//   tls prof ops count:ms[:ms in the longest step]: <op> <n>:<ms>:<ms> ...
+//   tls prof chain <key>/<signature> ... (leaf first)
+static void prof_report(tls_conn_t *c, const char *outcome) {
+    tls_prof_t *p = &c->prof;
+    if (p->reported || !p->steps)
+        return;
+    p->reported = true;
+    char line[LOG_LINE_MAX + 1];
+    size_t len = 0;
+#define PROF_ADD(...)                                                                            \
+    do {                                                                                         \
+        if (len < sizeof(line)) {                                                                \
+            int w = snprintf(line + len, sizeof(line) - len, __VA_ARGS__);                       \
+            if (w > 0)                                                                           \
+                len += (size_t)w;                                                                \
+        }                                                                                        \
+    } while (0)
+    PROF_ADD("tls prof %s %s: steps ms/B", c->host, outcome);
+    unsigned shown = p->steps < TLS_PROF_STEPS ? p->steps : TLS_PROF_STEPS;
+    for (unsigned i = 0; i < shown; i++)
+        PROF_ADD(" %lu/%lu", (unsigned long)((p->step_us[i] + 500) / 1000),
+                 (unsigned long)p->step_bytes[i]);
+    if (p->steps > shown)
+        PROF_ADD(" +%u", p->steps - shown);
+    PROF_ADD("; longest #%u state %u->%u; wolf heap peak %lu, net tag peak %lu",
+             p->longest_step, p->longest_from, p->longest_to,
+             (unsigned long)c->stats.heap_peak, (unsigned long)heap_tag_peak(HEAP_NET));
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "%s", line);
+
+    len = 0;
+    PROF_ADD("tls prof ops n:ms:longest:");
+    for (unsigned i = 0; i < TLS_PROF_OPS; i++)
+        if (p->all.n[i])
+            PROF_ADD(" %s %lu:%lu:%lu", tls_prof_op_names[i], (unsigned long)p->all.n[i],
+                     (unsigned long)((p->all.us[i] + 500) / 1000),
+                     (unsigned long)((p->longest.us[i] + 500) / 1000));
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "%s", line);
+#undef PROF_ADD
+    if (p->chain[0])
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls prof chain %s", p->chain);
+}
+#endif
+
 // Hand the chain the server sent to the connection's chain_fn, once: the first time verify_cb
 // runs, which is before wolfSSL decides (the leaf always reaches it: WOLFSSL_ALWAYS_VERIFY_CB).
 static void give_chain(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
@@ -368,6 +550,10 @@ static int verify_cb(int preverify, WOLFSSL_X509_STORE_CTX *store) {
     }
     if (ok && verifying && store->error_depth == 0)
         note_leaf(verifying, store);
+#ifdef SOS_TLS_PROFILE
+    if (verifying)
+        prof_chain(verifying, store);
+#endif
     if (!ok && verifying && store->error == ASN_NO_SIGNER_E)
         note_untrusted(verifying, store);
     return ok;
@@ -474,6 +660,9 @@ static bool setup_session(tls_conn_t *c) {
 }
 
 static void handshake_step(tls_conn_t *c) {
+#ifdef SOS_TLS_PROFILE
+    uint8_t prof_from = prof_begin(c);
+#endif
     uint64_t t0 = time_us_64();
     verifying = c;
     int r = wolfSSL_connect(c->ssl);
@@ -481,6 +670,9 @@ static void handshake_step(tls_conn_t *c) {
     uint32_t dt = (uint32_t)(time_us_64() - t0);
     if (dt > c->stats.longest_step_us)
         c->stats.longest_step_us = dt;
+#ifdef SOS_TLS_PROFILE
+    prof_end(c, prof_from, dt);
+#endif
     if (r == WOLFSSL_SUCCESS) {
         if (c->alpn[0]) {
             char *proto = NULL;
@@ -496,12 +688,18 @@ static void handshake_step(tls_conn_t *c) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls: handshake done, key exchange group %s",
                 group ? group : "?");
         c->state = TLS_READY;
+#ifdef SOS_TLS_PROFILE
+        prof_report(c, "done");
+#endif
         return;
     }
     int err = wolfSSL_get_error(c->ssl, r);
     if (err == WOLFSSL_ERROR_WANT_READ || err == WOLFSSL_ERROR_WANT_WRITE)
         return;
     wolf_error(c, "TLS handshake", err);
+#ifdef SOS_TLS_PROFILE
+    prof_report(c, "failed");
+#endif
 }
 
 // --- public --------------------------------------------------------------------------------------
@@ -721,6 +919,10 @@ int tls_write(tls_conn_t *c, const void *buf, size_t len) {
 void tls_close(tls_conn_t *c) {
     if (!c)
         return;
+#ifdef SOS_TLS_PROFILE
+    if (c->ssl)
+        prof_report(c, "unfinished");       // timed out, or closed during the handshake
+#endif
     if (c->ssl && c->state == TLS_READY)
         wolfSSL_shutdown(c->ssl);               // one attempt at close_notify; don't wait
     if (c->ssl)

@@ -659,6 +659,30 @@ if (SOS_TEST_COMMANDS)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
 
+# TLS handshake profiling (issue #219): -DSOS_TLS_PROFILE=ON times wolfCrypt's slow operations
+# during each handshake and logs, when it ends, every wolfSSL_connect() step's time and the time
+# per operation (docs/development.md, "Profiling the TLS handshake"). The linker's --wrap sends
+# the calls below to src/tls/tls_profile.c; it catches calls between object files only (wolfSSL's
+# internal.c, tls.c and asn.c into rsa.c, ecc.c and curve25519.c, internal.c into asn.c). Off by
+# default: an image without it is built exactly as before.
+option(SOS_TLS_PROFILE "Log a per-operation time profile of every TLS handshake (debugging)" OFF)
+if (SOS_TLS_PROFILE)
+    if (NOT SOS_FEATURE_TLS)
+        message(FATAL_ERROR "SOS_TLS_PROFILE needs the TLS feature (SOS_FEATURE_TLS)")
+    endif()
+    target_sources(sos PRIVATE src/tls/tls_profile.c)
+    set_source_files_properties(src/tls/tls_profile.c
+        PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_compile_definitions(sos PRIVATE SOS_TLS_PROFILE=1)
+    foreach(sym wc_curve25519_make_key wc_curve25519_shared_secret_ex
+                wc_ecc_make_key_ex wc_ecc_shared_secret wc_ecc_verify_hash
+                wc_RsaSSL_VerifyInline wc_RsaPSS_VerifyInline wc_RsaPSS_VerifyInline_ex
+                ParseCertRelative)
+        target_link_options(sos PRIVATE -Wl,--wrap=${sym})
+    endforeach()
+    message(STATUS "SOS: this image profiles TLS handshakes (SOS_TLS_PROFILE)")
+endif()
+
 # --- Stack canaries (issue #295; docs/security/design.md, "Stack canaries") -------------------
 # -fstack-protector-strong: a function with a local array, or a local whose address is taken,
 # keeps a copy of __stack_chk_guard above its locals and checks it before returning; an overrun
@@ -686,6 +710,7 @@ if (SOS_STACK_PROTECTOR)
         src/ssh/sftp_wolf.c
         src/core/memhold.c src/files/sdfault.c                  # SOS_TEST_COMMANDS
         src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
+        src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/ringbuffer.c
         ${WOLFSSL_SRC} ${SOS_AES_ASM_SRC}
