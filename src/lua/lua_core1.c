@@ -401,18 +401,26 @@ static void remove_quietly(const char *path) {
     request();
 }
 
+// 1 if `a` and `b` name the same file under another spelling ("/a/../x" and "/x", or another
+// case), compared as core 0 will resolve them; 0 if not; -1 if a path is too long. Kept out of
+// l_copy() so its two buffers are off the stack during the copy (#306).
+static int __attribute__((noinline)) same_file(const char *a, const char *b) {
+    char na[LUA_PATH_MAX], nb[LUA_PATH_MAX];
+    if (!path_resolve("/", a, na, sizeof(na)) || !path_resolve("/", b, nb, sizeof(nb)))
+        return -1;
+    return !strcasecmp(na, nb);                 // the card's names ignore case
+}
+
 // sos.copy(from, to): the file's bytes copied, 4 KB a request each way; returns the size. to is
 // created or replaced. A failure after part of it was written removes the copy.
 static int l_copy(lua_State *L) {
     char from[LUA_PATH_MAX], to[LUA_PATH_MAX], err[LUA_PATH_MAX + sizeof(lua_req.error) + 2] = "";
     resolve_path(L, luaL_checkstring(L, 1), from);
     resolve_path(L, luaL_checkstring(L, 2), to);
-    // The same file under another spelling ("/a/../x" and "/x", or another case) would be
-    // truncated by the first write: compare them as core 0 will resolve them.
-    char nfrom[LUA_PATH_MAX], nto[LUA_PATH_MAX];
-    if (!path_resolve("/", from, nfrom, sizeof(nfrom)) || !path_resolve("/", to, nto, sizeof(nto)))
+    int same = same_file(from, to);
+    if (same < 0)
         return luaL_error(L, "path too long");
-    if (!strcasecmp(nfrom, nto))                // the card's names ignore case
+    if (same)
         return luaL_error(L, "source and destination are the same");
     uint64_t done = 0;
     for (;;) {
