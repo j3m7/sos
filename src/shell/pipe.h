@@ -66,6 +66,9 @@ struct pipeline {
                                 // what follows, end the producer
     bool failed;                // a command of the line failed (shell_job_failed()): a tee or
                                 // `>` file says, at the end, that it is incomplete
+    bool file_before;           // a file stage sits earlier in the line (between two commands):
+                                // head here doesn't end the line, which drains into the file
+    bool discard;               // ... and has shut: what comes is dropped, the line goes on
     pipe_sink_t sink;           // PIPE_SINK_PAGER only while capturing for `more`
     bool to_file;               // the line ends in `> path`: nothing reaches the terminal, so
                                 // its room is no measure of how much the line takes

@@ -336,7 +336,7 @@ static bool fake_src(shell_t *s, void *arg, bool cancel) {
 static char rd_got[40000];
 static size_t rd_len;
 static int rd_cancels;
-static bool rd_quick;
+static bool rd_quick, rd_echo;                // rdecho: a line out for each piece read
 
 static bool fake_rd(shell_t *s, void *arg, bool cancel) {
     (void)arg;
@@ -361,6 +361,8 @@ static bool fake_rd(shell_t *s, void *arg, bool cancel) {
         CHECK(rd_len + (size_t)n <= sizeof(rd_got));
         memcpy(rd_got + rd_len, buf, (size_t)n);
         rd_len += (size_t)n;
+        if (rd_echo)
+            shell_printf(s, "got %d\n", n);
         if (rd_quick) {
             shell_printf(s, "rdq: enough\n");
             return false;
@@ -400,12 +402,18 @@ static int chain_command(shell_t *s, const char *cmd) {
         }
         return 1;
     }
-    if (!strcmp(cmd, "rd") || !strcmp(cmd, "rdq")) {
+    if (!strcmp(cmd, "srcno")) {            // a producer that refuses at its start
+        shell_eprintf(s, "srcno: refused\n");
+        shell_job_failed(s);
+        return 1;
+    }
+    if (!strcmp(cmd, "rd") || !strcmp(cmd, "rdq") || !strcmp(cmd, "rdecho")) {
         if (!shell_input_piped(s)) {
             shell_printf(s, "usage: <command> | rd\n");
             return 1;
         }
         rd_quick = !strcmp(cmd, "rdq");
+        rd_echo = !strcmp(cmd, "rdecho");
         rd_len = 0;
         rd_cancels = 0;
         shell_run_job(s, fake_rd, NULL);
@@ -540,7 +548,8 @@ static const shell_cmd_t t_files[] = {
 static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHELL_STDIN)
     {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
-    {"rdno", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
+    {"rdno", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, NULL};
 static bool no_tables;          // as on a locked console
 
@@ -1607,14 +1616,16 @@ TEST(chain_takes_a_command_that_is_not_a_job) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
-// Past 32 KB it isn't cut silently: the writer fails and the reader is told.
+// Past 32 KB it isn't cut silently: the writer fails. It failed at its start (it isn't a job),
+// so the reader is stopped without reading a byte, as for any producer that fails to start.
 TEST(chain_ring_over_32_kb_is_a_failure) {
     start(&io_plain);
+    rd_len = 0;
     type("sync 40000 | rd\r");
     run_out(50);
-    CHECK(strstr(fake.out, "sync: output over 32 KB for a pipe\n") != NULL);
-    CHECK(strstr(fake.out, "rd: input failed\n") != NULL);
-    CHECK(strstr(fake.out, "bytes") == NULL);
+    CHECK_OUT("sync 40000 | rd\nsync: output over 32 KB for a pipe\nsos> ");
+    CHECK_EQ(rd_len, 0);
+    CHECK_EQ(rd_cancels, 1);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
@@ -1660,6 +1671,41 @@ TEST(chain_reader_ending_early_drains_into_a_file_before_it) {
     CHECK(pattern_ok(tee_card, tee_len));
     CHECK(!tee_open_now);
     CHECK_OUT("src 20000 | tee /f | rdq\nrdq: enough\nsos> ");    // no note: the file is whole
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// head at the end of the line, a tee between two commands before it: the file still gets the
+// whole stream (binary-pipes.md §6), and no note.
+TEST(chain_head_at_the_end_drains_into_an_earlier_file) {
+    start(&io_plain);
+    type("src 20000 | tee /f | rdecho | head 1\r");
+    run_out(200);
+    CHECK_EQ(src_cancels, 0);
+    CHECK_EQ(src_made, 20000);
+    CHECK_EQ(tee_len, 20000);
+    CHECK(pattern_ok(tee_card, tee_len));
+    CHECK_EQ(rd_len, 20000);                // the reader ran on, its output dropped
+    CHECK(!strncmp(fake.out, "src 20000 | tee /f | rdecho | head 1\ngot ", 41));
+    CHECK(strstr(fake.out, "incomplete") == NULL);
+    CHECK(strstr(strstr(fake.out, "got ") + 1, "got ") == NULL);    // one line shown
+    CHECK(!sh.job && sh.chain == NULL && !piped_now());
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    clear_out();
+    job_steps = 20;                         // and a later line's head still ends its job
+    type("job | head 2\r");
+    run_out(40);
+    CHECK_EQ(job_cancels, 1);
+    CHECK_OUT("job | head 2\nstep 1\nstep 2\nsos> ");
+}
+
+// A producer that refuses at its start: the reader is stopped without a word, as the line has
+// done nothing; a producer that isn't a job and succeeded feeds it as usual.
+TEST(chain_refused_producer_stops_the_reader_quietly) {
+    start(&io_plain);
+    type("srcno | rd\r");
+    CHECK_OUT("srcno | rd\nsrcno: refused\nsos> ");
+    CHECK_EQ(rd_cancels, 1);
+    CHECK(!sh.job && sh.chain == NULL);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
@@ -3646,6 +3692,8 @@ TEST_MAIN(
     RUN(chain_writer_failure_reaches_the_reader);
     RUN(chain_reader_ending_early_stops_the_writer_quietly);
     RUN(chain_reader_ending_early_drains_into_a_file_before_it);
+    RUN(chain_head_at_the_end_drains_into_an_earlier_file);
+    RUN(chain_refused_producer_stops_the_reader_quietly);
     RUN(chain_refused_reader_runs_nothing);
     RUN(chain_only_readers_follow_a_pipe);
     RUN(chain_last_command_feeds_the_filters);

@@ -35,6 +35,8 @@ void pipe_shut(pipe_stage_t *st) {
             tee = s;
     if (tee)
         tee_cut(tee);                       // the file gets the rest; nothing more reaches `st`
+    else if (st->pipe->file_before)
+        st->pipe->discard = true;           // the same, for a file earlier in the line
     else
         st->pipe->done = true;
 }
@@ -47,7 +49,7 @@ bool pipe_writes_file(const pipeline_t *p) {
 }
 
 void pipe_write(pipeline_t *p, const char *buf, size_t len) {
-    if (p->done || !len)
+    if (p->done || p->discard || !len)
         return;
     if (p->first)
         p->first->f->write(p->first, buf, len);
@@ -58,7 +60,7 @@ void pipe_write(pipeline_t *p, const char *buf, size_t len) {
 static void close_all(pipeline_t *p) {
     pipe_stage_t *st = p->first;
     p->first = NULL;
-    p->done = false;
+    p->done = p->discard = false;
     while (st) {
         pipe_stage_t *next = st->next;
         st->f->close(st);
@@ -640,7 +642,7 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
 
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     p->first = NULL;
-    p->done = false;
+    p->done = p->discard = p->file_before = false;
     p->sink = PIPE_SINK_TERMINAL;
     p->to_file = false;
     p->sh = sh;

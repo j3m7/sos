@@ -490,6 +490,11 @@ TEST(names_with_a_pipe_in_are_files) {
     CHECK(strstr(err, "usage: sha256sum") == err);
     run("sha256sum -");
     CHECK_OUT("sha256sum: -: no such file\n");
+    pipe_in("xyz", 3, false);
+    run("sha256sum --ignore-missing");      // a bad option isn't ignored with a pipe in
+    CHECK(strstr(out, "sha256sum: --ignore-missing is for -c\n") == out);
+    CHECK_EQ(in_pos, 0);
+    in_piped = false;
 }
 
 TEST(ctrl_c_stops_hashing_a_pipe) {

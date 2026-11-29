@@ -95,7 +95,9 @@ fetch https://example.org/x.bin - | tee /apps/x.bin | sha256sum
 - Each command only gets as much as the next takes: `fetch -` reads from the network only what
   the reader has room for, so a slow reader slows the server rather than filling memory.
 - Messages (errors, `fetch`'s redirects and summary) go to the terminal, never down the pipe or
-  into a `>` file. Under `| more` they appear in the pager's text.
+  into a `>` file. Under `| more` they appear in the pager's text. That holds for `cat`,
+  `fetch`, `gzip`/`gunzip`/`zcat`, `tar` and the checksum commands; other commands still print
+  their errors as output for now, so `ls nosuch | sha256sum` hashes the error text.
 - When a command fails or is stopped, the command after it is told (`sha256sum` then prints no
   hash), the commands before it stop quietly, and a `tee` or `>` file of the line says
   `<file>: incomplete, <n> bytes written`. When a reader ends before its writer (it has all it
