@@ -780,6 +780,16 @@ in the ordinary host tests (`fuzz_<target>` in `ctest`, through `tests/fuzz/repl
 build's sanitizers. The `seed-*` files there come from `python3 -B tests/fuzz/seeds.py`, which
 writes a few valid inputs per target; run it again after changing a format.
 
+**Nightly** (`.github/workflows/fuzz.yml`, 03:17 UTC, or by hand from the Actions tab with the
+seconds per target): every target, read from the `sos_fuzz(...)` lines in `tests/CMakeLists.txt`,
+runs for five minutes in a job of its own, starting from the corpus the night before kept
+(cached per target) and the seeds. A crash fails that target's job, which uploads the crash
+inputs as the artifact `fuzz-crashes-<target>`; nothing is opened or posted anywhere. To look
+into one: download it, run `just fuzz <target> 1` once to build, then
+`build-fuzz/fuzz_<target> <crash file>`. A fix adds the input to `tests/fuzz/corpus/<target>/`
+as above. A pull request that changes the workflow runs each target for 30 s. The jobs aren't
+required checks.
+
 ## Developing in a VM
 
 With the source on a host folder shared into a libvirt VM (for example virtiofs), the Pico's
