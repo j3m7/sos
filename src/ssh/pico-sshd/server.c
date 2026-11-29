@@ -75,6 +75,8 @@
    - The public key a login was signed with is kept in ssh_session_t (auth_key), recorded by a
      user-auth result callback (after wolfSSH has verified the signature), so the application
      can tell which of its trusted keys a session uses.
+   - An SFTP request wolfSSH fails without a reply ends the session instead of being retried
+     forever (a stale WS_CHAN_RXD is cleared before each wolfSSH_SFTP_read()).
 */
 
 #include <stdint.h>
@@ -90,6 +92,7 @@
 #include <wolfssl/wolfcrypt/coding.h>
 #include <wolfssh/ssh.h>
 #include <wolfssh/wolfsftp.h>
+#include <wolfssh/internal.h>	/* ssh->error: see ssh_session_sftp() */
 
 #include "core/heaptag.h"
 #include "pico-sshd.h"
@@ -1124,6 +1127,13 @@ static void ssh_session_sftp(ssh_session_t *ss)
 		}
 	}
 
+	/* wolfSSH_SFTP_read() resets a WS_WANT_READ/WRITE left in ssh->error, but not a
+	   WS_CHAN_RXD from an earlier worker pass. A request it fails without a reply (an
+	   unknown handle in FSTAT or READ...) then sees the stale WS_CHAN_RXD as "try again":
+	   it keeps the request, and every retry fails the same way, so the session spins and
+	   never ends (#296). Clear it, so that failure ends the session as it does otherwise. */
+	if (ss->ssh->error == WS_CHAN_RXD)
+		ss->ssh->error = WS_SUCCESS;
 	res = SSH_TIMED(st, wolfSSH_SFTP_read(ss->ssh));
 	err = wolfSSH_get_error(ss->ssh);
 	if (res < 0 && err != WS_WANT_READ && err != WS_WANT_WRITE && err != WS_CHAN_RXD &&
