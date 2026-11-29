@@ -1056,6 +1056,13 @@ def sshd_tcp():
           bytes([LOGGED_IN]) + conn(0) + service() + data(0, sftp_session(*big, split=2048)) +
           service(16) +
           service(16) + ack(0, 4000) + service(4) + ack(0) + service(4) + ack(0) + service(4))
+    # The window adjust arrives with the requests, so it is already in TCP's input buffer when
+    # the reply first finds the window shut (WS_WINDOW_FULL): it must be taken on the next pass,
+    # with no time passing (no wait for the poll).
+    write("sshd_tcp", "sftp-adjust-buffered",
+          bytes([LOGGED_IN]) + conn(0) + service() +
+          data(0, small) + data(0, m(bytes([93]) + struct.pack(">II", 0, 65536))) + service(8) +
+          ack(0) + service(4))
     # The same, but the client never ACKs and keeps sending requests: they wait in TCP's input
     # (wolfSSH reads no more while a reply is stuck) and the session waits for the sent
     # callback, not retried every pass.

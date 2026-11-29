@@ -78,8 +78,8 @@
    - An SFTP request wolfSSH fails without a reply ends the session instead of being retried
      forever (a stale WS_CHAN_RXD is cleared before each wolfSSH_SFTP_read()).
    - An SFTP session waiting on the client (its window, the rest of a request) or on TCP room
-     isn't retried on every main-loop pass, even with more input buffered: the recv and sent
-     callbacks and the poll wake it.
+     isn't retried on every main-loop pass; one stuck sending isn't retried for buffered input
+     either: the recv and sent callbacks and the poll wake it.
 */
 
 #include <stdint.h>
@@ -1098,13 +1098,24 @@ static void ssh_session_finish(ssh_session_t *ss)
 
 
 /* A wolfSSH call that is waiting: for the client's window adjust or the rest of a request
-   (WS_WANT_READ, WS_WINDOW_FULL), or for room in TCP (WS_WANT_WRITE). It isn't retried every
-   pass: the recv callback flags the session when input arrives, the sent callback when the
-   client ACKs, and the poll every SSH_CLIENT_POLL_TIME. Retrying would spin the main loop on a
-   client that keeps its window shut, or stops ACKing while it keeps sending (#296, sshd_tcp). */
+   (WS_WANT_READ, WS_WINDOW_FULL), or for room in TCP (WS_WANT_WRITE). A reply it holds or input
+   it has taken in isn't a reason to retry every pass: the recv callback flags the session when
+   input arrives, the sent callback when the client ACKs, and the poll every
+   SSH_CLIENT_POLL_TIME. Retrying would spin the main loop on a client that keeps its window
+   shut (#296, sshd_tcp). */
 static bool sftp_waiting(int res, int err)
 {
 	return res < 0 && (err == WS_WANT_READ || err == WS_WINDOW_FULL || err == WS_WANT_WRITE);
+}
+
+/* Stuck sending (WS_WANT_WRITE): wolfSSH reads no more input until the reply has gone, so input
+   still in rb_tcp_in isn't a reason to come back either; the sent callback is. Waiting for
+   anything else, buffered input may be just what the call waits for (the rest of a request,
+   the client's window adjust), so it is taken on the next pass. Retrying would otherwise spin
+   on a client that stops ACKing while it keeps sending (#296, sshd_tcp). */
+static bool sftp_stuck_sending(int res, int err)
+{
+	return res < 0 && err == WS_WANT_WRITE;
 }
 
 
@@ -1137,7 +1148,7 @@ static void ssh_session_sftp(ssh_session_t *ss)
 		if (wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) <= 0) {
 			/* More on the wire to decrypt, unless the worker is stuck sending (it reads
 			   no more until then): the sent callback wakes it, as below. */
-			if (ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 && !sftp_waiting(res, err))
+			if (ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 && !sftp_stuck_sending(res, err))
 				ss->work_pending = true;
 			return;
 		}
@@ -1163,13 +1174,11 @@ static void ssh_session_sftp(ssh_session_t *ss)
 		}
 		return;
 	}
-	/* A call that went through, with more behind it (input on the wire, a reply left to send,
-	   input wolfSSH holds): the next pass. A call that is waiting isn't retried every pass,
-	   even with input on the wire (wolfSSH reads no more while a reply is stuck): see
-	   sftp_waiting(). */
-	if (!sftp_waiting(res, err) &&
-	    (ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 || wolfSSH_SFTP_PendingSend(ss->ssh) ||
-	     wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) > 0))
+	/* Input on the wire, unless stuck sending (sftp_stuck_sending()); a reply left to send or
+	   input wolfSSH holds, unless the call is waiting (sftp_waiting()): the next pass. */
+	if ((ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 && !sftp_stuck_sending(res, err)) ||
+	    (!sftp_waiting(res, err) && (wolfSSH_SFTP_PendingSend(ss->ssh) ||
+					 wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) > 0)))
 		ss->work_pending = true;
 }
 
@@ -1369,8 +1378,8 @@ static void ssh_session_service(ssh_session_t *ss)
 	}
 
 	/* wolfSSH may process only part of the buffered input per call: come back for the rest.
-	   An SFTP session decides that itself (ssh_session_sftp(), sftp_waiting()): its input
-	   waits while a reply is stuck. */
+	   An SFTP session decides that itself (ssh_session_sftp(), sftp_stuck_sending()): its
+	   input waits while a reply is stuck. */
 	if (ss->cstate != CS_NONE && !(ss->cstate == CS_CONNECT && ss->sftp) &&
 	    ssh_ringbuffer_used(&ss->rb_tcp_in) > 0)
 		ss->work_pending = true;
