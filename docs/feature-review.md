@@ -489,7 +489,7 @@ Keep one SSH session open beside the console.
    it: the drift readings on #275 (the RTC runs about 100 ppm fast) are for you to decide a
    calibration from, and a change starts the measurement over.
 
-## 14. TLS and HTTPS
+## 14. TLS, HTTPS and mail accounts
 
 1. **[console]** `tls roots`
    You should see: `built-in: SSL.com Root Certification Authority ECC, ISRG Root X1`, then an
@@ -560,6 +560,21 @@ Keep one SSH session open beside the console.
    You should see: `fetching the certificate at http://i.pki.goog/r4.crt`, then `got GTS Root
    R4, a root: it issues WE2 (certificate 2 sent); the certificate(s) above that are left out`,
    the check that imap.gmail.com verifies with it, and the question. Answer `no`: `not added`.
+
+16. `mail accounts`
+   You should see: the mail accounts on the card, one per line (name, `server:port`, `user ...`,
+   `from ...`, `keep 500`), and never a password; or `no accounts (mail add <name> on the console)`.
+17. **[ssh]** `mail add review`
+   You should see: `mail add: only on the serial console (the password is typed there)`.
+18. **[console]** `mail add review`, then answer `IMAP server:` with `imap.gmail.com`, `Port
+   [993]:` with Enter, `User name:` with `nobody@example.com`, `From address [...]` with Enter.
+   You should see: `The app password is sealed for this board and kept on the card.` and
+   `App password:`. Press Ctrl-C.
+   You should see: `mail add: cancelled`, and `mail accounts` as in step 16.
+19. Only if step 16 listed an account: `mail check <name>`.
+   You should see: `mail: logging in to <server>:993 as <user>...`, then `mail: <name>: logged in
+   to <server> as <user> and out again (<n> ms)`. A `login refused: ...` means the server turned
+   the app password down (revoked, or IMAP off for the account).
 
 Not covered: answering `yes` to `tls roots add`, and approving a bundle with `tls roots
 approve`. Both change the saved configuration; follow [docs/tls.md](tls.md#trusted-root-certificates)

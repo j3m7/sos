@@ -1,11 +1,36 @@
 # mail: email (IMAP, later SMTP)
 
 Email on the board: reading, composing and sending mail over TLS, with copies kept on the card
-in Maildir++ (docs/design/email.md; tracking issue #374). It is built in phases, and there is
-no `mail` command yet. The account and password-sealing code (`account.c`, `mailseal.c`,
-`mailkey.c`) is linked into the firmware under the `MAIL` build feature. The IMAP parser, the
-command builder and the folder-name code are host-only for now (unit tests and the fuzzer); the
-client that uses them comes with phase 2a part 2. What exists now:
+in Maildir++ (docs/design/email.md; tracking issue #374). It is built in phases, under the `MAIL`
+build feature. So far the `mail` command manages accounts (`mail add|accounts|check|remove`, phase
+2a): it logs in over IMAP to check an account, and keeps it on the card with its password sealed.
+Folders, sync and reading come next. The folder-name code (`mutf7.c`) is host-only until then.
+What exists now:
+
+## `mail_cmd.c`, `store.c`: the command and the account files (board)
+
+`mail add <name>` (console only) asks for the server, port, user, From address and app password;
+the answers wait in a static form, not on the heap, because a question can be dropped without its
+answer ever arriving (the console locks, the session ends). The password's answer is sealed at
+once (`mailkey_seal()`), kept in the login job only until the session has encoded it, then wiped.
+The account is saved (`store.c`: written as `<name>.new`, renamed into place) only after the
+login worked. `mail check` opens the stored password and logs in with it; `mail accounts` lists
+the accounts and says when a password no longer opens, never showing it; `mail remove` (console
+only) deletes the file. One mail session runs at a time on the board (a TLS connection and
+`HEAP_MAIL`).
+
+## `session.c`: one IMAP session (pure C, host tested, fuzzed)
+
+The greeting, `CAPABILITY` unless the greeting carried it, `AUTHENTICATE PLAIN` (one line with
+SASL-IR, else after the server's `+`), `CAPABILITY` again after login when the server's answer
+didn't include it, then ready for the work, then `LOGOUT`. Over a transport the caller gives
+(`mail_io_t`: TLS on the board, a script in `test_mail_session`), non-blocking, with time from the
+caller and a 30 s limit on silence. Refused: no `AUTH=PLAIN`, `LOGINDISABLED`, not IMAP4rev1, a
+`PREAUTH` greeting (nothing about the account would be checked), a second challenge (cancelled
+with `*`). The encoded credentials are wiped from the session as soon as they have been handed
+to the transport; `fuzz_mail_session` checks that, and that they go out at most once and only in
+the AUTHENTICATE exchange, whatever the server sends. Server texts it keeps (errors, `[ALERT]`)
+are printable ASCII only.
 
 ## `imap_parse.c`: IMAP responses (pure C, host tested, fuzzed)
 

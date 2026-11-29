@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The account files on the card: /mail/_accts/<name> (mail/account.h has the format). Board
+// glue over FatFs; the callers are the console's `mail add` and `mail remove` (which may write
+// there: files/path.h protects the directory from everyone else) and any shell's reads.
+
+#ifndef SOS_MAIL_STORE_H
+#define SOS_MAIL_STORE_H
+
+#include <stdbool.h>
+
+#include "mail/account.h"
+
+#define MAIL_DIR       "/mail"
+#define MAIL_ACCTS_DIR "/mail/_accts"
+#define MAIL_ACCOUNTS_MAX 16                // files mail_store_each() reports at most (adding has
+                                            // no limit: email-sync.md §2)
+
+// Read the account `name`. NULL and *a filled, or what's wrong ("no such account", a parse
+// error, no card).
+const char *mail_store_load(const char *name, mail_account_t *a);
+
+// True if a file named `name` is in the accounts directory (valid or not).
+bool mail_store_exists(const char *name);
+
+// Write a new account (with its sealed password): /mail and /mail/_accts are made if missing, the
+// file is written under a temporary name and renamed into place, so a cut write never leaves a
+// half account. Refuses an account that exists. NULL, or what's wrong.
+const char *mail_store_add(const mail_account_t *a);
+
+// Remove the account file (not the mail under /mail/<name>). NULL, or what's wrong.
+const char *mail_store_remove(const char *name);
+
+// Each file in the accounts directory, in directory order, at most MAIL_ACCOUNTS_MAX: its name,
+// and either the parsed account (err NULL) or why it doesn't parse. Returns NULL, or why the
+// directory can't be read ("" if there is none yet: no accounts).
+typedef void (*mail_store_fn)(const char *name, const mail_account_t *a, const char *err,
+                              void *arg);
+const char *mail_store_each(mail_store_fn fn, void *arg);
+
+#endif

@@ -1,0 +1,4 @@
+* OK [CAPABILITY IMAP4rev1 SASL-IR AUTH=PLAIN] hi
+a1 OK [CAPABILITY IMAP4rev1] in
+* BYE bye
+a2 OK done

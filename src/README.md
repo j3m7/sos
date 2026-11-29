@@ -17,7 +17,7 @@ subsystems is visible at the top of the file.
 | [`tls/`](tls/README.md) | TLS 1.3 client, its trusted root certificates and adding one (`tls roots add`) |
 | [`lua/`](lua/README.md) | Lua scripts on core 1 |
 | [`chat/`](chat/README.md) | Messages between the people logged in: `wall`, `chat`, `who` |
-| [`mail/`](mail/README.md) | Email: the IMAP response parser and command builder, folder names (phases: #374) |
+| [`mail/`](mail/README.md) | Email: the `mail` command (accounts so far), the IMAP session and login, the IMAP response parser and command builder, account files and sealed passwords, folder names (phases: #374) |
 
 `main.c` sets everything up and runs the main loop.
 
