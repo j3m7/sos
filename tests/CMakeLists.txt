@@ -30,6 +30,10 @@ endforeach()
 # (#340). tools/lint-tests.sh, also part of `just lint`.
 add_test(NAME tests_are_run COMMAND ${SOS_ROOT}/tools/lint-tests.sh ${SOS_ROOT})
 
+# cmake/image-fits.cmake: the build's check that the image ends below the flash stores (#412).
+add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/image_fits -P ${CMAKE_CURRENT_SOURCE_DIR}/image_fits_test.cmake)
+
 # A usage line or a command's error printed with shell_printf() reaches a pipe or a `>` file;
 # shell_eprintf() keeps it out (#369). tools/lint-messages.py, also part of `just lint`.
 find_program(PYTHON3_EXE python3)

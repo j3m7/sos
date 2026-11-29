@@ -843,6 +843,31 @@ if (EXISTS "${PICO_SDK_PATH}/src/boards/include/boards/${PICO_BOARD}.h")
         math(EXPR SOS_FLASH_BYTES "${CMAKE_MATCH_1} * 1024 * 1024")
     endif()
 endif()
+# The flash size as the SDK read it from the board header, when it did (pico_board_cmake_set).
+if (DEFINED PICO_FLASH_SIZE_BYTES)
+    math(EXPR SOS_FLASH_BYTES "${PICO_FLASH_SIZE_BYTES}")
+endif()
+
+# The image must end below the lowest store at the end of flash (src/core/flashlayout.h, #412):
+# checked on the final .bin, after the seal above, and the build fails if it doesn't, deleting
+# the outputs so that nothing too large is left to flash. -DSOS_IMAGE_LIMIT=<bytes> sets
+# another limit (to try the check).
+set(SOS_IMAGE_LIMIT "" CACHE STRING "Bytes the image may use (empty: up to the flash stores)")
+set(sos_image_limit_arg "")
+if (SOS_IMAGE_LIMIT)
+    set(sos_image_limit_arg "-DLIMIT=${SOS_IMAGE_LIMIT}")
+endif()
+set(sos_outputs sos.elf sos.bin sos.hex sos.uf2)
+list(TRANSFORM sos_outputs PREPEND "${CMAKE_CURRENT_BINARY_DIR}/")
+add_custom_command(TARGET sos POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/sos.bin
+            -DFLASH_BYTES=${SOS_FLASH_BYTES}
+            -DLAYOUT=${CMAKE_CURRENT_SOURCE_DIR}/src/core/flashlayout.h
+            "-DREMOVE=${sos_outputs}" ${sos_image_limit_arg}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/image-fits.cmake
+    COMMENT "Checking the image stays clear of the flash stores (#412)"
+    VERBATIM)
+
 add_custom_target(provision
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/provision.sh -f ${SOS_FLASH_BYTES}
     USES_TERMINAL
