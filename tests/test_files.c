@@ -560,6 +560,55 @@ TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     CHECK_OUT("");                  // nothing said, nothing passed on
 }
 
+TEST(a_stalled_stream_is_synced_by_the_tick_within_a_second) {
+    setup();
+    tick = 0;
+    CHECK(open_stages("> /log"));
+    pipe_tick(&sh.pipe);
+    CHECK_EQ(nsyncs, 0);            // not open yet: nothing to sync
+    pipe_write(&sh.pipe, "a\n", 2);
+    now += 999999;
+    pipe_tick(&sh.pipe);
+    CHECK_EQ(nsyncs, 0);            // not a second yet
+    now += 1;
+    pipe_tick(&sh.pipe);            // the stream stalled: the tick syncs what was written
+    CHECK_EQ(nsyncs, 1);
+    CHECK_EQ(syncs[0].len, 2);
+    now += 5000000;
+    pipe_tick(&sh.pipe);            // nothing written since: no sync
+    CHECK_EQ(nsyncs, 1);
+    pipe_write(&sh.pipe, "b\n", 2); // a second old already: this write syncs itself
+    CHECK_EQ(nsyncs, 2);
+    pipe_tick(&sh.pipe);            // and leaves nothing for the tick
+    CHECK_EQ(nsyncs, 2);
+    now += 100;
+    pipe_write(&sh.pipe, "c\n", 2); // not due: left for the tick
+    now += 999899;
+    pipe_tick(&sh.pipe);
+    CHECK_EQ(nsyncs, 2);
+    now += 1;
+    pipe_tick(&sh.pipe);
+    CHECK_EQ(nsyncs, 3);
+    CHECK_EQ(syncs[2].len, 6);
+    pipe_end(&sh.pipe);
+    CHECK_OUT("");
+}
+
+TEST(tee_ends_once_when_the_ticks_sync_fails) {
+    setup();
+    tick = 0;
+    CHECK(open_stages("| tee /log"));
+    pipe_write(&sh.pipe, "a\n", 2);
+    sync_result = FR_DISK_ERR;
+    now += 1000000;
+    pipe_tick(&sh.pipe);            // said once, the line ends
+    CHECK(sh.pipe.done);
+    pipe_tick(&sh.pipe);
+    pipe_end(&sh.pipe);
+    CHECK_EQ(nsyncs, 1);
+    CHECK_OUT("a\ntee: /log: error\n");
+}
+
 TEST(tee_ends_once_when_the_sync_fails) {
     setup();
     tick = 0;
@@ -753,6 +802,8 @@ TEST_MAIN(
     RUN(ls_takes_at_most_one_word);
     RUN(ls_says_being_written_for_a_zero_date_and_keeps_the_columns);
     RUN(redirect_syncs_the_file_once_a_second_and_not_before);
+    RUN(a_stalled_stream_is_synced_by_the_tick_within_a_second);
+    RUN(tee_ends_once_when_the_ticks_sync_fails);
     RUN(tee_ends_once_when_the_sync_fails);
     RUN(a_typed_redirect_writes_the_file_and_dates_it);
     RUN(cp_syncs_a_long_copy_once_a_second);

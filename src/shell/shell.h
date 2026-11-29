@@ -156,6 +156,7 @@ struct shell {
 };
 
 #define SHELL_PIPE_MAX (32 * 1024)  // the capture for `| more` takes this much at most
+#define SHELL_FILE_SPACE 4096       // shell_write_space() when the line ends in `> path`
 
 // Bind a shell to a channel and print the greeting and first prompt.
 void shell_init(shell_t *sh, const shell_io_t *io, void *ctx);
@@ -337,7 +338,8 @@ bool shell_busy(const shell_t *sh);
 // KEY_ATTACHED. Nothing happens if no full-screen program runs.
 void shell_raw_key(shell_t *sh, int key);
 
-// Bytes of output the channel takes now without waiting (jobs size their output by it).
+// Bytes of output the channel takes now without waiting (jobs size their output by it); a fixed
+// SHELL_FILE_SPACE when the line ends in `> path`, since nothing then goes to the channel.
 int shell_write_space(shell_t *sh);
 
 // For commands outside shell.c that change the configuration: true on an admin channel (the

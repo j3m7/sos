@@ -48,6 +48,12 @@ static void close_all(pipeline_t *p) {
     }
 }
 
+void pipe_tick(pipeline_t *p) {
+    for (pipe_stage_t *st = p->first; st && !p->done; st = st->next)
+        if (st->f->tick)
+            st->f->tick(st);
+}
+
 void pipe_end(pipeline_t *p) {
     // In order: what a stage flushes goes through the stages after it, which haven't ended yet.
     for (pipe_stage_t *st = p->first; st; st = st->next)
@@ -209,7 +215,7 @@ static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
     return &g->st;
 }
 
-static const pipe_filter_t grep_filter = {"grep", grep_open, grep_write, grep_end, stage_free};
+static const pipe_filter_t grep_filter = {"grep", grep_open, grep_write, grep_end, stage_free, NULL};
 
 // --- head [<n>] ------------------------------------------------------------------------------
 
@@ -245,7 +251,7 @@ static pipe_stage_t *head_open(shell_t *sh, int argc, char **argv) {
     return h ? &h->st : NULL;
 }
 
-static const pipe_filter_t head_filter = {"head", head_open, head_write, end_nothing, stage_free};
+static const pipe_filter_t head_filter = {"head", head_open, head_write, end_nothing, stage_free, NULL};
 
 // --- tail [<n>] ------------------------------------------------------------------------------
 
@@ -315,7 +321,7 @@ static pipe_stage_t *tail_open(shell_t *sh, int argc, char **argv) {
     return t ? &t->st : NULL;
 }
 
-static const pipe_filter_t tail_filter = {"tail", tail_open, tail_write, tail_end, stage_free};
+static const pipe_filter_t tail_filter = {"tail", tail_open, tail_write, tail_end, stage_free, NULL};
 
 // --- wc --------------------------------------------------------------------------------------
 
@@ -358,7 +364,7 @@ static pipe_stage_t *wc_open(shell_t *sh, int argc, char **argv) {
     return w ? &w->st : NULL;
 }
 
-static const pipe_filter_t wc_filter = {"wc", wc_open, wc_write, wc_end, stage_free};
+static const pipe_filter_t wc_filter = {"wc", wc_open, wc_write, wc_end, stage_free, NULL};
 
 // --- tee [-a] <path> ------------------------------------------------------------------------
 
@@ -384,6 +390,11 @@ __attribute__((weak)) const char *pipe_file_write(pipe_file_t *f, const char *bu
     return "no SD card";
 }
 
+__attribute__((weak)) const char *pipe_file_tick(pipe_file_t *f) {
+    (void)f;
+    return NULL;
+}
+
 __attribute__((weak)) const char *pipe_file_close(pipe_file_t *f) {
     (void)f;
     return NULL;
@@ -400,6 +411,7 @@ typedef struct {
 } tee_t;
 
 static const pipe_filter_t tee_filter;
+static void tee_tick(pipe_stage_t *st);
 
 // Say why, straight to the sink (the terminal, or the pager's text under `| more`): not down
 // the line, where a later filter could drop it, and not into the file, which is closed by now.
@@ -457,6 +469,20 @@ static void tee_end(pipe_stage_t *st) {
         tee_say(t, err);
 }
 
+// A stalled stream: what was written is synced within a second, as a flowing one is. A failure
+// ends the line as a failed write does.
+static void tee_tick(pipe_stage_t *st) {
+    tee_t *t = (tee_t *)st;
+    if (!t->file)
+        return;
+    const char *err = pipe_file_tick(t->file);
+    if (err) {
+        tee_finish(t, false);
+        tee_say(t, err);
+        pipe_shut(st);
+    }
+}
+
 static void tee_close(pipe_stage_t *st) {
     tee_finish((tee_t *)st, false);         // cancelled: a partial file stays, as in Unix
     stage_free(st);
@@ -488,7 +514,8 @@ static pipe_stage_t *tee_open(shell_t *sh, int argc, char **argv) {
     return tee_new(sh, argv[i], append, false);
 }
 
-static const pipe_filter_t tee_filter = {"tee", tee_open, tee_write, tee_end, tee_close};
+static const pipe_filter_t tee_filter = {"tee", tee_open, tee_write, tee_end, tee_close,
+                                        tee_tick};
 
 // --- parsing ---------------------------------------------------------------------------------
 
@@ -568,6 +595,7 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     p->first = NULL;
     p->done = false;
     p->sink = PIPE_SINK_TERMINAL;
+    p->to_file = false;
     p->sh = sh;
     if (!check_stages(sh, w, start))
         return false;
@@ -584,6 +612,7 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
                 goto fail;
             st->pipe = p;
             *link = st;
+            p->to_file = true;
             break;
         }
         char **argv = &w->v[i + 1];         // argv[argc] is NULL: an operator, or the end
@@ -617,6 +646,7 @@ fail:
     p->first = first;
     pipe_close(p);
     p->sink = PIPE_SINK_TERMINAL;
+    p->to_file = false;
     return false;
 }
 

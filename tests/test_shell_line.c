@@ -171,6 +171,14 @@ const char *pipe_file_write(pipe_file_t *f, const char *buf, size_t len) {
     return NULL;
 }
 
+static int tee_ticks;                       // pipe_file_tick() calls while the file is open
+
+const char *pipe_file_tick(pipe_file_t *f) {
+    CHECK(f == (pipe_file_t *)&tee_dummy && tee_open_now);
+    tee_ticks++;
+    return NULL;
+}
+
 const char *pipe_file_close(pipe_file_t *f) {
     (void)f;
     tee_open_now = false;
@@ -1985,6 +1993,34 @@ TEST(write_space) {
     CHECK_EQ(shell_write_space(&sh), 0);
 }
 
+// `> path`: the output goes to the card, so the channel's room doesn't pace it; a tee still sends
+// to the terminal, so it does. While the line runs, each pass ticks the file (the sync of a
+// stalled stream).
+TEST(write_space_into_a_file_and_the_ticks) {
+    start(&io_space);
+    fake_space = 100;
+    job_steps = 3;
+    tee_ticks = 0;
+    type("job > /j\r");
+    type("");                               // step 1: the file opens on its output
+    CHECK_EQ(job_space, SHELL_FILE_SPACE);
+    CHECK_EQ(tee_ticks, 0);
+    type("");                               // the tick, then step 2
+    CHECK_EQ(tee_ticks, 1);
+    type("");                               // the tick, then step 3: the line ends
+    CHECK_EQ(tee_ticks, 2);
+    CHECK(!tee_open_now);
+    type("");
+    CHECK_EQ(tee_ticks, 2);                 // no more ticks
+    job_calls = 0;
+    type("job | tee /j\r");
+    type("");
+    CHECK_EQ(job_space, 100);
+    type("");
+    type("");
+    CHECK_EQ(shell_write_space(&sh), 100);  // idle again
+}
+
 TEST(raw_write_translates_newlines) {
     start(&io_crlf);
     shell_write(&sh, "a\0b\n", 4);
@@ -3267,6 +3303,7 @@ TEST_MAIN(
     RUN(init_resets_job_and_cwd);
     RUN(redraw_during_job_keeps_output);
     RUN(write_space);
+    RUN(write_space_into_a_file_and_the_ticks);
     RUN(raw_write_translates_newlines);
     RUN(raw_job_gets_every_key);
     RUN(raw_enter_is_cr);

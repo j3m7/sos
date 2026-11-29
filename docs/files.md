@@ -39,7 +39,9 @@ working directory:
 - **A file being written is synced once a second.** `tee`, `> file`, `cp` and SFTP uploads sync
   the file they write at most once a second while it grows, so `ls` shows its size and a reset
   loses at most the last second; until the first sync `ls` shows `being written` in place of the
-  date.
+  date. For `tee` and `> file` that holds while the stream pauses too (a slow server, a quiet
+  `ping`): what was written is synced within a second, with no further output needed. A
+  `> file` line isn't slowed by a slow SSH client, since nothing goes to the terminal.
 - **Open files are protected:** a file that a running command has open can't be deleted or
   renamed, and the card can't be formatted or unmounted meanwhile.
 - A file name with spaces is quoted or escaped, as in a Unix shell: `cat 'my file'`,
