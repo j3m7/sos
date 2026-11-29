@@ -390,6 +390,13 @@ Keep one SSH session open beside the console.
     `tar tzvf back.tgz`
     You should see: the tree read by your computer's tar: files `-rw-r--r--`, directories
     `drwxr-xr-x`, owner 0, the card's dates.
+22. `cat /review/back.tgz | tar t | head 3`, then `mkdir /review/p` and
+   `cat /review/back.tgz | tar x -C /review/p`
+   You should see: the first three entries; then the same summary as `tar xf` gives, and the
+   files under `/review/p`.
+23. `cat /review/back.tgz | tee /review/copy.tgz | tar t | head 1`, then
+   `sha256sum /review/back.tgz /review/copy.tgz`
+   You should see: one entry, then two equal hashes (the tee got the whole stream).
 
 ## 13. Time
 

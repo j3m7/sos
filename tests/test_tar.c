@@ -383,7 +383,64 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
     out[out_len] = '\0';
 }
 
-#include "shell_pipe_stub.h"
+// Messages: on the terminal like output, never paced.
+void shell_ewrite(shell_t *s, const char *buf, size_t len) {
+    bool keep = paced;
+    paced = false;
+    shell_write(s, buf, len);
+    paced = keep;
+}
+
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_ewrite(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+}
+
+// The pipe in: `in_data`, `in_chunk` bytes a read, with a read that finds nothing between
+// pieces; then the end, or a failure when `in_fails`.
+static uint8_t in_data[1 << 20];
+static size_t in_len, in_pos, in_chunk = 700;
+static bool in_piped, in_fails, in_gap;
+static int failed_calls;
+
+bool shell_input_piped(const shell_t *s) {
+    (void)s;
+    return in_piped;
+}
+
+bool shell_output_piped(const shell_t *s) {
+    (void)s;
+    return false;
+}
+
+int shell_read_in(shell_t *s, void *buf, size_t len) {
+    (void)s;
+    if (!in_piped)
+        return SHELL_IN_END;
+    if (in_pos == in_len)
+        return in_fails ? SHELL_IN_FAILED : SHELL_IN_END;
+    in_gap = !in_gap;
+    if (in_gap)
+        return 0;
+    size_t n = in_len - in_pos;
+    if (n > in_chunk)
+        n = in_chunk;
+    if (n > len)
+        n = len;
+    memcpy(buf, in_data + in_pos, n);
+    in_pos += n;
+    return (int)n;
+}
+
+void shell_job_failed(shell_t *s) {
+    (void)s;
+    failed_calls++;
+}
 
 void shell_printf(shell_t *sh, const char *fmt, ...) {
     char buf[512];
@@ -1175,9 +1232,124 @@ TEST(cf_stops) {
     check_released();
 }
 
+// --- from a pipe (docs/design/binary-pipes.md, phase 3) ----------------------------------------
+
+// A fixture as what is piped in, the first `cut` bytes of it (all with 0).
+static void pipe_fixture(const char *name, size_t cut, bool fails) {
+    size_t n;
+    const uint8_t *d = fixture(name, &n);
+    in_len = cut && cut < n ? cut : n;
+    memcpy(in_data, d, in_len);
+    in_pos = 0;
+    in_piped = true;
+    in_fails = fails;
+    in_gap = false;
+    failed_calls = 0;
+}
+
+TEST(x_and_t_from_a_pipe) {
+    static const struct {
+        const char *file;
+        bool with_long;
+        const char *summary;
+    } cases[] = {
+        {"tar/ustar.tar", false, "4 files, 3 directories, 0 skipped\n"},
+        {"tar/ustar.tgz", false, "4 files, 3 directories, 0 skipped\n"},
+        {"tar/gnu.tar.gz", true, "5 files, 4 directories, 0 skipped\n"},
+        {"tar/pax.tar", true, "5 files, 4 directories, 0 skipped\n"},
+    };
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        setup();
+        card_add("/out", true, "", 0);
+        pipe_fixture(cases[k].file, 0, false);
+        run(k % 2 ? "tar x -C /out" : "tar xf - -C /out");
+        CHECK_HAS(cases[k].summary);
+        CHECK_NOT("stopped");
+        check_tree("/out", cases[k].with_long);
+        CHECK(in_pos > 0);                  // up to the archive's end: the padding after it
+        CHECK_EQ(failed_calls, 0);          // isn't read (the line stops the writer)
+        CHECK(card_find("/-") < 0);
+        check_released();
+    }
+    setup();                                // the listing is the one a file gives
+    card_put("/u.tgz", "tar/ustar.tgz");
+    run("tar tf u.tgz");
+    char *want = strdup(out);
+    pipe_fixture("tar/ustar.tgz", 0, false);
+    run("tar t");
+    CHECK(!strcmp(out, want));
+    free(want);
+    in_piped = false;
+    check_released();
+}
+
+// The rules for names from the archive hold for a pipe too.
+TEST(x_from_a_pipe_keeps_the_safety_rules) {
+    setup();
+    pipe_fixture("tar/evil.tar", 0, false);
+    run("tar x");
+    CHECK_HAS("../evil.txt: unsafe path");
+    CHECK(card_find("/evil.txt") < 0 && card_find("/../evil.txt") < 0);
+    in_piped = false;
+    check_released();
+}
+
+// A cut stream, a failed writer: the entry being written is removed, and the line knows.
+TEST(x_from_a_failed_pipe_leaves_no_part) {
+    setup();
+    pipe_fixture("tar/ustar.tar", 3000, true);  // the writer failed in the middle of a file
+    run("tar x");
+    CHECK_HAS("stopped: input failed\n");
+    CHECK(!card_has_part());
+    CHECK(failed_calls >= 1);
+    check_released();
+
+    setup();
+    pipe_fixture("tar/cut.tgz", 0, false);       // ended cleanly, but the archive is cut
+    run("tar x");
+    CHECK_HAS("stopped: ");
+    CHECK(!card_has_part());
+    CHECK(failed_calls >= 1);
+    check_released();
+
+    setup();
+    pipe_fixture("tar/ustar.tar", 0, false);
+    tick = 20000;
+    cancel_after = 4;
+    run("tar x");
+    CHECK_HAS("stopped: Ctrl-C\n");
+    CHECK(!card_has_part());
+    in_piped = false;
+    check_released();
+}
+
+// No pipe and no f: say so. With a pipe in, the worst case (gzip's decoder too) must fit at the
+// start, though the archive may turn out to be plain.
+TEST(x_from_a_pipe_usage_and_memory) {
+    setup();
+    in_piped = false;
+    run("tar x");
+    CHECK_HAS("tar: no archive: give f <archive>, or pipe one in\n");
+    CHECK_HAS("       <command> | tar t|x [-C <dir>] [-f]\n");
+    run("tar c dir");
+    CHECK_HAS("usage: tar tf <archive>\n");
+    pipe_fixture("tar/ustar.tar", 0, false);
+    heap_free_now = 100 * 1024;             // enough for a plain file archive, not the worst case
+    run("tar x");
+    CHECK_HAS("tar: not enough memory: needs ");
+    CHECK_EQ(in_pos, 0);
+    CHECK_EQ(failed_calls, 1);
+    in_piped = false;
+    check_released();
+}
+
 TEST_MAIN(
     names();
     RUN(the_table_follows_the_rule);
+    RUN(x_and_t_from_a_pipe);
+    RUN(x_from_a_pipe_keeps_the_safety_rules);
+    RUN(x_from_a_failed_pipe_leaves_no_part);
+    RUN(x_from_a_pipe_usage_and_memory);
     RUN(xf_each_format);
     RUN(xf_v7_b256_signed_global);
     RUN(tf_lists_and_says_what_xf_would_skip);
