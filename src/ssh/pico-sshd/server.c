@@ -78,7 +78,8 @@
    - An SFTP request wolfSSH fails without a reply ends the session instead of being retried
      forever (a stale WS_CHAN_RXD is cleared before each wolfSSH_SFTP_read()).
    - An SFTP session waiting on the client (its window, the rest of a request) or on TCP room
-     isn't retried on every main-loop pass: the recv and sent callbacks and the poll wake it.
+     isn't retried on every main-loop pass, even with more input buffered: the recv and sent
+     callbacks and the poll wake it.
 */
 
 #include <stdint.h>
@@ -1096,6 +1097,17 @@ static void ssh_session_finish(ssh_session_t *ss)
 }
 
 
+/* A wolfSSH call that is waiting: for the client's window adjust or the rest of a request
+   (WS_WANT_READ, WS_WINDOW_FULL), or for room in TCP (WS_WANT_WRITE). It isn't retried every
+   pass: the recv callback flags the session when input arrives, the sent callback when the
+   client ACKs, and the poll every SSH_CLIENT_POLL_TIME. Retrying would spin the main loop on a
+   client that keeps its window shut, or stops ACKing while it keeps sending (#296, sshd_tcp). */
+static bool sftp_waiting(int res, int err)
+{
+	return res < 0 && (err == WS_WANT_READ || err == WS_WINDOW_FULL || err == WS_WANT_WRITE);
+}
+
+
 /* SFTP session (version exchange already done by wolfSSH_accept()): handle one request per call (reading
    and sending at most WOLFSSH_MAX_SFTP_RW bytes of file data). wolfSSH reads the channel data
    itself, so ssh_session_process_input() (the shell's path) must not run for these sessions. */
@@ -1123,8 +1135,10 @@ static void ssh_session_sftp(ssh_session_t *ss)
 			return;
 		}
 		if (wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) <= 0) {
-			if (ssh_ringbuffer_used(&ss->rb_tcp_in) > 0)
-				ss->work_pending = true;	/* more on the wire to decrypt */
+			/* More on the wire to decrypt, unless the worker is stuck sending (it reads
+			   no more until then): the sent callback wakes it, as below. */
+			if (ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 && !sftp_waiting(res, err))
+				ss->work_pending = true;
 			return;
 		}
 	}
@@ -1149,17 +1163,13 @@ static void ssh_session_sftp(ssh_session_t *ss)
 		}
 		return;
 	}
-	/* More input on the wire, or a request that went through with more behind it (a reply
-	   left to send, input wolfSSH holds): the next pass. A call that is waiting (for the
-	   client's window adjust, the rest of a request, or room in TCP) isn't retried every pass:
-	   the recv and sent callbacks flag the session when what it waits for comes, and the poll
-	   does every SSH_CLIENT_POLL_TIME. Retrying would spin the main loop on a client that
-	   keeps its window shut (#296, sshd_tcp). */
-	bool waiting = res < 0 &&
-		(err == WS_WANT_READ || err == WS_WINDOW_FULL || err == WS_WANT_WRITE);
-	if (ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 ||
-	    (!waiting && (wolfSSH_SFTP_PendingSend(ss->ssh) ||
-			  wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) > 0)))
+	/* A call that went through, with more behind it (input on the wire, a reply left to send,
+	   input wolfSSH holds): the next pass. A call that is waiting isn't retried every pass,
+	   even with input on the wire (wolfSSH reads no more while a reply is stuck): see
+	   sftp_waiting(). */
+	if (!sftp_waiting(res, err) &&
+	    (ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 || wolfSSH_SFTP_PendingSend(ss->ssh) ||
+	     wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) > 0))
 		ss->work_pending = true;
 }
 
@@ -1358,8 +1368,11 @@ static void ssh_session_service(ssh_session_t *ss)
 			ssh_session_flush(ss);
 	}
 
-	/* wolfSSH may process only part of the buffered input per call: come back for the rest. */
-	if (ss->cstate != CS_NONE && ssh_ringbuffer_used(&ss->rb_tcp_in) > 0)
+	/* wolfSSH may process only part of the buffered input per call: come back for the rest.
+	   An SFTP session decides that itself (ssh_session_sftp(), sftp_waiting()): its input
+	   waits while a reply is stuck. */
+	if (ss->cstate != CS_NONE && !(ss->cstate == CS_CONNECT && ss->sftp) &&
+	    ssh_ringbuffer_used(&ss->rb_tcp_in) > 0)
 		ss->work_pending = true;
 }
 

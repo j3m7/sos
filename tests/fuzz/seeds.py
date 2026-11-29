@@ -1056,6 +1056,14 @@ def sshd_tcp():
           bytes([LOGGED_IN]) + conn(0) + service() + data(0, sftp_session(*big, split=2048)) +
           service(16) +
           service(16) + ack(0, 4000) + service(4) + ack(0) + service(4) + ack(0) + service(4))
+    # The same, but the client never ACKs and keeps sending requests: they wait in TCP's input
+    # (wolfSSH reads no more while a reply is stuck) and the session waits for the sent
+    # callback, not retried every pass.
+    more = b"".join(fx(17, 10 + i, ssh_str(b"/big")) for i in range(8))
+    write("sshd_tcp", "sftp-stuck-write",
+          bytes([LOGGED_IN]) + conn(0) + service() + data(0, sftp_session(*big, split=2048)) +
+          service(16) + data(0, chan_data(more)) + service(16) + data(0, chan_data(more)) +
+          service(16))
     write("sshd_tcp", "busy-write-fails",
           bytes([FRESH]) + conn(0) + conn(1) + conn(2) + service() + fail(3, 0, 1) + conn(3, 0) +
           service() + reset(0) + service(2))
