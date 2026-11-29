@@ -147,7 +147,7 @@ can't overwrite a file, and reports failed removes and renames as successes.
   work), overwriting, and correct error codes. Uploads are synced about once a second while they
   run (`files_sync_if_due()`, as `tee` and `cp` do), so `ls` shows their size meanwhile.
 - **Write check:** every change passes `files_write_allowed()` (`files/`), so SFTP can't write
-  `/certs`.
+  `/sys`, `/var` itself or `/var/conf`.
 - **Open files:** files a transfer has open count as in use (`files_hold()`/`files_release()`),
   like a running `cp`. A client that disconnects mid-transfer releases them.
 

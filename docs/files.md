@@ -56,6 +56,40 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   doesn't notice a card swap: run `sd unmount` before taking the card out; the next file command
   initializes and mounts the new card.
 
+## What SOS keeps on the card
+
+SOS keeps its own data in two trees; everything else on the card is yours
+(design: [fs-layout.md](design/fs-layout.md)):
+
+| Path | Holds |
+|---|---|
+| `/sys/log/` | the log files ([System](system.md)) |
+| `/sys/man/` | the manual pages (`man install`) |
+| `/sys/tz/zones.bundle` | the time zone bundle (`time zone install`) |
+| `/sys/tmp/` | `sd test`'s file, `sd-test` |
+| `/var/conf/tls/roots.pem` | extra trusted roots ([TLS](tls.md#trusted-root-certificates)) |
+| `/var/conf/mail/<name>` | mail accounts |
+| `/var/mail/<account>/` | mail (Maildir++); sync state in `/var/mail/_state/<account>/` |
+| `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot ([Lua](lua.md)) |
+| `/var/inbox/` | files uploaded for a console install (`man install --from`, `time zone install --from`) |
+
+Each writer makes the directories it needs, so a card that has never had a log line has no
+`/sys/log`.
+
+**Who may change what.** With the file commands (`cp`, `mv`, `rm`, `mkdir`, `tee` and `>`,
+`fetch`, `gzip`, `tar`, `edit`), SFTP or a Lua script:
+- `/sys` and everything in it: console only;
+- `/var` itself (renaming or removing it): console only;
+- `/var/conf` and everything in it: console only;
+- everything else, `/var/mail`, `/var/lua`, `/var/inbox` and `/var/tmp` included: any shell.
+
+SFTP and Lua scripts never have the console's rights, even when a script was started on the
+console. Anyone may read all of it. A refused change says `<command>: <path>: not allowed to
+change this path`. The check reads paths as FatFs does, so case, `\`, `..` and trailing dots
+don't get past it (`/SYS.`, `\var\conf`, `/x/../sys`). SOS's own commands still write `/sys`
+from any shell, but only from sources the caller can't choose: the logger, and `man install`
+and `time zone install`, which download from fixed URLs.
+
 ## Checksums
 
 `sha1sum`, `sha256sum` and `sha512sum` print a file's hash in GNU's format (`<hex>  <name>`),
@@ -214,7 +248,7 @@ The output looks like this (design: [docs/design/sd-check.md](design/sd-check.md
 ```
 checking exFAT, 29.7 GB, 970752 clusters of 32 KB, encrypted (8 passes)
 pass 1/8
-/var/log/messages: 3 clusters for 70000 bytes, chain has 2
+/sys/log/syslog: 3 clusters for 70000 bytes, chain has 2
 pass 2/8
 ...
 lost: clusters 81920-81935 (512 KB)
@@ -276,7 +310,7 @@ sd unmount
 sd check fix
 checking FAT32, 7.5 GB, 244096 clusters of 32 KB, encrypted (2 passes)
 pass 1/2
-note: /var/log/messages: 2 clusters for 40000 bytes, chain has 3
+note: /sys/log/syslog: 2 clusters for 40000 bytes, chain has 3
 pass 2/2
 lost: clusters 9000-9003 (128 KB)
 1 problem; 128 KB lost, 0 cross-linked
@@ -369,5 +403,6 @@ sftp> get notes.txt
 - Each session uses up to ~100 KB of heap while transferring. A transfer's open files count as in
   use, like a running `cp` (see above); a client that disconnects mid-transfer releases them.
 - Every change to the card, from SFTP or the file commands, passes one check,
-  `files_write_allowed()` in `src/files/files.c`. Everything is allowed except changing `/certs`, which
-  only the console may do (see [Trusted root certificates](tls.md#trusted-root-certificates)).
+  `files_write_allowed()` in `src/files/files.c`. Everything is allowed except changing `/sys`,
+  `/var` itself and `/var/conf`, which only the console may do (see
+  [What SOS keeps on the card](#what-sos-keeps-on-the-card)).

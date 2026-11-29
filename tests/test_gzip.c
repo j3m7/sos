@@ -568,11 +568,11 @@ TEST(memory_and_one_at_a_time) {
 
 TEST(protected_paths_and_usage) {
     setup();
-    card_put("/certs/r.gz", "text.txt.gz");
+    card_put("/sys/r.gz", "text.txt.gz");
     sh.io = &io_ssh;
-    run("gunzip /certs/r.gz");
-    CHECK_HAS("gunzip: /certs/r: not allowed to change this path\n");
-    run("zcat /certs/r.gz");                // reading is allowed
+    run("gunzip /sys/r.gz");
+    CHECK_HAS("gunzip: /sys/r: not allowed to change this path\n");
+    run("zcat /sys/r.gz");                // reading is allowed
     CHECK_HAS("6000\n");
     sh.io = &io_console;
     run("gunzip");
@@ -727,12 +727,12 @@ TEST(gzip_memory_protection_and_usage) {
     CHECK_HAS("busy: tar is running in another shell\n");
     bigjob_end(NULL);
     CHECK(card_find("/a") >= 0 && card_find("/a.gz") < 0);
-    card_put("/certs/r", "text.txt");
+    card_put("/sys/r", "text.txt");
     sh.io = &io_ssh;
-    run("gzip /certs/r");
-    CHECK_HAS("gzip: /certs/r.gz: not allowed to change this path\n");
-    run("gzip -k /certs/r");
-    CHECK_HAS("gzip: /certs/r.gz: not allowed to change this path\n");
+    run("gzip /sys/r");
+    CHECK_HAS("gzip: /sys/r.gz: not allowed to change this path\n");
+    run("gzip -k /sys/r");
+    CHECK_HAS("gzip: /sys/r.gz: not allowed to change this path\n");
     sh.io = &io_console;
     run("gzip");
     CHECK_HAS("usage: gzip [-c] [-k] [-f] [-1..-9] <file>...\n");

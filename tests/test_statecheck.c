@@ -592,7 +592,7 @@ TEST(card_pass_dev1) {
     statecheck_card_t c = card();
     statecheck_judge_card(&c, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(!strcmp(r.text, "exFAT encrypted; /var/log ok; no /certs: built-in roots only"));
+    CHECK(!strcmp(r.text, "exFAT encrypted; /sys/log ok; no roots file: built-in only"));
     c.certs = STATECHECK_PATH_DIR;
     statecheck_judge_card(&c, &r);
     CHECK(says("unapproved roots: built-in only"));
@@ -631,7 +631,7 @@ TEST(card_warn_dirs) {
     c.certs = STATECHECK_PATH_FILE;
     statecheck_judge_card(&c, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(!strcmp(r.text, "/certs is a file: remove it with rm on the console"));
+    CHECK(!strcmp(r.text, "/var/conf/tls is a file: remove it with rm on the console"));
     c = card();
     c.certs = STATECHECK_PATH_ERROR;
     statecheck_judge_card(&c, &r);

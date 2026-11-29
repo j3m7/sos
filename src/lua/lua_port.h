@@ -9,6 +9,8 @@
 
 #include <stddef.h>
 
+#include "core/cardpaths.h"
+
 void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the script's output
 
 #define lua_writestring(s, l)           sos_lua_write((s), (l))
@@ -33,7 +35,7 @@ void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the s
 
 // require: modules come from the SD card (see src/lua/lua_core1.c, which replaces the file
 // searchers). "./" is the shell's working directory, as for other script paths. No C modules.
-#define LUA_PATH_DEFAULT                "/lib/?.lua;/lib/?/init.lua;./?.lua;./?/init.lua"
+#define LUA_PATH_DEFAULT                CARD_LUA_LIB "/?.lua;" CARD_LUA_LIB "/?/init.lua;./?.lua;./?/init.lua"
 #define LUA_CPATH_DEFAULT               ""
 
 #endif

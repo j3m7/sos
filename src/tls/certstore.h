@@ -10,8 +10,9 @@
 #define SOS_CERTSTORE_H
 
 #include "shell/shell.h"
+#include "core/cardpaths.h"
 
-#define CERTSTORE_FILE "/certs/roots.pem"
+#define CERTSTORE_FILE CARD_ROOTS_FILE
 #define CERTSTORE_FILE_MAX (64 * 1024)
 
 struct WOLFSSL_CTX;

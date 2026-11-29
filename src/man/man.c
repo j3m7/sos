@@ -31,10 +31,12 @@
 
 #include "ff.h"
 
+#include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "core/version.h"
 #include "edit/edit.h"
 #include "files/files.h"
+#include "files/path.h"
 #include "files/sdcard.h"
 #include "man/man_topic.h"
 #if SOS_HAVE_HTTP
@@ -43,7 +45,7 @@
 #include "shell/complete.h"
 #include "shell/termtext.h"
 
-#define MAN_DIR         "/man"
+#define MAN_DIR         CARD_MAN_DIR
 #define MAN_NEW_EXT     ".~new"         // a page being downloaded
 #define MAN_PAGES_MAX   96              // pages the listing can sort
 #define MAN_HEAD_BYTES  256             // the start of a page: NAME and its description line
@@ -56,14 +58,17 @@
 #define MAN_URL_FMT     "https://raw.githubusercontent.com/" MAN_REPO "/%s/man/pages.bundle"
 #define MAN_STEP_US     20000           // most of a main-loop pass the install job takes
 
+#define MAN_FROM_INBOX                                                                         \
+    "tools/man-install.sh <host> puts the bundle on the card from the repository, then\n"     \
+    "'man install --from " CARD_INBOX "/man.bundle' on the console installs it\n"
 #if SOS_HAVE_HTTP
 #define MAN_HOW_TO_INSTALL                                                                     \
     "no manual pages on the card: 'man install' downloads them from GitHub (the board needs\n" \
-    "the network), or copy them over SFTP from the repository: tools/man-install.sh <host>\n"
+    "the network); or " MAN_FROM_INBOX
 #else
 #define MAN_HOW_TO_INSTALL                                                                     \
-    "no manual pages on the card: copy them from the repository's man/ directory (this\n"     \
-    "image has no HTTP client for 'man install')\n"
+    "no manual pages on the card (this image has no HTTP client for 'man install'):\n"        \
+    MAN_FROM_INBOX
 #endif
 
 
@@ -86,15 +91,23 @@ static bool have_pages(void) {
     return found;
 }
 
-#if SOS_HAVE_HTTP
 // --- installing ----------------------------------------------------------------------------------
+//
+// The bundle comes from GitHub (`man install`, any shell: a fixed source, the firmware's own
+// commit) or from a file on the card (`man install --from <file>`, console only: the only shell
+// that may name the source of a /sys file; docs/design/fs-layout.md §3.1).
 
 typedef struct {
+#if SOS_HAVE_HTTP
     http_req_t *req;
     char ref[16];                           // the commit, or "main"
     bool from_commit;                       // ref is the commit: 404 falls back to main
     bool shown;                             // the status line was handled
     char url[128];
+#endif
+    FIL src;                                // --from: the file read
+    bool src_open;
+    char src_path[256];
     char buf[1024];
     // The bundle, a byte at a time: a line "@@ <topic>" starts a page.
     bool at_line_start;
@@ -102,7 +115,7 @@ typedef struct {
     size_t hdr_len;
     bool in_hdr;
     bool skip_line;                         // a '@' line too long for hdr: not a page, dropped
-    bool dir_made;                          // /man exists (made at the first page)
+    bool dir_made;                          // MAN_DIR exists (made at the first page)
     FIL f;
     bool f_open;
     char topic[MAN_TOPIC_MAX + 1];          // the page being written
@@ -110,6 +123,7 @@ typedef struct {
     bool failed;
 } install_job_t;
 
+#if SOS_HAVE_HTTP
 // Where the bundle is fetched from: the commit this firmware was built from, if it is one (12
 // hex digits), else main. True if it is the commit.
 static bool bundle_url(char *ref, size_t ref_cap, char *url, size_t url_cap) {
@@ -134,6 +148,7 @@ static bool install_start(shell_t *sh, install_job_t *j) {
     j->shown = false;
     return true;
 }
+#endif
 
 // The page being written is cut short (the download failed or was stopped): dropped.
 static void drop_page(install_job_t *j) {
@@ -186,15 +201,11 @@ static void start_page(shell_t *sh, install_job_t *j, char *topic) {
     snprintf(j->topic, sizeof(j->topic), "%s", topic);
     page_path(tmp, sizeof(tmp), topic, MAN_NEW_EXT);
     page_path(final, sizeof(final), topic, MAN_EXT);
-    if (!files_write_allowed(sh, tmp) || !files_write_allowed(sh, final)) {
-        shell_eprintf(sh, "man install: %s: this path can only be changed on the console\n", final);
-        shell_job_failed(sh);
-        j->skipped++;
-        return;
-    }
     if (!j->dir_made) {
-        FRESULT fr = f_mkdir(MAN_DIR);
-        if (fr != FR_OK && fr != FR_EXIST) {
+        // /sys is written by SOS from any shell, but only from the fixed source (the firmware's
+        // own commit; docs/design/fs-layout.md §3.1), so there is no files_write_allowed() here.
+        FRESULT fr = (FRESULT)files_make_dirs(MAN_DIR, true);
+        if (fr != FR_OK) {
             shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fr));
             shell_job_failed(sh);
             j->failed = true;
@@ -282,18 +293,83 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
         finish_page(sh, j);
     else
         drop_page(j);                       // cut short: the pages before it stay whole
+#if SOS_HAVE_HTTP
     http_close(j->req);
+#endif
+    if (j->src_open)
+        f_close(&j->src);
     if (ok) {
         shell_eprintf(sh, "man install: %u page%s installed in " MAN_DIR "%s\n", j->pages,
                      j->pages == 1 ? "" : "s", j->skipped ? " (some skipped, see above)" : "");
         if (j->pages)
             shell_eprintf(sh, "'man' lists them, 'man <topic>' shows one\n");
+        if (j->src_open && f_unlink(j->src_path) == FR_OK)
+            shell_eprintf(sh, "removed %s\n", j->src_path);
     }
     files_release();
     heap_release(HEAP_FILES, j);
     return false;
 }
 
+// --from: the bundle from the card, a buffer at a time.
+static bool install_file_step(shell_t *sh, void *arg, bool cancel) {
+    install_job_t *j = arg;
+    if (cancel)
+        return install_end(sh, j, false);
+    uint64_t t0 = time_us_64();
+    while (time_us_64() - t0 < MAN_STEP_US) {
+        UINT n = 0;
+        FRESULT fr = f_read(&j->src, j->buf, sizeof(j->buf), &n);
+        if (fr != FR_OK) {
+            shell_eprintf(sh, "man install: %s: %s\n", j->src_path, files_error(fr));
+            shell_job_failed(sh);
+            return install_end(sh, j, false);
+        }
+        if (!n)
+            return install_end(sh, j, !j->failed);
+        take(sh, j, j->buf, n);
+        if (j->failed)
+            return install_end(sh, j, false);
+    }
+    return true;
+}
+
+static void install_from(shell_t *sh, const char *arg) {
+    if (!sh->io->admin) {
+        shell_eprintf(sh, "man install --from: console only (it names the source of the pages)\n");
+        shell_job_failed(sh);
+        return;
+    }
+    char src[sizeof(((install_job_t *)0)->src_path)];
+    if (!*arg || !path_resolve(sh->cwd, arg, src, sizeof(src))) {
+        shell_eprintf(sh, "usage: man install --from <file>\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!sdcard_mount(sh))
+        return;
+    install_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    if (!j) {
+        shell_eprintf(sh, "man install: out of memory\n");
+        shell_job_failed(sh);
+        return;
+    }
+    snprintf(j->src_path, sizeof(j->src_path), "%s", src);
+    FRESULT fr = f_open(&j->src, j->src_path, FA_READ);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", j->src_path, files_error(fr));
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        return;
+    }
+    j->src_open = true;
+    j->at_line_start = true;
+    shell_eprintf(sh, "installing from %s\n", j->src_path);
+    files_hold();
+    shell_run_job(sh, install_file_step, j);
+}
+
+#if SOS_HAVE_HTTP
 static bool install_step(shell_t *sh, void *arg, bool cancel) {
     install_job_t *j = arg;
     if (cancel)
@@ -355,11 +431,6 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
 static void install(shell_t *sh) {
     if (!sdcard_mount(sh))
         return;
-    if (!files_write_allowed(sh, MAN_DIR)) {
-        shell_eprintf(sh, "man install: %s can only be changed on the console\n", MAN_DIR);
-        shell_job_failed(sh);
-        return;
-    }
     install_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
@@ -600,9 +671,8 @@ static void man_tab_entry(const char *name, bool is_dir, void *arg) {
 }
 
 void man_tab_topics(shell_t *sh, shell_value_fn fn, void *arg) {
-#if SOS_HAVE_HTTP
-    fn("install", NULL, arg);
-#endif
+    if (SOS_HAVE_HTTP || sh->io->admin)     // without HTTP, only the console's --from installs
+        fn("install", NULL, arg);
     man_tab_t t = {fn, arg};
     shell_list_dir(sh, MAN_DIR, man_tab_entry, &t);
 }
@@ -616,9 +686,18 @@ void man_command(shell_t *sh, char *args) {
         install(sh);
         return;
     }
+    if (!strncmp(args, "install --from", 14) && (args[14] == ' ' || !args[14])) {
+        const char *f = args + 14;
+        while (*f == ' ')
+            f++;
+        install_from(sh, f);
+        return;
+    }
     if (strchr(args, ' ') || !man_topic_ok(args)) {
         shell_eprintf(sh, "usage: man [<topic>]   a topic is a command name, like 'man wifi'\n"
-                         "       man install     download the pages from GitHub\n");
+                         "       man install     download the pages from GitHub\n"
+                         "       man install --from <file>   install a bundle on the card "
+                         "(console)\n");
         shell_job_failed(sh);
         return;
     }

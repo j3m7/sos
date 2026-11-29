@@ -17,8 +17,8 @@ DESCRIPTION
 
     URLs must start with https:// and the path must already be
     percent-encoded (no spaces). The server's certificate must chain to a
-    built-in root or one in the approved /certs/roots.pem; redirects aren't
-    followed. What the server sends is filtered before it reaches the
+    built-in root or one in the approved /var/conf/tls/roots.pem; redirects
+    aren't followed. What the server sends is filtered before it reaches the
     terminal: control characters show as '.', including the C1 range, bidi
     controls, zero-width and other invisible characters; other UTF-8 text
     shows as itself.

@@ -163,7 +163,7 @@ typedef struct {
     bool encrypted;
     statecheck_path_t var_log, certs;
     bool approved;                      // settings()->certs_hash is set
-    statecheck_roots_t roots;           // approved: what /certs/roots.pem is
+    statecheck_roots_t roots;           // approved: what /var/conf/tls/roots.pem is
 } statecheck_card_t;
 
 void statecheck_judge_card(const statecheck_card_t *c, health_result_t *out);

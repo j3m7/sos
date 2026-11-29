@@ -9,7 +9,7 @@
 //
 // https://, and plain http:// only for a caller that asks (http_opts_t.allow_plain: fetch,
 // which prints the hash of what it saved). The server certificate is checked as for every TLS
-// connection (tls/: built-in roots, the approved /certs/roots.pem, the host name). A plain
+// connection (tls/: built-in roots, the approved /var/conf/tls/roots.pem, the host name). A plain
 // request goes over a plain TCP connection from tls/ (tls_open_plain()): the same DNS, timeouts,
 // flow control and connection slots, nothing protecting the bytes. Redirects are followed only
 // when the caller asks (http_opts_t.max_redirects); otherwise the caller sees the 3xx status and

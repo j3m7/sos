@@ -5,7 +5,7 @@
 // resolve() makes path_resolve(sh->cwd, arg, out, PATH_LEN) of it, the command checks
 // files_write_allowed(), that is path_is_protected(out), and hands `out` to FatFs. An SSH
 // session isn't admin, so for it that check is all that stands between a typed path and
-// /certs or /var/log.
+// /sys, /var or /var/conf.
 //
 // Input: [cwd length][cwd][the argument...]. The working directory is what `cd` would have
 // made of the cwd bytes from "/" (path_resolve() into SHELL_PATH_MAX; whether it exists aside).

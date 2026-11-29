@@ -3,7 +3,7 @@
 //
 // src/ssh/sftp_fs.c: the file functions wolfSSH's SFTP server calls with what a logged-in client
 // sent: paths, open flags, handles, offsets and lengths. A key that may log in is not one that
-// may change /certs or /var/log (files_write_allowed(): SSH sessions aren't admin), so those
+// may change /sys or /var/conf (files_write_allowed(): SSH sessions aren't admin), so those
 // checks face the client.
 //
 // Input: a list of operations (open, pread, pwrite, close, remove, rename, mkdir, rmdir), each a

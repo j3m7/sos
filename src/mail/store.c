@@ -53,8 +53,8 @@ bool mail_store_exists(const char *name) {
 }
 
 static const char *make_dir(const char *path) {
-    FRESULT fr = f_mkdir(path);
-    return fr == FR_OK || fr == FR_EXIST ? NULL : files_error(fr);
+    FRESULT fr = (FRESULT)files_make_dirs(path, true);
+    return fr == FR_OK ? NULL : files_error(fr);
 }
 
 const char *mail_store_add(const mail_account_t *a) {
@@ -69,7 +69,7 @@ const char *mail_store_add(const mail_account_t *a) {
         err = "no SD card";
     else if (mail_store_exists(a->name))
         err = "the account exists (mail remove it first)";
-    else if ((err = make_dir(MAIL_DIR)) == NULL && (err = make_dir(MAIL_ACCTS_DIR)) == NULL) {
+    else if ((err = make_dir(MAIL_ACCTS_DIR)) == NULL) {
         f_unlink(tmp);                          // a cut write's leftover
         FIL f;
         FRESULT fr = f_open(&f, tmp, FA_WRITE | FA_CREATE_NEW);

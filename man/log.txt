@@ -25,7 +25,7 @@ DESCRIPTION
     written; and the rotation: how often and when, the last and the next.
 
     Every message the history keeps is also written to the card, one file per
-    facility: /var/log/kern.log, auth.log, daemon.log, user.log, and syslog
+    facility: /sys/log/kern.log, auth.log, daemon.log, user.log, and syslog
     for messages without a facility. Lines read
 
         2026-11-26T14:03:12.345Z notice console: logged in
@@ -45,13 +45,13 @@ DESCRIPTION
     holds the current period and the one before. 'log rotate' rotates now;
     'log rotate every <N>d' (1 to 365) and 'log rotate at <HH:MM>' change
     when, saved in the configuration. The time of the last rotation is kept
-    on the card (/var/log/.rotated), so a reboot keeps the count and a
+    on the card (/sys/log/.rotated), so a reboot keeps the count and a
     rotation missed while the board was off happens at the first chance;
     without the clock set nothing rotates.
 
-    Like /certs, /var/log can be read from anywhere (SSH, SFTP, Lua) but
-    changed only on the console, so a session that gets in can't erase its
-    traces; /var itself is protected too.
+    Like all of /sys, /sys/log can be read from anywhere (SSH, SFTP, Lua)
+    but changed with file commands only on the console, so a session that
+    gets in can't erase its traces.
 
 SEE ALSO
     dmesg, logger, sd

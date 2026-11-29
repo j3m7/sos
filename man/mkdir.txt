@@ -5,8 +5,9 @@ SYNOPSIS
     mkdir <dir>
 
 DESCRIPTION
-    Creates the directory. Only the console may create /certs, which holds the
-    extra TLS root certificates ('tls roots').
+    Creates the directory. Only the console may create anything under /sys
+    (system data: logs, manual pages, zones) or under /var/conf (settings:
+    the extra TLS root certificates, mail accounts), or /var itself.
 
 SEE ALSO
     rm, ls, tls
