@@ -102,8 +102,10 @@ TEST(word_and_text_keys) {
     CHECK_EQ(feed(&k, "\x1b\x7f\x7f", out, 4), 2);   // Alt+Backspace, then Backspace
     CHECK_EQ(out[0], KEY_WORD_BACKSPACE);
     CHECK_EQ(out[1], 0x7f);
-    CHECK_EQ(feed(&k, "\x1b\x08", out, 4), 1);        // ESC Ctrl-H: a control byte, as before
-    CHECK_EQ(out[0], 0x08);
+    CHECK_EQ(feed(&k, "\x1b\x08", out, 4), 1);        // ESC Ctrl-H: Alt+Backspace too
+    CHECK_EQ(out[0], KEY_WORD_BACKSPACE);
+    CHECK_EQ(feed(&k, "\x1b\x09", out, 4), 1);        // another control byte abandons ESC
+    CHECK_EQ(out[0], 0x09);
 }
 
 TEST(cursor_position_report) {

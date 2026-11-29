@@ -41,8 +41,8 @@ enum {
     // "; 3", rxvt "ESC O d"), or Alt+B/Alt+F, which is what macOS terminals send for Option+arrow.
     KEY_WORD_LEFT,
     KEY_WORD_RIGHT,
-    // Alt+D (ESC d) and Alt+Backspace (ESC DEL): delete the word after or before the cursor
-    // (the shell's line editing, docs/design/line-editing.md).
+    // Alt+D (ESC d) and Alt+Backspace (ESC DEL, or ESC Ctrl-H): delete the word after or before
+    // the cursor (the shell's line editing, docs/design/line-editing.md).
     KEY_WORD_DELETE,
     KEY_WORD_BACKSPACE,
     KEY_CTRL_HOME,              // Ctrl+Home/End: xterm "ESC [ 1 ; 5 H", "ESC [ 1 ; 5 ~", rxvt "ESC [ 7 ^"

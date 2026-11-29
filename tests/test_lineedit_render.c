@@ -37,24 +37,27 @@ typedef struct {
     unsigned row;                       // the cursor's row, as the renderer last said
 } session_t;
 
+// The screen must look like a fresh terminal given the prompt and the line, with the cursor where
+// that terminal's is after the prompt and the text before the cursor.
 static bool screen_ok(const session_t *s) {
     static char got[8192], want[8192];
     if (vt.broken) {
         fprintf(stderr, "  terminal model broke\n");
         return false;
     }
-    vt_text(&vt, got, sizeof(got));
-    snprintf(want, sizeof(want), "%s%.*s", s->prompt, (int)s->le.len, s->le.text);
-    if (strcmp(got, want) != 0) {
-        fprintf(stderr, "  screen \"%s\", want \"%s\" (width %u)\n", got, want, s->width);
-        return false;
-    }
     vt_init(&ref, s->width);
     vt_feed(&ref, s->prompt, strlen(s->prompt));
     vt_feed(&ref, s->le.text, s->le.cursor);
     unsigned r1, c1, r2, c2;
-    vt_cursor(&vt, &r1, &c1);
     vt_cursor(&ref, &r2, &c2);
+    vt_feed(&ref, s->le.text + s->le.cursor, s->le.len - s->le.cursor);
+    if (!vt_same_screen(&vt, &ref)) {
+        vt_text(&vt, got, sizeof(got));
+        vt_text(&ref, want, sizeof(want));
+        fprintf(stderr, "  screen \"%s\", want \"%s\" (width %u)\n", got, want, s->width);
+        return false;
+    }
+    vt_cursor(&vt, &r1, &c1);
     if (r1 != r2 || c1 != c2 || s->row != r1) {
         fprintf(stderr, "  cursor %u,%u (renderer says row %u), want %u,%u (width %u)\n", r1, c1,
                 s->row, r2, c2, s->width);
@@ -197,6 +200,25 @@ TEST(nothing_sent_without_a_change) {
     CHECK(sent > 0 && sent <= 4);               // one move, not the line
 }
 
+// The bytes the shell sent before it had a cursor: typing at the end sends the characters,
+// Backspace at the end "\b \b" per column; scripts and tests rely on them.
+TEST(end_of_line_bytes_as_before) {
+    session_t s;
+    start(&s, "sos> ", 80);
+    lineedit_t before = s.le;
+    CHECK(lineedit_insert(&s.le, "ls " KAN, 6));
+    sent = 0;
+    show(&s, &before);
+    CHECK(screen_ok(&s));
+    CHECK_EQ(sent, 6);                          // the characters only
+    before = s.le;
+    CHECK(lineedit_backspace(&s.le));           // the wide character: two columns
+    sent = 0;
+    show(&s, &before);
+    CHECK(screen_ok(&s));
+    CHECK_EQ(sent, 6);                          // "\b \b" twice
+}
+
 // A paste into the middle of a line, applied as one batch: one redraw of the tail.
 TEST(paste_mid_line_is_one_redraw) {
     session_t s;
@@ -269,6 +291,7 @@ int main(void) {
     RUN(prompt_as_wide_as_the_terminal);
     RUN(erase_and_draw_again);
     RUN(nothing_sent_without_a_change);
+    RUN(end_of_line_bytes_as_before);
     RUN(paste_mid_line_is_one_redraw);
     RUN(random_edits_match_the_terminal);
     printf("%d checks, %d failed\n", test_checks, test_failures);

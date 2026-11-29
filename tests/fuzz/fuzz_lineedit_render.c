@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // src/shell/lineedit.c's renderer under random edits (docs/design/line-editing.md §6): what it
-// sends goes to tests/vt_model.h, and after every edit the screen must show the prompt and the
-// line, with the cursor where the next character would go, and the row the renderer reports must
+// sends goes to tests/vt_model.h, and after every edit the screen must look like a fresh terminal
+// given the prompt and the line, with the cursor where the next character would go, and the row the renderer reports must
 // be the cursor's. Input: [width - 4][prompt length][operations as fuzz_lineedit's...]; every
 // 16th operation erases and draws the line again (shell_hide_input/show_input).
 
@@ -34,23 +34,21 @@ static void to_vt(void *ctx, lineedit_kind_t kind, const char *s, size_t n) {
 }
 
 static void check(const char *prompt, const lineedit_t *le, unsigned width, unsigned row) {
-    static char got[4096], want[4096];
     if (vt.broken)
         return;                                 // ran off the model (a cell too full): no verdict
-    vt_text(&vt, got, sizeof(got));
     size_t pl = strlen(prompt);
-    memcpy(want, prompt, pl);
-    memcpy(want + pl, le->text, le->len);
-    want[pl + le->len] = '\0';
-    if (strcmp(got, want) != 0)
-        abort();
     vt_init(&ref, width);
     vt_feed(&ref, prompt, pl);
     vt_feed(&ref, le->text, le->cursor);
     unsigned r1, c1, r2, c2;
-    vt_cursor(&vt, &r1, &c1);
     vt_cursor(&ref, &r2, &c2);
-    if (!ref.broken && (r1 != r2 || c1 != c2 || row != r1))
+    vt_feed(&ref, le->text + le->cursor, le->len - le->cursor);
+    if (ref.broken)
+        return;
+    if (!vt_same_screen(&vt, &ref))
+        abort();
+    vt_cursor(&vt, &r1, &c1);
+    if (r1 != r2 || c1 != c2 || row != r1)
         abort();
 }
 

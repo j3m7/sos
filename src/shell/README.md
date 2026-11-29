@@ -7,11 +7,24 @@ translation (`crlf`), and `admin` (true for the console only).
 
 ## `shell_core.c`: line editing and control (pure C, host tested)
 
-- **`shell_poll()`** reads whatever input is waiting and edits the line, handling backspace,
-  Up/Down, Ctrl-C and Ctrl-D. On Enter it calls `shell_execute()`. It never blocks.
-  The line takes UTF-8 (a Wi-Fi network named `Mjölnir`): a byte that can't start or continue
-  a character is dropped, Backspace removes a whole character (and as many columns as
-  `charwidth()` says it takes), and a character cut short at Enter is left out.
+- **`shell_poll()`** reads whatever input is waiting and edits the line, handling the editing
+  keys (below), Up/Down, Tab, Ctrl-C and Ctrl-D. On Enter it calls `shell_execute()`. It never
+  blocks. The line takes UTF-8 (a Wi-Fi network named `Mjölnir`): a character's bytes are
+  gathered in `pend` and go into the line once complete, a byte that can never be UTF-8 is
+  ignored, and a character cut short at Enter is left out.
+- **Line editing** (#355, docs/design/line-editing.md): the line is a `lineedit_t`
+  (`lineedit.c`: text, cursor, kill buffer). The editing keys of `man intro` work only with
+  cursor editing: a terminal (`shell_io_t.columns` not -1; an SSH session without a pty has
+  none) and not a secret prompt. Keys change the line; `edit_flush()`, once per
+  `shell_poll()` pass and before anything is printed below the line, renders the difference from
+  `shown` (what the screen holds) through the renderer, text via `write_out()` and control via
+  `shell_term_ctl()`. So a paste is one redraw, and typing or Backspace at the end of the line
+  sends the same bytes as before line editing. A changed width redraws the whole line. The
+  width: the io's `columns()` (SSH: pty-req and window-change), or for the console a single
+  query (`ESC 7`, `ESC[999;999H ESC[6n`, `ESC 8`) when a line nears 80 columns, its answer
+  counted only for `WIDTH_WAIT` passes; 80 otherwise. Enter and Ctrl-C move the cursor to the
+  end of the line first; `line` gets the entered text, NUL-terminated. The kill buffer is
+  wiped with the history and when Ctrl-C cancels a question.
 - **History:** each command run (trimmed; not a repeat of the one before) goes into the
   session's `history`, `SHELL_HISTORY_BYTES` of packed strings, oldest dropped first. Up and
   Down replace the line with older and newer entries through `shell_hide_input()` /
@@ -153,8 +166,10 @@ The console asks for the console password before it takes any command (issue #64
 arrows, Home/End, Insert/Delete, PgUp/PgDn (CSI, SS3 and vt220 `~` forms, modifiers ignored),
 and the terminal's answer to a cursor position query (`KEY_CURSOR_POS`). Other bytes come back
 as themselves. A control character inside a sequence abandons it, so a stray ESC can't swallow
-Enter or Ctrl-C. The line editor uses it too: Up and Down for the history; it ignores the
-other special keys.
+Enter or Ctrl-C. Alt+B/F and Ctrl+arrows give `KEY_WORD_LEFT/RIGHT`, Alt+D and Alt+Backspace
+(ESC DEL or ESC Ctrl-H) `KEY_WORD_DELETE/BACKSPACE`; other Alt keys are dropped. The line editor
+uses them (line editing, above); the full-screen editor and the pager ignore codes they don't
+know.
 
 ## `charwidth.c`: columns on the terminal (pure C, host tested)
 

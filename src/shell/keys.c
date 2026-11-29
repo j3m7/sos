@@ -73,6 +73,10 @@ int keys_feed(keys_t *k, unsigned char c) {
     }
     if (k->state == ST_NONE)
         return c;
+    if (k->state == ST_ESC && c == 0x08) {      // ESC Ctrl-H: Alt+Backspace on some terminals
+        k->state = ST_NONE;
+        return KEY_WORD_BACKSPACE;
+    }
     if (c < 0x20) {                             // control character: abandon the sequence
         k->state = ST_NONE;
         return c;
