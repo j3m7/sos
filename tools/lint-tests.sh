@@ -9,13 +9,21 @@
 #   tools/lint-tests.sh            check tests/ in the working tree (`just lint`, ctest)
 #   tools/lint-tests.sh <dir>      check <dir>/tests, a checkout of the repository
 #
-# Exits 0 when every test is run, 1 listing the ones that aren't.
+# Exits 0 when every test is run, 1 listing the ones that aren't, 2 when there are no tests/*.c
+# to check (a wrong directory must not pass).
 
 set -euo pipefail
+shopt -s nullglob
 cd "${1:-$(dirname "$0")/..}"
 
+files=(tests/*.c)
+if [[ ${#files[@]} -eq 0 ]]; then
+    echo "lint-tests: no tests/*.c under $(pwd)" >&2
+    exit 2
+fi
+
 status=0
-for f in tests/*.c; do
+for f in "${files[@]}"; do
     while IFS= read -r name; do
         if ! grep -qE "\bRUN\(${name}\)" "$f"; then
             line=$(grep -nE "^TEST\(${name}\)" "$f" | head -n1 | cut -d: -f1)
