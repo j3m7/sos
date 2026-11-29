@@ -251,6 +251,14 @@ run 3 "commit 0123456789ab, not found in this" "dev-1: a commit not fetched here
     -- "$tmp/notcommit.bin"
 run 3 "git fetch?" "dev-1: ... with the hint" "${d1[@]}" -- "$tmp/notcommit.bin"
 run 3 "names 2 commits" "dev-1: two commits named" "${d1[@]}" -- "$tmp/twoversions.bin"
+# The same commit more than once (the man install URL holds it too, -dirty or not): one commit.
+{ cat "$tmp/dev1.bin"; version "${new_c:0:12}-dirty"; printf '/%s/man/pages.bundle\0' "${new_c:0:12}"; } \
+    > "$tmp/samecommit.bin"
+run 0 "image built from ${new_c:0:12}" "dev-1: one commit named three times" "${d1[@]}" \
+    -- "$tmp/samecommit.bin"
+legacy "${new_c:0:12}" >> "$tmp/legacy.bin"
+run 0 "image built from ${new_c:0:12}" "dev-1: an older image naming its commit twice" "${d1[@]}" \
+    -- "$tmp/legacy.bin"
 run 0 "would flash" "another board: no minimum" SOS_FLASH_KEYS="$tmp/keys" SOS_FLASH_SERIAL=$board \
     -- "$tmp/old.bin"
 printf '# nothing\n' > "$tmp/min-empty"
