@@ -1953,6 +1953,7 @@ SYNOPSIS
     tar cf <archive> [-C <dir>] [-f] <path>...
     tar czf <archive> [-C <dir>] [-f] <path>...
     <command> | tar t|x [-C <dir>] [-f]
+    tar c|cz [-C <dir>] <path>... | <command>
 
 DESCRIPTION
     'tar tf' lists an archive; 'tar xf' extracts it into the working
@@ -2031,6 +2032,18 @@ PIPES
     ('fetch <url> - | tee pkg.tgz | tar x'): that file gets the whole
     stream. A 'head' later in such a line doesn't stop tar either: 'tar
     x' extracts everything, where on Unix it would be stopped.
+
+    'tar c' and 'tar cz' without f (or with 'f -') write the archive to
+    tar's output instead of a file, for a pipe or a '>':
+
+      sos> tar c logs | gzip > /backup/logs.tar.gz
+      sos> tar cz apps | sha256sum
+
+    The bytes are the ones 'tar cf' would write. There is no .part then,
+    and nothing on the card is replaced; '> <file>' writes in place (and
+    says '<file>: incomplete' if tar is stopped). An archive is never
+    written to the terminal ('tar: an archive is not written to the
+    terminal'), as GNU tar refuses to.
 
     Without a pipe, 'tar x' or 'tar t' with no f says 'no archive'. With a
     pipe it needs memory for the gzip decoder at the start, since it can't

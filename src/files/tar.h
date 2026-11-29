@@ -16,7 +16,8 @@
 extern const shell_cmd_t tar_commands[];
 void tar_help(shell_t *sh);
 
-// tar cf / czf, once tar.c has read the words: the archive `archive` made from the n `paths`
+// tar cf / czf, once tar.c has read the words: the archive `archive` (NULL: the command's
+// output, refused on the terminal; binary-pipes.md phase 4) made from the n `paths`
 // (relative to `dir`, or the working directory when NULL), gzipped if `gz`, replacing an
 // existing one only if `force`, each name printed as it is added if `verbose`. Runs as a job;
 // the strings are copied.

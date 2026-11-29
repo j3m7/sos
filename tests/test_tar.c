@@ -383,8 +383,20 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
     out[out_len] = '\0';
 }
 
-// Messages: on the terminal like output, never paced.
+// Messages: on the terminal like output, never paced; with `msgs_apart`, kept in `err` instead
+// (the output is then data, as when it goes down a pipe).
+static bool msgs_apart;
+static char err[4096];
+static size_t err_len;
+
 void shell_ewrite(shell_t *s, const char *buf, size_t len) {
+    if (msgs_apart) {
+        if (err_len + len >= sizeof(err))
+            len = sizeof(err) - 1 - err_len;
+        memcpy(err + err_len, buf, len);
+        err[err_len += len] = '\0';
+        return;
+    }
     bool keep = paced;
     paced = false;
     shell_write(s, buf, len);
@@ -413,9 +425,11 @@ bool shell_input_piped(const shell_t *s) {
     return in_piped;
 }
 
+static bool out_piped;
+
 bool shell_output_piped(const shell_t *s) {
     (void)s;
-    return false;
+    return out_piped;
 }
 
 int shell_read_in(shell_t *s, void *buf, size_t len) {
@@ -1337,7 +1351,8 @@ TEST(x_from_a_pipe_usage_and_memory) {
     CHECK_EQ(failed_calls, 1);
     CHECK_HAS("       <command> | tar t|x [-C <dir>] [-f]\n");
     run("tar c dir");
-    CHECK_HAS("usage: tar tf <archive>\n");
+    CHECK_HAS("tar: an archive is not written to the terminal; use > <file>, | <command> or "
+              "f <archive>\n");
     pipe_fixture("tar/ustar.tar", 0, false);
     heap_free_now = 100 * 1024;             // enough for a plain file archive, not the worst case
     run("tar x");
@@ -1348,9 +1363,90 @@ TEST(x_from_a_pipe_usage_and_memory) {
     check_released();
 }
 
+// --- to the output (docs/design/binary-pipes.md, phase 4) ---------------------------------------
+
+// tar c with no f (or f -) writes the same bytes tar cf would put in the file, paced by the
+// next command's room; its messages stay apart.
+TEST(c_to_the_output_is_the_archive) {
+    static const char *const forms[][2] = {
+        {"tar cf a.tar t", "tar c t"}, {"tar czf a.tar t", "tar czf - t"},
+    };
+    for (size_t k = 0; k < 2; k++) {
+        setup();
+        static tt_entry_t e[32];
+        c_tree(e);
+        run(forms[k][0]);
+        size_t len;
+        const uint8_t *a = card_data("/a.tar", &len);
+        uint8_t *want = malloc(len);
+        memcpy(want, a, len);
+        out_piped = msgs_apart = true;
+        err_len = 0;
+        write_space = 700;
+        run(forms[k][1]);
+        CHECK_EQ(out_len, len);
+        CHECK(out_len == len && !memcmp(out, want, len));
+        CHECK(strstr(err, "-: 6 files, 16 directories, ") != NULL);
+        CHECK(!card_has_part() && card_find("/-") < 0);
+        free(want);
+        out_piped = msgs_apart = false;
+        check_released();
+    }
+}
+
+// Back through a pipe: tar c | tar x makes the same tree.
+TEST(c_to_the_output_reads_back) {
+    setup();
+    static tt_entry_t e[32];
+    c_tree(e);
+    out_piped = msgs_apart = true;
+    err_len = 0;
+    run("tar cz t");
+    CHECK(out_len > 2 && (uint8_t)out[0] == 0x1f);
+    in_len = out_len;
+    memcpy(in_data, out, out_len);
+    in_pos = 0;
+    in_piped = true;
+    in_fails = in_gap = false;
+    out_piped = msgs_apart = false;
+    card_mk("/back", true, "", 0);
+    run("tar x -C /back");
+    CHECK_HAS("6 files, 16 directories, 0 skipped\n");
+    CHECK(same_tree("/t", "/back/t"));
+    in_piped = false;
+    check_released();
+}
+
+// Stopped (Ctrl-C) or with nothing to archive: said, and the line is told the archive is cut.
+TEST(c_to_the_output_stopped) {
+    setup();
+    static tt_entry_t e[32];
+    c_tree(e);
+    out_piped = msgs_apart = true;
+    err_len = 0;
+    failed_calls = 0;
+    write_space = 100;
+    tick = 20000;
+    cancel_after = 3;
+    run("tar c t");
+    CHECK(strstr(err, "stopped: Ctrl-C; the archive is incomplete\n") != NULL);
+    CHECK_EQ(failed_calls, 1);
+    cancel_after = 0;
+    err_len = 0;
+    failed_calls = 0;
+    run("tar c nothing-here");
+    CHECK(strstr(err, "nothing to archive") != NULL);
+    CHECK_EQ(failed_calls, 1);
+    out_piped = msgs_apart = false;
+    check_released();
+}
+
 TEST_MAIN(
     names();
     RUN(the_table_follows_the_rule);
+    RUN(c_to_the_output_is_the_archive);
+    RUN(c_to_the_output_reads_back);
+    RUN(c_to_the_output_stopped);
     RUN(x_and_t_from_a_pipe);
     RUN(x_from_a_pipe_keeps_the_safety_rules);
     RUN(x_from_a_failed_pipe_leaves_no_part);
