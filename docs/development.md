@@ -205,6 +205,36 @@ tools/board/lock.sh run --who NAME --pr N -- tools/flash.sh build/sos.elf   # fo
 
 The slot is only a record: it doesn't stop `tools/flash.sh` or a terminal from reaching the board.
 
+## Board smoke run
+
+`tools/board/smoke.py` checks a board in under a minute (about 45 s on dev-1). It's a scripted
+subset of the [feature review](feature-review.md), sections 3 to 16, for after a flash or before
+handing the board back:
+
+```sh
+tools/board/lock.sh take --who NAME --pr N --note "smoke"
+SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who NAME
+tools/board/lock.sh release --who NAME
+```
+
+- **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
+  `net`, `temp`, `power`, `time`, `time zone`, `tls roots`, `wifi`, two pings (one by name),
+  `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and Lua (`sos.hash`,
+  `sos.http`).
+- **In `/smoke`:** a file round trip: write and hash, `fetch`, gzip (the decompressed hash must
+  match), tar, and SFTP up and back (256 KB, hashed on both sides). `/smoke` is removed at the
+  end.
+- **On the console:** a login, the same commit as over SSH, more commands than SSH, and a
+  `wall` that the SSH session must receive. `logout` at the end, and closing the port locks the
+  console.
+
+It prints PASS or FAIL per step, then the image's commit, the glitch detector's reset count, any
+health WARN, and the total. It exits 0 when every step passes and 1 when one fails. It changes
+no settings, the clock, OTP or the flash, and refuses to start unless the slot is held under
+`--who`. The console password comes only from `SOS_CONSOLE_PASSWORD`; `--no-console` runs the
+SSH steps alone. `--list` shows the steps. `--host`, `--port` and `--board` are for another
+board.
+
 ## Glitch detector resets
 
 SOS arms the RP2350's glitch detector by software at boot, at the highest sensitivity, on every
