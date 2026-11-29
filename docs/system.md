@@ -23,7 +23,8 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   quietly every minute (not after `sd unmount`, until something mounts the card again), and
   once one is in they're written, with a line saying how many were dropped meanwhile.
   Encrypted or plain, whichever card is in. A failed write stops the files until the card is
-  mounted again. `log` shows the state; `log file <level>` sets what's written (default `info`).
+  mounted again (with the card still mounted: `sd unmount`, then `sd`); one that failed only
+  because memory was short is tried again every 5 s by itself. `log` shows the state; `log file <level>` sets what's written (default `info`).
 - **Rotation:** every 7 days at 00:00 UTC by default, each file becomes `<name>.1` (replacing
   the previous one) and a new one starts, so the card holds the current period and the one
   before. `log rotate` rotates now; `log rotate every <N>d` and `log rotate at <HH:MM>` change
