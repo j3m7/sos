@@ -37,9 +37,10 @@ DESCRIPTION
                     group. FAIL refuses making keys and encrypting
     The background checks:
         crypto-ssh  30 s after boot, then daily: the known answers too slow for
-                    boot, those of SSH: Ed25519 signing and verifying (and that
-                    a changed message is refused), X25519. FAIL refuses as
-                    crypto does
+                    boot, those of SSH and TLS: Ed25519 signing and verifying
+                    (and that a changed message is refused), X25519, RSA-2048
+                    and RSA-4096 certificate signatures (and that a changed
+                    signature is refused). FAIL refuses as crypto does
     and these read what SOS already keeps:
         glitch      every minute: WARN if the glitch detector's loop guard
                     left it off at this boot (see 'glitch')

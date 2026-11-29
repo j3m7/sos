@@ -386,8 +386,8 @@ run, and the boot tier took 159 ms of its 100 ms budget (`crypto` alone 150 ms, 
 the estimate). `clocks` and `flash` passed (`clk_sys 150.0 MHz; 5 clocks within 0.00%; lposc
 32 kHz`, 18 ms; `JEDEC ef 40 16 (Winbond, 4 MB)`).
 
-**`crypto` and `crypto-ssh`.** Thirteen known-answer tests (`selftest.c`), each a published
-vector:
+**`crypto` and `crypto-ssh`.** Seventeen known-answer tests (`selftest.c`), each a published
+vector or wolfSSL's own test data:
 
 | Test | Vector | Run by |
 |---|---|---|
@@ -398,6 +398,7 @@ vector:
 | Ed25519 public key from the secret (how a host key is made) | RFC 8032 §7.1 TEST 2 | `crypto` |
 | Ed25519 signature (deterministic, so a known answer), verify, and refuse the message with one bit flipped | RFC 8032 §7.1 TEST 2 | `crypto-ssh` |
 | X25519 shared secret, little-endian as wolfSSH calls it | RFC 7748 §6.1 | `crypto-ssh` |
+| RSA-2048 and RSA-4096 PKCS #1 v1.5 verify, as a TLS certificate check makes it (`wc_RsaPublicKeyDecode`, `wc_RsaSSL_VerifyInline`, the DigestInfo compared), and refuse the signature with one bit flipped (TLS only) | wolfSSL 5.9.4's self-signed `certs/ca-cert.der` and `certs/4096/client-cert.der`: key, signature, SHA-256 DigestInfo of the tbsCertificate | `crypto-ssh` |
 
 A failing test's phrase is the check's text, and an error from wolfCrypt reads differently from
 a wrong answer: `x25519 shared secret failed: error -173` against `x25519 gave a wrong shared
@@ -405,8 +406,13 @@ secret`. The vectors were checked against OpenSSL's command line (all but GCM) a
 own test suite (GCM). The host test also makes a fault in each test in turn (a flipped bit in
 what it computed, or a refusal test fed the unchanged input) and sees it caught by that test.
 Not covered: ChaCha20-Poly1305 and AES-CTR (SSH ciphers: a broken one breaks the session
-visibly), AES-SIV (NTS: the server's tag would fail), ML-KEM, ECDSA and RSA (the TLS or SSH
-peer checks those). wolfCrypt's Hash-DRBG runs its own health test when it is instantiated.
+visibly), AES-SIV (NTS: the server's tag would fail), ML-KEM, ECDSA, RSA-PSS and RSA-3072.
+RSA came in with #219, which moved RSA verify to SP's assembly: a verify that accepts what it
+shouldn't would let a forged certificate through unnoticed, and the refusal test catches that.
+RSA-PSS (TLS 1.3's CertificateVerify) uses the same RSA operation; RSA-3072 is the same SP code
+at another size. The RSA vectors aren't from a standard: they are two certificates from
+wolfSSL's own test data, checked with OpenSSL (`pkeyutl -verifyrecover` gives the same
+DigestInfo, `openssl verify` accepts both). wolfCrypt's Hash-DRBG runs its own health test when it is instantiated.
 X25519 has no refusal test: every input gives some secret, so only the comparison applies. The
 contexts take about 2 KB of heap (`HEAP_NET`) while a check runs; on a board with no heap to
 spare it FAILs with `no memory to run the tests`, the conservative choice for a check holding
@@ -425,7 +431,13 @@ firmware's options for every primitive tested (`tests/wolfcrypt_host/user_settin
 what still differs and why it can't matter: the RNG's seed source, the AES assembly, the
 non-crypto platform settings; it forces the 32-bit field code a 64-bit host would otherwise
 replace). With the old test code, that build fails exactly as the board did (error -173), and
-`test_selftest` checks that blinding is on and that the field code is the board's.
+`test_selftest` checked that blinding was on and that the field code was the board's.
+
+*Since #219* the firmware does X25519 and Ed25519 in wolfSSL's Thumb-2 assembly, which has no
+blinding (its ladder is constant time), and `config/user_settings.h` turns blinding off for
+every file (`NO_CURVE25519_BLINDING`), as it changes `curve25519_key`. The host's wolfCrypt does
+the same, and `test_selftest` now checks that blinding is off. The test still gives the key an
+RNG when blinding is on, so it works either way.
 
 *Boot subset and time.* The boot subset covers what making keys and sealing at boot rely on:
 the hashes and HMAC (the DRBG, HKDF, the password verifier), GCM with its refusal (sealing),

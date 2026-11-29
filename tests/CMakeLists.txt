@@ -426,15 +426,6 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${SOS_ROOT}/src)
     target_link_libraries(test_sha256hw_broken PRIVATE wolfcrypt_host)
     add_test(NAME sha256hw_broken COMMAND test_sha256hw_broken)
-
-    # src/core/selftest.c: the crypto known-answer tests of the `crypto` health check, run against
-    # the host's wolfCrypt, with a fault made in each test in turn to see it caught.
-    add_executable(test_selftest test_selftest.c ${SOS_ROOT}/src/core/selftest.c
-        ${SOS_ROOT}/src/core/heaptag.c)
-    target_compile_definitions(test_selftest PRIVATE SELFTEST_TEST)
-    target_include_directories(test_selftest PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_selftest PRIVATE wolfcrypt_host)
-    add_test(NAME selftest COMMAND test_selftest)
 else()
     message(WARNING "sdcrypt and keyprov tests skipped: they need wolfSSL (WOLFSSL_ROOT)")
 endif()
@@ -541,6 +532,17 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
     target_link_libraries(test_certchain PRIVATE wolfssl_host)
     add_test(NAME certchain COMMAND test_certchain)
+
+    # src/core/selftest.c: the crypto known-answer tests of the `crypto` and `crypto-ssh` health
+    # checks, run against wolfSSL with the firmware's own settings (RSA through SP math and
+    # asn.c's key decoding, as on the board), with a fault made in each test in turn to see it
+    # caught.
+    add_executable(test_selftest test_selftest.c ${SOS_ROOT}/src/core/selftest.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_compile_definitions(test_selftest PRIVATE SELFTEST_TEST)
+    target_include_directories(test_selftest PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_selftest PRIVATE wolfssl_host)
+    add_test(NAME selftest COMMAND test_selftest)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the

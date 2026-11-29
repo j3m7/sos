@@ -162,13 +162,26 @@ include(cmake/wolfssl_pico.cmake)
 include(cmake/wolfssh_pico.cmake)
 # AES: wolfSSL's Thumb-2 assembly, the inline-assembly version (thumb2-aes-asm_c.c; issue #59),
 # about 60% faster than the C code for encrypted SD cards, and its two 1 KB tables stay in flash
-# (the XIP cache holds them). Only aes.c and the assembly get WOLFSSL_ARMASM: globally it would
-# switch SHA-2, ChaCha, Curve25519 etc. to assembly too. WOLFSSL_ARMASM turns on
-# WOLFSSL_USE_ALIGN, which changes struct Aes, so config/user_settings.h defines that for every
-# file: with it on aes.c only, the first SSH login corrupted the heap.
+# (the XIP cache holds them). Only the files below get WOLFSSL_ARMASM: globally it would switch
+# SHA-2, SHA-3, ChaCha, Poly1305 and ML-KEM to assembly too, each with its own assembly file to
+# build and measure. WOLFSSL_ARMASM turns on WOLFSSL_USE_ALIGN, which changes struct Aes, so
+# config/user_settings.h defines that for every file: with it on aes.c only, the first SSH login
+# corrupted the heap.
+set(SOS_ARMASM_DEFS "WOLFSSL_ARMASM;WOLFSSL_ARMASM_THUMB2;WOLFSSL_ARMASM_INLINE;WOLFSSL_ARMASM_NO_HW_CRYPTO;WOLFSSL_ARMASM_NO_NEON")
 set(SOS_AES_ASM_SRC ${WOLFSSL_ROOT}/wolfcrypt/src/port/arm/thumb2-aes-asm_c.c)
 set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/aes.c ${SOS_AES_ASM_SRC} PROPERTIES
-    COMPILE_DEFINITIONS "WOLFSSL_ARMASM;WOLFSSL_ARMASM_THUMB2;WOLFSSL_ARMASM_INLINE;WOLFSSL_ARMASM_NO_HW_CRYPTO;WOLFSSL_ARMASM_NO_NEON")
+    COMPILE_DEFINITIONS "${SOS_ARMASM_DEFS}")
+# X25519 and Ed25519: the Thumb-2 field arithmetic (thumb2-curve25519_c.c; #219) in place of
+# fe_operations.c's C code: X25519 took 29 ms of a TLS handshake on the C code. Every file that
+# picks its field code by WOLFSSL_ARMASM gets it: curve25519.c and ge_operations.c call the
+# assembly, fe_operations.c then builds nothing (with the C code too, its fe_* would clash with
+# the assembly's), ed25519.c to match. Curve25519 blinding (C code only) is off for every file,
+# as it changes curve25519_key: see NO_CURVE25519_BLINDING in config/user_settings.h.
+set(SOS_CURVE25519_ASM_SRC ${WOLFSSL_ROOT}/wolfcrypt/src/port/arm/thumb2-curve25519_c.c)
+set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/curve25519.c
+    ${WOLFSSL_ROOT}/wolfcrypt/src/ed25519.c ${WOLFSSL_ROOT}/wolfcrypt/src/fe_operations.c
+    ${WOLFSSL_ROOT}/wolfcrypt/src/ge_operations.c ${SOS_CURVE25519_ASM_SRC} PROPERTIES
+    COMPILE_DEFINITIONS "${SOS_ARMASM_DEFS}")
 # SHA-256's constants in SRAM (FLASH_QUALIFIER in config/user_settings.h).
 set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/sha256.c
     PROPERTIES COMPILE_DEFINITIONS SOS_WOLFCRYPT_TABLES_IN_RAM)
@@ -446,7 +459,7 @@ endif()
 # wolfSSL's Thumb-2 AES (see above), linked last. Where its code lands in flash matters: listed
 # before the Lua sources, encrypted SD card reads ran 16% slower (841 vs 1000 KB/s), from code
 # competing for the same XIP cache lines. Re-measure with `sd test` after moving it.
-target_sources(sos PRIVATE ${SOS_AES_ASM_SRC})
+target_sources(sos PRIVATE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC})
 
 # Warnings for our own code only (third-party sources are compiled into this target too).
 # -Wstack-usage: any one function's frame over 1.5K, or unbounded (alloca), against an 8K core 0
@@ -714,7 +727,7 @@ if (SOS_STACK_PROTECTOR)
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/ringbuffer.c
-        ${WOLFSSL_SRC} ${SOS_AES_ASM_SRC}
+        ${WOLFSSL_SRC} ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC}
         ${WOLFSSH_SRC}
         ${LUA_SOURCES}
         ${ZLIB_SOURCES}

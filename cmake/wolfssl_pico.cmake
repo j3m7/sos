@@ -1,7 +1,8 @@
 # Copied into SOS from https://github.com/tjko/pico-sshd (cmake/wolfssl_pico.cmake) at commit
 # 697e33c65a3a36231e91b0d2d121611110978454; pico-sshd is GPL-3.0-or-later (see THIRD_PARTY.md).
 # SOS changes: SP assembly selection scoped to the wolfssl target
-#   (upstream used add_compile_definitions(), defining a global 'wolfssl' macro).
+#   (upstream used add_compile_definitions(), defining a global 'wolfssl' macro), and
+#   WOLFSSL_SP_ARM_CORTEX_M for sp_int.c's assembly.
 
 # wolfssl_pico.cmake
 #
@@ -36,7 +37,11 @@
         WOLFSSL_USER_SETTINGS
     )
     if (${PICO_PLATFORM} MATCHES "^rp2350(-arm-s)?$")
-        target_compile_definitions(wolfssl INTERFACE WOLFSSL_SP_ARM_CORTEX_M_ASM)
+        # WOLFSSL_SP_ARM_CORTEX_M_ASM picks sp_cortexm.c (the curves and RSA sizes SP has
+        # code for); WOLFSSL_SP_ARM_CORTEX_M gives the generic sp_int.c its inline assembly
+        # (umull/umlal) for everything else, as wolfSSL's configure does for Cortex-M.
+        target_compile_definitions(wolfssl INTERFACE WOLFSSL_SP_ARM_CORTEX_M_ASM
+            WOLFSSL_SP_ARM_CORTEX_M)
     elseif (${PICO_PLATFORM} STREQUAL "rp2350-riscv")
         target_compile_definitions(wolfssl INTERFACE WOLFSSL_SP_RISCV32)
     else()
