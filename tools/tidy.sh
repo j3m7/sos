@@ -15,6 +15,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+tools/build-dir.sh build build-tests
 
 command -v clang-tidy >/dev/null || { echo "tidy: clang-tidy isn't installed" >&2; exit 2; }
 

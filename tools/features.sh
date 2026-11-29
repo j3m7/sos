@@ -45,6 +45,7 @@ combos=(
 
 want=("$@")
 failed=0
+tools/build-dir.sh build-features
 
 # The cache check (decision 2): a directory configured with NET off, then on again, gets back
 # the features nobody turned off; a feature asked for explicitly makes NET off an error. Only
