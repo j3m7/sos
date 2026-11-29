@@ -63,7 +63,7 @@ const char *path_basename(const char *path) {
 
 // FatFs (ff.c create_name) splits on '/' and '\', recognises "." and ".." only exactly, strips
 // trailing spaces and dots from each name, and compares names case-insensitively. Its case
-// table only folds ASCII letters to ASCII, so no non-ASCII name can match "certs". It also takes
+// table only folds ASCII letters to ASCII, so no non-ASCII name can match "sys". It also takes
 // any control character (< 0x20) as the end of the path.
 // Is the component c[0..n) the name `want` (lower case) as FatFs would compare them: without
 // trailing spaces and dots, ASCII letters case-insensitively?
@@ -82,20 +82,18 @@ static bool name_is(const char *c, size_t n, const char *want) {
     return true;
 }
 
-// Is the resolved path `norm` protected? The first two components count: /certs and what's in
-// it; /var/log and what's in it; and /var itself (renaming or removing it would take /var/log
-// along), but not the rest of /var.
+// Is the resolved path `norm` protected? The first two components count: /sys and what's in it;
+// /var itself (renaming or removing it would take /var/conf along); /var/conf and what's in it.
+// The rest of /var isn't.
 static bool norm_is_protected(const char *norm) {
     const char *first = norm + 1;
     size_t first_len = strcspn(first, "/");
     const char *second = first[first_len] ? first + first_len + 1 : NULL;
     size_t second_len = second ? strcspn(second, "/") : 0;
-    if (name_is(first, first_len, PATH_PROTECTED_DIR))
+    if (name_is(first, first_len, PATH_SYS_DIR))
         return true;
-    if (name_is(first, first_len, PATH_LOG_PARENT))
-        return !second || !second_len || name_is(second, second_len, PATH_LOG_DIR);
-    if (name_is(first, first_len, PATH_MAIL_PARENT))
-        return !second || !second_len || name_is(second, second_len, PATH_MAIL_ACCOUNTS);
+    if (name_is(first, first_len, PATH_VAR_DIR))
+        return !second || !second_len || name_is(second, second_len, PATH_CONF_DIR);
     return false;
 }
 
@@ -104,14 +102,14 @@ bool path_is_protected(const char *path) {
     for (size_t i = 0; i < len; i++) {
         char c = path[i];
         if (c == ':')
-            return true;                        // drive prefix ("0:/certs"); invalid in names
-        // FatFs ends the path at any control character ("/certs\x01" is "/certs" to it), so
+            return true;                        // drive prefix ("0:/sys"); invalid in names
+        // FatFs ends the path at any control character ("/sys\x01" is "/sys" to it), so
         // what follows wouldn't be what gets checked here: refuse.
         if ((unsigned char)c < 0x20 || c == 0x7f)
             return true;
     }
     // ".." as FatFs follows it on a FAT32 card (to the parent) and on an exFAT one (it stays:
-    // "/var/log/../x" is /var/log/x there). A caller that resolved the path first has no ".."
+    // "/var/conf/../x" is /var/conf/x there). A caller that resolved the path first has no ".."
     // left; one that didn't is still checked against what FatFs will do (#299).
     for (int up = 0; up < 2; up++) {
         // norm zeroed: what's read always ends in a NUL, whatever resolve() leaves.

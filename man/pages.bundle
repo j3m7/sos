@@ -249,7 +249,7 @@ DESCRIPTION
 
     The console prints messages as they happen (at the 'console' level, see
     'log'); 'history' decides what is kept for dmesg, and every message kept
-    is also written to the log files on the card, /var/log/<facility>.log
+    is also written to the log files on the card, /sys/log/<facility>.log
     (see 'log'). Messages are not printed
     while the console is locked or runs a full-screen program; they wait and
     appear afterwards, and are in dmesg meanwhile. Only printable ASCII is
@@ -276,7 +276,7 @@ DESCRIPTION
     > /x.txt' gives it one empty line). The command's own messages (its
     usage, its errors) go into the file too; only an unknown command is said
     on the screen, and then no file is made. Only the console may write
-    under /certs, /var/log and /mail/_accts.
+    under /sys and /var/conf.
 
 SEE ALSO
     cat, edit, tee
@@ -331,8 +331,8 @@ NOTES
     the editor is kept with its unsaved changes until you 'attach' to it (see
     attach); if the console locks itself, they are lost. Log messages aren't
     printed on the console while the editor runs there: the status bar counts
-    them and they appear when you quit. /certs can be opened from SSH but
-    only saved from the console.
+    them and they appear when you quit. Files under /sys and /var/conf can be
+    opened from SSH but only saved from the console.
 
 SEE ALSO
     more, cat, echo
@@ -403,8 +403,8 @@ DESCRIPTION
     URLs must start with https:// or http:// and the path must already be
     percent-encoded. An https server's certificate must chain to one of the 2
     built-in roots (ISRG Root X1, which covers Let's Encrypt sites, and
-    SSL.com's ECC root) or to one in the approved /certs/roots.pem. Many
-    download hosts chain to other roots: the request then fails at the
+    SSL.com's ECC root) or to one in the approved /var/conf/tls/roots.pem.
+    Many download hosts chain to other roots: the request then fails at the
     handshake, and fetch names the issuer it couldn't verify. 'tls roots add
     <host>' on the console finds that root and adds it ('man tls').
 
@@ -429,12 +429,12 @@ TO A PIPE
     leaves a partial one (the shell says '<file>: incomplete'). For a
     file, 'fetch <url> <file>' keeps the .part and the -f rule.
 
-    Writes follow the same rules as 'cp': /certs, /var/log and
-    /mail/_accts only from the console, the file is synced about once a
-    second, and the card can't be unmounted meanwhile. One fetch runs at a
-    time across all shells: another is refused with 'busy: fetch is running
-    in another shell'. It counts as one of the two HTTP requests that can run
-    at once ('man http'), https or plain.
+    Writes follow the same rules as 'cp': /sys and /var/conf only from the
+    console, the file is synced about once a second, and the card can't be
+    unmounted meanwhile. One fetch runs at a time across all shells: another
+    is refused with 'busy: fetch is running in another shell'. It counts as
+    one of the two HTTP requests that can run at once ('man http'), https or
+    plain.
 
 SEE ALSO
     http, tls, cp
@@ -786,10 +786,11 @@ DESCRIPTION
                     zero (the text gives the count)
         hostkey     the stored SSH host key is still the one sshd serves (its
                     fingerprint in the text); FAIL if the record changed
-        card        /var/log and /certs on the mounted card, and the approved
-                    TLS roots against /certs/roots.pem (see 'tls'): WARN if it
-                    changed since approval. SKIP while anything else has the
-                    card: unmounted by hand, sd check, a format, open files
+        card        /sys/log and /var/conf/tls on the mounted card, and the
+                    approved TLS roots against /var/conf/tls/roots.pem (see
+                    'tls'): WARN if it changed since approval. SKIP while
+                    anything else has the card: unmounted by hand, sd check,
+                    a format, open files
     The slow checks run only on 'health full' or 'health run <name>':
         ram         a march test (March C-, six data patterns) over free heap,
                     taken a 4 KB block at a time while about 96 KB stays
@@ -885,8 +886,8 @@ DESCRIPTION
 
     URLs must start with https:// and the path must already be
     percent-encoded (no spaces). The server's certificate must chain to a
-    built-in root or one in the approved /certs/roots.pem; redirects aren't
-    followed. What the server sends is filtered before it reaches the
+    built-in root or one in the approved /var/conf/tls/roots.pem; redirects
+    aren't followed. What the server sends is filtered before it reaches the
     terminal: control characters show as '.', including the C1 range, bidi
     controls, zero-width and other invisible characters; other UTF-8 text
     shows as itself.
@@ -1090,7 +1091,7 @@ DESCRIPTION
     written; and the rotation: how often and when, the last and the next.
 
     Every message the history keeps is also written to the card, one file per
-    facility: /var/log/kern.log, auth.log, daemon.log, user.log, and syslog
+    facility: /sys/log/kern.log, auth.log, daemon.log, user.log, and syslog
     for messages without a facility. Lines read
 
         2026-11-26T14:03:12.345Z notice console: logged in
@@ -1110,13 +1111,13 @@ DESCRIPTION
     holds the current period and the one before. 'log rotate' rotates now;
     'log rotate every <N>d' (1 to 365) and 'log rotate at <HH:MM>' change
     when, saved in the configuration. The time of the last rotation is kept
-    on the card (/var/log/.rotated), so a reboot keeps the count and a
+    on the card (/sys/log/.rotated), so a reboot keeps the count and a
     rotation missed while the board was off happens at the first chance;
     without the clock set nothing rotates.
 
-    Like /certs, /var/log can be read from anywhere (SSH, SFTP, Lua) but
-    changed only on the console, so a session that gets in can't erase its
-    traces; /var itself is protected too.
+    Like all of /sys, /sys/log can be read from anywhere (SSH, SFTP, Lua)
+    but changed with file commands only on the console, so a session that
+    gets in can't erase its traces.
 
 SEE ALSO
     dmesg, logger, sd
@@ -1220,16 +1221,16 @@ DESCRIPTION
     goes to the log, a line at a time (dmesg; at most 10 lines a second, the
     rest counted as dropped), and its end is logged. 'lua ps' shows the
     running script, 'lua stop' stops it wherever it runs. If the card has
-    /autorun.lua it starts in the background a few seconds after boot, except
-    after a crash or watchdog reset (then start it by hand). Use 'lua ./ps' to
-    run a file called ps.
+    /var/lua/autorun.lua it starts in the background a few seconds after boot,
+    except after a crash or watchdog reset (then start it by hand). Use
+    'lua ./ps' to run a file called ps.
 
     After a '|', a script reads what the command before writes with
     sos.stdin.read([n]) (up to n bytes, 4096 at most, as soon as there
     are any; nil at the end) or sos.stdin.lines() (each line without its
     newline):
 
-      sos> cat /var/log/daemon.log | lua count.lua
+      sos> cat /sys/log/daemon.log | lua count.lua
 
     where count.lua holds
 
@@ -1246,9 +1247,10 @@ DESCRIPTION
     alone), -b, ps and stop are refused before they do anything.
 
     Scripts have the base, string, table, math, utf8 and coroutine libraries,
-    'require' (modules from /lib and the working directory, Lua source only),
-    and the 'sos' library: sos.read/write/append/list/remove/mkdir,
-    rename/copy/stat/exists and sos.sd.info for files; sos.time, sos.uptime,
+    'require' (modules from /var/lua/lib and the working directory, Lua
+    source only), and the 'sos' library:
+    sos.read/write/append/list/remove/mkdir, rename/copy/stat/exists and
+    sos.sd.info for files; sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'time zone'), sos.clock,
     sos.clock_sync, sos.who, sos.ssh.status, sos.tls.roots, sos.wall,
@@ -1326,10 +1328,10 @@ DESCRIPTION
     downloaded stays on the card.
 
 WHERE ACCOUNTS ARE KEPT
-    Each account is a file, /mail/_accts/<name>, on the SD card. Only the
-    console may change /mail/_accts (and /mail itself): over SSH and SFTP
-    they can be read but not written, so a session that gets in can't point
-    an account at another server.
+    Each account is a file, /var/conf/mail/<name>, on the SD card. Only the
+    console may change /var/conf (and /var itself): over SSH and SFTP they
+    can be read but not written, so a session that gets in can't point an
+    account at another server. The mail itself will be kept in /var/mail.
 
     The password in the file is sealed (AES-256-GCM) with a key that comes
     from this board's root secret and its configuration's owner secret, and
@@ -1361,6 +1363,7 @@ SYNOPSIS
     man
     man <topic>
     man install
+    man install --from <file>           (console only)
 
 DESCRIPTION
     'man' lists the pages on the card with a line on each; 'man <topic>' shows
@@ -1373,16 +1376,26 @@ DESCRIPTION
     ('man wifi | more' pages the text as any command's output.) 'man' alone
     and 'man install' are not affected.
 
-    The pages live on the SD card as /man/<topic>.txt; the firmware holds
+    The pages live on the SD card as /sys/man/<topic>.txt; the firmware holds
     none. When there are none, 'man' offers to download them. 'man install'
     downloads them from the SOS repository on GitHub over HTTPS (the board
     needs the network): one file, man/pages.bundle, from the commit this
     firmware was built from so the pages match it, or from main
     if that commit's pages aren't on GitHub. Each page is written to
-    /man/<topic>.~new and renamed into place when complete, so a download
-    that fails midway leaves the earlier pages whole. The other way is
-    tools/man-install.sh <host> on the development machine, which copies the
-    pages over SFTP.
+    /sys/man/<topic>.~new and renamed into place when complete, so a
+    download that fails midway leaves the earlier pages whole. It works from
+    any shell, SSH included: /sys is otherwise changed only on the console,
+    but the source is fixed in the firmware, so the caller can't choose what
+    is written.
+
+    'man install --from <file>' installs a pages bundle that is already on
+    the card, such as /var/inbox/man.bundle, into /sys/man, and removes the
+    file when done. Console only: it names the source of the pages. The
+    way to get the bundle there is tools/man-install.sh <host> on the
+    development machine, which copies man/pages.bundle over SFTP to
+    /var/inbox/man.bundle; then, on the console:
+
+        man install --from /var/inbox/man.bundle
 
 SEE ALSO
     help, more, intro
@@ -1418,8 +1431,9 @@ SYNOPSIS
     mkdir <dir>
 
 DESCRIPTION
-    Creates the directory. Only the console may create /certs, which holds the
-    extra TLS root certificates ('tls roots').
+    Creates the directory. Only the console may create anything under /sys
+    (system data: logs, manual pages, zones) or under /var/conf (settings:
+    the extra TLS root certificates, mail accounts), or /var itself.
 
 SEE ALSO
     rm, ls, tls
@@ -1542,7 +1556,7 @@ SYNOPSIS
 DESCRIPTION
     Moves or renames. Moving to a directory keeps the name. A file a running
     command has open can't be moved. Only the console may move anything into
-    or out of /certs.
+    or out of /sys or /var/conf, or move /var itself.
 
 SEE ALSO
     cp, rm, ls
@@ -1683,8 +1697,8 @@ DESCRIPTION
     Restarts the board at once. The configuration is in flash and the clock
     comes back from the RTC, so nothing is lost but SSH sessions, running jobs
     and the chat. A reboot doesn't count as a watchdog or fault reset in
-    'uptime'. After a crash or watchdog reset, '/autorun.lua' is skipped until
-    the next normal boot, which a reboot is.
+    'uptime'. After a crash or watchdog reset, '/var/lua/autorun.lua' is
+    skipped until the next normal boot, which a reboot is.
 
 SEE ALSO
     uptime, lua
@@ -1698,7 +1712,7 @@ SYNOPSIS
 DESCRIPTION
     Deletes the file, or the directory if it is empty. A file a running
     command has open can't be deleted. Only the console may delete anything
-    under /certs.
+    under /sys or /var/conf, or /var itself.
 
 SEE ALSO
     mkdir, mv, ls
@@ -1835,7 +1849,7 @@ DESCRIPTION
 
     'sd test [<KB> [keep]]' is a write and read benchmark: 4 to 65536 KB,
     default 256; everything else waits until it finishes. 'keep' leaves
-    /sos-test.txt on the card.
+    /sys/tmp/sd-test on the card.
 
     'sd format' erases the whole card (all partitions) and formats it with
     one partition, exFAT by default, after you type 'yes'. The card is
@@ -2143,8 +2157,7 @@ SAFETY
       name twice: the later one wins, as on Unix
     - links (FAT has none), devices and FIFOs are skipped, never written
       as files, never followed
-    - protected paths (/certs, /var/log, /mail/_accts) only from the
-      console, as for cp
+    - protected paths (/sys, /var/conf) only from the console, as for cp
     - the archive itself is never written over
     The names in long-name and pax records follow the same rules.
 
@@ -2249,7 +2262,7 @@ DESCRIPTION
     pages it as well. The file is replaced; with -a the output is appended
     to it. The path is relative to the working directory, as for the file
     commands, and the same paths are protected as for 'echo': only the
-    console may write under /certs, /var/log and /mail/_accts.
+    console may write under /sys and /var/conf.
 
     The file is written as the output comes, and a command stopped with Ctrl-C
     leaves what it had written, as on Unix. Stages before tee decide what it
@@ -2327,6 +2340,7 @@ SYNOPSIS
     time zone [<name> | utc]            (change: console only)
     time zone list [<prefix>]
     time zone install
+    time zone install --from <file>     (console only)
 
 DESCRIPTION
     All times are UTC: the clock, the RTC, file times, logs. A time zone only
@@ -2387,8 +2401,8 @@ DESCRIPTION
 TIME ZONES
     'time zone <name>' sets the zone 'time' shows local time in, by its IANA
     name (Europe/Madrid, America/New_York; case doesn't matter, and a space
-    may stand for '_'). The name is looked up in /tz/zones.bundle on the
-    card, and the name and the zone's rule (a POSIX TZ string such as
+    may stand for '_'). The name is looked up in /sys/tz/zones.bundle on
+    the card, and the name and the zone's rule (a POSIX TZ string such as
     CET-1CEST,M3.5.0,M10.5.0/3) are saved, so local time shows with the card
     out too. A name that isn't found gets the closest ones, and on the
     console Tab completes the names from the card ('time zone Europe/Ma'
@@ -2405,12 +2419,21 @@ TIME ZONES
     pages them.
 
     'time zone install' downloads tz/zones.bundle from the main branch of
-    the SOS repository on GitHub into /tz (the board needs the network),
+    the SOS repository on GitHub into /sys/tz (the board needs the network),
     checks every line of it, and says whether the saved zone's rule changed.
-    It works from any shell, SSH included, on purpose: the card can be
-    written over SFTP anyway, and only 'time zone <name>' on the console
-    changes the setting. From a computer, tools/tz-install.sh <host> copies
-    it over SFTP. The bundle is built from IANA's signed tzdata releases.
+    It works from any shell, SSH included, on purpose: the source is a fixed
+    URL in the firmware, so the caller can't choose what is written, and
+    only 'time zone <name>' on the console changes the setting. The bundle
+    is built from IANA's signed tzdata releases.
+
+    'time zone install --from <file>' (console only: it names the source of
+    the bundle) installs a bundle that is already on the card, such as
+    /var/inbox/zones.bundle: it is checked as a download is, put in
+    /sys/tz/zones.bundle, and the file is removed. From a computer,
+    tools/tz-install.sh <host> copies the bundle over SFTP to
+    /var/inbox/zones.bundle; then, on the console:
+
+        time zone install --from /var/inbox/zones.bundle
 
     Only what is shown changes. Log files, file times (ls, SFTP), chat and
     wall stamps and log rotation stay UTC and say so.
@@ -2431,9 +2454,9 @@ DESCRIPTION
     TLS (used by NTS and the HTTPS client) trusts the built-in roots (SSL.com
     Root Certification Authority ECC, for Cloudflare's time server; ISRG Root
     X1, Let's Encrypt) and, optionally, extra ones from the card in
-    /certs/roots.pem: a PEM bundle (text between the certificates is fine) or
-    DER certificates, up to 64 KB and 32 certificates. The file is used only
-    while it is exactly the file approved on the console.
+    /var/conf/tls/roots.pem: a PEM bundle (text between the certificates is
+    fine) or DER certificates, up to 64 KB and 32 certificates. The file is
+    used only while it is exactly the file approved on the console.
 
     When a site fails with "no trusted root", 'tls roots add <host>' finds the
     root it chains to and adds it:
@@ -2452,8 +2475,9 @@ DESCRIPTION
          board proves that this is the root <host> uses, not that you should
          trust it. On a computer, tools/root-lookup.sh <first 8 hex digits>
          looks it up in that computer's trusted roots.
-      5. After 'yes' it adds the root to /certs/roots.pem (made if missing)
-         and approves the new file, as 'tls roots approve' would.
+      5. After 'yes' it adds the root to /var/conf/tls/roots.pem (the file
+         and its directories are made if missing) and approves the new file,
+         as 'tls roots approve' would.
 
     Some servers' certificates name no URL for their issuer (github.com, for
     one): the command then stops and names the issuer; find that root's
@@ -2463,29 +2487,31 @@ DESCRIPTION
     newer root and the command that adds it instead. A <root-url> may name a
     root that issues a lower certificate the server sent, e.g.
       tls roots add imap.gmail.com:993 http://i.pki.goog/r4.crt
-    The clock must be set ('time sync'), and the existing /certs/roots.pem
-    must be approved: a file that isn't, or has changed since, is refused
-    until 'tls roots approve' has shown it to you or it is removed. Nothing
-    is written before 'yes'; Ctrl-C stops it at any point.
+    The clock must be set ('time sync'), and the existing
+    /var/conf/tls/roots.pem must be approved: a file that isn't, or has
+    changed since, is refused until 'tls roots approve' has shown it to you
+    or it is removed. Nothing is written before 'yes'; Ctrl-C stops it at
+    any point.
 
     A bundle made elsewhere can be used too:
 
       1. Upload it with SFTP: 'mkdir incoming' (once; a new card has no
          /incoming), then 'put roots.pem incoming/roots.pem'. Or download it
-         with 'fetch' on the console, straight to /certs/roots.pem.
-      2. On the console: 'mkdir /certs' (once), then
-         'mv /incoming/roots.pem /certs/roots.pem'.
+         with 'fetch' on the console, straight to /var/conf/tls/roots.pem.
+      2. On the console: 'mkdir /var', 'mkdir /var/conf' and
+         'mkdir /var/conf/tls' (once, those that are missing), then
+         'mv /incoming/roots.pem /var/conf/tls/roots.pem'.
       3. On the console: 'tls roots approve'. It lists each certificate
          (common name, key type, whether it is a CA, expiry, SHA-256
          fingerprint), checks TLS can use it, and after 'yes' trusts exactly
          that file; its SHA-256 is saved with the configuration.
 
-    Only the console can change anything under /certs, under any spelling.
-    A changed file isn't used until approved again: TLS then logs a warning
-    once and uses the built-in roots alone, as it does when the file or the
-    card is missing. A private key, or any PEM block other than a certificate,
-    makes the file invalid. 'tls roots' shows the built-in roots and the
-    file's state; 'tls roots forget' stops trusting it.
+    Only the console can change anything under /var/conf, under any
+    spelling. A changed file isn't used until approved again: TLS then logs
+    a warning once and uses the built-in roots alone, as it does when the
+    file or the card is missing. A private key, or any PEM block other than
+    a certificate, makes the file invalid. 'tls roots' shows the built-in
+    roots and the file's state; 'tls roots forget' stops trusting it.
 
     While the clock isn't set, certificate dates can't be checked: the first
     key exchange accepts certificates whatever their dates (signatures and the
@@ -2707,7 +2733,7 @@ SYNOPSIS
 
 DESCRIPTION
     Prints the file decompressed, as 'cat' prints a file, and leaves it as
-    it is: 'zcat /var/log/old.log.gz | grep error'. Any name is accepted.
+    it is: 'zcat /review/old.log.gz | grep error'. Any name is accepted.
     The decoding is gunzip's: joined gzip files print one after the other,
     and a corrupt file prints what came before the damage, then the error.
     Zero bytes after the end are skipped without a note, so that the output

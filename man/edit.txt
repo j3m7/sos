@@ -48,8 +48,8 @@ NOTES
     the editor is kept with its unsaved changes until you 'attach' to it (see
     attach); if the console locks itself, they are lost. Log messages aren't
     printed on the console while the editor runs there: the status bar counts
-    them and they appear when you quit. /certs can be opened from SSH but
-    only saved from the console.
+    them and they appear when you quit. Files under /sys and /var/conf can be
+    opened from SSH but only saved from the console.
 
 SEE ALSO
     more, cat, echo

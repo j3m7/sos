@@ -122,10 +122,15 @@ its own working directory (`shell_t.cwd`).
   can't be formatted or unmounted.
 - **`files_write_allowed(sh, path)`:** every change to the card passes this one check: the
   file commands, SFTP (`ssh/sftp_fs.c`) and Lua's `sos.write` etc. Everything is allowed except
-  changes under `/certs` (TLS roots) and `/var/log` (the log files, #104), and to `/var`
-  itself (renaming it would take `/var/log` along), which need the console
-  (`sh->io->admin`). SFTP and Lua pass no shell (`NULL`), so they're refused there. The log
-  writer itself writes through FatFs directly.
+  changes under `/sys` (system data: the log files, the manual pages, the time zone bundle) and
+  `/var/conf` (settings: TLS roots, mail accounts), and to `/var` itself (renaming it would
+  take `/var/conf` along), which need the console (`sh->io->admin`). SFTP and Lua pass no shell
+  (`NULL`), so they're refused there. The log writer, `man install` and `time zone install`
+  write `/sys` through FatFs directly, from any shell, since their sources are fixed
+  (docs/design/fs-layout.md §3.1). The card paths are in `core/cardpaths.h`.
+- **`files_make_dirs(path, self)`** makes each missing directory on the way to `path` (and
+  `path` itself when `self`), as the installs and `tls roots add` need on a card that lacks
+  `/sys` or `/var`.
 
 ## `sums.c`: `sha1sum`, `sha256sum`, `sha512sum`
 
@@ -290,10 +295,12 @@ includes, no SOS warnings).
 
 - **`path_resolve()`** turns a path typed in a shell into an absolute one, with `.` and `..`
   resolved against the working directory.
-- **`path_is_protected()`** decides whether a path is protected (`/certs` and what's in it,
-  `/var/log` and what's in it, `/var` itself) the way FatFs would read it. `\` separates like `/`, names match case-insensitively (ASCII only, as FatFs folds
-  them), and trailing spaces and dots are ignored. So `/CERTS.`, `\certs\x` and
-  `/docs/../certs/x` are all protected.
+- **`path_is_protected()`** decides whether a path is protected (`/sys` and what's in it,
+  `/var` itself, `/var/conf` and what's in it) the way FatFs would read it. `\` separates like
+  `/`, names match case-insensitively (ASCII only, as FatFs folds them), and trailing spaces and
+  dots are ignored. So `/SYS.`, `\var\conf\x` and `/docs/../sys/x` are all protected. Each
+  protected name is a valid 8.3 name, so FatFs gives it no short alias that would get past the
+  check.
 - **Fails closed:** a path too long to check, or one with a drive prefix (`:`), counts as
   protected.
 - **`path_name_check()`** checks one name that came from outside (the name a download's URL
@@ -424,10 +431,10 @@ result.
 
 - **`card`** (`card_check_step()`, background, every 6 hours; `core/statecheck.c` judges): it
   yields to whatever owns the card (`sdcard_health_state()`'s `busy`, or files held while
-  mounted) and never mounts one. On a mounted card it looks at `/var/log` and `/certs`, and when
-  roots were approved (`certs_hash` in the settings) hashes `/certs/roots.pem` 2 KB a step with
-  wolfCrypt against that hash, holding the files layer (`files_hold()`) in between so a format or
-  unmount waits. A card that changed between steps (its mount `generation`) ends it as a SKIP.
+  mounted) and never mounts one. On a mounted card it looks at `/sys/log` and `/var/conf/tls`,
+  and when roots were approved (`certs_hash` in the settings) hashes `/var/conf/tls/roots.pem`
+  2 KB a step with wolfCrypt against that hash, holding the files layer (`files_hold()`) in
+  between so a format or unmount waits. A card that changed between steps (its mount `generation`) ends it as a SKIP.
 - **`sd-bus`** (`sdbus_check_step()`, background, every 10 minutes; `core/countcheck.c`
   judges): the counters `sdcard.c` and `sdstat.c` keep in RAM since the last initialization
   (failed reads and writes, retries, timeouts, the clock). Nothing is sent to the card.

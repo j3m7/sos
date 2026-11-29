@@ -11,7 +11,7 @@ DESCRIPTION
     pages it as well. The file is replaced; with -a the output is appended
     to it. The path is relative to the working directory, as for the file
     commands, and the same paths are protected as for 'echo': only the
-    console may write under /certs, /var/log and /mail/_accts.
+    console may write under /sys and /var/conf.
 
     The file is written as the output comes, and a command stopped with Ctrl-C
     leaves what it had written, as on Unix. Stages before tee decide what it

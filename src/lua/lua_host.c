@@ -18,6 +18,7 @@
 #include "pico/stdlib.h"
 
 #include "ff.h"
+#include "core/cardpaths.h"
 #include "lua.h"
 
 #include "chat/chat.h"
@@ -116,8 +117,8 @@ static bool req_path(char *out) {
 
 static bool req_may_write(const char *path) {
     // Scripts get SFTP's rights even when started on the console: the file may have come over
-    // SFTP, and the console's extra rights (/certs) are for what the person there types, not for
-    // code they run.
+    // SFTP, and the console's extra rights (/sys, /var/conf) are for what the person there
+    // types, not for code they run.
     if (!script_alive() || !files_write_allowed(NULL, path))
         return req_error("not allowed to change this path");
     return true;
@@ -282,8 +283,8 @@ static void serve_stat(void) {
 static FRESULT do_unlink(const TCHAR *p) { return f_unlink(p); }
 
 // sos.reboot([why]). Refused in the first LUA_REBOOT_MIN_S after boot: a normal restart runs
-// /autorun.lua again (only a crash or watchdog reset skips it), so a script that reboots at once
-// would otherwise loop. A script whose shell has gone changes nothing more, this included.
+// /var/lua/autorun.lua again (only a crash or watchdog reset skips it), so a script that
+// reboots at once would otherwise loop. A script whose shell has gone changes nothing more, this included.
 static void serve_reboot(void) {
     uint64_t up_s = time_us_64() / 1000000;
     if (!script_alive()) {
@@ -680,8 +681,8 @@ static void finish(void) {
 
 // --- background scripts --------------------------------------------------------------------------
 //
-// `lua -b <file>`, or /autorun.lua at boot: no shell, so the output goes to the log, a line at a
-// time (INFO, so it's in `dmesg` but not on the console), and the end is logged too.
+// `lua -b <file>`, or /var/lua/autorun.lua at boot: no shell, so the output goes to the log, a
+// line at a time (INFO, so it's in `dmesg` but not on the console), and the end is logged too.
 
 // Lines reach the log through script_log(), so they share sos.log's rate limit.
 
@@ -1066,11 +1067,11 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
 
 // --- autorun -------------------------------------------------------------------------------------
 //
-// A few seconds after boot, /autorun.lua (if the card has one) starts as a background script. Not
-// after a crash or watchdog reset, though, so a script that brings the device down can't do it
+// A few seconds after boot, /var/lua/autorun.lua (if the card has one) starts as a background
+// script. Not after a crash or watchdog reset, though, so a script that brings the device down can't do it
 // again at every boot: then it's skipped (and logged), and the next normal boot runs it again.
 
-#define AUTORUN_PATH "/autorun.lua"
+#define AUTORUN_PATH CARD_AUTORUN
 #define AUTORUN_DELAY_US 3000000
 
 static bool autorun_done;

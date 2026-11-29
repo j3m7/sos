@@ -467,7 +467,7 @@ as `crash` does. Every write before N is on the card; N and the later writes are
 Nothing is logged before the reset, since the log files are on that card. Unwritten log
 lines are lost, as in a power cut. The next boot says
 `last reset: test reset: 'sd fault reboot' fired before card write N` (in `uptime` and the
-log). As after a crash, `/autorun.lua` isn't started on that boot. Nothing stays armed across
+log). As after a crash, `/var/lua/autorun.lua` isn't started on that boot. Nothing stays armed across
 the reset.
 
 What a real power cut can do and this can't: lose the write the card was still programming,
@@ -542,7 +542,7 @@ dmesg -f daemon
 
 The profile is logged at debug level (facility daemon), which the history doesn't keep by
 default; `log console debug` prints it as it happens instead, and `log file debug` writes it to
-`/var/log/daemon.log`. Three lines per handshake:
+`/sys/log/daemon.log`. Three lines per handshake:
 
 ```
 tls prof letsencrypt.org done: steps ms/B 1/0 0/0 40/4310y 80/0y 41/0 3/0; longest #4 state 1->1; 2 yields; wolf heap peak 41230, net tag peak 52114
@@ -698,7 +698,7 @@ Fix the warnings, as you would after a local update.
 `tests/fuzz/` holds libFuzzer targets for the parsers of what reaches the board from outside:
 `http` (an HTTP server's response, and URLs), `nts_ke` and `nts_ntp` (a time server's replies;
 the NTP target's stand-in AEAD accepts any tag, so the encrypted fields are fuzzed too),
-`certbundle` (`/certs/roots.pem`), `certchain` (certificates from servers and AIA downloads, and `/certs/roots.pem` as `tls roots add` rebuilds it), `config` (the configuration record in flash, which USB
+`certbundle` (`/var/conf/tls/roots.pem`), `certchain` (certificates from servers and AIA downloads, and `/var/conf/tls/roots.pem` as `tls roots add` rebuilds it), `config` (the configuration record in flash, which USB
 provisioning can write; the target writes a valid CRC around the fuzzed bytes), `ping` (ICMP
 replies and errors), `terminal` (key sequences and text for display), `words` (the shell's
 tokenizer: a typed line split into words, quotes removed in place), `fsck` (the card
@@ -719,7 +719,7 @@ of the card (paths, open flags, handles, offsets, lengths), over a card in memor
 changes the card may reach FatFs with a protected path. The target checks that with its own
 model of how FatFs reads a path (`tests/fuzz/fat_model.h`), written apart from
 `src/files/path.c`, in two modes: FAT32, where `..` goes to the parent, and exFAT, which has no
-dot entries, so FatFs stays where it is on a `..` (`/var/log/../x` is `/var/log/x`). A path is
+dot entries, so FatFs stays where it is on a `..` (`/var/conf/../x` is `/var/conf/x`). A path is
 protected if it is under either, since a card may be either. The target's paths are as wolfSSH
 passes them on, with `.` and `..` already removed (`wolfSSH_RealPath()`). `path`: a typed path
 as the shell's file commands take it (`path_resolve()` against the working directory, then

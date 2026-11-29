@@ -143,7 +143,7 @@ local:  2026-11-27 14:03:05 CET (UTC+01:00, Europe/Madrid)
 
 - **`time zone <name>`** (console only) sets it by IANA name (`Europe/Madrid`,
   `America/New_York`). Case doesn't matter, and a space can stand for `_`. The name is looked up
-  in `/tz/zones.bundle` on the card. A name that isn't there gets the closest ones (`madrid`
+  in `/sys/tz/zones.bundle` on the card. A name that isn't there gets the closest ones (`madrid`
   offers `Europe/Madrid`). On the console, Tab completes zone names from the card's bundle:
   `time zone Europe/Ma` and Tab offers `Europe/Madrid`, `Europe/Malta` and `Europe/Mariehamn`.
   Case matters there, as in the bundle. Each Tab reads the bundle, about 100 ms. The name and the zone's rule, a POSIX TZ string such as
@@ -157,14 +157,23 @@ local:  2026-11-27 14:03:05 CET (UTC+01:00, Europe/Madrid)
   europe/ | more` pages them.
 - **`time zone install`** downloads `tz/zones.bundle` from this repository's main branch on
   GitHub (not from the firmware's commit, so a board gets a tzdata update without a reflash). It
-  writes `/tz/zones.~new`, checks that every line is a zone with a rule the board can use, then
-  renames it into place, so a failed download leaves the old bundle. It then says whether the
-  saved zone's rule changed. It works from any shell, SSH included, because the card can be
-  written over SFTP anyway and only `time zone <name>` on the console changes the setting. It
+  writes `/sys/tz/zones.~new`, checks that every line is a zone with a rule the board can use,
+  then renames it into place, so a failed download leaves the old bundle. It then says whether
+  the saved zone's rule changed. It works from any shell, SSH included, although `/sys` is
+  otherwise changed only on the console: the source is a fixed URL in the firmware, so the
+  caller can't choose what is written, and only `time zone <name>` on the console changes the
+  setting. It
   isn't available while `sd check` has the card. On dev-1 (an encrypted exFAT card) it took
   about 0.8 s in all. Each pass over the bundle (the check here, or a `time zone` lookup) is
   about 100 ms, done in one go.
-- **`tools/tz-install.sh [user@]<host>`** copies the same file over SFTP.
+- **`time zone install --from <file>`** (console only) installs a bundle that is already on
+  the card, such as `/var/inbox/zones.bundle`. It is checked as a download is, put in
+  `/sys/tz/zones.bundle`, and the file given is removed. Over SSH it says `time zone install
+  --from: console only (it names the source of the bundle)`.
+- **`tools/tz-install.sh [user@]<host>`** copies the repository's `tz/zones.bundle` over SFTP
+  to `/var/inbox/zones.bundle` (SFTP can't write `/sys`) and prints the command to finish on
+  the console: `time zone install --from /var/inbox/zones.bundle`. It works on an image without
+  the HTTP client too.
 - **`tz = <name>`** in the provisioning file sets it when provisioning: `tools/provision.sh`
   looks the name up in the repository's `tz/zones.bundle`, so a new board shows local time
   before any card is in.

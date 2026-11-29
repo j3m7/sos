@@ -31,15 +31,15 @@ the log, a line at a time (`dmesg`; INFO, so not on the console), and its end is
 (finished, stopped, or failed with the error). `lua ps` shows the running script, and `lua stop`
 stops it, wherever it runs. At most 10 lines a second of a script's log lines (a background
 script's output and `sos.log`, together) reach the log; the rest are counted ("... N lines
-dropped"), so a chatty script can't push everything else out of the log history. If the card has `/autorun.lua`, it starts in the background a few seconds
+dropped"), so a chatty script can't push everything else out of the log history. If the card has `/var/lua/autorun.lua`, it starts in the background a few seconds
 after boot. After a crash or watchdog reset it's skipped (and that's logged), so a script that
 brings the device down can't do it at every boot. It stays off until the next normal boot
 (`reboot`, or power), even if the reset had nothing to do with it: on an unattended board, check
-the log, or start it by hand with `lua -b /autorun.lua`. Remove or rename the file to turn
+the log, or start it by hand with `lua -b /var/lua/autorun.lua`. Remove or rename the file to turn
 autorun off. Timers (`sos.every`, `sos.after`) are how a background script does periodic work:
 
 ```lua
--- /autorun.lua: log how many entries the card's top directory has, every 10 minutes
+-- /var/lua/autorun.lua: log how many entries the card's top directory has, every 10 minutes
 sos.every(600, function()
   local n = 0
   for _, e in ipairs(sos.list("/") or {}) do n = n + 1 end
@@ -47,7 +47,7 @@ sos.every(600, function()
 end)
 ```
 
-Background scripts can write files like any other script (not `/certs`).
+Background scripts can write files like any other script (not under `/sys` or `/var/conf`).
 
 ## What a script can use
 
@@ -89,7 +89,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.http.request(opts)` | any method: `opts.url` and `opts.method` (default `GET`, or `POST` with a body) |
 | `sos.sensors()`, `sos.mem()`, `sos.version()` | tables about the board (see [Board health](#board-health)) |
 | `sos.reset_reason()`, `sos.glitch()`, `sos.wifi.status()`, `sos.health()` | the same |
-| `sos.reboot([why])` | restart the board, logging `why` and the script's name. Refused (`nil` and a message) until the board has been up 10 minutes: a normal restart runs `/autorun.lua` again, so a script that reboots at once would loop |
+| `sos.reboot([why])` | restart the board, logging `why` and the script's name. Refused (`nil` and a message) until the board has been up 10 minutes: a normal restart runs `/var/lua/autorun.lua` again, so a script that reboots at once would loop |
 | `sos.hash(alg, data [, raw])`, `sos.hmac(alg, key, data [, raw])` | SHA digests and HMACs, in hex (see [Hashes and base64](#hashes-and-base64)) |
 | `sos.hashfile(path [, alg [, raw]])` | the digest of a file on the card (`"sha256"` unless `alg` is given), read on core 0, so the file can be any size (the same section) |
 | `sos.base64.encode(s [, "url"])`, `sos.base64.decode(s [, "url"])` | base64, standard or URL-safe |
@@ -103,14 +103,14 @@ only through `sos`. `__gc` metamethods aren't supported (`setmetatable` refuses 
 ## Modules
 
 `require "name"` loads a Lua module from the card, searching `package.path`. The
-default is `/lib/?.lua;/lib/?/init.lua;./?.lua;./?/init.lua`, where `./` is the working
+default is `/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua`, where `./` is the working
 directory and dots in the name become directories (`require "net.util"` tries
-`/lib/net/util.lua`, ...). A script may change `package.path` before calling `require`.
+`/var/lua/lib/net/util.lua`, ...). A script may change `package.path` before calling `require`.
 Modules are loaded once per script (`package.loaded`), and `package.preload` works as usual.
 Only Lua source is accepted: no precompiled chunks and no C modules.
 
 ```lua
--- /lib/greet.lua
+-- /var/lua/lib/greet.lua
 local M = {}
 function M.hello(who) return "hello, " .. who end
 return M
@@ -138,7 +138,7 @@ option, a body over `max_body`). Options, all optional except `url` for `request
 | `redirects` | follow up to this many redirects (0 to 5; default 0, none): a 301, 302, 303, 307 or 308 with a `Location`, each hop a new connection with its own certificate check and `timeout`. Only for `GET` and `HEAD` without `body`, `content_type` or `headers` (a header such as `Authorization` mustn't go to whatever host a server names): otherwise the call returns `nil` and `redirects are followed only for GET and HEAD without extra headers`. Every hop stays https: a redirect to `http://` fails the request, as does one past the limit (`too many redirects (more than <n>)`). The response is the last hop's, and its `url` says where that was |
 
 `sos.http.download(url, path [, opts])` writes the body to the file at `path` (as `sos.write`
-does, so not in `/certs`), 4 KB at a time, so it can be far larger than a script's memory. Only a
+does, so not under `/sys` or `/var/conf`), 4 KB at a time, so it can be far larger than a script's memory. Only a
 2xx response is written: the response then has `size` (the bytes written) instead of `body`. Any
 other status leaves the file alone and comes back with its `body` as `get` would (an error page,
 say). With no `max_body`, a download has no size limit (the error page still stops at 32 KB). If
@@ -370,7 +370,7 @@ end
 ```
 
 ```lua
--- /autorun.lua: log a warning when the chip is hot or the supply sags
+-- /var/lua/autorun.lua: log a warning when the chip is hot or the supply sags
 sos.every(60, function()
   local s = sos.sensors()
   if (s.temp or 0) > 60 or (s.vsys or 5) < 4.2 then
@@ -382,7 +382,7 @@ end)
 A watchdog for the network, using the board health tables below and `sos.reboot`:
 
 ```lua
--- /autorun.lua: restart the board after an hour without Wi-Fi
+-- /var/lua/autorun.lua: restart the board after an hour without Wi-Fi
 local down_since
 sos.every(60, function()
   if sos.wifi.status().up then
@@ -489,7 +489,7 @@ read it often enough; `lost` says when it didn't. Without a cursor (or with 0) i
 is kept. A script's own `sos.log` lines and a background script's output are in it too.
 
 ```lua
--- /autorun.lua: send each warning or error to a phone, once a minute at most
+-- /var/lua/autorun.lua: send each warning or error to a phone, once a minute at most
 local _, cursor = sos.dmesg()                   -- start from now: skip what's already there
 sos.every(60, function()
   local entries, next_cursor, lost = sos.dmesg(cursor)

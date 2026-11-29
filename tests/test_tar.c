@@ -726,7 +726,7 @@ TEST(xf_safety_rules) {
     CHECK(card_text("/t/ok/x/y.txt", "y\n"));
     CHECK(card_text("/t/Readme.txt", "first\n"));
     CHECK(card_text("/t/same.txt", "two\n"));          // the later one wins
-    CHECK(card_text("/t/certs/evil.pem", "not a certificate\n"));   // /t/certs isn't /certs
+    CHECK(card_text("/t/certs/evil.pem", "not a certificate\n"));   // only /certs was ever special
     CHECK(card_find("/evil.txt") < 0 && card_find("/up.txt") < 0 && card_find("/t/hl") < 0);
     CHECK(card_find("/t/sl") < 0 && card_find("/t/cdev") < 0 && card_find("/long-up.txt") < 0);
     CHECK(card_find("/t/a") < 0);                       // nothing made for a refused name
@@ -736,15 +736,16 @@ TEST(xf_safety_rules) {
     CHECK(first && !strstr(first + 1, "removing leading /"));
     check_released();
 
-    setup();                                // extracted at / over SSH: /certs is protected
+    setup();                                // extracted into /sys over SSH: /sys is protected
     card_put("/e.tar", "tar/evil.tar");
+    card_add("/sys", true, "", 0);
     sh.io = &io_ssh;
-    run("tar xf e.tar");
+    run("tar xf e.tar -C /sys");
     CHECK_HAS("tar: certs/evil.pem: not allowed to change this path\n");
-    CHECK(card_find("/certs") < 0);
+    CHECK(card_find("/sys/certs") < 0);
     sh.io = &io_console;
-    run("tar xf e.tar -f");                 // the console may
-    CHECK(card_text("/certs/evil.pem", "not a certificate\n"));
+    run("tar xf e.tar -C /sys -f");         // the console may
+    CHECK(card_text("/sys/certs/evil.pem", "not a certificate\n"));
     check_released();
 }
 
@@ -1236,8 +1237,8 @@ TEST(cf_stops) {
     CHECK_HAS("busy: gzip is running in another shell\n");
     bigjob_end(NULL);
     sh.io = &io_ssh;
-    run("tar cf /certs/x.tar t");
-    CHECK_HAS("tar: /certs/x.tar: not allowed to change this path\n");
+    run("tar cf /sys/x.tar t");
+    CHECK_HAS("tar: /sys/x.tar: not allowed to change this path\n");
     sh.io = &io_console;
     run("tar cf b.tar -C /nowhere t");
     CHECK_HAS("tar: /nowhere: no such directory\n");

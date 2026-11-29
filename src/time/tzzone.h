@@ -18,10 +18,11 @@
 #define SOS_TZZONE_H
 
 #include <stdint.h>
+#include "core/cardpaths.h"
 
 #include "shell/shell.h"
 
-#define TZZONE_DIR    "/tz"
+#define TZZONE_DIR    CARD_TZ_DIR
 #define TZZONE_BUNDLE TZZONE_DIR "/zones.bundle"
 
 // "local:  2026-11-27 14:03:05 CET (UTC+01:00, Europe/Madrid)" for t (UTC seconds), when a

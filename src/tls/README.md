@@ -99,7 +99,7 @@ Each connection's context loads two sets of roots:
   Each comes with its SHA-256 fingerprint, to check before changing it.
 - **From the SD card: `certstore.c`,** only while the file is exactly the one approved on the
   console.
-  - **Pin:** the SHA-256 of `/certs/roots.pem` is pinned in the configuration
+  - **Pin:** the SHA-256 of `/var/conf/tls/roots.pem` is pinned in the configuration
     (`certs_hash`).
   - **`certstore_load()`:** with nothing approved it doesn't touch the card. Otherwise it reads
     the file (up to 64 KB), compares its hash with the pin, and loads each certificate. A file
@@ -108,8 +108,8 @@ Each connection's context loads two sets of roots:
   - **`tls roots approve`** (console) lists each certificate (name, key, CA flag, expiry,
     fingerprint) and test-loads it. After `yes` it pins the hash of exactly the bytes it listed.
     `tls roots forget` clears the pin.
-  - **Console-only directory:** only the console can write `/certs`
-    (`files/files_write_allowed()`).
+  - **Console-only directory:** only the console can write `/var/conf`, which holds `tls/`
+    (`files/files_write_allowed()`). The path is `CARD_ROOTS_FILE` in `core/cardpaths.h`.
 - **`certbundle.c`** (pure C, host tested) turns a PEM bundle, or concatenated DER
   certificates, into DER for wolfSSL. Comment text between PEM blocks is allowed. Any other
   PEM block (a private key, say), a malformed block, or more than 32 certificates makes the
@@ -120,7 +120,7 @@ Each connection's context loads two sets of roots:
 - **`certcheck.c`** (wolfSSL, host tested, fuzzed) and **`certchain.c`** (pure C, host tested,
   fuzzed) are `tls roots add`'s building blocks (docs/design/tls-roots-add.md): what a
   certificate says and whether one issued another (signature, dates, path length), and the new
-  `/certs/roots.pem` with one more root, read back before it's used.
+  `/var/conf/tls/roots.pem` with one more root, read back before it's used.
 - **`certadd.c`** is the command, `tls roots add <host>[:port] [<root-url>]` (console only,
   docs/design/tls-roots-add.md). It is built with `SOS_FEATURE_HTTP`, since it fetches issuer
   certificates; without it `certstore.c` says so. It refuses to start while the clock isn't set

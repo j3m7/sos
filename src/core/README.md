@@ -50,7 +50,7 @@ syslog ones (`SOS_LOG_ERR` … `SOS_LOG_DEBUG`), with separate thresholds for th
 
 ## Log files (`logfile.c`, `logfile_board.c`)
 
-The log's messages also go to the SD card, one file per facility in `/var/log` (`kern.log`,
+The log's messages also go to the SD card, one file per facility in `/sys/log` (`kern.log`,
 `auth.log`, `daemon.log`, `user.log`, and `syslog` for facility 0), each message to one file.
 
 - **A third cursor:** `log.c` keeps `written` beside `start` and `printed`. `log_file_next()`
@@ -61,7 +61,7 @@ The log's messages also go to the SD card, one file per facility in `/var/log` (
   every buffer has room for one more line, so a busy file can't make another lose lines. A
   buffer is written when it's nearly full, holds a warning or an error, or its oldest line is
   5 s old; at most two files a pass. Each write opens the file for appending, writes and closes
-  (closing syncs), making `/var/log` first if needed. Nothing stays open, so `sd unmount` and
+  (closing syncs), making `/sys/log` (and `/sys`) first if needed. Nothing stays open, so `sd unmount` and
   `sd format` are never blocked.
 - **Times:** converted to UTC when written: the clock now, less the entry's age. Before the
   clock is set, `+<seconds since boot>`.
@@ -83,7 +83,7 @@ The log's messages also go to the SD card, one file per facility in `/var/log` (
 - **Rotation:** every `log_rotate_days` days (setting; default 7) at `log_rotate_minute` after
   midnight UTC (default 00:00), counted from the day of the last rotation. Each file becomes
   `<name>.1`, replacing the previous one, and the new file starts with a "rotated" marker.
-  The time of the last rotation is kept on the card in `/var/log/.rotated` (Unix seconds),
+  The time of the last rotation is kept on the card in `/sys/log/.rotated` (Unix seconds),
   read once per mount: a reboot keeps the count, a rotation missed while the board was off
   happens at the first chance, and another card has its own. The first mount with the clock
   set starts the count without rotating; a kept time more than a day ahead (saved while the
@@ -621,8 +621,8 @@ host's wolfCrypt by `tests/test_selftest.c`).
   (CRIT1 0x040-0x047, BOOT_FLAGS1 0x04b-0x04d, the boot key slots 0x080-0x0bf; never the root
   secret's pages) with each boot key row's ECC recomputed from its raw bits and compared with the
   corrected alias, the failcount sector (`failcount_inspect()`), `hostkey.c`'s digest of the
-  stored page against the page now (the record is never opened), and on the card `/var/log`,
-  `/certs` and `/certs/roots.pem` (2 KB per step, under `files_hold()`), yielding to `sd check`,
+  stored page against the page now (the record is never opened), and on the card `/sys/log`,
+  `/var/conf/tls` and `/var/conf/tls/roots.pem` (2 KB per step, under `files_hold()`), yielding to `sd check`,
   a format, a card unmounted by hand and open files (`sdcard_health_state()`, `files_busy()`).
 - **The background tier** (phase 4, docs/design/health.md §9.5), judged in `bgcheck.c`
   (`tests/test_bgcheck.c`) and read in `bgcheck_board.c` (`core1` in `lua/lua_check.c`); none
