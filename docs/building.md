@@ -237,7 +237,14 @@ Unit tests run on the development machine with the host compiler (no board, no P
 under AddressSanitizer and UndefinedBehaviorSanitizer:
 
 ```sh
-cmake -S tests -B build-tests && cmake --build build-tests && ctest --test-dir build-tests
+just test                 # or: just test -R config
+```
+
+`just test` builds them with Ninja and runs them in parallel (`ctest -j$(nproc)`); by hand:
+
+```sh
+cmake -G Ninja -S tests -B build-tests && cmake --build build-tests &&
+    ctest --test-dir build-tests -j"$(nproc)"
 ```
 
 They cover:
@@ -264,7 +271,10 @@ They cover:
 - **Other:** the log (`src/core/log.c`) and the provisioning tool (`tools/host/mkconfig.c`).
 
 `tests/test.h` is a minimal harness; add a suite as `tests/test_<name>.c` and register it in
-`tests/CMakeLists.txt`.
+`tests/CMakeLists.txt`. Tests run in parallel, so a suite that writes files must use its own
+(`mkdtemp`), never a fixed path another suite might share. A suite run with test names runs
+only those (`test_fsck_repair random_damage`), and with `--except` first, all but those: a
+slow suite is split into several ctest cases that way (`fsck_repair`).
 
 Host tests use the host's C library, so they can't catch a difference in the board's. In
 particular, on the board SOS's own code gets the Pico SDK's lightweight `snprintf`, which

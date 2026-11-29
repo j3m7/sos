@@ -215,8 +215,18 @@ run 0 "listed as open" "an open board: not checked" SOS_FLASH_KEYS="$tmp/keys" F
 if command -v picotool >/dev/null; then
     bytes $start $imagedef "ff010000" "$end" > "$tmp/plain.bin"
     head -c 256 /dev/zero >> "$tmp/plain.bin"
-    if picotool seal --quiet "$tmp/plain.bin" "$tmp/sealed.bin" "$root/keys/dev-INSECURE-1.pem" \
-            --sign --hash >/dev/null 2>&1; then
+    # picotool 2.3.1's seal writes a bad signature now and then (1 in 50 to 300; #325): seal
+    # again until `picotool info -b` verifies it, up to 3 times, as tools/seal-check.sh does.
+    sealed=false
+    for _ in 1 2 3; do
+        if picotool seal --quiet "$tmp/plain.bin" "$tmp/sealed.bin" \
+                "$root/keys/dev-INSECURE-1.pem" --sign --hash >/dev/null 2>&1 &&
+                picotool info -b "$tmp/sealed.bin" 2>&1 | grep -Eq '^ *signature: *verified'; then
+            sealed=true
+            break
+        fi
+    done
+    if $sealed; then
         # The SIGNATURE item: its header (type 0x09, 0x21 words), 64 key bytes, then 64 bytes of
         # signature; flip one of those.
         at=$(od -An -v -tx1 -w4 "$tmp/sealed.bin" | grep -n '^ 09 21' | head -1 | cut -d: -f1)
@@ -236,7 +246,7 @@ if command -v picotool >/dev/null; then
             failed=$((failed + 1))
         fi
     else
-        echo "FAIL: real picotool: sealing a small image failed"
+        echo "FAIL: real picotool: sealing a small image failed 3 times"
         failed=$((failed + 1))
     fi
 else
