@@ -287,6 +287,9 @@ if (BASH_EXE)
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
     # tools/board/lock.sh: who has a test board (docs/development.md, "Board slots").
     add_test(NAME board_lock COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-lock-test.sh)
+    # Timed waits (queue order, a stopped waiter leaving): alone, not beside the heavy suites,
+    # until the rare failure under full parallel load is understood (#399).
+    set_tests_properties(board_lock PROPERTIES RUN_SERIAL TRUE)
 endif()
 
 # src/core/heaptag.c: heap use by feature (the `mem` command's breakdown).
