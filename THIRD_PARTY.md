@@ -15,7 +15,7 @@ firmware, with its origin and license.
 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
-| `src/ssh/pico-sshd/server.c` | `src/server.c` | Restructured for multiple concurrent sessions (`ssh_session_t`), stdio driver replaced by a session API; password authentication removed, only public key advertised; the default authentication callback (a user name and key table) removed, so the application must set `auth_cb`; all wolfSSH work moved from lwIP callbacks to `ssh_server_service()` (thread context); graceful disconnect (exit status, channel close, `CS_CLOSING`); full-buffer input handled with `ERR_MEM` instead of being dropped; private key array bounds and buffer release fixed; refused connections get an SSH disconnect message ("too many connections") instead of a reset; session buffers allocated per connection instead of at startup; timing statistics; output batched into few packets (`ssh_session_send_output()`, `ssh_session_write_space()`); Nagle disabled; SFTP subsystem served (`ssh_session_sftp()`), default path `/`; the public key a login was signed with is kept in the session (`auth_key`, recorded by a user-auth result callback after the signature is verified); `tcp_poll()` intervals given in milliseconds (`SSH_POLL_TICKS`); connection and login messages marked with `LOG_AUTH`, and accepted and failed keys logged with the client's address; integer types made explicit (`size_t` where a length is held in an `int`, casts where a value is narrowed) so the file builds with SOS's warning set (`-Wconversion -Wsign-conversion`; no change in behaviour) |
+| `src/ssh/pico-sshd/server.c` | `src/server.c` | Restructured for multiple concurrent sessions (`ssh_session_t`), stdio driver replaced by a session API; password authentication removed, only public key advertised; the default authentication callback (a user name and key table) removed, so the application must set `auth_cb`; all wolfSSH work moved from lwIP callbacks to `ssh_server_service()` (thread context); graceful disconnect (exit status, channel close, `CS_CLOSING`); full-buffer input handled with `ERR_MEM` instead of being dropped; private key array bounds and buffer release fixed; refused connections get an SSH disconnect message ("too many connections") instead of a reset; session buffers allocated per connection instead of at startup; timing statistics; output batched into few packets (`ssh_session_send_output()`, `ssh_session_write_space()`); Nagle disabled; SFTP subsystem served (`ssh_session_sftp()`), default path `/`; the public key a login was signed with is kept in the session (`auth_key`, recorded by a user-auth result callback after the signature is verified); `tcp_poll()` intervals given in milliseconds (`SSH_POLL_TICKS`); connection and login messages marked with `LOG_AUTH`, and accepted and failed keys logged with the client's address; integer types made explicit (`size_t` where a length is held in an `int`, casts where a value is narrowed) so the file builds with SOS's warning set (`-Wconversion -Wsign-conversion`; no change in behaviour); a stale `WS_CHAN_RXD` is cleared before each `wolfSSH_SFTP_read()` (issue 7 below), through `<wolfssh/internal.h>` |
 | `src/ssh/pico-sshd/ringbuffer.c` | `src/ringbuffer.c` | none |
 | `src/ssh/pico-sshd/include/pico-sshd.h` | `include/pico-sshd.h` | `ssh_session_t` split out of `ssh_server_t`; session API; `ssh_server_service()`; `CS_CLOSING`; statistics; `ssh_session_send_output()`, `ssh_session_write_space()`; `sftp` session flag; `auth_key`/`auth_key_len`; `ssh_user_auth_entry_t` removed |
 | `src/ssh/pico-sshd/include/pico-sshd/ringbuffer.h` | `include/pico-sshd/ringbuffer.h` | none |
@@ -118,13 +118,19 @@ Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around th
    itself; calling `wolfSSH_SFTP_accept()` again then returns `WS_FATAL_ERROR` with a stale
    `ssh->error` (here `WS_CHAN_RXD`), which a caller retrying on notices loops on forever. Not a
    bug as such, but the API docs don't say which of the two to use.
+7. `wolfSSH_SFTP_read()`: a request whose handler fails without a status reply (an unknown
+   handle in FSTAT or READ: 16 `return WS_BAD_FILE_E` in `wolfsftp.c`) is kept for a retry when
+   `ssh->error` still holds a `WS_CHAN_RXD` from an earlier `wolfSSH_worker()` pass, and every
+   retry fails the same way, so the session spins forever. The right answer is an
+   `SSH_FXP_STATUS` failure reply. `server.c` clears the stale value before each call, so the
+   request ends the session instead (found by `fuzz_sftp`, #296).
 
 ## Linked into the firmware (not copied)
 
 | Component | Source | License |
 |---|---|---|
 | wolfSSL / wolfCrypt 5.9.4 | `lib/wolfssl` (submodule) | GPL-3.0 (commercial license also available) |
-| wolfSSH 1.6.0 | `lib/wolfssh` (submodule) | GPL-3.0 (commercial license also available) |
+| wolfSSH 1.6.0 (`src/ssh/pico-sshd/server.c` and `src/ssh/sftp_wolf.c` use `<wolfssh/internal.h>`: check them on an update) | `lib/wolfssh` (submodule) | GPL-3.0 (commercial license also available) |
 | no-OS-FatFS-SD-SDIO-SPI-RPi-Pico 3.6.2 (SD card driver, includes FatFs R0.15) | `lib/sdcard` (submodule) | Apache-2.0; FatFs: BSD-1-Clause style |
 | Lua 5.4.9 (core and base/string/table/math/utf8/coroutine libraries) | `lib/lua` (submodule) | MIT |
 | zlib 1.4 (inflate, deflate, crc32, adler32; no gz* file functions; `Z_SOLO`) | `lib/zlib` (submodule) | zlib |
