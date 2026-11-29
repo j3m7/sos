@@ -1,0 +1,7 @@
+workv=1
+host=imap.gmail.com
+port=993
+user=me@example.com
+from=me@example.com
+cap=500
+secret=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f

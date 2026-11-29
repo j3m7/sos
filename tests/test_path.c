@@ -94,6 +94,26 @@ TEST(protected_dir) {
     CHECK(!path_is_protected("/x.certs"));
 }
 
+// The mail accounts (docs/design/email-sync.md §2): /mail/.accounts and below, and /mail itself;
+// the rest of /mail (the mail, the sync state) stays writable from SSH.
+TEST(protected_mail_accounts) {
+    CHECK(path_is_protected("/mail"));
+    CHECK(path_is_protected("/mail/.accounts"));
+    CHECK(path_is_protected("/mail/.accounts/work"));
+    CHECK(path_is_protected("/MAIL/.Accounts/work"));        // case-insensitive
+    CHECK(path_is_protected("/mail/.accounts./work"));       // trailing dots stripped
+    CHECK(path_is_protected("/mail\\.accounts\\work"));
+    CHECK(path_is_protected("/mail/work/../.accounts/x"));   // ".." followed
+    CHECK(path_is_protected("/mail/.accounts/..\\x"));       // exFAT: stays in .accounts
+    CHECK(!path_is_protected("/mail/work"));                 // an account's mail: writable
+    CHECK(!path_is_protected("/mail/work/cur/1.2.sos"));
+    CHECK(!path_is_protected("/mail/.sos/INBOX.state"));
+    CHECK(!path_is_protected("/mail/accounts"));             // no dot: not the accounts
+    CHECK(!path_is_protected("/mail/.accountsx/y"));
+    CHECK(!path_is_protected("/mailx/.accounts/y"));
+    CHECK(!path_is_protected("/docs/mail/.accounts"));
+}
+
 TEST(protected_dir_fatfs_aliases) {
     // Names FatFs resolves to the same directory.
     CHECK(path_is_protected("/CERTS/x"));           // case-insensitive
@@ -218,6 +238,7 @@ TEST_MAIN(
     RUN(protected_dir);
     RUN(log_dir_is_protected);
     RUN(log_dir_fatfs_aliases);
+    RUN(protected_mail_accounts);
     RUN(protected_dir_fatfs_aliases);
     RUN(protected_dir_fails_closed);
     RUN(name_check);

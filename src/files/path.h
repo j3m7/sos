@@ -32,10 +32,15 @@ const char *path_name_check(const char *name);
 // - /certs: the TLS trust anchors (root certificates);
 // - /var/log: the log files (core/logfile.h), so a session that gets in can't erase its own
 //   traces; and /var itself, whose renaming or removal would take /var/log along (the rest of
-//   /var isn't protected).
+//   /var isn't protected);
+// - /mail/.accounts: the mail accounts (src/mail/, docs/design/email-sync.md §2), so a session
+//   can't point an account at another server; and /mail itself, for the same reason as /var (the
+//   rest of /mail, the mail and its sync state, isn't protected: syncing from SSH writes it).
 #define PATH_PROTECTED_DIR "certs"
 #define PATH_LOG_PARENT    "var"
 #define PATH_LOG_DIR       "log"
+#define PATH_MAIL_PARENT   "mail"
+#define PATH_MAIL_ACCOUNTS ".accounts"
 
 // True if `path` (absolute) is protected (see above), as FatFs would resolve it on a FAT32 or
 // an exFAT card: '\' separates like '/', "." is followed, ".." goes up (FAT32) or stays where it

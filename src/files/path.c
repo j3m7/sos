@@ -94,6 +94,8 @@ static bool norm_is_protected(const char *norm) {
         return true;
     if (name_is(first, first_len, PATH_LOG_PARENT))
         return !second || !second_len || name_is(second, second_len, PATH_LOG_DIR);
+    if (name_is(first, first_len, PATH_MAIL_PARENT))
+        return !second || !second_len || name_is(second, second_len, PATH_MAIL_ACCOUNTS);
     return false;
 }
 

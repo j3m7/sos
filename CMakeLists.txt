@@ -430,7 +430,13 @@ set(SOS_SOURCES_ARCHIVE
     src/files/tar_parse.c
     src/files/tar_write.c
 )
-foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE)
+# MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
+set(SOS_SOURCES_MAIL
+    src/mail/account.c
+    src/mail/mailkey.c
+    src/mail/mailseal.c
+)
+foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL)
     if (SOS_FEATURE_${f})
         list(APPEND SOS_SOURCES ${SOS_SOURCES_${f}})
     endif()

@@ -45,7 +45,8 @@ SAFETY
       name twice: the later one wins, as on Unix
     - links (FAT has none), devices and FIFOs are skipped, never written
       as files, never followed
-    - protected paths (/certs, /var/log) only from the console, as for cp
+    - protected paths (/certs, /var/log, /mail/.accounts) only from the
+      console, as for cp
     - the archive itself is never written over
     The names in long-name and pax records follow the same rules.
 

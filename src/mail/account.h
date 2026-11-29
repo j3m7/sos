@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// A mail account file, /mail/.accounts/<name> (docs/design/email-sync.md §2): its format, parsed
+// strictly, and the bytes its sealed password is bound to. Pure C, host-tested and fuzzed. The
+// sealing itself is mail/mailkey.h's.
+//
+// The file, one "key=value" line each, in this order, each ending in '\n', nothing else:
+//
+//   v=1                    the format's version (this file has its own; #351's doesn't cover it)
+//   host=imap.gmail.com    the IMAP server: lower-case letters, digits, '-' and '.', 1-63
+//   port=993               1-65535, no leading zero
+//   user=me@example.com    the login name: printable ASCII without spaces, 1-128
+//   from=me@example.com    the From address: printable ASCII without spaces, 1-200
+//   cap=500                messages kept per folder, 1-2000, no leading zero (P1)
+//   secret=<hex>           the sealed app password: nonce (12) | ciphertext | tag (16), lower-
+//                          case hex; the password itself is 1-128 bytes
+//
+// Every value has one spelling (no case folding, no spaces, no leading zeros), so a file that
+// parses formats back to exactly its own bytes, and the associated data the password is sealed
+// with (mail_account_aad(): v, name, host, port, user, as stored) is what the file says: change
+// any of them and the password no longer opens. `from` and `cap` aren't bound: changing them
+// can't send the password anywhere.
+
+#ifndef SOS_MAIL_ACCOUNT_H
+#define SOS_MAIL_ACCOUNT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/sealer.h"
+
+#define MAIL_NAME_MAX       16
+#define MAIL_HOST_MAX       63
+#define MAIL_USER_MAX       128
+#define MAIL_FROM_MAX       200
+#define MAIL_PASSWORD_MAX   128
+#define MAIL_CAP_DEFAULT    500
+#define MAIL_CAP_MAX        2000
+#define MAIL_SEALED_MAX     (MAIL_PASSWORD_MAX + SEALER_OVERHEAD)
+#define MAIL_ACCOUNT_FILE_MAX 1024          // a file larger than this isn't an account
+#define MAIL_AAD_MAX        (64 + MAIL_NAME_MAX + MAIL_HOST_MAX + MAIL_USER_MAX)
+
+typedef struct {
+    char name[MAIL_NAME_MAX + 1];           // the file's name, not stored inside it
+    char host[MAIL_HOST_MAX + 1];
+    uint16_t port;
+    char user[MAIL_USER_MAX + 1];
+    char from[MAIL_FROM_MAX + 1];
+    unsigned cap;
+    uint8_t sealed[MAIL_SEALED_MAX];
+    size_t sealed_len;                      // 0: no secret yet (before sealing)
+} mail_account_t;
+
+// An account name: 1-16 of a-z, 0-9 and '-' (so never ".accounts", never a path).
+bool mail_name_ok(const char *name);
+
+// A host name as the file keeps it: lower case, letters, digits, '-' and '.', 1-63, no empty
+// label, not starting or ending with '.' or '-'.
+bool mail_host_ok(const char *host);
+
+// The fields' rules (all but the secret's presence): NULL if they hold, else what's wrong.
+const char *mail_account_check(const mail_account_t *a);
+
+// Parse the file `name` (n bytes of text). NULL and *a filled, or what's wrong (a is then
+// unspecified).
+const char *mail_account_parse(const char *name, const char *text, size_t n, mail_account_t *a);
+
+// Write the file for `a` (with its secret) into out. Its length, or 0 if `a` fails the checks,
+// has no secret, or it doesn't fit.
+size_t mail_account_format(const mail_account_t *a, char *out, size_t cap);
+
+// The associated data `a`'s password is sealed with: "v=1\nname=...\nhost=...\nport=...\n
+// user=...\n", the stored lines. Its length, or 0 if `a` fails the checks or it doesn't fit.
+size_t mail_account_aad(const mail_account_t *a, char *out, size_t cap);
+
+#endif

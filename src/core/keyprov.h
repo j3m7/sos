@@ -38,6 +38,8 @@ enum {
     KEYPROV_HOSTKEY_SEAL,       // "SOS v1 host key seal": seals the SSH host key
     KEYPROV_CONSOLE_PASSWORD,   // "SOS v1 console password": keys the password verifier
     KEYPROV_SD_WRAP_BASE,       // "SOS v1 sd card wrap base": with the owner secret, wraps cards
+    KEYPROV_MAIL_SEAL_BASE,     // "SOS v1 mail secret seal": with the owner secret, seals mail
+                                // account passwords (mail/mailkey.h)
     KEYPROV_PURPOSES
 };
 

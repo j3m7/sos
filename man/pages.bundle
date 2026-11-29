@@ -275,7 +275,7 @@ DESCRIPTION
     > /x.txt' gives it one empty line). The command's own messages (its
     usage, its errors) go into the file too; only an unknown command is said
     on the screen, and then no file is made. Only the console may write
-    under /certs and /var/log.
+    under /certs, /var/log and /mail/.accounts.
 
 SEE ALSO
     cat, edit, tee
@@ -428,12 +428,12 @@ TO A PIPE
     leaves a partial one (the shell says '<file>: incomplete'). For a
     file, 'fetch <url> <file>' keeps the .part and the -f rule.
 
-    Writes follow the same rules as 'cp': /certs and /var/log only from the
-    console, the file is synced about once a second, and the card can't be
-    unmounted meanwhile. One fetch runs at a time across all shells: another
-    is refused with 'busy: fetch is running in another shell'. It counts as
-    one of the two HTTP requests that can run at once ('man http'), https or
-    plain.
+    Writes follow the same rules as 'cp': /certs, /var/log and
+    /mail/.accounts only from the console, the file is synced about once a
+    second, and the card can't be unmounted meanwhile. One fetch runs at a
+    time across all shells: another is refused with 'busy: fetch is running
+    in another shell'. It counts as one of the two HTTP requests that can run
+    at once ('man http'), https or plain.
 
 SEE ALSO
     http, tls, cp
@@ -2056,7 +2056,8 @@ SAFETY
       name twice: the later one wins, as on Unix
     - links (FAT has none), devices and FIFOs are skipped, never written
       as files, never followed
-    - protected paths (/certs, /var/log) only from the console, as for cp
+    - protected paths (/certs, /var/log, /mail/.accounts) only from the
+      console, as for cp
     - the archive itself is never written over
     The names in long-name and pax records follow the same rules.
 
@@ -2161,7 +2162,7 @@ DESCRIPTION
     pages it as well. The file is replaced; with -a the output is appended
     to it. The path is relative to the working directory, as for the file
     commands, and the same paths are protected as for 'echo': only the
-    console may write under /certs and /var/log.
+    console may write under /certs, /var/log and /mail/.accounts.
 
     The file is written as the output comes, and a command stopped with Ctrl-C
     leaves what it had written, as on Unix. Stages before tee decide what it

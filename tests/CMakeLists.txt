@@ -120,6 +120,9 @@ add_executable(test_imap test_imap.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/mutf7.c)
 target_include_directories(test_imap PRIVATE ${SOS_ROOT}/src)
 add_test(NAME imap COMMAND test_imap)
+add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
+target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_account COMMAND test_mail_account)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -473,6 +476,14 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
         CONFIG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/config")
     target_link_libraries(test_seal PRIVATE wolfcrypt_host OpenSSL::Crypto)
     add_test(NAME seal COMMAND test_seal)
+
+    # src/mail/mailseal.c: mail account passwords sealed under the account key.
+    add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
+        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/core/rootsecret.c)
+    target_include_directories(test_mailseal PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_mailseal PRIVATE wolfcrypt_host)
+    add_test(NAME mailseal COMMAND test_mailseal)
 
     # src/ssh/hostkey.c: the host key and its owner, with the real record and seal code and
     # stand-ins for flash, the key provider, the settings and key generation (tests/stubs).
@@ -843,6 +854,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
+sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
     ${SOS_ROOT}/src/mail/mutf7.c)
 sos_fuzz(lineedit ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
