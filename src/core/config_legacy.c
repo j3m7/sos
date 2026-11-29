@@ -15,29 +15,29 @@
 
 // Payload lengths written by each release, oldest first; a record must have one of them, so a
 // field is never cut off partway. Frozen: format 3 replaced this scheme.
-#define CONFIG_V1_LENGTH offsetof(sos_config_t, ntp_sync_hours)    // up to the end of keys[]
+#define CONFIG_V1_LENGTH offsetof(config_raw_t, ntp_sync_hours)    // up to the end of keys[]
 _Static_assert(CONFIG_V1_LENGTH == 1540, "fields before ntp_sync_hours must not move");
-#define CONFIG_V2_LENGTH offsetof(sos_config_t, certs_hash)        // + ntp_sync_hours, ntp_server
+#define CONFIG_V2_LENGTH offsetof(config_raw_t, certs_hash)        // + ntp_sync_hours, ntp_server
 _Static_assert(CONFIG_V2_LENGTH == 1606, "fields before certs_hash must not move");
-#define CONFIG_V3_LENGTH offsetof(sos_config_t, wifi_powersave)    // + certs_hash
+#define CONFIG_V3_LENGTH offsetof(config_raw_t, wifi_powersave)    // + certs_hash
 _Static_assert(CONFIG_V3_LENGTH == 1638, "fields before wifi_powersave must not move");
-#define CONFIG_V4_LENGTH offsetof(sos_config_t, wifi_country)      // + wifi_powersave, rtc_offset
+#define CONFIG_V4_LENGTH offsetof(config_raw_t, wifi_country)      // + wifi_powersave, rtc_offset
 _Static_assert(CONFIG_V4_LENGTH == 1640, "fields before wifi_country must not move");
-#define CONFIG_V5_LENGTH offsetof(sos_config_t, owner_secret)      // + wifi_country
+#define CONFIG_V5_LENGTH offsetof(config_raw_t, owner_secret)      // + wifi_country
 _Static_assert(CONFIG_V5_LENGTH == 1644, "fields before owner_secret must not move");
-#define CONFIG_V6_LENGTH offsetof(sos_config_t, console_iterations) // + owner_secret
+#define CONFIG_V6_LENGTH offsetof(config_raw_t, console_iterations) // + owner_secret
 _Static_assert(CONFIG_V6_LENGTH == 1676, "fields before console_iterations must not move");
-#define CONFIG_V7_LENGTH offsetof(sos_config_t, wifi_extra)       // + console fields, glitch_detector
+#define CONFIG_V7_LENGTH offsetof(config_raw_t, wifi_extra)       // + console fields, glitch_detector
 _Static_assert(CONFIG_V7_LENGTH == 1796, "fields before wifi_extra must not move");
-_Static_assert(offsetof(sos_config_t, glitch_detector) == 1793, "it takes a former padding byte");
-_Static_assert(offsetof(sos_config_t, temp_offset) == 1794, "it takes two former padding bytes");
-#define CONFIG_V8_LENGTH offsetof(sos_config_t, log_rotate_days)  // + wifi_extra
+_Static_assert(offsetof(config_raw_t, glitch_detector) == 1793, "it takes a former padding byte");
+_Static_assert(offsetof(config_raw_t, temp_offset) == 1794, "it takes two former padding bytes");
+#define CONFIG_V8_LENGTH offsetof(config_raw_t, log_rotate_days)  // + wifi_extra
 _Static_assert(CONFIG_V8_LENGTH == 2184, "fields before log_rotate_days must not move");
-#define CONFIG_V9_LENGTH offsetof(sos_config_t, tz_name)          // + log rotation settings
+#define CONFIG_V9_LENGTH offsetof(config_raw_t, tz_name)          // + log rotation settings
 _Static_assert(CONFIG_V9_LENGTH == 2188, "fields before tz_name must not move");
 #define CONFIG_V10_LENGTH 2292                                     // + tz_name, tz_rule
 _Static_assert(CONFIG_RAW_LENGTH == CONFIG_V10_LENGTH,
-               "schema 10 is the struct up to tz_rule: the legacy reader loads into it as it is");
+               "the longest legacy record is the whole raw struct");
 static const uint16_t record_lengths[] = {
     CONFIG_V1_LENGTH,
     CONFIG_V2_LENGTH,
@@ -62,7 +62,7 @@ static uint16_t length_schema(uint16_t length) {
 }
 
 // The legacy header, then the payload. A plain record's payload is the first `length` bytes of
-// sos_config_t. A sealed record's is those bytes sealed: nonce, ciphertext, tag (length +
+// config_raw_t. A sealed record's is those bytes sealed: nonce, ciphertext, tag (length +
 // SEALER_OVERHEAD bytes), with the header up to the CRC as the associated data.
 typedef struct {
     uint32_t magic;
@@ -79,7 +79,7 @@ _Static_assert(offsetof(legacy_header_t, version) == CONFIG_FORMAT_OFFSET,
                "the version is where format 3 keeps its format");
 
 config_slot_kind_t config_legacy_inspect(const config_store_t *store, const uint8_t *record,
-                                         config_slot_info_t *info, sos_config_t *tmp) {
+                                         config_slot_info_t *info, config_raw_t *tmp) {
     legacy_header_t h;
     memcpy(&h, record, sizeof(h));
     info->format = h.version;
@@ -101,15 +101,15 @@ config_slot_kind_t config_legacy_inspect(const config_store_t *store, const uint
         return CONFIG_SLOT_UNOPENED;
     if (!sealed) {
         memcpy(tmp, record + LEGACY_HEADER_LEN, h.length);
-        config_strip_plain(tmp);
+        config_raw_strip_plain(tmp);
     } else if (!store->sealer->open(store->sealer->ctx, record, LEGACY_AAD,
                                     record + LEGACY_HEADER_LEN, stored, (uint8_t *)tmp)) {
         config_wipe(tmp, sizeof(*tmp));
         return CONFIG_SLOT_UNOPENED;
     } else {
-        config_strip_sealed(tmp);
+        config_raw_strip_sealed(tmp);
     }
-    if (!config_contents_valid(tmp, h.length)) {
+    if (!config_raw_valid(tmp, h.length)) {
         config_wipe(tmp, sizeof(*tmp));
         return CONFIG_SLOT_INVALID;
     }

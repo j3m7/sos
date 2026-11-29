@@ -24,9 +24,7 @@
 #define CONFIG_SSID_MAX      32     // 802.11 SSID limit
 #define CONFIG_PASSWORD_MAX  63     // WPA2 passphrase limit
 #define CONFIG_HOSTNAME_MAX  32
-#define CONFIG_USER_MAX      32
 #define CONFIG_DEFAULT_HOSTNAME "sos"
-#define CONFIG_DEFAULT_SSH_USER "admin"
 #define CONFIG_MAX_KEYS      8
 #define CONFIG_KEY_BLOB_MAX  128    // SSH wire-format public key (Ed25519 51, ECDSA P-256 104)
 #define CONFIG_KEY_COMMENT_MAX 40
@@ -58,7 +56,7 @@
 #define CONFIG_GLITCH_DEFAULT_MODE     4        // armed at sensitivity 3
 // Room for fields from newer firmware this firmware carries without knowing them (carry[]).
 #define CONFIG_CARRY_MAX 1024
-// Saved Wi-Fi networks: the first in wifi_ssid/wifi_password, the others in wifi_extra[].
+// Saved Wi-Fi networks: the first and up to four others.
 #define CONFIG_WIFI_EXTRA 4
 #define CONFIG_WIFI_NETS  (1 + CONFIG_WIFI_EXTRA)
 
@@ -74,19 +72,17 @@ typedef struct {
     char password[CONFIG_PASSWORD_MAX + 1];
 } config_wifi_net_t;
 
+// The configuration as the firmware uses it. Since schema 11 nothing stores this struct as it
+// is (records hold its fields, config_tlv.c), so fields may be added, moved or changed here;
+// the raw layouts older records have are frozen in config_priv.h (config_raw_t).
 typedef struct {
-    // The first saved Wi-Fi network (see wifi_extra for the others).
-    char wifi_ssid[CONFIG_SSID_MAX + 1];        // empty = not configured
-    char wifi_password[CONFIG_PASSWORD_MAX + 1];// empty = open network
+    // The saved Wi-Fi networks, in the order they are preferred: wifi[0] is the first (empty
+    // SSID = no network configured). Used entries come first. Edit them with the
+    // config_wifi_*() functions, which keep that so.
+    config_wifi_net_t wifi[CONFIG_WIFI_NETS];
     char hostname[CONFIG_HOSTNAME_MAX + 1];
-    // No longer used: SSH accepts any user name (the trusted keys decide). Kept, still "admin"
-    // by default, so the record's layout doesn't change and older firmware, which requires the
-    // name to match, still has one to match.
-    char ssh_user[CONFIG_USER_MAX + 1];
     uint8_t key_count;
     config_key_t keys[CONFIG_MAX_KEYS];
-    // Fields below were added later. The layout is append-only: a record saved by older
-    // firmware is shorter, and the fields it lacks load as 0, so 0 must mean "default".
     uint16_t ntp_sync_hours;                    // periodic NTS sync interval; 0 = off
     char ntp_server[CONFIG_NTP_SERVER_MAX + 1]; // NTS-KE server; empty = build default (SOS_NTS_SERVER)
     // SHA-256 of the approved /certs/roots.pem (extra TLS roots on the SD card); all zero = none.
@@ -129,10 +125,6 @@ typedef struct {
     // as uncalibrated and the record's length doesn't change: firmware without the field still
     // reads a record that has it.
     int16_t temp_offset;
-    // The other saved Wi-Fi networks, in the order they are preferred, after wifi_ssid. Used
-    // entries come first; all are unused while wifi_ssid is empty. Edit them with the
-    // config_wifi_*() functions, which keep that so.
-    config_wifi_net_t wifi_extra[CONFIG_WIFI_EXTRA];
     // Log file rotation (core/logfile.h): every log_rotate_days days (0 = the default,
     // CONFIG_LOG_ROTATE_DAYS_DEFAULT), at log_rotate_minute minutes after midnight UTC (0 to
     // 1439; 0 = 00:00, the default).
@@ -171,8 +163,10 @@ static inline unsigned config_glitch_mode(unsigned stored) {
 // older schemas load through the migration chain in config.c. A newer one loads if its
 // min_schema is at most this (its unknown fields carried, see carry[]), else it is kept and not
 // loaded (CONFIG_SLOT_NEWER). Legacy records (format 1/2, from firmware before format 3) load
-// as schema 10. Schema 10: the payload is the raw struct (up to tz_rule); 11: tag-length-value.
-#define CONFIG_SCHEMA 11
+// as schema 10. Schema 10: the payload is the raw struct (config_raw_t); 11: tag-length-value;
+// 12: the same fields without the retired SSH user name (tag 4), which no reader needs (#351
+// stage 3). A schema 11 reader can still use a schema 12 record: min_schema stays 11.
+#define CONFIG_SCHEMA 12
 // The oldest schema a reader must understand to use what this firmware writes: 11, the first
 // tag-length-value payload (schema 10 readers took the raw struct and can't read it).
 #define CONFIG_SCHEMA_MIN_WRITE 11
@@ -261,7 +255,7 @@ bool config_newer_present(const config_store_t *store, config_slot_info_t *out);
 // settings_init(): those saves are needed, in place or not.)
 bool config_needs_upgrade(const config_store_t *store);
 
-// Defaults: hostname "sos", user "admin", no Wi-Fi, no keys.
+// Defaults: hostname "sos", no Wi-Fi, no keys.
 void config_defaults(sos_config_t *cfg);
 
 // Load the current record: the valid one with the highest sequence number, except that a
@@ -273,11 +267,9 @@ bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq);
 // config_load(), and *repaired (if not NULL) gets which fields of the loaded record were
 // replaced by their defaults, as CONFIG_REPAIRED_* bits (0 if none, and when false is returned).
 // A field is replaced when setup and mkconfig would refuse its value (config_check_*): an empty
-// or invalid hostname becomes "sos", an empty or invalid SSH user "admin". The rest of the record
-// loads as stored. Fields where empty is a valid value (Wi-Fi SSID and passphrase, NTP server,
+// or invalid hostname becomes "sos". The rest of the record loads as stored. Fields where empty is a valid value (Wi-Fi SSID and passphrase, NTP server,
 // country) are not touched here.
 #define CONFIG_REPAIRED_HOSTNAME 0x1u
-#define CONFIG_REPAIRED_SSH_USER 0x2u
 // A schema 11 record: some other field held a value out of its bounds (or of the wrong size)
 // and loads as its default; the rest loads as stored (design D6).
 #define CONFIG_REPAIRED_FIELDS   0x4u
@@ -317,7 +309,6 @@ bool config_erase(const config_store_t *store);
 const char *config_check_ssid(const char *ssid);
 const char *config_check_password(const char *password);
 const char *config_check_hostname(const char *hostname);
-const char *config_check_user(const char *user);
 // 8 to 64 printable ASCII characters (what the console's line editor takes).
 const char *config_check_console_password(const char *password);
 // Empty (worldwide) or two capital letters.
@@ -326,7 +317,7 @@ const char *config_check_country(const char *country);
 const char *config_check_ntp_server(const char *server);
 
 // --- Wi-Fi networks ------------------------------------------------------------------------------
-// Numbered 0 (wifi_ssid) to config_wifi_count() - 1, in the order they are preferred.
+// Numbered 0 (wifi[0]) to config_wifi_count() - 1, in the order they are preferred.
 
 unsigned config_wifi_count(const sos_config_t *cfg);
 

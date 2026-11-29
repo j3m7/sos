@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "core/config.h"
+#include "core/config_priv.h"
 #include "test.h"
 
 // The payload lengths, oldest first, as the files are numbered (v01 ... v10).
@@ -66,6 +67,22 @@ static size_t fixture_load_f3(const char *name, uint8_t *slot) {
     return more ? 0 : n;
 }
 
+// A schema 11 payload without the fields of one tag (stage 3 retired tag 4, the SSH user name):
+// the same bytes otherwise, in the same order. Its length.
+static size_t fixture_tlv_without(const uint8_t *in, size_t len, uint16_t tag, uint8_t *out) {
+    size_t n = 0;
+    for (size_t at = 0; at + 4 <= len;) {
+        uint16_t t = (uint16_t)(in[at] | in[at + 1] << 8);
+        size_t l = (size_t)(in[at + 2] | in[at + 3] << 8);
+        if (t != tag) {
+            memcpy(out + n, in + at, 4 + l);
+            n += 4 + l;
+        }
+        at += 4 + l;
+    }
+    return n;
+}
+
 // Fixture `index` (0-based: v01 ... v10), plain or sealed, as fixture_load_file().
 static bool fixture_load(unsigned index, bool sealed, uint8_t *slot) {
     char name[64];
@@ -79,7 +96,7 @@ static bool fixture_has(uint16_t length, size_t offset, size_t size) {
     return length >= offset + size;
 }
 #define FIXTURE_HAS(length, field) \
-    fixture_has(length, offsetof(sos_config_t, field), sizeof(((sos_config_t *)0)->field))
+    fixture_has(length, offsetof(config_raw_t, field), sizeof(((config_raw_t *)0)->field))
 
 static void fixture_check_bytes(const uint8_t *p, size_t len, uint8_t first, bool present) {
     for (size_t i = 0; i < len; i++)
@@ -98,10 +115,9 @@ static bool fixture_zero(const void *p, size_t len) {
 // generator set it, every later field at its default; sealed-only fields only in a sealed
 // record, console_password only in a plain one.
 static void fixture_check_config(const sos_config_t *c, uint16_t length, bool sealed) {
-    CHECK(!strcmp(c->wifi_ssid, "fixture-net"));
-    CHECK(!strcmp(c->wifi_password, "correct horse"));
+    CHECK(!strcmp(c->wifi[0].ssid, "fixture-net"));
+    CHECK(!strcmp(c->wifi[0].password, "correct horse"));
     CHECK(!strcmp(c->hostname, "fixture"));
-    CHECK(!strcmp(c->ssh_user, "julio"));
     CHECK_EQ(c->key_count, 2);
     config_key_t k;
     CHECK(config_key_parse("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJK3YOM3IDvlmN1xnYQm8HBTPfNlEa0F"
@@ -141,11 +157,11 @@ static void fixture_check_config(const sos_config_t *c, uint16_t length, bool se
 
     has = FIXTURE_HAS(length, wifi_extra);
     CHECK_EQ(config_wifi_count(c), has ? 3 : 1);
-    CHECK(!strcmp(c->wifi_extra[0].ssid, has ? "second-net" : ""));
-    CHECK(!strcmp(c->wifi_extra[0].password, ""));
-    CHECK(!strcmp(c->wifi_extra[1].ssid, has ? "third-net" : ""));
-    CHECK(!strcmp(c->wifi_extra[1].password, has ? "another passphrase" : ""));
-    CHECK(fixture_zero(&c->wifi_extra[2], 2 * sizeof(c->wifi_extra[0])));
+    CHECK(!strcmp(c->wifi[1].ssid, has ? "second-net" : ""));
+    CHECK(!strcmp(c->wifi[1].password, ""));
+    CHECK(!strcmp(c->wifi[2].ssid, has ? "third-net" : ""));
+    CHECK(!strcmp(c->wifi[2].password, has ? "another passphrase" : ""));
+    CHECK(fixture_zero(&c->wifi[3], 2 * sizeof(c->wifi[1])));
 
     has = FIXTURE_HAS(length, log_rotate_minute);
     CHECK_EQ(c->log_rotate_days, has ? 3 : 0);

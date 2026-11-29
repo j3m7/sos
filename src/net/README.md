@@ -9,8 +9,8 @@ processing runs in interrupt context). Their options are in `config/lwipopts.h`.
 `wifi_poll()` moves through `W_OFF → W_SCANNING → W_CONNECTING → W_UP`, or `→ W_WAIT` after a
 failure, then back to `W_SCANNING`. It logs each change.
 
-- **Several networks:** up to 5 are saved (`wifi_ssid`, then `wifi_extra[]`), in the order
-  they are preferred. Each attempt's scan looks for all of them, and `wifi_pick.c` (pure C,
+- **Several networks:** up to 5 are saved (`wifi[0]` to `wifi[4]` in the configuration), in
+  the order they are preferred. Each attempt's scan looks for all of them, and `wifi_pick.c` (pure C,
   host-tested) chooses: the first saved network the scan saw that hasn't failed in this round,
   else the first not seen (hidden, or out of reach: the chip looks for it by name). So a hidden
   network is tried only when no other saved network is in sight. A network is given up for the

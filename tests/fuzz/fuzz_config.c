@@ -181,10 +181,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (!config_load(&store, &cfg, &seq))
         return 0;
     // What the firmware then uses as C strings must be terminated inside its field.
-    len_of(cfg.wifi_ssid, sizeof(cfg.wifi_ssid));
-    len_of(cfg.wifi_password, sizeof(cfg.wifi_password));
     len_of(cfg.hostname, sizeof(cfg.hostname));
-    len_of(cfg.ssh_user, sizeof(cfg.ssh_user));
     len_of(cfg.ntp_server, sizeof(cfg.ntp_server));
     len_of(cfg.wifi_country, sizeof(cfg.wifi_country));
     len_of(cfg.console_password, sizeof(cfg.console_password));
@@ -192,11 +189,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         abort();
     for (unsigned i = 0; i < cfg.key_count; i++)
         len_of(cfg.keys[i].comment, sizeof(cfg.keys[i].comment));
-    config_wifi_net_t nets[CONFIG_WIFI_NETS];
-    unsigned n = wifi_unpack(&cfg, nets);
-    for (unsigned i = 0; i < n; i++) {
-        len_of(nets[i].ssid, sizeof(nets[i].ssid));
-        len_of(nets[i].password, sizeof(nets[i].password));
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        len_of(cfg.wifi[i].ssid, sizeof(cfg.wifi[i].ssid));
+        len_of(cfg.wifi[i].password, sizeof(cfg.wifi[i].password));
     }
     // Carried fields stay inside carry[], and whatever loaded survives a save: encoded (as the
     // plain record the fuzz store writes), decoded with nothing to repair, and encoded again,

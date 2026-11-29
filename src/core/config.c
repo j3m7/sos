@@ -64,6 +64,10 @@ static bool migrate(sos_config_t *c, unsigned from) {
         case 10:
             // 10 -> 11: the payload became fields; what each one means didn't change.
             break;
+        case 11:
+            // 11 -> 12: the SSH user name (tag 4) is retired; nothing reads it. Its value was
+            // already left out at decoding.
+            break;
         default:
             return false;
         }
@@ -102,20 +106,27 @@ void config_strip_plain(sos_config_t *c) {
     memset(c->console_verifier, 0, sizeof(c->console_verifier));
 }
 
-void config_strip_sealed(sos_config_t *c) {
-    memset(c->console_password, 0, sizeof(c->console_password));
+void config_raw_strip_plain(config_raw_t *r) {
+    memset(r->owner_secret, 0, sizeof(r->owner_secret));
+    r->console_iterations = 0;
+    memset(r->console_salt, 0, sizeof(r->console_salt));
+    memset(r->console_verifier, 0, sizeof(r->console_verifier));
 }
 
-// True if a record of `length` bytes contains all of `field`.
+void config_raw_strip_sealed(config_raw_t *r) {
+    memset(r->console_password, 0, sizeof(r->console_password));
+}
+
+// True if a raw record of `length` bytes contains all of `field`.
 #define HAS_FIELD(length, field) \
-    ((length) >= offsetof(sos_config_t, field) + sizeof(((sos_config_t *)0)->field))
+    ((length) >= offsetof(config_raw_t, field) + sizeof(((config_raw_t *)0)->field))
 
 static bool terminated(const char *s, size_t size) {
     return memchr(s, '\0', size) != NULL;
 }
 
-// Are the first `length` bytes of a configuration within bounds? (config_priv.h)
-bool config_contents_valid(const sos_config_t *c, size_t length) {
+// Are the first `length` bytes of a raw configuration within bounds? (config_priv.h)
+bool config_raw_valid(const config_raw_t *c, size_t length) {
     // Later fields: only check those the record contains (the rest load as 0).
     if (HAS_FIELD(length, ntp_sync_hours) && c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX)
         return false;
@@ -172,6 +183,81 @@ bool config_contents_valid(const sos_config_t *c, size_t length) {
     return true;
 }
 
+// Is a configuration within bounds? The raw checks on today's struct (config_priv.h).
+bool config_contents_valid(const sos_config_t *c) {
+    if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
+        c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX ||
+        c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX || c->key_count > CONFIG_MAX_KEYS)
+        return false;
+    if (!terminated(c->ntp_server, sizeof(c->ntp_server)) ||
+        (c->ntp_server[0] && config_check_ntp_server(c->ntp_server)) ||
+        !terminated(c->tz_name, sizeof(c->tz_name)) ||
+        !terminated(c->tz_rule, sizeof(c->tz_rule)) ||
+        !terminated(c->wifi_country, sizeof(c->wifi_country)) ||
+        config_check_country(c->wifi_country) || !terminated(c->hostname, sizeof(c->hostname)))
+        return false;
+    if (c->console_iterations != 0 && (c->console_iterations < CONFIG_CONSOLE_ITERATIONS_MIN ||
+                                       c->console_iterations > CONFIG_CONSOLE_ITERATIONS_MAX))
+        return false;
+    if (!terminated(c->console_password, sizeof(c->console_password)) ||
+        (c->console_password[0] && config_check_console_password(c->console_password)))
+        return false;
+    // Used networks first, each one valid after the first (the first is checked only for its
+    // terminators: it may predate the checks); no password without an SSID, the first network
+    // included (loading clears a stray first password: config_from_raw, repair_values).
+    bool used = true;
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        const config_wifi_net_t *n = &c->wifi[i];
+        if (!terminated(n->ssid, sizeof(n->ssid)) || !terminated(n->password, sizeof(n->password)))
+            return false;
+        if (!n->ssid[0]) {
+            used = false;
+            if (n->password[0])
+                return false;
+        } else if (!used ||
+                   (i > 0 && (config_check_ssid(n->ssid) || config_check_password(n->password)))) {
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < c->key_count; i++)
+        if (c->keys[i].len == 0 || c->keys[i].len > CONFIG_KEY_BLOB_MAX ||
+            !terminated(c->keys[i].comment, sizeof(c->keys[i].comment)))
+            return false;
+    return true;
+}
+
+void config_from_raw(const config_raw_t *r, sos_config_t *out) {
+    memset(out, 0, sizeof(*out));
+    memcpy(out->wifi[0].ssid, r->wifi_ssid, sizeof(out->wifi[0].ssid));
+    memcpy(out->wifi[0].password, r->wifi_password, sizeof(out->wifi[0].password));
+    memcpy(&out->wifi[1], r->wifi_extra, sizeof(r->wifi_extra));
+    // A first password without a first network: nothing uses it, and config_save() refuses it
+    // (Reviewer, #370), so it isn't carried over.
+    if (!out->wifi[0].ssid[0])
+        memset(out->wifi[0].password, 0, sizeof(out->wifi[0].password));
+    memcpy(out->hostname, r->hostname, sizeof(out->hostname));
+    // r->ssh_user: retired (schema 12), not carried over.
+    out->key_count = r->key_count;
+    memcpy(out->keys, r->keys, sizeof(out->keys));
+    out->ntp_sync_hours = r->ntp_sync_hours;
+    memcpy(out->ntp_server, r->ntp_server, sizeof(out->ntp_server));
+    memcpy(out->certs_hash, r->certs_hash, sizeof(out->certs_hash));
+    out->wifi_powersave = r->wifi_powersave;
+    out->rtc_offset = r->rtc_offset;
+    memcpy(out->wifi_country, r->wifi_country, sizeof(out->wifi_country));
+    memcpy(out->owner_secret, r->owner_secret, sizeof(out->owner_secret));
+    out->console_iterations = r->console_iterations;
+    memcpy(out->console_salt, r->console_salt, sizeof(out->console_salt));
+    memcpy(out->console_verifier, r->console_verifier, sizeof(out->console_verifier));
+    memcpy(out->console_password, r->console_password, sizeof(out->console_password));
+    out->glitch_detector = r->glitch_detector;
+    out->temp_offset = r->temp_offset;
+    out->log_rotate_days = r->log_rotate_days;
+    out->log_rotate_minute = r->log_rotate_minute;
+    memcpy(out->tz_name, r->tz_name, sizeof(out->tz_name));
+    memcpy(out->tz_rule, r->tz_rule, sizeof(out->tz_rule));
+}
+
 
 // --- records ------------------------------------------------------------------------------------
 
@@ -188,12 +274,16 @@ static union {
 // A slot's worth of bytes: where config_save() builds the record it writes, and where
 // slot_inspect() opens a sealed payload (a schema 11 one to decode it, a newer firmware's to
 // know that it opens). Same rules as the scratch: never both at once, wiped.
-static uint8_t io[CONFIG_SLOT_SIZE];
+// It also holds a raw record (legacy, schema 10) while it is checked and converted.
+static union {
+    uint8_t bytes[CONFIG_SLOT_SIZE];
+    config_raw_t raw;
+} io;
 
 // Values out of their bounds in a decoded schema 11 configuration: each field goes back to its
 // default (design D6), and CONFIG_REPAIRED_FIELDS says so. The checks are the ones
 // config_contents_valid() makes on the raw schemas, where any of them fails the whole record.
-// (hostname and ssh_user: repair_fields() at load, with their own bits.)
+// (hostname: repair_fields() at load, with its own bit.)
 static unsigned repair_values(sos_config_t *c) {
     unsigned r = 0;
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX) {
@@ -236,22 +326,28 @@ static unsigned repair_values(sos_config_t *c) {
         c->log_rotate_minute = 0;
         r = CONFIG_REPAIRED_FIELDS;
     }
+    // A first password without a first network (tag 2 without tag 1): dropped, as config_save()
+    // refuses it (Reviewer, #370).
+    if (!c->wifi[0].ssid[0] && c->wifi[0].password[0]) {
+        memset(c->wifi[0].password, 0, sizeof(c->wifi[0].password));
+        r = CONFIG_REPAIRED_FIELDS;
+    }
     // The other networks: each valid one kept, in order; none without a first network.
     unsigned kept = 0;
     for (unsigned i = 0; i < CONFIG_WIFI_EXTRA; i++) {
-        config_wifi_net_t *n = &c->wifi_extra[i];
+        config_wifi_net_t *n = &c->wifi[1 + i];
         if (!n->ssid[0])
             continue;
-        if (!c->wifi_ssid[0] || config_check_ssid(n->ssid) || config_check_password(n->password)) {
+        if (!c->wifi[0].ssid[0] || config_check_ssid(n->ssid) || config_check_password(n->password)) {
             r = CONFIG_REPAIRED_FIELDS;
             continue;
         }
         if (kept != i)
-            c->wifi_extra[kept] = *n;
+            c->wifi[1 + kept] = *n;
         kept++;
     }
     for (unsigned i = kept; i < CONFIG_WIFI_EXTRA; i++)
-        memset(&c->wifi_extra[i], 0, sizeof(c->wifi_extra[i]));
+        memset(&c->wifi[1 + i], 0, sizeof(c->wifi[1 + i]));
     return r;
 }
 
@@ -280,7 +376,7 @@ static bool verifier_consistent(const sos_config_t *c) {
 // SEALER_OVERHEAD bytes). The caller wipes io.
 static bool open_payload(const config_store_t *store, const uint8_t *record, uint32_t payload_len) {
     return store->sealer->open(store->sealer->ctx, record, HEADER_AAD, record + HEADER_LEN,
-                               payload_len, io);
+                               payload_len, io.bytes);
 }
 
 // A format 3 record (the magic and CONFIG_FORMAT_3 checked): its kind, *info from the header.
@@ -324,7 +420,7 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
         // protected.
         if (sealed) {
             bool opens = open_payload(store, record, h.payload_len);
-            config_wipe(io, sizeof(io));
+            config_wipe(&io, sizeof(io));
             if (!opens)
                 return CONFIG_SLOT_UNOPENED;
         }
@@ -338,20 +434,24 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
         size_t length = schema_payload(h.schema);
         if (h.payload_len != length + (sealed ? SEALER_OVERHEAD : 0))
             return CONFIG_SLOT_BAD_HEADER;
+        config_raw_t *raw = &io.raw;
+        memset(raw, 0, sizeof(*raw));
         if (!sealed) {
-            memcpy(tmp, record + HEADER_LEN, length);
-            config_strip_plain(tmp);
+            memcpy(raw, record + HEADER_LEN, length);
+            config_raw_strip_plain(raw);
         } else if (!store->sealer->open(store->sealer->ctx, record, HEADER_AAD,
-                                        record + HEADER_LEN, h.payload_len, (uint8_t *)tmp)) {
-            config_wipe(tmp, sizeof(*tmp));
+                                        record + HEADER_LEN, h.payload_len, (uint8_t *)raw)) {
+            config_wipe(&io, sizeof(io));
             return CONFIG_SLOT_UNOPENED;
         } else {
-            config_strip_sealed(tmp);
+            config_raw_strip_sealed(raw);
         }
-        if (!config_contents_valid(tmp, length)) {
-            config_wipe(tmp, sizeof(*tmp));
+        bool ok = config_raw_valid(raw, length);
+        if (ok)
+            config_from_raw(raw, tmp);
+        config_wipe(&io, sizeof(io));
+        if (!ok)
             return CONFIG_SLOT_INVALID;
-        }
         return sealed ? CONFIG_SLOT_SEALED : CONFIG_SLOT_PLAIN;
     }
 
@@ -360,16 +460,16 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
     size_t len = h.payload_len;
     if (sealed) {
         if (!open_payload(store, record, h.payload_len)) {
-            config_wipe(io, sizeof(io));
+            config_wipe(&io, sizeof(io));
             return CONFIG_SLOT_UNOPENED;
         }
-        payload = io;
+        payload = io.bytes;
         len = h.payload_len - SEALER_OVERHEAD;
     }
     unsigned r = 0;
     int rc = config_tlv_decode(payload, len, sealed, tmp, &r);
     if (sealed)
-        config_wipe(io, sizeof(io));
+        config_wipe(&io, sizeof(io));
     if (rc == CONFIG_TLV_OK && !verifier_consistent(tmp))
         rc = CONFIG_TLV_BAD;
     if (rc == CONFIG_TLV_OK)
@@ -426,7 +526,10 @@ static config_slot_kind_t slot_inspect(const config_store_t *store, unsigned slo
     config_slot_kind_t kind;
     unsigned from;
     if (format == CONFIG_FORMAT_LEGACY_PLAIN || format == CONFIG_FORMAT_LEGACY_SEALED) {
-        kind = config_legacy_inspect(store, record, info, tmp);
+        kind = config_legacy_inspect(store, record, info, &io.raw);
+        if (kind == CONFIG_SLOT_PLAIN || kind == CONFIG_SLOT_SEALED)
+            config_from_raw(&io.raw, tmp);
+        config_wipe(&io, sizeof(io));
         from = CONFIG_SCHEMA_LEGACY;
     } else if (format == CONFIG_FORMAT_3) {
         kind = f3_inspect(store, record, info, tmp, &r);
@@ -559,7 +662,6 @@ bool config_needs_upgrade(const config_store_t *store) {
 void config_defaults(sos_config_t *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     strcpy(cfg->hostname, CONFIG_DEFAULT_HOSTNAME);
-    strcpy(cfg->ssh_user, CONFIG_DEFAULT_SSH_USER);
 }
 
 int config_stored(const config_store_t *store) {
@@ -578,11 +680,6 @@ static unsigned repair_fields(sos_config_t *cfg) {
         memset(cfg->hostname, 0, sizeof(cfg->hostname));
         strcpy(cfg->hostname, CONFIG_DEFAULT_HOSTNAME);
         repaired |= CONFIG_REPAIRED_HOSTNAME;
-    }
-    if (config_check_user(cfg->ssh_user)) {
-        memset(cfg->ssh_user, 0, sizeof(cfg->ssh_user));
-        strcpy(cfg->ssh_user, CONFIG_DEFAULT_SSH_USER);
-        repaired |= CONFIG_REPAIRED_SSH_USER;
     }
     return repaired;
 }
@@ -672,7 +769,7 @@ bool config_scrub_plain(const config_store_t *store) {
 bool config_save(const config_store_t *store, const sos_config_t *cfg) {
     // Contents out of bounds are refused before anything is written: a record would load them
     // as defaults (design D6), so the previous configuration stays instead.
-    if (!config_contents_valid(cfg, CONFIG_RAW_LENGTH) || !verifier_consistent(cfg))
+    if (!config_contents_valid(cfg) || !verifier_consistent(cfg))
         return false;
     slots_t s;
     scan(store, &s);
@@ -689,12 +786,12 @@ bool config_save(const config_store_t *store, const sos_config_t *cfg) {
     // the fields carried for newer firmware. Plain straight into the record; sealed into the
     // scratch first. slot_inspect() (in scan() above) is done with the scratch, and it is wiped
     // again before slot_inspect() checks the write below.
-    memset(io, 0xff, sizeof(io));
+    memset(&io, 0xff, sizeof(io));
     size_t len = sealed ? config_tlv_encode(cfg, true, scratch.bytes, PAYLOAD_MAX)
-                        : config_tlv_encode(cfg, false, io + HEADER_LEN, PAYLOAD_MAX);
+                        : config_tlv_encode(cfg, false, io.bytes + HEADER_LEN, PAYLOAD_MAX);
     if (len == SIZE_MAX) {
         config_wipe(&scratch, sizeof(scratch));
-        config_wipe(io, sizeof(io));
+        config_wipe(&io, sizeof(io));
         return false;
     }
     // With fields carried for a newer schema, the record keeps that schema (and its
@@ -716,22 +813,22 @@ bool config_save(const config_store_t *store, const sos_config_t *cfg) {
     };
     if (store->writer)
         strncpy(h.writer, store->writer, sizeof(h.writer));     // zero-padded, unterminated
-    memcpy(io, &h, HEADER_LEN);
+    memcpy(io.bytes, &h, HEADER_LEN);
     if (sealed) {
-        bool ok = store->sealer->seal(store->sealer->ctx, io, HEADER_AAD, scratch.bytes, len,
-                                      io + HEADER_LEN);
+        bool ok = store->sealer->seal(store->sealer->ctx, io.bytes, HEADER_AAD, scratch.bytes,
+                                      len, io.bytes + HEADER_LEN);
         config_wipe(&scratch, sizeof(scratch));
         if (!ok) {
-            config_wipe(io, sizeof(io));
+            config_wipe(&io, sizeof(io));
             return false;
         }
     }
-    uint32_t crc = config_crc_update(0, io, HEADER_AAD);
-    h.crc = config_crc_update(crc, io + HEADER_LEN, h.payload_len);
-    memcpy(io, &h, HEADER_LEN);
+    uint32_t crc = config_crc_update(0, io.bytes, HEADER_AAD);
+    h.crc = config_crc_update(crc, io.bytes + HEADER_LEN, h.payload_len);
+    memcpy(io.bytes, &h, HEADER_LEN);
 
-    bool ok = store->write(store->ctx, target, io, HEADER_LEN + h.payload_len);
-    config_wipe(io, sizeof(io));
+    bool ok = store->write(store->ctx, target, io.bytes, HEADER_LEN + h.payload_len);
+    config_wipe(&io, sizeof(io));
     if (!ok)
         return false;
     config_slot_info_t back;
@@ -819,19 +916,6 @@ const char *config_check_ntp_server(const char *server) {
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
               c == '-' || c == '.'))
             return "server may only contain letters, digits, '-' and '.'";
-    }
-    return NULL;
-}
-
-const char *config_check_user(const char *user) {
-    size_t n = strlen(user);
-    if (n == 0 || n > CONFIG_USER_MAX)
-        return "user name must be 1 to 32 characters";
-    for (const char *p = user; *p; p++) {
-        char c = *p;
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-              c == '.' || c == '_' || c == '-'))
-            return "user name may only contain letters, digits, '.', '_' and '-'";
     }
     return NULL;
 }
@@ -970,30 +1054,9 @@ bool config_key_remove(sos_config_t *cfg, unsigned index) {
 
 // --- Wi-Fi networks ------------------------------------------------------------------------------
 
-// All networks as one list, and back: the editing functions work on that.
-static unsigned wifi_unpack(const sos_config_t *cfg, config_wifi_net_t all[CONFIG_WIFI_NETS]) {
-    memset(all, 0, CONFIG_WIFI_NETS * sizeof(all[0]));
-    strcpy(all[0].ssid, cfg->wifi_ssid);
-    strcpy(all[0].password, cfg->wifi_password);
-    memcpy(&all[1], cfg->wifi_extra, sizeof(cfg->wifi_extra));
-    unsigned n = 0;
-    while (n < CONFIG_WIFI_NETS && all[n].ssid[0])
-        n++;
-    return n;
-}
-
-static void wifi_pack(sos_config_t *cfg, config_wifi_net_t all[CONFIG_WIFI_NETS]) {
-    strcpy(cfg->wifi_ssid, all[0].ssid);
-    strcpy(cfg->wifi_password, all[0].password);
-    memcpy(cfg->wifi_extra, &all[1], sizeof(cfg->wifi_extra));
-    config_wipe(all, CONFIG_WIFI_NETS * sizeof(all[0]));
-}
-
 unsigned config_wifi_count(const sos_config_t *cfg) {
-    if (!cfg->wifi_ssid[0])
-        return 0;
-    unsigned n = 1;
-    while (n < CONFIG_WIFI_NETS && cfg->wifi_extra[n - 1].ssid[0])
+    unsigned n = 0;
+    while (n < CONFIG_WIFI_NETS && cfg->wifi[n].ssid[0])
         n++;
     return n;
 }
@@ -1001,22 +1064,22 @@ unsigned config_wifi_count(const sos_config_t *cfg) {
 bool config_wifi_get(const sos_config_t *cfg, unsigned index, config_wifi_net_t *net) {
     if (index >= config_wifi_count(cfg))
         return false;
-    if (index == 0) {
-        memset(net, 0, sizeof(*net));
-        strcpy(net->ssid, cfg->wifi_ssid);
-        strcpy(net->password, cfg->wifi_password);
-    } else {
-        *net = cfg->wifi_extra[index - 1];
-    }
+    *net = cfg->wifi[index];
     return true;
 }
 
 int config_wifi_find(const sos_config_t *cfg, const char *ssid) {
     unsigned n = config_wifi_count(cfg);
     for (unsigned i = 0; i < n; i++)
-        if (!strcmp(i ? cfg->wifi_extra[i - 1].ssid : cfg->wifi_ssid, ssid))
+        if (!strcmp(cfg->wifi[i].ssid, ssid))
             return (int)i;
     return -1;
+}
+
+static void set_net(config_wifi_net_t *net, const char *ssid, const char *password) {
+    memset(net, 0, sizeof(*net));
+    strcpy(net->ssid, ssid);
+    strcpy(net->password, password);
 }
 
 const char *config_wifi_add(sos_config_t *cfg, const char *ssid, const char *password) {
@@ -1027,15 +1090,10 @@ const char *config_wifi_add(sos_config_t *cfg, const char *ssid, const char *pas
         return err;
     if (config_wifi_find(cfg, ssid) >= 0)
         return "that network is already saved";
-    config_wifi_net_t all[CONFIG_WIFI_NETS];
-    unsigned n = wifi_unpack(cfg, all);
-    if (n == CONFIG_WIFI_NETS) {
-        config_wipe(all, sizeof(all));
+    unsigned n = config_wifi_count(cfg);
+    if (n == CONFIG_WIFI_NETS)
         return "the network list is full (5 networks)";
-    }
-    strcpy(all[n].ssid, ssid);
-    strcpy(all[n].password, password);
-    wifi_pack(cfg, all);
+    set_net(&cfg->wifi[n], ssid, password);
     return NULL;
 }
 
@@ -1048,37 +1106,25 @@ const char *config_wifi_set_first(sos_config_t *cfg, const char *ssid, const cha
     int dup = config_wifi_find(cfg, ssid);
     if (dup > 0)
         config_wifi_remove(cfg, (unsigned)dup);
-    memset(cfg->wifi_ssid, 0, sizeof(cfg->wifi_ssid));
-    memset(cfg->wifi_password, 0, sizeof(cfg->wifi_password));
-    strcpy(cfg->wifi_ssid, ssid);
-    strcpy(cfg->wifi_password, password);
+    set_net(&cfg->wifi[0], ssid, password);
     return NULL;
 }
 
 bool config_wifi_remove(sos_config_t *cfg, unsigned index) {
-    config_wifi_net_t all[CONFIG_WIFI_NETS];
-    unsigned n = wifi_unpack(cfg, all);
-    if (index >= n) {
-        config_wipe(all, sizeof(all));
+    if (index >= config_wifi_count(cfg))
         return false;
-    }
-    memmove(&all[index], &all[index + 1], (CONFIG_WIFI_NETS - index - 1) * sizeof(all[0]));
-    memset(&all[CONFIG_WIFI_NETS - 1], 0, sizeof(all[0]));
-    wifi_pack(cfg, all);
+    memmove(&cfg->wifi[index], &cfg->wifi[index + 1],
+            (CONFIG_WIFI_NETS - index - 1) * sizeof(cfg->wifi[0]));
+    config_wipe(&cfg->wifi[CONFIG_WIFI_NETS - 1], sizeof(cfg->wifi[0]));
     return true;
 }
 
 bool config_wifi_prefer(sos_config_t *cfg, unsigned index) {
-    config_wifi_net_t all[CONFIG_WIFI_NETS], moved;
-    unsigned n = wifi_unpack(cfg, all);
-    if (index >= n) {
-        config_wipe(all, sizeof(all));
+    if (index >= config_wifi_count(cfg))
         return false;
-    }
-    moved = all[index];
-    memmove(&all[1], &all[0], index * sizeof(all[0]));
-    all[0] = moved;
+    config_wifi_net_t moved = cfg->wifi[index];
+    memmove(&cfg->wifi[1], &cfg->wifi[0], index * sizeof(cfg->wifi[0]));
+    cfg->wifi[0] = moved;
     config_wipe(&moved, sizeof(moved));
-    wifi_pack(cfg, all);
     return true;
 }

@@ -299,10 +299,6 @@ void settings_init(void) {
         if (repaired & CONFIG_REPAIRED_HOSTNAME)
             log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                     "config: the stored hostname is empty or invalid; using \"%s\"", live.hostname);
-        if (repaired & CONFIG_REPAIRED_SSH_USER)
-            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
-                    "config: the stored SSH user name is empty or invalid; using \"%s\"",
-                    live.ssh_user);
         if (repaired & CONFIG_REPAIRED_FIELDS)
             log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                     "config: some stored settings were out of range and load as their "

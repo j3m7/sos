@@ -116,7 +116,8 @@ static const char *apply(sos_config_t *cfg, const char *name, const char *value,
     if (!strcmp(name, "hostname"))
         return set_text(cfg->hostname, sizeof(cfg->hostname), value, config_check_hostname);
     if (!strcmp(name, "ssh_user"))
-        return set_text(cfg->ssh_user, sizeof(cfg->ssh_user), value, config_check_user);
+        return NULL;            // retired (schema 12): accepted so older files still work
+
     if (!strcmp(name, "nts_server"))
         return set_text(cfg->ntp_server, sizeof(cfg->ntp_server), value, config_check_ntp_server);
     if (!strcmp(name, "ssh_key")) {
@@ -296,12 +297,12 @@ int main(int argc, char **argv) {
         perror(argv[2]);
         return 1;
     }
-    printf("hostname %s, user %s, Wi-Fi %s (%s)", cfg.hostname, cfg.ssh_user,
-           cfg.wifi_ssid[0] ? cfg.wifi_ssid : "not set",
-           cfg.wifi_password[0] ? "password set" : "open");
+    printf("hostname %s, Wi-Fi %s (%s)", cfg.hostname,
+           cfg.wifi[0].ssid[0] ? cfg.wifi[0].ssid : "not set",
+           cfg.wifi[0].password[0] ? "password set" : "open");
     for (unsigned i = 1; i < config_wifi_count(&cfg); i++)
-        printf(", then %s (%s)", cfg.wifi_extra[i - 1].ssid,
-               cfg.wifi_extra[i - 1].password[0] ? "password set" : "open");
+        printf(", then %s (%s)", cfg.wifi[i].ssid,
+               cfg.wifi[i].password[0] ? "password set" : "open");
     printf(", %u trusted key(s)", cfg.key_count);
     if (cfg.tz_name[0])
         printf(", time zone %s", cfg.tz_name);

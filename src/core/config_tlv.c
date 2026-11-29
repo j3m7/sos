@@ -17,10 +17,12 @@
 #define F(field) offsetof(sos_config_t, field), sizeof(((sos_config_t *)0)->field)
 
 const config_tlv_field_t config_tlv_fields[] = {
-    {1, CONFIG_TLV_STR, 0, F(wifi_ssid)},
-    {2, CONFIG_TLV_STR, 0, F(wifi_password)},
+    // The first network keeps its own two tags and the others are tag 19 (as in schema 11), so
+    // schema 11 readers still read the list: wifi[0] here, wifi[1..4] there.
+    {1, CONFIG_TLV_STR, 0, F(wifi[0].ssid)},
+    {2, CONFIG_TLV_STR, 0, F(wifi[0].password)},
     {3, CONFIG_TLV_STR, 0, F(hostname)},
-    {4, CONFIG_TLV_STR, 0, F(ssh_user)},
+    {4, CONFIG_TLV_RETIRED, 0, 0, 0},               // the SSH user name, retired in schema 12
     {5, CONFIG_TLV_KEY, 0, F(keys)},
     {6, CONFIG_TLV_U16, 0, F(ntp_sync_hours)},
     {7, CONFIG_TLV_STR, 0, F(ntp_server)},
@@ -35,7 +37,7 @@ const config_tlv_field_t config_tlv_fields[] = {
     {16 | CONFIG_TAG_PROVISION, CONFIG_TLV_STR, 0, F(console_password)},
     {17, CONFIG_TLV_U8, 0, F(glitch_detector)},
     {18, CONFIG_TLV_I16, 0, F(temp_offset)},
-    {19, CONFIG_TLV_NET, 0, F(wifi_extra)},
+    {19, CONFIG_TLV_NET, 0, F(wifi)},
     {20, CONFIG_TLV_U16, 0, F(log_rotate_days)},
     {21, CONFIG_TLV_U16, 0, F(log_rotate_minute)},
     {22, CONFIG_TLV_STR, 0, F(tz_name)},
@@ -93,6 +95,7 @@ size_t config_tlv_worst_case(void) {
         case CONFIG_TLV_BYTES: n += 4 + (size_t)f->size; break;
         case CONFIG_TLV_KEY:   n += CONFIG_MAX_KEYS * (4 + KEY_VALUE_MAX); break;
         case CONFIG_TLV_NET:   n += CONFIG_WIFI_EXTRA * (4 + NET_VALUE_MAX); break;
+        case CONFIG_TLV_RETIRED: break;             // never written
         default:               n += 4 + int_size(f->kind); break;
         }
     }
@@ -136,8 +139,8 @@ int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c
                 return CONFIG_TLV_BAD;      // twice: which one?
             seen |= 1u << idx;
         }
-        if (!allowed(tag, sealed))
-            continue;                       // dropped: this kind of record never holds it
+        if (!allowed(tag, sealed) || f->kind == CONFIG_TLV_RETIRED)
+            continue;                       // dropped: never held here, or no longer used
         uint8_t *dst = base + f->offset;
         switch (f->kind) {
         case CONFIG_TLV_STR:
@@ -169,10 +172,10 @@ int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c
             break;
         }
         case CONFIG_TLV_NET: {
-            size_t n = 0;
-            while (n < CONFIG_WIFI_EXTRA && c->wifi_extra[n].ssid[0])
+            size_t n = 1;                   // the others: after the first network (tags 1, 2)
+            while (n < CONFIG_WIFI_NETS && c->wifi[n].ssid[0])
                 n++;
-            if (n >= CONFIG_WIFI_EXTRA)
+            if (n >= CONFIG_WIFI_NETS)
                 return CONFIG_TLV_BAD;
             size_t sl = l ? v[0] : 0;
             size_t pl = l > sl ? l - 1 - sl : 0;
@@ -181,8 +184,8 @@ int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c
                 *repaired |= CONFIG_REPAIRED_FIELDS;
                 break;
             }
-            memcpy(c->wifi_extra[n].ssid, v + 1, sl);
-            memcpy(c->wifi_extra[n].password, v + 1 + sl, pl);
+            memcpy(c->wifi[n].ssid, v + 1, sl);
+            memcpy(c->wifi[n].password, v + 1 + sl, pl);
             break;
         }
         default: {
@@ -275,9 +278,11 @@ size_t config_tlv_encode(const sos_config_t *c, bool sealed, uint8_t *out, size_
                     strnlen(key->comment, CONFIG_KEY_COMMENT_MAX));
             }
             break;
+        case CONFIG_TLV_RETIRED:
+            break;
         case CONFIG_TLV_NET:
-            for (unsigned n = 0; n < CONFIG_WIFI_EXTRA && c->wifi_extra[n].ssid[0]; n++) {
-                const config_wifi_net_t *net = &c->wifi_extra[n];
+            for (unsigned n = 1; n < CONFIG_WIFI_NETS && c->wifi[n].ssid[0]; n++) {
+                const config_wifi_net_t *net = &c->wifi[n];
                 uint8_t head[1 + CONFIG_SSID_MAX];
                 size_t sl = strnlen(net->ssid, CONFIG_SSID_MAX);
                 head[0] = (uint8_t)sl;

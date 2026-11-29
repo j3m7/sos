@@ -27,10 +27,68 @@
 // record of this schema.
 #define CONFIG_SCHEMA_LEGACY 10
 
-// Schema 10's payload, and the legacy records': the struct's bytes up to tz_rule (2292). The
-// fields after it (carry) were never stored that way.
-#define CONFIG_RAW_LENGTH offsetof(sos_config_t, carry_schema)
-_Static_assert(CONFIG_RAW_LENGTH == 2292, "schema 10 is frozen");
+// --- the raw layout (schema 10 and the legacy records) -------------------------------------------
+//
+// The configuration as firmware up to schema 10 stored it: the bytes of its struct, which
+// config_raw_t freezes (sos_config_t has moved on). Legacy records hold its first `length` bytes,
+// schema 10 records all 2292. FROZEN: never change a field, its size or its place.
+#define CONFIG_RAW_SSID_MAX 32
+#define CONFIG_RAW_USER_MAX 32
+typedef struct {
+    char wifi_ssid[CONFIG_RAW_SSID_MAX + 1];
+    char wifi_password[CONFIG_PASSWORD_MAX + 1];
+    char hostname[CONFIG_HOSTNAME_MAX + 1];
+    char ssh_user[CONFIG_RAW_USER_MAX + 1];         // retired (schema 12): read, never used
+    uint8_t key_count;
+    config_key_t keys[CONFIG_MAX_KEYS];
+    uint16_t ntp_sync_hours;
+    char ntp_server[CONFIG_NTP_SERVER_MAX + 1];
+    uint8_t certs_hash[CONFIG_CERTS_HASH_LEN];
+    uint8_t wifi_powersave;
+    int8_t rtc_offset;                              // a former padding byte
+    char wifi_country[4];
+    uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN];
+    uint32_t console_iterations;
+    uint8_t console_salt[CONFIG_CONSOLE_SALT_LEN];
+    uint8_t console_verifier[CONFIG_CONSOLE_VERIFIER_LEN];
+    char console_password[CONFIG_CONSOLE_PW_MAX + 1];
+    uint8_t glitch_detector;                        // a former padding byte
+    int16_t temp_offset;                            // two former padding bytes
+    config_wifi_net_t wifi_extra[CONFIG_WIFI_EXTRA];
+    uint16_t log_rotate_days;
+    uint16_t log_rotate_minute;
+    char tz_name[CONFIG_TZ_NAME_MAX + 1];
+    char tz_rule[CONFIG_TZ_RULE_MAX + 1];
+} config_raw_t;
+
+#define CONFIG_RAW_LENGTH sizeof(config_raw_t)
+_Static_assert(sizeof(config_raw_t) == 2292, "schema 10 is frozen");
+_Static_assert(offsetof(config_raw_t, ntp_sync_hours) == 1540 &&
+               offsetof(config_raw_t, certs_hash) == 1606 &&
+               offsetof(config_raw_t, wifi_powersave) == 1638 &&
+               offsetof(config_raw_t, wifi_country) == 1640 &&
+               offsetof(config_raw_t, owner_secret) == 1644 &&
+               offsetof(config_raw_t, console_iterations) == 1676 &&
+               offsetof(config_raw_t, glitch_detector) == 1793 &&
+               offsetof(config_raw_t, temp_offset) == 1794 &&
+               offsetof(config_raw_t, wifi_extra) == 1796 &&
+               offsetof(config_raw_t, log_rotate_days) == 2184 &&
+               offsetof(config_raw_t, tz_name) == 2188,
+               "the raw layout is frozen (the legacy lengths end at these fields)");
+_Static_assert(CONFIG_RAW_SSID_MAX == CONFIG_SSID_MAX, "a network's SSID kept its size");
+
+// Are the first `length` bytes of a raw configuration within bounds? (The fields past `length`
+// are not looked at: they load as 0.) A raw record is all or nothing: one bad field fails it.
+bool config_raw_valid(const config_raw_t *r, size_t length);
+
+// What a plain raw record never carries, whatever its bytes say: the owner secret and the
+// console password's verifier. And what a sealed one never carries: the console password.
+void config_raw_strip_plain(config_raw_t *r);
+void config_raw_strip_sealed(config_raw_t *r);
+
+// The configuration a (checked) raw record holds, in today's struct: the first network and the
+// others become wifi[], the retired SSH user name is dropped. *out is overwritten.
+void config_from_raw(const config_raw_t *r, sos_config_t *out);
 
 // --- schema 11: tag-length-value (config_tlv.c; docs/design/config-format.md §4.1) --------------
 
@@ -44,6 +102,7 @@ enum {
     CONFIG_TLV_BYTES,       // exactly size bytes
     CONFIG_TLV_KEY,         // one trusted key per field: blob length (u8), blob, comment
     CONFIG_TLV_NET,         // one extra Wi-Fi network per field: SSID length (u8), SSID, passphrase
+    CONFIG_TLV_RETIRED,     // a field no longer used: skipped when read, never written
 };
 // Whether a bytes field holds key material: every CONFIG_TLV_BYTES entry says one or the other
 // (a host test refuses 0), and every one that does must carry CONFIG_TAG_SECRET.
@@ -82,7 +141,6 @@ size_t config_tlv_encode(const sos_config_t *c, bool sealed, uint8_t *out, size_
 size_t config_tlv_worst_case(void);
 #define CONFIG_TLV_WORST_CASE                                                                   \
     ((4 + CONFIG_SSID_MAX) + (4 + CONFIG_PASSWORD_MAX) + (4 + CONFIG_HOSTNAME_MAX) +           \
-     (4 + CONFIG_USER_MAX) +                                                                    \
      CONFIG_MAX_KEYS * (4 + 1 + CONFIG_KEY_BLOB_MAX + CONFIG_KEY_COMMENT_MAX) +                 \
      (4 + 2) + (4 + CONFIG_NTP_SERVER_MAX) + (4 + CONFIG_CERTS_HASH_LEN) + (4 + 1) + (4 + 1) +  \
      (4 + 3) + (4 + CONFIG_OWNER_SECRET_LEN) + (4 + 4) + (4 + CONFIG_CONSOLE_SALT_LEN) +        \
@@ -96,24 +154,23 @@ uint32_t config_crc_update(uint32_t crc, const void *data, size_t len);
 // Zero len bytes in a way the compiler keeps.
 void config_wipe(void *p, size_t len);
 
-// Are the first `length` bytes of a configuration within bounds? (The fields past `length` are
-// not looked at: they load as 0.)
-bool config_contents_valid(const sos_config_t *c, size_t length);
+// Is a configuration within bounds (what config_save() requires)? The same limits as
+// config_raw_valid(), on today's struct.
+bool config_contents_valid(const sos_config_t *c);
 
-// What a plain record never carries, whatever its bytes say: the owner secret and the console
-// password's verifier (iterations, salt, verifier).
+// What a plain record never carries (the owner secret, the verifier), for a configuration
+// loaded from one: zeroed.
 void config_strip_plain(sos_config_t *c);
-// What a sealed record never carries: the console password in the clear.
-void config_strip_sealed(sos_config_t *c);
 
 // --- the legacy reader (config_legacy.c; removed in stage 5) ------------------------------------
 
 // What a slot holding a legacy header (the magic, and 1 or 2 at CONFIG_FORMAT_OFFSET) is: one
 // of config_slot_kind_t. *info gets the header's fields (format = the legacy version, length,
 // seq; schema = which release's length it is, 0 if none). For CONFIG_SLOT_PLAIN and
-// CONFIG_SLOT_SEALED, *tmp holds the configuration (schema CONFIG_SCHEMA_LEGACY, later fields 0,
-// checked by config_contents_valid); otherwise *tmp is wiped. The caller wipes it after use.
+// CONFIG_SLOT_SEALED, *raw holds the configuration (raw layout, later fields 0, checked by
+// config_raw_valid); otherwise *raw is wiped. The caller converts it (config_from_raw) and wipes
+// it after use.
 config_slot_kind_t config_legacy_inspect(const config_store_t *store, const uint8_t *record,
-                                         config_slot_info_t *info, sos_config_t *tmp);
+                                         config_slot_info_t *info, config_raw_t *raw);
 
 #endif

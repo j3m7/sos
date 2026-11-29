@@ -135,12 +135,12 @@ TEST(config_newer_firmware) {
     c.slot[0].schema = CONFIG_SCHEMA + 1;
     statecheck_judge_config(&c, &r);
     CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(says("A: newer firmware's (schema 12), kept; unconfigured"));
+    CHECK(says("A: newer firmware's (schema 13), kept; unconfigured"));
     c = cfg(CONFIG_SLOT_SEALED, 4, CONFIG_SLOT_NEWER, 9);
     c.slot[1].schema = CONFIG_SCHEMA + 1;
     statecheck_judge_config(&c, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(says("rev 4 sealed (A); B newer firmware's (schema 12), kept"));
+    CHECK(says("rev 4 sealed (A); B newer firmware's (schema 13), kept"));
     // A newer record wins over a damaged one in what is reported.
     c = cfg(CONFIG_SLOT_BAD_CRC, 3, CONFIG_SLOT_NEWER, 9);
     statecheck_judge_config(&c, &r);
