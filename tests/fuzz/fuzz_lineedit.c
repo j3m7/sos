@@ -6,6 +6,7 @@
 // picks a character from a set of 1- to 4-byte, wide and zero-width ones, repeated by the next
 // byte's low 3 bits. Checked after every edit:
 //   - the text is valid UTF-8 of whole characters, and len <= LINEEDIT_MAX;
+//   - the text never starts with a zero-width character (it would join the prompt);
 //   - the cursor is within the text, on a character boundary, and never just before a
 //     zero-width character (inside a visible character);
 //   - the kill buffer is valid UTF-8 too, and the bytes past len and kill_len are zero.
@@ -60,6 +61,12 @@ static void check(const lineedit_t *le) {
     if (le->len > LINEEDIT_MAX || le->cursor > le->len || le->kill_len > LINEEDIT_MAX)
         abort();
     check_utf8(le->text, le->len);
+    if (le->len) {                              // never a zero-width character first
+        unsigned long first;
+        decode(le->text, le->len, 0, &first);
+        if (charwidth((uint32_t)first) == 0)
+            abort();
+    }
     check_utf8(le->kill, le->kill_len);
     bool boundary = le->cursor == le->len;
     for (size_t i = 0; i < le->len && !boundary;) {

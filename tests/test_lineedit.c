@@ -119,12 +119,17 @@ TEST(combining_marks_go_with_their_base) {
     CHECK(is(&le, "x|y"));
 }
 
-// A line that starts with a combining mark: a character inserted before it takes the mark,
-// and the cursor goes past both (fuzz_lineedit found the cursor left inside).
-TEST(insert_before_a_leading_combining_mark) {
-    lineedit_t le = at("|" COMB "x");
-    CHECK(lineedit_insert(&le, "a", 1));
+// The line never starts with a zero-width character: on a terminal it would join the prompt
+// (test_lineedit_render; fuzz_lineedit first found the cursor left inside such a start).
+TEST(no_zero_width_character_first) {
+    lineedit_t le = at("|x");
+    CHECK(!lineedit_insert(&le, COMB, 2));
+    CHECK(!lineedit_insert(&le, COMB "a", 3));
+    CHECK(is(&le, "|x"));
+    CHECK(lineedit_insert(&le, "a" COMB, 3));     // after a base: fine
     CHECK(is(&le, "a" COMB "|x"));
+    lineedit_set(&le, COMB COMB "ls", 6);
+    CHECK(is(&le, "ls|"));
 }
 
 TEST(backspace_and_delete) {
@@ -271,7 +276,7 @@ int main(void) {
     RUN(moves_stop_at_the_ends);
     RUN(moves_by_whole_characters);
     RUN(combining_marks_go_with_their_base);
-    RUN(insert_before_a_leading_combining_mark);
+    RUN(no_zero_width_character_first);
     RUN(backspace_and_delete);
     RUN(words_alt_keys_stop_at_punctuation);
     RUN(non_ascii_counts_as_word);

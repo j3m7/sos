@@ -6,9 +6,10 @@
 // on a terminal is the renderer's job, not this module's.
 //
 // The text is valid UTF-8 of characters the terminal shows as themselves (the shell's line_add()
-// decides what may go in). The cursor is a byte offset that is always on a character boundary,
-// and never between a character and the zero-width characters that follow it (combining marks):
-// moving and deleting by one character takes the whole visible character.
+// decides what may go in), and never starts with a zero-width character: on a terminal that would
+// join the prompt's last cell. The cursor is a byte offset that is always on a character
+// boundary, and never between a character and the zero-width characters that follow it
+// (combining marks): moving and deleting by one character takes the whole visible character.
 //
 // Words (the user's decision D3, as bash):
 //   - Ctrl-W (lineedit_kill_word_back_ws) deletes back to whitespace, so a path or URL goes whole;
@@ -39,11 +40,13 @@ typedef struct {
 void lineedit_clear(lineedit_t *le);
 
 // Replace the line with `text` (valid UTF-8, at most LINEEDIT_MAX bytes; longer is cut at a
-// character boundary), cursor at the end: what Up/Down put in. The kill buffer is kept.
+// character boundary; zero-width characters at its start are left out), cursor at the end: what
+// Up/Down put in. The kill buffer is kept.
 void lineedit_set(lineedit_t *le, const char *text, size_t n);
 
 // Insert n bytes of complete characters at the cursor, which moves past them. Nothing is inserted
-// and false returned if they don't all fit.
+// and false returned if they don't all fit, or if they'd start the line with a zero-width
+// character.
 bool lineedit_insert(lineedit_t *le, const char *s, size_t n);
 
 // Cursor moves. Each returns true if the cursor moved.
@@ -79,5 +82,50 @@ void lineedit_wipe(lineedit_t *le);
 // Terminal columns the bytes [from, to) of the text take (charwidth.c: wide characters 2,
 // combining marks 0). from and to on character boundaries.
 size_t lineedit_columns(const lineedit_t *le, size_t from, size_t to);
+
+// --- drawing (docs/design/line-editing.md §3, §4) ------------------------------------------------
+// The renderer never writes to a terminal itself: it hands bytes to `emit`, marked as text (the
+// line's own characters, which the shell sends as output) or as control (cursor moves and erases,
+// which the shell sends through shell_term_ctl()). Positions are counted from the prompt's first
+// row and column 0, on a terminal `width` columns wide with autowrap on: a character that would
+// cross the right margin goes to the next row (a wide character at the last column leaves it
+// empty, as xterm does, and the renderer erases it), and a position exactly at the margin is the
+// next row's column 0. When
+// the line ends exactly at the margin the renderer sends CR LF, so the terminal's cursor is where
+// the model says rather than in its "pending wrap" state.
+
+typedef enum { LINEEDIT_TEXT, LINEEDIT_CTL } lineedit_kind_t;
+typedef void (*lineedit_emit_fn)(void *ctx, lineedit_kind_t kind, const char *s, size_t n);
+
+typedef struct {
+    unsigned row, col;
+} lineedit_pos_t;
+
+// What the screen shows of a line: the text, where the cursor is in it, and how it was laid out.
+typedef struct {
+    const char *text;
+    size_t len, cursor;
+} lineedit_view_t;
+
+lineedit_view_t lineedit_view(const lineedit_t *le);
+
+// Where byte `upto` of the text sits after a prompt `prompt_cols` columns wide.
+lineedit_pos_t lineedit_pos(lineedit_view_t v, size_t upto, unsigned prompt_cols, unsigned width);
+
+// Draw the whole line from the end of the prompt (the terminal's cursor right after it, nothing
+// after it on screen) and leave the cursor at v.cursor. Returns the cursor's row.
+unsigned lineedit_draw(lineedit_view_t v, unsigned prompt_cols, unsigned width,
+                       lineedit_emit_fn emit, void *ctx);
+
+// Bring the screen from showing `old` (as lineedit_draw/lineedit_render left it, same width and
+// prompt) to showing `now`: the cursor moves to the first change, the text from there is sent,
+// what's left of the old line is erased, and the cursor goes to now.cursor. Nothing is sent when
+// nothing changed; only a move when only the cursor did. Returns the cursor's row.
+unsigned lineedit_render(lineedit_view_t old, lineedit_view_t now, unsigned prompt_cols,
+                         unsigned width, lineedit_emit_fn emit, void *ctx);
+
+// Take the screen back to the prompt's first row, column 0, and erase from there to the end of
+// the screen: `row` is the cursor's row as the last draw or render returned it.
+void lineedit_erase(unsigned row, lineedit_emit_fn emit, void *ctx);
 
 #endif

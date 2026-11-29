@@ -6,6 +6,7 @@
 #include "shell/lineedit.h"
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "shell/charwidth.h"
@@ -18,65 +19,76 @@ static void wipe(void *p, size_t n) {
 }
 
 // --- characters ----------------------------------------------------------------------------------
+// The helpers work on any text (t, n): the edit buffer's, or a view the renderer was given.
 
 static bool is_cont(unsigned char c) {
     return (c & 0xc0) == 0x80;
 }
 
 // The bytes of the character starting at i (1 for ASCII, 2-4 for UTF-8), at most what's left.
-static size_t char_len(const lineedit_t *le, size_t i) {
-    unsigned char c = (unsigned char)le->text[i];
-    size_t n = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2;
+static size_t char_len(const char *t, size_t n, size_t i) {
+    unsigned char c = (unsigned char)t[i];
+    size_t want = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2;
     size_t j = 1;
-    while (j < n && i + j < le->len && is_cont((unsigned char)le->text[i + j]))
+    while (j < want && i + j < n && is_cont((unsigned char)t[i + j]))
         j++;
     return j;
 }
 
 // The code point of the character starting at i.
-static uint32_t char_at(const lineedit_t *le, size_t i) {
-    const unsigned char *p = (const unsigned char *)le->text + i;
-    size_t n = char_len(le, i);
-    if (n == 1)
+static uint32_t char_at(const char *t, size_t n, size_t i) {
+    const unsigned char *p = (const unsigned char *)t + i;
+    size_t len = char_len(t, n, i);
+    if (len == 1)
         return p[0];
-    uint32_t cp = p[0] & (0x7f >> n);
-    for (size_t k = 1; k < n; k++)
+    uint32_t cp = p[0] & (0x7f >> len);
+    for (size_t k = 1; k < len; k++)
         cp = cp << 6 | (p[k] & 0x3f);
     return cp;
 }
 
-static size_t next_char(const lineedit_t *le, size_t i) {
-    return i < le->len ? i + char_len(le, i) : i;
+static size_t next_char(const char *t, size_t n, size_t i) {
+    return i < n ? i + char_len(t, n, i) : i;
 }
 
-static size_t prev_char(const lineedit_t *le, size_t i) {
+static size_t prev_char(const char *t, size_t i) {
     if (i == 0)
         return 0;
     i--;
-    while (i > 0 && is_cont((unsigned char)le->text[i]))
+    while (i > 0 && is_cont((unsigned char)t[i]))
         i--;
     return i;
 }
 
-static bool zero_width_at(const lineedit_t *le, size_t i) {
-    return i < le->len && charwidth(char_at(le, i)) == 0;
+static int width_at(const char *t, size_t n, size_t i) {
+    int w = charwidth(char_at(t, n, i));
+    return w > 0 ? w : 0;
+}
+
+static bool zero_width(const char *t, size_t n, size_t i) {
+    return i < n && width_at(t, n, i) == 0;
 }
 
 // The next visible character's end: one character and the zero-width ones after it.
-static size_t next_cluster(const lineedit_t *le, size_t i) {
-    i = next_char(le, i);
-    while (zero_width_at(le, i))
-        i = next_char(le, i);
+static size_t next_cluster(const char *t, size_t n, size_t i) {
+    i = next_char(t, n, i);
+    while (zero_width(t, n, i))
+        i = next_char(t, n, i);
     return i;
 }
 
 // The previous visible character's start: back over zero-width characters to their base.
-static size_t prev_cluster(const lineedit_t *le, size_t i) {
-    i = prev_char(le, i);
-    while (i > 0 && zero_width_at(le, i))
-        i = prev_char(le, i);
+static size_t prev_cluster(const char *t, size_t n, size_t i) {
+    i = prev_char(t, i);
+    while (i > 0 && zero_width(t, n, i))
+        i = prev_char(t, i);
     return i;
 }
+
+// The same on the edit buffer.
+#define LE_CHAR_AT(le, i)     char_at((le)->text, (le)->len, (i))
+#define LE_NEXT(le, i)        next_cluster((le)->text, (le)->len, (i))
+#define LE_PREV(le, i)        prev_cluster((le)->text, (le)->len, (i))
 
 static bool word_char(uint32_t cp) {
     return cp >= 0x80 || (cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') ||
@@ -89,28 +101,28 @@ static bool space_char(uint32_t cp) {
 
 // Where Alt-B goes from i: back over non-word characters, then over word characters.
 static size_t word_start(const lineedit_t *le, size_t i) {
-    while (i > 0 && !word_char(char_at(le, prev_cluster(le, i))))
-        i = prev_cluster(le, i);
-    while (i > 0 && word_char(char_at(le, prev_cluster(le, i))))
-        i = prev_cluster(le, i);
+    while (i > 0 && !word_char(LE_CHAR_AT(le, LE_PREV(le, i))))
+        i = LE_PREV(le, i);
+    while (i > 0 && word_char(LE_CHAR_AT(le, LE_PREV(le, i))))
+        i = LE_PREV(le, i);
     return i;
 }
 
 // Where Alt-F goes from i: forward over non-word characters, then over word characters.
 static size_t word_end(const lineedit_t *le, size_t i) {
-    while (i < le->len && !word_char(char_at(le, i)))
-        i = next_cluster(le, i);
-    while (i < le->len && word_char(char_at(le, i)))
-        i = next_cluster(le, i);
+    while (i < le->len && !word_char(LE_CHAR_AT(le, i)))
+        i = LE_NEXT(le, i);
+    while (i < le->len && word_char(LE_CHAR_AT(le, i)))
+        i = LE_NEXT(le, i);
     return i;
 }
 
 // Where Ctrl-W deletes back to from i: back over whitespace, then over everything else.
 static size_t ws_word_start(const lineedit_t *le, size_t i) {
-    while (i > 0 && space_char(char_at(le, prev_cluster(le, i))))
-        i = prev_cluster(le, i);
-    while (i > 0 && !space_char(char_at(le, prev_cluster(le, i))))
-        i = prev_cluster(le, i);
+    while (i > 0 && space_char(LE_CHAR_AT(le, LE_PREV(le, i))))
+        i = LE_PREV(le, i);
+    while (i > 0 && !space_char(LE_CHAR_AT(le, LE_PREV(le, i))))
+        i = LE_PREV(le, i);
     return i;
 }
 
@@ -146,8 +158,11 @@ void lineedit_set(lineedit_t *le, const char *text, size_t n) {
         while (n > 0 && is_cont((unsigned char)text[n]))
             n--;                            // don't cut a character
     }
-    memcpy(le->text, text, n);
-    le->len = le->cursor = n;
+    size_t skip = 0;                        // never a zero-width character first (insert)
+    while (zero_width(text, n, skip))
+        skip = next_char(text, n, skip);
+    memcpy(le->text, text + skip, n - skip);
+    le->len = le->cursor = n - skip;
 }
 
 bool lineedit_insert(lineedit_t *le, const char *s, size_t n) {
@@ -155,15 +170,14 @@ bool lineedit_insert(lineedit_t *le, const char *s, size_t n) {
         return true;
     if (n > LINEEDIT_MAX - le->len)
         return false;
+    // A zero-width character first in the line would join the prompt's last cell on the terminal,
+    // where nothing redrawing the line can erase it (found by test_lineedit_render).
+    if (le->cursor == 0 && zero_width(s, n, 0))
+        return false;
     memmove(le->text + le->cursor + n, le->text + le->cursor, le->len - le->cursor);
     memcpy(le->text + le->cursor, s, n);
     le->len += n;
     le->cursor += n;
-    // Zero-width characters right after now belong to the last character inserted (a line that
-    // started with a combining mark, the cursor at 0): the cursor goes past them, so it stays
-    // between visible characters (found by fuzz_lineedit).
-    while (zero_width_at(le, le->cursor))
-        le->cursor = next_char(le, le->cursor);
     return true;
 }
 
@@ -175,11 +189,11 @@ static bool move_to(lineedit_t *le, size_t to) {
 }
 
 bool lineedit_left(lineedit_t *le) {
-    return move_to(le, prev_cluster(le, le->cursor));
+    return move_to(le, LE_PREV(le, le->cursor));
 }
 
 bool lineedit_right(lineedit_t *le) {
-    return move_to(le, next_cluster(le, le->cursor));
+    return move_to(le, LE_NEXT(le, le->cursor));
 }
 
 bool lineedit_word_left(lineedit_t *le) {
@@ -201,14 +215,14 @@ bool lineedit_end(lineedit_t *le) {
 bool lineedit_backspace(lineedit_t *le) {
     if (le->cursor == 0)
         return false;
-    remove_range(le, prev_cluster(le, le->cursor), le->cursor);
+    remove_range(le, LE_PREV(le, le->cursor), le->cursor);
     return true;
 }
 
 bool lineedit_delete(lineedit_t *le) {
     if (le->cursor >= le->len)
         return false;
-    remove_range(le, le->cursor, next_cluster(le, le->cursor));
+    remove_range(le, le->cursor, LE_NEXT(le, le->cursor));
     return true;
 }
 
@@ -255,9 +269,154 @@ void lineedit_wipe(lineedit_t *le) {
 
 size_t lineedit_columns(const lineedit_t *le, size_t from, size_t to) {
     size_t cols = 0;
-    for (size_t i = from; i < to && i < le->len; i = next_char(le, i)) {
-        int w = charwidth(char_at(le, i));
-        cols += w > 0 ? (size_t)w : 0;
-    }
+    for (size_t i = from; i < to && i < le->len; i = next_char(le->text, le->len, i))
+        cols += (size_t)width_at(le->text, le->len, i);
     return cols;
+}
+
+// --- drawing -------------------------------------------------------------------------------------
+
+lineedit_view_t lineedit_view(const lineedit_t *le) {
+    lineedit_view_t v = {le->text, le->len, le->cursor};
+    return v;
+}
+
+// Where the cursor is after a visible character `w` columns wide is drawn at p. *margin: it ended
+// exactly at the right margin (the terminal is then in its pending-wrap state).
+static lineedit_pos_t advance(lineedit_pos_t p, unsigned w, unsigned width, bool *margin) {
+    *margin = false;
+    if (w == 0)
+        return p;
+    if (p.col + w > width) {            // doesn't fit: the terminal puts it on the next row
+        p.row++;
+        p.col = 0;
+    }
+    p.col += w;
+    if (p.col >= width) {
+        p.row++;
+        p.col = 0;
+        *margin = true;
+    }
+    return p;
+}
+
+static lineedit_pos_t start_pos(unsigned prompt_cols, unsigned width) {
+    lineedit_pos_t p = {prompt_cols / width, prompt_cols % width};
+    return p;
+}
+
+lineedit_pos_t lineedit_pos(lineedit_view_t v, size_t upto, unsigned prompt_cols, unsigned width) {
+    if (width == 0)
+        width = 1;
+    lineedit_pos_t p = start_pos(prompt_cols, width);
+    bool margin;
+    for (size_t i = 0; i < upto && i < v.len; i = next_char(v.text, v.len, i))
+        p = advance(p, (unsigned)width_at(v.text, v.len, i), width, &margin);
+    return p;
+}
+
+static void ctl(lineedit_emit_fn emit, void *ctx, const char *s) {
+    emit(ctx, LINEEDIT_CTL, s, strlen(s));
+}
+
+// "ESC [ n x"
+static void csi(lineedit_emit_fn emit, void *ctx, unsigned n, char final) {
+    char seq[16];
+    int k = snprintf(seq, sizeof(seq), "\x1b[%u%c", n, final);
+    emit(ctx, LINEEDIT_CTL, seq, (size_t)k);
+}
+
+// Move the terminal's cursor from `from` to `to`, both on rows the line already uses.
+static void move(lineedit_pos_t from, lineedit_pos_t to, lineedit_emit_fn emit, void *ctx) {
+    if (to.row < from.row)
+        csi(emit, ctx, from.row - to.row, 'A');
+    else if (to.row > from.row)
+        csi(emit, ctx, to.row - from.row, 'B');
+    if (to.col == from.col)
+        return;
+    if (to.col == 0)
+        ctl(emit, ctx, "\r");
+    else if (to.col > from.col)
+        csi(emit, ctx, to.col - from.col, 'C');
+    else
+        csi(emit, ctx, from.col - to.col, 'D');
+}
+
+// Send the text from byte `from` (at position p) to the end; returns where the cursor is after
+// it, with the pending wrap at the margin made real (CR LF).
+// A wide character that doesn't fit in what's left of a row goes to the next one, and the
+// terminal leaves the skipped column as it was: an older character can stay there, so the rest of
+// the row is erased (ESC [ K) before it (found by test_lineedit_render).
+static lineedit_pos_t send_tail(lineedit_view_t v, size_t from, lineedit_pos_t p, unsigned width,
+                                lineedit_emit_fn emit, void *ctx) {
+    bool margin = false;
+    size_t seg = from;
+    for (size_t i = from; i < v.len; i = next_char(v.text, v.len, i)) {
+        unsigned w = (unsigned)width_at(v.text, v.len, i);
+        if (w && p.col > 0 && p.col + w > width) {
+            if (i > seg)
+                emit(ctx, LINEEDIT_TEXT, v.text + seg, i - seg);
+            ctl(emit, ctx, "\x1b[K");
+            seg = i;
+        }
+        bool m;
+        p = advance(p, w, width, &m);
+        if (w > 0)
+            margin = m;
+    }
+    if (seg < v.len)
+        emit(ctx, LINEEDIT_TEXT, v.text + seg, v.len - seg);
+    if (margin)
+        ctl(emit, ctx, "\r\n");
+    return p;
+}
+
+unsigned lineedit_draw(lineedit_view_t v, unsigned prompt_cols, unsigned width,
+                       lineedit_emit_fn emit, void *ctx) {
+    if (width == 0)
+        width = 1;
+    lineedit_pos_t p = start_pos(prompt_cols, width);
+    if (prompt_cols > 0 && p.col == 0)
+        ctl(emit, ctx, "\r\n");                 // the prompt ended at the margin
+    lineedit_pos_t end = send_tail(v, 0, p, width, emit, ctx);
+    lineedit_pos_t cur = lineedit_pos(v, v.cursor, prompt_cols, width);
+    move(end, cur, emit, ctx);
+    return cur.row;
+}
+
+unsigned lineedit_render(lineedit_view_t old, lineedit_view_t now, unsigned prompt_cols,
+                         unsigned width, lineedit_emit_fn emit, void *ctx) {
+    if (width == 0)
+        width = 1;
+    lineedit_pos_t from = lineedit_pos(old, old.cursor, prompt_cols, width);
+    // The first change, at the start of a visible character: a combining mark added or removed
+    // changes how its base is drawn.
+    size_t d = 0;
+    while (d < old.len && d < now.len && old.text[d] == now.text[d])
+        d++;
+    if (d == old.len && d == now.len) {         // the same text: only the cursor
+        lineedit_pos_t to = lineedit_pos(now, now.cursor, prompt_cols, width);
+        move(from, to, emit, ctx);
+        return to.row;
+    }
+    // d is a character boundary in both texts once it is one in the new text (the bytes before
+    // it are the same, so is the character that ends there).
+    while (d > 0 && d < now.len && is_cont((unsigned char)now.text[d]))
+        d--;
+    if (d > 0 && ((d < now.len && zero_width(now.text, now.len, d)) ||
+                  (d < old.len && zero_width(old.text, old.len, d))))
+        d = prev_cluster(now.text, now.len, d);
+    lineedit_pos_t at = lineedit_pos(now, d, prompt_cols, width);
+    move(from, at, emit, ctx);
+    lineedit_pos_t end = send_tail(now, d, at, width, emit, ctx);
+    ctl(emit, ctx, "\x1b[J");                     // what's left of the old line
+    lineedit_pos_t to = lineedit_pos(now, now.cursor, prompt_cols, width);
+    move(end, to, emit, ctx);
+    return to.row;
+}
+
+void lineedit_erase(unsigned row, lineedit_emit_fn emit, void *ctx) {
+    if (row)
+        csi(emit, ctx, row, 'A');
+    ctl(emit, ctx, "\r\x1b[J");
 }
