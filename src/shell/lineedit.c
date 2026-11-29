@@ -166,13 +166,21 @@ void lineedit_set(lineedit_t *le, const char *text, size_t n) {
 }
 
 bool lineedit_insert(lineedit_t *le, const char *s, size_t n) {
+    // A zero-width character first in the line would join the prompt's last cell on the terminal,
+    // where nothing redrawing the line can erase it (found by test_lineedit_render): at the start
+    // of the line, leading ones are left out (a paste of "\xcc\x81abc" inserts "abc").
+    if (le->cursor == 0) {
+        size_t skip = 0;
+        while (zero_width(s, n, skip))
+            skip = next_char(s, n, skip);
+        if (skip == n && n)
+            return false;                       // nothing but such characters
+        s += skip;
+        n -= skip;
+    }
     if (n == 0)
         return true;
     if (n > LINEEDIT_MAX - le->len)
-        return false;
-    // A zero-width character first in the line would join the prompt's last cell on the terminal,
-    // where nothing redrawing the line can erase it (found by test_lineedit_render).
-    if (le->cursor == 0 && zero_width(s, n, 0))
         return false;
     memmove(le->text + le->cursor + n, le->text + le->cursor, le->len - le->cursor);
     memcpy(le->text + le->cursor, s, n);
@@ -326,6 +334,12 @@ static void csi(lineedit_emit_fn emit, void *ctx, unsigned n, char final) {
     emit(ctx, LINEEDIT_CTL, seq, (size_t)k);
 }
 
+#define BS_MAX 8                // moves back this many columns or fewer are sent as backspaces
+
+static bool before(lineedit_pos_t a, lineedit_pos_t b) {
+    return a.row < b.row || (a.row == b.row && a.col < b.col);
+}
+
 // Move the terminal's cursor from `from` to `to`, both on rows the line already uses.
 static void move(lineedit_pos_t from, lineedit_pos_t to, lineedit_emit_fn emit, void *ctx) {
     if (to.row < from.row)
@@ -338,6 +352,9 @@ static void move(lineedit_pos_t from, lineedit_pos_t to, lineedit_emit_fn emit, 
         ctl(emit, ctx, "\r");
     else if (to.col > from.col)
         csi(emit, ctx, to.col - from.col, 'C');
+    else if (from.col - to.col <= BS_MAX)       // a few columns back: backspaces, as the shell
+        for (unsigned i = from.col - to.col; i > 0; i--)    // always sent (scripts expect them)
+            ctl(emit, ctx, "\b");
     else
         csi(emit, ctx, from.col - to.col, 'D');
 }
@@ -407,9 +424,18 @@ unsigned lineedit_render(lineedit_view_t old, lineedit_view_t now, unsigned prom
                   (d < old.len && zero_width(old.text, old.len, d))))
         d = prev_cluster(now.text, now.len, d);
     lineedit_pos_t at = lineedit_pos(now, d, prompt_cols, width);
+    // Characters deleted at the end of the line, all on the cursor's row: "\b \b" per column, as
+    // the shell always sent for Backspace (scripts and tests expect it).
+    if (d == now.len && old.cursor == old.len && now.cursor == now.len && from.row == at.row &&
+        from.col > at.col) {
+        for (unsigned i = from.col - at.col; i > 0; i--)
+            ctl(emit, ctx, "\b \b");
+        return at.row;
+    }
     move(from, at, emit, ctx);
     lineedit_pos_t end = send_tail(now, d, at, width, emit, ctx);
-    ctl(emit, ctx, "\x1b[J");                     // what's left of the old line
+    if (before(end, lineedit_pos(old, old.len, prompt_cols, width)))
+        ctl(emit, ctx, "\x1b[J");                 // what's left of the old line
     lineedit_pos_t to = lineedit_pos(now, now.cursor, prompt_cols, width);
     move(end, to, emit, ctx);
     return to.row;

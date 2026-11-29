@@ -146,7 +146,7 @@ static void pass(void) {
 
 // Is shell i's line being typed exactly `s`? (The buffer isn't terminated.)
 static bool line_is(int i, const char *s) {
-    return sh[i].line_len == strlen(s) && !memcmp(sh[i].line, s, sh[i].line_len);
+    return sh[i].le.len == strlen(s) && !memcmp(sh[i].le.text, s, sh[i].le.len);
 }
 
 static bool has(int i, const char *s) {

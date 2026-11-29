@@ -98,6 +98,12 @@ static void detached_logout(void *ctx) {
     ((ssh_shell_t *)ctx)->logged_out = true;
 }
 
+// No terminal while detached: no cursor editing until a session attaches it again.
+static int detached_columns(void *ctx) {
+    (void)ctx;
+    return -1;
+}
+
 const shell_io_t detach_io = {
     .name = "ssh (detached)",
     .read = detached_read,
@@ -106,6 +112,7 @@ const shell_io_t detach_io = {
     .crlf = true,               // the ring holds what the terminal would have got
     .admin = false,
     .write_space = detached_write_space,
+    .columns = detached_columns,
 };
 
 // --- detaching and attaching -------------------------------------------------------------------

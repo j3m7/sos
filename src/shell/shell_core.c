@@ -24,6 +24,22 @@
 #define PIPE_STEP 2048                  // the capture grows by this much
 
 static void term_out(shell_t *sh, const char *buf, size_t len);
+#define WIDTH_FALLBACK  80      // columns assumed when the terminal's width isn't known
+#define WIDTH_ASK_AT    72      // the console asks for its width when a line reaches this
+#define WIDTH_WAIT      64      // main-loop passes (~5 ms each) the console waits for an answer
+
+enum { WQ_NONE, WQ_ASKED, WQ_DONE };
+
+// The line on screen (below, "the line on screen").
+static size_t text_columns(const char *text, size_t len);
+static unsigned edit_width(shell_t *sh);
+static void shown_forget(shell_t *sh);
+static void edit_flush(shell_t *sh);
+static void edit_to_end(shell_t *sh);
+static void edit_draw(shell_t *sh, lineedit_emit_fn emit);
+static void edit_erase(shell_t *sh, lineedit_emit_fn emit);
+static void raw_emit(void *ctx, lineedit_kind_t kind, const char *s, size_t n);
+static void pend_drop(shell_t *sh);
 
 // A line of more than one command (docs/design/binary-pipes.md §2): `fetch <url> - | tar x`.
 // The line is the shell's one job (chain_step()), which steps each command's own job in turn;
@@ -339,7 +355,11 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
 
 static void prompt(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
-    shell_printf(sh, "%s", sh->answer ? sh->ask_prompt : SHELL_PROMPT);
+    const char *p = sh->answer ? sh->ask_prompt : SHELL_PROMPT;
+    shell_printf(sh, "%s", p);
+    sh->prompt_cols = (unsigned)text_columns(p, strlen(p));
+    shown_forget(sh);           // after the prompt: nothing of the line shown yet
+    sh->shown_width = edit_width(sh);
 }
 
 void shell_ask(shell_t *sh, const char *ask_prompt, bool secret, shell_answer_fn answer, void *arg) {
@@ -387,6 +407,7 @@ static void wipe(void *p, size_t n) {
 }
 
 void shell_clear_history(shell_t *sh) {
+    lineedit_wipe_kill(&sh->le);        // the kill buffer goes with the history
     wipe(sh->history, sizeof(sh->history));
     wipe(sh->draft, sizeof(sh->draft));
     sh->history_len = 0;
@@ -395,10 +416,12 @@ void shell_clear_history(shell_t *sh) {
 }
 
 void shell_discard_input(shell_t *sh) {
+    lineedit_wipe(&sh->le);
     wipe(sh->line, sizeof(sh->line));
     wipe(sh->ahead, sizeof(sh->ahead));
+    pend_drop(sh);
+    shown_forget(sh);
     shell_clear_history(sh);
-    sh->line_len = 0;
     sh->ahead_len = 0;
     sh->last_was_cr = false;
     sh->keys = (keys_t)KEYS_INIT;
@@ -407,8 +430,8 @@ void shell_discard_input(shell_t *sh) {
 
 void shell_cancel_question(shell_t *sh) {
     if (sh->secret) {                   // a half-typed secret must not become a command
-        wipe(sh->line, sizeof(sh->line));
-        sh->line_len = 0;
+        lineedit_clear(&sh->le);
+        pend_drop(sh);
     }
     sh->answer = NULL;
     sh->secret = false;
@@ -440,7 +463,7 @@ void shell_hide_input(shell_t *sh) {
         return;
     }
     shell_term_flush(sh);
-    sh->io->write(sh->ctx, "\r\x1b[K", 4);    // to column 0, erase the line
+    edit_erase(sh, raw_emit);                   // to the prompt's first row, erased
 }
 
 void shell_show_input(shell_t *sh) {
@@ -449,8 +472,8 @@ void shell_show_input(shell_t *sh) {
     if (!sh->io || sh->job)                     // no prompt while a job runs
         return;
     prompt(sh);
-    if (!sh->secret && sh->line_len)
-        sh->io->write(sh->ctx, sh->line, (int)sh->line_len);
+    shell_term_flush(sh);
+    edit_draw(sh, raw_emit);                    // the line, the cursor where it was
 }
 
 void shell_logout(shell_t *sh) {
@@ -515,8 +538,7 @@ static void history_edited(shell_t *sh) {
 // Put text in place of the line being typed, and redraw it.
 static void line_replace(shell_t *sh, const char *text, size_t len) {
     shell_hide_input(sh);
-    memcpy(sh->line, text, len);
-    sh->line_len = len;
+    lineedit_set(&sh->le, text, len);       // the cursor at the end
     shell_show_input(sh);
 }
 
@@ -529,8 +551,8 @@ static void history_key(shell_t *sh, int key) {
         if (sh->history_pos + 1 >= history_count(sh))
             return;
         if (sh->history_pos < 0) {
-            memcpy(sh->draft, sh->line, sh->line_len);
-            sh->draft_len = sh->line_len;
+            memcpy(sh->draft, sh->le.text, sh->le.len);
+            sh->draft_len = sh->le.len;
         }
         sh->history_pos++;
         const char *e = history_entry(sh, sh->history_pos);
@@ -945,7 +967,11 @@ static void run_line(shell_t *sh, char *cmd) {
 void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->io = io;
     sh->ctx = ctx;
-    sh->line_len = 0;
+    lineedit_wipe(&sh->le);
+    pend_drop(sh);
+    shown_forget(sh);
+    sh->width_query = WQ_NONE;
+    sh->console_cols = 0;
     sh->last_was_cr = false;
     sh->keys = (keys_t)KEYS_INIT;
     sh->tt = (termtext_t)TERMTEXT_INIT;     // dropped: nothing of a last session's output
@@ -1122,89 +1148,225 @@ static unsigned utf8_len(unsigned char c) {
     return 0;                           // a continuation byte, or never in UTF-8
 }
 
-// Where the line's last character starts; how many bytes it should have goes to *want.
-static size_t last_char(const shell_t *sh, unsigned *want) {
-    size_t i = sh->line_len;
-    while (i > 0 && ((unsigned char)sh->line[i - 1] & 0xc0) == 0x80 && sh->line_len - i < 3)
-        i--;
-    if (i == 0) {                       // only continuation bytes: can't happen, but be safe
-        *want = 0;
-        return 0;
-    }
-    i--;
-    *want = utf8_len((unsigned char)sh->line[i]);
-    return i;
+// Zero a UTF-8 character still arriving (it may be part of a password).
+static void pend_drop(shell_t *sh) {
+    wipe(sh->pend, sizeof(sh->pend));
+    sh->pend_len = 0;
 }
 
-// Is the line's last character still missing bytes?
-static bool last_char_partial(const shell_t *sh) {
-    if (!sh->line_len)
-        return false;
-    unsigned want;
-    size_t start = last_char(sh, &want);
-    return want > sh->line_len - start;
-}
-
-// Take a byte of a printable character into the line. A character is echoed (unless secret) once
-// its last byte is in, and kept only if the terminal shows it as itself: invalid UTF-8, C1
-// controls and what termtext_hidden() names (bidi controls, zero-width characters) are dropped,
-// so the screen and the line never differ and backspace erases what is there
-// (docs/design/terminal-sink.md §4.3).
+// Take a byte of a printable character. A character goes into the line once its last byte is in
+// (the screen follows at the next edit_flush()), and only if the terminal shows it as itself:
+// invalid UTF-8, C1 controls and what termtext_hidden() names (bidi controls, zero-width
+// characters) are dropped, so the screen and the line never differ
+// (docs/design/terminal-sink.md §4.3). A byte that can never be in UTF-8 is ignored; a new
+// character before the last one ended drops that one.
 static void line_add(shell_t *sh, unsigned char c) {
     unsigned need = utf8_len(c);
     if ((c & 0xc0) == 0x80) {           // continuation: only of a character under way
-        if (!last_char_partial(sh))
+        if (!sh->pend_len)
             return;
-    } else if (need == 0) {             // 0xc0, 0xc1, 0xf5-0xff: never in UTF-8
+    } else if (need == 0) {             // 0xc0, 0xc1, 0xf5-0xff: never in UTF-8, ignored
         return;
     } else {
-        if (last_char_partial(sh)) {    // a new character before the last one ended: drop that
-            unsigned want;
-            sh->line_len = last_char(sh, &want);
-        }
-        if (sh->line_len + need > SHELL_LINE_MAX)   // the whole character must fit
-            return;
+        pend_drop(sh);                  // a new character before the last one ended: drop that
     }
-    history_edited(sh);
-    sh->line[sh->line_len++] = (char)c;
-    if (last_char_partial(sh))
-        return;                         // shown when complete
-    unsigned want;
-    size_t start = last_char(sh, &want);
-    size_t n = sh->line_len - start;
+    sh->pend[sh->pend_len++] = c;
+    if (sh->pend_len < utf8_len(sh->pend[0]))
+        return;
+    size_t n = sh->pend_len;
     termtext_t t = TERMTEXT_INIT;
     char shown[4 + 3];
-    if (termtext_filter(&t, (const uint8_t *)sh->line + start, n, shown) != n ||
-        memcmp(shown, sh->line + start, n) != 0) {
-        sh->line_len = start;
-        return;
-    }
-    if (!sh->secret)
-        write_out(sh, sh->line + start, n);
+    bool ok = termtext_filter(&t, sh->pend, n, shown) == n && memcmp(shown, sh->pend, n) == 0;
+    // A paste may start with marks the line can't begin with: those alone are left out.
+    if (ok && lineedit_insert(&sh->le, (const char *)sh->pend, n))
+        history_edited(sh);
+    pend_drop(sh);
 }
 
-// Backspace: remove the line's last character, and as many columns of it on screen.
+// Backspace: the character before the cursor (a character still arriving, if any).
 static void line_backspace(shell_t *sh) {
-    if (!sh->line_len)
+    if (sh->pend_len) {
+        pend_drop(sh);
         return;
-    history_edited(sh);
-    unsigned want;
-    size_t start = last_char(sh, &want);
-    size_t len = sh->line_len - start;
-    const unsigned char *p = (const unsigned char *)sh->line + start;
-    int width = 1;
-    if (want >= 2 && len < want)        // cut short: the terminal showed nothing yet
-        width = 0;
-    else if (want >= 2) {
-        uint32_t cp = p[0] & (0x7f >> want);
-        for (size_t i = 1; i < len; i++)
-            cp = cp << 6 | (p[i] & 0x3f);
-        width = charwidth(cp);
     }
-    sh->line_len = start;
-    if (!sh->secret)
-        for (int i = 0; i < width; i++)
+    if (lineedit_backspace(&sh->le))
+        history_edited(sh);
+}
+
+// --- the line on screen (docs/design/line-editing.md §2-§4) ------------------------------------
+
+// The io's columns(): > 0 the width, 0 unknown, -1 not a terminal; the console (NULL): its
+// learned width, or 0.
+static int io_columns(shell_t *sh) {
+    if (sh->io->columns)
+        return sh->io->columns(sh->ctx);
+    return (int)sh->console_cols;
+}
+
+static unsigned edit_width(shell_t *sh) {
+    int c = io_columns(sh);
+    return c > 0 ? (unsigned)c : WIDTH_FALLBACK;
+}
+
+// Cursor editing: a terminal, and not a secret prompt (the user's D2: append and Backspace only
+// there, so nothing on screen shows the length or position).
+static bool editing(shell_t *sh) {
+    return !sh->secret && io_columns(sh) >= 0;
+}
+
+static lineedit_view_t shown_view(const shell_t *sh) {
+    lineedit_view_t v = {sh->shown, sh->shown_len, sh->shown_cursor};
+    return v;
+}
+
+static void shown_take(shell_t *sh, unsigned row) {
+    memcpy(sh->shown, sh->le.text, sh->le.len);
+    if (sh->shown_len > sh->le.len)
+        wipe(sh->shown + sh->le.len, sh->shown_len - sh->le.len);
+    sh->shown_len = sh->le.len;
+    sh->shown_cursor = sh->le.cursor;
+    sh->shown_row = row;
+}
+
+static void shown_forget(shell_t *sh) {
+    wipe(sh->shown, sizeof(sh->shown));
+    sh->shown_len = sh->shown_cursor = 0;
+    sh->shown_row = 0;
+}
+
+// The renderer's bytes, as the shell's output: text through the terminal filter, control
+// through shell_term_ctl().
+static void edit_emit(void *ctx, lineedit_kind_t kind, const char *s, size_t n) {
+    shell_t *sh = ctx;
+    if (kind == LINEEDIT_TEXT) {
+        write_out(sh, s, n);
+        return;
+    }
+    char seq[24];
+    if (n >= sizeof(seq))
+        return;
+    memcpy(seq, s, n);
+    seq[n] = '\0';
+    shell_term_ctl(sh, seq);
+}
+
+// The same straight to the channel, for hiding and showing the line around other output.
+static void raw_emit(void *ctx, lineedit_kind_t kind, const char *s, size_t n) {
+    (void)kind;
+    shell_t *sh = ctx;
+    sh->io->write(sh->ctx, s, (int)n);
+}
+
+// The console asks for its width once, when a line nears the assumed 80 columns: save the cursor,
+// ask from the far corner, restore. Only an answer within WIDTH_WAIT passes counts (shell_poll).
+static void width_ask(shell_t *sh) {
+    if (sh->io->columns || sh->width_query != WQ_NONE)
+        return;
+    if (sh->prompt_cols + lineedit_columns(&sh->le, 0, sh->le.len) < WIDTH_ASK_AT)
+        return;
+    shell_term_flush(sh);
+    sh->io->write(sh->ctx, "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8", 18);
+    sh->width_query = WQ_ASKED;
+    sh->width_passes = 0;
+}
+
+static void width_answer(shell_t *sh) {
+    if (sh->width_query != WQ_ASKED)
+        return;                         // late, or never asked: just the bytes of a key
+    unsigned cols = sh->keys.param[1];
+    if (cols >= 10)
+        sh->console_cols = cols;
+    sh->width_query = WQ_DONE;
+}
+
+// Without a terminal (no pty: io_columns() -1) the shell echoes as it did before line editing:
+// no layout, no control sequences but "\b \b", whatever the line's length (an `ssh -T` script
+// pasting a 200-character authorized_keys line compares the echo). The cursor is always at the
+// end there (editing() is false), so the line only grows or shrinks at its end, or Tab rewrites
+// the letters of the word before it.
+static bool no_terminal(shell_t *sh) {
+    return io_columns(sh) < 0;
+}
+
+static void plain_echo(shell_t *sh) {
+    size_t d = 0;
+    while (d < sh->shown_len && d < sh->le.len && sh->shown[d] == sh->le.text[d])
+        d++;
+    while (d > 0 && d < sh->le.len && (sh->le.text[d] & 0xc0) == 0x80)
+        d--;                            // a character boundary in both (same bytes before it)
+    size_t old_cols = text_columns(sh->shown + d, sh->shown_len - d);
+    size_t new_cols = text_columns(sh->le.text + d, sh->le.len - d);
+    if (d == sh->le.len) {              // only removed at the end: Backspace
+        for (size_t i = 0; i < old_cols; i++)
             shell_term_ctl(sh, "\b \b");
+    } else {
+        for (size_t i = 0; i < old_cols; i++)
+            shell_term_ctl(sh, "\b");
+        write_out(sh, sh->le.text + d, sh->le.len - d);
+        for (size_t i = new_cols; i < old_cols; i++)
+            shell_term_ctl(sh, " ");
+        for (size_t i = new_cols; i < old_cols; i++)
+            shell_term_ctl(sh, "\b");
+    }
+    shown_take(sh, 0);
+}
+
+// Draw the line after the prompt (the cursor right after it), as edit_flush() would leave it.
+static void edit_draw(shell_t *sh, lineedit_emit_fn emit) {
+    unsigned width = edit_width(sh);
+    unsigned row = 0;
+    if (!sh->secret && sh->le.len && no_terminal(sh))
+        emit(sh, LINEEDIT_TEXT, sh->le.text, sh->le.len);   // as it is, no layout
+    else if (!sh->secret && sh->le.len)
+        row = lineedit_draw(lineedit_view(&sh->le), sh->prompt_cols, width, emit, sh);
+    sh->shown_width = width;
+    shown_take(sh, row);
+}
+
+// Back to the prompt's first row, the line and the prompt erased. A line on one row gets the
+// bytes the shell always sent ("\r ESC [ K").
+static void edit_erase(shell_t *sh, lineedit_emit_fn emit) {
+    unsigned last = sh->secret || no_terminal(sh)
+                        ? 0 : lineedit_pos(shown_view(sh), sh->shown_len, sh->prompt_cols,
+                                           sh->shown_width).row;
+    if (last == 0 && (sh->prompt_cols < sh->shown_width || sh->shown_width == 0))
+        emit(sh, LINEEDIT_CTL, "\r\x1b[K", 4);
+    else
+        lineedit_erase(sh->shown_row, emit, sh);
+    shown_forget(sh);
+}
+
+// Bring the screen up to the line: everything typed since the last flush in one render (a paste
+// is one redraw, not one per character). A changed width redraws the whole line.
+static void edit_flush(shell_t *sh) {
+    if (!sh->io || sh->job || sh->secret)
+        return;
+    if (no_terminal(sh)) {
+        if (sh->shown_len != sh->le.len || memcmp(sh->shown, sh->le.text, sh->le.len) != 0)
+            plain_echo(sh);
+        return;
+    }
+    unsigned width = edit_width(sh);
+    if (width != sh->shown_width && (sh->shown_len || sh->le.len)) {
+        edit_erase(sh, edit_emit);
+        prompt(sh);
+        edit_draw(sh, edit_emit);
+        return;
+    }
+    sh->shown_width = width;
+    if (sh->shown_len == sh->le.len && sh->shown_cursor == sh->le.cursor &&
+        memcmp(sh->shown, sh->le.text, sh->le.len) == 0)
+        return;
+    unsigned row = lineedit_render(shown_view(sh), lineedit_view(&sh->le), sh->prompt_cols, width,
+                                   edit_emit, sh);
+    shown_take(sh, row);
+    width_ask(sh);
+}
+
+// The cursor to the end of the line, on screen too: before anything is printed below it.
+static void edit_to_end(shell_t *sh) {
+    lineedit_end(&sh->le);
+    edit_flush(sh);
 }
 
 // --- Tab completion ------------------------------------------------------------------------------
@@ -1324,9 +1486,9 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
     if (sh->answer) {
         if (!sh->ask_complete || sh->secret)
             return false;
-        *n = complete_answer(sh, sh->ask_complete, sh->line, sh->line_len, sh->ask_words,
+        *n = complete_answer(sh, sh->ask_complete, sh->le.text, sh->le.cursor, sh->ask_words,
                              sh->ask_chars, &at->start, fn, arg, partial);
-        at->typed = sh->line_len - at->start;
+        at->typed = sh->le.cursor - at->start;
         at->quote = '\0';
         at->escape = false;
         return true;
@@ -1335,7 +1497,7 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
     if (!tables)
         return false;
     complete_src_t src = {tables, sh->io->admin, shell_list_dir, sh};
-    *n = complete_words(&src, sh->line, sh->line_len, at, fn, arg, partial);
+    *n = complete_words(&src, sh->le.text, sh->le.cursor, at, fn, arg, partial);
     return true;
 }
 
@@ -1398,8 +1560,8 @@ static void line_tab(shell_t *sh, bool again) {
         char end = whole ? m.first_end : '\0';
         if (end == ' ' && (at.quote || (at.escape && m.common == typed)))
             end = '\0';
-        char *out = sh->line + sh->line_len;
-        size_t room = SHELL_LINE_MAX - sh->line_len;
+        char out[LINEEDIT_MAX];             // inserted at the cursor (docs/design/line-editing.md §5)
+        size_t room = LINEEDIT_MAX - sh->le.len;
         size_t add = sh->answer ? m.common - typed
                                 : tab_spell(&at, m.first + typed, m.common - typed, out, room);
         if (add == SIZE_MAX || add + (end != '\0') > room) {
@@ -1415,27 +1577,20 @@ static void line_tab(shell_t *sh, bool again) {
         // ASCII letters differ, and on the line each letter is a character of the word as it is
         // (no quoting involves a letter), so the last letters typed are, in order, the letters
         // of m.first[0..typed). The bytes and the columns stay the same.
-        size_t i = sh->line_len, from = sh->line_len;
-        bool changed = false;
+        // The screen follows at the next edit_flush(): the renderer redraws from the first
+        // letter that changed.
+        size_t i = sh->le.cursor;
         for (size_t j = typed; j > 0; j--) {
             if (!ascii_letter(m.first[j - 1]))
                 continue;
-            while (i > at.start && !ascii_letter(sh->line[i - 1]))
+            while (i > at.start && !ascii_letter(sh->le.text[i - 1]))
                 i--;
             if (i == at.start)
                 break;
-            from = --i;
-            changed |= sh->line[i] != m.first[j - 1];
-            sh->line[i] = m.first[j - 1];
+            --i;
+            sh->le.text[i] = m.first[j - 1];
         }
-        if (changed) {
-            size_t cols = text_columns(sh->line + from, sh->line_len - from);
-            for (size_t k = 0; k < cols; k++)
-                shell_term_ctl(sh, "\b");
-            write_out(sh, sh->line + from, sh->line_len - from);
-        }
-        write_out(sh, out, add);
-        sh->line_len += add;
+        lineedit_insert(&sh->le, out, add);
         return;
     }
     if (!again) {
@@ -1443,6 +1598,8 @@ static void line_tab(shell_t *sh, bool again) {
         shell_term_ctl(sh, "\a");
         return;
     }
+    size_t cursor = sh->le.cursor;      // the list goes below the whole line; the cursor
+    edit_to_end(sh);                    // comes back where it was
     tab_list_t l = {.sh = sh, .width = m.widest + 2};
     l.per_row = m.notes ? 1 : TAB_LIST_COLUMNS / l.width;
     if (!l.per_row)
@@ -1454,10 +1611,42 @@ static void line_tab(shell_t *sh, bool again) {
                                     : "\n(more: the directory is too large to list here)");
     write_out(sh, "\n", 1);
     prompt(sh);
-    write_out(sh, sh->line, sh->line_len);
+    sh->le.cursor = cursor;
+    edit_draw(sh, edit_emit);
 }
 
 // Line editing for `n` input bytes. Stops early (stashing the rest) if a command starts a job.
+
+// An editing key (docs/design/line-editing.md, the #355 table): true if it was one. Only with
+// cursor editing (a terminal, not a secret prompt); elsewhere these keys do nothing, as before.
+static bool edit_key(shell_t *sh, int k) {
+    lineedit_t *le = &sh->le;
+    bool changed = false;
+    switch (k) {
+    case KEY_LEFT:  case 0x02: lineedit_left(le); return true;          // Ctrl-B
+    case KEY_RIGHT: case 0x06: lineedit_right(le); return true;         // Ctrl-F
+    case KEY_HOME:  case 0x01: lineedit_home(le); return true;          // Ctrl-A
+    case KEY_END:   case 0x05: lineedit_end(le); return true;           // Ctrl-E
+    case KEY_WORD_LEFT:  lineedit_word_left(le); return true;           // Alt-B, Ctrl-Left
+    case KEY_WORD_RIGHT: lineedit_word_right(le); return true;          // Alt-F, Ctrl-Right
+    case KEY_DELETE:         changed = lineedit_delete(le); break;
+    case 0x17:               changed = lineedit_kill_word_back_ws(le); break;   // Ctrl-W
+    case KEY_WORD_BACKSPACE: changed = lineedit_kill_word_back(le); break;      // Alt-Backspace
+    case KEY_WORD_DELETE:    changed = lineedit_kill_word_forward(le); break;   // Alt-D
+    case 0x15:               changed = lineedit_kill_to_start(le); break;       // Ctrl-U
+    case 0x0b:               changed = lineedit_kill_to_end(le); break;         // Ctrl-K
+    case 0x19:               changed = lineedit_yank(le); break;                // Ctrl-Y
+    default:
+        return false;
+    }
+    if (changed)
+        history_edited(sh);
+    return true;
+}
+
+// Line editing for `n` input bytes. Edits change the line; the screen follows in one render when
+// the bytes are done (edit_flush(), from shell_poll) or before anything is printed. Stops early
+// (stashing the rest) if a command starts a job.
 static void process_input(shell_t *sh, const char *buf, size_t n) {
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
@@ -1470,26 +1659,40 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
         int k = keys_feed(&sh->keys, (unsigned char)c);
         bool tab_again = sh->tab_pressed;       // any other key in between starts over
         sh->tab_pressed = false;
+        if (k == KEY_CURSOR_POS) {              // the console's width, if it was asked
+            width_answer(sh);
+            continue;
+        }
         if (k == '\t') {
-            if (!sh->answer || (sh->ask_complete && !sh->secret))    // never at a password
+            if (!sh->answer || (sh->ask_complete && !sh->secret)) {   // never at a password
+                edit_flush(sh);
                 line_tab(sh, tab_again);
+            }
             continue;
         }
         if (k == KEY_UP || k == KEY_DOWN) {
+            edit_flush(sh);
             history_key(sh, k);
             continue;
         }
-        if (k == KEYS_NONE || k > 0xff)         // other special keys: no editing with them (yet)
+        if (k == 0x04 && sh->le.len && editing(sh)) {   // Ctrl-D in a line: delete
+            if (lineedit_delete(&sh->le))
+                history_edited(sh);
+            continue;
+        }
+        if (editing(sh) && edit_key(sh, k))
+            continue;
+        if (k == KEYS_NONE || k > 0xff)         // other special keys
             continue;
         if (c == '\r' || c == '\n') {
             history_edited(sh);
+            edit_to_end(sh);                    // the cursor below the whole line
             shell_printf(sh, "\n");
-            if (last_char_partial(sh)) {        // a character cut short: not part of the line
-                unsigned want;
-                sh->line_len = last_char(sh, &want);
-            }
-            sh->line[sh->line_len] = '\0';
-            sh->line_len = 0;
+            pend_drop(sh);                      // a character cut short: not part of the line
+            memcpy(sh->line, sh->le.text, sh->le.len);
+            sh->line[sh->le.len] = '\0';
+            lineedit_clear(&sh->le);
+            shown_forget(sh);
             if (!answer_question(sh, sh->line))
                 run_line(sh, sh->line);
             if (sh->job) {  // the command started a job: keep the rest for afterwards, unless
@@ -1502,13 +1705,19 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             line_backspace(sh);
         } else if (c == 0x03) {                  // Ctrl-C: discard line, cancel a question
             history_edited(sh);
+            edit_to_end(sh);
             shell_printf(sh, "^C\n");
-            sh->line_len = 0;
+            if (sh->answer)                     // an answer may hold a secret: so may the kill
+                lineedit_wipe_kill(&sh->le);    // buffer (design §5)
+            lineedit_clear(&sh->le);
+            pend_drop(sh);
+            shown_forget(sh);
             answer_question(sh, NULL);
             prompt(sh);
         } else if (c == 0x04) {                  // Ctrl-D on an empty line: logout
-            if (sh->line_len == 0) {
+            if (sh->le.len == 0) {
                 shell_printf(sh, "\n");
+                pend_drop(sh);
                 if (sh->answer && sh->ask_eof) {  // ...or end of input for the question
                     answer_question(sh, SHELL_EOF);
                     if (sh->job) {
@@ -1662,4 +1871,7 @@ void shell_poll(shell_t *sh) {
     }
     while (!sh->job && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
         process_input(sh, buf, (size_t)n);
+    if (sh->width_query == WQ_ASKED && ++sh->width_passes >= WIDTH_WAIT)
+        sh->width_query = WQ_DONE;      // no answer: 80 columns for this session
+    edit_flush(sh);                     // this pass's input in one render (and a new width)
 }

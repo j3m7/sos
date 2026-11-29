@@ -448,7 +448,7 @@ TEST(locking_wipes_the_command_history) {
     CHECK(!login_locked());
     type("\x1b[A");                             // Up: nothing to recall
     run_ms(20);
-    CHECK_EQ(sh.line_len, 0);
+    CHECK_EQ(sh.le.len, 0);
     type("uptime\r");
     run_ms(20);
     CHECK(sh.history_len > 0);
@@ -480,7 +480,7 @@ TEST(lines_typed_while_locked_are_not_in_the_history) {
     CHECK_EQ(sh.history_len, 0);
     type("\x1b[A");
     run_ms(20);
-    CHECK_EQ(sh.line_len, 0);
+    CHECK_EQ(sh.le.len, 0);
 }
 
 // The gate refuses a command line even if the password question isn't pending any more.
@@ -679,9 +679,11 @@ TEST(auto_lock_discards_input_and_ends_a_job) {
     connected = false;
     run_ms(LOGIN_DISCONNECT_MS + 10);
     CHECK(login_locked());
-    CHECK_EQ(sh.line_len, 0);
+    CHECK_EQ(sh.le.len, 0);
     for (size_t i = 0; i < sizeof(sh.line); i++)
         CHECK_EQ(sh.line[i], 0);
+    for (size_t i = 0; i < sizeof(sh.le.text); i++)
+        CHECK_EQ(sh.le.text[i], 0);
     connected = true;
     type("open sesame\r");
     run_ms(200);

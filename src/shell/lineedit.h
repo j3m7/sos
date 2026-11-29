@@ -44,9 +44,9 @@ void lineedit_clear(lineedit_t *le);
 // Up/Down put in. The kill buffer is kept.
 void lineedit_set(lineedit_t *le, const char *text, size_t n);
 
-// Insert n bytes of complete characters at the cursor, which moves past them. Nothing is inserted
-// and false returned if they don't all fit, or if they'd start the line with a zero-width
-// character.
+// Insert n bytes of complete characters at the cursor, which moves past them. At the start of the
+// line, leading zero-width characters are left out (the line never starts with one). Nothing is
+// inserted and false returned if they don't all fit, or if nothing is left to insert.
 bool lineedit_insert(lineedit_t *le, const char *s, size_t n);
 
 // Cursor moves. Each returns true if the cursor moved.
@@ -119,8 +119,11 @@ unsigned lineedit_draw(lineedit_view_t v, unsigned prompt_cols, unsigned width,
 
 // Bring the screen from showing `old` (as lineedit_draw/lineedit_render left it, same width and
 // prompt) to showing `now`: the cursor moves to the first change, the text from there is sent,
-// what's left of the old line is erased, and the cursor goes to now.cursor. Nothing is sent when
-// nothing changed; only a move when only the cursor did. Returns the cursor's row.
+// what's left of the old line is erased if it was longer, and the cursor goes to now.cursor.
+// Nothing is sent when nothing changed; only a move when only the cursor did. Typing at the end
+// sends just the characters, deleting at the end of a row "\b \b" per column, and a short move
+// back on a row backspaces: the bytes the shell sent before it had a cursor. Returns the
+// cursor's row.
 unsigned lineedit_render(lineedit_view_t old, lineedit_view_t now, unsigned prompt_cols,
                          unsigned width, lineedit_emit_fn emit, void *ctx);
 

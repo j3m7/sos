@@ -10,7 +10,8 @@
 //     (a wide character at the last column leaves it empty); writing the last column leaves
 //     the cursor there in the "pending wrap" state, and the next character wraps first;
 //     writing over half of a wide character blanks its other half;
-//   - CR, LF; CSI n A/B/C/D (cursor up/down/right/left, clamped, cancelling a pending wrap);
+//   - CR, LF, BS (one column left, not across rows); CSI n A/B/C/D (cursor up/down/right/left,
+//     clamped, cancelling a pending wrap);
 //     CSI J (erase from the cursor to the end of the screen), CSI K (to the end of the row).
 // No scrolling: tests stay within VT_ROWS rows. Header-only, host tests and fuzz targets.
 
@@ -149,6 +150,10 @@ static inline void vt_feed(vt_t *vt, const char *s, size_t n) {
         } else if (c == '\r') {
             vt->col = 0;
             vt->pending = false;
+        } else if (c == '\b') {
+            if (vt->col > 0 && !vt->pending)
+                vt->col--;
+            vt->pending = false;
         } else if (c == '\n') {
             vt->row++;
             vt->pending = false;
@@ -191,6 +196,19 @@ static inline size_t vt_text(const vt_t *vt, char *out, size_t cap) {
         }
     out[n] = '\0';
     return n;
+}
+
+// Do two screens look the same to a person? Cell by cell, a space and an empty cell alike
+// ("\b \b" leaves spaces where text was).
+static inline bool vt_same_screen(const vt_t *a, const vt_t *b) {
+    for (unsigned r = 0; r < VT_ROWS; r++)
+        for (unsigned c = 0; c < VT_COLS; c++) {
+            const char *x = a->cell[r][c], *y = b->cell[r][c];
+            bool bx = !x[0] || (x[0] == ' ' && !x[1]), by = !y[0] || (y[0] == ' ' && !y[1]);
+            if (bx != by || (!bx && strcmp(x, y) != 0))
+                return false;
+        }
+    return true;
 }
 
 // The cursor, a pending wrap counted as the next row's column 0 (where the next character goes).

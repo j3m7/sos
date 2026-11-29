@@ -844,11 +844,11 @@ static bool repl_more;                          // the statement continues: ">> 
 static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     if (owner != sh || !repl || lua_job.state != LJ_RUNNING || lua_job.repl_cmd || !lua_req.data)
         return false;
-    size_t s = sh->line_len;
-    while (s > 0 && strchr(LUA_COMPLETE_CHARS, sh->line[s - 1]))
+    size_t s = sh->le.cursor;               // the name before the cursor (shell line editing)
+    while (s > 0 && strchr(LUA_COMPLETE_CHARS, sh->le.text[s - 1]))
         s--;
-    size_t n = sh->line_len - s;            // <= SHELL_LINE_MAX <= LUA_LINE_MAX
-    memcpy(lua_job.repl_line, sh->line + s, n);
+    size_t n = sh->le.cursor - s;           // <= SHELL_LINE_MAX <= LUA_LINE_MAX
+    memcpy(lua_job.repl_line, sh->le.text + s, n);
     lua_job.repl_line[n] = '\0';
     lua_job.repl_complete = true;
     __dmb();

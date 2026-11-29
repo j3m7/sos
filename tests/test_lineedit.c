@@ -124,9 +124,10 @@ TEST(combining_marks_go_with_their_base) {
 TEST(no_zero_width_character_first) {
     lineedit_t le = at("|x");
     CHECK(!lineedit_insert(&le, COMB, 2));
-    CHECK(!lineedit_insert(&le, COMB "a", 3));
     CHECK(is(&le, "|x"));
-    CHECK(lineedit_insert(&le, "a" COMB, 3));     // after a base: fine
+    CHECK(lineedit_insert(&le, COMB "a", 3));     // the leading mark alone is left out
+    CHECK(is(&le, "a|x"));
+    CHECK(lineedit_insert(&le, COMB, 2));         // after a base: fine
     CHECK(is(&le, "a" COMB "|x"));
     lineedit_set(&le, COMB COMB "ls", 6);
     CHECK(is(&le, "ls|"));
