@@ -116,6 +116,8 @@ static void edit_key(shell_t *sh, int key, void *arg) {
     if (e->quit)
         return;
     int rows, cols;
+    if (fsterm_attached(sh, &e->term, &e->ed.scr, key))
+        return;
     if (fsterm_size_key(sh, &e->term, key, &rows, &cols)) {
         if (rows)
             editor_resize(&e->ed, rows, cols);

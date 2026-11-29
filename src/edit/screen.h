@@ -105,6 +105,10 @@ void screen_resize(screen_t *s, int rows, int cols);
 void screen_changed(screen_t *s);
 // Redraw everything (Ctrl-L, or the screen was disturbed).
 void screen_invalidate(screen_t *s);
+// The terminal was replaced by another (an SSH shell attached again): the rest of a row cut
+// short isn't sent (the new terminal never saw its start), and everything is redrawn on a
+// cleared screen.
+void screen_new_terminal(screen_t *s);
 
 // Terminal output. screen_draw() fills `out` with up to `cap` bytes of the next screen update, a
 // row at a time (in pieces, if `cap` has less room than a row), skipping rows that already show

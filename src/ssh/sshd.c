@@ -404,8 +404,10 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
     client_address(ss, addr, sizeof(addr));
     if (req < 0) {                          // take over a session whose client may be gone
         ssh_session_t *old = ssh_server_session(server, k);
-        char msg[96];
-        int n = snprintf(msg, sizeof(msg), "\r\n[taken over by a new login from %s]\r\n", addr);
+        char msg[128];
+        // A full-screen program's terminal goes back to its own screen first.
+        int n = snprintf(msg, sizeof(msg), "%s\r\n[taken over by a new login from %s]\r\n",
+                         t->sh.key ? "\x1b[?1049l\x1b[?25h\x1b[?7h" : "", addr);
         chat_unregister(&t->sh);
         slot_shell[k] = NULL;               // its session_id stays: no new shell starts there
         attach_request[k] = 0;
@@ -427,9 +429,13 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
     } else {
         t->slot = (int)i;
         shell_rebind(&t->sh, &session_io, ss);
-        shell_printf(&t->sh, "took over session %u\n", k + 1);
-        shell_hide_input(&t->sh);
-        shell_show_input(&t->sh);
+        if (t->sh.key) {                    // a full-screen program redraws for this terminal
+            shell_raw_key(&t->sh, KEY_ATTACHED);
+        } else {
+            shell_printf(&t->sh, "took over session %u\n", k + 1);
+            shell_hide_input(&t->sh);
+            shell_show_input(&t->sh);
+        }
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u took over session %u (%s)",
                 i + 1, k + 1, t->who);
     }

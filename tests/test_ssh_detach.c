@@ -123,6 +123,7 @@ typedef struct {
     const char *text;
     int steps, cancels;
     int space_before, space_after;
+    int keys, last_key;             // raw mode: keys given to it
 } job_t;
 
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
@@ -146,7 +147,10 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void raw_key(shell_t *sh, int key, void *arg) {
-    (void)sh; (void)key; (void)arg;
+    (void)sh;
+    job_t *j = arg;
+    j->keys++;
+    j->last_key = key;
 }
 
 // Answers to questions.
@@ -274,7 +278,7 @@ TEST(wanted_only_with_something_to_keep) {
     job_t r = {.run = true};
     shell_run_raw(&s->sh, job_step, raw_key, &r);
     CHECK(shell_worth_keeping(&s->sh));
-    CHECK(!detach_wanted(s));                       // raw mode: phase 3
+    CHECK(detach_wanted(s));                        // a full-screen program too
     drop(s);
     CHECK_EQ(r.cancels, 1);
     finish();
@@ -471,6 +475,58 @@ TEST(attach_replays_and_redraws) {
     // It is attached: detach_poll doesn't touch it, and it's for sshd to free.
     detach_poll(t0 + 100 * MIN_US, NULL);
     CHECK_EQ(n_freed, 0);
+    drop(s);
+    finish();
+}
+
+// A full-screen program: nothing is replayed, the program gets KEY_ATTACHED and redraws itself.
+TEST(attach_full_screen_gets_key_attached) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t r = {.run = true};
+    shell_run_raw(&s->sh, job_step, raw_key, &r);
+    CHECK(detach_wanted(s));
+    const char *why = NULL;
+    CHECK(detach_shell(s, MIN_US, &why));
+    detach_poll(MIN_US + 1, NULL);
+    CHECK(r.steps > 0);                             // it goes on running
+    CHECK_EQ(r.space_before, 0);                    // and draws nothing
+    shell_write(&s->sh, "\x1b[?1049l", 8);         // whatever it did write isn't replayed
+    CHECK_EQ(r.keys, 0);
+    clear(&fk[1]);
+    detach_attach(s, &io, &fk[1], 2, 13 * MIN_US);
+    CHECK(s->ring == NULL);
+    CHECK_EQ(s->slot, 2);
+    CHECK_EQ(r.keys, 1);
+    CHECK_EQ(r.last_key, KEY_ATTACHED);
+    CHECK(!strcmp(fk[1].out, "attached to d1 (detached 12m ago)\r\n"));
+    // Keys from the new terminal reach it.
+    type(&fk[1], "q");
+    shell_poll(&s->sh);
+    CHECK_EQ(r.last_key, 'q');
+    drop(s);
+    CHECK_EQ(r.cancels, 1);
+    finish();
+}
+
+// The overwritten part ended on a line break: the ring starts on a whole line, none is skipped.
+TEST(attach_drop_on_line_boundary_skips_nothing) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true};
+    shell_run_job(&s->sh, job_step, &j);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 0, &why));
+    // 522 lines of 8 bytes ("l00000\r\n"): the ring holds 512 of them exactly, 10 are dropped.
+    for (int i = 0; i < 522; i++)
+        shell_printf(&s->sh, "l%05d\n", i);
+    CHECK_EQ(s->ring_dropped, 80);
+    clear(&fk[1]);
+    detach_attach(s, &io, &fk[1], 1, MIN_US);
+    const char *head = "attached to d1 (detached 1m ago)\r\n"
+                       "[... 80 bytes not shown ...]\r\n"
+                       "l00010\r\nl00011\r\n";
+    CHECK(!strncmp(fk[1].out, head, strlen(head)));
     drop(s);
     finish();
 }
@@ -851,6 +907,8 @@ TEST_MAIN(
     RUN(detached_job_keeps_running);
     RUN(ring_keeps_the_newest_bytes);
     RUN(attach_replays_and_redraws);
+    RUN(attach_full_screen_gets_key_attached);
+    RUN(attach_drop_on_line_boundary_skips_nothing);
     RUN(attach_without_drops_shows_all);
     RUN(attach_ring_without_newline_after_drop);
     RUN(write_space_budget_per_pass);

@@ -606,6 +606,11 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->tab_pressed = false;
 }
 
+void shell_raw_key(shell_t *sh, int key) {
+    if (sh->job && sh->key)
+        sh->key(sh, key, sh->job_arg);
+}
+
 bool shell_worth_keeping(const shell_t *sh) {
     return shell_busy(sh) || sh->answer != NULL;
 }

@@ -30,6 +30,10 @@ typedef struct {
 void fsterm_enter(shell_t *sh, fsterm_t *t);
 // Ask the terminal for its size (again).
 void fsterm_ask_size(fsterm_t *t);
+// A key for the job: true if it was KEY_ATTACHED (the program ignores it): the job's channel is
+// a new terminal now, so it is switched to the alternate screen with autowrap off again, asked
+// its size (it may differ), and `scr` is redrawn whole once it answers.
+bool fsterm_attached(shell_t *sh, fsterm_t *t, screen_t *scr, int key);
 // A key for the job: true if it was a cursor position report (the program ignores it), with
 // *rows and *cols set if it answers the size query, 0 otherwise.
 bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols);

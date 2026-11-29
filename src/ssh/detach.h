@@ -50,8 +50,8 @@ void detach_set_free(ssh_shell_free_fn fn);
 // Whether this login key is s's.
 bool detach_key_matches(const ssh_shell_t *s, const uint8_t *key, size_t len);
 
-// The shell is worth keeping when its connection drops (design §2): a job runs, input typed
-// ahead waits, or a question is open. Not yet a full-screen program (raw mode, phase 3).
+// The shell is worth keeping when its connection drops (design §2): a job runs (a full-screen
+// program included), input typed ahead waits, or a question is open.
 bool detach_wanted(const ssh_shell_t *s);
 
 // Detach s, an attached shell whose connection is gone (the caller has unregistered it from chat
@@ -69,7 +69,8 @@ unsigned detach_count(void);
 // Attach detached s to a new channel on `slot`: take it out of the detached table, rebind it
 // (shell_rebind(): its job, question, typed-ahead input and history stay), say what it is, replay
 // the ring from its first whole line (with a note of what was dropped), free the ring and redraw
-// the input line. The caller frees the slot's previous shell first and registers s with chat
+// the input line. A full-screen program instead gets KEY_ATTACHED and redraws itself; its ring
+// is dropped unread. The caller frees the slot's previous shell first and registers s with chat
 // after.
 void detach_attach(ssh_shell_t *s, const shell_io_t *io, void *ctx, int slot, uint64_t now);
 
