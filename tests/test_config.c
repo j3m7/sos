@@ -22,6 +22,7 @@ typedef struct {
     int writes;
     bool fail;              // write() reports failure without touching flash
     size_t tear_after;      // if non-zero, the next write stops after this many bytes (power cut)
+    int cut_after;          // if non-zero, writes after this many fail: the power is gone
 } fake_flash_t;
 
 static const uint8_t *flash_read(void *ctx, unsigned slot) {
@@ -31,7 +32,7 @@ static const uint8_t *flash_read(void *ctx, unsigned slot) {
 static bool flash_write(void *ctx, unsigned slot, const void *data, size_t len) {
     fake_flash_t *f = ctx;
     CHECK(slot < 2 && len <= CONFIG_SLOT_SIZE);
-    if (f->fail)
+    if (f->fail || (f->cut_after && f->writes >= f->cut_after))
         return false;
     f->writes++;
     memset(f->slot[slot], 0xff, CONFIG_SLOT_SIZE);
@@ -2933,6 +2934,88 @@ TEST(owner_secret_without_random_or_sealer) {
     CHECK(owner_is_zero(&a));
 }
 
+// --- config reset in one decisive write (#411) --------------------------------------------------
+
+// `config reset` with the power cut after any number of its writes: once the empty configuration
+// is written (the first write), a load returns neither the configuration being reset nor the
+// older one in the other slot. A cut before (or during) that first write leaves the current
+// configuration: the reset didn't happen, and config_erase() says so.
+TEST(config_reset_survives_a_power_cut_anywhere) {
+    for (int cut = 0; cut <= 4; cut++) {
+        for (int torn = 0; torn < 2; torn++) {
+            sos_config_t a, b;
+            sealed_start();
+            sample(&a, "older");
+            memset(a.owner_secret, 0x41, sizeof(a.owner_secret));
+            CHECK(config_save(&sealed_store, &a));          // slot 0, seq 1
+            strcpy(a.wifi[0].ssid, "current");
+            CHECK(config_save(&sealed_store, &a));          // slot 1, seq 2
+            flash.writes = 0;
+            if (cut == 0)
+                flash.fail = true;                          // nothing gets written
+            else
+                flash.cut_after = cut;
+            if (torn && cut)
+                flash.tear_after = 20;                      // the last write is torn
+            bool ok = config_erase(&sealed_store);
+            flash.fail = false;
+            flash.tear_after = 0;
+            flash.cut_after = 0;
+            bool loaded = config_load(&sealed_store, &b, NULL);
+            // Never the older configuration, whatever happened.
+            CHECK(!loaded || strcmp(b.wifi[0].ssid, "older") != 0);
+            if (cut == 0) {
+                CHECK(!ok);                                 // nothing written: no reset
+                CHECK(loaded && !strcmp(b.wifi[0].ssid, "current"));
+                continue;
+            }
+            if (torn) {
+                // The empty record was torn (the first write): the reset didn't take; the
+                // fallback blanks the older slot first, so what's left is the current
+                // configuration or nothing.
+                CHECK(!loaded || !strcmp(b.wifi[0].ssid, "current"));
+                continue;
+            }
+            // The empty record was written: from here on, it or nothing.
+            CHECK(!loaded || (b.wifi[0].ssid[0] == 0 && owner_is_zero(&b) && b.key_count == 0));
+            if (cut >= 3) {
+                CHECK(ok);                                  // all three writes done
+                CHECK(!loaded);
+            }
+        }
+    }
+}
+
+// The empty record loads like any record of this firmware's, with nothing to repair: the
+// hostname's default, no network, no keys, no owner secret. And with a newer firmware's record
+// beside the one in use, the reset still erases both.
+TEST(config_reset_empty_record_and_newer_slot) {
+    sos_config_t a, b;
+    sealed_start();
+    sample(&a, "Net");
+    CHECK(config_save(&sealed_store, &a));
+    CHECK(config_save(&sealed_store, &a));
+    flash.writes = 0;
+    flash.cut_after = 1;                            // only the empty record is written
+    config_erase(&sealed_store);
+    flash.cut_after = 0;
+    unsigned repaired = 99;
+    CHECK(config_load_repaired(&sealed_store, &b, NULL, &repaired));
+    CHECK_EQ(repaired, 0);
+    CHECK(!strcmp(b.hostname, "sos"));
+    CHECK_EQ(config_wifi_count(&b), 0);
+    CHECK_EQ(b.key_count, 0);
+    CHECK(owner_is_zero(&b));
+    // A newer record in slot 1, this firmware's in slot 0: both go.
+    sealed_start();
+    CHECK(config_save(&sealed_store, &a));
+    CHECK(config_save(&sealed_store, &a));
+    make_newer(&sealed_store, 1, CONFIG_SCHEMA + 1, CONFIG_SCHEMA + 1, 0);
+    CHECK(config_erase(&sealed_store));
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_EMPTY);
+    CHECK_EQ(kind_of(&sealed_store, 1), CONFIG_SLOT_EMPTY);
+}
+
 TEST_MAIN(
     RUN(blank_flash_loads_defaults);
     RUN(save_and_load_round_trip);
@@ -3043,6 +3126,8 @@ TEST_MAIN(
     RUN(new_owner_secret_dropped_when_save_fails);
     RUN(existing_owner_secret_kept_when_save_fails);
     RUN(owner_secret_without_random_or_sealer);
+    RUN(config_reset_survives_a_power_cut_anywhere);
+    RUN(config_reset_empty_record_and_newer_slot);
     RUN(golden_legacy_records_refused);
     RUN(golden_f3_plain_records);
     RUN(golden_f3_newer_plain_record_is_carried);
