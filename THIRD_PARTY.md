@@ -100,7 +100,7 @@ same code path; it uses 4096, which avoids it).
 ### wolfSSH: issues found adding SFTP (FatFs)
 
 Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around them in
-`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c` without patching wolfSSH. Not reported yet.
+`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c` without patching wolfSSH. Not reported upstream unless an item says so.
 
 1. `wolfssh/port.h`, FatFs port: `WPREAD`/`WPWRITE` drop the offset argument
    (`ff_pread(fd,b,s)`), so reads and writes happen wherever the file position is: resumed or
