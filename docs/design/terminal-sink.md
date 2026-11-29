@@ -8,7 +8,8 @@ editor) use a separate call, `shell_term_ctl()`. The full-screen programs and th
 messages already write to the channel directly and don't change.
 
 Status (2026-11-28): Reviewer's review of #319 passed, and its points are folded in (§4.1 reset
-and order, §7 tests). §8 question 1 is decided (filter everything); 2 and 3 are open.
+and order, §7 tests). §8 is decided (the user, 2026-11-28): filter everything, Lua `print()` is
+filtered (`sos.term` later if needed), the command line refuses hidden code points.
 
 ## 1. The problem
 
@@ -244,11 +245,13 @@ One implementation PR, after this note is agreed.
    and a new command is safe without remembering anything. The alternative, a flag set by `cat`,
    the pipeline's terminal sink, `tar`, `ls` and Lua, leaves every other command as it is today
    and needs the same care in each new one.
-2. **Lua output.** Under the recommendation, `print()` from a script is filtered, so scripts
+2. **Decided (the user, 2026-11-28): accepted; `sos.term` later if a script needs it.**
+   **Lua output.** Under the recommendation, `print()` from a script is filtered, so scripts
    can't colour their output or move the cursor. Recommendation: accept that for now. Scripts
    are files from elsewhere too, and no script in the repo uses escapes. If a script needs it
    later, a `sos.term` call with a fixed set of effects (colour, clear line) can be added
    without opening raw output.
-3. **The command line refuses hidden code points** (§4.3). Recommendation: yes; the
+3. **Decided (the user, 2026-11-28): yes, refuse them.**
+   **The command line refuses hidden code points** (§4.3). Recommendation: yes; the
    alternative is to keep accepting them and teach backspace about the `.`, which keeps an odd
    case alive for no use.
