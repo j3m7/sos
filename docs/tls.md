@@ -25,6 +25,7 @@ Root: GlobalSign
   RSA 2048, CA, self-signed, valid until 2029-03-18
   SHA-256 CB:B5:22:D7:B7:F1:27:AD:6A:01:13:86:5B:DF:1C:D4:10:2E:7D:07:59:AF:63:5A:7C:F4:72:0D:C9:63:C5:3B
   www.python.org verifies with it (checked by a second connection)
+  note: fetched over plain http; the signature checks above are what make that safe
 Compare the fingerprint with a source you trust, for example tools/root-lookup.sh CBB522D7 on your computer.
 Add it to /certs/roots.pem and trust the file? Type 'yes':
 ```
