@@ -1,10 +1,11 @@
 # Line editing in the shell: design note
 
-Status (2026-11-29): proposal for #355. Reviewer's review of #359 is folded in (§2 one render
+Status (2026-11-29): built and merged, #355 closed: phase 1, the edit buffer (#360); phase 2, the
+renderer (#362); phase 3, wiring (#368). Open: Ctrl-L, Ctrl-T and Ctrl-R (#371, not scheduled).
+Design: Reviewer's review of #359 is folded in (§2 one render
 per input batch, §3 sessions without a terminal and the lazy console query, §4 row tracking,
 §5 kill buffer wipes), and the review passed. The user decided D1-D5 on 2026-11-29, each as
-recommended (§7). Built in three phases (#360 core, #362 renderer, phase 3 wiring), where the
-build differs from this note, the code and src/shell/README.md are the reference. The
+recommended (§7). Where the build differs from this note, the code and src/shell/README.md are the reference. The
 differences found while building:
 - **The line never starts with a zero-width character:** on a terminal it joins the prompt's
   last cell, where no redraw can erase it. Insert leaves such characters out at the start.
