@@ -260,10 +260,22 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
     return fsck_disk_read(cur, sector, count, buff) ? RES_OK : RES_PARERR;
 }
 
+int64_t fsck_disk_cut_after = -1;
+uint32_t fsck_disk_writes;
+
 DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
     if (pdrv || !cur)
         return RES_PARERR;
-    return fsck_disk_write(cur, sector, count, buff) ? RES_OK : RES_PARERR;
+    // A power cut: sectors past the armed count are dropped, reported written (the card lost
+    // power; FatFs doesn't know).
+    for (UINT i = 0; i < count; i++) {
+        fsck_disk_writes++;
+        if (fsck_disk_cut_after >= 0 && fsck_disk_writes > (uint64_t)fsck_disk_cut_after)
+            continue;
+        if (!fsck_disk_write(cur, sector + i, 1, buff + (size_t)i * SECTOR))
+            return RES_PARERR;
+    }
+    return RES_OK;
 }
 
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {

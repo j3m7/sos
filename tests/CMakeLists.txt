@@ -721,6 +721,15 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
+    # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
+    # (docs/design/fs-layout.md §4), on FAT32 and exFAT images.
+    add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+        ${SOS_ROOT}/src/files/fsck_exfat.c)
+    target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_stage PRIVATE fatfs_host)
+    add_test(NAME stage COMMAND test_stage)
+
     # src/files/fsck_repair.c: sd check fix's repairs, through the harness above.
     add_executable(test_fsck_repair test_fsck_repair.c fsck_disk.c fsck_faults.c fsck_damage.c
         ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c

@@ -56,6 +56,11 @@ size_t fsck_disk_changed(const fsck_disk_t *d, uint64_t *out, size_t max);
 // FatFs: drive "0:" is `d` (NULL: no disk). mount() attaches and mounts (false if FatFs won't);
 // unmount() unmounts and detaches. fsck_disk_fs() is the FATFS while mounted.
 void fsck_disk_attach(fsck_disk_t *d);
+// Power cut for FatFs's writes through drive 0: sectors written after the first
+// `fsck_disk_cut_after` (counted in fsck_disk_writes, from wherever the caller zeroed it) are
+// dropped and reported written. -1: off.
+extern int64_t fsck_disk_cut_after;
+extern uint32_t fsck_disk_writes;
 bool fsck_disk_mount(fsck_disk_t *d);
 void fsck_disk_unmount(void);
 FATFS *fsck_disk_fs(void);

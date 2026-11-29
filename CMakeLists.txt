@@ -325,6 +325,7 @@ set(SOS_SOURCES
     src/files/card_check.c
     src/files/bigjob.c
     src/files/files.c
+    src/files/stage.c
     src/files/path.c
     src/files/sha256hw.c
     src/files/sums.c
