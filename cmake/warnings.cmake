@@ -3,7 +3,8 @@
 #
 # Compiler warnings for SOS's own sources, shared by the firmware (CMakeLists.txt) and the host
 # tests (tests/CMakeLists.txt), so both builds check the same code the same way. Third-party
-# sources (Lua, wolfSSL, wolfSSH, the SD card driver, the copied pico-sshd) don't get them.
+# sources (Lua, wolfSSL, wolfSSH, the SD card driver) don't get them. The copied pico-sshd files
+# do (firmware only; CMakeLists.txt): SOS changed them too much to leave them out.
 #
 # Beyond -Wall -Wextra, the ones chosen are those that point at bugs, not style:
 #   -Wconversion -Wsign-conversion  silent truncation and sign changes. On the 32-bit target

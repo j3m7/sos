@@ -175,7 +175,7 @@ static void ssh_server_log_msg(int priority, const char *format, ...)
 	va_list ap;
 	char *buf;
 	char tstamp[32];
-	int len;
+	size_t len;
 	uint core = get_core_num();
 
 	if ((priority & LOG_PRIMASK) > global_log_level)
@@ -519,7 +519,7 @@ static ssh_session_t *find_free_session(ssh_server_t *st)
 
 static void put_u32be(uint8_t *p, uint32_t v)
 {
-	p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v;
+	p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
 }
 
 /* Build an unencrypted SSH binary packet (RFC 4253 section 6, before key exchange: no MAC,
@@ -538,14 +538,14 @@ static size_t build_disconnect_packet(uint8_t *buf, size_t size, uint32_t reason
 	if (4 + plen > size)
 		return 0;
 	put_u32be(p, plen); p += 4;
-	*p++ = pad;
+	*p++ = (uint8_t)pad;                              /* 4..11 */
 	*p++ = SSH_MSG_DISCONNECT_ID;
 	put_u32be(p, reason); p += 4;
 	put_u32be(p, dlen); p += 4;
 	memcpy(p, desc, dlen); p += dlen;
 	put_u32be(p, 0); p += 4;                          /* language tag: empty */
 	memset(p, 0, pad); p += pad;
-	return p - buf;
+	return (size_t)(p - buf);
 }
 
 static err_t busy_release(ssh_server_t *st, struct tcp_pcb *pcb)
@@ -925,7 +925,7 @@ static int channel_req_exec_cb(WOLFSSH_CHANNEL *channel, void *ctx)
 static int ssh_session_flush(ssh_session_t *ss)
 {
 	void *rbuf;
-	int waiting;
+	size_t waiting;
 	int wcount = 0;
 	word32 channel_id = 0;
 
@@ -975,7 +975,7 @@ static void ssh_session_drain_channels(ssh_session_t *ss, word32 channel_id)
 		res = wolfSSH_ChannelIdRead(ss->ssh, 0, tmp, room < sizeof(tmp) ? room : sizeof(tmp));
 		if (res <= 0)
 			break;
-		ssh_ringbuffer_add(&ss->rb_in, tmp, res, false);
+		ssh_ringbuffer_add(&ss->rb_in, tmp, (size_t)res, false);
 	}
 
 	/* Backstop for a missed WS_EOF status: the channel itself records the client's EOF. */
@@ -1438,7 +1438,7 @@ static bool ssh_server_open(ssh_server_t *st) {
 		goto panic;
 	}
 
-	if (!(st->listen = tcp_listen_with_backlog(pcb, st->max_sessions))) {
+	if (!(st->listen = tcp_listen_with_backlog(pcb, (u8_t)st->max_sessions))) {
 		LOG_MSG(LOG_ERR, "ssh_server_open: failed to listen on port %d", st->port);
 		goto panic;
 	}
@@ -1583,9 +1583,9 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 			continue;
 		}
 		if (len > (size_t)(length - written))
-			len = length - written;
+			len = (size_t)(length - written);
 		ssh_ringbuffer_add(&ss->rb_out, buf + written, len, false);
-		written += len;
+		written += (int)len;
 	}
 	/* Sent by ssh_session_send_output() after the shell has run (or above when rb_out fills):
 	   one write per piece of output would cost one encrypted packet each. */
@@ -1614,12 +1614,12 @@ int ssh_session_read(ssh_session_t *ss, char *buf, int length)
 		return 0;
 
 	if (len > (size_t)length)
-		len = length;
+		len = (size_t)length;
 
 	/* rb_in is filled by ssh_session_process_input(), also in thread context. */
 	ssh_ringbuffer_read(&ss->rb_in, (uint8_t*)buf, len);
 
-	return len;
+	return (int)len;
 }
 
 
