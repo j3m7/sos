@@ -67,8 +67,12 @@ class Run:
         self.results = []
 
     def mask(self, text):
+        # The whole secrets, then every piece the leak checks look for: a board that echoed part
+        # of the password shows a FAIL with ****, never the part.
         for s in self.secrets:
             text = text.replace(s, "****")
+        for p in self.pieces:
+            text = text.replace(p, "****")
         return text
 
     def leaks(self, text):
@@ -267,6 +271,40 @@ def ssh_steps(run, a):
         ch.close()
 
 
+def cleanup(ch, run, port, console_pw):
+    """Whatever happened before: no test account left behind. A question a failed step left
+    open is cancelled; a console that died is opened again."""
+    print("== cleanup")
+    for attempt in range(2):
+        try:
+            if ch is None or attempt == 1:
+                if ch is not None:
+                    try:
+                        ch.close()
+                    except Exception:           # noqa: BLE001
+                        pass
+                ch = boardio.Console(port, console_pw)
+                ch.login()
+            ch.write("\x03")
+            ch.drain(quiet=0.5, limit=3.0)
+            out = cmd(ch, run, "mail accounts")
+            if re.search(rf"^{ACCOUNT} ", out, re.M):
+                out = remove_account(ch, run)
+                run.check("mail remove", f"account '{ACCOUNT}' removed" in out)
+            out = cmd(ch, run, "mail accounts")
+            run.check("no test account after", not re.search(rf"^{ACCOUNT} ", out, re.M))
+            break
+        except Exception as e:                  # noqa: BLE001
+            print(f"mail-test: cleanup: {run.mask(f'{type(e).__name__}: {e}')}", file=sys.stderr)
+            if attempt == 1:
+                run.check("cleanup", False)
+    if ch is not None:
+        try:
+            ch.close()
+        except Exception:                       # noqa: BLE001
+            pass
+
+
 def main():
     ap = argparse.ArgumentParser(description="Scripted mail run on a test board.")
     ap.add_argument("--who", required=True, help="your name in the board slot (lock.sh)")
@@ -312,32 +350,18 @@ def main():
               if s[i:i + 4].strip() == s[i:i + 4]}
     run = Run([pw, pw.replace(" ", ""), console_pw], pieces)
 
-    ch = boardio.Console(a.port, console_pw)
+    ch = None
     try:
+        ch = boardio.Console(a.port, console_pw)
         ch.login()
         console_steps(ch, run, a, cfg)
         if not any(n == "mail add logs in and saves" and not ok for n, ok in run.results):
             ssh_steps(run, a)
-    except boardio.Error as e:
-        print(f"mail-test: {run.mask(str(e))}", file=sys.stderr)
+    except Exception as e:                      # noqa: BLE001 - any error: masked, no traceback
+        print(f"mail-test: {run.mask(f'{type(e).__name__}: {e}')}", file=sys.stderr)
         run.check("the run finished", False)
     finally:
-        # Whatever happened above: no test account left behind (a question left open by a
-        # failed step is cancelled first).
-        print("== cleanup")
-        try:
-            ch.write("\x03")
-            ch.drain(quiet=0.5, limit=3.0)
-            out = cmd(ch, run, "mail accounts")
-            if re.search(rf"^{ACCOUNT} ", out, re.M):
-                out = remove_account(ch, run)
-                run.check("mail remove", f"account '{ACCOUNT}' removed" in out)
-            out = cmd(ch, run, "mail accounts")
-            run.check("no test account after", not re.search(rf"^{ACCOUNT} ", out, re.M))
-        except boardio.Error as e:
-            print(f"mail-test: cleanup: {run.mask(str(e))}", file=sys.stderr)
-            run.check("cleanup", False)
-        ch.close()
+        cleanup(ch, run, a.port, console_pw)
 
     failed = [n for n, ok in run.results if not ok]
     print(f"\n{len(run.results) - len(failed)} of {len(run.results)} passed"
