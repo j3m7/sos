@@ -1594,9 +1594,13 @@ static void poll_job(shell_t *sh) {
     }
     if (cancel) {
         sh->ahead_len = 0;
-        if (sh->pipe.pending)               // a pipeline: held and captured output goes, ^C
-            pipe_drop(sh);                  // shows
-        shell_printf(sh, "%s^C\n", sh->at_line_start ? "" : "\n");
+        const char *mark = sh->at_line_start ? "^C\n" : "\n^C\n";
+        if (sh->pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
+            term_out(sh, mark, strlen(mark));   // then held and captured output goes (and a
+            pipe_drop(sh);                  // tee or `>` file says it is incomplete)
+        } else {
+            shell_printf(sh, "%s", mark);
+        }
     }
     bool more = sh->job(sh, sh->job_arg, cancel);
     if (more && !cancel && sh->pipe.pending && sh->pipe.done) {

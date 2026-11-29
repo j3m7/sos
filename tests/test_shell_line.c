@@ -1796,10 +1796,10 @@ TEST(failed_line_says_its_file_is_incomplete) {
     run_out(10);
     CHECK_OUT("src 900 > /f\nsos> ");
     clear_out();
-    type("src 100000 > /f\r");              // Ctrl-C: the same note
+    type("src 100000 > /f\r");              // Ctrl-C: the same note, after the ^C
     type("");
     type("\x03");
-    CHECK(strstr(fake.out, "/f: incomplete, ") != NULL);
+    CHECK(strstr(fake.out, "^C\n/f: incomplete, ") != NULL);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
