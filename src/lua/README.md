@@ -133,6 +133,31 @@ both paths with `files_write_allowed()`. `sos.copy` is core 1 alternating `LR_RE
 with replace) once the body is complete. `sos.sd.info` is a health table (`LH_SD`) from
 `sdcard_info()`.
 
+## Pipes: `sos.stdin`, `lua_stdin.c`
+
+`<command> | lua <file>` (or `lua -e`) gives the script what the command before writes, as
+`sos.stdin` (#378). `lua_command()` sets `stdin_piped` when the script runs in the shell after a
+`|` (`shell_input_piped()`); `lua -b`, `lua ps`, `lua stop` and the prompt are refused after a
+`|` before they do anything. Without a pipe, `sos.stdin` is there but empty.
+
+- **Core 1:** `l_stdin_read()` (`lua_core1.c`) sends `LR_STDIN` with the bytes wanted in
+  `offset` (1 to 4096) and waits like any request: the bytes come back in `data`/`len`, `len` 0
+  at the end (or with no pipe), and `result` < 0 with `input failed` when the command before
+  failed or was stopped.
+- **Core 0:** only the script's own job step reads the pipe, since `shell_read_in()` needs the
+  shell to know which command is reading. `lua_step()` calls `serve_stdin()` before
+  `lua_host_poll(false)`; it answers when `shell_read_in()` gives bytes, the end
+  (`SHELL_IN_END`) or a failure (`SHELL_IN_FAILED`), and with 0 bytes leaves the request pending
+  for the next pass, so the script waits on core 1 for the command before to write. `serve()`
+  (from `lua_host_poll()`) skips a pending `LR_STDIN` while the pipe is there, and answers it
+  itself only when there is nothing to wait for: no pipe (the end), or Ctrl-C or the shell gone
+  (`interrupted`). `finish()` clears `stdin_piped`.
+- **`lua_stdin.c`** (pure Lua C API) builds the table around that read: `read([n])`, and
+  `lines()`, an iterator written in Lua over `read(4096)` that gives each line without its
+  `\n` (a `\r` stays), counts a last line without one, and raises a failed input as an error,
+  so a loop never ends as if the data were complete. Tested on the host with a fake read
+  (`tests/test_lua_stdin.c`).
+
 ## Board health: `lua_info.c`, `lua_health.c`
 
 `sos.sensors`, `sos.mem`, `sos.version`, `sos.reset_reason`, `sos.glitch` and `sos.wifi.status`
@@ -153,6 +178,20 @@ while `more` is set (at most 8 pages) and joins the pages into one list.
 `sos.health` is `LR_INFO` too (`LH_HEALTH`): core 0 writes the self-checks' latest results with
 `lua_health_table()` (`lua_health_table.c`, pure C over `core/health.h`'s registry, tested on
 the host in `tests/test_health.c`). It only reads results; no check is run for a script.
+
+## The `core1` health check: `lua_check.c`
+
+`lua_check_core1_step()` is the `core1` health check's step (docs/design/health.md §9.5;
+`core/health_board.c` lists it, only with `SOS_HAVE_LUA`, every 10 s; moved here from `core/` by
+#287). It reads, and `core/bgcheck.c` (`bgcheck_judge_core1()`) judges. The reads are the job's
+state (`lua_job`: running or not, `cancel`, the script's name, how long it has run) and the
+heartbeat in `lua_bridge.h` (`lua_beat`): core 1 adds one to `beats` each time its
+instruction-count hook runs and in its own wait loops (`sos.sleep`, the timers), and sets
+`waiting` while it waits for core 0's answer, room in the output ring, or the prompt's next line
+(`LUA_WAIT_*`, asserted equal to `BGCHECK_WAIT_*`). A script that neither beats nor waits is
+inside one long C call: WARN after 30 s, FAIL when a stop was asked and nothing moved for 10 s
+(no new script can start until it returns); SKIP with no script running. In test builds
+`lua_check_dump()` gives `health state-dump` the line it reads.
 
 ## Dates: `lua_date.c`
 
@@ -199,6 +238,12 @@ pass; Ctrl-C answers "interrupted", and `finish()` drops whatever is left. The s
 name collection Tab uses (`wifi_names_*`) and stops it only if it started it. A lookup's late answer
 is told apart by an id. A ping is a run of `net/ping.c` without a shell (`ping_begin()`,
 `ping_advance()`): the same requests and statistics as the command, nothing printed.
+
+## Tab at the prompt: `lua_complete.c`
+
+Tab at the Lua prompt completes names of globals and table fields (`string.fo`, `t.`, `s:up`).
+It runs on core 1, in the session's Lua state, between lines, and uses only the Lua C API, so it
+is tested on the host with a real Lua state (`tests/test_lua_complete.c`).
 
 ## `lua_port.h`
 

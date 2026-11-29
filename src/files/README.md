@@ -140,11 +140,23 @@ fewer bytes than asked), resolves each name against the list's directory, and co
 result. `tests/test_sums.c` runs it from typed lines over a card in memory, with the host's
 wolfCrypt.
 
+**Pipes** ([binary-pipes.md](../../docs/design/binary-pipes.md); #343, #390): the three are
+flagged `SHELL_STDIN`. After a `|`, with no name or `-`, the job hashes what is piped in
+(`from_pipe`): `read_some()` takes it with `shell_read_in()` (0 bytes: come back next pass) and
+prints `<hex>  -`. That path doesn't mount the card. `-c` with no list or `-` reads the list from
+the pipe the same way (`list_pipe`, in `check_next()`), and its names resolve against the
+working directory, since there is no list file to be relative to. `SHELL_IN_FAILED` (the command
+before failed or was stopped) gives no hash of a cut stream (`input failed`, and the line
+fails); a piped list cut that way is checked as far as it came, then said to be incomplete
+(`list_failed`) and the line fails, so it never reads as all verified. Messages go through
+`shell_ewrite()` (`say()` with a command name), never down the next pipe; the hashes and `-c`'s
+per-file results are output.
+
 `sha256sum` hashes each file on the SHA-256 block when `sha256hw_begin()` gets it (the job's
-`hw` flag), else with wolfCrypt. The block is taken in `open_file()` and released in
-`close_file()`, which finishing, a read error, Ctrl-C and the end of the session all go
-through. `tests/test_sums.c` runs most tests with the block taken by "someone else" (wolfCrypt,
-as before) and some with it free.
+`hw` flag), else with wolfCrypt; a piped input too. The block is taken in `start_hash()` (from
+`open_file()`, or when a pipe's job starts) and released in `close_file()`, which finishing, a
+read error, Ctrl-C and the end of the session all go through. `tests/test_sums.c` runs most
+tests with the block taken by "someone else" (wolfCrypt, as before) and some with it free.
 
 ## `sha256hw.c`: the SHA-256 block (sha256sum, fetch)
 
@@ -196,11 +208,22 @@ includes, no SOS warnings).
   The .part is installed (`files_install_part()`) only after `gz_finish()` or `gzw_done()`; an
   error, Ctrl-C or the session ending deletes it. Refused when the heap would keep less than
   64 KB free. `tests/test_gzip.c` runs all three over a card in memory.
+- **Pipes** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 2; #345): `-c` (gunzip
+  and gzip) writes to the command's output instead of a `.part` (`to_out`, zcat's only way) and
+  never deletes the input. After a `|`, all three are flagged `SHELL_STDIN`: with no file or
+  `-`, the input is the pipe (`from_pipe`: `shell_read_in()` in the step, 0 bytes means come
+  back next pass; the card isn't mounted for it) and the output is the command's. gzip refuses
+  to write compressed data to the terminal (`-c` or a piped input without `> <file>` or
+  `| <command>` after it, by `shell_output_piped()`). Into a pipe, a step writes what
+  `shell_write_space()` allows; to the terminal, half of it (`\n` becomes `\r\n`). With the output
+  going out, an error (a bad gzip stream after the data before it, `input failed` for
+  `SHELL_IN_FAILED`) marks the line failed with `shell_job_failed()`: what went down is
+  incomplete. Messages go through `shell_eprintf()`, never down the pipe.
 - **`bigjob.c`** (shared with `fetch`): one archive job at a time across the shells.
   `bigjob_try_begin()` returns the running job's name when another holds the slot, and the
   caller prints `BIGJOB_BUSY_FMT` (`busy: <command> is running in another shell`).
 
-## `tar.c`, `tar_parse.c`, `tar_create.c`, `tar_write.c`: tar tf, xf, cf and czf
+## `tar.c`, `tar_parse.c`, `tar_create.c`, `tar_write.c`: tar t, x and c, to and from pipes
 
 [Design](../../docs/design/archives.md) §6.
 
@@ -225,6 +248,15 @@ includes, no SOS warnings).
   when a path exists, the name FatFs has stored for it (a stat per component) is looked up
   there. Dates via `f_utime()` (FatFs built with `FF_USE_CHMOD 1`: `config/fatfs/ffconf.h`).
   `tests/test_tar.c` runs it over a card in memory whose names compare ignoring case.
+- **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
+  #347): the mode word without `f`, or `f -`, after a `|` (`from_pipe`; refused with `tar: no
+  archive` when nothing is piped in). The step reads with `shell_read_in()` (0 bytes: come back
+  next pass). Gzipped or not is known only from the first two bytes, so `sniff()` reads until
+  they're in; the command checked the heap for the worst case (the job plus `GZ_HEAP`) before
+  the job started, and a decoder that no longer fits fails there, before anything is created.
+  `SHELL_IN_FAILED` ends the job with `input failed`. `tf`'s lines are output (`shell_write()`,
+  as fast as `shell_write_space()` lets it, so `| grep` and `| more` work); messages go through
+  `shell_ewrite()`, never down a pipe or into a `>` file.
 - **`tar_write.c` (pure C, host tested):** the other way: the header blocks for a file or a
   directory (ustar, 0644/0755, uid/gid 0, no user names; the name split into ustar's prefix
   where it can be, a pax `x` record with `path` where it can't; sizes from 8 GB in base-256)
@@ -244,6 +276,15 @@ includes, no SOS warnings).
   card (the library's `get_fattime()` calls `localtime_r()` with no zone set), so they go into
   the headers unconverted. `tests/test_tar.c` makes archives on the card in memory, has GNU tar
   and bsdtar list and extract them, and extracts them again with `tar xf`.
+- **`tar c` to the output** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 4; #350):
+  the mode word without `f`, or `f -` (`to_out`, `tar_create()` given no archive). Refused when
+  the output is the terminal (`shell_output_piped()` false): it needs `> <file>`, `| <command>` or
+  `f <archive>`. No `.part` and no install: `put()` fills a 16 KB queue (`QUEUE`, one piece of
+  work's worth) from the heap, and `send_queue()` empties it as far as `shell_write_space()`
+  allows before each piece, so the walk waits for the next command to read. A stop leaves the
+  stream cut (`the archive is incomplete`, `shell_job_failed()`). The summary line and every
+  message go through `shell_eprintf()`/`shell_ewrite()`; with `v` the names do too when the
+  archive is the output (#365, as GNU tar does), and are output otherwise (`say()`).
 
 ## `path.c`: paths (pure C, host tested)
 
@@ -262,8 +303,8 @@ includes, no SOS warnings).
 
 ## `bigjob.c`: one archive job at a time (pure C, host tested)
 
-`fetch`, `gunzip`, `zcat`, `tar`, and later `gzip` ([archives.md](../../docs/design/archives.md)
-§5.2), each hold tens of KB of heap while they run, so they take turns across all shells:
+`fetch`, `gunzip`, `zcat`, `gzip` and `tar` ([archives.md](../../docs/design/archives.md)
+§5.2) each hold tens of KB of heap while they run, so they take turns across all shells:
 `bigjob_try_begin(name)` admits one (NULL) or names the one running, which the command reports
 with `BIGJOB_BUSY_FMT` (`busy: <command> is running in another shell`); `bigjob_end()` when
 the job ends, however it ends.
@@ -373,6 +414,33 @@ into `sdcard.c`, FatFs or the log files, no waiting. The `sdstat-leaf` host test
 The log writer's quiet remount waits a minute after any mount attempt
 (`sdcard_last_mount_us()`), so a failed mount (about 4 s on a card that won't initialise) and
 the retry never fall in one main-loop pass: together they reached the 8 s watchdog on dev-1.
+
+## `card_check.c`, `fsck_check.c`, `fsck_check_board.c`: the card's health checks
+
+The card's checks for `health` ([docs/design/health.md](../../docs/design/health.md) §9.3, §9.7,
+§9.9), moved here from `core/` by #287; `core/health_board.c` lists them. Each is a step function
+(`health_step_t`, `HEALTH_MORE` until it's done) that reads, and a pure judge that words the
+result.
+
+- **`card`** (`card_check_step()`, background, every 6 hours; `core/statecheck.c` judges): it
+  yields to whatever owns the card (`sdcard_health_state()`'s `busy`, or files held while
+  mounted) and never mounts one. On a mounted card it looks at `/var/log` and `/certs`, and when
+  roots were approved (`certs_hash` in the settings) hashes `/certs/roots.pem` 2 KB a step with
+  wolfCrypt against that hash, holding the files layer (`files_hold()`) in between so a format or
+  unmount waits. A card that changed between steps (its mount `generation`) ends it as a SKIP.
+- **`sd-bus`** (`sdbus_check_step()`, background, every 10 minutes; `core/countcheck.c`
+  judges): the counters `sdcard.c` and `sdstat.c` keep in RAM since the last initialization
+  (failed reads and writes, retries, timeouts, the clock). Nothing is sent to the card.
+- **`sd-check`** (`fsck_check_step()` in `fsck_check_board.c`, the full tier only: `health full`
+  or `health run sd-check`; only with `SOS_HAVE_FSCK`): `sd check`'s job without a shell
+  (`sdcard_check_health_begin()`, then `sdcard_check_health_step()`), started only on a card
+  unmounted by hand and never unmounting one; the first step opens the card as a mount does.
+  `fsck_check_judge()` (`fsck_check.c`, pure, host tested in `tests/test_fullcheck.c`) words it:
+  PASS with no problems; FAIL on cross-linked clusters or (exFAT) clusters reached but free,
+  since the next write can overwrite a file; WARN on other problems or a check that stopped;
+  SKIP when it didn't run, saying how to run it (`sd unmount`, then `health run sd-check`).
+- **Test builds** (`SOS_TEST_COMMANDS`): `card_check_dump()` and `sdbus_check_dump()` give
+  `health state-dump` the lines the two background checks read.
 
 ## `sdfault.c`: injected write and read faults (test builds only, host tested)
 

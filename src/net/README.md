@@ -154,6 +154,28 @@ doesn't pass there), since when the link has been down, and the chip's `ver` lin
 `cyw43_wifi_leave()` behind `wifi.c`'s back: the chip's `DISASSOC` event takes the link down in
 the driver, and `wifi_poll()` sees an ordinary link loss, counts it and reconnects.
 
+### The health checks' reads: `net_check.c`
+
+`wifi_check_step()` and `pools_check_step()` are the `wifi` and `net-pools` health checks'
+steps (docs/design/health.md §9.9; `core/health_board.c` lists them, only with
+`SOS_HAVE_NET`; moved here from `core/` by #287). Both run in the background every 10 minutes,
+read counters already in RAM and hand them to `core/countcheck.c` to judge, in microseconds:
+no ioctl to the chip, no gate held.
+
+- **`wifi`:** `wifi_counts()` (configured, running, up, down since when, the link drops'
+  times, the chip's `ver` line) and `wifistat_get()` (the driver's errors above). The timeout,
+  I/O and bus counts are judged over a window of about an hour (`countcheck_window()`), the
+  drops over 24 hours.
+- **`net-pools`:** lwIP's `lwip_stats`, copied under `cyw43_arch_lwip_begin()`: the failures
+  of the packet pool, the TCP segment pool and lwIP's heap over the same kind of window, and the
+  packet pool's peak against its size. lwIP's counters are 16 bits (`STAT_COUNTER`), so each
+  step carries them into 32-bit totals (`pools_total`); a window across a wrap still counts
+  right as long as the check runs once per 65536 failures.
+- **Test builds** (`SOS_TEST_COMMANDS`): `wifi_check_fault()` is `health fault wifi
+  timeout|bus <n>` (counts n driver errors through `wifistat_inject()`, 1 to 1000), and
+  `wifi_check_dump()` and `pools_check_dump()` give `health state-dump` its lines, read from a
+  copy of the window so a dump adds no sample.
+
 ## HTTP client
 
 `http.c` makes one HTTPS request per connection (HTTP/1.1, `Connection: close`) over `tls/`, or

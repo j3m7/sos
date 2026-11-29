@@ -120,8 +120,48 @@ Each connection's context loads two sets of roots:
 - **`certcheck.c`** (wolfSSL, host tested, fuzzed) and **`certchain.c`** (pure C, host tested,
   fuzzed) are `tls roots add`'s building blocks (docs/design/tls-roots-add.md): what a
   certificate says and whether one issued another (signature, dates, path length), and the new
-  `/certs/roots.pem` with one more root, read back before it's used. The command itself is
-  phase 2.
+  `/certs/roots.pem` with one more root, read back before it's used.
+- **`certadd.c`** is the command, `tls roots add <host>[:port] [<root-url>]` (console only,
+  docs/design/tls-roots-add.md). It is built with `SOS_FEATURE_HTTP`, since it fetches issuer
+  certificates; without it `certstore.c` says so. It refuses to start while the clock isn't set
+  (the checks compare dates), or when the card file can't be built on (there but not approved,
+  changed since, or no card: `certstore_add_base()`). Then a shell job, a step per pass:
+  - **capture:** a connection with the roots trusted now, keeping the chain the server sends
+    (`tls_open_ex()`'s chain callback). It must fail for want of a trusted root; a host that
+    already verifies is reported and nothing is added. Port 4460 gets the NTS-KE ALPN.
+  - **fetch:** from the highest certificate sent, up through issuer certificates (each one's AIA
+    caIssuers URL, or `<root-url>` for the first), each checked as a link (`certcheck_link()`),
+    until a self-signed root; at most 3 fetches. A root from `<root-url>` may instead issue a
+    lower certificate the server sent: the self-signed twin of a cross-signed certificate at the
+    top (imap.gmail.com sends GTS Root R4 issued by GlobalSign Root CA; `http://i.pki.goog/r4.crt`
+    is the self-signed one). The certificates above it are left out. Since the URL may hold
+    either, the command says `fetching the certificate at <url>` rather than naming an issuer.
+  - **prove:** a second connection with that root added for it alone (`tls_open_ex()`) must
+    verify fully.
+  - **twin hint:** when the root came from above a top certificate that is a CA but not
+    self-signed, the AIA URL of the certificate below it is fetched once more. A self-signed
+    root found there that issues it is shown as the alternative, with the exact
+    `tls roots add <host>[:port] <url>` command that adds it instead. This never fails the job.
+
+  The root is then shown (name, key, expiry, SHA-256, and a note if it came over plain http)
+  with a request to compare the fingerprint with a source of the person's own, and a question.
+  Only `yes` writes: the file is read and checked against its approval again, the root appended
+  (`certchain_append()`, with a comment naming the host and date), written to `roots.pem.part`,
+  put in place with `files_install_part()`, and the hash of exactly those bytes pinned. Nothing
+  in the command makes a root trusted by itself; the person's comparison does.
+
+## `tls_profile.c`: handshake profiling (`SOS_TLS_PROFILE` builds only)
+
+Configured with `-DSOS_TLS_PROFILE=ON` (off by default; #219, needs `SOS_FEATURE_TLS`), the
+linker's `--wrap` sends wolfCrypt's slow entry points (X25519 and P-256 key shares and shared
+secrets, ECDSA, RSA and RSA-PSS verification, certificate parsing; the list is in
+`CMakeLists.txt`) to wrappers here. Each adds its call's time to the table `tls_prof_current`
+points to; `tls.c` sets it to the handshaking connection's table for one `wolfSSL_connect()` call
+at a time. When the handshake ends it logs (at debug level) each step's time, the time per
+operation, the longest step's operations and the chain's keys and signatures. With it NULL (SSH
+key exchange, self-tests) a wrapper only passes the call on. `--wrap` only catches calls
+between object files, so a call inside one wolfCrypt file isn't counted. How to run it is in
+docs/development.md, "Profiling the TLS handshake".
 
 ## Commands
 
