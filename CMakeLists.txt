@@ -81,7 +81,7 @@ add_library(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE)
 target_compile_definitions(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     PICO_MAX_SHARED_IRQ_HANDLERS=8u
 )
-target_sources(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
+set(SDCARD_SOURCES
     ${SDCARD_ROOT}/src/ff15/source/ff.c
     ${SDCARD_ROOT}/src/ff15/source/ffsystem.c
     ${SDCARD_ROOT}/src/ff15/source/ffunicode.c
@@ -100,6 +100,7 @@ target_sources(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     ${SDCARD_ROOT}/src/src/my_rtc.c
     ${SDCARD_ROOT}/src/src/util.c
 )
+target_sources(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE ${SDCARD_SOURCES})
 # SYSTEM: third-party headers, kept out of SOS's warnings (cmake/warnings.cmake).
 # config/fatfs first: its ffconf.h wraps the library's (in src/include) with FF_USE_CHMOD 1 for
 # f_utime() (tar's dates). The library's sources are compiled in the sos target with this same
@@ -259,6 +260,7 @@ set(SOS_SOURCES
     src/core/wdog.c
     src/core/fault.c
     src/core/stackmon.c
+    src/core/stackguard.c
     src/core/heap.c
     src/core/heaptag.c
     src/core/cryptoheap.c
@@ -652,6 +654,61 @@ if (SOS_TEST_COMMANDS)
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
+
+# --- Stack canaries (issue #295; docs/security/design.md, "Stack canaries") -------------------
+# -fstack-protector-strong: a function with a local array, or a local whose address is taken,
+# keeps a copy of __stack_chk_guard above its locals and checks it before returning; an overrun
+# that changed it calls __stack_chk_fail() (src/core/fault.c: a fault record, then a reset).
+# src/core/stackguard.c seeds the guard from the TRNG in one of the SDK's runtime initialisers.
+#
+# Given per source file, not to the target: the SDK's INTERFACE libraries are compiled in this
+# target too, and among them are crt0's runtime_init() and the initialisers that run before the
+# guard is seeded. A frame there holding the old guard would fail its check when it returns. So
+# the SDK's own code (runtime, hardware drivers, stdio) stays unprotected, and so does
+# stackguard.c itself. Protected: SOS's sources, the copied pico-sshd, the test and burn-image
+# files, and the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH,
+# SFTP, certificates), Lua (scripts), zlib (gzip, tar z), the SD card driver and FatFs (the card's
+# file system), lwIP (every packet), the CYW43 driver (the Wi-Fi chip's events) and TinyUSB (the
+# USB host's requests). None of them runs before main(). The cost, measured: about 3% more code,
+# a few bytes more stack per protected frame (docs/security/design.md, "Stack canaries").
+#
+# -DSOS_STACK_PROTECTOR=OFF builds without canaries (for comparing throughput or size); the guard
+# is still seeded and __stack_chk_fail() still defined, but nothing calls it.
+option(SOS_STACK_PROTECTOR "Build with stack canaries (-fstack-protector-strong)" ON)
+if (SOS_STACK_PROTECTOR)
+    set(SOS_SSP_SOURCES
+        ${SOS_SOURCES}
+        ${SOS_VERSION_C}
+        src/ssh/sftp_wolf.c
+        src/core/memhold.c src/files/sdfault.c                  # SOS_TEST_COMMANDS
+        src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/ringbuffer.c
+        ${WOLFSSL_SRC} ${SOS_AES_ASM_SRC}
+        ${WOLFSSH_SRC}
+        ${LUA_SOURCES}
+        ${ZLIB_SOURCES}
+        ${SDCARD_SOURCES}
+    )
+    # lwIP, the CYW43 driver and TinyUSB come with the SDK (its lib/), as INTERFACE libraries:
+    # their sources are read from the targets. Sources of a library this image doesn't build are
+    # harmless here.
+    foreach(lib pico_lwip_core pico_lwip_core4 pico_lwip_core6 pico_lwip_api pico_lwip_netif
+                pico_lwip_sixlowpan pico_lwip_ppp pico_lwip_sntp cyw43_driver
+                tinyusb_common_base tinyusb_device_base)
+        if (TARGET ${lib})
+            get_target_property(lib_sources ${lib} INTERFACE_SOURCES)
+            if (lib_sources)
+                list(APPEND SOS_SSP_SOURCES ${lib_sources})
+            endif()
+        endif()
+    endforeach()
+    list(FILTER SOS_SSP_SOURCES INCLUDE REGEX "\\.c$")      # no assembly, no generator expressions
+    list(REMOVE_ITEM SOS_SSP_SOURCES src/core/stackguard.c)
+    set_property(SOURCE ${SOS_SSP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -fstack-protector-strong)
+endif()
+# Seeds the guard: never protected, whatever the target's or the toolchain's default.
+set_property(SOURCE src/core/stackguard.c APPEND PROPERTY COMPILE_OPTIONS -fno-stack-protector)
 
 pico_add_extra_outputs(sos)   # .uf2, .hex, .bin, .dis, .map
 

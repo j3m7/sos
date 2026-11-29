@@ -443,10 +443,10 @@ static void cmd_help(shell_t *sh) {
 static void cmd_uptime(shell_t *sh) {
     uint64_t s = to_us_since_boot(get_absolute_time()) / 1000000;
     // The reason (core/resetwhy.h); a fault's record gets a line of its own (it's long).
-    bool fault = resetwhy() == RESETWHY_FAULT;
+    bool fault = resetwhy() == RESETWHY_FAULT || resetwhy() == RESETWHY_STACK_SMASH;
     shell_printf(sh, "up %llud %02llu:%02llu:%02llu (last reset: %s)\n",
                  s / 86400, (s / 3600) % 24, (s / 60) % 60, s % 60,
-                 fault ? "fault" : resetwhy_text());
+                 fault ? resetwhy_name(resetwhy()) : resetwhy_text());
     if (fault)
         shell_printf(sh, "last reset: %s\n", resetwhy_text());
     // Each flash write stops everything else for as long as it takes (core/flashop.h).
@@ -1813,6 +1813,21 @@ static void crash_brownout(shell_t *sh) {
 }
 #endif
 
+#ifdef SOS_TEST_COMMANDS
+// `crash canary` (test builds only, #295): overrun a buffer in a protected function, so its stack
+// canary's check fails (core/stackguard.h). The board resets at once and the next boot says
+// "last reset: stack smashing detected on core 0, at 0x...". The log line is flushed first, as
+// for `crash brownout`.
+static void crash_canary(shell_t *sh) {
+    shell_printf(sh, "crash canary: overrunning a stack buffer; the board resets\n");
+    log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "crash canary (test): overrunning a stack buffer");
+    logfile_flush();
+    sleep_ms(100);
+    fault_test_canary();
+    shell_printf(sh, "crash canary: the overrun returned: this image has no stack canaries\n");
+}
+#endif
+
 static void run_crash(shell_t *sh, char *args) {
     // Testing the fault record (core/fault.h): stops the firmware on purpose.
     if (!require_admin(sh))
@@ -1820,6 +1835,10 @@ static void run_crash(shell_t *sh, char *args) {
 #ifdef SOS_TEST_COMMANDS
     if (args && !strcmp(args, "brownout")) {
         crash_brownout(sh);
+        return;
+    }
+    if (args && !strcmp(args, "canary")) {
+        crash_canary(sh);
         return;
     }
 #endif
@@ -2090,7 +2109,7 @@ static const shell_word_t health_words[] = {
     END};
 static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W("hang"),
 #ifdef SOS_TEST_COMMANDS
-                                           W("brownout"),
+                                           W("brownout"), W("canary"),
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};

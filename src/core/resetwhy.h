@@ -26,6 +26,8 @@ typedef enum {
     RESETWHY_FAULT = 6,         // a hard fault or panic, with fault.c's record
     RESETWHY_GLITCH = 7,        // the glitch detector
     RESETWHY_DEBUGGER = 8,      // a reset asked by a debugger (SWD)
+    RESETWHY_STACK_SMASH = 9,   // a stack canary's check failed (core/stackguard.h), with
+                                // fault.c's record
     RESETWHY_COUNT
 } resetwhy_t;
 
@@ -44,24 +46,33 @@ typedef enum {
 #define RESETWHY_HAD_HZD_SYS_RESET_REQ       (1u << 27)
 #define RESETWHY_HAD_WATCHDOG_RESET_PSM      (1u << 28)
 
+// What fault.c's record was (core/fault.h): none, a hard fault or panic, or a stack canary.
+typedef enum {
+    RESETWHY_RECORD_NONE = 0,
+    RESETWHY_RECORD_FAULT,
+    RESETWHY_RECORD_STACK_SMASH,
+} resetwhy_record_t;
+
 // The reason, from:
-//   fault       fault.c found a record (it resets through the watchdog)
+//   record      what fault.c's record was, if it found one (it resets through the watchdog)
 //   wd_reason   the watchdog's REASON register (TIMER, FORCE bits); non-zero means this boot came
 //               from the watchdog, and then CHIP_RESET still holds the reset before that one
 //   wd_timeout  wdog_caused_reset(): the watchdog fired by itself, not asked to
 //   chip_reset  POWMAN CHIP_RESET
-// In this order: a fault record; the watchdog (a timeout, else a reboot asked for); then
-// CHIP_RESET, first the bits of resets that don't reset POWMAN and so may sit beside an older
-// bit (glitch detector; the debugger's; the watchdog's own POWMAN modes, which SOS doesn't use);
-// then HAD_POR, which is a power-on WHETHER OR NOT HAD_BOR IS SET TOO: on a cold power-up the
-// brownout detector trips as the core rail rises, so an ordinary plug-in can leave both. Only
-// HAD_BOR without HAD_POR is a brownout (the supply dipped under the threshold without falling
-// to nothing). A brownout in the first moments of a power-up thus reads as a power-on, which is
-// what it nearly was. Then the RUN pin. Nothing set: unknown.
-resetwhy_t resetwhy_decode(bool fault, uint32_t wd_reason, bool wd_timeout, uint32_t chip_reset);
+// In this order: a fault record (a stack canary's, or any other); the watchdog (a timeout, else
+// a reboot asked for); then CHIP_RESET, first the bits of resets that don't reset POWMAN and so
+// may sit beside an older bit (glitch detector; the debugger's; the watchdog's own POWMAN modes,
+// which SOS doesn't use); then HAD_POR, which is a power-on WHETHER OR NOT HAD_BOR IS SET TOO:
+// on a cold power-up the brownout detector trips as the core rail rises, so an ordinary plug-in
+// can leave both. Only HAD_BOR without HAD_POR is a brownout (the supply dipped under the
+// threshold without falling to nothing). A brownout in the first moments of a power-up thus
+// reads as a power-on, which is what it nearly was. Then the RUN pin. Nothing set: unknown.
+resetwhy_t resetwhy_decode(resetwhy_record_t record, uint32_t wd_reason, bool wd_timeout,
+                           uint32_t chip_reset);
 
 // "power-on", "reboot", "reset pin", "brownout", "watchdog timeout", "fault", "glitch detector",
-// "debugger", "unknown"; "?" for a value out of range (a record of newer firmware).
+// "debugger", "stack smashing", "unknown"; "?" for a value out of range (a record of newer
+// firmware).
 const char *resetwhy_name(resetwhy_t why);
 
 // The reasons worth a WARN in `resets`: everything but power-on, reboot and the reset pin.
@@ -75,7 +86,8 @@ resetwhy_t resetwhy(void);
 uint32_t resetwhy_chip_reset(void);         // CHIP_RESET as read at boot
 uint32_t resetwhy_wd_reason(void);          // the watchdog's REASON as read at boot
 
-// The reason as one phrase: fault.c's record for a fault ("hard fault on core 0 at ..."), else
+// The reason as one phrase: fault.c's record for a fault or a stack canary ("hard fault on core 0
+// at ...", "stack smashing detected on core 0, at ..."), else
 // resetwhy_name(), with CHIP_RESET for an unknown one.
 const char *resetwhy_text(void);
 

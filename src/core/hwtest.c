@@ -70,6 +70,8 @@ void hwtest_judge_trng(const hwtest_trng_t *t, health_result_t *out) {
     } else if (s->max_count >= HWTEST_TRNG_APT_CUTOFF) {
         result(out, HEALTH_FAIL, "adaptive proportion: %u of %u, fails at %u",
                (unsigned)s->max_count, HWTEST_TRNG_APT_WINDOW, HWTEST_TRNG_APT_CUTOFF);
+    } else if (t->guard_fallback) {
+        result(out, HEALTH_WARN, "stack guard seeded without the TRNG at boot; TRNG now passes");
     } else {
         // "run 12 (fails at 61), proportion 545/1024 (810), 1.3 ms"
         unsigned tenths = (unsigned)((t->us + 50u) / 100u);

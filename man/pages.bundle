@@ -142,7 +142,7 @@ NAME
 
 SYNOPSIS
     crash fault | stack | panic | hang      (console only)
-    crash brownout                          (console only, test builds)
+    crash brownout | canary                 (console only, test builds)
 
 DESCRIPTION
     Testing only. Stops the firmware with a hard fault (a bad memory access),
@@ -155,6 +155,13 @@ DESCRIPTION
     supply, and the reset puts it back. It clears what a power dip clears (the
     glitch detector's counts, the uptime before the reset). Refused while
     files are open, sd check or a format runs, or a Lua script runs.
+
+    'crash canary', also only in test builds, overruns a buffer on the stack
+    of a function built with a stack canary. The canary's check fails before
+    the function returns, and the board resets at once; the next boot says
+    "last reset: stack smashing detected on core 0, at 0x..." with the address
+    of the check, in the function that overran. In Lua, sos.crash_canary() (also
+    test builds only) does the same on core 1: lua -e 'sos.crash_canary()'.
 
 SEE ALSO
     uptime, dmesg
@@ -2126,6 +2133,8 @@ DESCRIPTION
         (last reset: debugger)          a reset asked through SWD
         last reset: hard fault ...      a fault or panic, with the addresses
                                         to look up in build/sos.dis
+        last reset: stack smashing ...  a stack canary found a buffer overrun;
+                                        the address is that function's
 
     'uptime history' lists the boots kept in flash, newest first: when (if
     the clock was set), why, and how long the board had been up before it ('?'

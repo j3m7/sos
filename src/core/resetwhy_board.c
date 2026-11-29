@@ -40,7 +40,10 @@ static uint32_t chip_reset, wd_reason;
 void resetwhy_boot(void) {
     chip_reset = powman_hw->chip_reset;
     wd_reason = watchdog_hw->reason;
-    why = resetwhy_decode(fault_last() != NULL, wd_reason, wdog_caused_reset(), chip_reset);
+    resetwhy_record_t record = !fault_last()               ? RESETWHY_RECORD_NONE
+                             : fault_last_stack_smash()    ? RESETWHY_RECORD_STACK_SMASH
+                                                           : RESETWHY_RECORD_FAULT;
+    why = resetwhy_decode(record, wd_reason, wdog_caused_reset(), chip_reset);
 }
 
 resetwhy_t resetwhy(void) {
@@ -57,7 +60,7 @@ uint32_t resetwhy_wd_reason(void) {
 
 const char *resetwhy_text(void) {
     static char unknown[40];
-    if (why == RESETWHY_FAULT && fault_last())
+    if ((why == RESETWHY_FAULT || why == RESETWHY_STACK_SMASH) && fault_last())
         return fault_last();
     if (why == RESETWHY_UNKNOWN) {
         snprintf(unknown, sizeof(unknown), "unknown (CHIP_RESET 0x%08lx)",

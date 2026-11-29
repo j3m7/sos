@@ -53,11 +53,14 @@ typedef struct {
     unsigned vn_errors;                 // blocks its von Neumann corrector threw away (when on)
     bool autocorr_error;                // the TRNG's own autocorrelation test stopped it
     uint32_t us;                        // how long it took
+    bool guard_fallback;                // the stack guard was seeded without the TRNG at boot
+                                        // (core/stackguard.h: stackguard_from_trng() false)
 } hwtest_trng_t;
 
 // FAIL on the TRNG's own autocorrelation error, more than HWTEST_TRNG_CRNGT_MAX of its CRNGT and
 // von Neumann errors together, fewer blocks than asked for (it stopped producing), or either
-// startup test. The text says which, and after how many blocks.
+// startup test. The text says which, and after how many blocks. Otherwise WARN if the stack
+// guard had to be seeded without the TRNG at boot (it failed then, whatever it does now).
 void hwtest_judge_trng(const hwtest_trng_t *t, health_result_t *out);
 
 // --- clocks ----------------------------------------------------------------------------------
