@@ -267,7 +267,10 @@ take() {
         fi
         if ! $queued; then
             # The trap first: a signal right after the line is written must still remove it.
-            trap 'kill $! 2>/dev/null; flock 9; dequeue '"$me"'; exit 130' HUP INT TERM
+            # ${!:-}: a signal before the first sleep has no $! yet, and set -u would end the
+            # trap there, leaving the line behind.
+            trap '[[ -n ${!:-} ]] && kill "$!" 2>/dev/null; flock 9; dequeue '"$me"'; exit 130' \
+                HUP INT TERM
             printf "%s$US%s$US%s$US%s$US%s$US%s\n" "$me" "$(now)" "$exp_min" "$who" "$pr" "$note" \
                 >>"$queue"
             queued=true

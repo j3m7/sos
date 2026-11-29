@@ -122,7 +122,9 @@ wait "$w1" "$w2"
 
 # --force goes ahead of the queue for a free slot (never for a held one).
 "$lock" take --who A --expect 10 >/dev/null
-SOS_BOARD_LOCK_POLL=1 "$lock" take --who W3 --expect 10 --wait >/dev/null 2>&1 &
+# W3 polls slowly: C's --force must find the slot free before W3's next look (with a 1 s poll,
+# a loaded machine let W3 take it first; #399's two unexplained failures).
+SOS_BOARD_LOCK_POLL=10 "$lock" take --who W3 --expect 10 --wait >/dev/null 2>&1 &
 w3=$!
 until_queued 1
 expect 3 "held by A" "--force doesn't take a held slot" -- take --who C --expect 5 --force
@@ -143,15 +145,17 @@ wait "$gone" 2>/dev/null
 expect 0 "queue: empty" "a dead waiter is removed" -- queue
 # A waiter stopped (TERM here: a background job ignores INT; Ctrl-C at a terminal takes the
 # same path) takes itself out.
-SOS_BOARD_LOCK_POLL=30 "$lock" take --who INT --expect 10 --wait >/dev/null 2>&1 &
+SOS_BOARD_LOCK_POLL=30 "$lock" take --who INT --expect 10 --wait >/dev/null 2>"$tmp/int.err" &
 intw=$!
 until_queued 1
 t0=$(date +%s)
 kill -TERM "$intw"
 wait "$intw" 2>/dev/null
+intrc=$?
 # Well under its 30 s poll, with room for a loaded machine.
 (( $(date +%s) - t0 <= 15 )) || fail "a stopped waiter took more than 15 s to leave (it waited out its poll)"
-[[ $(grep -c . "$SOS_BOARD_SLOTS/dev-1.queue") == 0 ]] || fail "an interrupted waiter leaves the queue"
+[[ $(grep -c . "$SOS_BOARD_SLOTS/dev-1.queue") == 0 ]] ||
+    fail "an interrupted waiter leaves the queue (exit $intrc; queue: $(tr '\037' '|' <"$SOS_BOARD_SLOTS/dev-1.queue"); pid $intw; stderr: $(tr '\n' ' ' <"$tmp/int.err"))"
 "$lock" release --who A >/dev/null
 
 # The log stays bounded.
