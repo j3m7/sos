@@ -9,6 +9,8 @@
 #
 #   tools/features.sh              all the combinations (`just features`)
 #   tools/features.sh <name>...    only those (names as listed below, or `cache`)
+#   tools/features.sh --shard I/N  every Nth combination from the Ith (1..N), and the cache
+#                                  check with I = 1: CI's matrix runs N of these side by side
 #
 # Each configure starts from the debug preset and clears the cached SOS_FEATURE_* choices, so a
 # combination gets what its flags and the defaults say, not what an earlier run left. Extra
@@ -44,6 +46,20 @@ combos=(
 )
 
 want=("$@")
+if [[ ${1:-} == --shard ]]; then
+    if [[ $# -ne 2 || ! $2 =~ ^([0-9]+)/([0-9]+)$ ]] ||
+            ((BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2])); then
+        echo "usage: $0 --shard I/N (1 <= I <= N)" >&2
+        exit 2
+    fi
+    shard=${BASH_REMATCH[1]} shards=${BASH_REMATCH[2]}
+    want=()
+    ((shard == 1)) && want+=(cache)
+    for i in "${!combos[@]}"; do
+        ((i % shards == shard - 1)) && want+=("${combos[i]%%:*}")
+    done
+    ((${#want[@]})) || { echo "shard $shard/$shards: nothing to build"; exit 0; }
+fi
 failed=0
 tools/build-dir.sh build-features
 
