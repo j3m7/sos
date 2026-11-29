@@ -68,11 +68,18 @@ class _Channel:
     def write(self, text):
         os.write(self.fd_out, text.encode())
 
-    def run(self, line, timeout=30.0):
-        """Sends one line and returns its output: after the echo, up to the next prompt."""
+    def run(self, line, timeout=30.0, keys=None, keys_after=2.0):
+        """Sends one line and returns its output: after the echo, up to the next prompt.
+        keys: bytes typed `keys_after` seconds later, for a command that waits for them (q for
+        the pager, \x03 for Ctrl-C)."""
         self.drain(quiet=0.2, limit=2.0)
         self.write(line + "\r")
-        text = self.wait_for(r"(?:^|\n)" + re.escape(PROMPT) + r"$", timeout)
+        if keys:
+            time.sleep(keys_after)
+            self.write(keys)
+        # After keys (the pager's q), the prompt may follow the last screen line directly.
+        start = "" if keys else r"(?:^|\n)"
+        text = self.wait_for(start + re.escape(PROMPT) + r"$", timeout)
         # A prompt that arrives with more output after it isn't the end: keep reading briefly.
         text += clean(self.drain(quiet=0.3, limit=1.0))
         if text.endswith(PROMPT):

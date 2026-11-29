@@ -325,8 +325,8 @@ For dev-1, `tools/flash.sh` checks the slot (see below). Nothing else does: a te
 
 ## Board smoke run
 
-`tools/board/smoke.py` checks a board in under a minute (about 45 s on dev-1). It's a scripted
-subset of the [feature review](feature-review.md), sections 3 to 16, for after a flash or before
+`tools/board/smoke.py` checks a board in about a minute and a half (62 steps, 92 s on dev-1).
+It's a scripted subset of the [feature review](feature-review.md), for after a flash or before
 handing the board back:
 
 ```sh
@@ -345,14 +345,38 @@ tools/board/lock.sh release --who NAME
 - **On the console:** a login, the same commit as over SSH, more commands than SSH, and a
   `wall` that the SSH session must receive. `logout` at the end, and closing the port locks the
   console.
+- **Modules** (`tools/board/smoke.d/`), one per feature, each from its feature-review section:
+  `pipes` (section 9: grep, head, tail, tee, `>`, errors kept out of a pipe, gzip in a pipe,
+  the pager) and `lua` (section 15: JSON, `require`, `sos.http` redirects and an untrusted
+  site, `sos.hashfile`, `sos.stdin`, a background script, Ctrl-C). Each runs over SSH in a
+  directory of its own (`/smoke-pipes`, `/smoke-lua`), removed at the end.
+
+`--only pipes,lua` runs only those modules (`core` names the steps above). A PR that adds or
+changes a feature adds or extends its module, instead of a scratch script for its board run:
+
+```python
+# tools/board/smoke.d/<feature>.py
+SECTION = "12"                     # its docs/feature-review.md section
+DIR = "/smoke-<feature>"           # made before the steps, removed after
+FILES = ["a.txt"]                  # what the steps may leave in DIR
+STEPS = [
+    ("name", ("command", [r"regex the output must match", ...])),
+    ("name", ("help | more", [r"q quits"], {"keys": "q"})),   # keys typed 2 s later
+    ("name", check),               # check(ssh) -> (passed, detail), for anything else
+]
+```
+
+Keep a module's steps read-only outside its `DIR`, and in step with its feature-review section:
+change both in the same PR.
 
 It prints PASS or FAIL per step, then the image's commit and how it compares with current main
 (`main is <x>: the image is <n> commit(s) behind it`, after a `git fetch`), the glitch
 detector's reset count, any health WARN, and the total. Hand the board back on current main:
-fetch main again at the end of a slot, since it moves. It exits 0 when every step passes and 1 when one fails. It changes
+fetch main again at the end of a slot, since it moves. It exits 0 when every step passes and 1
+when one fails. It changes
 no settings, the clock, OTP or the flash, and refuses to start unless the slot is held under
 `--who`. The console password comes only from `SOS_CONSOLE_PASSWORD`; `--no-console` runs the
-SSH steps alone. `--list` shows the steps. `--host`, `--port` and `--board` are for another
+SSH steps alone. `--list` shows the steps, the modules' included. `--host`, `--port` and `--board` are for another
 board.
 
 ## Glitch detector resets

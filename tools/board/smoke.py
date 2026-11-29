@@ -5,11 +5,19 @@
 # A scripted smoke run on a test board: logs in over SSH and on the USB console, runs the
 # read-only checks of docs/feature-review.md (sections 3 to 16) and a small file round trip in
 # /smoke, and prints PASS or FAIL for each, with the image's commit, the glitch detector's reset
-# count and any health WARN. Under a minute. docs/development.md, "Board smoke run".
+# count and any health WARN. About 90 s with every module. docs/development.md, "Board smoke run".
 #
 #   SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who NAME [--host sos] [--port PATH]
 #   tools/board/smoke.py --who NAME --no-console        (SSH only: no password needed)
+#   tools/board/smoke.py --who NAME --only pipes,lua    (only those modules; `core` names the
+#                                                        built-in steps)
 #   tools/board/smoke.py --list                         (the steps, without a board)
+#
+# Modules: tools/board/smoke.d/<feature>.py, each a feature's checks from docs/feature-review.md
+# (SECTION), run over SSH in a scratch directory of its own (DIR, with the FILES it may leave,
+# removed at the end): STEPS = [(name, (command, [patterns], {options})) or (name, check)], where
+# a check takes the SSH channel and returns (passed, detail). A PR adding a feature adds or
+# extends its module instead of a scratch script (docs/development.md, "Board smoke run").
 #
 # It changes nothing but /smoke on the card (made, then removed) and the log: no settings, no
 # clock, no OTP, no flashing. The slot must be yours first (lock.sh take --who NAME --expect T);
@@ -17,7 +25,9 @@
 # passes, 1 when one fails, 2 when it couldn't run.
 
 import argparse
+import glob
 import hashlib
+import importlib.util
 import os
 import re
 import secrets
@@ -98,8 +108,14 @@ def expect(out, patterns):
     return True, ""
 
 
-def ssh_steps(run, ssh):
+def ssh_steps_named(run, ssh, names):
+    ssh_steps(run, ssh, names)
+
+
+def ssh_steps(run, ssh, only=None):
     for name, cmd, patterns in SSH_STEPS:
+        if only and name not in only:
+            continue
         def one(cmd=cmd, patterns=patterns, name=name):
             out = ssh.run(cmd, timeout=60)
             ok, detail = expect(out, patterns)
@@ -246,6 +262,47 @@ def behind_main(image):
     return text
 
 
+def load_modules():
+    mods = {}
+    for path in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                              "smoke.d", "*.py"))):
+        name = os.path.splitext(os.path.basename(path))[0]
+        spec = importlib.util.spec_from_file_location(f"smoke_{name}", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mods[name] = mod
+    return mods
+
+
+def module_steps(run, ssh, name, mod):
+    """A module's steps in its scratch directory, which is made first and removed after."""
+    def clear():
+        for f in getattr(mod, "FILES", []):
+            ssh.run(f"rm {mod.DIR}/{f}", timeout=20)
+        ssh.run(f"rm {mod.DIR}", timeout=20)
+    clear()
+    ssh.run(f"mkdir {mod.DIR}")
+    try:
+        for step_name, spec in mod.STEPS:
+            if callable(spec):
+                fn = spec
+            else:
+                cmd, patterns, *rest = spec
+                opts = rest[0] if rest else {}
+
+                def fn(ssh, cmd=cmd, patterns=patterns, opts=opts):
+                    return expect(ssh.run(cmd, timeout=opts.get("timeout", 60),
+                                          keys=opts.get("keys")), patterns)
+            run.step(f"{name}: {step_name}", lambda fn=fn: fn(ssh))
+    finally:
+        def cleanup():
+            clear()
+            if re.search(rf" {re.escape(mod.DIR.strip('/'))}/?$", ssh.run("ls /"), re.M):
+                return False, f"{mod.DIR} is still there"
+            return True, ""
+        run.step(f"{name}: cleanup", cleanup)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Scripted smoke run on a test board.")
     ap.add_argument("--who", help="your name in the board slot (tools/board/lock.sh)")
@@ -254,17 +311,29 @@ def main():
     ap.add_argument("--user", default=None, help="SSH user (default: ssh's own choice)")
     ap.add_argument("--port", default=DEFAULT_PORT, help="the console's serial port")
     ap.add_argument("--no-console", action="store_true", help="SSH steps only")
+    ap.add_argument("--only", help="comma-separated modules (smoke.d/), and `core` for the "
+                    "built-in steps; default: all")
     ap.add_argument("--list", action="store_true", help="list the steps and exit")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
 
+    mods = load_modules()
+    wanted = set((args.only or ",".join(["core", *mods])).split(","))
+    unknown = wanted - {"core", *mods}
+    if unknown:
+        ap.error(f"no module {', '.join(sorted(unknown))} (modules: {', '.join(mods)})")
     if args.list:
+        print("core (built in):")
         for name, cmd, _ in SSH_STEPS:
-            print(f"ssh      {name:<16} {cmd}")
+            print(f"  ssh      {name:<20} {cmd}")
         for name in ("files", "fetch", "gzip", "tar", "sftp", "cleanup"):
-            print(f"ssh      {name:<16} (in /smoke)")
+            print(f"  ssh      {name:<20} (in /smoke)")
         for name in ("console login", "console version", "console help", "wall"):
-            print(f"console  {name}")
+            print(f"  console  {name}")
+        for name, mod in mods.items():
+            print(f"{name} (docs/feature-review.md section {mod.SECTION}, in {mod.DIR}):")
+            for step_name, _ in mod.STEPS:
+                print(f"  ssh      {step_name}")
         return 0
     if not args.who:
         ap.error("--who is required (the name you hold the board slot under)")
@@ -277,6 +346,8 @@ def main():
               f"  {st.stdout.strip()}", file=sys.stderr)
         return 2
     password = os.environ.get("SOS_CONSOLE_PASSWORD")
+    if "core" not in wanted:
+        args.no_console = True                      # the console steps are core's
     if not args.no_console:
         if not password:
             print("smoke: set SOS_CONSOLE_PASSWORD, or --no-console for SSH only", file=sys.stderr)
@@ -293,9 +364,16 @@ def main():
     try:
         if not run.step("ssh login", lambda: (ssh.login(), (True, ""))[1]):
             return 1
-        ssh_steps(run, ssh)
-        file_steps(run, ssh, args.host, args.user)
-        if not args.no_console:
+        if "core" in wanted:
+            ssh_steps(run, ssh)
+            file_steps(run, ssh, args.host, args.user)
+        else:
+            # The image's commit and the glitch count for the report, whatever runs.
+            ssh_steps_named(run, ssh, ("version", "glitch"))
+        for name, mod in mods.items():
+            if name in wanted:
+                module_steps(run, ssh, name, mod)
+        if "core" in wanted and not args.no_console:
             console_steps(run, args.port, password, ssh)
     finally:
         ssh.close()
