@@ -124,6 +124,13 @@ Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around th
    retry fails the same way, so the session spins forever. The right answer is an
    `SSH_FXP_STATUS` failure reply. `server.c` clears the stale value before each call, so the
    request ends the session instead (found by `fuzz_sftp`, #296).
+8. A `WS_WANT_WRITE` in `ssh->error` doesn't always mean output is still waiting for the socket.
+   When `server.c` treated `WS_WANT_WRITE` alone as "stuck sending" (and stopped taking
+   buffered input), 8 MB SFTP downloads on dev-1 slowed by about a quarter; checking that
+   wolfSSH still holds output (`wolfSSH_OutputPending()`) and TCP has no room removed the
+   slowdown (#334). The likely cause is a `WS_WANT_WRITE` latched by a short send that has
+   since been flushed: `wolfSSH_shutdown()` clears such a stale value itself. Not confirmed
+   in the harness yet, so not a report until it is.
 
 ## Linked into the firmware (not copied)
 
