@@ -4,16 +4,12 @@ Decision (the user, 2026-11-29): **option C, in the stages of §5**, with the re
 §7 for D1-D6. D7 changed the same day: **the legacy format 1/2 reader is removed once dev-1 has
 migrated** (stage 5). Work is tracked in #351.
 
-Status (2026-11-29): Reviewer's review of #348 is folded in (§2.6 both overwrite cases, §2.7
-repairs, §3.1 AAD, §3.3 saves under the guard, §3.4 limits, §4 C flag coverage). Stage 0 merged
-(#354). Stage 1 built: format 3 written, legacy reader in `src/core/config_legacy.c`, the guard,
-an empty migration chain (schema 10 is the first format 3 schema). One deviation from §3.3: a
-raw-struct payload can't be read past its own schema, so stage 1 keeps **any** newer schema,
-whatever its `min_schema`. `min_schema` matters only to stage 2 and later readers (they can skip
-unknown fields). Unknown flag bits are checked only on this firmware's own schemas, so a newer
-record that uses a new flag is still kept. The D3 re-save at boot is skipped when it would go in
-place (the other slot holds a newer record): the old record is then the only copy older images
-can read, and stage 1 reads it as it is (Reviewer, #358).
+Status (2026-11-29): stages 0 (#354) and 1 (#358, dev-1 pass) merged. Stage 2 built: schema 11,
+the tag-length-value payload of §4.1 (`src/core/config_tlv.c`), min_schema honoured (a newer
+record whose min_schema is at most 11 loads and its unknown fields are carried), per-field repair
+(D6), schema 10 records migrate with no change in memory. Stage 1 notes: a raw-struct reader keeps
+any newer schema whatever its `min_schema`, and checks unknown flag bits only on its own schemas;
+the D3 re-save at boot is skipped when it would go in place (Reviewer, #358).
 
 ## 1. What is stored today
 
