@@ -440,7 +440,9 @@ const char *FRESULT_str(FRESULT i) {
 
 // --- what files.c needs besides FatFs --------------------------------------------------------
 
+#ifndef MEMCARD_NO_TIME                 // the sshd_tcp target's fake lwIP has a clock
 uint64_t time_us_64(void) { return 0; }
+#endif
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }

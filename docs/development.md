@@ -491,9 +491,19 @@ protected path:
   way. Its seeds come from `seeds.py`; ctest's `sftp_seeds` checks they still get as far as
   their names say.
 
-pico-sshd's `server.c` isn't fuzzed yet. `ssh_server.c` copies its SFTP and shell loops. The
-plan to fuzz the real `server.c` behind a fake lwIP, and drop the copies, is in
-[design/sshd-server-fuzz.md](design/sshd-server-fuzz.md) (#296).
+`sshd_tcp` runs pico-sshd's real `server.c`, set up as `sshd.c` sets it up, with real wolfSSH,
+over a fake lwIP (`tests/fuzz/fake_lwip.c`,
+[design/sshd-server-fuzz.md](design/sshd-server-fuzz.md)). Its input is a script of TCP events
+on up to 4 connections against the 3 slots: connect, data, FIN, reset, ACK, poll, time,
+service passes, output bursts, and lwIP calls made to fail. The fake frees pcbs and pbufs when
+lwIP would, so a later use is an ASan report. It aborts on an lwIP call made from thread
+context without the lwIP lock, on heap use inside a callback (malloc and friends are wrapped),
+and on a window reopened past what was delivered. The target also checks that the server comes
+to rest with nothing arriving, and that once every client hangs up and the timeouts pass, every
+slot and pcb is given back. Its start states skip the key exchange (`keyed`: user auth in the
+clear) or the login (`logged in`), as the `sftp` target does. `SSHD_TCP_LOG=1` prints
+`server.c`'s log lines, to see what an input reaches. `ssh_server.c` still copies `server.c`'s
+SFTP and shell loops for `ssh` and `sftp`; moving them onto `server.c` is the design's phase 3.
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
