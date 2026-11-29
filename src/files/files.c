@@ -350,6 +350,7 @@ static void cmd_echo(shell_t *sh, char *args) {
 struct pipe_file {
     FIL f;
     uint64_t synced_at;         // opened or last synced (files_sync_if_due())
+    bool dirty;                 // written since then
 };
 
 bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size) {
@@ -388,8 +389,21 @@ const char *pipe_file_write(pipe_file_t *pf, const char *buf, size_t len) {
     FRESULT fr = f_write(&pf->f, buf, (UINT)len, &bw);
     if (fr == FR_OK && bw != len)
         fr = FR_DENIED;                 // card full
-    if (fr == FR_OK && len)
+    if (fr == FR_OK && len) {
+        uint64_t before = pf->synced_at;
         fr = files_sync_if_due(&pf->f, &pf->synced_at);
+        pf->dirty = pf->synced_at == before;    // unless that write was synced
+    }
+    return fr == FR_OK ? NULL : files_error(fr);
+}
+
+const char *pipe_file_tick(pipe_file_t *pf) {
+    if (!pf->dirty)
+        return NULL;
+    uint64_t before = pf->synced_at;
+    FRESULT fr = files_sync_if_due(&pf->f, &pf->synced_at);
+    if (pf->synced_at != before)
+        pf->dirty = false;
     return fr == FR_OK ? NULL : files_error(fr);
 }
 

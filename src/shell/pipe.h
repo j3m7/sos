@@ -38,6 +38,9 @@ typedef struct {
     void (*end)(pipe_stage_t *st);
     // Free the state. Called after end(), or instead of it when the line is cancelled.
     void (*close)(pipe_stage_t *st);
+    // Once a main-loop pass while the line runs, outside any write (pipe_tick()); NULL for none.
+    // tee syncs its file here when the stream has stalled.
+    void (*tick)(pipe_stage_t *st);
 } pipe_filter_t;
 
 // The start of every stage's state (each filter's struct begins with one).
@@ -58,6 +61,8 @@ struct pipeline {
     bool done;                  // a stage closed the stream (head) or the capture is full: drop
                                 // what follows, end the producer
     pipe_sink_t sink;           // PIPE_SINK_PAGER only while capturing for `more`
+    bool to_file;               // the line ends in `> path`: nothing reaches the terminal, so
+                                // its room is no measure of how much the line takes
     pipe_out_fn out;            // the sink's function
     shell_t *sh;
     bool pending;               // the producer is a job: the line ends when it does
@@ -104,6 +109,11 @@ pipe_file_t *pipe_file_open(const char *path, bool append, const char **why);
 // Write `len` bytes (all of them or an error). NULL when written, else the error as text.
 const char *pipe_file_write(pipe_file_t *f, const char *buf, size_t len);
 
+// Once a pass while the line runs: sync the file if something written to it is a second old
+// and still unsynced (a stream that has stalled; a flowing one syncs on its writes). NULL, or
+// the error as text.
+const char *pipe_file_tick(pipe_file_t *f);
+
 // Close and release the handle (the card's files too). NULL, or the error as text (the file may
 // not have been written out).
 const char *pipe_file_close(pipe_file_t *f);
@@ -118,10 +128,10 @@ const char *pipe_file_close(pipe_file_t *f);
 // more); `more` only last and never with a redirect; a redirect takes one path and ends the
 // line, and becomes a quiet tee (the file only, nothing passed on) after the last filter. The
 // whole line is checked before any stage opens. The filters go on HEAP_EDIT, and the sink is
-// the pager with `more` last, else the terminal. False after printing why (a grammar error, a
-// stage's usage, a refused path) or when memory ran out: then nothing is allocated. Sets
-// `first`, `sink`, `sh`, and clears `done`; the caller sets `out`. The stages copy what they
-// keep of the words.
+// the pager with `more` last, else the terminal; `to_file` is set when a redirect ends the
+// line. False after printing why (a grammar error, a stage's usage, a refused path) or when
+// memory ran out: then nothing is allocated. Sets `first`, `sink`, `to_file`, `sh`, and clears
+// `done`; the caller sets `out`. The stages copy what they keep of the words.
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start);
 
 // Bytes from the producer, into the first stage (or the sink when there is none). Dropped once
@@ -134,6 +144,9 @@ void pipe_end(pipeline_t *p);
 
 // The line is cancelled: close() each filter without end(). As pipe_end() afterwards.
 void pipe_close(pipeline_t *p);
+
+// Once a main-loop pass while the line runs (shell_poll()): each stage's tick().
+void pipe_tick(pipeline_t *p);
 
 // For filters: pass bytes on to the next stage, or to the sink when there is none.
 void pipe_emit(pipe_stage_t *st, const char *buf, size_t len);

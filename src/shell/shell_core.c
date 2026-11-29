@@ -65,6 +65,7 @@ static void pipe_reset(pipeline_t *p) {
     p->prod = NULL;
     p->prod_arg = NULL;
     p->sink = PIPE_SINK_TERMINAL;
+    p->to_file = false;
 }
 
 // The line is cancelled (Ctrl-C, the session ended): the filters' held text and the capture go.
@@ -717,6 +718,9 @@ int shell_write_space(shell_t *sh) {
     // between the producer's steps, and waits for it.
     if ((sh->pipe.sink == PIPE_SINK_PAGER && to_pipe(sh)) || !sh->io->write_space)
         return 1024;
+    // `> path`: the output goes to the card, not the channel, so a slow client doesn't slow it.
+    if (sh->pipe.to_file && to_pipe(sh))
+        return SHELL_FILE_SPACE;
     int n = sh->io->write_space(sh->ctx);
     return n > 0 ? n : 0;
 }
@@ -1270,6 +1274,8 @@ static void poll_job(shell_t *sh) {
 void shell_poll(shell_t *sh) {
     char buf[32];
     int n;
+    if (sh->pipe.first)         // a line runs: tee and `>` sync a stalled stream
+        pipe_tick(&sh->pipe);
     if (sh->job) {
         if (sh->key)
             poll_raw(sh);
