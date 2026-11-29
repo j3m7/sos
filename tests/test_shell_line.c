@@ -3794,6 +3794,30 @@ TEST(paste_in_the_middle_is_one_redraw) {
     CHECK(fake.out_len <= SHELL_LINE_MAX + 32);     // the line from the change, once
 }
 
+// Without a terminal a long line is echoed as it is: no CR LF at a margin, no cursor moves, and
+// Backspace "\b \b" even where a terminal would have wrapped (Reviewer's review of #368).
+TEST(no_terminal_long_line_echoes_as_before) {
+    char line[200];
+    memset(line, 'k', sizeof(line));
+    start(&io_noterm);
+    type_n(line, sizeof(line));
+    CHECK_EQ(fake.out_len, sizeof(line));                   // the characters only
+    CHECK(!memcmp(fake.out, line, sizeof(line)));
+    clear_out();
+    type("\x7f\x7f\x7f");
+    CHECK_OUT("\b \b\b \b\b \b");
+    type("\x7f");
+    type("\xe6\x97\xa5");                                  // a wide character, then Backspace
+    type("\x7f");
+    CHECK(memchr(fake.out, 0x1b, fake.out_len) == NULL);
+    CHECK(strstr(fake.out, "\r\n") == NULL);
+    clear_out();
+    shell_hide_input(&sh);
+    shell_show_input(&sh);                                  // redrawn as plain text too
+    CHECK(strstr(fake.out, "\r\n") == NULL);
+    CHECK_EQ(sh.le.len, 196);
+}
+
 TEST(no_terminal_sends_no_escapes) {
     start(&io_noterm);
     type("abc" LEFT "\x01\x17" RIGHT "\x7f");
@@ -3860,6 +3884,7 @@ TEST_MAIN(
     RUN(secret_prompt_ignores_editing_keys);
     RUN(output_mid_edit_puts_the_cursor_back);
     RUN(paste_in_the_middle_is_one_redraw);
+    RUN(no_terminal_long_line_echoes_as_before);
     RUN(no_terminal_sends_no_escapes);
     RUN(kill_buffer_is_wiped);
     RUN(console_asks_its_width_once_when_needed);

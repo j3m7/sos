@@ -1279,11 +1279,45 @@ static void width_answer(shell_t *sh) {
     sh->width_query = WQ_DONE;
 }
 
+// Without a terminal (no pty: io_columns() -1) the shell echoes as it did before line editing:
+// no layout, no control sequences but "\b \b", whatever the line's length (an `ssh -T` script
+// pasting a 200-character authorized_keys line compares the echo). The cursor is always at the
+// end there (editing() is false), so the line only grows or shrinks at its end, or Tab rewrites
+// the letters of the word before it.
+static bool no_terminal(shell_t *sh) {
+    return io_columns(sh) < 0;
+}
+
+static void plain_echo(shell_t *sh) {
+    size_t d = 0;
+    while (d < sh->shown_len && d < sh->le.len && sh->shown[d] == sh->le.text[d])
+        d++;
+    while (d > 0 && d < sh->le.len && (sh->le.text[d] & 0xc0) == 0x80)
+        d--;                            // a character boundary in both (same bytes before it)
+    size_t old_cols = text_columns(sh->shown + d, sh->shown_len - d);
+    size_t new_cols = text_columns(sh->le.text + d, sh->le.len - d);
+    if (d == sh->le.len) {              // only removed at the end: Backspace
+        for (size_t i = 0; i < old_cols; i++)
+            shell_term_ctl(sh, "\b \b");
+    } else {
+        for (size_t i = 0; i < old_cols; i++)
+            shell_term_ctl(sh, "\b");
+        write_out(sh, sh->le.text + d, sh->le.len - d);
+        for (size_t i = new_cols; i < old_cols; i++)
+            shell_term_ctl(sh, " ");
+        for (size_t i = new_cols; i < old_cols; i++)
+            shell_term_ctl(sh, "\b");
+    }
+    shown_take(sh, 0);
+}
+
 // Draw the line after the prompt (the cursor right after it), as edit_flush() would leave it.
 static void edit_draw(shell_t *sh, lineedit_emit_fn emit) {
     unsigned width = edit_width(sh);
     unsigned row = 0;
-    if (!sh->secret && sh->le.len)
+    if (!sh->secret && sh->le.len && no_terminal(sh))
+        emit(sh, LINEEDIT_TEXT, sh->le.text, sh->le.len);   // as it is, no layout
+    else if (!sh->secret && sh->le.len)
         row = lineedit_draw(lineedit_view(&sh->le), sh->prompt_cols, width, emit, sh);
     sh->shown_width = width;
     shown_take(sh, row);
@@ -1292,8 +1326,9 @@ static void edit_draw(shell_t *sh, lineedit_emit_fn emit) {
 // Back to the prompt's first row, the line and the prompt erased. A line on one row gets the
 // bytes the shell always sent ("\r ESC [ K").
 static void edit_erase(shell_t *sh, lineedit_emit_fn emit) {
-    unsigned last = sh->secret ? 0 : lineedit_pos(shown_view(sh), sh->shown_len, sh->prompt_cols,
-                                                  sh->shown_width).row;
+    unsigned last = sh->secret || no_terminal(sh)
+                        ? 0 : lineedit_pos(shown_view(sh), sh->shown_len, sh->prompt_cols,
+                                           sh->shown_width).row;
     if (last == 0 && (sh->prompt_cols < sh->shown_width || sh->shown_width == 0))
         emit(sh, LINEEDIT_CTL, "\r\x1b[K", 4);
     else
@@ -1306,6 +1341,11 @@ static void edit_erase(shell_t *sh, lineedit_emit_fn emit) {
 static void edit_flush(shell_t *sh) {
     if (!sh->io || sh->job || sh->secret)
         return;
+    if (no_terminal(sh)) {
+        if (sh->shown_len != sh->le.len || memcmp(sh->shown, sh->le.text, sh->le.len) != 0)
+            plain_echo(sh);
+        return;
+    }
     unsigned width = edit_width(sh);
     if (width != sh->shown_width && (sh->shown_len || sh->le.len)) {
         edit_erase(sh, edit_emit);
