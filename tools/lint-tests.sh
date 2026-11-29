@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# Finds host tests that are defined but never run: a TEST(name) in tests/*.c with no RUN(name)
+# in the same file. Such a test compiles (GCC only warns about an unused function) and the
+# suite passes without it (#340).
+#
+#   tools/lint-tests.sh            check tests/ in the working tree (`just lint`, ctest)
+#   tools/lint-tests.sh <dir>      check <dir>/tests, a checkout of the repository
+#
+# Exits 0 when every test is run, 1 listing the ones that aren't.
+
+set -euo pipefail
+cd "${1:-$(dirname "$0")/..}"
+
+status=0
+for f in tests/*.c; do
+    while IFS= read -r name; do
+        if ! grep -qE "\bRUN\(${name}\)" "$f"; then
+            line=$(grep -nE "^TEST\(${name}\)" "$f" | head -n1 | cut -d: -f1)
+            echo "$f:$line: TEST($name) is never RUN" >&2
+            status=1
+        fi
+    done < <(sed -nE 's/^TEST\(([A-Za-z_][A-Za-z0-9_]*)\).*/\1/p' "$f")
+done
+exit $status

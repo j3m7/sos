@@ -26,6 +26,10 @@ foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 
+# Every TEST() in tests/*.c is RUN() by its suite: one that isn't compiles and passes unseen
+# (#340). tools/lint-tests.sh, also part of `just lint`.
+add_test(NAME tests_are_run COMMAND ${SOS_ROOT}/tools/lint-tests.sh ${SOS_ROOT})
+
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
 add_executable(test_ringbuffer test_ringbuffer.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
     ${SOS_ROOT}/src/core/heaptag.c)
