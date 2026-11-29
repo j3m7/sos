@@ -346,7 +346,7 @@ static void install_from(shell_t *sh, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    bool in_open = false, out_open = false;
+    bool in_open = false;
     if (fr == FR_OK && (fr = f_open(&c->in, src, FA_READ)) == FR_OK)
         in_open = true;
     if (fr != FR_OK) {
@@ -357,7 +357,6 @@ static void install_from(shell_t *sh, const char *arg) {
         shell_eprintf(sh, "time zone install: " TZZONE_NEW ": %s\n", files_error(fr));
         shell_job_failed(sh);
     } else {
-        out_open = true;
         for (;;) {
             UINT got = 0, wrote = 0;
             fr = f_read(&c->in, c->buf, sizeof(c->buf), &got);
@@ -370,7 +369,6 @@ static void install_from(shell_t *sh, const char *arg) {
                 break;
         }
         FRESULT cr = f_close(&c->out);
-        out_open = false;
         if (fr == FR_OK)
             fr = cr;
         if (fr != FR_OK) {
@@ -379,8 +377,6 @@ static void install_from(shell_t *sh, const char *arg) {
             f_unlink(TZZONE_NEW);
         }
     }
-    if (out_open)
-        f_close(&c->out);
     if (in_open)
         f_close(&c->in);
     if (c)
