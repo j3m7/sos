@@ -11,6 +11,13 @@
 #   tools/features.sh <name>...    only those (names as listed below, or `cache`)
 #   tools/features.sh --shard I/N  every Nth combination from the Ith (1..N), and the cache
 #                                  check with I = 1: CI's matrix runs N of these side by side
+#   tools/features.sh --wait ...   wait for another run to finish instead of exiting
+#
+# One run at a time on the machine, from any checkout: the script holds a lock (flock) on
+# ${XDG_RUNTIME_DIR:-/tmp}/sos-features.lock, which also says who holds it. A second run exits 3
+# with that, unless --wait. A combination that builds without a warning has its build directory
+# deleted (about 60 MB to 400 MB each; ccache makes the next build quick), and its log kept;
+# SOS_FEATURES_KEEP=1 keeps them all.
 #
 # Each configure starts from the debug preset and clears the cached SOS_FEATURE_* choices, so a
 # combination gets what its flags and the defaults say, not what an earlier run left. Extra
@@ -44,6 +51,27 @@ combos=(
     "offline-test:-DSOS_FEATURE_NET=OFF -DSOS_TEST_COMMANDS=ON"
     "minimal-test:-DSOS_FEATURE_NET=OFF -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_FSCK=OFF -DSOS_FEATURE_ARCHIVE=OFF -DSOS_TEST_COMMANDS=ON"
 )
+
+wait=false
+if [[ ${1:-} == --wait ]]; then
+    wait=true
+    shift
+fi
+
+lock=${XDG_RUNTIME_DIR:-/tmp}/sos-features.lock
+exec 9<>"$lock"
+if ! flock -n 9; then
+    if ! $wait; then
+        echo "features: another run holds $lock:" >&2
+        sed 's/^/  /' "$lock" >&2
+        echo "features: run again when it's done, or with --wait" >&2
+        exit 3
+    fi
+    echo "features: waiting for the run that holds $lock:" >&2
+    sed 's/^/  /' "$lock" >&2
+    flock 9
+fi
+printf 'pid %s, %s, started %s: %s\n' "$$" "$PWD" "$(date '+%F %T')" "${*:-all}" >"$lock"
 
 want=("$@")
 if [[ ${1:-} == --shard ]]; then
@@ -128,6 +156,9 @@ for entry in "${combos[@]}"; do
     if ((warnings)); then
         printf '%-14s %d warnings: %s\n' "" "$warnings" "$log"
         failed=1
+    elif [[ ${SOS_FEATURES_KEEP:-} != 1 ]]; then
+        rm -rf "$dir"
     fi
 done
+: >"$lock"
 exit "$failed"
