@@ -1,6 +1,8 @@
 # Config record format and migration: design note
 
-Status (2026-11-29): proposal. Nothing is decided yet; §7 lists the decisions. §5 recommends
+Status (2026-11-29): proposal. Reviewer's review of #348 is folded in (§2.6 both overwrite
+cases, §2.7 repairs, §3.1 AAD, §3.3 saves under the guard, §3.4 limits, §4 C flag coverage).
+Nothing is decided yet; §7 lists the decisions. §5 recommends
 option C, built in stages so that work can stop after stage 1 (which is option A).
 
 ## 1. What is stored today
@@ -54,13 +56,19 @@ record_header_t (16 B)                       payload
    "schema N means X; turn it into Y" be written, so a change of meaning isn't possible at all.
 6. **Downgrades lose the configuration, and can destroy the newer record.** Older firmware doesn't
    know the newer length, so it reports `BAD_HEADER`, treats that as no record, and boots
-   unconfigured: no Wi-Fi, no keys, and no owner secret, so the encrypted card won't mount. Its
-   first save then targets slot 0, since `scan()` gives `newest = -1`. If slot 0 held the newer
-   record, that record is gone. The `config-downgrade` backup routine for dev-1 exists because of
+   unconfigured: no Wi-Fi, no keys, and no owner secret, so the encrypted card won't mount.
+   `config_save()` writes to `s.newest == 0 ? 1 : 0` (config.c:472), so what its first save
+   destroys depends on what it can read:
+   - **Neither slot readable** (the usual case after an upgrade and one save, when both slots
+     hold newer lengths): `newest = -1`, so the save overwrites slot 0, which holds a newer
+     record.
+   - **One slot still holds a record it can read**: it loads that one, older and missing the
+     changes made since, and overwrites the *other* slot, which is the newer record. The `config-downgrade` backup routine for dev-1 exists because of
    this. Today one board runs SOS, but dev-1 is often flashed with branches based on an older
    main, so this happens regularly.
-7. **One bad field invalidates the whole record.** `contents_valid()` is all-or-nothing. Only
-   `hostname` and `ssh_user` get repaired. Any other out-of-range field (a bad `wifi_country`,
+7. **One bad field invalidates the whole record.** `contents_valid()` is all-or-nothing
+   (config.c:116-166). Only `hostname`, `ssh_user` and the three padding fields of §2.4 get
+   repaired (`config_load_repaired()`). Any other out-of-range field (a bad `wifi_country`,
    say) makes the record `INVALID`, and the board starts with nothing.
 8. **Growth is limited.** The email work ([email.md](email.md) §9.3) leans toward putting account
    passwords in this record, and accounts are a list. At 1760 B of headroom with fixed-size
@@ -68,7 +76,8 @@ record_header_t (16 B)                       payload
 
 Rules that any design must keep (from #64, #85, #88 and the current code):
 
-- The owner secret and the console verifier exist only in sealed records. `console_password`
+- The owner secret and the console verifier (`console_iterations`, `console_salt`,
+  `console_verifier`) exist only in sealed records. `console_password`
   exists only in plain ones (provisioning). These rules are enforced on both load and save.
 - Sealed with AES-256-GCM. The header is bound in as AAD, so a payload can't be moved under
   another sequence number.
@@ -98,7 +107,9 @@ with an unknown length:
 | saved_at | 4 | UTC seconds when saved if the clock was set, else 0 |
 | crc | 4 | CRC-32 over everything before it and the payload |
 
-That is 36 B. Everything before `crc` is the AAD.
+That is 36 B. Everything before `crc` is the AAD, `writer` and `saved_at` included, so they are
+tamper-evident in sealed records only. In a plain record they are as trustworthy as the CRC: they
+catch accidents, not tampering.
 
 **3.2 A migration chain.** `static bool (*const migrate[])(sos_config_t *)`: entry N turns a
 schema-N configuration into schema N+1. Load decodes, then runs the chain up to the current
@@ -112,13 +123,36 @@ opens) whose `min_schema` is above what it understands, it does **not** treat it
 - it never writes into that slot by itself. Only `config reset` (explicit, and console-only
   like every other config change) erases it.
 
+Saves while a guarded record is present:
+
+- `config_save()` writes only into a slot that isn't guarded. Normally that is the slot not
+  holding the current record, as today. If the only unguarded slot holds the record in use, the
+  save overwrites it in place. That save loses the A/B protection against power cuts, but the
+  newer record survives whatever happens.
+- **Both slots guarded:** the save is refused with `config: not saved: both slots hold a
+  configuration from newer firmware; flash newer firmware or run 'config reset'`. That includes
+  `setup`, through `SETTINGS_REFUSED_FMT`-style reporting, so nothing is dropped silently.
+- `next_seq` is taken above the guarded record's sequence number too, so after an upgrade back
+  the newest save wins: the changes made on the older firmware.
+- **The plain-before-sealed rule** in `scan()` applies only among records this firmware can read.
+  A guarded record is never `newest`. A new plain provisioning record next to a guarded sealed
+  one loads, and gets sealed into its own slot (in place, by the rule above). The guarded record
+  stays. The step that blanks the plain record in the other slot doesn't apply, because the
+  sealed copy replaced it.
+
 This fixes the "first save destroys the newer record" half of §2.6, but only for firmware built
 with the guard. Firmware already on main can't be changed after the fact (§6).
 
-**3.4 Free one-step rollback.** After a migration, the migrated record goes to the other slot
-and the old record stays in its slot until the next save. Older firmware flashed right after the
+**3.4 Free rollback, until the next change.** After a migration, the migrated record goes to
+the other slot and the old record stays in its slot. Older firmware flashed right after the
 upgrade finds the old record and loads it. Changes made since the upgrade are lost, but the board
-keeps its Wi-Fi, keys and owner secret.
+keeps its Wi-Fi, keys and owner secret. Two limits:
+
+- It lasts only until the first config save on the new firmware. That save targets the slot
+  holding the old record, since the migrated record is now `newest`.
+- It holds for **sealed** records only. If the pre-migration record is plain (an open board,
+  older firmware or provisioning), `config_save()` blanks it after sealing (config.c:481-487), so
+  no rollback copy is left. That blanking is deliberate: a plain record may hold a password.
 
 **3.5 Golden fixtures.** Commit real record bytes for each historic format: the ten lengths,
 plain, plus sealed under a fixed test key, in `tests/fixtures/config/`, with the values each
@@ -171,9 +205,21 @@ Two flag bits in each tag make the security rules part of the format, instead of
 scattered through load and save:
 
 - `SECRET` (bit 15): sealed records only. Dropped from a plain record on load, never written
-  plain. Covers the owner secret, the console verifier, and later mail passwords.
+  plain. Covers all four fields today's code zeroes from plain records (config.c:214-221 on load,
+  461-466 on save): `owner_secret`, `console_iterations`, `console_salt` and `console_verifier`.
+  Later it also covers mail passwords.
 - `PROVISION` (bit 14): plain records only. Dropped from a sealed record on load, never sealed.
   Covers `console_password`.
+
+The flags replace the `memset`s, which only drop fields. Turning the provisioned
+`console_password` into the verifier when a record is sealed (`take_provisioned_password()` in
+settings.c) stays code. `refuse_plain` (a secured board doesn't load plain records,
+`CONFIG_SLOT_REFUSED`) is a store setting, independent of the tags, and stays as it is.
+
+One new hazard: a secret field added **without** `SECRET` would be written plain on open boards.
+A host test walks the tag table and fails if any field the table marks as key material (a
+`KEY_MATERIAL` attribute next to the type, required for every bytes field) lacks `SECRET`. That
+forces a decision for each new bytes field.
 
 **Unknown tags are kept.** A firmware that finds a tag it doesn't know stores it as-is in a
 RAM side buffer and writes it back unchanged on save. The flag bits tell it how: an unknown
@@ -251,10 +297,11 @@ A/B scheme, which is simple and already proven, and grows enough for what is pla
 ## 6. The one-time break
 
 Whatever is chosen, firmware built before stage 1 can't read a format-3 record. It reports
-`BAD_HEADER` and may overwrite slot 0, exactly as it does today when the length changes. That is
-acceptable under the no-backward-compat rule. Firmware with stage 1 reads every legacy record
-(format 1/2 and all ten lengths), migrates it, and from then on downgrades are guarded. Until all
-branches flashed to dev-1 include stage 1, keep backing up the config sectors before flashing.
+`BAD_HEADER` and its first save may overwrite the newer record (both cases of §2.6), exactly as
+it does today when the length changes. That is acceptable under the no-backward-compat rule.
+Firmware with stage 1 reads every legacy record (format 1/2 and all ten lengths), migrates it,
+and from then on downgrades are guarded (§3.3). Until all branches flashed to dev-1 include stage
+1, keep backing up the config sectors before flashing (the dev-1 queue enforces this).
 
 ## 7. Decisions
 
