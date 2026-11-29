@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# A scripted smoke run on a test board: logs in over SSH and on the USB console, runs the
+# read-only checks of docs/feature-review.md (sections 3 to 16) and a small file round trip in
+# /smoke, and prints PASS or FAIL for each, with the image's commit, the glitch detector's reset
+# count and any health WARN. Under a minute. docs/development.md, "Board smoke run".
+#
+#   SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who NAME [--host sos] [--port PATH]
+#   tools/board/smoke.py --who NAME --no-console        (SSH only: no password needed)
+#   tools/board/smoke.py --list                         (the steps, without a board)
+#
+# It changes nothing but /smoke on the card (made, then removed) and the log: no settings, no
+# clock, no OTP, no flashing. The slot must be yours first (tools/board/lock.sh take --who NAME);
+# the password comes only from the environment and is never printed. Exits 0 when every step
+# passes, 1 when one fails, 2 when it couldn't run.
+
+import argparse
+import hashlib
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import boardio  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DEFAULT_PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico_F94525FD61D9A1CC-if00"
+A_TXT = "one\ntwo\n"
+
+# (name, command, patterns every one of which must match the output). Run over SSH, in order.
+SSH_STEPS = [
+    ("version", "version", [r"^SOS [0-9a-f]{12}", r"board: serial [0-9A-F]{16}"]),
+    ("uptime", "uptime", [r"^up \d+d \d\d:\d\d:\d\d \(last reset: "]),
+    ("glitch", "glitch", [r"detector resets since power-on: \d+"]),
+    ("health", "health", [r"^resets +PASS", r"boot checks: \d+ ms"]),
+    ("mem", "mem", [r"^heap: +\d+ in use", r"^stack: \d+ peak"]),
+    ("net", "net", [r"wifi: +up", r"ip: +\d+\.\d+\.\d+\.\d+"]),
+    ("temp", "temp", [r"chip temperature: -?[\d.]+ C"]),
+    ("power", "power", [r"supply \(VSYS\): [\d.]+ V"]),
+    ("time", "time", [r"^time: +\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC", r"^rtc: "]),
+    ("time zone", "time zone", [r"^bundle: tzdata \w+"]),
+    ("tls roots", "tls roots", [r"^built-in: .*ISRG Root X1"]),
+    ("wifi", "wifi", [r"^wifi state: +connected"]),
+    ("ping", "ping 1.1.1.1 3", [r"\d+ sent, [1-9]\d* received"]),
+    # A name (DNS) for a host that answers pings: letsencrypt.org's don't, every day.
+    ("ping by name", "ping one.one.one.one 2",
+     [r"^ping one\.one\.one\.one \(\d+\.\d+\.\d+\.\d+\)", r"\d+ sent, [1-9]\d* received"]),
+    ("sd", "sd", [r"^volume: +(exFAT|FAT32)", r"since boot 0 failed"]),
+    ("dmesg", "dmesg | tail 3", [r"^\[ *\d+\.\d+\] "]),
+    ("log", "log", [r"^files: +writing"]),
+    ("who", "who", [r"^\* +\d+ +\S+ +ssh "]),
+    ("help", "help | wc", [r"^\d+ \d+ \d+$"]),
+    ("man", "man | wc", [r"^[1-9]\d* \d+ \d+$"]),
+    ("https", "http head https://letsencrypt.org/", [r"^HTTP/1\.1 200", r"^--- 200, "]),
+    ("lua", "lua -e 'print(1 + 1)'", [r"^2$"]),
+    ("lua sha256", "lua -e 'print(sos.hash(\"sha256\", \"abc\"))'",
+     [r"^ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad$"]),
+    ("lua https", "lua -e 'local r = sos.http.get(\"https://letsencrypt.org/robots.txt\") "
+     "print(r.status, #r.body)'", [r"^200\t[1-9]\d*$"]),
+]
+
+# The files /smoke may hold after a run, removed before and after.
+SMOKE_FILES = ["a.txt", "r.txt", "d.log", "d.log.gz", "s.tgz", "u.bin"]
+
+
+class Run:
+    def __init__(self, verbose):
+        self.verbose = verbose
+        self.results = []           # (name, ok, detail, seconds)
+        self.facts = {}
+
+    def step(self, name, fn):
+        t0 = time.monotonic()
+        try:
+            ok, detail = fn()
+        except boardio.Error as e:
+            ok, detail = False, str(e)
+        dt = time.monotonic() - t0
+        self.results.append((name, ok, detail, dt))
+        shown = detail if not ok or self.verbose else ""
+        print(f"  {'PASS' if ok else 'FAIL'}  {name:<16} {dt:5.1f} s  {shown}".rstrip(), flush=True)
+        return ok
+
+    def failed(self):
+        return [r for r in self.results if not r[1]]
+
+
+def expect(out, patterns):
+    missing = [p for p in patterns if not re.search(p, out, re.M)]
+    if missing:
+        return False, f"no match for {missing[0]!r} in: {out[:300]!r}"
+    return True, ""
+
+
+def ssh_steps(run, ssh):
+    for name, cmd, patterns in SSH_STEPS:
+        def one(cmd=cmd, patterns=patterns, name=name):
+            out = ssh.run(cmd, timeout=60)
+            ok, detail = expect(out, patterns)
+            if name == "version" and ok:
+                run.facts["image"] = re.search(r"^SOS ([0-9a-f]{12})", out, re.M).group(1)
+                run.facts["serial"] = re.search(r"serial ([0-9A-F]{16})", out).group(1)
+            if name == "glitch" and ok:
+                run.facts["glitch resets"] = int(re.search(r"power-on: (\d+)", out).group(1))
+            if name == "health":
+                fails = [l for l in out.splitlines() if re.match(r"^\S+ +FAIL ", l)]
+                run.facts["health warn"] = [l for l in out.splitlines()
+                                            if re.match(r"^\S+ +WARN ", l)]
+                if fails:
+                    return False, "; ".join(fails)
+            if name == "help" and ok:
+                run.facts["ssh commands"] = int(out.split()[0])
+            return ok, detail
+        run.step(name, one)
+
+
+def file_steps(run, ssh, host, user):
+    def clear():
+        for f in SMOKE_FILES:
+            ssh.run(f"rm /smoke/{f}", timeout=20)
+        ssh.run("rm /smoke", timeout=20)
+
+    def make():
+        clear()
+        ssh.run("mkdir /smoke")
+        ssh.run("echo one > /smoke/a.txt")
+        ssh.run("echo two >> /smoke/a.txt")
+        out = ssh.run("cat /smoke/a.txt")
+        if out != A_TXT.rstrip("\n"):
+            return False, f"cat gave {out!r}"
+        want = hashlib.sha256(A_TXT.encode()).hexdigest()
+        out = ssh.run("sha256sum /smoke/a.txt")
+        return expect(out, [rf"^{want}  /smoke/a\.txt$"])
+    run.step("files", make)
+
+    run.step("fetch", lambda: expect(
+        ssh.run("fetch https://letsencrypt.org/robots.txt /smoke/r.txt", timeout=60),
+        [r"^saved /smoke/r\.txt: [1-9]\d* bytes", r"^sha256: [0-9a-f]{64}$"]))
+
+    def gzip_round_trip():
+        ssh.run("cp /var/log/daemon.log /smoke/d.log", timeout=60)
+        before = re.search(r"^([0-9a-f]{64})  ", ssh.run("sha256sum /smoke/d.log"), re.M)
+        if not before:
+            return False, "no hash of /smoke/d.log"
+        ssh.run("gzip /smoke/d.log", timeout=60)
+        return expect(ssh.run("zcat /smoke/d.log.gz | sha256sum", timeout=60),
+                      [rf"^{before.group(1)}  -$"])
+    run.step("gzip", gzip_round_trip)
+
+    def tar():
+        ssh.run("tar czf /smoke/s.tgz -C /smoke a.txt r.txt", timeout=30)
+        return expect(ssh.run("tar tf /smoke/s.tgz"), [r" a\.txt$", r" r\.txt$"])
+    run.step("tar", tar)
+
+    def sftp():
+        data = secrets.token_bytes(256 * 1024)
+        want = hashlib.sha256(data).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            up, down = os.path.join(tmp, "u.bin"), os.path.join(tmp, "u2.bin")
+            with open(up, "wb") as f:
+                f.write(data)
+            batch = os.path.join(tmp, "batch")
+            with open(batch, "w") as f:
+                f.write(f"put {up} /smoke/u.bin\nget /smoke/u.bin {down}\n")
+            target = f"{user}@{host}" if user else host
+            p = subprocess.run(["sftp", "-q", "-o", "BatchMode=yes", "-b", batch, target],
+                               capture_output=True, text=True, timeout=120)
+            if p.returncode != 0:
+                return False, f"sftp: {p.stderr.strip()[:200]}"
+            with open(down, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() != want:
+                    return False, "the file came back different"
+        return expect(ssh.run("sha256sum /smoke/u.bin", timeout=60), [rf"^{want}  /smoke/u\.bin$"])
+    run.step("sftp", sftp)
+
+    def cleanup():
+        clear()
+        out = ssh.run("ls /")
+        if re.search(r" smoke/?$", out, re.M):
+            return False, "/smoke is still there"
+        return True, ""
+    run.step("cleanup", cleanup)
+
+
+def console_steps(run, port, password, ssh):
+    con = boardio.Console(port, password)
+    try:
+        run.step("console login", lambda: (con.login(), (True, ""))[1])
+
+        def version():
+            out = con.run("version")
+            ok, detail = expect(out, [r"^SOS [0-9a-f]{12}"])
+            if ok and "image" in run.facts and run.facts["image"] not in out:
+                return False, "a different commit than over SSH"
+            return ok, detail
+        run.step("console version", version)
+
+        def more_commands():
+            out = con.run("help | wc")
+            m = re.match(r"^(\d+) ", out)
+            if not m:
+                return False, f"help | wc gave {out!r}"
+            run.facts["console commands"] = int(m.group(1))
+            if int(m.group(1)) <= run.facts.get("ssh commands", 0):
+                return False, "the console lists no more commands than SSH"
+            return True, ""
+        run.step("console help", more_commands)
+
+        def wall():
+            token = f"smoke-{secrets.token_hex(4)}"
+            ssh.drain(quiet=0.2, limit=1.0)
+            con.run(f"wall {token}")
+            seen = ssh.drain(quiet=1.0, limit=5.0)
+            if token not in seen:
+                return False, "the SSH session didn't get the console's wall message"
+            return True, ""
+        run.step("wall", wall)
+    finally:
+        con.close()                      # logout; closing the port locks the console as well
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Scripted smoke run on a test board.")
+    ap.add_argument("--who", help="your name in the board slot (tools/board/lock.sh)")
+    ap.add_argument("--board", default="dev-1", help="the slot's board name (default dev-1)")
+    ap.add_argument("--host", default="sos", help="the board's SSH address (default sos)")
+    ap.add_argument("--user", default=None, help="SSH user (default: ssh's own choice)")
+    ap.add_argument("--port", default=DEFAULT_PORT, help="the console's serial port")
+    ap.add_argument("--no-console", action="store_true", help="SSH steps only")
+    ap.add_argument("--list", action="store_true", help="list the steps and exit")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    args = ap.parse_args()
+
+    if args.list:
+        for name, cmd, _ in SSH_STEPS:
+            print(f"ssh      {name:<16} {cmd}")
+        for name in ("files", "fetch", "gzip", "tar", "sftp", "cleanup"):
+            print(f"ssh      {name:<16} (in /smoke)")
+        for name in ("console login", "console version", "console help", "wall"):
+            print(f"console  {name}")
+        return 0
+    if not args.who:
+        ap.error("--who is required (the name you hold the board slot under)")
+
+    lock = os.path.join(ROOT, "tools", "board", "lock.sh")
+    st = subprocess.run([lock, "status", "--board", args.board], capture_output=True, text=True)
+    if f"held by {args.who}" not in st.stdout:
+        print(f"smoke: take the slot first: tools/board/lock.sh take --who {args.who!r}\n"
+              f"  {st.stdout.strip()}", file=sys.stderr)
+        return 2
+    password = os.environ.get("SOS_CONSOLE_PASSWORD")
+    if not args.no_console:
+        if not password:
+            print("smoke: set SOS_CONSOLE_PASSWORD, or --no-console for SSH only", file=sys.stderr)
+            return 2
+        if subprocess.run(["fuser", "-s", args.port]).returncode == 0:
+            print(f"smoke: {args.port} is open in another program (picocom?)", file=sys.stderr)
+            return 2
+
+    run = Run(args.verbose)
+    t0 = time.monotonic()
+    now = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
+    print(f"smoke run on {args.board} ({args.host}), {now}")
+    ssh = boardio.Ssh(args.host, args.user)
+    try:
+        if not run.step("ssh login", lambda: (ssh.login(), (True, ""))[1]):
+            return 1
+        ssh_steps(run, ssh)
+        file_steps(run, ssh, args.host, args.user)
+        if not args.no_console:
+            console_steps(run, args.port, password, ssh)
+    finally:
+        ssh.close()
+
+    f = run.facts
+    print(f"image {f.get('image', '?')}, serial {f.get('serial', '?')}, "
+          f"glitch detector resets since power-on: {f.get('glitch resets', '?')}")
+    for line in f.get("health warn", []):
+        print(f"health WARN: {' '.join(line.split())}")
+    failed = run.failed()
+    summary = f"{len(run.results) - len(failed)} of {len(run.results)} passed in " \
+        f"{time.monotonic() - t0:.0f} s"
+    if failed:
+        summary += f"; FAILED: {', '.join(r[0] for r in failed)}"
+    print(summary)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

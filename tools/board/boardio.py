@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# Talking to a board's shell from a script: the USB console (a serial port, password login) and
+# SSH (`ssh -T`: SOS has no exec channel, so lines go to the shell as if typed). Used by
+# tools/board/smoke.py. Python standard library only.
+
+import os
+import re
+import select
+import subprocess
+import termios
+import time
+
+PROMPT = "sos> "
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>78]|\x07")
+
+
+def clean(text):
+    """Terminal output as plain text: no escape sequences, no carriage returns."""
+    return _ANSI.sub("", text).replace("\r", "")
+
+
+class Error(Exception):
+    pass
+
+
+class _Channel:
+    """Reading with timeouts from a file descriptor, keeping what has arrived."""
+
+    def __init__(self, fd):
+        self.fd = fd
+        self.buf = ""
+
+    def _read(self, timeout):
+        r, _, _ = select.select([self.fd], [], [], timeout)
+        if not r:
+            return False
+        data = os.read(self.fd, 4096)
+        if not data:
+            raise Error("connection closed")
+        self.buf += data.decode("utf-8", "replace")
+        return True
+
+    def drain(self, quiet=1.0, limit=10.0):
+        """Reads until nothing arrives for `quiet` seconds; returns what came."""
+        end = time.monotonic() + limit
+        while time.monotonic() < end and self._read(quiet):
+            pass
+        out, self.buf = self.buf, ""
+        return out
+
+    def wait_for(self, pattern, timeout):
+        """Reads until the cleaned text matches `pattern`; returns (text up to the match end)."""
+        rx = re.compile(pattern)
+        end = time.monotonic() + timeout
+        while True:
+            m = rx.search(clean(self.buf))
+            if m:
+                text = clean(self.buf)
+                self.buf = ""
+                return text[:m.end()]
+            left = end - time.monotonic()
+            if left <= 0:
+                raise Error(f"timed out waiting for {pattern!r}; got {clean(self.buf)[-200:]!r}")
+            self._read(min(left, 0.5))
+
+    def write(self, text):
+        os.write(self.fd_out, text.encode())
+
+    def run(self, line, timeout=30.0):
+        """Sends one line and returns its output: after the echo, up to the next prompt."""
+        self.drain(quiet=0.2, limit=2.0)
+        self.write(line + "\r")
+        text = self.wait_for(r"(?:^|\n)" + re.escape(PROMPT) + r"$", timeout)
+        # A prompt that arrives with more output after it isn't the end: keep reading briefly.
+        text += clean(self.drain(quiet=0.3, limit=1.0))
+        if text.endswith(PROMPT):
+            text = text[: -len(PROMPT)]
+        lines = text.split("\n")
+        # Drop the echoed command line, wherever the line editor put it.
+        for i, l in enumerate(lines[:3]):
+            if l.rstrip().endswith(line.rstrip()):
+                lines = lines[i + 1:]
+                break
+        return "\n".join(lines).rstrip("\n")
+
+
+class Console(_Channel):
+    """The USB console. Closing the port (with HUPCL) locks it again."""
+
+    def __init__(self, port, password):
+        fd = os.open(port, os.O_RDWR | os.O_NOCTTY)
+        attrs = termios.tcgetattr(fd)
+        attrs[0] = 0                                    # iflag
+        attrs[1] = 0                                    # oflag
+        attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL | termios.HUPCL
+        attrs[3] = 0                                    # lflag: raw, no echo
+        attrs[4] = attrs[5] = termios.B115200
+        attrs[6][termios.VMIN] = 0
+        attrs[6][termios.VTIME] = 0
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        super().__init__(fd)
+        self.fd_out = fd
+        self.password = password
+
+    def login(self):
+        """Logs in once. A wrong password is not retried: answers are counted and delayed."""
+        self.drain(quiet=0.5, limit=3.0)
+        self.write("\r")
+        seen = self.wait_for(r"Password: ?$|" + re.escape(PROMPT) + "$", 10)
+        if seen.endswith(PROMPT):
+            return
+        self.write(self.password + "\r")
+        self.wait_for(re.escape(PROMPT) + r"$", 15)
+        self.drain(quiet=1.0, limit=10.0)               # the log held while locked, redrawn prompt
+        time.sleep(1.0)
+        self.write("\r")
+        seen = self.wait_for(r"Password: ?$|" + re.escape(PROMPT) + "$", 10)
+        if not seen.endswith(PROMPT):
+            raise Error("the console locked again right after login")
+
+    def close(self):
+        try:
+            self.write("logout\r")
+            time.sleep(0.3)
+        except OSError:
+            pass
+        os.close(self.fd)
+
+
+class Ssh(_Channel):
+    """A shell over `ssh -T`."""
+
+    def __init__(self, host, user=None, extra=()):
+        target = f"{user}@{host}" if user else host
+        self.proc = subprocess.Popen(
+            ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *extra, target],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+        super().__init__(self.proc.stdout.fileno())
+        self.fd_out = self.proc.stdin.fileno()
+
+    def login(self):
+        self.wait_for(re.escape(PROMPT) + r"$", 20)
+        self.drain(quiet=0.5, limit=3.0)
+
+    def close(self):
+        try:
+            self.write("logout\r")
+            self.proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            self.proc.kill()
