@@ -498,9 +498,9 @@ static card_open_t card_open(shell_t *sh) {
         detect();
     if (card_kind == KIND_LOCKED || card_kind == KIND_UNSUPPORTED) {
         if (sh && locked_no_memory)
-            shell_printf(sh, "sd: %s\n", kind_why);
+            shell_eprintf(sh, "sd: %s\n", kind_why);
         else if (sh)
-            shell_printf(sh, "sd: %s; `sd format` erases it for use here\n", kind_why);
+            shell_eprintf(sh, "sd: %s; `sd format` erases it for use here\n", kind_why);
         return CARD_REFUSED;
     }
     return CARD_READY;
@@ -527,7 +527,7 @@ static bool mount(shell_t *sh) {
     uint32_t ms = (uint32_t)((last_mount_us - t0) / 1000);
     if (fr != FR_OK) {
         if (sh)
-            shell_printf(sh, "mount failed: %s (%d) after %lu ms\n", FRESULT_str(fr), fr,
+            shell_eprintf(sh, "mount failed: %s (%d) after %lu ms\n", FRESULT_str(fr), fr,
                          (unsigned long)ms);
         else if (!quiet)
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
@@ -680,7 +680,9 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
 static bool files_in_use(shell_t *sh) {
     if (!files_busy())
         return false;
-    shell_printf(sh, "files are open (a cat, cp or ls running, or an SFTP transfer); wait for it to end\n");
+    shell_eprintf(sh, "files are open (a cat, cp or ls running, or an SFTP transfer); "
+                      "wait for it to end\n");
+    shell_job_failed(sh);
     return true;
 }
 
@@ -732,20 +734,29 @@ uint32_t sdcard_generation(void) {
     return mount_generation;
 }
 
-bool sdcard_mount(shell_t *sh) {
+// The messages are a stderr's (shell_eprintf()), and a refusal fails the command
+// (shell_job_failed()): a command that can't reach the card feeds nothing to a pipe after it.
+static bool mount_card(shell_t *sh) {
     check_orphaned();
     if (checking) {
         if (sh)
-            shell_printf(sh, CHECKING_MSG "\n");
+            shell_eprintf(sh, CHECKING_MSG "\n");
         return false;
     }
     unmounted_by_hand = false;
     if (!driver_init()) {
         if (sh)
-            shell_printf(sh, "sd: driver init failed\n");
+            shell_eprintf(sh, "sd: driver init failed\n");
         return false;
     }
     return mount(sh);
+}
+
+bool sdcard_mount(shell_t *sh) {
+    bool ok = mount_card(sh);
+    if (!ok && sh)
+        shell_job_failed(sh);
+    return ok;
 }
 
 // --- SPI clock -----------------------------------------------------------------------------------

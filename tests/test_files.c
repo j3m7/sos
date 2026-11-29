@@ -257,6 +257,31 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
         term_out(s, buf, len);
 }
 
+// Messages: straight to the terminal, never into the line's stages, as shell_core.c does them;
+// counted, with the command's failures.
+static int messages, failed_calls;
+
+void shell_ewrite(shell_t *s, const char *buf, size_t len) {
+    term_out(s, buf, len);
+    messages++;
+}
+
+void shell_eprintf(shell_t *s, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_ewrite(s, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+}
+
+void shell_job_failed(shell_t *s) {
+    (void)s;
+    failed_calls++;
+}
+
+#define SHELL_PIPE_STUB_OWN_MESSAGES
 #include "shell_pipe_stub.h"
 
 static void term_out(shell_t *s, const char *buf, size_t len) {
@@ -289,6 +314,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 }
 
 static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_ssh_files = {.name = "ssh", .admin = false};
 static shell_t sh;
 
 static void out_clear(void) {
@@ -793,7 +819,41 @@ TEST(install_says_when_the_old_file_cant_be_removed) {
               "(the old file; remove it by hand)\n");
 }
 
+// The shared refusals (#364): usage, a path too long, a protected path. Each is a message (on the
+// terminal, never in the line's `>` file) and fails the command.
+TEST(shared_refusals_are_messages_and_fail_the_command) {
+    setup();
+    messages = failed_calls = 0;
+    run("cat a b > /f");                    // usage: two words
+    CHECK(strstr(out, "usage: cat <file>\n") != NULL);
+    CHECK(messages >= 1 && failed_calls >= 1);
+    int i = card_find("/f");
+    CHECK(i < 0 || card[i].len == 0);       // the file got no message text
+    messages = failed_calls = 0;
+    char line[SHELL_LINE_MAX + 1];
+    char lng[201];
+    memset(lng, 'x', sizeof(lng) - 1);
+    lng[sizeof(lng) - 1] = '\0';
+    memset(sh.cwd, 'd', 100);               // a 100-character working directory and a
+    sh.cwd[0] = '/';                        // 200-character name: over PATH_LEN together
+    sh.cwd[100] = '\0';
+    snprintf(line, sizeof(line), "cat %s > /g", lng);
+    run(line);
+    strcpy(sh.cwd, "/");
+    CHECK(strstr(out, "path too long\n") != NULL);
+    CHECK(messages >= 1 && failed_calls >= 1);
+    i = card_find("/g");
+    CHECK(i < 0 || card[i].len == 0);
+    messages = failed_calls = 0;
+    sh.io = &io_ssh_files;
+    run("mkdir /certs/x");                  // a protected path, from SSH
+    CHECK(strstr(out, "mkdir: /certs/x: not allowed to change this path\n") != NULL);
+    CHECK(messages >= 1 && failed_calls >= 1);
+    sh.io = &io_console;
+}
+
 TEST_MAIN(
+    RUN(shared_refusals_are_messages_and_fail_the_command);
     RUN(files_commands_follow_the_table_rule);
     RUN(table_check_finds_the_entry_that_breaks_the_rule);
     RUN(cat_takes_a_quoted_or_escaped_name_with_a_space);
