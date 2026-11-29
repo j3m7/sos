@@ -489,12 +489,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_include_directories(wolfssl_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host
         ${WOLFSSL_ROOT})
     target_compile_options(wolfssl_host PRIVATE -w)
-    # sp_c32.c's P-256 bit count (sp_256_num_bits_29_9) multiplies a signed 32-bit digit by a
-    # constant and relies on it wrapping (UBSan: signed integer overflow), as on the board. It
-    # runs on every ECDSA P-256 certificate check (test_certchain): wolfSSL's to fix, so only
-    # that check is off, and only for that file.
-    set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/sp_c32.c TARGET_DIRECTORY wolfssl_host
-        PROPERTIES COMPILE_OPTIONS -fno-sanitize=signed-integer-overflow)
+    # The firmware does its P-256/P-384 math in sp_cortexm.c (Cortex-M assembly); the host takes
+    # sp_c32.c, whose bit-count trick multiplies a signed sp_digit and overflows (UBSan, found
+    # recording an ECDSA login, #316, and on every P-256 certificate check in test_certchain,
+    # #315). -fwrapv makes that defined, for this host-only file alone.
+    set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/sp_c32.c PROPERTIES
+        COMPILE_OPTIONS -fwrapv)
 
     file(GLOB WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/*.c)
     list(REMOVE_ITEM WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/misc.c ${WOLFSSH_ROOT}/src/wolfsftp.c)
