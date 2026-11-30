@@ -113,8 +113,37 @@ struct login_job {
     mail_session_t s;
 };
 
+// Where a sync's network time goes (#456): time inside tls_read() (lwIP's copy and wolfSSL's
+// decrypt), what it returned, and how often the job was stepped. One mail job runs at a time.
+static struct {
+    uint64_t read_us, bytes, t0, last;
+    uint32_t reads, empty, steps, gap_max_us, step_max_us;
+} meter;
+
+static void meter_reset(void) {
+    memset(&meter, 0, sizeof(meter));
+    meter.t0 = meter.last = time_us_64();
+}
+
+static void meter_step(void) {
+    uint64_t now = time_us_64();
+    if (now - meter.last > meter.gap_max_us)
+        meter.gap_max_us = (uint32_t)(now - meter.last);
+    meter.last = now;
+    meter.steps++;
+}
+
 static int io_read(void *ctx, uint8_t *buf, size_t cap) {
-    return tls_read(ctx, buf, cap);
+    uint64_t t0 = time_us_64();
+    int r = tls_read(ctx, buf, cap);
+    meter.read_us += time_us_64() - t0;
+    if (r > 0) {
+        meter.reads++;
+        meter.bytes += (uint64_t)r;
+    } else if (r == 0) {
+        meter.empty++;
+    }
+    return r;
 }
 
 static int io_write(void *ctx, const uint8_t *buf, size_t n) {
@@ -173,7 +202,20 @@ static void logged_in(shell_t *sh, login_job_t *j) {
             j->a.host, j->a.user);
 }
 
+static bool login_step_inner(shell_t *sh, void *arg, bool cancel);
+
+// One step of the job, timed: its longest step is what the main loop (SSH, USB, the watchdog)
+// waits for (#456).
 static bool login_step(shell_t *sh, void *arg, bool cancel) {
+    uint64_t t0 = time_us_64();
+    bool more = login_step_inner(sh, arg, cancel);
+    uint32_t us = (uint32_t)(time_us_64() - t0);
+    if (us > meter.step_max_us)
+        meter.step_max_us = us;
+    return more;
+}
+
+static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
     login_job_t *j = arg;
     if (cancel) {
         shell_eprintf(sh, "mail: stopped%s\n", j->adding ? "; the account isn't saved" : "");
@@ -921,12 +963,22 @@ static void sync_log(const login_job_t *j, const sync_work_t *w, const sync_targ
             (unsigned)st->removed, (unsigned long)(st->bytes >> 10),
             (unsigned)(st->dl_us / 1000 / n), (unsigned)(st->write_us / 1000 / n),
             (unsigned)st->saves, (unsigned)(st->saves ? st->save_us / 1000 / st->saves : 0));
+    uint64_t wall = time_us_64() - meter.t0;
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
+            "mail: net %s %.40s: %lu KB in %u ms; %u reads (%u B avg, %u empty), %u ms in "
+            "tls_read; %u steps, %u us apart (max %u ms), longest step %u ms", j->a.name, t->name,
+            (unsigned long)(meter.bytes >> 10), (unsigned)(wall / 1000), (unsigned)meter.reads,
+            (unsigned)(meter.reads ? meter.bytes / meter.reads : 0), (unsigned)meter.empty,
+            (unsigned)(meter.read_us / 1000), (unsigned)meter.steps,
+            (unsigned)(meter.steps ? wall / meter.steps : 0), (unsigned)(meter.gap_max_us / 1000),
+            (unsigned)(meter.step_max_us / 1000));
 }
 
 static bool sync_work(shell_t *sh, login_job_t *j) {
     sync_work_t *w = j->work_state;
     if (w->phase == 3) {
         sync_target_t *t = &w->target[w->t];
+        meter_step();
         mail_sync_result_t r = mail_sync_step(w->y, now_ms());
         if (r == MAIL_SYNC_RUNNING)
             return false;
@@ -1014,6 +1066,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         return true;
     }
     w->phase = 3;
+    meter_reset();
     return false;
 }
 
