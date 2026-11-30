@@ -875,7 +875,9 @@ New interesting inputs collect in `build-fuzz/corpus/<target>/`; a crash is writ
 the input to `tests/fuzz/corpus/<target>/` as `crash-<what>`: every target runs over its corpus
 in the ordinary host tests (`fuzz_<target>` in `ctest`, through `tests/fuzz/replay.c`), with that
 build's sanitizers. The `seed-*` files there come from `python3 -B tests/fuzz/seeds.py`, which
-writes a few valid inputs per target; run it again after changing a format.
+writes a few valid inputs per target; run it again after changing a format. Only those
+seeds and `crash-*` or `case-*` regression inputs go in the repo: a grown or minimized corpus
+stays in `build-fuzz/corpus/` (the nightly job caches its own).
 
 **Nightly** (`.github/workflows/fuzz.yml`, 03:17 UTC, or by hand from the Actions tab with the
 seconds per target): every target, read from the `sos_fuzz(...)` lines in `tests/CMakeLists.txt`,
