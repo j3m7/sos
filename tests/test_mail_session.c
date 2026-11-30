@@ -122,6 +122,36 @@ static void gmail_like(void) {
     CHECK(nothing_secret_left());
 }
 
+// Ended by us mid-command (#439: a batch cut short): DONE at once, nothing more read or sent,
+// no error, and a hold doesn't outlive it.
+TEST(an_abort_ends_it_at_once) {
+    reset();
+    start();
+    say(GREETING_CAPS);
+    run();
+    took();
+    say("a1 OK [CAPABILITY IMAP4rev1] in\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+    imap_cmd_t *c = mail_session_command(&s, "UID");
+    CHECK(c != NULL);
+    imap_cmd_raw(c, "FETCH 1:* (UID BODY.PEEK[])");
+    CHECK(mail_session_send(&s, now));
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    took();
+    say("* 1 FETCH (UID 5 BODY[] {100000}\r\nabc");         // a long answer, never finished
+    run();
+    mail_session_hold(&s);
+    mail_session_abort(&s, "cut short");
+    CHECK_EQ(s.st, MAIL_S_DONE);
+    CHECK(!mail_session_held(&s));
+    CHECK(!strcmp(mail_session_error(&s), ""));
+    CHECK(!strcmp(mail_session_text(&s), "cut short"));
+    say("def");
+    CHECK_EQ(run(), MAIL_S_DONE);
+    CHECK(!strcmp(took(), ""));                             // no LOGOUT, nothing else
+    CHECK(nothing_secret_left());
+}
+
 TEST(a_login_with_sasl_ir_is_one_line) {
     reset();
     gmail_like();
@@ -496,6 +526,7 @@ int main(void) {
     RUN(a_literal_waits_for_the_plus);
     RUN(literal_plus_sends_at_once);
     RUN(a_bad_command_fails_the_session);
+    RUN(an_abort_ends_it_at_once);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

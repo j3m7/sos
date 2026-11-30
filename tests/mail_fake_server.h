@@ -41,6 +41,13 @@ enum {
     FAKE_LIE_SHORT     = 1u << 11,  // UID FETCH: announce the size, send fewer bytes (the
                                     // literal swallows what follows: the session loses step)
     FAKE_MOVE_QUIET    = 1u << 12,  // UID MOVE: done, but no EXPUNGE responses for it
+    // UID FETCH of a set (#439): per message, from choose(arg, "UID FETCH msg") for each one
+    // (the bits above apply per message too, FETCH_NO and EXPUNGE to the command).
+    FAKE_SKIP_MSG      = 1u << 13,  // this message is left out of the answer
+    FAKE_WRONG_UID     = 1u << 14,  // its body labelled with another message's UID
+    FAKE_UID_AFTER     = 1u << 15,  // the UID item after the body, not before
+    FAKE_NO_UID        = 1u << 16,  // no UID item at all
+    FAKE_REORDER       = 1u << 17,  // the command's messages answered last first
 };
 
 typedef struct {
@@ -69,6 +76,15 @@ typedef struct {
 } fake_box_t;
 
 #define FAKE_IMAP_LOG_MAX 8192
+#define FAKE_IMAP_ANSWERS_MAX 512
+
+// One UID FETCH answer's body as sent (#439): the UID it was labelled with (0: none), under
+// which UIDVALIDITY, and its literal's bytes (FNV-1a hash and length), unless `known` is false:
+// a lie that leaves the literal swallowing what follows (FAKE_LIE_SHORT).
+typedef struct {
+    uint32_t uidvalidity, label, hash, len;
+    bool known;
+} fake_answer_t;
 #define FAKE_IMAP_OPS_MAX 64
 
 // What a MOVE or COPY did: a message (its UID here) to a folder (the name as received).
@@ -112,7 +128,15 @@ typedef struct {
     unsigned list_expunges;                 // EXPUNGEs sent inside a FETCH listing (FAKE_EXPUNGE)
     fake_box_t boxes[FAKE_IMAP_BOXES_MAX];  // other folders; with none, MOVE and COPY to any
     unsigned nboxes;                        // name are taken (ops[] says what was done)
+    fake_answer_t answers[FAKE_IMAP_ANSWERS_MAX];   // every UID FETCH answer, kept across
+    unsigned nanswers;                      // connections (the test clears it)
+    bool hashing;                           // put() adds to hash/hash_len (a literal)
+    uint32_t hash, hash_len;
 } fake_imap_t;
+
+// FNV-1a over n bytes, continuing from h (start with FAKE_FNV_BASIS): what answers[] holds.
+#define FAKE_FNV_BASIS 2166136261u
+uint32_t fake_fnv(uint32_t h, const void *data, size_t n);
 
 void fake_imap_init(fake_imap_t *s);        // no messages, UIDVALIDITY 1000, no lies
 void fake_imap_free(fake_imap_t *s);

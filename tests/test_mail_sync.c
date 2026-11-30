@@ -66,6 +66,8 @@ static void drop(uint32_t uid) {
     fake_imap_drop(&srv, uid);
 }
 
+static unsigned most_per_step;                          // downloads finished in one step, at most
+
 static mail_sync_result_t sync_once(bool stop_after_first) {
     fake_imap_connect(&srv);
     mail_io_t io = fake_imap_io(&srv);
@@ -84,8 +86,12 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     CHECK(mail_sync_start(y, &sess, &o));
     mail_sync_result_t r = MAIL_SYNC_RUNNING;
     unsigned after = 0;
+    most_per_step = 0;
     for (int i = 0; i < 100000 && r == MAIL_SYNC_RUNNING; i++) {
+        unsigned before = mail_sync_stats(y)->downloaded;
         r = mail_sync_step(y, now);
+        if (mail_sync_stats(y)->downloaded - before > most_per_step)
+            most_per_step = mail_sync_stats(y)->downloaded - before;
         if (stop_after_first && mail_sync_stats(y)->downloaded == 1)
             mail_sync_stop(y);
         if (swap_at && !other_card && mail_sync_stats(y)->downloaded >= swap_at &&
@@ -267,6 +273,221 @@ TEST(stops_and_goes_on) {
     CHECK_EQ(files_in_sub("/tmp"), 0);
     CHECK(load());
     CHECK_EQ(loaded.n, files_in_sub("/cur"));
+}
+
+// --- several messages per UID FETCH (#439, email-sync.md §5a) ---
+
+static unsigned uid_fetches(void) {
+    unsigned n = 0;
+    for (const char *p = srv.log; (p = strstr(p, " UID FETCH ")) != NULL; p++)
+        n++;
+    return n;
+}
+
+// Every stored record's file holds exactly its message (the fake server's bodies differ).
+static bool files_are_their_messages(void) {
+    if (!load())
+        return false;
+    for (uint32_t i = 0; i < loaded.n; i++) {
+        unsigned k = 0;
+        while (k < srv.n && srv.msgs[k].uid != loaded.r[i].uid)
+            k++;
+        if (k == srv.n)
+            continue;                                   // gone from the server since
+        char want[4096], got[4096], name[MAIL_FILE_NAME_MAX + 1], p[160];
+        size_t n = 0;
+        const char *body = fake_imap_body(&srv, k, want, &n);
+        mail_maildir_name(loaded.r[i].uid, loaded.uidvalidity, loaded.r[i].name_flags, name,
+                          sizeof(name));
+        snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+        FIL f;
+        UINT len = 0;
+        if (f_open(&f, p, FA_READ) != FR_OK)
+            return false;
+        f_read(&f, got, sizeof(got), &len);
+        f_close(&f);
+        if (len != n || memcmp(got, body, n) != 0) {
+            printf("  %s: not its message\n", name);
+            return false;
+        }
+    }
+    return true;
+}
+
+TEST(batches_of_messages) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 20; u++)
+        add(u, 0, "m");
+    srv.log_len = 0;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 20);
+    // 8 + 2 (the state saved at 10), 8 + 2: never more than MAIL_SYNC_SAVE_EVERY between saves.
+    CHECK_EQ(uid_fetches(), 4);
+    CHECK(strstr(srv.log, " UID FETCH 20,19,18,17,16,15,14,13 (UID BODY.PEEK[])"));
+    CHECK(files_are_their_messages());
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    // One rename a step: several answers in one read are taken one by one (the session held).
+    CHECK_EQ(most_per_step, 1);
+}
+
+TEST(a_batch_is_of_one_kind) {
+    fresh_card();
+    size_cap = 100;
+    add(1, 0, "small one");
+    char big[160] = "Subject: big\r\n\r\n";            // a short header, a long body
+    memset(big + strlen(big), 'x', sizeof(big) - 1 - strlen(big));
+    big[sizeof(big) - 1] = '\0';
+    add(2, 0, big);
+    add(3, 0, big);
+    add(4, 0, "small two");
+    srv.log_len = 0;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 4);
+    CHECK_EQ(mail_sync_stats(y)->header_only, 2);
+    CHECK(strstr(srv.log, " UID FETCH 4 (UID BODY.PEEK[])"));
+    CHECK(strstr(srv.log, " UID FETCH 3,2 (UID BODY.PEEK[HEADER])"));
+    CHECK(strstr(srv.log, " UID FETCH 1 (UID BODY.PEEK[])"));
+    size_cap = 0;
+}
+
+static unsigned lie_for[64];                            // by UID: the lie its answer tells
+static unsigned lie_seq;
+static unsigned lie_uids[16];
+static unsigned per_message_lie(void *arg, const char *cmd) {
+    (void)arg;
+    if (strcmp(cmd, "UID FETCH msg") != 0)
+        return 0;
+    return lie_seq < 16 ? lie_for[lie_uids[lie_seq++]] : 0;
+}
+
+// The lies in a batch's answers, each message's own: the engine keeps what it can match by the
+// UID each answer carried, drops the rest, and the next sync asks again for what's missing.
+TEST(lies_within_a_batch) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 6; u++)
+        add(u, 0, "m");
+    memset(lie_for, 0, sizeof(lie_for));
+    lie_for[2] = FAKE_SKIP_MSG;                         // left out
+    lie_for[3] = FAKE_NO_UID;                           // no UID: whose is it?
+    lie_for[4] = FAKE_UID_AFTER;                        // fine: the UID comes after the body
+    lie_for[5] = FAKE_LIE_TWICE;                        // a second answer for 5: dropped
+    for (unsigned i = 0; i < 6; i++)
+        lie_uids[i] = i + 1;                            // answers in sequence order: UIDs 1..6
+    lie_seq = 0;
+    srv.choose = per_message_lie;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 4);
+    CHECK(on_card(1, 0) && !on_card(2, 0) && !on_card(3, 0) && on_card(4, 0) && on_card(5, 0) &&
+          on_card(6, 0));
+    CHECK(files_are_their_messages());
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    srv.choose = NULL;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // the missing ones, next time
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 2);
+    CHECK(files_are_their_messages());
+
+    // Answers last first, and one labelled with a UID of the batch that isn't its own: the
+    // engine routes by the label (the server is trusted for content, §5a), so 4's file holds
+    // 3's body, and the real 4 that follows is a second answer for 4: dropped. Never a record
+    // without its file, never two files for one UID.
+    fresh_card();
+    for (uint32_t u = 1; u <= 4; u++)
+        add(u, 0, "m");
+    srv.lie = FAKE_REORDER;
+    memset(lie_for, 0, sizeof(lie_for));
+    lie_for[3] = FAKE_WRONG_UID;                        // reversed: 3's next is 2... labelled 2
+    unsigned order[] = {4, 3, 2, 1};
+    memcpy(lie_uids, order, sizeof(order));
+    lie_seq = 0;
+    srv.choose = per_message_lie;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    srv.lie = 0;
+    srv.choose = NULL;
+    CHECK(load());
+    CHECK_EQ(loaded.n, files_in_sub("/cur"));
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    CHECK(on_card(4, 0) && on_card(2, 0) && on_card(1, 0) && !on_card(3, 0));
+}
+
+// A body over its limit mid-batch: what came before it is kept, and the session is ended at once
+// instead of reading the rest of the batch only to drop it (Reviewer, #450).
+TEST(a_batch_cut_short) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 5; u++)
+        add(u, 0, "m");
+    memset(lie_for, 0, sizeof(lie_for));
+    lie_for[2] = FAKE_LIE_BIG;                          // 20 KB for a ~70-byte message
+    srv.big = 40000;
+    for (unsigned i = 0; i < 5; i++)
+        lie_uids[i] = i + 1;
+    lie_seq = 0;
+    srv.choose = per_message_lie;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    srv.choose = NULL;
+    srv.big = 0;
+    CHECK(mail_sync_stats(y)->stopped);
+    CHECK(!strcmp(mail_sync_stats(y)->stop_why,
+                  "the server sent more for a message than it announced; stopped"));
+    CHECK(mail_sync_stats(y)->cut);
+    CHECK_EQ(sess.st, MAIL_S_DONE);                     // ended by us, not drained, no failure
+    CHECK(!strcmp(mail_session_error(&sess), ""));
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 1);        // 1 came before 2's lie
+    CHECK(on_card(1, 0) && !on_card(3, 0));
+    CHECK(load());
+    CHECK_EQ(loaded.n, files_in_sub("/cur"));
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // the rest, next time
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 4);
+    CHECK(files_are_their_messages());
+}
+
+// The per-sync cap cut mid-batch (a server sending more than it announced, in total): the step
+// that cuts returns DONE with the state saved, and only then is the session over, so the caller
+// (mail_cmd.c, which stops calling the sync once its session ends) gets the report (#450).
+TEST(a_cap_cut_saves_then_ends_the_session) {
+    fresh_card();
+    add(1, 0, "m");
+    add(2, 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // 1 and 2 on the card
+    add(3, 0, "m");
+    add(4, 0, "m");
+    // The cap (5 KB) is below 4's limit (its size and 16 KB of slack), so 4 goes alone (one
+    // message always does), and its 300 KB body runs into the per-sync cap mid-answer.
+    fake_imap_connect(&srv);
+    mail_io_t io = fake_imap_io(&srv);
+    CHECK(mail_session_start(&sess, &io, "me", "pw", 2, now));
+    for (int i = 0; i < 1000 && mail_session_step(&sess, now) != MAIL_S_READY; i++)
+        ;
+    free(y);
+    y = malloc(mail_sync_size(cap));
+    mail_sync_opts_t o = {
+        .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
+        .cap = cap, .bytes_cap = 5000,
+    };
+    CHECK(mail_sync_start(y, &sess, &o));
+    srv.lie = FAKE_LIE_BIG;
+    srv.big = 300000;
+    mail_sync_result_t r = MAIL_SYNC_RUNNING;
+    for (int i = 0; i < 100000 && r == MAIL_SYNC_RUNNING; i++) {
+        r = mail_sync_step(y, now);
+        if (r == MAIL_SYNC_RUNNING)
+            CHECK(sess.st == MAIL_S_READY || sess.st == MAIL_S_BUSY);   // not over before DONE
+    }
+    srv.lie = 0;
+    srv.big = 0;
+    CHECK_EQ(r, MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->cut && mail_sync_stats(y)->stopped);
+    CHECK(!strcmp(mail_sync_stats(y)->stop_why,
+                  "the per-sync limit of downloads was reached; the next sync goes on"));
+    CHECK(mail_sync_stats(y)->bytes <= 5000);
+    CHECK_EQ(sess.st, MAIL_S_DONE);                     // over only once the sync was DONE
+    CHECK(load());                                      // saved: still 1 and 2
+    CHECK_EQ(loaded.n, 2);
+    CHECK_EQ(files_in_sub("/cur"), 2);
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    mail_sync_end(y);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // the rest, next time
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 2);
 }
 
 TEST(a_lost_or_broken_state) {
@@ -689,6 +910,11 @@ int main(void) {
     RUN(other_files_are_left_alone);
     RUN(a_changed_card_is_never_written);
     RUN(an_unreadable_state_fails_the_folder);
+    RUN(batches_of_messages);
+    RUN(a_batch_is_of_one_kind);
+    RUN(lies_within_a_batch);
+    RUN(a_batch_cut_short);
+    RUN(a_cap_cut_saves_then_ends_the_session);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
