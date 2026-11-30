@@ -75,7 +75,6 @@ typedef struct {
 typedef struct {
     uint32_t uid;
     bool copy;                              // COPY (the message stays) rather than MOVE
-    unsigned line;                          // the command's line in log (1, 2, ...)
     char to[128];
 } fake_op_t;
 
@@ -105,7 +104,6 @@ typedef struct {
     unsigned caps;                          // FAKE_CAP_*; 0: MOVE and UIDPLUS
     char log[FAKE_IMAP_LOG_MAX];            // every command line received, '\n' after each
     size_t log_len;                         // (kept across connections; the test clears it)
-    unsigned log_count;                     // lines in log (cleared with it)
     fake_op_t ops[FAKE_IMAP_OPS_MAX];       // MOVEs and COPYs done, in order
     unsigned nops;
     unsigned expunged;                      // messages removed by MOVE or UID EXPUNGE

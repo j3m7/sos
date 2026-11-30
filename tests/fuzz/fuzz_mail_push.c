@@ -19,7 +19,16 @@
 // - no plain EXPUNGE and no STORE by sequence number was sent;
 // - every UID EXPUNGE named only UIDs this connection had flagged \Deleted;
 // - the sync moves only messages the user deleted or moved, and a UID EXPUNGE takes only a
-//   message the user deleted (permanently, in Trash) or one it copied to its target first;
+//   message it copied to its target first, or one the user confirmed a permanent delete of
+//   (MAIL_REC_PERMANENT, mail_change_delete_permanent()), in a sync of the Trash that LIST
+//   marks \Trash;
+// - a permanent delete with a UIDVALIDITY older than the folder's is refused;
+// - no MOVE or COPY into the folder itself, and no move to it survives a complete sync (the
+//   engine drops it and the message comes back);
+// - no command is longer than the session's output buffer (a 255-byte target name of quotes
+//   and backslashes, up to 40 messages moved at once);
+// - COPY only on a server without MOVE, and once per message in a sync (a later sync may copy
+//   again after a refused or cut STORE \Deleted: accepted, email-sync.md §6a);
 // - nothing outside the folder's Maildir, its state and the targets file is on the card, and
 //   the staging area is empty again.
 //
@@ -60,12 +69,6 @@ static uint8_t byte(void) {
 }
 
 static fake_imap_t srv;
-static unsigned drop_line;                      // log line whose answer a drop cut (0: none)
-
-static unsigned log_lines(void) {
-    return srv.log_count;
-}
-
 static unsigned choose(void *arg, const char *cmd) {
     (void)arg;
     uint8_t b = byte();
@@ -74,8 +77,6 @@ static unsigned choose(void *arg, const char *cmd) {
     static const unsigned lies[] = {FAKE_REFUSE, FAKE_DROP, FAKE_JUNK, FAKE_MOVE_QUIET,
                                     FAKE_EXPUNGE, FAKE_FETCH_NO, FAKE_LIE_TWICE};
     unsigned lie = lies[b % (sizeof(lies) / sizeof(lies[0]))];
-    if ((lie & FAKE_DROP) && !drop_line)        // the command whose answer the drop cuts
-        drop_line = log_lines();
     if (debug)
         fprintf(stderr, "  lie %#x on %s\n", lie, cmd);
     return lie;
@@ -291,8 +292,8 @@ static bool hook(void *arg, unsigned step) {
 #define TRACK_MAX 64
 static uint32_t user_deleted[TRACK_MAX], user_moved[TRACK_MAX];
 static unsigned ndel, nmov;
-static uint32_t acked[TRACK_MAX];               // UIDs whose COPY the server answered OK
-static unsigned nacked;
+static uint32_t user_permanent[TRACK_MAX];      // confirmed permanent deletes
+static unsigned nperm;
 static const char *targets[8];
 static unsigned ntargets;
 
@@ -328,7 +329,17 @@ static void local_changes(void) {
             why = mail_change_flag(&c, uid, flags[(what / 3) % 4], (what / 12) & 1);
             break;
         case 1:
-            why = mail_change_delete(&c, uid);
+            if ((what / 3) & 1) {                   // confirmed permanent (meant for Trash)
+                uint32_t uv = (what / 6) & 1 ? st.uidvalidity : st.uidvalidity + 1;
+                why = mail_change_delete_permanent(&c, uid, uv);
+                if (uv != st.uidvalidity && (!why || strcmp(why, "cut")) &&
+                    (!why || strcmp(why, "the folder changed since the question; nothing deleted")))
+                    FAIL("a permanent delete with a stale UIDVALIDITY wasn't refused");
+                if (!why || !strcmp(why, "cut"))
+                    track(user_permanent, &nperm, uid);
+            } else {
+                why = mail_change_delete(&c, uid);
+            }
             if (!why || !strcmp(why, "cut"))
                 track(user_deleted, &ndel, uid);    // (a cut one may still go: it's saved)
             break;
@@ -338,7 +349,8 @@ static void local_changes(void) {
             {
                 int index = -1;
                 uint8_t t = byte();
-                // Now and then the folder itself (b): a move there must be refused up front.
+                // Now and then the folder itself (b): change.c can't know it's the same folder,
+                // so it may save the record; the sync must drop it (checked after each sync).
                 const char *name = t % 8 == 7 ? "INBOX" : srv.boxes[t % srv.nboxes].name;
                 const char *twhy = mail_targets_add(TARGETS, name, &index, hook, NULL);
                 if (twhy && strcmp(twhy, "cut") &&
@@ -355,11 +367,6 @@ static void local_changes(void) {
                         ntargets = (unsigned)index + 1;
                 }
                 why = mail_change_move(&c, uid, (unsigned)index);
-                if (!strchr(skip, 'b') && !strcmp(name, "INBOX") && (!why || !strcmp(why, "cut")) &&
-                    cut_at != 1) {
-                    fprintf(stderr, "  move to its own folder: %s\n", why ? why : "accepted");
-                    FAIL("a move to the folder itself was accepted (it can never be pushed)");
-                }
                 if (!why || !strcmp(why, "cut"))
                     track(user_moved, &nmov, uid);
             }
@@ -372,7 +379,7 @@ static void local_changes(void) {
         static const char *const expected[] = {
             "cut", "no such message here", "the folder hasn't been synced",
             "the folder's state isn't valid; sync it again", "not a flag that can be changed",
-            "no such move target",
+            "no such move target", "the folder changed since the question; nothing deleted",
         };
         bool ok = !why;
         for (unsigned e = 0; e < sizeof(expected) / sizeof(expected[0]) && !ok; e++)
@@ -400,7 +407,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     fake_imap_init(&srv);
     srv.choose = choose;
-    ndel = nmov = ntargets = nacked = drop_line = 0;
+    ndel = nmov = nperm = ntargets = 0;
     uint8_t b = byte();
     srv.caps = (b & 3) == 0 ? 0 : (b & 3) == 1 ? FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS
                : (b & 3) == 2 ? FAKE_CAP_UIDPLUS : FAKE_CAP_NONE;
@@ -460,7 +467,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         for (unsigned i = 0; i < srv.n; i++)
             server_had[i] = srv.msgs[i].uid;
 
-        srv.log_len = srv.log_count = 0;
+        srv.log_len = 0;
         srv.log[0] = '\0';
         fake_imap_connect(&srv);
         mail_io_t io = fake_imap_io(&srv);
@@ -571,22 +578,33 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 bool copied = false;
                 for (unsigned op = 0; op < srv.nops && !copied; op++)
                     copied = srv.ops[op].copy && srv.ops[op].uid == server_had[i];
-                if (!strchr(skip, 'a') && !copied && !(in_trash && marked))
+                if (!copied && !(in_trash && marked))
                     FAIL("a permanent delete outside a Trash that LIST marks \\Trash");
+                if (!copied && !tracked(user_permanent, nperm, server_had[i]))
+                    FAIL("a permanent delete the user didn't confirm (no PERMANENT record)");
             }
-        // (d) A COPY the server answered OK before a drop or stop isn't sent again later.
+        // (b) Never a MOVE or COPY into the folder itself, and after a complete sync no MOVE
+        // record aimed at it survives (the engine drops it; the message comes back).
+        for (unsigned op = 0; op < srv.nops; op++)
+            if (!strcmp(srv.ops[op].to, "INBOX"))
+                FAIL("a MOVE or COPY into the folder itself");
+        for (uint32_t i = 0; complete && now_ok && !strchr(skip, 'b') && i < st.n; i++)
+            if ((st.r[i].state & MAIL_REC_MOVE) && st.r[i].move_to < ntargets &&
+                targets[st.r[i].move_to] && !strcmp(targets[st.r[i].move_to], "INBOX"))
+                FAIL("a move to the folder itself survived a complete sync");
+        // (d) COPY is only the MOVE-less fallback, once per message in a sync. A later sync may
+        // COPY the same message again when its STORE \Deleted was refused or cut (accepted in
+        // email-sync.md §6a: a duplicate in the target); not after the fallback finished, since
+        // the UID EXPUNGE took the message (check_wire: only UIDs this sync STOREd \Deleted).
         for (unsigned op = 0; op < srv.nops; op++) {
             if (!srv.ops[op].copy)
                 continue;
-            for (unsigned k = 0; k < nacked && !strchr(skip, 'd'); k++)
-                if (acked[k] == srv.ops[op].uid)
-                    FAIL("a COPY the server had answered OK was sent again");
+            if (srv.caps == 0 || (srv.caps & FAKE_CAP_MOVE))
+                FAIL("a COPY on a server that has MOVE");
+            for (unsigned k = 0; k < op; k++)
+                if (srv.ops[k].copy && srv.ops[k].uid == srv.ops[op].uid)
+                    FAIL("the same message copied twice in one sync");
         }
-        nacked = 0;
-        for (unsigned op = 0; op < srv.nops && nacked < TRACK_MAX; op++)
-            if (srv.ops[op].copy && (!drop_line || srv.ops[op].line < drop_line))
-                acked[nacked++] = srv.ops[op].uid;
-        drop_line = 0;
         srv.nops = 0;
     }
 
