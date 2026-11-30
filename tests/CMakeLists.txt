@@ -1049,6 +1049,10 @@ sos_fuzz(mime_hdr ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
     ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mime_parse ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
     ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+# Whole messages through the walker and every part's decoder chain, whole vs in pieces (3a).
+sos_fuzz(mime_message ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c
+    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+    ${SOS_ROOT}/src/mail/mime_html.c ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
