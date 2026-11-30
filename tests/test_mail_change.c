@@ -425,6 +425,25 @@ TEST(self_targets_come_back) {
     CHECK(records_have_files());
 }
 
+// Build Improvements' fuzzer (#444): in the marked Trash, a move whose target is Trash itself is
+// a self-target too (only a delete there is the permanent kind).
+TEST(a_move_into_the_trash_being_synced) {
+    fresh();
+    three();
+    int index = -1;
+    CHECK(mail_targets_add(TARGETS, "INBOX", &index, NULL, NULL) == NULL);
+    CHECK(mail_change_move(&change, 1, (unsigned)index) == NULL);
+    targets[index] = "INBOX";
+    ntargets = (unsigned)index + 1;
+    trash = "INBOX";
+    in_trash = true;                                    // INBOX plays the marked Trash
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->self_dropped, 1);
+    CHECK_EQ(mail_sync_stats(y)->left_pending, 0);
+    CHECK(!logged("MOVE") && !logged("COPY") && !logged("EXPUNGE"));
+    CHECK(on_card(1, 0));
+}
+
 // --- big sets, resets ----------------------------------------------------------------------------
 
 TEST(long_uid_sets_are_cut) {
@@ -489,6 +508,7 @@ int main(void) {
     RUN(no_trash_leaves_deletes_pending);
     RUN(a_move_with_an_awkward_name);
     RUN(self_targets_come_back);
+    RUN(a_move_into_the_trash_being_synced);
     RUN(long_uid_sets_are_cut);
     RUN(a_reset_drops_pending_changes);
     RUN(a_message_gone_on_the_server_drops_its_change);

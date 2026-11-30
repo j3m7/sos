@@ -635,8 +635,10 @@ static void step_push(mail_sync_t *y, uint32_t now_ms) {
                                !(r->state & MAIL_REC_PERMANENT);
             // A delete or move whose destination is this very folder (a Trash known only by name,
             // or a target that is the folder itself) can't be done: dropped, the message back.
-            bool self = !y->o.in_trash && (r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE)) &&
-                        self_target(y, r);
+            // (In the marked Trash a delete is the permanent kind, not a self-target; a move
+            // into it is.)
+            bool self = (r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE)) && self_target(y, r) &&
+                        !(y->o.in_trash && (r->state & MAIL_REC_DELETE));
             if (!unconfirmed && !self)
                 continue;
             if (unconfirmed)
