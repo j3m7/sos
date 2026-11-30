@@ -286,6 +286,18 @@ message went away on the server, and the server wins. A UIDVALIDITY reset drops 
 change too (the UIDs mean nothing any more), and the sync says how many: "INBOX was reset by the
 server; 3 local changes dropped" (§5 step 1).
 
+**Review additions (#441).** The push expunges only records carrying `MAIL_REC_PERMANENT`, set
+when the owner answered "y" to the question, and only in a folder this sync's LIST marks as Trash:
+a delete in Trash that asked nothing (the folder wasn't known as Trash yet) is dropped and the
+message comes back with the listing, to be deleted again with the question; a confirmed one in a
+folder that isn't Trash is moved to Trash like any delete. The question remembers the message by
+UID and UIDVALIDITY (one slot per shell), never its number, and the answer deletes nothing if
+either changed. `mail move` refuses the folder the message is in. A UID set is cut to what the
+command's buffer leaves after the target's escaped name. The state is saved after every chunk
+the server took. Without UIDPLUS a Trash delete is reported as flagged `\Deleted`, not expunged.
+A message another client flagged `\Deleted` isn't kept: the listing drops it and reconcile
+removes its file.
+
 **Decision D-2d-1 (the user's, 2026-11-29): a delete in the Trash folder itself is permanent.**
 Moving Trash to Trash means nothing, so there `mail delete` first asks "Delete permanently?
 [y/N]" (it can't be undone), and the push sends `UID STORE <uids> +FLAGS (\Deleted)` then `UID

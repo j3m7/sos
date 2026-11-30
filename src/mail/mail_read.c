@@ -364,35 +364,69 @@ void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const c
     mail_lock_release();
 }
 
-// D-2d-1 asks first in Trash: what the question is about.
+// D-2d-1 asks first in Trash. What each shell's question is about: the message by its UID and
+// the folder's UIDVALIDITY, not its number (another shell or a sync may renumber the list before
+// the answer). One slot per shell: a question replaces only that shell's last one, and a
+// question dropped without an answer leaves nothing held.
+#define ASK_SLOTS 6
 static struct {
-    char account[MAIL_NAME_MAX + 1], number[12], folder[IMAP_TOKEN_MAX + 1];
+    const shell_t *sh;
+    char account[MAIL_NAME_MAX + 1], folder[IMAP_TOKEN_MAX + 1];
     bool has_folder;
-} asked;
+    uint32_t uid, uidvalidity;
+} asks[ASK_SLOTS];
 
-static void delete_now(shell_t *sh, const char *account, const char *number, const char *folder,
-                       bool confirmed);
+static int ask_slot(const shell_t *sh, bool take) {
+    for (int i = 0; i < ASK_SLOTS; i++)
+        if (asks[i].sh == sh)
+            return i;
+    if (!take)
+        return -1;
+    for (int i = 0; i < ASK_SLOTS; i++)
+        if (!asks[i].sh)
+            return i;
+    return 0;                               // all taken: the oldest's question is dropped
+}
 
 static void delete_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
-    if (!answer || (strcmp(answer, "y") && strcmp(answer, "yes"))) {
+    int k = ask_slot(sh, false);
+    bool yes = answer && (!strcmp(answer, "y") || !strcmp(answer, "yes"));
+    if (k < 0 || !yes) {
+        if (k >= 0)
+            asks[k].sh = NULL;
         shell_printf(sh, "mail delete: nothing deleted\n");
         return;
     }
-    delete_now(sh, asked.account, asked.number, asked.has_folder ? asked.folder : NULL, true);
+    asks[k].sh = NULL;
+    if (!take_lock(sh, "mail delete"))
+        return;
+    list_job_t *j = load(sh, "mail delete", asks[k].account,
+                         asks[k].has_folder ? asks[k].folder : NULL);
+    if (j) {
+        mail_change_t c = change_of(j);
+        if (said(sh, "mail delete",
+                 mail_change_delete_permanent(&c, asks[k].uid, asks[k].uidvalidity)))
+            shell_printf(sh, "mail: deleted here; deleted for good on the server at the next "
+                             "sync\n");
+    }
+    heap_release(HEAP_MAIL, j);
+    mail_lock_release();
 }
 
-static void delete_now(shell_t *sh, const char *account, const char *number, const char *folder,
-                       bool confirmed) {
+static void delete_now(shell_t *sh, const char *account, const char *number, const char *folder) {
     if (!take_lock(sh, "mail delete"))
         return;
     list_job_t *j = load(sh, "mail delete", account, folder);
     mail_rec_t *r = j ? message(sh, "mail delete", j, number) : NULL;
-    if (r && j->st.trash && !confirmed) {
-        snprintf(asked.account, sizeof(asked.account), "%s", account);
-        snprintf(asked.number, sizeof(asked.number), "%s", number);
-        asked.has_folder = folder != NULL;
-        snprintf(asked.folder, sizeof(asked.folder), "%s", folder ? folder : "");
+    if (r && j->st.trash) {
+        int k = ask_slot(sh, true);
+        asks[k].sh = sh;
+        snprintf(asks[k].account, sizeof(asks[k].account), "%s", account);
+        asks[k].has_folder = folder != NULL;
+        snprintf(asks[k].folder, sizeof(asks[k].folder), "%s", folder ? folder : "");
+        asks[k].uid = r->uid;
+        asks[k].uidvalidity = j->st.uidvalidity;
         heap_release(HEAP_MAIL, j);
         mail_lock_release();
         shell_ask(sh, "This is the Trash: delete permanently (it can't be undone)? [y/N] ",
@@ -402,15 +436,15 @@ static void delete_now(shell_t *sh, const char *account, const char *number, con
     if (r) {
         mail_change_t c = change_of(j);
         if (said(sh, "mail delete", mail_change_delete(&c, r->uid)))
-            shell_printf(sh, "mail: message %s deleted here; %s at the next sync\n", number,
-                         j->st.trash ? "deleted for good on the server" : "moved to Trash");
+            shell_printf(sh, "mail: message %s deleted here; moved to Trash at the next sync\n",
+                         number);
     }
     heap_release(HEAP_MAIL, j);
     mail_lock_release();
 }
 
 void mail_delete_cmd(shell_t *sh, const char *account, const char *number, const char *folder) {
-    delete_now(sh, account, number, folder, false);
+    delete_now(sh, account, number, folder);
 }
 
 bool mail_move_local(shell_t *sh, const char *account, const char *number, const char *folder,

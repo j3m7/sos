@@ -50,6 +50,8 @@ enum {
                                             // not with STORED (the file is gone, or about to be)
     MAIL_REC_MOVE        = 1u << 3,         // moved here to folder `move_to`; sent at the next
                                             // sync; not with STORED or DELETE
+    MAIL_REC_PERMANENT   = 1u << 4,         // with DELETE: the owner confirmed a permanent delete
+                                            // (in Trash, D-2d-1); the push expunges only these
 };
 
 typedef struct {

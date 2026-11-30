@@ -30,7 +30,10 @@ static void put32(uint8_t *p, uint32_t v) {
 // The state bits that may go together: header-only only with STORED; DELETE and MOVE not both,
 // and neither with STORED (2d: the file goes once the record says so).
 static bool state_ok(uint8_t state) {
-    if (state & ~(MAIL_REC_STORED | MAIL_REC_HEADER_ONLY | MAIL_REC_DELETE | MAIL_REC_MOVE))
+    if (state & ~(MAIL_REC_STORED | MAIL_REC_HEADER_ONLY | MAIL_REC_DELETE | MAIL_REC_MOVE |
+                  MAIL_REC_PERMANENT))
+        return false;
+    if ((state & MAIL_REC_PERMANENT) && !(state & MAIL_REC_DELETE))
         return false;
     if ((state & MAIL_REC_HEADER_ONLY) && !(state & MAIL_REC_STORED))
         return false;

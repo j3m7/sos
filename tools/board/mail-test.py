@@ -216,11 +216,14 @@ class HostImap:
             if u and self.trash:
                 self.m.uid("MOVE", b",".join(u).decode(), self.q(self.trash))
         if self.trash:
-            u = self.uids(self.trash, runid)
-            if u:
-                s = b",".join(u).decode()
-                self.m.uid("STORE", s, "+FLAGS", "(\\Deleted)")
-                self.m.uid("EXPUNGE", s)
+            for uid in self.uids(self.trash, runid):
+                # Right before deleting: this UID's Message-ID is the run's own, checked again.
+                typ, data = self.m.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+                head = b"".join(p[1] for p in data or [] if isinstance(p, tuple))
+                if typ != "OK" or f"<{runid}-".encode() not in head:
+                    continue
+                self.m.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
+                self.m.uid("EXPUNGE", uid)
 
     def close(self):
         try:

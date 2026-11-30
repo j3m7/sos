@@ -787,7 +787,7 @@ static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) 
     w->trash[0] = '\0';
     if (trash && wire_name_ok(trash, strlen(trash)))
         snprintf(w->trash, sizeof(w->trash), "%s", trash);
-    const char *names[MAIL_TARGETS_MAX];
+    static const char *names[MAIL_TARGETS_MAX];     // the main loop's, off the stack
     int n = read_targets(j->a.name, w->targets_text, names);
     w->targets_bad = n < 0;
     w->ntargets = n > 0 ? (unsigned)n : 0;
@@ -863,6 +863,12 @@ static void sync_report(shell_t *sh, sync_work_t *w, const sync_target_t *t) {
         shell_printf(sh, ", permanently deleted %u", (unsigned)st->permanent);
     if (st->pushed_moves)
         shell_printf(sh, ", %u moved", (unsigned)st->pushed_moves);
+    if (st->flagged_only)
+        shell_printf(sh, ", %u flagged \\Deleted, not expunged (the server has no UIDPLUS)",
+                     (unsigned)st->flagged_only);
+    if (st->unconfirmed)
+        shell_printf(sh, " (%u delete(s) in Trash weren't confirmed as permanent: back in the "
+                         "list, delete again to be asked)", (unsigned)st->unconfirmed);
     if (st->left_pending)
         shell_printf(sh, " (%u change(s) not sent this time)", (unsigned)st->left_pending);
     if (st->dropped_pending)
@@ -1073,6 +1079,22 @@ static bool move_work(shell_t *sh, login_job_t *j) {
         snprintf(m->name, sizeof(m->name), "%s", target);
     if (!target || !wire_name_ok(name, strlen(name))) {
         fail(sh, "mail move", m->target, "no such folder on the server (mail folders lists them)");
+        return true;
+    }
+    // The source folder as LIST names it (INBOX when none was given): a move to itself would
+    // take the message off the list here and send nothing.
+    const char *source = m->has_folder ? listed_name(&m->fs, m->folder) : NULL;
+    for (unsigned i = 0; i < m->fs.n && m->has_folder && !source; i++) {
+        mail_folder_display(m->fs.names + m->fs.f[i].off, m->fs.f[i].len, m->shown,
+                            sizeof(m->shown));
+        if (!strcmp(m->shown, m->folder))
+            source = m->fs.names + m->fs.f[i].off;
+    }
+    bool same = source ? !strcmp(source, name)
+                       : (!m->has_folder && !strcasecmp(name, "INBOX")) ||
+                             (m->has_folder && !strcmp(m->folder, name));
+    if (same) {
+        fail(sh, "mail move", m->target, "that's the folder the message is in");
         return true;
     }
     int index = target_index(sh, j->a.name, name);
