@@ -6,8 +6,8 @@
 //     printable ASCII and CRLF, lines of at most 76, no space or tab before a line end, an =XX
 //     never cut, and it decodes back to exactly the text;
 //   - RFC 2047, when the text is whole UTF-8 characters: words of at most 75, lines of at most
-//     78 from `col`, each word whole characters, together the text; a display name as it is,
-//     quoted or as words, never holding CR or LF.
+//     78 from `col`, each word whole characters, together the text; a display name as it is
+//     or quoted (never holding CR or LF) when plain, as words otherwise.
 
 #include <stdlib.h>
 #include <string.h>
@@ -155,7 +155,9 @@ static void words(const uint8_t *text, size_t n, size_t col) {
     if (g != n || memcmp(got, text, n))
         abort();
     len = mime_name_encode((const char *)text, n, col, enc, sizeof(enc));
-    if (len && (memchr(enc, '\0', len) || (mime_hdr_ascii((const char *)text, n) &&
+    // A name that goes as it is (or quoted) is one piece; only words may fold (a lookalike
+    // "=?" goes as words too, #461 review).
+    if (len && (memchr(enc, '\0', len) || (mime_hdr_plain((const char *)text, n) &&
                                            (strchr(enc, '\r') || strchr(enc, '\n')))))
         abort();
 }
