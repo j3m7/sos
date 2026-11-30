@@ -20,7 +20,8 @@
 //     uid          4
 //     size         4   RFC822.SIZE
 //     flags        2   the server's flags as last seen (IMAP_FLAG_*)
-//     pending      2   local flag changes not yet sent: bit i set = flag i to be toggled
+//     pending      2   a local flag change not yet sent: bits 0-4 which flags (IMAP_FLAG_*
+//                      positions), bits 8-12 their new values (a value bit only with its flag)
 //     state        1   MAIL_REC_* bits
 //     move_to      1   with MAIL_REC_MOVE: the target folder's index in the account's list
 //     name_flags   1   the flags in the message file's name, as downloaded (P2: never renamed),
@@ -44,8 +45,10 @@
 enum {
     MAIL_REC_STORED      = 1u << 0,         // the message is in the Maildir
     MAIL_REC_HEADER_ONLY = 1u << 1,         // only its header: over the size cap (P5)
-    MAIL_REC_DELETE      = 1u << 2,         // deleted here; moved to Trash at the next sync (P3)
-    MAIL_REC_MOVE        = 1u << 3,         // moved here to folder `move_to`; sent at the next sync
+    MAIL_REC_DELETE      = 1u << 2,         // deleted here; moved to Trash at the next sync (P3);
+                                            // not with STORED (the file is gone, or about to be)
+    MAIL_REC_MOVE        = 1u << 3,         // moved here to folder `move_to`; sent at the next
+                                            // sync; not with STORED or DELETE
 };
 
 typedef struct {

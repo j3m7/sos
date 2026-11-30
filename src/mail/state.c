@@ -27,9 +27,21 @@ static void put32(uint8_t *p, uint32_t v) {
         p[i] = (uint8_t)(v >> (8 * i));
 }
 
+// The state bits that may go together: header-only only with STORED; DELETE and MOVE not both,
+// and neither with STORED (2d: the file goes once the record says so).
 static bool state_ok(uint8_t state) {
-    return !(state & ~(MAIL_REC_STORED | MAIL_REC_HEADER_ONLY | MAIL_REC_DELETE | MAIL_REC_MOVE)) &&
-           (!(state & MAIL_REC_HEADER_ONLY) || (state & MAIL_REC_STORED));
+    if (state & ~(MAIL_REC_STORED | MAIL_REC_HEADER_ONLY | MAIL_REC_DELETE | MAIL_REC_MOVE))
+        return false;
+    if ((state & MAIL_REC_HEADER_ONLY) && !(state & MAIL_REC_STORED))
+        return false;
+    bool gone = state & (MAIL_REC_DELETE | MAIL_REC_MOVE);
+    return !((state & MAIL_REC_DELETE) && (state & MAIL_REC_MOVE)) &&
+           !(gone && (state & MAIL_REC_STORED));
+}
+
+// pending: bits 0-4 which flags changed, bits 8-12 their new values (email-sync.md §6a).
+static bool pending_ok(uint16_t pending) {
+    return !(pending & ~0x1f1fu) && !((pending >> 8) & ~pending & 0x1f);
 }
 
 const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st) {
@@ -57,7 +69,7 @@ const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st)
         };
         if (r.uid <= last)
             return "the records aren't in UID order";
-        if (p[15] != 0 || (r.name_flags & ~0x1fu) || !state_ok(r.state) ||
+        if (p[15] != 0 || (r.name_flags & ~0x1fu) || !state_ok(r.state) || !pending_ok(r.pending) ||
             (!(r.state & MAIL_REC_MOVE) && r.move_to))
             return "a record isn't valid";
         if (uidnext && r.uid >= uidnext)
@@ -79,6 +91,7 @@ size_t mail_fstate_write(const mail_fstate_t *st, uint8_t *out, size_t cap) {
     for (uint32_t i = 0; i < st->n; i++)
         if (st->r[i].uid == 0 || (i && st->r[i].uid <= st->r[i - 1].uid) ||
             !state_ok(st->r[i].state) || (st->r[i].name_flags & ~0x1fu) ||
+            !pending_ok(st->r[i].pending) ||
             (st->uidnext && st->r[i].uid >= st->uidnext))
             return 0;
     memset(out, 0, len);

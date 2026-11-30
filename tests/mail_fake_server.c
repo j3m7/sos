@@ -72,6 +72,7 @@ void fake_imap_free(fake_imap_t *s) {
 }
 
 void fake_imap_connect(fake_imap_t *s) {
+    s->selected = false;
     s->in_len = s->in_pos = s->line_len = 0;
     s->closed = false;
     s->commands = 0;
@@ -161,9 +162,10 @@ static void put_body(fake_imap_t *s, const fake_msg_t *m, size_t n) {
 }
 
 static const char *flags_text(unsigned f) {
-    static char out[64];
-    snprintf(out, sizeof(out), "%s%s%s", f & IMAP_FLAG_SEEN ? "\\Seen " : "",
-             f & IMAP_FLAG_FLAGGED ? "\\Flagged " : "", f & IMAP_FLAG_ANSWERED ? "\\Answered" : "");
+    static char out[96];
+    snprintf(out, sizeof(out), "%s%s%s%s%s", f & IMAP_FLAG_SEEN ? "\\Seen " : "",
+             f & IMAP_FLAG_FLAGGED ? "\\Flagged " : "", f & IMAP_FLAG_ANSWERED ? "\\Answered " : "",
+             f & IMAP_FLAG_DELETED ? "\\Deleted " : "", f & IMAP_FLAG_DRAFT ? "\\Draft" : "");
     size_t n = strlen(out);
     if (n && out[n - 1] == ' ')
         out[n - 1] = '\0';
@@ -179,11 +181,93 @@ static void expunge_first(fake_imap_t *s) {
     s->n--;
 }
 
+// A UID set ("1,3:5,9") holds uid?
+static bool in_set(const char *set, uint32_t uid) {
+    const char *p = set;
+    while (*p && *p != ' ') {
+        char *end;
+        unsigned long a = strtoul(p, &end, 10), b = a;
+        p = end;
+        if (*p == ':') {
+            b = strtoul(p + 1, &end, 10);
+            p = end;
+        }
+        if (a > b) {
+            unsigned long t = a;
+            a = b;
+            b = t;
+        }
+        if (uid >= a && uid <= b)
+            return true;
+        if (*p == ',')
+            p++;
+        else
+            break;
+    }
+    return false;
+}
+
+// A folder argument: a quoted string (with \\ and \" escapes) or an atom, into out.
+static const char *folder_arg(const char *p, char *out, size_t cap) {
+    size_t o = 0;
+    while (*p == ' ')
+        p++;
+    if (*p == '"') {
+        for (p++; *p && *p != '"'; p++) {
+            if (*p == '\\' && p[1])
+                p++;
+            if (o + 1 < cap)
+                out[o++] = *p;
+        }
+        if (*p == '"')
+            p++;
+    } else {
+        for (; *p && *p != ' '; p++)
+            if (o + 1 < cap)
+                out[o++] = *p;
+    }
+    out[o] = '\0';
+    return p;
+}
+
+static unsigned flag_bits(const char *p) {
+    unsigned f = 0;
+    if (strstr(p, "\\Seen"))
+        f |= IMAP_FLAG_SEEN;
+    if (strstr(p, "\\Answered"))
+        f |= IMAP_FLAG_ANSWERED;
+    if (strstr(p, "\\Flagged"))
+        f |= IMAP_FLAG_FLAGGED;
+    if (strstr(p, "\\Deleted"))
+        f |= IMAP_FLAG_DELETED;
+    if (strstr(p, "\\Draft"))
+        f |= IMAP_FLAG_DRAFT;
+    return f;
+}
+
+// Remove message q (1-based), saying so.
+static void expunge_at(fake_imap_t *s, unsigned q) {
+    memmove(&s->msgs[q - 1], &s->msgs[q], (s->n - q) * sizeof(s->msgs[0]));
+    s->n--;
+    s->expunged++;
+    say(s, "* %u EXPUNGE\r\n", q);
+}
+
 void fake_imap_answer(fake_imap_t *s, const char *line) {
     char tag[16], cmd[32];
     if (sscanf(line, "%15s %31s", tag, cmd) != 2)
         return;
     s->commands++;
+    size_t ll = strlen(line);
+    if (s->log_len + ll + 1 < sizeof(s->log)) {
+        memcpy(s->log + s->log_len, line, ll);
+        s->log[s->log_len + ll] = '\n';
+        s->log_len += ll + 1;
+        s->log[s->log_len] = '\0';
+    }
+    unsigned caps = s->caps ? s->caps : FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS;
+    if (caps & FAKE_CAP_NONE)
+        caps = 0;
     const char *rest = line + strlen(tag) + 1 + strlen(cmd);
     unsigned lie = s->lie | (s->choose ? s->choose(s->choose_arg, cmd) : 0);
     if (lie & FAKE_DROP)
@@ -195,14 +279,17 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
         return;
     }
     if (!strcmp(cmd, "AUTHENTICATE")) {
-        say(s, "%s OK [CAPABILITY IMAP4rev1 LITERAL+] in\r\n", tag);
-    } else if (!strcmp(cmd, "EXAMINE")) {
+        say(s, "%s OK [CAPABILITY IMAP4rev1 LITERAL+%s%s] in\r\n", tag,
+            (caps & FAKE_CAP_MOVE) ? " MOVE" : "", (caps & FAKE_CAP_UIDPLUS) ? " UIDPLUS" : "");
+    } else if (!strcmp(cmd, "EXAMINE") || !strcmp(cmd, "SELECT")) {
+        s->selected = !strcmp(cmd, "SELECT");
         uint32_t next = s->n ? s->msgs[s->n - 1].uid + 1 : 1;
         if (!(lie & FAKE_NO_EXISTS))
             say(s, "* %u EXISTS\r\n", s->n);
         if (!(lie & FAKE_NO_UIDVALID))
             say(s, "* OK [UIDVALIDITY %u] ok\r\n", (unsigned)s->uidvalidity);
-        say(s, "* OK [UIDNEXT %u] ok\r\n%s OK [READ-ONLY] done\r\n", (unsigned)next, tag);
+        say(s, "* OK [UIDNEXT %u] ok\r\n%s OK [%s] done\r\n", (unsigned)next, tag,
+            s->selected ? "READ-WRITE" : "READ-ONLY");
     } else if (!strcmp(cmd, "FETCH")) {
         unsigned from = (unsigned)atoi(rest);
         for (unsigned q = from; q >= 1 && q <= s->n; q++) {
@@ -217,6 +304,57 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
                 (unsigned)s->msgs[q - 1].size);
         }
         say(s, "%s OK done\r\n", tag);
+    } else if (!strcmp(cmd, "UID") && strncmp(rest, " FETCH ", 7) != 0) {
+        char sub[16] = "", set[1100] = "";
+        sscanf(rest, " %15s %1099s", sub, set);
+        const char *after = strstr(rest, set) + strlen(set);
+        if (!s->selected || (!strcmp(sub, "MOVE") && !(caps & FAKE_CAP_MOVE)) ||
+            (!strcmp(sub, "EXPUNGE") && !(caps & FAKE_CAP_UIDPLUS))) {
+            say(s, "%s BAD not here\r\n", tag);
+        } else if (!strcmp(sub, "STORE")) {
+            bool add = strstr(after, "+FLAGS") != NULL;
+            unsigned f = flag_bits(after);
+            for (unsigned q = 1; q <= s->n; q++)
+                if (in_set(set, s->msgs[q - 1].uid)) {
+                    if (add)
+                        s->msgs[q - 1].flags |= f;
+                    else
+                        s->msgs[q - 1].flags &= ~f;
+                    say(s, "* %u FETCH (UID %u FLAGS (%s))\r\n", q,
+                        (unsigned)s->msgs[q - 1].uid, flags_text(s->msgs[q - 1].flags));
+                }
+            say(s, "%s OK stored\r\n", tag);
+        } else if (!strcmp(sub, "MOVE") || !strcmp(sub, "COPY")) {
+            char to[128];
+            folder_arg(after, to, sizeof(to));
+            bool move = !strcmp(sub, "MOVE");
+            for (unsigned q = 1; q <= s->n;) {
+                if (!in_set(set, s->msgs[q - 1].uid)) {
+                    q++;
+                    continue;
+                }
+                if (s->nops < FAKE_IMAP_OPS_MAX) {
+                    s->ops[s->nops].uid = s->msgs[q - 1].uid;
+                    s->ops[s->nops].copy = !move;
+                    snprintf(s->ops[s->nops].to, sizeof(s->ops[0].to), "%s", to);
+                    s->nops++;
+                }
+                if (move)
+                    expunge_at(s, q);
+                else
+                    q++;
+            }
+            say(s, "%s OK done\r\n", tag);
+        } else if (!strcmp(sub, "EXPUNGE")) {
+            for (unsigned q = 1; q <= s->n;)
+                if (in_set(set, s->msgs[q - 1].uid) && (s->msgs[q - 1].flags & IMAP_FLAG_DELETED))
+                    expunge_at(s, q);
+                else
+                    q++;
+            say(s, "%s OK expunged\r\n", tag);
+        } else {
+            say(s, "%s BAD what?\r\n", tag);
+        }
     } else if (!strcmp(cmd, "UID")) {
         unsigned uid = 0;
         char what[32] = "";

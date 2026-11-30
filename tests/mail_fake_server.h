@@ -6,8 +6,11 @@
 // broken or hostile server does. test_mail_sync.c and fuzz_mail_sync.c drive the sync engine
 // against it; the connection is a mail_io_t (fake_imap_io()).
 //
-// It knows what sync.c sends: AUTHENTICATE, EXAMINE, FETCH <from>:* (UID FLAGS RFC822.SIZE),
-// UID FETCH <uid> BODY.PEEK[] / BODY.PEEK[HEADER], LOGOUT; anything else gets BAD. A command
+// It knows what sync.c sends: AUTHENTICATE, EXAMINE, SELECT, FETCH <from>:* (UID FLAGS
+// RFC822.SIZE), UID FETCH <uid> BODY.PEEK[] / BODY.PEEK[HEADER], UID STORE <set> +FLAGS/-FLAGS,
+// UID MOVE <set> <folder>, UID COPY <set> <folder>, UID EXPUNGE <set>, LOGOUT; anything else
+// gets BAD. STORE/MOVE/COPY/EXPUNGE refuse (BAD) on a folder opened with EXAMINE, and MOVE /
+// UID EXPUNGE without their capability. A command
 // added to the engine adds its answer in fake_imap_answer() (mail_fake_server.c).
 
 #ifndef SOS_MAIL_FAKE_SERVER_H
@@ -19,7 +22,7 @@
 
 #include "mail/session.h"
 
-#define FAKE_IMAP_MSGS_MAX 64
+#define FAKE_IMAP_MSGS_MAX 128
 #define FAKE_IMAP_TEXT_MAX 200
 
 // What an answer does wrong: `lie` for every answer, plus what `choose` returns for each.
@@ -46,6 +49,22 @@ typedef struct {
     char text[FAKE_IMAP_TEXT_MAX];  // the message as given (fake_imap_add())
 } fake_msg_t;
 
+enum {
+    FAKE_CAP_MOVE    = 1u << 0,             // MOVE (RFC 6851)
+    FAKE_CAP_UIDPLUS = 1u << 1,             // UIDPLUS: UID EXPUNGE (RFC 4315)
+    FAKE_CAP_NONE    = 1u << 2,             // neither (caps 0 means both, like Gmail)
+};
+
+#define FAKE_IMAP_LOG_MAX 8192
+#define FAKE_IMAP_OPS_MAX 64
+
+// What a MOVE or COPY did: a message (its UID here) to a folder (the name as received).
+typedef struct {
+    uint32_t uid;
+    bool copy;                              // COPY (the message stays) rather than MOVE
+    char to[128];
+} fake_op_t;
+
 typedef struct {
     fake_msg_t msgs[FAKE_IMAP_MSGS_MAX];    // in sequence order
     unsigned n;
@@ -64,6 +83,13 @@ typedef struct {
     size_t line_len;
     bool closed;
     unsigned commands;                      // command lines answered on this connection
+    unsigned caps;                          // FAKE_CAP_*; 0: MOVE and UIDPLUS
+    char log[FAKE_IMAP_LOG_MAX];            // every command line received, '\n' after each
+    size_t log_len;                         // (kept across connections; the test clears it)
+    fake_op_t ops[FAKE_IMAP_OPS_MAX];       // MOVEs and COPYs done, in order
+    unsigned nops;
+    unsigned expunged;                      // messages removed by MOVE or UID EXPUNGE
+    bool selected;                          // SELECT (not EXAMINE) on this connection
     unsigned drop_after;                    // FAKE_DROP: lines left before the drop (0: none)
     unsigned list_expunges;                 // EXPUNGEs sent inside a FETCH listing (FAKE_EXPUNGE)
 } fake_imap_t;

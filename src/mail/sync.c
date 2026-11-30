@@ -12,7 +12,8 @@
 #include "mail/maildir.h"
 
 typedef enum {
-    PH_DIRS, PH_CLEAN, PH_LOAD, PH_EXAMINE, PH_EXAMINE_WAIT, PH_LIST, PH_LIST_WAIT,
+    PH_DIRS, PH_CLEAN, PH_LOAD, PH_EXAMINE, PH_EXAMINE_WAIT, PH_PUSH, PH_PUSH_WAIT, PH_LIST,
+    PH_LIST_WAIT,
     PH_PRUNE, PH_DOWNLOAD, PH_DL_WAIT, PH_RECONCILE, PH_SAVE, PH_DONE, PH_FAILED,
 } phase_t;
 
@@ -36,8 +37,15 @@ struct mail_sync {
     uint32_t from, list_n;              // the listed range: sequence numbers from .. from+n-1
     listed_t *list;                     // by sequence number - from; then compacted by UID
     uint32_t i;                         // the phase's position (records, list)
+    // The push: job (0-9: flag bit/2 set or cleared; 10: deletes; 11+: moves to target
+    // job-11), the chunk of records [pi, pe) in its UID set, and the command of the job's steps.
+    unsigned job, step, nsteps;
+    bool step_again;                    // the chunk's next command, same set
+    uint8_t steps[3];
+    uint32_t pi, pe;
+    char set[1040];
     unsigned since_save;
-    bool save_then_done;
+    phase_t after_save;                 // where PH_SAVE goes next
     // The download under way.
     FIL f;
     bool f_open, discard, write_failed, got_body;
@@ -159,6 +167,8 @@ static void on_number(void *ctx, uint32_t n, const char *what) {
     if (!strcmp(what, "EXISTS")) {
         y->stats.exists = n;
         y->got_exists = true;
+    } else if (!strcmp(what, "EXPUNGE") && y->phase != PH_LIST_WAIT && y->stats.exists) {
+        y->stats.exists--;                  // the push's own (MOVE, UID EXPUNGE)
     }
 }
 
@@ -327,7 +337,7 @@ static void stop_now(mail_sync_t *y, const char *why) {
     if (!y->stats.stop_why)
         y->stats.stop_why = why;
     y->phase = PH_SAVE;
-    y->save_then_done = true;
+    y->after_save = PH_DONE;
 }
 
 static bool send(mail_sync_t *y, imap_cmd_t *c, uint32_t now_ms) {
@@ -386,8 +396,23 @@ static void step_clean(mail_sync_t *y) {
     y->phase = PH_LOAD;
 }
 
+static bool pending_any(const mail_sync_t *y) {
+    for (uint32_t i = 0; i < y->st.n; i++)
+        if ((y->st.r[i].pending & 0x1f) || (y->st.r[i].state & (MAIL_REC_DELETE | MAIL_REC_MOVE)))
+            return true;
+    return false;
+}
+
+static uint32_t pending_count(const mail_sync_t *y) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < y->st.n; i++)
+        if ((y->st.r[i].pending & 0x1f) || (y->st.r[i].state & (MAIL_REC_DELETE | MAIL_REC_MOVE)))
+            n++;
+    return n;
+}
+
 static void step_examine(mail_sync_t *y, uint32_t now_ms) {
-    imap_cmd_t *c = mail_session_command(y->s, "EXAMINE");
+    imap_cmd_t *c = mail_session_command(y->s, pending_any(y) ? "SELECT" : "EXAMINE");
     if (c)
         imap_cmd_string(c, y->o.folder, y->o.folder_len);
     if (send(y, c, now_ms))
@@ -412,11 +437,219 @@ static void examined(mail_sync_t *y) {
         // The old UIDs mean nothing any more: the records go now (saved before any download);
         // their files go in the reconcile pass, as names no record has.
         y->stats.reset = true;
+        y->stats.dropped_pending += pending_count(y);
         y->st.n = 0;
         y->since_save++;
     }
     y->st.uidvalidity = y->uidvalidity;
-    y->phase = PH_LIST;
+    y->job = y->step = 0;
+    y->pi = 0;
+    y->phase = pending_any(y) ? PH_PUSH : PH_LIST;
+}
+
+// --- the push (2d, email-sync.md §6a) ------------------------------------------------------------
+
+enum { OP_STORE_FLAG, OP_STORE_DELETED, OP_MOVE, OP_COPY, OP_EXPUNGE };
+#define JOB_FLAGS  10                       // 5 flags x set/cleared
+#define JOB_DELETE 10
+#define SET_MAX    1000                     // characters of a UID set in one command
+
+static const char *const flag_names[5] = {"\\Seen", "\\Answered", "\\Flagged", "\\Deleted",
+                                          "\\Draft"};
+
+static bool name_ok(const char *n) {
+    return n && n[0] && !strpbrk(n, "\r\n");
+}
+
+static bool job_matches(const mail_sync_t *y, unsigned job, const mail_rec_t *r) {
+    (void)y;
+    if (job < JOB_FLAGS) {
+        unsigned bit = job / 2, val = job % 2;
+        return (r->state & MAIL_REC_STORED) && (r->pending & (1u << bit)) &&
+               ((r->pending >> (8 + bit)) & 1u) == val;
+    }
+    if (job == JOB_DELETE)
+        return (r->state & MAIL_REC_DELETE) != 0;
+    return (r->state & MAIL_REC_MOVE) && r->move_to == job - JOB_DELETE - 1;
+}
+
+// The destination of a delete or move job, or NULL if it can't go anywhere now.
+static const char *job_target(const mail_sync_t *y, unsigned job) {
+    if (job == JOB_DELETE)
+        return y->o.in_trash ? "" : (name_ok(y->o.trash) ? y->o.trash : NULL);
+    unsigned t = job - JOB_DELETE - 1;
+    if (t >= y->o.ntargets || !name_ok(y->o.targets[t]))
+        return NULL;
+    // A move into the folder itself is nothing to do.
+    if (strlen(y->o.targets[t]) == y->o.folder_len &&
+        !memcmp(y->o.targets[t], y->o.folder, y->o.folder_len))
+        return NULL;
+    return y->o.targets[t];
+}
+
+// The commands for a chunk of this job.
+static void job_steps(mail_sync_t *y, unsigned job) {
+    unsigned caps = mail_session_caps(y->s);
+    bool move = (caps & MAIL_CAP_MOVE) != 0, uidplus = (caps & MAIL_CAP_UIDPLUS) != 0;
+    y->nsteps = 0;
+    if (job < JOB_FLAGS) {
+        y->steps[y->nsteps++] = OP_STORE_FLAG;
+    } else if (job == JOB_DELETE && y->o.in_trash) {
+        y->steps[y->nsteps++] = OP_STORE_DELETED;           // D-2d-1: permanent, UIDPLUS only
+        if (uidplus)
+            y->steps[y->nsteps++] = OP_EXPUNGE;
+    } else if (move) {
+        y->steps[y->nsteps++] = OP_MOVE;
+    } else {
+        y->steps[y->nsteps++] = OP_COPY;
+        y->steps[y->nsteps++] = OP_STORE_DELETED;
+        if (uidplus)
+            y->steps[y->nsteps++] = OP_EXPUNGE;             // never a plain EXPUNGE
+    }
+}
+
+// The next chunk's UID set from record pi on: false if the job has no more records.
+static bool next_chunk(mail_sync_t *y) {
+    size_t len = 0;
+    uint32_t i = y->pi;
+    while (i < y->st.n && !job_matches(y, y->job, &y->st.r[i]))
+        i++;
+    if (i == y->st.n)
+        return false;
+    y->pi = i;
+    for (; i < y->st.n; i++) {
+        if (!job_matches(y, y->job, &y->st.r[i]))
+            continue;
+        char one[12];
+        int k = snprintf(one, sizeof(one), "%s%u", len ? "," : "", (unsigned)y->st.r[i].uid);
+        if (len + (size_t)k > SET_MAX)
+            break;
+        memcpy(y->set + len, one, (size_t)k + 1);
+        len += (size_t)k;
+    }
+    y->pe = i;
+    return true;
+}
+
+static void send_op(mail_sync_t *y, uint32_t now_ms) {
+    const char *target = job_target(y, y->job);
+    imap_cmd_t *c = mail_session_command(y->s, "UID");
+    if (c) {
+        switch (y->steps[y->step]) {
+        case OP_STORE_FLAG: {
+            unsigned bit = y->job / 2;
+            char flags[24];
+            snprintf(flags, sizeof(flags), "(%s)", flag_names[bit]);
+            imap_cmd_raw(c, "STORE");
+            imap_cmd_raw(c, y->set);
+            imap_cmd_raw(c, y->job % 2 ? "+FLAGS" : "-FLAGS");
+            imap_cmd_raw(c, flags);
+            break;
+        }
+        case OP_STORE_DELETED:
+            imap_cmd_raw(c, "STORE");
+            imap_cmd_raw(c, y->set);
+            imap_cmd_raw(c, "+FLAGS");
+            imap_cmd_raw(c, "(\\Deleted)");
+            break;
+        case OP_MOVE:
+        case OP_COPY:
+            imap_cmd_raw(c, y->steps[y->step] == OP_MOVE ? "MOVE" : "COPY");
+            imap_cmd_raw(c, y->set);
+            imap_cmd_string(c, target, strlen(target));
+            break;
+        case OP_EXPUNGE:
+            imap_cmd_raw(c, "EXPUNGE");
+            imap_cmd_raw(c, y->set);
+            break;
+        }
+    }
+    if (send(y, c, now_ms))
+        y->phase = PH_PUSH_WAIT;
+}
+
+// A chunk's last command was OK: its records take the change.
+static void apply_chunk(mail_sync_t *y) {
+    for (uint32_t i = y->pe; i-- > y->pi;) {
+        mail_rec_t *r = &y->st.r[i];
+        if (!job_matches(y, y->job, r))
+            continue;
+        if (y->job < JOB_FLAGS) {
+            unsigned bit = y->job / 2;
+            r->pending &= (uint16_t)~((1u << bit) | (1u << (8 + bit)));
+            if (y->job % 2)
+                r->flags |= (uint16_t)(1u << bit);
+            else
+                r->flags &= (uint16_t)~(1u << bit);
+            y->stats.pushed_flags++;
+        } else {
+            if (y->job == JOB_DELETE && y->o.in_trash)
+                y->stats.permanent++;
+            else if (y->job == JOB_DELETE)
+                y->stats.pushed_deletes++;
+            else
+                y->stats.pushed_moves++;
+            mail_fstate_remove(&y->st, r->uid);
+            y->pe--;
+        }
+        y->since_save++;
+    }
+    if (y->job >= JOB_FLAGS)
+        y->pe = y->pi;                      // the removed records' places are taken: go on there
+}
+
+static void step_push(mail_sync_t *y, uint32_t now_ms) {
+    if (y->step_again) {
+        y->step_again = false;
+        send_op(y, now_ms);
+        return;
+    }
+    unsigned jobs = JOB_DELETE + 1 + y->o.ntargets;
+    while (y->job < jobs) {
+        if (y->job >= JOB_DELETE && !job_target(y, y->job)) {
+            for (uint32_t i = 0; i < y->st.n; i++)          // can't go anywhere this time
+                if (job_matches(y, y->job, &y->st.r[i]))
+                    y->stats.left_pending++;
+            y->job++;
+            y->pi = 0;
+            continue;
+        }
+        if (!next_chunk(y)) {
+            y->job++;
+            y->pi = 0;
+            continue;
+        }
+        job_steps(y, y->job);
+        y->step = 0;
+        send_op(y, now_ms);
+        return;
+    }
+    // Pushed what could be: saved before the listing, so a cut doesn't send it twice.
+    if (y->since_save) {
+        y->phase = PH_SAVE;
+        y->after_save = PH_LIST;
+    } else {
+        y->phase = PH_LIST;
+    }
+}
+
+static void pushed(mail_sync_t *y) {
+    if (mail_session_result(y->s) != IMAP_OK) {
+        for (uint32_t i = y->pi; i < y->pe; i++)            // refused: left for the next sync
+            if (job_matches(y, y->job, &y->st.r[i]))
+                y->stats.left_pending++;
+        y->pi = y->pe;
+        y->phase = PH_PUSH;
+        return;
+    }
+    if (++y->step < y->nsteps) {
+        y->phase = PH_PUSH;
+        y->step_again = true;
+        return;
+    }
+    apply_chunk(y);
+    y->pi = y->pe;
+    y->phase = PH_PUSH;
 }
 
 static void step_list(mail_sync_t *y, uint32_t now_ms) {
@@ -448,8 +681,10 @@ static void listed(mail_sync_t *y) {
         return;
     }
     uint32_t k = 0;
+    // A message flagged \\Deleted is as good as gone (it waits for an expunge): not kept.
     for (uint32_t i = 0; i < y->list_n; i++)
-        if (y->list[i].uid && (k == 0 || y->list[i].uid > y->list[k - 1].uid))
+        if (y->list[i].uid && !(y->list[i].flags & IMAP_FLAG_DELETED) &&
+            (k == 0 || y->list[i].uid > y->list[k - 1].uid))
             y->list[k++] = y->list[i];
     y->list_n = k;
     y->stats.listed = k;
@@ -482,6 +717,8 @@ static void step_prune(mail_sync_t *y) {
             r->flags = l->flags;
             continue;
         }
+        if ((r->pending & 0x1f) || (r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE)))
+            y->stats.dropped_pending++;     // the server wins: gone there, change dropped
         mail_fstate_remove(&y->st, r->uid);
         y->stats.removed++;
         y->since_save++;
@@ -489,7 +726,7 @@ static void step_prune(mail_sync_t *y) {
     y->i = y->list_n;
     if (y->since_save) {                    // removed records (or a reset): saved first
         y->phase = PH_SAVE;
-        y->save_then_done = false;
+        y->after_save = PH_DOWNLOAD;
         return;
     }
     y->phase = PH_DOWNLOAD;
@@ -517,7 +754,7 @@ static void step_reconcile(mail_sync_t *y) {
     if (!y->d_open) {
         if (!path(p, y->o.maildir, "/cur", NULL) || f_opendir(&y->d, p) != FR_OK) {
             y->phase = PH_SAVE;             // nothing to reconcile with: done
-            y->save_then_done = true;
+            y->after_save = PH_DONE;
             return;
         }
         y->d_open = true;
@@ -530,7 +767,9 @@ static void step_reconcile(mail_sync_t *y) {
             return;
         mail_rec_t *r = mail_fstate_find(&y->st, uid);
         char own[MAIL_FILE_NAME_MAX + 1];
-        bool ours = r && uv == y->st.uidvalidity &&
+        // A record deleted or moved here (not STORED) has no file to keep (2d: its file goes
+        // after the state is saved; a cut between leaves this one).
+        bool ours = r && (r->state & MAIL_REC_STORED) && uv == y->st.uidvalidity &&
                     mail_maildir_name(uid, uv, r->name_flags, own, sizeof(own));
         if (ours && !strcmp(own, fi.fname))
             return;                         // its record's file
@@ -550,7 +789,7 @@ static void step_reconcile(mail_sync_t *y) {
     f_closedir(&y->d);
     y->d_open = false;
     y->phase = PH_SAVE;
-    y->save_then_done = true;
+    y->after_save = PH_DONE;
 }
 
 static void step_download(mail_sync_t *y, uint32_t now_ms) {
@@ -568,12 +807,12 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
         // All downloaded: cur/ to its records, unless this listing can't be trusted to say
         // what's gone (then nothing is deleted this time).
         y->phase = y->stats.unreliable ? PH_SAVE : PH_RECONCILE;
-        y->save_then_done = true;
+        y->after_save = PH_DONE;
         return;
     }
     if (y->since_save >= MAIL_SYNC_SAVE_EVERY) {
         y->phase = PH_SAVE;                 // and back here
-        y->save_then_done = false;
+        y->after_save = PH_DOWNLOAD;
         return;
     }
     if (y->st.n >= y->st.cap) {
@@ -727,6 +966,8 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
         break;
     case PH_EXAMINE: step_examine(y, now_ms); break;
     case PH_EXAMINE_WAIT: examined(y); break;
+    case PH_PUSH: step_push(y, now_ms); break;
+    case PH_PUSH_WAIT: pushed(y); break;
     case PH_LIST: step_list(y, now_ms); break;
     case PH_LIST_WAIT: listed(y); break;
     case PH_PRUNE: step_prune(y); break;
@@ -735,7 +976,7 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
     case PH_RECONCILE: step_reconcile(y); break;
     case PH_SAVE:
         if (save_state(y)) {
-            y->phase = y->save_then_done ? PH_DONE : PH_DOWNLOAD;
+            y->phase = y->after_save;
             if (y->phase == PH_DONE)
                 mail_session_handler(y->s, NULL, NULL);
         }
@@ -756,7 +997,7 @@ bool mail_sync_save_now(mail_sync_t *y) {
         f_unlink(y->dl_tmp);
     }
     // The state is worth writing once the folder has been opened and its UIDVALIDITY checked.
-    bool valid = y->phase >= PH_LIST && y->phase <= PH_SAVE;
+    bool valid = y->phase >= PH_PUSH && y->phase <= PH_SAVE;
     if (!valid)
         return false;
     y->stats.stopped = true;
