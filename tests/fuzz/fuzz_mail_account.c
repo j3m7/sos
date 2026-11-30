@@ -5,7 +5,7 @@
 // write one; docs/design/email-sync.md §2). Input: [name length][name][the file...]. Checked:
 //   - a file that parses has one spelling: formatting what was parsed gives back exactly the
 //     input, so the associated data built from the parsed fields is what the file says;
-//   - what parses passes mail_account_check(), and its associated data starts "v=1\nname=<name>"
+//   - what parses passes mail_account_check(), and its associated data starts "v=2\nname=<name>"
 //     and never holds a byte the file doesn't (no normalisation).
 
 #include <stdlib.h>
@@ -36,7 +36,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (n != size || memcmp(out, data, size) != 0)
         abort();                                // one spelling
     size_t a = mail_account_aad(&acct, aad, sizeof(aad));
-    if (a == 0 || strncmp(aad, "v=1\nname=", 9) != 0 || strncmp(aad + 9, name, nl) != 0)
+    if (a == 0 || strncmp(aad, "v=2\nname=", 9) != 0 || strncmp(aad + 9, name, nl) != 0)
         abort();
     // Every bound line other than name is in the file as it is.
     const char *host = strstr(aad, "\nhost=");

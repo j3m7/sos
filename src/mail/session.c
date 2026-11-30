@@ -5,6 +5,8 @@
 
 #include "mail/session.h"
 
+#include "mail/mime_enc.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -271,25 +273,6 @@ static void queue_line(mail_session_t *s, const char *line, size_t n) {
     s->out_pos = 0;
 }
 
-static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-static size_t base64(const uint8_t *in, size_t n, char *out) {
-    size_t o = 0;
-    for (size_t i = 0; i < n; i += 3) {
-        uint32_t v = (uint32_t)in[i] << 16;
-        if (i + 1 < n)
-            v |= (uint32_t)in[i + 1] << 8;
-        if (i + 2 < n)
-            v |= in[i + 2];
-        out[o++] = b64[v >> 18 & 63];
-        out[o++] = b64[v >> 12 & 63];
-        out[o++] = i + 1 < n ? b64[v >> 6 & 63] : '=';
-        out[o++] = i + 2 < n ? b64[v & 63] : '=';
-    }
-    out[o] = '\0';
-    return o;
-}
-
 static void start_auth(mail_session_t *s) {
     if (!(s->caps & MAIL_CAP_IMAP4REV1)) {
         fail(s, "the server isn't an IMAP4rev1 server", NULL);
@@ -356,7 +339,7 @@ bool mail_session_start(mail_session_t *s, const mail_io_t *io, const char *user
     memcpy(plain + 1, user, u);
     plain[1 + u] = '\0';
     memcpy(plain + 2 + u, password, n);
-    s->sasl_len = base64(plain, 2 + u + n, s->sasl);
+    s->sasl_len = mime_b64_encode(plain, 2 + u + n, s->sasl, sizeof(s->sasl));
     wipe(plain, sizeof(plain));
     return true;
 }

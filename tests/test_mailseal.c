@@ -38,6 +38,8 @@ static void fresh(void) {
     strcpy(acct.name, "work");
     strcpy(acct.host, "imap.gmail.com");
     acct.port = 993;
+    strcpy(acct.smtp, "smtp.gmail.com");
+    acct.smtp_port = 465;
     strcpy(acct.user, "me@example.com");
     strcpy(acct.from, "me@example.com");
     acct.cap = MAIL_CAP_DEFAULT;
@@ -103,12 +105,22 @@ TEST(a_changed_account_does_not_open) {
     acct = saved;
     CHECK(mailseal_open(other, &acct, pw, sizeof(pw)) != NULL);   // after `config reset`
 
-    // from and cap aren't bound.
+    // sent and cap aren't bound.
     acct = saved;
     acct.cap = 2000;
-    strcpy(acct.from, "alias@example.com");
+    acct.sent_append = !acct.sent_append;
     CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) == NULL);
     CHECK(!strcmp(pw, "secret"));
+    // from and the SMTP server are (email-send.md §6): another identity or server won't open.
+    acct = saved;
+    strcpy(acct.from, "alias@example.com");
+    CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) != NULL);
+    acct = saved;
+    strcpy(acct.smtp, "smtp.evil.example");
+    CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) != NULL);
+    acct = saved;
+    acct.smtp_port = 25;
+    CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) != NULL);
 }
 
 TEST(passwords) {
