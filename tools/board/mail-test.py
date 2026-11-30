@@ -117,6 +117,8 @@ def add_account(ch, run, host, user, cap, password):
     """mail add up to the password prompt, then the password; the output after it."""
     cmd(ch, run, f"mail add {ACCOUNT}", until=r"IMAP server: $")
     answer(ch, run, host, r"Port \[993\]: $")
+    answer(ch, run, "", r"SMTP server( \[[^\]]*\])?: $")
+    answer(ch, run, "", r"SMTP port \[465\]: $")     # the derived smtp. host, 465
     answer(ch, run, "", r"User name: $")
     answer(ch, run, user, r"From address \[[^\]]*\]: $")
     answer(ch, run, "", r"Messages to keep per folder \[\d+\]: $")
@@ -332,13 +334,18 @@ def console_steps(ch, run, a, cfg):
 
     out = cmd(ch, run, "mail accounts")
     run.check("mail accounts lists it",
-              re.search(rf"^{ACCOUNT} +\S+:993 +user \S+ +from \S+ +keep \d+\s*$", out, re.M)
-              is not None)
+              re.search(rf"^{ACCOUNT} +\S+:993 +smtp \S+:465 +user \S+ +from \S+ +keep \d+ +"
+                        r"sent (server|append)\s*$", out, re.M) is not None)
+    want_sent = "server" if host == "imap.gmail.com" else "append"
+    run.check(f"sent={want_sent} for {host} (D-4-3)", f"sent {want_sent}" in out)
     run.check("mail accounts shows no password", not run.leaks(out))
     run.check("the password opens", "won't open" not in out)
 
     out = cmd(ch, run, f"mail check {ACCOUNT}", timeout=90)
     run.check("mail check", "logged in to" in out and "and out again" in out)
+    run.check("mail check logs in to SMTP too",
+              "(SMTP)..." in out and re.search(r"logged in to \S+ and smtp\.\S+ as", out) is not None)
+    run.check("mail check shows no password", not run.leaks(out))
 
     if a.folders:
         out = cmd(ch, run, f"mail folders {ACCOUNT}", timeout=180)
@@ -396,6 +403,8 @@ def console_steps(ch, run, a, cfg):
 
     cmd(ch, run, "mail add t2", until=r"IMAP server: $")
     answer(ch, run, host, r"Port \[993\]: $")
+    answer(ch, run, "", r"SMTP server( \[[^\]]*\])?: $")
+    answer(ch, run, "", r"SMTP port \[465\]: $")
     answer(ch, run, "", r"User name: $")
     answer(ch, run, user, r"From address \[[^\]]*\]: $")
     answer(ch, run, "", r"Messages to keep per folder \[\d+\]: $")

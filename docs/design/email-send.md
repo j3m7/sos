@@ -222,11 +222,12 @@ sent=server             server | append (§5.3)
 - `mail accounts` shows both servers and `sent=`.
 - `mail check` also logs in to SMTP (EHLO, AUTH, QUIT), so the login is tested without sending
   anything.
-- **v=1 files:** `mail add` writes only v=2. A v=1 account still syncs and reads, and `send`
-  says "this account was added before sending existed: remove it and add it again". There's no
-  in-place upgrade, because the associated data changes and the password must be sealed again
-  (no backward compatibility is owed for now). The only account on any board is the test
-  account, which mail-test.py adds and removes on every run.
+- **v=1 files:** only v=2 parses. A v=1 file is refused everywhere ("made before sending
+  existed: remove the account and add it again"). There's no in-place upgrade, because the
+  associated data changes and the password must be sealed again, and keeping a second format
+  alive buys nothing: no backward compatibility is owed for now, and the only account on any
+  board is the test account, which mail-test.py adds and removes on every run. (This note
+  first said a v=1 account would keep syncing. Part 2 of 4a dropped that.)
 
 ## 7. Security (additions to email.md §6)
 

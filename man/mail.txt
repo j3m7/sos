@@ -21,27 +21,37 @@ DESCRIPTION
     moving mail, and sending it, come later.
 
     An account has a name (1-16 of a-z, 0-9 and '-'), an IMAP server, a
-    port (993: IMAP over TLS; plain IMAP isn't offered), the user name to
-    log in with, the From address for mail you send, and an app password.
+    port (993: IMAP over TLS; plain IMAP isn't offered), an SMTP server
+    for sending and its port (465: SMTP over TLS; 587 needs STARTTLS,
+    which isn't offered), the user name to log in with, the From address
+    for mail you send, and an app password.
     Gmail, iCloud, Yahoo, Fastmail and most others want an app password
     made in the account's security settings, not the account's own
     password. The login is AUTHENTICATE PLAIN, inside TLS.
 
-    'mail add <name>' asks for the server, port, user name, From address
-    (the user name if left empty), how many messages to keep per folder
-    (500 if left empty, at most 2000) and the app password, which isn't
-    echoed.
-    It then logs in to check them, and only if that works saves the
-    account. Nothing is saved when the login fails or Ctrl-C stops it.
+    'mail add <name>' asks for the IMAP server, its port, the SMTP server
+    (for imap.<domain>, smtp.<domain> if left empty), its port, the user
+    name, the From address (the user name if left empty), how many
+    messages to keep per folder (500 if left empty, at most 2000) and the
+    app password, which isn't echoed.
+    It then logs in to both servers to check them, one after the other,
+    and only if both work saves the account. Nothing is saved when a login
+    fails or Ctrl-C stops it. For Gmail the account is set to let the
+    server keep the copy of sent mail in Sent (sent server); for other
+    providers SOS will add the copy itself (sent append).
 
-    'mail accounts' lists the accounts: name, server and port, user, From
-    address and how many messages each folder will keep (500). It never
-    shows a password. '(password won't open)' after an account means the
-    board can no longer open it: the configuration was erased, the card was
-    moved from another board, or the file was changed. Add it again.
+    'mail accounts' lists the accounts: name, IMAP server and port, SMTP
+    server and port, user, From address, how many messages each folder
+    will keep (500) and who keeps sent mail's copy. It never shows a
+    password. An account added before SMTP existed shows as unreadable:
+    remove it and add it again. '(password won't open)' after an account
+    means the board can no longer open it: the configuration was erased,
+    the card was moved from another board, or the file was changed. Add
+    it again.
 
-    'mail check <name>' logs in with the stored password and out again,
-    and says how long that took. Any shell may run it: the password only
+    'mail check <name>' logs in to the IMAP server and then the SMTP
+    server with the stored password and out again, sending nothing, and
+    says how long that took. Any shell may run it: the password only
     ever goes to the server the account names.
 
     'mail folders <name>' logs in and lists the account's folders: how many
@@ -107,11 +117,12 @@ WHERE ACCOUNTS ARE KEPT
 
     The password in the file is sealed (AES-256-GCM) with a key that comes
     from this board's root secret and its configuration's owner secret, and
-    it is bound to the account's name, server, port and user name. So the
-    card alone gives nobody the password, a file edited to name another
-    server won't open, and 'config reset' (which erases the owner secret)
-    makes every stored password unopenable. 'mail add' refuses until the
-    board has been set up and its configuration saved.
+    it is bound to the account's name, both servers and ports, user name
+    and From address. So the card alone gives nobody the password, a file
+    edited to name another server or another From address won't open, and
+    'config reset' (which erases the owner secret) makes every stored
+    password unopenable. 'mail add' refuses until the board has been set
+    up and its configuration saved.
 
 CONSOLE ONLY
     'mail add' and 'mail remove'.
