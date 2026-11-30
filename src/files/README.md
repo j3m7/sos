@@ -23,7 +23,8 @@ still refers to.
   pad high against one). `sdcard_poll()` reads it each pass and debounces it (50 ms): taken out
   drops the mount, put in mounts the card (unless `sd unmount` was the last word). With detect,
   the minute retry doesn't try when the switch says there's no card. The library's own detect
-  support isn't used: it logs an error at every status check while the socket is empty.
+  support isn't used: it logs an error at every status check while the socket is empty. The pin
+  is claimed in core/pins.h (`pins_claim(gpio, "SD card detect")`), so `pin` shows the owner.
 - **`card_open()`:** the part of a mount before `f_mount`: `disk_initialize(0)` (which
   detects the card's kind on a real initialization), then the retries for a card locked for
   lack of a key or of memory and the detection of a forgotten kind, and the refusal of a

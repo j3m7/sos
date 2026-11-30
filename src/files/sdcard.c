@@ -32,6 +32,7 @@
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/pins.h"
 #include "core/settings.h"
 #include "core/wdog.h"
 #include "files/files.h"
@@ -50,9 +51,9 @@
 
 static spi_t spi = {
     .hw_inst = spi0,
-    .sck_gpio = 18,
-    .mosi_gpio = 19,
-    .miso_gpio = 16,
+    .sck_gpio = PINS_SD_SCK,            // core/pins.h: the pins `pin` and the settings refuse
+    .mosi_gpio = PINS_SD_MOSI,
+    .miso_gpio = PINS_SD_MISO,
     // 25 MHz: the SD spec's maximum in SPI mode. Measured with a 64 GB SDXC card: about
     // 2.2 MB/s write, 1.75 MB/s read (12.5 MHz: 1.2 / 1.0). 37.5 MHz also worked on that card
     // (3.1 / 2.3 MB/s) but is out of spec; 75 MHz fails card init. `sd speed` changes it.
@@ -61,7 +62,7 @@ static spi_t spi = {
 
 static sd_spi_if_t spi_if = {
     .spi = &spi,
-    .ss_gpio = 17,
+    .ss_gpio = PINS_SD_CS,
 };
 
 static sd_card_t card = {
@@ -790,9 +791,18 @@ int sdcard_detect_gpio(void) {
     return detect_gpio;
 }
 
+#define DETECT_OWNER "SD card detect"
+
 void sdcard_detect_setup(int gpio) {
-    if (gpio < 0 || gpio > 29 || config_pin_owner((unsigned)gpio)) {
-        detect_gpio = -1;                   // (the configuration's checks keep owned pins out)
+    if (detect_gpio >= 0 && detect_gpio != gpio)
+        pins_release((unsigned)detect_gpio);
+    // The configuration's checks keep SOS's fixed pins out; pins_claim() also refuses one that
+    // another setting or feature holds (`pin` shows who).
+    if (gpio < 0 || gpio > 29 || !pins_claim((unsigned)gpio, DETECT_OWNER)) {
+        if (gpio >= 0)
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: card detect: GPIO%d is %s's; not used",
+                    gpio, pins_owner((unsigned)gpio) ? pins_owner((unsigned)gpio) : "nobody");
+        detect_gpio = -1;
         return;
     }
     detect_gpio = gpio;
@@ -1840,8 +1850,8 @@ static void cmd_detect(shell_t *sh, const char *arg) {
             shell_job_failed(sh);
             return;
         }
-        const char *owner = off ? NULL : config_pin_owner((unsigned)g);
-        if (owner) {
+        const char *owner = off ? NULL : pins_owner((unsigned)g);
+        if (owner && strcmp(owner, DETECT_OWNER) != 0) {
             shell_eprintf(sh, "not changed: GPIO%lu is %s's\n", g, owner);
             shell_job_failed(sh);
             return;

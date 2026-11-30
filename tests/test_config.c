@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/config.h"
+#include "core/pins.h"
 #include "core/config_priv.h"
 #include "config_fixtures.h"
 #include "test.h"
@@ -2530,11 +2531,11 @@ TEST(tlv_sd_card_detect) {
     // The reserved pins (#445 review): every board's UART0, I2C0, SPI0 and CYW43 pins.
     static const unsigned owned[] = {0, 1, 4, 5, 16, 17, 18, 19, 23, 24, 25, 29};
     for (size_t i = 0; i < sizeof(owned) / sizeof(owned[0]); i++) {
-        CHECK(config_pin_owner(owned[i]) != NULL);
+        CHECK(pins_reserved(owned[i]) != NULL);
         CHECK(!config_sd_card_detect_ok(owned[i] + 1));
     }
-    CHECK(config_pin_owner(15) == NULL && config_sd_card_detect_ok(16));
-    CHECK(config_pin_owner(2) == NULL && config_sd_card_detect_ok(3));
+    CHECK(pins_reserved(15) == NULL && config_sd_card_detect_ok(16));
+    CHECK(pins_reserved(2) == NULL && config_sd_card_detect_ok(3));
     CHECK(config_sd_card_detect_ok(0));
 }
 

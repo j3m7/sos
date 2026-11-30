@@ -309,6 +309,7 @@ set(SOS_SOURCES
     src/core/consoleonly.c
     src/core/consoleonly_board.c
     src/shell/shell.c
+    src/core/pins.c
     src/shell/keys.c
     src/shell/lineedit.c
     src/shell/shell_core.c

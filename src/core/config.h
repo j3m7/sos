@@ -270,14 +270,9 @@ bool config_newer_present(const config_store_t *store, config_slot_info_t *out);
 // settings_init(): those saves are needed, in place or not.)
 bool config_needs_upgrade(const config_store_t *store);
 
-// What uses a GPIO on every SOS board, or NULL if none does: "UART0 (console)" for GP0/GP1,
-// "I2C0 (RTC)" for GP4/GP5, "SPI0 (SD card)" for GP16-GP19, "CYW43 (Wi-Fi)" for GP23-GP25 and
-// GP29. A setting that names a pin (sd_card_detect; Lua's GPIO access, #40) may not name these.
-// One table, for whichever setting names a pin next (#442).
-const char *config_pin_owner(unsigned gpio);
-
 // Is sd_card_detect's stored value usable: 0 (not wired), or a GPIO plus one that exists and
-// that nothing above owns? Out of it: invalid at save, repaired to 0 at load.
+// that isn't one of SOS's fixed pins (core/pins.h: pins_reserved())? Out of it: invalid at save,
+// repaired to 0 at load.
 bool config_sd_card_detect_ok(unsigned stored);
 
 // Defaults: hostname "sos", no Wi-Fi, no keys.

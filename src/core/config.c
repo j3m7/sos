@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "core/config_priv.h"
+#include "core/pins.h"
 
 // --- format 3 (docs/design/config-format.md §3) -------------------------------------------------
 //
@@ -107,23 +108,9 @@ static bool terminated(const char *s, size_t size) {
     return memchr(s, '\0', size) != NULL;
 }
 
-const char *config_pin_owner(unsigned gpio) {
-    static const struct { uint8_t first, last; const char *owner; } pins[] = {
-        {0, 1, "UART0 (console)"},
-        {4, 5, "I2C0 (RTC)"},
-        {16, 19, "SPI0 (SD card)"},
-        {23, 25, "CYW43 (Wi-Fi)"},
-        {29, 29, "CYW43 (Wi-Fi)"},
-    };
-    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++)
-        if (gpio >= pins[i].first && gpio <= pins[i].last)
-            return pins[i].owner;
-    return NULL;
-}
-
 bool config_sd_card_detect_ok(unsigned stored) {
     return stored == 0 ||
-           (stored <= CONFIG_SD_CARD_DETECT_MAX && !config_pin_owner(stored - 1));
+           (stored <= CONFIG_SD_CARD_DETECT_MAX && !pins_reserved(stored - 1));
 }
 
 // Is a configuration within bounds? (config_priv.h)
