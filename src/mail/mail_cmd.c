@@ -1524,7 +1524,7 @@ static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
 static void usage(shell_t *sh) {
     shell_eprintf(sh, "usage: mail accounts | mail add <name> | mail check <name> | "
                       "mail folders <name> | mail sync <name> [<folder>] |\n"
-                      "       mail list <name> [<folder>] | mail read <name> <n> [<folder>] |\n"
+                      "       mail list <name> [<folder>] | mail read [-r] <name> <n> [<folder>] |\n"
                       "       mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>] |\n"
                       "       mail delete <name> <n> [<folder>] |\n"
                       "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name> |\n"
@@ -1549,8 +1549,10 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_sync_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
     else if (!strcmp(sub, "list") && (argc == 3 || argc == 4))
         mail_list_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
+    else if (!strcmp(sub, "read") && argc >= 5 && argc <= 6 && !strcmp(argv[2], "-r"))
+        mail_read_cmd(sh, argv[3], argv[4], argc == 6 ? argv[5] : NULL, true);
     else if (!strcmp(sub, "read") && (argc == 4 || argc == 5))
-        mail_read_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL);
+        mail_read_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL, false);
     else if (!strcmp(sub, "flag") && (argc == 5 || argc == 6))
         mail_flag_cmd(sh, argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
     else if (!strcmp(sub, "delete") && (argc == 4 || argc == 5))

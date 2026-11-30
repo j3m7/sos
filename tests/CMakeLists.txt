@@ -835,6 +835,16 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
     # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
     # (docs/design/fs-layout.md §4), on FAT32 and exFAT images.
+    # src/mail/mime_view.c: the render job, over FatFs on a card in RAM, with the MIME fixtures.
+    add_executable(test_mime_view test_mime_view.c fsck_disk.c ${SOS_ROOT}/src/mail/mime_view.c
+        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+        ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_mime_view PRIVATE ${SOS_ROOT}/src)
+    target_compile_definitions(test_mime_view PRIVATE SOS_HAVE_PAGER=1
+        MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
+    target_link_libraries(test_mime_view PRIVATE fatfs_host)
+    add_test(NAME mime_view COMMAND test_mime_view)
     add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
