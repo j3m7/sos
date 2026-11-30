@@ -1193,7 +1193,15 @@ def mime_message():
     write("mime_message", "raw-no-close", bytes([0xff, 1]) + raw[:raw.index(b"--b--")])
 
 
+def mime_roundtrip():
+    # fuzz_mime_roundtrip's input: [col % 59][piece seed][text...]: 4b's encoders, then 3a's
+    # decoders, must give the text back.
+    write("mime_roundtrip", "mixed", bytes([9, 3]) +
+          "caf\u00e9 \u20ac line\nsecond = line  \nthird".encode())
+    write("mime_roundtrip", "name", bytes([0, 1]) + "J\u00fcrgen M\u00fcller".encode())
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
           tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
-          mail_sync, mail_push, mail_pick, mime_message):
+          mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip):
     f()

@@ -145,6 +145,19 @@ target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_session COMMAND test_mail_session)
 # src/mail/smtp_reply.c and smtp.c: SMTP replies, and a submission session against a small
 # server (smtp_fake_server.c) (docs/design/email-send.md §5).
+# src/mail/mime_enc.c: base64, quoted-printable and RFC 2047 encoders (email-send.md §4).
+add_executable(test_mime_enc test_mime_enc.c ${SOS_ROOT}/src/mail/mime_enc.c)
+target_include_directories(test_mime_enc PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mime_enc COMMAND test_mime_enc)
+# src/mail/draft.c: drafts as mail send reads them (docs/design/email-send.md §3).
+add_executable(test_mail_draft test_mail_draft.c ${SOS_ROOT}/src/mail/draft.c)
+target_include_directories(test_mail_draft PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_draft COMMAND test_mail_draft)
+# src/mail/message.c: the message mail send builds from a draft (email-send.md §4).
+add_executable(test_mail_message test_mail_message.c ${SOS_ROOT}/src/mail/message.c
+    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_mail_message PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_message COMMAND test_mail_message)
 add_executable(test_smtp_reply test_smtp_reply.c ${SOS_ROOT}/src/mail/smtp_reply.c)
 target_include_directories(test_smtp_reply PRIVATE ${SOS_ROOT}/src)
 add_test(NAME smtp_reply COMMAND test_smtp_reply)
@@ -1006,6 +1019,13 @@ if (TARGET fatfs_host)
         ${SOS_ROOT}/src/core/heaptag.c)
     sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
 endif()
+sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
+# 4b's encoders read back by 3a's decoders: encode then decode is the input.
+sos_fuzz(mime_roundtrip ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/mime_hdr.c
+    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+    ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(mail_draft ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
+    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(smtp_reply ${SOS_ROOT}/src/mail/smtp_reply.c)
 sos_fuzz(smtp_session ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
     ${SOS_ROOT}/src/mail/mime_enc.c)
