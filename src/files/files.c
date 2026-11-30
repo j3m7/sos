@@ -32,18 +32,40 @@
 #define TAB_DIR_MAX  256        // directory entries Tab reads at most (it blocks the main loop)
 #define SYNC_US      1000000    // a file being written is synced at most this often (files.h)
 
-static int holders;             // jobs and SFTP handles with open files or directories
+// Jobs and SFTP handles with open files or directories, on the card of `holders_card`.
+static int holders;
+static files_card_t holders_card;
+
+files_card_t files_card(void) {
+    return sdcard_generation();
+}
+
+bool files_card_changed(files_card_t card) {
+    return !sdcard_mounted() || sdcard_generation() != card;
+}
+
+// Holds taken on an older card stop counting once another mount happened (files.h).
+static void holders_follow_card(void) {
+    if (holders_card != sdcard_generation()) {
+        holders_card = sdcard_generation();
+        holders = 0;
+    }
+}
 
 bool files_busy(void) {
+    holders_follow_card();
     return holders > 0;
 }
 
-void files_hold(void) {
+files_hold_t files_hold(void) {
+    holders_follow_card();
     holders++;
+    return holders_card;
 }
 
-void files_release(void) {
-    if (holders > 0)
+void files_release(files_hold_t hold) {
+    holders_follow_card();
+    if (hold == holders_card && holders > 0)
         holders--;
 }
 
@@ -128,14 +150,15 @@ static bool path_args(shell_t *sh, int argc, char **argv, int min, int max, cons
     return ok;
 }
 
-static void job_start(shell_t *sh, shell_job_fn step, void *arg) {
-    files_hold();
+// The jobs here keep their files hold in `*hold` (a field of theirs).
+static void job_start(shell_t *sh, shell_job_fn step, void *arg, files_hold_t *hold) {
+    *hold = files_hold();
     shell_run_job(sh, step, arg);
 }
 
-static bool job_done(void *arg) {
+static bool job_done(void *arg, files_hold_t hold) {
+    files_release(hold);
     heap_release(HEAP_FILES, arg);
-    files_release();
     return false;
 }
 
@@ -244,6 +267,7 @@ typedef struct {
     DIR dir;
     unsigned files, dirs;
     uint64_t bytes;
+    files_hold_t hold;          // the files hold (files.h), given back at the end
 } ls_job_t;
 
 static bool ls_step(shell_t *sh, void *arg, bool cancel) {
@@ -285,7 +309,7 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
     if (!finished)
         return true;
     f_closedir(&j->dir);
-    return job_done(j);
+    return job_done(j, j->hold);
 }
 
 static void cmd_ls(shell_t *sh, const char *arg) {
@@ -315,7 +339,7 @@ static void cmd_ls(shell_t *sh, const char *arg) {
         heap_release(HEAP_FILES, j);
         return;
     }
-    job_start(sh, ls_step, j);
+    job_start(sh, ls_step, j, &j->hold);
 }
 
 // --- cd / pwd / mkdir / rm / mv / echo ---------------------------------------------------------
@@ -395,9 +419,10 @@ struct pipe_file {
     FIL f;
     uint64_t synced_at;         // opened or last synced (files_sync_if_due())
     bool dirty;                 // written since then
+    files_hold_t hold;          // the files hold (files.h), given back at the close
 };
 
-bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size) {
+bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uint32_t *card) {
     char abs[PATH_LEN];
     if (!resolve(sh, name, abs) || !may_write(sh, "tee", abs))
         return false;
@@ -405,13 +430,20 @@ bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size) {
         shell_eprintf(sh, "path too long\n");
         return false;
     }
+    if (!sdcard_mounted() && !sdcard_mount(sh))
+        return false;                   // (sdcard_mount() said why)
     strcpy(path, abs);
+    *card = files_card();
     return true;
 }
 
-// `path` was resolved and checked by pipe_file_check(); a card that has gone since fails in
-// f_open(), and the text says so.
-pipe_file_t *pipe_file_open(const char *path, bool append, const char **why) {
+// `path` was resolved and checked by pipe_file_check(), on `card`: a card that has gone since
+// fails in f_open(), and one put back in its place is refused here (#446).
+pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const char **why) {
+    if (files_card_changed(card)) {
+        *why = FILES_CARD_CHANGED;
+        return NULL;
+    }
     pipe_file_t *pf = heap_zalloc(HEAP_FILES, sizeof(*pf));
     if (!pf) {
         *why = "out of memory";
@@ -424,7 +456,7 @@ pipe_file_t *pipe_file_open(const char *path, bool append, const char **why) {
         return NULL;
     }
     pf->synced_at = time_us_64();
-    files_hold();
+    pf->hold = files_hold();
     return pf;
 }
 
@@ -453,8 +485,8 @@ const char *pipe_file_tick(pipe_file_t *pf) {
 
 const char *pipe_file_close(pipe_file_t *pf) {
     FRESULT fr = f_close(&pf->f);
+    files_release(pf->hold);
     heap_release(HEAP_FILES, pf);
-    files_release();
     return fr == FR_OK ? NULL : files_error(fr);
 }
 
@@ -463,6 +495,7 @@ const char *pipe_file_close(pipe_file_t *pf) {
 typedef struct {
     FIL f;
     char buf[512];
+    files_hold_t hold;          // the files hold (files.h), given back at the end
 } cat_job_t;
 
 static bool cat_step(shell_t *sh, void *arg, bool cancel) {
@@ -488,7 +521,7 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
     if (!finished)
         return true;
     f_close(&j->f);
-    return job_done(j);
+    return job_done(j, j->hold);
 }
 
 void files_cat(shell_t *sh, const char *who, const char *arg) {
@@ -510,7 +543,7 @@ void files_cat(shell_t *sh, const char *who, const char *arg) {
         heap_release(HEAP_FILES, j);
         return;
     }
-    job_start(sh, cat_step, j);
+    job_start(sh, cat_step, j, &j->hold);
 }
 
 // --- cp ----------------------------------------------------------------------------------------
@@ -521,6 +554,7 @@ typedef struct {
     uint64_t done, size, t0;
     uint64_t synced_at;             // opened or last synced (files_sync_if_due())
     uint8_t buf[COPY_CHUNK];
+    files_hold_t hold;          // the files hold (files.h), given back at the end
 } cp_job_t;
 
 static bool cp_step(shell_t *sh, void *arg, bool cancel) {
@@ -529,7 +563,10 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
     bool finished = false;
     uint64_t done0 = j->done;
     uint64_t t0 = time_us_64();
-    while (!cancel && time_us_64() - t0 < STEP_US) {
+    // A card pulled and put back since the start (#446): the files are gone with the old mount,
+    // and the destination's name is another card's: stop, deleting nothing.
+    bool gone = files_card_changed(j->hold);
+    while (!cancel && !gone && time_us_64() - t0 < STEP_US) {
         UINT br, bw;
         fr = f_read(&j->src, j->buf, sizeof(j->buf), &br);
         if (fr != FR_OK)
@@ -545,16 +582,20 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
             break;
         j->done += br;
     }
-    if (!cancel && !finished && fr == FR_OK && j->done != done0)   // wrote, more to come
+    if (!cancel && !gone && !finished && fr == FR_OK && j->done != done0)   // more to come
         fr = files_sync_if_due(&j->dst, &j->synced_at);
-    if (!cancel && !finished && fr == FR_OK)
+    if (!cancel && !gone && !finished && fr == FR_OK)
         return true;
 
     f_close(&j->src);
     FRESULT cr = f_close(&j->dst);
     if (fr == FR_OK)
         fr = cr;
-    if (cancel || fr != FR_OK) {
+    if (gone) {
+        shell_eprintf(sh, "cp: stopped after %llu of %llu bytes: " FILES_CARD_CHANGED "\n",
+                     (unsigned long long)j->done, (unsigned long long)j->size);
+        shell_job_failed(sh);
+    } else if (cancel || fr != FR_OK) {
         f_unlink(j->dst_path);                      // don't leave a partial copy
         if (!cancel)
             shell_eprintf(sh, "cp: %s\n", files_error(fr));
@@ -567,7 +608,7 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
                      (unsigned long long)(us / 1000),
                      (unsigned long long)(us ? j->done * 1000000 / 1024 / us : 0));
     }
-    return job_done(j);
+    return job_done(j, j->hold);
 }
 
 static void cmd_cp(shell_t *sh, int argc, char **argv) {
@@ -607,7 +648,7 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     j->size = f_size(&j->src);
     j->t0 = time_us_64();
     j->synced_at = j->t0;
-    job_start(sh, cp_step, j);
+    job_start(sh, cp_step, j, &j->hold);
     return;
 fail:
     heap_release(HEAP_FILES, j);

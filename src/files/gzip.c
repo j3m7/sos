@@ -70,6 +70,7 @@ typedef struct {
     uint64_t t0, synced_at;
     uint8_t in_buf[GZ_BUF];
     uint8_t out_buf[GZ_BUF];
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } gzjob_t;
 
 // --- one file ------------------------------------------------------------------------------------
@@ -81,8 +82,8 @@ static FRESULT close_file(gzjob_t *j, bool keep_output) {
     FRESULT fr = FR_OK;
     if (!j->to_out) {
         fr = f_close(&j->out);
-        if (!keep_output || fr != FR_OK)
-            f_unlink(j->part_path);
+        if ((!keep_output || fr != FR_OK) && !files_card_changed(j->hold))
+            f_unlink(j->part_path);         // (else the name is on another card now, #446)
     }
     if (j->gzip)
         gzw_end(&j->gzw);
@@ -351,7 +352,7 @@ static bool advance(shell_t *sh, gzjob_t *j) {
 
 static bool job_end(shell_t *sh, gzjob_t *j) {
     bigjob_end(sh);
-    files_release();
+    files_release(j->hold);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
     return false;
@@ -366,6 +367,15 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
                 shell_eprintf(sh, "%s: stopped; %s removed\n", j->cmd,
                              path_basename(j->part_path));
         }
+        return job_end(sh, j);
+    }
+    // A card pulled and put back since the start: the .part, the output and the input to delete
+    // are names on another card (#446). A pipe in and out never touches the card.
+    if (!(j->from_pipe && j->to_out) && files_card_changed(j->hold)) {
+        if (j->open)
+            close_file(j, false);           // nothing deleted: see close_file()
+        shell_eprintf(sh, "%s: stopped: " FILES_CARD_CHANGED "\n", j->cmd);
+        shell_job_failed(sh);
         return job_end(sh, j);
     }
     uint64_t t0 = time_us_64();
@@ -447,7 +457,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     j->force = force;
     j->names = names;
     j->n = from_pipe ? 1 : n;
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, gz_step, j);
 }
 

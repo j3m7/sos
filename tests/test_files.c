@@ -131,7 +131,12 @@ FRESULT f_close(FIL *fp) {
     return FR_OK;
 }
 
+static uint32_t card_gen = 1;       // sdcard_generation() below
+static int reads, swap_at_read;     // the card is pulled and put back after that many reads
+
 FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
+    if (swap_at_read && ++reads == swap_at_read)
+        card_gen++;
     size_t left = card[fp->slot].len - fp->pos;
     if (read_max && btr > read_max)
         btr = read_max;
@@ -238,6 +243,11 @@ bool sdcard_mount(shell_t *sh) {
 
 bool sdcard_mounted(void) {
     return true;
+}
+
+// The mounted card (#446): a test bumps it to act out a card pulled and put back mid-job.
+uint32_t sdcard_generation(void) {
+    return card_gen;
 }
 
 // --- a shell: its output, and jobs run to the end at once ---------------------------------------
@@ -378,6 +388,8 @@ static void setup(void) {
     rename_calls = rename_fail = 0;
     unlink_fail = false;
     tick = 1000;
+    card_gen = 1;
+    reads = swap_at_read = 0;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -698,6 +710,51 @@ TEST(cp_fails_when_the_sync_fails) {
     CHECK(card_find("/copy") < 0);
 }
 
+// --- a card pulled and put back mid-job (#446) -----------------------------------------------------
+
+TEST(cp_stops_when_the_card_changes_and_deletes_nothing) {
+    setup();
+    char data[201];
+    fill(data, 200);
+    card_add("/big", false, data);
+    read_max = 1;
+    tick = 5000;                    // 3 bytes a step
+    swap_at_read = 20;              // pulled and put back during the 7th step
+    run("cp big copy");
+    CHECK(strstr(out, "cp: stopped after ") != NULL);
+    CHECK(strstr(out, " of 200 bytes: the card changed\n") != NULL);
+    CHECK(strstr(out, "partial copy removed") == NULL);
+    CHECK(card_find("/copy") >= 0); // the name is the new card's: left alone
+}
+
+TEST(holds_from_an_older_card_no_longer_count) {
+    setup();
+    files_hold_t old = files_hold();
+    CHECK(files_busy());
+    CHECK(old == files_card());
+    card_gen++;                     // pulled, and a card mounted again
+    CHECK(!files_busy());           // the old card's holder doesn't keep sd format refusing
+    files_hold_t now_hold = files_hold();
+    CHECK(files_busy());
+    files_release(old);             // late: doesn't release the new card's holder
+    CHECK(files_busy());
+    files_release(now_hold);
+    CHECK(!files_busy());
+    CHECK(files_card_changed(old));
+    CHECK(!files_card_changed(now_hold));
+}
+
+TEST(tee_after_the_card_changed_opens_nothing) {
+    setup();
+    CHECK(open_stages("| tee /log"));
+    card_gen++;                     // between the line's parse and its first output
+    pipe_write(&sh.pipe, "a\n", 2);
+    CHECK(sh.pipe.done);
+    pipe_end(&sh.pipe);
+    CHECK(strstr(out, "tee: /log: the card changed\n") != NULL);
+    CHECK(card_find("/log") < 0);   // nothing made on the new card
+}
+
 TEST(echo_and_pwd_still_get_the_joined_text) {
     setup();
     run("echo a   'b  c'");
@@ -892,6 +949,9 @@ TEST_MAIN(
     RUN(a_typed_redirect_writes_the_file_and_dates_it);
     RUN(cp_syncs_a_long_copy_once_a_second);
     RUN(cp_fails_when_the_sync_fails);
+    RUN(cp_stops_when_the_card_changes_and_deletes_nothing);
+    RUN(holds_from_an_older_card_no_longer_count);
+    RUN(tee_after_the_card_changed_opens_nothing);
     RUN(echo_and_pwd_still_get_the_joined_text);
     RUN(install_puts_the_part_in_place);
     RUN(install_refuses_without_replace_or_onto_a_directory);

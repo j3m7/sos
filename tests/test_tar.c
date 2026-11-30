@@ -301,7 +301,14 @@ FRESULT f_closedir(DIR *dp) {
     return FR_INVALID_OBJECT;
 }
 
+// swap_after: the card is pulled and one put back after that many steps (#446); deletes after it
+// are counted in unlinks_after_swap (there must be none: the names are the new card's).
+static int steps;
+static int swap_after, unlinks_after_swap;
+
 FRESULT f_unlink(const char *path) {
+    if (swap_after && steps > swap_after)
+        unlinks_after_swap++;
     int i = card_find(path);
     if (i < 0)
         return FR_NO_FILE;
@@ -353,6 +360,12 @@ bool sdcard_mounted(void) {
     return true;
 }
 
+// The mounted card (#446): a test bumps it to act out a card pulled and put back mid-job.
+static uint32_t card_gen = 1;
+uint32_t sdcard_generation(void) {
+    return card_gen;
+}
+
 bool sdcard_exfat(void) {
     return exfat;
 }
@@ -369,7 +382,6 @@ static char *out;
 static size_t out_len, out_cap;
 static int write_space;         // what shell_write_space() says
 static int cancel_after;        // shell_run_job cancels the job after this many steps (0: never)
-static int steps;
 static bool paced;              // shell_write must fit write_space (tf's lines)
 
 void shell_write(shell_t *s, const char *buf, size_t len) {
@@ -474,6 +486,7 @@ int shell_write_space(shell_t *sh) {
     return write_space;
 }
 
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
     while (true) {
@@ -481,6 +494,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             CHECK(!step(sh, arg, true));
             return;
         }
+        if (swap_after && steps == swap_after)
+            card_gen++;
         steps++;
         if (!step(sh, arg, false))
             return;
@@ -517,6 +532,8 @@ static void setup(void) {
     write_space = 4096;
     paced = false;
     cancel_after = 0;
+    swap_after = unlinks_after_swap = 0;
+    card_gen = 1;
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
@@ -623,6 +640,32 @@ TEST(xf_each_format) {
         CHECK(steps > 1);
         check_released();
     }
+}
+
+// A card pulled and one put back mid-extraction, at each step in turn (#446): the job stops and
+// says so, and deletes nothing (the .part's name is the new card's), whether a .part was open.
+TEST(xf_stops_when_the_card_changes_and_deletes_nothing) {
+    setup();
+    tick = 5000;                            // little work a step: many steps
+    card_put("/a.tar", "tar/ustar.tar");
+    card_add("/out", true, "", 0);
+    run("tar xf /a.tar -C /out");
+    int all = steps;
+    CHECK(all > 3);
+    bool part_seen = false;
+    for (int k = 1; k < all; k++) {
+        setup();
+        tick = 5000;                        // little work a step: many steps
+        card_put("/a.tar", "tar/ustar.tar");
+        card_add("/out", true, "", 0);
+        swap_after = k;
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("stopped: the card changed\n");
+        CHECK_EQ(unlinks_after_swap, 0);
+        part_seen |= card_has_part();
+        check_released();
+    }
+    CHECK(part_seen);                       // some swap caught a file half written
 }
 
 TEST(xf_v7_b256_signed_global) {
@@ -1036,6 +1079,28 @@ TEST(cf_round_trip) {
     CHECK_HAS("6 files, 16 directories, 0 skipped\n");
     CHECK(same_tree("/t", "/out/t"));
     check_released();
+}
+
+TEST(cf_stops_when_the_card_changes_and_deletes_nothing) {
+    setup();
+    tick = 5000;                            // little work a step: many steps
+    static tt_entry_t e[32];
+    c_tree(e);
+    run("tar cf a.tar t");
+    int all = steps;
+    CHECK(all > 2);
+    for (int k = 1; k < all; k++) {
+        setup();
+        tick = 5000;                        // little work a step: many steps
+        c_tree(e);
+        swap_after = k;
+        run("tar cf a.tar t");
+        CHECK_HAS("stopped: the card changed; a.tar not made\n");
+        CHECK_EQ(unlinks_after_swap, 0);
+        CHECK(card_has_part());             // left on the old card's name: not deleted
+        CHECK(card_find("/a.tar") < 0);
+        check_released();
+    }
 }
 
 TEST(czf_round_trip) {
@@ -1475,6 +1540,7 @@ TEST_MAIN(
     RUN(x_from_a_failed_pipe_leaves_no_part);
     RUN(x_from_a_pipe_usage_and_memory);
     RUN(xf_each_format);
+    RUN(xf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(xf_v7_b256_signed_global);
     RUN(tf_lists_and_says_what_xf_would_skip);
     RUN(tf_is_paced_by_the_terminal);
@@ -1485,6 +1551,7 @@ TEST_MAIN(
     RUN(fat32_size_limit);
     RUN(usage_dirs_memory_one_at_a_time);
     RUN(cf_round_trip);
+    RUN(cf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(czf_round_trip);
     RUN(cf_names_as_given);
     RUN(cf_skips);

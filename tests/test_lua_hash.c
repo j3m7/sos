@@ -68,11 +68,13 @@ FRESULT f_stat(const char *path, FILINFO *fno) {
     return strcmp(path, file_path) ? FR_NO_FILE : FR_OK;
 }
 
-void files_hold(void) {
+files_hold_t files_hold(void) {
     holders++;
+    return 7;                           // a token: given back unchanged
 }
 
-void files_release(void) {
+void files_release(files_hold_t hold) {
+    CHECK_EQ(hold, 7);
     holders--;
 }
 

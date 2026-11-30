@@ -28,6 +28,7 @@ typedef struct {
 
 static ctx_t *ctx;                      // the hash running, if any (from the heap: none at rest)
 static FIL *file;                       // sos.hashfile's file, while it's being read (heap)
+static files_hold_t file_hold;
 
 static void close_file(void) {
     if (!file)
@@ -35,7 +36,7 @@ static void close_file(void) {
     f_close(file);
     heap_release(HEAP_LUA, file);
     file = NULL;
-    files_release();
+    files_release(file_hold);
 }
 
 static const enum wc_HashType types[LUA_HASH_ALGS] = {
@@ -124,7 +125,7 @@ static const char *open_file(const char *path) {
             return "is a directory";            // FatFs says FR_NO_FILE for one
         return files_error(fr);
     }
-    files_hold();
+    file_hold = files_hold();
     return NULL;
 }
 

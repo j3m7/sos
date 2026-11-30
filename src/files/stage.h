@@ -27,6 +27,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "ff.h"
 
@@ -39,6 +40,7 @@ typedef struct {
     char tmp[24];                       // the staging directory
     char name[12];                      // <n>
     char target[STAGE_PATH_MAX];
+    uint32_t card;                      // sdcard_generation() at stage_open() (#446)
 } stage_t;
 
 // The staging directory for `target` (absolute, resolved), or NULL if it isn't in a staged tree.
@@ -54,6 +56,11 @@ FRESULT stage_open(stage_t *s, const char *target);
 // staged file is removed.
 FRESULT stage_close(stage_t *s);
 void stage_new_path(const stage_t *s, char *out, size_t cap);
+
+// A stage opened on a card that has since been pulled and mounted again (#446) touches no path
+// afterwards: stage_close() and stage_commit() return FR_INVALID_OBJECT and stage_abort() deletes
+// nothing, since the staging directory's names are another card's now (whatever was staged on the
+// old card is the sweep's when it comes back).
 
 // The rest: close .new (step 1's end) unless stage_close() did, then steps 2-5. The target's directory must exist. FR_OK
 // once the new file is in place (a failure to delete .old or .dst afterwards is left for the

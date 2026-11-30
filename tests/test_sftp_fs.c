@@ -135,6 +135,8 @@ FRESULT f_rename(const char *path_old, const char *path_new) {
 const char *FRESULT_str(FRESULT i) { (void)i; return "error"; }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
+static uint32_t card_gen = 1;               // bumped: a card pulled and one put back (#446)
+uint32_t sdcard_generation(void) { return card_gen; }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 int shell_write_space(shell_t *sh) { (void)sh; return 1024; }
@@ -175,6 +177,23 @@ TEST(an_upload_is_synced_once_a_second_has_passed_and_not_before) {
     CHECK_EQ(nsyncs, 1);                    // close writes the entry itself (f_close())
     CHECK_EQ(card[card_find("/up")].len, 6);
     CHECK(files_busy() == false);
+}
+
+// An idle handle on a card since pulled and put back no longer holds the files layer (#446): `sd
+// format`, `sd check` and `sd unmount` work; its late close doesn't release a newer holder.
+TEST(a_handle_from_an_older_card_no_longer_holds) {
+    setup();
+    int fd = sftp_fs_open("/up", FA_WRITE | FA_CREATE_ALWAYS);
+    CHECK(fd >= 0);
+    CHECK(files_busy());
+    card_gen++;
+    CHECK(!files_busy());
+    int fd2 = sftp_fs_open("/up2", FA_WRITE | FA_CREATE_ALWAYS);
+    CHECK(fd2 >= 0);
+    sftp_fs_close(fd);                      // the old card's handle, closed late
+    CHECK(files_busy());                    // the new one still holds
+    CHECK_EQ(sftp_fs_close(fd2), 0);
+    CHECK(!files_busy());
 }
 
 TEST(writes_within_a_second_cause_no_sync) {
@@ -293,6 +312,7 @@ TEST(bad_handles_are_refused) {
 
 TEST_MAIN(
     RUN(an_upload_is_synced_once_a_second_has_passed_and_not_before);
+    RUN(a_handle_from_an_older_card_no_longer_holds);
     RUN(writes_within_a_second_cause_no_sync);
     RUN(each_handle_keeps_its_own_clock);
     RUN(a_handle_reused_after_close_starts_its_clock_at_the_open);

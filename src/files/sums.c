@@ -77,6 +77,7 @@ typedef struct {
     sums_line_t entry;
     unsigned ok, failed, missing, unreadable, unsafe, bad;
     unsigned ignored;           // missing, with --ignore-missing
+    files_hold_t hold;          // the files hold (files.h), given back at the end
     _Alignas(4) uint8_t buf[CHUNK];     // the block takes aligned data a word at a time
     char names[];
 } sums_job_t;
@@ -242,8 +243,8 @@ static bool job_end(sums_job_t *j) {
     if (j->check)
         if (!j->list_pipe)
             f_close(&j->list);
+    files_release(j->hold);
     heap_release(HEAP_FILES, j);
-    files_release();
     return false;
 }
 
@@ -524,7 +525,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         }
         j->from_pipe = true;
         j->name = "-";
-        files_hold();
+        j->hold = files_hold();
         shell_run_job(sh, sums_step, j);
         return;
     }
@@ -586,7 +587,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
             slash++;                    // in the root: keep "/"
         *slash = '\0';
     }
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, sums_step, j);
 }
 

@@ -13,6 +13,7 @@
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "files/path.h"
+#include "files/sdcard.h"
 
 // The sweep's work per directory and mount is bounded, so a directory full of leftovers (/var/tmp
 // is writable from SSH) can't hold a mount near the watchdog; the rest waits for the next mount.
@@ -70,8 +71,14 @@ static bool exists(const char *path) {
     return f_stat(path, &fi) == FR_OK;
 }
 
+// The card changed since stage_open(): unmounted, or mounted again (#446).
+static bool card_changed(const stage_t *s) {
+    return !sdcard_mounted() || sdcard_generation() != s->card;
+}
+
 FRESULT stage_open(stage_t *s, const char *target) {
     memset(s, 0, sizeof(*s));
+    s->card = sdcard_generation();
     const char *tmp = stage_dir_for(target);
     if (!tmp || strlen(target) >= sizeof(s->target))
         return FR_INVALID_NAME;
@@ -109,6 +116,8 @@ FRESULT stage_close(stage_t *s) {
         return FR_OK;
     FRESULT fr = s->open ? f_close(&s->f) : FR_INVALID_OBJECT;
     s->open = false;
+    if (card_changed(s))
+        return FR_INVALID_OBJECT;           // .new's name is another card's now: left alone
     if (fr != FR_OK) {
         char p[48];
         set_path(p, sizeof(p), s->tmp, s->name, ".new");
@@ -124,6 +133,8 @@ void stage_abort(stage_t *s) {
     if (s->open)
         f_close(&s->f);
     s->open = s->closed = false;
+    if (card_changed(s))
+        return;                             // .new's name is another card's now: left alone
     set_path(p, sizeof(p), s->tmp, s->name, ".new");
     f_unlink(p);
 }
@@ -133,6 +144,8 @@ FRESULT stage_commit(stage_t *s) {
     set_path(pnew, sizeof(pnew), s->tmp, s->name, ".new");
     set_path(pdst, sizeof(pdst), s->tmp, s->name, ".dst");
     set_path(pold, sizeof(pold), s->tmp, s->name, ".old");
+    if (card_changed(s))
+        return FR_INVALID_OBJECT;           // no step on another card's names
     FRESULT fr = stage_close(s);                                      // 1: .new complete
     if (fr != FR_OK)
         return fr;

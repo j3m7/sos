@@ -23,10 +23,29 @@ void files_help(shell_t *sh);
 // directory); messages start with `who` (the calling command's name).
 void files_cat(shell_t *sh, const char *who, const char *arg);
 
+// The card a job works on (#446). After a card is pulled and one is put back (another, or the
+// same again), a path names a file on the card mounted then: work that carries a path from one
+// main-loop pass to the next (a .part deleted at the end, a file opened late, a directory opened
+// again, a save) must not act on it. A job takes files_card() once it has mounted the card, and
+// asks files_card_changed() before every step that uses a path again; on true it stops and says
+// FILES_CARD_CHANGED. (FatFs itself refuses the old card's open files and directories.) Steps
+// within one pass need no check: the card can't change under a running call.
+typedef uint32_t files_card_t;
+files_card_t files_card(void);                  // the mounted card now (sdcard_generation())
+bool files_card_changed(files_card_t card);     // unmounted, or mounted again, since `card`
+#define FILES_CARD_CHANGED "the card changed"
+
 // A file command or an SFTP transfer holds open files (formatting or unmounting would break it).
+// files_hold() returns the hold, to give back with files_release(). A hold counts only for the card
+// it was taken on: a hold from an older generation (a card since pulled and mounted again) no
+// longer counts, so a holder forgotten on the old card (an idle SFTP handle, the pager) doesn't
+// keep `sd format`, `sd check` or `sd unmount` refusing; its files are gone with that mount.
+// The hold is the card it was taken on (files_card()), so a job that holds the files layer from
+// its start can ask files_card_changed(hold).
+typedef files_card_t files_hold_t;
 bool files_busy(void);
-void files_hold(void);          // one more holder of open files
-void files_release(void);
+files_hold_t files_hold(void);  // one more holder of open files
+void files_release(files_hold_t hold);
 
 // The single place deciding whether a path on the card may be changed: called with the
 // absolute path before every write, create, delete, rename (both names), mkdir and attribute

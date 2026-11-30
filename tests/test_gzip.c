@@ -182,7 +182,14 @@ FRESULT f_stat(const char *path, FILINFO *fno) {
     return FR_OK;
 }
 
+// swap_after: the card is pulled and one put back after that many steps (#446); deletes after it
+// are counted in unlinks_after_swap (there must be none: the names are the new card's).
+static int steps;
+static int swap_after, unlinks_after_swap;
+
 FRESULT f_unlink(const char *path) {
+    if (swap_after && steps > swap_after)
+        unlinks_after_swap++;
     int i = card_find(path);
     if (i < 0)
         return FR_NO_FILE;
@@ -221,6 +228,12 @@ bool sdcard_mounted(void) {
     return true;
 }
 
+// The mounted card (#446): a test bumps it to act out a card pulled and put back mid-job.
+static uint32_t card_gen = 1;
+uint32_t sdcard_generation(void) {
+    return card_gen;
+}
+
 static size_t heap_free_now;    // what heap_free() says
 
 size_t heap_free(void) {
@@ -233,7 +246,6 @@ static char *out;
 static size_t out_len, out_cap;
 static int write_space;         // what shell_write_space() says
 static int cancel_after;        // shell_run_job cancels the job after this many steps (0: never)
-static int steps;
 
 void shell_write(shell_t *s, const char *buf, size_t len) {
     (void)s;
@@ -335,6 +347,7 @@ int shell_write_space(shell_t *sh) {
     return write_space;
 }
 
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
     while (true) {
@@ -342,6 +355,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             CHECK(!step(sh, arg, true));
             return;
         }
+        if (swap_after && steps == swap_after)
+            card_gen++;
         steps++;
         if (!step(sh, arg, false))
             return;
@@ -382,6 +397,8 @@ static void setup(void) {
     heap_free_now = 300 * 1024;
     write_space = 4096;
     cancel_after = 0;
+    swap_after = unlinks_after_swap = 0;
+    card_gen = 1;
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
@@ -419,6 +436,30 @@ TEST(gunzip_replaces_x_gz_with_x) {
     CHECK_HAS("text.txt: 28893 bytes in ");
     CHECK(steps > 1);                       // in steps, not all at once
     check_released();
+}
+
+// A card pulled and one put back mid-gunzip, at each step in turn (#446): stopped, said, nothing
+// deleted (the .part's and the input's names are the new card's) and nothing put in place.
+TEST(gunzip_stops_when_the_card_changes_and_deletes_nothing) {
+    setup();
+    tick = 5000;                            // little work a step: many steps
+    card_put("/text.txt.gz", "text.txt.gz");
+    run("gunzip text.txt.gz");
+    int all = steps;
+    CHECK(all > 2);
+    for (int k = 1; k < all; k++) {
+        setup();
+        tick = 5000;                        // little work a step: many steps
+        card_put("/text.txt.gz", "text.txt.gz");
+        swap_after = k;
+        run("gunzip text.txt.gz");
+        CHECK_HAS("gunzip: stopped: the card changed\n");
+        CHECK_EQ(unlinks_after_swap, 0);
+        CHECK(card_find("/text.txt.gz") >= 0);  // the input stays
+        CHECK(card_find("/text.txt") < 0);
+        CHECK(card_find("/text.txt.part") >= 0);
+        check_released();
+    }
 }
 
 TEST(gunzip_k_keeps_the_input_and_tgz_gives_tar) {
@@ -951,6 +992,7 @@ TEST_MAIN(
     RUN(a_bomb_through_a_pipe_is_paced);
     RUN(ctrl_c_stops_gunzip_of_a_pipe);
     RUN(gunzip_replaces_x_gz_with_x);
+    RUN(gunzip_stops_when_the_card_changes_and_deletes_nothing);
     RUN(gunzip_k_keeps_the_input_and_tgz_gives_tar);
     RUN(gunzip_does_not_replace_without_f);
     RUN(gunzip_goes_on_after_a_bad_file);

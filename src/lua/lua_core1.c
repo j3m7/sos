@@ -363,7 +363,7 @@ static int write_file(lua_State *L, bool append) {
     do {                                        // an empty string still creates/truncates
         size_t n = len - done < LUA_REQ_DATA ? len - done : LUA_REQ_DATA;
         lua_req.type = LR_WRITE;
-        lua_req.offset = (append || done) ? 1 : 0;  // first chunk truncates unless appending
+        lua_req.offset = done ? LR_WRITE_MORE : append ? LR_WRITE_APPEND : LR_WRITE_FIRST;
         lua_req.len = (uint32_t)n;
         memcpy(lua_req.data, s + done, n);
         request();
@@ -399,6 +399,7 @@ static int l_rename(lua_State *L) {
 static void remove_quietly(const char *path) {
     memcpy(lua_req.path, path, strlen(path) + 1);
     lua_req.type = LR_REMOVE;
+    lua_req.offset = LR_REMOVE_CLEANUP;
     request();
 }
 
@@ -439,7 +440,7 @@ static int l_copy(lua_State *L) {
             break;                              // the end (an empty file still gets a write)
         memcpy(lua_req.path, to, strlen(to) + 1);
         lua_req.type = LR_WRITE;
-        lua_req.offset = done ? 1 : 0;
+        lua_req.offset = done ? LR_WRITE_MORE : LR_WRITE_FIRST;
         uint32_t n = lua_req.len;
         request();
         if (lua_req.result < 0) {
@@ -541,6 +542,7 @@ static int l_list(lua_State *L) {
 static int simple(lua_State *L, lua_req_type_t type) {
     set_path(L, 1);
     lua_req.type = type;
+    lua_req.offset = 0;
     request();
     if (lua_req.result < 0)
         return fail(L);
@@ -715,7 +717,7 @@ static void push_stats(lua_State *L, const lua_http_stats_t *s) {
 static bool file_piece(const char *file, bool first) {
     memcpy(lua_req.path, file, strlen(file) + 1);
     lua_req.type = LR_WRITE;
-    lua_req.offset = first ? 0 : 1;
+    lua_req.offset = first ? LR_WRITE_FIRST : LR_WRITE_MORE;
     request();
     return lua_req.result >= 0;
 }
@@ -728,6 +730,7 @@ static int drop_file(lua_State *L, const char *file, bool wrote, const char *why
     if (wrote) {
         memcpy(lua_req.path, file, strlen(file) + 1);
         lua_req.type = LR_REMOVE;
+        lua_req.offset = LR_REMOVE_CLEANUP;
         request();
     }
     lua_pushnil(L);

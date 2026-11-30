@@ -92,9 +92,9 @@ typedef enum {
     LR_LOG,                         // data: message, offset: level (SOS_LOG_ERR ... DEBUG)
     LR_TIME,                        // -> result: seconds since 1970 (0 if the clock isn't set)
     LR_READ,                        // path, offset -> data/len (len 0: end of file)
-    LR_WRITE,                       // path, data/len, append (offset > 0: append)
+    LR_WRITE,                       // path, data/len, offset: LR_WRITE_* (below)
     LR_LIST,                        // path, offset (entries to skip) -> data: entries, count
-    LR_REMOVE,                      // path
+    LR_REMOVE,                      // path, offset: 1 cleaning up after a failed write (below)
     LR_MKDIR,                       // path
     LR_RENAME,                      // path: from, data: to (NUL-terminated), offset 1: replace a
                                     // file already at `to`
@@ -124,6 +124,16 @@ typedef enum {
     LR_STDIN,                       // offset: bytes wanted (1 to LUA_REQ_DATA) -> data/len (len 0:
                                     // the end, or nothing piped in); result < 0: the input failed
 } lua_req_type_t;
+
+// LR_WRITE's offset: one write is a first chunk, then continuations, all on core 1 in a row. The
+// host takes the card a first chunk lands on, and refuses a continuation once it changed: after a
+// card is pulled and one put back, the path names a file on the card mounted then (#446).
+#define LR_WRITE_FIRST   0          // create or truncate
+#define LR_WRITE_MORE    1          // append: the rest of the same write
+#define LR_WRITE_APPEND  2          // append: the first chunk of sos.append-style writes
+// LR_REMOVE's offset 1: the file the last write made, removed after that write failed. Refused
+// once the card changed since the write's first chunk, like a continuation.
+#define LR_REMOVE_CLEANUP 1
 
 typedef struct {
     volatile bool pending;          // core 1 -> core 0: request ready
