@@ -222,6 +222,64 @@ TEST(the_dot_without_an_answer) {
     CHECK_EQ(send_msg(two, 1), SMTP_S_READY);
     CHECK_EQ(smtp_outcome(&s), SMTP_NOT_SENT);
     CHECK(!strcmp(smtp_text(&s), "5.7.1 rejected"));
+    CHECK_EQ(smtp_code(&s), 554);
+    CHECK_EQ(smtp_refused_at(&s), SMTP_S_DOT);
+
+    // A 2xx other than 250 is taken; a reply that's neither yes nor no is "maybe sent".
+    fake_smtp_init(&srv);
+    srv.dot_code = 251;
+    login();
+    source("x\r\n");
+    CHECK_EQ(send_msg(two, 1), SMTP_S_READY);
+    CHECK_EQ(smtp_outcome(&s), SMTP_SENT);
+    fake_smtp_init(&srv);
+    srv.dot_code = 354;
+    login();
+    source("x\r\n");
+    CHECK_EQ(send_msg(two, 1), SMTP_S_FAILED);
+    CHECK_EQ(smtp_outcome(&s), SMTP_MAYBE_SENT);
+}
+
+// Which step refused, with the server's own code (RSET's 250 doesn't replace it).
+TEST(refusals_keep_their_code_and_step) {
+    fake_smtp_init(&srv);
+    srv.refuse_rcpt = 0;
+    login();
+    source("x\r\n");
+    CHECK_EQ(send_msg(two, 2), SMTP_S_READY);
+    CHECK_EQ(smtp_code(&s), 550);
+    CHECK_EQ(smtp_refused_at(&s), SMTP_S_RCPT);
+    CHECK_EQ(smtp_refused(&s), 0);
+
+    fake_smtp_init(&srv);
+    srv.refuse_mail = true;
+    login();
+    source("x\r\n");
+    CHECK_EQ(send_msg(two, 2), SMTP_S_READY);
+    CHECK_EQ(smtp_code(&s), 550);
+    CHECK_EQ(smtp_refused_at(&s), SMTP_S_MAIL);
+
+    fake_smtp_init(&srv);
+    srv.data_code = 451;
+    login();
+    source("x\r\n");
+    CHECK_EQ(send_msg(two, 2), SMTP_S_READY);
+    CHECK_EQ(smtp_outcome(&s), SMTP_NOT_SENT);
+    CHECK_EQ(smtp_code(&s), 451);
+    CHECK_EQ(smtp_refused_at(&s), SMTP_S_DATA);
+    srv.data_code = 354;                                // then a good one: nothing refused
+    source("x\r\n");
+    CHECK_EQ(send_msg(two, 2), SMTP_S_READY);
+    CHECK_EQ(smtp_outcome(&s), SMTP_SENT);
+    CHECK_EQ(smtp_code(&s), 250);
+    CHECK_EQ(smtp_refused_at(&s), SMTP_S_READY);
+
+    // A failed session keeps its own reason when asked to send.
+    smtp_abort(&s);
+    smtp_envelope_t env = {.from = USER, .rcpt = two, .nrcpt = 1, .size = 3};
+    smtp_body_t body = {src_read, src_check, NULL};
+    CHECK(!smtp_send(&s, &env, &body, now));
+    CHECK(!strcmp(smtp_error(&s), "stopped"));
 }
 
 TEST(stopping) {
@@ -388,6 +446,7 @@ TEST_MAIN(
     RUN(a_refused_recipient_sends_nothing);
     RUN(the_source_refuses_at_the_end);
     RUN(the_dot_without_an_answer);
+    RUN(refusals_keep_their_code_and_step);
     RUN(stopping);
     RUN(the_server_speaks_during_the_message);
     RUN(line_ends_and_dots);

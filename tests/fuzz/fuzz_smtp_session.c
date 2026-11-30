@@ -11,7 +11,9 @@
 //     alone on a line; the password itself never;
 //   - once the session ends, the engine's copies (sasl, login_user, sasl2, out) are wiped;
 //   - a message whose source refused never gets its final dot, and is never "sent";
-//   - "sent" only after the final dot went out; the texts kept are printable.
+//   - "sent" only after the final dot went out; the texts kept are printable;
+//   - a dot written and no answer to it taken means "maybe sent", never "not sent";
+//   - a refused recipient means no DATA went out.
 
 #define _GNU_SOURCE
 #include <stdlib.h>
@@ -26,7 +28,7 @@
 #define PLAIN_B64 "AG1lQGV4YW1wbGUuY29tAHNlY3JldCBwdw=="
 #define USER_B64  "bWVAZXhhbXBsZS5jb20="
 #define PW_B64    "c2VjcmV0IHB3"
-#define MESSAGE   "Subject: x\r\n\r\n.dot\r\nbody\r\n"
+static const char message[] = "Subject: x\r\n\r\n.dot\r\nbody\r\n";
 
 static const uint8_t *in;
 static size_t in_len, rchunk, wchunk;
@@ -66,10 +68,10 @@ static int wr(void *ctx, const uint8_t *buf, size_t n) {
 
 static int src_read(void *ctx, uint8_t *buf, size_t cap) {
     (void)ctx;
-    size_t n = sizeof(MESSAGE) - 1 - msg_pos;
+    size_t n = sizeof(message) - 1 - msg_pos;
     if (n > cap)
         n = cap;
-    memcpy(buf, MESSAGE + msg_pos, n);
+    memcpy(buf, &message[msg_pos], n);
     msg_pos += n;
     return (int)n;
 }
@@ -132,7 +134,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (!smtp_start(&s, &io, USER, PW, strlen(PW), "example.com", now))
         abort();
     static const char *const rcpt[] = {"ana@example.com", "bo@example.org"};
-    smtp_envelope_t env = {.from = USER, .rcpt = rcpt, .nrcpt = 2, .size = sizeof(MESSAGE) - 1};
+    smtp_envelope_t env = {.from = USER, .rcpt = rcpt, .nrcpt = 2, .size = sizeof(message) - 1};
     smtp_body_t body = {src_read, src_check, NULL};
     bool sent_one = false, quit = false, sent = false;
     for (size_t i = 0; i < 8 * size + 400; i++) {
@@ -169,6 +171,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if ((mode & 4) && (dot || smtp_outcome(&s) == SMTP_SENT || sent))
         abort();
     if ((sent || smtp_outcome(&s) == SMTP_SENT) && !dot)
+        abort();
+    // The dot reached the transport: "not sent" only if the server refused the message there
+    // (an answer to the dot), never because the session ended without one.
+    if (dot && smtp_outcome(&s) == SMTP_NOT_SENT && smtp_refused_at(&s) != SMTP_S_DOT)
+        abort();
+    if (smtp_refused(&s) >= 0 && strstr(out, "\r\nDATA\r\n"))
         abort();
     return 0;
 }

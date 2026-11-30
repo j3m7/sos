@@ -16,7 +16,8 @@
 // What happened to a message is one of three outcomes (§5.2): not sent (refused, stopped, or the
 // connection lost before the final dot was written), sent (250 after the dot), or maybe sent (the
 // dot was written, then no answer). A recipient the server refuses ends that message: RSET, not
-// sent, nothing goes to the others (no partial delivery). The message's source is asked once more
+// sent, nothing goes to the others (no partial delivery); the session is READY again, and
+// whether to send another message or QUIT is the caller's choice. The message's source is asked once more
 // at its end, before the dot (smtp_body_t.check): that is where the caller checks the bytes it
 // handed over are the bytes the person confirmed (§7); a refusal there closes nothing yet, writes
 // no dot, and the message is not sent.
@@ -117,12 +118,13 @@ typedef struct {
     smtp_body_t body;
     unsigned rcpt_i;
     int refused;                        // the recipient refused (index), -1: none (or MAIL FROM)
+    smtp_state_t refused_at;            // where: SMTP_S_MAIL, _RCPT, _DATA or _DOT (READY: not)
     uint8_t prev;                       // the last source byte (CRLF and dot-stuffing)
     bool line_start;
     size_t dot_at;                      // where the final dot starts in out (SIZE_MAX: not queued)
     bool dot_out;                       // a byte of the final dot has gone to the transport
     smtp_outcome_t outcome;
-    unsigned code;                      // the last reply's code
+    unsigned code;                      // the message's last reply's code (a refusal's, not RSET's)
     char text[SMTP_TEXT_MAX + 1];       // ...and its text
     char error[SMTP_TEXT_MAX + 1 + 96];
 } smtp_t;
@@ -151,6 +153,9 @@ void smtp_abort(smtp_t *s);
 
 smtp_outcome_t smtp_outcome(const smtp_t *s);
 int smtp_refused(const smtp_t *s);
+// The refusal's code (450, 550, 552...) and the step it came at: MAIL, RCPT, DATA or the dot.
+unsigned smtp_code(const smtp_t *s);
+smtp_state_t smtp_refused_at(const smtp_t *s);
 const char *smtp_text(const smtp_t *s);
 const char *smtp_error(const smtp_t *s);
 

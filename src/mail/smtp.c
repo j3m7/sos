@@ -240,6 +240,7 @@ static void start_auth(smtp_t *s) {
 // The message is over without being sent (refused): RSET, then READY.
 static void refused(smtp_t *s) {
     s->outcome = SMTP_NOT_SENT;
+    s->refused_at = s->st;
     if (queue(s, "RSET", NULL, NULL, NULL))
         s->st = SMTP_S_RSET;
 }
@@ -254,11 +255,12 @@ static void next_rcpt(smtp_t *s) {
 }
 
 static void on_reply(smtp_t *s, unsigned code) {
-    s->code = code;
-    if (s->st != SMTP_S_RSET && s->st != SMTP_S_QUIT)   // a refusal's text outlives RSET's 250
+    if (s->st != SMTP_S_RSET && s->st != SMTP_S_QUIT) {
+        s->code = code;                     // a refusal's code and text outlive RSET's 250
         memcpy(s->text, s->r.text, sizeof(s->text));
+    }
     if (code == 421 && s->st != SMTP_S_QUIT) {
-        fail(s, "the server is closing the connection", s->text);
+        fail(s, "the server is closing the connection", s->r.text);
         return;
     }
     if (out_busy(s) && s->st != SMTP_S_BODY) {
@@ -333,9 +335,17 @@ static void on_reply(smtp_t *s, unsigned code) {
         fail(s, "the server stopped the message", s->text);
         break;
     case SMTP_S_DOT:
-        s->outcome = code == 250 ? SMTP_SENT : SMTP_NOT_SENT;
-        s->dot_out = false;
-        s->st = SMTP_S_READY;
+        // 2xx: taken. 4xx/5xx: refused, nothing sent. Anything else answers nothing about
+        // the message: the session fails, and with the dot out that's "maybe sent".
+        if (code / 100 == 2 || code / 100 == 4 || code / 100 == 5) {
+            s->outcome = code / 100 == 2 ? SMTP_SENT : SMTP_NOT_SENT;
+            if (s->outcome == SMTP_NOT_SENT)
+                s->refused_at = SMTP_S_DOT;
+            s->dot_out = false;
+            s->st = SMTP_S_READY;
+        } else {
+            fail(s, "an answer to the message that says neither yes nor no", s->text);
+        }
         break;
     case SMTP_S_RSET:
         if (code / 100 == 2)
@@ -409,6 +419,8 @@ smtp_state_t smtp_step(smtp_t *s, uint32_t now_ms) {
     size_t got = 0;
     while (s->st != SMTP_S_FAILED && s->st != SMTP_S_DONE && got < SMTP_READ_MAX) {
         int r = s->io.read(s->io.ctx, (uint8_t *)buf, sizeof(buf));
+        if (r > (int)sizeof(buf))
+            r = -1;                         // a transport that broke its contract
         if (r < 0) {
             if (s->st == SMTP_S_QUIT)
                 s->st = SMTP_S_DONE;        // closed after QUIT: done
@@ -449,7 +461,8 @@ smtp_state_t smtp_step(smtp_t *s, uint32_t now_ms) {
 
 bool smtp_send(smtp_t *s, const smtp_envelope_t *env, const smtp_body_t *body, uint32_t now_ms) {
     if (s->st != SMTP_S_READY) {
-        snprintf(s->error, sizeof(s->error), "the session isn't ready");
+        if (s->st != SMTP_S_FAILED)         // a failure's own reason stays
+            snprintf(s->error, sizeof(s->error), "the session isn't ready");
         return false;
     }
     if (!env->from || !addr_ok(env->from) || env->nrcpt == 0 || env->nrcpt > SMTP_RCPT_MAX) {
@@ -471,6 +484,9 @@ bool smtp_send(smtp_t *s, const smtp_envelope_t *env, const smtp_body_t *body, u
     s->body = *body;
     s->rcpt_i = 0;
     s->refused = -1;
+    s->refused_at = SMTP_S_READY;
+    s->code = 0;
+    s->text[0] = '\0';
     s->outcome = SMTP_NOT_SENT;
     s->dot_out = false;
     s->dot_at = SIZE_MAX;
@@ -506,6 +522,14 @@ smtp_outcome_t smtp_outcome(const smtp_t *s) {
 
 int smtp_refused(const smtp_t *s) {
     return s->refused;
+}
+
+unsigned smtp_code(const smtp_t *s) {
+    return s->code;
+}
+
+smtp_state_t smtp_refused_at(const smtp_t *s) {
+    return s->refused_at;
 }
 
 const char *smtp_text(const smtp_t *s) {
