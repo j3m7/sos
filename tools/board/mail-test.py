@@ -282,6 +282,12 @@ class HostImap:
         boxes = [b for b in ("INBOX", self.sent_box(), self.trash) if b]
         return not any(self._uids_msgid(b, msgid) for b in boxes)
 
+    def flag_list(self, uid):
+        """The flags of uid in the selected folder, as text."""
+        typ, data = self.m.uid("FETCH", uid, "(FLAGS)")
+        return b" ".join(d if isinstance(d, bytes) else d[0] for d in data or []).decode() \
+            if typ == "OK" else ""
+
     def close(self):
         try:
             self.m.logout()
@@ -309,6 +315,16 @@ def upload(a, local, remote_dir, name):
     p = subprocess.run(["sftp", "-q", "-o", "BatchMode=yes", "-b", "-", target],
                        input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=60)
     return p.returncode == 0
+
+
+def set_sent(ch, run, how):
+    """mail sent <account> <how>, and mail accounts showing it."""
+    out = cmd(ch, run, f"mail sent {ACCOUNT} {how}")
+    run.check(f"mail sent {how}", f"now has sent={how}" in out)
+    out = cmd(ch, run, "mail accounts")
+    run.check(f"mail accounts shows sent {how}",
+              re.search(rf"^{ACCOUNT} .* sent {how}\s*$", out, re.M) is not None)
+    run.check("the password still opens", "won't open" not in out)
 
 
 def send_steps(ch, run, a, cfg):
@@ -342,6 +358,9 @@ def send_steps(ch, run, a, cfg):
         run.check("mail send shows no password", not run.leaks(out))
         out = answer(ch, run, "yes", PROMPT, timeout=180)
         run.check("mail send: sent", "mail send: sent to 1 recipient" in out)
+        if a.append:
+            run.check("mail send: the copy went to Sent (sent append)",
+                      re.search(r"^mail send: a copy is in \S", out, re.M) is not None)
         run.check("mail send shows no password (after)", not run.leaks(out))
         out = cmd(ch, run, f"mail drafts {ACCOUNT}")
         run.check("the sent draft is gone", draft not in out)
@@ -371,10 +390,25 @@ def send_steps(ch, run, a, cfg):
                       ".a line with a dot" in body and runid in body)
             run.check("host: no Bcc header", msg["bcc"] is None)
         sent = host.sent_box()
-        run.check("host: a copy is in Sent (Gmail keeps it)",
+        run.check("host: a copy is in Sent",
                   bool(sent and host.by_msgid(sent, msgid, runid)))
+        if a.append and sent:
+            # Gmail keeps its own copy too and may fold the APPENDed one into it (same
+            # Message-ID): count both ways, the board's line above is the APPEND's check.
+            ours = [u for u in host._uids_msgid(sent, msgid) if host._is_ours(u, msgid, runid)]
+            # A self-sent message is ONE Gmail message under the INBOX and Sent labels, with one
+            # set of flags: unread in INBOX means unread in Sent too, whatever the APPEND said.
+            # So the flags are noted, not checked (the 2026-11-30 run: 1 copy, not \Seen).
+            seen = ["\\Seen" in host.flag_list(u) for u in ours]
+            run.note(f"host: {len(ours)} copies with the run's Message-ID in Sent, "
+                     f"{sum(seen)} marked read")
+        out = cmd(ch, run, f"ls {OUTS}")
+        run.check("the .eml is removed after the send" + (" and the copy" if a.append else ""),
+                  msgid[1:33] not in out)
     finally:
-        # The card: anything the run left (a draft not sent, a "maybe" mark, the .eml).
+        # The card: anything the run left (a draft not sent, a "maybe" mark, the .eml). Only
+        # AFTER the checks above: a cleanup that removes what the firmware should have removed
+        # hides the bug (the #463 run never saw the .eml left behind, found by #466).
         try:
             cmd(ch, run, f"rm {DRAFTS}/{draft}")
             cmd(ch, run, f"rm {DRAFTS}/{draft}.maybe")
@@ -548,8 +582,19 @@ def console_steps(ch, run, a, cfg):
             if f"mail: sync {ACCOUNT}" in line:
                 run.note(line.strip())
 
+    out = cmd(ch, run, f"mail sent {ACCOUNT} sideways")
+    run.check("mail sent: a bad value is refused", "say server" in out)
+    out = cmd(ch, run, f"mail sent {ACCOUNT} {want_sent}")
+    run.check("mail sent: the same value changes nothing", f"already has sent={want_sent}" in out)
+
     if a.send:
-        send_steps(ch, run, a, cfg)
+        if a.append:
+            set_sent(ch, run, "append")
+        try:
+            send_steps(ch, run, a, cfg)
+        finally:
+            if a.append:
+                set_sent(ch, run, want_sent)
 
     out = cmd(ch, run, f"mail add {ACCOUNT}")
     run.check("adding it again is refused", "the account exists" in out)
@@ -598,6 +643,8 @@ def ssh_steps(run, a):
         run.check("ssh: mail check works", "and out again" in out)
         out = cmd(ch, run, "mail add x")
         run.check("ssh: mail add is refused", "only on the serial console" in out)
+        out = cmd(ch, run, f"mail sent {ACCOUNT} append")
+        run.check("ssh: mail sent is refused", "mail sent: only on the serial console" in out)
         out = cmd(ch, run, f"mail remove {ACCOUNT}")
         run.check("ssh: mail remove is refused", "mail remove: only on the serial console" in out)
         out = cmd(ch, run, f"rm {ACCTS}/{ACCOUNT}")
@@ -661,11 +708,17 @@ def main():
     ap.add_argument("--send", action="store_true",
                     help="mail send of ONE message from the test account to itself, removed "
                          "afterwards from INBOX and Sent by its Message-ID (4b, D-4-2)")
+    ap.add_argument("--append", action="store_true",
+                    help="with --send: set the account to sent=append first (mail sent), so the "
+                         "board also APPENDs the message to Sent; the copy goes with the rest "
+                         "(4c, the user's approval of 2026-11-30); set back afterwards")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
                     help="seconds a full sync may take (default 1500)")
     a = ap.parse_args()
+    if a.append and not a.send:
+        ap.error("--append goes with --send")
 
     env = os.environ.get("MAIL_TEST_ENV", os.path.expanduser("~/.config/sos/mail-test.env"))
     if not os.path.exists(env):

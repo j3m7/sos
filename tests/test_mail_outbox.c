@@ -264,6 +264,27 @@ TEST(sent_and_settled) {
     CHECK(!exists(DRAFT) && exists(env.eml));
 }
 
+// A source still open holds the .eml (FF_FS_LOCK): settling says it's left, not silently.
+TEST(an_open_copy_is_reported_left) {
+    fresh_card();
+    write_file(DRAFT, draft, sizeof(draft) - 1);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    static outbox_source_t *src;
+    free(src);
+    src = malloc(outbox_source_size());
+    CHECK(outbox_source_open(src, &env));
+    const char *left = outbox_settle(&env, DRAFT, SMTP_SENT, false);
+    CHECK(left != NULL && strstr(left, "/var/mail/_out") != NULL);
+    CHECK(!exists(DRAFT) && exists(env.eml));
+    left = outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false);
+    CHECK(left != NULL && exists(env.eml));
+    outbox_source_close(src);
+    CHECK(outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false) == NULL);
+    CHECK(!exists(env.eml));
+    free(src);
+    src = NULL;
+}
+
 // The .eml changed on the card after the build: never its dot, whatever changed.
 TEST(a_changed_message_isnt_sent) {
     fresh_card();
@@ -320,6 +341,7 @@ TEST_MAIN(
     RUN(the_draft_is_held_during_the_build);
     RUN(stopped_mid_build);
     RUN(sent_and_settled);
+    RUN(an_open_copy_is_reported_left);
     RUN(a_changed_message_isnt_sent);
     RUN(maybe_sent_marks_the_draft);
 )

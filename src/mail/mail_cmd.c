@@ -1495,6 +1495,32 @@ static void mail_remove(shell_t *sh, const char *name) {
     shell_ask(sh, prompt, false, confirm_remove, NULL);
 }
 
+// mail sent <name> server|append: who files the copy of a sent message (email-send.md §5.3).
+// Console only, like the other account changes; no question: either value is safe to set.
+static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
+    bool append = !strcmp(how, "append");
+    if (!sh->io->admin) {
+        fail(sh, "mail sent", NULL, "only on the serial console");
+        return;
+    }
+    if (!append && strcmp(how, "server") != 0) {
+        fail(sh, "mail sent", how, "say server (the server files the copy) or append");
+        return;
+    }
+    bool changed = false;
+    const char *err = mail_store_set_sent(name, append, &changed);
+    if (err) {
+        fail(sh, "mail sent", name, err);
+        return;
+    }
+    if (!changed) {
+        shell_printf(sh, "account '%s' already has sent=%s\n", name, how);
+        return;
+    }
+    shell_printf(sh, "account '%s' now has sent=%s\n", name, how);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s set to sent=%s", name, how);
+}
+
 static void usage(shell_t *sh) {
     shell_eprintf(sh, "usage: mail accounts | mail add <name> | mail check <name> | "
                       "mail folders <name> | mail sync <name> [<folder>] |\n"
@@ -1503,7 +1529,7 @@ static void usage(shell_t *sh) {
                       "       mail delete <name> <n> [<folder>] |\n"
                       "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name> |\n"
                       "       mail compose <name> [<draft>] | mail drafts <name> |\n"
-                      "       mail send <name> <draft>\n");
+                      "       mail send <name> <draft> | mail sent <name> server|append\n");
     shell_job_failed(sh);
 }
 
@@ -1537,6 +1563,8 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_drafts_cmd(sh, argv[2]);
     else if (!strcmp(sub, "send") && argc == 4)
         mail_send_cmd(sh, argv[2], argv[3]);
+    else if (!strcmp(sub, "sent") && argc == 4)
+        mail_sent_cmd(sh, argv[2], argv[3]);
     else
         usage(sh);
 }
@@ -1572,6 +1600,7 @@ static const shell_word_t mail_words[] = {
     {"compose", SHELL_VALUES_OF(account_names), 0},
     {"drafts", SHELL_VALUES_OF(account_names), 0},
     {"send", SHELL_VALUES_OF(account_names), 0},
+    {"sent", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
     {"remove", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
     {NULL, NULL, 0},
 };
@@ -1589,4 +1618,5 @@ void mail_help(shell_t *sh) {
     shell_printf(sh, "mail flag|delete|move <name> <n> ...  change mail here; sent at the next sync\n");
     shell_printf(sh, "mail compose <name> [<draft>]  write a message; mail drafts <name>\n");
     shell_printf(sh, "mail send <name> <draft>  show what goes out, ask, send over SMTP\n");
+    shell_printf(sh, "mail sent <name> server|append  who files the copy in Sent\n");
 }
