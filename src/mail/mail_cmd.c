@@ -742,13 +742,22 @@ static const char *target_paths(const char *account, const char *mapped, sync_ta
 // The folders to sync: the one named (by its server name or as shown), else INBOX and the
 // folder marked \Sent (P8). Copied out of LIST's table, which is then freed.
 // A LIST'd name exactly, or NULL.
-static const char *listed_name(const folders_t *fs, const char *name) {
+// The index of a LIST'd folder (that holds mail) named exactly `name`, or -1. LIST's names sit
+// in fs->names one after another without terminators: copy one out with folder_name().
+static int listed_index(const folders_t *fs, const char *name) {
     size_t n = strlen(name);
     for (unsigned i = 0; i < fs->n; i++)
         if (fs->f[i].len == n && !memcmp(fs->names + fs->f[i].off, name, n) &&
             holds_mail(&fs->f[i]))
-            return fs->names + fs->f[i].off;
-    return NULL;
+            return (int)i;
+    return -1;
+}
+
+// Folder i's name as a C string into out (cap bytes, IMAP_TOKEN_MAX + 1 is enough).
+static void folder_name(const folders_t *fs, unsigned i, char *out, size_t cap) {
+    size_t n = fs->f[i].len < cap - 1 ? fs->f[i].len : cap - 1;
+    memcpy(out, fs->names + fs->f[i].off, n);
+    out[n] = '\0';
 }
 
 static bool wire_name_ok(const char *name, size_t n) {
@@ -776,17 +785,20 @@ static int read_targets(const char *account, char *text, const char *names[MAIL_
 // targets that are in this LIST.
 static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) {
     folders_t *fs = w->fs;
-    const char *trash = NULL;
-    for (unsigned i = 0; i < fs->n && !trash; i++)
+    int trash = -1;
+    for (unsigned i = 0; i < fs->n && trash < 0; i++)
         if ((fs->f[i].attrs & IMAP_LIST_TRASH) && holds_mail(&fs->f[i]))
-            trash = fs->names + fs->f[i].off;
-    if (!trash)
-        trash = listed_name(fs, "Trash");
-    if (!trash)
-        trash = listed_name(fs, "[Gmail]/Trash");
+            trash = (int)i;
+    if (trash < 0)
+        trash = listed_index(fs, "Trash");
+    if (trash < 0)
+        trash = listed_index(fs, "[Gmail]/Trash");
     w->trash[0] = '\0';
-    if (trash && wire_name_ok(trash, strlen(trash)))
-        snprintf(w->trash, sizeof(w->trash), "%s", trash);
+    if (trash >= 0) {
+        folder_name(fs, (unsigned)trash, w->trash, sizeof(w->trash));
+        if (!wire_name_ok(w->trash, fs->f[trash].len) || strlen(w->trash) != fs->f[trash].len)
+            w->trash[0] = '\0';            // a CR, LF or NUL in it: never sent
+    }
     static const char *names[MAIL_TARGETS_MAX];     // the main loop's, off the stack
     int n = read_targets(j->a.name, w->targets_text, names);
     w->targets_bad = n < 0;
@@ -795,8 +807,8 @@ static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) 
         shell_eprintf(sh, "mail sync: %s's move targets file isn't valid: no move is sent this "
                           "time\n", j->a.name);
     for (unsigned i = 0; i < w->ntargets; i++)      // the file's copy, if the name is in LIST
-        w->targets[i] = listed_name(fs, names[i]) && wire_name_ok(names[i], strlen(names[i]))
-                            ? names[i] : NULL;
+        w->targets[i] = listed_index(fs, names[i]) >= 0 &&
+                                wire_name_ok(names[i], strlen(names[i])) ? names[i] : NULL;
 }
 
 static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
@@ -1067,30 +1079,30 @@ static bool move_work(shell_t *sh, login_job_t *j) {
         return true;
     }
     // The target exactly as LIST names it, or as `mail folders` shows it: never the typed bytes.
-    const char *target = listed_name(&m->fs, m->target);
-    for (unsigned i = 0; i < m->fs.n && !target; i++) {
+    int target = listed_index(&m->fs, m->target);
+    for (unsigned i = 0; i < m->fs.n && target < 0; i++) {
         mail_folder_display(m->fs.names + m->fs.f[i].off, m->fs.f[i].len, m->shown,
                             sizeof(m->shown));
         if (!strcmp(m->shown, m->target) && holds_mail(&m->fs.f[i]))
-            target = m->fs.names + m->fs.f[i].off;
+            target = (int)i;
     }
     char *name = m->name;
-    if (target)
-        snprintf(m->name, sizeof(m->name), "%s", target);
-    if (!target || !wire_name_ok(name, strlen(name))) {
+    if (target >= 0)
+        folder_name(&m->fs, (unsigned)target, m->name, sizeof(m->name));
+    if (target < 0 || strlen(name) != m->fs.f[target].len || !wire_name_ok(name, strlen(name))) {
         fail(sh, "mail move", m->target, "no such folder on the server (mail folders lists them)");
         return true;
     }
     // The source folder as LIST names it (INBOX when none was given): a move to itself would
     // take the message off the list here and send nothing.
-    const char *source = m->has_folder ? listed_name(&m->fs, m->folder) : NULL;
-    for (unsigned i = 0; i < m->fs.n && m->has_folder && !source; i++) {
+    int source = m->has_folder ? listed_index(&m->fs, m->folder) : -1;
+    for (unsigned i = 0; i < m->fs.n && m->has_folder && source < 0; i++) {
         mail_folder_display(m->fs.names + m->fs.f[i].off, m->fs.f[i].len, m->shown,
                             sizeof(m->shown));
         if (!strcmp(m->shown, m->folder))
-            source = m->fs.names + m->fs.f[i].off;
+            source = (int)i;
     }
-    bool same = source ? !strcmp(source, name)
+    bool same = source >= 0 ? source == target
                        : (!m->has_folder && !strcasecmp(name, "INBOX")) ||
                              (m->has_folder && !strcmp(m->folder, name));
     if (same) {
