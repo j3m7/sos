@@ -848,6 +848,24 @@ pieces, and the text must come back:
 `mime_enc` checks the encoders' output form against a decoder of its own. This one found that
 plain ASCII shaped like an encoded-word went out raw (fixed in #461 by `mime_hdr_plain()`).
 
+`mime_message` takes phase 3a's MIME layer on whole messages, where the `mime_*` targets take one
+decoder each. Its first byte picks a generated message or the raw input:
+- **Generated:** nested multiparts and message/rfc822; boundaries that are prefixes of each other,
+  hold quotes or trail blanks; header lines past 1 KB; RFC 2231 continuations out of order;
+  encoded-words split inside a character; QP and base64 bodies with junk; HTML; hostile file
+  names.
+- **Raw:** the rest of the input is the message as it is.
+
+The message is walked whole and in 1-7 byte pieces, and each leaf part's text (transfer
+encoding, charset, HTML, safe step) is compared whole vs pieces. It aborts unless:
+- the text is clean UTF-8, with no control but LF and TAB, no DEL and no C1;
+- the part tree holds together: post-order, children inside their container and in order,
+  numbered under it, flags consistent, no body taking the CRLF before a boundary;
+- part fields and header decodes have no controls at all;
+- `mime_save_name()` passes `path_name_check()` as one component of at most 100 bytes.
+
+`FMM_DEBUG=1` prints the parts.
+
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```
