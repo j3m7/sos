@@ -213,13 +213,25 @@ Status: design, for review. After #438 a first sync spends ~90 ms of card time p
   knows only the sequence number, and the UID can come after the body in the same response
   (the parser reports it in `fetch()`, when the response ends). Sequence numbers don't identify
   a message safely: an expunge shifts them. So each response's body goes into a neutral file,
-  `tmp/batch.part`, and is assigned when the response ends:
-  - `fetch()` with a UID that is in the batch and not yet taken, with the section asked for and
-    its body complete, and within **that message's** limit: the file is closed, renamed to the
-    message's name in `cur/` and its record added (the same as `downloaded()` now).
-  - Otherwise the file is deleted. That covers no UID, a UID not in the batch or a second
-    answer for the same one, the wrong section, and a short body (`done` without the literal's
-    bytes, which the parser reports as a cut).
+  `tmp/batch.part`, and is assigned when the response ends. `fetch()` only decides; it does no
+  card work beyond the writes that already happen during streaming:
+  - a UID that is in the batch and not yet taken, with the section asked for, its body complete,
+    and within **that message's** limit: batch.part is marked "UID X, keep";
+  - otherwise it's marked "discard". That covers no UID, a UID not in the batch, a second answer
+    for the same UID, the wrong section, and a short body.
+
+  In both cases `fetch()` also **holds the session**. The parser stops right after that response
+  (`imap_feed_some()` says how many bytes it used), and the session keeps the rest of its read
+  (at most 256 bytes) and reads nothing more. The next sync step does the card work: it closes
+  batch.part, then renames it into `cur/` and adds the record (as `downloaded()` does now), or
+  unlinks it. Then it releases the hold. A rename costs ~350 ms (phase 0), so this gives one
+  completion per step, the same rhythm as today's one download per step. Several small answers
+  in one 2 KB read never become several renames in one step. The next response couldn't use
+  batch.part before then anyway. The card-generation check (#449) runs before each of these
+  steps, as before every card step.
+- **The server is trusted for content.** A lying server can still send message Y's body labeled
+  as X, and nothing can tell. The engine's promise is only that it never misroutes what it was
+  given: a body ends up in the file of the UID its own response carried, or nowhere.
 - **Limits (P5, P7), per message:** while the UID isn't known, the bytes are held to the
   largest limit in the batch (they're all the size cap for a header batch). When the UID is
   known, they're checked against that message's own limit, its announced size plus slack.
