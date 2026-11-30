@@ -1137,7 +1137,7 @@ def mail_push():
     def msgs(n):
         return b"".join(bytes([0, 0, 20]) for _ in range(n))
     def first(conf, n=4):
-        return bytes([conf, 9, 1, n]) + msgs(n) + bytes(3 + n)
+        return bytes([conf, 9, 1, n]) + msgs(n) + bytes(3 + 1 + n)   # one batch (n <= 8)
     honest = (first(cfg()) + bytes([4, 0, 12, 0, 1, 1, 0, 2, 2, 0, 1, 3, 15, 0]) + bytes([0]) +
               bytes(64))
     write("mail_push", "flag-delete-move", honest)
