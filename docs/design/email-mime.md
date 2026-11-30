@@ -1,0 +1,235 @@
+# Email phase 3: MIME: design note
+
+Decision (to make): **messages stored on the card are decoded for reading, locally and as a
+stream.** A small MIME parser walks the stored file (the whole message, up to 1 MB: email-sync.md
+P5) once, a part at a time. The text to show (the plain part, or the HTML part stripped to text)
+is decoded from its transfer encoding (quoted-printable, base64) and its charset to UTF-8, and
+written to a view file the pager shows. Header fields shown (`From`, `To`, `Cc`, `Subject`, and
+the sender and subject in `mail list`) have their RFC 2047 encoded-words decoded. The other
+parts are listed with their IMAP part numbers, names (RFC 2231 and 2047 decoded), types and
+sizes. `mail save` writes one part, decoded, to a file under `/var/mail/_saved/<account>/`
+through the staging scheme (files/stage.h). Nothing is rendered, opened or run.
+
+Status (2026-11-30): proposal for #374 item 3, phase 3 of docs/design/email.md §7. Email Support
+owns #374 and src/mail/: the interfaces in §8 are for them to agree. Reviewer reviews. Nothing is
+built.
+
+## 1. What there is
+
+- **Stored messages:** each is a file in the account's Maildir++ tree (`/var/mail/<account>/`,
+  docs/design/fs-layout.md), the server's bytes as sent (RFC 5322 header, then the body). A
+  message over 1 MB is stored as its header only, marked `MAIL_REC_HEADER_ONLY` in the folder's
+  state (email-sync.md P5).
+- **`mail list`** reads the first 2 KB of each file (`mail_header_field()`, src/mail/header.c)
+  and shows the sender and subject as sent, filtered for the terminal.
+- **`mail read`** opens the stored file in the pager (`edit_view_file()`), as it is: encoded
+  bodies show as base64 or `=XX` soup, multipart bodies with their boundaries.
+- **The IMAP parser** (src/mail/imap_parse.c) parses ENVELOPE and BODYSTRUCTURE from a server.
+  Phase 3 reads the stored file instead, which works offline and needs no server; BODYSTRUCTURE
+  stays for fetching parts of header-only messages later (D4).
+- **The terminal sink** (#267) filters every byte that reaches the terminal. The decoders here
+  still never emit ESC or other control characters (§5), so a view file is clean text on its
+  own.
+
+## 2. Pieces
+
+All pure C, no SDK, host-tested, each with a fuzz target from its first PR (§9). Every decoder is
+a small state machine fed in pieces of any size, with a bounded state: none holds a whole message,
+a whole part or a whole header block.
+
+| File | What | State |
+|---|---|---|
+| `mime_qp.c` | quoted-printable (RFC 2045 §6.7): `=XX`, soft breaks `=` CRLF; a bad `=` sequence passes through as it is | 3 bytes |
+| `mime_b64.c` | base64 (RFC 2045 §6.8): whitespace and other non-alphabet bytes skipped, `=` ends it, a short last quantum decoded as far as it goes | 4 bytes |
+| `mime_cs.c` | a charset to UTF-8 (§4): tables for ISO-8859-1, ISO-8859-15, Windows-1252; UTF-8 checked and passed; US-ASCII | 4 bytes |
+| `mime_hdr.c` | header values: RFC 2047 encoded-words (`=?cs?B|Q?..?=`, with the blank between adjacent words dropped), RFC 2231 parameters (`name*=cs'lang'%XX`, continuations `name*0*`, `name*1`), Content-Type and Content-Disposition parameters | per call, into the caller's buffer |
+| `mime_html.c` | HTML to text for display (§6) | ~80 bytes |
+| `mime_parse.c` | the part structure (§3): headers of each part, boundaries, nesting, each part's body as byte offsets in the file | ~1.5 KB |
+| `mime_view.c` | the reader: walks a file with mime_parse, picks the part to show, runs it through the decoders into a view file, lists the other parts | — |
+
+The safe-output step (§5) sits at the end of every decoder chain, in `mime_view.c`.
+
+## 3. The part structure
+
+`mime_parse` reads the stored file once, in 512-byte pieces, and reports each part: its IMAP
+part number (`1`, `1.2`, `2`: the numbers BODYSTRUCTURE and `BODY[<n>]` use, D8), its
+Content-Type with charset, boundary and name, Content-Transfer-Encoding, Content-Disposition
+with filename, and its body's byte range in the file.
+- **Headers** are read a line at a time into a 1 KB buffer, unfolded. A longer line is cut, and
+  its parameters past the cut are lost (the part is still found and shown).
+- **Boundaries:** a stack of up to 8 open multiparts (D9), each boundary up to 70 bytes (RFC 2046
+  §5.1.1). A boundary line is recognised at a line start in the stream, with the closing `--`.
+  A missing closing boundary ends the part at the end of the file.
+- **Parts kept:** up to 32 part records per message (number, type, name, offsets, size), on the
+  heap while the reader runs (~5 KB). More are counted and named as "and N more".
+- **Not MIME:** a message with no `MIME-Version` or no Content-Type is one `text/plain` part in
+  US-ASCII, decoded as such (so 8-bit bytes show as `?`, with a note naming the missing charset).
+- **message/rfc822** parts are listed, not opened (D3).
+
+## 4. Charsets
+
+Small tables only, the user's rule (no external datasets in the firmware; CJK tables are tens of
+KB each).
+- **UTF-8:** checked, passed; an invalid sequence becomes U+FFFD.
+- **US-ASCII**, and a part with no charset: bytes over 0x7F become `?`.
+- **ISO-8859-1 (Latin-1):** every byte is its code point.
+- **ISO-8859-15:** Latin-1 with 8 code points changed (€ and others).
+- **Windows-1252:** Latin-1 with 0x80-0x9F mapped by a 32-entry table (curly quotes, dashes, €).
+  Many messages that say ISO-8859-1 are really Windows-1252 (WHATWG treats them as one), so
+  ISO-8859-1 is read as Windows-1252, as browsers do (D5). US-ASCII stays strict: a byte over
+  0x7F in a part that says US-ASCII is a lie of unknown origin, shown as `?`.
+- **Aliases:** `latin1`, `iso_8859-1`, `cp1252`, `ascii`, `us`, `utf8`; names compared without
+  case.
+- **Anything else** (ISO-2022-JP, GB2312, KOI8-R, UTF-16...): bytes under 0x80 as ASCII, the rest
+  as `?`, and the view says `(charset <name> not supported: shown as '?')` once per part.
+
+About 300 bytes of tables.
+
+## 5. Safe output
+
+Every decoder chain ends in one step that turns what it writes into text that shows as itself:
+- ESC, the C0 controls other than LF and TAB, DEL, and the C1 controls (U+0080-U+009F) become
+  `.`, as the terminal sink shows them;
+- CR LF and lone CR become LF;
+- an invalid UTF-8 sequence (from a charset that lies) becomes U+FFFD.
+
+So a view file never carries a control sequence, whatever the pager or a future reader does. The
+terminal sink (#267) still filters bidi and invisible characters at display, as for any text.
+
+## 6. HTML
+
+Text extraction for display, never rendering; nothing is refused: a broken page degrades to text.
+- **Tags** are removed. `br`, `p`, `div`, `li`, `tr`, `h1`-`h6`, `blockquote`, `table` and their
+  closing tags become line breaks (at most one blank line in a row); `li` starts with `- `; `td`
+  and `th` with a space.
+- **`script`, `style`, `head`** and comments: their content is dropped.
+- **Links:** `<a href="URL">text</a>` shows as `text <URL>`, the URL cut to 200 bytes (D6).
+- **Entities:** decimal and hex numeric references to UTF-8 (an invalid code point becomes
+  U+FFFD); a small named table: `amp lt gt quot apos nbsp copy reg trade hellip mdash ndash
+  lsquo rsquo ldquo rdquo euro` and the Latin-1 letters' names (~100 entries, ~1 KB). Others
+  stay as written.
+- **White space** runs collapse to one space outside `pre`.
+- A part shown this way says so at its top: `(HTML, shown as text)`.
+
+## 7. The commands
+
+**`mail read <account> <n> [folder]`** (changed):
+1. The reader parses the message, picks the part to show (D3), and writes the view file: the
+   header fields (`Date`, `From`, `To`, `Cc`, `Subject`, decoded), a blank line, the decoded text,
+   then the list of other parts:
+
+   ```
+   ------------------------------------------------------------
+   2     report.pdf          application/pdf        83 KB
+   3     photo.jpg           image/jpeg            1.2 MB
+   ('mail save <account> <n> <part>' writes one to /var/mail/_saved/<account>/)
+   ```
+2. The pager shows the view file (D1, D2).
+- **A header-only message** (over 1 MB) shows its decoded header and `(stored as its header
+  only: over 1 MB)`. Fetching its parts from the server is D4.
+- **`mail read -r`** shows the message as stored, as today (for a message the parser gets wrong).
+
+**`mail list`** (changed): sender and subject with RFC 2047 decoded, then filtered as now.
+
+**`mail save <account> <n> <part> [-f] [folder]`** (new; any shell, like `mail read`):
+- Decodes part `<part>` of message `<n>` (its transfer encoding only: the bytes, not a charset
+  conversion) into `/var/mail/_saved/<account>/<name>` (D7), through `stage_open()` /
+  `stage_commit()` (staged in `/var/tmp`, which shares `/var/mail`'s protection).
+- **The name:** the part's filename (RFC 2231, else RFC 2047, else the `name` parameter),
+  reduced to its last path component and checked with `path_name_check()`. A name that fails, or
+  none, becomes `part-<part>.<ext>` (`<ext>` from a small type table, else `bin`).
+- **An existing file** isn't replaced without `-f` (the house rule).
+- **A job:** a few KB per step, Ctrl-C stops it (the stage is aborted, nothing left).
+- **Says** where it wrote and the size.
+
+## 8. Interfaces with the mail code (for Email Support)
+
+- **New files, mine:** `src/mail/mime_*.c/.h` (§2), their tests and fuzz targets. Pure, no card
+  access except in `mime_view.c` (FatFs, the stage helper).
+- **`mail_read.c` (Email Support's):** `mail read` calls one function in place of
+  `edit_view_file(sh, path, ...)`:
+  `bool mail_view_open(shell_t *sh, const char *msg_path, const char *view_path, bool header_only)`.
+  It renders, then opens the pager on the view file. Behind `SOS_HAVE_PAGER` as now. The lock and
+  the `\Seen` change stay where they are.
+- **`mail list`:** calls `mime_hdr_decode(const char *in, char *out, size_t cap)` on the sender
+  and subject it already reads.
+- **`mail_cmd.c` (Email Support's):** dispatches `mail save` to
+  `mail_save_cmd(shell_t *sh, const char *account, const char *number, const char *part, bool force,
+  const char *folder)`, which uses the same message lookup as `mail read` (`load()`/`nth()`
+  exported, or a small `mail_msg_path()` helper Email Support prefers).
+- **Who changes which file:** I write the mime files and propose the small hooks in
+  `mail_read.c`/`mail_cmd.c` as separate commits for Email Support to review, or Email Support
+  writes the hooks; their call.
+
+## 9. Testing
+
+- **Unit tests** for each decoder: the RFC examples, pieces of every size (1 byte to whole),
+  invalid input passed through as specified, every charset table against iconv's output for all
+  256 bytes (generated once on the host, checked in as a fixture).
+- **Fuzz targets** (libFuzzer, `just fuzz`, the ctest corpus replay, the nightly job): `mime_qp`,
+  `mime_b64`, `mime_cs`, `mime_hdr` (2047 and 2231), `mime_html`, `mime_parse` (a whole message,
+  fed whole and in random pieces, which must agree, as `fuzz_gz` does). Each checks: no crash,
+  bounded output for bounded input, no control character in what `mime_view` writes.
+- **Fixtures:** a dozen real messages' shapes (plain, QP, base64, multipart/alternative,
+  multipart/mixed with attachments, nested, HTML-only, 2231 filenames, a missing boundary), made
+  with Python's `email` package by a script in tools/ (not real mail).
+- **Board:** phase 3b, `mail read` of the fixtures copied into a test account's Maildir on dev-1;
+  phase 3c, `mail save` of an attachment and its SHA-256 against the host's.
+
+## 10. Phases
+
+Each is a PR to Reviewer, and to Email Support for the hooks.
+1. **3a, decoders and parser, host only:** `mime_qp`, `mime_b64`, `mime_cs`, `mime_hdr`,
+   `mime_html`, `mime_parse`, tests, fuzz targets, the fixture script. No firmware change.
+2. **3b, the display path:** `mime_view.c`, `mail read` through it (D1, D2), `mail read -r`,
+   `mail list`'s decoded headers. A dev-1 run.
+3. **3c, `mail save`:** a dev-1 run.
+
+## 11. Decisions (recommended first)
+
+- **D1, how the pager gets the decoded text:**
+  - **(rec) a view file:** the reader writes it, then the pager opens it. No size cap, memory
+    bounded (the pager reads a file a screen at a time).
+  - The growing-text pager (`edit_view_growing()`): no file, but capped at 32 KB, so long mails
+    are cut.
+  - A decoding layer inside the pager: paging backwards through base64 isn't practical.
+- **D2, where the view file lives:**
+  - **(rec) `/var/tmp/mail-view-<session>.txt`:** one per shell, overwritten at each `mail
+    read`, swept at mount like everything in `/var/tmp`. It is the owner's own mail: `/var/mail`
+    is SSH-writable already, so the file is no new exposure.
+  - In RAM (D1's second option).
+- **D3, which part to show:**
+  - **(rec)** `multipart/alternative`: `text/plain` if there is one, else `text/html` stripped.
+    `multipart/mixed` and `multipart/related`: the first text part (by that rule), the rest
+    listed. Anything else at the top: listed only.
+  - `message/rfc822` parts: listed, not opened; `mail save` writes them as `.eml`.
+- **D4, header-only messages (over 1 MB):**
+  - **(rec)** phase 3 shows the decoded header and says the body isn't stored. Fetching parts
+    from the server (`BODYSTRUCTURE`, then `BODY.PEEK[<part>]`) needs the session code, so it
+    comes later, with Email Support.
+  - Phase 3 fetches the text part on demand (email-sync.md §4 said so). That needs network in
+    `mail read`, which is offline today.
+- **D5, ISO-8859-1 read as Windows-1252:**
+  - **(rec) yes:** they differ only in 0x80-0x9F, which are controls in Latin-1 and never meant
+    as such in mail. Browsers do the same.
+  - Read strictly: those bytes become `.` (§5).
+- **D6, HTML links:**
+  - **(rec)** `text <URL>`, cut to 200 bytes: otherwise a mail's links are lost.
+  - Text only.
+- **D7, where `mail save` writes:**
+  - **(rec) `/var/mail/_saved/<account>/<name>`:** owner data, outside the Maildir tree (PC
+    readers won't take it for a folder), staged; `_saved` can't be an account name (`[a-z0-9-]`).
+    An explicit destination path can come later.
+  - A path argument now, any directory: then outside `/var/mail` the user-file rules apply
+    (`.part` beside, `files_install_part()`).
+- **D8, part numbers:**
+  - **(rec) IMAP's** (`1`, `1.2`, `2`): the same numbers BODYSTRUCTURE uses, so D4's later fetch
+    and `mail save` agree.
+  - A flat 1..N list.
+- **D9, limits:**
+  - **(rec)** 8 nested multiparts, 32 listed parts, 1 KB per header line, 70-byte boundaries,
+    1 KB per decoded header field shown (more cut with `...`), encoded-words up to 200 bytes
+    (RFC 2047 says 75; real mail exceeds it).
+  - Larger: memory on a 2 MB-heap board is the reason not to.
+- **D10, `mail list` decoding:** **(rec) yes, in 3b.** The 2 KB it reads already holds the
+  fields; decoding costs a few microseconds per message.
