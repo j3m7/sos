@@ -127,14 +127,25 @@ static void raw_name(const char *s, const char *e, buf_t *b, bool comment) {
     }
 }
 
-// An address's text: blanks and comments dropped; a route's last address.
-static void raw_addr(const char *s, const char *e, char *out, size_t cap) {
-    const char *colon = NULL;
-    for (const char *t = s; t < e; t++)
-        if (*t == ':')
-            colon = t;
-    if (colon)
-        s = colon + 1;
+// An address's text: blanks and comments dropped. In angle brackets (`angle`), an obsolete
+// route's last address ("<@a,@b:user@c>"): the last ':' outside comments and quotes.
+static void raw_addr(const char *s, const char *e, char *out, size_t cap, bool angle) {
+    if (angle) {
+        const char *colon = NULL;
+        for (const char *t = s; t < e;) {
+            if (*t == '(') {
+                t = past_comment(t, e);
+            } else if (*t == '"') {
+                t = past_quote(t, e);
+            } else {
+                if (*t == ':')
+                    colon = t;
+                t++;
+            }
+        }
+        if (colon)
+            s = colon + 1;
+    }
     size_t n = 0;
     while (s < e) {
         if (*s == '(') {
@@ -192,10 +203,10 @@ bool mail_addr_next(const char **p, mail_addr_t *a) {
             const char *gt = lt + 1;
             while (gt < end && *gt != '>')
                 gt++;
-            raw_addr(lt + 1, gt, a->addr, sizeof(a->addr));
+            raw_addr(lt + 1, gt, a->addr, sizeof(a->addr), true);
             raw_name(s, lt, &b, false);
         } else {
-            raw_addr(s, end, a->addr, sizeof(a->addr));
+            raw_addr(s, end, a->addr, sizeof(a->addr), false);
             raw_name(s, end, &b, true);
         }
         s = next;
@@ -349,9 +360,12 @@ static size_t utf8_cut(const char *s, size_t n) {
 static void subject_of(const char *orig, char *out) {
     char dec[DRAFT_SUBJECT_MAX + 1];
     mime_hdr_decode(has_text(orig) ? orig : "", dec, sizeof(dec));
-    bool re = !strncasecmp(dec, "re:", 3);
-    size_t k = re ? utf8_cut(dec, DRAFT_SUBJECT_MAX) : utf8_cut(dec, DRAFT_SUBJECT_MAX - 4);
-    snprintf(out, DRAFT_SUBJECT_MAX + 1, "%s%.*s", re ? "" : "Re: ", (int)k, dec);
+    const char *t = dec;
+    while (*t == ' ')                           // mime_hdr_decode made tabs blanks
+        t++;
+    bool re = !strncasecmp(t, "re:", 3);
+    size_t k = re ? utf8_cut(t, DRAFT_SUBJECT_MAX) : utf8_cut(t, DRAFT_SUBJECT_MAX - 4);
+    snprintf(out, DRAFT_SUBJECT_MAX + 1, "%s%.*s", re ? "" : "Re: ", (int)k, t);
 }
 
 #define IDS_KEPT 64
@@ -365,6 +379,8 @@ static void references_of(const char *refs, const char *msgid, buf_t *b) {
     const char *p = has_text(refs) ? refs : "", *s;
     size_t k;
     while (next_id(&p, &s, &k)) {
+        if (k == strlen(msgid) && !memcmp(s, msgid, k))
+            continue;                           // it goes last anyway
         if (n == IDS_KEPT) {                    // keep the first, slide the rest
             for (unsigned i = 1; i + 1 < IDS_KEPT; i++) {
                 id[i] = id[i + 1];
@@ -461,8 +477,12 @@ size_t mail_reply_head(const mail_reply_src_t *src, char *out, size_t cap,
     static mail_addr_t a;
     const char *fp = has_text(src->from) ? src->from : "";
     who[0] = '\0';
-    if (mail_addr_next(&fp, &a))
-        mime_hdr_decode(a.name[0] ? a.name : a.addr, who, sizeof(who));
+    if (mail_addr_next(&fp, &a)) {
+        if (a.name[0])
+            snprintf(who, sizeof(who), "%s", a.name);   // decoded and made safe already
+        else
+            mime_hdr_decode(a.addr, who, sizeof(who));  // someone else's bytes: made safe
+    }
     mime_hdr_decode(has_text(src->date) ? src->date : "", date, sizeof(date));
     if (date[0]) {
         puts_(&b, "On ");

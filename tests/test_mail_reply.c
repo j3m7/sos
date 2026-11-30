@@ -51,6 +51,11 @@ TEST(address_lists) {
               "|a@example.org|1;|b@example.org|1;|c@example.org|1;");
     CHECK_STR(addrs("Undisclosed recipients:;"), "");
     CHECK_STR(addrs("<@relay.example:a@example.org>"), "|a@example.org|1;");
+    CHECK_STR(addrs("<@r1.example,@r2.example:a@example.org>"), "|a@example.org|1;");
+    // A ':' in a comment or a quoted local part isn't a route (Reviewer, #468).
+    CHECK_STR(addrs("a@example.org (note: urgent)"), "note: urgent|a@example.org|1;");
+    CHECK_STR(addrs("X <a@example.org (re: this)>"), "X|a@example.org|1;");
+    CHECK_STR(addrs("<\"x:y\"@example.org>"), "|\"x:y\"@example.org|0;");
     CHECK_STR(addrs("=?UTF-8?Q?Jos=C3=A9?= <jose@example.com>"), "Jos\xc3\xa9|jose@example.com|1;");
     CHECK_STR(addrs("\"ana@example.com\" <ana@example.com>"), "|ana@example.com|1;");
     CHECK_STR(addrs("\"odd\"@example.com"), "|\"odd\"@example.com|0;");
@@ -178,6 +183,9 @@ TEST(subject) {
     s.subject = "=?UTF-8?B?Q2Fmw6k=?=";
     reply(&s);
     CHECK_STR(line(head, "Subject: "), "Re: Caf\xc3\xa9");
+    s.subject = "  Re: x";                              // a leading blank: still a Re:
+    reply(&s);
+    CHECK_STR(line(head, "Subject: "), "Re: x");
     s.subject = NULL;
     reply(&s);
     CHECK_STR(line(head, "Subject: "), "Re: ");
@@ -200,6 +208,10 @@ TEST(message_ids) {
     CHECK_STR(line(head, "References: "), "<r1@x.org> <r2@x.org> <r3@x.org> <m3@example.com>");
     CHECK_STR(info.message_id, "<m3@example.com>");
     CHECK(!info.no_id);
+
+    s.references = "<r1@x.org> <m3@example.com>";       // the Message-ID once, last
+    reply(&s);
+    CHECK_STR(line(head, "References: "), "<r1@x.org> <m3@example.com>");
 
     s.message_id = "no id here";
     reply(&s);
@@ -236,6 +248,10 @@ TEST(attribution) {
     reply(&s);
     CHECK(strstr(head, "\n\n\n\nOn Mon, 30 Nov 2026 10:00:00 +0100, Jos\xc3\xa9 wrote:\n") !=
           NULL);
+    // A name whose decoded text is itself an encoded word stays as decoded once.
+    s.from = "=?UTF-8?Q?=3D=3FUTF-8=3FQ=3Fx=3F=3D?= <jose@example.com>";
+    reply(&s);
+    CHECK(strstr(head, ", =?UTF-8?Q?x?= wrote:\n") != NULL);
     s.from = "jose@example.com";
     s.date = NULL;
     reply(&s);
