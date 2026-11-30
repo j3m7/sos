@@ -693,6 +693,7 @@ typedef struct {
     unsigned ntargets;
     bool targets_bad;                   // the targets file broke a rule: no move pushed
     uint64_t bytes;                     // downloaded by the folders done so far (P7 is per sync)
+    uint32_t gen;                       // sdcard_generation() when the account was read
     bool failed;
 } sync_work_t;
 
@@ -965,6 +966,10 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
             return true;
         }
         folders_map(w->fs);
+        if (sdcard_generation() != w->gen) {    // the targets file below is the card's
+            fail(sh, "mail sync", j->a.name, "the card changed during the sync");
+            return true;
+        }
         sync_trash_and_targets(sh, j, w);
         sync_choose(sh, j, w);
         if (w->failed)
@@ -986,6 +991,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     mail_sync_opts_t o = {
         .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
         .state_file = t->state, .cap = j->a.cap, .bytes_cap = left, .clock_us = clock_us,
+        .card_gen = sdcard_generation, .gen = w->gen,
         .trash = w->trash[0] ? w->trash : NULL,
         .in_trash = w->trash_marked && w->trash[0] && !strcmp(w->trash, t->name),
         .targets = w->targets, .ntargets = w->targets_bad ? 0 : w->ntargets,
@@ -1040,6 +1046,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     }
     if (folder)
         strcpy(w->only, folder);
+    w->gen = sdcard_generation();           // the card the account came from
     j->pw_len = strlen(j->pw);
     j->work = sync_work;
     j->work_end = sync_end;

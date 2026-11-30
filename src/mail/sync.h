@@ -68,6 +68,11 @@ typedef struct {
     uint32_t bytes_cap;             // what's left of the sync's MAIL_SYNC_BYTES_CAP
                                     // (mail_sync_bytes_left()); 0: all of it
     uint64_t (*clock_us)(void);     // for the timings in the stats; NULL: none kept
+    // The card the sync began on: card_gen() (sdcard_generation()) must still say gen before
+    // each step, else the sync fails at once and writes nothing more: another card (or the same
+    // one mounted again) is not where its open files and its state belong. NULL: not checked.
+    uint32_t (*card_gen)(void);
+    uint32_t gen;
     // Pushing local changes (2d, email-sync.md §6a). Names as LIST gave them; the caller passes
     // only names in this sync's LIST, never typed or read from the card.
     const char *trash;              // the account's Trash folder, or NULL (deletes stay pending)
