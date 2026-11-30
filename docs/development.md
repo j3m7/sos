@@ -933,11 +933,27 @@ saved configuration, and the host rule only acts on plug and unplug. Replug it, 
 sudo udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=2e8a
 ```
 
-**The board's name from inside the VM:** a VM on libvirt's default NAT network resolves names
-through libvirt's own dnsmasq, which doesn't know the LAN's hosts, so `ssh sos` fails with "Name
-or service not known" even though the board is reachable. Use its address (`net` on the console
-shows it, or `--host <address>` for `tools/board/smoke.py`), or add a `Host sos` entry with
-`HostName <address>` to `~/.ssh/config`.
+**The board's name from inside the VM:** the board registers its hostname over DHCP, and the
+LAN's router resolves it (`sos` on the development machine). From a VM on libvirt's default NAT
+network that lookup fails twice over, both by default policy for a name without a dot: libvirt's
+dnsmasq gives no answer for a plain name, and systemd-resolved in the guest never sends one as a
+DNS query (`ResolveUnicastSingleLabel=no`). Let the guest ask the router directly and allow plain
+names:
+
+```sh
+sudo mkdir -p /etc/systemd/resolved.conf.d
+sudo tee /etc/systemd/resolved.conf.d/lan.conf <<'EOF'
+[Resolve]
+DNS=192.168.1.1                   # the LAN's router (the board's `net` shows it as gw)
+ResolveUnicastSingleLabel=yes
+EOF
+sudo systemctl restart systemd-resolved
+resolvectl query sos              # the board's address
+```
+
+Global servers are queried in parallel with the link's, so other names keep resolving through
+libvirt. Until then, the address itself works (`net` on the console shows it; `--host <address>`
+for `tools/board/smoke.py`).
 
 ## Debugging over SWD
 
