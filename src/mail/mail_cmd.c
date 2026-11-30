@@ -687,6 +687,7 @@ typedef struct {
     // 2d: where pushed changes go, from this sync's LIST (never typed or read from the card
     // unchecked): the Trash, and the move targets by index (NULL: not in LIST).
     char trash[IMAP_TOKEN_MAX + 1];
+    bool trash_marked;                  // LIST marks it \\Trash: only there is a delete permanent
     char targets_text[MAIL_TARGETS_FILE_MAX + 1];
     const char *targets[MAIL_TARGETS_MAX];
     unsigned ntargets;
@@ -783,32 +784,37 @@ static int read_targets(const char *account, char *text, const char *names[MAIL_
 
 // The Trash (the folder LIST marks \Trash, else one named Trash or [Gmail]/Trash) and the move
 // targets that are in this LIST.
+// LIST's folders as mail_folder_pick() takes them (over the packed names, by length).
+static mail_list_entry_t pick_list[FOLDERS_MAX];
+
+static unsigned pick_entries(const folders_t *fs) {
+    for (unsigned i = 0; i < fs->n; i++) {
+        pick_list[i].name = fs->names + fs->f[i].off;
+        pick_list[i].len = fs->f[i].len;
+        pick_list[i].attrs = fs->f[i].attrs;
+    }
+    return fs->n;
+}
+
+// The Trash and the move targets of this sync, from this LIST only (mail_folder_pick()).
 static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) {
     folders_t *fs = w->fs;
-    int trash = -1;
-    for (unsigned i = 0; i < fs->n && trash < 0; i++)
-        if ((fs->f[i].attrs & IMAP_LIST_TRASH) && holds_mail(&fs->f[i]))
-            trash = (int)i;
-    if (trash < 0)
-        trash = listed_index(fs, "Trash");
-    if (trash < 0)
-        trash = listed_index(fs, "[Gmail]/Trash");
-    w->trash[0] = '\0';
-    if (trash >= 0) {
-        folder_name(fs, (unsigned)trash, w->trash, sizeof(w->trash));
-        if (!wire_name_ok(w->trash, fs->f[trash].len) || strlen(w->trash) != fs->f[trash].len)
-            w->trash[0] = '\0';            // a CR, LF or NUL in it: never sent
-    }
     static const char *names[MAIL_TARGETS_MAX];     // the main loop's, off the stack
+    static int idx[MAIL_TARGETS_MAX];
     int n = read_targets(j->a.name, w->targets_text, names);
     w->targets_bad = n < 0;
     w->ntargets = n > 0 ? (unsigned)n : 0;
     if (w->targets_bad)
         shell_eprintf(sh, "mail sync: %s's move targets file isn't valid: no move is sent this "
                           "time\n", j->a.name);
-    for (unsigned i = 0; i < w->ntargets; i++)      // the file's copy, if the name is in LIST
-        w->targets[i] = listed_index(fs, names[i]) >= 0 &&
-                                wire_name_ok(names[i], strlen(names[i])) ? names[i] : NULL;
+    int trash;
+    mail_folder_pick(pick_list, pick_entries(fs), names, w->ntargets, &trash, &w->trash_marked,
+                     idx);
+    w->trash[0] = '\0';
+    if (trash >= 0)
+        folder_name(fs, (unsigned)trash, w->trash, sizeof(w->trash));
+    for (unsigned i = 0; i < w->ntargets; i++)      // the file's copy: the same bytes as LIST's
+        w->targets[i] = idx[i] >= 0 ? names[i] : NULL;
 }
 
 static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
@@ -878,6 +884,11 @@ static void sync_report(shell_t *sh, sync_work_t *w, const sync_target_t *t) {
     if (st->flagged_only)
         shell_printf(sh, ", %u flagged \\Deleted, not expunged (the server has no UIDPLUS)",
                      (unsigned)st->flagged_only);
+    if (st->self_dropped)
+        shell_printf(sh, " (%u delete(s) or move(s) into this folder itself can't be done: back "
+                         "in the list%s)", (unsigned)st->self_dropped,
+                     w->trash[0] && !w->trash_marked ? "; the server doesn't mark its Trash, so "
+                     "nothing is deleted for good there" : "");
     if (st->unconfirmed)
         shell_printf(sh, " (%u delete(s) in Trash weren't confirmed as permanent: back in the "
                          "list, delete again to be asked)", (unsigned)st->unconfirmed);
@@ -976,7 +987,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
         .state_file = t->state, .cap = j->a.cap, .bytes_cap = left, .clock_us = clock_us,
         .trash = w->trash[0] ? w->trash : NULL,
-        .in_trash = w->trash[0] && !strcmp(w->trash, t->name),
+        .in_trash = w->trash_marked && w->trash[0] && !strcmp(w->trash, t->name),
         .targets = w->targets, .ntargets = w->targets_bad ? 0 : w->ntargets,
     };
     if (!mail_sync_start(w->y, &j->s, &o)) {
