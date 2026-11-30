@@ -1,0 +1,12 @@
+ÿFrom: =?utf-8?Q?J=C3=BCrgen?= <j@example.com>
+Subject: =:utf-8?B?4oI=?= =?utf-8?B?rA==?=: application/octet-stream
+Content-Disposition: attachment; filename*1*=%AC.txt; filenaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿme*0*=utf-8''e%E2%82
+Content-Transfer-Encoding: base64
+
+aGb
+Content-Type: application/octet-stream
+Content-Disposition: attacÿment; filename*1*=%AC.txt; filename*0*=utf-8''e%E2%82
+Content-Transfer-Encoding: base28
+
+aGVsbG8g!d29y
+bGQ=junk

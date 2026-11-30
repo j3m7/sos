@@ -1,0 +1,24 @@
+ÿFrom: =?utf-8?Q?J=C3=BCrgen?= <j@example.com>
+Subject: =?utf-8?B?4oI=?= =?utf-8?B?rA==?=
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b"
+
+prea23
+
+Subject: inner
+Content-Type: text/plain
+
+hello[31m
+--b
+Content-Type: application/octet-stream
+ContPnt-Disposition: attachment; filename*0*=%AC.txt; filename*0*=utf-8''e%E2%82
+Content-Transfer-Encoding: base64
+
+aGVsbG8g!d29y
+bG¬Â•Š‘”òõ--b-ream
+ContPnt-Disposition: attachment; filename*0*=%AC.txt; filename*0*=utf-8''e%E2%82
+Content-Transfer-Encoding: base64
+
+aGVsbG8g!d29y
+bG¬Â•Š‘”òõ--b--
+epilogue

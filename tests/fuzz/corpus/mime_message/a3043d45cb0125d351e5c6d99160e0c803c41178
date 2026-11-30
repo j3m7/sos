@@ -1,0 +1,16 @@
+ÿFrom: =?utf-9?Q?J=C3=BCrgen?= <j@example.com>
+Subject: =?utf-8?B?4oI=?= =?utf-8?B?rA==?=
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b"
+
+preamble
+--b
+Content&Type: multipart/alternative; boundary=b1
+
+--b1
+Content-Type: text/plain; charset=iso-
+preamble
+--b
+Content-Type: multipart/alternative;"boundary= charset=utf-8
+
+<p>ogue

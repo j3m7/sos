@@ -553,11 +553,28 @@ static void check_structure(const uint8_t *m, size_t n) {
                 FAIL("a child's number doesn't start with its container's and a dot");
             // The CRLF before a boundary line belongs to the boundary (multiparts only).
             // (An empty body right after the header's blank line has no CRLF of its own.)
-            if (!strncmp(p->type, "multipart/", 10) &&
+            // A container that ends where its own last child ends leaves the check to that
+            // child (whose empty body may have taken the CRLF as its header's end).
+            bool ends_with_child = ch->multipart && c > 0 && ps[c - 1].depth > ch->depth &&
+                                   ps[c - 1].body_end == ch->body_end;
+            if (!ends_with_child && !strncmp(p->type, "multipart/", 10) &&
                 ch->body_end + 2 <= n && ch->body_end > ch->body_start &&
                 m[ch->body_end - 1] == '\n' && m[ch->body_end] == '-' &&
-                m[ch->body_end + 1] == '-')
+                m[ch->body_end + 1] == '-') {
+                size_t from = ch->body_end > 60 ? (size_t)ch->body_end - 60 : 0;
+                size_t to = n - ch->body_end < 30 ? n : (size_t)ch->body_end + 30;
+                fprintf(stderr, "  part %s [%llu,%llu) in \"%s\": ", ch->num,
+                        (unsigned long long)ch->body_start, (unsigned long long)ch->body_end,
+                        p->num);
+                for (size_t k = from; k < to; k++)
+                    fprintf(stderr, k == ch->body_end ? "|%s" : "%s",
+                            m[k] == '\r' ? "\\r" : m[k] == '\n' ? "\\n" : "");
+                fprintf(stderr, "\n");
+                for (size_t k = from; k < to; k++)
+                    fputc(m[k] >= 0x20 && m[k] < 0x7f ? m[k] : '.', stderr);
+                fprintf(stderr, "\n");
                 FAIL("a part's body ends with the line break before a boundary line");
+            }
             next_end = ch->body_start;
             // Skip over this child's subtree.
             j = c;
