@@ -14,4 +14,16 @@
 void mail_list_cmd(shell_t *sh, const char *account, const char *folder);
 void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder);
 
+// 2d (email-sync.md §6a): changes made here, pushed at the next sync. Each takes the board's
+// mail lock (mail_lock_take()) for its few card operations.
+//   mail flag <account> <n> seen|unseen|flagged|unflagged [<folder>]
+//   mail delete <account> <n> [<folder>]      (in Trash: permanent, after a question)
+void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const char *what,
+                   const char *folder);
+void mail_delete_cmd(shell_t *sh, const char *account, const char *number, const char *folder);
+// `mail move`'s local half, once mail_cmd.c has checked the target against LIST and given it
+// its index in the account's targets file (the caller holds the lock). False after saying why.
+bool mail_move_local(shell_t *sh, const char *account, const char *number, const char *folder,
+                     unsigned target);
+
 #endif
