@@ -1805,10 +1805,15 @@ static void cmd_detect(shell_t *sh, const char *arg) {
     if (arg) {
         // `sd detect <gpio>|off`: a per-board setting (the firmware can't tell an open SJ1),
         // console only, as every setting that changes what the board does.
-        char *end = NULL;
-        unsigned long g = strcmp(arg, "off") ? strtoul(arg, &end, 10) : 0;
         bool off = !strcmp(arg, "off");
-        if (!off && (!*arg || *end || g > CONFIG_SD_CARD_DETECT_MAX - 1)) {
+        unsigned long g = 0;
+        bool bad = false;
+        if (!off) {
+            char *end;
+            g = strtoul(arg, &end, 10);
+            bad = !*arg || *end || g > CONFIG_SD_CARD_DETECT_MAX - 1;
+        }
+        if (bad) {
             shell_eprintf(sh, "usage: sd detect [<gpio>|off]   the card-detect switch's GPIO "
                               "(15 on the PiCowbell with SJ1 closed)\n");
             shell_job_failed(sh);
