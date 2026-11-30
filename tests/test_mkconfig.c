@@ -143,8 +143,11 @@ TEST(sd_card_detect_line) {
     sos_config_t cfg;
     CHECK(!parse("wifi_ssid = net\nsd_card_detect = 15\n", &cfg));
     CHECK_EQ(cfg.sd_card_detect, 16);
-    CHECK(!parse("wifi_ssid = net\nsd_card_detect = 0\n", &cfg));
-    CHECK_EQ(cfg.sd_card_detect, 1);
+    CHECK(!parse("wifi_ssid = net\nsd_card_detect = 2\n", &cfg));
+    CHECK_EQ(cfg.sd_card_detect, 3);
+    const char *owned = parse("wifi_ssid = net\nsd_card_detect = 17\n", &cfg);   // SPI0 CS
+    CHECK(owned && strstr(owned, "already uses"));
+    CHECK(parse("wifi_ssid = net\nsd_card_detect = 0\n", &cfg) != NULL);       // UART0
     CHECK(!parse("wifi_ssid = net\nsd_card_detect = off\n", &cfg));
     CHECK_EQ(cfg.sd_card_detect, 0);
     const char *err = parse("wifi_ssid = net\nsd_card_detect = 30\n", &cfg);

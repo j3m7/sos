@@ -182,6 +182,9 @@ static const char *apply(sos_config_t *cfg, const char *name, const char *value,
         if (!*value || *end || g > CONFIG_SD_CARD_DETECT_MAX - 1)
             return "must be the GPIO the SD socket's card-detect switch reaches (0 to 29; 15 on "
                    "the PiCowbell with SJ1 closed), or off";
+        if (config_pin_owner((unsigned)g))
+            return "names a pin SOS already uses (UART0, I2C0, SPI0 or the Wi-Fi chip); 15 on "
+                   "the PiCowbell with SJ1 closed";
         cfg->sd_card_detect = (uint8_t)(g + 1);
         return NULL;
     }

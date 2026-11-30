@@ -140,7 +140,11 @@ static struct { uint32_t writes, reads, sectors, last_sector, last_count; } io_s
 // errors on a card that is there.
 static bool card_lost;
 
+static int detect_gpio = -1;                // card detect's pin (below); -1: not used
+
 static void note_failure(block_dev_err_t r) {
+    if (detect_gpio >= 0)
+        return;                             // the switch says whether the card is there
     if (r & (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE | SD_BLOCK_DEVICE_ERROR_NO_DEVICE |
              SD_BLOCK_DEVICE_ERROR_NO_INIT))
         card_lost = true;
@@ -541,14 +545,21 @@ static bool mount(shell_t *sh) {
     if (checking)                           // the callers say so (sdcard_mount(), the commands)
         return false;
     uint64_t t0 = time_us_64();
-    if (card_open(sh) == CARD_REFUSED) {    // no card: f_mount says so below
+    card_open_t open = card_open(sh);
+    if (open == CARD_REFUSED) {
         last_mount_us = time_us_64();
         return false;
     }
-    FRESULT fr = f_mount(&card.state.fatfs, sd_get_drive_prefix(&card), 1);
+    // No card: no f_mount, which would leave the volume registered after failing, so that a
+    // later path call (SFTP, Lua, a cleanup) could mount a card put in meanwhile behind SOS's
+    // back: no sweep, no new generation, `mounted` false (#445 review). Said as f_mount would.
+    FRESULT fr = open == CARD_NONE ? FR_NOT_READY
+                                   : f_mount(&card.state.fatfs, sd_get_drive_prefix(&card), 1);
     last_mount_us = time_us_64();
     uint32_t ms = (uint32_t)((last_mount_us - t0) / 1000);
     if (fr != FR_OK) {
+        if (open != CARD_NONE)
+            f_unmount(sd_get_drive_prefix(&card));     // unregister the failed volume
         if (sh)
             shell_eprintf(sh, "mount failed: %s (%d) after %lu ms\n", FRESULT_str(fr), fr,
                          (unsigned long)ms);
@@ -737,13 +748,24 @@ static void drop_card(const char *why) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s: unmounted", why);
 }
 
-// The block hooks saw the card stop answering: drop the dead mount (outside any FatFs call).
+// The block hooks saw a "not there" error: ask the card (CMD13, after closing any open
+// multi-block write) and drop the mount only if it doesn't answer. The driver also returns "no
+// response" for a read token that came late, and a drop loses whatever another job had not
+// written yet (f_unmount doesn't sync), so a card that is still there is kept (#445 review).
+// Outside any FatFs call. With card detect on, block errors don't come here: the pin decides.
 static void settle_lost(void) {
     if (!card_lost || checking || formatting)
         return;
     card_lost = false;
-    if (card.state.mounted)
-        drop_card("the card stopped answering (taken out?)");
+    if (!card.state.mounted)
+        return;
+    card.sync(&card);
+    if (card.sd_test_com(&card)) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: a read or write failed but the card "
+                "answers: kept mounted");
+        return;
+    }
+    drop_card("the card stopped answering (taken out?)");
 }
 
 // --- card detect (#191) ----------------------------------------------------------------------
@@ -756,7 +778,6 @@ static void settle_lost(void) {
 // The pin is polled from the main loop and debounced; a change starts a mount or drops one.
 #define DETECT_STABLE_US 50000              // the same reading this long counts as a change
 
-static int detect_gpio = -1;                // -1: not used
 static bool detect_present;                 // the debounced state
 static bool detect_raw;
 static uint64_t detect_raw_since;
@@ -770,8 +791,8 @@ int sdcard_detect_gpio(void) {
 }
 
 void sdcard_detect_setup(int gpio) {
-    if (gpio < 0 || gpio > 29) {
-        detect_gpio = -1;
+    if (gpio < 0 || gpio > 29 || config_pin_owner((unsigned)gpio)) {
+        detect_gpio = -1;                   // (the configuration's checks keep owned pins out)
         return;
     }
     detect_gpio = gpio;
@@ -1814,8 +1835,14 @@ static void cmd_detect(shell_t *sh, const char *arg) {
             bad = !*arg || *end || g > CONFIG_SD_CARD_DETECT_MAX - 1;
         }
         if (bad) {
-            shell_eprintf(sh, "usage: sd detect [<gpio>|off]   the card-detect switch's GPIO "
+            shell_eprintf(sh, "usage: sd detect [<gpio>|off|raw]   the card-detect switch's GPIO "
                               "(15 on the PiCowbell with SJ1 closed)\n");
+            shell_job_failed(sh);
+            return;
+        }
+        const char *owner = off ? NULL : config_pin_owner((unsigned)g);
+        if (owner) {
+            shell_eprintf(sh, "not changed: GPIO%lu is %s's\n", g, owner);
             shell_job_failed(sh);
             return;
         }

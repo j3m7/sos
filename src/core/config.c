@@ -107,12 +107,31 @@ static bool terminated(const char *s, size_t size) {
     return memchr(s, '\0', size) != NULL;
 }
 
+const char *config_pin_owner(unsigned gpio) {
+    static const struct { uint8_t first, last; const char *owner; } pins[] = {
+        {0, 1, "UART0 (console)"},
+        {4, 5, "I2C0 (RTC)"},
+        {16, 19, "SPI0 (SD card)"},
+        {23, 25, "CYW43 (Wi-Fi)"},
+        {29, 29, "CYW43 (Wi-Fi)"},
+    };
+    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++)
+        if (gpio >= pins[i].first && gpio <= pins[i].last)
+            return pins[i].owner;
+    return NULL;
+}
+
+bool config_sd_card_detect_ok(unsigned stored) {
+    return stored == 0 ||
+           (stored <= CONFIG_SD_CARD_DETECT_MAX && !config_pin_owner(stored - 1));
+}
+
 // Is a configuration within bounds? (config_priv.h)
 bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
         c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX ||
         c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX || c->key_count > CONFIG_MAX_KEYS ||
-        c->sd_card_detect > CONFIG_SD_CARD_DETECT_MAX)
+        !config_sd_card_detect_ok(c->sd_card_detect))
         return false;
     if (!terminated(c->ntp_server, sizeof(c->ntp_server)) ||
         (c->ntp_server[0] && config_check_ntp_server(c->ntp_server)) ||
@@ -210,7 +229,7 @@ static unsigned repair_values(sos_config_t *c) {
         c->temp_offset = 0;
         r = CONFIG_REPAIRED_FIELDS;
     }
-    if (c->sd_card_detect > CONFIG_SD_CARD_DETECT_MAX) {
+    if (!config_sd_card_detect_ok(c->sd_card_detect)) {
         c->sd_card_detect = 0;
         r = CONFIG_REPAIRED_FIELDS;
     }

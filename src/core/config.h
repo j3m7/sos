@@ -39,8 +39,8 @@
 #define CONFIG_RTC_OFFSET_MIN (-64)
 #define CONFIG_RTC_OFFSET_MAX 63
 #define CONFIG_TEMP_OFFSET_MAX 150          // tenths of a degree: the chip temperature's
-#define CONFIG_SD_CARD_DETECT_MAX 30        // sd_card_detect: GPIO29 plus one
                                             // calibration is at most 15.0 degrees either way
+#define CONFIG_SD_CARD_DETECT_MAX 30        // sd_card_detect: GPIO29 plus one
 #define CONFIG_OWNER_SECRET_LEN 32
 #define CONFIG_CONSOLE_PW_MIN 8
 #define CONFIG_CONSOLE_PW_MAX 64
@@ -269,6 +269,16 @@ bool config_newer_present(const config_store_t *store, config_slot_info_t *out);
 // (A record that is only plain, or has no owner secret, is still saved at boot by
 // settings_init(): those saves are needed, in place or not.)
 bool config_needs_upgrade(const config_store_t *store);
+
+// What uses a GPIO on every SOS board, or NULL if none does: "UART0 (console)" for GP0/GP1,
+// "I2C0 (RTC)" for GP4/GP5, "SPI0 (SD card)" for GP16-GP19, "CYW43 (Wi-Fi)" for GP23-GP25 and
+// GP29. A setting that names a pin (sd_card_detect; Lua's GPIO access, #40) may not name these.
+// One table, for whichever setting names a pin next (#442).
+const char *config_pin_owner(unsigned gpio);
+
+// Is sd_card_detect's stored value usable: 0 (not wired), or a GPIO plus one that exists and
+// that nothing above owns? Out of it: invalid at save, repaired to 0 at load.
+bool config_sd_card_detect_ok(unsigned stored);
 
 // Defaults: hostname "sos", no Wi-Fi, no keys.
 void config_defaults(sos_config_t *cfg);

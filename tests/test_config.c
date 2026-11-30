@@ -2307,6 +2307,8 @@ TEST(tlv_field_repair) {
         {20, {0x00, 0x04}, 2},          // log_rotate_days 1024
         {21, {0xa0, 0x05}, 2},          // log_rotate_minute 1440
         {24, {31}, 1},                  // sd_card_detect 31 (GPIO30: no such pin)
+        {24, {18}, 1},                  // sd_card_detect 18: GPIO17, the SD card's CS
+        {24, {6}, 1},                   // sd_card_detect 6: GPIO5, the RTC's I2C
         {7, {'a', '.', '.', 'b'}, 4},   // ntp_server with an empty label
         {7, {'a', 0, 'b'}, 3},          // a NUL inside a string
     };
@@ -2493,7 +2495,7 @@ TEST(tlv_unknown_fields_are_carried) {
     CHECK_EQ(rd16(0, 12), 13);
 }
 
-// The card-detect pin (#191, tag 24): stored plus one, so GPIO0 isn't "not wired"; saved and
+// The card-detect pin (#191, tag 24): stored plus one, so a 0 means "not wired"; saved and
 // loaded, sealed and plain; absent means off. Older firmware carries the tag as an unknown field
 // (tlv_unknown_fields_are_carried), so no schema bump.
 TEST(tlv_sd_card_detect) {
@@ -2505,7 +2507,7 @@ TEST(tlv_sd_card_detect) {
     CHECK_EQ(load_tlv(&store, &t, &c, &loaded), 0);
     CHECK(loaded);
     CHECK_EQ(c.sd_card_detect, 0);                  // absent: off
-    for (unsigned v = 1; v <= CONFIG_SD_CARD_DETECT_MAX; v += 15) {      // GPIO0, GPIO15
+    for (unsigned v = 3; v <= CONFIG_SD_CARD_DETECT_MAX; v += 13) {      // GPIO2, GPIO15
         uint8_t b = (uint8_t)v;
         blank_flash();
         tlv_base(&t);
@@ -2523,6 +2525,17 @@ TEST(tlv_sd_card_detect) {
     config_defaults(&e);
     e.sd_card_detect = CONFIG_SD_CARD_DETECT_MAX + 1;   // out of bounds: not saved
     CHECK(!config_save(&store, &e));
+    e.sd_card_detect = 17 + 1;                          // GPIO17, SPI0's CS: not saved
+    CHECK(!config_save(&store, &e));
+    // The reserved pins (#445 review): every board's UART0, I2C0, SPI0 and CYW43 pins.
+    static const unsigned owned[] = {0, 1, 4, 5, 16, 17, 18, 19, 23, 24, 25, 29};
+    for (size_t i = 0; i < sizeof(owned) / sizeof(owned[0]); i++) {
+        CHECK(config_pin_owner(owned[i]) != NULL);
+        CHECK(!config_sd_card_detect_ok(owned[i] + 1));
+    }
+    CHECK(config_pin_owner(15) == NULL && config_sd_card_detect_ok(16));
+    CHECK(config_pin_owner(2) == NULL && config_sd_card_detect_ok(3));
+    CHECK(config_sd_card_detect_ok(0));
 }
 
 // Newer firmware's fields that don't fit in carry[] can't be written back: the record is kept
