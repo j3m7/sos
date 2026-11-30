@@ -113,10 +113,10 @@ bool mail_msg_begin(mail_msg_t *m, const mail_msg_opts_t *o, const draft_t *d,
     if (d->subject[0]) {
         put(m, "Subject: ");
         size_t n = strlen(d->subject);
-        if (mime_hdr_ascii(d->subject, n)) {
+        if (mime_hdr_plain(d->subject, n)) {
             put(m, d->subject);
         } else {
-            char enc[1024];
+            char enc[512];                  // 200 bytes as words: at most ~380
             if (!mime_2047_encode(d->subject, n, 9, enc, sizeof(enc))) {
                 snprintf(m->error, sizeof(m->error), "the subject can't be encoded");
                 return false;

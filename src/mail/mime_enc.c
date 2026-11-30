@@ -104,6 +104,13 @@ bool mime_hdr_ascii(const char *s, size_t n) {
     return true;
 }
 
+bool mime_hdr_plain(const char *s, size_t n) {
+    for (size_t i = 0; i + 1 < n; i++)
+        if (s[i] == '=' && s[i + 1] == '?')
+            return false;
+    return mime_hdr_ascii(s, n);
+}
+
 typedef struct {
     char *out;
     size_t cap, len;
@@ -126,6 +133,8 @@ size_t mime_2047_encode(const char *s, size_t n, size_t col, char *out, size_t c
     if (cap == 0)
         return 0;
     out[0] = '\0';
+    if (col > MIME_2047_COL_MAX)
+        return 0;
     buf_t b = {out, cap, 0, false};
     size_t i = 0;
     while (i < n) {
@@ -136,14 +145,9 @@ size_t mime_2047_encode(const char *s, size_t n, size_t col, char *out, size_t c
         size_t k = n - i < room ? n - i : room;
         while (k && i + k < n && ((unsigned char)s[i + k] & 0xc0) == 0x80)
             k--;                            // never cut a character
-        if (k == 0) {
-            if (col <= 1) {                 // a character larger than any word: can't be
-                out[0] = '\0';
-                return 0;
-            }
-            put(&b, "\r\n ", 3);            // the next line has room
-            col = 1;
-            continue;
+        if (k == 0) {                       // can't be: col <= 58 leaves room for 6 bytes
+            out[0] = '\0';
+            return 0;
         }
         char word[MIME_B64_LEN(WORD_RAW_MAX) + 1];
         size_t w = mime_b64_encode((const uint8_t *)s + i, k, word, sizeof(word));
@@ -175,7 +179,7 @@ size_t mime_name_encode(const char *s, size_t n, size_t col, char *out, size_t c
     if (cap == 0)
         return 0;
     out[0] = '\0';
-    if (!mime_hdr_ascii(s, n))
+    if (!mime_hdr_plain(s, n))
         return mime_2047_encode(s, n, col, out, cap);
     buf_t b = {out, cap, 0, false};
     bool atoms = true;

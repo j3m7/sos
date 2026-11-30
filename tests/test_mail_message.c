@@ -114,6 +114,30 @@ TEST(reply_ids_one_per_line) {
           != NULL);
 }
 
+// Text that looks like an encoded word is encoded itself: the recipient must see what the
+// person confirmed, not what a lookalike decodes to (#461 review).
+TEST(encoded_word_lookalikes) {
+    CHECK(build("To: =?UTF-8?Q?Bcc=3A_evil?= <a@example.com>\n"
+                "Subject: =?UTF-8?B?ZXZpbA==?=\n\nx\n"));
+    CHECK(!strstr(out, "To: =?UTF-8?Q?Bcc"));
+    CHECK(strstr(out, "To: =?UTF-8?B?PT9VVEYtOD9RP0JjYz0zQV9ldmlsPz0=?= <a@example.com>\r\n")
+          != NULL);
+    CHECK(strstr(out, "Subject: =?UTF-8?B?PT9VVEYtOD9CP1pYWnBiQT09Pz0=?=\r\n") != NULL);
+    CHECK(build("To: a@example.com\nSubject: 2+2=4? yes\n\nx\n"));     // "=" and "?" apart
+    CHECK(strstr(out, "Subject: 2+2=4? yes\r\n") != NULL);
+}
+
+// The longest id a draft may hold still makes a line within 998.
+TEST(a_long_id_line) {
+    static char text[1100];
+    int n = snprintf(text, sizeof(text), "To: a@example.com\nIn-Reply-To: <");
+    memset(text + n, 'a', 981);
+    snprintf(text + n + 981, sizeof(text) - (size_t)n - 981, "@x>\n\nbody\n");
+    CHECK(build(text));
+    const char *l = strstr(out, "In-Reply-To: ");
+    CHECK(l && strstr(l, "\r\n") - l == 998);
+}
+
 TEST(no_subject_no_cc) {
     CHECK(build("Bcc: only@example.com\n\nbody\n"));
     CHECK(!strstr(out, "Subject:") && !strstr(out, "To:") && !strstr(out, "Cc:"));
@@ -161,6 +185,8 @@ TEST_MAIN(
     RUN(utf8_goes_quoted_printable);
     RUN(a_long_ascii_line_goes_quoted_printable);
     RUN(reply_ids_one_per_line);
+    RUN(encoded_word_lookalikes);
+    RUN(a_long_id_line);
     RUN(no_subject_no_cc);
     RUN(a_from_it_wont_send_from);
     RUN(a_draft_changed_between_parses);

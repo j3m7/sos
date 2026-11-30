@@ -205,7 +205,9 @@ static bool ids_ok(const char *v, size_t n) {
             ats += c == '@';
             i++;
         }
-        if (i >= n || ats != 1 || i - start < 3)
+        // The builder writes each id on a line of its own after "In-Reply-To: " (13): that line
+        // must stay within RFC 5322's 998.
+        if (i >= n || ats != 1 || i - start < 3 || i - start + 2 > DRAFT_ID_MAX)
             return false;
         i++;                                // the '>'
         count++;
@@ -253,7 +255,8 @@ static bool field(draft_t *d) {
         if (name_is(l, nlen, fields[i].name))
             bit = fields[i].bit;
     if (!bit)
-        return fail(d, line, "a field a draft can't have (To, Cc, Bcc, Subject only)");
+        return fail(d, line, "a field a draft can't have (only To, Cc, Bcc, Subject, In-Reply-To, "
+                             "References)");
     if (d->seen & bit)
         return fail(d, line, "a field given twice");
     d->seen |= bit;
@@ -272,7 +275,7 @@ static bool field(draft_t *d) {
     default: {
         char *out = bit == SEEN_IRT ? d->in_reply_to : d->references;
         if (vlen > DRAFT_IDS_MAX || !ids_ok(v, vlen))
-            return fail(d, line, "not a list of message ids (<id@host> ...)");
+            return fail(d, line, "not a list of message ids (<id@host> ..., each at most 985 bytes)");
         memcpy(out, v, vlen);
         out[vlen] = '\0';
         return true;

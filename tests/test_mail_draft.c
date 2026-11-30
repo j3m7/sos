@@ -97,6 +97,16 @@ TEST(reply_fields) {
     CHECK(parse("To: a@example.com\nReferences: <a@b@c>\n\n") != NULL);
     CHECK(parse("To: a@example.com\nReferences: <a b@c>\n\n") != NULL);
     CHECK(parse("To: a@example.com\nReferences:\n\n") != NULL);
+    // One id at most 985 bytes, so "In-Reply-To: " and it stay within 998 (#461 review).
+    static char longid[1100];
+    int n = snprintf(longid, sizeof(longid), "To: a@example.com\nIn-Reply-To: <");
+    memset(longid + n, 'a', 981);                       // <981 a's@x> = 985
+    snprintf(longid + n + 981, sizeof(longid) - (size_t)n - 981, "@x>\n\nbody\n");
+    CHECK(parse(longid) == NULL);
+    longid[n] = 'b';
+    memmove(longid + n + 1, longid + n, strlen(longid + n) + 1);    // 986
+    CHECK(parse(longid) != NULL);
+    CHECK_EQ(d.error_line, 2);
 }
 
 static void refused(const char *s, unsigned line, const char *words) {
@@ -106,7 +116,8 @@ static void refused(const char *s, unsigned line, const char *words) {
         CHECK_EQ(d.error_line, line);
         if (words && !strstr(e, words)) {
             fprintf(stderr, "  error was: %s\n", e);
-            CHECK(!"the error says why");
+            bool says_why = false;
+            CHECK(says_why);
         }
     }
 }
