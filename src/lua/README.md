@@ -31,6 +31,9 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
 
 - **Each script gets a fresh Lua state** with the safe standard libraries (base, string, table,
   math, utf8, coroutine, package) plus `sos`. There's no `io`, `os` or `debug`.
+- **Text only:** every chunk loads as source, never bytecode, which Lua doesn't verify (a
+  crafted chunk reads and writes outside the Lua stack, #476). SOS's loaders pass mode `"t"`,
+  and `lua_sandbox.c` wraps the global `load` to do the same and removes `string.dump`.
 - **`require`:** the standard package library, with `package.searchers` replaced by
   `{preload, sd}`. The sd searcher tries each `package.path` template (default
   `/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua`, set in `lua_port.h` from
