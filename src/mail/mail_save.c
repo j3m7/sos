@@ -149,6 +149,12 @@ static bool start_copy(save_t *s) {
         snprintf(why, sizeof(why), "part %s holds other parts: save those", s->want);
         return fail(s, why);
     }
+    if (s->part.opaque) {               // a container past the limits: not one file's bytes
+        char why[112];
+        snprintf(why, sizeof(why), "part %s holds parts that weren't opened (nested too deep)",
+                 s->want);
+        return fail(s, why);
+    }
     (void)f_mkdir(CARD_MAIL_SAVED);     // exists already, or the next mkdir says why
     FRESULT fr = f_mkdir(s->dir);
     if (fr != FR_OK && fr != FR_EXIST)
@@ -213,7 +219,8 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
     s->staged = false;
     char sz[24];
     size_text(s->written, sz, sizeof(sz));
-    shell_printf(s->sh, "mail save: part %s, %s, written to %s\n", s->want, sz, s->target);
+    shell_printf(s->sh, "mail save: part %s, %s, written to %s%s\n", s->want, sz, s->target,
+                 s->part.cte == MIME_CTE_OTHER ? " (saved as sent: unknown encoding)" : "");
     end_job(s, true);
     return false;
 }

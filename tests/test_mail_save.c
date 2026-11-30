@@ -295,9 +295,8 @@ TEST(refusals) {
     locked = false;
 }
 
-TEST(ctrl_c_leaves_nothing) {
-    // A large part: Ctrl-C in its copy, then nothing in _saved nor the stage.
-    size_t n = 200 * 1024;
+// A 200 KB part as message 1.
+static char *big_message(size_t n, size_t *len) {
     char *m = malloc(n + 512);
     size_t k = (size_t)snprintf(m, 512, "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n"
                                 "Content-Type: application/octet-stream\r\n"
@@ -306,10 +305,25 @@ TEST(ctrl_c_leaves_nothing) {
         m[k++] = (char)('a' + i % 26);
     k += (size_t)snprintf(m + k, 64, "\r\n--b--\r\n");
     m[k] = '\0';
+    *len = k;
+    return m;
+}
+
+TEST(ctrl_c_leaves_nothing) {
+    size_t n = 200 * 1024, len;
+    char *m = big_message(n, &len);
     clear_dir("/var/mail/_saved/a");
-    for (int at = 1; at < 60; at += 7) {
-        cancel_at = at;
-        save(m, "1", false);
+    CHECK(save(m, "1", false));             // a whole run: how many steps
+    int total = steps;
+    clear_dir("/var/mail/_saved/a");
+    // The find pass reads MAIL_SAVE_STEP_BYTES a step; the step after the last read opens the
+    // stage; the last step commits it.
+    int open_at = (int)((len + MAIL_SAVE_STEP_BYTES - 1) / MAIL_SAVE_STEP_BYTES) + 1;
+    const int at[] = {1, open_at - 1, open_at, open_at + 1, open_at + 2, (open_at + total) / 2,
+                      total - 1, total};
+    for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+        cancel_at = at[i];
+        CHECK(!save(m, "1", false));
         cancel_at = 0;
         FILINFO fi;
         CHECK(f_stat(SAVED "big.bin", &fi) != FR_OK);
@@ -318,7 +332,53 @@ TEST(ctrl_c_leaves_nothing) {
     CHECK(save(m, "1", false));
     FILINFO fi;
     CHECK(f_stat(SAVED "big.bin", &fi) == FR_OK && fi.fsize == n);
+    clear_dir("/var/mail/_saved/a");
     free(m);
+}
+
+// A full card: refused with a reason, nothing left in _saved or the stage.
+TEST(card_full) {
+    size_t len;
+    char *m = big_message(200 * 1024, &len);
+    card();
+    put_file(msg_for_lookup, m, len);
+    DWORD free_cl;
+    FATFS *fs;
+    CHECK(f_getfree("", &free_cl, &fs) == FR_OK);
+    uint64_t room = (uint64_t)free_cl * fs->csize * 512;
+    FIL f;
+    CHECK(f_open(&f, "/filler", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_lseek(&f, (FSIZE_t)(room - 64 * 1024)) == FR_OK);  // 64 KB left: not enough
+    CHECK(f_close(&f) == FR_OK);
+    CHECK(!save(m, "1", false));
+    CHECK(strstr(said, "can't write on the card") != NULL);
+    CHECK_EQ(count_dir("/var/mail/_saved/a"), 0u);
+    CHECK(f_unlink("/filler") == FR_OK);
+    free(m);
+}
+
+// Past the walker's limits: an opaque container is refused, not saved as a raw blob.
+TEST(opaque_and_unknown_encoding) {
+    char m[2048];
+    size_t k = 0;
+    for (int i = 0; i < 10; i++)
+        k += (size_t)snprintf(m + k, sizeof(m) - k, "Content-Type: multipart/mixed; boundary=d%d\r\n"
+                              "\r\n--d%d\r\n", i, i);
+    k += (size_t)snprintf(m + k, sizeof(m) - k, "\r\ndeep\r\n");
+    for (int i = 9; i >= 0; i--)
+        k += (size_t)snprintf(m + k, sizeof(m) - k, "--d%d--\r\n", i);
+    CHECK(!save(m, "1.1.1.1.1.1.1.1", false));
+    CHECK(strstr(said, "weren't opened") != NULL);
+    static const char x[] =
+        "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nhi\r\n--b\r\n"
+        "Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: x-uuencode\r\n"
+        "Content-Disposition: attachment; filename=u.bin\r\n\r\nbegin 644 u\r\n--b--\r\n";
+    CHECK(save(x, "2", false));
+    CHECK(strstr(said, "(saved as sent: unknown encoding)") != NULL);
+    char *b = slurp(SAVED "u.bin", NULL);
+    CHECK(b && !strcmp(b, "begin 644 u"));
+    free(b);
+    clear_dir("/var/mail/_saved/a");
 }
 
 TEST_MAIN(
@@ -330,4 +390,6 @@ TEST_MAIN(
     RUN(existing_names_are_numbered_and_f_replaces);
     RUN(refusals);
     RUN(ctrl_c_leaves_nothing);
+    RUN(card_full);
+    RUN(opaque_and_unknown_encoding);
 )
