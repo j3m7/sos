@@ -267,6 +267,25 @@ Status: implemented (#439). After #438 a first sync spends ~90 ms of card time p
 Expected gain: 8 messages per round trip takes the ~650 ms wait to ~80 ms per message. The board
 run (`mail-test.py --sync`) gives the per-message times before and after.
 
+Measured (#450, #456, dev-1 with Gmail): batching took the fixed cost per message from ~590 ms to
+~300-430 ms. What's left is Gmail's own rate:
+- **Gmail IMAP:** about 100 KB/s on one connection.
+- **The same stack elsewhere:** `fetch` gets 230-240 KB/s from Cloudflare (http and https alike)
+  and 161 KB/s from dl.google.com.
+- **The board waits:** larger session reads (1 KB pieces, 16 KB per step, branch `mail-tput`)
+  didn't help, and over half of them came back empty.
+
+Each folder's sync logs a second line (daemon, info) next to the per-folder one, saying where the
+network time went. That is the place to start the next time throughput is in question:
+
+    mail: net t1 INBOX: 2481 KB in 27384 ms; 11022 reads (230 B avg, 3047 empty), 3341 ms in
+    tls_read; 2010 steps, 13624 us apart (max 227 ms), longest step 95 ms
+
+- **`tls_read` time:** lwIP's copy plus wolfSSL's decrypt.
+- **Empty reads:** the board was faster than the data.
+- **Step gaps:** the main loop's pace.
+- **Longest step:** what SSH, USB and the watchdog waited for.
+
 ## 6. Reading
 
 - `mail list <account> [folder]` (as built in 2c; `-a` and a default account wait for the
