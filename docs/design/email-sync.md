@@ -102,13 +102,17 @@ greeting, `CAPABILITY` (again after login when the code was cut), `AUTHENTICATE 
 the work, `LOGOUT`. Commands are built with `imap_cmd_*` (synchronizing literals wait for `+`),
 and responses read with `imap_feed()`. A `TLS_USER` slot is held while it runs. Ctrl-C closes the
 connection and keeps everything already stored. Every step is bounded: the 8 s watchdog never sees
-a blocking call. Heap: the parser (~4 KB), a 4 KB I/O buffer and the folder's state table
-(16-byte records: 8 KB at the default cap of 500, ≤32 KB at the 2000 maximum), allocated once at
-the start, plus the TLS connection (17-28 KB at its peak in phase 0): at most ~70 KB, against the
-~340 KB free phase 0 saw. A sync **doesn't take the big-job slot** (#320): that slot is for jobs
+a blocking call. Heap, as built in 2c: the session (parser and buffers, about 5 KB); the sync's
+own block, sized by the cap: 44 bytes a message (its record, the server's listing, the state
+file's bytes) plus about 5.5 KB (a 4 KB write buffer among it, #433), so about 27 KB at the
+default cap of 500 and about 93 KB at the 2000 maximum; the LIST table (about 30 KB) only while
+the folders are chosen, freed before the first one syncs; and the TLS connection (17-28 KB at
+its peak in phase 0): about 64 KB at 500 and 129 KB at 2000, against the ~340 KB free phase 0
+saw. A sync **doesn't take the big-job slot** (#320): that slot is for jobs
 whose heap swings by tens of KB, and a first sync takes minutes, which would keep `fetch`, `gzip`
-and `tar` waiting in every shell. Instead it checks, before starting, that its fixed heap plus
-`TLS_HEAP_NEEDED` is free, and refuses with a message otherwise.
+and `tar` waiting in every shell. Instead it checks, before starting, that its blocks plus
+`TLS_HEAP_NEEDED` and 32 KB more for everything else are free, and refuses with a message
+otherwise.
 
 ## 4. Maildir++ on the card
 
@@ -146,12 +150,15 @@ it and PC Maildir readers don't list it as a folder. `_state` can't be an accoun
 The state file per folder holds UIDVALIDITY, the highest UID seen, MODSEQ when the server has
 CONDSTORE, and one 16-byte record per kept message: UID (4), size (4), flags and local flag
 changes still to send (2 + 2), stored or header-only and a local delete or move pending (1), the
-move's target folder index (1), spare (2). Records are fixed size and sorted by UID. A sync loads the folder's table
-(at most the cap), works on it, and writes it back through `.state.part` + rename, so a reset
-never leaves half a table.
+move's target folder index (1), the flags in the file's name as downloaded (1: P2 never renames
+it, so this finds the file without scanning the directory), spare (1). src/mail/state.h has the
+exact layout. Records are fixed size and sorted by UID. A sync loads the folder's table
+(at most the cap), works on it, and writes it back through `files/stage.h` (staged in
+`/var/tmp`, then moved into place; fs-layout.md §4), so a reset never leaves half a table.
 
-`mail sync [-a account] [folder]` (any shell; a job; with no folder, what P8 says; `-A` for all
-subscribed folders):
+`mail sync <account> [folder]` (any shell; a job; with no folder, what P8 says; `-a` and `-A`
+for all subscribed folders wait for the default-account file and a later phase). 2c syncs
+read-only (`EXAMINE`, steps 1 and 3-5); step 2 comes with 2d:
 
 1. `SELECT` (or `EXAMINE` with nothing to send) gives EXISTS, UIDVALIDITY and UIDNEXT. A changed
    UIDVALIDITY empties the local copy: the old UIDs mean nothing any more. Local changes not yet
@@ -179,12 +186,14 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
 
 ## 6. Reading
 
-- `mail list [-a account] [folder]`: from the card, no network. Newest first, numbered 1, 2, ...
+- `mail list <account> [folder]` (as built in 2c; `-a` and a default account wait for the
+  default-account file): from the card, no network. The date, sender and subject are read from
+  the first 2 KB of each message file, one message per job step. Newest first, numbered 1, 2, ...
   (P6): number, flags (`N` new, `F` flagged, `A` answered), date in the local time zone, sender,
   subject. Names and subjects as sent (RFC 2047 decoding is phase 3), filtered for the terminal.
-- `mail read <n>`: the message in the pager. Phase 2 shows the header fields, then the body as
-  stored (quoted-printable and base64 are phase 3). It marks the message `\Seen` locally, pushed
-  at the next sync.
+- `mail read <account> <n> [folder]`: the message in the pager. Phase 2 shows the message as
+  stored (quoted-printable and base64 are phase 3). From 2d it marks the message `\Seen`
+  locally, pushed at the next sync (2c syncs read-only, so it doesn't yet).
 - `mail delete <n>`, `mail move <n> <folder>`, `mail flag <n> [un]seen|[un]flagged`: change the
   local state, and the card file for delete and move. Sent at the next sync.
 - `mail folders [-a account]`: the server's folders (LIST, with SPECIAL-USE), which are synced

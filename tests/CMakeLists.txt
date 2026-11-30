@@ -138,6 +138,16 @@ add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/sessio
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_session COMMAND test_mail_session)
+add_executable(test_mail_state test_mail_state.c ${SOS_ROOT}/src/mail/state.c)
+target_include_directories(test_mail_state PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_state COMMAND test_mail_state)
+add_executable(test_mail_maildir test_mail_maildir.c ${SOS_ROOT}/src/mail/maildir.c)
+target_include_directories(test_mail_maildir PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_maildir COMMAND test_mail_maildir)
+add_executable(test_mail_header test_mail_header.c ${SOS_ROOT}/src/mail/header.c
+    ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_mail_header PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_header COMMAND test_mail_header)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -737,6 +747,16 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_mail_folder_fatfs PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
     add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
+    # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
+    # FatFs card in RAM.
+    add_executable(test_mail_sync test_mail_sync.c mail_fake_server.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
+        ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
+        ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_mail_sync PRIVATE fatfs_host)
+    add_test(NAME mail_sync COMMAND test_mail_sync)
     # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
     # (docs/design/fs-layout.md §4), on FAT32 and exFAT images.
     add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c
@@ -916,6 +936,8 @@ if (EXISTS ${FATFS_DIR}/ffunicode.c)
         ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)
     sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
 endif()
+sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
+sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c

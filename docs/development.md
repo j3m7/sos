@@ -379,6 +379,31 @@ no settings, the clock, OTP or the flash, and refuses to start unless the slot i
 SSH steps alone. `--list` shows the steps, the modules' included. `--host`, `--port` and `--board` are for another
 board.
 
+
+## Mail board run
+
+`tools/board/mail-test.py` runs `mail` on a board with a dedicated test account. It adds the
+account on the console, then checks `mail check`, `mail accounts`, the console-only refusals over
+SSH and a wrong password. It also checks that the app password appears nowhere: not in any
+output, the account file, `dmesg` or `/sys/log`. At the end it removes the account. `--folders`
+adds `mail folders`; `--sync` adds a Ctrl-C mid-sync, `mail sync`, `mail list`, a second sync
+with nothing new, and `mail read`, keeping `--cap` messages per folder (30 by default, so a first
+sync of a large mailbox stays short):
+
+```sh
+tools/board/lock.sh take --who NAME --expect 20m --pr N --note "mail"
+SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who NAME --folders --sync
+tools/board/lock.sh release --who NAME
+```
+
+The account comes from `~/.config/sos/mail-test.env` (or `$MAIL_TEST_ENV`): three lines,
+`MAIL_TEST_HOST=`, `MAIL_TEST_USER=` and `MAIL_TEST_APP_PASSWORD=`, mode 600, outside any
+repository. Without the file the run is skipped. Only this script reads it. The password goes to
+the board only as console input typed at the hidden prompt: never printed, logged, put on a
+command line or given to CI. The leak checks say only whether a piece of it was found. A
+`login refused` may mean the app password was revoked; the script reports it and doesn't retry.
+With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
+goes on from it.
 ## Glitch detector resets
 
 SOS arms the RP2350's glitch detector by software at boot, at the highest sensitivity, on every
