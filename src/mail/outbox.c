@@ -408,6 +408,11 @@ smtp_body_t outbox_source_body(outbox_source_t *s) {
     return body;
 }
 
+mail_source_t outbox_source_literal(outbox_source_t *s) {
+    mail_source_t src = {source_read, source_check, s};
+    return src;
+}
+
 void outbox_source_close(outbox_source_t *s) {
     if (s->open)
         f_close(&s->f);

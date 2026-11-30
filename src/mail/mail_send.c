@@ -330,6 +330,13 @@ typedef struct {
     const char *why;                    // why not sent, when no server refusal says it
     uint32_t t0;
     const void *big;                    // the shell holding the big-job slot for this job
+    // The copy in Sent (sent=append, §5.3): after SMTP, an IMAP session (one connection at a
+    // time) that finds the folder LIST marks \Sent and APPENDs the .eml there.
+    bool append_due;
+    mail_session_t *imap;
+    bool imap_started, listing, appending;
+    char sent_box[IMAP_TOKEN_MAX + 1];
+    size_t sent_len;
 } send_job_t;
 
 static void job_free(send_job_t *j) {
@@ -342,6 +349,10 @@ static void job_free(send_job_t *j) {
         heap_release(HEAP_MAIL, j->src);
     }
     tls_close(j->tls);
+    if (j->imap) {
+        mail_session_wipe(j->imap);
+        heap_release(HEAP_MAIL, j->imap);
+    }
     if (j->m) {
         keyprov_wipe(j->m, sizeof(*j->m));
         heap_release(HEAP_MAIL, j->m);
@@ -540,9 +551,7 @@ static void report(shell_t *sh, send_job_t *j) {
         shell_printf(sh, "\n");
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "mail: %s sent %s to %u recipients", p->a.name,
                 p->env.message_id, p->env.nrcpt);
-        if (keep)
-            shell_printf(sh, "mail send: a copy for Sent is kept in %s (adding it to Sent comes "
-                             "in a later version)\n", p->env.eml);
+        j->append_due = keep && same_card(p);   // the copy for Sent, next
         break;
     case SMTP_NOT_SENT: {
         shell_eprintf(sh, "mail send: not sent: ");
@@ -582,8 +591,138 @@ static void report(shell_t *sh, send_job_t *j) {
         shell_eprintf(sh, "mail send: %s\n", left);
 }
 
+// --- the copy in Sent (sent=append) --------------------------------------------------------------
+
+static void on_list(void *ctx, unsigned attrs, char delim, const char *name, size_t len,
+                    bool cut) {
+    send_job_t *j = ctx;
+    (void)delim;
+    if (j->sent_len || cut || len >= sizeof(j->sent_box) ||
+        !(attrs & IMAP_LIST_SENT) || (attrs & (IMAP_LIST_NOSELECT | IMAP_LIST_NONEXISTENT)))
+        return;
+    memcpy(j->sent_box, name, len);
+    j->sent_box[len] = '\0';
+    j->sent_len = len;
+}
+
+static const imap_handler_t list_handler = {.list = on_list};
+
+// The message is sent; its copy didn't reach Sent: it stays as the record.
+static bool append_failed(shell_t *sh, send_job_t *j, const char *why) {
+    shell_eprintf(sh, "mail send: the message was sent, but no copy is in Sent: ");
+    put_text(sh, why);
+    shell_eprintf(sh, "\nmail send: the copy is kept in %s\n", j->p->env.eml);
+    job_free(j);
+    return false;
+}
+
+// SMTP is done: close it, then the IMAP connection for the copy.
+static bool append_begin(shell_t *sh, send_job_t *j) {
+    if (j->src) {
+        outbox_source_close(j->src);
+        heap_release(HEAP_MAIL, j->src);
+        j->src = NULL;
+    }
+    tls_close(j->tls);
+    j->tls = NULL;
+    keyprov_wipe(j->m, sizeof(*j->m));
+    heap_release(HEAP_MAIL, j->m);
+    j->m = NULL;
+    j->imap = heap_zalloc(HEAP_MAIL, sizeof(*j->imap));
+    j->src = heap_alloc(HEAP_MAIL, outbox_source_size());
+    if (j->imap && j->src)
+        j->tls = tls_open(j->p->a.host, j->p->a.port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
+    if (!j->imap || !j->src || !j->tls)
+        return append_failed(sh, j, "out of memory");
+    shell_printf(sh, "mail send: adding the copy to Sent (%s:%u)...\n", j->p->a.host,
+                 (unsigned)j->p->a.port);
+    return true;
+}
+
+static bool append_step(shell_t *sh, send_job_t *j, bool cancel) {
+    if (cancel)
+        return append_failed(sh, j, "stopped");
+    if (!j->imap_started) {
+        tls_state_t st = tls_poll(j->tls);
+        if (st == TLS_FAILED || st == TLS_CLOSED)
+            return append_failed(sh, j, tls_error(j->tls));
+        if (st != TLS_READY)
+            return true;
+        char pw[MAIL_PASSWORD_MAX + 1];
+        const char *err = mailkey_open(&j->p->a, pw, sizeof(pw));
+        mail_io_t io = {io_read, io_write, j->tls};
+        bool ok = !err && mail_session_start(j->imap, &io, j->p->a.user, pw, strlen(pw), now_ms());
+        keyprov_wipe(pw, sizeof(pw));
+        j->imap_started = true;
+        if (!ok)
+            return append_failed(sh, j, err ? err : mail_session_error(j->imap));
+    }
+    if (tls_poll(j->tls) == TLS_FAILED) {
+        if (!j->append_due) {               // the copy is in; only the logout was cut
+            job_free(j);
+            return false;
+        }
+        return append_failed(sh, j, tls_error(j->tls));
+    }
+    mail_state_t st = mail_session_step(j->imap, now_ms());
+    if (st == MAIL_S_FAILED && j->append_due)
+        return append_failed(sh, j, mail_session_error(j->imap));
+    if (st == MAIL_S_DONE || st == MAIL_S_FAILED) {       // logged out (or not) after the copy
+        job_free(j);
+        return false;
+    }
+    if (st != MAIL_S_READY)
+        return true;
+    if (!j->listing && !j->appending && !j->sent_len) {
+        mail_session_handler(j->imap, &list_handler, j);
+        imap_cmd_t *c = mail_session_command(j->imap, "LIST");
+        if (!c)
+            return append_failed(sh, j, "the session isn't ready");
+        imap_cmd_string(c, "", 0);
+        imap_cmd_string(c, "*", 1);
+        j->listing = true;
+        if (!mail_session_send(j->imap, now_ms()))
+            return append_failed(sh, j, mail_session_error(j->imap));
+        return true;
+    }
+    if (j->listing) {
+        j->listing = false;
+        mail_session_handler(j->imap, NULL, NULL);
+        if (mail_session_result(j->imap) != IMAP_OK || !j->sent_len)
+            return append_failed(sh, j, "the account has no folder marked as Sent");
+        // A fresh pass over the file, hashed again: the copy is the confirmed message too.
+        mail_source_t src;
+        bool ok = same_card(j->p) && outbox_source_open(j->src, &j->p->env);
+        if (ok)
+            src = outbox_source_literal(j->src);
+        if (!ok || !mail_session_append(j->imap, j->sent_box, j->sent_len, "(\\Seen)",
+                                        j->p->env.size, &src, now_ms()))
+            return append_failed(sh, j, ok ? mail_session_error(j->imap)
+                                           : "the copy can't be read from the card");
+        j->appending = true;
+        return true;
+    }
+    if (j->appending) {
+        j->appending = false;
+        if (mail_session_result(j->imap) != IMAP_OK) {
+            const char *t = mail_session_text(j->imap);
+            return append_failed(sh, j, t[0] ? t : "the server refused it");
+        }
+        f_unlink(j->p->env.eml);            // same_card() was checked at the source's open
+        shell_printf(sh, "mail send: a copy is in ");
+        put_text(sh, j->sent_box);
+        shell_printf(sh, "\n");
+        j->append_due = false;
+        mail_session_logout(j->imap, now_ms());
+        return true;
+    }
+    return true;
+}
+
 static bool send_step(shell_t *sh, void *arg, bool cancel) {
     send_job_t *j = arg;
+    if (j->imap)
+        return append_step(sh, j, cancel);
     if (cancel) {
         if (j->m)
             smtp_abort(j->m);               // before the dot: not sent; after: maybe
@@ -650,6 +789,8 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
     }
     if (st == SMTP_S_DONE || st == SMTP_S_FAILED) {
         report(sh, j);                      // once: a failure after the outcome changes nothing
+        if (j->append_due)
+            return append_begin(sh, j);
         job_free(j);
         return false;
     }

@@ -33,6 +33,7 @@
 
 #include "mail/draft.h"
 #include "mail/message.h"
+#include "mail/session.h"
 #include "mail/smtp.h"
 
 #define OUTBOX_PATH_MAX    128
@@ -79,6 +80,9 @@ typedef struct outbox_source outbox_source_t;
 size_t outbox_source_size(void);
 bool outbox_source_open(outbox_source_t *s, const outbox_env_t *env);
 smtp_body_t outbox_source_body(outbox_source_t *s);
+// The same for IMAP APPEND (mail_session_append()): the same reading, hashing and check. Open a
+// fresh source for each use: the hash covers one pass over the file.
+mail_source_t outbox_source_literal(outbox_source_t *s);
 void outbox_source_close(outbox_source_t *s);
 
 // The files after the outcome. keep_copy: sent=append, the .eml stays for APPEND. NULL, or what
