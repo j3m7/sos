@@ -143,8 +143,9 @@ connects to the account's SMTP server with implicit TLS (port 465; D1 keeps STAR
     send doesn't retry.
 - **SIZE:** when EHLO advertises `SIZE n` and the `.eml` is larger, the send stops before
   `MAIL FROM`.
-- **Recipients:** if the server refuses any `RCPT TO`, the engine sends `RSET` and `QUIT` and
-  nothing goes out. The report names the refused address. There is no partial delivery: a
+- **Recipients:** if the server refuses any `RCPT TO`, the engine sends `RSET` and nothing goes
+  out. The session is ready again, and `send` then quits. The report names the refused address
+  and the server's code. There is no partial delivery: a
   message the person confirmed for five recipients doesn't quietly reach three.
 - **Timeouts:** 2 minutes for each reply, and 10 minutes after the final dot (RFC 5321
   §4.5.3.2).

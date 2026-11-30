@@ -106,6 +106,31 @@ to the transport; `fuzz_mail_session` checks that, and that they go out at most 
 the AUTHENTICATE exchange, whatever the server sends. Server texts it keeps (errors, `[ALERT]`)
 are printable ASCII only.
 
+## `smtp.c`, `smtp_reply.c`: sending (pure C, host tested, fuzzed; phase 4a)
+
+One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, implicit TLS on
+465 on the board, `tests/smtp_fake_server.c` in `test_smtp`.
+- **Login:** greeting, `EHLO [127.0.0.1]` (once more with the From domain on a 501), then
+  `AUTH PLAIN` with the initial response, or `AUTH LOGIN`.
+- **Each message:** `MAIL FROM` (with `SIZE=` when offered), `RCPT TO` for each address, `DATA`,
+  then the message from the caller's source, with CRLF line ends and dot-stuffing.
+- **The final dot** is written only if the source's `check()` agrees at the end. That is where
+  phase 4b compares the bytes against the hash the person confirmed.
+- **Outcomes:** not sent, sent (250 after the dot) or maybe sent (the dot went out, no answer).
+  A refused recipient means `RSET` and nothing goes out.
+- **Limits:** 2 minutes of silence (10 after the dot), 90 s to log in, 20 recipients, addresses
+  without spaces, `<`, `>` or controls whatever the caller checked.
+- **Credentials:** the encoded copies are wiped once sent or when the session ends.
+  `fuzz_smtp_session` checks they go out at most once and only in the AUTH exchange, that a
+  refused source never gets its dot, and that "sent" needs one.
+- **Replies:** `smtp_reply.c` parses them incrementally (512-byte lines, 32 lines, one code per
+  reply). `fuzz_smtp_reply` checks that any split of the input gives the same replies.
+
+## `mime_enc.c`: encoders for sending
+
+Base64 for the SASL credentials of both sessions; quoted-printable and RFC 2047 words come with
+phase 4b. Phase 3 writes the decoders, in their own files.
+
 ## `imap_parse.c`: IMAP responses (pure C, host tested, fuzzed)
 
 `imap_feed()` takes what the server sends in whatever pieces TLS delivers and calls the
