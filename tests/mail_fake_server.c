@@ -73,7 +73,8 @@ void fake_imap_free(fake_imap_t *s) {
 
 void fake_imap_connect(fake_imap_t *s) {
     s->selected = false;
-    s->in_len = s->in_pos = s->line_len = 0;
+    s->in_len = s->in_pos = s->line_len = s->raw_len = s->literal_left = 0;
+    s->raw[0] = '\0';
     s->closed = false;
     s->commands = 0;
     s->drop_after = 0;
@@ -245,12 +246,55 @@ static unsigned flag_bits(const char *p) {
     return f;
 }
 
-// Remove message q (1-based), saying so.
-static void expunge_at(fake_imap_t *s, unsigned q) {
+// Remove message q (1-based), saying so unless quiet (FAKE_MOVE_QUIET).
+static void expunge_at(fake_imap_t *s, unsigned q, bool quiet) {
     memmove(&s->msgs[q - 1], &s->msgs[q], (s->n - q) * sizeof(s->msgs[0]));
     s->n--;
     s->expunged++;
-    say(s, "* %u EXPUNGE\r\n", q);
+    if (!quiet)
+        say(s, "* %u EXPUNGE\r\n", q);
+}
+
+// A folder name for LIST: quoted, with \ and " escaped.
+static void say_quoted_name(fake_imap_t *s, const char *name) {
+    char out[300];
+    size_t o = 0;
+    out[o++] = '"';
+    for (const char *p = name; *p && o < sizeof(out) - 3; p++) {
+        if (*p == '"' || *p == '\\')
+            out[o++] = '\\';
+        out[o++] = *p;
+    }
+    out[o++] = '"';
+    out[o] = '\0';
+    say(s, "%s", out);
+}
+
+bool fake_imap_set_flags(fake_imap_t *s, uint32_t uid, unsigned flags) {
+    for (unsigned i = 0; i < s->n; i++)
+        if (s->msgs[i].uid == uid) {
+            s->msgs[i].flags = flags;
+            return true;
+        }
+    return false;
+}
+
+fake_box_t *fake_imap_add_box(fake_imap_t *s, const char *name, bool trash) {
+    if (s->nboxes >= FAKE_IMAP_BOXES_MAX)
+        return NULL;
+    fake_box_t *b = &s->boxes[s->nboxes++];
+    memset(b, 0, sizeof(*b));
+    snprintf(b->name, sizeof(b->name), "%s", name);
+    b->trash = trash;
+    b->uidnext = 1;
+    return b;
+}
+
+fake_box_t *fake_imap_box(fake_imap_t *s, const char *name) {
+    for (unsigned i = 0; i < s->nboxes; i++)
+        if (!strcmp(s->boxes[i].name, name))
+            return &s->boxes[i];
+    return NULL;
 }
 
 void fake_imap_answer(fake_imap_t *s, const char *line) {
@@ -258,18 +302,25 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
     if (sscanf(line, "%15s %31s", tag, cmd) != 2)
         return;
     s->commands++;
-    size_t ll = strlen(line);
+    // The log: the command as it came (a literal as {n+} and its bytes), else the line given.
+    const char *wire = s->raw_len ? s->raw : line;
+    size_t ll = strlen(wire);
     if (s->log_len + ll + 1 < sizeof(s->log)) {
-        memcpy(s->log + s->log_len, line, ll);
+        memcpy(s->log + s->log_len, wire, ll);
         s->log[s->log_len + ll] = '\n';
         s->log_len += ll + 1;
         s->log[s->log_len] = '\0';
     }
-    unsigned caps = s->caps ? s->caps : FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS;
+    unsigned caps = s->caps ? s->caps : FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS | FAKE_CAP_SPECIALUSE;
     if (caps & FAKE_CAP_NONE)
         caps = 0;
     const char *rest = line + strlen(tag) + 1 + strlen(cmd);
-    unsigned lie = s->lie | (s->choose ? s->choose(s->choose_arg, cmd) : 0);
+    char name[48];                          // for choose(): "UID MOVE" for UID commands
+    char sub0[16] = "";
+    if (!strcmp(cmd, "UID"))
+        sscanf(rest, " %15s", sub0);
+    snprintf(name, sizeof(name), "%s%s%s", cmd, sub0[0] ? " " : "", sub0);
+    unsigned lie = s->lie | (s->choose ? s->choose(s->choose_arg, name) : 0);
     if (lie & FAKE_DROP)
         s->drop_after = 1;
     if (lie & FAKE_JUNK)
@@ -279,8 +330,34 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
         return;
     }
     if (!strcmp(cmd, "AUTHENTICATE")) {
-        say(s, "%s OK [CAPABILITY IMAP4rev1 LITERAL+%s%s] in\r\n", tag,
-            (caps & FAKE_CAP_MOVE) ? " MOVE" : "", (caps & FAKE_CAP_UIDPLUS) ? " UIDPLUS" : "");
+        say(s, "%s OK [CAPABILITY IMAP4rev1 LITERAL+%s%s%s] in\r\n", tag,
+            (caps & FAKE_CAP_MOVE) ? " MOVE" : "", (caps & FAKE_CAP_UIDPLUS) ? " UIDPLUS" : "",
+            (caps & FAKE_CAP_SPECIALUSE) ? " SPECIAL-USE" : "");
+    } else if (!strcmp(cmd, "LIST")) {
+        say(s, "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n");
+        for (unsigned i = 0; i < s->nboxes; i++) {
+            say(s, "* LIST (\\HasNoChildren%s) \"/\" ",
+                s->boxes[i].trash && (caps & FAKE_CAP_SPECIALUSE) ? " \\Trash" : "");
+            say_quoted_name(s, s->boxes[i].name);
+            say(s, "\r\n");
+        }
+        say(s, "%s OK listed\r\n", tag);
+    } else if (!strcmp(cmd, "EXPUNGE")) {          // never from the engine: every \Deleted goes
+        for (unsigned q = 1; s->selected && q <= s->n;)
+            if (s->msgs[q - 1].flags & IMAP_FLAG_DELETED)
+                expunge_at(s, q, false);
+            else
+                q++;
+        say(s, s->selected ? "%s OK expunged\r\n" : "%s BAD not selected\r\n", tag);
+    } else if (!strcmp(cmd, "STORE")) {            // by sequence number: never from the engine
+        unsigned from = 0, to = 0;
+        if (sscanf(rest, " %u:%u", &from, &to) != 2)
+            to = from;
+        bool add = strstr(rest, "+FLAGS") != NULL;
+        unsigned f = flag_bits(rest);
+        for (unsigned q = from; s->selected && q >= 1 && q <= to && q <= s->n; q++)
+            s->msgs[q - 1].flags = add ? s->msgs[q - 1].flags | f : s->msgs[q - 1].flags & ~f;
+        say(s, s->selected ? "%s OK stored\r\n" : "%s BAD not selected\r\n", tag);
     } else if (!strcmp(cmd, "EXAMINE") || !strcmp(cmd, "SELECT")) {
         s->selected = !strcmp(cmd, "SELECT");
         uint32_t next = s->n ? s->msgs[s->n - 1].uid + 1 : 1;
@@ -328,6 +405,11 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
             char to[128];
             folder_arg(after, to, sizeof(to));
             bool move = !strcmp(sub, "MOVE");
+            fake_box_t *box = fake_imap_box(s, to);
+            if (s->nboxes && !box) {
+                say(s, "%s NO [TRYCREATE] no such folder\r\n", tag);
+                return;
+            }
             for (unsigned q = 1; q <= s->n;) {
                 if (!in_set(set, s->msgs[q - 1].uid)) {
                     q++;
@@ -339,8 +421,12 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
                     snprintf(s->ops[s->nops].to, sizeof(s->ops[0].to), "%s", to);
                     s->nops++;
                 }
+                if (box && box->n < FAKE_IMAP_BOX_MSGS) {        // its copy there, a new UID
+                    box->msgs[box->n] = s->msgs[q - 1];
+                    box->msgs[box->n++].uid = box->uidnext++;
+                }
                 if (move)
-                    expunge_at(s, q);
+                    expunge_at(s, q, (lie & FAKE_MOVE_QUIET) != 0);
                 else
                     q++;
             }
@@ -348,7 +434,7 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
         } else if (!strcmp(sub, "EXPUNGE")) {
             for (unsigned q = 1; q <= s->n;)
                 if (in_set(set, s->msgs[q - 1].uid) && (s->msgs[q - 1].flags & IMAP_FLAG_DELETED))
-                    expunge_at(s, q);
+                    expunge_at(s, q, false);
                 else
                     q++;
             say(s, "%s OK expunged\r\n", tag);
@@ -405,20 +491,68 @@ static int srv_read(void *ctx, uint8_t *buf, size_t cap) {
     return (int)n;
 }
 
+static void line_put(fake_imap_t *s, char c) {
+    if (s->line_len < sizeof(s->line) - 1)
+        s->line[s->line_len++] = c;
+}
+
+static void raw_put(fake_imap_t *s, char c) {
+    if (s->raw_len < sizeof(s->raw) - 1) {
+        s->raw[s->raw_len++] = c;
+        s->raw[s->raw_len] = '\0';
+    }
+}
+
+// The client's bytes: a command line ends with CRLF, unless it ends with a literal's {n} or
+// {n+}: then n bytes follow (for {n}, after the server's "+"), and the line goes on. The literal
+// becomes a quoted string in line[] (what fake_imap_answer() parses); raw[] keeps "{n+}" and
+// the bytes as they came, without the CRLF between them, for the log.
 static int srv_write(void *ctx, const uint8_t *buf, size_t n) {
     fake_imap_t *s = ctx;
     if (s->closed && s->in_pos >= s->in_len)
         return -1;
     for (size_t i = 0; i < n; i++) {
-        if (s->line_len >= sizeof(s->line) - 1)
-            s->line_len = 0;                    // a line longer than any command: forget it
-        s->line[s->line_len++] = (char)buf[i];
-        if (s->line_len >= 2 && s->line[s->line_len - 2] == '\r' &&
-            s->line[s->line_len - 1] == '\n') {
-            s->line[s->line_len - 2] = '\0';
-            fake_imap_answer(s, s->line);
-            s->line_len = 0;
+        char c = (char)buf[i];
+        if (s->literal_left) {
+            raw_put(s, c);
+            if (c == '"' || c == '\\')
+                line_put(s, '\\');
+            line_put(s, c);
+            if (--s->literal_left == 0)
+                line_put(s, '"');
+            continue;
         }
+        if (s->line_len >= sizeof(s->line) - 1) {
+            s->line_len = s->raw_len = 0;       // a line longer than any command: forget it
+            s->raw[0] = '\0';
+        }
+        line_put(s, c);
+        raw_put(s, c);
+        if (s->line_len < 2 || s->line[s->line_len - 2] != '\r' || c != '\n')
+            continue;
+        s->line_len -= 2;
+        s->raw_len -= 2;
+        s->raw[s->raw_len] = '\0';
+        s->line[s->line_len] = '\0';
+        // A literal at the end of the line?
+        char *open = strrchr(s->line, '{');
+        char *end;
+        unsigned long len = open ? strtoul(open + 1, &end, 10) : 0;
+        if (open && end != open + 1 && (!strcmp(end, "}") || !strcmp(end, "+}")) &&
+            len < sizeof(s->line)) {
+            bool sync = !strcmp(end, "}");
+            s->line_len = (size_t)(open - s->line);
+            line_put(s, '"');
+            s->literal_left = len;
+            if (!len)
+                line_put(s, '"');
+            if (sync)
+                say(s, "+ go ahead\r\n");
+            continue;
+        }
+        fake_imap_answer(s, s->line);
+        s->line_len = s->raw_len = 0;
+        s->raw[0] = '\0';
     }
     return (int)n;
 }

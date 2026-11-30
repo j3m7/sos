@@ -757,6 +757,10 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_sync PRIVATE fatfs_host)
     add_test(NAME mail_sync COMMAND test_mail_sync)
+    # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
+    add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
+    target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
     # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
     # (docs/design/fs-layout.md §4), on FAT32 and exFAT images.
     add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c
