@@ -62,8 +62,8 @@ with filename, and its body's byte range in the file.
   A missing closing boundary ends the part at the end of the file.
 - **Parts kept:** up to 32 part records per message (number, type, name, offsets, size), on the
   heap while the reader runs (~5 KB). More are counted and named as "and N more".
-- **Not MIME:** a message with no `MIME-Version` or no Content-Type is one `text/plain` part in
-  US-ASCII, decoded as such (so 8-bit bytes show as `?`, with a note naming the missing charset).
+- **Not MIME:** a message with no `MIME-Version` or no Content-Type is one `text/plain` part
+  with no charset declared (§4: Windows-1252, UTF-8 runs kept).
 - **message/rfc822** parts are listed, not opened (D3).
 - **Numbering** follows IMAP's BODYSTRUCTURE exactly (D8): a message that isn't multipart has
   one body, part `1` (`BODY[1]` is that body); the parts of a multipart are `1`, `2`, ...; nested
@@ -75,7 +75,9 @@ with filename, and its body's byte range in the file.
 Small tables only, the user's rule (no external datasets in the firmware; CJK tables are tens of
 KB each).
 - **UTF-8:** checked, passed; an invalid sequence becomes U+FFFD.
-- **US-ASCII**, and a part with no charset: bytes over 0x7F become `?`.
+- **US-ASCII**, declared: bytes over 0x7F become `?`.
+- **No charset declared:** read as Windows-1252 (D5's reasoning: 8-bit text without a label is
+  almost always Latin-1 or Windows-1252 in practice); a valid UTF-8 run is kept as UTF-8.
 - **ISO-8859-1 (Latin-1):** every byte is its code point.
 - **ISO-8859-15:** Latin-1 with 8 code points changed (€ and others).
 - **Windows-1252:** Latin-1 with 0x80-0x9F mapped by a 32-entry table (curly quotes, dashes, €).
@@ -147,7 +149,13 @@ The render gives it up before the pager opens: the pager reads the view file, no
    3     photo.jpg           image/jpeg            1.2 MB
    ('mail save <account> <n> <part>' writes one to /var/mail/_saved/<account>/)
    ```
-3. The pager shows the view file (D1, D2).
+3. The pager shows the view file (D1, D2). The view file is opened by path in a later step than
+   the one that wrote it, so the job takes the card's generation when it starts writing
+   (`files_card()`, #446/#453) and checks `files_card_changed()` before the pager opens: a card
+   swapped meanwhile ends it with "the card changed". A view file another shell's pager still
+   has open can't be rewritten (FatFs says `FR_LOCKED`): that shows as "the message is being
+   read in another session" (the file name is per session, so only the same session's earlier
+   pager could hold it).
 - **A header-only message** (over 1 MB) shows its decoded header and `(stored as its header
   only: over 1 MB)`. Fetching its parts from the server is D4.
 - **`mail read -r`** shows the message as stored, as today (for a message the parser gets wrong).
@@ -158,10 +166,23 @@ The render gives it up before the pager opens: the pager reads the view file, no
 - Decodes part `<part>` of message `<n>` (its transfer encoding only: the bytes, not a charset
   conversion) into `/var/mail/_saved/<account>/<name>` (D7), through `stage_open()` /
   `stage_commit()` (staged in `/var/tmp`, which shares `/var/mail`'s protection).
-- **The name:** the part's filename (RFC 2231, else RFC 2047, else the `name` parameter),
-  reduced to its last path component and checked with `path_name_check()`. A name that fails, or
-  none, becomes `part-<part>.<ext>` (`<ext>` from a small type table, else `bin`).
-- **An existing file** isn't replaced without `-f` (the house rule).
+- **A hostile filename is the classic attack here, so no path or name from the message is ever
+  used as given.** The part's filename (Content-Disposition `filename`, RFC 2231-decoded, else
+  RFC 2047, else Content-Type `name`) is reduced to one path component by `mime_save_name()`:
+  - everything up to the last `/` or `\` dropped;
+  - control characters, DEL, and FAT's invalid characters (`"*:<>?|`) replaced with `_`;
+  - leading dots and spaces dropped (no `.`, `..` or hidden name), trailing dots and spaces
+    dropped (FAT would);
+  - cut to 100 bytes on a UTF-8 boundary, keeping the extension;
+  - the result checked with `path_name_check()` (files/path.h), and the full destination with
+    `path_resolve()` to sit directly in `/var/mail/_saved/<account>/`.
+  - A name that fails, or none, becomes `part-<part>.<ext>` (`<ext>` from a small type table,
+    else `bin`); a `message/rfc822` part's name gets `.eml` the same way.
+  - Host-tested and fuzzed with hostile names (`../../sys/x`, `C:\a\b`, `.ssh`, controls,
+    `con.txt`-style, 300-byte names, invalid UTF-8).
+- **An existing file:** with `-f` replaced (through the stage); without it, the name gets a
+  numeric suffix before the extension (`report-2.pdf`, up to `-99`), so a message can't make a
+  save overwrite anything.
 - **A job:** a few KB per step, holding the mail lock; Ctrl-C stops it (the stage is aborted,
   nothing left).
 - **Says** where it wrote and the size.
@@ -185,6 +206,9 @@ The render gives it up before the pager opens: the pager reads the view file, no
   const char *number, const char *part, bool force, const char *folder)`.
 - **Who changes which file:** I write the hooks in `mail_read.c` and `mail_cmd.c` as separate,
   small commits in my PRs; Email Support reviews them.
+- **`_saved`:** account names can't be `_saved` (`[a-z0-9-]`), `mail folders` and sync never
+  descend into it (they work on an account's own Maildir tree), and it is a valid 8.3 name (no
+  `~N` alias, fs-layout.md §3's lesson), though it isn't a protected directory.
 - **Paths under `/var/mail`:** `_saved/<account>/` (this note); Email Support's phase 4 proposes
   `_drafts/<account>/` and `_out/<account>/` in the same scheme (agreed: account names can't
   start with `_`, and all three sit outside the Maildir trees). fs-layout.md's table gets them as
@@ -192,13 +216,31 @@ The render gives it up before the pager opens: the pager reads the view file, no
 
 ## 9. Testing
 
+**Degradation cases**, each with a unit test and a fuzz seed; none may crash, loop, grow without
+bound, or emit a control character:
+- a missing closing boundary (the part runs to the end of the file);
+- a boundary that is a prefix of another's (`--a` inside `--ab`): matched only as a whole line,
+  with optional trailing blanks;
+- multiparts nested deeper than 8: the deeper ones are read as one opaque part, listed;
+- RFC 2047 words split mid-UTF-8: adjacent encoded-words in the same charset are concatenated as
+  one byte run before the charset step (RFC 2047 §6.2), so a character split across two words
+  comes out whole;
+- base64 with junk bytes, missing padding, and a truncated last quantum;
+- quoted-printable with a soft break, or a lone `=`, at the very end of input;
+- a Content-Type with no charset (§4), with an unknown charset, and with no Content-Type;
+- a header line longer than 1 KB; a part with 10 000 empty header lines; a message that is only
+  a header.
+
+
 - **Unit tests** for each decoder: the RFC examples, pieces of every size (1 byte to whole),
   invalid input passed through as specified, every charset table against iconv's output for all
   256 bytes (generated once on the host, checked in as a fixture).
-- **Fuzz targets** (libFuzzer, `just fuzz`, the ctest corpus replay, the nightly job): `mime_qp`,
-  `mime_b64`, `mime_cs`, `mime_hdr` (2047 and 2231), `mime_html`, `mime_parse` (a whole message,
-  fed whole and in random pieces, which must agree, as `fuzz_gz` does). Each checks: no crash,
-  bounded output for bounded input, no control character in what `mime_view` writes.
+- **Fuzz targets** (libFuzzer, in `just fuzz`, the ctest corpus replay and the nightly job): the
+  decoders `mime_qp`, `mime_b64`, `mime_cs`, `mime_hdr` (2047 and 2231, and `mime_save_name()`),
+  `mime_html`, **and the part-structure walker `mime_parse` over a whole message**, fed whole and
+  in random pieces, which must agree, as `fuzz_gz` does: depth and boundary bugs live there. Each
+  checks: no crash, bounded output for bounded input, no control character in what reaches the
+  view file, and for `mime_save_name()` a single valid component.
 - **Fixtures:** a dozen real messages' shapes (plain, QP, base64, multipart/alternative,
   multipart/mixed with attachments, nested, HTML-only, 2231 filenames, a missing boundary), made
   with Python's `email` package by a script in tools/ (not real mail).
