@@ -28,7 +28,7 @@
 #define LUA_LINE_MAX   256          // one line at the interactive prompt (SHELL_LINE_MAX)
 #define LUA_REBOOT_MIN_S 600        // sos.reboot() is refused before the board has been up this long
 #define LUA_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
-#define LUA_TIMESYNC_MIN_S 300      // sos.time.sync(): at most one sync started per 5 minutes
+#define LUA_TIMESYNC_MIN_S 300      // sos.clock_sync(): at most one sync started per 5 minutes
 
 // --- one script at a time -------------------------------------------------------------------
 

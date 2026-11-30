@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The Lua interpreter on core 1. Runs one script at a time (lua_job, set up by core 0) in a
-// fresh Lua state with the safe standard libraries (base, string, table, math, utf8, coroutine;
-// no io, os, package or debug) plus `sos`, SOS's own library. Everything that touches the
+// fresh Lua state with the safe standard libraries (base, string, table, math, utf8, coroutine,
+// and package with its searchers replaced; no io, os or debug) plus `sos`, SOS's own library.
+// Chunks load as text only: no precompiled bytecode (lua_sandbox.h). Everything that touches the
 // system goes to core 0 as a request (lua_bridge.h); this file only computes and waits.
 
 #include <stdlib.h>
@@ -28,6 +29,7 @@
 #include "files/path.h"
 #include "lua/lua_bridge.h"
 #include "lua/lua_complete.h"
+#include "lua/lua_sandbox.h"
 #include "lua/lua_codec.h"
 #include "lua/lua_core1.h"
 #include "lua/lua_date.h"
@@ -1672,6 +1674,7 @@ static void open_libs(lua_State *L) {
     lua_setglobal(L, "dofile");
     lua_pushnil(L);
     lua_setglobal(L, "loadfile");
+    lua_sandbox_text_only(L);           // `load` text only, no string.dump (#476)
 }
 
 // --- running a job ---------------------------------------------------------------------------

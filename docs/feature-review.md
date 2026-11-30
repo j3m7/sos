@@ -676,6 +676,10 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 19. `ls /var/lua/autorun.lua`
    You should see: whether dev-1 has an autorun script. Don't add one without telling the
    Reviewer: it runs at every boot.
+20. `lua -e 'print(load("\27Lua", nil, "b")) print(load("\27Lua")) print(load("return 1")(), string.dump)'`
+   You should see, tab-separated on three lines: `nil` and `only text chunks can be loaded (mode
+   is 'b')`; `nil` and `attempt to load a binary chunk (mode is 't')`; `1` and `nil`. Scripts
+   load source only, never bytecode (#476).
 
 ## 16. SD card
 

@@ -98,7 +98,10 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 
 Failures return `nil` and a message. There's no `io`, `os` or `debug`: scripts reach the system
 only through `sos`. `__gc` metamethods aren't supported (`setmetatable` refuses them; use a
-`<close>` variable).
+`<close>` variable). Code loads as Lua source only, never as precompiled bytecode (Lua doesn't
+check bytecode, so a crafted chunk could reach memory outside the script): `load` takes text
+only (a mode other than `"t"` gets `nil` and a message, and so does a binary chunk), and
+`string.dump` isn't there. `dofile` and `loadfile` aren't either: use `load(sos.read(path))`.
 
 ## Modules
 

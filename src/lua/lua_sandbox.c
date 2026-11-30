@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Text-only loading for scripts (lua_sandbox.h).
+
+#include "lua/lua_sandbox.h"
+
+#include <string.h>
+
+#include "lauxlib.h"
+
+// load(chunk [, chunkname [, mode [, env]]]) with the mode always "t". Upvalue 1: Lua's load.
+static int l_load(lua_State *L) {
+    const char *mode = luaL_optstring(L, 3, "t");
+    if (strcmp(mode, "t") != 0) {
+        luaL_pushfail(L);
+        lua_pushfstring(L, "only text chunks can be loaded (mode is '%s')", mode);
+        return 2;
+    }
+    if (lua_gettop(L) < 3)
+        lua_settop(L, 3);               // an env (argument 4) stays absent, as the caller left it
+    lua_pushliteral(L, "t");
+    lua_replace(L, 3);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+    return lua_gettop(L);
+}
+
+void lua_sandbox_text_only(lua_State *L) {
+    lua_getglobal(L, "load");
+    lua_pushcclosure(L, l_load, 1);
+    lua_setglobal(L, "load");
+    // string.dump turns a function into bytecode a script could edit. The string metatable's
+    // __index is this same table, so ("").dump goes too.
+    if (lua_getglobal(L, LUA_STRLIBNAME) == LUA_TTABLE) {
+        lua_pushnil(L);
+        lua_setfield(L, -2, "dump");
+    }
+    lua_pop(L, 1);
+}
