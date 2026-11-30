@@ -950,6 +950,10 @@ if (EXISTS ${FATFS_DIR}/ffunicode.c)
     sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c
         ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)
     sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+    # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
+    sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c
+        ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)
+    sos_fuzz_use(mail_pick INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
 endif()
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
 if (TARGET fatfs_host)

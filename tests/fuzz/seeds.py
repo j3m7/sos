@@ -1144,8 +1144,19 @@ def mail_push():
     write("mail_push", "no-trash",
           first(cfg(trash=None, others=0)) + bytes([1, 0, 1, 0]) + bytes([0]) + bytes(64))
 
+def mail_pick():
+    # fuzz_mail_pick's input: [n] then per entry [attrs bits: 0 \Trash, 1 \Noselect, 2
+    # \NonExistent, ...][kind: a name from the target's list (0 "Trash", 1 "[Gmail]/Trash", 7
+    # "Tra\0sh", 9 "Archive", 11 "INBOX"), or 16 then [len][bytes]], then [nwanted] and per name
+    # [0xff: NULL, else any][kind...].
+    write("mail_pick", "marked-trash", bytes([3, 0, 11, 1, 9, 0, 0]) + bytes([1, 0, 9]))
+    write("mail_pick", "by-name", bytes([3, 0, 11, 0, 1, 0, 0]) + bytes([2, 0, 9, 0xff]))
+    write("mail_pick", "noselect-trash", bytes([2, 3, 0, 0, 1]) + bytes([0]))
+    write("mail_pick", "packed-raw", bytes([2, 0, 16, 3]) + b"Tra" + bytes([0, 16, 2]) + b"sh" +
+          bytes([1, 0, 16, 5]) + b"Trash")
+
 
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
           tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
-          mail_sync, mail_push):
+          mail_sync, mail_push, mail_pick):
     f()

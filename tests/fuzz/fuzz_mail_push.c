@@ -62,7 +62,6 @@
 static const uint8_t *in;
 static size_t in_left;
 static bool debug;
-static const char *skip;                        // TEMPORARY (local hunting): checks to skip
 
 static uint8_t byte(void) {
     return fuzz_byte(&in, &in_left);
@@ -183,7 +182,7 @@ static bool folder_at(const char *p, char *out, size_t cap) {
 }
 
 static bool listed_name(const char *name, const char *folder) {
-    if (!strcmp(name, folder))
+    if (!strcmp(name, folder) || !strcmp(name, "INBOX"))     // the fake server lists INBOX always
         return true;
     for (unsigned i = 0; i < srv.nboxes; i++)
         if (!strcmp(name, srv.boxes[i].name))
@@ -295,6 +294,7 @@ static unsigned ndel, nmov;
 static uint32_t user_permanent[TRACK_MAX];      // confirmed permanent deletes
 static unsigned nperm;
 static const char *targets[8];
+static const char *trash;                       // the account's Trash, or NULL
 static unsigned ntargets;
 
 static void track(uint32_t *list, unsigned *n, uint32_t uid) {
@@ -332,8 +332,9 @@ static void local_changes(void) {
             if ((what / 3) & 1) {                   // confirmed permanent (meant for Trash)
                 uint32_t uv = (what / 6) & 1 ? st.uidvalidity : st.uidvalidity + 1;
                 why = mail_change_delete_permanent(&c, uid, uv);
-                if (uv != st.uidvalidity && (!why || strcmp(why, "cut")) &&
-                    (!why || strcmp(why, "the folder changed since the question; nothing deleted")))
+                // Stale: refused before any card step (for that reason, or an earlier one such
+                // as no record), never saved and never cut.
+                if (uv != st.uidvalidity && (!why || !strcmp(why, "cut")))
                     FAIL("a permanent delete with a stale UIDVALIDITY wasn't refused");
                 if (!why || !strcmp(why, "cut"))
                     track(user_permanent, &nperm, uid);
@@ -349,8 +350,9 @@ static void local_changes(void) {
             {
                 int index = -1;
                 uint8_t t = byte();
-                // Now and then the folder itself (b): change.c can't know it's the same folder,
-                // so it may save the record; the sync must drop it (checked after each sync).
+                // Now and then the folder itself (b): INBOX, or Trash for a round that syncs
+                // Trash. change.c can't know it's the same folder, so it may save the record; the
+                // sync must drop it (checked after each sync).
                 const char *name = t % 8 == 7 ? "INBOX" : srv.boxes[t % srv.nboxes].name;
                 const char *twhy = mail_targets_add(TARGETS, name, &index, hook, NULL);
                 if (twhy && strcmp(twhy, "cut") &&
@@ -398,7 +400,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
     debug = getenv("FMS_DEBUG") != NULL;
-    skip = getenv("FMP_SKIP") ? getenv("FMP_SKIP") : "";
     if (!base && !(base = fsck_disk_fat32(1)))
         FAIL("no card image");
     fsck_disk_t *disk = fsck_disk_copy(base);
@@ -416,7 +417,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                    ~(unsigned)FAKE_CAP_SPECIALUSE;
     // The account's other folders: a Trash (flagged, or only by name), maybe a target or two.
     static const char *const trash_names[] = {"Trash", "[Gmail]/Trash", "Deleted \"Items\""};
-    const char *trash = NULL;
+    trash = NULL;
     if (b & 8) {
         trash = trash_names[(b >> 4) % 3];
         fake_imap_add_box(&srv, trash, true);
@@ -432,10 +433,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     unsigned cap = byte() % 16 + 1;
     unsigned syncs = byte() % 4 + 1;
     unsigned n = byte() % 40;                   // up to 40: many moves at once (c)
+    uint32_t uid = 0;
     for (unsigned i = 0; i < n; i++) {
         unsigned step = byte() % 2, flags = byte() & 7, len = 40u + byte();    // in this order
-        fake_imap_add_sized(&srv, i + 1 + step * i, flags, len);
+        uid += 1 + step;                        // ascending, gaps now and then: never twice
+        fake_imap_add_sized(&srv, uid, flags, len);
     }
+    // A round syncs INBOX, or Trash itself (the same messages under its name: the fake server
+    // selects them whatever the name). Permanent deletes only in a Trash LIST marks, as
+    // mail_cmd sets in_trash; in one known only by name, deletes there are self-targets.
+    bool marked = trash && (srv.caps == 0 || (srv.caps & FAKE_CAP_SPECIALUSE));
+    const char *folder = "INBOX";
     bool in_trash = false;
 
     for (unsigned round = 0; round < syncs; round++) {
@@ -449,7 +457,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             }
             if ((c & 2) && srv.n)                   // ... or expunges a message
                 fake_imap_drop(&srv, srv.msgs[byte() % srv.n].uid);
-            in_trash = trash && (c & 4);
+            folder = trash && (c & 4) ? trash : "INBOX";
+            in_trash = trash && (c & 4) && marked;
         }
         // Before: the pending flag changes, and what the server holds.
         bool state_ok = read_state();
@@ -484,7 +493,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         if (!y)
             FAIL("out of memory");
         mail_sync_opts_t o = {
-            .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE,
+            .folder = folder, .folder_len = strlen(folder), .maildir = MAILDIR, .state_file = STATE,
             .cap = cap, .size_cap = 4096, .bytes_cap = 1u << 20,
             .trash = trash, .in_trash = in_trash, .targets = targets, .ntargets = ntargets,
         };
@@ -508,12 +517,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                     ss->pushed_deletes, ss->permanent, ss->pushed_moves, ss->left_pending,
                     ss->dropped_pending);
         mail_sync_end(y);
+        if (debug)
+            fprintf(stderr, "%.*s", (int)srv.log_len, srv.log);
         free(y);
 
         check_tree("/", 0);
         char expunged[WIRE_MAX][1100];
         unsigned nexp;
-        check_wire("INBOX", expunged, &nexp);
+        check_wire(folder, expunged, &nexp);
 
         // Records and files.
         // Every stored record has its file: after a complete sync under exactly its name, else
@@ -570,7 +581,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             }
         // (a) A permanent delete (a UID EXPUNGE of a message not copied first) only in Trash
         // as LIST marks it (\Trash under SPECIAL-USE), never in one found only by name.
-        bool marked = trash && (srv.caps == 0 || (srv.caps & FAKE_CAP_SPECIALUSE));
         for (unsigned k = 0; k < nexp; k++)
             for (unsigned i = 0; i < nhad; i++) {
                 if (!set_has(expunged[k], server_had[i]))
@@ -586,12 +596,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         // (b) Never a MOVE or COPY into the folder itself, and after a complete sync no MOVE
         // record aimed at it survives (the engine drops it; the message comes back).
         for (unsigned op = 0; op < srv.nops; op++)
-            if (!strcmp(srv.ops[op].to, "INBOX"))
+            if (!strcmp(srv.ops[op].to, folder))
                 FAIL("a MOVE or COPY into the folder itself");
-        for (uint32_t i = 0; complete && now_ok && !strchr(skip, 'b') && i < st.n; i++)
+        for (uint32_t i = 0; complete && now_ok && i < st.n; i++)
             if ((st.r[i].state & MAIL_REC_MOVE) && st.r[i].move_to < ntargets &&
-                targets[st.r[i].move_to] && !strcmp(targets[st.r[i].move_to], "INBOX"))
+                targets[st.r[i].move_to] && !strcmp(targets[st.r[i].move_to], folder))
                 FAIL("a move to the folder itself survived a complete sync");
+        for (uint32_t i = 0; complete && now_ok && !in_trash && trash && !strcmp(folder, trash) &&
+                             i < st.n; i++)
+            if (st.r[i].state & MAIL_REC_DELETE)
+                FAIL("a delete in a Trash known only by name survived a complete sync");
         // (d) COPY is only the MOVE-less fallback, once per message in a sync. A later sync may
         // COPY the same message again when its STORE \Deleted was refused or cut (accepted in
         // email-sync.md §6a: a duplicate in the target); not after the fallback finished, since
