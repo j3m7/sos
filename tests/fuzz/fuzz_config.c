@@ -15,6 +15,7 @@
 
 #include "../../src/core/config.c"  // NOLINT(bugprone-suspicious-include): see above
 #include "../../src/core/config_tlv.c"  // NOLINT(bugprone-suspicious-include): see above
+#include "../../src/core/pins.c"  // NOLINT(bugprone-suspicious-include): see above
 
 #include <stdlib.h>
 

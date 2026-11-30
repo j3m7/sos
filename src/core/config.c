@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "core/config_priv.h"
+#include "core/pins.h"
 
 // --- format 3 (docs/design/config-format.md §3) -------------------------------------------------
 //
@@ -107,11 +108,17 @@ static bool terminated(const char *s, size_t size) {
     return memchr(s, '\0', size) != NULL;
 }
 
+bool config_sd_card_detect_ok(unsigned stored) {
+    return stored == 0 ||
+           (stored <= CONFIG_SD_CARD_DETECT_MAX && !pins_reserved(stored - 1));
+}
+
 // Is a configuration within bounds? (config_priv.h)
 bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
         c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX ||
-        c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX || c->key_count > CONFIG_MAX_KEYS)
+        c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX || c->key_count > CONFIG_MAX_KEYS ||
+        !config_sd_card_detect_ok(c->sd_card_detect))
         return false;
     if (!terminated(c->ntp_server, sizeof(c->ntp_server)) ||
         (c->ntp_server[0] && config_check_ntp_server(c->ntp_server)) ||
@@ -207,6 +214,10 @@ static unsigned repair_values(sos_config_t *c) {
     }
     if (c->temp_offset < -CONFIG_TEMP_OFFSET_MAX || c->temp_offset > CONFIG_TEMP_OFFSET_MAX) {
         c->temp_offset = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (!config_sd_card_detect_ok(c->sd_card_detect)) {
+        c->sd_card_detect = 0;
         r = CONFIG_REPAIRED_FIELDS;
     }
     if (c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX) {

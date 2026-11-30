@@ -52,9 +52,15 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 - A file name with spaces is quoted or escaped, as in a Unix shell: `cat 'my file'`,
   `cp my\ file backup` (QUOTING in `man intro`). Tab doesn't offer such names yet. Files are
   dated with the system clock (UTC), which comes from the RTC or NTS.
-- No card-detect switch is wired by default (solder jumper SJ1 connects it to GP15), so SOS
-  doesn't notice a card swap: run `sd unmount` before taking the card out; the next file command
-  initializes and mounts the new card.
+- **A card taken out while mounted** is noticed at its next failed read or write: the mount is
+  dropped, and the card is mounted again when it answers (the next file command, or the log
+  writer's try every minute), so the log files go on by themselves (#191). Run `sd unmount`
+  before taking a card out anyway: nothing is cut mid-write.
+- **Card detect:** the PiCowbell's socket switch reaches GP15 only with solder jumper SJ1 closed
+  (open from the factory; closed on dev-1). The board can't tell, so it's a per-board setting:
+  `sd detect 15` on the console, or `sd_card_detect = 15` in a provisioning file. With it, a
+  card is unmounted the moment it's taken out and mounted when it's put in (not after
+  `sd unmount`: then only the next command mounts it).
 
 ## What SOS keeps on the card
 

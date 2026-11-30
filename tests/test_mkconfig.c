@@ -138,6 +138,24 @@ TEST(console_password_line) {
 }
 
 // tz = <name> is looked up in tz/zones.bundle, as on the board, and both fields go into the image.
+// #191: the card-detect pin, stored plus one.
+TEST(sd_card_detect_line) {
+    sos_config_t cfg;
+    CHECK(!parse("wifi_ssid = net\nsd_card_detect = 15\n", &cfg));
+    CHECK_EQ(cfg.sd_card_detect, 16);
+    CHECK(!parse("wifi_ssid = net\nsd_card_detect = 2\n", &cfg));
+    CHECK_EQ(cfg.sd_card_detect, 3);
+    const char *owned = parse("wifi_ssid = net\nsd_card_detect = 17\n", &cfg);   // SPI0 CS
+    CHECK(owned && strstr(owned, "already uses"));
+    CHECK(parse("wifi_ssid = net\nsd_card_detect = 0\n", &cfg) != NULL);       // UART0
+    CHECK(!parse("wifi_ssid = net\nsd_card_detect = off\n", &cfg));
+    CHECK_EQ(cfg.sd_card_detect, 0);
+    const char *err = parse("wifi_ssid = net\nsd_card_detect = 30\n", &cfg);
+    CHECK(err && strstr(err, "line 2: sd_card_detect") && strstr(err, "0 to 29"));
+    err = parse("wifi_ssid = net\nsd_card_detect = 1x\n", &cfg);
+    CHECK(err != NULL);
+}
+
 TEST(time_zone_line) {
     sos_config_t cfg, back;
     mkconfig_set_bundle(TZ_BUNDLE);
@@ -228,6 +246,7 @@ TEST(bad_wifi_lists_name_the_line) {
 }
 
 TEST_MAIN(
+    RUN(sd_card_detect_line);
     RUN(time_zone_line);
     RUN(several_wifi_networks_in_order);
     RUN(password_before_the_ssid);

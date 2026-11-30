@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "core/config.h"
+#include "core/pins.h"
 #include "core/config_priv.h"
 #include "config_fixtures.h"
 #include "test.h"
@@ -2156,6 +2157,9 @@ TEST(tlv_table_rules) {
     // key_count, and the padding the compiler puts after it before keys[].
     memset(covered + offsetof(sos_config_t, key_count), 1,
            offsetof(sos_config_t, keys) - offsetof(sos_config_t, key_count));
+    // The padding between the last field (sd_card_detect, one byte) and carry_schema.
+    size_t last_end = offsetof(sos_config_t, sd_card_detect) + 1;
+    memset(covered + last_end, 1, offsetof(sos_config_t, carry_schema) - last_end);
     unsigned uncovered = 0;
     for (size_t i = 0; i < sizeof(covered); i++)
         if (!covered[i])
@@ -2303,6 +2307,9 @@ TEST(tlv_field_repair) {
         {18, {0xe8, 0x03}, 2},          // temp_offset 1000
         {20, {0x00, 0x04}, 2},          // log_rotate_days 1024
         {21, {0xa0, 0x05}, 2},          // log_rotate_minute 1440
+        {24, {31}, 1},                  // sd_card_detect 31 (GPIO30: no such pin)
+        {24, {18}, 1},                  // sd_card_detect 18: GPIO17, the SD card's CS
+        {24, {6}, 1},                   // sd_card_detect 6: GPIO5, the RTC's I2C
         {7, {'a', '.', '.', 'b'}, 4},   // ntp_server with an empty label
         {7, {'a', 0, 'b'}, 3},          // a NUL inside a string
     };
@@ -2324,6 +2331,7 @@ TEST(tlv_field_repair) {
         CHECK_EQ(c.glitch_detector, 0);
         CHECK_EQ(c.temp_offset, 0);
         CHECK_EQ(c.ntp_server[0], 0);
+        CHECK_EQ(c.sd_card_detect, 0);
     }
     // A string longer than its field, a key entry that doesn't parse, a network beside no
     // first network: each dropped, the rest kept.
@@ -2486,6 +2494,49 @@ TEST(tlv_unknown_fields_are_carried) {
     CHECK(slot_contains(0, "a newer setting"));
     CHECK(!slot_contains(0, "a newer secret"));
     CHECK_EQ(rd16(0, 12), 13);
+}
+
+// The card-detect pin (#191, tag 24): stored plus one, so a 0 means "not wired"; saved and
+// loaded, sealed and plain; absent means off. Older firmware carries the tag as an unknown field
+// (tlv_unknown_fields_are_carried), so no schema bump.
+TEST(tlv_sd_card_detect) {
+    static tlv_buf_t t;
+    sos_config_t c;
+    bool loaded;
+    blank_flash();
+    tlv_base(&t);
+    CHECK_EQ(load_tlv(&store, &t, &c, &loaded), 0);
+    CHECK(loaded);
+    CHECK_EQ(c.sd_card_detect, 0);                  // absent: off
+    for (unsigned v = 3; v <= CONFIG_SD_CARD_DETECT_MAX; v += 13) {      // GPIO2, GPIO15
+        uint8_t b = (uint8_t)v;
+        blank_flash();
+        tlv_base(&t);
+        tlv_add(&t, 24, &b, 1);
+        CHECK_EQ(load_tlv(&store, &t, &c, &loaded), 0);
+        CHECK(loaded && c.sd_card_detect == v);
+        sos_config_t d;
+        sealed_start();
+        CHECK(config_save(&sealed_store, &c));
+        CHECK(config_load(&sealed_store, &d, NULL));
+        CHECK_EQ(d.sd_card_detect, v);
+    }
+    blank_flash();
+    sos_config_t e;
+    config_defaults(&e);
+    e.sd_card_detect = CONFIG_SD_CARD_DETECT_MAX + 1;   // out of bounds: not saved
+    CHECK(!config_save(&store, &e));
+    e.sd_card_detect = 17 + 1;                          // GPIO17, SPI0's CS: not saved
+    CHECK(!config_save(&store, &e));
+    // The reserved pins (#445 review): every board's UART0, I2C0, SPI0 and CYW43 pins.
+    static const unsigned owned[] = {0, 1, 4, 5, 16, 17, 18, 19, 23, 24, 25, 29};
+    for (size_t i = 0; i < sizeof(owned) / sizeof(owned[0]); i++) {
+        CHECK(pins_reserved(owned[i]) != NULL);
+        CHECK(!config_sd_card_detect_ok(owned[i] + 1));
+    }
+    CHECK(pins_reserved(15) == NULL && config_sd_card_detect_ok(16));
+    CHECK(pins_reserved(2) == NULL && config_sd_card_detect_ok(3));
+    CHECK(config_sd_card_detect_ok(0));
 }
 
 // Newer firmware's fields that don't fit in carry[] can't be written back: the record is kept
@@ -3114,6 +3165,7 @@ TEST_MAIN(
     RUN(tlv_bad_structure);
     RUN(tlv_fields_of_the_wrong_kind_are_dropped);
     RUN(tlv_unknown_fields_are_carried);
+    RUN(tlv_sd_card_detect);
     RUN(tlv_carry_overflow);
     RUN(tlv_newer_record_not_taken_exactly_is_kept);
     RUN(tlv_verifier_fields_come_together);

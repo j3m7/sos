@@ -38,5 +38,8 @@ ssh_key = ssh-ed25519 AAAA... user@host
 # tz = Europe/Madrid             (time zone `time` shows local time in, by IANA name, from
 #                                 tz/zones.bundle; default none: UTC only. Times kept stay UTC)
 # rtc_cal_ppm = 92               (how fast the RTC runs, in ppm; negative: slow; default 0)
+# sd_card_detect = 15            (the GPIO the SD socket's card-detect switch reaches: 15 on the
+#                                 PiCowbell once its SJ1 jumper is closed; default off, which
+#                                 SOS can't detect: an open SJ1 looks like an empty socket)
 # temp_cal = 1.8                 (degrees added to the chip temperature, as `temp cal` measured
 #                                 it; -15.0 to 15.0; default 0 = uncalibrated)

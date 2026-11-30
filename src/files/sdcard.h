@@ -33,6 +33,18 @@ bool sdcard_mount_retry(void);
 // Is a card mounted now? Never mounts one.
 bool sdcard_mounted(void);
 
+// Card detect (#191): watch the socket's switch on `gpio` (0..29, active low with the internal
+// pull-up), or -1 for none. Called once at boot from the configuration (sd_card_detect).
+void sdcard_detect_setup(int gpio);
+
+// The card-detect GPIO in use, or -1 if none.
+int sdcard_detect_gpio(void);
+
+// From the main loop, each pass: drops a mount whose card stopped answering, and with card
+// detect, drops the mount when the card is taken out and mounts it when one is put in (not
+// after `sd unmount`). A pin read and a comparison when nothing changed.
+void sdcard_poll(void);
+
 // Is the mounted card exFAT (files over 4 GB minus 1 allowed)? False if none is mounted.
 bool sdcard_exfat(void);
 
