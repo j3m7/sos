@@ -10,7 +10,7 @@
 // number of times per feed. Chains are built by making one decoder's sink feed the next.
 //
 //   mime_qp_*     quoted-printable (RFC 2045 §6.7)                      mime_qp.c
-//   mime_b64_*    base64 (RFC 2045 §6.8), decode only                   mime_b64.c
+//   mime_b64_init/feed/end  base64 decoding (RFC 2045 §6.8); the encoder is mime_enc.h  mime_b64.c
 //   mime_cs_*     a charset to UTF-8 (§4)                               mime_cs.c
 //   mime_safe_*   the last step: text that shows as itself (§5)          mime_cs.c
 //   mime_html_*   HTML to text for display (§6)                          mime_html.c
