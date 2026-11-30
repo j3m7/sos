@@ -1920,7 +1920,9 @@ CARD TAKEN OUT
     from the factory, and the board can't tell, so the setting is per board
     (also 'sd_card_detect' in a provisioning file). The card is then
     unmounted when it is taken out and mounted when it is put in. 'sd detect'
-    shows the setting and the switch; 'sd detect off' stops using it. After
+    shows the setting and the switch; 'sd detect off' stops using it; 'sd
+    detect raw' (console only) reads the pin with each pull, to see what a
+    board's switch does. After
     'sd unmount', a card put back is mounted only by the next command that
     needs it, so a card on its way out isn't mounted under you.
 

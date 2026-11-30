@@ -1781,12 +1781,13 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
 // --- dispatch ------------------------------------------------------------------------------------
 
 // `sd detect`: the card-detect switch, as configured; `sd detect <gpio>|off` sets it (console).
-// Test builds: `sd detect raw` reads the
-// pin with the pull-down and then the pull-up (on a fresh boot with detect off, before anything
-// pulled it up: RP2350-E9 can latch a floating pad high against a pull-down once it was high).
+// `sd detect raw` (console) reads the pin with the pull-down and then the pull-up, to check
+// what a board's switch does: on a fresh boot with detect off, before anything pulled it up
+// (RP2350-E9 can latch a floating pad high against a pull-down once it was high).
 static void cmd_detect(shell_t *sh, const char *arg) {
-#ifdef SOS_TEST_COMMANDS
     if (arg && !strcmp(arg, "raw")) {
+        if (!shell_require_admin(sh))
+            return;
         unsigned g = detect_gpio >= 0 ? (unsigned)detect_gpio : 15;
         gpio_init(g);
         gpio_set_dir(g, GPIO_IN);
@@ -1801,7 +1802,6 @@ static void cmd_detect(shell_t *sh, const char *arg) {
         shell_printf(sh, "GPIO%u: %d with the pull-down, %d with the pull-up\n", g, down, up);
         return;
     }
-#endif
     if (arg) {
         // `sd detect <gpio>|off`: a per-board setting (the firmware can't tell an open SJ1),
         // console only, as every setting that changes what the board does.
