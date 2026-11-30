@@ -271,6 +271,54 @@ TEST(columns_count_wide_and_zero_width) {
     CHECK_EQ(lineedit_columns(&le, 1, 4), 2);
 }
 
+// Ctrl-T (docs/design/line-editing-2.md §3), as bash's transpose-chars.
+TEST(transpose_in_the_middle_and_at_the_end) {
+    lineedit_t le = at("abc|d");
+    CHECK(lineedit_transpose(&le));             // c and d swap, the cursor after both
+    CHECK(is(&le, "abdc|"));
+    CHECK(lineedit_transpose(&le));             // at the end: the two before the cursor
+    CHECK(is(&le, "abcd|"));
+    le = at("a|bcd");
+    CHECK(lineedit_transpose(&le));
+    CHECK(is(&le, "ba|cd"));
+    le = at("ab|");
+    CHECK(lineedit_transpose(&le));
+    CHECK(is(&le, "ba|"));
+}
+
+TEST(transpose_does_nothing_at_the_start_or_with_one_character) {
+    lineedit_t le = at("|abc");
+    CHECK(!lineedit_transpose(&le));
+    CHECK(is(&le, "|abc"));
+    le = at("a|");
+    CHECK(!lineedit_transpose(&le));
+    CHECK(is(&le, "a|"));
+    le = at("|");
+    CHECK(!lineedit_transpose(&le));
+    le = at(KAN "|");
+    CHECK(!lineedit_transpose(&le));            // one character of 3 bytes
+}
+
+TEST(transpose_moves_whole_characters) {
+    lineedit_t le = at("x" E_ACUTE "|" KAN "y");
+    CHECK(lineedit_transpose(&le));             // 2 and 3 bytes, the wide one included
+    CHECK(is(&le, "x" KAN E_ACUTE "|y"));
+    le = at("e" COMB "z|");
+    CHECK(lineedit_transpose(&le));             // the accent goes with its e
+    CHECK(is(&le, "ze" COMB "|"));
+    le = at("\xf0\x9f\x98\x80" "a|");           // 4 bytes
+    CHECK(lineedit_transpose(&le));
+    CHECK(is(&le, "a" "\xf0\x9f\x98\x80" "|"));
+}
+
+TEST(transpose_keeps_the_kill_buffer) {
+    lineedit_t le = at("one two|");
+    CHECK(lineedit_kill_word_back_ws(&le));
+    CHECK(lineedit_transpose(&le));
+    CHECK(is(&le, "on e|"));
+    CHECK(kill_is(&le, "two"));
+}
+
 int main(void) {
     RUN(insert_at_cursor);
     RUN(insert_refuses_what_does_not_fit);
@@ -290,6 +338,10 @@ int main(void) {
     RUN(set_puts_the_cursor_at_the_end);
     RUN(wipes);
     RUN(columns_count_wide_and_zero_width);
+    RUN(transpose_in_the_middle_and_at_the_end);
+    RUN(transpose_does_nothing_at_the_start_or_with_one_character);
+    RUN(transpose_moves_whole_characters);
+    RUN(transpose_keeps_the_kill_buffer);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }
