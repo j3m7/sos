@@ -1,0 +1,678 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// mail compose, mail drafts, mail send (see mail_send.h; docs/design/email-send.md).
+//
+// mail send runs in three parts:
+//   1. a job builds the message (outbox.h) without a connection, then shows the envelope and the
+//      body's first lines and asks "Send? Type yes:" (in every shell, D2). The question is bound
+//      to the build's envelope and the .eml's SHA-256 held in RAM (§7), not to the files.
+//   2. on "yes", a job connects to the SMTP server (implicit TLS), logs in, sends the .eml (its
+//      bytes hashed again on the way; no final dot if they aren't the confirmed ones), QUITs.
+//   3. the outcome settles the files (outbox_settle()) and is said plainly: sent, not sent (with
+//      the server's refusal), or "may have been sent: check Sent before sending again".
+// The mail lock is held while the card or the connection is in use, not while the question
+// waits: a question that is never answered holds nothing but its own block, freed by the next.
+
+#include "mail/mail_send.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "pico/time.h"
+
+#include "core/cardpaths.h"
+#include "core/heap.h"
+#include "core/heaptag.h"
+#include "core/keyprov.h"
+#include "core/log.h"
+#include "core/random.h"
+#include "ff.h"
+#include "files/bigjob.h"
+#include "files/sdcard.h"
+#include "files/stage.h"
+#include "mail/account.h"
+#include "mail/draft.h"
+#include "mail/mail_cmd.h"
+#include "mail/mailkey.h"
+#include "mail/outbox.h"
+#include "mail/smtp.h"
+#include "mail/store.h"
+#include "shell/termtext.h"
+#include "time/timesync.h"
+#include "tls/tls.h"
+#include "tls/tls_admit.h"
+
+#if SOS_HAVE_EDITOR
+#include "edit/edit.h"
+#endif
+
+#define CONNECT_TIMEOUT_MS 20000
+#define HEAP_KEEP          (32u << 10)      // left free for everything else meanwhile
+#define DRAFTS_LISTED      100
+
+static uint32_t now_ms(void) {
+    return (uint32_t)to_ms_since_boot(get_absolute_time());
+}
+
+static void fail(shell_t *sh, const char *cmd, const char *what, const char *why) {
+    if (what)
+        shell_eprintf(sh, "%s: %s: %s\n", cmd, what, why);
+    else
+        shell_eprintf(sh, "%s: %s\n", cmd, why);
+    shell_job_failed(sh);
+}
+
+// Someone else's text (a draft's, a server's), filtered for the terminal.
+static void put_text(shell_t *sh, const char *s) {
+    termtext_t t = TERMTEXT_INIT;
+    char out[128 + 3];
+    size_t len = strlen(s);
+    while (len) {
+        size_t n = len < 128 ? len : 128;
+        shell_write(sh, out, termtext_filter(&t, (const uint8_t *)s, n, out));
+        s += n;
+        len -= n;
+    }
+    shell_write(sh, out, termtext_flush(&t, out));
+}
+
+bool mail_draft_name_ok(const char *name) {
+    size_t n = strlen(name);
+    if (n == 0 || n > MAIL_DRAFT_NAME_MAX)
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+            return false;
+    }
+    return true;
+}
+
+static bool draft_dir(const char *account, char *out, size_t cap) {
+    int n = snprintf(out, cap, "%s/%s", CARD_MAIL_DRAFTS, account);
+    return n > 0 && (size_t)n < cap;
+}
+
+static bool draft_file(const char *account, const char *draft, char *out, size_t cap) {
+    int n = snprintf(out, cap, "%s/%s/%s", CARD_MAIL_DRAFTS, account, draft);
+    return n > 0 && (size_t)n < cap;
+}
+
+static FRESULT make_dirs(const char *p) {
+    char buf[OUTBOX_PATH_MAX];
+    size_t n = strlen(p);
+    if (n >= sizeof(buf))
+        return FR_INVALID_NAME;
+    memcpy(buf, p, n + 1);
+    for (size_t i = 1; i <= n; i++) {
+        if (buf[i] != '/' && buf[i] != '\0')
+            continue;
+        char c = buf[i];
+        buf[i] = '\0';
+        FRESULT fr = f_mkdir(buf);
+        buf[i] = c;
+        if (fr != FR_OK && fr != FR_EXIST)
+            return fr;
+    }
+    return FR_OK;
+}
+
+// The account `name`, checked: NULL and *a, or why not (said already).
+static bool load_account(shell_t *sh, const char *cmd, const char *name, mail_account_t *a) {
+    if (!sdcard_mount(sh))
+        return false;
+    const char *err = mail_store_load(name, a);
+    if (err) {
+        fail(sh, cmd, name, err);
+        return false;
+    }
+    return true;
+}
+
+// --- mail compose --------------------------------------------------------------------------------
+
+static const char draft_template[] = "To: \nCc: \nBcc: \nSubject: \n\n";
+
+void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
+    static mail_account_t a;                // static: no 1 KB on the shell's stack
+    if (!mail_name_ok(account)) {
+        fail(sh, "mail compose", account, "not an account name");
+        return;
+    }
+    if (draft && !mail_draft_name_ok(draft)) {
+        fail(sh, "mail compose", draft, "a draft's name is 1-32 of a-z, 0-9, '-' and '_'");
+        return;
+    }
+    if (!load_account(sh, "mail compose", account, &a))
+        return;
+    char dir[OUTBOX_PATH_MAX], path[OUTBOX_PATH_MAX], name[MAIL_DRAFT_NAME_MAX + 1];
+    static FILINFO fi;                      // static, as the stage below: the main loop only
+    if (!draft_dir(account, dir, sizeof(dir))) {
+        fail(sh, "mail compose", account, "the path is too long");
+        return;
+    }
+    if (draft) {
+        snprintf(name, sizeof(name), "%s", draft);
+    } else {
+        name[0] = '\0';
+        for (unsigned k = 1; k < 100 && !name[0]; k++) {
+            char cand[MAIL_DRAFT_NAME_MAX + 1];
+            snprintf(cand, sizeof(cand), "draft-%u", k);
+            if (draft_file(account, cand, path, sizeof(path)) && f_stat(path, &fi) != FR_OK)
+                snprintf(name, sizeof(name), "%s", cand);
+        }
+        if (!name[0]) {
+            fail(sh, "mail compose", account, "99 drafts already: send or remove some");
+            return;
+        }
+    }
+    if (!draft_file(account, name, path, sizeof(path))) {
+        fail(sh, "mail compose", name, "the path is too long");
+        return;
+    }
+    if (f_stat(path, &fi) != FR_OK) {
+        static stage_t st;
+        FRESULT fr = make_dirs(dir);
+        if (fr == FR_OK)
+            fr = stage_open(&st, path);
+        if (fr == FR_OK) {
+            UINT w = 0;
+            fr = f_write(&st.f, draft_template, sizeof(draft_template) - 1, &w);
+            if (fr == FR_OK && w != sizeof(draft_template) - 1)
+                fr = FR_DENIED;
+            if (fr == FR_OK)
+                fr = stage_commit(&st);
+            else
+                stage_abort(&st);
+        }
+        if (fr != FR_OK) {
+            fail(sh, "mail compose", name, "the draft can't be written");
+            return;
+        }
+    }
+    shell_printf(sh, "draft %s: %s\nsend it with: mail send %s %s\n", name, path, account, name);
+#if SOS_HAVE_EDITOR
+    char cmd[] = "edit";
+    char *argv[] = {cmd, path, NULL};
+    edit_command(sh, 2, argv);
+#else
+    shell_printf(sh, "(this build has no editor: edit the draft over SFTP)\n");
+#endif
+}
+
+// --- mail drafts ---------------------------------------------------------------------------------
+
+typedef struct {
+    draft_t d;
+    char buf[512];
+    char path[OUTBOX_PATH_MAX];
+} drafts_work_t;
+
+// One draft's line: name, size, first recipient, subject (or why it can't be sent).
+static void draft_line(shell_t *sh, drafts_work_t *w, const char *account, const FILINFO *fi) {
+    if (!draft_file(account, fi->fname, w->path, sizeof(w->path)))
+        return;
+    FIL f;
+    draft_init(&w->d, NULL, NULL);
+    bool ok = f_open(&f, w->path, FA_READ) == FR_OK;
+    if (ok) {
+        UINT got = 0;
+        // The header block is all this shows: 4 KB at most, then the parse stops at the body.
+        while (f_read(&f, w->buf, sizeof(w->buf), &got) == FR_OK && got &&
+               draft_feed(&w->d, w->buf, got) && !w->d.in_body) {
+        }
+        f_close(&f);
+        ok = !w->d.failed && w->d.in_body;
+        if (ok && w->d.nrcpt == 0) {
+            ok = false;
+            snprintf(w->d.error, sizeof(w->d.error), "no recipient yet");
+        }
+    }
+    shell_printf(sh, "%-12s %6lu  ", fi->fname, (unsigned long)fi->fsize);
+    if (!ok) {
+        shell_printf(sh, "(not sendable: ");
+        if (w->d.error_line)
+            shell_printf(sh, "line %u: ", w->d.error_line);
+        put_text(sh, w->d.error[0] ? w->d.error : "can't be read");
+        shell_printf(sh, ")");
+    } else {
+        shell_printf(sh, "to %s", w->d.rcpt[0].addr);
+        if (w->d.nrcpt > 1)
+            shell_printf(sh, " +%u", w->d.nrcpt - 1);
+        shell_printf(sh, "  ");
+        put_text(sh, w->d.subject[0] ? w->d.subject : "(no subject)");
+    }
+    if (outbox_maybe_sent(w->path))
+        shell_printf(sh, "  [may have been sent]");
+    shell_printf(sh, "\n");
+}
+
+void mail_drafts_cmd(shell_t *sh, const char *account) {
+    static mail_account_t a;
+    if (!mail_name_ok(account)) {
+        fail(sh, "mail drafts", account, "not an account name");
+        return;
+    }
+    if (!load_account(sh, "mail drafts", account, &a))
+        return;
+    char dir[OUTBOX_PATH_MAX];
+    DIR d;
+    if (!draft_dir(account, dir, sizeof(dir)) || f_opendir(&d, dir) != FR_OK) {
+        shell_printf(sh, "no drafts (mail compose %s)\n", account);
+        return;
+    }
+    drafts_work_t *w = heap_alloc(HEAP_MAIL, sizeof(*w));
+    if (!w) {
+        f_closedir(&d);
+        fail(sh, "mail drafts", NULL, "out of memory");
+        return;
+    }
+    FILINFO fi;
+    unsigned n = 0;
+    while (n < DRAFTS_LISTED && f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+        if ((fi.fattrib & AM_DIR) || !mail_draft_name_ok(fi.fname))
+            continue;                       // a ".maybe" mark, or someone else's file
+        draft_line(sh, w, account, &fi);
+        n++;
+    }
+    f_closedir(&d);
+    keyprov_wipe(w, sizeof(*w));
+    heap_release(HEAP_MAIL, w);
+    if (n == 0)
+        shell_printf(sh, "no drafts (mail compose %s)\n", account);
+}
+
+// --- mail send -----------------------------------------------------------------------------------
+
+// What the question is bound to: the account, the draft, and the build's envelope and hash.
+typedef struct {
+    mail_account_t a;
+    char draft_path[OUTBOX_PATH_MAX];
+    outbox_env_t env;
+} pending_t;
+
+static pending_t *pending;              // the one question waiting (HEAP_MAIL), or NULL
+
+// A question replaced or never answered: its .eml is the record of nothing sent.
+static void drop_pending(void) {
+    if (!pending)
+        return;
+    f_unlink(pending->env.eml);
+    keyprov_wipe(pending, sizeof(*pending));
+    heap_release(HEAP_MAIL, pending);
+    pending = NULL;
+}
+
+typedef struct {
+    pending_t *p;                       // owned from the build on
+    outbox_build_t *b;
+    // The send.
+    tls_conn_t *tls;
+    smtp_t *m;
+    outbox_source_t *src;
+    bool started, sending, settled;
+    const char *why;                    // why not sent, when no server refusal says it
+    uint32_t t0;
+    const void *big;                    // the shell holding the big-job slot for this job
+} send_job_t;
+
+static void job_free(send_job_t *j) {
+    if (j->b) {
+        outbox_build_end(j->b);
+        heap_release(HEAP_MAIL, j->b);
+    }
+    if (j->src) {
+        outbox_source_close(j->src);
+        heap_release(HEAP_MAIL, j->src);
+    }
+    tls_close(j->tls);
+    if (j->m) {
+        keyprov_wipe(j->m, sizeof(*j->m));
+        heap_release(HEAP_MAIL, j->m);
+    }
+    if (j->p) {
+        keyprov_wipe(j->p, sizeof(*j->p));
+        heap_release(HEAP_MAIL, j->p);
+    }
+    if (j->big)
+        bigjob_end(j->big);
+    heap_release(HEAP_MAIL, j);
+    mail_lock_release();
+}
+
+// The big-job slot (email-sync.md §4: a send and a fetch or tar don't starve the heap together).
+static bool big_take(shell_t *sh, send_job_t *j) {
+    const char *other = bigjob_try_begin("mail send", sh);
+    if (other) {
+        shell_eprintf(sh, "mail send: " BIGJOB_BUSY_FMT, other);
+        shell_job_failed(sh);
+        return false;
+    }
+    j->big = sh;
+    return true;
+}
+
+static const char *kind_name(int k) {
+    return k == DRAFT_TO ? "To" : k == DRAFT_CC ? "Cc" : "Bcc";
+}
+
+static void on_answer(shell_t *sh, char *answer, void *arg);
+
+// The build is done: everything that goes out, then the question.
+static void show_and_ask(shell_t *sh, send_job_t *j) {
+    const outbox_env_t *e = &j->p->env;
+    shell_printf(sh, "From:    %s\n", e->from);
+    for (int k = DRAFT_TO; k <= DRAFT_BCC; k++) {
+        bool any = false;
+        for (unsigned i = 0; i < e->nrcpt; i++) {
+            if (e->kind[i] != k)
+                continue;
+            if (any)
+                shell_printf(sh, ", %s", e->rcpt[i]);
+            else
+                shell_printf(sh, "%s:%*s%s", kind_name(k), (int)(8 - strlen(kind_name(k))), "",
+                             e->rcpt[i]);
+            any = true;
+        }
+        if (any)
+            shell_printf(sh, "%s\n", k == DRAFT_BCC ? "  (not shown to the others)" : "");
+    }
+    shell_printf(sh, "Subject: ");
+    put_text(sh, e->subject[0] ? e->subject : "(none)");
+    shell_printf(sh, "\nSize:    %lu bytes, via %s:%u\n", (unsigned long)e->size, j->p->a.smtp,
+                 (unsigned)j->p->a.smtp_port);
+    shell_printf(sh, "-----\n");
+    put_text(sh, e->preview);
+    if (e->preview[0] && e->preview[strlen(e->preview) - 1] != '\n')
+        shell_printf(sh, "\n");
+    if (e->preview_cut)
+        shell_printf(sh, "... (more)\n");
+    shell_printf(sh, "-----\n");
+    drop_pending();
+    pending = j->p;                     // the question owns it now
+    j->p = NULL;
+    // What was typed while the build ran must not answer: the envelope hasn't been read yet.
+    memset(sh->ahead, 0, sizeof(sh->ahead));
+    sh->ahead_len = 0;
+    shell_ask(sh, "Send? Type yes: ", false, on_answer, pending);
+}
+
+static bool build_step(shell_t *sh, void *arg, bool cancel) {
+    send_job_t *j = arg;
+    if (cancel) {
+        shell_eprintf(sh, "mail send: stopped; nothing sent\n");
+        job_free(j);
+        return false;
+    }
+    outbox_result_t r = outbox_build_step(j->b);
+    if (r == OUTBOX_RUNNING)
+        return true;
+    if (r == OUTBOX_FAILED) {
+        fail(sh, "mail send", NULL, outbox_build_error(j->b));
+        job_free(j);
+        return false;
+    }
+    outbox_build_end(j->b);
+    heap_release(HEAP_MAIL, j->b);
+    j->b = NULL;
+    show_and_ask(sh, j);
+    job_free(j);                        // the lock goes: the question holds nothing else
+    return false;
+}
+
+void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
+    if (!mail_name_ok(account)) {
+        fail(sh, "mail send", account, "not an account name");
+        return;
+    }
+    if (!mail_draft_name_ok(draft)) {
+        fail(sh, "mail send", draft, "not a draft's name");
+        return;
+    }
+    if (!timesync_clock_set()) {
+        fail(sh, "mail send", NULL, "the clock isn't set yet (a message needs its date, and the "
+                                    "server's certificate its check): try again once the time is "
+                                    "synced (time)");
+        return;
+    }
+    if (!mail_lock_take()) {
+        fail(sh, "mail send", NULL, "busy: a mail command is running in another shell");
+        return;
+    }
+    send_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j));
+    if (j) {
+        j->p = heap_zalloc(HEAP_MAIL, sizeof(*j->p));
+        j->b = heap_alloc(HEAP_MAIL, outbox_build_size());
+    }
+    if (!j || !j->p || !j->b) {
+        fail(sh, "mail send", NULL, "out of memory");
+        if (j)
+            job_free(j);
+        else
+            mail_lock_release();
+        return;
+    }
+    if (!big_take(sh, j) || !load_account(sh, "mail send", account, &j->p->a)) {
+        job_free(j);
+        return;
+    }
+    char out_dir[OUTBOX_PATH_MAX];
+    if (!draft_file(account, draft, j->p->draft_path, sizeof(j->p->draft_path)) ||
+        snprintf(out_dir, sizeof(out_dir), "%s/%s", CARD_MAIL_OUT, account) >=
+            (int)sizeof(out_dir)) {
+        fail(sh, "mail send", draft, "the path is too long");
+        job_free(j);
+        return;
+    }
+    mail_msg_opts_t o = {.from = j->p->a.from, .date = (int64_t)time(NULL)};
+    if (!random_bytes(NULL, o.random, sizeof(o.random))) {
+        fail(sh, "mail send", NULL, "no random numbers for the Message-ID");
+        job_free(j);
+        return;
+    }
+    if (!outbox_build_start(j->b, j->p->draft_path, out_dir, &o, &j->p->env)) {
+        fail(sh, "mail send", draft, outbox_build_error(j->b));
+        job_free(j);
+        return;
+    }
+    shell_run_job(sh, build_step, j);
+}
+
+// --- the send ------------------------------------------------------------------------------------
+
+static int io_read(void *ctx, uint8_t *buf, size_t cap) {
+    return tls_read(ctx, buf, cap);
+}
+
+static int io_write(void *ctx, const uint8_t *buf, size_t n) {
+    return tls_write(ctx, buf, n);
+}
+
+static const char *from_domain(const char *from) {
+    const char *at = strrchr(from, '@');
+    return at && at[1] ? at + 1 : "localhost";
+}
+
+// The outcome, said and settled once.
+static void report(shell_t *sh, send_job_t *j) {
+    if (j->settled)
+        return;
+    j->settled = true;
+    pending_t *p = j->p;
+    smtp_outcome_t out = j->m ? smtp_outcome(j->m) : SMTP_NOT_SENT;
+    bool keep = out == SMTP_SENT && p->a.sent_append;
+    const char *left = outbox_settle(&p->env, p->draft_path, out, keep);
+    switch (out) {
+    case SMTP_SENT:
+        shell_printf(sh, "mail send: sent to %u recipient%s (%u ms); the server says: ",
+                     p->env.nrcpt, p->env.nrcpt == 1 ? "" : "s", (unsigned)(now_ms() - j->t0));
+        put_text(sh, smtp_text(j->m));
+        shell_printf(sh, "\n");
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "mail: %s sent %s to %u recipients", p->a.name,
+                p->env.message_id, p->env.nrcpt);
+        if (keep)
+            shell_printf(sh, "mail send: a copy for Sent is kept in %s (adding it to Sent comes "
+                             "in a later version)\n", p->env.eml);
+        break;
+    case SMTP_NOT_SENT: {
+        shell_eprintf(sh, "mail send: not sent: ");
+        smtp_state_t at = j->m ? smtp_refused_at(j->m) : SMTP_S_READY;
+        if (at == SMTP_S_RCPT && smtp_refused(j->m) >= 0) {
+            shell_eprintf(sh, "the server refused %s (%u ", p->env.rcpt[smtp_refused(j->m)],
+                          smtp_code(j->m));
+            put_text(sh, smtp_text(j->m));
+            shell_eprintf(sh, "); nobody got it");
+        } else if (at != SMTP_S_READY) {
+            shell_eprintf(sh, "the server refused the %s (%u ",
+                          at == SMTP_S_MAIL ? "sender" : "message", smtp_code(j->m));
+            put_text(sh, smtp_text(j->m));
+            shell_eprintf(sh, ")");
+        } else {
+            const char *why = j->why                            ? j->why
+                              : j->m && smtp_error(j->m)[0] ? smtp_error(j->m)
+                                                            : "the connection failed";
+            put_text(sh, why);
+        }
+        shell_eprintf(sh, "\nmail send: the draft is kept\n");
+        shell_job_failed(sh);
+        break;
+    }
+    case SMTP_MAYBE_SENT:
+        shell_eprintf(sh, "mail send: may have been sent: the message went out but the server's "
+                          "answer didn't come (");
+        put_text(sh, smtp_error(j->m));
+        shell_eprintf(sh, ")\nmail send: check Sent before sending it again; the draft is kept "
+                          "and marked\n");
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "mail: %s may have sent %s", p->a.name,
+                p->env.message_id);
+        shell_job_failed(sh);
+        break;
+    }
+    if (left)
+        shell_eprintf(sh, "mail send: %s\n", left);
+}
+
+static bool send_step(shell_t *sh, void *arg, bool cancel) {
+    send_job_t *j = arg;
+    if (cancel) {
+        if (j->m)
+            smtp_abort(j->m);               // before the dot: not sent; after: maybe
+        shell_eprintf(sh, "mail send: stopped\n");
+        report(sh, j);
+        job_free(j);
+        return false;
+    }
+    if (!j->started) {
+        tls_state_t st = tls_poll(j->tls);
+        if (st == TLS_FAILED || st == TLS_CLOSED) {
+            j->why = tls_error(j->tls);         // lives until job_free() closes the connection
+            report(sh, j);
+            job_free(j);
+            return false;
+        }
+        if (st != TLS_READY)
+            return true;
+        const tls_stats_t *ts = tls_stats(j->tls);
+        char pw[MAIL_PASSWORD_MAX + 1];
+        const char *err = ts && ts->dates_unchecked ? "the clock isn't set: the certificate "
+                                                      "can't be checked"
+                                                    : mailkey_open(&j->p->a, pw, sizeof(pw));
+        mail_io_t io = {io_read, io_write, j->tls};
+        bool ok = !err && smtp_start(j->m, &io, j->p->a.user, pw, strlen(pw),
+                                     from_domain(j->p->a.from), now_ms());
+        keyprov_wipe(pw, sizeof(pw));
+        j->started = true;
+        if (!ok) {
+            j->why = err;                       // else smtp_error() says it
+            report(sh, j);
+            job_free(j);
+            return false;
+        }
+    }
+    if (tls_poll(j->tls) == TLS_FAILED && j->m->st != SMTP_S_DONE)
+        smtp_abort(j->m);
+    smtp_state_t st = smtp_step(j->m, now_ms());
+    if (st == SMTP_S_READY && !j->sending) {
+        j->sending = true;
+        j->src = heap_alloc(HEAP_MAIL, outbox_source_size());
+        const char *rcpt[DRAFT_RCPT_MAX];
+        for (unsigned i = 0; i < j->p->env.nrcpt; i++)
+            rcpt[i] = j->p->env.rcpt[i];
+        smtp_envelope_t e = {.from = j->p->env.from, .rcpt = rcpt, .nrcpt = j->p->env.nrcpt,
+                             .size = j->p->env.size};
+        smtp_body_t body;
+        bool ok = j->src && outbox_source_open(j->src, &j->p->env);
+        if (ok)
+            body = outbox_source_body(j->src);
+        if (!ok || !smtp_send(j->m, &e, &body, now_ms())) {
+            j->why = !ok ? "the message can't be read from the card" : smtp_error(j->m);
+            report(sh, j);
+            smtp_quit(j->m, now_ms());
+        }
+        return true;
+    }
+    if (st == SMTP_S_READY && j->sending) {
+        report(sh, j);                      // the message's outcome is known
+        smtp_quit(j->m, now_ms());
+        return true;
+    }
+    if (st == SMTP_S_DONE || st == SMTP_S_FAILED) {
+        report(sh, j);                      // once: a failure after the outcome changes nothing
+        job_free(j);
+        return false;
+    }
+    return true;
+}
+
+static void on_answer(shell_t *sh, char *answer, void *arg) {
+    if (arg != pending || !pending)
+        return;                             // a question replaced since: nothing to do
+    if (!answer || strcmp(answer, "yes") != 0) {
+        shell_printf(sh, "mail send: not sent\n");
+        drop_pending();
+        return;
+    }
+    if (!mail_lock_take()) {
+        fail(sh, "mail send", NULL, "busy: a mail command is running in another shell (not sent)");
+        drop_pending();
+        return;
+    }
+    if (heap_free() < TLS_HEAP_NEEDED + HEAP_KEEP + sizeof(smtp_t)) {
+        fail(sh, "mail send", NULL, "not enough free memory for a connection (not sent)");
+        mail_lock_release();
+        drop_pending();
+        return;
+    }
+    send_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j));
+    if (j)
+        j->m = heap_zalloc(HEAP_MAIL, sizeof(*j->m));
+    if (j && j->m)
+        j->tls = tls_open(pending->a.smtp, pending->a.smtp_port, NULL, CONNECT_TIMEOUT_MS,
+                          TLS_USER);
+    if (!j || !j->m || !j->tls) {
+        fail(sh, "mail send", NULL, "out of memory (not sent)");
+        if (j) {
+            j->p = NULL;
+            job_free(j);
+        } else {
+            mail_lock_release();
+        }
+        drop_pending();
+        return;
+    }
+    j->p = pending;                         // the job owns it now
+    pending = NULL;
+    if (!big_take(sh, j)) {
+        shell_eprintf(sh, "mail send: not sent\n");
+        outbox_settle(&j->p->env, j->p->draft_path, SMTP_NOT_SENT, false);
+        job_free(j);
+        return;
+    }
+    j->t0 = now_ms();
+    shell_printf(sh, "mail send: connecting to %s:%u...\n", j->p->a.smtp,
+                 (unsigned)j->p->a.smtp_port);
+    shell_run_job(sh, send_step, j);
+}

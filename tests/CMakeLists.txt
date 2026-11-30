@@ -811,6 +811,17 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_change PRIVATE fatfs_host)
     add_test(NAME mail_change COMMAND test_mail_change)
+    # src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
+    # server (docs/design/email-send.md §4, §5.2, §7).
+    add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c fsck_disk.c
+        ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
+        ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
+        ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_mail_outbox PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_mail_outbox PRIVATE fatfs_host wolfcrypt_host)
+    add_test(NAME mail_outbox COMMAND test_mail_outbox)
+
     # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
     add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
     target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
