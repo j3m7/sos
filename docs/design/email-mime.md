@@ -49,6 +49,11 @@ a whole part or a whole header block.
 
 The safe-output step (§5) sits at the end of every decoder chain, in `mime_view.c`.
 
+Stack: the states above live in the job's heap object, but the calls need stack too.
+`mime_hdr_param` has an 848-byte frame (RP2350, -Os), and the deepest chain from
+`mime_parse_feed` is about 1.5 KB. The render job's stack (3b) must leave room for that on top of
+its own frames.
+
 ## 3. The part structure
 
 `mime_parse` reads the stored file once, in 512-byte pieces, and reports each part: its IMAP

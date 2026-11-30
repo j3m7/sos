@@ -150,6 +150,7 @@ TEST(params) {
     STR_EQ(par("x/y; (a comment) b=3", "b"), "3");
     STR_EQ(par("x/y; junk; =; b=3", "b"), "3");
     STR_EQ(par("x/y; b=1; b=2", "b"), "1");                 // the first counts
+    STR_EQ(par("x/y; b*00=z; b=3", "b"), "3");              // a leading zero isn't a piece
     CHECK(!par("text/plain", "charset"));
     CHECK(!par("text/plain; charsetx=1", "charset"));
     CHECK(!par("text/plain; xcharset=1", "charset"));
@@ -169,22 +170,22 @@ TEST(params) {
 }
 
 TEST(param_raw) {
-    char out[16];
-    CHECK(mime_hdr_param_raw("multipart/mixed; boundary=\"=?x?q?a?=\"", "boundary", out,
-                             sizeof(out)));
-    STR_EQ(out, "=?x?q?a?=");                               // not decoded
-    CHECK(mime_hdr_param_raw("m/x; Boundary=\"a\\\"b\x01\xe9\"", "boundary", out, sizeof(out)));
-    STR_EQ(out, "a\"b\x01\xe9");                             // escapes only; bytes as written
-    CHECK(mime_hdr_param_raw("m/x; (c) b=tok; b=2", "b", out, sizeof(out)));
-    STR_EQ(out, "tok");
-    CHECK(!mime_hdr_param_raw("m/x; b*=utf-8''x", "b", out, sizeof(out)));  // 2231 forms skipped
-    CHECK(!mime_hdr_param_raw("m/x; b*0=x", "b", out, sizeof(out)));
-    CHECK(!mime_hdr_param_raw("m/x", "b", out, sizeof(out)));
-    CHECK(!mime_hdr_param_raw(NULL, "b", out, sizeof(out)));
-    CHECK(!mime_hdr_param_raw("m/x; b=0123456789abcdef", "b", out, sizeof(out)));  // no cut
-    STR_EQ(out, "");
-    CHECK(mime_hdr_param_raw("m/x; b=0123456789abcde", "b", out, sizeof(out)));    // 15 fits
-    CHECK(!mime_hdr_param_raw("m/x; b=1", "b", out, 0));
+    char raw[16];
+    CHECK(mime_hdr_param_raw("multipart/mixed; boundary=\"=?x?q?a?=\"", "boundary", raw,
+                             sizeof(raw)));
+    STR_EQ(raw, "=?x?q?a?=");                               // not decoded
+    CHECK(mime_hdr_param_raw("m/x; Boundary=\"a\\\"b\x01\xe9\"", "boundary", raw, sizeof(raw)));
+    STR_EQ(raw, "a\"b\x01\xe9");                             // escapes only; bytes as written
+    CHECK(mime_hdr_param_raw("m/x; (c) b=tok; b=2", "b", raw, sizeof(raw)));
+    STR_EQ(raw, "tok");
+    CHECK(!mime_hdr_param_raw("m/x; b*=utf-8''x", "b", raw, sizeof(raw)));  // 2231 forms skipped
+    CHECK(!mime_hdr_param_raw("m/x; b*0=x", "b", raw, sizeof(raw)));
+    CHECK(!mime_hdr_param_raw("m/x", "b", raw, sizeof(raw)));
+    CHECK(!mime_hdr_param_raw(NULL, "b", raw, sizeof(raw)));
+    CHECK(!mime_hdr_param_raw("m/x; b=0123456789abcdef", "b", raw, sizeof(raw)));  // no cut
+    STR_EQ(raw, "");
+    CHECK(mime_hdr_param_raw("m/x; b=0123456789abcde", "b", raw, sizeof(raw)));    // 15 fits
+    CHECK(!mime_hdr_param_raw("m/x; b=1", "b", raw, 0));
 }
 
 TEST(params_rfc2231) {

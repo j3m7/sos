@@ -354,8 +354,8 @@ static int attr_kind(const char *a, size_t an, const char *name, unsigned *idx) 
     unsigned v = 0;
     while (i < an && i <= 3 && a[i] >= '0' && a[i] <= '9')
         v = v * 10 + (unsigned)(a[i++] - '0');
-    if (i == 1)
-        return ATTR_NO;
+    if (i == 1 || (i > 2 && a[1] == '0'))
+        return ATTR_NO;                 // no number, or a leading zero (RFC 2231 §3)
     *idx = v;
     if (i == an)
         return ATTR_PIECE;

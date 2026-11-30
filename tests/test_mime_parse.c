@@ -402,6 +402,16 @@ TEST(boundary_lines) {
     l = walk(e);
     SHAPE(l, "1:text/plain :multipart/mixed");
     BODY(e, &l->p[0], "w");
+    // A boundary with a trailing blank (forbidden) still matches its trimmed lines.
+    static const char t[] =
+        "Content-Type: multipart/mixed; boundary=\"ab \"\r\n\r\n--ab\r\n\r\nv\r\n--ab--\r\n";
+    l = walk(t);
+    SHAPE(l, "1:text/plain :multipart/mixed");
+    BODY(t, &l->p[0], "v");
+    // No usable boundary: a leaf with a container type, neither multipart nor opaque.
+    l = walk("Content-Type: multipart/mixed; boundary=\"  \"\r\n\r\n--\r\nx\r\n");
+    SHAPE(l, "1:multipart/mixed :multipart/mixed");
+    CHECK(!l->p[0].multipart && !l->p[0].opaque && !l->p[1].multipart);
 }
 
 // n multiparts, one inside the other, the innermost holding a text part.

@@ -295,6 +295,8 @@ static void apply_field(mime_parse_t *p) {
         char b[MIME_BOUNDARY_MAX + 2];
         if (slot && mime_hdr_param_raw(v, "boundary", b, sizeof(b))) {
             size_t bl = strlen(b);
+            while (bl && (b[bl - 1] == ' ' || b[bl - 1] == '\t'))
+                b[--bl] = '\0';        // RFC 2046 forbids it; lines are matched trimmed
             if (bl && bl <= MIME_BOUNDARY_MAX) {
                 memcpy(slot->boundary, b, bl + 1);
                 p->sblen = (uint8_t)bl;

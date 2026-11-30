@@ -184,7 +184,11 @@ typedef struct {
     mime_cte_t cte;
     bool attachment;                // Content-Disposition: attachment
     bool multipart;                 // a container: its body holds the parts reported before it
-    bool opaque;                    // a multipart or message/rfc822 below MIME_DEPTH_MAX: not opened
+    bool opaque;                    // a container not opened because of a limit (depth, parts)
+    // One rule for readers: `multipart` alone says a part holds others, never `type`. A part
+    // whose type names a container but that couldn't be opened for its form (a multipart with
+    // no usable boundary, a message/rfc822 directly inside another) is a leaf like any other:
+    // multipart and opaque both false, its whole body one part, decoded by its cte.
     uint8_t depth;                  // 0 for the message itself
     uint64_t body_start, body_end;  // the body's bytes in the stream: [start, end)
 } mime_part_t;
