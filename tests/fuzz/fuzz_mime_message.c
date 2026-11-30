@@ -210,6 +210,12 @@ static void gen_multipart(unsigned depth) {
     static const char *const sub[] = {"mixed", "alternative", "related", "digest"};
     puts_("Content-Type: multipart/");
     puts_(sub[(b / NBOUND) % 4]);
+    if (b % 13 == 7) {                      // past the 1 KB line cut: the boundary must not appear
+        puts_("; x-pad=\"");
+        for (int i = 0; i < 1100; i++)
+            puts_(i % 64 ? "p" : "\r\n ");    // folded, so it's one unfolded line
+        puts_("\"");
+    }
     puts_("; boundary=");
     if (strchr(bound, '"')) {
         puts_("\"a\\\"q\"");
@@ -492,6 +498,75 @@ static size_t decode(const mime_part_t *p, const uint8_t *m, uint8_t *out, bool 
     return c.len;
 }
 
+// --- the part tree (FS Layout's list for 3a) ----------------------------------------------------
+
+static bool is_container_type(const char *t) {
+    return !strncmp(t, "multipart/", 10) || !strcmp(t, "message/rfc822") ||
+           !strcmp(t, "message/global");
+}
+
+// Reports are post-order: a container comes right after its subtree. For each report, its
+// children are the reports just before it that are one level deeper, found by walking back over
+// whole subtrees.
+static void check_structure(const uint8_t *m, size_t n) {
+    if (whole.total != whole.n || whole.n == 0)
+        return;                             // not all kept (or nothing): skip the tree checks
+    const mime_part_t *ps = whole.parts;
+    size_t cnt = whole.n;
+    // 1. Exactly one message record (depth 0, num ""), last.
+    for (size_t i = 0; i + 1 < cnt; i++)
+        if (ps[i].depth == 0 || ps[i].num[0] == '\0')
+            FAIL("a record at depth 0 or with no number before the end");
+    const mime_part_t *msgp = &ps[cnt - 1];
+    if (msgp->depth != 0 || msgp->num[0] != '\0')
+        FAIL("the last report isn't the message record");
+    if (!msgp->multipart) {
+        if (cnt != 2 || strcmp(ps[0].num, "1") || ps[0].depth != 1 ||
+            ps[0].body_start != msgp->body_start || ps[0].body_end != msgp->body_end)
+            FAIL("a non-multipart message isn't reported as \"1\" then the message");
+    }
+    for (size_t i = 0; i < cnt; i++) {
+        const mime_part_t *p = &ps[i];
+        // 3. Flags.
+        if (p->multipart && !is_container_type(p->type))
+            FAIL("multipart set on a type that isn't a container");
+        if (p->opaque && p->multipart)
+            FAIL("opaque and multipart both set");
+        // (A non-multipart message's "1" comes before its record: checked above, not a child.)
+        bool has_children = i > 0 && ps[i - 1].depth > p->depth && (p->depth || p->multipart);
+        if (has_children && !p->multipart)
+            FAIL("children reported under a part that isn't a container");
+        if (!has_children)
+            continue;
+        // 2. Children: inside, in order, not overlapping, numbered under it.
+        size_t plen = strlen(p->num);
+        uint64_t next_end = p->body_end;    // a child's end is at most the next one's start
+        size_t j = i;
+        while (j > 0 && ps[j - 1].depth > p->depth) {
+            size_t c = j - 1;               // the last report of a child's subtree: the child
+            if (ps[c].depth != p->depth + 1)
+                FAIL("a container's last report is more than one level deeper");
+            const mime_part_t *ch = &ps[c];
+            if (ch->body_start < p->body_start || ch->body_end > next_end)
+                FAIL("a child's body outside its container, or overlapping the next one");
+            if (p->num[0] && (strncmp(ch->num, p->num, plen) || ch->num[plen] != '.'))
+                FAIL("a child's number doesn't start with its container's and a dot");
+            // The CRLF before a boundary line belongs to the boundary (multiparts only).
+            // (An empty body right after the header's blank line has no CRLF of its own.)
+            if (!strncmp(p->type, "multipart/", 10) &&
+                ch->body_end + 2 <= n && ch->body_end > ch->body_start &&
+                m[ch->body_end - 1] == '\n' && m[ch->body_end] == '-' &&
+                m[ch->body_end + 1] == '-')
+                FAIL("a part's body ends with the line break before a boundary line");
+            next_end = ch->body_start;
+            // Skip over this child's subtree.
+            j = c;
+            while (j > 0 && ps[j - 1].depth > ch->depth)
+                j--;
+        }
+    }
+}
+
 // --- header lines and file names ------------------------------------------------------------------
 
 static void check_headers(const uint8_t *m, size_t n) {
@@ -515,9 +590,12 @@ static void check_headers(const uint8_t *m, size_t n) {
             if (mime_hdr_param(value, params[i], out, sizeof(out)) &&
                 !clean_str(out, sizeof(out)))
                 FAIL("mime_hdr_param() gave something not clean");
-            if (mime_hdr_param_raw(value, params[i], out, sizeof(out)) &&
-                !memchr(out, '\0', sizeof(out)))
-                FAIL("mime_hdr_param_raw() unterminated");
+            // No safety promise (the boundary is matched byte for byte): only bounds, and all or
+            // nothing (false leaves "", never part of a value).
+            memset(out, 'Z', sizeof(out));
+            bool got_raw = mime_hdr_param_raw(value, params[i], out, sizeof(out));
+            if (got_raw ? !memchr(out, '\0', sizeof(out)) : out[0] != '\0')
+                FAIL("mime_hdr_param_raw() unterminated, or a partial value on false");
         }
         if (mime_hdr_token(value, out, sizeof(out)) >= sizeof(out))
             FAIL("mime_hdr_token() past its room");
@@ -572,6 +650,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (whole.total && (whole.n < PARTS_MAX) && whole.parts[whole.n - 1].depth != 0)
         FAIL("the message record isn't last");
 
+    check_structure(copy, n);
     check_headers(copy, n);
     for (size_t i = 0; i < whole.n; i++) {
         const mime_part_t *p = &whole.parts[i];
