@@ -1,6 +1,9 @@
 # Email phase 4: sending mail (SMTP, drafts, compose, reply) (design note)
 
-Status: design passed review; the user decided D-4-1 to D-4-4 on 2026-11-30 (§10). Part of #374. Builds on [email.md](email.md) (the study: §3.2
+Status: design passed review; the user decided D-4-1 to D-4-4 on 2026-11-30 (§10). Merged: 4a
+(#457, #460) and 4b (#461, #463). 4c part 1 (mail_session_append, the sent=append copy: #465) and
+`mail sent <name> server|append` (#466). 4c part 2: the reply draft, its mark and \Answered
+(reply.c) in review; the `mail reply` command after phase 3b (#467). Part of #374. Builds on [email.md](email.md) (the study: §3.2
 SMTP, §3.3 MIME writing, §6 security, §8 decisions D1-D5) and
 [email-sync.md](email-sync.md) (accounts, the IMAP session, Maildir on the card). Phase 3
 (MIME decoding, FS Layout, [email-mime.md](email-mime.md) in #454) runs in parallel; §8 says
@@ -93,15 +96,18 @@ size.
 - `To:`/`Cc:` are rebuilt from the parsed addresses. A display name that isn't plain ASCII is an
   RFC 2047 encoded word (`=?UTF-8?B?...?=`); an ASCII display name with RFC 5322 specials is
   quoted. `Bcc:` is never written; its addresses only become `RCPT TO`.
-- `Subject:` is ASCII as it is, otherwise RFC 2047 encoded words, folded at 76 columns.
+- `Subject:` is ASCII as it is, otherwise RFC 2047 encoded words, folded at 76 columns. ASCII
+  that holds `=?` is encoded too: the recipient's reader would otherwise decode a lookalike word
+  into text the person confirming never saw (RFC 2047 §5). The same goes for display names.
 - `Date:` is the board's clock in UTC (`+0000`). `send` refuses when the clock isn't synced
   (TLS needs it anyway). The display zone isn't used, so a message doesn't reveal the board's
   zone.
 - `Message-ID:` is `<` 32 random hex digits `@` the domain of `from=` `>`, from the same random
   source the board uses for keys. It also names the `.eml` file.
-- `In-Reply-To:`/`References:` come from the draft as checked message-id lists. `References`
-  is shortened by dropping ids from the middle so the field stays under 998 bytes
-  (RFC 5322 §3.6.4).
+- `In-Reply-To:`/`References:` come from the draft as checked message-id lists (each id at most
+  985 bytes, the list at most 998). They are written one id per line, folded with CRLF SP, so
+  every line stays under 998 bytes with nothing dropped. (This note first said `References`
+  would drop ids from the middle; folding replaced that in 4b.)
 - `MIME-Version: 1.0`, `Content-Type: text/plain; charset=UTF-8`.
 - Body encoding: `7bit` when the body is ASCII with every line at most 998 bytes, otherwise
   `quoted-printable` (email.md §3.3). There's no `format=flowed` and no reflowing.
@@ -143,8 +149,9 @@ connects to the account's SMTP server with implicit TLS (port 465; D1 keeps STAR
     send doesn't retry.
 - **SIZE:** when EHLO advertises `SIZE n` and the `.eml` is larger, the send stops before
   `MAIL FROM`.
-- **Recipients:** if the server refuses any `RCPT TO`, the engine sends `RSET` and `QUIT` and
-  nothing goes out. The report names the refused address. There is no partial delivery: a
+- **Recipients:** if the server refuses any `RCPT TO`, the engine sends `RSET` and nothing goes
+  out. The session is ready again, and `send` then quits. The report names the refused address
+  and the server's code. There is no partial delivery: a
   message the person confirmed for five recipients doesn't quietly reach three.
 - **Timeouts:** 2 minutes for each reply, and 10 minutes after the final dot (RFC 5321
   §4.5.3.2).
@@ -185,7 +192,13 @@ new API is `mail_session_append(s, folder, flags, n, read_fn, ctx)`; the session
 literal through `read_fn` in pieces, waiting on `+` (or no wait with `LITERAL+`).
 
 After a sent reply, the original message gets `\Answered` through `mail/change.h`, pushed at
-the next sync like any other flag change.
+the next sync like any other flag change. `mail reply` leaves a mark beside the draft,
+`<draft>.re` (`mail/reply.h`): the folder's mapped name, the UID, the UIDVALIDITY and the
+original's Message-ID. `mail send` applies it only if it parses, its Message-ID is the draft's
+`In-Reply-To`, and the folder's UIDVALIDITY is still the mark's (`mail_change_t.uidvalidity`).
+The mark is removed with the draft. `_drafts` is writable over SFTP, so a forged mark can at
+most set `\Answered` on one message of the same account. A new draft from `mail compose` removes
+a stale mark left under its name.
 
 ### 5.4 Resources
 
@@ -221,11 +234,12 @@ sent=server             server | append (§5.3)
 - `mail accounts` shows both servers and `sent=`.
 - `mail check` also logs in to SMTP (EHLO, AUTH, QUIT), so the login is tested without sending
   anything.
-- **v=1 files:** `mail add` writes only v=2. A v=1 account still syncs and reads, and `send`
-  says "this account was added before sending existed: remove it and add it again". There's no
-  in-place upgrade, because the associated data changes and the password must be sealed again
-  (no backward compatibility is owed for now). The only account on any board is the test
-  account, which mail-test.py adds and removes on every run.
+- **v=1 files:** only v=2 parses. A v=1 file is refused everywhere ("made before sending
+  existed: remove the account and add it again"). There's no in-place upgrade, because the
+  associated data changes and the password must be sealed again, and keeping a second format
+  alive buys nothing: no backward compatibility is owed for now, and the only account on any
+  board is the test account, which mail-test.py adds and removes on every run. (This note
+  first said a v=1 account would keep syncing. Part 2 of 4a dropped that.)
 
 ## 7. Security (additions to email.md §6)
 
@@ -286,6 +300,13 @@ Agreed with FS Layout on #454:
   returns). `reply` uses it too.
 - `reply` reads `Message-ID`, `References`, `Reply-To`, `From`, `To` and `Cc` from the stored
   header with `mail_header_field()`, and display names through phase 3's `mime_hdr_decode()`.
+- **The draft `reply` writes** (`mail/reply.c`): every address passes the draft's grammar and
+  every id `draft_ids_ok()`. Names and the subject are decoded and kept to what the draft takes.
+  Whatever doesn't fit is left out and counted (`mail reply` says how many and the first one),
+  so the draft always parses (`fuzz_mail_reply` checks this). To is Reply-To, else From, and for
+  a message the account sent itself, its To. `-a` puts the original's To and Cc in Cc, without
+  the account's own addresses. References keeps the first and the latest ids within 998 bytes.
+  The quote is `> ` per line, cut with a note before the draft's 256 KB.
 - **Paths:** `_drafts` and `_out` (§2) follow phase 3's `_saved`.
 
 ## 9. Phases
@@ -322,5 +343,6 @@ Each is a PR with Reviewer's review and a dev-1 run, as usual.
 - **D-4-3 The Sent copy is an account setting, on for Gmail.** In the user's words: "Make it an
   account setting, turn it on for gmail." `sent=` stays per account (§5.3, §6). For Gmail the
   server's own copy is used (`sent=server`, no `APPEND`); elsewhere the board appends
-  (`sent=append`).
+  (`sent=append`). The user approved on 2026-11-30 a console-only `mail sent <name>
+  server|append` to change it, and one board run of the Gmail test account set to `append`.
 - **D-4-4 Limits: accepted.** 20 recipients, a 256 KB body, a 200-byte subject (§3).

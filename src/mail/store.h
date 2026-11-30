@@ -31,6 +31,12 @@ bool mail_store_exists(const char *name);
 // half account. Refuses an account that exists. NULL, or what's wrong.
 const char *mail_store_add(const mail_account_t *a);
 
+// Change the account's sent= setting (append: the board APPENDs to Sent after a send; false:
+// the server files its own copy). The file is rewritten through files/stage.h, so a power cut
+// leaves the old file or the new one. *changed: false if it already had that setting (nothing
+// written). NULL, or what's wrong.
+const char *mail_store_set_sent(const char *name, bool append, bool *changed);
+
 // Remove the account file (not the mail under /var/mail/<name>). NULL, or what's wrong.
 const char *mail_store_remove(const char *name);
 

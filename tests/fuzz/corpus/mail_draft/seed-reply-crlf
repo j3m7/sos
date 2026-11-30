@@ -1,0 +1,6 @@
+to: a@example.com
+In-Reply-To: <x1@example.com>
+References: <x0@example.com> <x1@example.com>
+subject: Re: hi
+
+ok

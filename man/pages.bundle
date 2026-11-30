@@ -1297,40 +1297,54 @@ SYNOPSIS
     mail folders <name>
     mail sync <name> [<folder>]
     mail list <name> [<folder>]
-    mail read <name> <n> [<folder>]
+    mail read [-r] <name> <n> [<folder>]
     mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>]
     mail delete <name> <n> [<folder>]
     mail move <name> <n> <to-folder> [<folder>]
+    mail compose <name> [<draft>]
+    mail drafts <name>
+    mail send <name> <draft>
+    mail sent <name> server|append        (console only)
     mail remove <name>                    (console only)
 
 DESCRIPTION
     Mail on the board is being built in phases. So far: accounts (adding
     one, listing them, checking that a login works), an account's folders,
-    copying mail to the card, and reading it there. Marking, deleting and
-    moving mail, and sending it, come later.
+    copying mail to the card, reading it there, marking, deleting and
+    moving it, and writing and sending plain-text mail.
 
     An account has a name (1-16 of a-z, 0-9 and '-'), an IMAP server, a
-    port (993: IMAP over TLS; plain IMAP isn't offered), the user name to
-    log in with, the From address for mail you send, and an app password.
+    port (993: IMAP over TLS; plain IMAP isn't offered), an SMTP server
+    for sending and its port (465: SMTP over TLS; 587 needs STARTTLS,
+    which isn't offered), the user name to log in with, the From address
+    for mail you send, and an app password.
     Gmail, iCloud, Yahoo, Fastmail and most others want an app password
     made in the account's security settings, not the account's own
     password. The login is AUTHENTICATE PLAIN, inside TLS.
 
-    'mail add <name>' asks for the server, port, user name, From address
-    (the user name if left empty), how many messages to keep per folder
-    (500 if left empty, at most 2000) and the app password, which isn't
-    echoed.
-    It then logs in to check them, and only if that works saves the
-    account. Nothing is saved when the login fails or Ctrl-C stops it.
+    'mail add <name>' asks for the IMAP server, its port, the SMTP server
+    (for imap.<domain>, smtp.<domain> if left empty), its port, the user
+    name, the From address (the user name if left empty), how many
+    messages to keep per folder (500 if left empty, at most 2000) and the
+    app password, which isn't echoed.
+    It then logs in to both servers to check them, one after the other,
+    and only if both work saves the account. Nothing is saved when a login
+    fails or Ctrl-C stops it. For Gmail the account is set to let the
+    server keep the copy of sent mail in Sent (sent server); for other
+    providers SOS adds the copy itself (sent append; see SENDING).
 
-    'mail accounts' lists the accounts: name, server and port, user, From
-    address and how many messages each folder will keep (500). It never
-    shows a password. '(password won't open)' after an account means the
-    board can no longer open it: the configuration was erased, the card was
-    moved from another board, or the file was changed. Add it again.
+    'mail accounts' lists the accounts: name, IMAP server and port, SMTP
+    server and port, user, From address, how many messages each folder
+    will keep (500) and who keeps sent mail's copy. It never shows a
+    password. An account added before SMTP existed shows as unreadable:
+    remove it and add it again. '(password won't open)' after an account
+    means the board can no longer open it: the configuration was erased,
+    the card was moved from another board, or the file was changed. Add
+    it again.
 
-    'mail check <name>' logs in with the stored password and out again,
-    and says how long that took. Any shell may run it: the password only
+    'mail check <name>' logs in to the IMAP server and then the SMTP
+    server with the stored password and out again, sending nothing, and
+    says how long that took. Any shell may run it: the password only
     ever goes to the server the account names.
 
     'mail folders <name>' logs in and lists the account's folders: how many
@@ -1364,10 +1378,18 @@ DESCRIPTION
     'mail list <name> [<folder>]' shows the mail on the card, newest first,
     numbered 1, 2, ...: N for new (unread when last synced), F flagged, A
     answered, the date in the board's time zone, the sender and the subject.
-    It reads only the card, so it works offline. Names and subjects are
-    shown as sent; encoded words (=?UTF-8?...?=) are decoded in a later
-    phase. 'mail read <name> <n> [<folder>]' shows message n of that list in
-    the pager, header and body as stored.
+    It reads only the card, so it works offline. Encoded words in names
+    and subjects (=?UTF-8?...?=) are decoded. 'mail read <name> <n>
+    [<folder>]' shows message n of that list in the pager: its Date, From,
+    To, Cc and Subject, decoded, then its text, decoded from the way it was
+    sent (quoted-printable, base64, its character set). An HTML-only message
+    is shown as text, marked '(HTML, shown as text)'. Of a message with
+    several parts, the plain text is shown and the other parts (attachments,
+    forwarded messages) are listed at the end with their part numbers,
+    names, types and sizes. A large message takes a few seconds to decode;
+    Ctrl-C stops it. The decoded text is written to
+    /var/tmp/mail-view-<n>.txt, one file for each session. 'mail read -r'
+    shows the message as stored, header and body undecoded.
 
     Changes made here are sent at the next sync. 'mail read' marks the
     message read (not one kept as its header only). 'mail flag' marks it
@@ -1384,6 +1406,55 @@ DESCRIPTION
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.
 
+SENDING
+    'mail compose <name> [<draft>]' makes a draft in
+    /var/mail/_drafts/<name>/ (draft-1, draft-2, ... unless named: 1-32 of
+    a-z, 0-9, '-' and '_') and opens it in the editor. Quitting the editor
+    sends nothing. A draft is a few header lines, an empty line and the
+    text:
+
+        To: Ana <ana@example.com>, bo@example.org
+        Cc:
+        Bcc:
+        Subject: Lunch on Friday?
+
+        Hi Ana, ...
+
+    Only To, Cc, Bcc and Subject (each once; In-Reply-To and References
+    too, for replies). An address is local@domain.tld, alone or as
+    Name <local@domain.tld>; quoted or unusual addresses aren't taken. At
+    most 20 recipients, a 200-byte subject and a 256 KB text. Any
+    other line before the empty one is refused with its line number.
+
+    'mail drafts <name>' lists the drafts: size, first recipient, subject,
+    or why one can't be sent yet.
+
+    'mail send <name> <draft>' builds the message (UTF-8 text, quoted-
+    printable when it isn't plain ASCII), then shows everything that goes
+    out: From, every To, Cc and Bcc address (Bcc isn't shown to the
+    others), the subject, the size, the server, and the text's first
+    lines. It sends only after you type 'yes', in every shell. What goes
+    out is exactly what was shown: the message is kept in
+    /var/mail/_out/<name>/ while it's sent, and if those bytes change
+    before the end, it isn't sent. It then says one of three things:
+      sent             the draft is removed;
+      not sent         the server refused (it says which address or why),
+                       or the connection failed before the end; nobody got
+                       it, and the draft is kept;
+      may have been sent  the message went out but the server's answer
+                       didn't come: look in Sent before sending again (the
+                       draft is kept, and 'mail drafts' marks it).
+    Ctrl-C stops a send up to its last line: then it isn't sent. Gmail
+    keeps the copy in Sent itself (sent server). For other providers (sent
+    append) SOS then logs in to the IMAP server and adds the same bytes,
+    checked again, to the folder marked as Sent, marked read; if that
+    fails the message is still sent, and its copy stays in
+    /var/mail/_out/<name>/. 'mail add' picks sent server for Gmail and
+    sent append for others; 'mail sent <name> server|append' changes it
+    (if both happen, you get two copies in Sent; if neither, none). A
+    send needs the clock set: the message's date
+    and the server's certificate both depend on it.
+
 WHERE ACCOUNTS ARE KEPT
     Each account is a file, /var/conf/mail/<name>, on the SD card. Only the
     console may change /var/conf (and /var itself): over SSH and SFTP they
@@ -1396,14 +1467,15 @@ WHERE ACCOUNTS ARE KEPT
 
     The password in the file is sealed (AES-256-GCM) with a key that comes
     from this board's root secret and its configuration's owner secret, and
-    it is bound to the account's name, server, port and user name. So the
-    card alone gives nobody the password, a file edited to name another
-    server won't open, and 'config reset' (which erases the owner secret)
-    makes every stored password unopenable. 'mail add' refuses until the
-    board has been set up and its configuration saved.
+    it is bound to the account's name, both servers and ports, user name
+    and From address. So the card alone gives nobody the password, a file
+    edited to name another server or another From address won't open, and
+    'config reset' (which erases the owner secret) makes every stored
+    password unopenable. 'mail add' refuses until the board has been set
+    up and its configuration saved.
 
 CONSOLE ONLY
-    'mail add' and 'mail remove'.
+    'mail add', 'mail sent' and 'mail remove'.
 
 ERRORS
     'login refused: ...' is the server's answer: a wrong or revoked app

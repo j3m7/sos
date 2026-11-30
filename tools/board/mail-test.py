@@ -25,6 +25,8 @@
 # one fails, 2 when it couldn't run.
 
 import argparse
+import email
+import email.policy
 import email.utils
 import imaplib
 import os
@@ -33,6 +35,7 @@ import secrets
 import ssl
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -42,6 +45,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DEFAULT_PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico_F94525FD61D9A1CC-if00"
 ACCOUNT = "t1"                                  # the account name used on the board
 ACCTS = "/var/conf/mail"                        # core/cardpaths.h CARD_MAIL_ACCOUNTS
+DRAFTS = "/var/mail/_drafts/" + ACCOUNT         # CARD_MAIL_DRAFTS (email-send.md §2)
+OUTS = "/var/mail/_out/" + ACCOUNT              # CARD_MAIL_OUT
 MAILROOT = "/var/mail"                          # CARD_MAIL
 PROMPT = re.escape(boardio.PROMPT) + r"$"
 
@@ -117,6 +122,8 @@ def add_account(ch, run, host, user, cap, password):
     """mail add up to the password prompt, then the password; the output after it."""
     cmd(ch, run, f"mail add {ACCOUNT}", until=r"IMAP server: $")
     answer(ch, run, host, r"Port \[993\]: $")
+    answer(ch, run, "", r"SMTP server( \[[^\]]*\])?: $")
+    answer(ch, run, "", r"SMTP port \[465\]: $")     # the derived smtp. host, 465
     answer(ch, run, "", r"User name: $")
     answer(ch, run, user, r"From address \[[^\]]*\]: $")
     answer(ch, run, "", r"Messages to keep per folder \[\d+\]: $")
@@ -225,6 +232,62 @@ class HostImap:
                 self.m.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
                 self.m.uid("EXPUNGE", uid)
 
+    def sent_box(self):
+        for attrs, name in self.folders():
+            if "\\Sent" in attrs:
+                return name
+        return None
+
+    def _uids_msgid(self, box, msgid):
+        typ, _ = self.m.select(self.q(box))
+        if typ != "OK":
+            return []
+        typ, data = self.m.uid("SEARCH", "HEADER", "Message-ID", self.q(msgid))
+        return data[0].split() if typ == "OK" and data and data[0] else []
+
+    def _is_ours(self, uid, msgid, runid):
+        """This UID is the run's message: its Message-ID exactly, its Subject with the run id."""
+        typ, data = self.m.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT)])")
+        head = b"".join(p[1] for p in data or [] if isinstance(p, tuple))
+        if typ != "OK":
+            return False
+        h = email.message_from_bytes(head, policy=email.policy.default)
+        return (str(h["message-id"]).strip() == msgid
+                and f"sos-test {runid} send" in str(h["subject"]))
+
+    def by_msgid(self, box, msgid, runid):
+        """The run's message in box (its raw bytes), or None."""
+        for uid in self._uids_msgid(box, msgid):
+            if self._is_ours(uid, msgid, runid):
+                typ, data = self.m.uid("FETCH", uid, "(BODY.PEEK[])")
+                raw = b"".join(p[1] for p in data or [] if isinstance(p, tuple))
+                return raw if typ == "OK" else None
+        return None
+
+    def remove_msgid(self, msgid, runid):
+        """D-4-2's narrow exception: exactly the run's message, from INBOX and Sent, to Trash and
+        expunged there by UID, each UID checked again right before its STORE."""
+        if not self.trash:
+            return False
+        for box in ("INBOX", self.sent_box()):
+            if not box:
+                continue
+            for uid in self._uids_msgid(box, msgid):
+                if self._is_ours(uid, msgid, runid):
+                    self.m.uid("MOVE", uid, self.q(self.trash))
+        for uid in self._uids_msgid(self.trash, msgid):
+            if self._is_ours(uid, msgid, runid):
+                self.m.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
+                self.m.uid("EXPUNGE", uid)
+        boxes = [b for b in ("INBOX", self.sent_box(), self.trash) if b]
+        return not any(self._uids_msgid(b, msgid) for b in boxes)
+
+    def flag_list(self, uid):
+        """The flags of uid in the selected folder, as text."""
+        typ, data = self.m.uid("FETCH", uid, "(FLAGS)")
+        return b" ".join(d if isinstance(d, bytes) else d[0] for d in data or []).decode() \
+            if typ == "OK" else ""
+
     def close(self):
         try:
             self.m.logout()
@@ -239,6 +302,128 @@ def list_number(out, runid, k):
         if m and f"sos-test {runid} #{k}" in line:
             return m.group(1)
     return None
+
+
+def upload(a, local, remote_dir, name):
+    """A file onto the board's card over SFTP (directories made as needed)."""
+    target = f"{a.user}@{a.host}" if a.user else a.host
+    parts, path, lines = remote_dir.strip("/").split("/"), "", []
+    for p in parts:
+        path += "/" + p
+        lines.append(f"-mkdir {path}")
+    lines.append(f"put {local} {remote_dir}/{name}")
+    p = subprocess.run(["sftp", "-q", "-o", "BatchMode=yes", "-b", "-", target],
+                       input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=60)
+    return p.returncode == 0
+
+
+def set_sent(ch, run, how):
+    """mail sent <account> <how>, and mail accounts showing it."""
+    out = cmd(ch, run, f"mail sent {ACCOUNT} {how}")
+    run.check(f"mail sent {how}", f"now has sent={how}" in out)
+    out = cmd(ch, run, "mail accounts")
+    run.check(f"mail accounts shows sent {how}",
+              re.search(rf"^{ACCOUNT} .* sent {how}\s*$", out, re.M) is not None)
+    run.check("the password still opens", "won't open" not in out)
+
+
+def send_steps(ch, run, a, cfg):
+    """4b on the board (D-4-2, the user's approval of 2026-11-30): ONE message from the test
+    account to its own address, its Subject marked with a run id. The host then removes exactly
+    that message from INBOX and Sent: found by the Message-ID the board logged, with the Subject's
+    run id checked again right before each STORE. Nothing else in INBOX is ever touched."""
+    print("== send (one message to the test account itself)")
+    runid = secrets.token_hex(4)
+    user = cfg["MAIL_TEST_USER"]
+    draft = f"sostest-{runid}"
+    subject = f"sos-test {runid} send"
+    text = (f"To: {user}\nSubject: {subject} caf\u00e9\n\n"
+            f"A test message of SOS's mail send, run {runid}.\n.a line with a dot\nend\n")
+    msgid = None
+    host = None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            local = os.path.join(tmp, draft)
+            with open(local, "w", encoding="utf-8") as f:
+                f.write(text)
+            run.check("draft uploaded over SFTP", upload(a, local, DRAFTS, draft))
+        out = cmd(ch, run, f"mail drafts {ACCOUNT}")
+        run.check("mail drafts lists it",
+                  re.search(rf"^{draft} +\d+  to \S+", out, re.M) is not None)
+        out = cmd(ch, run, f"mail send {ACCOUNT} {draft}", timeout=60, until=r"Send\? Type yes: $")
+        run.check("mail send shows the envelope",
+                  "From:" in out and f"To:      {user}" in out and subject in out
+                  and re.search(r"Size: +\d+ bytes, via \S+:465", out) is not None)
+        run.check("mail send shows the body's first lines", ".a line with a dot" in out)
+        run.check("mail send shows no password", not run.leaks(out))
+        out = answer(ch, run, "yes", PROMPT, timeout=180)
+        run.check("mail send: sent", "mail send: sent to 1 recipient" in out)
+        if a.append:
+            run.check("mail send: the copy went to Sent (sent append)",
+                      re.search(r"^mail send: a copy is in \S", out, re.M) is not None)
+        run.check("mail send shows no password (after)", not run.leaks(out))
+        out = cmd(ch, run, f"mail drafts {ACCOUNT}")
+        run.check("the sent draft is gone", draft not in out)
+        out = cmd(ch, run, f'dmesg | grep "mail: {ACCOUNT}"', timeout=30)
+        m = re.findall(rf"mail: {ACCOUNT} (?:may have )?sent (<[0-9a-f]{{32}}@[^>\s]+>)", out)
+        msgid = m[-1] if m else None
+        run.check("dmesg: the send logged with its Message-ID", msgid is not None)
+        run.check("dmesg holds no address of the message", user not in "".join(
+            l for l in out.splitlines() if " sent " in l))
+        if not msgid:
+            return
+        host = HostImap(cfg, run)
+        host.ensure_boxes()
+        found = None
+        for _ in range(20):                         # delivery to one's own INBOX takes seconds
+            found = host.by_msgid("INBOX", msgid, runid)
+            if found:
+                break
+            time.sleep(3)
+        run.check("host: it arrived in INBOX", bool(found))
+        if found:
+            msg = email.message_from_bytes(found, policy=email.policy.default)
+            run.check("host: the subject decodes as written",
+                      str(msg["subject"]) == f"{subject} caf\u00e9")
+            body = msg.get_content() if not msg.is_multipart() else ""
+            run.check("host: the body is as written",
+                      ".a line with a dot" in body and runid in body)
+            run.check("host: no Bcc header", msg["bcc"] is None)
+        sent = host.sent_box()
+        run.check("host: a copy is in Sent",
+                  bool(sent and host.by_msgid(sent, msgid, runid)))
+        if a.append and sent:
+            # Gmail keeps its own copy too and may fold the APPENDed one into it (same
+            # Message-ID): count both ways, the board's line above is the APPEND's check.
+            ours = [u for u in host._uids_msgid(sent, msgid) if host._is_ours(u, msgid, runid)]
+            # A self-sent message is ONE Gmail message under the INBOX and Sent labels, with one
+            # set of flags: unread in INBOX means unread in Sent too, whatever the APPEND said.
+            # So the flags are noted, not checked (the 2026-11-30 run: 1 copy, not \Seen).
+            seen = ["\\Seen" in host.flag_list(u) for u in ours]
+            run.note(f"host: {len(ours)} copies with the run's Message-ID in Sent, "
+                     f"{sum(seen)} marked read")
+        out = cmd(ch, run, f"ls {OUTS}")
+        run.check("the .eml is removed after the send" + (" and the copy" if a.append else ""),
+                  msgid[1:33] not in out)
+    finally:
+        # The card: anything the run left (a draft not sent, a "maybe" mark, the .eml). Only
+        # AFTER the checks above: a cleanup that removes what the firmware should have removed
+        # hides the bug (the #463 run never saw the .eml left behind, found by #466).
+        try:
+            cmd(ch, run, f"rm {DRAFTS}/{draft}")
+            cmd(ch, run, f"rm {DRAFTS}/{draft}.maybe")
+            if msgid:
+                cmd(ch, run, f"rm {OUTS}/{msgid[1:33]}.eml")
+        except Exception:                           # noqa: BLE001
+            pass
+        if msgid:
+            if host is None:
+                host = HostImap(cfg, run)
+                host.ensure_boxes()
+            run.check("host: the run's message removed from INBOX and Sent",
+                      host.remove_msgid(msgid, runid))
+        if host:
+            host.close()
 
 
 def changes_steps(ch, run, a, cfg):
@@ -332,13 +517,19 @@ def console_steps(ch, run, a, cfg):
 
     out = cmd(ch, run, "mail accounts")
     run.check("mail accounts lists it",
-              re.search(rf"^{ACCOUNT} +\S+:993 +user \S+ +from \S+ +keep \d+\s*$", out, re.M)
-              is not None)
+              re.search(rf"^{ACCOUNT} +\S+:993 +smtp \S+:465 +user \S+ +from \S+ +keep \d+ +"
+                        r"sent (server|append)\s*$", out, re.M) is not None)
+    want_sent = "server" if host == "imap.gmail.com" else "append"
+    run.check(f"sent={want_sent} for {host} (D-4-3)", f"sent {want_sent}" in out)
     run.check("mail accounts shows no password", not run.leaks(out))
     run.check("the password opens", "won't open" not in out)
 
     out = cmd(ch, run, f"mail check {ACCOUNT}", timeout=90)
     run.check("mail check", "logged in to" in out and "and out again" in out)
+    run.check("mail check logs in to SMTP too",
+              "(SMTP)..." in out
+              and re.search(r"logged in to \S+ and smtp\.\S+ as", out) is not None)
+    run.check("mail check shows no password", not run.leaks(out))
 
     if a.folders:
         out = cmd(ch, run, f"mail folders {ACCOUNT}", timeout=180)
@@ -391,11 +582,27 @@ def console_steps(ch, run, a, cfg):
             if f"mail: sync {ACCOUNT}" in line:
                 run.note(line.strip())
 
+    out = cmd(ch, run, f"mail sent {ACCOUNT} sideways")
+    run.check("mail sent: a bad value is refused", "say server" in out)
+    out = cmd(ch, run, f"mail sent {ACCOUNT} {want_sent}")
+    run.check("mail sent: the same value changes nothing", f"already has sent={want_sent}" in out)
+
+    if a.send:
+        if a.append:
+            set_sent(ch, run, "append")
+        try:
+            send_steps(ch, run, a, cfg)
+        finally:
+            if a.append:
+                set_sent(ch, run, want_sent)
+
     out = cmd(ch, run, f"mail add {ACCOUNT}")
     run.check("adding it again is refused", "the account exists" in out)
 
     cmd(ch, run, "mail add t2", until=r"IMAP server: $")
     answer(ch, run, host, r"Port \[993\]: $")
+    answer(ch, run, "", r"SMTP server( \[[^\]]*\])?: $")
+    answer(ch, run, "", r"SMTP port \[465\]: $")
     answer(ch, run, "", r"User name: $")
     answer(ch, run, user, r"From address \[[^\]]*\]: $")
     answer(ch, run, "", r"Messages to keep per folder \[\d+\]: $")
@@ -436,6 +643,8 @@ def ssh_steps(run, a):
         run.check("ssh: mail check works", "and out again" in out)
         out = cmd(ch, run, "mail add x")
         run.check("ssh: mail add is refused", "only on the serial console" in out)
+        out = cmd(ch, run, f"mail sent {ACCOUNT} append")
+        run.check("ssh: mail sent is refused", "mail sent: only on the serial console" in out)
         out = cmd(ch, run, f"mail remove {ACCOUNT}")
         run.check("ssh: mail remove is refused", "mail remove: only on the serial console" in out)
         out = cmd(ch, run, f"rm {ACCTS}/{ACCOUNT}")
@@ -496,11 +705,20 @@ def main():
     ap.add_argument("--changes", action="store_true",
                     help="with --sync: flag, move, delete and a permanent delete in Trash, "
                          "only of this run's own messages in the sos-test folder (2d)")
+    ap.add_argument("--send", action="store_true",
+                    help="mail send of ONE message from the test account to itself, removed "
+                         "afterwards from INBOX and Sent by its Message-ID (4b, D-4-2)")
+    ap.add_argument("--append", action="store_true",
+                    help="with --send: set the account to sent=append first (mail sent), so the "
+                         "board also APPENDs the message to Sent; the copy goes with the rest "
+                         "(4c, the user's approval of 2026-11-30); set back afterwards")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
                     help="seconds a full sync may take (default 1500)")
     a = ap.parse_args()
+    if a.append and not a.send:
+        ap.error("--append goes with --send")
 
     env = os.environ.get("MAIL_TEST_ENV", os.path.expanduser("~/.config/sos/mail-test.env"))
     if not os.path.exists(env):

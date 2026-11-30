@@ -1,0 +1,23 @@
+Content-Type: multipart/mixed; boundary="cut-b"
+MIME-Version: 1.0
+From: Ann Example <ann@example.com>
+To: bob@example.com
+Subject: missing boundary
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Message-ID: <6d697373696e6720@example.com>
+
+--cut-b
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+Rmlyc3QuCg==
+
+--cut-b
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+U2Vjb25kLCBjdXQgc2hvcnQuCg==
+
+

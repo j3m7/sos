@@ -139,10 +139,39 @@ add_test(NAME imap COMMAND test_imap)
 add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
 target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_account COMMAND test_mail_account)
-add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c
+add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_session COMMAND test_mail_session)
+# src/mail/smtp_reply.c and smtp.c: SMTP replies, and a submission session against a small
+# server (smtp_fake_server.c) (docs/design/email-send.md §5).
+# src/mail/mime_enc.c: base64, quoted-printable and RFC 2047 encoders (email-send.md §4).
+add_executable(test_mime_enc test_mime_enc.c ${SOS_ROOT}/src/mail/mime_enc.c)
+target_include_directories(test_mime_enc PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mime_enc COMMAND test_mime_enc)
+# src/mail/draft.c: drafts as mail send reads them (docs/design/email-send.md §3).
+add_executable(test_mail_draft test_mail_draft.c ${SOS_ROOT}/src/mail/draft.c)
+target_include_directories(test_mail_draft PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_draft COMMAND test_mail_draft)
+# src/mail/reply.c, reply_mark.c: mail reply's draft and mark (email-send.md §8).
+set(MAIL_REPLY_SOURCES ${SOS_ROOT}/src/mail/reply.c ${SOS_ROOT}/src/mail/reply_mark.c
+    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+    ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+add_executable(test_mail_reply test_mail_reply.c ${MAIL_REPLY_SOURCES})
+target_include_directories(test_mail_reply PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_reply COMMAND test_mail_reply)
+# src/mail/message.c: the message mail send builds from a draft (email-send.md §4).
+add_executable(test_mail_message test_mail_message.c ${SOS_ROOT}/src/mail/message.c
+    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_mail_message PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_message COMMAND test_mail_message)
+add_executable(test_smtp_reply test_smtp_reply.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+target_include_directories(test_smtp_reply PRIVATE ${SOS_ROOT}/src)
+add_test(NAME smtp_reply COMMAND test_smtp_reply)
+add_executable(test_smtp test_smtp.c smtp_fake_server.c ${SOS_ROOT}/src/mail/smtp.c
+    ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
+target_include_directories(test_smtp PRIVATE ${SOS_ROOT}/src)
+add_test(NAME smtp COMMAND test_smtp)
 add_executable(test_mail_state test_mail_state.c ${SOS_ROOT}/src/mail/state.c)
 target_include_directories(test_mail_state PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_state COMMAND test_mail_state)
@@ -153,6 +182,22 @@ add_executable(test_mail_header test_mail_header.c ${SOS_ROOT}/src/mail/header.c
     ${SOS_ROOT}/src/time/timeconv.c)
 target_include_directories(test_mail_header PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_header COMMAND test_mail_header)
+# src/mail/mime_*.c: MIME decoding for reading stored mail (docs/design/email-mime.md, #374).
+add_executable(test_mime_codec test_mime_codec.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c)
+target_include_directories(test_mime_codec PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mime_codec COMMAND test_mime_codec)
+add_executable(test_mime_html test_mime_html.c ${SOS_ROOT}/src/mail/mime_html.c)
+target_include_directories(test_mime_html PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mime_html COMMAND test_mime_html)
+add_executable(test_mime_hdr test_mime_hdr.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
+    ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_mime_hdr PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mime_hdr COMMAND test_mime_hdr)
+add_executable(test_mime_parse test_mime_parse.c ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+    ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_mime_parse PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mime_parse PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
+add_test(NAME mime_parse COMMAND test_mime_parse)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -755,7 +800,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
     # FatFs card in RAM.
     add_executable(test_mail_sync test_mail_sync.c mail_fake_server.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
-        ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
+        ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -766,19 +811,40 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # what the next sync sends, against the fake server.
     add_executable(test_mail_change test_mail_change.c mail_fake_server.c fsck_disk.c
         ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c
-        ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
+        ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_change PRIVATE fatfs_host)
     add_test(NAME mail_change COMMAND test_mail_change)
+    # src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
+    # server (docs/design/email-send.md §4, §5.2, §7).
+    add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c fsck_disk.c
+        ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
+        ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
+        ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_mail_outbox PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_mail_outbox PRIVATE fatfs_host wolfcrypt_host)
+    add_test(NAME mail_outbox COMMAND test_mail_outbox)
+
     # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
     add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
     target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
     add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
     # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
     # (docs/design/fs-layout.md §4), on FAT32 and exFAT images.
+    # src/mail/mime_view.c: the render job, over FatFs on a card in RAM, with the MIME fixtures.
+    add_executable(test_mime_view test_mime_view.c fsck_disk.c ${SOS_ROOT}/src/mail/mime_view.c
+        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+        ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_mime_view PRIVATE ${SOS_ROOT}/src)
+    target_compile_definitions(test_mime_view PRIVATE SOS_HAVE_PAGER=1
+        MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
+    target_link_libraries(test_mime_view PRIVATE fatfs_host)
+    add_test(NAME mime_view COMMAND test_mime_view)
     add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -965,7 +1031,7 @@ if (TARGET fatfs_host)
     # src/mail/sync.c against a hostile server (mail_fake_server.c) on a FatFs RAM card (#430).
     sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
-        ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
+        ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
         ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -975,14 +1041,37 @@ if (TARGET fatfs_host)
     sos_fuzz(mail_push ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c ${SOS_ROOT}/src/mail/change.c
         ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c
-        ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/imap_parse.c
+        ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
         ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
         ${SOS_ROOT}/src/core/heaptag.c)
     sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
 endif()
+sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
+# 4b's encoders read back by 3a's decoders: encode then decode is the input.
+sos_fuzz(mime_roundtrip ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/mime_hdr.c
+    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+    ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(mail_draft ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
+    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
+sos_fuzz(mail_reply ${MAIL_REPLY_SOURCES})
+sos_fuzz(smtp_reply ${SOS_ROOT}/src/mail/smtp_reply.c)
+sos_fuzz(smtp_session ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
+    ${SOS_ROOT}/src/mail/mime_enc.c)
 sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)
-sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/imap_parse.c
+sos_fuzz(mime_qp ${SOS_ROOT}/src/mail/mime_qp.c)
+sos_fuzz(mime_b64 ${SOS_ROOT}/src/mail/mime_b64.c)
+sos_fuzz(mime_cs ${SOS_ROOT}/src/mail/mime_cs.c)
+sos_fuzz(mime_html ${SOS_ROOT}/src/mail/mime_html.c)
+sos_fuzz(mime_hdr ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+    ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(mime_parse ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
+    ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+# Whole messages through the walker and every part's decoder chain, whole vs in pieces (3a).
+sos_fuzz(mime_message ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c
+    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+    ${SOS_ROOT}/src/mail/mime_html.c ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
     ${SOS_ROOT}/src/mail/mutf7.c)

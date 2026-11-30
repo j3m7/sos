@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// mail send on the card (see outbox.h).
+
+#include "mail/outbox.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/sha256.h>
+
+#include "ff.h"
+#include "files/stage.h"
+
+#define CHUNK 512
+
+typedef enum {
+    P_PARSE1,
+    P_PARSE2,
+    P_DONE,
+    P_FAILED,
+} phase_t;
+
+struct outbox_build {
+    draft_t d;                          // the first parse, then the second
+    phase_t phase;
+    FIL draft;
+    bool draft_open;
+    stage_t stage;
+    bool stage_open;
+    wc_Sha256 sha;                      // the .eml's bytes as written
+    bool sha_open;
+    uint8_t digest1[32];                // the first parse's shape and envelope
+    mail_msg_t msg;
+    mail_msg_opts_t o;
+    outbox_env_t *env;
+    char draft_path[OUTBOX_PATH_MAX];
+    char out_dir[OUTBOX_PATH_MAX];
+    char wbuf[CHUNK];                   // the .eml on its way to the card
+    size_t wlen;
+    FRESULT wfr;                        // the first write failure (FR_OK: none)
+    unsigned preview_lines;
+    size_t preview_len;
+    char rbuf[CHUNK];
+    char error[128];
+};
+
+size_t outbox_build_size(void) {
+    return sizeof(outbox_build_t);
+}
+
+static const char *fr_text(FRESULT fr) {
+    switch (fr) {
+    case FR_DENIED: return "the card is full, or the file can't be written";
+    case FR_NO_FILE: return "no such file";
+    case FR_NO_PATH: return "no such directory";
+    case FR_DISK_ERR: return "card error";
+    case FR_NOT_READY: return "no card";
+    default: return "file system error";
+    }
+}
+
+static void close_all(outbox_build_t *b) {
+    if (b->draft_open) {
+        f_close(&b->draft);
+        b->draft_open = false;
+    }
+    if (b->stage_open) {
+        stage_abort(&b->stage);
+        b->stage_open = false;
+    }
+    if (b->sha_open) {
+        wc_Sha256Free(&b->sha);
+        b->sha_open = false;
+    }
+}
+
+static void fail(outbox_build_t *b, const char *what, const char *detail) {
+    if (b->phase == P_FAILED)
+        return;
+    if (detail && detail[0])
+        snprintf(b->error, sizeof(b->error), "%s: %s", what, detail);
+    else
+        snprintf(b->error, sizeof(b->error), "%s", what);
+    close_all(b);
+    b->phase = P_FAILED;
+}
+
+static void fail_draft(outbox_build_t *b) {
+    char why[sizeof(b->d.error) + 24];         // "line 4294967295: " and the error
+    if (b->d.error_line)
+        snprintf(why, sizeof(why), "line %u: %s", b->d.error_line, b->d.error);
+    else
+        snprintf(why, sizeof(why), "%s", b->d.error);
+    fail(b, "the draft can't be sent", why);
+}
+
+// Each directory of p that isn't there.
+static FRESULT make_dirs(const char *p) {
+    char buf[OUTBOX_PATH_MAX];
+    size_t n = strlen(p);
+    if (n >= sizeof(buf))
+        return FR_INVALID_NAME;
+    memcpy(buf, p, n + 1);
+    for (size_t i = 1; i <= n; i++) {
+        if (buf[i] != '/' && buf[i] != '\0')
+            continue;
+        char c = buf[i];
+        buf[i] = '\0';
+        FRESULT fr = f_mkdir(buf);
+        buf[i] = c;
+        if (fr != FR_OK && fr != FR_EXIST)
+            return fr;
+    }
+    return FR_OK;
+}
+
+// The shape and envelope of a parse, digested: two parses that agree give the same digest.
+static void digest(const draft_t *d, uint8_t out[32]) {
+    wc_Sha256 s;
+    wc_InitSha256(&s);
+    uint32_t nums[4] = {d->nrcpt, d->body_len, d->body_ascii, d->longest_line};
+    wc_Sha256Update(&s, (const byte *)nums, sizeof(nums));
+    for (unsigned i = 0; i < d->nrcpt; i++) {
+        uint8_t kind = (uint8_t)d->rcpt[i].kind;
+        wc_Sha256Update(&s, &kind, 1);
+        wc_Sha256Update(&s, (const byte *)d->rcpt[i].addr, (word32)strlen(d->rcpt[i].addr) + 1);
+        wc_Sha256Update(&s, (const byte *)d->rcpt[i].name, (word32)strlen(d->rcpt[i].name) + 1);
+    }
+    wc_Sha256Update(&s, (const byte *)d->subject, (word32)strlen(d->subject) + 1);
+    wc_Sha256Update(&s, (const byte *)d->in_reply_to, (word32)strlen(d->in_reply_to) + 1);
+    wc_Sha256Update(&s, (const byte *)d->references, (word32)strlen(d->references) + 1);
+    wc_Sha256Final(&s, out);
+    wc_Sha256Free(&s);
+}
+
+// --- the .eml writer -----------------------------------------------------------------------------
+
+static void flush(outbox_build_t *b) {
+    if (!b->wlen || b->wfr != FR_OK)
+        return;
+    UINT wrote = 0;
+    FRESULT fr = f_write(&b->stage.f, b->wbuf, (UINT)b->wlen, &wrote);
+    if (fr == FR_OK && wrote != b->wlen)
+        fr = FR_DENIED;                     // short: full
+    if (fr != FR_OK)
+        b->wfr = fr;
+    b->wlen = 0;
+}
+
+static void writer(void *ctx, const char *s, size_t n) {
+    outbox_build_t *b = ctx;
+    wc_Sha256Update(&b->sha, (const byte *)s, (word32)n);
+    b->env->size += (uint32_t)n;
+    while (n) {
+        size_t k = sizeof(b->wbuf) - b->wlen < n ? sizeof(b->wbuf) - b->wlen : n;
+        memcpy(b->wbuf + b->wlen, s, k);
+        b->wlen += k;
+        s += k;
+        n -= k;
+        if (b->wlen == sizeof(b->wbuf))
+            flush(b);
+    }
+}
+
+// The second parse's body: its first lines kept to show, all of it to the builder.
+static void on_body(void *ctx, const char *data, size_t n, bool eol) {
+    outbox_build_t *b = ctx;
+    outbox_env_t *e = b->env;
+    if (b->preview_lines < OUTBOX_PREVIEW_LINES) {
+        size_t room = OUTBOX_PREVIEW_MAX - b->preview_len;
+        size_t k = n < room ? n : room;
+        if (k < n) {
+            while (k && ((unsigned char)data[k] & 0xc0) == 0x80)
+                k--;                        // a whole character, not a piece
+            e->preview_cut = true;
+            b->preview_lines = OUTBOX_PREVIEW_LINES;
+        }
+        memcpy(e->preview + b->preview_len, data, k);
+        b->preview_len += k;
+        if (eol && b->preview_lines < OUTBOX_PREVIEW_LINES && b->preview_len < OUTBOX_PREVIEW_MAX) {
+            e->preview[b->preview_len++] = '\n';
+            b->preview_lines++;
+        }
+        e->preview[b->preview_len] = '\0';
+    } else if (n || eol) {
+        e->preview_cut = true;
+    }
+    mail_msg_body(&b->msg, data, n, eol);
+}
+
+// --- the build -----------------------------------------------------------------------------------
+
+bool outbox_build_start(outbox_build_t *b, const char *draft_path, const char *out_dir,
+                        const mail_msg_opts_t *o, outbox_env_t *env) {
+    memset(b, 0, sizeof(*b));
+    memset(env, 0, sizeof(*env));
+    b->env = env;
+    b->o = *o;
+    b->phase = P_PARSE1;
+    b->wfr = FR_OK;
+    if (strlen(draft_path) >= sizeof(b->draft_path) ||
+        strlen(out_dir) + 1 + 36 + 1 > sizeof(env->eml)) {     // dir / <32 hex>.eml NUL
+        fail(b, "a path is too long", NULL);
+        return false;
+    }
+    strcpy(b->draft_path, draft_path);
+    strcpy(b->out_dir, out_dir);
+    FRESULT fr = f_open(&b->draft, draft_path, FA_READ);
+    if (fr != FR_OK) {
+        fail(b, "the draft can't be opened", fr == FR_NO_FILE ? "no such draft" : fr_text(fr));
+        return false;
+    }
+    b->draft_open = true;
+    draft_init(&b->d, NULL, NULL);
+    return true;
+}
+
+// Read up to OUTBOX_STEP_READ of the draft into the parser. True at its end (the parse ended
+// well); false otherwise (more to come, or failed: see the phase).
+static bool feed(outbox_build_t *b) {
+    for (size_t taken = 0; taken < OUTBOX_STEP_READ; taken += CHUNK) {
+        UINT got = 0;
+        FRESULT fr = f_read(&b->draft, b->rbuf, CHUNK, &got);
+        if (fr != FR_OK) {
+            fail(b, "the draft can't be read", fr_text(fr));
+            return false;
+        }
+        if (got == 0) {
+            if (!draft_end(&b->d)) {
+                fail_draft(b);
+                return false;
+            }
+            return true;
+        }
+        if (!draft_feed(&b->d, b->rbuf, got)) {
+            fail_draft(b);
+            return false;
+        }
+    }
+    return false;
+}
+
+// The first parse is in: its digest, the .eml staged, its headers written, the draft from the top.
+static void begin_message(outbox_build_t *b) {
+    digest(&b->d, b->digest1);
+    static const char hex[] = "0123456789abcdef";
+    char name[40];
+    for (int i = 0; i < 16; i++) {
+        name[2 * i] = hex[b->o.random[i] >> 4];
+        name[2 * i + 1] = hex[b->o.random[i] & 15];
+    }
+    strcpy(name + 32, ".eml");
+    size_t dl = strlen(b->out_dir);         // fits: outbox_build_start() checked dir + 38
+    memcpy(b->env->eml, b->out_dir, dl);
+    b->env->eml[dl] = '/';
+    memcpy(b->env->eml + dl + 1, name, 37);
+    FRESULT fr = make_dirs(b->out_dir);
+    if (fr == FR_OK)
+        fr = stage_open(&b->stage, b->env->eml);
+    if (fr != FR_OK) {
+        fail(b, "the message can't be written", fr_text(fr));
+        return;
+    }
+    b->stage_open = true;
+    if (wc_InitSha256(&b->sha) != 0) {
+        fail(b, "the message can't be hashed", NULL);
+        return;
+    }
+    b->sha_open = true;
+    if (!mail_msg_begin(&b->msg, &b->o, &b->d, writer, b)) {
+        fail(b, "the message can't be built", b->msg.error);
+        return;
+    }
+    if (f_lseek(&b->draft, 0) != FR_OK) {
+        fail(b, "the draft can't be read", NULL);
+        return;
+    }
+    draft_init(&b->d, on_body, b);
+    b->phase = P_PARSE2;
+}
+
+static void finish_message(outbox_build_t *b) {
+    mail_msg_end(&b->msg);
+    flush(b);
+    if (b->wfr != FR_OK) {
+        fail(b, "the message can't be written",
+             b->wfr == FR_DENIED ? "the card is full" : fr_text(b->wfr));
+        return;
+    }
+    uint8_t digest2[32];
+    digest(&b->d, digest2);
+    if (memcmp(digest2, b->digest1, sizeof(digest2)) != 0) {
+        fail(b, "the draft changed while the message was being built", "send it again");
+        return;
+    }
+    wc_Sha256Final(&b->sha, b->env->hash);
+    wc_Sha256Free(&b->sha);
+    b->sha_open = false;
+    f_close(&b->draft);
+    b->draft_open = false;
+    FRESULT fr = stage_commit(&b->stage);
+    b->stage_open = false;
+    if (fr != FR_OK) {
+        fail(b, "the message can't be written", fr_text(fr));
+        return;
+    }
+    // The envelope, from the second parse: what is shown and what RCPT TO uses.
+    outbox_env_t *e = b->env;
+    snprintf(e->from, sizeof(e->from), "%s", b->o.from);
+    for (unsigned i = 0; i < b->d.nrcpt; i++) {
+        memcpy(e->rcpt[i], b->d.rcpt[i].addr, sizeof(e->rcpt[i]));
+        e->kind[i] = (uint8_t)b->d.rcpt[i].kind;
+    }
+    e->nrcpt = b->d.nrcpt;
+    memcpy(e->subject, b->d.subject, sizeof(e->subject));
+    memcpy(e->in_reply_to, b->d.in_reply_to, sizeof(e->in_reply_to));
+    memcpy(e->message_id, b->msg.message_id, sizeof(e->message_id));
+    b->phase = P_DONE;
+}
+
+outbox_result_t outbox_build_step(outbox_build_t *b) {
+    switch (b->phase) {
+    case P_PARSE1:
+        if (feed(b))
+            begin_message(b);
+        break;
+    case P_PARSE2:
+        if (feed(b))
+            finish_message(b);
+        else if (b->phase == P_PARSE2)
+            flush(b);                       // what this step built, to the card
+        break;
+    case P_DONE:
+    case P_FAILED:
+        break;
+    }
+    return b->phase == P_DONE ? OUTBOX_DONE : b->phase == P_FAILED ? OUTBOX_FAILED
+                                                                   : OUTBOX_RUNNING;
+}
+
+const char *outbox_build_error(const outbox_build_t *b) {
+    return b->error;
+}
+
+void outbox_build_end(outbox_build_t *b) {
+    close_all(b);
+}
+
+// --- the send ------------------------------------------------------------------------------------
+
+struct outbox_source {
+    FIL f;
+    bool open;
+    wc_Sha256 sha;
+    bool sha_open;
+    uint32_t size;
+    bool changed;
+    const outbox_env_t *env;
+};
+
+size_t outbox_source_size(void) {
+    return sizeof(outbox_source_t);
+}
+
+static const char *changed_text = "the message changed on the card after it was built";
+
+static int source_read(void *ctx, uint8_t *buf, size_t cap) {
+    outbox_source_t *s = ctx;
+    UINT got = 0;
+    if (f_read(&s->f, buf, (UINT)cap, &got) != FR_OK)
+        return -1;
+    if (got > s->env->size - s->size) {     // longer than built: not the confirmed message
+        s->changed = true;
+        return -1;
+    }
+    wc_Sha256Update(&s->sha, buf, got);
+    s->size += got;
+    return (int)got;
+}
+
+static const char *source_check(void *ctx) {
+    outbox_source_t *s = ctx;
+    uint8_t h[32];
+    wc_Sha256Final(&s->sha, h);
+    if (s->changed || s->size != s->env->size || memcmp(h, s->env->hash, sizeof(h)) != 0)
+        return changed_text;
+    return NULL;
+}
+
+bool outbox_source_open(outbox_source_t *s, const outbox_env_t *env) {
+    memset(s, 0, sizeof(*s));
+    s->env = env;
+    if (f_open(&s->f, env->eml, FA_READ) != FR_OK)
+        return false;
+    s->open = true;
+    if (wc_InitSha256(&s->sha) != 0) {
+        outbox_source_close(s);
+        return false;
+    }
+    s->sha_open = true;
+    return true;
+}
+
+smtp_body_t outbox_source_body(outbox_source_t *s) {
+    smtp_body_t body = {source_read, source_check, s};
+    return body;
+}
+
+mail_source_t outbox_source_literal(outbox_source_t *s) {
+    mail_source_t src = {source_read, source_check, s};
+    return src;
+}
+
+void outbox_source_close(outbox_source_t *s) {
+    if (s->open)
+        f_close(&s->f);
+    if (s->sha_open)
+        wc_Sha256Free(&s->sha);
+    s->open = s->sha_open = false;
+}
+
+// --- afterwards ----------------------------------------------------------------------------------
+
+static bool mark_path(const char *draft_path, char *out, size_t cap) {
+    int n = snprintf(out, cap, "%s.maybe", draft_path);
+    return n > 0 && (size_t)n < cap;
+}
+
+bool outbox_maybe_sent(const char *draft_path) {
+    char mark[OUTBOX_PATH_MAX + 8];
+    FILINFO fi;
+    return mark_path(draft_path, mark, sizeof(mark)) && f_stat(mark, &fi) == FR_OK;
+}
+
+// Remove the .eml: true if it's gone (FR_LOCKED while a source still has it open).
+static bool gone(const char *eml) {
+    FRESULT fr = f_unlink(eml);
+    return fr == FR_OK || fr == FR_NO_FILE;
+}
+
+static const char *eml_left = "the message's copy in /var/mail/_out couldn't be removed";
+
+const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_outcome_t outcome,
+                          bool keep_copy) {
+    char mark[OUTBOX_PATH_MAX + 8];
+    if (!mark_path(draft_path, mark, sizeof(mark)))
+        return "a path is too long";
+    FRESULT fr = FR_OK;
+    switch (outcome) {
+    case SMTP_SENT:
+        fr = f_unlink(draft_path);
+        f_unlink(mark);
+        if (fr != FR_OK && fr != FR_NO_FILE)
+            return "the draft couldn't be removed";
+        return keep_copy || gone(env->eml) ? NULL : eml_left;
+    case SMTP_NOT_SENT:
+        return gone(env->eml) ? NULL : eml_left;
+    case SMTP_MAYBE_SENT: {
+        FIL f;
+        fr = f_open(&f, mark, FA_WRITE | FA_CREATE_ALWAYS);
+        if (fr == FR_OK)
+            fr = f_close(&f);
+        return fr == FR_OK ? NULL : "the draft couldn't be marked";
+    }
+    }
+    return NULL;
+}

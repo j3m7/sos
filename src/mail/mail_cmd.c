@@ -24,9 +24,11 @@
 #include "mail/change.h"
 #include "mail/folder.h"
 #include "mail/mail_read.h"
+#include "mail/mail_send.h"
 #include "mail/maildir.h"
 #include "mail/mailkey.h"
 #include "mail/session.h"
+#include "mail/smtp.h"
 #include "mail/store.h"
 #include "mail/state.h"
 #include "mail/sync.h"
@@ -111,10 +113,44 @@ struct login_job {
     bool started;                       // the session has begun (the connection is ready)
     uint32_t t0;
     mail_session_t s;
+    // Then the SMTP login (mail add, mail check: email-send.md §6): a second connection once
+    // IMAP has logged out, never both at once (one TLS slot).
+    bool smtp_too;
+    smtp_t *m;                          // HEAP_MAIL, while the SMTP phase runs
+    bool smtp_started;
 };
 
+// Where a sync's network time goes (#456): time inside tls_read() (lwIP's copy and wolfSSL's
+// decrypt), what it returned, and how often the job was stepped. One mail job runs at a time.
+static struct {
+    uint64_t read_us, bytes, t0, last;
+    uint32_t reads, empty, steps, gap_max_us, step_max_us;
+} meter;
+
+static void meter_reset(void) {
+    memset(&meter, 0, sizeof(meter));
+    meter.t0 = meter.last = time_us_64();
+}
+
+static void meter_step(void) {
+    uint64_t now = time_us_64();
+    if (now - meter.last > meter.gap_max_us)
+        meter.gap_max_us = (uint32_t)(now - meter.last);
+    meter.last = now;
+    meter.steps++;
+}
+
 static int io_read(void *ctx, uint8_t *buf, size_t cap) {
-    return tls_read(ctx, buf, cap);
+    uint64_t t0 = time_us_64();
+    int r = tls_read(ctx, buf, cap);
+    meter.read_us += time_us_64() - t0;
+    if (r > 0) {
+        meter.reads++;
+        meter.bytes += (uint64_t)r;
+    } else if (r == 0) {
+        meter.empty++;
+    }
+    return r;
 }
 
 static int io_write(void *ctx, const uint8_t *buf, size_t n) {
@@ -124,6 +160,11 @@ static int io_write(void *ctx, const uint8_t *buf, size_t n) {
 static void job_free(login_job_t *j) {
     if (j->work_end)
         j->work_end(j, false);
+    if (j->m) {
+        keyprov_wipe(j->m, sizeof(*j->m));
+        heap_release(HEAP_MAIL, j->m);
+        j->m = NULL;
+    }
     heap_release(HEAP_MAIL, j->work_state);
     tls_close(j->tls);
     mail_session_wipe(&j->s);
@@ -133,7 +174,9 @@ static void job_free(login_job_t *j) {
 }
 
 static void tls_failed(shell_t *sh, login_job_t *j) {
-    shell_eprintf(sh, "mail: %s:%u: ", j->a.host, (unsigned)j->a.port);
+    const char *host = j->m ? j->a.smtp : j->a.host;
+    unsigned port = j->m ? j->a.smtp_port : j->a.port;
+    shell_eprintf(sh, "mail: %s:%u: ", host, port);
     put_text(sh, tls_error(j->tls));
     shell_ewrite(sh, "\n", 1);
     const tls_stats_t *ts = tls_stats(j->tls);
@@ -143,11 +186,11 @@ static void tls_failed(shell_t *sh, login_job_t *j) {
             put_text(sh, ts->untrusted_issuer);
             shell_ewrite(sh, "\n", 1);
         }
-        char port[8] = "";                      // tls roots add checks port 443 unless told
-        if (j->a.port != 443)
-            snprintf(port, sizeof(port), ":%u", (unsigned)j->a.port);
+        char ps[8] = "";                        // tls roots add checks port 443 unless told
+        if (port != 443)
+            snprintf(ps, sizeof(ps), ":%u", port);
         shell_eprintf(sh, "mail: to trust its root, run 'tls roots add %s%s' on the console "
-                          "(man tls)\n", j->a.host, port);
+                          "(man tls)\n", host, ps);
     }
     shell_job_failed(sh);
 }
@@ -157,8 +200,8 @@ static void logged_in(shell_t *sh, login_job_t *j) {
     if (j->work)
         return;                         // the work said what it found
     if (!j->adding) {
-        shell_printf(sh, "mail: %s: logged in to %s as %s and out again (%u ms)\n", j->a.name,
-                     j->a.host, j->a.user, (unsigned)ms);
+        shell_printf(sh, "mail: %s: logged in to %s and %s as %s and out again (%u ms)\n",
+                     j->a.name, j->a.host, j->a.smtp, j->a.user, (unsigned)ms);
         return;
     }
     const char *err = mail_store_add(&j->a);
@@ -167,14 +210,119 @@ static void logged_in(shell_t *sh, login_job_t *j) {
         shell_eprintf(sh, "mail add: the account isn't saved\n");
         return;
     }
-    shell_printf(sh, "mail: account '%s' added: logged in to %s as %s (%u ms)\n", j->a.name,
-                 j->a.host, j->a.user, (unsigned)ms);
+    shell_printf(sh, "mail: account '%s' added: logged in to %s and %s as %s (%u ms)\n",
+                 j->a.name, j->a.host, j->a.smtp, j->a.user, (unsigned)ms);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s added (%s, user %s)", j->a.name,
             j->a.host, j->a.user);
 }
 
+// The domain EHLO falls back to: the From address's, else "localhost".
+static const char *from_domain(const mail_account_t *a) {
+    const char *at = strrchr(a->from, '@');
+    if (!at || !at[1])
+        return "localhost";
+    for (const char *p = at + 1; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
+              *p == '-' || *p == '.'))
+            return "localhost";
+    return at + 1;
+}
+
+// IMAP logged out cleanly: the SMTP login. False if it can't start (said why; job freed).
+static bool smtp_begin(shell_t *sh, login_job_t *j) {
+    tls_close(j->tls);
+    j->tls = NULL;
+    mail_session_wipe(&j->s);
+    j->m = heap_zalloc(HEAP_MAIL, sizeof(*j->m));
+    if (j->m)
+        j->tls = tls_open(j->a.smtp, j->a.smtp_port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
+    if (!j->m || !j->tls) {
+        fail(sh, "mail", j->a.name, "out of memory");
+        if (j->adding)
+            shell_eprintf(sh, "mail add: the account isn't saved\n");
+        job_free(j);
+        return false;
+    }
+    shell_eprintf(sh, "mail: logging in to %s:%u (SMTP)...\n", j->a.smtp,
+                  (unsigned)j->a.smtp_port);
+    return true;
+}
+
+// The SMTP phase of the job: connect, log in, QUIT. True while it goes on.
+static bool smtp_phase(shell_t *sh, login_job_t *j) {
+    if (!j->smtp_started) {
+        tls_state_t st = tls_poll(j->tls);
+        if (st == TLS_FAILED || st == TLS_CLOSED) {
+            tls_failed(sh, j);
+            if (j->adding)
+                shell_eprintf(sh, "mail add: the account isn't saved\n");
+            job_free(j);
+            return false;
+        }
+        if (st != TLS_READY)
+            return true;
+        char pw[MAIL_PASSWORD_MAX + 1];
+        const char *err = mailkey_open(&j->a, pw, sizeof(pw));
+        mail_io_t io = {io_read, io_write, j->tls};
+        bool ok = !err && smtp_start(j->m, &io, j->a.user, pw, strlen(pw), from_domain(&j->a),
+                                     now_ms());
+        keyprov_wipe(pw, sizeof(pw));
+        j->smtp_started = true;
+        if (!ok) {
+            fail(sh, "mail", j->a.name, err ? err : smtp_error(j->m));
+            if (j->adding)
+                shell_eprintf(sh, "mail add: the account isn't saved\n");
+            job_free(j);
+            return false;
+        }
+    }
+    if (tls_poll(j->tls) == TLS_FAILED) {
+        tls_failed(sh, j);
+        if (j->adding)
+            shell_eprintf(sh, "mail add: the account isn't saved\n");
+        job_free(j);
+        return false;
+    }
+    smtp_state_t st = smtp_step(j->m, now_ms());
+    if (st == SMTP_S_READY) {
+        smtp_quit(j->m, now_ms());
+        st = smtp_step(j->m, now_ms());
+    }
+    if (st == SMTP_S_DONE) {
+        logged_in(sh, j);
+        job_free(j);
+        return false;
+    }
+    if (st == SMTP_S_FAILED) {
+        shell_eprintf(sh, "mail: %s: SMTP %s:%u: ", j->a.name, j->a.smtp, (unsigned)j->a.smtp_port);
+        put_text(sh, smtp_error(j->m));
+        shell_ewrite(sh, "\n", 1);
+        if (j->adding)
+            shell_eprintf(sh, "mail add: the account isn't saved\n");
+        shell_job_failed(sh);
+        job_free(j);
+        return false;
+    }
+    return true;
+}
+
+static bool login_step_inner(shell_t *sh, void *arg, bool cancel);
+
+// One step of the job, timed: its longest step is what the main loop (SSH, USB, the watchdog)
+// waits for (#456).
 static bool login_step(shell_t *sh, void *arg, bool cancel) {
+    uint64_t t0 = time_us_64();
+    bool more = login_step_inner(sh, arg, cancel);
+    uint32_t us = (uint32_t)(time_us_64() - t0);
+    if (us > meter.step_max_us)
+        meter.step_max_us = us;
+    return more;
+}
+
+static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
     login_job_t *j = arg;
+    if (!cancel && j->m)
+        return smtp_phase(sh, j);
     if (cancel) {
         shell_eprintf(sh, "mail: stopped%s\n", j->adding ? "; the account isn't saved" : "");
         if (j->work_end) {
@@ -230,6 +378,8 @@ static bool login_step(shell_t *sh, void *arg, bool cancel) {
         put_text(sh, mail_session_alert(&j->s));
         shell_ewrite(sh, "\n", 1);
     }
+    if (st == MAIL_S_DONE && j->smtp_too)
+        return smtp_begin(sh, j);
     if (st == MAIL_S_DONE)
         logged_in(sh, j);
     else
@@ -318,6 +468,7 @@ static void got_password(shell_t *sh, char *answer, void *arg) {
         return;
     }
     j->adding = true;
+    j->smtp_too = true;                 // saved only once both logins work
     start_login(sh, j);
 }
 
@@ -391,6 +542,68 @@ static void got_user(shell_t *sh, char *answer, void *arg) {
     shell_ask(sh, from_prompt, false, got_from, NULL);
 }
 
+// The SMTP server (email-send.md §6): by default the IMAP host with "smtp." for "imap.".
+static void got_smtp(shell_t *sh, char *answer, void *arg);
+static void got_smtp_port(shell_t *sh, char *answer, void *arg);
+static char smtp_prompt[MAIL_HOST_MAX + 24];
+static char smtp_default[MAIL_HOST_MAX + 1];
+
+static void ask_smtp(shell_t *sh) {
+    smtp_default[0] = '\0';
+    size_t n = strnlen(form.host, MAIL_HOST_MAX);      // "smtp." is as long as "imap."
+    if (n > 5 && !strncmp(form.host, "imap.", 5)) {
+        memcpy(smtp_default, "smtp.", 5);
+        memcpy(smtp_default + 5, form.host + 5, n - 5);
+        smtp_default[n] = '\0';
+    }
+    if (smtp_default[0])
+        snprintf(smtp_prompt, sizeof(smtp_prompt), "SMTP server [%s]: ", smtp_default);
+    else
+        snprintf(smtp_prompt, sizeof(smtp_prompt), "SMTP server: ");
+    shell_ask(sh, smtp_prompt, false, got_smtp, NULL);
+}
+
+static void got_smtp(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    if (cancelled(sh, answer))
+        return;
+    char *v = trim(answer);
+    for (char *p = v; *p; p++)
+        if (*p >= 'A' && *p <= 'Z')
+            *p = (char)(*p - 'A' + 'a');
+    if (!*v)
+        v = smtp_default;
+    if (!mail_host_ok(v)) {
+        shell_eprintf(sh, "mail add: a host name is letters, digits, '-' and '.', 1-%d "
+                          "(smtp.gmail.com)\n", MAIL_HOST_MAX);
+        shell_ask(sh, smtp_prompt, false, got_smtp, NULL);
+        return;
+    }
+    strcpy(form.smtp, v);
+    shell_ask(sh, "SMTP port [465]: ", false, got_smtp_port, NULL);
+}
+
+static void got_smtp_port(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    if (cancelled(sh, answer))
+        return;
+    char *v = trim(answer);
+    unsigned port = 465;
+    if (*v) {
+        char *end;
+        unsigned long p = strtoul(v, &end, 10);
+        if (*end || p == 0 || p > 65535 || *v < '1' || *v > '9') {
+            shell_eprintf(sh, "mail add: a port is 1-65535 (465: SMTP over TLS; 587 needs "
+                              "STARTTLS, which SOS doesn't do)\n");
+            shell_ask(sh, "SMTP port [465]: ", false, got_smtp_port, NULL);
+            return;
+        }
+        port = (unsigned)p;
+    }
+    form.smtp_port = (uint16_t)port;
+    shell_ask(sh, "User name: ", false, got_user, NULL);
+}
+
 static void got_port(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (cancelled(sh, answer))
@@ -408,7 +621,7 @@ static void got_port(shell_t *sh, char *answer, void *arg) {
         port = (unsigned)p;
     }
     form.port = (uint16_t)port;
-    shell_ask(sh, "User name: ", false, got_user, NULL);
+    ask_smtp(sh);
 }
 
 static void got_host(shell_t *sh, char *answer, void *arg) {
@@ -426,6 +639,9 @@ static void got_host(shell_t *sh, char *answer, void *arg) {
         return;
     }
     strcpy(form.host, v);
+    // D-4-3 (the user's): Gmail keeps its own copy of mail sent through it; elsewhere the board
+    // appends one to Sent.
+    form.sent_append = strcmp(form.host, "imap.gmail.com") != 0;
     shell_ask(sh, "Port [993]: ", false, got_port, NULL);
 }
 
@@ -921,12 +1137,22 @@ static void sync_log(const login_job_t *j, const sync_work_t *w, const sync_targ
             (unsigned)st->removed, (unsigned long)(st->bytes >> 10),
             (unsigned)(st->dl_us / 1000 / n), (unsigned)(st->write_us / 1000 / n),
             (unsigned)st->saves, (unsigned)(st->saves ? st->save_us / 1000 / st->saves : 0));
+    uint64_t wall = time_us_64() - meter.t0;
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
+            "mail: net %s %.40s: %lu KB in %u ms; %u reads (%u B avg, %u empty), %u ms in "
+            "tls_read; %u steps, %u us apart (max %u ms), longest step %u ms", j->a.name, t->name,
+            (unsigned long)(meter.bytes >> 10), (unsigned)(wall / 1000), (unsigned)meter.reads,
+            (unsigned)(meter.reads ? meter.bytes / meter.reads : 0), (unsigned)meter.empty,
+            (unsigned)(meter.read_us / 1000), (unsigned)meter.steps,
+            (unsigned)(meter.steps ? wall / meter.steps : 0), (unsigned)(meter.gap_max_us / 1000),
+            (unsigned)(meter.step_max_us / 1000));
 }
 
 static bool sync_work(shell_t *sh, login_job_t *j) {
     sync_work_t *w = j->work_state;
     if (w->phase == 3) {
         sync_target_t *t = &w->target[w->t];
+        meter_step();
         mail_sync_result_t r = mail_sync_step(w->y, now_ms());
         if (r == MAIL_SYNC_RUNNING)
             return false;
@@ -1014,6 +1240,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         return true;
     }
     w->phase = 3;
+    meter_reset();
     return false;
 }
 
@@ -1195,6 +1422,7 @@ static void mail_check(shell_t *sh, const char *name) {
         return;
     }
     j->pw_len = strlen(j->pw);
+    j->smtp_too = true;
     start_login(sh, j);
 }
 
@@ -1213,8 +1441,9 @@ static void list_one(const char *name, const mail_account_t *a, const char *err,
     char pw[MAIL_PASSWORD_MAX + 1];
     const char *closed = mailkey_open(a, pw, sizeof(pw));  // does it open? never shown
     keyprov_wipe(pw, sizeof(pw));
-    shell_printf(c->sh, "%-16s  %s:%u  user %s  from %s  keep %u%s\n", a->name, a->host,
-                 (unsigned)a->port, a->user, a->from, a->cap,
+    shell_printf(c->sh, "%-16s  %s:%u  smtp %s:%u  user %s  from %s  keep %u  sent %s%s\n",
+                 a->name, a->host, (unsigned)a->port, a->smtp, (unsigned)a->smtp_port, a->user,
+                 a->from, a->cap, a->sent_append ? "append" : "server",
                  closed ? "  (password won't open: add the account again)" : "");
 }
 
@@ -1266,13 +1495,41 @@ static void mail_remove(shell_t *sh, const char *name) {
     shell_ask(sh, prompt, false, confirm_remove, NULL);
 }
 
+// mail sent <name> server|append: who files the copy of a sent message (email-send.md §5.3).
+// Console only, like the other account changes; no question: either value is safe to set.
+static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
+    bool append = !strcmp(how, "append");
+    if (!sh->io->admin) {
+        fail(sh, "mail sent", NULL, "only on the serial console");
+        return;
+    }
+    if (!append && strcmp(how, "server") != 0) {
+        fail(sh, "mail sent", how, "say server (the server files the copy) or append");
+        return;
+    }
+    bool changed = false;
+    const char *err = mail_store_set_sent(name, append, &changed);
+    if (err) {
+        fail(sh, "mail sent", name, err);
+        return;
+    }
+    if (!changed) {
+        shell_printf(sh, "account '%s' already has sent=%s\n", name, how);
+        return;
+    }
+    shell_printf(sh, "account '%s' now has sent=%s\n", name, how);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s set to sent=%s", name, how);
+}
+
 static void usage(shell_t *sh) {
     shell_eprintf(sh, "usage: mail accounts | mail add <name> | mail check <name> | "
                       "mail folders <name> | mail sync <name> [<folder>] |\n"
-                      "       mail list <name> [<folder>] | mail read <name> <n> [<folder>] |\n"
+                      "       mail list <name> [<folder>] | mail read [-r] <name> <n> [<folder>] |\n"
                       "       mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>] |\n"
                       "       mail delete <name> <n> [<folder>] |\n"
-                      "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name>\n");
+                      "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name> |\n"
+                      "       mail compose <name> [<draft>] | mail drafts <name> |\n"
+                      "       mail send <name> <draft> | mail sent <name> server|append\n");
     shell_job_failed(sh);
 }
 
@@ -1292,14 +1549,24 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_sync_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
     else if (!strcmp(sub, "list") && (argc == 3 || argc == 4))
         mail_list_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
+    else if (!strcmp(sub, "read") && argc >= 5 && argc <= 6 && !strcmp(argv[2], "-r"))
+        mail_read_cmd(sh, argv[3], argv[4], argc == 6 ? argv[5] : NULL, true);
     else if (!strcmp(sub, "read") && (argc == 4 || argc == 5))
-        mail_read_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL);
+        mail_read_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL, false);
     else if (!strcmp(sub, "flag") && (argc == 5 || argc == 6))
         mail_flag_cmd(sh, argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
     else if (!strcmp(sub, "delete") && (argc == 4 || argc == 5))
         mail_delete_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL);
     else if (!strcmp(sub, "move") && (argc == 5 || argc == 6))
         mail_move_cmd(sh, argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
+    else if (!strcmp(sub, "compose") && (argc == 3 || argc == 4))
+        mail_compose_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
+    else if (!strcmp(sub, "drafts") && argc == 3)
+        mail_drafts_cmd(sh, argv[2]);
+    else if (!strcmp(sub, "send") && argc == 4)
+        mail_send_cmd(sh, argv[2], argv[3]);
+    else if (!strcmp(sub, "sent") && argc == 4)
+        mail_sent_cmd(sh, argv[2], argv[3]);
     else
         usage(sh);
 }
@@ -1332,6 +1599,10 @@ static const shell_word_t mail_words[] = {
     {"flag", SHELL_VALUES_OF(account_names), 0},
     {"delete", SHELL_VALUES_OF(account_names), 0},
     {"move", SHELL_VALUES_OF(account_names), 0},
+    {"compose", SHELL_VALUES_OF(account_names), 0},
+    {"drafts", SHELL_VALUES_OF(account_names), 0},
+    {"send", SHELL_VALUES_OF(account_names), 0},
+    {"sent", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
     {"remove", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
     {NULL, NULL, 0},
 };
@@ -1347,4 +1618,7 @@ void mail_help(shell_t *sh) {
     shell_printf(sh, "mail sync <name> [<folder>]  copy new mail to the card (INBOX and Sent)\n");
     shell_printf(sh, "mail list <name> [<folder>]  the mail on the card; mail read <name> <n>\n");
     shell_printf(sh, "mail flag|delete|move <name> <n> ...  change mail here; sent at the next sync\n");
+    shell_printf(sh, "mail compose <name> [<draft>]  write a message; mail drafts <name>\n");
+    shell_printf(sh, "mail send <name> <draft>  show what goes out, ask, send over SMTP\n");
+    shell_printf(sh, "mail sent <name> server|append  who files the copy in Sent\n");
 }

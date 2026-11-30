@@ -1,0 +1,12 @@
+220 hi
+501 no literal
+250-fake
+250 AUTH LOGIN
+334 VXNlcm5hbWU6
+334 UGFzc3dvcmQ6
+235 ok
+250 ok
+250 ok
+550 no
+250 reset
+221 bye

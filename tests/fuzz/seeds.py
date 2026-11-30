@@ -1163,7 +1163,45 @@ def mail_pick():
           bytes([1, 0, 16, 5]) + b"Trash")
 
 
+def mime_message():
+    # fuzz_mime_message's input: [mode: < 0xC0 generated from the rest, else the rest is the
+    # message][piece seed], then for a generated one the bytes its generator reads.
+    write("mime_message", "generated-small", bytes([0, 7]) + bytes(range(1, 120)))
+    write("mime_message", "generated-nested", bytes([1, 3]) + bytes([0, 0, 1, 2] * 40) +
+          bytes(range(200, 256)) * 2)
+    write("mime_message", "generated-names", bytes([2, 5]) + bytes([3, 0, 1, 3, 7, 9, 2, 4] * 30))
+    raw = (b"From: =?utf-8?Q?J=C3=BCrgen?= <j@example.com>\r\n"
+           b"Subject: =?utf-8?B?4oI=?= =?utf-8?B?rA==?=\r\n"
+           b"MIME-Version: 1.0\r\n"
+           b"Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n"
+           b"preamble\r\n--b\r\n"
+           b"Content-Type: multipart/alternative; boundary=b1\r\n\r\n"
+           b"--b1\r\nContent-Type: text/plain; charset=iso-8859-1\r\n"
+           b"Content-Transfer-Encoding: quoted-printable\r\n\r\nt=E9st=\r\n line\r\n"
+           b"--b1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+           b"<p>caf\xc3\xa9 <a href=\"http://e.x/\">l</a><script>x</script>\r\n"
+           b"--b1--\r\n"
+           b"--b \t\r\n"
+           b"Content-Type: message/rfc822\r\n\r\n"
+           b"Subject: inner\r\nContent-Type: text/plain\r\n\r\nhello\x1b[31m\r\n"
+           b"--b\r\n"
+           b"Content-Type: application/octet-stream\r\n"
+           b"Content-Disposition: attachment; filename*1*=%AC.txt; filename*0*=utf-8''e%E2%82\r\n"
+           b"Content-Transfer-Encoding: base64\r\n\r\naGVsbG8g!d29y\r\nbGQ=junk\r\n"
+           b"--b--\r\nepilogue\r\n")
+    write("mime_message", "raw-nested", bytes([0xff, 3]) + raw)
+    write("mime_message", "raw-no-close", bytes([0xff, 1]) + raw[:raw.index(b"--b--")])
+
+
+def mime_roundtrip():
+    # fuzz_mime_roundtrip's input: [col % 59][piece seed][text...]: 4b's encoders, then 3a's
+    # decoders, must give the text back.
+    write("mime_roundtrip", "mixed", bytes([9, 3]) +
+          "caf\u00e9 \u20ac line\nsecond = line  \nthird".encode())
+    write("mime_roundtrip", "name", bytes([0, 1]) + "J\u00fcrgen M\u00fcller".encode())
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
           tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
-          mail_sync, mail_push, mail_pick):
+          mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip):
     f()

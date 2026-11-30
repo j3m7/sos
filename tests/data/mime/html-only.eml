@@ -1,0 +1,10 @@
+From: Ann Example <ann@example.com>
+To: bob@example.com
+Subject: html only
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Message-ID: <68746d6c206f6e6c@example.com>
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+<html><body><p>Only HTML.</p></body></html>

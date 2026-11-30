@@ -438,17 +438,32 @@ set(SOS_SOURCES_ARCHIVE
 set(SOS_SOURCES_MAIL
     src/mail/account.c
     src/mail/change.c
+    src/mail/draft.c
     src/mail/folder.c
     src/mail/imap_cmd.c
     src/mail/imap_parse.c
     src/mail/header.c
     src/mail/mail_cmd.c
     src/mail/mail_read.c
+    src/mail/mail_send.c
     src/mail/maildir.c
+    src/mail/message.c
     src/mail/mailkey.c
     src/mail/mailseal.c
     src/mail/mutf7.c
+    src/mail/outbox.c
+    src/mail/reply_mark.c
     src/mail/session.c
+    src/mail/mime_b64.c
+    src/mail/mime_cs.c
+    src/mail/mime_enc.c
+    src/mail/mime_hdr.c
+    src/mail/mime_html.c
+    src/mail/mime_parse.c
+    src/mail/mime_qp.c
+    src/mail/mime_view.c
+    src/mail/smtp.c
+    src/mail/smtp_reply.c
     src/mail/state.c
     src/mail/store.c
     src/mail/sync.c

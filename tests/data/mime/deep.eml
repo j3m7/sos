@@ -1,0 +1,70 @@
+Content-Type: multipart/mixed; boundary="deep-1"
+MIME-Version: 1.0
+From: Ann Example <ann@example.com>
+To: bob@example.com
+Subject: deep
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Message-ID: <64656570@example.com>
+
+--deep-1
+Content-Type: multipart/mixed; boundary="deep-2"
+MIME-Version: 1.0
+
+--deep-2
+Content-Type: multipart/mixed; boundary="deep-3"
+MIME-Version: 1.0
+
+--deep-3
+Content-Type: multipart/mixed; boundary="deep-4"
+MIME-Version: 1.0
+
+--deep-4
+Content-Type: multipart/mixed; boundary="deep-5"
+MIME-Version: 1.0
+
+--deep-5
+Content-Type: multipart/mixed; boundary="deep-6"
+MIME-Version: 1.0
+
+--deep-6
+Content-Type: multipart/mixed; boundary="deep-7"
+MIME-Version: 1.0
+
+--deep-7
+Content-Type: multipart/mixed; boundary="deep-8"
+MIME-Version: 1.0
+
+--deep-8
+Content-Type: multipart/mixed; boundary="deep-9"
+MIME-Version: 1.0
+
+--deep-9
+Content-Type: multipart/mixed; boundary="deep-10"
+MIME-Version: 1.0
+
+--deep-10
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+RGVlcGVzdC4K
+
+--deep-10--
+
+--deep-9--
+
+--deep-8--
+
+--deep-7--
+
+--deep-6--
+
+--deep-5--
+
+--deep-4--
+
+--deep-3--
+
+--deep-2--
+
+--deep-1--

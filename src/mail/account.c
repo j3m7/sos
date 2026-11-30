@@ -60,6 +60,10 @@ const char *mail_account_check(const mail_account_t *a) {
         return "the host isn't a host name";
     if (a->port == 0)
         return "the port isn't 1-65535";
+    if (!mail_host_ok(a->smtp))
+        return "the SMTP server isn't a host name";
+    if (a->smtp_port == 0)
+        return "the SMTP port isn't 1-65535";
     if (!word_ok(a->user, MAIL_USER_MAX))
         return "the user name isn't 1-128 printable characters without spaces";
     if (!word_ok(a->from, MAIL_FROM_MAX))
@@ -127,16 +131,23 @@ const char *mail_account_parse(const char *name, const char *text, size_t n, mai
     if (n > MAIL_ACCOUNT_FILE_MAX)
         return "larger than an account file";
     cursor_t c = {text, text + n};
-    char v[8], num[8];
-    unsigned port, cap;
-    if (!line(&c, "v", v, sizeof(v)) || strcmp(v, "1") != 0)
-        return "not a version 1 account file";
+    char v[8] = "", num[8], sent[8];
+    unsigned port, smtp_port, cap;
+    if (!line(&c, "v", v, sizeof(v)) || strcmp(v, "2") != 0)
+        return strcmp(v, "1") == 0 ? "made before sending existed: remove the account and add it again"
+                                   : "not a version 2 account file";
     if (!line(&c, "host", a->host, sizeof(a->host)) ||
         !line(&c, "port", num, sizeof(num)) || !number(num, 65535, &port) ||
+        !line(&c, "smtp", a->smtp, sizeof(a->smtp)) ||
+        !line(&c, "smtp_port", num, sizeof(num)) || !number(num, 65535, &smtp_port) ||
         !line(&c, "user", a->user, sizeof(a->user)) ||
-        !line(&c, "from", a->from, sizeof(a->from)))
+        !line(&c, "from", a->from, sizeof(a->from)) ||
+        !line(&c, "sent", sent, sizeof(sent)) ||
+        (strcmp(sent, "server") != 0 && strcmp(sent, "append") != 0))
         return "a line is missing, out of order or not in its one spelling";
     a->port = (uint16_t)port;
+    a->smtp_port = (uint16_t)smtp_port;
+    a->sent_append = sent[0] == 'a';
     if (!line(&c, "cap", num, sizeof(num)) || !number(num, MAIL_CAP_MAX, &cap))
         return "a line is missing, out of order or not in its one spelling";
     a->cap = cap;
@@ -182,16 +193,21 @@ static void put_line(out_t *o, const char *key, const char *value) {
     put(o, "\n");
 }
 
-// The bound lines: v, name (only in the associated data), host, port, user.
+// The bound lines: v, name (only in the associated data), host, port, smtp, smtp_port, user,
+// from.
 static void bound(out_t *o, const mail_account_t *a, bool with_name) {
-    char port[8];
+    char port[8], smtp_port[8];
     snprintf(port, sizeof(port), "%u", (unsigned)a->port);
-    put_line(o, "v", "1");
+    snprintf(smtp_port, sizeof(smtp_port), "%u", (unsigned)a->smtp_port);
+    put_line(o, "v", "2");
     if (with_name)
         put_line(o, "name", a->name);
     put_line(o, "host", a->host);
     put_line(o, "port", port);
+    put_line(o, "smtp", a->smtp);
+    put_line(o, "smtp_port", smtp_port);
     put_line(o, "user", a->user);
+    put_line(o, "from", a->from);
 }
 
 size_t mail_account_format(const mail_account_t *a, char *out, size_t cap) {
@@ -200,7 +216,7 @@ size_t mail_account_format(const mail_account_t *a, char *out, size_t cap) {
     out_t o = {out, cap, 0, false};
     char num[8];
     bound(&o, a, false);
-    put_line(&o, "from", a->from);
+    put_line(&o, "sent", a->sent_append ? "append" : "server");
     snprintf(num, sizeof(num), "%u", a->cap);
     put_line(&o, "cap", num);
     put(&o, "secret=");

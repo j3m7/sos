@@ -88,6 +88,12 @@ shown in the board's zone). `fuzz_mail_header` checks the fields stay bounded an
 
 ## `session.c`: one IMAP session (pure C, host tested, fuzzed)
 
+`mail_session_append()` (4c) sends APPEND with a literal streamed from a `mail_source_t` (the
+`.eml`), waiting on `+` or using LITERAL+. It sends all but the literal's last byte, then the
+source must be at its end, exactly the declared size, with its check (the SHA-256 the person
+confirmed) agreeing. Otherwise the session fails one byte short and the server can't complete
+the command. `fuzz_mail_session` checks that a refusing source's literal never goes out whole.
+
 Once logged in, the caller runs its own commands: `mail_session_command()` gives an
 `imap_cmd_t` to add arguments to, `mail_session_send()` sends it (a synchronizing literal waits
 for the server's `+`; with LITERAL+ it goes at once), and the session is READY again with
@@ -105,6 +111,76 @@ with `*`). The encoded credentials are wiped from the session as soon as they ha
 to the transport; `fuzz_mail_session` checks that, and that they go out at most once and only in
 the AUTHENTICATE exchange, whatever the server sends. Server texts it keeps (errors, `[ALERT]`)
 are printable ASCII only.
+
+## `smtp.c`, `smtp_reply.c`: sending (pure C, host tested, fuzzed; phase 4a)
+
+One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, implicit TLS on
+465 on the board, `tests/smtp_fake_server.c` in `test_smtp`.
+- **Login:** greeting, `EHLO [127.0.0.1]` (once more with the From domain on a 501), then
+  `AUTH PLAIN` with the initial response, or `AUTH LOGIN`.
+- **Each message:** `MAIL FROM` (with `SIZE=` when offered), `RCPT TO` for each address, `DATA`,
+  then the message from the caller's source, with CRLF line ends and dot-stuffing.
+- **The final dot** is written only if the source's `check()` agrees at the end. That is where
+  phase 4b compares the bytes against the hash the person confirmed.
+- **Outcomes:** not sent, sent (250 after the dot) or maybe sent (the dot went out, no answer).
+  A refused recipient means `RSET` and nothing goes out.
+- **Limits:** 2 minutes of silence (10 after the dot), 90 s to log in, 20 recipients, addresses
+  without spaces, `<`, `>` or controls whatever the caller checked.
+- **Credentials:** the encoded copies are wiped once sent or when the session ends.
+  `fuzz_smtp_session` checks they go out at most once and only in the AUTH exchange, that a
+  refused source never gets its dot, and that "sent" needs one.
+- **Replies:** `smtp_reply.c` parses them incrementally (512-byte lines, 32 lines, one code per
+  reply). `fuzz_smtp_reply` checks that any split of the input gives the same replies.
+
+## `draft.c`, `message.c`, `mime_enc.c`: drafts and the message built from them (phase 4b)
+
+- **`draft.c`** reads a draft (docs/design/email-send.md §3): To, Cc, Bcc, Subject,
+  In-Reply-To and References, each at most once. Anything else before the empty line is
+  refused with its line number. Addresses follow a narrow grammar, so every one that passes goes
+  into `RCPT TO:<...>` and a header unquoted. The body is UTF-8 with no control character but
+  tab, and CRLF is taken as LF. Caps: 4 KB of header block, 256 KB of body, 20 recipients,
+  200-byte subjects; the parser stops at the first byte past one. It is fed in pieces and hands
+  the body on through a callback, so nothing large is held.
+- **`message.c`** writes the message's headers itself from the parsed draft: Date in UTC, From,
+  To/Cc one address per line, Subject, Message-ID from random bytes, In-Reply-To/References one
+  id per line, MIME. Bcc is never written. The body is 7bit when ASCII with lines of at most 998,
+  otherwise quoted-printable. `mail_draft_same()` refuses a build when the draft changed between
+  the two parses.
+- **`mime_enc.c`** has base64 (also the SASL credentials of both sessions), a streaming
+  quoted-printable encoder (76-column lines, white space at a line end encoded, soft breaks that
+  never cut an `=XX`), and RFC 2047 words (75 at most, folded within 78, whole characters).
+  Display names go as atoms, quoted, or as words. Phase 3 writes the decoders, in their own
+  files.
+- **Tests:** `test_mail_draft`, `test_mime_enc` (which round-trips through a reference decoder)
+  and `test_mail_message`, which checks the exact bytes. `fuzz_mail_draft` builds the message
+  from every draft that parses and checks it for foreign header fields, a Bcc address, long
+  lines and bare line ends. `fuzz_mime_enc` round-trips both encoders.
+
+## `outbox.c`, `mail_send.c`: mail compose, drafts, send (phase 4b)
+
+- **`outbox.c`** (pure C over FatFs and wolfCrypt; `test_mail_outbox` on a RAM card with the fake
+  SMTP server) builds `/var/mail/_out/<account>/<id>.eml` from a draft in bounded steps.
+  - One `draft_t` serves both parses, and a SHA-256 digest compares their shape and envelope.
+  - The draft is held open for the whole build, so FatFs's lock refuses anyone writing it
+    meanwhile.
+  - The build leaves an `outbox_env_t`: what the confirmation shows and what `RCPT TO` uses,
+    plus the `.eml`'s size and SHA-256.
+  - The SMTP body source hashes the file again on the way, and its check refuses the final dot
+    unless size and hash match.
+  - `outbox_settle()` handles the files after the outcome: sent removes the draft; not sent
+    removes the `.eml`; maybe sent marks the draft `<draft>.maybe` and keeps both.
+- **`mail_send.c`** is the commands.
+  - `compose` writes the template (staged) and opens the editor.
+  - `drafts` parses each draft's header block.
+  - `send` runs the build as a job and shows the envelope and the body's first lines. The
+    `Send? Type yes:` question owns its envelope and hash (one pending at a time; a replaced or
+    unanswered one removes its `.eml`).
+  - On `yes` a second job connects (implicit TLS), logs in and sends. For a `sent=append`
+    account it then closes SMTP, logs in over IMAP, finds the folder LIST marks `\Sent`, and
+    APPENDs the `.eml` (`\Seen`) through a fresh hashing source (`outbox_source_literal()`). On
+    OK the `.eml` is removed; on failure it's kept, and the send still counts as sent.
+  - The mail lock and the big-job slot are held during each job, not while the question waits.
+  - A send is logged with its Message-ID and recipient count, never addresses.
 
 ## `imap_parse.c`: IMAP responses (pure C, host tested, fuzzed)
 

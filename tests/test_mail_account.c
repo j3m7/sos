@@ -15,8 +15,8 @@
 #define SECRET "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" \
                "202122232425262728292a2b2c2d2e2f"
 static const char good[] =
-    "v=1\nhost=imap.gmail.com\nport=993\nuser=me@example.com\nfrom=me@example.com\ncap=500\n"
-    "secret=" SECRET "\n";
+    "v=2\nhost=imap.gmail.com\nport=993\nsmtp=smtp.gmail.com\nsmtp_port=465\n"
+    "user=me@example.com\nfrom=me@example.com\nsent=server\ncap=500\nsecret=" SECRET "\n";
 
 static mail_account_t acct;
 static char out[MAIL_ACCOUNT_FILE_MAX + 1];
@@ -39,6 +39,9 @@ TEST(a_good_file_parses_and_formats_back) {
     CHECK(!strcmp(acct.name, "work"));
     CHECK(!strcmp(acct.host, "imap.gmail.com"));
     CHECK_EQ(acct.port, 993);
+    CHECK(!strcmp(acct.smtp, "smtp.gmail.com"));
+    CHECK_EQ(acct.smtp_port, 465);
+    CHECK(!acct.sent_append);
     CHECK(!strcmp(acct.user, "me@example.com"));
     CHECK_EQ(acct.cap, 500);
     CHECK_EQ(acct.sealed_len, 48);
@@ -52,14 +55,39 @@ TEST(the_bytes_bound_are_the_stored_lines) {
     CHECK(parse(good) == NULL);
     size_t n = mail_account_aad(&acct, out, sizeof(out));
     static const char want[] =
-        "v=1\nname=work\nhost=imap.gmail.com\nport=993\nuser=me@example.com\n";
+        "v=2\nname=work\nhost=imap.gmail.com\nport=993\nsmtp=smtp.gmail.com\nsmtp_port=465\n"
+        "user=me@example.com\nfrom=me@example.com\n";
     CHECK_EQ(n, strlen(want));
     CHECK(!memcmp(out, want, n));
-    // from and cap aren't bound: changing them leaves the associated data as it was.
+    // sent and cap aren't bound: changing them leaves the associated data as it was.
     acct.cap = 2000;
-    strcpy(acct.from, "other@example.com");
+    acct.sent_append = true;
     CHECK_EQ(mail_account_aad(&acct, out, sizeof(out)), strlen(want));
     CHECK(!memcmp(out, want, strlen(want)));
+    // The servers and from are (email-send.md §6).
+    strcpy(acct.from, "other@example.com");
+    CHECK(mail_account_aad(&acct, out, sizeof(out)) != strlen(want) ||
+          memcmp(out, want, strlen(want)) != 0);
+    CHECK(parse(good) == NULL);
+    strcpy(acct.smtp, "smtp.evil.example");
+    mail_account_aad(&acct, out, sizeof(out));
+    CHECK(strstr(out, "smtp=smtp.evil.example\n") != NULL);
+    CHECK(parse(good) == NULL);
+    acct.smtp_port = 25;
+    mail_account_aad(&acct, out, sizeof(out));
+    CHECK(strstr(out, "smtp_port=25\n") != NULL);
+    // The longest account's associated data fits MAIL_AAD_MAX.
+    memset(acct.host, 'a', MAIL_HOST_MAX);
+    acct.host[MAIL_HOST_MAX] = '\0';
+    memcpy(acct.smtp, acct.host, sizeof(acct.smtp));
+    memset(acct.user, 'u', MAIL_USER_MAX);
+    acct.user[MAIL_USER_MAX] = '\0';
+    memset(acct.from, 'f', MAIL_FROM_MAX);
+    acct.from[MAIL_FROM_MAX] = '\0';
+    strcpy(acct.name, "abcdefghijklmnop");
+    acct.port = acct.smtp_port = 65535;
+    static char aad[MAIL_AAD_MAX];
+    CHECK(mail_account_aad(&acct, aad, sizeof(aad)) > 0);
 }
 
 TEST(each_value_has_one_spelling) {
@@ -79,22 +107,38 @@ TEST(each_value_has_one_spelling) {
     CHECK(variant("cap=", "cap=2001\n") != NULL);
     CHECK(variant("cap=", "cap=0500\n") != NULL);
     CHECK(variant("cap=", "cap=1\n") == NULL);
+    CHECK(variant("smtp=", "smtp=SMTP.gmail.com\n") != NULL);
+    CHECK(variant("smtp=", "smtp=\n") != NULL);
+    CHECK(variant("smtp_port=", "smtp_port=0465\n") != NULL);
+    CHECK(variant("smtp_port=", "smtp_port=0\n") != NULL);
+    CHECK(variant("sent=", "sent=append\n") == NULL);
+    CHECK(acct.sent_append);
+    CHECK(variant("sent=", "sent=Server\n") != NULL);
+    CHECK(variant("sent=", "sent=\n") != NULL);
+    CHECK(variant("sent=", "sent=both\n") != NULL);
     CHECK(variant("secret=", "secret=" "000102030405060708090A0B0C0D0E0F101112131415161718191a1b"
                              "1c1d1e1f202122232425262728292a2b2c2d2e2f\n") != NULL);   // upper hex
 }
 
 TEST(the_layout_is_fixed) {
-    CHECK(variant("v=", "v=2\n") != NULL);
+    CHECK(variant("v=", "v=3\n") != NULL);
+    // A version 1 file (before sending) is refused with what to do.
+    const char *v1 = parse("v=1\nhost=imap.gmail.com\nport=993\nuser=me@example.com\n"
+                           "from=me@example.com\ncap=500\nsecret=" SECRET "\n");
+    CHECK(v1 != NULL && strstr(v1, "add it again") != NULL);
     CHECK(variant("from=", "") != NULL);                             // a line missing
+    CHECK(variant("sent=", "") != NULL);
+    CHECK(variant("smtp=", "") != NULL);
     CHECK(variant("cap=", "cap=500\nextra=1\n") != NULL);            // a line too many
-    CHECK(parse("v=1\nport=993\nhost=imap.gmail.com\nuser=a\nfrom=a\ncap=5\nsecret=" SECRET "\n")
-          != NULL);                                                  // out of order
+    CHECK(parse("v=2\nport=993\nhost=imap.gmail.com\nsmtp=smtp.gmail.com\nsmtp_port=465\n"
+                "user=a\nfrom=a\nsent=server\ncap=5\nsecret=" SECRET "\n") != NULL);  // out of order
     char buf[1024];
     snprintf(buf, sizeof(buf), "%s\n", good);                        // more after the secret
     CHECK(parse(buf) != NULL);
     snprintf(buf, sizeof(buf), "%.*s", (int)strlen(good) - 1, good); // no final '\n'
     CHECK(parse(buf) != NULL);
-    CHECK(parse("v=1\r\nhost=imap.gmail.com\r\nport=993\r\nuser=a\r\nfrom=a\r\ncap=5\r\n"
+    CHECK(parse("v=2\r\nhost=imap.gmail.com\r\nport=993\r\nsmtp=smtp.gmail.com\r\n"
+                "smtp_port=465\r\nuser=a\r\nfrom=a\r\nsent=server\r\ncap=5\r\n"
                 "secret=" SECRET "\r\n") != NULL);                   // CRLF
     char nul[sizeof(good)];
     memcpy(nul, good, sizeof(good));
