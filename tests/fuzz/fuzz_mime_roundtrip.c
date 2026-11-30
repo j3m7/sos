@@ -184,7 +184,7 @@ static void check_name(const uint8_t *t, size_t n, size_t col) {
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-    size_t col = fuzz_byte(&data, &size) % 40;
+    size_t col = fuzz_byte(&data, &size) % (MIME_2047_COL_MAX + 1);   // the encoders refuse more
     piece_seed = fuzz_byte(&data, &size);
     size_t n = size > TEXT_MAX ? TEXT_MAX : size;
     check_b64(data, n);
