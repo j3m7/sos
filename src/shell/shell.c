@@ -4,6 +4,7 @@
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "shell/login.h"
+#include "shell/pin_cmd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -438,6 +439,7 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_HTTP
         shell_printf(sh, "tls roots add <host>  find, check and trust a server's root\n");
 #endif
+        shell_printf(sh, "pin [<n> [in [up|down|none] | out 0|1 | toggle | watch]]  read and set GPIO pins\n");
         shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
         shell_printf(sh, "sd format [exfat|fat32] [plain]\n");
@@ -2242,6 +2244,7 @@ static const shell_cmd_t commands[] = {
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
 #endif
     {"passwd", run_passwd, NULL, NULL, SHELL_ADMIN},
+    {"pin", pin_command, NULL, NULL, SHELL_ADMIN},
     {"setup", run_setup, NULL, NULL, SHELL_ADMIN},
     {"logout", run_logout, NULL, NULL, 0},
     {"exit", run_logout, NULL, NULL, 0},
