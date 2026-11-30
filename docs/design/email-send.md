@@ -1,6 +1,6 @@
 # Email phase 4: sending mail (SMTP, drafts, compose, reply) (design note)
 
-Status: proposed, for review. Part of #374. Builds on [email.md](email.md) (the study: §3.2
+Status: design passed review; the user decided D-4-1 to D-4-4 on 2026-11-30 (§10). Part of #374. Builds on [email.md](email.md) (the study: §3.2
 SMTP, §3.3 MIME writing, §6 security, §8 decisions D1-D5) and
 [email-sync.md](email-sync.md) (accounts, the IMAP session, Maildir on the card). Phase 3
 (MIME decoding, FS Layout, [email-mime.md](email-mime.md) in #454) runs in parallel; §8 says
@@ -310,24 +310,17 @@ Each is a PR with Reviewer's review and a dev-1 run, as usual.
   - `mail reply [-a]` with quoting through phase 3's decoder, and `\Answered`.
   - Waits for phase 3's text reader.
 
-## 10. Decisions for the user
+## 10. Decisions (the user's, 2026-11-30)
 
-- **D-4-1 SMTP server in the account (§6).** The account format moves to v=2, with `smtp` and
-  `smtp_port` (and `from`) bound into the sealed password, and accounts are added again. *Recommended:* yes.
-  The alternative, deriving `smtp.` from `imap.` with no field, breaks for providers whose
-  hosts don't follow that pattern, and an unbound field would let the file redirect the
-  password.
-- **D-4-2 The board test sends real mail.** 4b's run must send something. *Proposed:*
-  - mail-test.py sends one message from the test account to the test account's own address,
-    with a run id in the Subject and Message-ID;
-  - the host checks it arrived;
-  - the host then removes exactly that message from INBOX and from Sent (by Message-ID,
-    re-checked before each STORE, as the sos-test cleanup does).
-  This touches INBOX, which the current rules forbid, so it needs the user's approval as a
-  narrow exception: only messages whose Message-ID carries the run id. The alternative is a
-  second address the user owns as the recipient.
-- **D-4-3 `sent=` default (§5.3).** *Recommended:* `server` for Gmail (it already copies), and
-  `append` for everyone else. The user may prefer `append` everywhere and accept a duplicate on
-  Gmail, or the reverse.
-- **D-4-4 Limits (§3).** 20 recipients, a 256 KB body, 200-byte subjects. *Recommended* as
-  stated; these are easy to raise later.
+- **D-4-1 SMTP server in the account: yes.** The account format moves to v=2 with `smtp`,
+  `smtp_port` and `from` bound into the sealed password (§6). Accounts are added again.
+- **D-4-2 The board test sends real mail: approved, as a narrow exception.** mail-test.py may
+  send one message from the test account to its own address. It deletes exactly that message
+  from INBOX and from Sent, matched by the run id's Message-ID and re-checked before each
+  STORE. Nothing else in INBOX is ever touched. The other sos-test rules stand, and the sos-test
+  folder stays until #374 is done.
+- **D-4-3 The Sent copy is an account setting, on for Gmail.** In the user's words: "Make it an
+  account setting, turn it on for gmail." `sent=` stays per account (§5.3, §6). For Gmail the
+  server's own copy is used (`sent=server`, no `APPEND`); elsewhere the board appends
+  (`sent=append`).
+- **D-4-4 Limits: accepted.** 20 recipients, a 256 KB body, a 200-byte subject (§3).
