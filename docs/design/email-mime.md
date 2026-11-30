@@ -9,7 +9,7 @@ parts are listed with their IMAP part numbers, names (RFC 2231 and 2047 decoded)
 sizes. `mail save` writes one part, decoded, to a file under `/var/mail/_saved/<account>/`
 through the staging scheme (files/stage.h). Nothing is rendered, opened or run.
 
-Status (2026-11-30): **implemented**, #374 item 3 (phase 3 of docs/design/email.md §7), all
+Status (2026-11-30): **implemented** (#374 closed), #374 item 3 (phase 3 of docs/design/email.md §7), all
 three phases merged and board-tested on dev-1:
 - 3a, decoders, walker, fuzz targets, fixtures: #459 (cd104ad);
 - 3b, `mail read` decoded, `mail read -r`, `mail list` decoded names: #467 (e9dbcbc). The
