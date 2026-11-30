@@ -153,6 +153,21 @@ add_executable(test_mail_header test_mail_header.c ${SOS_ROOT}/src/mail/header.c
     ${SOS_ROOT}/src/time/timeconv.c)
 target_include_directories(test_mail_header PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_header COMMAND test_mail_header)
+# src/mail/mime_*.c: MIME decoding for reading stored mail (docs/design/email-mime.md, #374).
+add_executable(test_mime_codec test_mime_codec.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c)
+target_include_directories(test_mime_codec PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mime_codec COMMAND test_mime_codec)
+add_executable(test_mime_html test_mime_html.c ${SOS_ROOT}/src/mail/mime_html.c)
+target_include_directories(test_mime_html PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mime_html COMMAND test_mime_html)
+add_executable(test_mime_hdr test_mime_hdr.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
+    ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_mime_hdr PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mime_hdr COMMAND test_mime_hdr)
+add_executable(test_mime_parse test_mime_parse.c ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+    ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_mime_parse PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mime_parse COMMAND test_mime_parse)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -982,6 +997,14 @@ if (TARGET fatfs_host)
     sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
 endif()
 sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)
+sos_fuzz(mime_qp ${SOS_ROOT}/src/mail/mime_qp.c)
+sos_fuzz(mime_b64 ${SOS_ROOT}/src/mail/mime_b64.c)
+sos_fuzz(mime_cs ${SOS_ROOT}/src/mail/mime_cs.c)
+sos_fuzz(mime_html ${SOS_ROOT}/src/mail/mime_html.c)
+sos_fuzz(mime_hdr ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+    ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(mime_parse ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
+    ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
