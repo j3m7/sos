@@ -346,7 +346,7 @@ def reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user):
     run.check("mail list shows the run's message", n is not None)
     if n is None:
         return None
-    out = cmd(ch, run, f"mail reply {ACCOUNT} {n} | cat")
+    out = cmd(ch, run, f"mail reply {ACCOUNT} {n} | grep zzz")
     run.check("mail reply refuses a line", "not in a line" in out)
     # The editor opens on the draft: Ctrl-Q (nothing changed) back to the prompt.
     line = f"mail reply {ACCOUNT} {n}"
@@ -841,8 +841,12 @@ def main():
         return 2
 
     pw = cfg["MAIL_TEST_APP_PASSWORD"]
-    pieces = {s[i:i + 4] for s in (pw, pw.replace(" ", "")) for i in range(max(0, len(s) - 3))
-              if s[i:i + 4].strip() == s[i:i + 4]}
+    # Pieces a leak check looks for: every 4 characters without a space, and 6 across a space
+    # (4 across one matched plain English in sshd's "client isn't reading" notice: the #470 run).
+    def runs(n):
+        return {t[i:i + n] for t in (pw, pw.replace(" ", "")) for i in range(max(0, len(t) - n + 1))
+                if t[i:i + n].strip() == t[i:i + n] and (n == 6) == (" " in t[i:i + n])}
+    pieces = runs(4) | runs(6)
     run = Run([pw, pw.replace(" ", ""), console_pw], pieces)
 
     ch = None
