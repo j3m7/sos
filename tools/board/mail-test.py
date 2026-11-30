@@ -406,7 +406,9 @@ def send_steps(ch, run, a, cfg):
         run.check("the .eml is removed after the send" + (" and the copy" if a.append else ""),
                   msgid[1:33] not in out)
     finally:
-        # The card: anything the run left (a draft not sent, a "maybe" mark, the .eml).
+        # The card: anything the run left (a draft not sent, a "maybe" mark, the .eml). Only
+        # AFTER the checks above: a cleanup that removes what the firmware should have removed
+        # hides the bug (the #463 run never saw the .eml left behind, found by #466).
         try:
             cmd(ch, run, f"rm {DRAFTS}/{draft}")
             cmd(ch, run, f"rm {DRAFTS}/{draft}.maybe")
