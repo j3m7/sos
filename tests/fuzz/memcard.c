@@ -447,6 +447,7 @@ uint64_t time_us_64(void) { return 0; }
 #endif
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
+uint32_t sdcard_generation(void) { return 1; }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 int shell_write_space(shell_t *sh) { (void)sh; return 1024; }

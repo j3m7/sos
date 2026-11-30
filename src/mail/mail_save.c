@@ -15,6 +15,7 @@
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "ff.h"
+#include "files/files.h"
 #include "files/path.h"
 #include "files/stage.h"
 #include "mail/mail_cmd.h"
@@ -32,6 +33,7 @@ typedef struct {
     char target[PATH_MAX_];
     char want[MIME_PART_NUM_MAX];
     bool force;
+    files_card_t card;                  // the card the message was opened on (#446)
     bool found;
     bool staged;
     FIL in;
@@ -137,6 +139,8 @@ static bool choose_target(save_t *s) {
 // The part found: check it can be saved, choose the name, open the stage.
 static bool start_copy(save_t *s) {
     mime_parse_end((mime_parse_t *)s->walker);
+    if (files_card_changed(s->card))    // paths opened from here on: the card must be the same
+        return fail(s, FILES_CARD_CHANGED);
     if (!s->found) {
         char why[96];
         snprintf(why, sizeof(why), "the message has no part %s (mail read lists them)", s->want);
@@ -214,6 +218,8 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         mime_b64_end(&s->b64, to_stage, s);
     if (s->werr)
         return fail(s, "can't write on the card (is it full?)");
+    if (files_card_changed(s->card))    // (stage_commit checks too; this says why)
+        return fail(s, FILES_CARD_CHANGED);
     if (stage_commit(&s->st) != FR_OK)
         return fail(s, "can't write on the card");
     s->staged = false;
@@ -242,6 +248,7 @@ bool mail_save_start(shell_t *sh, const char *msg_path, const char *part, bool f
     if (f_open(&s->in, msg_path, FA_READ) != FR_OK)
         return fail(s, "the message isn't on the card (mail sync it again?)");
     s->in_open = true;
+    s->card = files_card();
     mime_parse_init((mime_parse_t *)s->walker, on_part, s);
     shell_run_job(sh, save_step, s);
     return true;

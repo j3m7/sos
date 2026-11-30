@@ -162,7 +162,8 @@ static bool tee_append, tee_refuse, tee_open_now;
 static int tee_full_at;                     // the write that would pass this size fails (0: never)
 static int tee_dummy;
 
-bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size) {
+bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *card) {
+    *card = 1;
     if (tee_refuse || !path_resolve(s->cwd, name, path, size)) {
         shell_printf(s, "tee: %s: not allowed to change this path\n", name);
         return false;
@@ -170,8 +171,9 @@ bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size) {
     return true;
 }
 
-pipe_file_t *pipe_file_open(const char *path, bool append, const char **why) {
+pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const char **why) {
     (void)why;
+    CHECK_EQ(card, 1);
     snprintf(tee_path, sizeof(tee_path), "%s", path);
     tee_append = append;
     tee_open_now = true;

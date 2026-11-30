@@ -28,6 +28,7 @@ static FIL *open_files[SFTP_MAX_OPEN];
 // read-only handle never reaches the sync (its f_write() fails), so setting it costs nothing but
 // spares open() a branch. A parallel array keeps the heap blocks FatFs-sized.
 static uint64_t synced_at[SFTP_MAX_OPEN];
+static files_hold_t holds[SFTP_MAX_OPEN];     // files_hold()'s, per handle
 
 // wolfSSH passes FA_* bits built from the SFTP open flags: READ/WRITE, CREAT = FA_CREATE_NEW |
 // FA_OPEN_ALWAYS, TRUNC = FA_CREATE_ALWAYS, APPEND = FA_OPEN_APPEND. Turn them into one FatFs
@@ -61,7 +62,7 @@ int sftp_fs_open(const char *path, int flags) {
         }
         open_files[fd] = f;
         synced_at[fd] = time_us_64();
-        files_hold();
+        holds[fd] = files_hold();
         return fd;
     }
     return -1;                      // too many open files
@@ -139,6 +140,6 @@ int sftp_fs_close(int fd) {
     FRESULT fr = f_close(f);
     heap_release(HEAP_NET, f);
     open_files[fd] = NULL;
-    files_release();
+    files_release(holds[fd]);
     return fr == FR_OK ? 0 : -1;
 }

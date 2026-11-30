@@ -13,6 +13,7 @@
 
 #include "core/heaptag.h"
 #include "ff.h"
+#include "files/files.h"
 #include "files/stage.h"
 #include "fsck_disk.h"
 #include "mail/mail_cmd.h"
@@ -60,11 +61,23 @@ void shell_job_failed(shell_t *sh) {
     failed_calls++;
 }
 
+// The card (files.c's, #446): a generation the test can bump, as a pull and put back would.
+static uint32_t card_gen = 1;
+static int change_card_at;              // bump the generation at this step (0: never)
+files_card_t files_card(void) {
+    return card_gen;
+}
+bool files_card_changed(files_card_t card) {
+    return card != card_gen;
+}
+
 static int steps, cancel_at;
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
     while (true) {
         steps++;
+        if (change_card_at && steps == change_card_at)
+            card_gen++;
         bool cancel = cancel_at && steps == cancel_at;
         if (!step(sh, arg, cancel) || cancel)
             return;
@@ -381,6 +394,22 @@ TEST(opaque_and_unknown_encoding) {
     clear_dir("/var/mail/_saved/a");
 }
 
+// A card pulled and put back during a save: it stops with the reason, nothing written.
+TEST(card_changed) {
+    size_t len;
+    char *m = big_message(200 * 1024, &len);
+    int open_at = (int)((len + MAIL_SAVE_STEP_BYTES - 1) / MAIL_SAVE_STEP_BYTES) + 1;
+    const int at[] = {2, open_at, open_at + 3};      // finding, opening, copying
+    for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+        change_card_at = at[i];
+        CHECK(!save(m, "1", false));
+        change_card_at = 0;
+        CHECK(strstr(said, "the card changed") != NULL);
+        CHECK_EQ(count_dir("/var/mail/_saved/a"), 0u);
+    }
+    free(m);
+}
+
 TEST_MAIN(
     RUN(numbered_names);
     RUN(base64_attachment);
@@ -391,5 +420,6 @@ TEST_MAIN(
     RUN(refusals);
     RUN(ctrl_c_leaves_nothing);
     RUN(card_full);
+    RUN(card_changed);
     RUN(opaque_and_unknown_encoding);
 )

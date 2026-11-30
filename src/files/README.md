@@ -130,7 +130,18 @@ its own working directory (`shell_t.cwd`).
   (see `shell/`). Ctrl-C stops them, and a stopped `cp` removes its partial copy.
 - **Open files:** `files_hold()`/`files_release()` count the holders of open files: running
   jobs and SFTP transfers. While a file is held it can't be removed or renamed, and the card
-  can't be formatted or unmounted.
+  can't be formatted or unmounted. A hold is the card it was taken on (`files_card()`, i.e.
+  `sdcard_generation()`): one from a card since pulled and mounted again no longer counts, so a
+  forgotten holder (an idle SFTP handle, the pager) doesn't keep `sd format`, `sd check` or
+  `sd unmount` refusing, and its late release doesn't release a newer holder (#446).
+- **A card that changes under a job (#446):** after a pull and a remount, a path names a file on
+  the card mounted then. Work that carries a path from one pass to the next asks
+  `files_card_changed(hold)` first and stops with "the card changed", touching nothing: the
+  `.part` deletes of `cp`, `tar x`, `tar c`, `gunzip`/`gzip` and `fetch` (and gzip's input
+  delete), `tar c`'s directories opened again by path, tee's and `>`'s late open (the card is
+  taken at the line's parse, `pipe_file_check()`), `stage.c`'s close, commit and abort, and
+  `man install`. The editor refuses the first save onto another card and saves on a second Ctrl-S.
+  Lua's writes: below and `src/lua/README.md`. Work done within one call needs no check.
 - **`files_write_allowed(sh, path)`:** every change to the card passes this one check: the
   file commands, SFTP (`ssh/sftp_fs.c`) and Lua's `sos.write` etc. Everything is allowed except
   changes under `/sys` (system data: the log files, the manual pages, the time zone bundle) and

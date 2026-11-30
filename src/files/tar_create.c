@@ -104,6 +104,7 @@ typedef struct {
     char line[LINE_MAX];
     uint8_t buf[BUF];
     uint8_t zbuf[BUF];
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } tarc_t;
 
 static const uint8_t zero_block[TAR_BLOCK];
@@ -417,7 +418,7 @@ static bool job_end(shell_t *sh, tarc_t *j) {
     if (j->gz)
         gzw_end(&j->gzw);
     bigjob_end(sh);
-    files_release();
+    files_release(j->hold);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
     return false;
@@ -430,7 +431,8 @@ static bool stopped(shell_t *sh, tarc_t *j, const char *why) {
         shell_eprintf(sh, "stopped: %s; the archive is incomplete\n", why);
     } else {
         f_close(&j->out);
-        f_unlink(j->part);
+        if (!files_card_changed(j->hold))   // else the name is on another card now (#446)
+            f_unlink(j->part);
         shell_eprintf(sh, "stopped: %s; %s not made\n", why, j->arg);
     }
     shell_job_failed(sh);
@@ -519,6 +521,10 @@ static bool create_step(shell_t *sh, void *arg, bool cancel) {
     tarc_t *j = arg;
     if (cancel)
         return stopped(sh, j, "Ctrl-C");
+    // A card pulled and put back since the start: the directories it would open again by path,
+    // and the .part, are another card's (#446).
+    if (files_card_changed(j->hold))
+        return stopped(sh, j, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();
     do {                                    // at least one piece of work a step
         if (j->to_out && !send_queue(sh, j))
@@ -655,6 +661,6 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     strcpy(j->part, part);
     strcpy(j->target, target);
     j->synced_at = time_us_64();
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, create_step, j);
 }

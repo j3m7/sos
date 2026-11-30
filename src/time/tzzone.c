@@ -180,12 +180,13 @@ typedef struct {
     char prefix[TZBUNDLE_NAME_MAX + 1];
     char line[TZBUNDLE_READ_MAX];
     unsigned shown;
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } list_job_t;
 
 static bool list_end(list_job_t *j) {
     f_close(&j->f);
+    files_release(j->hold);
     heap_release(HEAP_FILES, j);
-    files_release();
     return false;
 }
 
@@ -240,7 +241,7 @@ static void list(shell_t *sh, const char *prefix) {
         f_close(&j->f);
     } else {
         shell_printf(sh, "zones in tzdata %s ('time zone <name>' sets one):\n", version);
-        files_hold();
+        j->hold = files_hold();
         shell_run_job(sh, list_step, j);
         return;
     }
@@ -385,14 +386,15 @@ typedef struct {
     bool f_open;
     size_t got;
     char buf[1024];
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } install_job_t;
 
 static bool install_end(install_job_t *j) {
     if (j->f_open)
         stage_abort(&j->st);                // cut short: the bundle before it stays
     http_close(j->req);
+    files_release(j->hold);
     heap_release(HEAP_FILES, j);
-    files_release();
     return false;
 }
 
@@ -483,7 +485,7 @@ static void install(shell_t *sh) {
         heap_release(HEAP_FILES, j);
         return;
     }
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, install_step, j);
 }
 #else

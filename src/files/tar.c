@@ -98,6 +98,7 @@ typedef struct {
     char line[LINE_MAX];
     uint8_t in_buf[BUF];
     uint8_t gz_buf[BUF];
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } tarjob_t;
 
 // --- output ------------------------------------------------------------------------------------
@@ -457,7 +458,7 @@ static bool job_end(shell_t *sh, tarjob_t *j) {
     if (!j->from_pipe)
         f_close(&j->in);
     bigjob_end(sh);
-    files_release();
+    files_release(j->hold);
     heap_release(HEAP_FILES, j->seen);
     heap_release(HEAP_FILES, j);
     return false;
@@ -467,7 +468,8 @@ static bool job_end(shell_t *sh, tarjob_t *j) {
 static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
     if (j->out_open) {
         f_close(&j->out);
-        f_unlink(j->part);
+        if (!files_card_changed(j->hold))   // else the name is on another card now (#446)
+            f_unlink(j->part);
         j->out_open = false;
     }
     if (!j->list)
@@ -617,6 +619,10 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
     tarjob_t *j = arg;
     if (cancel)
         return finish(sh, j, "Ctrl-C");
+    // A card pulled and put back since the start: its paths are another card's (#446). A listing
+    // of a pipe never touches the card.
+    if (!(j->list && j->from_pipe) && files_card_changed(j->hold))
+        return finish(sh, j, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();
     do {                                    // at least one piece of work a step
         if (j->line_len && !flush_line(sh, j))
@@ -754,7 +760,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         j->arg = "-";
         strcpy(j->target, target);
         tar_init(&j->tar);
-        files_hold();
+        j->hold = files_hold();
         shell_run_job(sh, tar_step, j);
         return;
     }
@@ -796,7 +802,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     strcpy(j->arc, arc);
     strcpy(j->target, target);
     tar_init(&j->tar);
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, tar_step, j);
 }
 

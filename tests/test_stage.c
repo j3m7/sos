@@ -15,12 +15,23 @@
 
 #include "ff.h"
 #include "files/fsck.h"
+#include "files/sdcard.h"
 #include "files/stage.h"
 #include "fsck_disk.h"
 
 #include "test.h"
 
 #define TARGET "/sys/man/ls.txt"
+
+// The mounted card (files/sdcard.h; tests/stub_sdcard_gen.c's weak ones overridden): a test bumps
+// card_gen to act out a card pulled and one put back (#446).
+static uint32_t card_gen = 1;
+bool sdcard_mounted(void) {
+    return true;
+}
+uint32_t sdcard_generation(void) {
+    return card_gen;
+}
 #define OLD_SIZE 3000u                  // a few clusters at 1 KB (FAT32 here) or more
 #define NEW_SIZE 5000u
 
@@ -251,6 +262,38 @@ TEST(abort_leaves_the_target) {
     fsck_disk_free(d);
 }
 
+// A stage opened, then the card pulled and a copy of it put back (#446): neither the commit, the
+// close nor the abort touches a name on the card in now; the old card's staged file is the
+// sweep's when it comes back.
+TEST(a_card_change_leaves_the_staged_names_alone) {
+    for (int how = 0; how < 3; how++) {     // commit; close; closed before, commit after
+        fsck_disk_t *d = base_disk(FM_FAT32, true);
+        CHECK(fsck_disk_mount(d));
+        stage_t st;
+        CHECK(stage_open(&st, TARGET) == FR_OK);
+        UINT w;
+        uint8_t b = 7;
+        CHECK(f_write(&st.f, &b, 1, &w) == FR_OK);
+        CHECK(f_sync(&st.f) == FR_OK);
+        if (how == 2)
+            CHECK_EQ(stage_close(&st), FR_OK);  // complete before the pull, as tz install does
+        fsck_disk_unmount();                // pulled ...
+        fsck_disk_t *other = fsck_disk_copy(d);
+        CHECK(fsck_disk_mount(other));      // ... and a card with the same names put back
+        card_gen++;
+        if (how == 1)
+            CHECK_EQ(stage_close(&st), FR_INVALID_OBJECT);
+        else
+            CHECK_EQ(stage_commit(&st), FR_INVALID_OBJECT);
+        stage_abort(&st);
+        CHECK_EQ(which(TARGET), 1);         // the target untouched
+        CHECK_EQ(entries("/sys/tmp"), 1);   // and the staged .new not deleted
+        fsck_disk_unmount();
+        fsck_disk_free(other);
+        fsck_disk_free(d);
+    }
+}
+
 TEST(tree_mapping) {
     CHECK(!strcmp(stage_dir_for("/sys/man/ls.txt"), "/sys/tmp"));
     CHECK(!strcmp(stage_dir_for("/sys/tz/zones.bundle"), "/sys/tmp"));
@@ -368,6 +411,7 @@ TEST_MAIN(
     RUN(tree_mapping);
     RUN(layout_made_on_a_new_card);
     RUN(abort_leaves_the_target);
+    RUN(a_card_change_leaves_the_staged_names_alone);
     RUN(cut_while_staging_leaves_the_old_file);
     RUN(sweep_checks_the_record);
     RUN(sweep_removes_strays);

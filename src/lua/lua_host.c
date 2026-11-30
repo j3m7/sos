@@ -147,13 +147,25 @@ static void serve_read(void) {
     lua_req.result = n;
 }
 
+// The card a write's first chunk landed on (lua_bridge.h, LR_WRITE_*). Not a Lua permission
+// (#415): the host's file service keeping one write on one card (#446).
+static files_card_t write_card;
+
 static void serve_write(void) {
     char path[LUA_PATH_MAX];
     FIL f;
     UINT n = 0;
     if (!req_path(path) || !req_may_write(path))
         return;
-    BYTE mode = FA_WRITE | (lua_req.offset ? FA_OPEN_APPEND : FA_CREATE_ALWAYS);
+    if (lua_req.offset == LR_WRITE_MORE) {
+        if (files_card_changed(write_card)) {
+            req_error(FILES_CARD_CHANGED);
+            return;
+        }
+    } else {
+        write_card = files_card();
+    }
+    BYTE mode = FA_WRITE | (lua_req.offset != LR_WRITE_FIRST ? FA_OPEN_APPEND : FA_CREATE_ALWAYS);
     FRESULT fr = f_open(&f, path, mode);
     if (fr == FR_OK) {
         fr = f_write(&f, lua_req.data, lua_req.len, &n);
@@ -236,8 +248,13 @@ static void serve_rename(void) {
         req_error("source and destination are the same");
         return;
     }
+    // A download's .part put in place: only on the card its pieces went to (#446).
+    if ((lua_req.offset & LR_RENAME_FINISH) && files_card_changed(write_card)) {
+        req_error(FILES_CARD_CHANGED);
+        return;
+    }
     FILINFO fi;
-    if (lua_req.offset && f_stat(to, &fi) == FR_OK) {
+    if ((lua_req.offset & LR_RENAME_REPLACE) && f_stat(to, &fi) == FR_OK) {
         if (fi.fattrib & AM_DIR) {
             req_error("a directory is in the way");
             return;
@@ -618,7 +635,12 @@ static void serve(bool main_loop) {
         case LR_READ:   serve_read(); break;
         case LR_WRITE:  serve_write(); break;
         case LR_LIST:   serve_list(); break;
-        case LR_REMOVE: serve_change(do_unlink); break;
+        case LR_REMOVE:
+            if (lua_req.offset == LR_REMOVE_CLEANUP && files_card_changed(write_card))
+                req_error(FILES_CARD_CHANGED);  // the name is another card's now (#446)
+            else
+                serve_change(do_unlink);
+            break;
         case LR_MKDIR:  serve_change(do_mkdir); break;
         case LR_RENAME: serve_rename(); break;
         case LR_STAT:   serve_stat(); break;

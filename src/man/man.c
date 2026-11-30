@@ -121,6 +121,7 @@ typedef struct {
     char topic[MAN_TOPIC_MAX + 1];          // the page being written
     unsigned pages, skipped;
     bool failed;
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } install_job_t;
 
 #if SOS_HAVE_HTTP
@@ -289,15 +290,25 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
         if (j->src_open && f_unlink(j->src_path) == FR_OK)
             shell_eprintf(sh, "removed %s\n", j->src_path);
     }
-    files_release();
+    files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
 }
 
 // --from: the bundle from the card, a buffer at a time.
+// A card pulled and put back since the start (#446): the pages and the bundle are names on
+// another card. Stopped, with nothing more written or removed.
+static bool card_changed(shell_t *sh, install_job_t *j) {
+    if (!files_card_changed(j->hold))
+        return false;
+    shell_eprintf(sh, "man install: stopped: " FILES_CARD_CHANGED "\n");
+    shell_job_failed(sh);
+    return true;
+}
+
 static bool install_file_step(shell_t *sh, void *arg, bool cancel) {
     install_job_t *j = arg;
-    if (cancel)
+    if (cancel || card_changed(sh, j))
         return install_end(sh, j, false);
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < MAN_STEP_US) {
@@ -348,14 +359,14 @@ static void install_from(shell_t *sh, const char *arg) {
     j->src_open = true;
     j->at_line_start = true;
     shell_eprintf(sh, "installing from %s\n", j->src_path);
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, install_file_step, j);
 }
 
 #if SOS_HAVE_HTTP
 static bool install_step(shell_t *sh, void *arg, bool cancel) {
     install_job_t *j = arg;
-    if (cancel)
+    if (cancel || card_changed(sh, j))
         return install_end(sh, j, false);
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < MAN_STEP_US) {
@@ -380,7 +391,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
                 j->from_commit = false;
                 snprintf(j->url, sizeof(j->url), MAN_URL_FMT, j->ref);
                 if (!install_start(sh, j)) {
-                    files_release();
+                    files_release(j->hold);
                     heap_release(HEAP_FILES, j);
                     return false;
                 }
@@ -426,7 +437,7 @@ static void install(shell_t *sh) {
         heap_release(HEAP_FILES, j);
         return;
     }
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, install_step, j);
 }
 
@@ -474,6 +485,7 @@ typedef struct {
     char head[MAN_HEAD_BYTES + 1];
     char desc[MAN_DESC_MAX * 2 + 8];        // filtered: a replaced byte may grow to '.'
     FIL f;
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } list_job_t;
 
 static int by_name(const void *a, const void *b) {
@@ -513,8 +525,8 @@ static bool list_done(shell_t *sh, list_job_t *j) {
     (void)sh;
     if (j->dir_open)
         f_closedir(&j->dir);
+    files_release(j->hold);
     heap_release(HEAP_FILES, j);
-    files_release();
     return false;
 }
 
@@ -597,7 +609,7 @@ static void list_pages(shell_t *sh) {
         return;
     }
     j->dir_open = true;
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, list_step, j);
 }
 
