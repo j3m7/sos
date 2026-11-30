@@ -179,8 +179,13 @@ The render gives it up before the pager opens: the pager reads the view file, no
   - leading dots and spaces dropped (no `.`, `..` or hidden name), trailing dots and spaces
     dropped (FAT would);
   - cut to 100 bytes on a UTF-8 boundary, keeping the extension;
-  - the result checked with `path_name_check()` (files/path.h), and the full destination with
-    `path_resolve()` to sit directly in `/var/mail/_saved/<account>/`.
+  - the result checked with `path_name_check()` (files/path.h) again, for every candidate name
+    `mail save` tries. It is one component joined to a constant directory and an account name
+    (`[a-z0-9-]`), so the destination sits directly in `/var/mail/_saved/<account>/` by
+    construction (at most 137 bytes, under the stage's 256).
+  - A part that holds other parts is refused (save those one by one), and so is one past the
+    walker's limits (`opaque`); a part in an unknown transfer encoding is saved as sent, and
+    `mail save` says so.
   - A name that fails, or none, becomes `part-<part>.<ext>` (`<ext>` from a small type table,
     else `bin`); a `message/rfc822` part's name gets `.eml` the same way.
   - Host-tested and fuzzed with hostile names (`../../sys/x`, `C:\a\b`, `.ssh`, controls,

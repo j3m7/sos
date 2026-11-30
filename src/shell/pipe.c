@@ -408,16 +408,20 @@ static const pipe_filter_t wc_filter = {"wc", wc_open, wc_write, wc_end, stage_f
 // --- tee [-a] <path> ------------------------------------------------------------------------
 
 // The card side, unless files.c (or a test) supplies it: no card, nothing opens.
-__attribute__((weak)) bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size) {
+__attribute__((weak)) bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size,
+                                           uint32_t *card) {
     (void)path;
     (void)size;
+    (void)card;
     shell_printf(sh, "tee: %s: no SD card\n", name);
     return false;
 }
 
-__attribute__((weak)) pipe_file_t *pipe_file_open(const char *path, bool append, const char **why) {
+__attribute__((weak)) pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card,
+                                                  const char **why) {
     (void)path;
     (void)append;
+    (void)card;
     *why = "no SD card";
     return NULL;
 }
@@ -452,6 +456,7 @@ typedef struct {
                                 // the struct's alignment above pipe_stage_t's)
     char path[SHELL_PATH_MAX + 1];  // as typed, for the messages
     char abs[PIPE_FILE_PATH];   // resolved and checked when the line was parsed
+    uint32_t card;              // the card mounted then: the file opens only on it (#446)
 } tee_t;
 
 static void tee_tick(pipe_stage_t *st);
@@ -490,7 +495,7 @@ static const char *tee_put(tee_t *t, const char *buf, size_t len) {
         return NULL;
     if (!t->file) {
         const char *why;
-        t->file = pipe_file_open(t->abs, t->append, &why);
+        t->file = pipe_file_open(t->abs, t->append, t->card, &why);
         if (!t->file)
             return why;
     }
@@ -559,7 +564,7 @@ static pipe_stage_t *tee_new(shell_t *sh, const char *path, bool append, bool qu
     tee_t *t = stage_new(sh, &tee_filter, sizeof(tee_t));
     if (!t)
         return NULL;
-    if (!pipe_file_check(sh, path, t->abs, sizeof(t->abs))) {     // why was printed
+    if (!pipe_file_check(sh, path, t->abs, sizeof(t->abs), &t->card)) {     // why was printed
         stage_free(&t->st);
         return NULL;
     }

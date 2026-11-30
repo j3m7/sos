@@ -35,6 +35,7 @@
 #define CARD_MAIL_STATE     CARD_MAIL "/_state"     // sync state: <this>/<name>/<folder>.state
 #define CARD_MAIL_DRAFTS    CARD_MAIL "/_drafts"    // drafts: <this>/<name>/<draft> (email-send §2)
 #define CARD_MAIL_OUT       CARD_MAIL "/_out"       // sent messages' record: <this>/<name>/<id>.eml
+#define CARD_MAIL_SAVED     CARD_MAIL "/_saved"     // `mail save`: <this>/<name>/<file> (email-mime §7)
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)

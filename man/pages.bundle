@@ -1298,6 +1298,7 @@ SYNOPSIS
     mail sync <name> [<folder>]
     mail list <name> [<folder>]
     mail read [-r] <name> <n> [<folder>]
+    mail save <name> <n> <part> [-f] [<folder>]
     mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>]
     mail delete <name> <n> [<folder>]
     mail move <name> <n> <to-folder> [<folder>]
@@ -1391,6 +1392,18 @@ DESCRIPTION
     Ctrl-C stops it. The decoded text is written to
     /var/tmp/mail-view-<n>.txt, one file for each session. 'mail read -r'
     shows the message as stored, header and body undecoded.
+
+    'mail save <name> <n> <part> [<folder>]' writes one part of message n
+    (an attachment, by the part number 'mail read' lists) to
+    /var/mail/_saved/<name>/, decoded from the way it was sent: the file
+    holds the attachment's own bytes. The file is named after the
+    attachment, made safe: no directories, no characters FAT can't store,
+    no hidden names; a part without a usable name is saved as
+    part-<part>.<ext>. A forwarded message is saved whole, as .eml. When a
+    file of that name exists, the new one is numbered (report-2.pdf, ...);
+    -f replaces it instead. It says where it wrote and the size. Ctrl-C
+    stops it and leaves nothing behind. Any shell may run it; the saved
+    files can be fetched over SFTP.
 
     Changes made here are sent at the next sync. 'mail read' marks the
     message read (not one kept as its header only). 'mail flag' marks it

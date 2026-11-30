@@ -802,7 +802,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     add_executable(test_mail_sync test_mail_sync.c mail_fake_server.c fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
         ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+        ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_sync PRIVATE fatfs_host)
@@ -813,7 +813,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c
         ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+        ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_change PRIVATE fatfs_host)
@@ -823,7 +823,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c fsck_disk.c
         ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
         ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
-        ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_mail_outbox PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_mail_outbox PRIVATE fatfs_host wolfcrypt_host)
@@ -845,7 +845,15 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
     target_link_libraries(test_mime_view PRIVATE fatfs_host)
     add_test(NAME mime_view COMMAND test_mime_view)
-    add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c
+    # src/mail/mail_save.c: `mail save` over FatFs in RAM with the real staging helper.
+    add_executable(test_mail_save test_mail_save.c fsck_disk.c ${SOS_ROOT}/src/mail/mail_save.c
+        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+        ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/stage.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
+    target_include_directories(test_mail_save PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_mail_save PRIVATE fatfs_host)
+    add_test(NAME mail_save COMMAND test_mail_save)
+    add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)
@@ -1033,7 +1041,7 @@ if (TARGET fatfs_host)
         ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
         ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
         ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+        ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
     sos_fuzz_use(mail_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
     # src/mail/change.c and sync.c's push (phase 2d): local changes cut at every card step,
@@ -1042,7 +1050,7 @@ if (TARGET fatfs_host)
         ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c ${SOS_ROOT}/src/mail/change.c
         ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c
         ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
-        ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
         ${SOS_ROOT}/src/core/heaptag.c)
     sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
