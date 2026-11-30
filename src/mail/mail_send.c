@@ -35,12 +35,16 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "mail/account.h"
+#include "mail/change.h"
 #include "mail/draft.h"
 #include "mail/mail_cmd.h"
 #include "mail/mailkey.h"
+#include "mail/imap.h"
 #include "mail/outbox.h"
+#include "mail/reply.h"
 #include "mail/smtp.h"
 #include "mail/store.h"
+#include "mail/sync.h"
 #include "shell/termtext.h"
 #include "time/timesync.h"
 #include "tls/tls.h"
@@ -133,6 +137,12 @@ static bool load_account(shell_t *sh, const char *cmd, const char *name, mail_ac
     return true;
 }
 
+// <draft>.re: the reply mark beside a draft (mail/reply.h).
+static bool mark_of(const char *draft_path, char *out, size_t cap) {
+    int k = snprintf(out, cap, "%s.re", draft_path);
+    return k > 0 && (size_t)k < cap;
+}
+
 // --- mail compose --------------------------------------------------------------------------------
 
 static const char draft_template[] = "To: \nCc: \nBcc: \nSubject: \n\n";
@@ -176,6 +186,9 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
         return;
     }
     if (f_stat(path, &fi) != FR_OK) {
+        char mark[OUTBOX_PATH_MAX + 4];
+        if (mark_of(path, mark, sizeof(mark)))
+            f_unlink(mark);                 // a removed draft's: not this one's
         static stage_t st;
         FRESULT fr = make_dirs(dir);
         if (fr == FR_OK)
@@ -532,6 +545,44 @@ static const char *from_domain(const char *from) {
     return at + 1;
 }
 
+// After a sent reply: \Answered on the message its mark names, if the mark is this draft's (its
+// Message-ID the draft's In-Reply-To) and the folder wasn't reset since (its UIDVALIDITY), pushed
+// at the next sync like any flag change. The mark goes either way: its draft has. Nothing said
+// without a mark; a line when it can't be applied (the message is sent all the same).
+static void answered(shell_t *sh, const pending_t *p) {
+    char mark[OUTBOX_PATH_MAX + 4];
+    FIL f;
+    if (!mark_of(p->draft_path, mark, sizeof(mark)) || f_open(&f, mark, FA_READ) != FR_OK)
+        return;
+    static char text[MAIL_REPLY_MARK_MAX + 1];
+    static mail_reply_mark_t m;
+    UINT got = 0;
+    FRESULT fr = f_read(&f, text, sizeof(text), &got);
+    f_close(&f);
+    const char *why = NULL;
+    static char maildir[MAIL_SYNC_PATH_MAX], state[MAIL_SYNC_PATH_MAX];
+    if (fr != FR_OK || got > MAIL_REPLY_MARK_MAX || !mail_reply_mark_parse(text, got, &m)) {
+        why = "the draft's reply mark isn't valid";
+    } else if (strcmp(m.message_id, p->env.in_reply_to) != 0) {
+        why = "the draft's In-Reply-To isn't the message it was made for";
+    } else {
+        int a = snprintf(maildir, sizeof(maildir), "%s/%s%s%s", MAIL_DIR, p->a.name,
+                         m.folder[0] ? "/" : "", m.folder);
+        int b = snprintf(state, sizeof(state), "%s/%s/%s.state", MAIL_STATE_DIR, p->a.name,
+                         m.folder[0] ? m.folder : "INBOX");
+        if (a <= 0 || (size_t)a >= sizeof(maildir) || b <= 0 || (size_t)b >= sizeof(state)) {
+            why = "the path is too long";
+        } else {
+            mail_change_t c = {.maildir = maildir, .state_file = state,
+                               .uidvalidity = m.uidvalidity};
+            why = mail_change_flag(&c, m.uid, IMAP_FLAG_ANSWERED, true);
+        }
+    }
+    f_unlink(mark);
+    if (why)
+        shell_eprintf(sh, "mail send: the message answered isn't marked so: %s\n", why);
+}
+
 // The outcome, said and settled once.
 static void report(shell_t *sh, send_job_t *j) {
     if (j->settled)
@@ -554,6 +605,8 @@ static void report(shell_t *sh, send_job_t *j) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "mail: %s sent %s to %u recipients", p->a.name,
                 p->env.message_id, p->env.nrcpt);
         j->append_due = keep && same_card(p);   // the copy for Sent, next
+        if (same_card(p))
+            answered(sh, p);
         break;
     case SMTP_NOT_SENT: {
         shell_eprintf(sh, "mail send: not sent: ");

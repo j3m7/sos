@@ -118,6 +118,10 @@ const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag
     mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
     if (!r)
         goto out;
+    if (c->uidvalidity && l->st.uidvalidity != c->uidvalidity) {
+        why = "the folder was reset since";
+        goto out;
+    }
     if (((mail_change_seen_flags(r->flags, r->pending) & flag) != 0) == on)
         goto out;                                           // already so
     // 1: the change, saved before anything is renamed.

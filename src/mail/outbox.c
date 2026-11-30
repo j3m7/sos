@@ -316,6 +316,7 @@ static void finish_message(outbox_build_t *b) {
     }
     e->nrcpt = b->d.nrcpt;
     memcpy(e->subject, b->d.subject, sizeof(e->subject));
+    memcpy(e->in_reply_to, b->d.in_reply_to, sizeof(e->in_reply_to));
     memcpy(e->message_id, b->msg.message_id, sizeof(e->message_id));
     b->phase = P_DONE;
 }

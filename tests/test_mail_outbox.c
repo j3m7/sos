@@ -114,6 +114,7 @@ TEST(a_build) {
     CHECK_EQ(build(NULL), OUTBOX_DONE);
     CHECK(!strcmp(env.eml, OUT "/a0a1a2a3a4a5a6a7a8a9aaabacadaeaf.eml"));
     CHECK(!strcmp(env.message_id, "<a0a1a2a3a4a5a6a7a8a9aaabacadaeaf@example.com>"));
+    CHECK(env.in_reply_to[0] == '\0');                  // not a reply
     CHECK_EQ(env.nrcpt, 3);
     CHECK(!strcmp(env.rcpt[0], "ana@example.com") && env.kind[0] == DRAFT_TO);
     CHECK(!strcmp(env.rcpt[2], "hid@example.net") && env.kind[2] == DRAFT_BCC);
@@ -243,6 +244,17 @@ static smtp_state_t send_built(void) {
     return s.st;
 }
 
+// A reply's In-Reply-To reaches the envelope: mail send matches the reply mark against it.
+TEST(a_reply_keeps_in_reply_to) {
+    static const char re[] = "To: ana@example.com\nSubject: Re: Lunch\n"
+                             "In-Reply-To: <orig@example.com>\nReferences: <orig@example.com>\n\n"
+                             "Yes.\n";
+    fresh_card();
+    write_file(DRAFT, re, sizeof(re) - 1);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    CHECK(!strcmp(env.in_reply_to, "<orig@example.com>"));
+}
+
 TEST(sent_and_settled) {
     fresh_card();
     write_file(DRAFT, draft, sizeof(draft) - 1);
@@ -340,6 +352,7 @@ TEST_MAIN(
     RUN(drafts_it_refuses);
     RUN(the_draft_is_held_during_the_build);
     RUN(stopped_mid_build);
+    RUN(a_reply_keeps_in_reply_to);
     RUN(sent_and_settled);
     RUN(an_open_copy_is_reported_left);
     RUN(a_changed_message_isnt_sent);
