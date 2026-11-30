@@ -248,8 +248,13 @@ static void serve_rename(void) {
         req_error("source and destination are the same");
         return;
     }
+    // A download's .part put in place: only on the card its pieces went to (#446).
+    if ((lua_req.offset & LR_RENAME_FINISH) && files_card_changed(write_card)) {
+        req_error(FILES_CARD_CHANGED);
+        return;
+    }
     FILINFO fi;
-    if (lua_req.offset && f_stat(to, &fi) == FR_OK) {
+    if ((lua_req.offset & LR_RENAME_REPLACE) && f_stat(to, &fi) == FR_OK) {
         if (fi.fattrib & AM_DIR) {
             req_error("a directory is in the way");
             return;

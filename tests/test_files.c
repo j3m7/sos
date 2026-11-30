@@ -241,8 +241,9 @@ bool sdcard_mount(shell_t *sh) {
     return true;
 }
 
+static bool card_in = true;         // false: the card dropped (no mount since)
 bool sdcard_mounted(void) {
-    return true;
+    return card_in;
 }
 
 // The mounted card (#446): a test bumps it to act out a card pulled and put back mid-job.
@@ -319,7 +320,11 @@ int shell_write_space(shell_t *sh) {
 }
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
-    while (step(sh, arg, false)) {
+    for (int steps = 1; step(sh, arg, false); steps++) {
+        if (steps >= 100000) {      // a job that never ends: one failure, not a loop forever
+            CHECK(!"the job never ended");
+            return;
+        }
     }
 }
 
@@ -389,6 +394,7 @@ static void setup(void) {
     unlink_fail = false;
     tick = 1000;
     card_gen = 1;
+    card_in = true;
     reads = swap_at_read = 0;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
@@ -742,6 +748,13 @@ TEST(holds_from_an_older_card_no_longer_count) {
     CHECK(!files_busy());
     CHECK(files_card_changed(old));
     CHECK(!files_card_changed(now_hold));
+    // A card that dropped, before any new mount (no card detect): `sd format`, `sd check` and
+    // `sd unmount` look at files_busy() before they mount (Reviewer's review of #453).
+    files_hold_t held = files_hold();
+    CHECK(files_busy());
+    card_in = false;
+    CHECK(!files_busy());
+    CHECK(files_card_changed(held));
 }
 
 TEST(tee_after_the_card_changed_opens_nothing) {

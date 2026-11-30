@@ -472,6 +472,14 @@ static bool sums_step(shell_t *sh, void *arg, bool cancel) {
             shell_eprintf(sh, "%s: stopped\n", j->alg->cmd);
         return job_end(j);
     }
+    // A card pulled and put back since the start (#446): the files still to hash (named on the
+    // command line or in a -c list) would be the new card's. Read-only, but the results would
+    // mix two cards. A hash of a pipe never touches the card.
+    if (!(j->from_pipe && !j->check) && files_card_changed(j->hold)) {
+        shell_eprintf(sh, "%s: stopped: " FILES_CARD_CHANGED "\n", j->alg->cmd);
+        shell_job_failed(sh);
+        return job_end(j);
+    }
     bool more = j->check ? check_step(sh, j) : print_step(sh, j);
     return more ? true : job_end(j);
 }

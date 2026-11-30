@@ -44,12 +44,16 @@ bool files_card_changed(files_card_t card) {
     return !sdcard_mounted() || sdcard_generation() != card;
 }
 
-// Holds taken on an older card stop counting once another mount happened (files.h).
+// Holds taken on an older card stop counting once another mount happened (files.h), and while no
+// card is mounted (a card dropped: their files went with it; `sd format`, `sd check` and `sd
+// unmount` look before they mount, Reviewer's review of #453).
 static void holders_follow_card(void) {
     if (holders_card != sdcard_generation()) {
         holders_card = sdcard_generation();
         holders = 0;
     }
+    if (!sdcard_mounted())
+        holders = 0;
 }
 
 bool files_busy(void) {

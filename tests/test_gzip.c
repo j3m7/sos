@@ -360,6 +360,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         steps++;
         if (!step(sh, arg, false))
             return;
+        if (steps >= 100000) {      // a job that never ends: one failure, not one a step
+            CHECK(!"the job never ended");
+            return;
+        }
     }
 }
 

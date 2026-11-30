@@ -39,7 +39,8 @@ bool files_card_changed(files_card_t card);     // unmounted, or mounted again, 
 // files_hold() returns the hold, to give back with files_release(). A hold counts only for the card
 // it was taken on: a hold from an older generation (a card since pulled and mounted again) no
 // longer counts, so a holder forgotten on the old card (an idle SFTP handle, the pager) doesn't
-// keep `sd format`, `sd check` or `sd unmount` refusing; its files are gone with that mount.
+// keep `sd format`, `sd check` or `sd unmount` refusing; its files are gone with that mount. Nor
+// does any hold while no card is mounted (a card that dropped, before the next mount).
 // The hold is the card it was taken on (files_card()), so a job that holds the files layer from
 // its start can ask files_card_changed(hold).
 typedef files_card_t files_hold_t;

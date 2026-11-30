@@ -96,8 +96,8 @@ typedef enum {
     LR_LIST,                        // path, offset (entries to skip) -> data: entries, count
     LR_REMOVE,                      // path, offset: 1 cleaning up after a failed write (below)
     LR_MKDIR,                       // path
-    LR_RENAME,                      // path: from, data: to (NUL-terminated), offset 1: replace a
-                                    // file already at `to`
+    LR_RENAME,                      // path: from, data: to (NUL-terminated), offset:
+                                    // LR_RENAME_* (below; 1: replace a file already at `to`)
     LR_STAT,                        // path -> data: lua_stat_t (result LUA_REQ_NOT_FOUND: none)
     LR_HASH,                        // offset: step, arg: algorithm (lua_hash.h), data/len: key or
                                     // message -> after the last step, data/len: the digest
@@ -134,6 +134,11 @@ typedef enum {
 // LR_REMOVE's offset 1: the file the last write made, removed after that write failed. Refused
 // once the card changed since the write's first chunk, like a continuation.
 #define LR_REMOVE_CLEANUP 1
+// LR_RENAME's offset: bit 0 replaces a file at `to`; LR_RENAME_FINISH, the rename that puts the
+// last write's file (a download's .part) in place, is refused once the card changed since that
+// write's first chunk: the unlink of `to` would hit the card put in since.
+#define LR_RENAME_REPLACE 1
+#define LR_RENAME_FINISH  2
 
 typedef struct {
     volatile bool pending;          // core 1 -> core 0: request ready

@@ -362,9 +362,11 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
     gzjob_t *j = arg;
     if (cancel) {
         if (j->open) {
+            bool gone = files_card_changed(j->hold);   // then close_file() deletes nothing
             close_file(j, false);
             if (!j->to_out)
-                shell_eprintf(sh, "%s: stopped; %s removed\n", j->cmd,
+                shell_eprintf(sh, gone ? "%s: stopped; %s left (" FILES_CARD_CHANGED ")\n"
+                                       : "%s: stopped; %s removed\n", j->cmd,
                              path_basename(j->part_path));
         }
         return job_end(sh, j);
