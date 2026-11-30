@@ -24,6 +24,7 @@
 #include "mail/change.h"
 #include "mail/folder.h"
 #include "mail/mail_read.h"
+#include "mail/mail_save.h"
 #include "mail/mail_send.h"
 #include "mail/maildir.h"
 #include "mail/mailkey.h"
@@ -1521,10 +1522,29 @@ static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s set to sent=%s", name, how);
 }
 
+// mail save <name> <n> <part> [-f] [<folder>]: -f anywhere after the part.
+static void save_args(shell_t *sh, int argc, char **argv) {
+    bool force = false;
+    const char *folder = NULL;
+    for (int i = 5; i < argc; i++) {
+        if (!strcmp(argv[i], "-f") && !force) {
+            force = true;
+        } else if (!folder) {
+            folder = argv[i];
+        } else {
+            shell_eprintf(sh, "usage: mail save <name> <n> <part> [-f] [<folder>]\n");
+            shell_job_failed(sh);
+            return;
+        }
+    }
+    mail_save_cmd(sh, argv[2], argv[3], argv[4], force, folder);
+}
+
 static void usage(shell_t *sh) {
     shell_eprintf(sh, "usage: mail accounts | mail add <name> | mail check <name> | "
                       "mail folders <name> | mail sync <name> [<folder>] |\n"
                       "       mail list <name> [<folder>] | mail read [-r] <name> <n> [<folder>] |\n"
+                      "       mail save <name> <n> <part> [-f] [<folder>] |\n"
                       "       mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>] |\n"
                       "       mail delete <name> <n> [<folder>] |\n"
                       "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name> |\n"
@@ -1553,6 +1573,8 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_read_cmd(sh, argv[3], argv[4], argc == 6 ? argv[5] : NULL, true);
     else if (!strcmp(sub, "read") && (argc == 4 || argc == 5))
         mail_read_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL, false);
+    else if (!strcmp(sub, "save") && argc >= 5 && argc <= 7)
+        save_args(sh, argc, argv);
     else if (!strcmp(sub, "flag") && (argc == 5 || argc == 6))
         mail_flag_cmd(sh, argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
     else if (!strcmp(sub, "delete") && (argc == 4 || argc == 5))
@@ -1596,6 +1618,7 @@ static const shell_word_t mail_words[] = {
     {"sync", SHELL_VALUES_OF(account_names), 0},
     {"list", SHELL_VALUES_OF(account_names), 0},
     {"read", SHELL_VALUES_OF(account_names), 0},
+    {"save", SHELL_VALUES_OF(account_names), 0},
     {"flag", SHELL_VALUES_OF(account_names), 0},
     {"delete", SHELL_VALUES_OF(account_names), 0},
     {"move", SHELL_VALUES_OF(account_names), 0},
