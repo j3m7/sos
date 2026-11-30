@@ -137,7 +137,9 @@ CARD TAKEN OUT
     from the factory, and the board can't tell, so the setting is per board
     (also 'sd_card_detect' in a provisioning file); pins SOS already uses
     (UART0, I2C0, SPI0, the Wi-Fi chip's) are refused. The card is then
-    unmounted when it is taken out and mounted when it is put in. 'sd detect'
+    unmounted when it is taken out and mounted when it is put in, and with
+    the socket empty a command that needs the card says 'no card in the
+    socket' at once, without trying the card. 'sd detect'
     shows the setting and the switch; 'sd detect off' stops using it; 'sd
     detect raw' (console only) reads the pin with each pull, to see what a
     board's switch does. After
