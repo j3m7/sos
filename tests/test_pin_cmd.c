@@ -303,6 +303,12 @@ TEST(pull_down_reading_1_gets_the_e9_note) {
     CHECK(note != NULL && strstr(note + 1, "erratum E9") == NULL);
     run("15 in up");                                    // a 1 with the pull-up: fine
     CHECK(strstr(out, "E9") == NULL);
+    // A peripheral's pin reading 1 over the pull-down: the peripheral drives it (the UART's TX
+    // idles high, as dev-1 showed on GP0), not an E9 latch.
+    fake[0] = (pin_state_t){.func = 2, .pull_down = true, .input = true, .level = true};
+    run("0");
+    CHECK(strstr(out, "GP0   uart -   down 1     console (UART TX)") != NULL);
+    CHECK(strstr(out, "E9") == NULL);
 }
 
 TEST(watch_reports_debounced_changes) {

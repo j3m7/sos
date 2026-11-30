@@ -40,9 +40,11 @@ static const char *func_name(unsigned f) {
 }
 
 // RP2350-E9 (dev-1's A2 chip): a pad held only by the internal pull-down can stay high after it
-// was driven high (src/time/rtc.c). Such a 1 isn't trustworthy.
+// was driven high (src/time/rtc.c). Such a 1 isn't trustworthy. Only a plain input (SIO, output
+// off): a peripheral's pin may be driven by it (the UART's TX idles high; found on dev-1).
 static bool e9_suspect(const pin_state_t *st) {
-    return st->input && st->level && st->pull_down && !st->pull_up && !st->out;
+    return st->func == PIN_FUNC_SIO && st->input && st->level && st->pull_down && !st->pull_up &&
+           !st->out;
 }
 
 static void print_header(shell_t *sh) {
