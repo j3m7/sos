@@ -16,6 +16,7 @@
 
 #include "mail/mail_send.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -148,6 +149,7 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
     }
     if (!load_account(sh, "mail compose", account, &a))
         return;
+    keyprov_wipe(&a, sizeof(a));            // it only had to exist: no sealed blob left about
     char dir[OUTBOX_PATH_MAX], path[OUTBOX_PATH_MAX], name[MAIL_DRAFT_NAME_MAX + 1];
     static FILINFO fi;                      // static, as the stage below: the main loop only
     if (!draft_dir(account, dir, sizeof(dir))) {
@@ -258,6 +260,7 @@ void mail_drafts_cmd(shell_t *sh, const char *account) {
     }
     if (!load_account(sh, "mail drafts", account, &a))
         return;
+    keyprov_wipe(&a, sizeof(a));
     char dir[OUTBOX_PATH_MAX];
     DIR d;
     if (!draft_dir(account, dir, sizeof(dir)) || f_opendir(&d, dir) != FR_OK) {
@@ -292,15 +295,25 @@ typedef struct {
     mail_account_t a;
     char draft_path[OUTBOX_PATH_MAX];
     outbox_env_t env;
+    uint32_t seq;                       // which question this is (the answer must name it)
+    const shell_t *sh;                  // the shell it was asked in
+    uint32_t gen;                       // sdcard_generation() at the build: the card it's on
 } pending_t;
 
 static pending_t *pending;              // the one question waiting (HEAP_MAIL), or NULL
+static uint32_t pending_seq;            // the last question's number
+
+// Whether p's files are on the card now in (not another card, nor the same one mounted again).
+static bool same_card(const pending_t *p) {
+    return sdcard_mounted() && sdcard_generation() == p->gen;
+}
 
 // A question replaced or never answered: its .eml is the record of nothing sent.
 static void drop_pending(void) {
     if (!pending)
         return;
-    f_unlink(pending->env.eml);
+    if (same_card(pending))
+        f_unlink(pending->env.eml);
     keyprov_wipe(pending, sizeof(*pending));
     heap_release(HEAP_MAIL, pending);
     pending = NULL;
@@ -394,10 +407,13 @@ static void show_and_ask(shell_t *sh, send_job_t *j) {
     drop_pending();
     pending = j->p;                     // the question owns it now
     j->p = NULL;
+    pending->seq = ++pending_seq;
+    pending->sh = sh;
     // What was typed while the build ran must not answer: the envelope hasn't been read yet.
     memset(sh->ahead, 0, sizeof(sh->ahead));
     sh->ahead_len = 0;
-    shell_ask(sh, "Send? Type yes: ", false, on_answer, pending);
+    // Bound by its number, not its address: a freed block can come back as another question's.
+    shell_ask(sh, "Send? Type yes: ", false, on_answer, (void *)(uintptr_t)pending->seq);
 }
 
 static bool build_step(shell_t *sh, void *arg, bool cancel) {
@@ -445,7 +461,8 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
     send_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j));
     if (j) {
         j->p = heap_zalloc(HEAP_MAIL, sizeof(*j->p));
-        j->b = heap_alloc(HEAP_MAIL, outbox_build_size());
+        j->b = heap_zalloc(HEAP_MAIL, outbox_build_size());     // zeroed: job_free() before
+                                                                // outbox_build_start() is safe
     }
     if (!j || !j->p || !j->b) {
         fail(sh, "mail send", NULL, "out of memory");
@@ -459,6 +476,7 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
         job_free(j);
         return;
     }
+    j->p->gen = sdcard_generation();
     char out_dir[OUTBOX_PATH_MAX];
     if (!draft_file(account, draft, j->p->draft_path, sizeof(j->p->draft_path)) ||
         snprintf(out_dir, sizeof(out_dir), "%s/%s", CARD_MAIL_OUT, account) >=
@@ -491,9 +509,16 @@ static int io_write(void *ctx, const uint8_t *buf, size_t n) {
     return tls_write(ctx, buf, n);
 }
 
+// The domain EHLO falls back to: the From address's, else "localhost" (as mail_cmd.c's).
 static const char *from_domain(const char *from) {
     const char *at = strrchr(from, '@');
-    return at && at[1] ? at + 1 : "localhost";
+    if (!at || !at[1])
+        return "localhost";
+    for (const char *p = at + 1; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
+              *p == '-' || *p == '.'))
+            return "localhost";
+    return at + 1;
 }
 
 // The outcome, said and settled once.
@@ -504,7 +529,9 @@ static void report(shell_t *sh, send_job_t *j) {
     pending_t *p = j->p;
     smtp_outcome_t out = j->m ? smtp_outcome(j->m) : SMTP_NOT_SENT;
     bool keep = out == SMTP_SENT && p->a.sent_append;
-    const char *left = outbox_settle(&p->env, p->draft_path, out, keep);
+    // Another card (or the same one mounted again) holds other files under these names.
+    const char *left = same_card(p) ? outbox_settle(&p->env, p->draft_path, out, keep)
+                                    : "the card changed meanwhile: its files weren't touched";
     switch (out) {
     case SMTP_SENT:
         shell_printf(sh, "mail send: sent to %u recipient%s (%u ms); the server says: ",
@@ -543,7 +570,7 @@ static void report(shell_t *sh, send_job_t *j) {
     case SMTP_MAYBE_SENT:
         shell_eprintf(sh, "mail send: may have been sent: the message went out but the server's "
                           "answer didn't come (");
-        put_text(sh, smtp_error(j->m));
+        put_text(sh, j->why ? j->why : smtp_error(j->m));
         shell_eprintf(sh, ")\nmail send: check Sent before sending it again; the draft is kept "
                           "and marked\n");
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "mail: %s may have sent %s", p->a.name,
@@ -592,8 +619,10 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
             return false;
         }
     }
-    if (tls_poll(j->tls) == TLS_FAILED && j->m->st != SMTP_S_DONE)
+    if (tls_poll(j->tls) == TLS_FAILED && j->m->st != SMTP_S_DONE) {
+        j->why = tls_error(j->tls);         // the connection, not a Ctrl-C
         smtp_abort(j->m);
+    }
     smtp_state_t st = smtp_step(j->m, now_ms());
     if (st == SMTP_S_READY && !j->sending) {
         j->sending = true;
@@ -628,10 +657,24 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void on_answer(shell_t *sh, char *answer, void *arg) {
-    if (arg != pending || !pending)
-        return;                             // a question replaced since: nothing to do
+    if (!pending || (uintptr_t)arg != pending->seq || pending->sh != sh) {
+        if (answer)                         // what this shell was shown isn't waiting any more
+            shell_eprintf(sh, "mail send: not sent: another send replaced this question\n");
+        return;
+    }
     if (!answer || strcmp(answer, "yes") != 0) {
         shell_printf(sh, "mail send: not sent\n");
+        drop_pending();
+        return;
+    }
+    // What was built must still be there: the same card, the account not removed meanwhile.
+    if (!same_card(pending)) {
+        fail(sh, "mail send", NULL, "not sent: the card changed since the message was built");
+        drop_pending();
+        return;
+    }
+    if (!mail_store_exists(pending->a.name)) {
+        fail(sh, "mail send", pending->a.name, "not sent: the account was removed meanwhile");
         drop_pending();
         return;
     }
