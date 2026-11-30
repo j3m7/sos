@@ -1301,13 +1301,16 @@ SYNOPSIS
     mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>]
     mail delete <name> <n> [<folder>]
     mail move <name> <n> <to-folder> [<folder>]
+    mail compose <name> [<draft>]
+    mail drafts <name>
+    mail send <name> <draft>
     mail remove <name>                    (console only)
 
 DESCRIPTION
     Mail on the board is being built in phases. So far: accounts (adding
     one, listing them, checking that a login works), an account's folders,
-    copying mail to the card, and reading it there. Marking, deleting and
-    moving mail, and sending it, come later.
+    copying mail to the card, reading it there, marking, deleting and
+    moving it, and writing and sending plain-text mail.
 
     An account has a name (1-16 of a-z, 0-9 and '-'), an IMAP server, a
     port (993: IMAP over TLS; plain IMAP isn't offered), an SMTP server
@@ -1393,6 +1396,50 @@ DESCRIPTION
 
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.
+
+SENDING
+    'mail compose <name> [<draft>]' makes a draft in
+    /var/mail/_drafts/<name>/ (draft-1, draft-2, ... unless named: 1-32 of
+    a-z, 0-9, '-' and '_') and opens it in the editor. Quitting the editor
+    sends nothing. A draft is a few header lines, an empty line and the
+    text:
+
+        To: Ana <ana@example.com>, bo@example.org
+        Cc:
+        Bcc:
+        Subject: Lunch on Friday?
+
+        Hi Ana, ...
+
+    Only To, Cc, Bcc and Subject (each once; In-Reply-To and References
+    too, for replies). An address is local@domain.tld, alone or as
+    Name <local@domain.tld>; quoted or unusual addresses aren't taken. At
+    most 20 recipients, a 200-byte subject and a 256 KB text. Any
+    other line before the empty one is refused with its line number.
+
+    'mail drafts <name>' lists the drafts: size, first recipient, subject,
+    or why one can't be sent yet.
+
+    'mail send <name> <draft>' builds the message (UTF-8 text, quoted-
+    printable when it isn't plain ASCII), then shows everything that goes
+    out: From, every To, Cc and Bcc address (Bcc isn't shown to the
+    others), the subject, the size, the server, and the text's first
+    lines. It sends only after you type 'yes', in every shell. What goes
+    out is exactly what was shown: the message is kept in
+    /var/mail/_out/<name>/ while it's sent, and if those bytes change
+    before the end, it isn't sent. It then says one of three things:
+      sent             the draft is removed;
+      not sent         the server refused (it says which address or why),
+                       or the connection failed before the end; nobody got
+                       it, and the draft is kept;
+      may have been sent  the message went out but the server's answer
+                       didn't come: look in Sent before sending again (the
+                       draft is kept, and 'mail drafts' marks it).
+    Ctrl-C stops a send up to its last line: then it isn't sent. Gmail
+    keeps the copy in Sent itself; for other providers adding the copy to
+    Sent comes in a later version (the message stays in
+    /var/mail/_out/<name>/ meanwhile). A send needs the clock set: the
+    message's date and the server's certificate both depend on it.
 
 WHERE ACCOUNTS ARE KEPT
     Each account is a file, /var/conf/mail/<name>, on the SD card. Only the

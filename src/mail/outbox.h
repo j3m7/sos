@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// What `mail send` does on the card (docs/design/email-send.md §4, §5.2, §7): build the outgoing
+// message from a draft file, stream it to the SMTP engine bound to the bytes the person confirmed,
+// and settle the files once the outcome is known. Pure C over FatFs and wolfCrypt's SHA-256, host
+// tested on a RAM card with the fake SMTP server; the shell side (questions, TLS) is mail_send.c.
+//
+// The build, a bounded amount per step for the main loop:
+//   1. the draft read and parsed once (draft.h), its shape and envelope digested (SHA-256);
+//   2. the message's headers written (message.h) into /var/mail/_out/<account>/<id>.eml, staged
+//      (files/stage.h), its bytes hashed as they're written;
+//   3. the draft read again, its body written through the builder; its digest must equal the
+//      first (the draft didn't change in a way the headers depend on), the stage committed.
+// One draft_t serves both parses. What it leaves is an outbox_env_t: the envelope (from, the
+// recipients for RCPT TO, the subject and the body's first lines to show), the .eml's path, size
+// and SHA-256. The confirmation is shown from it, and RCPT TO comes from it: nothing of the
+// envelope is read from the card again.
+//
+// The send: outbox_source_t hands the .eml to smtp_send() and hashes it as it goes; its check
+// (before the final dot) refuses if the bytes aren't the confirmed ones: size or SHA-256.
+//
+// Afterwards (outbox_settle()): sent, the draft (and any "maybe" mark) removed, the .eml removed
+// unless it is to be appended to Sent; not sent, the .eml removed, the draft kept; maybe sent,
+// both kept and the draft marked (<draft>.maybe) so `mail drafts` says so.
+
+#ifndef SOS_MAIL_OUTBOX_H
+#define SOS_MAIL_OUTBOX_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "mail/draft.h"
+#include "mail/message.h"
+#include "mail/smtp.h"
+
+#define OUTBOX_PATH_MAX    128
+#define OUTBOX_PREVIEW_MAX 400          // bytes of the body shown before the question
+#define OUTBOX_PREVIEW_LINES 5
+#define OUTBOX_STEP_READ   2048         // draft bytes read per step at most
+
+typedef struct {
+    char from[DRAFT_ADDR_MAX + 1];
+    char rcpt[DRAFT_RCPT_MAX][DRAFT_ADDR_MAX + 1];
+    uint8_t kind[DRAFT_RCPT_MAX];       // draft_kind_t
+    unsigned nrcpt;
+    char subject[DRAFT_SUBJECT_MAX + 1];
+    char preview[OUTBOX_PREVIEW_MAX + 1];   // the body's first lines (UTF-8, LF-ended)
+    bool preview_cut;                   // there's more body than shown
+    char message_id[MAIL_MSG_ID_MAX + 1];
+    char eml[OUTBOX_PATH_MAX];          // the built message
+    uint32_t size;
+    uint8_t hash[32];                   // its SHA-256
+} outbox_env_t;
+
+typedef enum {
+    OUTBOX_RUNNING,
+    OUTBOX_DONE,
+    OUTBOX_FAILED,
+} outbox_result_t;
+
+typedef struct outbox_build outbox_build_t;
+
+size_t outbox_build_size(void);
+
+// Begin building draft_path into out_dir (made if missing) as `o` says (from, date, random).
+// The envelope is filled as the build goes; valid once outbox_build_step() says DONE. False, with
+// outbox_build_error(), if it can't begin (a path that doesn't fit, the draft can't be opened).
+bool outbox_build_start(outbox_build_t *b, const char *draft_path, const char *out_dir,
+                        const mail_msg_opts_t *o, outbox_env_t *env);
+outbox_result_t outbox_build_step(outbox_build_t *b);
+const char *outbox_build_error(const outbox_build_t *b);
+// Give up (Ctrl-C, the session ended): files closed, the stage removed. Safe after DONE/FAILED.
+void outbox_build_end(outbox_build_t *b);
+
+// The message to SMTP, checked against env. Opened before smtp_send(); body() for it.
+typedef struct outbox_source outbox_source_t;
+size_t outbox_source_size(void);
+bool outbox_source_open(outbox_source_t *s, const outbox_env_t *env);
+smtp_body_t outbox_source_body(outbox_source_t *s);
+void outbox_source_close(outbox_source_t *s);
+
+// The files after the outcome. keep_copy: sent=append, the .eml stays for APPEND. NULL, or what
+// couldn't be done (the outcome stands: this only says what's left on the card).
+const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_outcome_t outcome,
+                          bool keep_copy);
+
+// Whether draft_path carries the "maybe sent" mark.
+bool outbox_maybe_sent(const char *draft_path);
+
+#endif

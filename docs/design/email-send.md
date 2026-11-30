@@ -1,6 +1,8 @@
 # Email phase 4: sending mail (SMTP, drafts, compose, reply) (design note)
 
-Status: design passed review; the user decided D-4-1 to D-4-4 on 2026-11-30 (§10). Part of #374. Builds on [email.md](email.md) (the study: §3.2
+Status: design passed review; the user decided D-4-1 to D-4-4 on 2026-11-30 (§10). 4a merged (#457,
+#460), 4b part 1 merged (#461), 4b part 2 (compose, drafts, send; sent=server) in review; 4c (reply,
+sent=append via mail_session_append, \Answered) after phase 3. Part of #374. Builds on [email.md](email.md) (the study: §3.2
 SMTP, §3.3 MIME writing, §6 security, §8 decisions D1-D5) and
 [email-sync.md](email-sync.md) (accounts, the IMAP session, Maildir on the card). Phase 3
 (MIME decoding, FS Layout, [email-mime.md](email-mime.md) in #454) runs in parallel; §8 says

@@ -150,6 +150,29 @@ One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, 
   from every draft that parses and checks it for foreign header fields, a Bcc address, long
   lines and bare line ends. `fuzz_mime_enc` round-trips both encoders.
 
+## `outbox.c`, `mail_send.c`: mail compose, drafts, send (phase 4b)
+
+- **`outbox.c`** (pure C over FatFs and wolfCrypt; `test_mail_outbox` on a RAM card with the fake
+  SMTP server) builds `/var/mail/_out/<account>/<id>.eml` from a draft in bounded steps.
+  - One `draft_t` serves both parses, and a SHA-256 digest compares their shape and envelope.
+  - The draft is held open for the whole build, so FatFs's lock refuses anyone writing it
+    meanwhile.
+  - The build leaves an `outbox_env_t`: what the confirmation shows and what `RCPT TO` uses,
+    plus the `.eml`'s size and SHA-256.
+  - The SMTP body source hashes the file again on the way, and its check refuses the final dot
+    unless size and hash match.
+  - `outbox_settle()` handles the files after the outcome: sent removes the draft; not sent
+    removes the `.eml`; maybe sent marks the draft `<draft>.maybe` and keeps both.
+- **`mail_send.c`** is the commands.
+  - `compose` writes the template (staged) and opens the editor.
+  - `drafts` parses each draft's header block.
+  - `send` runs the build as a job and shows the envelope and the body's first lines. The
+    `Send? Type yes:` question owns its envelope and hash (one pending at a time; a replaced or
+    unanswered one removes its `.eml`).
+  - On `yes` a second job connects (implicit TLS), logs in and sends.
+  - The mail lock and the big-job slot are held during each job, not while the question waits.
+  - A send is logged with its Message-ID and recipient count, never addresses.
+
 ## `imap_parse.c`: IMAP responses (pure C, host tested, fuzzed)
 
 `imap_feed()` takes what the server sends in whatever pieces TLS delivers and calls the
