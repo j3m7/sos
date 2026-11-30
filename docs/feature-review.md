@@ -93,11 +93,21 @@ want to see it).
    You should see: the line wraps onto a second row; the cursor moves up and down across the
    row boundary; Enter prints the whole text. On the console the first long line makes the shell
    ask the terminal its width once; nothing of that shows. (After resizing the console's window,
-   long lines can show wrongly until the next session; the line itself stays right.)
-11. **[ssh]** `ssh -T $B` and type `version`, Left, Enter.
+   long lines can show wrongly until you press Ctrl-L; the line itself stays right.)
+11. Type `ehco hi`, press Ctrl-A, Right twice, then Ctrl-T.
+   You should see: the line reads `echo hi`, with the cursor after `ech`.
+12. Resize the terminal window, type a line longer than the new width, and press Ctrl-L.
+   You should see: the screen clears and the prompt and line are drawn again, wrapped at the new
+   width, with the cursor where it was. Do it over SSH too.
+13. Press Ctrl-C, run `version` and `uptime`, then press Ctrl-R and type `ver`.
+   You should see: `(reverse-i-search)'ver': version`. Press Ctrl-R again until `failed`
+   appears: step 1's `version` first, then nothing older holds `ver`, and the line keeps the
+   last match. Press Ctrl-G: the empty line and the normal prompt come back.
+   Press Ctrl-R, type `up`, then Enter: `uptime` runs.
+14. **[ssh]** `ssh -T $B` and type `version`, Left, Enter.
    You should see: `version`'s output: without a terminal the editing keys do nothing (the
-   line takes only typing, Backspace and Tab), so Left didn't move into the word. Exit with
-   `logout`.
+   line takes only typing, Backspace and Tab; Ctrl-L, Ctrl-T and Ctrl-R neither), so Left didn't
+   move into the word. Exit with `logout`.
 
 ## 3. System information
 

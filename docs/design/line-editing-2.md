@@ -1,7 +1,15 @@
 # Line editing, phase 4: Ctrl-L, Ctrl-T, Ctrl-R (design note)
 
-Status (2026-11-29): design passed review. The user decided D1-D8 on 2026-11-29, each as
-recommended (§9). Implementation not scheduled yet. Part of #371. This note builds on [line-editing.md](line-editing.md) (phases 1-3, merged), and keeps
+Status (2026-11-29): built (#371; the PR's dev-1 run in §8). The design passed review, and the
+user decided D1-D8 on 2026-11-29, each as recommended (§9). Where the build differs from this
+note, the code and [src/shell/README.md](../../src/shell/README.md) are the reference. The
+differences found while building:
+- **A search that ends, by Ctrl-C or with nothing matched, leaves no copy of the line typed
+  before it in `draft`** (`history_edited()` only wipes the draft for a recalled line).
+- **A query never starts with a zero-width character**: the cursor would land between a
+  character and its marks.
+- **The prompt is written without `shell_printf()`** during a search, so no printf buffer holds
+  a copy of the query. This note builds on [line-editing.md](line-editing.md) (phases 1-3, merged), and keeps
 its rules. Where they differ, the code and [src/shell/README.md](../../src/shell/README.md) are
 the reference.
 
@@ -32,6 +40,10 @@ the reference.
 ## 2. Ctrl-L: redraw, and the console's width
 
 ### 2.1 What it does
+
+All three keys work the same over SSH (with a terminal) and on the console. Only Ctrl-L's width
+question (§2.2) is the console's own: an SSH session already knows its width from
+window-change.
 
 On a terminal, at the command prompt, at any question (a secret one included, §5), and during
 a search (§4):

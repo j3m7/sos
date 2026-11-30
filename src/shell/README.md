@@ -44,6 +44,21 @@ translation (`crlf`), and `admin` (true for the console only).
   once a line reaches `WIDTH_ASK_AT` (72) columns, its answer (`KEY_CURSOR_POS`, 10 columns or
   more) is kept in `console_cols`, and without one in `WIDTH_WAIT` (64) passes the session stays
   at `WIDTH_FALLBACK` (80).
+- **Ctrl-L, Ctrl-T, Ctrl-R** (#371, docs/design/line-editing-2.md): with a terminal only, the
+  same over SSH and on the console. Ctrl-L sets `redraw`; `edit_flush()` clears the screen
+  (`ESC[H ESC[2J`) and draws the prompt and line, at a secret prompt too (only the prompt shows).
+  On the console it first asks the width again (`width_send()`) and holds the drawing
+  (`redraw_held`) until the answer or `WIDTH_WAIT` passes; with no answer the last width stays.
+  Enter, Tab, Ctrl-C, Up/Down and logout draw at once (`redraw_now()`); hide/show do nothing while
+  held. Ctrl-T is `lineedit_transpose()` (bash's transpose-chars, by visible characters). Ctrl-R
+  (`search_*()`): only at the command prompt. While `search.on`, `le` holds the matched entry
+  with the cursor at the match, `draft` the line typed before (as for Up), and `prompt()` writes
+  `(reverse-i-search)'<q>': ` (`failed ` when nothing older matches), drawn again once a batch
+  (`search.dirty`). Keys: characters extend the query, Ctrl-R goes older (an empty query takes the
+  last), Backspace searches again from the newest, Ctrl-G puts back the line from before, Ctrl-C
+  discards; any other key accepts the match (`history_pos` = its entry) and is handled as usual.
+  One stop per entry, at its last occurrence. `q` is wiped whenever a search ends, `last` with
+  the history, and a search that ends with nothing matched or by Ctrl-C leaves no draft.
 - **History:** each command run (trimmed; not a repeat of the one before) goes into the
   session's `history`, `SHELL_HISTORY_BYTES` of packed strings, oldest dropped first. Up and
   Down replace the line with older and newer entries through `shell_hide_input()` /
