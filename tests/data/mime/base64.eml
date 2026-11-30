@@ -1,0 +1,10 @@
+From: Ann Example <ann@example.com>
+To: bob@example.com
+Subject: base64
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Message-ID: <626173653634@example.com>
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: base64
+MIME-Version: 1.0
+
+wqFIb2xhISDkuJbnlYwK

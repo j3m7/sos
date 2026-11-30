@@ -1,0 +1,45 @@
+Content-Type: multipart/mixed; boundary="outer-b"
+MIME-Version: 1.0
+From: Ann Example <ann@example.com>
+To: bob@example.com
+Subject: rfc822
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Message-ID: <726663383232@example.com>
+
+--outer-b
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+Rm9yd2FyZGluZy4K
+
+--outer-b
+Content-Type: message/rfc822
+MIME-Version: 1.0
+Content-Disposition: attachment; filename="forwarded.eml"
+
+Content-Type: multipart/alternative; boundary="inner-b"
+MIME-Version: 1.0
+From: Ann Example <ann@example.com>
+To: bob@example.com
+Subject: inner
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Message-ID: <696e6e6572@example.com>
+
+--inner-b
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+SW5uZXIgcGxhaW4uCg==
+
+--inner-b
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PHA+SW5uZXI8L3A+Cg==
+
+--inner-b--
+
+--outer-b--

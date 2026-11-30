@@ -167,6 +167,7 @@ add_test(NAME mime_hdr COMMAND test_mime_hdr)
 add_executable(test_mime_parse test_mime_parse.c ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
     ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mime_parse PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mime_parse PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
 add_test(NAME mime_parse COMMAND test_mime_parse)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).

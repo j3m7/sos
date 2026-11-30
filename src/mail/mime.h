@@ -103,6 +103,7 @@ void mime_safe_end(mime_safe_t *s, mime_sink_t out, void *arg);
 #define MIME_HTML_TAG_MAX 16        // a tag's name, enough to recognise every one that matters
 typedef struct {
     uint8_t mode;                   // text, tag, entity, comment, skip-to-end-tag, ...
+    uint8_t ret;                    // the mode an entity returns to (text or an href value)
     char tag[MIME_HTML_TAG_MAX + 1];
     uint8_t tag_n;
     bool closing;
@@ -110,13 +111,15 @@ typedef struct {
     uint8_t ent_n;
     char attr[8];                   // the attribute name being read (href)
     uint8_t attr_n;
-    char url[MIME_HTML_URL_MAX + 1];
-    uint16_t url_n;
     uint8_t quote;                  // the quote an attribute value is in, or 0
+    bool href;                      // the value being read is an <a>'s href
+    char url[MIME_HTML_URL_MAX];
+    uint16_t url_n;
+    bool url_cut;                   // the URL was longer
     uint8_t skip;                   // which element's content is being dropped (script/style/head)
-    uint8_t newlines;               // line breaks written in a row
+    uint8_t newlines;               // line breaks pending (written before the next text)
     bool space;                     // a blank is pending (collapsed)
-    bool pre;
+    uint8_t pre;                    // in pre (2: just opened)
     bool in_link;
     bool at_start;                  // nothing written yet
     uint8_t dash;                   // "--" tracking inside a comment
@@ -140,6 +143,13 @@ size_t mime_hdr_decode(const char *in, char *out, size_t cap);
 // charset; a plain value that holds RFC 2047 words is 2047-decoded, as some mailers send it), then
 // through mime_safe. Cut to fit out (cap >= 1). False if there's no such parameter.
 bool mime_hdr_param(const char *value, const char *name, char *out, size_t cap);
+
+// One parameter's value exactly as written: the plain form only (a token, or a quoted string with
+// its \ escapes removed), no RFC 2047/2231 decoding, no charset, no safe step. For the multipart
+// boundary, which is matched byte for byte against body lines (RFC 2046 §5.1.1), even when it
+// looks like an encoded-word or holds 8-bit bytes. False if there's no such parameter or it
+// doesn't fit out (cap bytes with its NUL).
+bool mime_hdr_param_raw(const char *value, const char *name, char *out, size_t cap);
 
 // The leading token of a Content-Type or Content-Disposition value, lower-cased: "text/plain",
 // "attachment". Empty if none. Returns the length.
@@ -183,10 +193,14 @@ typedef void (*mime_part_fn)(void *arg, const mime_part_t *part);
 
 // The walker: fed a whole stored message (header and body) in pieces of any size, in order, it
 // calls `on_part` for every part as its body ends (leaves before the multipart that holds them),
-// the message itself last. A message that isn't multipart is one part, "1". A boundary is
+// the message itself last, at depth 0 with num "" (depth 0 and an empty num always go together).
+// A message that isn't multipart is one part, "1", so it gives two reports: "1" at depth 1, then
+// the message with the same body range. `multipart` is set on every container (a multipart, or
+// an opened message/rfc822 part), and on the message record only when it is multipart. A boundary is
 // recognised only as a whole line ("--" boundary, optional "--", optional blanks), so a boundary
 // that is a prefix of another doesn't match; a missing closing boundary ends the parts at the end
-// of input; multiparts deeper than MIME_DEPTH_MAX are one opaque part. State: about 1.5 KB.
+// of input; multiparts deeper than MIME_DEPTH_MAX are one opaque part. State: about 2.5 KB
+// (mime_parse_size(): the 1 KB header line, 8 frames with their boundaries, the current part).
 typedef struct mime_parse mime_parse_t;
 size_t mime_parse_size(void);
 void mime_parse_init(mime_parse_t *p, mime_part_fn on_part, void *arg);
