@@ -1020,6 +1020,10 @@ if (TARGET fatfs_host)
     sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
 endif()
 sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
+# 4b's encoders read back by 3a's decoders: encode then decode is the input.
+sos_fuzz(mime_roundtrip ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/mime_hdr.c
+    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+    ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_draft ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(smtp_reply ${SOS_ROOT}/src/mail/smtp_reply.c)
