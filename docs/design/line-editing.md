@@ -1,7 +1,8 @@
 # Line editing in the shell: design note
 
 Status (2026-11-29): built and merged, #355 closed: phase 1, the edit buffer (#360); phase 2, the
-renderer (#362); phase 3, wiring (#368). Open: Ctrl-L, Ctrl-T and Ctrl-R (#371, not scheduled).
+renderer (#362); phase 3, wiring (#368). Open: Ctrl-L, Ctrl-T and Ctrl-R (#371), designed in
+[line-editing-2.md](line-editing-2.md) (decided 2026-11-29, not scheduled).
 Design: Reviewer's review of #359 is folded in (§2 one render
 per input batch, §3 sessions without a terminal and the lazy console query, §4 row tracking,
 §5 kill buffer wipes), and the review passed. The user decided D1-D5 on 2026-11-29, each as
@@ -174,4 +175,4 @@ old offset is still what's on screen: hide uses it, then the redraw uses the new
 2. The renderer for one row and for wrapped lines; widths from SSH and the console query.
 3. Wiring into `process_input()`, hide/show input, Tab at the cursor, questions, the secret
    prompt; `test_shell_line.c`; the man page (`man/intro.txt`) and bundle. dev-1 run.
-4. (Later, if wanted) Ctrl-L, Ctrl-T, Ctrl-R: #371, not scheduled.
+4. (Later, if wanted) Ctrl-L, Ctrl-T, Ctrl-R: #371, designed in [line-editing-2.md](line-editing-2.md).
