@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "mail/folder.h"
+#include "mail/imap.h"
 
 #include "test.h"
 
@@ -107,6 +108,42 @@ TEST(case_collisions) {
     CHECK(mail_folder_same("", ""));
 }
 
+// What a sync pushes to, from LIST's packed names (no NUL between them: the #441 board run's bug).
+TEST(picking_trash_and_targets) {
+    static const char packed[] = "TrashTrash2[Gmail]/TrashArchiveArch\r\nAll";
+    mail_list_entry_t l[] = {
+        {packed + 0, 5, 0},                             // "Trash", no mark
+        {packed + 5, 6, 0},                             // "Trash2"
+        {packed + 11, 13, IMAP_LIST_TRASH},             // "[Gmail]/Trash", marked
+        {packed + 24, 7, 0},                            // "Archive"
+        {packed + 31, 6, 0},                            // "Arch\r\n"
+        {packed + 37, 3, IMAP_LIST_NOSELECT},           // "All", holds only folders
+    };
+    const char *wanted[] = {"Archive", "Arch", "Trash2", "All", "Missing", "Arch\r\n", NULL};
+    int trash, idx[7];
+    bool marked;
+    mail_folder_pick(l, 6, wanted, 7, &trash, &marked, idx);
+    CHECK_EQ(trash, 2);                                 // the marked one, over a name match
+    CHECK(marked);
+    CHECK_EQ(idx[0], 3);
+    CHECK_EQ(idx[1], -1);                               // a prefix of "Archive": not it
+    CHECK_EQ(idx[2], 1);
+    CHECK_EQ(idx[3], -1);                               // holds only folders
+    CHECK_EQ(idx[4], -1);
+    CHECK_EQ(idx[5], -1);                               // CR/LF never chosen
+    CHECK_EQ(idx[6], -1);
+    l[2].attrs = 0;                                     // no mark: by name, "Trash" first
+    mail_folder_pick(l, 6, wanted, 0, &trash, &marked, idx);
+    CHECK_EQ(trash, 0);
+    CHECK(!marked);
+    l[0].len = 4;                                       // "Tras": no name match left but Gmail's
+    mail_folder_pick(l, 6, wanted, 0, &trash, &marked, idx);
+    CHECK_EQ(trash, 2);
+    CHECK(!marked);
+    mail_folder_pick(l, 0, wanted, 0, &trash, &marked, idx);
+    CHECK_EQ(trash, -1);
+}
+
 int main(void) {
     RUN(inbox_is_the_maildir);
     RUN(levels_and_delimiters);
@@ -114,6 +151,7 @@ int main(void) {
     RUN(modified_utf7);
     RUN(length);
     RUN(case_collisions);
+    RUN(picking_trash_and_targets);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }
