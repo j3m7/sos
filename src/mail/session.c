@@ -25,6 +25,8 @@ static void fail(mail_session_t *s, const char *what, const char *detail) {
     wipe(s->sasl, sizeof(s->sasl));
     wipe(s->out, sizeof(s->out));
     s->out_len = s->out_pos = 0;
+    wipe(s->rest, sizeof(s->rest));
+    s->rest_len = s->rest_pos = 0;
 }
 
 // Someone else's text, kept printable: anything outside ' '..'~' becomes '?'.
@@ -448,7 +450,25 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
     if (s->st == MAIL_S_DONE || s->st == MAIL_S_FAILED)
         return s->st;
     flush(s);
-    uint8_t buf[256];
+    // What a hold left unparsed goes first; nothing new is read while it lasts or bytes wait.
+    if (!s->p.hold && s->rest_pos < s->rest_len) {
+        size_t used = imap_feed_some(&s->p, s->rest + s->rest_pos, s->rest_len - s->rest_pos);
+        s->rest_pos += used;
+        if (imap_failed(&s->p))
+            fail(s, "the server's answer can't be read", imap_why(&s->p));
+        else
+            after_events(s);
+        flush(s);
+        if (s->rest_pos >= s->rest_len) {
+            wipe(s->rest, sizeof(s->rest));
+            s->rest_len = s->rest_pos = 0;
+        }
+    }
+    if (s->p.hold || s->rest_len) {
+        s->last_ms = now_ms;                // our pause, not the server's silence
+        return s->st;
+    }
+    uint8_t buf[sizeof(s->rest)];
     size_t got = 0;
     while (s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE && got < MAIL_SESSION_READ_MAX) {
         int r = s->io.read(s->io.ctx, buf, sizeof(buf));
@@ -463,12 +483,20 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
             break;
         s->last_ms = now_ms;
         got += (size_t)r;
-        if (!imap_feed(&s->p, buf, (size_t)r)) {
+        size_t used = imap_feed_some(&s->p, buf, (size_t)r);
+        if (imap_failed(&s->p)) {
             fail(s, "the server's answer can't be read", imap_why(&s->p));
             break;
         }
         after_events(s);
         flush(s);
+        if (s->p.hold) {                    // the rest waits for the release
+            memcpy(s->rest, buf + used, (size_t)r - used);
+            s->rest_len = (size_t)r - used;
+            s->rest_pos = 0;
+            s->last_ms = now_ms;
+            break;
+        }
     }
     wipe(buf, sizeof(buf));
     bool waiting = s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE && s->st != MAIL_S_READY;
@@ -478,6 +506,32 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
     else if (waiting && !s->logged_in && (uint32_t)(now_ms - s->start_ms) > MAIL_SESSION_LOGIN_MS)
         fail(s, "the login took too long", "timed out");
     return s->st;
+}
+
+void mail_session_hold(mail_session_t *s) {
+    imap_hold(&s->p);
+}
+
+void mail_session_release(mail_session_t *s) {
+    s->p.hold = false;
+}
+
+bool mail_session_held(const mail_session_t *s) {
+    return s->p.hold;
+}
+
+void mail_session_abort(mail_session_t *s, const char *why) {
+    s->p.hold = false;
+    if (s->st == MAIL_S_FAILED || s->st == MAIL_S_DONE)
+        return;
+    s->st = MAIL_S_DONE;
+    snprintf(s->text, sizeof(s->text), "%s", why);
+    s->tag[0] = '\0';
+    wipe(s->sasl, sizeof(s->sasl));
+    wipe(s->out, sizeof(s->out));
+    s->out_len = s->out_pos = 0;
+    wipe(s->rest, sizeof(s->rest));
+    s->rest_len = s->rest_pos = 0;
 }
 
 void mail_session_logout(mail_session_t *s, uint32_t now_ms) {

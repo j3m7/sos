@@ -170,6 +170,45 @@ static bool same(const char *in, const char *want) {
     return true;
 }
 
+// --- a hold (#439): a handler stops the parser right after the response it is handling -----------
+
+static void hold_on_fetch(void *ctx, const imap_fetch_t *f) {
+    on_fetch(ctx, f);
+    imap_hold(&parser);
+}
+
+TEST(a_hold_stops_after_the_response) {
+    static const imap_handler_t holding = {
+        .status = on_status, .fetch = hold_on_fetch, .body = on_body,
+    };
+    const char *in = "* 1 FETCH (UID 7 BODY[] {3}\r\nabc)\r\n"
+                     "* 2 FETCH (BODY[] {2}\r\nde UID 9)\r\n"
+                     "a1 OK done\r\n";
+    size_t n = strlen(in), first = strlen("* 1 FETCH (UID 7 BODY[] {3}\r\nabc)\r\n");
+    tr_len = 0;
+    tr[0] = '\0';
+    imap_init(&parser, &holding, NULL);
+    size_t used = imap_feed_some(&parser, (const uint8_t *)in, n);
+    CHECK_EQ(used, first);                              // right after the first one's CRLF
+    CHECK(strstr(tr, "uid=7") && !strstr(tr, "uid=9") && !strstr(tr, "OK"));
+    CHECK_EQ(imap_feed_some(&parser, (const uint8_t *)in + used, n - used), 0);    // still held
+    parser.hold = false;
+    size_t more = imap_feed_some(&parser, (const uint8_t *)in + used, n - used);
+    CHECK(more > 0 && used + more < n);                 // the second one, then held again
+    CHECK(strstr(tr, "body 2 BODY[] [de]") && strstr(tr, "uid=9") && !strstr(tr, "OK"));
+    parser.hold = false;
+    CHECK_EQ(imap_feed_some(&parser, (const uint8_t *)in + used + more, n - used - more),
+             n - used - more);
+    CHECK(strstr(tr, "a1 OK"));
+    CHECK(!imap_failed(&parser));
+    // imap_feed() itself ignores a hold: everything in one call.
+    tr_len = 0;
+    tr[0] = '\0';
+    imap_init(&parser, &holding, NULL);
+    CHECK(imap_feed(&parser, (const uint8_t *)in, n));
+    CHECK(strstr(tr, "uid=9") && strstr(tr, "a1 OK"));
+}
+
 // --- responses -----------------------------------------------------------------------------------
 
 TEST(greeting_and_tagged_status) {
@@ -673,6 +712,7 @@ int main(void) {
     RUN(commands_refuse_what_cant_be_sent);
     RUN(folder_names_round_trip);
     RUN(folder_names_strict);
+    RUN(a_hold_stops_after_the_response);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

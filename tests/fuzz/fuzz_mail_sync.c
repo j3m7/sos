@@ -25,7 +25,11 @@
 // - a listing that saw an EXPUNGE marks the sync unreliable, and an unreliable sync removes,
 //   cleans and deletes nothing that was in cur/;
 // - nothing outside the folder's Maildir and its state file is there, and the staging area
-//   (/var/tmp) is empty again.
+//   (/var/tmp) is empty again;
+// - every file in cur/ holds exactly the body of an answer labelled with its UID (§5a: batches
+//   of messages per UID FETCH, each answer lying on its own: left out, wrong or no UID, the UID
+//   after the body, answers in reverse order, a short or long body for one of several);
+// - no step finishes more than one download (one rename a step, the session held meanwhile).
 // Between syncs the input can also rename a message's file to other flags (it must be adopted)
 // or put a copy beside it under other flags (it must be cleaned).
 //
@@ -68,10 +72,21 @@ static unsigned choose(void *arg, const char *cmd) {
     uint8_t b = byte();
     if (b < 176)
         return 0;
+    // Each answer within a batch's UID FETCH (#439) lies on its own.
+    static const unsigned msg_lies[] = {
+        FAKE_SKIP_MSG, FAKE_WRONG_UID, FAKE_UID_AFTER, FAKE_NO_UID, FAKE_LIE_BIG,
+        FAKE_LIE_TWICE, FAKE_LIE_OTHER_SEQ, FAKE_LIE_SECTION, FAKE_LIE_SHORT,
+    };
+    if (!strcmp(cmd, "UID FETCH msg")) {
+        unsigned lie = msg_lies[b % (sizeof(msg_lies) / sizeof(msg_lies[0]))];
+        if (getenv("FMS_DEBUG"))
+            fprintf(stderr, "  lie %#x on one answer\n", lie);
+        return lie;
+    }
     static const unsigned lies[] = {
         FAKE_LIE_BIG, FAKE_LIE_TWICE, FAKE_LIE_OTHER_SEQ, FAKE_LIE_SECTION, FAKE_NO_EXISTS,
         FAKE_NO_UIDVALID, FAKE_FETCH_NO, FAKE_EXPUNGE, FAKE_JUNK, FAKE_DROP, FAKE_REFUSE,
-        FAKE_LIE_SHORT,
+        FAKE_LIE_SHORT, FAKE_REORDER,
     };
     unsigned lie = lies[b % (sizeof(lies) / sizeof(lies[0]))];
     if (b >= 240)                               // now and then two at once
@@ -325,6 +340,54 @@ static void touch_cur(unsigned k, unsigned flags, bool copy) {
 
 // --- one input -----------------------------------------------------------------------------------
 
+// The engine never misroutes what it was given (#439): every file in cur/ holds exactly the body
+// of an answer labelled with its UID (under its UIDVALIDITY), or one whose literal swallowed
+// what followed (FAKE_LIE_SHORT: no telling what it held). A lying server can still label one
+// message's body as another's (the server is trusted for content); a body under the wrong UID
+// otherwise is the engine's doing.
+static void check_routing(void) {
+    if (srv.nanswers >= FAKE_IMAP_ANSWERS_MAX)  // an input makes ~200 at most: never silent
+        FAIL("the fake server's answer log overflowed (raise FAKE_IMAP_ANSWERS_MAX)");
+    DIR d;
+    FILINFO fi;
+    if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
+        return;
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+        uint32_t uid, uv;
+        if (!mail_maildir_parse(fi.fname, &uid, &uv))
+            continue;
+        char p[300];
+        snprintf(p, sizeof(p), MAILDIR "/cur/%s", fi.fname);
+        FIL f;
+        if (f_open(&f, p, FA_READ) != FR_OK)
+            FAIL("a file in cur/ can't be read");
+        uint32_t h = FAKE_FNV_BASIS, len = 0;
+        static uint8_t buf[4096];
+        UINT got;
+        while (f_read(&f, buf, sizeof(buf), &got) == FR_OK && got) {
+            h = fake_fnv(h, buf, got);
+            len += got;
+        }
+        f_close(&f);
+        bool ok = false;
+        for (unsigned a = 0; a < srv.nanswers && !ok; a++) {
+            const fake_answer_t *an = &srv.answers[a];
+            ok = an->label == uid && an->uidvalidity == uv &&
+                 (!an->known || (an->hash == h && an->len == len));
+        }
+        if (!ok) {
+            fprintf(stderr, "  %s: %u bytes, no answer labelled %u sent that\n", fi.fname,
+                    (unsigned)len, (unsigned)uid);
+            for (unsigned a = 0; a < srv.nanswers; a++)
+                fprintf(stderr, "  answer %u: uv %u label %u len %u%s\n", a,
+                        (unsigned)srv.answers[a].uidvalidity, (unsigned)srv.answers[a].label,
+                        (unsigned)srv.answers[a].len, srv.answers[a].known ? "" : " (unknown)");
+            FAIL("a file holds a body its UID's answers never carried (misrouted)");
+        }
+    }
+    f_closedir(&d);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
@@ -345,7 +408,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     unsigned syncs = byte() % 3 + 1;
     unsigned cap = byte() % CAP_MAX + 1;
     uint32_t size_cap = 256u + (uint32_t)byte() * 64u;          // 256 B to 16 KB
-    uint32_t bytes_cap = 1024u + (uint32_t)byte() * 256u;       // per sync
+    uint32_t bb = byte();                   // per sync: 1 KB to ~520 KB, small ones common
+    uint32_t bytes_cap = 1024u + bb * bb * 8u;                  // (full batches need room, §5a)
     srv.uidvalidity = 1000u + byte();
     srv.piece = 1 + byte() % 200;
 
@@ -456,7 +520,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         mail_sync_result_t r = MAIL_SYNC_RUNNING;
         unsigned steps = 0;
         for (; steps < 50000 && r == MAIL_SYNC_RUNNING; steps++) {
+            unsigned dl_before = mail_sync_stats(y)->downloaded;
             r = mail_sync_step(y, now);
+            if (mail_sync_stats(y)->downloaded > dl_before + 1)
+                FAIL("two downloads finished in one step (one rename a step, §5a)");
             now += 3;
             if (stop_at && steps + 1 == stop_at)
                 mail_sync_stop(y);
@@ -488,6 +555,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
         check_tree("/", 0);
         check_cur(size_cap, sz_uid, sz, nsz);
+        check_routing();
         if (unreliable)
             for (unsigned i = 0; i < ncur; i++)
                 if (!in_cur(cur_names[i]))

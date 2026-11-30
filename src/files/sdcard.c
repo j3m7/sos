@@ -142,6 +142,12 @@ static struct { uint32_t writes, reads, sectors, last_sector, last_count; } io_s
 static bool card_lost;
 
 static int detect_gpio = -1;                // card detect's pin (below); -1: not used
+static bool detect_present;                 // its debounced state: a card in the socket
+
+// Card detect is on and says the socket is empty: nothing to initialize or mount (#451).
+static bool detect_says_empty(void) {
+    return detect_gpio >= 0 && !detect_present;
+}
 
 static void note_failure(block_dev_err_t r) {
     if (detect_gpio >= 0)
@@ -510,6 +516,8 @@ typedef enum {
 // is tried again, and one whose kind was forgotten is detected again. Afterwards disk_read(0)
 // reads the volume (decrypted on an encrypted card). Used by mount() and by `sd check`.
 static card_open_t card_open(shell_t *sh) {
+    if (detect_says_empty())
+        return CARD_NONE;                   // no init attempt, no driver error lines (#451)
     if (disk_initialize(0) & STA_NOINIT)
         return CARD_NONE;
     if (card_kind == KIND_LOCKED && locked_without_key) {
@@ -558,6 +566,12 @@ static bool mount(shell_t *sh) {
                                    : f_mount(&card.state.fatfs, sd_get_drive_prefix(&card), 1);
     last_mount_us = time_us_64();
     uint32_t ms = (uint32_t)((last_mount_us - t0) / 1000);
+    if (fr != FR_OK && detect_says_empty()) {
+        // The switch already said so: no init was tried, so nothing failed (#451).
+        if (sh)
+            shell_eprintf(sh, "sd: no card in the socket (card detect)\n");
+        return false;
+    }
     if (fr != FR_OK) {
         if (open != CARD_NONE)
             f_unmount(sd_get_drive_prefix(&card));     // unregister the failed volume
@@ -779,7 +793,6 @@ static void settle_lost(void) {
 // The pin is polled from the main loop and debounced; a change starts a mount or drops one.
 #define DETECT_STABLE_US 50000              // the same reading this long counts as a change
 
-static bool detect_present;                 // the debounced state
 static bool detect_raw;
 static uint64_t detect_raw_since;
 
@@ -848,7 +861,7 @@ bool sdcard_mount_retry(void) {
     settle_lost();
     if (unmounted_by_hand || card.state.mounted)
         return card.state.mounted;
-    if (detect_gpio >= 0 && !detect_present)
+    if (detect_says_empty())
         return false;                       // the switch says there's no card: don't try
     quiet = true;
     bool ok = driver_init() && mount(NULL);
