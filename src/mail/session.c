@@ -409,6 +409,18 @@ static void after_events(mail_session_t *s) {
             fail(s, "the server sent an answer to nothing", NULL);
         return;
     case MAIL_S_BUSY:
+        // A "+" for the streamed literal only once the command's own literals (an 8-bit
+        // folder name's) have all been taken and the line has gone out whole.
+        if (s->lit == LIT_WAIT && s->cont && !s->done && s->wait_idx >= s->waits &&
+            s->out_len == 0) {
+            s->cont = false;
+            s->lit = LIT_STREAM;        // the server takes the literal: it goes out from here
+            return;
+        }
+        if (s->lit == LIT_STREAM && (s->done || s->cont)) {
+            fail(s, "the server answered in the middle of the literal", s->text);
+            return;
+        }
         if (s->cont && !s->done) {
             s->cont = false;
             if (s->wait_idx < s->waits && s->out_pos == s->wait_at[s->wait_idx])
@@ -420,6 +432,7 @@ static void after_events(mail_session_t *s) {
         if (s->done) {
             out_clear(s);               // refused before a literal went: the rest isn't sent
             s->done = false;
+            s->lit = LIT_NONE;
             s->st = MAIL_S_READY;
         }
         return;
@@ -429,10 +442,13 @@ static void after_events(mail_session_t *s) {
     }
 }
 
+static void literal_pump(mail_session_t *s, uint32_t now_ms);
+
 mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
     if (s->st == MAIL_S_DONE || s->st == MAIL_S_FAILED)
         return s->st;
     flush(s);
+    literal_pump(s, now_ms);
     // What a hold left unparsed goes first; nothing new is read while it lasts or bytes wait.
     if (!s->p.hold && s->rest_pos < s->rest_len) {
         size_t used = imap_feed_some(&s->p, s->rest + s->rest_pos, s->rest_len - s->rest_pos);
@@ -482,6 +498,7 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
         }
     }
     wipe(buf, sizeof(buf));
+    literal_pump(s, now_ms);                // a "+" read in this step: the literal starts now
     bool waiting = s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE && s->st != MAIL_S_READY;
     if (waiting && (uint32_t)(now_ms - s->last_ms) > MAIL_SESSION_TIMEOUT_MS)
         fail(s, "no answer from the server", "timed out");
@@ -560,6 +577,74 @@ bool mail_session_send(mail_session_t *s, uint32_t now_ms) {
     s->st = MAIL_S_BUSY;
     flush(s);
     return s->st != MAIL_S_FAILED;
+}
+
+bool mail_session_append(mail_session_t *s, const char *folder, size_t folder_len,
+                         const char *flags, uint32_t n, const mail_source_t *src, uint32_t now_ms) {
+    if (n == 0 || !src || !src->read || !src->check)
+        return false;
+    imap_cmd_t *c = mail_session_command(s, "APPEND");
+    if (!c)
+        return false;
+    bool plus = (s->caps & MAIL_CAP_LITERALPLUS) != 0;
+    char lit[16];
+    snprintf(lit, sizeof(lit), plus ? "{%lu+}" : "{%lu}", (unsigned long)n);
+    imap_cmd_string(c, folder, folder_len);
+    if (flags)
+        imap_cmd_raw(c, flags);
+    imap_cmd_raw(c, lit);
+    if (c->bad) {
+        s->next_tag[0] = '\0';           // nothing sent: still READY
+        s->out_len = 0;
+        return false;
+    }
+    s->lit_src = *src;
+    s->lit_left = n;
+    s->lit = plus ? LIT_STREAM : LIT_WAIT;
+    return mail_session_send(s, now_ms);
+}
+
+// The literal's next piece (all but its last byte), or at its end the source's check and then the
+// last byte with the command's CRLF. A few pieces per step.
+static void literal_pump(mail_session_t *s, uint32_t now_ms) {
+    for (int k = 0; k < 4 && s->lit == LIT_STREAM && !s->out_len && s->st == MAIL_S_BUSY; k++) {
+        if (s->lit_left) {
+            size_t want = s->lit_left < 512 ? s->lit_left : 512;
+            int got = s->lit_src.read(s->lit_src.ctx, s->out, want);
+            if (got <= 0 || (size_t)got > want) {
+                fail(s, "the literal can't be read", got == 0 ? "it ended short" : NULL);
+                return;
+            }
+            s->lit_left -= (uint32_t)got;
+            size_t send = (size_t)got;
+            if (s->lit_left == 0) {
+                s->lit_last = s->out[--send];   // held back until the check
+            }
+            s->out_len = send;
+            s->out_pos = 0;
+        } else {
+            uint8_t extra;
+            int more = s->lit_src.read(s->lit_src.ctx, &extra, 1);
+            const char *why = more > 0 ? "the source holds more than the literal's size"
+                            : more < 0 ? "the source can't be read to its end"
+                                       : s->lit_src.check(s->lit_src.ctx);
+            if (why) {
+                fail(s, "the literal wasn't finished", why);    // one byte short: never completes
+                return;
+            }
+            s->out[0] = s->lit_last;
+            s->out[1] = '\r';
+            s->out[2] = '\n';
+            s->out_len = 3;
+            s->out_pos = 0;
+            s->lit = LIT_TAIL;
+        }
+        if (s->out_len == 0) {
+            continue;                       // a one-byte read held back whole
+        }
+        flush(s);
+        s->last_ms = now_ms;                // the literal moving isn't the server's silence
+    }
 }
 
 imap_status_t mail_session_result(const mail_session_t *s) {

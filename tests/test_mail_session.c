@@ -500,6 +500,156 @@ TEST(literal_plus_sends_at_once) {
     CHECK(!strcmp(mail_session_error(&s), "the server asked for more than the command has"));
 }
 
+// --- APPEND with a streamed literal (email-send.md §5.3) -----------------------------------------
+
+static char lit_msg[2048];
+static size_t lit_len, lit_pos;
+static const char *lit_why;
+
+static int lit_read(void *ctx, uint8_t *buf, size_t cap) {
+    (void)ctx;
+    size_t n = lit_len - lit_pos < cap ? lit_len - lit_pos : cap;
+    memcpy(buf, lit_msg + lit_pos, n);
+    lit_pos += n;
+    return (int)n;
+}
+
+static const char *lit_check(void *ctx) {
+    (void)ctx;
+    return lit_why;
+}
+
+static const mail_source_t lit_src = {lit_read, lit_check, NULL};
+
+// A message of n bytes; the source will give `give` of them (n: all, as declared).
+static void lit_message(size_t n, size_t give) {
+    for (size_t i = 0; i < sizeof(lit_msg); i++)
+        lit_msg[i] = (char)('a' + i % 26);
+    memcpy(lit_msg, "Subject: x\r\n\r\n", 15);
+    lit_len = give;
+    lit_pos = 0;
+    lit_why = NULL;
+    (void)n;
+}
+
+TEST(append_waits_for_the_plus) {
+    ready("IMAP4rev1");
+    lit_message(1300, 1300);
+    CHECK(mail_session_append(&s, "Sent", 4, "(\\Seen)", 1300, &lit_src, now));
+    CHECK(!strcmp(took(), "a2 APPEND \"Sent\" (\\Seen) {1300}\r\n"));
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    CHECK_EQ(srv.out_len, 0);                                  // held until the "+"
+    say("+ ready\r\n");
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    CHECK_EQ(srv.out_len, 1302);                               // the literal and the CRLF
+    CHECK(!memcmp(srv.out, lit_msg, 1300) && !memcmp(srv.out + 1300, "\r\n", 2));
+    took();
+    say("a2 OK [APPENDUID 1 9] done\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+    CHECK_EQ(mail_session_result(&s), IMAP_OK);
+    CHECK_EQ(s.lit, LIT_NONE);
+
+    lit_message(40, 40);                                       // refused before the literal
+    CHECK(mail_session_append(&s, "[Gmail]/Sent Mail", 17, NULL, 40, &lit_src, now));
+    CHECK(!strcmp(took(), "a3 APPEND \"[Gmail]/Sent Mail\" {40}\r\n"));
+    say("a3 NO [TRYCREATE] no such folder\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+    CHECK_EQ(mail_session_result(&s), IMAP_NO);
+    CHECK_EQ(srv.out_len, 0);                                  // no byte of it went
+    CHECK_EQ(lit_pos, 0);
+    CHECK(!mail_session_append(&s, "Sent", 4, NULL, 0, &lit_src, now));     // nothing to add
+    CHECK_EQ(s.st, MAIL_S_READY);
+}
+
+TEST(append_with_literal_plus) {
+    ready("IMAP4rev1 LITERAL+");
+    lit_message(600, 600);
+    CHECK(mail_session_append(&s, "Sent", 4, "(\\Seen)", 600, &lit_src, now));
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    CHECK(!strncmp(srv.out, "a2 APPEND \"Sent\" (\\Seen) {600+}\r\n", 33));
+    CHECK_EQ(srv.out_len, 33 + 602);
+    CHECK(!memcmp(srv.out + 33, lit_msg, 600));
+    took();
+    say("a2 OK done\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+}
+
+// An 8-bit folder name is a literal of its own: its "+" first, then the message's.
+TEST(append_after_a_folder_literal) {
+    ready("IMAP4rev1");
+    lit_message(100, 100);
+    CHECK(mail_session_append(&s, "Envoy\xc3\xa9s", 8, NULL, 100, &lit_src, now));
+    CHECK(!strcmp(took(), "a2 APPEND {8}\r\n"));
+    say("+ name\r\n");
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    CHECK(!strcmp(took(), "Envoy\xc3\xa9s {100}\r\n"));      // the message still waits
+    say("+ message\r\n");
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    CHECK_EQ(srv.out_len, 102);
+    took();
+    say("a2 OK\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+}
+
+// The bytes aren't the ones confirmed: the literal stops one byte short, the session fails, and
+// the server never sees the command end.
+TEST(append_refused_before_the_last_byte) {
+    ready("IMAP4rev1");
+    lit_message(1300, 1300);
+    lit_why = "the message changed on the card after it was built";
+    CHECK(mail_session_append(&s, "Sent", 4, NULL, 1300, &lit_src, now));
+    took();
+    say("+ ok\r\n");
+    CHECK_EQ(run(), MAIL_S_FAILED);
+    CHECK_EQ(srv.out_len, 1299);                               // one short, no CRLF
+    CHECK(strstr(mail_session_error(&s), "changed on the card") != NULL);
+
+    ready("IMAP4rev1");                                        // longer than declared
+    lit_message(500, 505);
+    CHECK(mail_session_append(&s, "Sent", 4, NULL, 500, &lit_src, now));
+    took();
+    say("+ ok\r\n");
+    CHECK_EQ(run(), MAIL_S_FAILED);
+    CHECK_EQ(srv.out_len, 499);
+    CHECK(strstr(mail_session_error(&s), "more than the literal's size") != NULL);
+
+    ready("IMAP4rev1");                                        // shorter
+    lit_message(500, 495);
+    CHECK(mail_session_append(&s, "Sent", 4, NULL, 500, &lit_src, now));
+    took();
+    say("+ ok\r\n");
+    CHECK_EQ(run(), MAIL_S_FAILED);
+    CHECK(srv.out_len < 500);
+    CHECK(strstr(mail_session_error(&s), "ended short") != NULL);
+}
+
+TEST(append_cut_in_the_middle) {
+    ready("IMAP4rev1");                                        // the server speaks mid-literal
+    lit_message(1300, 1300);
+    CHECK(mail_session_append(&s, "Sent", 4, NULL, 1300, &lit_src, now));
+    took();
+    srv.wlimit = srv.wtotal + 700;                             // the transport stalls part-way
+    say("+ ok\r\n");
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    CHECK(srv.out_len >= 512 && srv.out_len < 1300);
+    say("a2 NO quota\r\n");
+    CHECK_EQ(run(), MAIL_S_FAILED);
+    CHECK(strstr(mail_session_error(&s), "answered") != NULL);    // before the literal ended
+    srv.wlimit = 0;
+
+    ready("IMAP4rev1");                                        // the connection drops
+    lit_message(1300, 1300);
+    CHECK(mail_session_append(&s, "Sent", 4, NULL, 1300, &lit_src, now));
+    took();
+    srv.wlimit = srv.wtotal + 700;
+    say("+ ok\r\n");
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    srv.write_fails = true;
+    srv.wlimit = 0;
+    CHECK_EQ(run(), MAIL_S_FAILED);
+    srv.write_fails = false;
+}
+
 TEST(a_bad_command_fails_the_session) {
     ready("IMAP4rev1");
     imap_cmd_t *c = mail_session_command(&s, "STATUS");
@@ -525,6 +675,11 @@ int main(void) {
     RUN(a_command_and_its_data);
     RUN(a_literal_waits_for_the_plus);
     RUN(literal_plus_sends_at_once);
+    RUN(append_waits_for_the_plus);
+    RUN(append_with_literal_plus);
+    RUN(append_after_a_folder_literal);
+    RUN(append_refused_before_the_last_byte);
+    RUN(append_cut_in_the_middle);
     RUN(a_bad_command_fails_the_session);
     RUN(an_abort_ends_it_at_once);
     printf("%d checks, %d failed\n", test_checks, test_failures);

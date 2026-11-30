@@ -45,6 +45,16 @@ typedef struct {
     void *ctx;
 } mail_io_t;
 
+// The bytes of a literal that comes from elsewhere (an .eml on the card: mail_session_append()).
+// read: > 0 bytes, 0 at the end, < 0 failed. check: at the end, before the literal's last byte
+// goes out: NULL to finish the command, else why not (the session then fails, with the literal
+// one byte short, so the server can't complete the command whatever it has received).
+typedef struct {
+    int (*read)(void *ctx, uint8_t *buf, size_t cap);
+    const char *(*check)(void *ctx);
+    void *ctx;
+} mail_source_t;
+
 typedef enum {
     MAIL_S_GREETING,    // waiting for the server's greeting
     MAIL_S_CAPA,        // CAPABILITY sent (before login, or after it when the login's answer
@@ -102,6 +112,11 @@ typedef struct {
     char error[MAIL_SESSION_TEXT_MAX + 1 + 64];
     uint8_t rest[256];                  // read but not parsed: a work handler held (#439)
     size_t rest_len, rest_pos;
+    // A streamed literal (APPEND): waiting for "+", going out, or its last byte and CRLF sent.
+    enum { LIT_NONE, LIT_WAIT, LIT_STREAM, LIT_TAIL } lit;
+    mail_source_t lit_src;
+    uint32_t lit_left;                  // bytes still to read from the source
+    uint8_t lit_last;                   // the last byte, held back until the source's check
 } mail_session_t;
 
 // Start a session over io for `user` with `password` (n bytes). The connection should be open
@@ -146,6 +161,16 @@ imap_cmd_t *mail_session_command(mail_session_t *s, const char *name);
 // MAIL_S_READY with mail_session_result() and mail_session_text(). A command that went bad
 // (didn't fit, an argument that can't be sent) fails the session: false.
 bool mail_session_send(mail_session_t *s, uint32_t now_ms);
+
+// From MAIL_S_READY: APPEND to `folder` (n bytes, as LIST gave it) with `flags` ("(\\Seen)", or
+// NULL) the n bytes `src` gives as the literal (docs/design/email-send.md §5.3). Without LITERAL+
+// the literal waits for the server's "+"; a refusal before it ends the command (READY, NO). The
+// literal goes out a piece per step, all but its last byte; then the source must be at its end
+// with exactly n bytes given and its check agreeing, or the session fails with the literal one
+// byte short. READY again when the server completes it (mail_session_result()). False, with the
+// session still READY, if the command can't be built (n of 0, a folder name that can't be sent).
+bool mail_session_append(mail_session_t *s, const char *folder, size_t folder_len,
+                         const char *flags, uint32_t n, const mail_source_t *src, uint32_t now_ms);
 
 // The last command's completion (OK, NO or BAD) and its text (filtered).
 imap_status_t mail_session_result(const mail_session_t *s);

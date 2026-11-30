@@ -88,6 +88,12 @@ shown in the board's zone). `fuzz_mail_header` checks the fields stay bounded an
 
 ## `session.c`: one IMAP session (pure C, host tested, fuzzed)
 
+`mail_session_append()` (4c) sends APPEND with a literal streamed from a `mail_source_t` (the
+`.eml`), waiting on `+` or using LITERAL+. It sends all but the literal's last byte, then the
+source must be at its end, exactly the declared size, with its check (the SHA-256 the person
+confirmed) agreeing. Otherwise the session fails one byte short and the server can't complete
+the command. `fuzz_mail_session` checks that a refusing source's literal never goes out whole.
+
 Once logged in, the caller runs its own commands: `mail_session_command()` gives an
 `imap_cmd_t` to add arguments to, `mail_session_send()` sends it (a synchronizing literal waits
 for the server's `+`; with LITERAL+ it goes at once), and the session is READY again with
@@ -169,7 +175,10 @@ One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, 
   - `send` runs the build as a job and shows the envelope and the body's first lines. The
     `Send? Type yes:` question owns its envelope and hash (one pending at a time; a replaced or
     unanswered one removes its `.eml`).
-  - On `yes` a second job connects (implicit TLS), logs in and sends.
+  - On `yes` a second job connects (implicit TLS), logs in and sends. For a `sent=append`
+    account it then closes SMTP, logs in over IMAP, finds the folder LIST marks `\Sent`, and
+    APPENDs the `.eml` (`\Seen`) through a fresh hashing source (`outbox_source_literal()`). On
+    OK the `.eml` is removed; on failure it's kept, and the send still counts as sent.
   - The mail lock and the big-job slot are held during each job, not while the question waits.
   - A send is logged with its Message-ID and recipient count, never addresses.
 
