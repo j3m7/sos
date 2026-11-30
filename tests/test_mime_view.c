@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/mail/mime_view.c: the render job over real FatFs on a card in RAM (fsck_disk.c), with the
+// fixtures of tests/data/mime/ and messages made here: what the view file says, the part chosen
+// (D3), the part list, TEXT_ONLY and HEADER_ONLY, the lock handed over and released on every
+// path, `done` last, Ctrl-C, a failed open, a view file held open elsewhere (FR_LOCKED).
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/heaptag.h"
+#include "edit/edit.h"
+#include "ff.h"
+#include "fsck_disk.h"
+#include "mail/mail_cmd.h"
+#include "mail/mime_view.h"
+#include "test.h"
+
+// --- what mime_view.c needs from the rest of SOS --------------------------------------------------
+
+static bool locked;
+bool mail_lock_take(void) {
+    if (locked)
+        return false;
+    locked = true;
+    return true;
+}
+void mail_lock_release(void) {
+    CHECK(locked);                      // released once, by whoever holds it
+    locked = false;
+}
+
+static char said[4096];
+static int failed_calls;
+static void say(const char *fmt, va_list ap) {
+    size_t n = strlen(said);
+    vsnprintf(said + n, sizeof(said) - n, fmt, ap);
+}
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_job_failed(shell_t *sh) {
+    (void)sh;
+    failed_calls++;
+}
+
+// The job runs here as shell_poll() would run it: step until false; `cancel_at` cancels at that
+// step. A `done` that starts another job (the pager) leaves sh->job set to it: then the step
+// returns true and the shell keeps it, which is checked.
+static int steps, cancel_at;
+static bool other_job(shell_t *sh, void *arg, bool cancel) {
+    (void)sh, (void)arg, (void)cancel;
+    return false;
+}
+void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    sh->job = step;
+    sh->job_arg = arg;
+    steps = 0;
+    while (sh->job == step && sh->job_arg == arg) {
+        steps++;
+        bool cancel = cancel_at && steps == cancel_at;
+        bool more = step(sh, arg, cancel);
+        if (cancel) {
+            CHECK(!more);
+            sh->job = NULL;
+            return;
+        }
+        if (!more) {
+            CHECK(sh->job == step);     // a step that ends never leaves a new job behind
+            sh->job = NULL;
+            return;
+        }
+    }
+}
+
+#if SOS_HAVE_PAGER
+void edit_view_file(shell_t *sh, const char *path, const char *name) {
+    (void)sh, (void)path, (void)name;
+}
+#endif
+
+// --- a card and a render --------------------------------------------------------------------------
+
+static fsck_disk_t *disk;
+static shell_t sh;
+
+static void card(void) {
+    if (!disk) {
+        disk = fsck_disk_fat32(1);
+        CHECK(disk != NULL);
+        CHECK(fsck_disk_mount(disk));
+        CHECK(f_mkdir("/var") == FR_OK);
+        CHECK(f_mkdir("/var/tmp") == FR_OK);
+    }
+}
+
+static void put_file(const char *path, const void *data, size_t n) {
+    FIL f;
+    UINT w;
+    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, data, (UINT)n, &w) == FR_OK && w == n);
+    CHECK(f_close(&f) == FR_OK);
+}
+
+static char *slurp(const char *path, size_t *len) {
+    FIL f;
+    if (f_open(&f, path, FA_READ) != FR_OK)
+        return NULL;
+    size_t n = (size_t)f_size(&f);
+    char *b = malloc(n + 1);
+    UINT got = 0;
+    CHECK(f_read(&f, b, (UINT)n, &got) == FR_OK && got == n);
+    f_close(&f);
+    b[n] = '\0';
+    if (len)
+        *len = n;
+    return b;
+}
+
+static char *host_file(const char *name, size_t *len) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", MIME_FIXTURES_DIR, name);
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (!f)
+        return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *b = malloc((size_t)n + 1);
+    CHECK(fread(b, 1, (size_t)n, f) == (size_t)n);
+    fclose(f);
+    b[n] = '\0';
+    *len = (size_t)n;
+    return b;
+}
+
+typedef struct {
+    int calls;
+    mime_view_status_t st;
+    bool locked_then;
+    char path[64];
+    bool start_job;                     // start another job in done, as the pager does
+} done_t;
+
+static void on_done(shell_t *s, mime_view_status_t st, const char *out_path, void *arg) {
+    done_t *d = arg;
+    d->calls++;
+    d->st = st;
+    d->locked_then = locked;
+    snprintf(d->path, sizeof(d->path), "%s", out_path);
+    if (d->start_job && st == MIME_VIEW_DONE) {
+        s->job = other_job;
+        s->job_arg = NULL;
+    }
+}
+
+#define MSG "/var/mail-msg.eml"
+#define OUT "/var/tmp/mail-view-0.txt"
+
+static done_t done;
+static char *view;              // the view file after the render (freed by the next render)
+
+// Render `data` as the stored message; the view file's text in `view`.
+static mime_view_status_t render(const void *data, size_t n, unsigned flags) {
+    card();
+    put_file(MSG, data, n);
+    memset(&done, 0, sizeof(done));
+    said[0] = '\0';
+    failed_calls = 0;
+    CHECK(mail_lock_take());
+    mime_view_render(&sh, "mail read", MSG, OUT, flags, on_done, &done);
+    CHECK(!locked);                     // released, whatever happened
+    CHECK_EQ(done.calls, 1);
+    CHECK(!done.locked_then);           // before done
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    free(view);
+    view = slurp(OUT, NULL);
+    if (getenv("MIME_VIEW_DUMP"))
+        fprintf(stderr, "----- status %d, %d steps\n%s", (int)done.st, steps, view ? view : "");
+    return done.st;
+}
+
+static mime_view_status_t render_fixture(const char *name, unsigned flags) {
+    size_t n;
+    char *m = host_file(name, &n);
+    mime_view_status_t st = render(m, n, flags);
+    free(m);
+    return st;
+}
+
+#define HAS(s) do {                                                                          \
+        bool has_ = view && strstr(view, (s));                                               \
+        CHECK(has_);                                                                         \
+        if (!has_)                                                                           \
+            fprintf(stderr, "  view:\n%s\n  wanted: \"%s\"\n", view ? view : "(none)", (s)); \
+    } while (0)
+#define LACKS(s) do {                                                                        \
+        bool has_ = view && strstr(view, (s));                                               \
+        CHECK(!has_);                                                                        \
+        if (has_)                                                                            \
+            fprintf(stderr, "  view:\n%s\n  not wanted: \"%s\"\n", view, (s));               \
+    } while (0)
+
+// Nothing in the view file that would act on a terminal.
+static void check_clean(void) {
+    for (const unsigned char *p = (const unsigned char *)view; p && *p; p++)
+        CHECK(*p >= 0x20 || *p == '\n' || *p == '\t');
+}
+
+// --- tests ------------------------------------------------------------------------------------------
+
+TEST(plain) {
+    CHECK_EQ(render_fixture("plain.eml", 0), MIME_VIEW_DONE);
+    HAS("From: Ann Example <ann@example.com>\n");
+    HAS("Subject: plain\n");
+    LACKS("Content-Type");
+    LACKS("\r");
+    LACKS("-----");                     // one part: no list
+    check_clean();
+    CHECK(steps >= 2);
+}
+
+TEST(alternative_shows_the_plain_text) {
+    CHECK_EQ(render_fixture("alternative.eml", 0), MIME_VIEW_DONE);
+    LACKS("HTML");                      // not the HTML alternative ("<p>HTML <b>body</b>.</p>")
+    HAS("\nPlain body.\n");
+    LACKS("(HTML, shown as text)");
+    HAS("\n2     -");                   // the HTML alternative listed as part 2
+    HAS("text/html");
+    check_clean();
+}
+
+TEST(html_only) {
+    CHECK_EQ(render_fixture("html-only.eml", 0), MIME_VIEW_DONE);
+    HAS("(HTML, shown as text)\n");
+    LACKS("<p>");
+    check_clean();
+}
+
+TEST(mixed_lists_the_attachments) {
+    CHECK_EQ(render_fixture("mixed.eml", 0), MIME_VIEW_DONE);
+    HAS("\n2     report.pdf");
+    HAS("application/pdf");
+    HAS("\n3     photo.png");
+    HAS("image/png");
+    HAS("'mail save <account> <n> <part>'");
+    check_clean();
+}
+
+TEST(nested_picks_through_alternative) {
+    CHECK_EQ(render_fixture("nested.eml", 0), MIME_VIEW_DONE);
+    LACKS("(HTML, shown as text)");
+    HAS("text/html");                   // the other alternative, listed
+    HAS("image/png");
+    check_clean();
+}
+
+TEST(rfc2231_and_encoded_subject) {
+    CHECK_EQ(render_fixture("rfc2231.eml", 0), MIME_VIEW_DONE);
+    HAS("Subject: caf\xc3\xa9 \xe2\x82\xac\n");
+    HAS("\xe2\x82\xac uro.pdf");
+    check_clean();
+}
+
+TEST(rfc822_listed_not_opened) {
+    CHECK_EQ(render_fixture("rfc822.eml", 0), MIME_VIEW_DONE);
+    HAS("forwarded.eml");
+    HAS("message/rfc822");
+    LACKS("\n2.1");                     // its parts aren't lines of the list
+    CHECK_EQ(render_fixture("rfc822-single.eml", 0), MIME_VIEW_DONE);
+    HAS("message/rfc822");
+    LACKS("\n2.1");
+}
+
+TEST(other_fixtures) {
+    static const char *const names[] = {"base64.eml", "qp.eml", "deep.eml", "not-mime.eml",
+                                        "missing-boundary.eml"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        CHECK_EQ(render_fixture(names[i], 0), MIME_VIEW_DONE);
+        check_clean();
+        CHECK(view && strstr(view, "Subject: "));
+    }
+}
+
+TEST(decodes_qp_base64_charsets) {
+    static const char qp[] =
+        "Subject: q\r\nContent-Type: text/plain; charset=iso-8859-1\r\n"
+        "Content-Transfer-Encoding: quoted-printable\r\n\r\ncaf=E9 =\r\nsoft\r\n";
+    CHECK_EQ(render(qp, sizeof(qp) - 1, MIME_VIEW_TEXT_ONLY), MIME_VIEW_DONE);
+    CHECK(view && !strcmp(view, "caf\xc3\xa9 soft\n"));
+    static const char b64[] =
+        "Subject: b\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\naMOpbGxvCg==\r\n";
+    CHECK_EQ(render(b64, sizeof(b64) - 1, MIME_VIEW_TEXT_ONLY), MIME_VIEW_DONE);
+    CHECK(view && !strcmp(view, "h\xc3\xa9llo\n"));
+}
+
+TEST(hostile_bytes_are_made_safe) {
+    static const char m[] =
+        "Subject: =?utf-8?q?x=1B[2Jy?=\r\nFrom: a\x1b]0;t\x07 <a@b>\r\n\r\n"
+        "line\x1b[31m red\r\nbell\x07\r\nlone\rcr\x9b\r\n";
+    CHECK_EQ(render(m, sizeof(m) - 1, 0), MIME_VIEW_DONE);
+    check_clean();
+    LACKS("\x1b");
+    HAS("line.[31m red\n");
+    HAS("lone\ncr");
+}
+
+TEST(text_only) {
+    CHECK_EQ(render_fixture("mixed.eml", MIME_VIEW_TEXT_ONLY), MIME_VIEW_DONE);
+    LACKS("Subject:");
+    LACKS("report.pdf");
+    LACKS("-----");
+    CHECK(view && view[0] && view[strlen(view) - 1] == '\n');
+    static const char img[] =
+        "Subject: i\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        "iVBORw0KGgo=\r\n";
+    CHECK_EQ(render(img, sizeof(img) - 1, MIME_VIEW_TEXT_ONLY), MIME_VIEW_NO_TEXT);
+    CHECK(view && !view[0]);
+    CHECK_EQ(render(img, sizeof(img) - 1, 0), MIME_VIEW_DONE);
+    HAS("(no text part to show)");
+    HAS("\n1     -");                   // the image, listed
+    HAS("image/png");
+}
+
+TEST(header_only) {
+    static const char h[] = "Subject: big\r\nFrom: a@b\r\nContent-Type: text/plain\r\n";
+    CHECK_EQ(render(h, sizeof(h) - 1, MIME_VIEW_HEADER_ONLY), MIME_VIEW_DONE);
+    HAS("Subject: big\n");
+    HAS("(stored as its header only: over 1 MB)\n");
+    CHECK_EQ(render(h, sizeof(h) - 1, MIME_VIEW_HEADER_ONLY | MIME_VIEW_TEXT_ONLY),
+             MIME_VIEW_NO_TEXT);
+    CHECK(view && !view[0]);
+}
+
+TEST(folded_and_long_header_fields) {
+    char m[4096];
+    int n = snprintf(m, sizeof(m), "Subject: one\r\n two\r\n\tthree\r\nTo: ");
+    for (int i = 0; i < 1500; i++)
+        m[n++] = 'x';
+    n += snprintf(m + n, sizeof(m) - (size_t)n, "\r\nCc: c@d\r\n\r\nbody\r\n");
+    CHECK_EQ(render(m, (size_t)n, 0), MIME_VIEW_DONE);
+    HAS("Subject: one two three\n");    // RFC 2047's decoder makes the tab a blank
+    HAS("xxx ...\n");                   // cut at 1 KB
+    HAS("Cc: c@d\n");
+    HAS("\nbody\n");
+}
+
+TEST(large_message_in_steps) {
+    // 300 KB of text, base64: decoded exactly, in many steps.
+    size_t raw_n = 300 * 1024;
+    char *raw = malloc(raw_n);
+    for (size_t i = 0; i < raw_n; i++)
+        raw[i] = (i % 61 == 60) ? '\n' : (char)('a' + i % 26);
+    static const char hdr[] = "Subject: big\r\nContent-Type: text/plain; charset=us-ascii\r\n"
+                              "Content-Transfer-Encoding: base64\r\n\r\n";
+    static const char al[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t cap = sizeof(hdr) + raw_n * 2;
+    char *m = malloc(cap);
+    size_t k = sizeof(hdr) - 1, col = 0;
+    memcpy(m, hdr, k);
+    for (size_t i = 0; i < raw_n; i += 3) {
+        uint32_t v = (uint32_t)(uint8_t)raw[i] << 16 |
+                     (uint32_t)(uint8_t)(i + 1 < raw_n ? raw[i + 1] : 0) << 8 |
+                     (uint8_t)(i + 2 < raw_n ? raw[i + 2] : 0);
+        m[k++] = al[v >> 18 & 63];
+        m[k++] = al[v >> 12 & 63];
+        m[k++] = i + 1 < raw_n ? al[v >> 6 & 63] : '=';
+        m[k++] = i + 2 < raw_n ? al[v & 63] : '=';
+        if ((col += 4) == 76) {
+            m[k++] = '\r';
+            m[k++] = '\n';
+            col = 0;
+        }
+    }
+    CHECK_EQ(render(m, k, MIME_VIEW_TEXT_ONLY), MIME_VIEW_DONE);
+    size_t want = raw_n + (raw[raw_n - 1] != '\n');
+    CHECK(view && strlen(view) == want && !memcmp(view, raw, raw_n));
+    CHECK(steps > (int)(2 * k / MIME_VIEW_STEP_BYTES) - 2);  // two passes, a step per 4 KB
+    // Ctrl-C half way: STOPPED, the lock released, nothing held.
+    memset(&done, 0, sizeof(done));
+    CHECK(mail_lock_take());
+    cancel_at = 40;
+    CHECK(mime_view_render(&sh, "mail read", MSG, OUT, 0, on_done, &done));
+    cancel_at = 0;
+    CHECK_EQ(done.calls, 1);
+    CHECK_EQ(done.st, MIME_VIEW_STOPPED);
+    CHECK(!locked);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    free(raw);
+    free(m);
+}
+
+TEST(failures_release_the_lock) {
+    card();
+    memset(&done, 0, sizeof(done));
+    said[0] = '\0';
+    failed_calls = 0;
+    CHECK(mail_lock_take());
+    CHECK(!mime_view_render(&sh, "mail read", "/var/no-such.eml", OUT, 0, on_done, &done));
+    CHECK(!locked);
+    CHECK_EQ(done.calls, 1);
+    CHECK_EQ(done.st, MIME_VIEW_FAILED);
+    CHECK_EQ(failed_calls, 1);
+    CHECK(strstr(said, "mail read: the message isn't on the card") != NULL);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    // The view file held open by another reader (another session's pager): FR_LOCKED.
+    static const char m[] = "Subject: s\r\n\r\nx\r\n";
+    put_file(OUT, "old", 3);
+    FIL held;
+    CHECK(f_open(&held, OUT, FA_READ) == FR_OK);
+    CHECK_EQ(render(m, sizeof(m) - 1, 0), MIME_VIEW_FAILED);
+    CHECK(strstr(said, "being read in another session") != NULL);
+    CHECK_EQ(failed_calls, 1);
+    f_close(&held);
+}
+
+TEST(done_may_start_the_pager) {
+    static const char m[] = "Subject: s\r\n\r\nx\r\n";
+    card();
+    put_file(MSG, m, sizeof(m) - 1);
+    memset(&done, 0, sizeof(done));
+    done.start_job = true;
+    CHECK(mail_lock_take());
+    CHECK(mime_view_render(&sh, "mail read", MSG, OUT, 0, on_done, &done));
+    CHECK_EQ(done.st, MIME_VIEW_DONE);
+    CHECK(sh.job == other_job);         // kept: the render's last step said so
+    sh.job = NULL;
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+}
+
+TEST(a_view_file_per_shell) {
+    static shell_t a, b;
+    char pa[MIME_VIEW_PATH_MAX], pb[MIME_VIEW_PATH_MAX], pa2[MIME_VIEW_PATH_MAX];
+    mime_view_path(&a, pa);
+    mime_view_path(&b, pb);
+    mime_view_path(&a, pa2);
+    CHECK(strcmp(pa, pb) != 0);
+    CHECK(!strcmp(pa, pa2));
+    CHECK(!strncmp(pa, "/var/tmp/mail-view-", 19));
+}
+
+TEST_MAIN(
+    RUN(plain);
+    RUN(alternative_shows_the_plain_text);
+    RUN(html_only);
+    RUN(mixed_lists_the_attachments);
+    RUN(nested_picks_through_alternative);
+    RUN(rfc2231_and_encoded_subject);
+    RUN(rfc822_listed_not_opened);
+    RUN(other_fixtures);
+    RUN(decodes_qp_base64_charsets);
+    RUN(hostile_bytes_are_made_safe);
+    RUN(text_only);
+    RUN(header_only);
+    RUN(folded_and_long_header_fields);
+    RUN(large_message_in_steps);
+    RUN(failures_release_the_lock);
+    RUN(done_may_start_the_pager);
+    RUN(a_view_file_per_shell);
+)
