@@ -180,6 +180,17 @@ read-only (`EXAMINE`, steps 1 and 3-5); step 2 comes with 2d:
 5. Stops cleanly at Ctrl-C, a full card (the file in `tmp/` is deleted), the per-sync byte cap
    (P7), or a dropped connection: the state written so far stays valid, and the next sync goes on.
 
+The card must stay the one the sync began on. `mail sync` notes `sdcard_generation()` when it
+reads the account, and the engine compares it before every step. If the card was taken out
+(whether that card or another one is in now), the sync fails with "the card changed during the
+sync" and writes nothing more. Its open download and directory are forgotten without a close or
+an unlink, because their names could now be another card's files, and no state is saved. A
+state file that is there but can't be read (anything but "no such file") fails the folder too,
+because starting again would save an empty table over local changes not yet pushed. A broken
+one still starts again. The local commands (`read`, `flag`, `delete`, `move`) load the state
+and change it within one call, with no wait in between. After a wait (`delete`'s question,
+`move`'s LIST) they load it again, so they need no generation of their own.
+
 Cost at the default cap of 500 on dev-1: from phase 0's figures, about 0.25 s of card time a
 message for the first sync (~2 minutes for 500, plus the download), and only new messages after
 that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s.
