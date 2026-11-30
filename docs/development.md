@@ -388,7 +388,9 @@ SSH and a wrong password. It also checks that the app password appears nowhere: 
 output, the account file, `dmesg` or `/sys/log`. At the end it removes the account. `--folders`
 adds `mail folders`; `--sync` adds a Ctrl-C mid-sync, `mail sync`, `mail list`, a second sync
 with nothing new, and `mail read`, keeping `--cap` messages per folder (30 by default, so a first
-sync of a large mailbox stays short):
+sync of a large mailbox stays short); `--changes` with it flags the newest message and unflags it
+again, each sent by a sync, so the account ends as it was (deletes and moves would change the
+account and aren't run):
 
 ```sh
 tools/board/lock.sh take --who NAME --expect 20m --pr N --note "mail"

@@ -207,6 +207,28 @@ def console_steps(ch, run, a, cfg):
         run.check("a second sync: nothing new", re.search(r"^INBOX: 0 new", out, re.M) is not None)
         out = cmd(ch, run, f"mail read {ACCOUNT} 99999")
         run.check("mail read: no such message", "no message 99999" in out)
+        if a.changes:
+            # 2d, reversible only: flag the newest message, sync, then unflag it and sync again,
+            # so the account is left as it was. (Deletes and moves change the account; they
+            # need a test folder the owner agreed to, and aren't run here.)
+            out = cmd(ch, run, f"mail list {ACCOUNT}", timeout=300)
+            was = re.search(r"^ +1 ([N ])([F ])", out, re.M)
+            if was and was.group(2) == " ":
+                out = cmd(ch, run, f"mail flag {ACCOUNT} 1 flagged")
+                run.check("mail flag: recorded", "flagged; sent at the next sync" in out)
+                out = cmd(ch, run, f"mail list {ACCOUNT}", timeout=300)
+                run.check("mail list shows the local flag", re.search(r"^ +1 [N ]F", out, re.M)
+                          is not None)
+                out = cmd(ch, run, f"mail sync {ACCOUNT} INBOX", timeout=300)
+                run.check("mail sync sends the flag", "1 flag change(s) sent" in out)
+                out = cmd(ch, run, f"mail flag {ACCOUNT} 1 unflagged")
+                out = cmd(ch, run, f"mail sync {ACCOUNT} INBOX", timeout=300)
+                run.check("mail sync sends the unflag (account as it was)",
+                          "1 flag change(s) sent" in out)
+            else:
+                run.note("the newest message is already flagged: flag steps skipped")
+            out = cmd(ch, run, f"mail delete {ACCOUNT} 99999")
+            run.check("mail delete: no such message", "no message 99999" in out)
         out = cmd(ch, run, 'dmesg | grep "mail: sync"', timeout=30)
         for line in out.splitlines():
             if f"mail: sync {ACCOUNT}" in line:
@@ -314,6 +336,8 @@ def main():
     ap.add_argument("--port", default=DEFAULT_PORT, help="the console's serial port")
     ap.add_argument("--folders", action="store_true", help="also mail folders")
     ap.add_argument("--sync", action="store_true", help="also mail sync, list and read")
+    ap.add_argument("--changes", action="store_true",
+                    help="with --sync: mail flag and unflag, each sent by a sync (2d)")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
