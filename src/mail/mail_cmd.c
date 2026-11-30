@@ -21,6 +21,7 @@
 #include "files/files.h"
 #include "files/stage.h"
 #include "mail/account.h"
+#include "mail/change.h"
 #include "mail/folder.h"
 #include "mail/mail_read.h"
 #include "mail/maildir.h"
@@ -1021,66 +1022,21 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
 typedef struct {
     folders_t fs;
     char number[12], folder[IMAP_TOKEN_MAX + 1], target[IMAP_TOKEN_MAX + 1];
+    char shown[IMAP_TOKEN_MAX * 3 + 1], name[IMAP_TOKEN_MAX + 1];  // scratch, off the stack
     bool has_folder;
     unsigned phase;
 } move_work_t;
 
-// The target's index in the account's targets file, appended (staged) if new. -1 after saying
-// why.
+// The target's index in the account's targets file (mail/change.h), appended if new. -1 after
+// saying why.
 static int target_index(shell_t *sh, const char *account, const char *name) {
-    static char text[MAIL_TARGETS_FILE_MAX + 1];
-    const char *names[MAIL_TARGETS_MAX];
-    int n = read_targets(account, text, names);
-    if (n < 0) {
-        shell_eprintf(sh, "mail move: %s's move targets file isn't valid; sync to see what's "
-                          "pending, or remove it\n", account);
-        return -1;
-    }
-    for (int i = 0; i < n; i++)
-        if (!strcmp(names[i], name))
-            return i;
-    if (n == MAIL_TARGETS_MAX) {
-        shell_eprintf(sh, "mail move: %d different targets already wait; sync first\n",
-                      MAIL_TARGETS_MAX);
-        return -1;
-    }
-    // Write the file again with the new line: each name back with its '\n'.
-    static char out[MAIL_TARGETS_FILE_MAX + 1];
-    size_t len = 0;
-    for (int i = 0; i < n; i++) {
-        size_t k = strlen(names[i]);
-        memcpy(out + len, names[i], k);
-        out[len + k] = '\n';
-        len += k + 1;
-    }
-    size_t k = strlen(name);
-    if (len + k + 1 > MAIL_TARGETS_FILE_MAX) {
-        shell_eprintf(sh, "mail move: the move targets file is full; sync first\n");
-        return -1;
-    }
-    memcpy(out + len, name, k);
-    out[len + k] = '\n';
-    len += k + 1;
     char path[MAIL_SYNC_PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
-    stage_t stage;
-    FRESULT fr = stage_open(&stage, path);
-    if (fr == FR_OK) {
-        UINT wrote = 0;
-        fr = f_write(&stage.f, out, (UINT)len, &wrote);
-        if (fr == FR_OK && wrote != len)
-            fr = FR_DENIED;
-        if (fr == FR_OK)
-            fr = stage_commit(&stage);
-        else
-            stage_abort(&stage);
-    }
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "mail move: the move targets file can't be written: %s\n",
-                      files_error(fr));
-        return -1;
-    }
-    return n;
+    int index = -1;
+    const char *why = mail_targets_add(path, name, &index, NULL, NULL);
+    if (why)
+        shell_eprintf(sh, "mail move: %s\n", why);
+    return why ? -1 : index;
 }
 
 static bool move_work(shell_t *sh, login_job_t *j) {
@@ -1107,14 +1063,14 @@ static bool move_work(shell_t *sh, login_job_t *j) {
     // The target exactly as LIST names it, or as `mail folders` shows it: never the typed bytes.
     const char *target = listed_name(&m->fs, m->target);
     for (unsigned i = 0; i < m->fs.n && !target; i++) {
-        char shown[IMAP_TOKEN_MAX * 3 + 1];
-        mail_folder_display(m->fs.names + m->fs.f[i].off, m->fs.f[i].len, shown, sizeof(shown));
-        if (!strcmp(shown, m->target) && holds_mail(&m->fs.f[i]))
+        mail_folder_display(m->fs.names + m->fs.f[i].off, m->fs.f[i].len, m->shown,
+                            sizeof(m->shown));
+        if (!strcmp(m->shown, m->target) && holds_mail(&m->fs.f[i]))
             target = m->fs.names + m->fs.f[i].off;
     }
-    char name[IMAP_TOKEN_MAX + 1];
+    char *name = m->name;
     if (target)
-        snprintf(name, sizeof(name), "%s", target);
+        snprintf(m->name, sizeof(m->name), "%s", target);
     if (!target || !wire_name_ok(name, strlen(name))) {
         fail(sh, "mail move", m->target, "no such folder on the server (mail folders lists them)");
         return true;

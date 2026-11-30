@@ -18,6 +18,7 @@
 #include "files/stage.h"
 #include "mail/account.h"
 #include "mail/folder.h"
+#include "mail/change.h"
 #include "mail/header.h"
 #include "mail/imap.h"
 #include "mail/mail_cmd.h"
@@ -190,8 +191,7 @@ static void sender(char *from) {
 
 // The flags as the owner sees them: the server's, with a local change not yet pushed applied.
 static unsigned seen_flags(const mail_rec_t *r) {
-    unsigned mask = r->pending & 0x1f, values = (r->pending >> 8) & 0x1f;
-    return (r->flags & ~mask) | values;
+    return mail_change_seen_flags(r->flags, r->pending);
 }
 
 // Message n of the list (1 = the newest STORED one), or NULL.
@@ -271,29 +271,11 @@ void mail_list_cmd(shell_t *sh, const char *account, const char *folder) {
         shell_run_job(sh, list_step, j);
 }
 
-// --- changes made here (2d, email-sync.md §6a) ---------------------------------------------------
+// --- changes made here (2d, email-sync.md §6a): mail/change.c, with the lock ------------------------
 
-// The state back to its file, staged (files/stage.h). False after saying why.
-static bool save(shell_t *sh, const char *cmd, list_job_t *j) {
-    size_t n = mail_fstate_write(&j->st, j->raw, j->raw_cap);
-    stage_t stage;
-    FRESULT fr = n ? stage_open(&stage, j->state) : FR_INVALID_PARAMETER;
-    if (fr == FR_OK) {
-        UINT wrote = 0;
-        fr = f_write(&stage.f, j->raw, (UINT)n, &wrote);
-        if (fr == FR_OK && wrote != n)
-            fr = FR_DENIED;
-        if (fr == FR_OK)
-            fr = stage_commit(&stage);
-        else
-            stage_abort(&stage);
-    }
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "%s: the folder's state can't be saved: %s\n", cmd, files_error(fr));
-        shell_job_failed(sh);
-        return false;
-    }
-    return true;
+static mail_change_t change_of(const list_job_t *j) {
+    mail_change_t c = {.maildir = j->maildir, .state_file = j->state};
+    return c;
 }
 
 // Number argument to a message of the folder; NULL after saying why.
@@ -309,37 +291,18 @@ static mail_rec_t *message(shell_t *sh, const char *cmd, list_job_t *j, const ch
     return r;
 }
 
-// One flag to `value`, in the order that loses nothing on a cut (§6a): the change saved, the
-// file renamed, its name saved. True if done (or already so).
-static bool set_flag(shell_t *sh, const char *cmd, list_job_t *j, mail_rec_t *r, unsigned flag,
-                     bool value) {
-    if (((seen_flags(r) & flag) != 0) == value)
-        return true;
-    unsigned bit = 0;
-    while ((1u << bit) != flag)
-        bit++;
-    r->pending |= (uint16_t)(1u << bit);
-    if (value)
-        r->pending |= (uint16_t)(1u << (8 + bit));
-    else
-        r->pending &= (uint16_t)~(1u << (8 + bit));
-    if (!save(sh, cmd, j))                                  // (a)
-        return false;
-    char from[MAIL_SYNC_PATH_MAX], to[MAIL_SYNC_PATH_MAX];
-    uint8_t name_now = r->name_flags;
-    r->name_flags = (uint8_t)(seen_flags(r) & 0x1f);
-    bool named = msg_file(j, r, to, sizeof(to));
-    r->name_flags = name_now;
-    if (!named || !msg_file(j, r, from, sizeof(from)) || f_rename(from, to) != FR_OK)
-        return true;                        // the change is saved and pushed; the name waits
-    r->name_flags = (uint8_t)(seen_flags(r) & 0x1f);        // (b) done
-    return save(sh, cmd, j);                                // (c)
-}
-
 static bool take_lock(shell_t *sh, const char *cmd) {
     if (mail_lock_take())
         return true;
     shell_eprintf(sh, "%s: busy: a mail command is running in another shell\n", cmd);
+    shell_job_failed(sh);
+    return false;
+}
+
+static bool said(shell_t *sh, const char *cmd, const char *why) {
+    if (!why)
+        return true;
+    shell_eprintf(sh, "%s: %s\n", cmd, why);
     shell_job_failed(sh);
     return false;
 }
@@ -351,8 +314,15 @@ void mail_read_cmd(shell_t *sh, const char *account, const char *number, const c
     mail_rec_t *r = j ? message(sh, "mail read", j, number) : NULL;
     char path[MAIL_SYNC_PATH_MAX];
     bool ok = r != NULL;
-    if (ok && !(r->state & MAIL_REC_HEADER_ONLY))   // read: \Seen (not for a header only)
-        set_flag(sh, "mail read", j, r, IMAP_FLAG_SEEN, true);
+    if (ok && !(r->state & MAIL_REC_HEADER_ONLY)) {         // read: \Seen (not a header only)
+        mail_change_t c = change_of(j);
+        uint32_t uid = r->uid;
+        mail_change_flag(&c, uid, IMAP_FLAG_SEEN, true);
+        heap_release(HEAP_MAIL, j);                         // its file's name may have changed
+        j = load(sh, "mail read", account, folder);
+        r = j ? mail_fstate_find(&j->st, uid) : NULL;
+        ok = r != NULL;
+    }
     ok = ok && msg_file(j, r, path, sizeof(path));
     heap_release(HEAP_MAIL, j);
     mail_lock_release();
@@ -378,34 +348,20 @@ void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const c
     while (w < sizeof(words) / sizeof(words[0]) && strcmp(words[w].word, what) != 0)
         w++;
     if (w == sizeof(words) / sizeof(words[0])) {
-        shell_eprintf(sh, "mail flag: %s: seen, unseen, flagged or unflagged\n", what);
-        shell_job_failed(sh);
+        said(sh, "mail flag", "say seen, unseen, flagged or unflagged");
         return;
     }
     if (!take_lock(sh, "mail flag"))
         return;
     list_job_t *j = load(sh, "mail flag", account, folder);
     mail_rec_t *r = j ? message(sh, "mail flag", j, number) : NULL;
-    if (r && set_flag(sh, "mail flag", j, r, words[w].flag, words[w].value))
-        shell_printf(sh, "mail: message %s %s; sent at the next sync\n", number, what);
+    if (r) {
+        mail_change_t c = change_of(j);
+        if (said(sh, "mail flag", mail_change_flag(&c, r->uid, words[w].flag, words[w].value)))
+            shell_printf(sh, "mail: message %s %s; sent at the next sync\n", number, what);
+    }
     heap_release(HEAP_MAIL, j);
     mail_lock_release();
-}
-
-// The record out of the list and its file off the card, in that order (§6a): DELETE or MOVE
-// saved first, then the file deleted (a cut between leaves a file the reconcile pass deletes).
-static bool take_away(shell_t *sh, const char *cmd, list_job_t *j, mail_rec_t *r, uint8_t state,
-                      uint8_t move_to) {
-    char path[MAIL_SYNC_PATH_MAX];
-    bool have_path = msg_file(j, r, path, sizeof(path));
-    r->state = state;
-    r->move_to = move_to;
-    r->pending = 0;
-    if (!save(sh, cmd, j))
-        return false;
-    if (have_path)
-        f_unlink(path);
-    return true;
 }
 
 // D-2d-1 asks first in Trash: what the question is about.
@@ -443,9 +399,12 @@ static void delete_now(shell_t *sh, const char *account, const char *number, con
                   false, delete_answer, NULL);
         return;
     }
-    if (r && take_away(sh, "mail delete", j, r, MAIL_REC_DELETE, 0))
-        shell_printf(sh, "mail: message %s deleted here; %s at the next sync\n", number,
-                     j->st.trash ? "deleted for good on the server" : "moved to Trash");
+    if (r) {
+        mail_change_t c = change_of(j);
+        if (said(sh, "mail delete", mail_change_delete(&c, r->uid)))
+            shell_printf(sh, "mail: message %s deleted here; %s at the next sync\n", number,
+                         j->st.trash ? "deleted for good on the server" : "moved to Trash");
+    }
     heap_release(HEAP_MAIL, j);
     mail_lock_release();
 }
@@ -458,7 +417,11 @@ bool mail_move_local(shell_t *sh, const char *account, const char *number, const
                      unsigned target) {
     list_job_t *j = load(sh, "mail move", account, folder);
     mail_rec_t *r = j ? message(sh, "mail move", j, number) : NULL;
-    bool ok = r && take_away(sh, "mail move", j, r, MAIL_REC_MOVE, (uint8_t)target);
+    bool ok = false;
+    if (r) {
+        mail_change_t c = change_of(j);
+        ok = said(sh, "mail move", mail_change_move(&c, r->uid, target));
+    }
     heap_release(HEAP_MAIL, j);
     return ok;
 }
