@@ -153,7 +153,7 @@ What the person is told depends only on where the engine was:
 
 Ctrl-C works up to the final dot: the engine closes the connection without the dot, and the
 server drops the message. Once the dot is written, Ctrl-C only stops waiting, and the result is
-"may have been sent". Writing the dot and the reading the reply are one step that Ctrl-C can't
+"may have been sent". Writing the dot and reading the reply are one step that Ctrl-C can't
 split.
 
 ### 5.3 The copy in Sent
