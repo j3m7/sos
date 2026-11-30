@@ -69,7 +69,8 @@ const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st)
         };
         if (r.uid <= last)
             return "the records aren't in UID order";
-        if (p[15] != 0 || (r.name_flags & ~0x1fu) || !state_ok(r.state) || !pending_ok(r.pending) ||
+        if (p[15] != 0 || (r.name_flags & ~0x1fu) || !state_ok(r.state) ||
+            !pending_ok(r.pending) ||
             (!(r.state & MAIL_REC_MOVE) && r.move_to))
             return "a record isn't valid";
         if (uidnext && r.uid >= uidnext)
@@ -138,7 +139,7 @@ mail_rec_t *mail_fstate_find(mail_fstate_t *st, uint32_t uid) {
 bool mail_fstate_add(mail_fstate_t *st, const mail_rec_t *rec) {
     bool found;
     if (rec->uid == 0 || st->n >= st->cap || st->n >= MAIL_STATE_MAX || !state_ok(rec->state) ||
-        (rec->name_flags & ~0x1fu))
+        !pending_ok(rec->pending) || (rec->name_flags & ~0x1fu))
         return false;
     uint32_t i = locate(st, rec->uid, &found);
     if (found)

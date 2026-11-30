@@ -35,9 +35,9 @@ TEST(round_trip) {
         CHECK(mail_fstate_add(&st, &r));
     }
     mail_rec_t r = rec(3500);
-    r.state = MAIL_REC_STORED | MAIL_REC_MOVE;
+    r.state = MAIL_REC_MOVE;
     r.move_to = 3;
-    r.pending = 1;
+    r.pending = 0x0101;                                   // \Seen changed, to set
     r.name_flags = 0x11;
     CHECK(mail_fstate_find(&st, 3500) == NULL);           // 4000 - 7k never hits 3500
     CHECK(mail_fstate_add(&st, &r));
@@ -72,6 +72,21 @@ TEST(find_add_remove) {
     mail_rec_t bad = rec(60);
     bad.state = MAIL_REC_HEADER_ONLY;                           // header-only but not stored
     CHECK(!mail_fstate_add(&st, &bad));
+    bad.state = MAIL_REC_STORED | MAIL_REC_DELETE;              // 2d: a deleted one has no file
+    CHECK(!mail_fstate_add(&st, &bad));
+    bad.state = MAIL_REC_DELETE | MAIL_REC_MOVE;
+    CHECK(!mail_fstate_add(&st, &bad));
+    bad.state = MAIL_REC_DELETE;
+    CHECK(mail_fstate_add(&st, &bad));
+    mail_fstate_remove(&st, 60);
+    bad.state = MAIL_REC_STORED;
+    bad.pending = 0x0100;                                       // a value without its flag
+    CHECK(!mail_fstate_add(&st, &bad));
+    bad.pending = 0x0020;                                       // past the five flags
+    CHECK(!mail_fstate_add(&st, &bad));
+    bad.pending = 0x1f1f;
+    CHECK(mail_fstate_add(&st, &bad));
+    mail_fstate_remove(&st, 60);
     mail_rec_t small[2];
     mail_fstate_t tiny = {.cap = 2, .r = small, .uidvalidity = 1};
     mail_rec_t a = rec(1), b = rec(2), c = rec(3);
