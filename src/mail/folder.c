@@ -98,6 +98,37 @@ const char *mail_folder_map(const char *name, size_t n, char delim, char *out, s
     return bad;
 }
 
+static bool pickable(const mail_list_entry_t *e) {
+    return e->len && !(e->attrs & (IMAP_LIST_NOSELECT | IMAP_LIST_NONEXISTENT)) &&
+           !memchr(e->name, '\r', e->len) && !memchr(e->name, '\n', e->len) &&
+           !memchr(e->name, '\0', e->len);
+}
+
+static int named(const mail_list_entry_t *list, unsigned n, const char *name) {
+    size_t k = strlen(name);
+    for (unsigned i = 0; i < n; i++)
+        if (list[i].len == k && !memcmp(list[i].name, name, k) && pickable(&list[i]))
+            return (int)i;
+    return -1;
+}
+
+void mail_folder_pick(const mail_list_entry_t *list, unsigned n, const char *const *wanted,
+                      unsigned nwanted, int *trash, bool *trash_marked, int *targets) {
+    *trash = -1;
+    *trash_marked = false;
+    for (unsigned i = 0; i < n && *trash < 0; i++)
+        if ((list[i].attrs & IMAP_LIST_TRASH) && pickable(&list[i])) {
+            *trash = (int)i;
+            *trash_marked = true;
+        }
+    if (*trash < 0)
+        *trash = named(list, n, "Trash");
+    if (*trash < 0)
+        *trash = named(list, n, "[Gmail]/Trash");
+    for (unsigned i = 0; i < nwanted; i++)
+        targets[i] = wanted[i] ? named(list, n, wanted[i]) : -1;
+}
+
 bool mail_folder_display(const char *name, size_t n, char *out, size_t cap) {
     if (cap == 0)
         return false;
