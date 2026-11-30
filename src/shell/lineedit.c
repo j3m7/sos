@@ -234,6 +234,36 @@ bool lineedit_delete(lineedit_t *le) {
     return true;
 }
 
+// Swap [a, b) and [b, c) in place, by three reversals (no buffer: the line may hold a secret,
+// and a copy on the stack would be one more place to wipe).
+static void reverse(char *t, size_t from, size_t to) {
+    while (from + 1 < to) {
+        char x = t[from];
+        t[from++] = t[--to];
+        t[to] = x;
+    }
+}
+
+bool lineedit_transpose(lineedit_t *le) {
+    if (le->cursor == 0)
+        return false;
+    size_t b = le->cursor, c;
+    if (b >= le->len) {                     // at the end: the two characters before the cursor
+        c = b;
+        b = LE_PREV(le, c);
+        if (b == 0)
+            return false;                   // only one character
+    } else {
+        c = LE_NEXT(le, b);
+    }
+    size_t a = LE_PREV(le, b);
+    reverse(le->text, a, b);
+    reverse(le->text, b, c);
+    reverse(le->text, a, c);
+    le->cursor = c;
+    return true;
+}
+
 bool lineedit_kill_word_back_ws(lineedit_t *le) {
     return kill_range(le, ws_word_start(le, le->cursor), le->cursor);
 }

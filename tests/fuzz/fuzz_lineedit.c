@@ -117,7 +117,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         case 13: op & 0x10 ? lineedit_kill_to_start(&le) : lineedit_kill_to_end(&le); break;
         case 14: lineedit_yank(&le); break;
         default:
-            if (op & 0x10)
+            if (op & 0x20)
+                lineedit_transpose(&le);
+            else if (op & 0x10)
                 lineedit_clear(&le);
             else
                 lineedit_set(&le, le.kill, le.kill_len);
