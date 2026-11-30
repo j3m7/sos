@@ -384,7 +384,7 @@ TEST(timings_with_a_clock) {
 // --- the reconcile pass and its order (#430's fuzzer, finds 2-4) ---------------------------------
 
 static unsigned only_uid_cmds(void *arg, const char *cmd) {
-    return !strcmp(cmd, "UID") ? *(unsigned *)arg : 0;
+    return !strncmp(cmd, "UID ", 4) ? *(unsigned *)arg : 0;    // "UID FETCH", "UID MOVE", ...
 }
 
 static unsigned only_list_fetch(void *arg, const char *cmd) {
