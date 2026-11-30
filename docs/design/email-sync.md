@@ -184,6 +184,52 @@ Cost at the default cap of 500 on dev-1: from phase 0's figures, about 0.25 s of
 message for the first sync (~2 minutes for 500, plus the download), and only new messages after
 that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s.
 
+### 5a. Several messages per UID FETCH (#439)
+
+Status: design, for review. After #438 a first sync spends ~90 ms of card time per message and
+~600-700 ms waiting for one round trip per `UID FETCH`. Step 4 therefore asks for a **batch**:
+
+- **What a batch is:** up to `MAIL_SYNC_BATCH` (8) messages, taken in download order (newest
+  first), all of one kind: every one `BODY.PEEK[]`, or every one `BODY.PEEK[HEADER]` (over the
+  size cap). A message of the other kind ends the batch and starts the next one. Each message
+  goes through the same checks as now while the batch is built: one already in `cur/` under its
+  name is adopted, not fetched (#438); the records' room is checked. The batch is also never
+  longer than `MAIL_SYNC_SAVE_EVERY - since_save`, so the state is still saved at least every
+  10 messages, as now. The command: `UID FETCH <uid>,<uid>,... (UID BODY.PEEK[])`. It's at most
+  8 × 11 bytes of UIDs, far below the session buffer.
+- **One open file, written in arrival order:** the answers come one after another, and each
+  one's literal arrives whole before the next starts, so one `FIL` is enough. But `body()`
+  knows only the sequence number, and the UID can come after the body in the same response
+  (the parser reports it in `fetch()`, when the response ends). Sequence numbers don't identify
+  a message safely: an expunge shifts them. So each response's body goes into a neutral file,
+  `tmp/batch.part`, and is assigned when the response ends:
+  - `fetch()` with a UID that is in the batch and not yet taken, with the section asked for and
+    its body complete, and within **that message's** limit: the file is closed, renamed to the
+    message's name in `cur/` and its record added (the same as `downloaded()` now).
+  - Otherwise the file is deleted. That covers no UID, a UID not in the batch or a second
+    answer for the same one, the wrong section, and a short body (`done` without the literal's
+    bytes, which the parser reports as a cut).
+- **Limits (P5, P7), per message:** while the UID isn't known, the bytes are held to the
+  largest limit in the batch (they're all the size cap for a header batch). When the UID is
+  known, they're checked against that message's own limit, its announced size plus slack.
+  Over either: as now, the file goes and the sync stops ("the server sent more for a message
+  than it announced"). The per-sync byte cap (P7) counts every byte as it arrives, as now. The
+  messages finished before it are kept.
+- **A message missing from the answer** (expunged meanwhile, or a server that leaves it out) gets
+  no record. The sync goes on with the next batch, and the next sync asks for it again. That's
+  the same as today's `UID FETCH` that brings no body.
+- **Ctrl-C, a cut, a dropped connection:** only `tmp/batch.part` is in progress, and it's
+  deleted (Ctrl-C: the rest of the answer is read and dropped, as now) or left in `tmp/`, which
+  step 0 empties at the next sync. Messages finished earlier in the batch are in `cur/` with
+  their records. If a cut comes before the next state save, their files are adopted by name at
+  the next sync (#438): they're never fetched twice, and no record ever lacks its file.
+- **Reconcile and prune** don't change: they run on records and `cur/`, not on how the files
+  came.
+- **Timing stats:** `dl_us` becomes per batch, summed. `downloaded` stays per message.
+
+Expected gain: 8 messages per round trip takes the ~650 ms wait to ~80 ms per message. The board
+run (`mail-test.py --sync`) gives the per-message times before and after.
+
 ## 6. Reading
 
 - `mail list <account> [folder]` (as built in 2c; `-a` and a default account wait for the
