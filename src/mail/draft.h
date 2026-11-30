@@ -33,6 +33,7 @@
 #define DRAFT_NAME_MAX    128             // bytes of a display name
 #define DRAFT_SUBJECT_MAX 200
 #define DRAFT_IDS_MAX     998             // bytes of In-Reply-To or References
+#define DRAFT_ID_MAX      985             // bytes of one <id>: "In-Reply-To: " and it fit 998
 #define DRAFT_HEADER_MAX  4096            // the header block, line ends included
 #define DRAFT_BODY_MAX    (256u << 10)
 

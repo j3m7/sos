@@ -227,15 +227,23 @@ TEST(rfc2047_words) {
         n += 3;
     }
     subj[n] = '\0';
-    for (size_t col = 0; col < 70; col += 9) {
+    for (size_t col = 0; col <= MIME_2047_COL_MAX; col++) {
         CHECK(mime_2047_encode(subj, n, col, out, sizeof(out)) > 0);
         words_ok(out, subj, col);
+        CHECK(strncmp(out, "\r\n", 2) != 0);         // never starts with a fold
     }
+    CHECK_EQ(mime_2047_encode(subj, n, MIME_2047_COL_MAX + 1, out, sizeof(out)), 0);
+    char four[] = "\xf0\x9f\x98\x80";                 // a 4-byte character at the last column
+    CHECK(mime_2047_encode(four, 4, MIME_2047_COL_MAX, out, sizeof(out)) > 0);
+    words_ok(out, four, MIME_2047_COL_MAX);
     CHECK_EQ(mime_2047_encode(subj, n, 9, out, 40), 0);    // doesn't fit
     CHECK(!strcmp(out, ""));
     CHECK(mime_hdr_ascii("Lunch on Friday?", 16));
     CHECK(!mime_hdr_ascii("caf\xc3\xa9", 5));
     CHECK(!mime_hdr_ascii("a\tb", 3));
+    CHECK(mime_hdr_plain("a = b ? c", 9));
+    CHECK(!mime_hdr_plain("a =?b", 5));
+    CHECK(!mime_hdr_plain("caf\xc3\xa9", 5));
 }
 
 TEST(display_names) {
@@ -248,6 +256,8 @@ TEST(display_names) {
     CHECK(!strcmp(out, "\"Ana@home\""));
     CHECK(mime_name_encode("Jos\xc3\xa9", 5, 4, out, sizeof(out)) > 0);
     CHECK(!strcmp(out, "=?UTF-8?B?Sm9zw6k=?="));
+    CHECK(mime_name_encode("=?x?Q?y?=", 9, 4, out, sizeof(out)) > 0);     // a lookalike
+    CHECK(!strncmp(out, "=?UTF-8?B?", 10));
     CHECK_EQ(mime_name_encode("", 0, 4, out, sizeof(out)), 0);
     CHECK(!strcmp(out, ""));
 }

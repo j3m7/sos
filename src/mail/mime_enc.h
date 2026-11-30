@@ -48,14 +48,22 @@ void mime_qp_enc_end(mime_qp_enc_t *e);
 // True if s (n bytes) is printable ASCII: it goes into a header as it is.
 bool mime_hdr_ascii(const char *s, size_t n);
 
+// True if s can go into a header as it is: printable ASCII with no "=?" in it. Text that looks
+// like an encoded word would be decoded by the recipient's reader into something the person
+// confirming never saw (RFC 2047 §5 forbids writing it), so it goes as words itself.
+bool mime_hdr_plain(const char *s, size_t n);
+
 // UTF-8 text (n bytes, whole characters) as RFC 2047 "B" words, =?UTF-8?B?...?=, each at most 75
 // characters, never splitting a character, separated by CRLF SP so a header line stays within
-// 78: `col` is the column the first word starts at (after "Subject: ", say). NUL-terminated into
-// out; the length, or 0 if it doesn't fit cap.
+// 78: `col` is the column the first word starts at (after "Subject: ", say), at most
+// MIME_2047_COL_MAX so the first word holds any character. NUL-terminated into out; the length,
+// or 0 if it doesn't fit cap or col is past that.
+#define MIME_2047_COL_MAX 58
 size_t mime_2047_encode(const char *s, size_t n, size_t col, char *out, size_t cap);
 
 // A display name for a From/To/Cc header: as it is when it's ASCII atoms, quoted ("...") when it's
-// ASCII with an RFC 5322 special in it, RFC 2047 words otherwise. The draft parser has already
+// ASCII with an RFC 5322 special in it, RFC 2047 words otherwise (and when it holds "=?": quotes
+// don't stop readers decoding). The draft parser has already
 // refused '"' and '\' in names, so quoting needs no escapes. NUL-terminated; length or 0.
 size_t mime_name_encode(const char *s, size_t n, size_t col, char *out, size_t cap);
 

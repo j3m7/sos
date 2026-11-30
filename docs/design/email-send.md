@@ -93,15 +93,18 @@ size.
 - `To:`/`Cc:` are rebuilt from the parsed addresses. A display name that isn't plain ASCII is an
   RFC 2047 encoded word (`=?UTF-8?B?...?=`); an ASCII display name with RFC 5322 specials is
   quoted. `Bcc:` is never written; its addresses only become `RCPT TO`.
-- `Subject:` is ASCII as it is, otherwise RFC 2047 encoded words, folded at 76 columns.
+- `Subject:` is ASCII as it is, otherwise RFC 2047 encoded words, folded at 76 columns. ASCII
+  that holds `=?` is encoded too: the recipient's reader would otherwise decode a lookalike word
+  into text the person confirming never saw (RFC 2047 §5). The same goes for display names.
 - `Date:` is the board's clock in UTC (`+0000`). `send` refuses when the clock isn't synced
   (TLS needs it anyway). The display zone isn't used, so a message doesn't reveal the board's
   zone.
 - `Message-ID:` is `<` 32 random hex digits `@` the domain of `from=` `>`, from the same random
   source the board uses for keys. It also names the `.eml` file.
-- `In-Reply-To:`/`References:` come from the draft as checked message-id lists. `References`
-  is shortened by dropping ids from the middle so the field stays under 998 bytes
-  (RFC 5322 §3.6.4).
+- `In-Reply-To:`/`References:` come from the draft as checked message-id lists (each id at most
+  985 bytes, the list at most 998). They are written one id per line, folded with CRLF SP, so
+  every line stays under 998 bytes with nothing dropped. (This note first said `References`
+  would drop ids from the middle; folding replaced that in 4b.)
 - `MIME-Version: 1.0`, `Content-Type: text/plain; charset=UTF-8`.
 - Body encoding: `7bit` when the body is ASCII with every line at most 998 bytes, otherwise
   `quoted-printable` (email.md §3.3). There's no `format=flowed` and no reflowing.
