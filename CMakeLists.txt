@@ -438,6 +438,7 @@ set(SOS_SOURCES_ARCHIVE
 set(SOS_SOURCES_MAIL
     src/mail/account.c
     src/mail/change.c
+    src/mail/draft.c
     src/mail/folder.c
     src/mail/imap_cmd.c
     src/mail/imap_parse.c
@@ -445,6 +446,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mail_cmd.c
     src/mail/mail_read.c
     src/mail/maildir.c
+    src/mail/message.c
     src/mail/mailkey.c
     src/mail/mailseal.c
     src/mail/mutf7.c

@@ -126,10 +126,29 @@ One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, 
 - **Replies:** `smtp_reply.c` parses them incrementally (512-byte lines, 32 lines, one code per
   reply). `fuzz_smtp_reply` checks that any split of the input gives the same replies.
 
-## `mime_enc.c`: encoders for sending
+## `draft.c`, `message.c`, `mime_enc.c`: drafts and the message built from them (phase 4b)
 
-Base64 for the SASL credentials of both sessions; quoted-printable and RFC 2047 words come with
-phase 4b. Phase 3 writes the decoders, in their own files.
+- **`draft.c`** reads a draft (docs/design/email-send.md §3): To, Cc, Bcc, Subject,
+  In-Reply-To and References, each at most once. Anything else before the empty line is
+  refused with its line number. Addresses follow a narrow grammar, so every one that passes goes
+  into `RCPT TO:<...>` and a header unquoted. The body is UTF-8 with no control character but
+  tab, and CRLF is taken as LF. Caps: 4 KB of header block, 256 KB of body, 20 recipients,
+  200-byte subjects; the parser stops at the first byte past one. It is fed in pieces and hands
+  the body on through a callback, so nothing large is held.
+- **`message.c`** writes the message's headers itself from the parsed draft: Date in UTC, From,
+  To/Cc one address per line, Subject, Message-ID from random bytes, In-Reply-To/References one
+  id per line, MIME. Bcc is never written. The body is 7bit when ASCII with lines of at most 998,
+  otherwise quoted-printable. `mail_draft_same()` refuses a build when the draft changed between
+  the two parses.
+- **`mime_enc.c`** has base64 (also the SASL credentials of both sessions), a streaming
+  quoted-printable encoder (76-column lines, white space at a line end encoded, soft breaks that
+  never cut an `=XX`), and RFC 2047 words (75 at most, folded within 78, whole characters).
+  Display names go as atoms, quoted, or as words. Phase 3 writes the decoders, in their own
+  files.
+- **Tests:** `test_mail_draft`, `test_mime_enc` (which round-trips through a reference decoder)
+  and `test_mail_message`, which checks the exact bytes. `fuzz_mail_draft` builds the message
+  from every draft that parses and checks it for foreign header fields, a Bcc address, long
+  lines and bare line ends. `fuzz_mime_enc` round-trips both encoders.
 
 ## `imap_parse.c`: IMAP responses (pure C, host tested, fuzzed)
 
