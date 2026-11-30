@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/mail/mail_save.c: `mail save` over real FatFs on a card in RAM (fsck_disk.c) with the
+// real staging helper: the bytes saved (base64, quoted-printable, as sent), the name (hostile
+// ones made one safe component in the account's directory), numbered names and -f, a forwarded
+// message whole, refusals, Ctrl-C leaving nothing, the lock released on every path.
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/heaptag.h"
+#include "ff.h"
+#include "files/stage.h"
+#include "fsck_disk.h"
+#include "mail/mail_cmd.h"
+#include "mail/mail_read.h"
+#include "mail/mail_save.h"
+#include "mail/mime.h"
+#include "test.h"
+
+// --- what mail_save.c needs from the rest of SOS ----------------------------------------------------
+
+static bool locked;
+bool mail_lock_take(void) {
+    if (locked)
+        return false;
+    locked = true;
+    return true;
+}
+void mail_lock_release(void) {
+    CHECK(locked);
+    locked = false;
+}
+
+static char said[4096];
+static int failed_calls;
+static void say(const char *fmt, va_list ap) {
+    size_t n = strlen(said);
+    vsnprintf(said + n, sizeof(said) - n, fmt, ap);
+}
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_job_failed(shell_t *sh) {
+    (void)sh;
+    failed_calls++;
+}
+
+static int steps, cancel_at;
+void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    steps = 0;
+    while (true) {
+        steps++;
+        bool cancel = cancel_at && steps == cancel_at;
+        if (!step(sh, arg, cancel) || cancel)
+            return;
+    }
+}
+
+// mail_read.c's lookup: the message file the test put there (or a refusal).
+static const char *msg_for_lookup = "/var/mail/a/cur/1.7.sos;2,";
+static bool lookup_header_only;
+bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char *number,
+                   const char *folder, char *out, size_t cap, bool *header_only) {
+    (void)account, (void)folder;
+    CHECK(locked);                      // under the lock
+    if (strcmp(number, "1")) {
+        shell_eprintf(sh, "%s: no message %s\n", cmd, number);
+        shell_job_failed(sh);
+        return false;
+    }
+    snprintf(out, cap, "%s", msg_for_lookup);
+    *header_only = lookup_header_only;
+    return true;
+}
+
+// --- a card ---------------------------------------------------------------------------------------
+
+static fsck_disk_t *disk;
+static shell_t sh;
+
+static void card(void) {
+    if (!disk) {
+        disk = fsck_disk_fat32(1);
+        CHECK(disk != NULL);
+        CHECK(fsck_disk_mount(disk));
+        CHECK(stage_make_layout() == FR_OK);
+        CHECK(f_mkdir("/var/mail/a") == FR_OK);
+        CHECK(f_mkdir("/var/mail/a/cur") == FR_OK);
+    }
+}
+
+static void put_file(const char *path, const void *data, size_t n) {
+    FIL f;
+    UINT w;
+    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, data, (UINT)n, &w) == FR_OK && w == n);
+    CHECK(f_close(&f) == FR_OK);
+}
+
+static char *slurp(const char *path, size_t *len) {
+    FIL f;
+    if (f_open(&f, path, FA_READ) != FR_OK)
+        return NULL;
+    size_t n = (size_t)f_size(&f);
+    char *b = malloc(n + 1);
+    UINT got = 0;
+    CHECK(f_read(&f, b, (UINT)n, &got) == FR_OK && got == n);
+    f_close(&f);
+    b[n] = '\0';
+    if (len)
+        *len = n;
+    return b;
+}
+
+static unsigned count_dir(const char *dir) {
+    DIR d;
+    FILINFO fi;
+    unsigned n = 0;
+    if (f_opendir(&d, dir) != FR_OK)
+        return 0;
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+        n++;
+    f_closedir(&d);
+    return n;
+}
+
+static void clear_dir(const char *dir) {
+    DIR d;
+    FILINFO fi;
+    char path[300];
+    for (bool more = true; more;) {
+        more = false;
+        if (f_opendir(&d, dir) != FR_OK)
+            return;
+        if (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+            snprintf(path, sizeof(path), "%s/%s", dir, fi.fname);
+            more = true;
+        }
+        f_closedir(&d);
+        if (more)
+            CHECK(f_unlink(path) == FR_OK);
+    }
+}
+
+// Save part `part` of `msg` (stored as message 1); what was said in `said`.
+static bool save(const char *msg, const char *part, bool force) {
+    card();
+    put_file(msg_for_lookup, msg, strlen(msg));
+    said[0] = '\0';
+    failed_calls = 0;
+    mail_save_cmd(&sh, "a", "1", part, force, NULL);
+    CHECK(!locked);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    CHECK_EQ(count_dir("/var/tmp"), 0u);    // nothing left in the stage
+    return failed_calls == 0;
+}
+
+#define SAVED "/var/mail/_saved/a/"
+
+static const char mixed[] =
+    "Subject: m\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+    "--b\r\nContent-Type: text/plain\r\n\r\nHi.\r\n"
+    "--b\r\nContent-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n"
+    "Content-Disposition: attachment; filename=\"report.pdf\"\r\n\r\n"
+    "JVBERi0xLjQKAAEC/w==\r\n"
+    "--b\r\nContent-Type: text/plain; name=\"note.txt\"\r\n"
+    "Content-Transfer-Encoding: quoted-printable\r\n\r\ncaf=E9 =\r\nsoft\r\n"
+    "--b\r\nContent-Type: application/octet-stream\r\n"
+    "Content-Disposition: attachment; filename=\"../../sys/evil\"\r\n\r\nraw bytes\r\n"
+    "--b\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw==\r\n"
+    "--b\r\nContent-Type: message/rfc822\r\n\r\nSubject: inner\r\n\r\ninner body\r\n"
+    "--b--\r\n";
+
+// --- tests ------------------------------------------------------------------------------------------
+
+TEST(numbered_names) {
+    char out[MIME_SAVE_NAME_MAX + 8];
+    mail_save_numbered("report.pdf", 2, out, sizeof(out));
+    CHECK(!strcmp(out, "report-2.pdf"));
+    mail_save_numbered("notes", 13, out, sizeof(out));
+    CHECK(!strcmp(out, "notes-13"));
+    mail_save_numbered("a.tar.gz", 3, out, sizeof(out));
+    CHECK(!strcmp(out, "a.tar-3.gz"));
+    mail_save_numbered("x.averyveryverylongtail", 2, out, sizeof(out));
+    CHECK(!strcmp(out, "x.averyveryverylongtail-2"));
+    char small[11];                     // 3 bytes of stem: one é, not one and a half
+    mail_save_numbered("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9.pdf", 99, small, sizeof(small));
+    CHECK(!strcmp(small, "\xc3\xa9-99.pdf"));       // cut on a character boundary
+}
+
+TEST(base64_attachment) {
+    CHECK(save(mixed, "2", false));
+    size_t n;
+    char *b = slurp(SAVED "report.pdf", &n);
+    static const unsigned char want[] = {'%', 'P', 'D', 'F', '-', '1', '.', '4', '\n', 0, 1, 2, 0xff};
+    CHECK(b && n == sizeof(want) && !memcmp(b, want, n));
+    CHECK(strstr(said, "part 2, 13 bytes, written to /var/mail/_saved/a/report.pdf") != NULL);
+    free(b);
+    CHECK(steps >= 3);
+}
+
+TEST(quoted_printable_bytes_as_sent) {
+    CHECK(save(mixed, "3", false));
+    char *b = slurp(SAVED "note.txt", NULL);
+    CHECK(b && !strcmp(b, "caf\xe9 soft"));         // the bytes: no charset conversion
+    free(b);
+}
+
+TEST(hostile_name_stays_in_the_directory) {
+    CHECK(save(mixed, "4", false));
+    char *b = slurp(SAVED "evil", NULL);
+    CHECK(b && !strcmp(b, "raw bytes"));
+    free(b);
+    FILINFO fi;
+    CHECK(f_stat("/sys/evil", &fi) != FR_OK);
+}
+
+TEST(no_name_and_rfc822) {
+    CHECK(save(mixed, "5", false));
+    char *png = slurp(SAVED "part-5.png", NULL);
+    CHECK(png != NULL);
+    free(png);
+    CHECK(save(mixed, "6", false));
+    char *b = slurp(SAVED "part-6.eml", NULL);
+    CHECK(b && !strcmp(b, "Subject: inner\r\n\r\ninner body"));
+    free(b);
+}
+
+TEST(existing_names_are_numbered_and_f_replaces) {
+    clear_dir("/var/mail/_saved/a");
+    CHECK(save(mixed, "2", false));
+    CHECK(save(mixed, "2", false));
+    CHECK(save(mixed, "2", false));
+    FILINFO fi;
+    CHECK(f_stat(SAVED "report-2.pdf", &fi) == FR_OK);
+    CHECK(f_stat(SAVED "report-3.pdf", &fi) == FR_OK);
+    put_file(SAVED "report.pdf", "old", 3);
+    CHECK(save(mixed, "2", true));
+    CHECK_EQ(f_stat(SAVED "report.pdf", &fi), FR_OK);
+    CHECK_EQ(fi.fsize, 13u);
+    CHECK_EQ(count_dir("/var/mail/_saved/a"), 3u);
+    // Every number taken: refused, nothing written.
+    for (unsigned k = 4; k <= 99; k++) {
+        char p[64];
+        snprintf(p, sizeof(p), SAVED "report-%u.pdf", k);
+        put_file(p, "x", 1);
+    }
+    CHECK(!save(mixed, "2", false));
+    CHECK(strstr(said, "no free name") != NULL);
+    clear_dir("/var/mail/_saved/a");
+}
+
+TEST(refusals) {
+    CHECK(!save(mixed, "9", false));
+    CHECK(strstr(said, "has no part 9") != NULL);
+    static const char nested[] =
+        "Content-Type: multipart/mixed; boundary=o\r\n\r\n--o\r\n"
+        "Content-Type: multipart/alternative; boundary=i\r\n\r\n--i\r\n\r\nx\r\n--i--\r\n--o--\r\n";
+    CHECK(!save(nested, "1", false));
+    CHECK(strstr(said, "part 1 holds other parts") != NULL);
+    static const char *const bad[] = {"", "x", "1..2", ".1", "1.", "1/2", "-1"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK(!save(mixed, bad[i], false));
+        CHECK(strstr(said, "not a part number") != NULL);
+    }
+    lookup_header_only = true;
+    CHECK(!save(mixed, "2", false));
+    CHECK(strstr(said, "only that message's header") != NULL);
+    lookup_header_only = false;
+    said[0] = '\0';
+    failed_calls = 0;
+    mail_save_cmd(&sh, "a", "7", "2", false, NULL);
+    CHECK(!locked);
+    CHECK(strstr(said, "no message 7") != NULL);
+    // Busy: another mail command holds the lock.
+    locked = true;
+    said[0] = '\0';
+    mail_save_cmd(&sh, "a", "1", "2", false, NULL);
+    CHECK(strstr(said, "busy") != NULL);
+    locked = false;
+}
+
+TEST(ctrl_c_leaves_nothing) {
+    // A large part: Ctrl-C in its copy, then nothing in _saved nor the stage.
+    size_t n = 200 * 1024;
+    char *m = malloc(n + 512);
+    size_t k = (size_t)snprintf(m, 512, "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n"
+                                "Content-Type: application/octet-stream\r\n"
+                                "Content-Disposition: attachment; filename=big.bin\r\n\r\n");
+    for (size_t i = 0; i < n; i++)
+        m[k++] = (char)('a' + i % 26);
+    k += (size_t)snprintf(m + k, 64, "\r\n--b--\r\n");
+    m[k] = '\0';
+    clear_dir("/var/mail/_saved/a");
+    for (int at = 1; at < 60; at += 7) {
+        cancel_at = at;
+        save(m, "1", false);
+        cancel_at = 0;
+        FILINFO fi;
+        CHECK(f_stat(SAVED "big.bin", &fi) != FR_OK);
+        CHECK_EQ(count_dir("/var/mail/_saved/a"), 0u);
+    }
+    CHECK(save(m, "1", false));
+    FILINFO fi;
+    CHECK(f_stat(SAVED "big.bin", &fi) == FR_OK && fi.fsize == n);
+    free(m);
+}
+
+TEST_MAIN(
+    RUN(numbered_names);
+    RUN(base64_attachment);
+    RUN(quoted_printable_bytes_as_sent);
+    RUN(hostile_name_stays_in_the_directory);
+    RUN(no_name_and_rfc822);
+    RUN(existing_names_are_numbered_and_f_replaces);
+    RUN(refusals);
+    RUN(ctrl_c_leaves_nothing);
+)
