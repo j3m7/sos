@@ -32,7 +32,9 @@
 #define MAIL_SESSION_TIMEOUT_MS 30000   // silence while waiting for an answer
 #define MAIL_SESSION_LOGIN_MS   60000   // from the start to logged in, however the server paces it
 #define MAIL_SESSION_TEXT_MAX   159
-#define MAIL_SESSION_READ_MAX   2048    // bytes read per step at most
+#define MAIL_SESSION_READ_MAX   16384   // bytes read per step at most (#456: 2048 capped a
+                                        // sync near 150 KB/s at the main loop's pace)
+#define MAIL_SESSION_READ_BUF   1024    // bytes per read (in the session, not on the stack)
 #define MAIL_SESSION_OUT_MAX    1600    // the longest command: a UID MOVE/COPY with its UID set
                                         // (cut to fit, at most 1000) and a folder name quoted
                                         // with escapes (up to 2 x 255) (2d)
@@ -100,8 +102,8 @@ typedef struct {
     char text[MAIL_SESSION_TEXT_MAX + 1];   // the last completion's text (filtered)
     char alert[MAIL_SESSION_TEXT_MAX + 1];  // the last [ALERT] (filtered), "" if none
     char error[MAIL_SESSION_TEXT_MAX + 1 + 64];
-    uint8_t rest[256];                  // read but not parsed: a work handler held (#439)
-    size_t rest_len, rest_pos;
+    uint8_t in[MAIL_SESSION_READ_BUF];  // read from the server: [in_pos, in_len) not parsed
+    size_t in_len, in_pos;              // yet (a work handler held, #439)
 } mail_session_t;
 
 // Start a session over io for `user` with `password` (n bytes). The connection should be open

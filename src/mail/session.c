@@ -25,8 +25,8 @@ static void fail(mail_session_t *s, const char *what, const char *detail) {
     wipe(s->sasl, sizeof(s->sasl));
     wipe(s->out, sizeof(s->out));
     s->out_len = s->out_pos = 0;
-    wipe(s->rest, sizeof(s->rest));
-    s->rest_len = s->rest_pos = 0;
+    wipe(s->in, sizeof(s->in));
+    s->in_len = s->in_pos = 0;
 }
 
 // Someone else's text, kept printable: anything outside ' '..'~' becomes '?'.
@@ -450,55 +450,43 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
     if (s->st == MAIL_S_DONE || s->st == MAIL_S_FAILED)
         return s->st;
     flush(s);
-    // What a hold left unparsed goes first; nothing new is read while it lasts or bytes wait.
-    if (!s->p.hold && s->rest_pos < s->rest_len) {
-        size_t used = imap_feed_some(&s->p, s->rest + s->rest_pos, s->rest_len - s->rest_pos);
-        s->rest_pos += used;
-        if (imap_failed(&s->p))
-            fail(s, "the server's answer can't be read", imap_why(&s->p));
-        else
-            after_events(s);
-        flush(s);
-        if (s->rest_pos >= s->rest_len) {
-            wipe(s->rest, sizeof(s->rest));
-            s->rest_len = s->rest_pos = 0;
-        }
-    }
-    if (s->p.hold || s->rest_len) {
-        s->last_ms = now_ms;                // our pause, not the server's silence
-        return s->st;
-    }
-    uint8_t buf[sizeof(s->rest)];
+    // Read into s->in (MAIL_SESSION_READ_BUF at a time: few reads, #456) and parse it; up to
+    // MAIL_SESSION_READ_MAX bytes a step. What a hold leaves unparsed stays in s->in and goes
+    // first after the release; nothing new is read before it.
     size_t got = 0;
-    while (s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE && got < MAIL_SESSION_READ_MAX) {
-        int r = s->io.read(s->io.ctx, buf, sizeof(buf));
-        if (r < 0) {
-            if (s->st == MAIL_S_LOGOUT && s->bye)
-                s->st = MAIL_S_DONE;    // closed after its BYE: a clean logout
-            else
-                fail(s, "the server closed the connection", NULL);
-            break;
+    while (s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE && !s->p.hold) {
+        if (s->in_pos >= s->in_len) {
+            if (got >= MAIL_SESSION_READ_MAX)
+                break;
+            int r = s->io.read(s->io.ctx, s->in, sizeof(s->in));
+            if (r < 0) {
+                if (s->st == MAIL_S_LOGOUT && s->bye)
+                    s->st = MAIL_S_DONE;    // closed after its BYE: a clean logout
+                else
+                    fail(s, "the server closed the connection", NULL);
+                break;
+            }
+            if (r == 0)
+                break;
+            s->last_ms = now_ms;
+            got += (size_t)r;
+            s->in_len = (size_t)r;
+            s->in_pos = 0;
         }
-        if (r == 0)
-            break;
-        s->last_ms = now_ms;
-        got += (size_t)r;
-        size_t used = imap_feed_some(&s->p, buf, (size_t)r);
+        s->in_pos += imap_feed_some(&s->p, s->in + s->in_pos, s->in_len - s->in_pos);
         if (imap_failed(&s->p)) {
             fail(s, "the server's answer can't be read", imap_why(&s->p));
             break;
         }
         after_events(s);
         flush(s);
-        if (s->p.hold) {                    // the rest waits for the release
-            memcpy(s->rest, buf + used, (size_t)r - used);
-            s->rest_len = (size_t)r - used;
-            s->rest_pos = 0;
-            s->last_ms = now_ms;
-            break;
-        }
     }
-    wipe(buf, sizeof(buf));
+    if (s->in_pos >= s->in_len && s->in_len) {      // all parsed: someone else's bytes go
+        wipe(s->in, s->in_len);
+        s->in_len = s->in_pos = 0;
+    }
+    if (s->p.hold)
+        s->last_ms = now_ms;                // our pause, not the server's silence
     bool waiting = s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE && s->st != MAIL_S_READY;
     if (waiting && (uint32_t)(now_ms - s->last_ms) > MAIL_SESSION_TIMEOUT_MS)
         fail(s, "no answer from the server", "timed out");
@@ -530,8 +518,8 @@ void mail_session_abort(mail_session_t *s, const char *why) {
     wipe(s->sasl, sizeof(s->sasl));
     wipe(s->out, sizeof(s->out));
     s->out_len = s->out_pos = 0;
-    wipe(s->rest, sizeof(s->rest));
-    s->rest_len = s->rest_pos = 0;
+    wipe(s->in, sizeof(s->in));
+    s->in_len = s->in_pos = 0;
 }
 
 void mail_session_logout(mail_session_t *s, uint32_t now_ms) {

@@ -117,7 +117,7 @@ struct login_job {
 // decrypt), what it returned, and how often the job was stepped. One mail job runs at a time.
 static struct {
     uint64_t read_us, bytes, t0, last;
-    uint32_t reads, empty, steps, gap_max_us;
+    uint32_t reads, empty, steps, gap_max_us, step_max_us;
 } meter;
 
 static void meter_reset(void) {
@@ -202,7 +202,20 @@ static void logged_in(shell_t *sh, login_job_t *j) {
             j->a.host, j->a.user);
 }
 
+static bool login_step_inner(shell_t *sh, void *arg, bool cancel);
+
+// One step of the job, timed: its longest step is what the main loop (SSH, USB, the watchdog)
+// waits for (#456).
 static bool login_step(shell_t *sh, void *arg, bool cancel) {
+    uint64_t t0 = time_us_64();
+    bool more = login_step_inner(sh, arg, cancel);
+    uint32_t us = (uint32_t)(time_us_64() - t0);
+    if (us > meter.step_max_us)
+        meter.step_max_us = us;
+    return more;
+}
+
+static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
     login_job_t *j = arg;
     if (cancel) {
         shell_eprintf(sh, "mail: stopped%s\n", j->adding ? "; the account isn't saved" : "");
@@ -953,11 +966,12 @@ static void sync_log(const login_job_t *j, const sync_work_t *w, const sync_targ
     uint64_t wall = time_us_64() - meter.t0;
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
             "mail: net %s %.40s: %lu KB in %u ms; %u reads (%u B avg, %u empty), %u ms in "
-            "tls_read; %u steps, %u us apart (max %u ms)", j->a.name, t->name,
+            "tls_read; %u steps, %u us apart (max %u ms), longest step %u ms", j->a.name, t->name,
             (unsigned long)(meter.bytes >> 10), (unsigned)(wall / 1000), (unsigned)meter.reads,
             (unsigned)(meter.reads ? meter.bytes / meter.reads : 0), (unsigned)meter.empty,
             (unsigned)(meter.read_us / 1000), (unsigned)meter.steps,
-            (unsigned)(meter.steps ? wall / meter.steps : 0), (unsigned)(meter.gap_max_us / 1000));
+            (unsigned)(meter.steps ? wall / meter.steps : 0), (unsigned)(meter.gap_max_us / 1000),
+            (unsigned)(meter.step_max_us / 1000));
 }
 
 static bool sync_work(shell_t *sh, login_job_t *j) {
