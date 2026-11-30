@@ -1,7 +1,11 @@
 # Email phase 2: IMAP client, Maildir sync and accounts (design note)
 
-Status (2026-11-29): design for phase 2 of #374. Reviewed by Reviewer (and §2 by Config Store);
-the user decided P1-P8 (§8): all as recommended, except P8 (INBOX and Sent). Builds on docs/design/email.md (§9 Maildir on the card), phase 0's
+Status (2026-11-30): **implemented**; #374 closed. Phase 2 merged and board-tested on dev-1:
+2a #400 (0a5b3c1) and #407 (1ba11b5), 2b #419 (bdde377), 2c #427 (3145fdc) and #436 (2d44771),
+2d #441 (32ef63c) and #444 (b5e519a), card guard #449 (25176e5), batched UID FETCH #450
+(0f0ab9e). Design reviewed by Reviewer (and §2 by Config Store); the user decided P1-P8 (§8): all
+as recommended, except P8 (INBOX and Sent). Later, only if asked: a periodic check, compacting
+the move-targets file, parallel connections. Builds on docs/design/email.md (§9 Maildir on the card), phase 0's
 measurements (#342, #357) and phase 1's parser (`src/mail/`, #375, #379).
 
 Phase 2 makes the board read mail: it adds accounts, keeps a capped copy of each folder on the

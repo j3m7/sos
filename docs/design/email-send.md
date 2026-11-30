@@ -1,9 +1,9 @@
 # Email phase 4: sending mail (SMTP, drafts, compose, reply) (design note)
 
-Status: design passed review; the user decided D-4-1 to D-4-4 on 2026-11-30 (§10). Merged: 4a
-(#457, #460) and 4b (#461, #463). 4c part 1 (mail_session_append, the sent=append copy: #465) and
-`mail sent <name> server|append` (#466). 4c part 2: the reply draft, its mark and \Answered
-(reply.c, #468); the `mail reply` command in review. Part of #374. Builds on [email.md](email.md) (the study: §3.2
+Status (2026-11-30): **implemented**; #374 closed. The user decided D-4-1 to D-4-4 (§10). All
+merged and board-tested on dev-1: 4a #457 (6369049) and #460 (a188ce1); 4b #461 (17cc11c) and
+#463 (31572ee); 4c #465 (b8c480c), #466 (2948dcc), #468 (2de9886) and #470 (4ef49ba). Later, only
+if asked: outgoing attachments, `sos.mail` for Lua. Part of #374. Builds on [email.md](email.md) (the study: §3.2
 SMTP, §3.3 MIME writing, §6 security, §8 decisions D1-D5) and
 [email-sync.md](email-sync.md) (accounts, the IMAP session, Maildir on the card). Phase 3
 (MIME decoding, FS Layout, [email-mime.md](email-mime.md) in #454) runs in parallel; §8 says
