@@ -58,15 +58,62 @@ void shell_job_failed(shell_t *sh) {
     failed_calls++;
 }
 
+// The command's output, for MIME_VIEW_OUTPUT: what shell_write() got, and how much it takes a
+// call (shell_write_space(), which the job halves for line ends).
+static char *written;
+static size_t written_n, written_cap;
+static int space = 4096;
+static bool piped_out;
+bool shell_output_piped(const shell_t *sh) {
+    (void)sh;
+    return piped_out;
+}
+int shell_write_space(shell_t *sh) {
+    (void)sh;
+    return space;
+}
+void shell_write(shell_t *sh, const char *buf, size_t len) {
+    (void)sh;
+    CHECK(len <= (size_t)space / 2);
+    while (written_n + len + 1 > written_cap)
+        written = realloc(written, written_cap = written_cap ? 2 * written_cap : 4096);
+    memcpy(written + written_n, buf, len);
+    written_n += len;
+    written[written_n] = '\0';
+}
+
 // The job runs here as shell_poll() would run it: step until false; `cancel_at` cancels at that
 // step. A `done` that starts another job (the pager) leaves sh->job set to it: then the step
 // returns true and the shell keeps it, which is checked.
 static int steps, cancel_at;
+static bool as_chain;           // run the job as a line's command: sh->job is chain_step
 static bool other_job(shell_t *sh, void *arg, bool cancel) {
     (void)sh, (void)arg, (void)cancel;
     return false;
 }
+// A line with stages (shell_core.c's chain): sh->job is the chain's step, which steps the
+// command's; the command's job never is sh->job.
+static shell_job_fn chain_cmd;
+static void *chain_cmd_arg;
+static bool chain_step(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    CHECK(chain_cmd != NULL);
+    if (!chain_cmd)
+        return false;
+    bool more = chain_cmd(sh, chain_cmd_arg, cancel);
+    if (!more)
+        chain_cmd = NULL;       // the command ended: its arg is never used again
+    return more;
+}
+static int chain_tag;
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    if (as_chain) {
+        chain_cmd = step;
+        chain_cmd_arg = arg;
+        step = chain_step;
+        arg = &chain_tag;
+    }
     sh->job = step;
     sh->job_arg = arg;
     steps = 0;
@@ -80,16 +127,19 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             return;
         }
         if (!more) {
-            CHECK(sh->job == step);     // a step that ends never leaves a new job behind
+            if (!as_chain)              // (a chain's test breaks the rule on purpose)
+                CHECK(sh->job == step); // a step that ends never leaves a new job behind
             sh->job = NULL;
             return;
         }
     }
 }
 
+static int pager_opened;
 #if SOS_HAVE_PAGER
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     (void)sh, (void)path, (void)name;
+    pager_opened++;
 }
 #endif
 
@@ -444,6 +494,102 @@ TEST(done_may_start_the_pager) {
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
 }
 
+// `mail read a 1 | grep x`: the render is a chain's command. Nothing may step it after it ended
+// (the use-after-free #467's review found), and its text goes to the output.
+TEST(in_a_line_with_stages) {
+    size_t n;
+    char *m = host_file("mixed.eml", &n);
+    card();
+    put_file(MSG, m, n);
+    free(m);
+    static const char *const cases[] = {"ok", "missing", "locked"};
+    for (int c = 0; c < 3; c++) {
+        as_chain = true;
+        piped_out = true;
+        space = 300;            // a slow reader: many small writes
+        written_n = 0;
+        memset(&done, 0, sizeof(done));
+        done.start_job = false; // the rule (mime_view.h): no job from done in a line
+        CHECK(mail_lock_take());
+        FIL held;
+        if (c == 2) {
+            put_file(OUT, "old", 3);
+            CHECK(f_open(&held, OUT, FA_READ) == FR_OK);
+        }
+        mime_view_render(&sh, "mail read", c == 1 ? "/var/none.eml" : MSG, OUT,
+                         MIME_VIEW_OUTPUT, on_done, &done);
+        if (c == 2)
+            f_close(&held);
+        CHECK(!locked);
+        CHECK_EQ(done.calls, 1);
+        CHECK(chain_cmd == NULL);               // ended, and not stepped after
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        if (c == 0) {
+            CHECK_EQ(done.st, MIME_VIEW_DONE);
+            char *v = slurp(OUT, NULL);
+            CHECK(written && v && !strcmp(written, v));         // all of it, in order
+            CHECK(written && strstr(written, "report.pdf"));
+            CHECK(v && steps > (int)(strlen(v) / 150));     // 150 bytes a step at most
+            free(v);
+        } else {
+            CHECK_EQ(done.st, MIME_VIEW_FAILED);
+        }
+        sh.job = NULL;
+        (void)cases;
+    }
+    as_chain = false;
+    piped_out = false;
+    space = 4096;
+}
+
+// `x | mail read a 1`: last in a chain, its output not piped, but still a line: mail_view_open
+// writes the text out instead of starting the pager; and a `done` that starts a job anyway can't
+// make the chain step a freed render.
+TEST(last_in_a_chain) {
+    static const char m[] = "Subject: s\r\n\r\nbody text\r\n";
+    card();
+    put_file(MSG, m, sizeof(m) - 1);
+    sh.chain = (struct chain *)&chain_tag;  // any non-NULL: a line of several commands
+    as_chain = true;
+    written_n = 0;
+    pager_opened = 0;
+    CHECK(mail_lock_take());
+    mail_view_open(&sh, MSG, false);
+    CHECK(!locked);
+    CHECK_EQ(pager_opened, 0);
+    CHECK(written && strstr(written, "\nbody text\n"));
+    CHECK(chain_cmd == NULL);
+    // A done that breaks the rule and starts a job: the command still ends.
+    memset(&done, 0, sizeof(done));
+    done.start_job = true;
+    CHECK(mail_lock_take());
+    mime_view_render(&sh, "mail read", MSG, OUT, 0, on_done, &done);
+    CHECK_EQ(done.st, MIME_VIEW_DONE);
+    CHECK(chain_cmd == NULL);               // ended: never stepped again
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    sh.job = NULL;
+    sh.chain = NULL;
+    as_chain = false;
+}
+
+// Ctrl-C while the text goes out: the lock was already given back; nothing held after.
+TEST(output_cancelled) {
+    static const char m[] = "Subject: s\r\n\r\nlong enough text to need several writes\r\n";
+    card();
+    put_file(MSG, m, sizeof(m) - 1);
+    memset(&done, 0, sizeof(done));
+    space = 130;
+    written_n = 0;
+    CHECK(mail_lock_take());
+    cancel_at = 5;
+    mime_view_render(&sh, "mail read", MSG, OUT, MIME_VIEW_OUTPUT, on_done, &done);
+    cancel_at = 0;
+    space = 4096;
+    CHECK(!locked);
+    CHECK_EQ(done.st, MIME_VIEW_STOPPED);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+}
+
 TEST(a_view_file_per_shell) {
     static shell_t a, b;
     char pa[MIME_VIEW_PATH_MAX], pb[MIME_VIEW_PATH_MAX], pa2[MIME_VIEW_PATH_MAX];
@@ -472,5 +618,8 @@ TEST_MAIN(
     RUN(large_message_in_steps);
     RUN(failures_release_the_lock);
     RUN(done_may_start_the_pager);
+    RUN(in_a_line_with_stages);
+    RUN(last_in_a_chain);
+    RUN(output_cancelled);
     RUN(a_view_file_per_shell);
 )

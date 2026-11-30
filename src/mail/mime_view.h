@@ -25,6 +25,9 @@
 #define MIME_VIEW_TEXT_ONLY   1u    // the chosen text part only: no header block, no part list
 #define MIME_VIEW_HEADER_ONLY 2u    // the stored file is the message's header only (over 1 MB):
                                     // the header block and a line saying so, no body
+#define MIME_VIEW_OUTPUT      4u    // then the file's text to the command's output too (paced,
+                                    // shell_write), in the same job, after the lock is released:
+                                    // for a line with stages (`mail read a 1 | grep x`)
 
 typedef enum {
     MIME_VIEW_DONE,                 // the file is written
@@ -34,7 +37,9 @@ typedef enum {
 } mime_view_status_t;
 
 // Runs when the job ends, in its last step, with the mail lock already released. `out_path` is
-// the file written (a copy the callback may use until it returns).
+// the file written (a copy the callback may use until it returns). It may start another job (the
+// pager, the editor) only when the line has no stages (shell_output_piped() false) and the status
+// isn't MIME_VIEW_STOPPED: the render's step then hands the shell over to it.
 typedef void (*mime_view_done_fn)(shell_t *sh, mime_view_status_t status, const char *out_path,
                                   void *arg);
 
@@ -50,7 +55,8 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
 void mime_view_path(const shell_t *sh, char *out);
 
 // `mail read`: the render with the header block and the part list, then the pager on the file
-// (in the same step, so the card can't change between them). Takes over the held mail lock.
+// (in the same step, so the card can't change between them); in a line with stages, the text to
+// the output instead (MIME_VIEW_OUTPUT). Takes over the held mail lock.
 void mail_view_open(shell_t *sh, const char *msg_path, bool header_only);
 
 #endif

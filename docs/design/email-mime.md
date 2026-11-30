@@ -45,7 +45,7 @@ a whole part or a whole header block.
 | `mime_hdr.c` | header values: RFC 2047 encoded-words (`=?cs?B|Q?..?=`, with the blank between adjacent words dropped), RFC 2231 parameters (`name*=cs'lang'%XX`, continuations `name*0*`, `name*1`), Content-Type and Content-Disposition parameters | per call, into the caller's buffer |
 | `mime_html.c` | HTML to text for display (§6) | ~256 bytes |
 | `mime_parse.c` | the part structure (§3): headers of each part, boundaries, nesting, each part's body as byte offsets in the file | ~2.5 KB |
-| `mime_view.c` | the reader: a shell job that walks a file with mime_parse, picks the part to show, runs it through the decoders into a view file, lists the other parts (§7) | — |
+| `mime_view.c` | the reader: a shell job that walks a file with mime_parse, picks the part to show, runs it through the decoders into a view file, lists the other parts (§7) | ~29 KB of HEAP_MAIL while it runs: 26 KB of its own (48 part records of 272 bytes, two FILs, six 1 KB header lines, the 4 KB read buffer) and the walker's 2.5 KB; freed on every path |
 
 The safe-output step (§5) sits at the end of every decoder chain, in `mime_view.c`.
 

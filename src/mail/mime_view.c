@@ -33,7 +33,7 @@
 enum { F_DATE, F_FROM, F_TO, F_CC, F_SUBJECT, F_COUNT };
 static const char *const field_names[F_COUNT] = {"Date", "From", "To", "Cc", "Subject"};
 
-enum { P_SCAN, P_BODY, P_LIST };
+enum { P_SCAN, P_BODY, P_LIST, P_OUTPUT };
 
 typedef struct {
     shell_t *sh;
@@ -45,6 +45,7 @@ typedef struct {
     void *arg;
     FIL in, of;
     bool in_open, out_open;
+    bool locked;                        // the mail lock is still held (released before P_OUTPUT)
     bool werr;                          // a write to the view file failed
     uint8_t phase;
     uint64_t pos, end;                  // where the next read starts; where the range ends
@@ -389,6 +390,11 @@ static bool fail(view_t *v, const char *why, bool *replaced) {
 
 static bool view_step(shell_t *sh, void *arg, bool cancel);
 
+// A line with stages: output piped on, or a chain of commands (`x | mail read a 1` too).
+static bool in_line(const shell_t *sh) {
+    return shell_output_piped(sh) || sh->chain != NULL;
+}
+
 // Close, release the lock, call done, free. *replaced: done started another job in this shell.
 static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
     shell_t *sh = v->sh;
@@ -400,7 +406,9 @@ static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
             v->werr = true;
     }
     v->in_open = v->out_open = false;
-    mail_lock_release();
+    if (v->locked)
+        mail_lock_release();
+    v->locked = false;
     if (v->werr && (st == MIME_VIEW_DONE || st == MIME_VIEW_NO_TEXT)) {
         shell_eprintf(sh, "%s: the view file can't be written (is the card full?)\n", v->cmd);
         shell_job_failed(sh);
@@ -408,11 +416,15 @@ static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
     }
     char out[PATH_MAX_];
     memcpy(out, v->out, sizeof(out));
+    // Did `done` start a job? What runs this step now (view_step, or a line's chain_step) against
+    // what runs after `done`: never (view_step, v), which a chain never has.
+    shell_job_fn job = sh->job;
+    void *job_arg = sh->job_arg;
     if (v->done)
         v->done(sh, st, out, v->arg);
-    // v is freed only now, so a job `done` started can't have its address.
+    // In a line (a chain), the command's step must end when it says so, whatever `done` did.
     if (replaced)
-        *replaced = sh->job != view_step || sh->job_arg != v;
+        *replaced = !in_line(sh) && (sh->job != job || sh->job_arg != job_arg);
     heap_release(HEAP_MAIL, v);
 }
 
@@ -477,7 +489,6 @@ static bool start_body(view_t *v, bool *replaced) {
 }
 
 static bool view_step(shell_t *sh, void *arg, bool cancel) {
-    (void)sh;                           // v->sh
     view_t *v = arg;
     bool replaced = false;
     if (cancel) {
@@ -516,9 +527,47 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
         v->phase = P_LIST;
         return true;
     }
-    // P_LIST
-    if (!(v->flags & MIME_VIEW_TEXT_ONLY))
-        part_list(v);
+    if (v->phase == P_LIST) {
+        if (!(v->flags & MIME_VIEW_TEXT_ONLY))
+            part_list(v);
+        if (v->flags & MIME_VIEW_OUTPUT) {
+            // The file complete, the message closed and the lock given back before the text goes
+            // out: a slow reader at the end of the line doesn't hold up mail commands.
+            flush(v);
+            f_close(&v->in);
+            v->in_open = false;
+            bool closed = f_close(&v->of) == FR_OK;
+            v->out_open = false;
+            mail_lock_release();
+            v->locked = false;
+            if (!closed || v->werr) {
+                v->werr = true;
+                finish(v, MIME_VIEW_DONE, &replaced);   // says why
+                return replaced;
+            }
+            if (f_open(&v->in, v->out, FA_READ) != FR_OK)
+                return fail(v, "the view file can't be read", &replaced), replaced;
+            v->in_open = true;
+            v->phase = P_OUTPUT;
+            return true;
+        }
+        mime_view_status_t st = MIME_VIEW_DONE;
+        if ((v->flags & MIME_VIEW_TEXT_ONLY) && !v->wrote_text)
+            st = MIME_VIEW_NO_TEXT;
+        finish(v, st, &replaced);
+        return replaced;
+    }
+    // P_OUTPUT: the file to the output, as `cat` does it: as much as the output takes now.
+    int space = shell_write_space(sh) / 2;          // room for "\n" -> "\r\n"
+    if (space < 64)
+        return true;
+    UINT want = space < (int)sizeof(v->ibuf) ? (UINT)space : (UINT)sizeof(v->ibuf), got = 0;
+    if (f_read(&v->in, v->ibuf, want, &got) != FR_OK)
+        return fail(v, "the view file can't be read", &replaced), replaced;
+    if (got) {
+        shell_write(sh, (const char *)v->ibuf, got);
+        return true;
+    }
     mime_view_status_t st = MIME_VIEW_DONE;
     if ((v->flags & MIME_VIEW_TEXT_ONLY) && !v->wrote_text)
         st = MIME_VIEW_NO_TEXT;
@@ -538,6 +587,7 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
         return false;
     }
     v->sh = sh;
+    v->locked = true;                   // handed over by the caller
     snprintf(v->cmd, sizeof(v->cmd), "%s", cmd);
     snprintf(v->out, sizeof(v->out), "%s", out_path);
     v->flags = flags;
@@ -579,8 +629,7 @@ void mime_view_path(const shell_t *sh, char *out) {
 // --- mail read --------------------------------------------------------------------------------------
 
 static void opened(shell_t *sh, mime_view_status_t st, const char *out_path, void *arg) {
-    (void)arg;
-    if (st != MIME_VIEW_DONE)
+    if (st != MIME_VIEW_DONE || arg)    // arg: the text went to the line's output
         return;
 #if SOS_HAVE_PAGER
     edit_view_file(sh, out_path, "mail read");
@@ -592,6 +641,9 @@ static void opened(shell_t *sh, mime_view_status_t st, const char *out_path, voi
 void mail_view_open(shell_t *sh, const char *msg_path, bool header_only) {
     char out[MIME_VIEW_PATH_MAX];
     mime_view_path(sh, out);
-    mime_view_render(sh, "mail read", msg_path, out, header_only ? MIME_VIEW_HEADER_ONLY : 0,
-                     opened, NULL);
+    // A line with stages (`mail read a 1 | grep x`, `| more`, `> f`): the text, not the pager, as
+    // `more <file>` and `man` do. The pager can't start from inside a line's command.
+    bool piped = in_line(sh);
+    unsigned flags = (header_only ? MIME_VIEW_HEADER_ONLY : 0) | (piped ? MIME_VIEW_OUTPUT : 0);
+    mime_view_render(sh, "mail read", msg_path, out, flags, opened, piped ? (void *)1 : NULL);
 }
