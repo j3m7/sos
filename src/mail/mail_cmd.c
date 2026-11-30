@@ -18,14 +18,17 @@
 #include "core/log.h"
 #include "ff.h"
 #include "files/sdcard.h"
+#include "files/files.h"
 #include "files/stage.h"
 #include "mail/account.h"
+#include "mail/change.h"
 #include "mail/folder.h"
 #include "mail/mail_read.h"
 #include "mail/maildir.h"
 #include "mail/mailkey.h"
 #include "mail/session.h"
 #include "mail/store.h"
+#include "mail/state.h"
 #include "mail/sync.h"
 #include "shell/termtext.h"
 #include "tls/tls.h"
@@ -76,6 +79,17 @@ static void put_out(shell_t *sh, const char *s) {
 
 // One mail session at a time on the board: a session holds a TLS connection and its heap.
 static bool busy;
+
+bool mail_lock_take(void) {
+    if (busy)
+        return false;
+    busy = true;
+    return true;
+}
+
+void mail_lock_release(void) {
+    busy = false;
+}
 
 // --- the login job: connect, log in, log out -----------------------------------------------------
 
@@ -670,6 +684,13 @@ typedef struct {
     char only[IMAP_TOKEN_MAX + 1];      // the folder named on the command line ("" for P8's)
     sync_target_t target[SYNC_TARGETS];
     unsigned nt, t;
+    // 2d: where pushed changes go, from this sync's LIST (never typed or read from the card
+    // unchecked): the Trash, and the move targets by index (NULL: not in LIST).
+    char trash[IMAP_TOKEN_MAX + 1];
+    char targets_text[MAIL_TARGETS_FILE_MAX + 1];
+    const char *targets[MAIL_TARGETS_MAX];
+    unsigned ntargets;
+    bool targets_bad;                   // the targets file broke a rule: no move pushed
     uint64_t bytes;                     // downloaded by the folders done so far (P7 is per sync)
     bool failed;
 } sync_work_t;
@@ -720,6 +741,76 @@ static const char *target_paths(const char *account, const char *mapped, sync_ta
 
 // The folders to sync: the one named (by its server name or as shown), else INBOX and the
 // folder marked \Sent (P8). Copied out of LIST's table, which is then freed.
+// A LIST'd name exactly, or NULL.
+// The index of a LIST'd folder (that holds mail) named exactly `name`, or -1. LIST's names sit
+// in fs->names one after another without terminators: copy one out with folder_name().
+static int listed_index(const folders_t *fs, const char *name) {
+    size_t n = strlen(name);
+    for (unsigned i = 0; i < fs->n; i++)
+        if (fs->f[i].len == n && !memcmp(fs->names + fs->f[i].off, name, n) &&
+            holds_mail(&fs->f[i]))
+            return (int)i;
+    return -1;
+}
+
+// Folder i's name as a C string into out (cap bytes, IMAP_TOKEN_MAX + 1 is enough).
+static void folder_name(const folders_t *fs, unsigned i, char *out, size_t cap) {
+    size_t n = fs->f[i].len < cap - 1 ? fs->f[i].len : cap - 1;
+    memcpy(out, fs->names + fs->f[i].off, n);
+    out[n] = '\0';
+}
+
+static bool wire_name_ok(const char *name, size_t n) {
+    return n && !memchr(name, '\r', n) && !memchr(name, '\n', n) && !memchr(name, '\0', n);
+}
+
+// The account's move-target file into names[] (text keeps them). -1 if it breaks a rule, 0 if
+// there is none.
+static int read_targets(const char *account, char *text, const char *names[MAIL_TARGETS_MAX]) {
+    char path[MAIL_SYNC_PATH_MAX];
+    snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
+    FIL f;
+    if (f_open(&f, path, FA_READ) != FR_OK)
+        return 0;
+    FSIZE_t size = f_size(&f);
+    UINT got = 0;
+    FRESULT fr = size <= MAIL_TARGETS_FILE_MAX ? f_read(&f, text, (UINT)size, &got) : FR_DENIED;
+    f_close(&f);
+    if (fr != FR_OK)
+        return -1;
+    return mail_targets_parse(text, got, names);
+}
+
+// The Trash (the folder LIST marks \Trash, else one named Trash or [Gmail]/Trash) and the move
+// targets that are in this LIST.
+static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) {
+    folders_t *fs = w->fs;
+    int trash = -1;
+    for (unsigned i = 0; i < fs->n && trash < 0; i++)
+        if ((fs->f[i].attrs & IMAP_LIST_TRASH) && holds_mail(&fs->f[i]))
+            trash = (int)i;
+    if (trash < 0)
+        trash = listed_index(fs, "Trash");
+    if (trash < 0)
+        trash = listed_index(fs, "[Gmail]/Trash");
+    w->trash[0] = '\0';
+    if (trash >= 0) {
+        folder_name(fs, (unsigned)trash, w->trash, sizeof(w->trash));
+        if (!wire_name_ok(w->trash, fs->f[trash].len) || strlen(w->trash) != fs->f[trash].len)
+            w->trash[0] = '\0';            // a CR, LF or NUL in it: never sent
+    }
+    static const char *names[MAIL_TARGETS_MAX];     // the main loop's, off the stack
+    int n = read_targets(j->a.name, w->targets_text, names);
+    w->targets_bad = n < 0;
+    w->ntargets = n > 0 ? (unsigned)n : 0;
+    if (w->targets_bad)
+        shell_eprintf(sh, "mail sync: %s's move targets file isn't valid: no move is sent this "
+                          "time\n", j->a.name);
+    for (unsigned i = 0; i < w->ntargets; i++)      // the file's copy, if the name is in LIST
+        w->targets[i] = listed_index(fs, names[i]) >= 0 &&
+                                wire_name_ok(names[i], strlen(names[i])) ? names[i] : NULL;
+}
+
 static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
     folders_t *fs = w->fs;
     w->nt = 0;
@@ -776,6 +867,25 @@ static void sync_report(shell_t *sh, sync_work_t *w, const sync_target_t *t) {
     shell_printf(sh, "; %u kept of %u on the server", (unsigned)st->listed, (unsigned)st->exists);
     if (st->reset)
         shell_printf(sh, " (the server reset the folder: its copy here started again)");
+    if (st->pushed_flags)
+        shell_printf(sh, ", %u flag change(s) sent", (unsigned)st->pushed_flags);
+    if (st->pushed_deletes)
+        shell_printf(sh, ", %u moved to Trash", (unsigned)st->pushed_deletes);
+    if (st->permanent)
+        shell_printf(sh, ", permanently deleted %u", (unsigned)st->permanent);
+    if (st->pushed_moves)
+        shell_printf(sh, ", %u moved", (unsigned)st->pushed_moves);
+    if (st->flagged_only)
+        shell_printf(sh, ", %u flagged \\Deleted, not expunged (the server has no UIDPLUS)",
+                     (unsigned)st->flagged_only);
+    if (st->unconfirmed)
+        shell_printf(sh, " (%u delete(s) in Trash weren't confirmed as permanent: back in the "
+                         "list, delete again to be asked)", (unsigned)st->unconfirmed);
+    if (st->left_pending)
+        shell_printf(sh, " (%u change(s) not sent this time)", (unsigned)st->left_pending);
+    if (st->dropped_pending)
+        shell_printf(sh, " (%u local change(s) dropped: gone on the server, or reset)",
+                     (unsigned)st->dropped_pending);
     if (st->unreliable)
         shell_printf(sh, " (the server changed the folder while it was listed: nothing removed "
                          "this time)");
@@ -844,6 +954,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
             return true;
         }
         folders_map(w->fs);
+        sync_trash_and_targets(sh, j, w);
         sync_choose(sh, j, w);
         if (w->failed)
             return true;
@@ -864,6 +975,9 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     mail_sync_opts_t o = {
         .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
         .state_file = t->state, .cap = j->a.cap, .bytes_cap = left, .clock_us = clock_us,
+        .trash = w->trash[0] ? w->trash : NULL,
+        .in_trash = w->trash[0] && !strcmp(w->trash, t->name),
+        .targets = w->targets, .ntargets = w->targets_bad ? 0 : w->ntargets,
     };
     if (!mail_sync_start(w->y, &j->s, &o)) {
         fail(sh, "mail sync", j->a.name, mail_sync_error(w->y));
@@ -918,6 +1032,120 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     j->pw_len = strlen(j->pw);
     j->work = sync_work;
     j->work_end = sync_end;
+    start_login(sh, j);
+}
+
+// --- mail move: the target checked against LIST, then the local change ----------------------------
+
+typedef struct {
+    folders_t fs;
+    char number[12], folder[IMAP_TOKEN_MAX + 1], target[IMAP_TOKEN_MAX + 1];
+    char shown[IMAP_TOKEN_MAX * 3 + 1], name[IMAP_TOKEN_MAX + 1];  // scratch, off the stack
+    bool has_folder;
+    unsigned phase;
+} move_work_t;
+
+// The target's index in the account's targets file (mail/change.h), appended if new. -1 after
+// saying why.
+static int target_index(shell_t *sh, const char *account, const char *name) {
+    char path[MAIL_SYNC_PATH_MAX];
+    snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
+    int index = -1;
+    const char *why = mail_targets_add(path, name, &index, NULL, NULL);
+    if (why)
+        shell_eprintf(sh, "mail move: %s\n", why);
+    return why ? -1 : index;
+}
+
+static bool move_work(shell_t *sh, login_job_t *j) {
+    move_work_t *m = j->work_state;
+    if (j->s.st != MAIL_S_READY)
+        return false;
+    if (m->phase == 0) {
+        mail_session_handler(&j->s, &folders_handler, &m->fs);
+        imap_cmd_t *c = mail_session_command(&j->s, "LIST");
+        if (!c) {
+            fail(sh, "mail move", j->a.name, "the session isn't ready for LIST");
+            return true;
+        }
+        imap_cmd_string(c, "", 0);
+        imap_cmd_string(c, "*", 1);
+        m->fs.phase = m->phase = 1;
+        return !mail_session_send(&j->s, now_ms());
+    }
+    mail_session_handler(&j->s, NULL, NULL);
+    if (mail_session_result(&j->s) != IMAP_OK) {
+        fail(sh, "mail move", j->a.name, mail_session_text(&j->s));
+        return true;
+    }
+    // The target exactly as LIST names it, or as `mail folders` shows it: never the typed bytes.
+    int target = listed_index(&m->fs, m->target);
+    for (unsigned i = 0; i < m->fs.n && target < 0; i++) {
+        mail_folder_display(m->fs.names + m->fs.f[i].off, m->fs.f[i].len, m->shown,
+                            sizeof(m->shown));
+        if (!strcmp(m->shown, m->target) && holds_mail(&m->fs.f[i]))
+            target = (int)i;
+    }
+    char *name = m->name;
+    if (target >= 0)
+        folder_name(&m->fs, (unsigned)target, m->name, sizeof(m->name));
+    if (target < 0 || strlen(name) != m->fs.f[target].len || !wire_name_ok(name, strlen(name))) {
+        fail(sh, "mail move", m->target, "no such folder on the server (mail folders lists them)");
+        return true;
+    }
+    // The source folder as LIST names it (INBOX when none was given): a move to itself would
+    // take the message off the list here and send nothing.
+    int source = m->has_folder ? listed_index(&m->fs, m->folder) : -1;
+    for (unsigned i = 0; i < m->fs.n && m->has_folder && source < 0; i++) {
+        mail_folder_display(m->fs.names + m->fs.f[i].off, m->fs.f[i].len, m->shown,
+                            sizeof(m->shown));
+        if (!strcmp(m->shown, m->folder))
+            source = (int)i;
+    }
+    bool same = source >= 0 ? source == target
+                       : (!m->has_folder && !strcasecmp(name, "INBOX")) ||
+                             (m->has_folder && !strcmp(m->folder, name));
+    if (same) {
+        fail(sh, "mail move", m->target, "that's the folder the message is in");
+        return true;
+    }
+    int index = target_index(sh, j->a.name, name);
+    if (index >= 0 && mail_move_local(sh, j->a.name, m->number, m->has_folder ? m->folder : NULL,
+                                      (unsigned)index))
+        shell_printf(sh, "mail: message %s moved here; to the server's folder at the next sync\n",
+                     m->number);
+    else
+        shell_job_failed(sh);
+    return true;
+}
+
+static void mail_move_cmd(shell_t *sh, const char *name, const char *number, const char *target,
+                          const char *folder) {
+    if (strlen(target) > IMAP_TOKEN_MAX || strlen(number) >= 12 ||
+        (folder && strlen(folder) > IMAP_TOKEN_MAX) || strpbrk(target, "\r\n")) {
+        fail(sh, "mail move", NULL, "a name is too long or has a line break");
+        return;
+    }
+    login_job_t *j = new_job(sh, "mail move");
+    if (!j)
+        return;
+    move_work_t *m = NULL;
+    const char *err = mail_store_load(name, &j->a);
+    if (!err)
+        err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
+    if (!err && !(m = j->work_state = heap_zalloc(HEAP_MAIL, sizeof(move_work_t))))
+        err = "out of memory";
+    if (err) {
+        fail(sh, "mail move", name, err);
+        job_free(j);
+        return;
+    }
+    snprintf(m->number, sizeof(m->number), "%s", number);
+    snprintf(m->target, sizeof(m->target), "%s", target);
+    m->has_folder = folder != NULL;
+    snprintf(m->folder, sizeof(m->folder), "%s", folder ? folder : "");
+    j->pw_len = strlen(j->pw);
+    j->work = move_work;
     start_login(sh, j);
 }
 
@@ -1011,7 +1239,9 @@ static void usage(shell_t *sh) {
     shell_eprintf(sh, "usage: mail accounts | mail add <name> | mail check <name> | "
                       "mail folders <name> | mail sync <name> [<folder>] |\n"
                       "       mail list <name> [<folder>] | mail read <name> <n> [<folder>] |\n"
-                      "       mail remove <name>\n");
+                      "       mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>] |\n"
+                      "       mail delete <name> <n> [<folder>] |\n"
+                      "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name>\n");
     shell_job_failed(sh);
 }
 
@@ -1033,6 +1263,12 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_list_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
     else if (!strcmp(sub, "read") && (argc == 4 || argc == 5))
         mail_read_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL);
+    else if (!strcmp(sub, "flag") && (argc == 5 || argc == 6))
+        mail_flag_cmd(sh, argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
+    else if (!strcmp(sub, "delete") && (argc == 4 || argc == 5))
+        mail_delete_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL);
+    else if (!strcmp(sub, "move") && (argc == 5 || argc == 6))
+        mail_move_cmd(sh, argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
     else
         usage(sh);
 }
@@ -1062,6 +1298,9 @@ static const shell_word_t mail_words[] = {
     {"sync", SHELL_VALUES_OF(account_names), 0},
     {"list", SHELL_VALUES_OF(account_names), 0},
     {"read", SHELL_VALUES_OF(account_names), 0},
+    {"flag", SHELL_VALUES_OF(account_names), 0},
+    {"delete", SHELL_VALUES_OF(account_names), 0},
+    {"move", SHELL_VALUES_OF(account_names), 0},
     {"remove", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
     {NULL, NULL, 0},
 };
@@ -1076,4 +1315,5 @@ void mail_help(shell_t *sh) {
     shell_printf(sh, "mail folders <name>  an account's folders, with message counts\n");
     shell_printf(sh, "mail sync <name> [<folder>]  copy new mail to the card (INBOX and Sent)\n");
     shell_printf(sh, "mail list <name> [<folder>]  the mail on the card; mail read <name> <n>\n");
+    shell_printf(sh, "mail flag|delete|move <name> <n> ...  change mail here; sent at the next sync\n");
 }

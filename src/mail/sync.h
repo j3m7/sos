@@ -9,8 +9,11 @@
 //   1. The Maildir <maildir>/{tmp,new,cur} and the state's directory are made if missing; files
 //      left in tmp/ by a cut sync are deleted. The folder's state is read (a file that doesn't
 //      parse is no state).
-//   2. EXAMINE gives EXISTS, UIDVALIDITY and UIDNEXT. A UIDVALIDITY other than the state's
-//      empties the local copy (its files and records): the old UIDs mean nothing any more.
+//   2. EXAMINE (SELECT when local changes are pending) gives EXISTS, UIDVALIDITY and UIDNEXT. A
+//      UIDVALIDITY other than the state's empties the local copy (its files and records), with
+//      any pending change: the old UIDs mean nothing any more. Then pending changes are pushed
+//      (§6a): flags with UID STORE, deletes to Trash (permanent in Trash itself), moves; UID
+//      sets cut to 1000 characters; never a plain EXPUNGE. The state is saved after them.
 //   3. FETCH <from>:* (UID FLAGS RFC822.SIZE) for the newest `cap` messages. A record the server
 //      no longer lists among them is removed, the flags of the rest updated, and the state saved
 //      before anything else (its file goes in step 5). An EXPUNGE or a smaller EXISTS while
@@ -45,7 +48,8 @@
 #define MAIL_SYNC_PATH_MAX   320
 #define MAIL_SIZE_CAP        (1u << 20)         // P5: larger messages are kept as their header
 #define MAIL_SYNC_BYTES_CAP  (50u << 20)        // P7: per sync
-#define MAIL_SYNC_SAVE_EVERY 10                 // downloads between state writes
+#define MAIL_SYNC_SAVE_EVERY 10                 // downloads between state writes (the push saves
+                                                // after every chunk the server took)
 #define MAIL_SYNC_SLACK      (16u << 10)        // bytes a message may exceed its announced size
 #define MAIL_SYNC_WRITE_BUF  4096               // a download's data reaches the card in blocks
                                                 // this size (in the sync's block: its heap check
@@ -64,6 +68,12 @@ typedef struct {
     uint32_t bytes_cap;             // what's left of the sync's MAIL_SYNC_BYTES_CAP
                                     // (mail_sync_bytes_left()); 0: all of it
     uint64_t (*clock_us)(void);     // for the timings in the stats; NULL: none kept
+    // Pushing local changes (2d, email-sync.md §6a). Names as LIST gave them; the caller passes
+    // only names in this sync's LIST, never typed or read from the card.
+    const char *trash;              // the account's Trash folder, or NULL (deletes stay pending)
+    bool in_trash;                  // this folder is Trash: a delete is permanent (D-2d-1)
+    const char *const *targets;     // move targets by the records' move_to; NULL: not in LIST
+    unsigned ntargets;
 } mail_sync_opts_t;
 
 typedef struct {
@@ -74,6 +84,16 @@ typedef struct {
     bool reset;                     // UIDVALIDITY changed: the local copy was emptied
     bool unreliable;                // the folder changed while being listed: nothing removed
     uint32_t cleaned;               // files in cur/ no record named, deleted (reconcile pass)
+    uint32_t pushed_flags;          // flag changes the server took (one per message and flag)
+    uint32_t pushed_deletes;        // moved to Trash
+    uint32_t permanent;             // deleted for good (in Trash, UIDPLUS)
+    uint32_t pushed_moves;
+    uint32_t left_pending;          // changes the server refused or couldn't take this time
+    uint32_t flagged_only;          // deletes in Trash flagged \\Deleted, not expunged (no
+                                    // UIDPLUS: a plain EXPUNGE is never sent)
+    uint32_t unconfirmed;           // deletes in Trash not confirmed permanent: dropped, the
+                                    // messages back in the list (delete again to be asked)
+    uint32_t dropped_pending;       // changes dropped: a UIDVALIDITY reset or the message gone
     uint32_t adopted;               // files already in cur/ taken as their message's: under its
                                     // exact name before downloading, or renamed (reconcile)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time

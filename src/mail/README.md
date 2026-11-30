@@ -65,6 +65,21 @@ during which the server expunged messages or shrank EXISTS deletes nothing that 
 refuses); the flags are those at download and the name never changes (P2), so the record keeps
 them (`name_flags`) to find the file.
 
+## `change.c` and the push: changes made here (2d)
+
+`mail flag|delete|move` and `mail read`'s `\\Seen` go through `change.c` (host-buildable; a
+step hook lets `test_mail_change` and `fuzz_mail_sync` cut before every card step): a flag is
+saved as a change in `pending` first, then the file renamed, then its name saved; a delete or
+move saves the record as DELETE or MOVE (no longer STORED), then deletes the file. So a cut never
+loses a change or leaves a STORED record without its file; the reconcile pass adopts a renamed
+file and deletes one whose record is DELETE or MOVE. `sync.c` pushes before the listing (SELECT
+when anything is pending): `UID STORE ±FLAGS`, deletes with `UID MOVE` to Trash (or `UID COPY` +
+`\\Deleted` + `UID EXPUNGE` with UIDPLUS, or only flagged without; in Trash itself, permanent,
+D-2d-1), moves to targets the caller found in this sync's LIST (names through
+`imap_cmd_string()`, never CR/LF); UID sets at most 1000 characters; never a plain `EXPUNGE`.
+Move targets are kept by index in `<state>/<account>/folders`, parsed strictly
+(`mail_targets_parse()`).
+
 ## `mail_read.c`, `header.c`: reading the card (2c)
 
 `mail list` and `mail read` need no network: the folder's state, and for each message the first

@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Changes made on the board (see change.h).
+
+#include "mail/change.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "core/heaptag.h"
+#include "ff.h"
+#include "files/stage.h"
+#include "mail/imap.h"
+#include "mail/maildir.h"
+#include "mail/state.h"
+
+#define PATH_MAX_ 320
+
+typedef struct {
+    mail_fstate_t st;
+    uint8_t *raw;
+    size_t raw_cap;
+    mail_rec_t recs[];
+} loaded_t;
+
+static loaded_t *load(const char *state_file, const char **why) {
+    FIL f;
+    if (f_open(&f, state_file, FA_READ) != FR_OK) {
+        *why = "the folder hasn't been synced";
+        return NULL;
+    }
+    FSIZE_t size = f_size(&f);
+    if (size > MAIL_STATE_FILE_MAX || size < MAIL_STATE_HEADER) {
+        f_close(&f);
+        *why = "the folder's state isn't valid; sync it again";
+        return NULL;
+    }
+    uint32_t n = (uint32_t)((size - MAIL_STATE_HEADER) / MAIL_STATE_RECORD);
+    loaded_t *l = heap_zalloc(HEAP_MAIL, sizeof(*l) + n * sizeof(mail_rec_t) + (size_t)size);
+    if (!l) {
+        f_close(&f);
+        *why = "out of memory";
+        return NULL;
+    }
+    l->raw = (uint8_t *)&l->recs[n];
+    l->raw_cap = (size_t)size;
+    l->st.r = l->recs;
+    l->st.cap = n;
+    UINT got = 0;
+    FRESULT fr = f_read(&f, l->raw, (UINT)size, &got);
+    f_close(&f);
+    if (fr != FR_OK || mail_fstate_parse(l->raw, got, &l->st) != NULL) {
+        heap_release(HEAP_MAIL, l);
+        *why = "the folder's state isn't valid; sync it again";
+        return NULL;
+    }
+    return l;
+}
+
+static const char *staged_write(const char *path, const void *data, size_t n) {
+    static stage_t stage;                   // the main loop's, one change at a time (off the stack)
+    FRESULT fr = stage_open(&stage, path);
+    if (fr == FR_OK) {
+        UINT wrote = 0;
+        fr = f_write(&stage.f, data, (UINT)n, &wrote);
+        if (fr == FR_OK && wrote != n)
+            fr = FR_DENIED;
+        if (fr == FR_OK)
+            fr = stage_commit(&stage);
+        else
+            stage_abort(&stage);
+    }
+    return fr == FR_OK ? NULL : "the change can't be written to the card";
+}
+
+static const char *save(const mail_change_t *c, loaded_t *l) {
+    size_t n = mail_fstate_write(&l->st, l->raw, l->raw_cap);
+    return n ? staged_write(c->state_file, l->raw, n) : "the folder's state can't be written";
+}
+
+static bool step(const mail_change_t *c, unsigned k) {
+    return !c->hook || c->hook(c->hook_arg, k);
+}
+
+static bool file_of(const mail_change_t *c, const loaded_t *l, uint32_t uid, unsigned flags,
+                    char *out) {
+    char name[MAIL_FILE_NAME_MAX + 1];
+    if (!mail_maildir_name(uid, l->st.uidvalidity, flags & 0x1f, name, sizeof(name)))
+        return false;
+    int k = snprintf(out, PATH_MAX_, "%s/cur/%s", c->maildir, name);
+    return k > 0 && k < PATH_MAX_;
+}
+
+unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending) {
+    unsigned mask = pending & 0x1f, values = (pending >> 8) & 0x1f;
+    return (flags & ~mask) | values;
+}
+
+// The STORED record for uid, or NULL with why.
+static mail_rec_t *stored(loaded_t *l, uint32_t uid, const char **why) {
+    mail_rec_t *r = mail_fstate_find(&l->st, uid);
+    if (!r || !(r->state & MAIL_REC_STORED)) {
+        *why = "no such message here";
+        return NULL;
+    }
+    return r;
+}
+
+const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag, bool on) {
+    const char *why = NULL;
+    unsigned bit = 0;
+    while (bit < 5 && (1u << bit) != flag)
+        bit++;
+    if (bit == 5)
+        return "not a flag that can be changed";
+    loaded_t *l = load(c->state_file, &why);
+    mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
+    if (!r)
+        goto out;
+    if (((mail_change_seen_flags(r->flags, r->pending) & flag) != 0) == on)
+        goto out;                                           // already so
+    // 1: the change, saved before anything is renamed.
+    r->pending |= (uint16_t)(1u << bit);
+    if (on)
+        r->pending |= (uint16_t)(1u << (8 + bit));
+    else
+        r->pending &= (uint16_t)~(1u << (8 + bit));
+    if (!step(c, 1)) {
+        why = "cut";
+        goto out;
+    }
+    if ((why = save(c, l)) != NULL)
+        goto out;
+    // 2: the file to its new name; 3: the record names it.
+    unsigned want = mail_change_seen_flags(r->flags, r->pending) & 0x1f;
+    char from[PATH_MAX_], to[PATH_MAX_];
+    if (!file_of(c, l, uid, r->name_flags, from) || !file_of(c, l, uid, want, to))
+        goto out;                                           // the change stands; the name waits
+    if (!step(c, 2)) {
+        why = "cut";
+        goto out;
+    }
+    if (f_rename(from, to) != FR_OK)
+        goto out;
+    r->name_flags = (uint8_t)want;
+    if (!step(c, 3)) {
+        why = "cut";
+        goto out;
+    }
+    why = save(c, l);
+out:
+    heap_release(HEAP_MAIL, l);
+    return why;
+}
+
+// Delete and move: the record first, then the file.
+static const char *take_away(const mail_change_t *c, uint32_t uid, uint8_t state,
+                             unsigned target, uint32_t uidvalidity) {
+    const char *why = NULL;
+    loaded_t *l = load(c->state_file, &why);
+    mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
+    if (!r)
+        goto out;
+    if (uidvalidity && l->st.uidvalidity != uidvalidity) {
+        why = "the folder changed since the question; nothing deleted";
+        goto out;
+    }
+    char path[PATH_MAX_];
+    bool have = file_of(c, l, uid, r->name_flags, path);
+    r->state = state;
+    r->move_to = (uint8_t)target;
+    r->pending = 0;
+    if (!step(c, 1)) {
+        why = "cut";
+        goto out;
+    }
+    if ((why = save(c, l)) != NULL)
+        goto out;
+    if (!step(c, 2)) {
+        why = "cut";
+        goto out;
+    }
+    if (have)
+        f_unlink(path);
+out:
+    heap_release(HEAP_MAIL, l);
+    return why;
+}
+
+const char *mail_change_delete(const mail_change_t *c, uint32_t uid) {
+    return take_away(c, uid, MAIL_REC_DELETE, 0, 0);
+}
+
+const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
+                                         uint32_t uidvalidity) {
+    if (!uidvalidity)
+        return "the folder changed since the question; nothing deleted";
+    return take_away(c, uid, MAIL_REC_DELETE | MAIL_REC_PERMANENT, 0, uidvalidity);
+}
+
+const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target) {
+    if (target >= MAIL_TARGETS_MAX)
+        return "no such move target";
+    return take_away(c, uid, MAIL_REC_MOVE, target, 0);
+}
+
+const char *mail_targets_add(const char *targets_file, const char *name, int *index,
+                             mail_change_hook_fn hook, void *hook_arg) {
+    size_t k = strlen(name);
+    if (k == 0 || k > MAIL_TARGET_NAME_MAX || strpbrk(name, "\r\n"))
+        return "not a folder name that can be a target";
+    for (size_t i = 0; i < k; i++)
+        if ((unsigned char)name[i] < 0x20 || name[i] == 0x7f)
+            return "not a folder name that can be a target";
+    char *text = heap_alloc(HEAP_MAIL, 2 * (MAIL_TARGETS_FILE_MAX + 1));
+    if (!text)
+        return "out of memory";
+    char *out = text + MAIL_TARGETS_FILE_MAX + 1;
+    const char *why = NULL;
+    static const char *names[MAIL_TARGETS_MAX];     // the main loop's, off the stack
+    static FIL f;
+    int n = 0;
+    if (f_open(&f, targets_file, FA_READ) == FR_OK) {
+        FSIZE_t size = f_size(&f);
+        UINT got = 0;
+        FRESULT fr = size <= MAIL_TARGETS_FILE_MAX ? f_read(&f, text, (UINT)size, &got)
+                                                   : FR_DENIED;
+        f_close(&f);
+        n = fr == FR_OK ? mail_targets_parse(text, got, names) : -1;
+    }
+    if (n < 0) {
+        why = "the move targets file isn't valid";
+        goto out;
+    }
+    for (int i = 0; i < n; i++)
+        if (!strcmp(names[i], name)) {
+            *index = i;
+            goto out;
+        }
+    if (n == MAIL_TARGETS_MAX) {
+        why = "too many different move targets wait; sync first";
+        goto out;
+    }
+    size_t len = 0;
+    for (int i = 0; i < n; i++) {
+        size_t m = strlen(names[i]);
+        memcpy(out + len, names[i], m);
+        out[len + m] = '\n';
+        len += m + 1;
+    }
+    if (len + k + 1 > MAIL_TARGETS_FILE_MAX) {
+        why = "the move targets file is full; sync first";
+        goto out;
+    }
+    memcpy(out + len, name, k);
+    out[len + k] = '\n';
+    len += k + 1;
+    if (hook && !hook(hook_arg, 1)) {
+        why = "cut";
+        goto out;
+    }
+    if ((why = staged_write(targets_file, out, len)) == NULL)
+        *index = n;
+out:
+    heap_release(HEAP_MAIL, text);
+    return why;
+}
