@@ -143,7 +143,8 @@ it and PC Maildir readers don't list it as a folder. `_state` can't be an accoun
   `<uid>.<uidvalidity>.sos` plus the info part; the UID makes a file findable without
   scanning.
 - **Size:** a message over the per-message cap (P5) is stored as its header only, marked in the
-  state. `mail read` says so; phase 3 fetches its text part on demand.
+  state. `mail read` says so and shows its decoded header (phase 3, email-mime.md D4); fetching
+  its parts from the server comes later, with the session code.
 
 ## 5. Sync
 

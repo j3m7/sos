@@ -11,8 +11,8 @@ sizes. `mail save` writes one part, decoded, to a file under `/var/mail/_saved/<
 through the staging scheme (files/stage.h). Nothing is rendered, opened or run.
 
 Status (2026-11-30): proposal for #374 item 3, phase 3 of docs/design/email.md §7. Email Support
-owns #374 and src/mail/: the interfaces in §8 are for them to agree. Reviewer reviews. Nothing is
-built.
+owns #374 and src/mail/; their review is folded in (§7 the render job, render and pager apart,
+locking; §8 the interfaces; §3 numbering; D4). Reviewer reviews. Nothing is built.
 
 ## 1. What there is
 
@@ -45,7 +45,7 @@ a whole part or a whole header block.
 | `mime_hdr.c` | header values: RFC 2047 encoded-words (`=?cs?B|Q?..?=`, with the blank between adjacent words dropped), RFC 2231 parameters (`name*=cs'lang'%XX`, continuations `name*0*`, `name*1`), Content-Type and Content-Disposition parameters | per call, into the caller's buffer |
 | `mime_html.c` | HTML to text for display (§6) | ~80 bytes |
 | `mime_parse.c` | the part structure (§3): headers of each part, boundaries, nesting, each part's body as byte offsets in the file | ~1.5 KB |
-| `mime_view.c` | the reader: walks a file with mime_parse, picks the part to show, runs it through the decoders into a view file, lists the other parts | — |
+| `mime_view.c` | the reader: a shell job that walks a file with mime_parse, picks the part to show, runs it through the decoders into a view file, lists the other parts (§7) | — |
 
 The safe-output step (§5) sits at the end of every decoder chain, in `mime_view.c`.
 
@@ -65,6 +65,10 @@ with filename, and its body's byte range in the file.
 - **Not MIME:** a message with no `MIME-Version` or no Content-Type is one `text/plain` part in
   US-ASCII, decoded as such (so 8-bit bytes show as `?`, with a note naming the missing charset).
 - **message/rfc822** parts are listed, not opened (D3).
+- **Numbering** follows IMAP's BODYSTRUCTURE exactly (D8): a message that isn't multipart has
+  one body, part `1` (`BODY[1]` is that body); the parts of a multipart are `1`, `2`, ...; nested
+  ones `2.1`, `2.2`; the parts inside a `message/rfc822` part `n` are `n.1`, `n.2` (counted even
+  though they're only listed), so a later fetch from the server (D4) names the same part.
 
 ## 4. Charsets
 
@@ -113,8 +117,27 @@ Text extraction for display, never rendering; nothing is refused: a broken page 
 
 ## 7. The commands
 
+**Rendering is a stepped shell job** (Email Support's review): a 1 MB base64 or HTML message is
+about 1 MB read and up to 1 MB written on an encrypted card, seconds of work, which can't be one
+main-loop turn (the 8 s watchdog, SSH meanwhile). The job reads and writes a few KB per step
+(`MIME_VIEW_STEP_BYTES`, 4 KB), Ctrl-C stops it (the view file is left as far as it got, and
+overwritten next time), and the pager opens when it ends. 3b measures a 1 MB QP and a 1 MB base64
+render on dev-1.
+
+Render and pager are separate (`mail reply`, phase 4, quotes the decoded text without a pager):
+- `mime_view_render(shell_t *sh, const char *msg_path, const char *out_path, unsigned flags,
+  mime_view_done_fn done, void *arg)` starts the job; `done` runs when it ends (rendered, stopped
+  or failed). `MIME_VIEW_TEXT_ONLY`: the chosen text part only, no header block, no part list.
+- `mail_view_open()` is that job with the header block and the part list, and the pager in
+  `done`.
+
+**Locking:** the render and `mail save` hold the mail lock (`mail_lock_take()`) for their job,
+as `mail read` does today, so a sync's reconcile or a 2d rename can't move the file under them.
+The render gives it up before the pager opens: the pager reads the view file, not the Maildir.
+
 **`mail read <account> <n> [folder]`** (changed):
-1. The reader parses the message, picks the part to show (D3), and writes the view file: the
+1. `mail_msg_path()` (§8) finds the message's file; the folder's state is freed at once.
+2. The render job parses the message, picks the part to show (D3), and writes the view file: the
    header fields (`Date`, `From`, `To`, `Cc`, `Subject`, decoded), a blank line, the decoded text,
    then the list of other parts:
 
@@ -124,7 +147,7 @@ Text extraction for display, never rendering; nothing is refused: a broken page 
    3     photo.jpg           image/jpeg            1.2 MB
    ('mail save <account> <n> <part>' writes one to /var/mail/_saved/<account>/)
    ```
-2. The pager shows the view file (D1, D2).
+3. The pager shows the view file (D1, D2).
 - **A header-only message** (over 1 MB) shows its decoded header and `(stored as its header
   only: over 1 MB)`. Fetching its parts from the server is D4.
 - **`mail read -r`** shows the message as stored, as today (for a message the parser gets wrong).
@@ -139,27 +162,33 @@ Text extraction for display, never rendering; nothing is refused: a broken page 
   reduced to its last path component and checked with `path_name_check()`. A name that fails, or
   none, becomes `part-<part>.<ext>` (`<ext>` from a small type table, else `bin`).
 - **An existing file** isn't replaced without `-f` (the house rule).
-- **A job:** a few KB per step, Ctrl-C stops it (the stage is aborted, nothing left).
+- **A job:** a few KB per step, holding the mail lock; Ctrl-C stops it (the stage is aborted,
+  nothing left).
 - **Says** where it wrote and the size.
 
-## 8. Interfaces with the mail code (for Email Support)
+## 8. Interfaces with the mail code (agreed with Email Support)
 
 - **New files, mine:** `src/mail/mime_*.c/.h` (§2), their tests and fuzz targets. Pure, no card
-  access except in `mime_view.c` (FatFs, the stage helper).
-- **`mail_read.c` (Email Support's):** `mail read` calls one function in place of
-  `edit_view_file(sh, path, ...)`:
-  `bool mail_view_open(shell_t *sh, const char *msg_path, const char *view_path, bool header_only)`.
-  It renders, then opens the pager on the view file. Behind `SOS_HAVE_PAGER` as now. The lock and
-  the `\Seen` change stay where they are.
+  access except in `mime_view.c` and `mail save` (FatFs, the stage helper). `mime_b64.c` is
+  decode-only: the encoders phase 4 needs (base64 for SASL and RFC 2047, QP, RFC 2047) are Email
+  Support's, in their own `mime_enc.c`, so the two never edit the same file.
+- **Message lookup, in `mail_read.c`:** `bool mail_msg_path(shell_t *sh, const char *cmd,
+  const char *account, const char *number, const char *folder, char *out, size_t cap,
+  bool *header_only)`. It loads the folder's state, takes the n-th stored record as `mail list`
+  numbers it, builds the path, frees the state at once (up to 2000 records, ~32 KB: it must not
+  stay under a render and the pager), and says why on false. `load()`/`nth()` stay private.
+- **`mail read`:** calls `mail_view_open()` (§7) where it calls `edit_view_file()` today, behind
+  `SOS_HAVE_PAGER` as now. Its lock and `\Seen` change stay where they are.
 - **`mail list`:** calls `mime_hdr_decode(const char *in, char *out, size_t cap)` on the sender
   and subject it already reads.
-- **`mail_cmd.c` (Email Support's):** dispatches `mail save` to
-  `mail_save_cmd(shell_t *sh, const char *account, const char *number, const char *part, bool force,
-  const char *folder)`, which uses the same message lookup as `mail read` (`load()`/`nth()`
-  exported, or a small `mail_msg_path()` helper Email Support prefers).
-- **Who changes which file:** I write the mime files and propose the small hooks in
-  `mail_read.c`/`mail_cmd.c` as separate commits for Email Support to review, or Email Support
-  writes the hooks; their call.
+- **`mail_cmd.c`:** dispatches `mail save` to `mail_save_cmd(shell_t *sh, const char *account,
+  const char *number, const char *part, bool force, const char *folder)`.
+- **Who changes which file:** I write the hooks in `mail_read.c` and `mail_cmd.c` as separate,
+  small commits in my PRs; Email Support reviews them.
+- **Paths under `/var/mail`:** `_saved/<account>/` (this note); Email Support's phase 4 proposes
+  `_drafts/<account>/` and `_out/<account>/` in the same scheme (agreed: account names can't
+  start with `_`, and all three sit outside the Maildir trees). fs-layout.md's table gets them as
+  each lands.
 
 ## 9. Testing
 
@@ -204,9 +233,9 @@ Each is a PR to Reviewer, and to Email Support for the hooks.
     listed. Anything else at the top: listed only.
   - `message/rfc822` parts: listed, not opened; `mail save` writes them as `.eml`.
 - **D4, header-only messages (over 1 MB):**
-  - **(rec)** phase 3 shows the decoded header and says the body isn't stored. Fetching parts
-    from the server (`BODYSTRUCTURE`, then `BODY.PEEK[<part>]`) needs the session code, so it
-    comes later, with Email Support.
+  - **(rec, agreed with Email Support)** phase 3 shows the decoded header and says the body isn't
+    stored; `mail read` stays offline. Fetching parts from the server (`BODYSTRUCTURE`, then
+    `BODY.PEEK[<part>]`) is Email Support's, later, with the session code.
   - Phase 3 fetches the text part on demand (email-sync.md §4 said so). That needs network in
     `mail read`, which is offline today.
 - **D5, ISO-8859-1 read as Windows-1252:**
