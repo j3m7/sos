@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "lauxlib.h"
+#include "lualib.h"
 
 // load(chunk [, chunkname [, mode [, env]]]) with the mode always "t". Upvalue 1: Lua's load.
 static int l_load(lua_State *L) {
