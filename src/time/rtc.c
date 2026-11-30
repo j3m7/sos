@@ -9,11 +9,12 @@
 #include "hardware/i2c.h"
 #include "pico/time.h"
 
+#include "core/pins.h"
 #include "time/timeconv.h"
 
 #define RTC_I2C         i2c0
-#define RTC_SDA_PIN     4
-#define RTC_SCL_PIN     5
+#define RTC_SDA_PIN     PINS_RTC_SDA    // core/pins.h
+#define RTC_SCL_PIN     PINS_RTC_SCL
 #define RTC_ADDR        0x68
 #define RTC_BAUD        100000
 #define RTC_TIMEOUT_US  10000       // per transfer; a stuck bus fails instead of hanging
