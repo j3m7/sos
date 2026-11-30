@@ -518,6 +518,19 @@ the Wi-Fi chip's VBUS sense pin. Nothing else uses the ADC; each reading selects
 - `sensors.c` (the conversions, text, lowest and highest, when to log, the scratch register
   form) has no hardware in it and is unit tested on the host.
 
+## Pin owners (`pins.c`)
+
+Who uses each GPIO pin (#442), in one place: `pin` (`shell/pin_cmd.c`) shows each pin's owner
+and refuses to change an owned one, and a setting that names a pin (the SD card-detect pin, #191)
+refuses SOS's own. `pins_reserved()` is a static table of SOS's fixed pins: the UART console
+(GP0-1), the RTC's I2C (GP4-5), the SD card's SPI (GP16-19) and the board's own (GP23-25, GP29:
+the Pico 2 W's Wi-Fi chip, or the plain Pico 2's regulator mode, USB sense, LED and VSYS sense).
+`files/sdcard.c` and `time/rtc.c` take their pins from its `PINS_*` numbers, and
+`shell/pin_board.c` checks the board's at build time against the SDK's board header.
+`pins_claim()` is for pins taken at run time (the card-detect pin once it is set, Lua hardware
+access, #40): a reserved pin or another owner's is refused. Pure C with no SDK, so host tools
+(mkconfig) can use it; host tested (`tests/test_pin_cmd.c`).
+
 ## Watchdog (`wdog.c`)
 
 `wdog_start()` runs early in `main()`: it records whether the last reset was a watchdog

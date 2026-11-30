@@ -285,7 +285,8 @@ the handler and its Tab words: `wifi_command()` and `net_command()` (`net/wifi_c
 `ping_command()`, `time_command()` and `nts_command()` (`time/time_cmd.c`), `tls_command()`
 (`tls/tls_cmd.c`), `key_command()` and `ssh_command()` (`ssh/ssh_cmd.c`), `sdcard_command()`
 (`sd`), `lua_command()`, `edit_command()`, `view_command()` (`more`), `man_command()`,
-`http_command()`, `fetch_command()`, and the chat commands. `config` shows the Wi-Fi settings
+`http_command()`, `fetch_command()`, `pin_command()` (`pin_cmd.c`, over the hardware in
+`pin_board.c`), and the chat commands. `config` shows the Wi-Fi settings
 with `wifi_show()`, and `setup` asks for the network with `wifi_ask_ssid()` and adds a key with
 `key_add_line()`.
 

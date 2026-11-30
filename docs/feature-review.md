@@ -111,7 +111,7 @@ want to see it).
 
 ## 3. System information
 
-All in **[console]**; each also works over SSH.
+All in **[console]**; each also works over SSH, except `pin` (rows 11-14: console only).
 
 | # | Type | You should see |
 |---|---|---|
@@ -125,6 +125,10 @@ All in **[console]**; each also works over SSH.
 | 8 | `health` | one line per check (resets, clocks, flash, trng, crypto, crypto-ssh, glitch, stack, heap, chip-temp, supply, rtc-drift ...), each PASS, WARN, FAIL or SKIP with a reason, and the boot checks' time |
 | 9 | `health run heap` | that check run now, with its result |
 | 10 | `health full` | every check run now; a healthy board shows no FAIL |
+| 11 | `pin` | every pin GP0-GP29 with function, direction, pull, level and owner: GP16-19 `SD card (SPI ...)`, GP4-5 `RTC (I2C ...)`, GP23-25 and GP29 `board (Wi-Fi ...)`, GP0-1 `console (UART ...)` |
+| 12 | `pin 4 out 1` | `pin: GP4 belongs to RTC (I2C SDA): not changed` |
+| 13 | `pin 15 in up`, then `pin 15` with the card in, then out | GP15 (the card-detect pin) `set by pin`, level 0 with the card in, 1 without |
+| 14 | **[ssh]** `pin` | `pin: console only (it drives the board's pins)` |
 
 Write down any WARN or FAIL with its reason.
 

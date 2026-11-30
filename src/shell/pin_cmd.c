@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// `pin` (see pin_cmd.h, man/pin.txt).
+
+#include "shell/pin_cmd.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/pins.h"
+
+#define WATCH_DEBOUNCE_MS 20    // a new level counts once it has held this long
+
+static const pin_hw_t *hw;
+static uint64_t changed;        // pins the command set up: back to input, no pull, at lock
+
+void pin_hw_set(const pin_hw_t *h) {
+    hw = h;
+}
+
+uint64_t pin_changed_mask(void) {
+    return changed;
+}
+
+void pin_release_all(void) {
+    for (unsigned p = 0; hw && p < hw->count && p < 64; p++)
+        if (changed & (1ull << p))
+            hw->set_input(p, PIN_PULL_NONE);
+    changed = 0;
+}
+
+static const char *func_name(unsigned f) {
+    static const char *const names[] = {"hstx", "spi", "uart", "i2c", "pwm", "sio", "pio0",
+                                        "pio1", "pio2", "gpck", "usb", "uart"};
+    if (f == PIN_FUNC_NULL)
+        return "-";
+    return f < sizeof(names) / sizeof(names[0]) ? names[f] : "?";
+}
+
+// RP2350-E9 (dev-1's A2 chip): a pad held only by the internal pull-down can stay high after it
+// was driven high (src/time/rtc.c). Such a 1 isn't trustworthy.
+static bool e9_suspect(const pin_state_t *st) {
+    return st->input && st->level && st->pull_down && !st->pull_up && !st->out;
+}
+
+static void print_header(shell_t *sh) {
+    shell_printf(sh, "pin   func dir pull level owner\n");
+}
+
+// One pin: "GP15  sio  in  up   1     set by pin". True if its 1 is an E9 suspect.
+static bool print_pin(shell_t *sh, unsigned p) {
+    pin_state_t st;
+    hw->read(p, &st);
+    const char *dir = st.func != PIN_FUNC_SIO ? "-" : st.out ? "out" : "in";
+    const char *pull = st.pull_up && st.pull_down ? "both" : st.pull_up ? "up"
+                     : st.pull_down ? "down" : "none";
+    char level = st.out && st.func == PIN_FUNC_SIO && !st.input ? (st.out_level ? '1' : '0')
+               : st.input ? (st.level ? '1' : '0') : '-';
+    const char *owner = pins_owner(p);
+    bool e9 = e9_suspect(&st);
+    char name[8];
+    snprintf(name, sizeof(name), "GP%u", p);
+    shell_printf(sh, "%-5s %-4s %-3s %-4s %c%s    %s\n", name, func_name(st.func), dir, pull, level,
+                 e9 ? "*" : " ", owner ? owner : changed & (1ull << p) ? "set by pin" : "");
+    return e9;
+}
+
+static void e9_note(shell_t *sh) {
+    shell_printf(sh, "* only the internal pull-down holds this pin, and on the RP2350 (erratum "
+                     "E9) such a pin\n  can read 1 after it was driven high: an external "
+                     "pull-down (about 10k) makes the 1 trustworthy\n");
+}
+
+// "15", "GP15" or "gp15"; false if it isn't a pin of this chip.
+static bool parse_pin(const char *s, unsigned *out) {
+    if ((s[0] == 'G' || s[0] == 'g') && (s[1] == 'P' || s[1] == 'p'))
+        s += 2;
+    if (*s < '0' || *s > '9')
+        return false;
+    char *end;
+    unsigned long v = strtoul(s, &end, 10);
+    if (*end || v >= hw->count)
+        return false;
+    *out = (unsigned)v;
+    return true;
+}
+
+// --- watch ---------------------------------------------------------------------------------------
+
+static struct {
+    unsigned pin;
+    bool level;                 // the level last reported
+    bool seen;                  // a different level, and since when
+    uint64_t seen_at, last_at;
+} watch;
+
+static bool watch_step(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    pin_state_t st;
+    hw->read(watch.pin, &st);
+    uint64_t now = hw->now_ms();
+    if (st.level == watch.level) {
+        watch.seen = false;                 // back before it held: a bounce
+        return true;
+    }
+    if (!watch.seen) {
+        watch.seen = true;
+        watch.seen_at = now;
+        return true;
+    }
+    if (now - watch.seen_at < WATCH_DEBOUNCE_MS)
+        return true;
+    watch.level = st.level;
+    watch.seen = false;
+    shell_printf(sh, "GP%u: %d (+%llu ms)%s\n", watch.pin, st.level ? 1 : 0,
+                 (unsigned long long)(watch.seen_at - watch.last_at), e9_suspect(&st) ? " *" : "");
+    watch.last_at = watch.seen_at;
+    return true;
+}
+
+static void watch_start(shell_t *sh, unsigned p) {
+    pin_state_t st;
+    hw->read(p, &st);
+    if (!st.input) {
+        shell_eprintf(sh, "pin: GP%u's input is off: 'pin %u in' first\n", p, p);
+        shell_job_failed(sh);
+        return;
+    }
+    watch.pin = p;
+    watch.level = st.level;
+    watch.seen = false;
+    watch.last_at = hw->now_ms();
+    shell_printf(sh, "GP%u: %d (Ctrl-C stops)%s\n", p, st.level ? 1 : 0,
+                 e9_suspect(&st) ? " *" : "");
+    if (e9_suspect(&st))
+        e9_note(sh);
+    shell_run_job(sh, watch_step, NULL);
+}
+
+// --- the command ---------------------------------------------------------------------------------
+
+#define USAGE "usage: pin [<n> [in [up|down|none] | out 0|1 | toggle | watch]]\n"
+
+void pin_command(shell_t *sh, char *args) {
+    if (!sh->io->admin) {
+        shell_eprintf(sh, "pin: console only (it drives the board's pins)\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!hw || !hw->count) {
+        shell_eprintf(sh, "pin: no pins on this build\n");
+        shell_job_failed(sh);
+        return;
+    }
+    char *w[5] = {0};
+    int n = 0;
+    for (char *t = strtok(args, " \t"); t; t = strtok(NULL, " \t")) {
+        if (n == 4) {
+            shell_eprintf(sh, USAGE);
+            shell_job_failed(sh);
+            return;
+        }
+        w[n++] = t;
+    }
+    if (n == 0) {
+        print_header(sh);
+        bool e9 = false;
+        for (unsigned p = 0; p < hw->count; p++)
+            e9 |= print_pin(sh, p);
+        if (e9)
+            e9_note(sh);
+        return;
+    }
+    unsigned p;
+    if (!parse_pin(w[0], &p)) {
+        shell_eprintf(sh, "pin: no pin '%s': this board has GP0-GP%u\n", w[0], hw->count - 1);
+        shell_job_failed(sh);
+        return;
+    }
+    if (n == 1) {
+        print_header(sh);
+        if (print_pin(sh, p))
+            e9_note(sh);
+        return;
+    }
+    const char *verb = w[1];
+    if (!strcmp(verb, "watch") && n == 2) {
+        watch_start(sh, p);
+        return;
+    }
+    bool in = !strcmp(verb, "in") && n <= 3;
+    bool out = !strcmp(verb, "out") && n == 3;
+    bool toggle = !strcmp(verb, "toggle") && n == 2;
+    pin_pull_t pull = PIN_PULL_NONE;
+    bool level = false;
+    if (in && n == 3) {
+        if (!strcmp(w[2], "up"))
+            pull = PIN_PULL_UP;
+        else if (!strcmp(w[2], "down"))
+            pull = PIN_PULL_DOWN;
+        else if (strcmp(w[2], "none"))
+            in = false;
+    }
+    if (out) {
+        if (!strcmp(w[2], "1"))
+            level = true;
+        else if (strcmp(w[2], "0"))
+            out = false;
+    }
+    if (!in && !out && !toggle) {
+        shell_eprintf(sh, USAGE);
+        shell_job_failed(sh);
+        return;
+    }
+    const char *owner = pins_owner(p);
+    if (owner) {
+        shell_eprintf(sh, "pin: GP%u belongs to %s: not changed\n", p, owner);
+        shell_job_failed(sh);
+        return;
+    }
+    if (toggle) {
+        pin_state_t st;
+        hw->read(p, &st);
+        if (st.func != PIN_FUNC_SIO || !st.out) {
+            shell_eprintf(sh, "pin: GP%u isn't an output: 'pin %u out 0|1' first\n", p, p);
+            shell_job_failed(sh);
+            return;
+        }
+        out = true;
+        level = !st.out_level;
+    }
+    if (out)
+        hw->set_output(p, level);
+    else
+        hw->set_input(p, pull);
+    changed |= 1ull << p;
+    print_header(sh);
+    if (print_pin(sh, p))
+        e9_note(sh);
+}
