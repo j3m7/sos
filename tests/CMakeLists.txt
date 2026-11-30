@@ -121,6 +121,11 @@ add_executable(test_lineedit test_lineedit.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_lineedit PRIVATE ${SOS_ROOT}/src)
 add_test(NAME lineedit COMMAND test_lineedit)
+# src/shell/pin_cmd.c and src/core/pins.c: `pin` and the table of pin owners (#442).
+add_executable(test_pin_cmd test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c
+    ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME pin_cmd COMMAND test_pin_cmd)
 add_executable(test_lineedit_render test_lineedit_render.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_lineedit_render PRIVATE ${SOS_ROOT}/src)

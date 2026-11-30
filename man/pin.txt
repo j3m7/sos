@@ -1,0 +1,56 @@
+NAME
+    pin - read and set the board's GPIO pins
+
+SYNOPSIS
+    pin
+    pin <n>
+    pin <n> in [up | down | none]
+    pin <n> out 0 | 1
+    pin <n> toggle
+    pin <n> watch
+
+DESCRIPTION
+    'pin' alone lists every pin, one line each: its function (sio for plain
+    input and output, spi, i2c, uart, pwm, pio0-2, usb, hstx, gpck; '-' for
+    none), direction (in or out; '-' when another function has it), pull
+    (up, down, none), level (0, 1, or '-' while the pin's input is off), and
+    who uses it:
+
+        pin   func dir pull level owner
+        GP15  sio  in  up   1     set by pin
+        GP16  spi  -   none 0     SD card (SPI MISO)
+
+    'pin <n>' shows one pin; <n> is 15 or GP15. The Pico 2 W has GP0-GP29;
+    an RP2350B board (Pimoroni Pico Plus 2) GP0-GP47.
+
+    'pin <n> in' makes the pin an input, with the internal pull-up, the
+    pull-down or none (the default). 'pin <n> out 0' or 'out 1' makes it an
+    output at that level; 'toggle' flips an output. 'pin <n> watch' prints
+    the level each time it changes and has held for 20 ms, with the time
+    since the last change, until Ctrl-C; the pin's input must be on (any
+    'pin <n> in', or a pin SOS uses).
+
+    Pins SOS uses have an owner: the SD card's SPI pins, the clock's I2C
+    pins, the Wi-Fi chip's, the LED, the UART console's, the supply sense
+    pins, and later the SD card-detect pin and Lua's pins. 'pin' shows them
+    and reads them, but refuses to change them, naming the owner.
+
+    The pins 'pin' changed go back to input with no pull when the console
+    locks ('logout', or the idle or disconnect lock), so a forgotten output
+    doesn't stay driven. On a console with no password, which never locks,
+    they stay until the board restarts.
+
+    A '*' after a 1 marks a pin held only by the internal pull-down: on the
+    RP2350 (erratum E9), such a pin can read 1 after it was driven high,
+    whatever is outside. An external pull-down (about 10k) makes the 1
+    trustworthy.
+
+    Digital only: analogue reads, PWM and I2C belong with Lua's hardware
+    access, later.
+
+CONSOLE ONLY
+    The whole command, reading included: it changes the hardware, which a
+    remote session shouldn't be able to do.
+
+SEE ALSO
+    sd, power

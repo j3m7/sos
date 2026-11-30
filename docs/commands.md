@@ -118,6 +118,7 @@ pasted are left out.
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(console only to change)* | any (marked forms: console only) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
+| `pin`<br>`pin <n>`<br>`pin <n> in [up \| down \| none]`<br>`pin <n> out 0 \| 1`<br>`pin <n> toggle`<br>`pin <n> watch` | any | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware commit, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
 | `health`<br>`health run [<name>]` *(console only)*<br>`health full` *(console only)* | any (marked forms: console only) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |

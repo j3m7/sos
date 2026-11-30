@@ -52,6 +52,7 @@
 #include "net/wifi.h"
 #endif
 #include "shell/login.h"
+#include "shell/pin_cmd.h"
 #include "shell/shell.h"
 #if SOS_HAVE_SSH
 #include "ssh/hostkey.h"
@@ -263,6 +264,7 @@ int main(void) {
     wifi_start();                       // connects in the background; the console works meanwhile
 #endif
     board_led_init();
+    pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)
 
     // Every key has been derived by now: no more until reset (core/keyprov.h).
     keyprov_lock();
@@ -280,6 +282,7 @@ int main(void) {
     bool sshd_failed = false;
 #endif
     bool usb_was = stdio_usb_connected();
+    bool locked_was = login_locked();
     absolute_time_t next_blink = get_absolute_time();
     bool led = false;
     for (;;) {
@@ -323,6 +326,9 @@ int main(void) {
         }
         login_poll(&console_shell, usb, SOS_CONSOLE_IDLE_LOCK_MIN * 60000u);
         console_gate_set(login_locked());   // follows a login, a logout or a lock in this pass
+        if (login_locked() && !locked_was)
+            pin_release_all();          // pins `pin` drove: back to input, no pull (#442)
+        locked_was = login_locked();
         if (!login_locked())            // a locked console shows nothing
             chat_deliver(&console_shell);   // wall and chat messages from SSH sessions
 #if SOS_HAVE_SSH
