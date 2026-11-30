@@ -132,6 +132,10 @@ void mail_session_hold(mail_session_t *s);
 void mail_session_release(mail_session_t *s);
 bool mail_session_held(const mail_session_t *s);
 
+// End the session at once, without reading what the server still has to send (it fails with
+// `why`): for work that would otherwise have to drain a long answer it won't use (#439).
+void mail_session_abort(mail_session_t *s, const char *why);
+
 // From MAIL_S_READY: start command `name` (an atom). Add its arguments to what this returns with
 // imap_cmd_raw/number/string, then mail_session_send(). NULL if the session isn't ready.
 imap_cmd_t *mail_session_command(mail_session_t *s, const char *name);

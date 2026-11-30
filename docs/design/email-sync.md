@@ -226,7 +226,8 @@ Status: implemented (#439). After #438 a first sync spends ~90 ms of card time p
 
   In both cases `fetch()` also **holds the session**. The parser stops right after that response
   (`imap_feed_some()` says how many bytes it used), and the session keeps the rest of its read
-  (at most 256 bytes) and reads nothing more. The next sync step does the card work: it closes
+  (at most 256 bytes) and reads nothing more. The sync's next step (`mail_sync_step()` called
+  again) does the card work, and nothing else in that step: it closes
   batch.part, then renames it into `cur/` and adds the record (as `downloaded()` does now), or
   unlinks it. Then it releases the hold. A rename costs ~350 ms (phase 0), so this gives one
   completion per step, the same rhythm as today's one download per step. Several small answers
@@ -249,9 +250,13 @@ Status: implemented (#439). After #438 a first sync spends ~90 ms of card time p
 - **A message missing from the answer** (expunged meanwhile, or a server that leaves it out) gets
   no record. The sync goes on with the next batch, and the next sync asks for it again. That's
   the same as today's `UID FETCH` that brings no body.
+- **Stopping a batch early:** once nothing more of a batch can be kept (a stop, a body over its
+  limit, the per-sync cap, a card error), the rest of its answers (up to 7 whole bodies) isn't
+  read just to be thrown away. The session is ended at once (`mail_session_abort()`), as a
+  dropped connection would end it, and what was finished is saved. Ctrl-C at the shell already
+  ends the job at once (`mail_sync_save_now()`).
 - **Ctrl-C, a cut, a dropped connection:** only `tmp/batch.part` is in progress, and it's
-  deleted (Ctrl-C: the rest of the answer is read and dropped, as now) or left in `tmp/`, which
-  step 0 empties at the next sync. Messages finished earlier in the batch are in `cur/` with
+  deleted or left in `tmp/`, which step 0 empties at the next sync. Messages finished earlier in the batch are in `cur/` with
   their records. If a cut comes before the next state save, their files are adopted by name at
   the next sync (#438): they're never fetched twice, and no record ever lacks its file.
 - **Reconcile and prune** don't change: they run on records and `cur/`, not on how the files

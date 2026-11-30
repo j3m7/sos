@@ -409,6 +409,36 @@ TEST(lies_within_a_batch) {
     CHECK(on_card(4, 0) && on_card(2, 0) && on_card(1, 0) && !on_card(3, 0));
 }
 
+// A body over its limit mid-batch: what came before it is kept, and the session is ended at once
+// instead of reading the rest of the batch only to drop it (Reviewer, #450).
+TEST(a_batch_cut_short) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 5; u++)
+        add(u, 0, "m");
+    memset(lie_for, 0, sizeof(lie_for));
+    lie_for[2] = FAKE_LIE_BIG;                          // 20 KB for a ~70-byte message
+    srv.big = 40000;
+    for (unsigned i = 0; i < 5; i++)
+        lie_uids[i] = i + 1;
+    lie_seq = 0;
+    srv.choose = per_message_lie;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    srv.choose = NULL;
+    srv.big = 0;
+    CHECK(mail_sync_stats(y)->stopped);
+    CHECK(!strcmp(mail_sync_stats(y)->stop_why,
+                  "the server sent more for a message than it announced; stopped"));
+    CHECK_EQ(sess.st, MAIL_S_FAILED);                   // dropped, not drained
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 1);        // 1 came before 2's lie
+    CHECK(on_card(1, 0) && !on_card(3, 0));
+    CHECK(load());
+    CHECK_EQ(loaded.n, files_in_sub("/cur"));
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // the rest, next time
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 4);
+    CHECK(files_are_their_messages());
+}
+
 TEST(a_lost_or_broken_state) {
     fresh_card();
     add(1, 0, "a");
@@ -832,6 +862,7 @@ int main(void) {
     RUN(batches_of_messages);
     RUN(a_batch_is_of_one_kind);
     RUN(lies_within_a_batch);
+    RUN(a_batch_cut_short);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

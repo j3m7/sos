@@ -346,8 +346,8 @@ static void touch_cur(unsigned k, unsigned flags, bool copy) {
 // message's body as another's (the server is trusted for content); a body under the wrong UID
 // otherwise is the engine's doing.
 static void check_routing(void) {
-    if (srv.nanswers >= FAKE_IMAP_ANSWERS_MAX)
-        return;                                 // not all recorded
+    if (srv.nanswers >= FAKE_IMAP_ANSWERS_MAX)  // an input makes ~200 at most: never silent
+        FAIL("the fake server's answer log overflowed (raise FAKE_IMAP_ANSWERS_MAX)");
     DIR d;
     FILINFO fi;
     if (f_opendir(&d, MAILDIR "/cur") != FR_OK)

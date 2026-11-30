@@ -520,6 +520,12 @@ bool mail_session_held(const mail_session_t *s) {
     return s->p.hold;
 }
 
+void mail_session_abort(mail_session_t *s, const char *why) {
+    if (s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE)
+        fail(s, why, NULL);
+    s->p.hold = false;
+}
+
 void mail_session_logout(mail_session_t *s, uint32_t now_ms) {
     if (s->st != MAIL_S_READY)
         return;
