@@ -162,8 +162,6 @@ static void check_2047(const uint8_t *t, size_t n, size_t col) {
 static void check_name(const uint8_t *t, size_t n, size_t col) {
     if (memchr(t, '"', n) || memchr(t, '\\', n))
         return;                             // the draft parser refuses these in names
-    if (getenv("FMR_SKIP_LOOKS_ENCODED") && memmem(t, n, "=?", 2))
-        return;                             // TEMPORARY: reported to Email Support
     static char enc[TEXT_MAX * 3 + 256], back[TEXT_MAX * 3 + 16];
     static uint8_t want[TEXT_MAX * 3 + 16];
     size_t k = mime_name_encode((const char *)t, n, col, enc, sizeof(enc));
