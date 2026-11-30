@@ -937,6 +937,16 @@ if (EXISTS ${FATFS_DIR}/ffunicode.c)
     sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
 endif()
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
+if (TARGET fatfs_host)
+    # src/mail/sync.c against a hostile server (mail_fake_server.c) on a FatFs RAM card (#430).
+    sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
+        ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
+        ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
+        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)
+    sos_fuzz_use(mail_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
+endif()
 sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c)

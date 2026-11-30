@@ -65,6 +65,7 @@ typedef struct {
     bool closed;
     unsigned commands;                      // command lines answered on this connection
     unsigned drop_after;                    // FAKE_DROP: lines left before the drop (0: none)
+    unsigned list_expunges;                 // EXPUNGEs sent inside a FETCH listing (FAKE_EXPUNGE)
 } fake_imap_t;
 
 void fake_imap_init(fake_imap_t *s);        // no messages, UIDVALIDITY 1000, no lies

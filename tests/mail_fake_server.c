@@ -76,6 +76,7 @@ void fake_imap_connect(fake_imap_t *s) {
     s->closed = false;
     s->commands = 0;
     s->drop_after = 0;
+    s->list_expunges = 0;
     say(s, "* OK [CAPABILITY IMAP4rev1 SASL-IR AUTH=PLAIN] hi\r\n");
 }
 
@@ -205,8 +206,10 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
     } else if (!strcmp(cmd, "FETCH")) {
         unsigned from = (unsigned)atoi(rest);
         for (unsigned q = from; q >= 1 && q <= s->n; q++) {
-            if ((lie & FAKE_EXPUNGE) && q == from + 1)
+            if ((lie & FAKE_EXPUNGE) && q == from + 1 && s->n) {
                 expunge_first(s);
+                s->list_expunges++;
+            }
             if (q > s->n)
                 break;
             say(s, "* %u FETCH (UID %u FLAGS (%s) RFC822.SIZE %u)\r\n", q,

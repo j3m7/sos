@@ -1076,6 +1076,48 @@ def sshd_tcp():
           service() + reset(0) + service(2))
 
 
+def mail_sync():
+    # fuzz_mail_sync's input, byte by byte: syncs (b%3+1), cap (b%24+1), size cap (256+64b),
+    # byte cap (1024+256b), UIDVALIDITY (1000+b), read piece (1+b%200); then per sync: how many
+    # new messages (b%20 first, b%6 later), each as uid step (255: UID 2^32-1), two size bytes
+    # (40 + b1*(b2%64+1)) and flags; after the first sync a change byte (bits 0-1 expunges,
+    # 2 new UIDVALIDITY, 3 state lost, 4 state damaged); a stop byte (0: never). The rest is
+    # read one byte per server answer: below 176 an honest answer, else a lie.
+    def msg(step, b1, b2, flags):
+        return bytes([step, b1, b2, flags])
+    honest = bytes([0, 2, 40, 200, 0, 96]) + bytes([5]) + b"".join(
+        msg(0, 20 * i, 1, i & 7) for i in range(5)) + bytes([0]) + bytes(64)
+    write("mail_sync", "honest-one-sync", honest)
+    # Between syncs, one honest byte per answer of the sync before: AUTHENTICATE, EXAMINE,
+    # FETCH and one UID FETCH per download.
+    two = (bytes([1, 3, 40, 200, 0, 96]) + bytes([4]) +
+           b"".join(msg(1, 30, 2, 0) for _ in range(4)) + bytes([0]) + bytes(3 + 4) +
+           bytes([3]) + b"".join(msg(0, 10, 3, 1) for _ in range(3)) + bytes([1, 0]) + bytes(96))
+    write("mail_sync", "new-mail-and-expunges", two)
+    lies = (bytes([0, 5, 40, 200, 0, 50]) + bytes([3]) +
+            b"".join(msg(0, 60, 2, 0) for _ in range(3)) + bytes([0]) + bytes([0, 0, 0]) +
+            bytes([180, 181, 182, 0, 186, 0]) + bytes(32))
+    write("mail_sync", "lying-bodies", lies)
+    header = (bytes([0, 4, 2, 255, 0, 120]) + bytes([3]) +
+              b"".join(msg(0, 250, 40, 0) for _ in range(3)) + bytes([0]) + bytes(48))
+    write("mail_sync", "header-only", header)
+    lost = (bytes([1, 3, 40, 200, 0, 96]) + bytes([3]) +
+            b"".join(msg(0, 30, 1, 0) for _ in range(3)) + bytes([0]) + bytes(3 + 3) +
+            bytes([1]) + msg(0, 30, 1, 0) + bytes([4 | 8, 0]) + bytes(96))
+    write("mail_sync", "lost-state-new-uidvalidity", lost)
+    # Sync 2's listing (its third answer) gets an EXPUNGE mid-answer (187 % 12 = FAKE_EXPUNGE's
+    # place): the sync must be unreliable and delete nothing.
+    first = (bytes([1, 7, 40, 200, 0, 96]) + bytes([4]) +
+             b"".join(msg(0, 30, 1, 0) for _ in range(4)) + bytes([0]) + bytes(3 + 4))
+    write("mail_sync", "expunge-mid-listing",
+          first + bytes([0, 0, 0]) + bytes([0, 0, 187]) + bytes(32))
+    # Between the syncs, a message's file renamed to other flags (adopted), or copied beside
+    # itself under other flags (cleaned).
+    write("mail_sync", "renamed-only-copy", first + bytes([0, 32, 0, 5, 0]) + bytes(32))
+    write("mail_sync", "duplicate-copy", first + bytes([0, 64, 1, 6, 0]) + bytes(32))
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
-          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp):
+          tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
+          mail_sync):
     f()
