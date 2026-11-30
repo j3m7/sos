@@ -932,6 +932,10 @@ DESCRIPTION
       Alt-Backspace, Alt-D           delete the word before or after the cursor
       Ctrl-U, Ctrl-K                 delete to the start or the end of the line
       Ctrl-Y                         put back what the last delete above took
+      Ctrl-T                         swap the character before the cursor with
+                                     the one under it
+      Ctrl-L                         clear the screen and draw the line again
+      Ctrl-R                         search the commands run before (below)
     Typing inserts at the cursor, and Enter runs the whole line wherever the
     cursor is. Ctrl-W stops only at spaces, so a path goes whole; the Alt keys
     also stop at '/' and '.'. A line longer than the terminal wraps across rows.
@@ -939,6 +943,17 @@ DESCRIPTION
     there is kept for Ctrl-Y. Without a terminal (ssh -T, scripts) the line
     takes typing, Backspace and Tab only, as before. The text for Ctrl-Y is
     forgotten at logout and when the session ends.
+
+    Ctrl-R searches the commands run before, newest first, as you type:
+    (reverse-i-search)'ls': shows the latest command holding 'ls'. Ctrl-R
+    again goes to an older one; Backspace shortens the search; Enter runs the
+    command shown; Ctrl-G goes back to the line you had; any editing key puts
+    the command in the line to change it. Ctrl-R with nothing typed repeats
+    the last search. Not at questions or password prompts.
+
+    Ctrl-L on the console also asks the terminal its width again, so after
+    resizing the window long lines are drawn right. At a password prompt it
+    draws only the prompt.
 
     Tab completes the command name and the subcommand words after it ('time s'
     Tab Tab lists 'sync server'; 'wifi st' Tab gives 'wifi stats '). When the
@@ -1283,6 +1298,9 @@ SYNOPSIS
     mail sync <name> [<folder>]
     mail list <name> [<folder>]
     mail read <name> <n> [<folder>]
+    mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>]
+    mail delete <name> <n> [<folder>]
+    mail move <name> <n> <to-folder> [<folder>]
     mail remove <name>                    (console only)
 
 DESCRIPTION
@@ -1350,6 +1368,18 @@ DESCRIPTION
     shown as sent; encoded words (=?UTF-8?...?=) are decoded in a later
     phase. 'mail read <name> <n> [<folder>]' shows message n of that list in
     the pager, header and body as stored.
+
+    Changes made here are sent at the next sync. 'mail read' marks the
+    message read (not one kept as its header only). 'mail flag' marks it
+    seen or unseen, flagged or unflagged. 'mail delete' takes it off the
+    list and the card; the next sync moves it to the account's Trash (the
+    folder the server marks as Trash, or one named Trash). In the Trash
+    folder itself a delete is permanent: it asks first, and the server
+    deletes exactly that message. 'mail move' takes it off the list here,
+    and the next sync moves it to <to-folder> on the server; it logs in
+    to check that the folder exists. The sync's line says how many changes
+    it sent; a change the server refuses waits for the next sync, and one
+    for a message gone from the server is dropped (the server wins).
 
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.

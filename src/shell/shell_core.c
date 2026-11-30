@@ -40,6 +40,8 @@ static void edit_draw(shell_t *sh, lineedit_emit_fn emit);
 static void edit_erase(shell_t *sh, lineedit_emit_fn emit);
 static void raw_emit(void *ctx, lineedit_kind_t kind, const char *s, size_t n);
 static void pend_drop(shell_t *sh);
+static void wipe(void *p, size_t n);
+static void write_out(shell_t *sh, const char *buf, size_t len);
 
 // A line of more than one command (docs/design/binary-pipes.md §2): `fetch <url> - | tar x`.
 // The line is the shell's one job (chain_step()), which steps each command's own job in turn;
@@ -358,11 +360,26 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     shell_ewrite(sh, buf, (size_t)n);
 }
 
+// The search prompt (docs/design/line-editing-2.md §4.3): "(reverse-i-search)'<query>': ".
+#define SEARCH_PROMPT_MAX (sizeof("(failed reverse-i-search)'") - 1 + SHELL_SEARCH_MAX + \
+                           sizeof("': "))
+
 static void prompt(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     const char *p = sh->answer ? sh->ask_prompt : SHELL_PROMPT;
-    shell_printf(sh, "%s", p);
-    sh->prompt_cols = (unsigned)text_columns(p, strlen(p));
+    if (sh->search.on) {        // written straight out: no copy of the query in a printf buffer
+        char sp[SEARCH_PROMPT_MAX];
+        int n = snprintf(sp, sizeof(sp), "(%sreverse-i-search)'%.*s': ",
+                         sh->search.failed ? "failed " : "", (int)sh->search.q_len, sh->search.q);
+        size_t len = n < 0 ? 0 : (size_t)n < sizeof(sp) ? (size_t)n : sizeof(sp) - 1;
+        write_out(sh, sp, len);
+        sh->prompt_cols = (unsigned)text_columns(sp, len);
+        wipe(sp, sizeof(sp));   // the query is typed text
+    } else {
+        shell_printf(sh, "%s", p);
+        sh->prompt_cols = (unsigned)text_columns(p, strlen(p));
+    }
+    sh->search.dirty = false;   // the prompt on screen is the current one
     shown_forget(sh);           // after the prompt: nothing of the line shown yet
     sh->shown_width = edit_width(sh);
 }
@@ -413,6 +430,8 @@ static void wipe(void *p, size_t n) {
 
 void shell_clear_history(shell_t *sh) {
     lineedit_wipe_kill(&sh->le);        // the kill buffer goes with the history
+    wipe(&sh->search, sizeof(sh->search));  // and a search in it: query, last query, the lot
+    sh->search.entry = -1;
     wipe(sh->history, sizeof(sh->history));
     wipe(sh->draft, sizeof(sh->draft));
     sh->history_len = 0;
@@ -431,6 +450,7 @@ void shell_discard_input(shell_t *sh) {
     sh->last_was_cr = false;
     sh->keys = (keys_t)KEYS_INIT;
     sh->tab_pressed = false;
+    sh->redraw = sh->redraw_held = false;
 }
 
 void shell_cancel_question(shell_t *sh) {
@@ -467,6 +487,8 @@ void shell_hide_input(shell_t *sh) {
             write_out(sh, "\n", 1);
         return;
     }
+    if (sh->redraw_held)                        // Ctrl-L's wait: nothing of it drawn yet
+        return;
     shell_term_flush(sh);
     edit_erase(sh, raw_emit);                   // to the prompt's first row, erased
 }
@@ -474,8 +496,8 @@ void shell_hide_input(shell_t *sh) {
 void shell_show_input(shell_t *sh) {
     if (sh->io)
         sh->pipe.aside = false;                 // the command's output is filtered again
-    if (!sh->io || sh->job)                     // no prompt while a job runs
-        return;
+    if (!sh->io || sh->job || sh->redraw_held)  // no prompt while a job runs, or Ctrl-L waits
+        return;                                 // (drawn below the message when it ends)
     prompt(sh);
     shell_term_flush(sh);
     edit_draw(sh, raw_emit);                    // the line, the cursor where it was
@@ -995,6 +1017,7 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     shown_forget(sh);
     sh->width_query = WQ_NONE;
     sh->console_cols = 0;
+    sh->redraw = sh->redraw_held = false;
     sh->last_was_cr = false;
     sh->keys = (keys_t)KEYS_INIT;
     sh->tt = (termtext_t)TERMTEXT_INIT;     // dropped: nothing of a last session's output
@@ -1183,27 +1206,37 @@ static void pend_drop(shell_t *sh) {
 // characters) are dropped, so the screen and the line never differ
 // (docs/design/terminal-sink.md §4.3). A byte that can never be in UTF-8 is ignored; a new
 // character before the last one ended drops that one.
-static void line_add(shell_t *sh, unsigned char c) {
+// The byte into sh->pend; the character's length once it is complete and shown as itself, else 0
+// (still arriving, or dropped). The caller takes sh->pend's bytes, then pend_drop().
+static size_t pend_feed(shell_t *sh, unsigned char c) {
     unsigned need = utf8_len(c);
     if ((c & 0xc0) == 0x80) {           // continuation: only of a character under way
         if (!sh->pend_len)
-            return;
+            return 0;
     } else if (need == 0) {             // 0xc0, 0xc1, 0xf5-0xff: never in UTF-8, ignored
-        return;
+        return 0;
     } else {
         pend_drop(sh);                  // a new character before the last one ended: drop that
     }
     sh->pend[sh->pend_len++] = c;
     if (sh->pend_len < utf8_len(sh->pend[0]))
-        return;
+        return 0;
     size_t n = sh->pend_len;
     termtext_t t = TERMTEXT_INIT;
     char shown[4 + 3];
-    bool ok = termtext_filter(&t, sh->pend, n, shown) == n && memcmp(shown, sh->pend, n) == 0;
-    // A paste may start with marks the line can't begin with: those alone are left out.
-    if (ok && lineedit_insert(&sh->le, (const char *)sh->pend, n))
-        history_edited(sh);
+    if (termtext_filter(&t, sh->pend, n, shown) == n && memcmp(shown, sh->pend, n) == 0)
+        return n;
     pend_drop(sh);
+    return 0;
+}
+
+static void line_add(shell_t *sh, unsigned char c) {
+    size_t n = pend_feed(sh, c);
+    // A paste may start with marks the line can't begin with: those alone are left out.
+    if (n && lineedit_insert(&sh->le, (const char *)sh->pend, n))
+        history_edited(sh);
+    if (n)
+        pend_drop(sh);
 }
 
 // Backspace: the character before the cursor (a character still arriving, if any).
@@ -1282,15 +1315,19 @@ static void raw_emit(void *ctx, lineedit_kind_t kind, const char *s, size_t n) {
 
 // The console asks for its width once, when a line nears the assumed 80 columns: save the cursor,
 // ask from the far corner, restore. Only an answer within WIDTH_WAIT passes counts (shell_poll).
+static void width_send(shell_t *sh) {
+    shell_term_flush(sh);
+    sh->io->write(sh->ctx, "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8", 18);
+    sh->width_query = WQ_ASKED;
+    sh->width_passes = 0;
+}
+
 static void width_ask(shell_t *sh) {
     if (sh->io->columns || sh->width_query != WQ_NONE)
         return;
     if (sh->prompt_cols + lineedit_columns(&sh->le, 0, sh->le.len) < WIDTH_ASK_AT)
         return;
-    shell_term_flush(sh);
-    sh->io->write(sh->ctx, "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8", 18);
-    sh->width_query = WQ_ASKED;
-    sh->width_passes = 0;
+    width_send(sh);
 }
 
 static void width_answer(shell_t *sh) {
@@ -1340,8 +1377,9 @@ static void edit_draw(shell_t *sh, lineedit_emit_fn emit) {
     unsigned row = 0;
     if (!sh->secret && sh->le.len && no_terminal(sh))
         emit(sh, LINEEDIT_TEXT, sh->le.text, sh->le.len);   // as it is, no layout
-    else if (!sh->secret && sh->le.len)
-        row = lineedit_draw(lineedit_view(&sh->le), sh->prompt_cols, width, emit, sh);
+    else if (!sh->secret && !no_terminal(sh))   // an empty line too: a prompt wider than the
+        row = lineedit_draw(lineedit_view(&sh->le), sh->prompt_cols, width, emit, sh);   // terminal
+                                                // (a search's) puts the cursor below row 0
     sh->shown_width = width;
     if (sh->secret)
         shown_forget(sh);               // nothing was drawn: keep no copy of a half-typed secret
@@ -1365,7 +1403,33 @@ static void edit_erase(shell_t *sh, lineedit_emit_fn emit) {
 // Bring the screen up to the line: everything typed since the last flush in one render (a paste
 // is one redraw, not one per character). A changed width redraws the whole line.
 static void edit_flush(shell_t *sh) {
-    if (!sh->io || sh->job || sh->secret)
+    if (!sh->io || sh->job)
+        return;
+    // Ctrl-L (docs/design/line-editing-2.md §2), at a secret prompt too (D8: the prompt alone is
+    // drawn). The console asks for its width again and draws once it knows (or gave up).
+    if (sh->redraw) {
+        sh->redraw = false;
+        shell_term_ctl(sh, "\x1b[H\x1b[2J");
+        shown_forget(sh);
+        if (!sh->io->columns) {
+            if (sh->width_query != WQ_ASKED)
+                width_send(sh);                 // from the home position: ESC 8 comes back there
+            sh->redraw_held = true;
+            return;
+        }
+        prompt(sh);
+        edit_draw(sh, edit_emit);
+        return;
+    }
+    if (sh->redraw_held) {
+        if (sh->width_query == WQ_ASKED)
+            return;                             // still waiting (shell_poll counts the passes)
+        sh->redraw_held = false;
+        prompt(sh);
+        edit_draw(sh, edit_emit);
+        return;
+    }
+    if (sh->secret)
         return;
     if (no_terminal(sh)) {
         if (sh->shown_len != sh->le.len || memcmp(sh->shown, sh->le.text, sh->le.len) != 0)
@@ -1374,6 +1438,12 @@ static void edit_flush(shell_t *sh) {
     }
     unsigned width = edit_width(sh);
     if (width != sh->shown_width && (sh->shown_len || sh->le.len)) {
+        edit_erase(sh, edit_emit);
+        prompt(sh);
+        edit_draw(sh, edit_emit);
+        return;
+    }
+    if (sh->search.dirty) {                     // a new search prompt: drawn again, once a batch
         edit_erase(sh, edit_emit);
         prompt(sh);
         edit_draw(sh, edit_emit);
@@ -1641,7 +1711,187 @@ static void line_tab(shell_t *sh, bool again) {
     edit_draw(sh, edit_emit);
 }
 
-// Line editing for `n` input bytes. Stops early (stashing the rest) if a command starts a job.
+
+// --- Ctrl-R: reverse incremental search (docs/design/line-editing-2.md §4) -----------------------
+
+static void draft_wipe(shell_t *sh) {
+    wipe(sh->draft, sizeof(sh->draft));
+    sh->draft_len = 0;
+}
+
+// The newest entry from `from` back (counted from the newest) that holds the query: shown in the
+// line with the cursor at its last occurrence in it (the first a backwards scan meets). One stop
+// per entry (D7). False if none.
+static bool search_find(shell_t *sh, int from) {
+    size_t q = sh->search.q_len;
+    if (q == 0 || from < 0)
+        return false;
+    int count = history_count(sh);
+    for (int back = from; back < count; back++) {
+        const char *e = history_entry(sh, back);
+        size_t n = strlen(e);
+        for (size_t i = n >= q ? n - q + 1 : 0; i-- > 0;) {
+            if (memcmp(e + i, sh->search.q, q) == 0) {
+                lineedit_set(&sh->le, e, n);
+                sh->le.cursor = i;
+                sh->search.entry = back;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void search_start(shell_t *sh) {
+    sh->search.before_pos = sh->history_pos;
+    sh->search.before_cursor = sh->le.cursor;
+    if (sh->history_pos < 0) {          // the line being typed waits in the draft, as for Up
+        memcpy(sh->draft, sh->le.text, sh->le.len);
+        sh->draft_len = sh->le.len;
+    }
+    sh->search.on = true;
+    sh->search.failed = false;
+    sh->search.entry = -1;
+    sh->search.q_len = 0;
+    sh->search.dirty = true;
+}
+
+// Leave the search. The query is kept for Ctrl-R Ctrl-R and wiped from `q`. `redraw`: the normal
+// prompt is drawn again at the next flush (not for Ctrl-C, whose ^C follows the search line).
+static void search_end(shell_t *sh, bool redraw) {
+    if (sh->search.q_len) {
+        wipe(sh->search.last, sizeof(sh->search.last));
+        memcpy(sh->search.last, sh->search.q, sh->search.q_len);
+        sh->search.last_len = sh->search.q_len;
+    }
+    wipe(sh->search.q, sizeof(sh->search.q));
+    sh->search.q_len = 0;
+    sh->search.on = false;
+    sh->search.failed = false;
+    sh->search.dirty = redraw;
+    pend_drop(sh);                      // half a character of the query
+}
+
+// Accept: the match stays in the line, and Up/Down go on from its entry; the line typed before
+// stays in the draft for Down to give back.
+static void search_accept(shell_t *sh, bool redraw) {
+    sh->history_pos = sh->search.entry >= 0 ? sh->search.entry : sh->search.before_pos;
+    if (sh->history_pos < 0)
+        draft_wipe(sh);                 // nothing matched: the line is the one typed, no copy kept
+    search_end(sh, redraw);
+}
+
+// Ctrl-G: the line from before the search, with its cursor.
+static void search_cancel(shell_t *sh) {
+    int pos = sh->search.before_pos;
+    if (pos >= 0) {
+        const char *e = history_entry(sh, pos);
+        lineedit_set(&sh->le, e, strlen(e));
+    } else {
+        lineedit_set(&sh->le, sh->draft, sh->draft_len);
+        draft_wipe(sh);
+    }
+    if (sh->search.before_cursor <= sh->le.len)
+        sh->le.cursor = sh->search.before_cursor;
+    sh->history_pos = pos;
+    search_end(sh, true);
+}
+
+// A character of the query: the search goes on from the current match (a longer query may stay
+// on it). A query never starts with a zero-width character (the cursor would land between a
+// character and its marks).
+static void search_add(shell_t *sh, unsigned char c) {
+    size_t n = pend_feed(sh, c);
+    if (!n)
+        return;
+    uint32_t cp = sh->pend[0] < 0x80 ? sh->pend[0] : (uint32_t)(sh->pend[0] & (0x7f >> n));
+    for (size_t i = 1; i < n; i++)
+        cp = cp << 6 | (sh->pend[i] & 0x3f);
+    bool fits = sh->search.q_len + n <= sizeof(sh->search.q);
+    if (fits && (sh->search.q_len || charwidth(cp) > 0)) {
+        memcpy(sh->search.q + sh->search.q_len, sh->pend, n);
+        sh->search.q_len = (unsigned char)(sh->search.q_len + n);
+        int from = sh->search.entry < 0 ? 0 : sh->search.entry;
+        sh->search.failed = !search_find(sh, from);
+        sh->search.dirty = true;
+    }
+    pend_drop(sh);
+}
+
+// Ctrl-R during a search: the next older match; with an empty query, the last search's (bash).
+static void search_older(shell_t *sh) {
+    int from = sh->search.entry + 1;
+    if (sh->search.q_len == 0) {
+        if (!sh->search.last_len)
+            return;
+        memcpy(sh->search.q, sh->search.last, sh->search.last_len);
+        sh->search.q_len = sh->search.last_len;
+        from = sh->search.entry < 0 ? 0 : sh->search.entry;
+    }
+    sh->search.failed = !search_find(sh, from);
+    sh->search.dirty = true;
+}
+
+// Backspace: the query's last character; then the search starts again from the newest (D6).
+static void search_backspace(shell_t *sh) {
+    if (sh->pend_len) {
+        pend_drop(sh);
+        return;
+    }
+    size_t n = sh->search.q_len;
+    if (!n)
+        return;
+    do
+        n--;
+    while (n > 0 && (sh->search.q[n] & 0xc0) == 0x80);
+    wipe(sh->search.q + n, sh->search.q_len - n);
+    sh->search.q_len = (unsigned char)n;
+    sh->search.failed = n && !search_find(sh, 0);
+    sh->search.dirty = true;
+}
+
+// A key during a search: true if the search took it. Any other key ends the search with the match
+// in the line, and is then handled as usual (bash): false.
+static bool search_key(shell_t *sh, int k) {
+    switch (k) {
+    case KEYS_NONE:                     // part of a sequence
+        return true;
+    case 0x12:                          // Ctrl-R
+        search_older(sh);
+        return true;
+    case 0x7f: case '\b':
+        search_backspace(sh);
+        return true;
+    case 0x07:                          // Ctrl-G
+        search_cancel(sh);
+        return true;
+    case 0x03:                          // Ctrl-C: ^C after the search line, the line discarded,
+        search_end(sh, false);          // and the one typed before the search with it
+        sh->history_pos = -1;
+        draft_wipe(sh);
+        return false;
+    default:
+        break;
+    }
+    if (k >= 0x20 && k <= 0xff && k != 0x7f) {
+        search_add(sh, (unsigned char)k);
+        return true;
+    }
+    search_accept(sh, true);
+    return false;
+}
+
+// Before something is printed below the line (Enter, Tab, Ctrl-C, Up/Down, logout): a Ctrl-L
+// still to clear, or still waiting for the console's width, is drawn now at the width known.
+static void redraw_now(shell_t *sh) {
+    if (sh->redraw)
+        edit_flush(sh);
+    if (sh->redraw_held) {
+        sh->redraw_held = false;
+        prompt(sh);
+        edit_draw(sh, edit_emit);
+    }
+}
 
 // An editing key (docs/design/line-editing.md, the #355 table): true if it was one. Only with
 // cursor editing (a terminal, not a secret prompt); elsewhere these keys do nothing, as before.
@@ -1662,6 +1912,7 @@ static bool edit_key(shell_t *sh, int k) {
     case 0x15:               changed = lineedit_kill_to_start(le); break;       // Ctrl-U
     case 0x0b:               changed = lineedit_kill_to_end(le); break;         // Ctrl-K
     case 0x19:               changed = lineedit_yank(le); break;                // Ctrl-Y
+    case 0x14:               changed = lineedit_transpose(le); break;           // Ctrl-T
     default:
         return false;
     }
@@ -1689,6 +1940,22 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             width_answer(sh);
             continue;
         }
+        if (k == 0x0c) {                        // Ctrl-L: clear and draw again (a terminal only)
+            if (!no_terminal(sh))
+                sh->redraw = true;
+            continue;
+        }
+        if (sh->search.on && search_key(sh, k))
+            continue;
+        if (k == 0x12) {                        // Ctrl-R: only at the command prompt
+            if (editing(sh) && !sh->answer)
+                search_start(sh);
+            continue;
+        }
+        if ((sh->redraw || sh->redraw_held) &&
+            (k == '\t' || k == KEY_UP || k == KEY_DOWN || k == '\r' || k == '\n' || k == 0x03 ||
+             (k == 0x04 && !sh->le.len)))
+            redraw_now(sh);
         if (k == '\t') {
             if (!sh->answer || (sh->ask_complete && !sh->secret)) {   // never at a password
                 edit_flush(sh);

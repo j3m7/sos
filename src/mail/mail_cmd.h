@@ -15,6 +15,10 @@
 #include "shell/shell.h"
 
 extern const shell_cmd_t mail_commands[];
+
+// The board's one mail lock (a sync, a login, a local change): false if it is taken.
+bool mail_lock_take(void);
+void mail_lock_release(void);
 void mail_help(shell_t *sh);
 
 #endif

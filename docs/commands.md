@@ -34,6 +34,10 @@ Editing the line (as in bash), on the console and over SSH with a terminal:
   Alt-Backspace, Alt-D           delete the word before or after the cursor
   Ctrl-U, Ctrl-K                 delete to the start or the end of the line
   Ctrl-Y                         put back what the last delete above took
+  Ctrl-T                         swap the character before the cursor with
+                                 the one under it
+  Ctrl-L                         clear the screen and draw the line again
+  Ctrl-R                         search the commands run before (below)
 ```
 
 Typing inserts at the cursor, and Enter runs the whole line wherever the cursor is. Ctrl-W stops
@@ -41,6 +45,15 @@ only at spaces, so a path goes whole; the Alt keys also stop at '/' and '.'. A l
 terminal wraps across rows. At password prompts only typing and Backspace work, and nothing typed
 there is kept for Ctrl-Y. Without a terminal (ssh -T, scripts) the line takes typing, Backspace and
 Tab only, as before. The text for Ctrl-Y is forgotten at logout and when the session ends.
+
+Ctrl-R searches the commands run before, newest first, as you type: (reverse-i-search)'ls': shows
+the latest command holding 'ls'. Ctrl-R again goes to an older one; Backspace shortens the search;
+Enter runs the command shown; Ctrl-G goes back to the line you had; any editing key puts the
+command in the line to change it. Ctrl-R with nothing typed repeats the last search. Not at
+questions or password prompts.
+
+Ctrl-L on the console also asks the terminal its width again, so after resizing the window long
+lines are drawn right. At a password prompt it draws only the prompt.
 
 Tab completes the command name and the subcommand words after it ('time s' Tab Tab lists 'sync
 server'; 'wifi st' Tab gives 'wifi stats '). When the matches agree no further the terminal beeps,
@@ -165,7 +178,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `mail accounts`<br>`mail add <name>` *(console only)*<br>`mail check <name>`<br>`mail folders <name>`<br>`mail sync <name> [<folder>]`<br>`mail list <name> [<folder>]`<br>`mail read <name> <n> [<folder>]`<br>`mail remove <name>` *(console only)* | any (marked forms: console only) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
+| `mail accounts`<br>`mail add <name>` *(console only)*<br>`mail check <name>`<br>`mail folders <name>`<br>`mail sync <name> [<folder>]`<br>`mail list <name> [<folder>]`<br>`mail read <name> <n> [<folder>]`<br>`mail flag <name> <n> seen\|unseen\|flagged\|unflagged [<folder>]`<br>`mail delete <name> <n> [<folder>]`<br>`mail move <name> <n> <to-folder> [<folder>]`<br>`mail remove <name>` *(console only)* | any (marked forms: console only) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
 
 ## Files and SD card
 

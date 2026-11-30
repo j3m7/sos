@@ -61,6 +61,13 @@ bool lineedit_end(lineedit_t *le);          // end (End, Ctrl-E)
 bool lineedit_backspace(lineedit_t *le);    // the character before the cursor (Backspace)
 bool lineedit_delete(lineedit_t *le);       // the character under the cursor (Delete, Ctrl-D)
 
+// Ctrl-T (bash's transpose-chars, docs/design/line-editing-2.md §3): swap the character before
+// the cursor with the one under it, and put the cursor after both; at the end of the line, swap
+// the two characters before the cursor (the cursor stays at the end). "Character" is a visible
+// one, with its zero-width marks. False (nothing changes) at the start of the line or with fewer
+// than two characters. The kill buffer isn't touched.
+bool lineedit_transpose(lineedit_t *le);
+
 // Kills: delete and keep the text in the kill buffer (replacing what it held). An empty range
 // changes nothing, the kill buffer included. Each returns true if the text changed.
 bool lineedit_kill_word_back_ws(lineedit_t *le);    // back to whitespace (Ctrl-W)

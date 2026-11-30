@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Changes made on the board to a synced folder (docs/design/email-sync.md §6a, phase 2d): a
+// flag, a delete, a move, recorded in the folder's state and pushed by the next sync. Over FatFs,
+// host-buildable (tests and fuzz_mail_sync call it on a RAM card); the `mail` commands are the
+// shell around it and take the board's mail lock.
+//
+// Each change runs in the order that a cut anywhere leaves harmless, and calls `hook` before
+// each card step (false: stop there, as a cut would):
+//   flag:          1 save the change in `pending`, 2 rename the file, 3 save the new name
+//   delete, move:  1 save the record as DELETE or MOVE, 2 delete the file
+//   targets add:   1 the staged write of the targets file with the new name
+// A cut after flag step 1 still pushes the change (the file keeps its old name); after step 2
+// the next complete sync adopts the renamed file. A cut after delete/move step 1 leaves a file
+// the reconcile pass deletes. Never a STORED record without its file.
+
+#ifndef SOS_MAIL_CHANGE_H
+#define SOS_MAIL_CHANGE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef bool (*mail_change_hook_fn)(void *arg, unsigned step);
+
+typedef struct {
+    const char *maildir;                // the folder's Maildir ("/var/mail/work/.Sent")
+    const char *state_file;             // its state (in a staged tree, files/stage.h)
+    mail_change_hook_fn hook;           // NULL: none
+    void *hook_arg;
+} mail_change_t;
+
+// Each returns NULL, or why not. Expected refusals (anything else is a card error):
+//   "cut"                                  the hook stopped it before a step
+//   "no such message here"                 uid isn't a STORED record (gone, deleted or moved)
+//   "the folder hasn't been synced"        no state file
+//   "the folder's state isn't valid; sync it again"
+//   "not a flag that can be changed"       flag isn't one IMAP_FLAG_* bit 0-4
+//   "no such move target"                  target >= MAIL_TARGETS_MAX
+//   "the folder changed since the question; nothing deleted"  (a permanent delete)
+// and for mail_targets_add(): "not a folder name that can be a target" (empty, too long, a
+// control byte), "the move targets file isn't valid", "too many different move targets wait;
+// sync first", "the move targets file is full; sync first". A flag already so is NULL (nothing
+// to do); so is a rename that fails after the change was saved (the change stands).
+// They touch only c->maildir's cur/, c->state_file and the targets file, and files/stage.h's
+// staging directory for those (/var/tmp for /var/mail). `uid` names the message.
+const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag, bool on);
+const char *mail_change_delete(const mail_change_t *c, uint32_t uid);
+// A confirmed permanent delete (in Trash, D-2d-1): the record gets MAIL_REC_PERMANENT, and only
+// such a record is ever expunged. `uidvalidity` is the folder's when the owner was asked: if it
+// has changed, "the folder changed since the question; nothing deleted".
+const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
+                                         uint32_t uidvalidity);
+const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target);
+
+// The folder flags with a local change applied (what `mail list` shows).
+unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending);
+
+// `name` (as LIST gave it) in the account's targets file, appended if new (staged). Its index in
+// *index, or why not.
+const char *mail_targets_add(const char *targets_file, const char *name, int *index,
+                             mail_change_hook_fn hook, void *hook_arg);
+
+#endif
