@@ -4254,6 +4254,24 @@ TEST(ctrl_r_wide_query_on_a_wrapped_line) {
     CHECK(sh.search.failed);
 }
 
+// An empty line after a prompt wider than the terminal (Reviewer's review of #443): the cursor's
+// row is the prompt's last, so each redraw erases the whole prompt, not only its last row.
+TEST(ctrl_r_long_failing_query_on_an_empty_line) {
+    search_history(&io_crlf);
+    fake_cols = 40;
+    type("\x12");
+    char prompt[128];
+    for (int i = 0; i < 45; i++) {                  // a key per batch: a redraw each
+        type("z");
+        CHECK(sh.search.failed);
+    }
+    CHECK(line_is(""));
+    snprintf(prompt, sizeof(prompt), "(failed reverse-i-search)'%.*s': ", 45,
+             "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz");
+    CHECK(screen_shows(40, prompt));
+    CHECK_EQ(sh.shown_row, 1);
+}
+
 TEST(ctrl_r_query_never_starts_with_a_mark) {
     search_history(&io_crlf);
     type("\x12" "\xcc\x81");
@@ -4346,6 +4364,7 @@ TEST_MAIN(
     RUN(a_search_that_never_matched_leaves_the_typed_line_and_no_copy);
     RUN(up_and_down_after_a_search_go_on_from_the_match);
     RUN(ctrl_r_wide_query_on_a_wrapped_line);
+    RUN(ctrl_r_long_failing_query_on_an_empty_line);
     RUN(ctrl_r_query_never_starts_with_a_mark);
     RUN(ctrl_r_pasted_query_is_one_redraw);
     RUN(ctrl_r_only_at_the_command_prompt);

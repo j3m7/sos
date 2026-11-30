@@ -50,7 +50,11 @@ translation (`crlf`), and `admin` (true for the console only).
   On the console it first asks the width again (`width_send()`) and holds the drawing
   (`redraw_held`) until the answer or `WIDTH_WAIT` passes; with no answer the last width stays.
   Enter, Tab, Ctrl-C, Up/Down and logout draw at once (`redraw_now()`); hide/show do nothing while
-  held. Ctrl-T is `lineedit_transpose()` (bash's transpose-chars, by visible characters). Ctrl-R
+  held. (Ctrl-L and Enter in one batch can start a raw-mode program, `edit` or the pager, before
+  the answer arrives; it then reaches that program as a key: `fsterm_size_key()` takes it as its
+  own size if it had asked (the same far-corner question) and ignores it otherwise, and the
+  shell's wait times out as phase 3's lazy query does.) Ctrl-T is
+  `lineedit_transpose()` (bash's transpose-chars, by visible characters). Ctrl-R
   (`search_*()`): only at the command prompt. While `search.on`, `le` holds the matched entry
   with the cursor at the match, `draft` the line typed before (as for Up), and `prompt()` writes
   `(reverse-i-search)'<q>': ` (`failed ` when nothing older matches), drawn again once a batch

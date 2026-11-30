@@ -1377,8 +1377,9 @@ static void edit_draw(shell_t *sh, lineedit_emit_fn emit) {
     unsigned row = 0;
     if (!sh->secret && sh->le.len && no_terminal(sh))
         emit(sh, LINEEDIT_TEXT, sh->le.text, sh->le.len);   // as it is, no layout
-    else if (!sh->secret && sh->le.len)
-        row = lineedit_draw(lineedit_view(&sh->le), sh->prompt_cols, width, emit, sh);
+    else if (!sh->secret && !no_terminal(sh))   // an empty line too: a prompt wider than the
+        row = lineedit_draw(lineedit_view(&sh->le), sh->prompt_cols, width, emit, sh);   // terminal
+                                                // (a search's) puts the cursor below row 0
     sh->shown_width = width;
     if (sh->secret)
         shown_forget(sh);               // nothing was drawn: keep no copy of a half-typed secret
