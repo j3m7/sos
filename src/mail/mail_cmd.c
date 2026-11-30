@@ -24,6 +24,7 @@
 #include "mail/change.h"
 #include "mail/folder.h"
 #include "mail/mail_read.h"
+#include "mail/mail_send.h"
 #include "mail/maildir.h"
 #include "mail/mailkey.h"
 #include "mail/session.h"
@@ -1500,7 +1501,9 @@ static void usage(shell_t *sh) {
                       "       mail list <name> [<folder>] | mail read <name> <n> [<folder>] |\n"
                       "       mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>] |\n"
                       "       mail delete <name> <n> [<folder>] |\n"
-                      "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name>\n");
+                      "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name> |\n"
+                      "       mail compose <name> [<draft>] | mail drafts <name> |\n"
+                      "       mail send <name> <draft>\n");
     shell_job_failed(sh);
 }
 
@@ -1528,6 +1531,12 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_delete_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL);
     else if (!strcmp(sub, "move") && (argc == 5 || argc == 6))
         mail_move_cmd(sh, argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
+    else if (!strcmp(sub, "compose") && (argc == 3 || argc == 4))
+        mail_compose_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
+    else if (!strcmp(sub, "drafts") && argc == 3)
+        mail_drafts_cmd(sh, argv[2]);
+    else if (!strcmp(sub, "send") && argc == 4)
+        mail_send_cmd(sh, argv[2], argv[3]);
     else
         usage(sh);
 }
@@ -1560,6 +1569,9 @@ static const shell_word_t mail_words[] = {
     {"flag", SHELL_VALUES_OF(account_names), 0},
     {"delete", SHELL_VALUES_OF(account_names), 0},
     {"move", SHELL_VALUES_OF(account_names), 0},
+    {"compose", SHELL_VALUES_OF(account_names), 0},
+    {"drafts", SHELL_VALUES_OF(account_names), 0},
+    {"send", SHELL_VALUES_OF(account_names), 0},
     {"remove", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
     {NULL, NULL, 0},
 };
@@ -1575,4 +1587,6 @@ void mail_help(shell_t *sh) {
     shell_printf(sh, "mail sync <name> [<folder>]  copy new mail to the card (INBOX and Sent)\n");
     shell_printf(sh, "mail list <name> [<folder>]  the mail on the card; mail read <name> <n>\n");
     shell_printf(sh, "mail flag|delete|move <name> <n> ...  change mail here; sent at the next sync\n");
+    shell_printf(sh, "mail compose <name> [<draft>]  write a message; mail drafts <name>\n");
+    shell_printf(sh, "mail send <name> <draft>  show what goes out, ask, send over SMTP\n");
 }
