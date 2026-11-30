@@ -283,10 +283,12 @@ message went away on the server, and the server wins. A UIDVALIDITY reset drops 
 change too (the UIDs mean nothing any more), and the sync says how many: "INBOX was reset by the
 server; 3 local changes dropped" (§5 step 1).
 
-**Open decision D-2d-1 (the user's): deleting in the Trash folder itself.** Moving Trash to
-Trash means nothing. Either (a) a delete there is refused ("empty Trash in your mail client"),
-or (b) it is permanent: `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE`, only with UIDPLUS.
-Recommended: (a) for now. Until decided, (a).
+**Decision D-2d-1 (the user's, 2026-11-29): a delete in the Trash folder itself is permanent.**
+Moving Trash to Trash means nothing, so there `mail delete` first asks "Delete permanently?
+[y/N]" (it can't be undone), and the push sends `UID STORE <uids> +FLAGS (\Deleted)` then `UID
+EXPUNGE <uids>`: exactly those messages, and only with UIDPLUS. Without UIDPLUS they are left
+flagged `\Deleted`, with a message saying so; a plain `EXPUNGE` is never sent. The sync reports
+"permanently deleted N". (Recommended was a refusal; the user chose this.)
 
 ## 7. Security (additions to email.md §6)
 
