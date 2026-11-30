@@ -360,12 +360,11 @@ static size_t utf8_cut(const char *s, size_t n) {
 static void subject_of(const char *orig, char *out) {
     char dec[DRAFT_SUBJECT_MAX + 1];
     mime_hdr_decode(has_text(orig) ? orig : "", dec, sizeof(dec));
-    const char *t = dec;
-    while (*t == ' ')                           // mime_hdr_decode made tabs blanks
-        t++;
-    bool re = !strncasecmp(t, "re:", 3);
-    size_t k = re ? utf8_cut(t, DRAFT_SUBJECT_MAX) : utf8_cut(t, DRAFT_SUBJECT_MAX - 4);
-    snprintf(out, DRAFT_SUBJECT_MAX + 1, "%s%.*s", re ? "" : "Re: ", (int)k, t);
+    size_t lead = strspn(dec, " ");             // mime_hdr_decode made tabs blanks
+    memmove(dec, dec + lead, strlen(dec + lead) + 1);
+    bool re = !strncasecmp(dec, "re:", 3);
+    size_t k = re ? utf8_cut(dec, DRAFT_SUBJECT_MAX) : utf8_cut(dec, DRAFT_SUBJECT_MAX - 4);
+    snprintf(out, DRAFT_SUBJECT_MAX + 1, "%s%.*s", re ? "" : "Re: ", (int)k, dec);
 }
 
 #define IDS_KEPT 64
