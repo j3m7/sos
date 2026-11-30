@@ -12,7 +12,18 @@
 
 #include "mail/imap.h"
 
+uint32_t fake_fnv(uint32_t h, const void *data, size_t n) {
+    const uint8_t *p = data;
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
 static void put(fake_imap_t *s, const void *data, size_t n) {
+    if (s->hashing) {
+        s->hash = fake_fnv(s->hash, data, n);
+        s->hash_len += (uint32_t)n;
+    }
     if (s->closed)
         return;
     if (s->out_max && s->in_len + n > s->out_max) {     // too much for this connection: it drops
@@ -256,6 +267,22 @@ static void expunge_at(fake_imap_t *s, unsigned q, bool quiet) {
 }
 
 // A folder name for LIST: quoted, with \ and " escaped.
+// A UID FETCH answer's literal: hashed while it is sent, then kept in answers[].
+static void begin_answer(fake_imap_t *s) {
+    s->hashing = true;
+    s->hash = FAKE_FNV_BASIS;
+    s->hash_len = 0;
+}
+
+static void end_answer(fake_imap_t *s, uint32_t label, bool known) {
+    s->hashing = false;
+    if (s->nanswers < FAKE_IMAP_ANSWERS_MAX)
+        s->answers[s->nanswers++] = (fake_answer_t){
+            .uidvalidity = s->uidvalidity, .label = label, .hash = s->hash, .len = s->hash_len,
+            .known = known,
+        };
+}
+
 static void say_quoted_name(fake_imap_t *s, const char *name) {
     char out[300];
     size_t o = 0;
@@ -484,19 +511,27 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
             if (ml & FAKE_LIE_BIG) {            // announced small, sent huge
                 size_t big = s->big ? s->big : 40000;
                 say(s, "* %u FETCH (%s%sBODY[] {%zu}\r\n", q, pre, gap, big);
+                begin_answer(s);
                 fill(s, 'x', big);
             } else {
                 const char *sect = (ml & FAKE_LIE_SECTION) ? "BODY[1]"
                                    : header ? "BODY[HEADER]" : "BODY[]";
                 say(s, "* %u FETCH (%s%s%s {%zu}\r\n", q, pre, gap, sect, n);
+                begin_answer(s);
                 put_body(s, m, (ml & FAKE_LIE_SHORT) && n ? n / 2 : n);
             }
+            end_answer(s, uid_item[0] ? uid : 0, !((ml & FAKE_LIE_SHORT) && n));
             if (after)
                 say(s, " %s", uid_item);
             say(s, ")\r\n");
-            if (ml & (FAKE_LIE_TWICE | FAKE_LIE_OTHER_SEQ))    // more data, to be ignored
-                say(s, "* %u FETCH (UID %u BODY[] {5}\r\nEXTRA)\r\n",
-                    (ml & FAKE_LIE_TWICE) ? q : q + 1, uid);
+            if (ml & (FAKE_LIE_TWICE | FAKE_LIE_OTHER_SEQ)) {  // more data, to be ignored
+                say(s, "* %u FETCH (UID %u BODY[] {5}\r\n", (ml & FAKE_LIE_TWICE) ? q : q + 1,
+                    uid);
+                begin_answer(s);
+                say(s, "EXTRA");
+                end_answer(s, uid, true);
+                say(s, ")\r\n");
+            }
         }
         say(s, (lie & FAKE_FETCH_NO) ? "%s NO gone\r\n" : "%s OK done\r\n", tag);
     } else if (!strcmp(cmd, "LOGOUT")) {

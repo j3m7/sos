@@ -174,9 +174,10 @@ read-only (`EXAMINE`, steps 1 and 3-5); step 2 comes with 2d:
    local changes already pushed) and shows what was expunged. A kept message the server no
    longer lists is deleted locally; one that fell below the cap is deleted locally too (P1 says
    how many stay).
-4. **Download** each kept message not yet on the card, newest first: `UID FETCH <uid>
-   BODY.PEEK[]` (or `BODY.PEEK[HEADER]` over the size cap), streamed from `body()` into its
-   `tmp/` file, then moved into `cur/`, its record added. `PEEK`: syncing doesn't mark mail read.
+4. **Download** each kept message not yet on the card, newest first, several per command (§5a):
+   `UID FETCH <uid>,<uid>,... (UID BODY.PEEK[])` (or `BODY.PEEK[HEADER]` over the size cap),
+   each answer streamed from `body()` into a `tmp/` file, then moved into `cur/`, its record
+   added. `PEEK`: syncing doesn't mark mail read.
 5. Stops cleanly at Ctrl-C, a full card (the file in `tmp/` is deleted), the per-sync byte cap
    (P7), or a dropped connection: the state written so far stays valid, and the next sync goes on.
 
@@ -197,7 +198,7 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
 
 ### 5a. Several messages per UID FETCH (#439)
 
-Status: design, for review. After #438 a first sync spends ~90 ms of card time per message and
+Status: implemented (#439). After #438 a first sync spends ~90 ms of card time per message and
 ~600-700 ms waiting for one round trip per `UID FETCH`. Step 4 therefore asks for a **batch**:
 
 - **What a batch is:** up to `MAIL_SYNC_BATCH` (8) messages, taken in download order (newest
@@ -219,6 +220,9 @@ Status: design, for review. After #438 a first sync spends ~90 ms of card time p
     and within **that message's** limit: batch.part is marked "UID X, keep";
   - otherwise it's marked "discard". That covers no UID, a UID not in the batch, a second answer
     for the same UID, the wrong section, and a short body.
+  - An answer the parser can't read ends with `error()` instead of `fetch()`. What of it reached
+    batch.part is discarded the same way, so the next answer's `fetch()` can't take it (found by
+    `fuzz_mail_sync`).
 
   In both cases `fetch()` also **holds the session**. The parser stops right after that response
   (`imap_feed_some()` says how many bytes it used), and the session keeps the rest of its read
@@ -232,6 +236,10 @@ Status: design, for review. After #438 a first sync spends ~90 ms of card time p
 - **The server is trusted for content.** A lying server can still send message Y's body labeled
   as X, and nothing can tell. The engine's promise is only that it never misroutes what it was
   given: a body ends up in the file of the UID its own response carried, or nowhere.
+- **The per-sync cap's room:** answers come in the server's order (oldest first), not newest
+  first. So a batch also ends where its members' limits would add up to more than what's left of
+  the per-sync cap (one message always goes). The cap then cuts a batch only when a server sends
+  more than it announced, and a stopped sync keeps the newest messages, as before.
 - **Limits (P5, P7), per message:** while the UID isn't known, the bytes are held to the
   largest limit in the batch (they're all the size cap for a header batch). When the UID is
   known, they're checked against that message's own limit, its announced size plus slack.

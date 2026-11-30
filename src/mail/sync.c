@@ -282,8 +282,21 @@ static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t 
     }
 }
 
+// An answer the parser couldn't read ends without fetch(): whatever of it reached
+// tmp/batch.part belongs to no UID, and the next answer's fetch() mustn't take it. Discarded at
+// the next step, like any other answer that can't be kept.
+static void on_error(void *ctx, const char *what) {
+    mail_sync_t *y = ctx;
+    (void)what;
+    if (y->phase == PH_DL_WAIT && y->part_got && y->part_to == PART_NONE) {
+        y->part_to = PART_DISCARD;
+        mail_session_hold(y->s);
+    }
+}
+
 static const imap_handler_t handler = {
     .status = on_status, .number = on_number, .fetch = on_fetch, .body = on_body,
+    .error = on_error,
 };
 
 // --- the card ------------------------------------------------------------------------------------
