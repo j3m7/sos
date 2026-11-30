@@ -816,6 +816,27 @@ sync unreliable, and an unreliable sync deletes nothing. The file's header lists
 `FMS_DEBUG=1` prints each sync and each lie, to read a crash. Its `seed-*` inputs come from
 `seeds.py`; the `crash-*` ones are engine issues it found (fixed by #436 and #438).
 
+`mail_push` drives phase 2d's push (`src/mail/sync.c` with `src/mail/change.c`) on the same
+fake server and RAM card. The input picks the server's capabilities (MOVE, UIDPLUS,
+SPECIAL-USE), a Trash (marked `\Trash` or known only by name, or none), move targets (one a
+255-byte name of quotes and backslashes), and up to four syncs. Before each later sync it makes
+local changes through the real `mail_change_*()` calls (flags, deletes, permanent deletes with
+a current or stale UIDVALIDITY, moves, also to the folder itself), each cut at a chosen card
+step, and other clients change or expunge messages; a sync may be of Trash itself. After every
+sync it aborts unless: stored records keep their files; a pending flag change is cleared only
+once the server holds it; every folder name sent was in LIST, quoted, without CR or LF; no
+plain EXPUNGE is sent, and a UID EXPUNGE names only UIDs that connection flagged `\Deleted`;
+only messages the user deleted or moved leave the folder, permanently only by a confirmed
+delete in a marked Trash; nothing is moved or copied into the folder itself, and no such
+record survives a complete sync; COPY is used only without MOVE, once per message per sync;
+and no command outgrows the session's buffer. The file's header lists every check, and
+`FMS_DEBUG=1` prints each sync, change, lie and the commands sent.
+
+`mail_pick` checks `mail_folder_pick()` (`src/mail/folder.c`) against a model of its contract:
+the Trash and move targets chosen from a LIST whose names sit packed in one exactly sized
+buffer, with near misses of every name (prefixes, case, CR, LF or NUL inside) and folders that
+hold only folders.
+
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```
