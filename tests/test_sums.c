@@ -136,11 +136,13 @@ FRESULT f_stat(const char *path, FILINFO *fno) {
 
 static int holders;
 
-void files_hold(void) {
+files_hold_t files_hold(void) {
     holders++;
+    return 7;                           // a token: given back unchanged
 }
 
-void files_release(void) {
+void files_release(files_hold_t hold) {
+    CHECK_EQ(hold, 7);
     holders--;
 }
 
@@ -169,6 +171,12 @@ static char out[16384];
 static size_t out_len;
 static int space = 1024;        // shell_write_space()
 static int steps, cancel_at;    // cancel_at: Ctrl-C before this step (0: never)
+static int swap_at;             // the card is pulled and one put back before this step (#446)
+
+bool files_card_changed(files_card_t c) {
+    (void)c;
+    return swap_at && steps >= swap_at;
+}
 
 void shell_write(shell_t *s, const char *buf, size_t len) {
     (void)s;
@@ -275,7 +283,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         }
         if (!step(sh, arg, false))
             return;
-        CHECK(steps < 100000);
+        if (steps >= 100000) {      // a job that never ends: one failure, not one a step
+            CHECK(!"the job never ended");
+            return;
+        }
     }
 }
 
@@ -322,6 +333,7 @@ static void setup(void) {
     read_fail_after = reads = 0;
     space = 1024;
     cancel_at = 0;
+    swap_at = 0;
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
@@ -357,6 +369,24 @@ TEST(each_algorithm_prints_the_fips_vector) {
     CHECK_OUT(ABC512 "  abc\n");
     run("sha256sum empty");
     CHECK_OUT(EMPTY256 "  empty\n");
+}
+
+// A card pulled and put back between files (#446): the rest aren't opened on the new card.
+TEST(a_card_change_stops_the_files_still_to_hash) {
+    setup();
+    tick = 4000;                    // a few reads a step: the files in more than one
+    strcpy(sh.cwd, "/apps");
+    run("sha256sum abc ../abc /abc");
+    int all = steps;
+    CHECK(all >= 2);
+    setup();
+    tick = 4000;
+    strcpy(sh.cwd, "/apps");
+    swap_at = 2;
+    run("sha256sum abc ../abc /abc");
+    CHECK(strstr(out, "sha256sum: stopped: the card changed\n") != NULL);
+    CHECK(strstr(out, "  /abc\n") == NULL);
+    CHECK_EQ(holders, 0);
 }
 
 TEST(names_are_printed_as_given_and_the_rest_continue) {
@@ -751,6 +781,7 @@ TEST(a_read_error_releases_the_block) {
 TEST_MAIN(
     RUN(commands_follow_the_table_rule);
     RUN(each_algorithm_prints_the_fips_vector);
+    RUN(a_card_change_stops_the_files_still_to_hash);
     RUN(names_are_printed_as_given_and_the_rest_continue);
     RUN(a_pipe_is_hashed_as_dash);
     RUN(a_failed_pipe_gives_no_hash);

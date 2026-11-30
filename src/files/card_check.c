@@ -40,6 +40,7 @@ typedef struct {
     wc_Sha256 sha;
     uint32_t generation;                // the mount being read
     uint8_t buf[CARD_CHUNK];
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } card_state_t;
 
 static bool approved(void) {
@@ -74,7 +75,7 @@ static void card_free(void **state, bool close) {
     if (c) {
         if (close) {
             f_close(&c->file);
-            files_release();
+            files_release(c->hold);
         }
         wc_Sha256Free(&c->sha);
         heap_release(HEAP_FILES, c);
@@ -123,7 +124,7 @@ static health_step_t card_start(void **state, health_result_t *out) {
         heap_release(HEAP_FILES, c);
         return HEALTH_DONE;
     }
-    files_hold();                       // a format or unmount waits for this, as for any file
+    c->hold = files_hold();             // a format or unmount waits for this, as for any file
     *state = c;
     if (wc_InitSha256(&c->sha) != 0) {
         c->seen.roots = STATECHECK_ROOTS_UNREADABLE;
@@ -148,8 +149,8 @@ health_step_t card_check_step(void **state, bool cancel, health_result_t *out) {
     if (!sd.mounted || sd.busy || sd.generation != c->generation) {
         out->status = HEALTH_SKIP;
         snprintf(out->text, sizeof(out->text), "the card changed during the check; next run");
+        files_release(c->hold);         // a hold on the old card: no longer counted anyway
         card_free(state, false);        // that file is gone with its mount: nothing to close
-        files_release();
         return HEALTH_DONE;
     }
     UINT got = 0;

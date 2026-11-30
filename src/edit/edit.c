@@ -44,6 +44,8 @@ typedef struct {
     char path[PATH_LEN];
     FIL file;
     bool quit;
+    files_card_t card;              // the card the file is on: opened from, or last saved to
+    files_card_t warned;            // a save on this other card was refused once (#446)
 } edit_t;
 
 // A size for a message: whole KB once rounding down loses under a tenth, else bytes.
@@ -69,7 +71,16 @@ static void save(shell_t *sh, edit_t *e) {
         editor_saved(&e->ed, false, "not saved: no card");
         return;
     }
-    files_hold();
+    // A card pulled and one put back since the file was opened (#446): the name may be another
+    // card's file now. Say so once; Ctrl-S again on the same card saves onto it.
+    files_card_t now = files_card();
+    if (now != e->card && now != e->warned) {
+        e->warned = now;
+        editor_saved(&e->ed, false, "not saved: " FILES_CARD_CHANGED "; Ctrl-S again saves "
+                                    "onto the card now in");
+        return;
+    }
+    files_hold_t hold = files_hold();
     FRESULT fr = f_open(&e->file, tmp, FA_WRITE | FA_CREATE_ALWAYS);
     if (fr == FR_OK) {
         size_t pos = 0, n;
@@ -93,7 +104,7 @@ static void save(shell_t *sh, edit_t *e) {
                 fr = ur;
             } else if ((fr = f_rename(tmp, e->path)) != FR_OK) {
                 // Still "modified": quitting warns, and Ctrl-S tries again.
-                files_release();
+                files_release(hold);
                 snprintf(msg, sizeof(msg), "only saved as %s: %s", path_basename(tmp),
                          files_error(fr));
                 editor_saved(&e->ed, false, msg);
@@ -101,7 +112,9 @@ static void save(shell_t *sh, edit_t *e) {
             }
         }
     }
-    files_release();
+    files_release(hold);
+    if (fr == FR_OK)
+        e->card = now;                  // the file is on this card now
     if (fr == FR_OK)
         snprintf(msg, sizeof(msg), "saved, %lu bytes", (unsigned long)editor_saved_len(&e->ed));
     else
@@ -262,6 +275,7 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         heap_release(HEAP_EDIT, e);
         return;
     }
+    e->card = files_card();
     // A save interrupted (power lost) between removing the old file and renaming the new one
     // leaves the text only in <file>.~edit: open that instead of an empty file. If the first
     // save of a new file was interrupted while writing, it's partial: the message says so.

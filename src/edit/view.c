@@ -35,6 +35,7 @@ typedef struct {
     bool live;                      // the command under the pager still runs: the text is the
                                     // shell's capture until shell_pipe_feed() hands it over
     bool stop;                      // Ctrl-C: end that command, keep the text
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } view_t;
 
 static size_t read_file(void *ctx, size_t off, char *buf, size_t n) {
@@ -77,7 +78,7 @@ static void view_key(shell_t *sh, int key, void *arg) {
 static void view_free(view_t *v) {
     if (v->file_open) {
         f_close(&v->file);
-        files_release();
+        files_release(v->hold);
     }
     pager_free(&v->pg);
     heap_release(HEAP_EDIT, v->text);
@@ -179,7 +180,7 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
         return;
     }
     v->file_open = true;
-    files_hold();
+    v->hold = files_hold();
     pager_source_t src = { .read = read_file, .ctx = v, .size = (size_t)f_size(&v->file) };
     run(sh, v, !strcmp(name, "more") ? path : name, src);
 }

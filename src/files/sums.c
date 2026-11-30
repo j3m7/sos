@@ -77,6 +77,7 @@ typedef struct {
     sums_line_t entry;
     unsigned ok, failed, missing, unreadable, unsafe, bad;
     unsigned ignored;           // missing, with --ignore-missing
+    files_hold_t hold;          // the files hold (files.h), given back at the end
     _Alignas(4) uint8_t buf[CHUNK];     // the block takes aligned data a word at a time
     char names[];
 } sums_job_t;
@@ -242,8 +243,8 @@ static bool job_end(sums_job_t *j) {
     if (j->check)
         if (!j->list_pipe)
             f_close(&j->list);
+    files_release(j->hold);
     heap_release(HEAP_FILES, j);
-    files_release();
     return false;
 }
 
@@ -471,6 +472,14 @@ static bool sums_step(shell_t *sh, void *arg, bool cancel) {
             shell_eprintf(sh, "%s: stopped\n", j->alg->cmd);
         return job_end(j);
     }
+    // A card pulled and put back since the start (#446): the files still to hash (named on the
+    // command line or in a -c list) would be the new card's. Read-only, but the results would
+    // mix two cards. A hash of a pipe never touches the card.
+    if (!(j->from_pipe && !j->check) && files_card_changed(j->hold)) {
+        shell_eprintf(sh, "%s: stopped: " FILES_CARD_CHANGED "\n", j->alg->cmd);
+        shell_job_failed(sh);
+        return job_end(j);
+    }
     bool more = j->check ? check_step(sh, j) : print_step(sh, j);
     return more ? true : job_end(j);
 }
@@ -524,7 +533,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         }
         j->from_pipe = true;
         j->name = "-";
-        files_hold();
+        j->hold = files_hold();
         shell_run_job(sh, sums_step, j);
         return;
     }
@@ -586,7 +595,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
             slash++;                    // in the root: keep "/"
         *slash = '\0';
     }
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, sums_step, j);
 }
 

@@ -84,6 +84,7 @@ typedef struct {
             char name[NAME_MAX_UTF8];
         } setup;
     } u;
+    files_hold_t hold;              // the files hold (files.h), given back at the end
 } fetch_job_t;
 
 _Static_assert(sizeof(((fetch_job_t *)0)->u.buf) >= ERROR_BODY * 2 + 3, "error body text");
@@ -269,8 +270,9 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
         f_close(&j->f);
         j->open = false;
     }
-    if (how != END_DONE && j->created)
-        f_unlink(j->part);                      // a cut download never looks finished
+    if (how != END_DONE && j->created && !files_card_changed(j->hold))
+        f_unlink(j->part);                      // a cut download never looks finished (unless
+                                                // the name is on another card now, #446)
     if (how != END_DONE && j->phase == F_BODY && !j->kept) {
         shell_eprintf(sh, "fetch: %s after %llu bytes%s\n",
                       how == END_STOPPED ? "stopped" : "failed", (unsigned long long)j->received,
@@ -285,8 +287,8 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     if (j->sha_ok)
         wc_Sha256Free(&j->sha);
     http_close(j->req);
+    files_release(j->hold);
     heap_release(HEAP_FILES, j);
-    files_release();
     bigjob_end(sh);
     return false;
 }
@@ -351,6 +353,10 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
     fetch_job_t *j = arg;
     if (cancel)
         return finish(sh, j, END_STOPPED, NULL);
+    // A card pulled and put back since the start: the .part and <file> are names on another card
+    // (#446). `fetch -` never touches the card.
+    if (!j->to_out && files_card_changed(j->hold))
+        return finish(sh, j, END_FAILED, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < STEP_US) {
         if (j->phase == F_HEADERS) {
@@ -516,7 +522,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         shell_eprintf(sh, PLAIN_WARNING);
     j->progress = sh->io->admin && !shell_output_piped(sh) && !to_out;
     j->buf_len = 0;                             // the setup data is done with
-    files_hold();
+    j->hold = files_hold();
     shell_run_job(sh, fetch_step, j);
     return;
 fail:
