@@ -20,6 +20,7 @@
 #define SHELL_LINE_MAX 256     // fits a pasted authorized_keys line (ECDSA P-256 is ~200)
 #define SHELL_PATH_MAX 128     // working directory of the file commands
 #define SHELL_PROMPT "sos> "   // the command prompt (a question replaces it)
+#define SHELL_SEARCH_MAX 64        // bytes of a Ctrl-R query (docs/design/line-editing-2.md §4)
 #define SHELL_HISTORY_BYTES 1024    // recent commands per session, for Up/Down (in RAM only)
 
 typedef struct {
@@ -139,6 +140,11 @@ struct shell {
     unsigned char width_query;  // 0 not asked, 1 asked (waiting), 2 answered or given up
     unsigned char width_passes; // passes waited for the answer
     unsigned console_cols;      // 0: not known (80 assumed)
+    // Ctrl-L (docs/design/line-editing-2.md §2): `redraw` asks edit_flush() to clear the screen
+    // and draw the prompt and line again; on the console `redraw_held` holds that drawing until
+    // the width question is answered or given up.
+    bool redraw;
+    bool redraw_held;
     bool last_was_cr;
     keys_t keys;                // escape sequence state (arrow keys etc.), see keys.h
     // Pending question (shell_ask): the next line goes to `answer` instead of a command.
@@ -169,6 +175,21 @@ struct shell {
     int history_pos;            // entry shown, counted back from the newest (0); -1 = none
     char draft[SHELL_LINE_MAX + 1];     // the line being typed before Up, for Down to give back
     size_t draft_len;
+    // Ctrl-R, reverse incremental search (docs/design/line-editing-2.md §4). While `on`, `le`
+    // holds the matched entry with the cursor at the match, and `draft` the line typed before
+    // (as before Up). `q` is wiped whenever a search ends; `last` (for Ctrl-R Ctrl-R) with the
+    // history. Only at the command prompt, never at a question or a secret prompt.
+    struct {
+        bool on;
+        bool failed;            // the query matches nothing older: the last match stays shown
+        bool dirty;             // the search prompt changed: edit_flush() draws it again
+        unsigned char q_len, last_len;
+        int entry;              // the entry matched, counted back from the newest; -1 none
+        int before_pos;         // history_pos when the search started (Ctrl-G)
+        size_t before_cursor;   // the line's cursor then
+        char q[SHELL_SEARCH_MAX];
+        char last[SHELL_SEARCH_MAX];
+    } search;
     log_quota_t logger_quota;   // `logger`'s rate limit for this shell
     bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
     // `<command> | grep x | more`: the filters the command's output goes through, and the sink

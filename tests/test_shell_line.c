@@ -3742,12 +3742,13 @@ static vt_t vt_shell, vt_ref;
 
 // Everything sent since start() on a terminal `width` wide, against a fresh terminal given the
 // prompt and the line: the same screen (a space and an empty cell alike), the cursor at the line's.
-static bool screen_shows_line(unsigned width) {
+// `prompt`: the prompt the screen should show now (the search prompt during a Ctrl-R search).
+static bool screen_shows(unsigned width, const char *prompt) {
     vt_init(&vt_shell, width);
     vt_feed(&vt_shell, SHELL_PROMPT, strlen(SHELL_PROMPT));
     vt_feed(&vt_shell, fake.out, fake.out_len);
     vt_init(&vt_ref, width);
-    vt_feed(&vt_ref, SHELL_PROMPT, strlen(SHELL_PROMPT));
+    vt_feed(&vt_ref, prompt, strlen(prompt));
     vt_feed(&vt_ref, sh.le.text, sh.le.cursor);
     unsigned r1, c1, r2, c2;
     vt_cursor(&vt_ref, &r2, &c2);
@@ -3758,6 +3759,10 @@ static bool screen_shows_line(unsigned width) {
         return false;
     }
     return true;
+}
+
+static bool screen_shows_line(unsigned width) {
+    return screen_shows(width, SHELL_PROMPT);
 }
 
 TEST(editing_moves_and_inserts) {
@@ -3971,6 +3976,363 @@ TEST(console_asks_its_width_once_when_needed) {
     CHECK_EQ(sh.le.len, 70);
 }
 
+
+// --- Ctrl-L, Ctrl-T, Ctrl-R (#371, docs/design/line-editing-2.md) -------------------------------
+
+#define CLEAR "\x1b[H\x1b[2J"
+#define UP    "\x1b[A"
+#define DOWN  "\x1b[B"
+
+static int count_in_out(const char *what) {
+    int n = 0;
+    size_t len = strlen(what);
+    for (size_t i = 0; i + len <= fake.out_len; i++)
+        if (!memcmp(fake.out + i, what, len))
+            n++;
+    return n;
+}
+
+static bool all_zero(const void *p, size_t n) {
+    const unsigned char *b = p;
+    for (size_t i = 0; i < n; i++)
+        if (b[i])
+            return false;
+    return true;
+}
+
+TEST(ctrl_l_clears_and_draws_the_line_again) {
+    start(&io_crlf);
+    type("one\r");
+    type(UP);
+    type(LEFT LEFT);
+    clear_out();
+    type("\x0c");
+    CHECK_EQ(count_in_out(CLEAR), 1);
+    CHECK(screen_shows_line(80));                   // the prompt and line alone, cursor in place
+    CHECK(line_is("one"));
+    CHECK_EQ(sh.le.cursor, 1);
+    CHECK_EQ(sh.history_pos, 0);                    // still the recalled line, not an edit
+}
+
+TEST(ctrl_l_several_in_a_batch_clear_once) {
+    start(&io_crlf);
+    fake_cols = 20;
+    type("abcdefghijklmnopqrstuvwxyz");
+    clear_out();
+    type("\x0c\x0c\x0c" "01");
+    CHECK_EQ(count_in_out(CLEAR), 1);
+    CHECK(screen_shows_line(20));                   // wrapped over two rows
+}
+
+TEST(ctrl_l_at_a_question_and_a_secret_prompt) {
+    start_ask(&io_crlf);
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    type("bob");
+    clear_out();
+    type("\x0c");
+    CHECK_OUT(CLEAR "Name: bob");
+    start_ask(&io_crlf);
+    shell_ask(&sh, "Password: ", true, on_answer, NULL);
+    type("hunter");
+    clear_out();
+    type("\x0c");                                   // D8: the prompt alone, nothing of the secret
+    CHECK_OUT(CLEAR "Password: ");
+    type("2\r");
+    CHECK(!strcmp(answers[0], "hunter2"));
+}
+
+TEST(ctrl_l_t_r_do_nothing_without_a_terminal) {
+    start(&io_noterm);
+    type("ls\r");
+    clear_out();
+    type("ab\x0c\x14\x12" "l");
+    CHECK_OUT("abl");
+    CHECK(!sh.search.on);
+    CHECK(line_is("abl"));
+}
+
+TEST(console_ctrl_l_asks_its_width_and_draws_once_answered) {
+    start(&io_console);
+    type("abc");
+    clear_out();
+    type("\x0c");
+    CHECK(strstr(fake.out, CLEAR) == fake.out);
+    CHECK(sent_query());
+    CHECK(strstr(fake.out, SHELL_PROMPT) == NULL);  // held until the answer
+    type("d");                                      // typed meanwhile: still the line's
+    CHECK(strstr(fake.out, SHELL_PROMPT) == NULL);
+    type("\x1b[24;60R");
+    CHECK_EQ(sh.console_cols, 60);
+    CHECK(!sh.redraw_held);
+    CHECK(screen_shows_line(60));
+    CHECK(line_is("abcd"));
+}
+
+TEST(console_ctrl_l_without_an_answer_keeps_the_last_width) {
+    start(&io_console);
+    type("\x0c");
+    type("\x1b[24;100R");
+    CHECK_EQ(sh.console_cols, 100);
+    type("xyz");
+    clear_out();
+    type("\x0c");
+    for (int i = 0; i < 70; i++)                    // no answer within the wait
+        type("");
+    CHECK(!sh.redraw_held);
+    CHECK_EQ(sh.console_cols, 100);                 // D2: the last width, not 80
+    CHECK(screen_shows_line(100));
+    type("\x1b[24;50R");                            // late: dropped, never typed
+    CHECK_EQ(sh.console_cols, 100);
+    CHECK(line_is("xyz"));
+}
+
+TEST(console_ctrl_l_wait_ends_early_for_enter) {
+    start(&io_console);
+    type("\x0c");
+    type("\x0c");                                   // again while waiting: one question
+    CHECK_EQ(count_in_out("\x1b[6n"), 1);
+    CHECK_EQ(count_in_out(CLEAR), 2);
+    clear_out();
+    shell_hide_input(&sh);                          // a log line while waiting: nothing to erase
+    shell_show_input(&sh);
+    CHECK_OUT("");
+    type("x\r");
+    CHECK(strstr(fake.out, SHELL_PROMPT "x\n<x>") != NULL);   // drawn, then run
+    CHECK(!sh.redraw_held);
+}
+
+TEST(ctrl_t_through_the_shell) {
+    start(&io_crlf);
+    type("sl");
+    type("\x14");
+    CHECK(line_is("ls"));
+    type(" -al" LEFT "\x14");                    // "ls -a|l": a and l swap
+    CHECK(line_is("ls -la"));
+    CHECK(screen_shows_line(80));
+    start_ask(&io_crlf);
+    shell_ask(&sh, "Password: ", true, on_answer, NULL);
+    type("ab\x14");
+    CHECK_EQ(sh.le.len, 2);
+    CHECK(!memcmp(sh.le.text, "ab", 2));            // a secret prompt: nothing moves
+}
+
+// History: "echo one", "ls /sys", "echo two" (the newest).
+static void search_history(const shell_io_t *io) {
+    start(io);
+    type("echo one\r");
+    type("ls /sys\r");
+    type("echo two\r");
+    clear_out();
+}
+
+TEST(ctrl_r_finds_newest_first_then_older) {
+    search_history(&io_crlf);
+    type("\x12");
+    CHECK(sh.search.on);
+    CHECK(strstr(fake.out, "(reverse-i-search)'': ") != NULL);
+    type("echo");
+    CHECK(line_is("echo two"));
+    CHECK_EQ(sh.le.cursor, 0);
+    CHECK(screen_shows(80, "(reverse-i-search)'echo': "));
+    type("\x12");
+    CHECK(line_is("echo one"));
+    type("\x12");                                   // nothing older: failed, the match stays
+    CHECK(sh.search.failed);
+    CHECK(line_is("echo one"));
+    CHECK(screen_shows(80, "(failed reverse-i-search)'echo': "));
+    type("\x7f");                                   // D6: from the newest again
+    CHECK(!sh.search.failed);
+    CHECK(line_is("echo two"));
+    type("\r");
+    CHECK(!strcmp(executed[n_executed - 1], "echo two"));
+    CHECK(!sh.search.on);
+    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+    CHECK_EQ(sh.search.last_len, 3);                // "ech", for Ctrl-R Ctrl-R
+}
+
+TEST(ctrl_r_twice_reuses_the_last_query) {
+    search_history(&io_crlf);
+    type("\x12" "ls" "\x03");
+    type("\x12\x12");
+    CHECK(line_is("ls /sys"));
+    CHECK_EQ(sh.search.q_len, 2);
+}
+
+TEST(ctrl_r_matches_the_last_occurrence_in_an_entry) {
+    start(&io_crlf);
+    type("cp a a\r");
+    type("\x12" "a");
+    CHECK(line_is("cp a a"));
+    CHECK_EQ(sh.le.cursor, 5);
+    type("\x12");                                   // D7: one stop per entry
+    CHECK(sh.search.failed);
+}
+
+TEST(ctrl_g_puts_back_the_line_typed_before) {
+    search_history(&io_crlf);
+    type("draft" LEFT);
+    type("\x12" "ls");
+    CHECK(line_is("ls /sys"));
+    type("\x07");
+    CHECK(!sh.search.on);
+    CHECK(line_is("draft"));
+    CHECK_EQ(sh.le.cursor, 4);
+    CHECK_EQ(sh.history_pos, -1);
+    CHECK(all_zero(sh.draft, sizeof(sh.draft)));
+    CHECK(screen_shows_line(80));
+    type(UP);                                       // and from a recalled line
+    CHECK(line_is("echo two"));
+    type("\x12" "one");
+    CHECK(line_is("echo one"));
+    type("\x07");
+    CHECK(line_is("echo two"));
+    CHECK_EQ(sh.history_pos, 0);
+}
+
+TEST(ctrl_c_in_a_search_discards_the_line) {
+    search_history(&io_crlf);
+    type("typed");
+    type("\x12" "ls");
+    type("\x03");
+    CHECK(!sh.search.on);
+    CHECK(line_is(""));
+    CHECK(strstr(fake.out, "^C") != NULL);
+    CHECK_EQ(sh.history_pos, -1);
+    CHECK(all_zero(sh.draft, sizeof(sh.draft)));
+    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+}
+
+TEST(other_keys_end_the_search_and_act) {
+    search_history(&io_crlf);
+    type("\x12" "sys");
+    type(RIGHT);
+    CHECK(!sh.search.on);
+    CHECK(line_is("ls /sys"));
+    CHECK_EQ(sh.le.cursor, 5);                      // after the match's first character
+    CHECK(screen_shows_line(80));
+    type("\x05" "X");                               // and an edit
+    CHECK(line_is("ls /sysX"));
+    CHECK_EQ(sh.history_pos, -1);
+}
+
+TEST(a_search_that_never_matched_leaves_the_typed_line_and_no_copy) {
+    search_history(&io_crlf);
+    type("typed");
+    type("\x12" "zzz");
+    CHECK(sh.search.failed);
+    type(RIGHT);                                    // ends the search: the line as it was
+    CHECK(!sh.search.on);
+    CHECK(line_is("typed"));
+    CHECK_EQ(sh.history_pos, -1);
+    CHECK(all_zero(sh.draft, sizeof(sh.draft)));    // no second copy of it left behind
+}
+
+TEST(up_and_down_after_a_search_go_on_from_the_match) {
+    search_history(&io_crlf);
+    type("typed");
+    type("\x12" "ls");
+    type(UP);
+    CHECK(!sh.search.on);
+    CHECK(line_is("echo one"));
+    type(DOWN);
+    CHECK(line_is("ls /sys"));
+    type(DOWN);
+    CHECK(line_is("echo two"));
+    type(DOWN);
+    CHECK(line_is("typed"));                        // the line typed before the search
+}
+
+TEST(ctrl_r_wide_query_on_a_wrapped_line) {
+    start(&io_crlf);
+    fake_cols = 40;
+    type("echo \xe6\x97\xa5\xe6\x9c\xac aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r");
+    clear_out();
+    type("\x12" "\xe6\x97\xa5");
+    CHECK_EQ(sh.le.cursor, 5);
+    CHECK(screen_shows(40, "(reverse-i-search)'\xe6\x97\xa5': "));
+    type("\xcc\x81");                               // a mark after a base: part of the query
+    CHECK(sh.search.failed);
+}
+
+// An empty line after a prompt wider than the terminal (Reviewer's review of #443): the cursor's
+// row is the prompt's last, so each redraw erases the whole prompt, not only its last row.
+TEST(ctrl_r_long_failing_query_on_an_empty_line) {
+    search_history(&io_crlf);
+    fake_cols = 40;
+    type("\x12");
+    char prompt[128];
+    for (int i = 0; i < 45; i++) {                  // a key per batch: a redraw each
+        type("z");
+        CHECK(sh.search.failed);
+    }
+    CHECK(line_is(""));
+    snprintf(prompt, sizeof(prompt), "(failed reverse-i-search)'%.*s': ", 45,
+             "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz");
+    CHECK(screen_shows(40, prompt));
+    CHECK_EQ(sh.shown_row, 1);
+}
+
+TEST(ctrl_r_query_never_starts_with_a_mark) {
+    search_history(&io_crlf);
+    type("\x12" "\xcc\x81");
+    CHECK_EQ(sh.search.q_len, 0);
+}
+
+TEST(ctrl_r_pasted_query_is_one_redraw) {
+    char line[100], q[SHELL_SEARCH_MAX + 10];
+    memset(line, 'x', sizeof(line));
+    start(&io_crlf);
+    fake_cols = 200;
+    type_n(line, sizeof(line));
+    type("\r\x12");
+    clear_out();
+    memset(q, 'x', sizeof(q));                      // more than a query holds
+    type_n(q, sizeof(q));
+    CHECK_EQ(sh.search.q_len, SHELL_SEARCH_MAX);
+    CHECK(!sh.search.failed);
+    CHECK(fake.out_len <= 300);                     // erase, prompt (~90), line (100): once
+}
+
+TEST(ctrl_r_only_at_the_command_prompt) {
+    start_ask(&io_crlf);
+    type("ls\r");
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    type("\x12" "l");
+    CHECK(!sh.search.on);
+    CHECK(line_is("l"));
+    type("\r");
+    shell_ask(&sh, "Password: ", true, on_answer, NULL);
+    type("\x12" "l");
+    CHECK(!sh.search.on);
+    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+}
+
+TEST(ctrl_r_last_query_wiped_with_the_history) {
+    search_history(&io_crlf);
+    type("\x12" "ls\r");
+    CHECK_EQ(sh.search.last_len, 2);
+    shell_clear_history(&sh);
+    CHECK(all_zero(&sh.search.last, sizeof(sh.search.last)));
+    CHECK_EQ(sh.search.last_len, 0);
+    search_history(&io_crlf);
+    type("\x12" "ls");                              // a session ending mid-search
+    shell_end(&sh);
+    CHECK(!sh.search.on);
+    CHECK(all_zero(sh.search.q, sizeof(sh.search.q)));
+}
+
+TEST(output_mid_search_draws_the_search_prompt_again) {
+    search_history(&io_crlf);
+    type("\x12" "two");
+    clear_out();
+    shell_hide_input(&sh);
+    shell_show_input(&sh);
+    CHECK(strstr(fake.out, "(reverse-i-search)'two': echo two") != NULL);
+    type("\x0c");                                   // Ctrl-L keeps the search
+    CHECK(sh.search.on);
+    CHECK(screen_shows(80, "(reverse-i-search)'two': "));
+}
+
 TEST_MAIN(
     RUN(editing_moves_and_inserts);
     RUN(editing_deletes_and_kills);
@@ -3985,6 +4347,29 @@ TEST_MAIN(
     RUN(no_terminal_sends_no_escapes);
     RUN(kill_buffer_is_wiped);
     RUN(console_asks_its_width_once_when_needed);
+    RUN(ctrl_l_clears_and_draws_the_line_again);
+    RUN(ctrl_l_several_in_a_batch_clear_once);
+    RUN(ctrl_l_at_a_question_and_a_secret_prompt);
+    RUN(ctrl_l_t_r_do_nothing_without_a_terminal);
+    RUN(console_ctrl_l_asks_its_width_and_draws_once_answered);
+    RUN(console_ctrl_l_without_an_answer_keeps_the_last_width);
+    RUN(console_ctrl_l_wait_ends_early_for_enter);
+    RUN(ctrl_t_through_the_shell);
+    RUN(ctrl_r_finds_newest_first_then_older);
+    RUN(ctrl_r_twice_reuses_the_last_query);
+    RUN(ctrl_r_matches_the_last_occurrence_in_an_entry);
+    RUN(ctrl_g_puts_back_the_line_typed_before);
+    RUN(ctrl_c_in_a_search_discards_the_line);
+    RUN(other_keys_end_the_search_and_act);
+    RUN(a_search_that_never_matched_leaves_the_typed_line_and_no_copy);
+    RUN(up_and_down_after_a_search_go_on_from_the_match);
+    RUN(ctrl_r_wide_query_on_a_wrapped_line);
+    RUN(ctrl_r_long_failing_query_on_an_empty_line);
+    RUN(ctrl_r_query_never_starts_with_a_mark);
+    RUN(ctrl_r_pasted_query_is_one_redraw);
+    RUN(ctrl_r_only_at_the_command_prompt);
+    RUN(ctrl_r_last_query_wiped_with_the_history);
+    RUN(output_mid_search_draws_the_search_prompt_again);
     RUN(utf8_characters_are_taken);
     RUN(utf8_byte_at_a_time);
     RUN(backspace_removes_a_whole_utf8_character);

@@ -12,7 +12,10 @@
 //     writing over half of a wide character blanks its other half;
 //   - CR, LF, BS (one column left, not across rows); CSI n A/B/C/D (cursor up/down/right/left,
 //     clamped, cancelling a pending wrap);
-//     CSI J (erase from the cursor to the end of the screen), CSI K (to the end of the row).
+//     CSI J (erase from the cursor to the end of the screen), CSI K (to the end of the row);
+//     for Ctrl-L (docs/design/line-editing-2.md §2): CSI row;col H (clamped), CSI 2 J (erase
+//     the whole screen), ESC 7 / ESC 8 (save and restore the cursor), CSI 6 n (a question to
+//     the terminal: no change on screen).
 // No scrolling: tests stay within VT_ROWS rows. Header-only, host tests and fuzz targets.
 
 #ifndef SOS_VT_MODEL_H
@@ -39,6 +42,7 @@ typedef struct {
     char cell[VT_ROWS][VT_COLS][VT_CELL];   // "" empty; "\x01" the right half of a wide char
     unsigned width, row, col;
     bool pending;
+    unsigned saved_row, saved_col;  // ESC 7
     bool broken;                    // ran off the model (rows, a cell's size): don't trust it
     unsigned char esc[16];
     size_t esc_len;
@@ -112,17 +116,27 @@ static inline void vt_char(vt_t *vt, const unsigned char *b, size_t n, uint32_t 
 }
 
 static inline void vt_csi(vt_t *vt) {
-    unsigned n = 0;
-    for (size_t i = 2; i + 1 < vt->esc_len; i++)
-        n = n * 10 + (unsigned)(vt->esc[i] - '0');
+    unsigned p[2] = {0, 0}, np = 0;
+    for (size_t i = 2; i + 1 < vt->esc_len; i++) {
+        if (vt->esc[i] == ';')
+            np = 1;
+        else
+            p[np] = p[np] * 10 + (unsigned)(vt->esc[i] - '0');
+    }
+    unsigned n = p[0];
     char final = (char)vt->esc[vt->esc_len - 1];
     vt->pending = false;
     switch (final) {
+    case 'H':                                   // 1-based, 0 or none meaning 1, clamped
+        vt->row = (p[0] ? p[0] - 1 : 0) < VT_ROWS ? (p[0] ? p[0] - 1 : 0) : VT_ROWS - 1;
+        vt->col = (p[1] ? p[1] - 1 : 0) < vt->width ? (p[1] ? p[1] - 1 : 0) : vt->width - 1;
+        break;
+    case 'n': break;                            // ESC [ 6 n: the terminal answers, nothing shown
     case 'A': vt->row = n > vt->row ? 0 : vt->row - n; break;
     case 'B': vt->row += n; if (vt->row >= VT_ROWS) vt->broken = true; break;
     case 'C': vt->col = vt->col + n >= vt->width ? vt->width - 1 : vt->col + n; break;
     case 'D': vt->col = n > vt->col ? 0 : vt->col - n; break;
-    case 'J': vt_clear_from(vt, vt->row, vt->col); break;
+    case 'J': n == 2 ? vt_clear_from(vt, 0, 0) : vt_clear_from(vt, vt->row, vt->col); break;
     case 'K':                                   // erase from the cursor to the end of the row
         for (unsigned c = vt->col; c < VT_COLS; c++)
             vt->cell[vt->row][c][0] = '\0';
@@ -136,7 +150,17 @@ static inline void vt_feed(vt_t *vt, const char *s, size_t n) {
         unsigned char c = (unsigned char)s[i];
         if (vt->esc_len) {
             vt->esc[vt->esc_len++] = c;
-            if (vt->esc_len == 2 && c != '[')
+            if (vt->esc_len == 2 && (c == '7' || c == '8')) {     // save / restore the cursor
+                if (c == '7') {
+                    vt->saved_row = vt->row;
+                    vt->saved_col = vt->col;
+                } else {
+                    vt->row = vt->saved_row;
+                    vt->col = vt->saved_col;
+                }
+                vt->pending = false;
+                vt->esc_len = 0;
+            } else if (vt->esc_len == 2 && c != '[')
                 vt->broken = true;
             else if (vt->esc_len > 2 && c >= 0x40 && c <= 0x7e) {
                 vt_csi(vt);
