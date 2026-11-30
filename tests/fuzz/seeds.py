@@ -1163,7 +1163,15 @@ def mail_pick():
           bytes([1, 0, 16, 5]) + b"Trash")
 
 
+def mime_roundtrip():
+    # fuzz_mime_roundtrip's input: [col % 59][piece seed][text...]: 4b's encoders, then 3a's
+    # decoders, must give the text back.
+    write("mime_roundtrip", "mixed", bytes([9, 3]) +
+          "caf\u00e9 \u20ac line\nsecond = line  \nthird".encode())
+    write("mime_roundtrip", "name", bytes([0, 1]) + "J\u00fcrgen M\u00fcller".encode())
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
           tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
-          mail_sync, mail_push, mail_pick):
+          mail_sync, mail_push, mail_pick, mime_roundtrip):
     f()

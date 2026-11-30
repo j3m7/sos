@@ -837,6 +837,17 @@ the Trash and move targets chosen from a LIST whose names sit packed in one exac
 buffer, with near misses of every name (prefixes, case, CR, LF or NUL inside) and folders that
 hold only folders.
 
+`mime_roundtrip` holds what the board sends to what it reads with. Phase 4b's encoders
+(`src/mail/mime_enc.c`) run first, then phase 3a's decoders (`src/mail/mime_*.c`) in 1-7 byte
+pieces, and the text must come back:
+- base64 exactly;
+- quoted-printable with each LF as CRLF;
+- RFC 2047 words, from any start column up to `MIME_2047_COL_MAX`, and display names, as the
+  safe step shows the text.
+
+`mime_enc` checks the encoders' output form against a decoder of its own. This one found that
+plain ASCII shaped like an encoded-word went out raw (fixed in #461 by `mime_hdr_plain()`).
+
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```
