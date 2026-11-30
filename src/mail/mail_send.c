@@ -540,6 +540,8 @@ static void report(shell_t *sh, send_job_t *j) {
     pending_t *p = j->p;
     smtp_outcome_t out = j->m ? smtp_outcome(j->m) : SMTP_NOT_SENT;
     bool keep = out == SMTP_SENT && p->a.sent_append;
+    if (j->src)
+        outbox_source_close(j->src);        // FF_FS_LOCK: settling can't remove an open .eml
     // Another card (or the same one mounted again) holds other files under these names.
     const char *left = same_card(p) ? outbox_settle(&p->env, p->draft_path, out, keep)
                                     : "the card changed meanwhile: its files weren't touched";
@@ -708,6 +710,7 @@ static bool append_step(shell_t *sh, send_job_t *j, bool cancel) {
             const char *t = mail_session_text(j->imap);
             return append_failed(sh, j, t[0] ? t : "the server refused it");
         }
+        outbox_source_close(j->src);        // FF_FS_LOCK: an open file can't be removed
         if (same_card(j->p))                // the APPEND took seconds: settle on this card only
             f_unlink(j->p->env.eml);
         shell_printf(sh, "mail send: a copy is in ");

@@ -434,6 +434,14 @@ bool outbox_maybe_sent(const char *draft_path) {
     return mark_path(draft_path, mark, sizeof(mark)) && f_stat(mark, &fi) == FR_OK;
 }
 
+// Remove the .eml: true if it's gone (FR_LOCKED while a source still has it open).
+static bool gone(const char *eml) {
+    FRESULT fr = f_unlink(eml);
+    return fr == FR_OK || fr == FR_NO_FILE;
+}
+
+static const char *eml_left = "the message's copy in /var/mail/_out couldn't be removed";
+
 const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_outcome_t outcome,
                           bool keep_copy) {
     char mark[OUTBOX_PATH_MAX + 8];
@@ -444,12 +452,11 @@ const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_
     case SMTP_SENT:
         fr = f_unlink(draft_path);
         f_unlink(mark);
-        if (!keep_copy)
-            f_unlink(env->eml);
-        return fr == FR_OK || fr == FR_NO_FILE ? NULL : "the draft couldn't be removed";
+        if (fr != FR_OK && fr != FR_NO_FILE)
+            return "the draft couldn't be removed";
+        return keep_copy || gone(env->eml) ? NULL : eml_left;
     case SMTP_NOT_SENT:
-        f_unlink(env->eml);
-        return NULL;
+        return gone(env->eml) ? NULL : eml_left;
     case SMTP_MAYBE_SENT: {
         FIL f;
         fr = f_open(&f, mark, FA_WRITE | FA_CREATE_ALWAYS);

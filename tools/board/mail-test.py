@@ -396,12 +396,15 @@ def send_steps(ch, run, a, cfg):
             # Gmail keeps its own copy too and may fold the APPENDed one into it (same
             # Message-ID): count both ways, the board's line above is the APPEND's check.
             ours = [u for u in host._uids_msgid(sent, msgid) if host._is_ours(u, msgid, runid)]
-            run.note(f"host: {len(ours)} copies with the run's Message-ID in Sent")
-            run.check("host: the copy in Sent is marked read",
-                      all("\\Seen" in host.flag_list(u) for u in ours) if ours else False)
-        if a.append:
-            out = cmd(ch, run, f"ls {OUTS}")
-            run.check("the .eml is removed after the copy", msgid[1:33] not in out)
+            # A self-sent message is ONE Gmail message under the INBOX and Sent labels, with one
+            # set of flags: unread in INBOX means unread in Sent too, whatever the APPEND said.
+            # So the flags are noted, not checked (the 2026-11-30 run: 1 copy, not \Seen).
+            seen = ["\\Seen" in host.flag_list(u) for u in ours]
+            run.note(f"host: {len(ours)} copies with the run's Message-ID in Sent, "
+                     f"{sum(seen)} marked read")
+        out = cmd(ch, run, f"ls {OUTS}")
+        run.check("the .eml is removed after the send" + (" and the copy" if a.append else ""),
+                  msgid[1:33] not in out)
     finally:
         # The card: anything the run left (a draft not sent, a "maybe" mark, the .eml).
         try:

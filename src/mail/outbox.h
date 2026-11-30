@@ -86,7 +86,8 @@ mail_source_t outbox_source_literal(outbox_source_t *s);
 void outbox_source_close(outbox_source_t *s);
 
 // The files after the outcome. keep_copy: sent=append, the .eml stays for APPEND. NULL, or what
-// couldn't be done (the outcome stands: this only says what's left on the card).
+// couldn't be done (the outcome stands: this only says what's left on the card). Close the source
+// first: FF_FS_LOCK refuses to remove a file that is open.
 const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_outcome_t outcome,
                           bool keep_copy);
 
