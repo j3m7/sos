@@ -86,7 +86,7 @@ typedef struct {
     uint8_t cont;                       // continuation bytes still due (their room is kept)
 } mail_quote_t;
 
-#define MAIL_QUOTE_NOTE "> [the rest isn't quoted: the draft has room for 256 KB]\n"
+#define MAIL_QUOTE_NOTE "> [the rest isn't quoted: a draft opens in the editor up to 128 KB]\n"
 
 // Quote text (UTF-8, LF line ends: the render's TEXT_ONLY output) fed in pieces of any size:
 // "> " before each line (">" before an empty line or one starting with '>'), CR and control

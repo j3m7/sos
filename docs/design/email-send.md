@@ -306,7 +306,17 @@ Agreed with FS Layout on #454:
   so the draft always parses (`fuzz_mail_reply` checks this). To is Reply-To, else From, and for
   a message the account sent itself, its To. `-a` puts the original's To and Cc in Cc, without
   the account's own addresses. References keeps the first and the latest ids within 998 bytes.
-  The quote is `> ` per line, cut with a note before the draft's 256 KB.
+  The quote is `> ` per line, cut with a note at 96 KB, so the draft (at most ~101 KB before
+  the answer) opens in the editor (128 KB, and the file's size plus 64 KB of heap free).
+- **`mail reply` (the command):** the header fields are read and the head built under the mail
+  lock. The lock then goes to the text-only render. Its `done` reserves the draft's name with an
+  empty file (FA_CREATE_NEW, so another shell's `mail compose` can't pick the same name), then
+  stages the head. A stepped job quotes 4 KB of the view file per step, commits the stage over
+  the placeholder, writes the mark and opens the editor. Ctrl-C or an error removes the stage
+  and the placeholder, so there is no draft. The view file is `mime_view_path()`'s, one of 8
+  slots chosen round-robin by shell: a ninth live shell would share one and could overwrite it
+  during the quote. The shell pool is 6, so that can't happen today; a larger pool needs a
+  per-shell file.
 - **Paths:** `_drafts` and `_out` (§2) follow phase 3's `_saved`.
 
 ## 9. Phases

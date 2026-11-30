@@ -1568,7 +1568,7 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_send_cmd(sh, argv[2], argv[3]);
     else if (!strcmp(sub, "reply") && argc >= 5 && argc <= 6 && !strcmp(argv[2], "-a"))
         mail_reply_cmd(sh, argv[3], argv[4], argc == 6 ? argv[5] : NULL, true);
-    else if (!strcmp(sub, "reply") && (argc == 4 || argc == 5))
+    else if (!strcmp(sub, "reply") && (argc == 4 || argc == 5) && strcmp(argv[2], "-a") != 0)
         mail_reply_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL, false);
     else if (!strcmp(sub, "sent") && argc == 4)
         mail_sent_cmd(sh, argv[2], argv[3]);

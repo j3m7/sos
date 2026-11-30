@@ -1432,9 +1432,10 @@ SENDING
     else its From (for a message you sent, its To); with -a, everyone else
     it went to is in Cc, without your own address. The subject gets "Re: ",
     In-Reply-To and References tie it to the thread, and the message's text
-    follows, quoted with "> " after an "On <date>, <name> wrote:" line (cut,
-    with a note, if it would leave no room in the draft). Addresses a draft
-    can't take are left out, and it says how many and the first one. When
+    follows, quoted with "> " after an "On <date>, <name> wrote:" line (cut
+    at about 96 KB, with a note, so the draft still opens in the editor).
+    Addresses a draft can't take are left out, and it says how many and the
+    first one. When
     the reply is sent, the message is marked answered (A in 'mail list'),
     and the next sync tells the server. Not in a line with |, ; or &&: it
     opens the editor.

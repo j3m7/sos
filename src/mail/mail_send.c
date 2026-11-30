@@ -149,15 +149,24 @@ static bool mark_of(const char *draft_path, char *out, size_t cap) {
     return k > 0 && (size_t)k < cap;
 }
 
-// The first free "draft-<k>" (k 1-99) of the account, into name; false after saying so.
+// The first free "draft-<k>" (k 1-99) of the account, into name; false after saying so. With
+// `reserve`, the name is taken at once with an empty file (FA_CREATE_NEW): a draft written over
+// several steps (mail reply) can't meet another shell's `mail compose` picking the same name.
 static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
-                           char name[MAIL_DRAFT_NAME_MAX + 1]) {
+                           char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
     static FILINFO fi;
     char path[OUTBOX_PATH_MAX];
     for (unsigned k = 1; k < 100; k++) {
         snprintf(name, MAIL_DRAFT_NAME_MAX + 1, "draft-%u", k);
-        if (draft_file(account, name, path, sizeof(path)) && f_stat(path, &fi) != FR_OK)
+        if (!draft_file(account, name, path, sizeof(path)))
+            continue;
+        if (!reserve && f_stat(path, &fi) != FR_OK)
             return true;
+        FIL f;
+        if (reserve && f_open(&f, path, FA_WRITE | FA_CREATE_NEW) == FR_OK) {
+            f_close(&f);
+            return true;
+        }
     }
     name[0] = '\0';
     fail(sh, cmd, account, "99 drafts already: send or remove some");
@@ -189,7 +198,7 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
     }
     if (draft)
         snprintf(name, sizeof(name), "%s", draft);
-    else if (!new_draft_name(sh, "mail compose", account, name))
+    else if (!new_draft_name(sh, "mail compose", account, name, false))
         return;
     if (!draft_file(account, name, path, sizeof(path))) {
         fail(sh, "mail compose", name, "the path is too long");
@@ -932,12 +941,15 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
 //
 // mail reply [-a] <account> <n> [<folder>] (email-send.md §8): the stored message's header fields
 // make the draft's head (reply.h) while the mail lock is held; the lock goes to phase 3's render
-// (TEXT_ONLY), whose `done` writes the draft (head, then the quote) and its mark, then opens the
-// editor. Not in a line: an editor can't run in one.
+// (TEXT_ONLY). Its `done` reserves the draft's name and stages the head; reply_step then quotes
+// the rendered text 4 KB per step, commits the draft, writes its mark and opens the editor. Not
+// in a line: an editor can't run in one.
 
 #define REPLY_HEADER_READ (16u << 10)       // bytes of the message read for its header fields
 #define REPLY_FIELD_MAX   4096
-#define REPLY_QUOTE_MAX   (DRAFT_BODY_MAX - (16u << 10))    // room left for the answer itself
+// The quote's cap: the draft (head + quote + the answer) must open in the editor, which takes
+// EDITOR_MAX_TEXT (128 KB) and needs the file's size plus 64 KB of heap free.
+#define REPLY_QUOTE_MAX   (96u << 10)
 
 #define REPLY_STEP_BYTES 4096              // of the view file quoted per step (as 3b, 3c)
 
@@ -948,6 +960,7 @@ typedef struct {
     mail_reply_info_t info;
     mail_reply_mark_t mark;
     bool header_only, no_text;
+    bool reserved;                          // j->path is our empty placeholder until committed
     // The draft being written (the quote step's state).
     char name[MAIL_DRAFT_NAME_MAX + 1];
     char path[OUTBOX_PATH_MAX], markp[OUTBOX_PATH_MAX + 4];
@@ -1069,13 +1082,19 @@ static void reply_free(reply_job_t *j) {
         f_close(&j->view);
     if (j->st_open)
         stage_abort(&j->st);                // not committed: the draft never appears
+    if (j->reserved)
+        f_unlink(j->path);                  // the placeholder new_draft_name() made
     heap_release(HEAP_MAIL, j);
 }
 
-// The draft is complete: its mark, what to know about it, then the editor. Returns whether the
-// editor took the shell over (the step must then keep going: mime_view.h's rule).
+// The draft is complete: its mark, what to know about it, then j freed (the editor needs the
+// heap: the draft's size plus 64 KB) and the editor. Returns whether the editor took the shell
+// over (the step must then keep going: mime_view.h's rule).
 static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
-    bool marked = !j->info.no_id && j->mark.uid && write_mark(j) == FR_OK;
+    const char *unmarked = j->info.no_id ? "it has no Message-ID"
+                           : !j->mark.uid ? "its place on the card isn't known"
+                           : write_mark(j) != FR_OK ? "the mark can't be written"
+                                                    : NULL;
     shell_printf(sh, "draft %s: %s\n", j->name, j->path);
     if (j->info.left_out) {
         shell_eprintf(sh, "mail reply: %u address%s left out (not one mail send takes, or past "
@@ -1092,18 +1111,21 @@ static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
         shell_eprintf(sh, "mail reply: the message has no text part: nothing quoted\n");
     if (cut)
         shell_eprintf(sh, "mail reply: the quote was cut to fit the draft\n");
-    if (!marked)
-        shell_eprintf(sh, "mail reply: the original won't be marked answered (%s)\n",
-                      j->info.no_id ? "it has no Message-ID" : "the mark can't be written");
+    if (unmarked)
+        shell_eprintf(sh, "mail reply: the original won't be marked answered (%s)\n", unmarked);
     shell_printf(sh, "send it with: mail send %s %s\n", j->account, j->name);
 #if SOS_HAVE_EDITOR
+    char path[OUTBOX_PATH_MAX];
+    memcpy(path, j->path, sizeof(path));
+    reply_free(j);
     shell_job_fn job = sh->job;
     void *job_arg = sh->job_arg;
     char cmd[] = "edit";
-    char *argv[] = {cmd, j->path, NULL};
+    char *argv[] = {cmd, path, NULL};
     edit_command(sh, 2, argv);
     return sh->job != job || sh->job_arg != job_arg;
 #else
+    reply_free(j);
     shell_printf(sh, "(this build has no editor: edit the draft over SFTP)\n");
     return false;
 #endif
@@ -1134,19 +1156,19 @@ static bool reply_step(shell_t *sh, void *arg, bool cancel) {
     if (j->fr == FR_OK && fr != FR_OK)
         j->fr = fr;
     if (j->fr == FR_OK)
-        j->fr = stage_commit(&j->st);
+        j->fr = stage_commit(&j->st);       // replaces the placeholder
     else
         stage_abort(&j->st);
     j->st_open = false;
+    if (j->fr == FR_OK)
+        j->reserved = false;                // the draft now: not ours to remove
     if (j->fr != FR_OK) {
         fail(sh, "mail reply", j->name,
              j->fr == FR_DENIED ? "the card is full" : files_error(j->fr));
         reply_free(j);
         return false;
     }
-    bool replaced = reply_finish(sh, j, cut);
-    reply_free(j);
-    return replaced;
+    return reply_finish(sh, j, cut);        // frees j
 }
 
 // The render is done: the draft's head written, then the quote as a stepped job.
@@ -1168,10 +1190,11 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
         reply_free(j);
         return;
     }
-    if (!new_draft_name(sh, "mail reply", j->account, j->name)) {
+    if (!new_draft_name(sh, "mail reply", j->account, j->name, true)) {
         reply_free(j);
         return;
     }
+    j->reserved = true;
     if (!draft_file(j->account, j->name, j->path, sizeof(j->path)) ||
         !mark_of(j->path, j->markp, sizeof(j->markp))) {
         fail(sh, "mail reply", NULL, "the path is too long");
