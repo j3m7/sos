@@ -7,20 +7,26 @@
 //
 // The file, one "key=value" line each, in this order, each ending in '\n', nothing else:
 //
-//   v=1                    the format's version (this file has its own; #351's doesn't cover it)
+//   v=2                    the format's version (this file has its own; #351's doesn't cover it)
 //   host=imap.gmail.com    the IMAP server: lower-case letters, digits, '-' and '.', 1-63
 //   port=993               1-65535, no leading zero
+//   smtp=smtp.gmail.com    the SMTP submission server (email-send.md §6), as host=
+//   smtp_port=465          as port=
 //   user=me@example.com    the login name: printable ASCII without spaces, 1-128
 //   from=me@example.com    the From address: printable ASCII without spaces, 1-200
+//   sent=server            server | append: who keeps the copy in Sent (D-4-3)
 //   cap=500                messages kept per folder, 1-2000, no leading zero (P1)
 //   secret=<hex>           the sealed app password: nonce (12) | ciphertext | tag (16), lower-
 //                          case hex; the password itself is 1-128 bytes
 //
 // Every value has one spelling (no case folding, no spaces, no leading zeros), so a file that
 // parses formats back to exactly its own bytes, and the associated data the password is sealed
-// with (mail_account_aad(): v, name, host, port, user, as stored) is what the file says: change
-// any of them and the password no longer opens. `from` and `cap` aren't bound: changing them
-// can't send the password anywhere.
+// with (mail_account_aad(): v, name, host, port, smtp, smtp_port, user, from, as stored) is what
+// the file says: change any of them and the password no longer opens. The servers are bound so
+// the file can't send the password elsewhere, `from` so it can't send mail under another
+// identity. `sent` and `cap` aren't bound: changing them sends nothing anywhere. Version 1 files
+// (before sending, without the SMTP lines) don't parse: no backward compatibility is owed yet,
+// and the account is added again.
 
 #ifndef SOS_MAIL_ACCOUNT_H
 #define SOS_MAIL_ACCOUNT_H
@@ -40,14 +46,17 @@
 #define MAIL_CAP_MAX        2000
 #define MAIL_SEALED_MAX     (MAIL_PASSWORD_MAX + SEALER_OVERHEAD)
 #define MAIL_ACCOUNT_FILE_MAX 1024          // a file larger than this isn't an account
-#define MAIL_AAD_MAX        (64 + MAIL_NAME_MAX + MAIL_HOST_MAX + MAIL_USER_MAX)
+#define MAIL_AAD_MAX        (96 + MAIL_NAME_MAX + 2 * MAIL_HOST_MAX + MAIL_USER_MAX + MAIL_FROM_MAX)
 
 typedef struct {
     char name[MAIL_NAME_MAX + 1];           // the file's name, not stored inside it
     char host[MAIL_HOST_MAX + 1];
     uint16_t port;
+    char smtp[MAIL_HOST_MAX + 1];
+    uint16_t smtp_port;
     char user[MAIL_USER_MAX + 1];
     char from[MAIL_FROM_MAX + 1];
+    bool sent_append;                       // sent=append: the board APPENDs to Sent (§5.3)
     unsigned cap;
     uint8_t sealed[MAIL_SEALED_MAX];
     size_t sealed_len;                      // 0: no secret yet (before sealing)
@@ -72,8 +81,9 @@ const char *mail_account_parse(const char *name, const char *text, size_t n, mai
 // has no secret, or it doesn't fit.
 size_t mail_account_format(const mail_account_t *a, char *out, size_t cap);
 
-// The associated data `a`'s password is sealed with: "v=1\nname=...\nhost=...\nport=...\n
-// user=...\n", the stored lines. Its length, or 0 if `a` fails the checks or it doesn't fit.
+// The associated data `a`'s password is sealed with: "v=2\nname=...\nhost=...\nport=...\n
+// smtp=...\nsmtp_port=...\nuser=...\nfrom=...\n", the stored lines. Its length, or 0 if `a`
+// fails the checks or it doesn't fit.
 size_t mail_account_aad(const mail_account_t *a, char *out, size_t cap);
 
 #endif
