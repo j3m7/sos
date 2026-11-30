@@ -33,8 +33,9 @@
 #define MAIL_SESSION_LOGIN_MS   60000   // from the start to logged in, however the server paces it
 #define MAIL_SESSION_TEXT_MAX   159
 #define MAIL_SESSION_READ_MAX   2048    // bytes read per step at most
-#define MAIL_SESSION_OUT_MAX    1200    // the longest command: a UID STORE/MOVE/COPY with its
-                                        // 1000-character UID set and a quoted folder name (2d)
+#define MAIL_SESSION_OUT_MAX    1600    // the longest command: a UID MOVE/COPY with its UID set
+                                        // (cut to fit, at most 1000) and a folder name quoted
+                                        // with escapes (up to 2 x 255) (2d)
 
 // The connection. read: > 0 bytes read, 0 none yet, < 0 closed or failed. write: bytes accepted
 // (0: would block), < 0 failed.

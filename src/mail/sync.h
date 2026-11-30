@@ -48,7 +48,8 @@
 #define MAIL_SYNC_PATH_MAX   320
 #define MAIL_SIZE_CAP        (1u << 20)         // P5: larger messages are kept as their header
 #define MAIL_SYNC_BYTES_CAP  (50u << 20)        // P7: per sync
-#define MAIL_SYNC_SAVE_EVERY 10                 // downloads between state writes
+#define MAIL_SYNC_SAVE_EVERY 10                 // downloads between state writes (the push saves
+                                                // after every chunk the server took)
 #define MAIL_SYNC_SLACK      (16u << 10)        // bytes a message may exceed its announced size
 #define MAIL_SYNC_WRITE_BUF  4096               // a download's data reaches the card in blocks
                                                 // this size (in the sync's block: its heap check
@@ -88,6 +89,10 @@ typedef struct {
     uint32_t permanent;             // deleted for good (in Trash, UIDPLUS)
     uint32_t pushed_moves;
     uint32_t left_pending;          // changes the server refused or couldn't take this time
+    uint32_t flagged_only;          // deletes in Trash flagged \\Deleted, not expunged (no
+                                    // UIDPLUS: a plain EXPUNGE is never sent)
+    uint32_t unconfirmed;           // deletes in Trash not confirmed permanent: dropped, the
+                                    // messages back in the list (delete again to be asked)
     uint32_t dropped_pending;       // changes dropped: a UIDVALIDITY reset or the message gone
     uint32_t adopted;               // files already in cur/ taken as their message's: under its
                                     // exact name before downloading, or renamed (reconcile)

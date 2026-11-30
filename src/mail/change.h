@@ -37,6 +37,7 @@ typedef struct {
 //   "the folder's state isn't valid; sync it again"
 //   "not a flag that can be changed"       flag isn't one IMAP_FLAG_* bit 0-4
 //   "no such move target"                  target >= MAIL_TARGETS_MAX
+//   "the folder changed since the question; nothing deleted"  (a permanent delete)
 // and for mail_targets_add(): "not a folder name that can be a target" (empty, too long, a
 // control byte), "the move targets file isn't valid", "too many different move targets wait;
 // sync first", "the move targets file is full; sync first". A flag already so is NULL (nothing
@@ -45,6 +46,11 @@ typedef struct {
 // staging directory for those (/var/tmp for /var/mail). `uid` names the message.
 const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag, bool on);
 const char *mail_change_delete(const mail_change_t *c, uint32_t uid);
+// A confirmed permanent delete (in Trash, D-2d-1): the record gets MAIL_REC_PERMANENT, and only
+// such a record is ever expunged. `uidvalidity` is the folder's when the owner was asked: if it
+// has changed, "the folder changed since the question; nothing deleted".
+const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
+                                         uint32_t uidvalidity);
 const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target);
 
 // The folder flags with a local change applied (what `mail list` shows).

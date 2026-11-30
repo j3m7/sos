@@ -156,12 +156,16 @@ out:
 
 // Delete and move: the record first, then the file.
 static const char *take_away(const mail_change_t *c, uint32_t uid, uint8_t state,
-                             unsigned target) {
+                             unsigned target, uint32_t uidvalidity) {
     const char *why = NULL;
     loaded_t *l = load(c->state_file, &why);
     mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
     if (!r)
         goto out;
+    if (uidvalidity && l->st.uidvalidity != uidvalidity) {
+        why = "the folder changed since the question; nothing deleted";
+        goto out;
+    }
     char path[PATH_MAX_];
     bool have = file_of(c, l, uid, r->name_flags, path);
     r->state = state;
@@ -185,13 +189,20 @@ out:
 }
 
 const char *mail_change_delete(const mail_change_t *c, uint32_t uid) {
-    return take_away(c, uid, MAIL_REC_DELETE, 0);
+    return take_away(c, uid, MAIL_REC_DELETE, 0, 0);
+}
+
+const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
+                                         uint32_t uidvalidity) {
+    if (!uidvalidity)
+        return "the folder changed since the question; nothing deleted";
+    return take_away(c, uid, MAIL_REC_DELETE | MAIL_REC_PERMANENT, 0, uidvalidity);
 }
 
 const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target) {
     if (target >= MAIL_TARGETS_MAX)
         return "no such move target";
-    return take_away(c, uid, MAIL_REC_MOVE, target);
+    return take_away(c, uid, MAIL_REC_MOVE, target, 0);
 }
 
 const char *mail_targets_add(const char *targets_file, const char *name, int *index,

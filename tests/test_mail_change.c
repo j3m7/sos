@@ -287,13 +287,84 @@ TEST(a_delete_in_trash_is_permanent) {
     in_trash = true;                                                // this folder is Trash
     CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
     CHECK(load() && st.trash);                                      // mail delete will ask
-    CHECK(mail_change_delete(&change, 3) == NULL);
+    uint32_t uv = st.uidvalidity;
+    CHECK(mail_change_delete_permanent(&change, 3, uv + 1) != NULL);  // a stale question
+    CHECK(on_card(3, IMAP_FLAG_SEEN));                              // nothing deleted
+    CHECK(mail_change_delete_permanent(&change, 3, uv) == NULL);    // confirmed
     CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
     CHECK(logged(" UID STORE 3 +FLAGS (\\Deleted)") && logged(" UID EXPUNGE 3"));
     CHECK(!logged("MOVE") && !logged("COPY"));
     CHECK_EQ(server_flags(3), 0xffff);
     CHECK_EQ(mail_sync_stats(y)->permanent, 1);
     CHECK(no_plain_expunge());
+}
+
+// An unconfirmed delete in Trash (nothing was asked) is never expunged: it is dropped and the
+// message comes back, to be deleted again with the question.
+TEST(an_unconfirmed_delete_in_trash_comes_back) {
+    fresh();
+    three();
+    in_trash = true;
+    CHECK(mail_change_delete(&change, 2) == NULL);                  // not confirmed
+    CHECK(!on_card(2, 0));
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(!logged("EXPUNGE") && !logged("STORE"));
+    CHECK_EQ(server_flags(2), 0);                                   // untouched on the server
+    CHECK_EQ(mail_sync_stats(y)->unconfirmed, 1);
+    CHECK(on_card(2, 0));                                           // back in the list
+    CHECK(records_have_files());
+}
+
+// Outside Trash a confirmed-permanent record is only moved to Trash (the folder isn't Trash).
+TEST(permanent_only_in_trash) {
+    fresh();
+    fake_imap_add_box(&srv, "Trash", true);
+    three();
+    CHECK(load());
+    CHECK(mail_change_delete_permanent(&change, 1, st.uidvalidity) == NULL);
+    trash = "Trash";
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(logged(" UID MOVE 1 \"Trash\"") && !logged("EXPUNGE"));
+    CHECK_EQ(mail_sync_stats(y)->permanent, 0);
+    CHECK_EQ(mail_sync_stats(y)->pushed_deletes, 1);
+}
+
+TEST(trash_without_uidplus_is_only_flagged) {
+    fresh();
+    srv.caps = FAKE_CAP_NONE;
+    three();
+    in_trash = true;
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(load() && mail_change_delete_permanent(&change, 1, st.uidvalidity) == NULL);
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(logged(" UID STORE 1 +FLAGS (\\Deleted)") && !logged("EXPUNGE"));
+    CHECK_EQ(mail_sync_stats(y)->flagged_only, 1);
+    CHECK_EQ(mail_sync_stats(y)->permanent, 0);
+    CHECK(server_flags(1) & IMAP_FLAG_DELETED);
+}
+
+// A 255-byte target name of quotes and backslashes (510 escaped) and 128 moves: every command
+// fits the session's buffer, the sets cut to make room.
+TEST(a_long_awkward_target_and_many_moves) {
+    fresh();
+    static char name[256];
+    for (int i = 0; i < 255; i++)
+        name[i] = i % 2 ? '"' : '\\';
+    name[255] = '\0';
+    fake_box_t *box = fake_imap_add_box(&srv, name, false);
+    for (uint32_t i = 0; i < 128; i++)
+        fake_imap_add(&srv, 1000000000u + i, 0, "m");
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    int index = -1;
+    CHECK(mail_targets_add(TARGETS, name, &index, NULL, NULL) == NULL && index == 0);
+    for (uint32_t i = 0; i < 128; i++)
+        CHECK(mail_change_move(&change, 1000000000u + i, 0) == NULL);
+    targets[0] = name;
+    ntargets = 1;
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->pushed_moves, 128);
+    CHECK_EQ(box->n, 128 > FAKE_IMAP_BOX_MSGS ? FAKE_IMAP_BOX_MSGS : 128);
+    CHECK_EQ(srv.n, 0);
 }
 
 TEST(no_trash_leaves_deletes_pending) {
@@ -391,6 +462,10 @@ int main(void) {
     RUN(a_delete_cut_after_its_save);
     RUN(deletes_without_move);
     RUN(a_delete_in_trash_is_permanent);
+    RUN(an_unconfirmed_delete_in_trash_comes_back);
+    RUN(permanent_only_in_trash);
+    RUN(trash_without_uidplus_is_only_flagged);
+    RUN(a_long_awkward_target_and_many_moves);
     RUN(no_trash_leaves_deletes_pending);
     RUN(a_move_with_an_awkward_name);
     RUN(long_uid_sets_are_cut);

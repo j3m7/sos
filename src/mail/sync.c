@@ -41,6 +41,7 @@ struct mail_sync {
     // job-11), the chunk of records [pi, pe) in its UID set, and the command of the job's steps.
     unsigned job, step, nsteps;
     bool step_again;                    // the chunk's next command, same set
+    bool trash_checked;                 // unconfirmed deletes in Trash dropped (once)
     uint8_t steps[3];
     uint32_t pi, pe;
     char set[1040];
@@ -463,14 +464,14 @@ static bool name_ok(const char *n) {
 }
 
 static bool job_matches(const mail_sync_t *y, unsigned job, const mail_rec_t *r) {
-    (void)y;
     if (job < JOB_FLAGS) {
         unsigned bit = job / 2, val = job % 2;
         return (r->state & MAIL_REC_STORED) && (r->pending & (1u << bit)) &&
                ((r->pending >> (8 + bit)) & 1u) == val;
     }
-    if (job == JOB_DELETE)
-        return (r->state & MAIL_REC_DELETE) != 0;
+    if (job == JOB_DELETE)                  // in Trash, only what the owner confirmed (D-2d-1)
+        return (r->state & MAIL_REC_DELETE) &&
+               (!y->o.in_trash || (r->state & MAIL_REC_PERMANENT));
     return (r->state & MAIL_REC_MOVE) && r->move_to == job - JOB_DELETE - 1;
 }
 
@@ -509,9 +510,18 @@ static void job_steps(mail_sync_t *y, unsigned job) {
     }
 }
 
+// What a UID set may take in this job's command: SET_MAX, less when the target's name (quoted with
+// escapes, at most twice its length, or a literal) and the rest of the command must fit too.
+static size_t set_budget(const mail_sync_t *y) {
+    const char *t = y->job >= JOB_DELETE ? job_target(y, y->job) : NULL;
+    size_t name = t ? 2 * strlen(t) + 16 : 0;
+    size_t room = MAIL_SESSION_OUT_MAX - 48 - name;        // "aNNNN UID MOVE " ... "\r\n"
+    return room < SET_MAX ? room : SET_MAX;
+}
+
 // The next chunk's UID set from record pi on: false if the job has no more records.
 static bool next_chunk(mail_sync_t *y) {
-    size_t len = 0;
+    size_t len = 0, budget = set_budget(y);
     uint32_t i = y->pi;
     while (i < y->st.n && !job_matches(y, y->job, &y->st.r[i]))
         i++;
@@ -523,7 +533,7 @@ static bool next_chunk(mail_sync_t *y) {
             continue;
         char one[12];
         int k = snprintf(one, sizeof(one), "%s%u", len ? "," : "", (unsigned)y->st.r[i].uid);
-        if (len + (size_t)k > SET_MAX)
+        if (len + (size_t)k > budget)
             break;
         memcpy(y->set + len, one, (size_t)k + 1);
         len += (size_t)k;
@@ -588,7 +598,10 @@ static void apply_chunk(mail_sync_t *y) {
                 r->flags &= (uint16_t)~(1u << bit);
             y->stats.pushed_flags++;
         } else {
-            if (y->job == JOB_DELETE && y->o.in_trash)
+            if (y->job == JOB_DELETE && y->o.in_trash &&
+                !(mail_session_caps(y->s) & MAIL_CAP_UIDPLUS))
+                y->stats.flagged_only++;    // flagged \\Deleted, not expunged (no UIDPLUS)
+            else if (y->job == JOB_DELETE && y->o.in_trash)
                 y->stats.permanent++;
             else if (y->job == JOB_DELETE)
                 y->stats.pushed_deletes++;
@@ -604,6 +617,18 @@ static void apply_chunk(mail_sync_t *y) {
 }
 
 static void step_push(mail_sync_t *y, uint32_t now_ms) {
+    if (!y->trash_checked && y->o.in_trash) {
+        y->trash_checked = true;
+        // A delete in Trash the owner didn't confirm as permanent (asked nothing: the folder
+        // wasn't known as Trash then) is dropped: the message comes back with this listing, to
+        // be deleted again with the question.
+        for (uint32_t i = y->st.n; i-- > 0;)
+            if ((y->st.r[i].state & MAIL_REC_DELETE) && !(y->st.r[i].state & MAIL_REC_PERMANENT)) {
+                mail_fstate_remove(&y->st, y->st.r[i].uid);
+                y->stats.unconfirmed++;
+                y->since_save++;
+            }
+    }
     if (y->step_again) {
         y->step_again = false;
         send_op(y, now_ms);
@@ -629,6 +654,10 @@ static void step_push(mail_sync_t *y, uint32_t now_ms) {
         send_op(y, now_ms);
         return;
     }
+    // Moves to a target past the file's names (or a file that broke a rule): not sent.
+    for (uint32_t i = 0; i < y->st.n; i++)
+        if ((y->st.r[i].state & MAIL_REC_MOVE) && y->st.r[i].move_to >= y->o.ntargets)
+            y->stats.left_pending++;
     // Pushed what could be: saved before the listing, so a cut doesn't send it twice.
     if (y->since_save) {
         y->phase = PH_SAVE;
@@ -654,6 +683,12 @@ static void pushed(mail_sync_t *y) {
     }
     apply_chunk(y);
     y->pi = y->pe;
+    // Saved after each chunk the server took: a drop later doesn't send it again.
+    if (y->since_save) {
+        y->phase = PH_SAVE;
+        y->after_save = PH_PUSH;
+        return;
+    }
     y->phase = PH_PUSH;
 }
 
