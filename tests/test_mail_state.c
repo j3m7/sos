@@ -48,9 +48,16 @@ TEST(round_trip) {
     CHECK_EQ(back.uidvalidity, 626565732);
     CHECK_EQ(back.uidnext, 5000);
     CHECK(back.modseq == 0x123456789abcULL);
+    CHECK(!back.trash);
     CHECK(!memcmp(back.r, st.r, st.n * sizeof(st.r[0])));
     for (uint32_t i = 1; i < back.n; i++)
         CHECK(back.r[i].uid > back.r[i - 1].uid);
+    st.trash = true;                                      // the Trash header flag
+    n = mail_fstate_write(&st, file, sizeof(file));
+    CHECK(mail_fstate_parse(file, n, &back) == NULL && back.trash);
+    st.trash = false;
+    file[28] = 2;                                         // an unknown header flag
+    CHECK(mail_fstate_parse(file, n, &back) != NULL);
 }
 
 TEST(find_add_remove) {
@@ -147,11 +154,42 @@ TEST(keep_from) {
     CHECK_EQ(mail_keep_from(24000, 500), 23501);
 }
 
+TEST(move_targets) {
+    const char *names[MAIL_TARGETS_MAX];
+    char ok[] = "Archive\n[Gmail]/All Mail\nOdd \"q\" \\b\n";
+    CHECK_EQ(mail_targets_parse(ok, strlen(ok), names), 3);
+    CHECK(!strcmp(names[1], "[Gmail]/All Mail"));
+    CHECK(!strcmp(names[2], "Odd \"q\" \\b"));
+    char empty[] = "";
+    CHECK_EQ(mail_targets_parse(empty, 0, names), 0);
+    char crlf[] = "Archive\r\n";
+    CHECK_EQ(mail_targets_parse(crlf, strlen(crlf), names), -1);         // a CR
+    char blank[] = "A\n\nB\n";
+    CHECK_EQ(mail_targets_parse(blank, strlen(blank), names), -1);       // an empty line
+    char noend[] = "Archive";
+    CHECK_EQ(mail_targets_parse(noend, strlen(noend), names), -1);       // no final '\n'
+    char nul[] = "Arc\0hive\n";
+    CHECK_EQ(mail_targets_parse(nul, 9, names), -1);                    // a NUL
+    static char many[MAIL_TARGETS_FILE_MAX + 2];
+    size_t k = 0;
+    for (int i = 0; i < 256 && k + 4 < sizeof(many); i++)               // 256 short lines
+        k += (size_t)snprintf(many + k, sizeof(many) - k, "f%d\n", i);
+    CHECK_EQ(mail_targets_parse(many, k, names), -1);
+    static char longline[400];
+    memset(longline, 'x', 256);
+    longline[256] = '\n';
+    CHECK_EQ(mail_targets_parse(longline, 257, names), -1);              // over 255 bytes
+    memset(longline, 'x', 255);
+    longline[255] = '\n';
+    CHECK_EQ(mail_targets_parse(longline, 256, names), 1);
+}
+
 int main(void) {
     RUN(round_trip);
     RUN(find_add_remove);
     RUN(what_doesnt_parse);
     RUN(keep_from);
+    RUN(move_targets);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

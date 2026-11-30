@@ -267,6 +267,7 @@ static bool save_state(mail_sync_t *y) {
     uint64_t top = y->st.n ? (uint64_t)y->st.r[y->st.n - 1].uid + 1 : 0;
     uint64_t next = y->uidnext > top ? y->uidnext : top;
     y->st.uidnext = next > UINT32_MAX ? 0 : (uint32_t)next;
+    y->st.trash = y->o.in_trash;            // for mail delete's question, offline
     size_t n = mail_fstate_write(&y->st, y->file, y->file_cap);
     if (n == 0) {
         fail(y, "the state can't be written", "internal");

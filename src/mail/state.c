@@ -48,6 +48,7 @@ const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st)
     st->n = 0;
     st->uidvalidity = st->uidnext = 0;
     st->modseq = 0;
+    st->trash = false;
     if (len < MAIL_STATE_HEADER || memcmp(buf, magic, sizeof(magic)) != 0)
         return "not a state file";
     uint32_t count = get32(buf + 24);
@@ -55,8 +56,9 @@ const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st)
         return "more records than a folder keeps";
     if (len != MAIL_STATE_HEADER + (size_t)count * MAIL_STATE_RECORD)
         return "the size doesn't match the record count";
-    if (get32(buf + 28) != 0)
-        return "the header's spare bytes aren't zero";
+    uint32_t hflags = get32(buf + 28);
+    if (hflags & ~1u)
+        return "unknown header flags";
     uint32_t uidvalidity = get32(buf + 8), uidnext = get32(buf + 12);
     if (uidvalidity == 0)
         return "no UIDVALIDITY";
@@ -81,6 +83,7 @@ const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st)
     st->uidvalidity = uidvalidity;
     st->uidnext = uidnext;
     st->modseq = (uint64_t)get32(buf + 16) | (uint64_t)get32(buf + 20) << 32;
+    st->trash = hflags & 1u;
     st->n = count;
     return NULL;
 }
@@ -102,6 +105,7 @@ size_t mail_fstate_write(const mail_fstate_t *st, uint8_t *out, size_t cap) {
     put32(out + 16, (uint32_t)st->modseq);
     put32(out + 20, (uint32_t)(st->modseq >> 32));
     put32(out + 24, st->n);
+    put32(out + 28, st->trash ? 1u : 0u);
     for (uint32_t i = 0; i < st->n; i++) {
         uint8_t *p = out + MAIL_STATE_HEADER + (size_t)i * MAIL_STATE_RECORD;
         const mail_rec_t *r = &st->r[i];
@@ -161,6 +165,26 @@ void mail_fstate_remove(mail_fstate_t *st, uint32_t uid) {
         return;
     memmove(&st->r[i], &st->r[i + 1], (st->n - i - 1) * sizeof(st->r[0]));
     st->n--;
+}
+
+int mail_targets_parse(char *text, size_t n, const char *names[MAIL_TARGETS_MAX]) {
+    if (n > MAIL_TARGETS_FILE_MAX || (n && text[n - 1] != '\n'))
+        return -1;
+    int count = 0;
+    size_t start = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (c == '\n') {
+            if (i == start || i - start > MAIL_TARGET_NAME_MAX || count == MAIL_TARGETS_MAX)
+                return -1;
+            text[i] = '\0';
+            names[count++] = text + start;
+            start = i + 1;
+        } else if (c < 0x20 || c == 0x7f) {
+            return -1;
+        }
+    }
+    return count;
 }
 
 uint32_t mail_keep_from(uint32_t exists, uint32_t cap) {
