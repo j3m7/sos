@@ -616,18 +616,36 @@ static void apply_chunk(mail_sync_t *y) {
         y->pe = y->pi;                      // the removed records' places are taken: go on there
 }
 
+// Is a delete's or move's destination the folder being synced?
+static bool self_target(const mail_sync_t *y, const mail_rec_t *r) {
+    const char *t = (r->state & MAIL_REC_DELETE) ? y->o.trash
+                    : r->move_to < y->o.ntargets ? y->o.targets[r->move_to] : NULL;
+    return t && strlen(t) == y->o.folder_len && !memcmp(t, y->o.folder, y->o.folder_len);
+}
+
 static void step_push(mail_sync_t *y, uint32_t now_ms) {
-    if (!y->trash_checked && y->o.in_trash) {
+    if (!y->trash_checked) {
         y->trash_checked = true;
-        // A delete in Trash the owner didn't confirm as permanent (asked nothing: the folder
-        // wasn't known as Trash then) is dropped: the message comes back with this listing, to
-        // be deleted again with the question.
-        for (uint32_t i = y->st.n; i-- > 0;)
-            if ((y->st.r[i].state & MAIL_REC_DELETE) && !(y->st.r[i].state & MAIL_REC_PERMANENT)) {
-                mail_fstate_remove(&y->st, y->st.r[i].uid);
+        for (uint32_t i = y->st.n; i-- > 0;) {
+            mail_rec_t *r = &y->st.r[i];
+            // A delete in Trash the owner didn't confirm as permanent (asked nothing: the folder
+            // wasn't known as Trash then) is dropped: the message comes back with this listing,
+            // to be deleted again with the question.
+            bool unconfirmed = y->o.in_trash && (r->state & MAIL_REC_DELETE) &&
+                               !(r->state & MAIL_REC_PERMANENT);
+            // A delete or move whose destination is this very folder (a Trash known only by name,
+            // or a target that is the folder itself) can't be done: dropped, the message back.
+            bool self = !y->o.in_trash && (r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE)) &&
+                        self_target(y, r);
+            if (!unconfirmed && !self)
+                continue;
+            if (unconfirmed)
                 y->stats.unconfirmed++;
-                y->since_save++;
-            }
+            else
+                y->stats.self_dropped++;
+            mail_fstate_remove(&y->st, r->uid);
+            y->since_save++;
+        }
     }
     if (y->step_again) {
         y->step_again = false;

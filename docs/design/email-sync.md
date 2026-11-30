@@ -296,7 +296,12 @@ either changed. `mail move` refuses the folder the message is in. A UID set is c
 command's buffer leaves after the target's escaped name. The state is saved after every chunk
 the server took. Without UIDPLUS a Trash delete is reported as flagged `\Deleted`, not expunged.
 A message another client flagged `\Deleted` isn't kept: the listing drops it and reconcile
-removes its file.
+removes its file. Follow-up (#441's fuzzing): a delete is permanent only in the folder LIST
+marks `\Trash`; in a Trash known only by name, deletes made there can't go anywhere and are
+dropped (the message comes back), as is a move whose target is its own folder. No COPY is
+remembered: a `UID STORE \Deleted` refused after a `UID COPY` copies again at the next sync,
+the same accepted duplicate as a cut between them. The choice of Trash and targets from LIST is
+`mail_folder_pick()` (pure, fuzzed over packed names).
 
 **Decision D-2d-1 (the user's, 2026-11-29): a delete in the Trash folder itself is permanent.**
 Moving Trash to Trash means nothing, so there `mail delete` first asks "Delete permanently?

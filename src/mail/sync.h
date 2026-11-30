@@ -71,7 +71,8 @@ typedef struct {
     // Pushing local changes (2d, email-sync.md §6a). Names as LIST gave them; the caller passes
     // only names in this sync's LIST, never typed or read from the card.
     const char *trash;              // the account's Trash folder, or NULL (deletes stay pending)
-    bool in_trash;                  // this folder is Trash: a delete is permanent (D-2d-1)
+    bool in_trash;                  // this folder is the Trash LIST marks \\Trash: a confirmed
+                                    // delete is permanent (D-2d-1); never for a name-only Trash
     const char *const *targets;     // move targets by the records' move_to; NULL: not in LIST
     unsigned ntargets;
 } mail_sync_opts_t;
@@ -93,6 +94,9 @@ typedef struct {
                                     // UIDPLUS: a plain EXPUNGE is never sent)
     uint32_t unconfirmed;           // deletes in Trash not confirmed permanent: dropped, the
                                     // messages back in the list (delete again to be asked)
+    uint32_t self_dropped;          // deletes or moves whose destination is this folder itself
+                                    // (a Trash LIST doesn't mark, a move to itself): dropped, the
+                                    // messages back in the list
     uint32_t dropped_pending;       // changes dropped: a UIDVALIDITY reset or the message gone
     uint32_t adopted;               // files already in cur/ taken as their message's: under its
                                     // exact name before downloading, or renamed (reconcile)

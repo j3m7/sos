@@ -40,6 +40,23 @@ const char *mail_folder_map(const char *name, size_t n, char delim, char *out, s
 // bytes: filter before showing). False if it doesn't decode (then out holds the raw name, cut).
 bool mail_folder_display(const char *name, size_t n, char *out, size_t cap);
 
+// One folder of a LIST answer, as kept by the caller: its name (`len` bytes, not necessarily
+// NUL-terminated: LIST's names may sit packed in one buffer), and its IMAP_LIST_* attributes.
+typedef struct {
+    const char *name;
+    size_t len;
+    unsigned attrs;
+} mail_list_entry_t;
+
+// What a sync pushes to (email-sync.md §6a), chosen from this LIST only. *trash: the index of the
+// folder LIST marks \Trash (one that holds mail; *trash_marked true), else of one named exactly
+// "Trash" or "[Gmail]/Trash" (*trash_marked false: deletes go there, but nothing there is ever
+// deleted for good), else -1. targets[i]: the index of the folder named exactly wanted[i] (a
+// NUL-terminated name from the targets file), or -1. A name holding CR, LF or NUL is never
+// chosen, nor is a folder that holds only folders.
+void mail_folder_pick(const mail_list_entry_t *list, unsigned n, const char *const *wanted,
+                      unsigned nwanted, int *trash, bool *trash_marked, int *targets);
+
 // Would FAT see the two mapped names as one (the same apart from case)? Folds every character
 // with FatFs's own ff_wtoupper(), so the answer is FatFs's (test_mail_folder_fatfs creates both
 // directories on FAT32 and exFAT images to check).
