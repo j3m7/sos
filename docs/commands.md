@@ -179,7 +179,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `mail accounts`<br>`mail add <name>` *(console only)*<br>`mail check <name>`<br>`mail folders <name>`<br>`mail sync <name> [<folder>]`<br>`mail list <name> [<folder>]`<br>`mail read [-r] <name> <n> [<folder>]`<br>`mail flag <name> <n> seen\|unseen\|flagged\|unflagged [<folder>]`<br>`mail delete <name> <n> [<folder>]`<br>`mail move <name> <n> <to-folder> [<folder>]`<br>`mail compose <name> [<draft>]`<br>`mail drafts <name>`<br>`mail send <name> <draft>`<br>`mail sent <name> server\|append` *(console only)*<br>`mail remove <name>` *(console only)* | any (marked forms: console only) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
+| `mail accounts`<br>`mail add <name>` *(console only)*<br>`mail check <name>`<br>`mail folders <name>`<br>`mail sync <name> [<folder>]`<br>`mail list <name> [<folder>]`<br>`mail read [-r] <name> <n> [<folder>]`<br>`mail save <name> <n> <part> [-f] [<folder>]`<br>`mail flag <name> <n> seen\|unseen\|flagged\|unflagged [<folder>]`<br>`mail delete <name> <n> [<folder>]`<br>`mail move <name> <n> <to-folder> [<folder>]`<br>`mail compose <name> [<draft>]`<br>`mail drafts <name>`<br>`mail send <name> <draft>`<br>`mail sent <name> server\|append` *(console only)*<br>`mail remove <name>` *(console only)* | any (marked forms: console only) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
 
 ## Files and SD card
 
