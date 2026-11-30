@@ -845,6 +845,14 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
     target_link_libraries(test_mime_view PRIVATE fatfs_host)
     add_test(NAME mime_view COMMAND test_mime_view)
+    # src/mail/mail_save.c: `mail save` over FatFs in RAM with the real staging helper.
+    add_executable(test_mail_save test_mail_save.c fsck_disk.c ${SOS_ROOT}/src/mail/mail_save.c
+        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+        ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/stage.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
+    target_include_directories(test_mail_save PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_mail_save PRIVATE fatfs_host)
+    add_test(NAME mail_save COMMAND test_mail_save)
     add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/core/heaptag.c)

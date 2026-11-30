@@ -445,6 +445,7 @@ set(SOS_SOURCES_MAIL
     src/mail/header.c
     src/mail/mail_cmd.c
     src/mail/mail_read.c
+    src/mail/mail_save.c
     src/mail/mail_send.c
     src/mail/maildir.c
     src/mail/message.c

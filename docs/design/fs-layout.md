@@ -66,7 +66,8 @@ What this note fixes:
 │   │   ├── <account>/       Maildir++: cur/ new/ tmp/, .<folder>/{cur,new,tmp}/, .Drafts/
 │   │   ├── _state/<account>/<folder>.state   sync state, outside the Maildir tree
 │   │   ├── _drafts/<account>/<draft>          drafts for mail send (email-send.md §2)
-│   │   └── _out/<account>/<message-id>.eml    a sent message's record until it's in Sent
+│   │   ├── _out/<account>/<message-id>.eml    a sent message's record until it's in Sent
+│   │   └── _saved/<account>/<file>            parts written by mail save (email-mime.md §7)
 │   ├── lua/
 │   │   ├── lib/             modules (package.path)
 │   │   └── autorun.lua
