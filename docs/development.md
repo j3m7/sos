@@ -903,19 +903,41 @@ twice during every `flash`, so forwarding a single device once is not enough:
   (`--spice-usbredir-auto-redirect-filter='-1,0x2e8a,-1,-1,1|-1,-1,-1,-1,0'`), but in practice
   only while the viewer window has focus, so reboots of the Pico are missed otherwise.
 
-Inside the VM, the user needs access to the USB device and the serial port. The picotool udev
-rules (`picotool/udev/60-picotool.rules`) grant it to group `plugdev`, which some distributions
-(Arch, for example) don't create; the serial port belongs to `uucp` (Arch) or `dialout`
-(Debian/Ubuntu):
+Inside the VM, the user needs access to the USB device and the serial port. Arch's `picotool`
+package installs `60-picotool.rules`, which grants the USB device through the `uaccess` tag: that
+works only for a login with a seat (a graphical session on the VM's console). A login over SSH or
+on a text console has no seat, and `picotool` is then refused (`unable to connect. Maybe try
+'sudo'`). Give the device to a group instead; the serial port already belongs to `uucp` (Arch) or
+`dialout` (Debian/Ubuntu), so use that group for both:
 
 ```sh
-sudo groupadd -r plugdev        # if it doesn't exist
-sudo usermod -aG plugdev,uucp $USER
+sudo tee /etc/udev/rules.d/61-pico-usb-group.rules <<'EOF'
+# Pico USB devices (app 0009, BOOTSEL 000f, Debug Probe 000c) for logins without a seat
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", MODE="0660", GROUP="uucp"
+EOF
+sudo udevadm control --reload
+sudo usermod -aG uucp $USER
 ```
+
+(Debian/Ubuntu guests: `dialout` in both places; the distribution's picotool rules may name
+`plugdev` instead, then `sudo groupadd -r plugdev` and add yourself to it as well.)
 
 Group changes apply to new login sessions only. Editors that keep a remote server running
 (VS Code Remote-SSH) and tools started from them keep the old groups until that server
 restarts; rebooting the VM is the simplest way.
+
+**After a reboot of the VM** the Pico is gone: libvirt attaches it live, not in the domain's
+saved configuration, and the host rule only acts on plug and unplug. Replug it, or on the host:
+
+```sh
+sudo udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=2e8a
+```
+
+**The board's name from inside the VM:** a VM on libvirt's default NAT network resolves names
+through libvirt's own dnsmasq, which doesn't know the LAN's hosts, so `ssh sos` fails with "Name
+or service not known" even though the board is reachable. Use its address (`net` on the console
+shows it, or `--host <address>` for `tools/board/smoke.py`), or add a `Host sos` entry with
+`HostName <address>` to `~/.ssh/config`.
 
 ## Debugging over SWD
 
