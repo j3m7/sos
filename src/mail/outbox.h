@@ -50,6 +50,7 @@ typedef struct {
     char preview[OUTBOX_PREVIEW_MAX + 1];   // the body's first lines (UTF-8, LF-ended)
     bool preview_cut;                   // there's more body than shown
     char message_id[MAIL_MSG_ID_MAX + 1];
+    char in_reply_to[DRAFT_IDS_MAX + 1];    // the draft's ("" if none): a reply mark must match
     char eml[OUTBOX_PATH_MAX];          // the built message
     uint32_t size;
     uint8_t hash[32];                   // its SHA-256

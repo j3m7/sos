@@ -169,6 +169,26 @@ TEST(a_flag_change_is_pushed) {
     CHECK(no_plain_expunge());
 }
 
+// A flag change from a reply mark (\Answered after a send) names the folder's UIDVALIDITY: a
+// folder reset since (the same UID now another message) is left alone.
+TEST(answered_with_uidvalidity) {
+    fresh();
+    three();
+    CHECK(load());
+    uint32_t uv = st.uidvalidity;
+    mail_change_t c = change;
+    c.uidvalidity = uv + 1;
+    const char *why = mail_change_flag(&c, 2, IMAP_FLAG_ANSWERED, true);
+    CHECK(why && !strcmp(why, "the folder was reset since"));
+    CHECK(load() && st.r[1].pending == 0 && on_card(2, 0));
+    c.uidvalidity = uv;
+    CHECK(mail_change_flag(&c, 2, IMAP_FLAG_ANSWERED, true) == NULL);
+    CHECK(on_card(2, IMAP_FLAG_ANSWERED));
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(logged(" UID STORE 2 +FLAGS (\\Answered)"));
+    CHECK_EQ(server_flags(2), IMAP_FLAG_ANSWERED);
+}
+
 static unsigned cut_at;
 static bool cut_hook(void *arg, unsigned step) {
     (void)arg;
@@ -495,6 +515,7 @@ TEST(a_message_gone_on_the_server_drops_its_change) {
 int main(void) {
     fake_imap_init(&srv);
     RUN(a_flag_change_is_pushed);
+    RUN(answered_with_uidvalidity);
     RUN(a_flag_change_cut_at_every_step);
     RUN(a_refused_store_keeps_the_change);
     RUN(a_delete_goes_to_trash);

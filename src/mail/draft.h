@@ -93,4 +93,9 @@ bool draft_end(draft_t *d);
 // letters, digits, '-' and '.' with at least one dot and no empty or '-'-edged label, 254 at most.
 bool draft_addr_ok(const char *addr, size_t n);
 
+// In-Reply-To and References as the draft takes them: message ids "<left@right>" (printable
+// ASCII, no '<' inside, exactly one '@', at most DRAFT_ID_MAX bytes with the brackets) separated
+// by spaces, at least one.
+bool draft_ids_ok(const char *v, size_t n);
+
 #endif
