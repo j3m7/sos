@@ -9,22 +9,25 @@
 // dropped connections. The card is a FatFs RAM disk, formatted once and copied per input.
 //
 // After each sync, abort() unless:
-// - every file in cur/ is within what its message may be (its announced size plus slack, or
-//   the size cap for a header), and no more files than the cap;
+// - every file in cur/ has a name the engine makes and is within what its message may be (its
+//   announced size plus slack, or the size cap for a header);
 // - no more message bytes than the sync's byte cap were written;
 // - tmp/ is empty after a finished sync;
-// - the state file parses, its records are in UID order, each stored one has its file, and
-//   UIDNEXT is past every record (skipped only after this input broke the file itself and the
-//   sync didn't get to write a new one);
-// - after a finished, unstopped sync, every message among the server's newest `cap` that had a
-//   file before still has one (prune keeps what's listed);
+// - the state file parses, its records are in UID order and below UIDNEXT, and every stored
+//   record's file is in cur/ under exactly its name, after any run (skipped only while the
+//   state still holds this input's own damage);
+// - after a complete sync (DONE, not stopped, the listing trusted): cur/'s names are exactly
+//   records' names (any state), no more than the cap (orphans, duplicates and renamed copies
+//   are reconciled), adopted + cleaned is at most the files cur/ held before, and every message
+//   among the server's newest `cap` that had a file before still has one, when it also had a
+//   record or a file under its exact current name (adopted, not downloaded); only a message
+//   whose file had other flags and no record may lose it, when its new download fails;
+// - a listing that saw an EXPUNGE marks the sync unreliable, and an unreliable sync removes,
+//   cleans and deletes nothing that was in cur/;
 // - nothing outside the folder's Maildir and its state file is there, and the staging area
 //   (/var/tmp) is empty again.
-//
-// Three of these are relaxed until Email Support's sync follow-up (found by this fuzzer, #430):
-// stray files in cur/ (not the state's records) don't count against the cap; a stored record
-// without its file is a failure only after a finished sync; and the prune check is skipped
-// after an EXPUNGE in the middle of the listing. Each place says so.
+// Between syncs the input can also rename a message's file to other flags (it must be adopted)
+// or put a copy beside it under other flags (it must be cleaned).
 //
 // FMS_DEBUG=1 in the environment prints each round and each lie (to read a crash).
 
@@ -54,7 +57,6 @@
 
 static const uint8_t *in;
 static size_t in_left;
-static bool expunge_in_list;    // this round's listing got an EXPUNGE mid-answer (see below)
 
 static uint8_t byte(void) {
     return fuzz_byte(&in, &in_left);
@@ -74,8 +76,6 @@ static unsigned choose(void *arg, const char *cmd) {
     unsigned lie = lies[b % (sizeof(lies) / sizeof(lies[0]))];
     if (b >= 240)                               // now and then two at once
         lie |= lies[(b / 3) % (sizeof(lies) / sizeof(lies[0]))];
-    if ((lie & FAKE_EXPUNGE) && !strcmp(cmd, "FETCH"))
-        expunge_in_list = true;
     if (getenv("FMS_DEBUG"))
         fprintf(stderr, "  lie %#x on %s\n", lie, cmd);
     return lie;
@@ -160,54 +160,76 @@ static bool read_state(void) {
     return mail_fstate_parse(buf, got, &st_now) == NULL;
 }
 
-static bool is_record(uint32_t uid) {
-    for (uint32_t i = 0; i < st_now.n; i++)
-        if (st_now.r[i].uid == uid && (st_now.r[i].state & MAIL_REC_STORED))
+// UIDs whose only file this input renamed (touch_cur): until a complete sync adopts it, their
+// record's file is missing by the test's hand, not the engine's.
+static uint32_t renamed[8];
+static unsigned nrenamed;
+
+static bool was_renamed(uint32_t uid) {
+    for (unsigned i = 0; i < nrenamed; i++)
+        if (renamed[i] == uid)
             return true;
     return false;
 }
 
-static void check_state(bool finished) {
-    static uint8_t buf[MAIL_STATE_FILE_MAX + 1];
-    FIL f;
-    UINT got = 0;
-    if (f_open(&f, STATE, FA_READ) != FR_OK)
-        return;                                 // none yet (nothing saved)
-    f_read(&f, buf, sizeof(buf), &got);
-    f_close(&f);
-    mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
-    if (mail_fstate_parse(buf, got, &st))
+static void check_state(void) {
+    if (!read_state()) {
+        FIL f;
+        if (f_open(&f, STATE, FA_READ) != FR_OK)
+            return;                             // none yet (nothing saved)
+        f_close(&f);
         FAIL("the engine wrote something it can't read");
-    for (uint32_t i = 0; i < st.n; i++) {
-        if (i && st.r[i].uid <= st.r[i - 1].uid)
+    }
+    for (uint32_t i = 0; i < st_now.n; i++) {
+        const mail_rec_t *r = &st_now.r[i];
+        if (i && r->uid <= st_now.r[i - 1].uid)
             FAIL("out of order or repeated");
-        if (st.uidnext && st.r[i].uid >= st.uidnext)
+        if (st_now.uidnext && r->uid >= st_now.uidnext)
             FAIL("a record at or past UIDNEXT");
-        // Only after a finished sync for now: a prune whose files are gone but whose state
-        // save was cut (a dropped connection) leaves stored records without files (#430,
-        // reported to Email Support).
-        if (finished && (st.r[i].state & MAIL_REC_STORED) &&
-            cur_file(st.r[i].uid, st.uidvalidity) < 0)
-            FAIL("a record without its file");
+        char name[MAIL_FILE_NAME_MAX + 1], p[128];
+        FILINFO fi;
+        if (!(r->state & MAIL_REC_STORED))
+            continue;
+        mail_maildir_name(r->uid, st_now.uidvalidity, r->name_flags, name, sizeof(name));
+        snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
+        if (f_stat(p, &fi) != FR_OK && !was_renamed(r->uid))
+            FAIL("a stored record without its file");
     }
 }
 
-// Are there files in cur/ that the state (as read now) doesn't name? All of them if it's
-// missing, unreadable, or this input damaged it.
-static bool strays(bool damaged_now) {
-    bool ok = !damaged_now && read_state();
+// After a complete sync: every file of ours in cur/ is exactly a record's (any state: a pending
+// delete still has its file), at most `cap` of them; check_state() saw that every stored
+// record's file is there.
+static void check_exact(unsigned cap) {
     DIR d;
     FILINFO fi;
-    bool found = false;
-    if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
-        return false;
-    while (!found && f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-        uint32_t uid, uv;
-        found = !ok || !mail_maildir_parse(fi.fname, &uid, &uv) || uv != st_now.uidvalidity ||
-                !is_record(uid);
+    unsigned files = 0;
+    if (f_opendir(&d, MAILDIR "/cur") == FR_OK) {
+        while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+            uint32_t uid, uv;
+            if (!mail_maildir_parse(fi.fname, &uid, &uv))
+                continue;                       // not ours: left alone
+            files++;
+            bool named = false;
+            for (uint32_t i = 0; i < st_now.n && !named; i++) {
+                char name[MAIL_FILE_NAME_MAX + 1];
+                const mail_rec_t *r = &st_now.r[i];
+                named = mail_maildir_name(r->uid, st_now.uidvalidity, r->name_flags, name,
+                                          sizeof(name)) && !strcmp(name, fi.fname);
+            }
+            if (!named) {
+                fprintf(stderr, "  stray: %s; state uv %u:", fi.fname, (unsigned)st_now.uidvalidity);
+                for (uint32_t i = 0; i < st_now.n; i++)
+                    fprintf(stderr, " %u/%#x/%#x", (unsigned)st_now.r[i].uid, st_now.r[i].state,
+                            st_now.r[i].name_flags);
+                fprintf(stderr, "\n");
+                FAIL("a file in cur/ no record names after a complete sync");
+            }
+        }
+        f_closedir(&d);
     }
-    f_closedir(&d);
-    return found;
+    if (files > cap)
+        FAIL("more messages kept than the cap");
 }
 
 // What a file of this message may hold at most (sync.c's dl_limit).
@@ -220,25 +242,18 @@ static uint64_t limit_of(uint32_t size, uint32_t size_cap) {
 }
 
 // Every file in cur/: a name the engine makes, within its message's limit (sizes never change
-// for a UID here), and no more files than the cap.
-static void check_cur(unsigned cap, uint32_t size_cap, const uint32_t *sizes_uid,
-                      const uint32_t *sizes, unsigned nsizes, uint32_t uv, bool orphans_ok) {
+// for a UID here). Returns how many there are.
+static unsigned check_cur(uint32_t size_cap, const uint32_t *sizes_uid, const uint32_t *sizes,
+                          unsigned nsizes) {
     DIR d;
     FILINFO fi;
     unsigned n = 0;
     if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
-        return;
+        return 0;
     while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-        uint32_t uid;
-        uint32_t fuv;
-        if (!mail_maildir_parse(fi.fname, &uid, &fuv))
+        uint32_t uid, uv;
+        if (!mail_maildir_parse(fi.fname, &uid, &uv))
             FAIL("a file the engine didn't name");
-        // After a sync that started without a valid state, files that aren't the state's
-        // records stay behind: an older UIDVALIDITY, or messages that fell out of the newest
-        // `cap` (reported in #430; Email Support's reconcile pass will delete them, and this
-        // exemption goes then). Not counted. Everything else counts.
-        if (orphans_ok && (fuv != uv || !is_record(uid)))
-            continue;
         n++;
         uint64_t most = (uint64_t)size_cap + MAIL_SYNC_SLACK;
         for (unsigned i = 0; i < nsizes; i++)
@@ -248,14 +263,64 @@ static void check_cur(unsigned cap, uint32_t size_cap, const uint32_t *sizes_uid
             FAIL("more than the message may be");
     }
     f_closedir(&d);
-    if (n > cap) {
-        if (f_opendir(&d, MAILDIR "/cur") == FR_OK) {
-            while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
-                fprintf(stderr, "  cur: %s (%lu)\n", fi.fname, (unsigned long)fi.fsize);
-            f_closedir(&d);
-        }
-        FAIL("more files in cur/ than the cap");
+    return n;
+}
+
+// The names in cur/ now, to see later whether any went (an unreliable sync deletes none).
+#define CUR_MAX 128
+static char cur_names[CUR_MAX][MAIL_FILE_NAME_MAX + 1];
+static unsigned ncur;
+
+static void snapshot_cur(void) {
+    DIR d;
+    FILINFO fi;
+    ncur = 0;
+    if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
+        return;
+    while (ncur < CUR_MAX && f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+        snprintf(cur_names[ncur++], sizeof(cur_names[0]), "%s", fi.fname);
+    f_closedir(&d);
+}
+
+static bool in_cur(const char *name) {
+    char p[128];
+    FILINFO fi;
+    snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
+    return f_stat(p, &fi) == FR_OK;
+}
+
+// Between syncs: the k-th file of cur/ renamed to other flags (no canonical copy left), or a
+// copy of it beside it under other flags (a duplicate).
+static void touch_cur(unsigned k, unsigned flags, bool copy) {
+    snapshot_cur();
+    if (!ncur)
+        return;
+    const char *from = cur_names[k % ncur];
+    uint32_t uid, uv;
+    char to[MAIL_FILE_NAME_MAX + 1], pf[128], pt[128];
+    if (!mail_maildir_parse(from, &uid, &uv) ||
+        !mail_maildir_name(uid, uv, flags & 0x1f, to, sizeof(to)) || in_cur(to))
+        return;
+    snprintf(pf, sizeof(pf), MAILDIR "/cur/%s", from);
+    snprintf(pt, sizeof(pt), MAILDIR "/cur/%s", to);
+    if (getenv("FMS_DEBUG"))
+        fprintf(stderr, "  %s %s -> %s\n", copy ? "copy" : "rename", from, to);
+    if (!copy) {
+        if (f_rename(pf, pt) == FR_OK && nrenamed < sizeof(renamed) / sizeof(renamed[0]))
+            renamed[nrenamed++] = uid;
+        return;
     }
+    FIL a, b;
+    if (f_open(&a, pf, FA_READ) != FR_OK)
+        return;
+    if (f_open(&b, pt, FA_WRITE | FA_CREATE_NEW) == FR_OK) {
+        uint8_t buf[512];
+        UINT got, put;
+        while (f_read(&a, buf, sizeof(buf), &got) == FR_OK && got)
+            f_write(&b, buf, got, &put);
+        f_close(&b);
+    }
+    f_close(&a);
 }
 
 // --- one input -----------------------------------------------------------------------------------
@@ -273,6 +338,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         FAIL("the card copy doesn't mount");
 
     fake_imap_init(&srv);
+    nrenamed = 0;
     srv.choose = choose;
     srv.out_max = 1u << 20;
     srv.big = 20000;
@@ -288,7 +354,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     unsigned nsz = 0;
     uint32_t next_uid = 1;
     bool topped = false;                    // UID 2^32-1 given: nothing can come after it
-    bool orphans_ok = false;                // a sync started with no valid state but files in cur/
     bool damaged = false;                   // the state file holds this input's damage still
     for (unsigned round = 0; round < syncs; round++) {
         unsigned add = round == 0 ? byte() % 20 : byte() % 6;
@@ -328,13 +393,19 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                     broke_state = damaged = true;
                 }
             }
+            if (b & 32)                             // a file renamed to other flags
+                touch_cur(byte(), byte(), false);
+            if (b & 64)                             // a duplicate under other flags
+                touch_cur(byte(), byte(), true);
         }
         unsigned stop_at = byte();                  // 0: never; else after this many steps
-        // Files in cur/ that aren't the state's records at the start (a lost or damaged state,
-        // or downloads after the last save of a cut sync) stay until Email Support's reconcile
-        // pass deletes them (#430); until then they don't count against the cap.
-        if (strays(broke_state))
-            orphans_ok = true;
+        unsigned before = check_cur(size_cap, sz_uid, sz, nsz);  // files cur/ holds now
+        snapshot_cur();
+        // A listed message with a file but no record at the start (the state lost or damaged,
+        // or its download came after the last save of a cut sync) is adopted when the file has
+        // its exact name (its current flags), never downloaded; a file under other flags is
+        // downloaded again, and goes if that download fails (NO means gone): no check then.
+        bool state_ok = !broke_state && read_state();
 
         // Who had a file before, and the server's newest `cap` (prune must keep their files).
         bool had[FAKE_IMAP_MSGS_MAX] = {0};
@@ -344,11 +415,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         bool list_had[FAKE_IMAP_MSGS_MAX];
         unsigned nlist = 0, first = srv.n > cap ? srv.n - cap : 0;
         for (unsigned i = first; i < srv.n; i++) {
+            bool recorded = false;
+            for (uint32_t k = 0; state_ok && k < st_now.n; k++)
+                recorded |= st_now.r[k].uid == srv.msgs[i].uid &&
+                            st_now.uidvalidity == srv.uidvalidity;
+            char exact[MAIL_FILE_NAME_MAX + 1];
+            bool exact_file = mail_maildir_name(srv.msgs[i].uid, srv.uidvalidity,
+                                                srv.msgs[i].flags & 0x1f, exact, sizeof(exact)) &&
+                              in_cur(exact);
             list_uid[nlist] = srv.msgs[i].uid;
-            list_had[nlist++] = had[i];
+            list_had[nlist++] = had[i] && (recorded || exact_file);
         }
 
-        expunge_in_list = false;
         fake_imap_connect(&srv);
         mail_io_t io = fake_imap_io(&srv);
         mail_session_t sess;
@@ -386,19 +464,29 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         bool finished = r == MAIL_SYNC_DONE;
         if (getenv("FMS_DEBUG"))
             fprintf(stderr, "round %u: cap %u uv %u n %u broke %d stop_at %u -> r %d stopped %d "
-                    "why %s err %s reset %d dl %u rm %u cmds %u\n", round, cap,
+                    "why %s err %s reset %d dl %u rm %u cmds %u unrel %d cl %u ad %u\n", round, cap,
                     (unsigned)srv.uidvalidity,
                     srv.n, broke_state, stop_at, (int)r, st->stopped,
                     st->stop_why ? st->stop_why : "-",
                     r == MAIL_SYNC_FAILED ? mail_sync_error(y) : "-", st->reset, st->downloaded,
-                    st->removed, srv.commands);
-        bool stopped = st->stopped;
+                    st->removed, srv.commands, st->unreliable, st->cleaned, st->adopted);
+        bool stopped = st->stopped, unreliable = st->unreliable;
+        if (finished && srv.list_expunges && !unreliable)
+            FAIL("an EXPUNGE inside the listing didn't make it unreliable");
+        if (unreliable && (st->removed || st->cleaned))
+            FAIL("an unreliable listing removed or cleaned");
+        bool complete = finished && !stopped && !unreliable;
+        if (complete && st->adopted + st->cleaned > before)
+            FAIL("adopted and cleaned more files than cur/ held");
         mail_sync_end(y);
         free(y);
 
         check_tree("/", 0);
-        read_state();
-        check_cur(cap, size_cap, sz_uid, sz, nsz, srv.uidvalidity, orphans_ok);
+        check_cur(size_cap, sz_uid, sz, nsz);
+        if (unreliable)
+            for (unsigned i = 0; i < ncur; i++)
+                if (!in_cur(cur_names[i]))
+                    FAIL("an unreliable sync deleted a file");
         if (finished && count(MAILDIR "/tmp"))
             FAIL("a download left in tmp/ after DONE");
         // The state is checked unless it still holds this input's damage (no sync has
@@ -406,11 +494,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         if (finished)
             damaged = false;                        // a finished sync wrote the state anew
         if (!damaged)
-            check_state(finished);
-        // Not after an EXPUNGE in the middle of the listing (RFC 3501 forbids it during a
-        // FETCH): the renumbered list hides a message, and prune can't tell it from one gone
-        // (#430, reported to Email Support).
-        if (finished && !stopped && !expunge_in_list) {
+            check_state();
+        if (complete) {
+            check_exact(cap);                       // renamed copies adopted by now
+            nrenamed = 0;
+        }
+        // After a complete sync, every listed message that had a file (any flags: a renamed
+        // only copy is adopted, not deleted) still has one.
+        if (complete) {
             for (unsigned i = 0; i < nlist; i++) {
                 bool still = false;                 // not expunged meanwhile (FAKE_EXPUNGE)
                 for (unsigned k = 0; k < srv.n; k++)

@@ -800,13 +800,15 @@ input chooses a folder (UIDs, sizes, flags, UIDVALIDITY), up to three syncs with
 between (new mail, expunges, a new UIDVALIDITY, a lost or damaged state file, a stop part way),
 and one byte per server answer that makes it lie: bodies larger or shorter than announced, data
 for the wrong message or section, no EXISTS or UIDVALIDITY, expunges mid-answer, NO, junk lines,
-dropped connections. After every sync it aborts unless the files in `cur/` are within their
-messages' limits and the cap, the sync's byte cap held, `tmp/` is empty after a finished sync,
-the state file parses and agrees with `cur/`, prune kept every listed message, and nothing was
-written outside the folder and its state. The file's header lists the checks and the three
-that stay relaxed until the engine's follow-up fixes land. `FMS_DEBUG=1` prints each sync and
-each lie, to read a crash. Its `seed-*` inputs come from `seeds.py`; the `crash-*` ones are the
-engine issues it found.
+dropped connections. Between syncs it can also rename a message's file to other flags or copy
+it beside itself. After every sync it aborts unless the files in `cur/` are within their
+messages' limits, the sync's byte cap held, `tmp/` is empty after a finished sync, every stored
+record's file is there under its name, and nothing was written outside the folder and its
+state. After a complete sync `cur/` must hold exactly the stored records' files (within the
+cap) and every listed message must keep its file; a listing that saw an EXPUNGE must mark the
+sync unreliable, and an unreliable sync deletes nothing. The file's header lists every check.
+`FMS_DEBUG=1` prints each sync and each lie, to read a crash. Its `seed-*` inputs come from
+`seeds.py`; the `crash-*` ones are engine issues it found (fixed by #436 and #438).
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang

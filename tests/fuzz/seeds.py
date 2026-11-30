@@ -1105,6 +1105,16 @@ def mail_sync():
             b"".join(msg(0, 30, 1, 0) for _ in range(3)) + bytes([0]) + bytes(3 + 3) +
             bytes([1]) + msg(0, 30, 1, 0) + bytes([4 | 8, 0]) + bytes(96))
     write("mail_sync", "lost-state-new-uidvalidity", lost)
+    # Sync 2's listing (its third answer) gets an EXPUNGE mid-answer (187 % 12 = FAKE_EXPUNGE's
+    # place): the sync must be unreliable and delete nothing.
+    first = (bytes([1, 7, 40, 200, 0, 96]) + bytes([4]) +
+             b"".join(msg(0, 30, 1, 0) for _ in range(4)) + bytes([0]) + bytes(3 + 4))
+    write("mail_sync", "expunge-mid-listing",
+          first + bytes([0, 0, 0]) + bytes([0, 0, 187]) + bytes(32))
+    # Between the syncs, a message's file renamed to other flags (adopted), or copied beside
+    # itself under other flags (cleaned).
+    write("mail_sync", "renamed-only-copy", first + bytes([0, 32, 0, 5, 0]) + bytes(32))
+    write("mail_sync", "duplicate-copy", first + bytes([0, 64, 1, 6, 0]) + bytes(32))
 
 
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
