@@ -1304,6 +1304,7 @@ SYNOPSIS
     mail move <name> <n> <to-folder> [<folder>]
     mail compose <name> [<draft>]
     mail drafts <name>
+    mail reply [-a] <name> <n> [<folder>]
     mail send <name> <draft>
     mail sent <name> server|append        (console only)
     mail remove <name>                    (console only)
@@ -1438,6 +1439,19 @@ SENDING
     Name <local@domain.tld>; quoted or unusual addresses aren't taken. At
     most 20 recipients, a 200-byte subject and a 256 KB text. Any
     other line before the empty one is refused with its line number.
+
+    'mail reply <name> <n> [<folder>]' makes a draft answering message <n>
+    of 'mail list' and opens it in the editor: To is the message's Reply-To,
+    else its From (for a message you sent, its To); with -a, everyone else
+    it went to is in Cc, without your own address. The subject gets "Re: ",
+    In-Reply-To and References tie it to the thread, and the message's text
+    follows, quoted with "> " after an "On <date>, <name> wrote:" line (cut
+    at about 96 KB, with a note, so the draft still opens in the editor).
+    Addresses a draft can't take are left out, and it says how many and the
+    first one. When
+    the reply is sent, the message is marked answered (A in 'mail list'),
+    and the next sync tells the server. Not in a line with |, ; or &&: it
+    opens the editor.
 
     'mail drafts <name>' lists the drafts: size, first recipient, subject,
     or why one can't be sent yet.

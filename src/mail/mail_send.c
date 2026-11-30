@@ -16,6 +16,7 @@
 
 #include "mail/mail_send.h"
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,13 +33,18 @@
 #include "core/random.h"
 #include "ff.h"
 #include "files/bigjob.h"
+#include "files/files.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "mail/account.h"
 #include "mail/change.h"
 #include "mail/draft.h"
+#include "mail/header.h"
 #include "mail/mail_cmd.h"
+#include "mail/mail_read.h"
+#include "mail/maildir.h"
 #include "mail/mailkey.h"
+#include "mail/mime_view.h"
 #include "mail/imap.h"
 #include "mail/outbox.h"
 #include "mail/reply.h"
@@ -143,6 +149,30 @@ static bool mark_of(const char *draft_path, char *out, size_t cap) {
     return k > 0 && (size_t)k < cap;
 }
 
+// The first free "draft-<k>" (k 1-99) of the account, into name; false after saying so. With
+// `reserve`, the name is taken at once with an empty file (FA_CREATE_NEW): a draft written over
+// several steps (mail reply) can't meet another shell's `mail compose` picking the same name.
+static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
+                           char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
+    static FILINFO fi;
+    char path[OUTBOX_PATH_MAX];
+    for (unsigned k = 1; k < 100; k++) {
+        snprintf(name, MAIL_DRAFT_NAME_MAX + 1, "draft-%u", k);
+        if (!draft_file(account, name, path, sizeof(path)))
+            continue;
+        if (!reserve && f_stat(path, &fi) != FR_OK)
+            return true;
+        FIL f;
+        if (reserve && f_open(&f, path, FA_WRITE | FA_CREATE_NEW) == FR_OK) {
+            f_close(&f);
+            return true;
+        }
+    }
+    name[0] = '\0';
+    fail(sh, cmd, account, "99 drafts already: send or remove some");
+    return false;
+}
+
 // --- mail compose --------------------------------------------------------------------------------
 
 static const char draft_template[] = "To: \nCc: \nBcc: \nSubject: \n\n";
@@ -166,21 +196,10 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
         fail(sh, "mail compose", account, "the path is too long");
         return;
     }
-    if (draft) {
+    if (draft)
         snprintf(name, sizeof(name), "%s", draft);
-    } else {
-        name[0] = '\0';
-        for (unsigned k = 1; k < 100 && !name[0]; k++) {
-            char cand[MAIL_DRAFT_NAME_MAX + 1];
-            snprintf(cand, sizeof(cand), "draft-%u", k);
-            if (draft_file(account, cand, path, sizeof(path)) && f_stat(path, &fi) != FR_OK)
-                snprintf(name, sizeof(name), "%s", cand);
-        }
-        if (!name[0]) {
-            fail(sh, "mail compose", account, "99 drafts already: send or remove some");
-            return;
-        }
-    }
+    else if (!new_draft_name(sh, "mail compose", account, name, false))
+        return;
     if (!draft_file(account, name, path, sizeof(path))) {
         fail(sh, "mail compose", name, "the path is too long");
         return;
@@ -916,4 +935,331 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     shell_printf(sh, "mail send: connecting to %s:%u...\n", j->p->a.smtp,
                  (unsigned)j->p->a.smtp_port);
     shell_run_job(sh, send_step, j);
+}
+
+// --- mail reply ----------------------------------------------------------------------------------
+//
+// mail reply [-a] <account> <n> [<folder>] (email-send.md §8): the stored message's header fields
+// make the draft's head (reply.h) while the mail lock is held; the lock goes to phase 3's render
+// (TEXT_ONLY). Its `done` reserves the draft's name and stages the head; reply_step then quotes
+// the rendered text 4 KB per step, commits the draft, writes its mark and opens the editor. Not
+// in a line: an editor can't run in one.
+
+#define REPLY_HEADER_READ (16u << 10)       // bytes of the message read for its header fields
+#define REPLY_FIELD_MAX   4096
+// The quote's cap: the draft (head + quote + the answer) must open in the editor, which takes
+// EDITOR_MAX_TEXT (128 KB) and needs the file's size plus 64 KB of heap free.
+#define REPLY_QUOTE_MAX   (96u << 10)
+
+#define REPLY_STEP_BYTES 4096              // of the view file quoted per step (as 3b, 3c)
+
+typedef struct {
+    char account[MAIL_NAME_MAX + 1];
+    char head[MAIL_REPLY_HEAD_MAX];
+    size_t head_len;
+    mail_reply_info_t info;
+    mail_reply_mark_t mark;
+    bool header_only, no_text;
+    bool reserved;                          // j->path is our empty placeholder until committed
+    // The draft being written (the quote step's state).
+    char name[MAIL_DRAFT_NAME_MAX + 1];
+    char path[OUTBOX_PATH_MAX], markp[OUTBOX_PATH_MAX + 4];
+    stage_t st;                             // the draft, staged
+    bool st_open;
+    FIL view;                               // the render's text
+    bool view_open;
+    mail_quote_t q;
+    FRESULT fr;                             // the first write error
+    char out[512];
+    size_t out_len;
+    char in[REPLY_STEP_BYTES];
+} reply_job_t;
+
+// The header fields, read once (the main loop: one reply at a time).
+typedef struct {
+    char hdr[REPLY_HEADER_READ];
+    char from[1024], reply_to[1024], to[REPLY_FIELD_MAX], cc[REPLY_FIELD_MAX], subject[1024],
+        date[128], message_id[1024], references[REPLY_FIELD_MAX];
+} reply_fields_t;
+
+// The head from the message's header (read whole, or the first REPLY_HEADER_READ bytes).
+static bool reply_head(shell_t *sh, reply_job_t *j, const char *path, const mail_account_t *a,
+                       bool all) {
+    reply_fields_t *f = heap_zalloc(HEAP_MAIL, sizeof(*f));
+    if (!f) {
+        fail(sh, "mail reply", NULL, "out of memory");
+        return false;
+    }
+    FIL in;
+    UINT got = 0;
+    bool ok = f_open(&in, path, FA_READ) == FR_OK;
+    if (ok) {
+        ok = f_read(&in, f->hdr, sizeof(f->hdr), &got) == FR_OK;
+        f_close(&in);
+    }
+    if (!ok) {
+        heap_release(HEAP_MAIL, f);
+        fail(sh, "mail reply", NULL, "the message can't be read from the card");
+        return false;
+    }
+    mail_reply_src_t src = {.all = all, .self = {a->from, a->user}};
+    static const struct {
+        const char *name;
+        size_t off, cap;
+    } fields[] = {
+        {"From", offsetof(reply_fields_t, from), sizeof(((reply_fields_t *)0)->from)},
+        {"Reply-To", offsetof(reply_fields_t, reply_to), sizeof(((reply_fields_t *)0)->reply_to)},
+        {"To", offsetof(reply_fields_t, to), sizeof(((reply_fields_t *)0)->to)},
+        {"Cc", offsetof(reply_fields_t, cc), sizeof(((reply_fields_t *)0)->cc)},
+        {"Subject", offsetof(reply_fields_t, subject), sizeof(((reply_fields_t *)0)->subject)},
+        {"Date", offsetof(reply_fields_t, date), sizeof(((reply_fields_t *)0)->date)},
+        {"Message-ID", offsetof(reply_fields_t, message_id),
+         sizeof(((reply_fields_t *)0)->message_id)},
+        {"References", offsetof(reply_fields_t, references),
+         sizeof(((reply_fields_t *)0)->references)},
+    };
+    const char **into[] = {&src.from, &src.reply_to, &src.to, &src.cc,
+                           &src.subject, &src.date, &src.message_id, &src.references};
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+        char *out = (char *)f + fields[i].off;
+        if (mail_header_field(f->hdr, got, fields[i].name, out, fields[i].cap))
+            *into[i] = out;
+    }
+    j->head_len = mail_reply_head(&src, j->head, sizeof(j->head), &j->info);
+    heap_release(HEAP_MAIL, f);
+    if (!j->head_len) {
+        fail(sh, "mail reply", NULL, "the draft's head doesn't fit");
+        return false;
+    }
+    if (!j->info.no_id)
+        snprintf(j->mark.message_id, sizeof(j->mark.message_id), "%s", j->info.message_id);
+    return true;
+}
+
+static void reply_flush(reply_job_t *j) {
+    if (j->fr == FR_OK && j->out_len) {
+        UINT w = 0;
+        j->fr = f_write(&j->st.f, j->out, (UINT)j->out_len, &w);
+        if (j->fr == FR_OK && w != j->out_len)
+            j->fr = FR_DENIED;              // card full
+    }
+    j->out_len = 0;
+}
+
+static void reply_write(void *ctx, const char *data, size_t n) {
+    reply_job_t *j = ctx;
+    while (n) {
+        size_t k = sizeof(j->out) - j->out_len < n ? sizeof(j->out) - j->out_len : n;
+        memcpy(j->out + j->out_len, data, k);
+        j->out_len += k;
+        data += k;
+        n -= k;
+        if (j->out_len == sizeof(j->out))
+            reply_flush(j);
+    }
+}
+
+static FRESULT write_mark(const reply_job_t *j) {
+    static stage_t st;
+    char text[MAIL_REPLY_MARK_MAX];
+    size_t n = mail_reply_mark_format(&j->mark, text, sizeof(text));
+    if (!n)
+        return FR_INVALID_PARAMETER;
+    FRESULT fr = stage_open(&st, j->markp);
+    UINT w = 0;
+    if (fr == FR_OK)
+        fr = f_write(&st.f, text, (UINT)n, &w);
+    if (fr == FR_OK && w != n)
+        fr = FR_DENIED;
+    if (fr == FR_OK)
+        return stage_commit(&st);
+    stage_abort(&st);
+    return fr;
+}
+
+static void reply_free(reply_job_t *j) {
+    if (j->view_open)
+        f_close(&j->view);
+    if (j->st_open)
+        stage_abort(&j->st);                // not committed: the draft never appears
+    if (j->reserved)
+        f_unlink(j->path);                  // the placeholder new_draft_name() made
+    heap_release(HEAP_MAIL, j);
+}
+
+// The draft is complete: its mark, what to know about it, then j freed (the editor needs the
+// heap: the draft's size plus 64 KB) and the editor. Returns whether the editor took the shell
+// over (the step must then keep going: mime_view.h's rule).
+static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
+    const char *unmarked = j->info.no_id ? "it has no Message-ID"
+                           : !j->mark.uid ? "its place on the card isn't known"
+                           : write_mark(j) != FR_OK ? "the mark can't be written"
+                                                    : NULL;
+    shell_printf(sh, "draft %s: %s\n", j->name, j->path);
+    if (j->info.left_out) {
+        shell_eprintf(sh, "mail reply: %u address%s left out (not one mail send takes, or past "
+                          "20): ", j->info.left_out, j->info.left_out == 1 ? "" : "es");
+        put_text(sh, j->info.first_left_out);
+        shell_eprintf(sh, "%s\n", j->info.left_out > 1 ? ", ..." : "");
+    }
+    if (!j->info.taken)
+        shell_eprintf(sh, "mail reply: no address to answer to: fill in To\n");
+    if (j->header_only)
+        shell_eprintf(sh, "mail reply: only the message's header is on the card: nothing "
+                          "quoted\n");
+    else if (j->no_text)
+        shell_eprintf(sh, "mail reply: the message has no text part: nothing quoted\n");
+    if (cut)
+        shell_eprintf(sh, "mail reply: the quote was cut to fit the draft\n");
+    if (unmarked)
+        shell_eprintf(sh, "mail reply: the original won't be marked answered (%s)\n", unmarked);
+    shell_printf(sh, "send it with: mail send %s %s\n", j->account, j->name);
+#if SOS_HAVE_EDITOR
+    char path[OUTBOX_PATH_MAX];
+    memcpy(path, j->path, sizeof(path));
+    reply_free(j);
+    shell_job_fn job = sh->job;
+    void *job_arg = sh->job_arg;
+    char cmd[] = "edit";
+    char *argv[] = {cmd, path, NULL};
+    edit_command(sh, 2, argv);
+    return sh->job != job || sh->job_arg != job_arg;
+#else
+    reply_free(j);
+    shell_printf(sh, "(this build has no editor: edit the draft over SFTP)\n");
+    return false;
+#endif
+}
+
+// The quote, REPLY_STEP_BYTES of the view file per step; then the stage committed.
+static bool reply_step(shell_t *sh, void *arg, bool cancel) {
+    reply_job_t *j = arg;
+    if (cancel) {
+        shell_eprintf(sh, "mail reply: stopped: no draft\n");
+        reply_free(j);
+        return false;
+    }
+    UINT got = 0;
+    FRESULT fr = FR_OK;
+    if (j->view_open && j->fr == FR_OK && !j->q.cut) {
+        fr = f_read(&j->view, j->in, sizeof(j->in), &got);
+        if (fr == FR_OK && got) {
+            mail_quote_feed(&j->q, j->in, got);
+            return true;                    // the next piece next step
+        }
+    }
+    bool cut = j->view_open && mail_quote_end(&j->q);
+    if (j->view_open)
+        f_close(&j->view);
+    j->view_open = false;
+    reply_flush(j);
+    if (j->fr == FR_OK && fr != FR_OK)
+        j->fr = fr;
+    if (j->fr == FR_OK)
+        j->fr = stage_commit(&j->st);       // replaces the placeholder
+    else
+        stage_abort(&j->st);
+    j->st_open = false;
+    if (j->fr == FR_OK)
+        j->reserved = false;                // the draft now: not ours to remove
+    if (j->fr != FR_OK) {
+        fail(sh, "mail reply", j->name,
+             j->fr == FR_DENIED ? "the card is full" : files_error(j->fr));
+        reply_free(j);
+        return false;
+    }
+    return reply_finish(sh, j, cut);        // frees j
+}
+
+// The render is done: the draft's head written, then the quote as a stepped job.
+static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *out_path,
+                           void *arg) {
+    reply_job_t *j = arg;
+    char dir[OUTBOX_PATH_MAX];
+    if (status == MIME_VIEW_STOPPED) {
+        shell_eprintf(sh, "mail reply: stopped: no draft\n");
+        reply_free(j);
+        return;
+    }
+    if (status == MIME_VIEW_FAILED) {       // said why already
+        reply_free(j);
+        return;
+    }
+    if (!draft_dir(j->account, dir, sizeof(dir)) || make_dirs(dir) != FR_OK) {
+        fail(sh, "mail reply", NULL, "the drafts directory can't be made");
+        reply_free(j);
+        return;
+    }
+    if (!new_draft_name(sh, "mail reply", j->account, j->name, true)) {
+        reply_free(j);
+        return;
+    }
+    j->reserved = true;
+    if (!draft_file(j->account, j->name, j->path, sizeof(j->path)) ||
+        !mark_of(j->path, j->markp, sizeof(j->markp))) {
+        fail(sh, "mail reply", NULL, "the path is too long");
+        reply_free(j);
+        return;
+    }
+    f_unlink(j->markp);                     // a removed draft's: not this one's
+    j->fr = stage_open(&j->st, j->path);
+    if (j->fr != FR_OK) {
+        fail(sh, "mail reply", j->name, files_error(j->fr));
+        reply_free(j);
+        return;
+    }
+    j->st_open = true;
+    reply_write(j, j->head, j->head_len);
+    j->no_text = status == MIME_VIEW_NO_TEXT;
+    if (status == MIME_VIEW_DONE && f_open(&j->view, out_path, FA_READ) == FR_OK) {
+        j->view_open = true;
+        mail_quote_init(&j->q, REPLY_QUOTE_MAX, reply_write, j);
+    }
+    shell_run_job(sh, reply_step, j);       // mime_view.h: not in a line, not STOPPED
+}
+
+void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
+                    bool all) {
+    if (shell_output_piped(sh) || sh->chain) {
+        fail(sh, "mail reply", NULL, "opens the editor: not in a line with |, ; or &&");
+        return;
+    }
+    if (!mail_name_ok(account)) {
+        fail(sh, "mail reply", account, "not an account name");
+        return;
+    }
+    static mail_account_t a;
+    if (!load_account(sh, "mail reply", account, &a))
+        return;
+    keyprov_wipe(a.sealed, sizeof(a.sealed));   // only the addresses are needed
+    reply_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j));
+    if (!j) {
+        keyprov_wipe(&a, sizeof(a));
+        fail(sh, "mail reply", NULL, "out of memory");
+        return;
+    }
+    snprintf(j->account, sizeof(j->account), "%s", account);
+    if (!mail_lock_take()) {
+        keyprov_wipe(&a, sizeof(a));
+        heap_release(HEAP_MAIL, j);
+        fail(sh, "mail reply", NULL, "busy: a mail command is running in another shell");
+        return;
+    }
+    char path[MAIL_SYNC_PATH_MAX];
+    bool ok = mail_msg_path(sh, "mail reply", account, number, folder, path, sizeof(path),
+                            &j->header_only) &&
+              reply_head(sh, j, path, &a, all);
+    keyprov_wipe(&a, sizeof(a));
+    if (!ok) {
+        mail_lock_release();
+        heap_release(HEAP_MAIL, j);
+        return;
+    }
+    if (!mail_reply_mark_of_path(MAIL_DIR, account, path, &j->mark))
+        j->mark.uid = 0;                    // no mark: the reply is written all the same
+    char out[MIME_VIEW_PATH_MAX];
+    mime_view_path(sh, out);
+    mime_view_render(sh, "mail reply", path, out,
+                     MIME_VIEW_TEXT_ONLY | (j->header_only ? MIME_VIEW_HEADER_ONLY : 0),
+                     reply_rendered, j);    // takes the lock; reply_rendered frees j
 }

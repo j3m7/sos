@@ -3,7 +3,7 @@
 Status: design passed review; the user decided D-4-1 to D-4-4 on 2026-11-30 (§10). Merged: 4a
 (#457, #460) and 4b (#461, #463). 4c part 1 (mail_session_append, the sent=append copy: #465) and
 `mail sent <name> server|append` (#466). 4c part 2: the reply draft, its mark and \Answered
-(reply.c) in review; the `mail reply` command after phase 3b (#467). Part of #374. Builds on [email.md](email.md) (the study: §3.2
+(reply.c, #468); the `mail reply` command in review. Part of #374. Builds on [email.md](email.md) (the study: §3.2
 SMTP, §3.3 MIME writing, §6 security, §8 decisions D1-D5) and
 [email-sync.md](email-sync.md) (accounts, the IMAP session, Maildir on the card). Phase 3
 (MIME decoding, FS Layout, [email-mime.md](email-mime.md) in #454) runs in parallel; §8 says
@@ -306,7 +306,17 @@ Agreed with FS Layout on #454:
   so the draft always parses (`fuzz_mail_reply` checks this). To is Reply-To, else From, and for
   a message the account sent itself, its To. `-a` puts the original's To and Cc in Cc, without
   the account's own addresses. References keeps the first and the latest ids within 998 bytes.
-  The quote is `> ` per line, cut with a note before the draft's 256 KB.
+  The quote is `> ` per line, cut with a note at 96 KB, so the draft (at most ~101 KB before
+  the answer) opens in the editor (128 KB, and the file's size plus 64 KB of heap free).
+- **`mail reply` (the command):** the header fields are read and the head built under the mail
+  lock. The lock then goes to the text-only render. Its `done` reserves the draft's name with an
+  empty file (FA_CREATE_NEW, so another shell's `mail compose` can't pick the same name), then
+  stages the head. A stepped job quotes 4 KB of the view file per step, commits the stage over
+  the placeholder, writes the mark and opens the editor. Ctrl-C or an error removes the stage
+  and the placeholder, so there is no draft. The view file is `mime_view_path()`'s, one of 8
+  slots chosen round-robin by shell: a ninth live shell would share one and could overwrite it
+  during the quote. The shell pool is 6, so that can't happen today; a larger pool needs a
+  per-shell file.
 - **Paths:** `_drafts` and `_out` (§2) follow phase 3's `_saved`.
 
 ## 9. Phases

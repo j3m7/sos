@@ -453,6 +453,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mailseal.c
     src/mail/mutf7.c
     src/mail/outbox.c
+    src/mail/reply.c
     src/mail/reply_mark.c
     src/mail/session.c
     src/mail/mime_b64.c

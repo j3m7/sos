@@ -327,6 +327,82 @@ def set_sent(ch, run, how):
     run.check("the password still opens", "won't open" not in out)
 
 
+reply_drafts = []                                  # drafts reply_steps made (for the cleanup)
+
+
+def reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user):
+    """4c (the user's approval of 2026-11-30): mail reply to the run's self-sent message, then
+    mail send of that reply (a second message, to the test account itself again), \\Answered on
+    the original. Returns the reply's Message-ID (for the cleanup), or None."""
+    print("== reply (to the run's own message, sent to the test account itself)")
+    out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
+    run.check("mail sync INBOX gets the run's message", "INBOX:" in out)
+    lst = cmd(ch, run, f"mail list {ACCOUNT}", timeout=120)
+    n = None
+    for line in lst.splitlines():
+        m = re.match(r"^ +(\d+) ", line)
+        if m and f"sos-test {runid} send" in line and "Re:" not in line:
+            n = m.group(1)
+    run.check("mail list shows the run's message", n is not None)
+    if n is None:
+        return None
+    out = cmd(ch, run, f"mail reply {ACCOUNT} {n} | grep zzz")
+    run.check("mail reply refuses a line", "not in a line" in out)
+    # The editor opens on the draft: Ctrl-Q (nothing changed) back to the prompt.
+    line = f"mail reply {ACCOUNT} {n}"
+    out = clean_run(ch, line, keys="\x11", keys_after=6.0, timeout=90)
+    run.show(f"> {line}\n{out[:400]}")
+    m = re.search(r"draft (draft-\d+): ", out)
+    run.check("mail reply writes a draft", m is not None)
+    if not m:
+        return None
+    name = m.group(1)
+    reply_drafts.append(name)
+    run.check("mail reply says how to send it", f"send it with: mail send {ACCOUNT} {name}" in out)
+    run.check("mail reply: the original will be marked", "won't be marked" not in out)
+    text = cmd(ch, run, f"cat {DRAFTS}/{name}")
+    run.check("draft: To is the account itself (its own message)", f"To: {user}" in text)
+    run.check("draft: Re: subject, decoded", f"Subject: Re: {subject} caf\u00e9" in text)
+    run.check("draft: In-Reply-To is the original", f"In-Reply-To: {msgid}" in text)
+    run.check("draft: References ends with it", re.search(
+        rf"^References: (.* )?{re.escape(msgid)}$", text, re.M) is not None)
+    run.check("draft: the attribution and the quote",
+              " wrote:" in text and f"> A test message of SOS's mail send, run {runid}." in text
+              and "> .a line with a dot" in text)
+    mark = cmd(ch, run, f"cat {DRAFTS}/{name}.re")
+    run.check("the reply mark names the original (INBOX)",
+              f"id {msgid}" in mark and re.search(r"^folder $", mark, re.M) is not None)
+    out = cmd(ch, run, f"mail send {ACCOUNT} {name}", timeout=60, until=r"Send\? Type yes: $")
+    run.check("mail send shows the reply", f"Re: {subject}" in out)
+    out = answer(ch, run, "yes", PROMPT, timeout=180)
+    run.check("mail send: the reply sent", "mail send: sent to 1 recipient" in out)
+    run.check("no answered-mark complaint", "isn't marked so" not in out)
+    out = cmd(ch, run, f'dmesg | grep "mail: {ACCOUNT}"', timeout=30)
+    ids = re.findall(rf"mail: {ACCOUNT} (?:may have )?sent (<[0-9a-f]{{32}}@[^>\s]+>)", out)
+    reply_msgid = ids[-1] if ids and ids[-1] != msgid else None
+    run.check("dmesg: the reply logged with its own Message-ID", reply_msgid is not None)
+    out = cmd(ch, run, f"ls {DRAFTS}")
+    run.check("the draft and its mark are gone", name not in out)
+    lst = cmd(ch, run, f"mail list {ACCOUNT}", timeout=120)
+    flags = None
+    for line in lst.splitlines():
+        m = re.match(rf"^ +{n} (.)(.)(.)  ", line)
+        if m and f"sos-test {runid} send" in line:
+            flags = m.group(3)
+    run.check("mail list shows the original answered (A)", flags == "A")
+    out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
+    run.check("the sync sends the flag", "1 flag change(s) sent" in out)
+    uids = [u for u in host._uids_msgid("INBOX", msgid) if host._is_ours(u, msgid, runid)]
+    run.check("host: the original is \\Answered",
+              bool(uids) and all("\\Answered" in host.flag_list(u) for u in uids))
+    return reply_msgid
+
+
+def clean_run(ch, line, **kw):
+    """ch.run() for a full-screen command: its output without the screen's escapes."""
+    return boardio.clean(ch.run(line, **kw))
+
+
 def send_steps(ch, run, a, cfg):
     """4b on the board (D-4-2, the user's approval of 2026-11-30): ONE message from the test
     account to its own address, its Subject marked with a run id. The host then removes exactly
@@ -340,6 +416,7 @@ def send_steps(ch, run, a, cfg):
     text = (f"To: {user}\nSubject: {subject} caf\u00e9\n\n"
             f"A test message of SOS's mail send, run {runid}.\n.a line with a dot\nend\n")
     msgid = None
+    reply_msgid = None
     host = None
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -405,6 +482,8 @@ def send_steps(ch, run, a, cfg):
         out = cmd(ch, run, f"ls {OUTS}")
         run.check("the .eml is removed after the send" + (" and the copy" if a.append else ""),
                   msgid[1:33] not in out)
+        if a.reply and found:
+            reply_msgid = reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user)
     finally:
         # The card: anything the run left (a draft not sent, a "maybe" mark, the .eml). Only
         # AFTER the checks above: a cleanup that removes what the firmware should have removed
@@ -412,6 +491,12 @@ def send_steps(ch, run, a, cfg):
         try:
             cmd(ch, run, f"rm {DRAFTS}/{draft}")
             cmd(ch, run, f"rm {DRAFTS}/{draft}.maybe")
+            for left in reply_drafts:
+                cmd(ch, run, f"rm {DRAFTS}/{left}")
+                cmd(ch, run, f"rm {DRAFTS}/{left}.re")
+                cmd(ch, run, f"rm {DRAFTS}/{left}.maybe")
+            if reply_msgid:
+                cmd(ch, run, f"rm {OUTS}/{reply_msgid[1:33]}.eml")
             if msgid:
                 cmd(ch, run, f"rm {OUTS}/{msgid[1:33]}.eml")
         except Exception:                           # noqa: BLE001
@@ -422,6 +507,12 @@ def send_steps(ch, run, a, cfg):
                 host.ensure_boxes()
             run.check("host: the run's message removed from INBOX and Sent",
                       host.remove_msgid(msgid, runid))
+        if reply_msgid:
+            run.check("host: the run's reply removed from INBOX and Sent",
+                      host.remove_msgid(reply_msgid, runid))
+        if a.reply and msgid:
+            # The card's copies of the two: the next sync drops what the server no longer has.
+            out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
         if host:
             host.close()
 
@@ -712,13 +803,17 @@ def main():
                     help="with --send: set the account to sent=append first (mail sent), so the "
                          "board also APPENDs the message to Sent; the copy goes with the rest "
                          "(4c, the user's approval of 2026-11-30); set back afterwards")
+    ap.add_argument("--reply", action="store_true",
+                    help="with --send: mail reply to the run's message and send that reply (a "
+                         "second message to the account itself), \\Answered on the original; both "
+                         "removed afterwards by Message-ID (4c)")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
                     help="seconds a full sync may take (default 1500)")
     a = ap.parse_args()
-    if a.append and not a.send:
-        ap.error("--append goes with --send")
+    if (a.append or a.reply) and not a.send:
+        ap.error("--append and --reply go with --send")
 
     env = os.environ.get("MAIL_TEST_ENV", os.path.expanduser("~/.config/sos/mail-test.env"))
     if not os.path.exists(env):
@@ -746,8 +841,12 @@ def main():
         return 2
 
     pw = cfg["MAIL_TEST_APP_PASSWORD"]
-    pieces = {s[i:i + 4] for s in (pw, pw.replace(" ", "")) for i in range(max(0, len(s) - 3))
-              if s[i:i + 4].strip() == s[i:i + 4]}
+    # Pieces a leak check looks for: every 4 characters without a space, and 6 across a space
+    # (4 across one matched plain English in sshd's "client isn't reading" notice: the #470 run).
+    def runs(n):
+        return {t[i:i + n] for t in (pw, pw.replace(" ", "")) for i in range(max(0, len(t) - n + 1))
+                if t[i:i + n].strip() == t[i:i + n] and (n == 6) == (" " in t[i:i + n])}
+    pieces = runs(4) | runs(6)
     run = Run([pw, pw.replace(" ", ""), console_pw], pieces)
 
     ch = None
