@@ -313,7 +313,7 @@ Each is a PR with Reviewer's review and a dev-1 run, as usual.
 ## 10. Decisions for the user
 
 - **D-4-1 SMTP server in the account (§6).** The account format moves to v=2, with `smtp` and
-  `smtp_port` bound into the sealed password, and accounts are added again. *Recommended:* yes.
+  `smtp_port` (and `from`) bound into the sealed password, and accounts are added again. *Recommended:* yes.
   The alternative, deriving `smtp.` from `imap.` with no field, breaks for providers whose
   hosts don't follow that pattern, and an unbound field would let the file redirect the
   password.
