@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Phase 2d (docs/design/email-sync.md §6a): src/mail/change.c's local changes, a cut before each
+// of their card steps, and src/mail/sync.c pushing them, against the fake IMAP server
+// (tests/mail_fake_server.c) on a FatFs card in RAM.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "fsck_disk.h"
+#include "mail_fake_server.h"
+#include "mail/change.h"
+#include "mail/maildir.h"
+#include "mail/sync.h"
+
+#include "test.h"
+
+#define MAILDIR "/var/mail/work"
+#define STATE   "/var/mail/_state/work/INBOX.state"
+#define TARGETS "/var/mail/_state/work/folders"
+
+static fake_imap_t srv;
+static mail_session_t sess;
+static fsck_disk_t *disk;
+static mail_sync_t *y;
+static uint32_t now = 1000;
+static const char *trash;
+static bool in_trash;
+static const char *targets[MAIL_TARGETS_MAX];
+static unsigned ntargets;
+static const mail_change_t change = {.maildir = MAILDIR, .state_file = STATE};
+
+static mail_sync_result_t sync_once(void) {
+    fake_imap_connect(&srv);
+    mail_io_t io = fake_imap_io(&srv);
+    CHECK(mail_session_start(&sess, &io, "me", "pw", 2, now));
+    for (int i = 0; i < 1000 && mail_session_step(&sess, now) != MAIL_S_READY; i++)
+        ;
+    free(y);
+    y = malloc(mail_sync_size(500));
+    mail_sync_opts_t o = {
+        .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE, .cap = 500,
+        .trash = trash, .in_trash = in_trash, .targets = targets, .ntargets = ntargets,
+    };
+    CHECK(mail_sync_start(y, &sess, &o));
+    mail_sync_result_t r = MAIL_SYNC_RUNNING;
+    for (int i = 0; i < 200000 && r == MAIL_SYNC_RUNNING; i++)
+        r = mail_sync_step(y, now);
+    if (r == MAIL_SYNC_FAILED)
+        printf("  sync failed: %s\n", mail_sync_error(y));
+    mail_sync_end(y);
+    return r;
+}
+
+static void fresh(void) {
+    if (disk) {
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+    }
+    disk = fsck_disk_fat32(1);
+    CHECK(fsck_disk_mount(disk));
+    fake_imap_free(&srv);
+    fake_imap_init(&srv);
+    trash = NULL;
+    in_trash = false;
+    ntargets = 0;
+}
+
+static mail_rec_t recs[MAIL_STATE_MAX];
+static mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
+
+static bool load(void) {
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    FIL f;
+    UINT got = 0;
+    if (f_open(&f, STATE, FA_READ) != FR_OK)
+        return false;
+    f_read(&f, buf, sizeof(buf), &got);
+    f_close(&f);
+    return mail_fstate_parse(buf, got, &st) == NULL;
+}
+
+static bool on_card(uint32_t uid, unsigned flags) {
+    char name[MAIL_FILE_NAME_MAX + 1], p[128];
+    FILINFO fi;
+    mail_maildir_name(uid, srv.uidvalidity, flags & 0x1f, name, sizeof(name));
+    snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
+    return f_stat(p, &fi) == FR_OK;
+}
+
+static unsigned files_in_cur(void) {
+    DIR d;
+    FILINFO fi;
+    unsigned n = 0;
+    if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
+        return 0;
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+        n++;
+    f_closedir(&d);
+    return n;
+}
+
+// Every STORED record's file exists.
+static bool records_have_files(void) {
+    if (!load())
+        return true;
+    for (uint32_t i = 0; i < st.n; i++)
+        if ((st.r[i].state & MAIL_REC_STORED) && !on_card(st.r[i].uid, st.r[i].name_flags))
+            return false;
+    return true;
+}
+
+static unsigned server_flags(uint32_t uid) {
+    for (unsigned i = 0; i < srv.n; i++)
+        if (srv.msgs[i].uid == uid)
+            return srv.msgs[i].flags;
+    return 0xffff;                                      // not there
+}
+
+static bool logged(const char *line) {
+    return strstr(srv.log, line) != NULL;
+}
+
+// No plain EXPUNGE ever (§6a): no "aN EXPUNGE" line, only "aN UID EXPUNGE ...".
+static bool no_plain_expunge(void) {
+    for (const char *p = srv.log; (p = strstr(p, " EXPUNGE")) != NULL; p++) {
+        const char *ls = p;
+        while (ls > srv.log && ls[-1] != '\n')
+            ls--;
+        if (p - ls < 4 || strncmp(p - 4, " UID", 4) != 0)
+            return false;
+    }
+    return true;
+}
+
+static void three(void) {
+    fake_imap_add(&srv, 1, 0, "one");
+    fake_imap_add(&srv, 2, 0, "two");
+    fake_imap_add(&srv, 3, IMAP_FLAG_SEEN, "three");
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    srv.log_len = 0;
+    srv.log[0] = '\0';
+}
+
+// --- flags ---------------------------------------------------------------------------------------
+
+TEST(a_flag_change_is_pushed) {
+    fresh();
+    three();
+    CHECK(mail_change_flag(&change, 1, IMAP_FLAG_SEEN, true) == NULL);
+    CHECK(on_card(1, IMAP_FLAG_SEEN) && !on_card(1, 0));            // renamed
+    CHECK(load() && st.r[0].pending == 0x0101 && st.r[0].name_flags == IMAP_FLAG_SEEN);
+    CHECK(mail_change_flag(&change, 3, IMAP_FLAG_SEEN, false) == NULL);  // and one cleared
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(logged(" SELECT \"INBOX\""));
+    CHECK(logged(" UID STORE 1 +FLAGS (\\Seen)"));
+    CHECK(logged(" UID STORE 3 -FLAGS (\\Seen)"));
+    CHECK_EQ(server_flags(1), IMAP_FLAG_SEEN);
+    CHECK_EQ(server_flags(3), 0);
+    CHECK_EQ(mail_sync_stats(y)->pushed_flags, 2);
+    CHECK(load() && st.r[0].pending == 0 && st.r[2].pending == 0);
+    CHECK(records_have_files());
+    srv.log_len = 0;
+    srv.log[0] = '\0';
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);                          // nothing pending
+    CHECK(logged(" EXAMINE \"INBOX\"") && !logged("STORE"));
+    CHECK(no_plain_expunge());
+}
+
+static unsigned cut_at;
+static bool cut_hook(void *arg, unsigned step) {
+    (void)arg;
+    return step < cut_at;
+}
+
+TEST(a_flag_change_cut_at_every_step) {
+    for (cut_at = 1; cut_at <= 4; cut_at++) {
+        fresh();
+        three();
+        mail_change_t c = change;
+        c.hook = cut_hook;
+        const char *why = mail_change_flag(&c, 2, IMAP_FLAG_FLAGGED, true);
+        CHECK(cut_at == 4 ? why == NULL : !strcmp(why, "cut"));
+        CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+        // Cut before step 1: nothing happened. After 1 (or later): the change is pushed.
+        CHECK_EQ(server_flags(2), cut_at == 1 ? 0u : (unsigned)IMAP_FLAG_FLAGGED);
+        CHECK(records_have_files());
+        CHECK_EQ(files_in_cur(), 3);
+        CHECK(load() && st.r[1].pending == 0);
+        if (cut_at == 3)
+            CHECK_EQ(mail_sync_stats(y)->adopted, 1);               // the renamed file adopted
+    }
+    cut_at = 0;
+}
+
+static unsigned refuse_store(void *arg, const char *cmd) {
+    (void)arg;
+    return !strcmp(cmd, "UID STORE") ? FAKE_REFUSE : 0;
+}
+
+TEST(a_refused_store_keeps_the_change) {
+    fresh();
+    three();
+    CHECK(mail_change_flag(&change, 1, IMAP_FLAG_FLAGGED, true) == NULL);
+    srv.choose = refuse_store;
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    srv.choose = NULL;
+    CHECK_EQ(server_flags(1), 0);
+    CHECK_EQ(mail_sync_stats(y)->left_pending, 1);
+    CHECK(load() && st.r[0].pending == 0x0404);                     // still waiting
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK_EQ(server_flags(1), IMAP_FLAG_FLAGGED);
+    CHECK(load() && st.r[0].pending == 0);
+}
+
+// --- deletes -------------------------------------------------------------------------------------
+
+TEST(a_delete_goes_to_trash) {
+    fresh();
+    fake_box_t *t = fake_imap_add_box(&srv, "Trash", true);
+    three();
+    CHECK(mail_change_delete(&change, 2) == NULL);
+    CHECK(!on_card(2, 0) && records_have_files());
+    trash = "Trash";
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(logged(" UID MOVE 2 \"Trash\""));
+    CHECK_EQ(server_flags(2), 0xffff);                              // gone from INBOX
+    CHECK_EQ(t->n, 1);                                              // arrived in Trash
+    CHECK_EQ(mail_sync_stats(y)->pushed_deletes, 1);
+    CHECK(load() && st.n == 2 && !mail_fstate_find(&st, 2));
+    CHECK_EQ(files_in_cur(), 2);
+    CHECK(no_plain_expunge());
+}
+
+TEST(a_delete_cut_after_its_save) {
+    fresh();
+    fake_imap_add_box(&srv, "Trash", true);
+    three();
+    mail_change_t c = change;
+    cut_at = 2;                                                     // saved, not yet unlinked
+    c.hook = cut_hook;
+    CHECK(!strcmp(mail_change_delete(&c, 1), "cut"));
+    cut_at = 0;
+    CHECK(on_card(1, 0) && records_have_files());                   // DELETE isn't STORED
+    trash = "Trash";
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(!on_card(1, 0));                                          // reconcile deleted it
+    CHECK_EQ(server_flags(1), 0xffff);
+    CHECK_EQ(files_in_cur(), 2);
+}
+
+TEST(deletes_without_move) {
+    fresh();
+    fake_box_t *t = fake_imap_add_box(&srv, "Trash", true);
+    srv.caps = FAKE_CAP_UIDPLUS | FAKE_CAP_SPECIALUSE;
+    three();
+    CHECK(mail_change_delete(&change, 1) == NULL);
+    trash = "Trash";
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(logged(" UID COPY 1 \"Trash\""));
+    CHECK(logged(" UID STORE 1 +FLAGS (\\Deleted)"));
+    CHECK(logged(" UID EXPUNGE 1"));
+    CHECK_EQ(server_flags(1), 0xffff);
+    CHECK_EQ(t->n, 1);
+    CHECK(no_plain_expunge());
+
+    fresh();                                                        // and without UIDPLUS
+    fake_imap_add_box(&srv, "Trash", true);
+    srv.caps = FAKE_CAP_NONE;
+    three();
+    CHECK(mail_change_delete(&change, 1) == NULL);
+    trash = "Trash";
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(logged(" UID COPY 1 \"Trash\"") && logged(" UID STORE 1 +FLAGS (\\Deleted)"));
+    CHECK(!logged("EXPUNGE"));                                      // not even UID EXPUNGE
+    CHECK(server_flags(1) & IMAP_FLAG_DELETED);                     // left flagged
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(!on_card(1, 0) && !on_card(1, IMAP_FLAG_DELETED));        // not downloaded again
+    CHECK(no_plain_expunge());
+}
+
+TEST(a_delete_in_trash_is_permanent) {
+    fresh();
+    three();
+    in_trash = true;                                                // this folder is Trash
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(load() && st.trash);                                      // mail delete will ask
+    CHECK(mail_change_delete(&change, 3) == NULL);
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(logged(" UID STORE 3 +FLAGS (\\Deleted)") && logged(" UID EXPUNGE 3"));
+    CHECK(!logged("MOVE") && !logged("COPY"));
+    CHECK_EQ(server_flags(3), 0xffff);
+    CHECK_EQ(mail_sync_stats(y)->permanent, 1);
+    CHECK(no_plain_expunge());
+}
+
+TEST(no_trash_leaves_deletes_pending) {
+    fresh();
+    three();
+    CHECK(mail_change_delete(&change, 1) == NULL);
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->left_pending, 1);
+    CHECK_EQ(server_flags(1), 0);
+    CHECK(load() && mail_fstate_find(&st, 1) && (mail_fstate_find(&st, 1)->state & MAIL_REC_DELETE));
+    CHECK_EQ(files_in_cur(), 2);                                    // not downloaded again
+}
+
+// --- moves ---------------------------------------------------------------------------------------
+
+TEST(a_move_with_an_awkward_name) {
+    fresh();
+    static const char odd[] = "Odd \"q\" \\b";
+    fake_box_t *box = fake_imap_add_box(&srv, odd, false);
+    three();
+    int index = -1;
+    CHECK(mail_targets_add(TARGETS, odd, &index, NULL, NULL) == NULL && index == 0);
+    CHECK(mail_targets_add(TARGETS, odd, &index, NULL, NULL) == NULL && index == 0);  // again
+    CHECK(mail_targets_add(TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 1);
+    CHECK(mail_targets_add(TARGETS, "bad\r\nname", &index, NULL, NULL) != NULL);
+    CHECK(mail_change_move(&change, 2, 0) == NULL);
+    targets[0] = odd;
+    targets[1] = NULL;                                              // not in this LIST
+    ntargets = 2;
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(logged(" UID MOVE 2 \"Odd \\\"q\\\" \\\\b\""));          // quoted, escaped
+    CHECK_EQ(box->n, 1);
+    CHECK_EQ(mail_sync_stats(y)->pushed_moves, 1);
+    CHECK(mail_change_move(&change, 1, 1) == NULL);                 // to a target not in LIST
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->left_pending, 1);
+    CHECK_EQ(server_flags(1), 0);
+    CHECK(no_plain_expunge());
+}
+
+// --- big sets, resets ----------------------------------------------------------------------------
+
+TEST(long_uid_sets_are_cut) {
+    fresh();
+    for (uint32_t i = 0; i < 120; i++)
+        fake_imap_add(&srv, 1000000000u + i, 0, "m");
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    srv.log_len = 0;
+    srv.log[0] = '\0';
+    for (uint32_t i = 0; i < 120; i++)
+        CHECK(mail_change_flag(&change, 1000000000u + i, IMAP_FLAG_SEEN, true) == NULL);
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    unsigned stores = 0;
+    for (const char *p = srv.log; (p = strstr(p, "UID STORE ")) != NULL; p++) {
+        const char *set = p + 10, *sp = strchr(set, ' ');
+        CHECK(sp && sp - set <= 1000);
+        stores++;
+    }
+    CHECK(stores >= 2);                                             // 120 x 11 > 1000
+    CHECK_EQ(mail_sync_stats(y)->pushed_flags, 120);
+    for (uint32_t i = 0; i < 120; i++)
+        CHECK(server_flags(1000000000u + i) & IMAP_FLAG_SEEN);
+}
+
+TEST(a_reset_drops_pending_changes) {
+    fresh();
+    three();
+    CHECK(mail_change_flag(&change, 1, IMAP_FLAG_FLAGGED, true) == NULL);
+    CHECK(mail_change_delete(&change, 2) == NULL);
+    srv.uidvalidity = 2000;
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->reset);
+    CHECK_EQ(mail_sync_stats(y)->dropped_pending, 2);
+    CHECK(!logged("STORE") && !logged("MOVE"));
+    CHECK(records_have_files());
+}
+
+TEST(a_message_gone_on_the_server_drops_its_change) {
+    fresh();
+    three();
+    CHECK(mail_change_flag(&change, 1, IMAP_FLAG_FLAGGED, true) == NULL);
+    fake_imap_drop(&srv, 1);
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    // A STORE to a UID that's gone is answered OK (RFC 3501): pushed, then pruned with it.
+    CHECK_EQ(mail_sync_stats(y)->dropped_pending + mail_sync_stats(y)->pushed_flags, 1);
+    CHECK(load() && !mail_fstate_find(&st, 1));
+}
+
+int main(void) {
+    fake_imap_init(&srv);
+    RUN(a_flag_change_is_pushed);
+    RUN(a_flag_change_cut_at_every_step);
+    RUN(a_refused_store_keeps_the_change);
+    RUN(a_delete_goes_to_trash);
+    RUN(a_delete_cut_after_its_save);
+    RUN(deletes_without_move);
+    RUN(a_delete_in_trash_is_permanent);
+    RUN(no_trash_leaves_deletes_pending);
+    RUN(a_move_with_an_awkward_name);
+    RUN(long_uid_sets_are_cut);
+    RUN(a_reset_drops_pending_changes);
+    RUN(a_message_gone_on_the_server_drops_its_change);
+    fake_imap_free(&srv);
+    free(y);
+    printf("%d checks, %d failed\n", test_checks, test_failures);
+    return test_failures ? 1 : 0;
+}

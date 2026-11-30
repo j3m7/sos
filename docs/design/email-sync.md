@@ -206,7 +206,9 @@ it, and the order that keeps a cut harmless. The reconcile pass of #436 is the c
 for local renames: a file renamed to other flags while its record still names the old flags is
 adopted (its flags taken into the record).
 
-**Commands** (any shell; no network; refused while a `mail sync` or other mail session runs, the
+**As built** (src/mail/change.c, host-buildable with a step hook, so `test_mail_change` and
+`fuzz_mail_sync` cut before every card step; `mail move` alone logs in, to check its target
+against LIST). **Commands** (any shell; no network except `mail move`; refused while a `mail sync` or other mail session runs, the
 board's one mail lock, so a sync never reads a state another command is changing):
 
 - `mail read <account> <n> [folder]`: as in 2c, and marks the message `\Seen` if it wasn't (one
@@ -247,8 +249,9 @@ UTF-7), in order of first use, at most 255. A move appends its target if new (a 
 before the record is saved. The directory is writable from any shell, so the file is parsed
 strictly: each line at most `IMAP_TOKEN_MAX` bytes, no CR, NUL or control byte in it, at most 255
 lines, and a file that breaks any of that means no move is pushed this sync (reported), never a
-guess. Lines are never removed while a record points at them; a sync that leaves no move pending
-rewrites the file empty.
+guess. Lines are never removed (a record may point at any of them); with 255 different targets
+waiting, `mail move` asks for a sync first. Compacting the file once nothing points at a line
+is left for later: it needs every folder's state.
 
 **Folder names on the wire.** Neither the target the owner types nor a line of the folders file
 reaches the server as typed: `mail move` accepts a target only as an exact match of a name in

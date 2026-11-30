@@ -9,6 +9,9 @@ SYNOPSIS
     mail sync <name> [<folder>]
     mail list <name> [<folder>]
     mail read <name> <n> [<folder>]
+    mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>]
+    mail delete <name> <n> [<folder>]
+    mail move <name> <n> <to-folder> [<folder>]
     mail remove <name>                    (console only)
 
 DESCRIPTION
@@ -76,6 +79,18 @@ DESCRIPTION
     shown as sent; encoded words (=?UTF-8?...?=) are decoded in a later
     phase. 'mail read <name> <n> [<folder>]' shows message n of that list in
     the pager, header and body as stored.
+
+    Changes made here are sent at the next sync. 'mail read' marks the
+    message read (not one kept as its header only). 'mail flag' marks it
+    seen or unseen, flagged or unflagged. 'mail delete' takes it off the
+    list and the card; the next sync moves it to the account's Trash (the
+    folder the server marks as Trash, or one named Trash). In the Trash
+    folder itself a delete is permanent: it asks first, and the server
+    deletes exactly that message. 'mail move' takes it off the list here,
+    and the next sync moves it to <to-folder> on the server; it logs in
+    to check that the folder exists. The sync's line says how many changes
+    it sent; a change the server refuses waits for the next sync, and one
+    for a message gone from the server is dropped (the server wins).
 
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.

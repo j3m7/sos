@@ -539,6 +539,10 @@ static void send_op(mail_sync_t *y, uint32_t now_ms) {
         switch (y->steps[y->step]) {
         case OP_STORE_FLAG: {
             unsigned bit = y->job / 2;
+            if (bit >= sizeof(flag_names) / sizeof(flag_names[0])) {
+                fail(y, "internal: not a flag job", NULL);
+                return;
+            }
             char flags[24];
             snprintf(flags, sizeof(flags), "(%s)", flag_names[bit]);
             imap_cmd_raw(c, "STORE");

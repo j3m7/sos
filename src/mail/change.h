@@ -30,8 +30,19 @@ typedef struct {
     void *hook_arg;
 } mail_change_t;
 
-// Each returns NULL, or why not ("cut" when the hook stopped it). `uid` names the message: a
-// STORED record of the folder.
+// Each returns NULL, or why not. Expected refusals (anything else is a card error):
+//   "cut"                                  the hook stopped it before a step
+//   "no such message here"                 uid isn't a STORED record (gone, deleted or moved)
+//   "the folder hasn't been synced"        no state file
+//   "the folder's state isn't valid; sync it again"
+//   "not a flag that can be changed"       flag isn't one IMAP_FLAG_* bit 0-4
+//   "no such move target"                  target >= MAIL_TARGETS_MAX
+// and for mail_targets_add(): "not a folder name that can be a target" (empty, too long, a
+// control byte), "the move targets file isn't valid", "too many different move targets wait;
+// sync first", "the move targets file is full; sync first". A flag already so is NULL (nothing
+// to do); so is a rename that fails after the change was saved (the change stands).
+// They touch only c->maildir's cur/, c->state_file and the targets file, and files/stage.h's
+// staging directory for those (/var/tmp for /var/mail). `uid` names the message.
 const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag, bool on);
 const char *mail_change_delete(const mail_change_t *c, uint32_t uid);
 const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target);
