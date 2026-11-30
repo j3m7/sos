@@ -351,6 +351,42 @@ TEST(a_failed_write_stops_until_the_next_mount) {
     CHECK(st.error == NULL);
 }
 
+// #191: a write fails because the card was taken out, and the card is dropped (not mounted):
+// the quiet retry goes on while stopped, and its mount resumes the files with what waited.
+// (Found on dev-1: stopped used to wait for someone else's mount, which never came.)
+TEST(a_dropped_card_is_retried_while_stopped) {
+    reset();
+    fail_writes = true;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "card pulled");
+    logfile_poll();
+    logfile_status_t st;
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_STOPPED);
+    card = false;                       // sdcard.c dropped the dead mount
+    fail_writes = false;
+    int before = retries;
+    now += LOGFILE_RETRY_MS * 1000ull;
+    logfile_poll();
+    CHECK_EQ(retries, before + 1);      // tried, though stopped
+    card_inserted = true;               // put back: the next try mounts it
+    now += LOGFILE_RETRY_MS * 1000ull;
+    logfile_poll();
+    settle();
+    CHECK(strstr(file("/sys/log/auth.log"), "card pulled"));
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_WRITING);
+    card_inserted = false;
+    // While stopped with the card still mounted, nothing is tried (a new mount is the cue).
+    reset();
+    fail_writes = true;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "still mounted");
+    logfile_poll();
+    before = retries;
+    now += 10 * LOGFILE_RETRY_MS * 1000ull;
+    logfile_poll();
+    CHECK_EQ(retries, before);
+}
+
 // #194: a write that failed for want of memory is tried again after LOGFILE_RETRY_TEMP_MS, with
 // no mount; the pause and the recovery are each logged once.
 TEST(a_temporary_failure_is_tried_again_without_a_mount) {
@@ -732,6 +768,7 @@ TEST_MAIN(
     RUN(no_card_messages_wait_in_the_history);
     RUN(messages_dropped_before_writing_are_counted_in_every_file);
     RUN(a_failed_write_stops_until_the_next_mount);
+    RUN(a_dropped_card_is_retried_while_stopped);
     RUN(a_temporary_failure_is_tried_again_without_a_mount);
     RUN(a_card_error_while_retrying_stops_until_a_mount);
     RUN(rotate_by_hand_during_a_temporary_pause_tries_now);

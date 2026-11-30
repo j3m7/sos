@@ -69,9 +69,10 @@ if [[ -z $work ]]; then
 fi
 mkdir -p "$work"
 
-${HOSTCC:-cc} -std=c11 -O1 -Wall -Wextra -I"$root/src" -I"$root/tools/host" \
+${HOSTCC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -Wall -Wextra -I"$root/src" \
+    -I"$root/tools/host" \
     -o "$work/sos-mkconfig" "$root/tools/host/mkconfig.c" "$root/src/core/config.c" \
-    "$root/src/core/config_tlv.c" \
+    "$root/src/core/config_tlv.c" "$root/src/core/pins.c" \
     "$root/src/time/timeconv.c" "$root/src/core/sensors.c" "$root/src/time/tzbundle.c" \
     "$root/src/time/tzrule.c"
 "$work/sos-mkconfig" "$conf" "$work/config.bin" "$root/tz/zones.bundle"

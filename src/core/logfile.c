@@ -256,11 +256,15 @@ void logfile_poll(void) {
     if (!hooks)
         return;
     if (state == LOGFILE_STOPPED) {
-        if (!may_resume())
-            return;
-        error = error_path = NULL;          // mounted again since, or a temporary wait over
-        if (hooks->card_generation() != stopped_generation)
-            stopped_temporary = resumed_said = false;   // a fresh mount: say nothing more
+        if (may_resume()) {
+            error = error_path = NULL;      // mounted again since, or a temporary wait over
+            if (hooks->card_generation() != stopped_generation)
+                stopped_temporary = resumed_said = false;   // a fresh mount: say nothing more
+        } else if (hooks->card_ready()) {
+            return;                         // the card is still mounted: wait for a new mount
+        }
+        // Stopped with no card mounted (a card that stopped answering is dropped, #191): the
+        // quiet retry below goes on, and its mount (a new generation) resumes the files.
     }
     if (!hooks->card_ready()) {
         uint64_t now = hooks->now_us();

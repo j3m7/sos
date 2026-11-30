@@ -79,7 +79,7 @@ size_t config_tlv_worst_case(void);
      (4 + 3) + (4 + CONFIG_OWNER_SECRET_LEN) + (4 + 4) + (4 + CONFIG_CONSOLE_SALT_LEN) +        \
      (4 + CONFIG_CONSOLE_VERIFIER_LEN) + (4 + CONFIG_CONSOLE_PW_MAX) + (4 + 1) + (4 + 2) +      \
      CONFIG_WIFI_EXTRA * (4 + 1 + CONFIG_SSID_MAX + CONFIG_PASSWORD_MAX) + (4 + 2) + (4 + 2) +  \
-     (4 + CONFIG_TZ_NAME_MAX) + (4 + CONFIG_TZ_RULE_MAX) + CONFIG_CARRY_MAX)
+     (4 + CONFIG_TZ_NAME_MAX) + (4 + CONFIG_TZ_RULE_MAX) + (4 + 1) + CONFIG_CARRY_MAX)
 
 // CRC-32 (IEEE 802.3, as zlib) continued over len more bytes.
 uint32_t config_crc_update(uint32_t crc, const void *data, size_t len);

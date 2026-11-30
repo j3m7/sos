@@ -289,6 +289,7 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 21 | | `log_rotate_minute` | u16 |
 | 22 | | `tz_name` | string, ..39 |
 | 23 | | `tz_rule` | string, ..63 |
+| 24 | | `sd_card_detect` | u8, 0..30: the card-detect GPIO plus one, 0 = not wired (#191; added without a schema bump: older readers carry it) |
 
 Strings are stored without a terminator and must not contain NUL. Reading:
 

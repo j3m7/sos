@@ -40,6 +40,7 @@
 #define CONFIG_RTC_OFFSET_MAX 63
 #define CONFIG_TEMP_OFFSET_MAX 150          // tenths of a degree: the chip temperature's
                                             // calibration is at most 15.0 degrees either way
+#define CONFIG_SD_CARD_DETECT_MAX 30        // sd_card_detect: GPIO29 plus one
 #define CONFIG_OWNER_SECRET_LEN 32
 #define CONFIG_CONSOLE_PW_MIN 8
 #define CONFIG_CONSOLE_PW_MAX 64
@@ -134,6 +135,11 @@ typedef struct {
     // Only shown times use it; everything stored stays UTC. A rule that doesn't parse shows UTC.
     char tz_name[CONFIG_TZ_NAME_MAX + 1];
     char tz_rule[CONFIG_TZ_RULE_MAX + 1];
+    // The SD socket's card-detect switch (#191, files/sdcard.h): the GPIO it reaches plus one
+    // (16 = GPIO15, the PiCowbell's pin with SJ1 closed), 0 = not wired. Plus one because a field
+    // at 0 isn't stored: GPIO0 would read as "not wired". The firmware can't tell an open SJ1 from
+    // a socket with no card, so it's set per board (provisioning, or `sd detect` on the console).
+    uint8_t sd_card_detect;
     // Everything above is the configuration. What follows isn't a setting: it is what a
     // record from newer firmware held that this firmware doesn't know (fields with tags it has
     // no entry for), carried through load and save unchanged so that newer firmware finds them
@@ -263,6 +269,11 @@ bool config_newer_present(const config_store_t *store, config_slot_info_t *out);
 // (A record that is only plain, or has no owner secret, is still saved at boot by
 // settings_init(): those saves are needed, in place or not.)
 bool config_needs_upgrade(const config_store_t *store);
+
+// Is sd_card_detect's stored value usable: 0 (not wired), or a GPIO plus one that exists and
+// that isn't one of SOS's fixed pins (core/pins.h: pins_reserved())? Out of it: invalid at save,
+// repaired to 0 at load.
+bool config_sd_card_detect_ok(unsigned stored);
 
 // Defaults: hostname "sos", no Wi-Fi, no keys.
 void config_defaults(sos_config_t *cfg);

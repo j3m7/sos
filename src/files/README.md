@@ -13,7 +13,18 @@ still refers to.
 - **Mounting:** `sdcard_mount()` mounts the card the first time something needs it: a file
   command, SFTP, or the TLS root certificates. Tab completion never mounts it
   (`sdcard_mounted()`): it lists directories only once the card is mounted.
-- **No card detect:** a swapped card isn't noticed, so run `sd unmount` before removing it.
+- **A card that stops answering** (#191): the block hooks flag the driver's "not there" errors
+  (`note_failure()`: no response, no device, not initialized; not CRC or write errors), and
+  `settle_lost()` drops the dead mount outside any FatFs call (`drop_card()`: what
+  `sd unmount` does without its flag), from `sdcard_poll()` in the main loop and before any
+  mount. The quiet retry or the next file command then mounts the card afresh.
+- **Card detect** (#191, `sd_card_detect` in the configuration, `sd detect`): the socket's
+  switch, active low with the internal pull-up (not a pull-down: RP2350-E9 can hold a floating
+  pad high against one). `sdcard_poll()` reads it each pass and debounces it (50 ms): taken out
+  drops the mount, put in mounts the card (unless `sd unmount` was the last word). With detect,
+  the minute retry doesn't try when the switch says there's no card. The library's own detect
+  support isn't used: it logs an error at every status check while the socket is empty. The pin
+  is claimed in core/pins.h (`pins_claim(gpio, "SD card detect")`), so `pin` shows the owner.
 - **`card_open()`:** the part of a mount before `f_mount`: `disk_initialize(0)` (which
   detects the card's kind on a real initialization), then the retries for a card locked for
   lack of a key or of memory and the detection of a forgotten kind, and the refusal of a
