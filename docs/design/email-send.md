@@ -78,7 +78,9 @@ Hi Ana,
   for them, and refusing them leaves one way to read each field.
 
 The draft parser is pure C, host-tested and fuzzed (`fuzz_mail_draft`). It hands the builder
-parsed addresses and text, never raw header lines.
+parsed addresses and text, never raw header lines. It reads the draft in 512-byte pieces and
+stops at the cap: a header block over 4 KB or a body over 256 KB is refused as soon as the
+parser reaches that point. A huge draft file is never read to its end.
 
 ## 4. The message `send` builds
 
@@ -127,8 +129,10 @@ connects to the account's SMTP server with implicit TLS (port 465; D1 keeps STAR
   - Multi-line replies (`250-...`) have at most 32 lines.
   - The 3-digit code must be the same on every line.
   - Text is kept filtered, for messages.
-- **EHLO name:** a constant `[127.0.0.1]` address literal. It is accepted by submission servers
-  and doesn't put the board's LAN address or name into the `Received:` header of every message.
+- **EHLO name:** a constant `[127.0.0.1]` address literal. That keeps the board's LAN address
+  and name out of the `Received:` header of every message. Some servers refuse a loopback
+  literal with `501`. Then the engine sends `EHLO` once more with the domain of `from=`, which
+  reveals nothing new because the From header already has it. Any other refusal ends the send.
 - **AUTH:** `PLAIN` when EHLO offers it, otherwise `LOGIN`, otherwise the send fails ("the server
   offers no password login").
   - The password is opened from the sealed secret only after the certificate and host-name check
@@ -156,9 +160,8 @@ What the person is told depends only on where the engine was:
 | The final `.` written, then no reply (connection lost, timeout) | **may have been sent: check Sent before sending again** | kept, and `mail drafts` marks it `may have been sent` |
 
 Ctrl-C works up to the final dot: the engine closes the connection without the dot, and the
-server drops the message. Once the dot is written, Ctrl-C only stops waiting, and the result is
-"may have been sent". Writing the dot and reading the reply are one step that Ctrl-C can't
-split.
+server drops the message. Once the dot is written, the server's reply can take minutes. Ctrl-C
+then stops the wait, and the result is "may have been sent".
 
 ### 5.3 The copy in Sent
 
@@ -205,9 +208,13 @@ smtp_port=465           1-65535
 sent=server             server | append (§5.3)
 ```
 
-- **`smtp` and `smtp_port` go into the sealed password's associated data**, like `host` and
-  `port`. Without that, whoever changes the file could send the app password to a server of
-  their choice. `sent` isn't bound: changing it can't send the password anywhere.
+- **`smtp`, `smtp_port` and `from` go into the sealed password's associated data**, like `host`
+  and `port`. Without the server fields, whoever changes the file could send the app password to
+  a server of their choice. `from` sets `MAIL FROM` and the From header. Unbound, an edit to the
+  file could send mail under another identity through the account, on servers that don't
+  rewrite From. v=2 changes the associated data anyway, so binding it costs nothing now.
+  Changing `from` means adding the account again. `sent` isn't bound: changing it sends
+  nothing anywhere.
 - **`mail add`** asks for the SMTP server after the IMAP one. When the IMAP host starts with
   `imap.`, the default is the same host with `smtp.` and port 465, accepted with Enter. `sent`
   defaults to `server` for `imap.gmail.com` and to `append` otherwise.
@@ -231,8 +238,11 @@ sent=server             server | append (§5.3)
     and the `RCPT` count equal to the address count.
 - **Only what this command built goes out.** Anything that can write `/var/mail` can write
   `_out` too: SFTP, any SSH shell, and Lua scripts, whose file access isn't refused there (#415).
-  So `send` keeps the SHA-256 of the `.eml` in RAM as it builds it. It hashes the file again
-  while streaming it into `DATA`, and writes the final `.` only if the two match. Otherwise it
+  So the send is bound to the confirmed bytes, not to the file. The builder hashes the `.eml`
+  with SHA-256 as it writes it (the SHA-256 block from #265), and the confirmation is bound to
+  that hash. The SMTP engine hashes the bytes again as it streams them into `DATA`, and writes
+  the final `.` only if the hash matches. `MAIL FROM` and the `RCPT TO` list come from the
+  parsed draft kept in RAM since the confirmation. They are never read from the card again. Otherwise it
   closes the connection without the dot: **not sent**, "the message changed on the card after it
   was built", and that is logged. The `APPEND` (§5.3) is hashed the same way. A mismatch there
   can't be taken back once the literal has gone out, but the message is already sent and the
@@ -244,9 +254,10 @@ sent=server             server | append (§5.3)
     the size, and the SMTP server;
   - the first lines of the body;
   - then `Send? Type yes:`.
-  Anything else cancels. It is asked in every shell, and the question is bound to the `.eml`
-  just built, the way `mail delete`'s is bound to UID and UIDVALIDITY. The draft can't change
-  between the question and the send.
+  Anything else cancels. It is asked in every shell. The answer is bound to the hash of the
+  `.eml` just built and to the envelope in RAM, the way `mail delete`'s is bound to UID and
+  UIDVALIDITY. A change to the draft or the `.eml` after the question can't go out under that
+  `yes`.
 - **TLS:** implicit TLS only, the certificate and host checked before AUTH, no fallback.
 - **The password:** it is opened only for the AUTH step and wiped from the SASL buffer once
   sent. It is never logged and never in the `.eml`.
