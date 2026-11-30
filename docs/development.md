@@ -903,19 +903,57 @@ twice during every `flash`, so forwarding a single device once is not enough:
   (`--spice-usbredir-auto-redirect-filter='-1,0x2e8a,-1,-1,1|-1,-1,-1,-1,0'`), but in practice
   only while the viewer window has focus, so reboots of the Pico are missed otherwise.
 
-Inside the VM, the user needs access to the USB device and the serial port. The picotool udev
-rules (`picotool/udev/60-picotool.rules`) grant it to group `plugdev`, which some distributions
-(Arch, for example) don't create; the serial port belongs to `uucp` (Arch) or `dialout`
-(Debian/Ubuntu):
+Inside the VM, the user needs access to the USB device and the serial port. Arch's `picotool`
+package installs `60-picotool.rules`, which grants the USB device through the `uaccess` tag: that
+works only for a login with a seat (a graphical session on the VM's console). A login over SSH or
+on a text console has no seat, and `picotool` is then refused (`unable to connect. Maybe try
+'sudo'`). Give the device to a group instead; the serial port already belongs to `uucp` (Arch) or
+`dialout` (Debian/Ubuntu), so use that group for both:
 
 ```sh
-sudo groupadd -r plugdev        # if it doesn't exist
-sudo usermod -aG plugdev,uucp $USER
+sudo tee /etc/udev/rules.d/61-pico-usb-group.rules <<'EOF'
+# Pico USB devices (app 0009, BOOTSEL 000f, Debug Probe 000c) for logins without a seat
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", MODE="0660", GROUP="uucp"
+EOF
+sudo udevadm control --reload
+sudo usermod -aG uucp $USER
 ```
+
+(Debian/Ubuntu guests: `dialout` in both places; the distribution's picotool rules may name
+`plugdev` instead, then `sudo groupadd -r plugdev` and add yourself to it as well.)
 
 Group changes apply to new login sessions only. Editors that keep a remote server running
 (VS Code Remote-SSH) and tools started from them keep the old groups until that server
 restarts; rebooting the VM is the simplest way.
+
+**After a reboot of the VM** the Pico is gone: libvirt attaches it live, not in the domain's
+saved configuration, and the host rule only acts on plug and unplug. Replug it, or on the host:
+
+```sh
+sudo udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=2e8a
+```
+
+**The board's name from inside the VM:** the board registers its hostname over DHCP, and the
+LAN's router resolves it (`sos` on the development machine). From a VM on libvirt's default NAT
+network that lookup fails twice over, both by default policy for a name without a dot: libvirt's
+dnsmasq gives no answer for a plain name, and systemd-resolved in the guest never sends one as a
+DNS query (`ResolveUnicastSingleLabel=no`). Let the guest ask the router directly and allow plain
+names:
+
+```sh
+sudo mkdir -p /etc/systemd/resolved.conf.d
+sudo tee /etc/systemd/resolved.conf.d/lan.conf <<'EOF'
+[Resolve]
+DNS=192.168.1.1                   # the LAN's router (the board's `net` shows it as gw)
+ResolveUnicastSingleLabel=yes
+EOF
+sudo systemctl restart systemd-resolved
+resolvectl query sos              # the board's address
+```
+
+Global servers are queried in parallel with the link's, so other names keep resolving through
+libvirt. Until then, the address itself works (`net` on the console shows it; `--host <address>`
+for `tools/board/smoke.py`).
 
 ## Debugging over SWD
 
