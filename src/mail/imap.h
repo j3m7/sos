@@ -203,7 +203,8 @@ typedef struct {
 void imap_init(imap_parser_t *p, const imap_handler_t *h, void *ctx);
 
 // Take n bytes of the server's stream. Returns false once the parser has failed (see imap_why()):
-// nothing more is read after that.
+// nothing more is read after that. It ignores a hold (imap_hold()) but leaves p->hold as it was:
+// a caller mixing it with imap_feed_some() clears the hold itself.
 bool imap_feed(imap_parser_t *p, const uint8_t *data, size_t n);
 
 // The same, but a handler may set p->hold during a call (imap_hold()): the parser then stops

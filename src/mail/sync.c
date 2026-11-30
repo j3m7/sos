@@ -424,6 +424,8 @@ static void stop_now(mail_sync_t *y, const char *why) {
         y->stats.stop_why = why;
     y->phase = PH_SAVE;
     y->after_save = PH_DONE;
+    y->nbatch = 0;                          // a batch built but not sent goes with the phase
+    y->batch_limits = 0;
 }
 
 static bool send(mail_sync_t *y, imap_cmd_t *c, uint32_t now_ms) {
