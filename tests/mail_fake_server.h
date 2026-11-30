@@ -6,8 +6,11 @@
 // broken or hostile server does. test_mail_sync.c and fuzz_mail_sync.c drive the sync engine
 // against it; the connection is a mail_io_t (fake_imap_io()).
 //
-// It knows what sync.c sends: AUTHENTICATE, EXAMINE, FETCH <from>:* (UID FLAGS RFC822.SIZE),
-// UID FETCH <uid> BODY.PEEK[] / BODY.PEEK[HEADER], LOGOUT; anything else gets BAD. A command
+// It knows what sync.c sends: AUTHENTICATE, EXAMINE, SELECT, FETCH <from>:* (UID FLAGS
+// RFC822.SIZE), UID FETCH <uid> BODY.PEEK[] / BODY.PEEK[HEADER], UID STORE <set> +FLAGS/-FLAGS,
+// UID MOVE <set> <folder>, UID COPY <set> <folder>, UID EXPUNGE <set>, LOGOUT; anything else
+// gets BAD. STORE/MOVE/COPY/EXPUNGE refuse (BAD) on a folder opened with EXAMINE, and MOVE /
+// UID EXPUNGE without their capability. A command
 // added to the engine adds its answer in fake_imap_answer() (mail_fake_server.c).
 
 #ifndef SOS_MAIL_FAKE_SERVER_H
@@ -19,7 +22,7 @@
 
 #include "mail/session.h"
 
-#define FAKE_IMAP_MSGS_MAX 64
+#define FAKE_IMAP_MSGS_MAX 128
 #define FAKE_IMAP_TEXT_MAX 200
 
 // What an answer does wrong: `lie` for every answer, plus what `choose` returns for each.
@@ -37,6 +40,7 @@ enum {
     FAKE_REFUSE        = 1u << 10,  // NO for the command
     FAKE_LIE_SHORT     = 1u << 11,  // UID FETCH: announce the size, send fewer bytes (the
                                     // literal swallows what follows: the session loses step)
+    FAKE_MOVE_QUIET    = 1u << 12,  // UID MOVE: done, but no EXPUNGE responses for it
 };
 
 typedef struct {
@@ -46,12 +50,41 @@ typedef struct {
     char text[FAKE_IMAP_TEXT_MAX];  // the message as given (fake_imap_add())
 } fake_msg_t;
 
+enum {
+    FAKE_CAP_MOVE       = 1u << 0,          // MOVE (RFC 6851)
+    FAKE_CAP_UIDPLUS    = 1u << 1,          // UIDPLUS: UID EXPUNGE (RFC 4315)
+    FAKE_CAP_NONE       = 1u << 2,          // none of them (caps 0 means all, like Gmail)
+    FAKE_CAP_SPECIALUSE = 1u << 3,          // SPECIAL-USE: LIST shows \Trash (RFC 6154)
+};
+
+// Another folder: where MOVE and COPY put messages, listed by LIST.
+#define FAKE_IMAP_BOXES_MAX 8
+#define FAKE_IMAP_BOX_MSGS  32
+typedef struct {
+    char name[128];                         // as LIST gives it (and MOVE must name it)
+    bool trash;                             // \Trash in LIST (with SPECIAL-USE)
+    fake_msg_t msgs[FAKE_IMAP_BOX_MSGS];    // what arrived, with the UIDs given here
+    unsigned n;
+    uint32_t uidnext;
+} fake_box_t;
+
+#define FAKE_IMAP_LOG_MAX 8192
+#define FAKE_IMAP_OPS_MAX 64
+
+// What a MOVE or COPY did: a message (its UID here) to a folder (the name as received).
+typedef struct {
+    uint32_t uid;
+    bool copy;                              // COPY (the message stays) rather than MOVE
+    char to[128];
+} fake_op_t;
+
 typedef struct {
     fake_msg_t msgs[FAKE_IMAP_MSGS_MAX];    // in sequence order
     unsigned n;
     uint32_t uidvalidity;
     unsigned lie;                           // FAKE_* for every answer
-    // More lies per answer: called with the command's name ("EXAMINE", "UID", ...).
+    // More lies per answer: called with the command's name ("EXAMINE", "FETCH"), for UID
+    // commands with the subcommand too ("UID FETCH", "UID MOVE").
     unsigned (*choose)(void *arg, const char *cmd);
     void *choose_arg;
     size_t piece;                           // most bytes per read (uneven pieces), 97 if 0
@@ -60,12 +93,25 @@ typedef struct {
     // The connection.
     uint8_t *in;                            // what the server sends
     size_t in_len, in_pos, in_cap;
-    char line[1024];                        // the client's line being received
+    char line[2048];                        // the client's command being received, literals
+                                            // turned into quoted strings
+    char raw[2048];                         // the same as it came (for the log)
+    size_t raw_len;
+    size_t literal_left;                    // bytes of a literal still to come
     size_t line_len;
     bool closed;
     unsigned commands;                      // command lines answered on this connection
+    unsigned caps;                          // FAKE_CAP_*; 0: MOVE and UIDPLUS
+    char log[FAKE_IMAP_LOG_MAX];            // every command line received, '\n' after each
+    size_t log_len;                         // (kept across connections; the test clears it)
+    fake_op_t ops[FAKE_IMAP_OPS_MAX];       // MOVEs and COPYs done, in order
+    unsigned nops;
+    unsigned expunged;                      // messages removed by MOVE or UID EXPUNGE
+    bool selected;                          // SELECT (not EXAMINE) on this connection
     unsigned drop_after;                    // FAKE_DROP: lines left before the drop (0: none)
     unsigned list_expunges;                 // EXPUNGEs sent inside a FETCH listing (FAKE_EXPUNGE)
+    fake_box_t boxes[FAKE_IMAP_BOXES_MAX];  // other folders; with none, MOVE and COPY to any
+    unsigned nboxes;                        // name are taken (ops[] says what was done)
 } fake_imap_t;
 
 void fake_imap_init(fake_imap_t *s);        // no messages, UIDVALIDITY 1000, no lies
@@ -78,6 +124,11 @@ mail_io_t fake_imap_io(fake_imap_t *s);
 void fake_imap_add(fake_imap_t *s, uint32_t uid, unsigned flags, const char *subject);
 void fake_imap_add_sized(fake_imap_t *s, uint32_t uid, unsigned flags, uint32_t size);
 void fake_imap_drop(fake_imap_t *s, uint32_t uid);
+// A message's flags, as if another client changed them; false if there's no such UID.
+bool fake_imap_set_flags(fake_imap_t *s, uint32_t uid, unsigned flags);
+// Another folder (a MOVE/COPY target; trash: \Trash in LIST), and one by name (NULL if none).
+fake_box_t *fake_imap_add_box(fake_imap_t *s, const char *name, bool trash);
+fake_box_t *fake_imap_box(fake_imap_t *s, const char *name);
 // A message's bytes (generated ones into buf, which needs size bytes); its length in *n.
 const char *fake_imap_body(const fake_imap_t *s, unsigned i, char *buf, size_t *n);
 
