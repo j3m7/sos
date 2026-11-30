@@ -1527,11 +1527,12 @@ static void save_args(shell_t *sh, int argc, char **argv) {
     bool force = false;
     const char *folder = NULL;
     for (int i = 5; i < argc; i++) {
-        if (!strcmp(argv[i], "-f") && !force) {
+        bool f = !strcmp(argv[i], "-f");
+        if (f && !force) {
             force = true;
-        } else if (!folder) {
+        } else if (!f && !folder) {
             folder = argv[i];
-        } else {
+        } else {                        // a second -f or a second folder
             shell_eprintf(sh, "usage: mail save <name> <n> <part> [-f] [<folder>]\n");
             shell_job_failed(sh);
             return;
@@ -1640,6 +1641,7 @@ void mail_help(shell_t *sh) {
     shell_printf(sh, "mail folders <name>  an account's folders, with message counts\n");
     shell_printf(sh, "mail sync <name> [<folder>]  copy new mail to the card (INBOX and Sent)\n");
     shell_printf(sh, "mail list <name> [<folder>]  the mail on the card; mail read <name> <n>\n");
+    shell_printf(sh, "mail save <name> <n> <part> [-f]  a part of a message to /var/mail/_saved\n");
     shell_printf(sh, "mail flag|delete|move <name> <n> ...  change mail here; sent at the next sync\n");
     shell_printf(sh, "mail compose <name> [<draft>]  write a message; mail drafts <name>\n");
     shell_printf(sh, "mail send <name> <draft>  show what goes out, ask, send over SMTP\n");
