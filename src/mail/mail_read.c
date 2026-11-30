@@ -259,7 +259,10 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
     shell_printf(sh, "%4lu %c%c%c  %-12s  ", num, fl & IMAP_FLAG_SEEN ? ' ' : 'N',
                  fl & IMAP_FLAG_FLAGGED ? 'F' : ' ', fl & IMAP_FLAG_ANSWERED ? 'A' : ' ', date);
     put_out(sh, got ? from : "(not on the card)");
-    shell_printf(sh, "%*s", (int)(22 - (strlen(from) < 22 ? strlen(from) : 22)), "");
+    size_t cols = 0;                    // characters, not bytes: a decoded name is UTF-8
+    for (const char *c = from; *c; c++)
+        cols += ((unsigned char)*c & 0xc0) != 0x80;
+    shell_printf(sh, "%*s", (int)(22 - (cols < 22 ? cols : 22)), "");
     put_out(sh, subject);
     if (r->state & MAIL_REC_HEADER_ONLY)
         shell_printf(sh, "  [header only]");
