@@ -154,13 +154,13 @@ The render gives it up before the pager opens: the pager reads the view file, no
    3     photo.jpg           image/jpeg            1.2 MB
    ('mail save <account> <n> <part>' writes one to /var/mail/_saved/<account>/)
    ```
-3. The pager shows the view file (D1, D2). The view file is opened by path in a later step than
-   the one that wrote it, so the job takes the card's generation when it starts writing
-   (`files_card()`, #446/#453) and checks `files_card_changed()` before the pager opens: a card
-   swapped meanwhile ends it with "the card changed". A view file another shell's pager still
-   has open can't be rewritten (FatFs says `FR_LOCKED`): that shows as "the message is being
-   read in another session" (the file name is per session, so only the same session's earlier
-   pager could hold it).
+3. The pager shows the view file (D1, D2). It opens in the render job's last step, the one that
+   closes the file, so the card can't change between the write and the open (#446). A card
+   swapped while the render runs ends it at its next read or write (FatFs refuses the old
+   handles). A view file another shell's pager still has open can't be rewritten (FatFs says
+   `FR_LOCKED`): that shows as "the message is being read in another session". The file name
+   is per shell (`/var/tmp/mail-view-<n>.txt`, eight slots taken in turn), so that needs nine
+   shells, or one shell's pager left open while eight others read mail.
 - **A header-only message** (over 1 MB) shows its decoded header and `(stored as its header
   only: over 1 MB)`. Fetching its parts from the server is D4.
 - **`mail read -r`** shows the message as stored, as today (for a message the parser gets wrong).
