@@ -8,7 +8,7 @@ SYNOPSIS
     mail folders <name>
     mail sync <name> [<folder>]
     mail list <name> [<folder>]
-    mail read <name> <n> [<folder>]
+    mail read [-r] <name> <n> [<folder>]
     mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>]
     mail delete <name> <n> [<folder>]
     mail move <name> <n> <to-folder> [<folder>]
@@ -89,10 +89,18 @@ DESCRIPTION
     'mail list <name> [<folder>]' shows the mail on the card, newest first,
     numbered 1, 2, ...: N for new (unread when last synced), F flagged, A
     answered, the date in the board's time zone, the sender and the subject.
-    It reads only the card, so it works offline. Names and subjects are
-    shown as sent; encoded words (=?UTF-8?...?=) are decoded in a later
-    phase. 'mail read <name> <n> [<folder>]' shows message n of that list in
-    the pager, header and body as stored.
+    It reads only the card, so it works offline. Encoded words in names
+    and subjects (=?UTF-8?...?=) are decoded. 'mail read <name> <n>
+    [<folder>]' shows message n of that list in the pager: its Date, From,
+    To, Cc and Subject, decoded, then its text, decoded from the way it was
+    sent (quoted-printable, base64, its character set). An HTML-only message
+    is shown as text, marked '(HTML, shown as text)'. Of a message with
+    several parts, the plain text is shown and the other parts (attachments,
+    forwarded messages) are listed at the end with their part numbers,
+    names, types and sizes. A large message takes a few seconds to decode;
+    Ctrl-C stops it. The decoded text is written to
+    /var/tmp/mail-view-<n>.txt, one file for each session. 'mail read -r'
+    shows the message as stored, header and body undecoded.
 
     Changes made here are sent at the next sync. 'mail read' marks the
     message read (not one kept as its header only). 'mail flag' marks it

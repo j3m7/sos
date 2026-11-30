@@ -453,7 +453,14 @@ set(SOS_SOURCES_MAIL
     src/mail/mutf7.c
     src/mail/outbox.c
     src/mail/session.c
+    src/mail/mime_b64.c
+    src/mail/mime_cs.c
     src/mail/mime_enc.c
+    src/mail/mime_hdr.c
+    src/mail/mime_html.c
+    src/mail/mime_parse.c
+    src/mail/mime_qp.c
+    src/mail/mime_view.c
     src/mail/smtp.c
     src/mail/smtp_reply.c
     src/mail/state.c
