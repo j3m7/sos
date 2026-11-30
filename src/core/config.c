@@ -111,7 +111,8 @@ static bool terminated(const char *s, size_t size) {
 bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
         c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX ||
-        c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX || c->key_count > CONFIG_MAX_KEYS)
+        c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX || c->key_count > CONFIG_MAX_KEYS ||
+        c->sd_card_detect > CONFIG_SD_CARD_DETECT_MAX)
         return false;
     if (!terminated(c->ntp_server, sizeof(c->ntp_server)) ||
         (c->ntp_server[0] && config_check_ntp_server(c->ntp_server)) ||
@@ -207,6 +208,10 @@ static unsigned repair_values(sos_config_t *c) {
     }
     if (c->temp_offset < -CONFIG_TEMP_OFFSET_MAX || c->temp_offset > CONFIG_TEMP_OFFSET_MAX) {
         c->temp_offset = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (c->sd_card_detect > CONFIG_SD_CARD_DETECT_MAX) {
+        c->sd_card_detect = 0;
         r = CONFIG_REPAIRED_FIELDS;
     }
     if (c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX) {

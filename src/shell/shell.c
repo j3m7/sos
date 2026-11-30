@@ -877,11 +877,15 @@ static void cmd_log(shell_t *sh, char *args) {
             shell_printf(sh, "files:   paused: writing %s failed (%s); trying again every %u s\n",
                          st.error_path, st.error, LOGFILE_RETRY_TEMP_MS / 1000);
         else if (st.state == LOGFILE_STOPPED)
-            shell_printf(sh, "files:   stopped: writing %s failed (%s); %s to start them\n",
+            shell_printf(sh, "files:   stopped: writing %s failed (%s); %s\n",
                          st.error_path, st.error,
-                         st.card_mounted ? "unmount the card and mount it again (`sd unmount`, "
-                                           "then `sd`)"
-                                         : "mount the card again (e.g. `sd`)");
+                         st.card_mounted ? "to start them, unmount the card and mount it again "
+                                           "(`sd unmount`, then any file command)"
+                         : sdcard_detect_gpio() >= 0 ? "they start again when a card is put in "
+                                                       "(card detect)"
+                                                     : "they start again when the card answers "
+                                                       "(tried every minute, or at any file "
+                                                       "command)");
         else
             shell_printf(sh, "files:   %s\n", st.state == LOGFILE_WRITING ? "writing"
                                                : st.state == LOGFILE_NO_CARD ? "no card mounted; "
@@ -1399,6 +1403,10 @@ static void cmd_config(shell_t *sh, char *args) {
     shell_printf(sh, "log rotation:  every %u day%s at %02u:%02u UTC%s\n", days,
                  days == 1 ? "" : "s", c->log_rotate_minute / 60u, c->log_rotate_minute % 60u,
                  c->log_rotate_days || c->log_rotate_minute ? "" : " (default)");
+    if (c->sd_card_detect)
+        shell_printf(sh, "card detect:   GPIO%u\n", c->sd_card_detect - 1u);
+    else
+        shell_printf(sh, "card detect:   off\n");
     if (!settings_persistent())
         shell_printf(sh, "warning:       flash storage unavailable; changes aren't saved\n");
 }

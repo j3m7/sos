@@ -41,6 +41,7 @@
 #include "core/memhold.h"
 #endif
 #include "files/cardkey.h"
+#include "files/sdcard.h"
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
 #endif
@@ -242,6 +243,7 @@ int main(void) {
     sensors_init();                     // a temperature, kept from before the detector is armed
     glitchdet_start(config_glitch_mode(settings()->glitch_detector));   // armed unless set otherwise
     timesync_apply_cal();               // the RTC's calibration is a setting
+    sdcard_detect_setup((int)settings()->sd_card_detect - 1);   // #191: -1 when not wired
 #if SOS_HAVE_SSH
     const uint8_t *hostkey;
     uint32_t hostkey_len;
@@ -330,6 +332,7 @@ int main(void) {
         lua_host_poll(true);            // requests from a Lua script on core 1
 #endif
         log_flush();                    // messages logged in interrupt context
+        sdcard_poll();                  // a card taken out or put in, or one that stopped answering
         logfile_poll();                 // new messages to the log files
 #ifdef SOS_TEST_COMMANDS
         memhold_poll();                 // a delayed `mem release first <s>`

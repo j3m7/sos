@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // microSD card on the PiCowbell Adalogger (exploratory). The slot is wired to SPI0:
-// GPIO18 SCK, GPIO19 MOSI, GPIO16 MISO, GPIO17 CS. Card detect goes to GPIO15 only if the
-// board's SJ1 solder jumper is closed (open from the factory), so it isn't used.
+// GPIO18 SCK, GPIO19 MOSI, GPIO16 MISO, GPIO17 CS. The socket's card-detect switch reaches
+// GPIO15 only if the board's SJ1 solder jumper is closed (open from the factory), so it is used
+// only when the configuration names the pin (sd_card_detect, #191); see "card detect" below.
 //
 // Driver and FAT/exFAT filesystem: carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico (lib/sdcard).
 
@@ -132,6 +133,19 @@ static uint32_t get_num_sectors_cached(sd_card_t *c) {
 
 static struct { uint32_t writes, reads, sectors, last_sector, last_count; } io_stats;
 
+// A card that stopped answering (pulled out, or dead): the block hooks set this on the driver's
+// "not there" errors, and the dead mount is dropped at the next safe point (settle_lost(): not
+// inside a FatFs call), so the quiet once-a-minute retry, or the next file command, mounts the
+// card afresh when it answers again (#191). A CRC or write error alone doesn't count: those are
+// errors on a card that is there.
+static bool card_lost;
+
+static void note_failure(block_dev_err_t r) {
+    if (r & (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE | SD_BLOCK_DEVICE_ERROR_NO_DEVICE |
+             SD_BLOCK_DEVICE_ERROR_NO_INIT))
+        card_lost = true;
+}
+
 static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t sector,
                                           uint32_t count) {
     block_dev_err_t r;
@@ -153,6 +167,7 @@ static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t s
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
                 "sd: reading %lu sectors at %lu failed (%d)", (unsigned long)count,
                 (unsigned long)sector, (int)r);
+        note_failure(r);
     }
     return r;
 }
@@ -188,6 +203,7 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
                 "sd: writing %lu sectors at %lu failed (%d)", (unsigned long)count,
                 (unsigned long)sector, (int)r);
+        note_failure(r);
     }
     return r;
 }
@@ -707,12 +723,102 @@ static bool files_in_use(shell_t *sh) {
 // Set by `sd unmount` (the card is about to come out), cleared by the next mount asked for.
 static bool unmounted_by_hand;
 
+// Forget the mounted card: what `sd unmount` does, without its flag (so the quiet retry may
+// mount the card again). The key of an encrypted card is forgotten, and the next mount
+// initializes the card afresh (a swapped card isn't the old one).
+static void drop_card(const char *why) {
+    bool was = card.state.mounted;
+    f_unmount(sd_get_drive_prefix(&card));
+    card.state.mounted = false;
+    crypt_off();
+    card.state.m_Status |= STA_NOINIT;
+    card.state.sectors = 0;
+    if (was)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s: unmounted", why);
+}
+
+// The block hooks saw the card stop answering: drop the dead mount (outside any FatFs call).
+static void settle_lost(void) {
+    if (!card_lost || checking || formatting)
+        return;
+    card_lost = false;
+    if (card.state.mounted)
+        drop_card("the card stopped answering (taken out?)");
+}
+
+// --- card detect (#191) ----------------------------------------------------------------------
+//
+// The PiCowbell's socket has a switch that shorts CARD_DET to ground with a card in; with SJ1
+// closed it reaches a GPIO (GPIO15). Nothing else drives it: with no card it floats, so the pin
+// gets the internal pull-up and reads 1. (Not a pull-down: RP2350-E9 can hold a floating pad high
+// against one, which is what a first measurement on dev-1 saw.) The firmware can't tell an open
+// SJ1 from a socket without a card, so it is used only when the configuration names the pin.
+// The pin is polled from the main loop and debounced; a change starts a mount or drops one.
+#define DETECT_STABLE_US 50000              // the same reading this long counts as a change
+
+static int detect_gpio = -1;                // -1: not used
+static bool detect_present;                 // the debounced state
+static bool detect_raw;
+static uint64_t detect_raw_since;
+
+static bool detect_read(void) {
+    return !gpio_get((uint)detect_gpio);
+}
+
+int sdcard_detect_gpio(void) {
+    return detect_gpio;
+}
+
+void sdcard_detect_setup(int gpio) {
+    if (gpio < 0 || gpio > 29) {
+        detect_gpio = -1;
+        return;
+    }
+    detect_gpio = gpio;
+    gpio_init((uint)gpio);
+    gpio_set_dir((uint)gpio, GPIO_IN);
+    gpio_pull_up((uint)gpio);
+    busy_wait_us(100);                      // the pull-up charges the line
+    detect_raw = detect_present = detect_read();
+    detect_raw_since = time_us_64();
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "sd: card detect on GPIO%d: card %s", gpio,
+            detect_present ? "in" : "out");
+}
+
+void sdcard_poll(void) {
+    settle_lost();
+    if (detect_gpio < 0 || checking || formatting)
+        return;
+    uint64_t now = time_us_64();
+    bool raw = detect_read();
+    if (raw != detect_raw) {
+        detect_raw = raw;
+        detect_raw_since = now;
+        return;
+    }
+    if (raw == detect_present || now - detect_raw_since < DETECT_STABLE_US)
+        return;
+    detect_present = raw;
+    if (!raw) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card taken out");
+        drop_card("card taken out");
+        card_lost = false;
+        return;
+    }
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put in");
+    if (!unmounted_by_hand && driver_init())   // after `sd unmount`, only a command mounts it
+        mount(NULL);
+}
+
 bool sdcard_mount_retry(void) {
     check_orphaned();
     if (checking)
         return false;
+    settle_lost();
     if (unmounted_by_hand || card.state.mounted)
         return card.state.mounted;
+    if (detect_gpio >= 0 && !detect_present)
+        return false;                       // the switch says there's no card: don't try
     quiet = true;
     bool ok = driver_init() && mount(NULL);
     quiet = false;
@@ -762,6 +868,7 @@ static bool mount_card(shell_t *sh) {
         return false;
     }
     unmounted_by_hand = false;
+    settle_lost();
     if (!driver_init()) {
         if (sh)
             shell_eprintf(sh, "sd: driver init failed\n");
@@ -1673,6 +1780,62 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
 
 // --- dispatch ------------------------------------------------------------------------------------
 
+// `sd detect`: the card-detect switch, as configured; `sd detect <gpio>|off` sets it (console).
+// Test builds: `sd detect raw` reads the
+// pin with the pull-down and then the pull-up (on a fresh boot with detect off, before anything
+// pulled it up: RP2350-E9 can latch a floating pad high against a pull-down once it was high).
+static void cmd_detect(shell_t *sh, const char *arg) {
+#ifdef SOS_TEST_COMMANDS
+    if (arg && !strcmp(arg, "raw")) {
+        unsigned g = detect_gpio >= 0 ? (unsigned)detect_gpio : 15;
+        gpio_init(g);
+        gpio_set_dir(g, GPIO_IN);
+        gpio_pull_down(g);
+        busy_wait_us(1000);
+        int down = gpio_get(g);
+        gpio_pull_up(g);
+        busy_wait_us(1000);
+        int up = gpio_get(g);
+        if (detect_gpio < 0)
+            gpio_disable_pulls(g);
+        shell_printf(sh, "GPIO%u: %d with the pull-down, %d with the pull-up\n", g, down, up);
+        return;
+    }
+#endif
+    if (arg) {
+        // `sd detect <gpio>|off`: a per-board setting (the firmware can't tell an open SJ1),
+        // console only, as every setting that changes what the board does.
+        char *end = NULL;
+        unsigned long g = strcmp(arg, "off") ? strtoul(arg, &end, 10) : 0;
+        bool off = !strcmp(arg, "off");
+        if (!off && (!*arg || *end || g > CONFIG_SD_CARD_DETECT_MAX - 1)) {
+            shell_eprintf(sh, "usage: sd detect [<gpio>|off]   the card-detect switch's GPIO "
+                              "(15 on the PiCowbell with SJ1 closed)\n");
+            shell_job_failed(sh);
+            return;
+        }
+        if (!shell_require_admin(sh))
+            return;
+        settings()->sd_card_detect = off ? 0 : (uint8_t)(g + 1);
+        shell_save_settings(sh);
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: sd card detect %s%s",
+                off ? "off" : "GPIO", off ? "" : arg);
+        sdcard_detect_setup(off ? -1 : (int)g);
+        if (off)
+            shell_printf(sh, "card detect: off\n");
+        else
+            shell_printf(sh, "card detect: GPIO%lu, card %s\n", g, detect_present ? "in" : "out");
+        return;
+    }
+    if (detect_gpio < 0) {
+        shell_printf(sh, "card detect: off (no sd_card_detect in the configuration); a card "
+                         "taken out is noticed at its next failed read or write\n");
+        return;
+    }
+    shell_printf(sh, "card detect: GPIO%d, card %s (pin %d)\n", detect_gpio,
+                 detect_present ? "in" : "out", gpio_get((uint)detect_gpio));
+}
+
 void sdcard_command(shell_t *sh, char *args) {
     char *sub = args ? strtok(args, " ") : NULL;
     char *arg = sub ? strtok(NULL, " ") : NULL;
@@ -1698,6 +1861,8 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_format(sh, arg, arg2);
     else if (!strcmp(sub, "check"))
         cmd_check(sh, arg, arg2);
+    else if (!strcmp(sub, "detect"))
+        cmd_detect(sh, arg);
 #ifdef SOS_TEST_COMMANDS
     else if (!strcmp(sub, "fault"))
         cmd_fault(sh, arg, arg2);
@@ -1712,16 +1877,13 @@ void sdcard_command(shell_t *sh, char *args) {
             shell_job_failed(sh);
             return;
         }
-        f_unmount(sd_get_drive_prefix(&card));
-        card.state.mounted = false;
         unmounted_by_hand = true;           // no quiet remount (sdcard_mount_retry) under the hand
-        crypt_off();                        // forget the card's key
-        card.state.m_Status |= STA_NOINIT;  // a swapped card is initialized afresh
-        card.state.sectors = 0;             // and its size isn't the old card's
+        card_lost = false;
+        drop_card("sd unmount");
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [exfat|fat32] [plain]|"
-                          "unmount|check [fix]" SD_USAGE_FAULT "]\n");
+                          "unmount|check [fix]|detect" SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);
     }
 }

@@ -172,6 +172,19 @@ static const char *apply(sos_config_t *cfg, const char *name, const char *value,
         cfg->glitch_detector = (uint8_t)((unsigned)(value[0] - '0') + base);
         return NULL;
     }
+    if (!strcmp(name, "sd_card_detect")) {     // #191: the card-detect switch's GPIO, or off
+        if (!strcmp(value, "off")) {
+            cfg->sd_card_detect = 0;
+            return NULL;
+        }
+        char *end;
+        unsigned long g = strtoul(value, &end, 10);
+        if (!*value || *end || g > CONFIG_SD_CARD_DETECT_MAX - 1)
+            return "must be the GPIO the SD socket's card-detect switch reaches (0 to 29; 15 on "
+                   "the PiCowbell with SJ1 closed), or off";
+        cfg->sd_card_detect = (uint8_t)(g + 1);
+        return NULL;
+    }
     if (!strcmp(name, "nts_sync_hours")) {
         char *end;
         unsigned long h = strtoul(value, &end, 10);
