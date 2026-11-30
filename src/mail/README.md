@@ -42,16 +42,22 @@ only) deletes the file. One mail session runs at a time on the board (a TLS conn
 read (a file that doesn't parse is no state), a new UIDVALIDITY empties the local copy, `FETCH
 <from>:* (UID FLAGS RFC822.SIZE)` lists the newest `cap`, what left the list is deleted, and
 what's missing is downloaded newest first (`UID FETCH <uid> BODY.PEEK[]`, `[HEADER]` over 1 MB)
-into `tmp/`, then moved to `cur/`. The state is written every 10 downloads and at the end,
+into `tmp/` in 4 KB blocks (#433: one write per parser piece was half of each message's time),
+then moved to `cur/`; a message already in `cur/` under its exact name is adopted instead. The state is written every 10 downloads and at the end,
 through `files/stage.h` (staged in `/var/tmp`, settled by the sweep at mount); Ctrl-C saves it
 as it stands
 (`mail_sync_save_now()`). `test_mail_sync` runs it end to end against a small IMAP server in the
 test on a FatFs card in RAM.
 
-If a folder's state is lost (deleted from SSH, or a card that lost it), the next sync downloads
-again and adopts the files already in `cur/` whose names match. A message whose flags changed on
-the server since its download now gets a new name, so its old file stays behind, orphaned: a
-duplicate, never a lost message. `mail list` reads the state, so it doesn't show orphans.
+Prune only removes records, and the state without them is saved before any download; the files
+go at the end, in a reconcile pass over `cur/` that deletes every file whose name is ours but
+no record's (pruned, an old UIDVALIDITY's, or a second copy of a message downloaded again after
+a lost state). A file renamed to other flags while its record's own file is missing (a Maildir
+client's flag change, 2d's, an SFTP rename) is the only copy: it is adopted, its flags taken
+into the record. So a cut anywhere leaves at most a file too many, which the next complete sync
+deletes, never a record without its file. Names that aren't ours are left alone. A listing
+during which the server expunged messages or shrank EXISTS deletes nothing that time
+(`stats.unreliable`). Found by `fuzz_mail_sync` (#430).
 
 `state.c` is the per-folder state file (src/mail/state.h has the layout), parsed strictly since
 `/var/mail` is writable from any shell (`fuzz_mail_state`: what parses writes back the same).

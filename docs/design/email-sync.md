@@ -104,10 +104,11 @@ and responses read with `imap_feed()`. A `TLS_USER` slot is held while it runs. 
 connection and keeps everything already stored. Every step is bounded: the 8 s watchdog never sees
 a blocking call. Heap, as built in 2c: the session (parser and buffers, about 5 KB); the sync's
 own block, sized by the cap: 44 bytes a message (its record, the server's listing, the state
-file's bytes) plus about 1.5 KB, so about 23 KB at the default cap of 500 and about 89 KB at the
-2000 maximum; the LIST table (about 30 KB) only while the folders are chosen, freed before the
-first one syncs; and the TLS connection (17-28 KB at its peak in phase 0): about 60 KB at 500
-and 125 KB at 2000, against the ~340 KB free phase 0 saw. A sync **doesn't take the big-job slot** (#320): that slot is for jobs
+file's bytes) plus about 5.5 KB (a 4 KB write buffer among it, #433), so about 27 KB at the
+default cap of 500 and about 93 KB at the 2000 maximum; the LIST table (about 30 KB) only while
+the folders are chosen, freed before the first one syncs; and the TLS connection (17-28 KB at
+its peak in phase 0): about 64 KB at 500 and 129 KB at 2000, against the ~340 KB free phase 0
+saw. A sync **doesn't take the big-job slot** (#320): that slot is for jobs
 whose heap swings by tens of KB, and a first sync takes minutes, which would keep `fetch`, `gzip`
 and `tar` waiting in every shell. Instead it checks, before starting, that its blocks plus
 `TLS_HEAP_NEEDED` and 32 KB more for everything else are free, and refuses with a message

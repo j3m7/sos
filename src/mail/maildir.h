@@ -25,4 +25,8 @@ size_t mail_maildir_name(uint32_t uid, uint32_t uv, unsigned flags, char *out, s
 // False if it isn't a name mail_maildir_name() makes.
 bool mail_maildir_parse(const char *name, uint32_t *uid, uint32_t *uv);
 
+// The flags (IMAP_FLAG_*) in the info part of a name mail_maildir_parse() accepts; 0 for any
+// other name.
+unsigned mail_maildir_flags(const char *name);
+
 #endif

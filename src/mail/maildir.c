@@ -48,6 +48,19 @@ static bool number(const char **s, char end, uint32_t *out) {
     return true;
 }
 
+unsigned mail_maildir_flags(const char *name) {
+    uint32_t uid, uv;
+    const char *info = strstr(name, ";2,");
+    if (!mail_maildir_parse(name, &uid, &uv) || !info)
+        return 0;
+    unsigned flags = 0;
+    for (const char *p = info + 3; *p; p++)
+        flags |= *p == 'D' ? IMAP_FLAG_DRAFT : *p == 'F' ? IMAP_FLAG_FLAGGED
+               : *p == 'R' ? IMAP_FLAG_ANSWERED : *p == 'S' ? IMAP_FLAG_SEEN
+               : *p == 'T' ? IMAP_FLAG_DELETED : 0;
+    return flags;
+}
+
 bool mail_maildir_parse(const char *name, uint32_t *uid, uint32_t *uv) {
     const char *p = name;
     uint32_t u, v;
