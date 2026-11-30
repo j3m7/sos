@@ -38,8 +38,12 @@ layout). They follow `_state`: a leading `_` can't collide with an account name 
 | `/var/mail/_out/<account>/<message-id>.eml` | The message exactly as it goes out, built by `send` before connecting (§4). Removed once it is in Sent, or kept when the copy fails (§5) |
 
 Drafts are as private as the rest of `/var/mail`: on an encrypted card they are encrypted.
-SFTP and `edit` can change them like any other file under `/var/mail`. `send` therefore treats
-a draft as input to check, not as trusted text (§3, §7).
+SFTP, `edit` and Lua scripts can change them like any other file under `/var/mail`. `send`
+therefore treats a draft as input to check, not as trusted text (§3, §7).
+
+`_out` is a record, not a mailbox. Nothing ever scans it or sends what it finds there: `send`
+transmits only the file it built in the same command, and only if that file still has the hash
+it had when built (§7). A file planted in `_out` is never sent.
 
 ## 3. The draft
 
@@ -225,6 +229,16 @@ sent=server             server | append (§5.3)
     line and no extra SMTP command can come out.
   - `fuzz_mail_draft` checks the same invariants on random drafts: one header line per field,
     and the `RCPT` count equal to the address count.
+- **Only what this command built goes out.** Anything that can write `/var/mail` can write
+  `_out` too: SFTP, any SSH shell, and Lua scripts, whose file access isn't refused there (#415).
+  So `send` keeps the SHA-256 of the `.eml` in RAM as it builds it. It hashes the file again
+  while streaming it into `DATA`, and writes the final `.` only if the two match. Otherwise it
+  closes the connection without the dot: **not sent**, "the message changed on the card after it
+  was built", and that is logged. The `APPEND` (§5.3) is hashed the same way. A mismatch there
+  can't be taken back once the literal has gone out, but the message is already sent and the
+  copy only goes to the account's own Sent folder. The send then reports the copy as bad.
+  Nothing in `_out` is ever sent by a later command. A draft planted by a script is still only
+  sent after a person reads its envelope and types `yes`.
 - **The confirmation shows everything that goes out:**
   - From, every To/Cc/Bcc address (Bcc marked), the Subject (shown through the terminal filter),
     the size, and the SMTP server;
