@@ -362,7 +362,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             uint32_t uid = b == 255 ? UINT32_MAX : next_uid + b % 4;
             topped = uid == UINT32_MAX;
             next_uid = uid + 1;
-            uint32_t msize = 40u + (uint32_t)byte() * (uint32_t)(byte() % 64 + 1);
+            uint32_t b1 = byte(), b2 = byte();      // in this order (an argument list or an
+            uint32_t msize = 40u + b1 * (b2 % 64 + 1);  // operand pair has none in C)
             fake_imap_add_sized(&srv, uid, byte() & 7, msize);
             if (nsz < sizeof(sz) / sizeof(sz[0])) {
                 sz_uid[nsz] = uid;
@@ -393,10 +394,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                     broke_state = damaged = true;
                 }
             }
-            if (b & 32)                             // a file renamed to other flags
-                touch_cur(byte(), byte(), false);
-            if (b & 64)                             // a duplicate under other flags
-                touch_cur(byte(), byte(), true);
+            if (b & 32) {                           // a file renamed to other flags
+                unsigned k = byte(), f = byte();
+                touch_cur(k, f, false);
+            }
+            if (b & 64) {                           // a duplicate under other flags
+                unsigned k = byte(), f = byte();
+                touch_cur(k, f, true);
+            }
         }
         unsigned stop_at = byte();                  // 0: never; else after this many steps
         unsigned before = check_cur(size_cap, sz_uid, sz, nsz);  // files cur/ holds now
