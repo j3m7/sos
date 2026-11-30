@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "mail/maildir.h"
 #include "mail/reply.h"
 
 // --- the mark ------------------------------------------------------------------------------------
@@ -82,4 +83,26 @@ bool mail_reply_mark_parse(const char *text, size_t n, mail_reply_mark_t *m) {
         return false;
     }
     return true;
+}
+
+bool mail_reply_mark_of_path(const char *mail_dir, const char *account, const char *path,
+                             mail_reply_mark_t *m) {
+    size_t dn = strlen(mail_dir), an = strlen(account);
+    if (strncmp(path, mail_dir, dn) != 0 || path[dn] != '/' ||
+        strncmp(path + dn + 1, account, an) != 0 || path[dn + 1 + an] != '/')
+        return false;
+    const char *rest = path + dn + an + 2;
+    const char *slash = strrchr(rest, '/');
+    if (!slash || slash - rest < 3 || memcmp(slash - 3, "cur", 3) != 0)
+        return false;
+    const char *cur = slash - 3;            // "<folder>/cur/<name>" or "cur/<name>"
+    if (cur != rest && cur[-1] != '/')
+        return false;
+    size_t flen = cur == rest ? 0 : (size_t)(cur - rest) - 1;
+    if (flen > MAIL_FOLDER_MAX || memchr(rest, '/', flen))
+        return false;
+    memcpy(m->folder, rest, flen);
+    m->folder[flen] = '\0';
+    return folder_ok(m->folder) && mail_maildir_parse(slash + 1, &m->uid, &m->uidvalidity) &&
+           m->uid && m->uidvalidity;
 }

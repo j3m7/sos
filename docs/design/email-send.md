@@ -3,7 +3,7 @@
 Status: design passed review; the user decided D-4-1 to D-4-4 on 2026-11-30 (§10). Merged: 4a
 (#457, #460) and 4b (#461, #463). 4c part 1 (mail_session_append, the sent=append copy: #465) and
 `mail sent <name> server|append` (#466). 4c part 2: the reply draft, its mark and \Answered
-(reply.c) in review; the `mail reply` command after phase 3b (#467). Part of #374. Builds on [email.md](email.md) (the study: §3.2
+(reply.c, #468); the `mail reply` command in review. Part of #374. Builds on [email.md](email.md) (the study: §3.2
 SMTP, §3.3 MIME writing, §6 security, §8 decisions D1-D5) and
 [email-sync.md](email-sync.md) (accounts, the IMAP session, Maildir on the card). Phase 3
 (MIME decoding, FS Layout, [email-mime.md](email-mime.md) in #454) runs in parallel; §8 says

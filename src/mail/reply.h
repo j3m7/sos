@@ -107,6 +107,12 @@ typedef struct {
 
 #define MAIL_REPLY_MARK_MAX (MAIL_FOLDER_MAX + DRAFT_ID_MAX + 64)
 
+// The folder, UID and UIDVALIDITY of a stored message from its path as mail_msg_path() gives it:
+// <mail_dir>/<account>[/<folder>]/cur/<uid>.<uv>.sos... (the message id is left as it was).
+// False if the path isn't of that form.
+bool mail_reply_mark_of_path(const char *mail_dir, const char *account, const char *path,
+                             mail_reply_mark_t *m);
+
 // The mark's text ("v 1", "folder", "uid", "uv", "id" lines). 0 if the mark isn't valid.
 size_t mail_reply_mark_format(const mail_reply_mark_t *m, char *out, size_t cap);
 // Back from text (n bytes). False unless it is exactly what mail_reply_mark_format() writes for

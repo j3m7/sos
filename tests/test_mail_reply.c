@@ -362,6 +362,30 @@ TEST(the_mark) {
     CHECK_EQ(mail_reply_mark_format(&m, text, sizeof(text)), 0u);
 }
 
+TEST(the_mark_of_a_path) {
+    mail_reply_mark_t m;
+    memset(&m, 0, sizeof(m));
+    CHECK(mail_reply_mark_of_path("/var/mail", "t1", "/var/mail/t1/cur/42.7.sos;2,", &m));
+    CHECK(m.folder[0] == '\0' && m.uid == 42 && m.uidvalidity == 7);
+    CHECK(mail_reply_mark_of_path("/var/mail", "t1", "/var/mail/t1/.Recur/cur/5.9.sos;2,RS", &m));
+    CHECK_STR(m.folder, ".Recur");
+    CHECK(m.uid == 5 && m.uidvalidity == 9);
+    static const char *bad[] = {
+        "/var/mail/t2/cur/42.7.sos",            // another account
+        "/var/mail/t1x/cur/42.7.sos",
+        "/var/mail/t1/new/42.7.sos",
+        "/var/mail/t1/.a/.b/cur/42.7.sos",      // two levels
+        "/var/mail/t1/x/cur/42.7.sos",          // not a Maildir++ name
+        "/var/mail/t1/.a/xcur/42.7.sos",
+        "/var/mail/t1/cur/notes.txt",
+        "/var/mail/t1/cur/0.7.sos",
+        "/var/mail/t1/cur/",
+        "/var/mail/t1",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(!mail_reply_mark_of_path("/var/mail", "t1", bad[i], &m));
+}
+
 TEST_MAIN(
     RUN(address_lists);
     RUN(who_it_goes_to);
@@ -373,4 +397,5 @@ TEST_MAIN(
     RUN(the_quote);
     RUN(the_quote_cut);
     RUN(the_mark);
+    RUN(the_mark_of_a_path);
 )

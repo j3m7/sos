@@ -1529,6 +1529,7 @@ static void usage(shell_t *sh) {
                       "       mail delete <name> <n> [<folder>] |\n"
                       "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name> |\n"
                       "       mail compose <name> [<draft>] | mail drafts <name> |\n"
+                      "       mail reply [-a] <name> <n> [<folder>] |\n"
                       "       mail send <name> <draft> | mail sent <name> server|append\n");
     shell_job_failed(sh);
 }
@@ -1565,6 +1566,10 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_drafts_cmd(sh, argv[2]);
     else if (!strcmp(sub, "send") && argc == 4)
         mail_send_cmd(sh, argv[2], argv[3]);
+    else if (!strcmp(sub, "reply") && argc >= 5 && argc <= 6 && !strcmp(argv[2], "-a"))
+        mail_reply_cmd(sh, argv[3], argv[4], argc == 6 ? argv[5] : NULL, true);
+    else if (!strcmp(sub, "reply") && (argc == 4 || argc == 5))
+        mail_reply_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL, false);
     else if (!strcmp(sub, "sent") && argc == 4)
         mail_sent_cmd(sh, argv[2], argv[3]);
     else
@@ -1602,6 +1607,7 @@ static const shell_word_t mail_words[] = {
     {"compose", SHELL_VALUES_OF(account_names), 0},
     {"drafts", SHELL_VALUES_OF(account_names), 0},
     {"send", SHELL_VALUES_OF(account_names), 0},
+    {"reply", SHELL_VALUES_OF(account_names), 0},
     {"sent", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
     {"remove", SHELL_VALUES_OF(account_names), SHELL_ADMIN},
     {NULL, NULL, 0},
@@ -1619,6 +1625,7 @@ void mail_help(shell_t *sh) {
     shell_printf(sh, "mail list <name> [<folder>]  the mail on the card; mail read <name> <n>\n");
     shell_printf(sh, "mail flag|delete|move <name> <n> ...  change mail here; sent at the next sync\n");
     shell_printf(sh, "mail compose <name> [<draft>]  write a message; mail drafts <name>\n");
+    shell_printf(sh, "mail reply [-a] <name> <n>  a draft answering message n, quoted\n");
     shell_printf(sh, "mail send <name> <draft>  show what goes out, ask, send over SMTP\n");
     shell_printf(sh, "mail sent <name> server|append  who files the copy in Sent\n");
 }
