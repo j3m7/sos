@@ -204,24 +204,30 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
 What `mail read`, `mail flag`, `mail delete` and `mail move` change locally, how a sync pushes
 it, and the order that keeps a cut harmless. The reconcile pass of #436 is the crash recovery
 for local renames: a file renamed to other flags while its record still names the old flags is
-adopted (its flags taken into the record), so a rename never has to be saved first.
+adopted (its flags taken into the record).
 
 **Commands** (any shell; no network; refused while a `mail sync` or other mail session runs, the
 board's one mail lock, so a sync never reads a state another command is changing):
 
-- `mail read <account> <n> [folder]`: as in 2c, and marks the message `\Seen` if it wasn't.
+- `mail read <account> <n> [folder]`: as in 2c, and marks the message `\Seen` if it wasn't (one
+  flag change, below: a rename and two state saves, about half a second). Not for a header-only
+  message: its text hasn't been read.
 - `mail flag <account> <n> [un]seen|[un]flagged [folder]`.
 - `mail delete <account> <n> [folder]`: P3, to Trash at the next sync.
 - `mail move <account> <n> <to-folder> [folder]`: to another folder at the next sync.
 
+**The record.** `pending` (16 bits) holds a local flag change: bits 0-4 say which flags changed
+(IMAP_FLAG_* positions), bits 8-12 their new values. The push sends `+FLAGS` for each changed
+flag set to 1 and `-FLAGS` for each set to 0, whatever the server's flags meanwhile: the local
+change is what the owner asked for. `name_flags` stays the flags in the file's name.
+
 **Locally, in this order:**
 
-- *Flags:* rename the file to its new flags (`<uid>.<uv>.sos;2,<new>`), then set the record's
-  `name_flags`, toggle the changed bits in `pending`, and save the state. A cut after the
-  rename leaves a file the record doesn't name; the next complete sync adopts it (#436). Its
-  `pending` bit is lost with the cut, so that flag isn't pushed: the server's flags win at the
-  next listing, and the file keeps the local name until then. Acceptable: a cut between two
-  card operations a few hundred ms apart.
+- *Flags:* (a) set the change in `pending`, `name_flags` unchanged, and save the state; (b) rename
+  the file to the new flags; (c) set `name_flags` to them and save. A cut after (a) leaves a
+  consistent record whose change is still pushed (the file keeps its old name until a later
+  flag change or adoption). A cut after (b) leaves a file the record doesn't name, which the
+  next complete sync adopts, with `pending` intact. Nothing is lost.
 - *Delete:* mark the record `MAIL_REC_DELETE` and clear `MAIL_REC_STORED`, save the state, then
   delete the file. A cut after the save leaves a file whose record isn't STORED: the reconcile
   pass deletes a file whose record is DELETE or MOVE (a rule added in 2d). Never a STORED
@@ -230,33 +236,57 @@ board's one mail lock, so a sync never reads a state another command is changing
   folder's Maildir when that folder syncs. Nothing is copied locally: the target's UID for it is
   the server's to give.
 
+**Server flags vs. the file's name.** The listing updates a record's `flags` to the server's; a
+file isn't renamed for that (a rename per changed message would cost a sync seconds). So the
+name says the flags at download or at the last local change, and `flags` the server's: `mail
+list` shows `flags` with `pending` applied.
+
 **The folder index for `move_to`:** a record has one byte for the target. Targets are kept in
-`<state dir>/<account>/folders`: one server folder name per line, in order of first use, at most
-255. A move appends its target if new (staged write) before the record is saved. Lines are never
-removed while a record points at them; a sync that finds no pending move rewrites the file
-empty.
+`<state dir>/<account>/folders`: one server folder name per line (as LIST gave it, modified
+UTF-7), in order of first use, at most 255. A move appends its target if new (a staged write)
+before the record is saved. The directory is writable from any shell, so the file is parsed
+strictly: each line at most `IMAP_TOKEN_MAX` bytes, no CR, NUL or control byte in it, at most 255
+lines, and a file that breaks any of that means no move is pushed this sync (reported), never a
+guess. Lines are never removed while a record points at them; a sync that leaves no move pending
+rewrites the file empty.
+
+**Folder names on the wire.** Neither the target the owner types nor a line of the folders file
+reaches the server as typed: `mail move` accepts a target only as an exact match of a name in
+the account's current LIST (fetched for it, as `mail folders` does), and the push sends a name
+only if it is still in that sync's LIST, through `imap_cmd_string()` (a quoted string with `\`
+and `"` escaped, or a literal). Names with CR, LF or NUL are refused outright. Tests cover
+quotes, backslashes and CRLF in names.
 
 **At sync** (step 2, before the listing; `SELECT` instead of `EXAMINE` when the folder has
 anything pending):
 
-1. Flags: for each record with `pending` bits, `UID STORE <uid> +FLAGS (...)` or `-FLAGS (...)`
-   (one command per distinct change, UIDs in a set). On OK the bits are cleared and the flags
-   updated. A NO leaves them for the next sync and is reported.
+1. Flags: `UID STORE <uids> +FLAGS (...)` / `-FLAGS (...)`, one command per distinct change, the
+   UID set cut to at most 1000 characters a command (Gmail drops lines past about 8 KB) and
+   looped. On OK the changes are cleared and the flags updated; a NO leaves them for the next
+   sync, reported.
 2. Deletes: `UID MOVE <uids> <Trash>`, Trash being the folder LIST marks `\Trash` (SPECIAL-USE),
-   else one named `Trash` or `[Gmail]/Trash`. With no MOVE capability:
-   `UID COPY` then `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE` (UIDPLUS). Without UIDPLUS,
-   the messages are flagged `\Deleted` and left for the server or another client to expunge:
-   a plain `EXPUNGE` would also remove what other clients flagged. With no Trash folder, deletes
-   stay pending and the sync says so. On success the records are removed.
-3. Moves: `UID MOVE <uids> <target>` per target, with the same fallbacks. A target that no
-   longer exists leaves the moves pending, reported.
+   else one named `Trash` or `[Gmail]/Trash`. With no MOVE capability: `UID COPY`, then `UID
+   STORE +FLAGS (\Deleted)`, then `UID EXPUNGE` (UIDPLUS). Without UIDPLUS, the messages are
+   flagged `\Deleted` and left for the server or another client to expunge: a plain `EXPUNGE`
+   would also remove what other clients flagged, so it is never sent. With no Trash folder,
+   deletes stay pending and the sync says so. On success the records are removed. A cut between
+   `UID COPY` and `UID EXPUNGE` copies again at the next sync: a duplicate in Trash, accepted
+   (MOVE servers, Gmail among them, don't have the gap).
+3. Moves: `UID MOVE <uids> <target>` per target, the same fallbacks and chunking. A target no
+   longer in LIST leaves its moves pending, reported.
 4. The `EXPUNGE` and `EXISTS` answers update EXISTS, then the listing (step 3 of §5) as in 2c.
    The listing's unreliable-EXPUNGE rule of #436 counts only expunges that arrive during the
    listing itself, not these.
 
-Pushes count toward nothing in P7 (no download), and each command is one round trip. A record
-whose UID the listing no longer shows is dropped, with its pending changes: the message went
-away on the server, and the server wins.
+A record whose UID the listing no longer shows is dropped, with its pending changes: the
+message went away on the server, and the server wins. A UIDVALIDITY reset drops every pending
+change too (the UIDs mean nothing any more), and the sync says how many: "INBOX was reset by the
+server; 3 local changes dropped" (§5 step 1).
+
+**Open decision D-2d-1 (the user's): deleting in the Trash folder itself.** Moving Trash to
+Trash means nothing. Either (a) a delete there is refused ("empty Trash in your mail client"),
+or (b) it is permanent: `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE`, only with UIDPLUS.
+Recommended: (a) for now. Until decided, (a).
 
 ## 7. Security (additions to email.md §6)
 
