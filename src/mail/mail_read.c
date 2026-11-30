@@ -23,6 +23,8 @@
 #include "mail/imap.h"
 #include "mail/mail_cmd.h"
 #include "mail/maildir.h"
+#include "mail/mime.h"
+#include "mail/mime_view.h"
 #include "mail/mutf7.h"
 #include "mail/state.h"
 #include "mail/store.h"
@@ -246,12 +248,12 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
     }
     if (mail_header_field(j->buf, got, "From", field, sizeof(field))) {
         sender(field);
-        cut(field, 20);
-        memcpy(from, field, strlen(field) + 1);
+        mime_hdr_decode(field, from, sizeof(from));     // RFC 2047 (D10)
+        cut(from, 20);
     }
     if (mail_header_field(j->buf, got, "Subject", field, sizeof(field))) {
-        cut(field, 60);
-        memcpy(subject, field, strlen(field) + 1);
+        mime_hdr_decode(field, subject, sizeof(subject));
+        cut(subject, 60);
     }
     unsigned fl = seen_flags(r);
     shell_printf(sh, "%4lu %c%c%c  %-12s  ", num, fl & IMAP_FLAG_SEEN ? ' ' : 'N',
@@ -307,7 +309,21 @@ static bool said(shell_t *sh, const char *cmd, const char *why) {
     return false;
 }
 
-void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder) {
+bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char *number,
+                   const char *folder, char *out, size_t cap, bool *header_only) {
+    list_job_t *j = load(sh, cmd, account, folder);
+    mail_rec_t *r = j ? message(sh, cmd, j, number) : NULL;
+    bool ok = r && msg_file(j, r, out, cap);
+    if (r && !ok)
+        said(sh, cmd, "the message's file name is too long");
+    if (ok && header_only)
+        *header_only = (r->state & MAIL_REC_HEADER_ONLY) != 0;
+    heap_release(HEAP_MAIL, j);                             // not kept under a render
+    return ok;
+}
+
+void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
+                   bool raw) {
     if (!take_lock(sh, "mail read"))
         return;
     list_job_t *j = load(sh, "mail read", account, folder);
@@ -324,12 +340,19 @@ void mail_read_cmd(shell_t *sh, const char *account, const char *number, const c
         ok = r != NULL;
     }
     ok = ok && msg_file(j, r, path, sizeof(path));
+    bool header_only = ok && (r->state & MAIL_REC_HEADER_ONLY);
     heap_release(HEAP_MAIL, j);
-    mail_lock_release();
-    if (!ok)
+    if (!ok) {
+        mail_lock_release();
         return;
+    }
+    if (!raw) {
+        mail_view_open(sh, path, header_only);              // takes the lock over (mime_view.h)
+        return;
+    }
+    mail_lock_release();
 #if SOS_HAVE_PAGER
-    edit_view_file(sh, path, "mail read");
+    edit_view_file(sh, path, "mail read");                  // -r: as stored
 #else
     shell_eprintf(sh, "mail read: this build has no pager; the message is %s\n", path);
     shell_job_failed(sh);

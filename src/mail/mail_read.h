@@ -3,7 +3,8 @@
 //
 // The `mail` subcommands that read only the card (docs/design/email-sync.md §6): no network.
 //   mail list <account> [<folder>]       the folder's messages, newest first, numbered 1, 2, ...
-//   mail read <account> <n> [<folder>]   message n of that list, in the pager
+//   mail read [-r] <account> <n> [<folder>]   message n of that list, decoded (mime_view.h), in
+//                                        the pager; -r: as stored
 // The folder is INBOX unless named (as the server names it, or as `mail folders` shows it).
 
 #ifndef SOS_MAIL_READ_H
@@ -12,7 +13,15 @@
 #include "shell/shell.h"
 
 void mail_list_cmd(shell_t *sh, const char *account, const char *folder);
-void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder);
+void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
+                   bool raw);
+
+// The stored file of message <number> (as `mail list` numbers it) of the folder: its full Maildir
+// path (/var/mail/<account>[/<folder>]/cur/<name>) into out, and whether only its header is
+// stored. The folder's state is loaded and freed again at once. False after saying why (and
+// shell_job_failed()). The caller holds the mail lock (docs/design/email-mime.md §8).
+bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char *number,
+                   const char *folder, char *out, size_t cap, bool *header_only);
 
 // 2d (email-sync.md §6a): changes made here, pushed at the next sync. Each takes the board's
 // mail lock (mail_lock_take()) for its few card operations.
