@@ -388,9 +388,13 @@ SSH and a wrong password. It also checks that the app password appears nowhere: 
 output, the account file, `dmesg` or `/sys/log`. At the end it removes the account. `--folders`
 adds `mail folders`; `--sync` adds a Ctrl-C mid-sync, `mail sync`, `mail list`, a second sync
 with nothing new, and `mail read`, keeping `--cap` messages per folder (30 by default, so a first
-sync of a large mailbox stays short); `--changes` with it flags the newest message and unflags it
-again, each sent by a sync, so the account ends as it was (deletes and moves would change the
-account and aren't run):
+sync of a large mailbox stays short). `--changes` with it tests phase 2d in a folder the owner
+agreed to (2026-11-29), `sos-test`, and `sos-test/moved` for moves. The script creates them over
+IMAP from the host if they're missing, then APPENDs three messages carrying a random run id. On
+the board it flags one, moves one, deletes one, and then deletes that one permanently in Trash;
+before each change it checks the run id is on that message, and it checks the server after each
+sync. At the end the host removes exactly the run's messages (to Trash, then expunged from Trash
+by UID). No other folder's mail is touched:
 
 ```sh
 tools/board/lock.sh take --who NAME --expect 20m --pr N --note "mail"

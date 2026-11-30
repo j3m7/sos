@@ -25,8 +25,12 @@
 # one fails, 2 when it couldn't run.
 
 import argparse
+import email.utils
+import imaplib
 import os
 import re
+import secrets
+import ssl
 import subprocess
 import sys
 import time
@@ -128,6 +132,174 @@ def remove_account(ch, run):
     return answer(ch, run, "y", PROMPT)
 
 
+# --- the test folder on the server, from the host (2d) --------------------------------------------
+#
+# The owner agreed (2026-11-29) to a folder the board tests may change: "sos-test" (and
+# "sos-test/moved" under it, for mail move). This script creates them if missing and APPENDs its
+# own messages there, each with a random run id in its Subject and Message-ID; the board's
+# delete and move steps touch only messages the script has checked carry that id, and the
+# cleanup removes exactly them (moved to Trash, then expunged by UID from Trash). No other
+# folder's mail is touched.
+
+TEST_BOX = "sos-test"
+MOVED_BOX = "sos-test/moved"
+
+
+class HostImap:
+    def __init__(self, cfg, run):
+        self.run = run
+        self.trash = None
+        self.m = imaplib.IMAP4_SSL(cfg["MAIL_TEST_HOST"], 993,
+                                   ssl_context=ssl.create_default_context())
+        self.m.login(cfg["MAIL_TEST_USER"], cfg["MAIL_TEST_APP_PASSWORD"])
+
+    @staticmethod
+    def q(name):
+        return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    def folders(self):
+        typ, data = self.m.list()
+        out = []
+        for line in data or []:
+            line = line.decode("utf-8", "replace") if isinstance(line, bytes) else str(line)
+            m = re.match(r'\((?P<a>[^)]*)\) "(?:[^"]*)" (?P<n>.+)$', line)
+            if not m:
+                continue
+            name = m.group("n").strip()
+            if name.startswith('"') and name.endswith('"'):
+                name = name[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+            out.append((m.group("a"), name))
+        return out
+
+    def ensure_boxes(self):
+        have = {n for _, n in self.folders()}
+        for box in (TEST_BOX, MOVED_BOX):
+            if box not in have:
+                self.m.create(self.q(box))
+        for attrs, name in self.folders():
+            if "\\Trash" in attrs:
+                self.trash = name
+        if not self.trash and "[Gmail]/Trash" in {n for _, n in self.folders()}:
+            self.trash = "[Gmail]/Trash"
+
+    def append(self, runid, k):
+        subject = f"sos-test {runid} #{k}"
+        msg = (f"From: sos-test <{runid}@sos-test.invalid>\r\n"
+               f"To: sos-test <{runid}@sos-test.invalid>\r\n"
+               f"Subject: {subject}\r\n"
+               f"Date: {email.utils.formatdate(localtime=False)}\r\n"
+               f"Message-ID: <{runid}-{k}@sos-test.invalid>\r\n\r\n"
+               f"A test message of SOS's mail board run {runid}.\r\n").encode()
+        typ, _ = self.m.append(self.q(TEST_BOX), None, None, msg)
+        return typ == "OK"
+
+    def uids(self, box, runid, k=None):
+        """UIDs in box whose Subject holds this run's marker (and #k when given)."""
+        typ, _ = self.m.select(self.q(box))
+        if typ != "OK":
+            return []
+        marker = f"sos-test {runid} #{k}" if k else f"sos-test {runid}"
+        typ, data = self.m.uid("SEARCH", "SUBJECT", self.q(marker))
+        return data[0].split() if typ == "OK" and data and data[0] else []
+
+    def flags(self, box, runid, k):
+        u = self.uids(box, runid, k)
+        if len(u) != 1:
+            return None
+        typ, data = self.m.uid("FETCH", u[0], "(FLAGS)")
+        return (data[0].decode() if typ == "OK" and data and data[0] else "")
+
+    def cleanup(self, runid):
+        """This run's messages, wherever they are, to Trash and then expunged from Trash by UID."""
+        for box in (TEST_BOX, MOVED_BOX):
+            u = self.uids(box, runid)
+            if u and self.trash:
+                self.m.uid("MOVE", b",".join(u).decode(), self.q(self.trash))
+        if self.trash:
+            u = self.uids(self.trash, runid)
+            if u:
+                s = b",".join(u).decode()
+                self.m.uid("STORE", s, "+FLAGS", "(\\Deleted)")
+                self.m.uid("EXPUNGE", s)
+
+    def close(self):
+        try:
+            self.m.logout()
+        except Exception:                       # noqa: BLE001
+            pass
+
+
+def list_number(out, runid, k):
+    """The `mail list` number of this run's message #k, or None."""
+    for line in out.splitlines():
+        m = re.match(r"^ +(\d+) ", line)
+        if m and f"sos-test {runid} #{k}" in line:
+            return m.group(1)
+    return None
+
+
+def changes_steps(ch, run, a, cfg):
+    """2d on the board, confined to this run's own messages in the test folders."""
+    print("== changes (sos-test)")
+    runid = secrets.token_hex(4)
+    host = HostImap(cfg, run)
+    try:
+        host.ensure_boxes()
+        run.check("host: sos-test and sos-test/moved exist", True, f"Trash is {host.trash}")
+        run.check("host: three marked messages appended",
+                  all(host.append(runid, k) for k in (1, 2, 3)))
+        out = cmd(ch, run, f"mail sync {ACCOUNT} {TEST_BOX}", timeout=300)
+        run.check("mail sync sos-test", re.search(r"^sos-test: \d+ new", out, re.M) is not None)
+        lst = cmd(ch, run, f"mail list {ACCOUNT} {TEST_BOX}", timeout=120)
+        n1, n2, n3 = (list_number(lst, runid, k) for k in (1, 2, 3))
+        run.check("the run's messages are listed", None not in (n1, n2, n3))
+        if None in (n1, n2, n3):
+            return
+        # Flag #1, move #2, delete #3: each number checked against the marker just above.
+        out = cmd(ch, run, f"mail flag {ACCOUNT} {n1} flagged {TEST_BOX}")
+        run.check("mail flag #1", "flagged; sent at the next sync" in out)
+        out = cmd(ch, run, f"mail move {ACCOUNT} {n2} {MOVED_BOX} {TEST_BOX}", timeout=120)
+        run.check("mail move #2", "moved here" in out)
+        lst = cmd(ch, run, f"mail list {ACCOUNT} {TEST_BOX}", timeout=120)
+        n3 = list_number(lst, runid, 3)
+        run.check("#3 still marked before its delete", n3 is not None)
+        if n3 is None:
+            return
+        out = cmd(ch, run, f"mail delete {ACCOUNT} {n3} {TEST_BOX}")
+        run.check("mail delete #3", "moved to Trash at the next sync" in out)
+        out = cmd(ch, run, f"mail sync {ACCOUNT} {TEST_BOX}", timeout=300)
+        run.check("the sync sends all three",
+                  "1 flag change(s) sent" in out and "1 moved to Trash" in out and "1 moved" in out)
+        f1 = host.flags(TEST_BOX, runid, 1)
+        run.check("host: #1 is flagged", f1 is not None and "\\Flagged" in f1)
+        run.check("host: #2 is in sos-test/moved", len(host.uids(MOVED_BOX, runid, 2)) == 1
+                  and not host.uids(TEST_BOX, runid, 2))
+        run.check("host: #3 is in Trash", host.trash is not None and
+                  len(host.uids(host.trash, runid, 3)) == 1 and not host.uids(TEST_BOX, runid, 3))
+        if host.trash:
+            # The permanent delete, only of #3, in Trash, after checking its marker there.
+            out = cmd(ch, run, f'mail sync {ACCOUNT} "{host.trash}"', timeout=600)
+            lst = cmd(ch, run, f'mail list {ACCOUNT} "{host.trash}"', timeout=300)
+            nt = list_number(lst, runid, 3)
+            run.check("#3 is listed in Trash, marked", nt is not None)
+            if nt is not None:
+                out = cmd(ch, run, f'mail delete {ACCOUNT} {nt} "{host.trash}"',
+                          until=r"\[y/N\] $")
+                out = answer(ch, run, "y", PROMPT)
+                run.check("mail delete in Trash asks and records it",
+                          "deleted for good on the server at the next sync" in out)
+                out = cmd(ch, run, f'mail sync {ACCOUNT} "{host.trash}"', timeout=600)
+                run.check("the sync reports the permanent delete", "permanently deleted 1" in out)
+                run.check("host: #3 is gone from Trash", not host.uids(host.trash, runid, 3))
+    finally:
+        host.cleanup(runid)
+        left = sum(len(host.uids(b, runid)) for b in (TEST_BOX, MOVED_BOX) + ((host.trash,)
+                                                                        if host.trash else ()))
+        run.check("host: none of the run's messages left", left == 0)
+        host.close()
+
+
+
 def console_steps(ch, run, a, cfg):
     host, user, pw = cfg["MAIL_TEST_HOST"], cfg["MAIL_TEST_USER"], cfg["MAIL_TEST_APP_PASSWORD"]
     print("== console")
@@ -208,25 +380,7 @@ def console_steps(ch, run, a, cfg):
         out = cmd(ch, run, f"mail read {ACCOUNT} 99999")
         run.check("mail read: no such message", "no message 99999" in out)
         if a.changes:
-            # 2d, reversible only: flag the newest message, sync, then unflag it and sync again,
-            # so the account is left as it was. (Deletes and moves change the account; they
-            # need a test folder the owner agreed to, and aren't run here.)
-            out = cmd(ch, run, f"mail list {ACCOUNT}", timeout=300)
-            was = re.search(r"^ +1 ([N ])([F ])", out, re.M)
-            if was and was.group(2) == " ":
-                out = cmd(ch, run, f"mail flag {ACCOUNT} 1 flagged")
-                run.check("mail flag: recorded", "flagged; sent at the next sync" in out)
-                out = cmd(ch, run, f"mail list {ACCOUNT}", timeout=300)
-                run.check("mail list shows the local flag", re.search(r"^ +1 [N ]F", out, re.M)
-                          is not None)
-                out = cmd(ch, run, f"mail sync {ACCOUNT} INBOX", timeout=300)
-                run.check("mail sync sends the flag", "1 flag change(s) sent" in out)
-                out = cmd(ch, run, f"mail flag {ACCOUNT} 1 unflagged")
-                out = cmd(ch, run, f"mail sync {ACCOUNT} INBOX", timeout=300)
-                run.check("mail sync sends the unflag (account as it was)",
-                          "1 flag change(s) sent" in out)
-            else:
-                run.note("the newest message is already flagged: flag steps skipped")
+            changes_steps(ch, run, a, cfg)
             out = cmd(ch, run, f"mail delete {ACCOUNT} 99999")
             run.check("mail delete: no such message", "no message 99999" in out)
         out = cmd(ch, run, 'dmesg | grep "mail: sync"', timeout=30)
@@ -337,7 +491,8 @@ def main():
     ap.add_argument("--folders", action="store_true", help="also mail folders")
     ap.add_argument("--sync", action="store_true", help="also mail sync, list and read")
     ap.add_argument("--changes", action="store_true",
-                    help="with --sync: mail flag and unflag, each sent by a sync (2d)")
+                    help="with --sync: flag, move, delete and a permanent delete in Trash, "
+                         "only of this run's own messages in the sos-test folder (2d)")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
