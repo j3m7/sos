@@ -1,7 +1,6 @@
 # Email phase 3: MIME: design note
 
-Decision (to make): **messages stored on the card are decoded for reading, locally and as a
-stream.** A small MIME parser walks the stored file (the whole message, up to 1 MB: email-sync.md
+Decision: **messages stored on the card are decoded for reading, locally and as a stream.** A small MIME parser walks the stored file (the whole message, up to 1 MB: email-sync.md
 P5) once, a part at a time. The text to show (the plain part, or the HTML part stripped to text)
 is decoded from its transfer encoding (quoted-printable, base64) and its charset to UTF-8, and
 written to a view file the pager shows. Header fields shown (`From`, `To`, `Cc`, `Subject`, and
@@ -10,9 +9,16 @@ parts are listed with their IMAP part numbers, names (RFC 2231 and 2047 decoded)
 sizes. `mail save` writes one part, decoded, to a file under `/var/mail/_saved/<account>/`
 through the staging scheme (files/stage.h). Nothing is rendered, opened or run.
 
-Status (2026-11-30): proposal for #374 item 3, phase 3 of docs/design/email.md §7. Email Support
-owns #374 and src/mail/; their review is folded in (§7 the render job, render and pager apart,
-locking; §8 the interfaces; §3 numbering; D4). Reviewer reviews. Nothing is built.
+Status (2026-11-30): **implemented**, #374 item 3 (phase 3 of docs/design/email.md §7), all
+three phases merged and board-tested on dev-1:
+- 3a, decoders, walker, fuzz targets, fixtures: #459 (cd104ad);
+- 3b, `mail read` decoded, `mail read -r`, `mail list` decoded names: #467 (e9dbcbc). The
+  review added the pipeline rule: in a line with stages the text goes to the output, never the
+  pager (`MIME_VIEW_OUTPUT`). A 1 MB render takes about 8.5 s;
+- 3c, `mail save`: #469 (29737c8), with #453's card-change guards.
+
+Email Support owns #374 and src/mail/; their review is folded in (§7 the render job, render and
+pager apart, locking; §8 the interfaces; §3 numbering; D4). The decisions below are as made.
 
 ## 1. What there is
 
