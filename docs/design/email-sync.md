@@ -199,6 +199,100 @@ that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s
 - `mail folders [-a account]`: the server's folders (LIST, with SPECIAL-USE), which are synced
   and why not, and the unread count from the last sync.
 
+## 6a. Changes made on the board (2d)
+
+What `mail read`, `mail flag`, `mail delete` and `mail move` change locally, how a sync pushes
+it, and the order that keeps a cut harmless. The reconcile pass of #436 is the crash recovery
+for local renames: a file renamed to other flags while its record still names the old flags is
+adopted (its flags taken into the record).
+
+**As built** (src/mail/change.c, host-buildable with a step hook, so `test_mail_change` and
+`fuzz_mail_sync` cut before every card step; `mail move` alone logs in, to check its target
+against LIST). **Commands** (any shell; no network except `mail move`; refused while a `mail sync` or other mail session runs, the
+board's one mail lock, so a sync never reads a state another command is changing):
+
+- `mail read <account> <n> [folder]`: as in 2c, and marks the message `\Seen` if it wasn't (one
+  flag change, below: a rename and two state saves, about half a second). Not for a header-only
+  message: its text hasn't been read.
+- `mail flag <account> <n> [un]seen|[un]flagged [folder]`.
+- `mail delete <account> <n> [folder]`: P3, to Trash at the next sync.
+- `mail move <account> <n> <to-folder> [folder]`: to another folder at the next sync.
+
+**The record.** `pending` (16 bits) holds a local flag change: bits 0-4 say which flags changed
+(IMAP_FLAG_* positions), bits 8-12 their new values. The push sends `+FLAGS` for each changed
+flag set to 1 and `-FLAGS` for each set to 0, whatever the server's flags meanwhile: the local
+change is what the owner asked for. `name_flags` stays the flags in the file's name.
+
+**Locally, in this order:**
+
+- *Flags:* (a) set the change in `pending`, `name_flags` unchanged, and save the state; (b) rename
+  the file to the new flags; (c) set `name_flags` to them and save. A cut after (a) leaves a
+  consistent record whose change is still pushed (the file keeps its old name until a later
+  flag change or adoption). A cut after (b) leaves a file the record doesn't name, which the
+  next complete sync adopts, with `pending` intact. Nothing is lost.
+- *Delete:* mark the record `MAIL_REC_DELETE` and clear `MAIL_REC_STORED`, save the state, then
+  delete the file. A cut after the save leaves a file whose record isn't STORED: the reconcile
+  pass deletes a file whose record is DELETE or MOVE (a rule added in 2d). Never a STORED
+  record without its file. `mail list` doesn't show DELETE or MOVE records.
+- *Move:* the same as delete with `MAIL_REC_MOVE` and `move_to`. The message reaches the target
+  folder's Maildir when that folder syncs. Nothing is copied locally: the target's UID for it is
+  the server's to give.
+
+**Server flags vs. the file's name.** The listing updates a record's `flags` to the server's; a
+file isn't renamed for that (a rename per changed message would cost a sync seconds). So the
+name says the flags at download or at the last local change, and `flags` the server's: `mail
+list` shows `flags` with `pending` applied.
+
+**The folder index for `move_to`:** a record has one byte for the target. Targets are kept in
+`<state dir>/<account>/folders`: one server folder name per line (as LIST gave it, modified
+UTF-7), in order of first use, at most 255. A move appends its target if new (a staged write)
+before the record is saved. The directory is writable from any shell, so the file is parsed
+strictly: each line at most `IMAP_TOKEN_MAX` bytes, no CR, NUL or control byte in it, at most 255
+lines, and a file that breaks any of that means no move is pushed this sync (reported), never a
+guess. Lines are never removed (a record may point at any of them); with 255 different targets
+waiting, `mail move` asks for a sync first. Compacting the file once nothing points at a line
+is left for later: it needs every folder's state.
+
+**Folder names on the wire.** Neither the target the owner types nor a line of the folders file
+reaches the server as typed: `mail move` accepts a target only as an exact match of a name in
+the account's current LIST (fetched for it, as `mail folders` does), and the push sends a name
+only if it is still in that sync's LIST, through `imap_cmd_string()` (a quoted string with `\`
+and `"` escaped, or a literal). Names with CR, LF or NUL are refused outright. Tests cover
+quotes, backslashes and CRLF in names.
+
+**At sync** (step 2, before the listing; `SELECT` instead of `EXAMINE` when the folder has
+anything pending):
+
+1. Flags: `UID STORE <uids> +FLAGS (...)` / `-FLAGS (...)`, one command per distinct change, the
+   UID set cut to at most 1000 characters a command (Gmail drops lines past about 8 KB) and
+   looped. On OK the changes are cleared and the flags updated; a NO leaves them for the next
+   sync, reported.
+2. Deletes: `UID MOVE <uids> <Trash>`, Trash being the folder LIST marks `\Trash` (SPECIAL-USE),
+   else one named `Trash` or `[Gmail]/Trash`. With no MOVE capability: `UID COPY`, then `UID
+   STORE +FLAGS (\Deleted)`, then `UID EXPUNGE` (UIDPLUS). Without UIDPLUS, the messages are
+   flagged `\Deleted` and left for the server or another client to expunge: a plain `EXPUNGE`
+   would also remove what other clients flagged, so it is never sent. With no Trash folder,
+   deletes stay pending and the sync says so. On success the records are removed. A cut between
+   `UID COPY` and `UID EXPUNGE` copies again at the next sync: a duplicate in Trash, accepted
+   (MOVE servers, Gmail among them, don't have the gap).
+3. Moves: `UID MOVE <uids> <target>` per target, the same fallbacks and chunking. A target no
+   longer in LIST leaves its moves pending, reported.
+4. The `EXPUNGE` and `EXISTS` answers update EXISTS, then the listing (step 3 of §5) as in 2c.
+   The listing's unreliable-EXPUNGE rule of #436 counts only expunges that arrive during the
+   listing itself, not these.
+
+A record whose UID the listing no longer shows is dropped, with its pending changes: the
+message went away on the server, and the server wins. A UIDVALIDITY reset drops every pending
+change too (the UIDs mean nothing any more), and the sync says how many: "INBOX was reset by the
+server; 3 local changes dropped" (§5 step 1).
+
+**Decision D-2d-1 (the user's, 2026-11-29): a delete in the Trash folder itself is permanent.**
+Moving Trash to Trash means nothing, so there `mail delete` first asks "Delete permanently?
+[y/N]" (it can't be undone), and the push sends `UID STORE <uids> +FLAGS (\Deleted)` then `UID
+EXPUNGE <uids>`: exactly those messages, and only with UIDPLUS. Without UIDPLUS they are left
+flagged `\Deleted`, with a message saying so; a plain `EXPUNGE` is never sent. The sync reports
+"permanently deleted N". (Recommended was a refusal; the user chose this.)
+
 ## 7. Security (additions to email.md §6)
 
 - `/var/conf/mail/` is console-only to change, and the app password is sealed for this board and

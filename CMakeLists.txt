@@ -434,6 +434,7 @@ set(SOS_SOURCES_ARCHIVE
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
     src/mail/account.c
+    src/mail/change.c
     src/mail/folder.c
     src/mail/imap_cmd.c
     src/mail/imap_parse.c

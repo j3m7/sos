@@ -15,12 +15,14 @@
 //     uidnext      4   the highest UID seen + 1 (0: unknown)
 //     modseq       8   HIGHESTMODSEQ with CONDSTORE, else 0
 //     count        4   records that follow
-//     spare        4   0
+//     flags        4   bit 0: this folder is the account's Trash (a delete there is permanent,
+//                      D-2d-1); the other bits 0
 //   records (16 bytes each, UIDs strictly increasing, none 0)
 //     uid          4
 //     size         4   RFC822.SIZE
 //     flags        2   the server's flags as last seen (IMAP_FLAG_*)
-//     pending      2   local flag changes not yet sent: bit i set = flag i to be toggled
+//     pending      2   a local flag change not yet sent: bits 0-4 which flags (IMAP_FLAG_*
+//                      positions), bits 8-12 their new values (a value bit only with its flag)
 //     state        1   MAIL_REC_* bits
 //     move_to      1   with MAIL_REC_MOVE: the target folder's index in the account's list
 //     name_flags   1   the flags in the message file's name, as downloaded (P2: never renamed),
@@ -44,8 +46,10 @@
 enum {
     MAIL_REC_STORED      = 1u << 0,         // the message is in the Maildir
     MAIL_REC_HEADER_ONLY = 1u << 1,         // only its header: over the size cap (P5)
-    MAIL_REC_DELETE      = 1u << 2,         // deleted here; moved to Trash at the next sync (P3)
-    MAIL_REC_MOVE        = 1u << 3,         // moved here to folder `move_to`; sent at the next sync
+    MAIL_REC_DELETE      = 1u << 2,         // deleted here; moved to Trash at the next sync (P3);
+                                            // not with STORED (the file is gone, or about to be)
+    MAIL_REC_MOVE        = 1u << 3,         // moved here to folder `move_to`; sent at the next
+                                            // sync; not with STORED or DELETE
 };
 
 typedef struct {
@@ -58,6 +62,7 @@ typedef struct {
 typedef struct {
     uint32_t uidvalidity, uidnext;
     uint64_t modseq;
+    bool trash;                             // the folder is the account's Trash (header flag)
     uint32_t n;                             // records in use
     uint32_t cap;                           // room in r[]
     mail_rec_t *r;                          // sorted by uid
@@ -79,6 +84,22 @@ bool mail_fstate_add(mail_fstate_t *st, const mail_rec_t *rec);
 
 // Remove the record for uid (nothing if there's none).
 void mail_fstate_remove(mail_fstate_t *st, uint32_t uid);
+
+// --- move targets (2d, email-sync.md §6a) ---
+//
+// <state dir>/<account>/folders: the server names records' move_to points at, one per line
+// ('\n' after each), in order of first use. The directory is writable from any shell, so it is
+// parsed strictly, and a file that breaks a rule means no move is pushed (never a guess).
+
+#define MAIL_TARGETS_MAX      255
+#define MAIL_TARGETS_FILE_MAX 8192
+#define MAIL_TARGET_NAME_MAX  255           // IMAP_TOKEN_MAX
+
+// Parse the file's n bytes (text is changed: line ends become NULs) into names[] (pointing into
+// text). The number of names, or -1 if a rule is broken: over MAIL_TARGETS_FILE_MAX bytes or
+// MAIL_TARGETS_MAX lines, an empty line or one over MAIL_TARGET_NAME_MAX bytes, a control byte
+// (CR, NUL and the rest below 0x20, DEL) in a line, or no '\n' after the last.
+int mail_targets_parse(char *text, size_t n, const char *names[MAIL_TARGETS_MAX]);
 
 // The first sequence number of the newest `cap` of `exists` messages: max(1, exists - cap + 1)
 // (§5 step 3). 0 when the folder is empty.
