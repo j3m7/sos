@@ -2,7 +2,7 @@
 
 Status (2026-11-29): built and merged, #355 closed: phase 1, the edit buffer (#360); phase 2, the
 renderer (#362); phase 3, wiring (#368). Open: Ctrl-L, Ctrl-T and Ctrl-R (#371), designed in
-[line-editing-2.md](line-editing-2.md) (decisions open).
+[line-editing-2.md](line-editing-2.md) (decided 2026-11-29, not scheduled).
 Design: Reviewer's review of #359 is folded in (§2 one render
 per input batch, §3 sessions without a terminal and the lazy console query, §4 row tracking,
 §5 kill buffer wipes), and the review passed. The user decided D1-D5 on 2026-11-29, each as

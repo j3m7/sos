@@ -1,7 +1,7 @@
 # Line editing, phase 4: Ctrl-L, Ctrl-T, Ctrl-R (design note)
 
-Status (2026-11-29): proposal, waiting for review and the user's decisions D1-D8 (§9). Part
-of #371. This note builds on [line-editing.md](line-editing.md) (phases 1-3, merged), and keeps
+Status (2026-11-29): design passed review. The user decided D1-D8 on 2026-11-29, each as
+recommended (§9). Implementation not scheduled yet. Part of #371. This note builds on [line-editing.md](line-editing.md) (phases 1-3, merged), and keeps
 its rules. Where they differ, the code and [src/shell/README.md](../../src/shell/README.md) are
 the reference.
 
@@ -300,7 +300,7 @@ With the pyte driver from #355's run: `term.py` on `ssh -tt`, and on the console
    - The wipes (§5) are checked by the host tests only: no board command shows these buffers.
 5. `just smoke` passes, and dev-1 goes back to main.
 
-## 9. Decisions (open)
+## 9. Decisions (the user's, 2026-11-29: each as recommended)
 
 - **D1 Ctrl-L: clear the screen as bash does, or redraw in place?** Recommended: **clear**
   (`ESC[H ESC[2J`, keeping the scrollback). The case #371 exists for is a resized console
