@@ -35,6 +35,24 @@ static uint64_t tick_clock(void) {
 }
 static bool with_clock;
 
+// The card's generation (sdcard_generation() on the board): gen_now is the mounted card's,
+// gen_begun what the sync was told it began on. swap_at: after the step that downloads that
+// many messages and swap_steps more, the card is taken out and a copy of it goes in.
+static uint32_t gen_now, gen_begun;
+static uint32_t fake_gen(void) {
+    return gen_now;
+}
+static bool with_gen;
+static unsigned swap_at, swap_steps;
+static fsck_disk_t *other_card;
+static void swap_card(void) {
+    fsck_disk_unmount();
+    other_card = fsck_disk_copy(disk);
+    CHECK(fsck_disk_mount(other_card));
+    fsck_disk_snapshot(other_card);
+    gen_now++;
+}
+
 static const char *maildir = "/var/mail/work";
 static const char *state_file = "/var/mail/_state/work/INBOX.state";
 #define MAILDIR maildir
@@ -61,13 +79,18 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
         .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
         .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
         .clock_us = with_clock ? tick_clock : NULL,
+        .card_gen = with_gen ? fake_gen : NULL, .gen = gen_begun,
     };
     CHECK(mail_sync_start(y, &sess, &o));
     mail_sync_result_t r = MAIL_SYNC_RUNNING;
+    unsigned after = 0;
     for (int i = 0; i < 100000 && r == MAIL_SYNC_RUNNING; i++) {
         r = mail_sync_step(y, now);
         if (stop_after_first && mail_sync_stats(y)->downloaded == 1)
             mail_sync_stop(y);
+        if (swap_at && !other_card && mail_sync_stats(y)->downloaded >= swap_at &&
+            after++ == swap_steps)
+            swap_card();
     }
     if (r == MAIL_SYNC_FAILED)
         printf("  sync failed: %s\n", mail_sync_error(y));
@@ -567,6 +590,66 @@ TEST(a_renamed_file_and_a_lost_state) {
     CHECK_EQ(files_in_sub("/cur"), 1);
 }
 
+// The card changed under the sync (taken out, then it or another one mounted): the sync fails at
+// its next step and writes nothing to the card now in: no state, no tmp/ cleanup, no unlink of
+// a download it had open on the old one.
+TEST(a_changed_card_is_never_written) {
+    for (unsigned steps = 0; steps < 3; steps++) {
+        fresh_card();
+        for (uint32_t u = 1; u <= 5; u++)
+            add(u, 0, "m");
+        with_gen = true;
+        gen_now = gen_begun = 7;
+        swap_at = 1;
+        swap_steps = steps;                             // between messages and inside one
+        CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+        CHECK(other_card != NULL);
+        CHECK(strstr(mail_sync_error(y), "the card changed during the sync") != NULL);
+        CHECK_EQ(fsck_disk_changed(other_card, NULL, 0), 0);
+        mail_sync_end(y);                               // again: still nothing
+        CHECK(!mail_sync_save_now(y));
+        CHECK_EQ(fsck_disk_changed(other_card, NULL, 0), 0);
+        fsck_disk_unmount();
+        fsck_disk_free(other_card);
+        other_card = NULL;
+        CHECK(fsck_disk_mount(disk));
+        swap_at = 0;
+    }
+
+    fresh_card();                                       // changed before the folder began
+    add(1, 0, "m");
+    gen_now = 8;
+    gen_begun = 7;
+    fsck_disk_snapshot(disk);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+    CHECK_EQ(fsck_disk_changed(disk, NULL, 0), 0);
+    gen_begun = 8;                                      // the next sync, on this card
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(on_card(1, 0));
+    with_gen = false;
+}
+
+// A state file that's there but can't be read fails the folder; it doesn't start again (an
+// empty state saved over it would lose local changes not yet pushed).
+TEST(an_unreadable_state_fails_the_folder) {
+    fresh_card();
+    add(1, 0, "a");
+    add(2, 0, "b");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    add(3, 0, "c");
+    FIL hold;                                           // open for writing: FF_FS_LOCK refuses
+    CHECK(f_open(&hold, STATE, FA_WRITE | FA_OPEN_EXISTING) == FR_OK);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+    CHECK(strstr(mail_sync_error(y), "the folder's state can't be read") != NULL);
+    f_close(&hold);
+    CHECK(load());
+    CHECK_EQ(loaded.n, 2);                              // as it was
+    CHECK(!on_card(3, 0));
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(load());
+    CHECK_EQ(loaded.n, 3);
+}
+
 TEST(other_files_are_left_alone) {
     fresh_card();
     add(1, 0, "a");
@@ -604,6 +687,8 @@ int main(void) {
     RUN(a_lost_state_keeps_what_is_there);
     RUN(a_renamed_file_and_a_lost_state);
     RUN(other_files_are_left_alone);
+    RUN(a_changed_card_is_never_written);
+    RUN(an_unreadable_state_fails_the_folder);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

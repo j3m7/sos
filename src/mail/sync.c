@@ -47,9 +47,11 @@ struct mail_sync {
     char set[1040];
     unsigned since_save;
     phase_t after_save;                 // where PH_SAVE goes next
+    bool card_changed;                  // opts.card_gen moved: the card is never touched again
     // The download under way.
     FIL f;
     bool f_open, discard, write_failed, got_body;
+    FRESULT write_fr;                   // why write_failed
     bool body_done;                     // the requested section has ended: anything more is extra
     bool too_much;                      // more than the message may be (P5) or the sync (P7)
     bool over_sync;                     // ...because of the sync's cap
@@ -196,8 +198,10 @@ static void write_out(mail_sync_t *y) {
     FRESULT fr = f_write(&y->f, y->wbuf, (UINT)y->wlen, &wrote);
     if (y->o.clock_us)
         y->stats.write_us += y->o.clock_us() - t0;
-    if (fr != FR_OK || wrote != y->wlen)
+    if (fr != FR_OK || wrote != y->wlen) {
         y->write_failed = true;
+        y->write_fr = fr != FR_OK ? fr : FR_DENIED;     // short: full
+    }
     y->wlen = 0;
 }
 
@@ -243,20 +247,46 @@ static const imap_handler_t handler = {
     .status = on_status, .number = on_number, .fetch = on_fetch, .body = on_body,
 };
 
+// --- the card ------------------------------------------------------------------------------------
+
+// Whether the card is the one the sync began on. Once it isn't, the open file and directory are
+// forgotten without a close or an unlink (their names would now be another card's files) and
+// nothing touches the card again.
+static bool card_same(mail_sync_t *y) {
+    if (!y->card_changed && (!y->o.card_gen || y->o.card_gen() == y->o.gen))
+        return true;
+    y->card_changed = true;
+    y->f_open = y->d_open = false;
+    y->wlen = 0;
+    return false;
+}
+
 // --- the state file ------------------------------------------------------------------------------
 
-static void load_state(mail_sync_t *y) {
+// The folder's state, or none when it has no state file yet (or a broken one: it starts again,
+// keeping the files it finds, see step_download). Any other error fails the folder: starting
+// again then would save an empty state over one that may hold local changes not yet pushed.
+static bool load_state(mail_sync_t *y) {
     FIL f;
     y->st.n = 0;
     y->st.uidvalidity = 0;
     FRESULT fr = f_open(&f, y->o.state_file, FA_READ);
-    if (fr != FR_OK)
-        return;
+    if (fr == FR_NO_FILE || fr == FR_NO_PATH)
+        return true;
+    if (fr != FR_OK) {
+        fail(y, "the folder's state can't be read", fr_text(fr));
+        return false;
+    }
     UINT got = 0;
     fr = f_read(&f, y->file, (UINT)y->file_cap, &got);
     f_close(&f);
-    if (fr != FR_OK || mail_fstate_parse(y->file, got, &y->st) != NULL)
+    if (fr != FR_OK) {
+        fail(y, "the folder's state can't be read", fr_text(fr));
+        return false;
+    }
+    if (mail_fstate_parse(y->file, got, &y->st) != NULL)
         y->st.n = 0;                        // no usable state: the folder starts again
+    return true;
 }
 
 // Write the state through files/stage.h: staged in the tree's staging directory (/var/tmp for
@@ -941,8 +971,11 @@ static void close_download(mail_sync_t *y) {
     if (!y->discard && !y->too_much)
         write_out(y);                       // the rest of a message that's kept
     y->wlen = 0;
-    if (f_close(&y->f) != FR_OK)
+    FRESULT fr = f_close(&y->f);
+    if (fr != FR_OK && !y->write_failed) {
         y->write_failed = true;
+        y->write_fr = fr;
+    }
     y->f_open = false;
 }
 
@@ -954,7 +987,7 @@ static void downloaded(mail_sync_t *y) {
     if (!ok) {
         f_unlink(y->dl_tmp);
         if (y->write_failed) {
-            stop_now(y, "the card is full");
+            stop_now(y, y->write_fr == FR_DENIED ? "the card is full" : fr_text(y->write_fr));
             return;
         }
         if (y->too_much) {
@@ -1003,6 +1036,11 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
         return MAIL_SYNC_DONE;
     if (y->phase == PH_FAILED)
         return MAIL_SYNC_FAILED;
+    // Before anything can touch the card (a download's data is written as the session reads it).
+    if (!card_same(y)) {
+        fail(y, "the card changed during the sync", "nothing more was written");
+        return MAIL_SYNC_FAILED;
+    }
     // The session moves on while a command is out.
     mail_state_t ss = mail_session_step(y->s, now_ms);
     if (ss == MAIL_S_FAILED || ss == MAIL_S_DONE) {
@@ -1021,8 +1059,8 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
     case PH_DIRS: step_dirs(y); break;
     case PH_CLEAN: step_clean(y); break;
     case PH_LOAD:
-        load_state(y);
-        y->phase = PH_EXAMINE;
+        if (load_state(y))
+            y->phase = PH_EXAMINE;
         break;
     case PH_EXAMINE: step_examine(y, now_ms); break;
     case PH_EXAMINE_WAIT: examined(y); break;
@@ -1050,6 +1088,8 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
 }
 
 bool mail_sync_save_now(mail_sync_t *y) {
+    if (!card_same(y))
+        return false;                       // nowhere of its own to write
     y->wlen = 0;                            // the message being downloaded is dropped
     if (y->f_open) {
         f_close(&y->f);
@@ -1078,6 +1118,7 @@ const char *mail_sync_error(const mail_sync_t *y) {
 }
 
 void mail_sync_end(mail_sync_t *y) {
+    card_same(y);                           // another card's files are left alone
     y->wlen = 0;
     if (y->f_open) {
         f_close(&y->f);
