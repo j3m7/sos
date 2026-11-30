@@ -132,8 +132,10 @@ void mail_session_hold(mail_session_t *s);
 void mail_session_release(mail_session_t *s);
 bool mail_session_held(const mail_session_t *s);
 
-// End the session at once, without reading what the server still has to send (it fails with
-// `why`): for work that would otherwise have to drain a long answer it won't use (#439).
+// End the session at once, without reading what the server still has to send and without
+// LOGOUT: for work that would otherwise have to drain a long answer it won't use (#439). The
+// session is then MAIL_S_DONE, closed by us (not a failure: the caller says why, if anything);
+// mail_session_text() says `why`. The caller closes the connection.
 void mail_session_abort(mail_session_t *s, const char *why);
 
 // From MAIL_S_READY: start command `name` (an atom). Add its arguments to what this returns with

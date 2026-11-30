@@ -428,7 +428,9 @@ TEST(a_batch_cut_short) {
     CHECK(mail_sync_stats(y)->stopped);
     CHECK(!strcmp(mail_sync_stats(y)->stop_why,
                   "the server sent more for a message than it announced; stopped"));
-    CHECK_EQ(sess.st, MAIL_S_FAILED);                   // dropped, not drained
+    CHECK(mail_sync_stats(y)->cut);
+    CHECK_EQ(sess.st, MAIL_S_DONE);                     // ended by us, not drained, no failure
+    CHECK(!strcmp(mail_session_error(&sess), ""));
     CHECK_EQ(mail_sync_stats(y)->downloaded, 1);        // 1 came before 2's lie
     CHECK(on_card(1, 0) && !on_card(3, 0));
     CHECK(load());
@@ -437,6 +439,55 @@ TEST(a_batch_cut_short) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // the rest, next time
     CHECK_EQ(mail_sync_stats(y)->downloaded, 4);
     CHECK(files_are_their_messages());
+}
+
+// The per-sync cap cut mid-batch (a server sending more than it announced, in total): the step
+// that cuts returns DONE with the state saved, and only then is the session over, so the caller
+// (mail_cmd.c, which stops calling the sync once its session ends) gets the report (#450).
+TEST(a_cap_cut_saves_then_ends_the_session) {
+    fresh_card();
+    add(1, 0, "m");
+    add(2, 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // 1 and 2 on the card
+    add(3, 0, "m");
+    add(4, 0, "m");
+    // The cap (5 KB) is below 4's limit (its size and 16 KB of slack), so 4 goes alone (one
+    // message always does), and its 300 KB body runs into the per-sync cap mid-answer.
+    fake_imap_connect(&srv);
+    mail_io_t io = fake_imap_io(&srv);
+    CHECK(mail_session_start(&sess, &io, "me", "pw", 2, now));
+    for (int i = 0; i < 1000 && mail_session_step(&sess, now) != MAIL_S_READY; i++)
+        ;
+    free(y);
+    y = malloc(mail_sync_size(cap));
+    mail_sync_opts_t o = {
+        .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
+        .cap = cap, .bytes_cap = 5000,
+    };
+    CHECK(mail_sync_start(y, &sess, &o));
+    srv.lie = FAKE_LIE_BIG;
+    srv.big = 300000;
+    mail_sync_result_t r = MAIL_SYNC_RUNNING;
+    for (int i = 0; i < 100000 && r == MAIL_SYNC_RUNNING; i++) {
+        r = mail_sync_step(y, now);
+        if (r == MAIL_SYNC_RUNNING)
+            CHECK(sess.st == MAIL_S_READY || sess.st == MAIL_S_BUSY);   // not over before DONE
+    }
+    srv.lie = 0;
+    srv.big = 0;
+    CHECK_EQ(r, MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->cut && mail_sync_stats(y)->stopped);
+    CHECK(!strcmp(mail_sync_stats(y)->stop_why,
+                  "the per-sync limit of downloads was reached; the next sync goes on"));
+    CHECK(mail_sync_stats(y)->bytes <= 5000);
+    CHECK_EQ(sess.st, MAIL_S_DONE);                     // over only once the sync was DONE
+    CHECK(load());                                      // saved: still 1 and 2
+    CHECK_EQ(loaded.n, 2);
+    CHECK_EQ(files_in_sub("/cur"), 2);
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    mail_sync_end(y);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // the rest, next time
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 2);
 }
 
 TEST(a_lost_or_broken_state) {
@@ -863,6 +914,7 @@ int main(void) {
     RUN(a_batch_is_of_one_kind);
     RUN(lies_within_a_batch);
     RUN(a_batch_cut_short);
+    RUN(a_cap_cut_saves_then_ends_the_session);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

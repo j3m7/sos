@@ -51,7 +51,6 @@ struct mail_sync {
     unsigned since_save;
     phase_t after_save;                 // where PH_SAVE goes next
     bool card_changed;                  // opts.card_gen moved: the card is never touched again
-    bool cut;                           // the session was ended on purpose (a batch cut short)
     // The download under way (§5a): a batch of messages of one kind in one UID FETCH. Each
     // answer's body goes into tmp/batch.part (f), assigned at fetch() by the UID it carried; the
     // next step renames it into cur/ (or unlinks it) while the session is held.
@@ -1154,10 +1153,18 @@ static void cut_batch(mail_sync_t *y) {
                                  ? "the per-sync limit of downloads was reached; the next sync goes on"
                                  : "the server sent more for a message than it announced; stopped")
                           : "stopped";
+    y->nbatch = 0;
+    y->batch_limits = 0;
+    y->stats.stopped = y->stats.cut = true;
+    if (!y->stats.stop_why)
+        y->stats.stop_why = why;
+    // Saved here, not in PH_SAVE: the UID FETCH is still out, so the session stays busy and the
+    // step would never get there. Only then is the session ended: the caller (mail_cmd.c) stops
+    // calling the sync once its session is over, so the save and the DONE come first (#450).
+    if (save_state(y))
+        y->phase = PH_DONE;
     mail_session_handler(y->s, NULL, NULL);
     mail_session_abort(y->s, "the download was cut short; the connection is dropped");
-    y->cut = true;
-    stop_now(y, why);                       // the state saved next, then done
 }
 
 // The batch's UID FETCH has completed (a limit or card error set in the same read as its
@@ -1206,11 +1213,11 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
     }
     if (y->phase == PH_DL_WAIT && (y->stop || y->too_much || y->write_failed)) {
         cut_batch(y);
-        return MAIL_SYNC_RUNNING;
+        return y->phase == PH_DONE ? MAIL_SYNC_DONE : MAIL_SYNC_FAILED;
     }
     // The session moves on while a command is out.
     mail_state_t ss = mail_session_step(y->s, now_ms);
-    if ((ss == MAIL_S_FAILED || ss == MAIL_S_DONE) && !y->cut) {
+    if (ss == MAIL_S_FAILED || ss == MAIL_S_DONE) {
         fail(y, "the server connection ended", mail_session_error(y->s));
         return MAIL_SYNC_FAILED;
     }

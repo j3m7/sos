@@ -939,7 +939,20 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         }
         sync_report(sh, w, t);
         sync_log(j, w, t);
-        w->bytes += mail_sync_stats(w->y)->bytes;
+        const mail_sync_stats_t *st = mail_sync_stats(w->y);
+        w->bytes += st->bytes;
+        // A batch cut short ended the session (#439, email-sync.md §5a): a clean stop, but the
+        // other folders wait for the next sync.
+        if (st->cut) {
+            const char *why = st->stop_why ? st->stop_why : "stopped";
+            for (w->t++; w->t < w->nt; w->t++) {
+                char line[160];
+                snprintf(line, sizeof(line), "not synced this time: %s", why);
+                say_folder(sh, w->target[w->t].name, w->target[w->t].len, line);
+            }
+            mail_sync_end(w->y);
+            return true;
+        }
         mail_sync_end(w->y);
         w->t++;
         w->phase = 2;

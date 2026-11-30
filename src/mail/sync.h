@@ -107,6 +107,8 @@ typedef struct {
     uint32_t adopted;               // files already in cur/ taken as their message's: under its
                                     // exact name before downloading, or renamed (reconcile)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time
+    bool cut;                       // ...and the session was ended to stop a batch's download
+                                    // (§5a): no other folder can be synced on it this time
     // Timings (with opts.clock_us): downloads from UID FETCH sent to the file in cur/, the card
     // writes inside them, and the state saves.
     uint64_t dl_us, write_us, save_us;

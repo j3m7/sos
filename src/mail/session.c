@@ -521,9 +521,17 @@ bool mail_session_held(const mail_session_t *s) {
 }
 
 void mail_session_abort(mail_session_t *s, const char *why) {
-    if (s->st != MAIL_S_FAILED && s->st != MAIL_S_DONE)
-        fail(s, why, NULL);
     s->p.hold = false;
+    if (s->st == MAIL_S_FAILED || s->st == MAIL_S_DONE)
+        return;
+    s->st = MAIL_S_DONE;
+    snprintf(s->text, sizeof(s->text), "%s", why);
+    s->tag[0] = '\0';
+    wipe(s->sasl, sizeof(s->sasl));
+    wipe(s->out, sizeof(s->out));
+    s->out_len = s->out_pos = 0;
+    wipe(s->rest, sizeof(s->rest));
+    s->rest_len = s->rest_pos = 0;
 }
 
 void mail_session_logout(mail_session_t *s, uint32_t now_ms) {
