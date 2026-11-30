@@ -10,15 +10,16 @@
 // can lie or fail (tests/mail_fake_server.c). The card is a FatFs RAM disk copied per input.
 //
 // After each sync, abort() unless:
-// - every STORED record's file is in cur/ under exactly its name;
+// - every STORED record has its file in cur/: after a complete sync under exactly its name,
+//   else under some flags (a flag change cut after its rename waits for adoption);
 // - a pending flag change that's gone after the sync holds on the server (cleared only after
 //   the server took it), unless the message left the folder;
 // - every folder name on the wire was in that sync's LIST, quoted properly (or a literal), with
 //   no CR, LF or NUL;
 // - no plain EXPUNGE and no STORE by sequence number was sent;
 // - every UID EXPUNGE named only UIDs this connection had flagged \Deleted;
-// - messages the server lost are ones the user deleted or moved, and permanent deletes (UID
-//   EXPUNGE) are only of records the user deleted in Trash;
+// - the sync moves only messages the user deleted or moved, and a UID EXPUNGE takes only a
+//   message the user deleted (permanently, in Trash) or one it copied to its target first;
 // - nothing outside the folder's Maildir, its state and the targets file is on the card, and
 //   the staging area is empty again.
 //
@@ -52,9 +53,17 @@
 static const uint8_t *in;
 static size_t in_left;
 static bool debug;
+static const char *skip;                        // TEMPORARY (local hunting): checks to skip
 
 static uint8_t byte(void) {
     return fuzz_byte(&in, &in_left);
+}
+
+static fake_imap_t srv;
+static unsigned drop_line;                      // log line whose answer a drop cut (0: none)
+
+static unsigned log_lines(void) {
+    return srv.log_count;
 }
 
 static unsigned choose(void *arg, const char *cmd) {
@@ -65,12 +74,13 @@ static unsigned choose(void *arg, const char *cmd) {
     static const unsigned lies[] = {FAKE_REFUSE, FAKE_DROP, FAKE_JUNK, FAKE_MOVE_QUIET,
                                     FAKE_EXPUNGE, FAKE_FETCH_NO, FAKE_LIE_TWICE};
     unsigned lie = lies[b % (sizeof(lies) / sizeof(lies[0]))];
+    if ((lie & FAKE_DROP) && !drop_line)        // the command whose answer the drop cuts
+        drop_line = log_lines();
     if (debug)
         fprintf(stderr, "  lie %#x on %s\n", lie, cmd);
     return lie;
 }
 
-static fake_imap_t srv;
 static fsck_disk_t *base;
 static mail_rec_t recs[MAIL_STATE_MAX];
 static mail_fstate_t st;
@@ -94,6 +104,15 @@ static bool in_cur(uint32_t uid, uint32_t uv, unsigned flags) {
         return false;
     snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
     return f_stat(p, &fi) == FR_OK;
+}
+
+// A file of message uid in cur/ under any flags (a flag change cut after its rename leaves the
+// file under the new flags until a complete sync adopts it).
+static bool in_cur_any(uint32_t uid, uint32_t uv) {
+    for (unsigned f = 0; f < 32; f++)
+        if (in_cur(uid, uv, f))
+            return true;
+    return false;
 }
 
 // --- the card ------------------------------------------------------------------------------------
@@ -210,6 +229,8 @@ static void check_wire(const char *folder, char expunged[][1100], unsigned *nexp
         char tag[16], cmd[16], sub[16] = "", set[1100] = "";
         if (sscanf(l, "%15s %15s", tag, cmd) != 2)
             continue;
+        if (len + 2 > MAIL_SESSION_OUT_MAX)     // with its CRLF
+            FAIL("a command longer than the session's output buffer");
         const char *rest = l + strlen(tag) + 1 + strlen(cmd);
         if (!strcmp(cmd, "EXPUNGE"))
             FAIL("a plain EXPUNGE");
@@ -240,7 +261,9 @@ static void check_wire(const char *folder, char expunged[][1100], unsigned *nexp
         } else if (!strcmp(sub, "EXPUNGE")) {
             // Every UID in it must be in a \Deleted STORE earlier on this connection.
             for (const char *p = set; *p;) {
-                uint32_t uid = (uint32_t)strtoul(p, (char **)&p, 10);
+                char *end;
+                uint32_t uid = (uint32_t)strtoul(p, &end, 10);
+                p = end;
                 bool flagged = false;
                 for (unsigned k = 0; k < ndeleted_sets && !flagged; k++)
                     flagged = set_has(deleted_sets[k], uid);
@@ -268,6 +291,8 @@ static bool hook(void *arg, unsigned step) {
 #define TRACK_MAX 64
 static uint32_t user_deleted[TRACK_MAX], user_moved[TRACK_MAX];
 static unsigned ndel, nmov;
+static uint32_t acked[TRACK_MAX];               // UIDs whose COPY the server answered OK
+static unsigned nacked;
 static const char *targets[8];
 static unsigned ntargets;
 
@@ -312,8 +337,17 @@ static void local_changes(void) {
                 break;
             {
                 int index = -1;
-                const char *name = srv.boxes[byte() % srv.nboxes].name;
-                if (mail_targets_add(TARGETS, name, &index, hook, NULL) || index < 0)
+                uint8_t t = byte();
+                // Now and then the folder itself (b): a move there must be refused up front.
+                const char *name = t % 8 == 7 ? "INBOX" : srv.boxes[t % srv.nboxes].name;
+                const char *twhy = mail_targets_add(TARGETS, name, &index, hook, NULL);
+                if (twhy && strcmp(twhy, "cut") &&
+                    strcmp(twhy, "too many different move targets wait; sync first") &&
+                    strcmp(twhy, "the move targets file is full; sync first")) {
+                    fprintf(stderr, "  targets refused: %s\n", twhy);
+                    FAIL("mail_targets_add() failed for a reason change.h doesn't list");
+                }
+                if (twhy || index < 0)
                     break;
                 if ((unsigned)index < sizeof(targets) / sizeof(targets[0])) {
                     targets[index] = name;
@@ -321,6 +355,11 @@ static void local_changes(void) {
                         ntargets = (unsigned)index + 1;
                 }
                 why = mail_change_move(&c, uid, (unsigned)index);
+                if (!strchr(skip, 'b') && !strcmp(name, "INBOX") && (!why || !strcmp(why, "cut")) &&
+                    cut_at != 1) {
+                    fprintf(stderr, "  move to its own folder: %s\n", why ? why : "accepted");
+                    FAIL("a move to the folder itself was accepted (it can never be pushed)");
+                }
                 if (!why || !strcmp(why, "cut"))
                     track(user_moved, &nmov, uid);
             }
@@ -329,6 +368,19 @@ static void local_changes(void) {
         if (debug)
             fprintf(stderr, "  change %u on %u (cut %u): %s\n", what % 3, (unsigned)uid, cut_at,
                     why ? why : "ok");
+        // change.h's expected refusals; anything else is a card error, and a RAM card has none.
+        static const char *const expected[] = {
+            "cut", "no such message here", "the folder hasn't been synced",
+            "the folder's state isn't valid; sync it again", "not a flag that can be changed",
+            "no such move target",
+        };
+        bool ok = !why;
+        for (unsigned e = 0; e < sizeof(expected) / sizeof(expected[0]) && !ok; e++)
+            ok = !strcmp(why, expected[e]);
+        if (!ok) {
+            fprintf(stderr, "  change refused: %s\n", why);
+            FAIL("a local change failed for a reason change.h doesn't list");
+        }
     }
     cut_at = 0;
 }
@@ -339,6 +391,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
     debug = getenv("FMS_DEBUG") != NULL;
+    skip = getenv("FMP_SKIP") ? getenv("FMP_SKIP") : "";
     if (!base && !(base = fsck_disk_fat32(1)))
         FAIL("no card image");
     fsck_disk_t *disk = fsck_disk_copy(base);
@@ -347,12 +400,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     fake_imap_init(&srv);
     srv.choose = choose;
-    ndel = nmov = ntargets = 0;
+    ndel = nmov = ntargets = nacked = drop_line = 0;
     uint8_t b = byte();
     srv.caps = (b & 3) == 0 ? 0 : (b & 3) == 1 ? FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS
                : (b & 3) == 2 ? FAKE_CAP_UIDPLUS : FAKE_CAP_NONE;
     if (b & 4)
-        srv.caps = (srv.caps ? srv.caps : FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS) & ~FAKE_CAP_SPECIALUSE;
+        srv.caps = (srv.caps ? srv.caps : FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS) &
+                   ~(unsigned)FAKE_CAP_SPECIALUSE;
     // The account's other folders: a Trash (flagged, or only by name), maybe a target or two.
     static const char *const trash_names[] = {"Trash", "[Gmail]/Trash", "Deleted \"Items\""};
     const char *trash = NULL;
@@ -360,14 +414,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         trash = trash_names[(b >> 4) % 3];
         fake_imap_add_box(&srv, trash, true);
     }
-    static const char *const other_names[] = {"Archive", "Caf\xc3\xa9", "Back\\slash"};
+    static char long_name[256];                 // 255 bytes of quotes and backslashes (c)
+    if (!long_name[0]) {
+        for (unsigned i = 0; i < 255; i++)
+            long_name[i] = "\"\\x"[i % 3];
+    }
+    static const char *const other_names[] = {"Archive", "Caf\xc3\xa9", long_name};
     for (unsigned i = 0; i < (unsigned)(b >> 6); i++)
         fake_imap_add_box(&srv, other_names[i % 3], false);
     unsigned cap = byte() % 16 + 1;
     unsigned syncs = byte() % 4 + 1;
-    unsigned n = byte() % 12;
-    for (unsigned i = 0; i < n; i++)
-        fake_imap_add_sized(&srv, i + 1 + byte() % 2 * i, byte() & 7, 40u + byte());
+    unsigned n = byte() % 40;                   // up to 40: many moves at once (c)
+    for (unsigned i = 0; i < n; i++) {
+        unsigned step = byte() % 2, flags = byte() & 7, len = 40u + byte();    // in this order
+        fake_imap_add_sized(&srv, i + 1 + step * i, flags, len);
+    }
     bool in_trash = false;
 
     for (unsigned round = 0; round < syncs; round++) {
@@ -375,7 +436,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             local_changes();
             uint8_t c = byte();
             if ((c & 1) && srv.n)                   // another client changes flags
-                fake_imap_set_flags(&srv, srv.msgs[byte() % srv.n].uid, byte() & 0x17);
+            {
+                unsigned k = byte() % srv.n, f = byte() & 0x17;
+                fake_imap_set_flags(&srv, srv.msgs[k].uid, f);
+            }
             if ((c & 2) && srv.n)                   // ... or expunges a message
                 fake_imap_drop(&srv, srv.msgs[byte() % srv.n].uid);
             in_trash = trash && (c & 4);
@@ -396,7 +460,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         for (unsigned i = 0; i < srv.n; i++)
             server_had[i] = srv.msgs[i].uid;
 
-        srv.log_len = 0;
+        srv.log_len = srv.log_count = 0;
         srv.log[0] = '\0';
         fake_imap_connect(&srv);
         mail_io_t io = fake_imap_io(&srv);
@@ -419,14 +483,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         };
         if (!mail_sync_start(y, &sess, &o))
             FAIL("mail_sync_start() refused good options");
+        unsigned stop_at = round ? byte() : 0;  // Ctrl-C after this many steps (0: never)
         mail_sync_result_t r = MAIL_SYNC_RUNNING;
         for (unsigned steps = 0; steps < 50000 && r == MAIL_SYNC_RUNNING; steps++) {
             r = mail_sync_step(y, now);
             now += 3;
+            if (stop_at && steps + 1 == stop_at)
+                mail_sync_stop(y);
         }
         if (r == MAIL_SYNC_RUNNING)
             FAIL("never finished: a loop");
         const mail_sync_stats_t *ss = mail_sync_stats(y);
+        bool complete = r == MAIL_SYNC_DONE && !ss->stopped && !ss->unreliable;
         if (debug)
             fprintf(stderr, "round %u: r %d in_trash %d flags %u del %u perm %u mov %u left %u "
                     "dropped %u\n", round, (int)r, in_trash, ss->pushed_flags,
@@ -441,11 +509,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         check_wire("INBOX", expunged, &nexp);
 
         // Records and files.
+        // Every stored record has its file: after a complete sync under exactly its name, else
+        // under some flags (a flag change cut after its rename, adopted at the next complete one).
         bool now_ok = read_state();
-        for (uint32_t i = 0; now_ok && i < st.n; i++)
-            if ((st.r[i].state & MAIL_REC_STORED) &&
-                !in_cur(st.r[i].uid, st.uidvalidity, st.r[i].name_flags))
+        for (uint32_t i = 0; now_ok && i < st.n; i++) {
+            if (!(st.r[i].state & MAIL_REC_STORED))
+                continue;
+            if (!in_cur_any(st.r[i].uid, st.uidvalidity))
                 FAIL("a stored record without its file");
+            if (complete && !in_cur(st.r[i].uid, st.uidvalidity, st.r[i].name_flags))
+                FAIL("a stored record not under its name after a complete sync");
+        }
 
         // A pending change that went away holds on the server (or the message left).
         for (unsigned i = 0; now_ok && i < npend; i++) {
@@ -474,14 +548,45 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             if (!srv.ops[k].copy && !tracked(user_deleted, ndel, srv.ops[k].uid) &&
                 !tracked(user_moved, nmov, srv.ops[k].uid))
                 FAIL("the sync moved a message the user didn't delete or move");
+        // A UID EXPUNGE takes a message the user deleted (in Trash: for good), or one the user
+        // moved that this sync copied to its target first (the MOVE-less fallback).
         for (unsigned k = 0; k < nexp; k++)
             for (unsigned i = 0; i < nhad; i++) {
                 if (!set_has(expunged[k], server_had[i]))
                     continue;
-                bool del = tracked(user_deleted, ndel, server_had[i]);
-                if (in_trash ? !del : !del && !tracked(user_moved, nmov, server_had[i]))
-                    FAIL("a UID EXPUNGE of a message the user didn't delete (or move)");
+                bool copied = false;
+                for (unsigned op = 0; op < srv.nops && !copied; op++)
+                    copied = srv.ops[op].copy && srv.ops[op].uid == server_had[i];
+                if (!tracked(user_deleted, ndel, server_had[i]) &&
+                    !(tracked(user_moved, nmov, server_had[i]) && copied))
+                    FAIL("a UID EXPUNGE of a message the user didn't delete or move away");
             }
+        // (a) A permanent delete (a UID EXPUNGE of a message not copied first) only in Trash
+        // as LIST marks it (\Trash under SPECIAL-USE), never in one found only by name.
+        bool marked = trash && (srv.caps == 0 || (srv.caps & FAKE_CAP_SPECIALUSE));
+        for (unsigned k = 0; k < nexp; k++)
+            for (unsigned i = 0; i < nhad; i++) {
+                if (!set_has(expunged[k], server_had[i]))
+                    continue;
+                bool copied = false;
+                for (unsigned op = 0; op < srv.nops && !copied; op++)
+                    copied = srv.ops[op].copy && srv.ops[op].uid == server_had[i];
+                if (!strchr(skip, 'a') && !copied && !(in_trash && marked))
+                    FAIL("a permanent delete outside a Trash that LIST marks \\Trash");
+            }
+        // (d) A COPY the server answered OK before a drop or stop isn't sent again later.
+        for (unsigned op = 0; op < srv.nops; op++) {
+            if (!srv.ops[op].copy)
+                continue;
+            for (unsigned k = 0; k < nacked && !strchr(skip, 'd'); k++)
+                if (acked[k] == srv.ops[op].uid)
+                    FAIL("a COPY the server had answered OK was sent again");
+        }
+        nacked = 0;
+        for (unsigned op = 0; op < srv.nops && nacked < TRACK_MAX; op++)
+            if (srv.ops[op].copy && (!drop_line || srv.ops[op].line < drop_line))
+                acked[nacked++] = srv.ops[op].uid;
+        drop_line = 0;
         srv.nops = 0;
     }
 

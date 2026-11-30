@@ -310,6 +310,7 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
         s->log[s->log_len + ll] = '\n';
         s->log_len += ll + 1;
         s->log[s->log_len] = '\0';
+        s->log_count++;
     }
     unsigned caps = s->caps ? s->caps : FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS | FAKE_CAP_SPECIALUSE;
     if (caps & FAKE_CAP_NONE)
@@ -418,6 +419,7 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
                 if (s->nops < FAKE_IMAP_OPS_MAX) {
                     s->ops[s->nops].uid = s->msgs[q - 1].uid;
                     s->ops[s->nops].copy = !move;
+                    s->ops[s->nops].line = s->log_count;
                     snprintf(s->ops[s->nops].to, sizeof(s->ops[0].to), "%s", to);
                     s->nops++;
                 }

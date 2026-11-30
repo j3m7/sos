@@ -1117,7 +1117,35 @@ def mail_sync():
     write("mail_sync", "duplicate-copy", first + bytes([0, 64, 1, 6, 0]) + bytes(32))
 
 
+def mail_push():
+    # fuzz_mail_push's input: a config byte (bits 0-1 caps: all, MOVE+UIDPLUS, UIDPLUS, none; 2
+    # no SPECIAL-USE; 3 a Trash, 4-5 its name; 6-7 other folders), cap (b%16+1), syncs (b%4+1),
+    # messages (b%12), each as uid step, flags, size; then one byte per server answer (honest
+    # below 192). Before each later sync: how many changes (b%5), each as record index, what (%3:
+    # flag, delete, move; flag: (b/3)%4 which, (b/12)&1 on), cut step (b%4, 0 never) and for a
+    # move the target's index; then other clients (bit 0 flags, 1 expunge; 2 sync as Trash).
+    def cfg(caps=0, special=True, trash=0, others=1):
+        b = caps | (0 if special else 4) | (8 | trash << 4 if trash is not None else 0) | others << 6
+        return b
+    def msgs(n):
+        return b"".join(bytes([0, 0, 20]) for _ in range(n))
+    def first(conf, n=4):
+        return bytes([conf, 9, 1, n]) + msgs(n) + bytes(3 + n)
+    honest = (first(cfg()) + bytes([4, 0, 12, 0, 1, 1, 0, 2, 2, 0, 1, 3, 15, 0]) + bytes([0]) +
+              bytes(64))
+    write("mail_push", "flag-delete-move", honest)
+    write("mail_push", "delete-in-trash",
+          first(cfg()) + bytes([2, 0, 1, 0, 1, 1, 0]) + bytes([4]) + bytes(64))
+    write("mail_push", "no-move-no-uidplus",
+          first(cfg(caps=3)) + bytes([2, 0, 1, 0, 1, 2, 0, 1]) + bytes([0]) + bytes(64))
+    write("mail_push", "cut-at-every-step",
+          first(cfg()) + bytes([4, 0, 12, 1, 1, 12, 2, 2, 1, 1, 3, 2, 1, 1]) + bytes([0]) +
+          bytes(64))
+    write("mail_push", "no-trash",
+          first(cfg(trash=None, others=0)) + bytes([1, 0, 1, 0]) + bytes([0]) + bytes(64))
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, fsck, fsck_exfat,
           tzrule, sums, gz, tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
-          mail_sync):
+          mail_sync, mail_push):
     f()
