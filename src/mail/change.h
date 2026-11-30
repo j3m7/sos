@@ -28,6 +28,8 @@ typedef struct {
     const char *state_file;             // its state (in a staged tree, files/stage.h)
     mail_change_hook_fn hook;           // NULL: none
     void *hook_arg;
+    uint32_t uidvalidity;               // a flag change: 0, or the folder's it must still have
+                                        // (a later change from a mark, not a listed number)
 } mail_change_t;
 
 // Each returns NULL, or why not. Expected refusals (anything else is a card error):
@@ -37,6 +39,7 @@ typedef struct {
 //   "the folder's state isn't valid; sync it again"
 //   "not a flag that can be changed"       flag isn't one IMAP_FLAG_* bit 0-4
 //   "no such move target"                  target >= MAIL_TARGETS_MAX
+//   "the folder was reset since"           a flag: c->uidvalidity set and not the folder's
 //   "the folder changed since the question; nothing deleted"  (a permanent delete)
 // and for mail_targets_add(): "not a folder name that can be a target" (empty, too long, a
 // control byte), "the move targets file isn't valid", "too many different move targets wait;

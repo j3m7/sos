@@ -187,8 +187,7 @@ static bool address_list(draft_t *d, unsigned line, const char *v, size_t n, dra
     }
 }
 
-// In-Reply-To and References: message ids "<left@right>" separated by spaces.
-static bool ids_ok(const char *v, size_t n) {
+bool draft_ids_ok(const char *v, size_t n) {
     size_t i = 0, count = 0;
     while (i < n) {
         if (v[i] == ' ') {
@@ -274,7 +273,7 @@ static bool field(draft_t *d) {
         return true;
     default: {
         char *out = bit == SEEN_IRT ? d->in_reply_to : d->references;
-        if (vlen > DRAFT_IDS_MAX || !ids_ok(v, vlen))
+        if (vlen > DRAFT_IDS_MAX || !draft_ids_ok(v, vlen))
             return fail(d, line, "not a list of message ids (<id@host> ..., each at most 985 bytes)");
         memcpy(out, v, vlen);
         out[vlen] = '\0';
