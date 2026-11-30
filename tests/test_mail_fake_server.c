@@ -118,9 +118,47 @@ TEST(choose_sees_the_subcommand) {
     send("a1 SELECT INBOX\r\n");
     CHECK(strstr(send("a2 UID MOVE 10 Trash\r\n"), "a2 NO") && srv.n == 3);
     send("a3 UID FETCH 10 BODY.PEEK[]\r\n");
-    CHECK(nseen == 3 && !strcmp(seen[0], "SELECT") && !strcmp(seen[1], "UID MOVE") &&
-          !strcmp(seen[2], "UID FETCH"));
+    CHECK(nseen == 4 && !strcmp(seen[0], "SELECT") && !strcmp(seen[1], "UID MOVE") &&
+          !strcmp(seen[2], "UID FETCH") && !strcmp(seen[3], "UID FETCH msg"));
     srv.choose = NULL;
+}
+
+// UID FETCH of a set (#439): its messages in sequence order, each with its own lies.
+static unsigned msg_lies[4], nmsg;
+static unsigned per_message(void *arg, const char *cmd) {
+    (void)arg;
+    return !strcmp(cmd, "UID FETCH msg") && nmsg < 4 ? msg_lies[nmsg++] : 0;
+}
+
+TEST(uid_fetch_of_a_set) {
+    fresh(0);
+    send("a1 SELECT INBOX\r\n");
+    const char *out = send("a2 UID FETCH 10,12 (UID BODY.PEEK[])\r\n");
+    const char *m10 = strstr(out, "* 1 FETCH (UID 10 BODY[] {");
+    const char *m12 = strstr(out, "* 3 FETCH (UID 12 BODY[] {");
+    CHECK(m10 && m12 && m10 < m12 && !strstr(out, "UID 11") && strstr(out, "a2 OK"));
+    out = send("a3 UID FETCH 10:12 (UID BODY.PEEK[HEADER])\r\n");
+    CHECK(strstr(out, "UID 11 BODY[HEADER]"));
+
+    srv.choose = per_message;
+    nmsg = 0;
+    msg_lies[0] = FAKE_UID_AFTER;
+    msg_lies[1] = FAKE_SKIP_MSG;
+    msg_lies[2] = FAKE_WRONG_UID;
+    out = send("a4 UID FETCH 10:12 (UID BODY.PEEK[])\r\n");
+    CHECK(strstr(out, "* 1 FETCH (BODY[] {") && strstr(out, "see.\r\n UID 10)\r\n"));
+    CHECK(!strstr(out, "* 2 FETCH"));
+    CHECK(strstr(out, "* 3 FETCH (UID 10 BODY[] {"));                 // 12's body labelled 10
+    nmsg = 0;
+    msg_lies[0] = FAKE_NO_UID;
+    msg_lies[1] = msg_lies[2] = 0;
+    out = send("a5 UID FETCH 10,11 (UID BODY.PEEK[])\r\n");
+    CHECK(strstr(out, "* 1 FETCH (BODY[] {") && strstr(out, "* 2 FETCH (UID 11 "));
+    srv.choose = NULL;
+    srv.lie = FAKE_REORDER;
+    out = send("a6 UID FETCH 10,11 (UID BODY.PEEK[])\r\n");
+    CHECK(strstr(out, "UID 11") && strstr(out, "UID 10") && strstr(out, "UID 11") < strstr(out, "UID 10"));
+    srv.lie = 0;
 }
 
 TEST(a_quiet_move) {
@@ -140,6 +178,7 @@ int main(void) {
     RUN(capabilities_gate_move_and_uid_expunge);
     RUN(literals_for_folder_names);
     RUN(choose_sees_the_subcommand);
+    RUN(uid_fetch_of_a_set);
     RUN(a_quiet_move);
     fake_imap_free(&srv);
     printf("%d checks, %d failed\n", test_checks, test_failures);

@@ -100,6 +100,8 @@ typedef struct {
     char text[MAIL_SESSION_TEXT_MAX + 1];   // the last completion's text (filtered)
     char alert[MAIL_SESSION_TEXT_MAX + 1];  // the last [ALERT] (filtered), "" if none
     char error[MAIL_SESSION_TEXT_MAX + 1 + 64];
+    uint8_t rest[256];                  // read but not parsed: a work handler held (#439)
+    size_t rest_len, rest_pos;
 } mail_session_t;
 
 // Start a session over io for `user` with `password` (n bytes). The connection should be open
@@ -120,6 +122,21 @@ void mail_session_logout(mail_session_t *s, uint32_t now_ms);
 // Untagged responses (LIST, STATUS, EXISTS, FETCH, ...) go to `h` (with ctx), from now on. The
 // session keeps CAPABILITY, BYE and completions to itself.
 void mail_session_handler(mail_session_t *s, const imap_handler_t *h, void *ctx);
+
+// From inside a work handler's call: parse nothing more after the response being handled until
+// mail_session_release(). mail_session_step() then reads nothing and keeps what it had read but
+// not parsed; the session stays BUSY (its completion may be among those bytes) and a hold never
+// counts as the server's silence. For work that mustn't run inside the parser's call, such as a
+// file's rename on the card: the caller does it at its next step, then releases (#439).
+void mail_session_hold(mail_session_t *s);
+void mail_session_release(mail_session_t *s);
+bool mail_session_held(const mail_session_t *s);
+
+// End the session at once, without reading what the server still has to send and without
+// LOGOUT: for work that would otherwise have to drain a long answer it won't use (#439). The
+// session is then MAIL_S_DONE, closed by us (not a failure: the caller says why, if anything);
+// mail_session_text() says `why`. The caller closes the connection.
+void mail_session_abort(mail_session_t *s, const char *why);
 
 // From MAIL_S_READY: start command `name` (an atom). Add its arguments to what this returns with
 // imap_cmd_raw/number/string, then mail_session_send(). NULL if the session isn't ready.
