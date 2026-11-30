@@ -43,11 +43,16 @@ a whole part or a whole header block.
 | `mime_b64.c` | base64 (RFC 2045 §6.8): whitespace and other non-alphabet bytes skipped, `=` ends it, a short last quantum decoded as far as it goes | 4 bytes |
 | `mime_cs.c` | a charset to UTF-8 (§4): tables for ISO-8859-1, ISO-8859-15, Windows-1252; UTF-8 checked and passed; US-ASCII | 4 bytes |
 | `mime_hdr.c` | header values: RFC 2047 encoded-words (`=?cs?B|Q?..?=`, with the blank between adjacent words dropped), RFC 2231 parameters (`name*=cs'lang'%XX`, continuations `name*0*`, `name*1`), Content-Type and Content-Disposition parameters | per call, into the caller's buffer |
-| `mime_html.c` | HTML to text for display (§6) | ~80 bytes |
-| `mime_parse.c` | the part structure (§3): headers of each part, boundaries, nesting, each part's body as byte offsets in the file | ~1.5 KB |
+| `mime_html.c` | HTML to text for display (§6) | ~256 bytes |
+| `mime_parse.c` | the part structure (§3): headers of each part, boundaries, nesting, each part's body as byte offsets in the file | ~2.5 KB |
 | `mime_view.c` | the reader: a shell job that walks a file with mime_parse, picks the part to show, runs it through the decoders into a view file, lists the other parts (§7) | — |
 
 The safe-output step (§5) sits at the end of every decoder chain, in `mime_view.c`.
+
+Stack: the states above live in the job's heap object, but the calls need stack too.
+`mime_hdr_param` has an 848-byte frame (RP2350, -Os), and the deepest chain from
+`mime_parse_feed` is about 1.5 KB. The render job's stack (3b) must leave room for that on top of
+its own frames.
 
 ## 3. The part structure
 

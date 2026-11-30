@@ -1,0 +1,23 @@
+Content-Type: multipart/alternative; boundary="alt-boundary-1"
+MIME-Version: 1.0
+From: Ann Example <ann@example.com>
+To: bob@example.com
+Subject: alternative
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Message-ID: <616c7465726e6174@example.com>
+
+--alt-boundary-1
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+UGxhaW4gYm9keS4K
+
+--alt-boundary-1
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PHA+SFRNTCA8Yj5ib2R5PC9iPi48L3A+Cg==
+
+--alt-boundary-1--

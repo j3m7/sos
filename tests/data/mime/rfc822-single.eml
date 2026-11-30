@@ -1,0 +1,31 @@
+Content-Type: multipart/mixed; boundary="fwd-b"
+MIME-Version: 1.0
+From: Ann Example <ann@example.com>
+To: bob@example.com
+Subject: rfc822 single
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Message-ID: <7266633832322073@example.com>
+
+--fwd-b
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+RndkOgo=
+
+--fwd-b
+Content-Type: message/rfc822
+MIME-Version: 1.0
+
+From: Ann Example <ann@example.com>
+To: bob@example.com
+Subject: inner single
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Message-ID: <696e6e6572207369@example.com>
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+Just text.
+
+--fwd-b--
