@@ -998,9 +998,9 @@ void imap_init(imap_parser_t *p, const imap_handler_t *h, void *ctx) {
     reset_response(p);
 }
 
-bool imap_feed(imap_parser_t *p, const uint8_t *data, size_t n) {
+static size_t feed(imap_parser_t *p, const uint8_t *data, size_t n, bool stop_on_hold) {
     size_t i = 0;
-    while (i < n && !p->failed) {
+    while (i < n && !p->failed && !(stop_on_hold && p->hold)) {
         if (p->lex == L_LITERAL && p->streaming) {      // a body's data: in one piece
             size_t k = n - i < p->lit_left ? n - i : p->lit_left;
             p->h->body(p->ctx, p->f.seq, p->section, data + i, k, false);
@@ -1017,7 +1017,16 @@ bool imap_feed(imap_parser_t *p, const uint8_t *data, size_t n) {
         while (lex_byte(p, c) && !p->failed && ++again < 4) {
         }
     }
+    return i;
+}
+
+bool imap_feed(imap_parser_t *p, const uint8_t *data, size_t n) {
+    feed(p, data, n, false);
     return !p->failed;
+}
+
+size_t imap_feed_some(imap_parser_t *p, const uint8_t *data, size_t n) {
+    return feed(p, data, n, true);
 }
 
 bool imap_failed(const imap_parser_t *p) {

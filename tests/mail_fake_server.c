@@ -442,32 +442,61 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
             say(s, "%s BAD what?\r\n", tag);
         }
     } else if (!strcmp(cmd, "UID")) {
-        unsigned uid = 0;
-        char what[32] = "";
-        sscanf(rest, " FETCH %u %31s", &uid, what);
+        // UID FETCH <set> <items>: the set's messages in sequence order (or reversed), each
+        // answer with its own lies.
+        char set[1100] = "";
+        const char *items = "";
+        if (!strncmp(rest, " FETCH ", 7)) {
+            const char *a = rest + 7, *sp = strchr(a, ' ');
+            size_t k = sp ? (size_t)(sp - a) : strlen(a);
+            if (k >= sizeof(set))
+                k = sizeof(set) - 1;
+            memcpy(set, a, k);
+            set[k] = '\0';
+            items = sp ? sp + 1 : "";
+        }
+        bool header = strstr(items, "BODY.PEEK[HEADER]") != NULL;
         if (lie & FAKE_EXPUNGE)
             expunge_first(s);
-        for (unsigned q = 1; q <= s->n && !(lie & FAKE_FETCH_NO); q++) {
+        unsigned order[FAKE_IMAP_MSGS_MAX], n_order = 0;
+        for (unsigned q = 1; q <= s->n && !(lie & FAKE_FETCH_NO); q++)
+            if (set[0] && in_set(set, s->msgs[q - 1].uid))
+                order[n_order++] = q;
+        for (unsigned o = 0; o < n_order; o++) {
+            unsigned q = (lie & FAKE_REORDER) ? order[n_order - 1 - o] : order[o];
             const fake_msg_t *m = &s->msgs[q - 1];
-            if (m->uid != uid)
+            unsigned ml = lie | (s->choose ? s->choose(s->choose_arg, "UID FETCH msg") : 0);
+            if (ml & FAKE_SKIP_MSG)
                 continue;
-            bool header = !strcmp(what, "BODY.PEEK[HEADER]");
-            size_t n = announced_len(m, header);
-            if (lie & FAKE_LIE_BIG) {           // announced small, sent huge
-                size_t big = s->big ? s->big : 40000;
-                say(s, "* %u FETCH (UID %u BODY[] {%zu}\r\n", q, uid, big);
-                fill(s, 'x', big);
-                say(s, ")\r\n");
-                continue;
+            unsigned uid = m->uid;
+            if (ml & FAKE_WRONG_UID) {          // the one answered next, else one past it
+                unsigned o2 = (o + 1) % n_order;
+                unsigned q2 = (lie & FAKE_REORDER) ? order[n_order - 1 - o2] : order[o2];
+                uid = n_order > 1 ? s->msgs[q2 - 1].uid : uid + 1;
             }
-            const char *sect = (lie & FAKE_LIE_SECTION) ? "BODY[1]"
-                               : header ? "BODY[HEADER]" : "BODY[]";
-            say(s, "* %u FETCH (UID %u %s {%zu}\r\n", q, uid, sect, n);
-            put_body(s, m, (lie & FAKE_LIE_SHORT) && n ? n / 2 : n);
+            char uid_item[24] = "";
+            if (!(ml & FAKE_NO_UID))
+                snprintf(uid_item, sizeof(uid_item), "UID %u", uid);
+            bool after = (ml & FAKE_UID_AFTER) && uid_item[0];
+            const char *pre = after || !uid_item[0] ? "" : uid_item;
+            const char *gap = pre[0] ? " " : "";
+            size_t n = announced_len(m, header);
+            if (ml & FAKE_LIE_BIG) {            // announced small, sent huge
+                size_t big = s->big ? s->big : 40000;
+                say(s, "* %u FETCH (%s%sBODY[] {%zu}\r\n", q, pre, gap, big);
+                fill(s, 'x', big);
+            } else {
+                const char *sect = (ml & FAKE_LIE_SECTION) ? "BODY[1]"
+                                   : header ? "BODY[HEADER]" : "BODY[]";
+                say(s, "* %u FETCH (%s%s%s {%zu}\r\n", q, pre, gap, sect, n);
+                put_body(s, m, (ml & FAKE_LIE_SHORT) && n ? n / 2 : n);
+            }
+            if (after)
+                say(s, " %s", uid_item);
             say(s, ")\r\n");
-            if (lie & (FAKE_LIE_TWICE | FAKE_LIE_OTHER_SEQ))    // more data, to be ignored
+            if (ml & (FAKE_LIE_TWICE | FAKE_LIE_OTHER_SEQ))    // more data, to be ignored
                 say(s, "* %u FETCH (UID %u BODY[] {5}\r\nEXTRA)\r\n",
-                    (lie & FAKE_LIE_TWICE) ? q : q + 1, uid);
+                    (ml & FAKE_LIE_TWICE) ? q : q + 1, uid);
         }
         say(s, (lie & FAKE_FETCH_NO) ? "%s NO gone\r\n" : "%s OK done\r\n", tag);
     } else if (!strcmp(cmd, "LOGOUT")) {

@@ -50,6 +50,7 @@
 #define MAIL_SYNC_BYTES_CAP  (50u << 20)        // P7: per sync
 #define MAIL_SYNC_SAVE_EVERY 10                 // downloads between state writes (the push saves
                                                 // after every chunk the server took)
+#define MAIL_SYNC_BATCH      8                  // messages per UID FETCH at most (§5a, #439)
 #define MAIL_SYNC_SLACK      (16u << 10)        // bytes a message may exceed its announced size
 #define MAIL_SYNC_WRITE_BUF  4096               // a download's data reaches the card in blocks
                                                 // this size (in the sync's block: its heap check

@@ -41,6 +41,13 @@ enum {
     FAKE_LIE_SHORT     = 1u << 11,  // UID FETCH: announce the size, send fewer bytes (the
                                     // literal swallows what follows: the session loses step)
     FAKE_MOVE_QUIET    = 1u << 12,  // UID MOVE: done, but no EXPUNGE responses for it
+    // UID FETCH of a set (#439): per message, from choose(arg, "UID FETCH msg") for each one
+    // (the bits above apply per message too, FETCH_NO and EXPUNGE to the command).
+    FAKE_SKIP_MSG      = 1u << 13,  // this message is left out of the answer
+    FAKE_WRONG_UID     = 1u << 14,  // its body labelled with another message's UID
+    FAKE_UID_AFTER     = 1u << 15,  // the UID item after the body, not before
+    FAKE_NO_UID        = 1u << 16,  // no UID item at all
+    FAKE_REORDER       = 1u << 17,  // the command's messages answered last first
 };
 
 typedef struct {

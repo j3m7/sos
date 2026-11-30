@@ -197,6 +197,7 @@ typedef struct {
     char sect[IMAP_SECTION_MAX + 1];    // section of the body list open at each depth
     uint8_t sect_len[IMAP_DEPTH_MAX + 1];
     unsigned children[IMAP_DEPTH_MAX + 1];  // parts seen in each multipart
+    bool hold;                          // a handler asked to stop after this byte (feed_some)
 } imap_parser_t;
 
 void imap_init(imap_parser_t *p, const imap_handler_t *h, void *ctx);
@@ -204,6 +205,15 @@ void imap_init(imap_parser_t *p, const imap_handler_t *h, void *ctx);
 // Take n bytes of the server's stream. Returns false once the parser has failed (see imap_why()):
 // nothing more is read after that.
 bool imap_feed(imap_parser_t *p, const uint8_t *data, size_t n);
+
+// The same, but a handler may set p->hold during a call (imap_hold()): the parser then stops
+// right after the byte that made that call and returns how many bytes it used (n if none held).
+// The caller keeps the rest and feeds it once it has cleared the hold. A failed parser uses
+// nothing more (check imap_failed()).
+size_t imap_feed_some(imap_parser_t *p, const uint8_t *data, size_t n);
+static inline void imap_hold(imap_parser_t *p) {
+    p->hold = true;
+}
 
 bool imap_failed(const imap_parser_t *p);
 const char *imap_why(const imap_parser_t *p);
