@@ -449,6 +449,9 @@ set(SOS_SOURCES_MAIL
     src/mail/mailseal.c
     src/mail/mutf7.c
     src/mail/session.c
+    src/mail/mime_enc.c
+    src/mail/smtp.c
+    src/mail/smtp_reply.c
     src/mail/state.c
     src/mail/store.c
     src/mail/sync.c
