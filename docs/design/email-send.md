@@ -1,8 +1,8 @@
 # Email phase 4: sending mail (SMTP, drafts, compose, reply) (design note)
 
 Status: design passed review; the user decided D-4-1 to D-4-4 on 2026-11-30 (§10). Merged: 4a
-(#457, #460) and 4b (#461, #463). 4c part 1 (mail_session_append, the sent=append copy) in
-review; 4c part 2 (reply, \Answered) after phase 3's text render. Part of #374. Builds on [email.md](email.md) (the study: §3.2
+(#457, #460) and 4b (#461, #463). 4c part 1 (mail_session_append, the sent=append copy: #465);
+`mail sent <name> server|append` in review; 4c part 2 (reply, \Answered) after phase 3's text render. Part of #374. Builds on [email.md](email.md) (the study: §3.2
 SMTP, §3.3 MIME writing, §6 security, §8 decisions D1-D5) and
 [email-sync.md](email-sync.md) (accounts, the IMAP session, Maildir on the card). Phase 3
 (MIME decoding, FS Layout, [email-mime.md](email-mime.md) in #454) runs in parallel; §8 says
@@ -329,5 +329,6 @@ Each is a PR with Reviewer's review and a dev-1 run, as usual.
 - **D-4-3 The Sent copy is an account setting, on for Gmail.** In the user's words: "Make it an
   account setting, turn it on for gmail." `sent=` stays per account (§5.3, §6). For Gmail the
   server's own copy is used (`sent=server`, no `APPEND`); elsewhere the board appends
-  (`sent=append`).
+  (`sent=append`). The user approved on 2026-11-30 a console-only `mail sent <name>
+  server|append` to change it, and one board run of the Gmail test account set to `append`.
 - **D-4-4 Limits: accepted.** 20 recipients, a 256 KB body, a 200-byte subject (§3).

@@ -708,7 +708,8 @@ static bool append_step(shell_t *sh, send_job_t *j, bool cancel) {
             const char *t = mail_session_text(j->imap);
             return append_failed(sh, j, t[0] ? t : "the server refused it");
         }
-        f_unlink(j->p->env.eml);            // same_card() was checked at the source's open
+        if (same_card(j->p))                // the APPEND took seconds: settle on this card only
+            f_unlink(j->p->env.eml);
         shell_printf(sh, "mail send: a copy is in ");
         put_text(sh, j->sent_box);
         shell_printf(sh, "\n");

@@ -11,6 +11,7 @@
 #include "ff.h"
 #include "files/files.h"
 #include "files/sdcard.h"
+#include "files/stage.h"
 
 _Static_assert(sizeof(MAIL_ACCTS_DIR) - 1 + 1 + MAIL_NAME_MAX + 4 < 48, "paths fit");
 
@@ -90,6 +91,39 @@ const char *mail_store_add(const mail_account_t *a) {
             err = wrote != n && fr == FR_DENIED ? "the card is full" : files_error(fr);
     }
     memset(text, 0, sizeof(text));
+    return err;
+}
+
+const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
+    *changed = false;
+    static mail_account_t a;                // with the sealed secret: wiped below
+    const char *err = mail_store_load(name, &a);
+    if (err == NULL && a.sent_append != append) {
+        a.sent_append = append;
+        size_t n = mail_account_format(&a, text, sizeof(text));
+        char path[48];
+        account_path(path, name, "");
+        static stage_t st;                  // too big for the stack
+        FRESULT fr = n == 0 ? FR_INVALID_PARAMETER : stage_open(&st, path);
+        UINT wrote = 0;
+        if (fr == FR_OK) {
+            fr = f_write(&st.f, text, (UINT)n, &wrote);
+            if (fr == FR_OK && wrote != n)
+                fr = FR_DENIED;             // card full
+            if (fr == FR_OK)
+                fr = stage_commit(&st);
+            else
+                stage_abort(&st);
+        }
+        if (n == 0)
+            err = "the account isn't complete";
+        else if (fr != FR_OK)
+            err = wrote != n && fr == FR_DENIED ? "the card is full" : files_error(fr);
+        else
+            *changed = true;
+        memset(text, 0, sizeof(text));
+    }
+    memset(&a, 0, sizeof(a));
     return err;
 }
 

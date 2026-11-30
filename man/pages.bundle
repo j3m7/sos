@@ -1304,6 +1304,7 @@ SYNOPSIS
     mail compose <name> [<draft>]
     mail drafts <name>
     mail send <name> <draft>
+    mail sent <name> server|append        (console only)
     mail remove <name>                    (console only)
 
 DESCRIPTION
@@ -1330,7 +1331,7 @@ DESCRIPTION
     and only if both work saves the account. Nothing is saved when a login
     fails or Ctrl-C stops it. For Gmail the account is set to let the
     server keep the copy of sent mail in Sent (sent server); for other
-    providers SOS will add the copy itself (sent append).
+    providers SOS adds the copy itself (sent append; see SENDING).
 
     'mail accounts' lists the accounts: name, IMAP server and port, SMTP
     server and port, user, From address, how many messages each folder
@@ -1440,7 +1441,10 @@ SENDING
     append) SOS then logs in to the IMAP server and adds the same bytes,
     checked again, to the folder marked as Sent, marked read; if that
     fails the message is still sent, and its copy stays in
-    /var/mail/_out/<name>/. A send needs the clock set: the message's date
+    /var/mail/_out/<name>/. 'mail add' picks sent server for Gmail and
+    sent append for others; 'mail sent <name> server|append' changes it
+    (if both happen, you get two copies in Sent; if neither, none). A
+    send needs the clock set: the message's date
     and the server's certificate both depend on it.
 
 WHERE ACCOUNTS ARE KEPT
@@ -1463,7 +1467,7 @@ WHERE ACCOUNTS ARE KEPT
     up and its configuration saved.
 
 CONSOLE ONLY
-    'mail add' and 'mail remove'.
+    'mail add', 'mail sent' and 'mail remove'.
 
 ERRORS
     'login refused: ...' is the server's answer: a wrong or revoked app
