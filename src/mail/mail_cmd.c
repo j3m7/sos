@@ -1227,7 +1227,8 @@ static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
     if (st->left_pending)
         shell_printf(sh, " (%u change(s) not sent this time)", (unsigned)st->left_pending);
     if (st->dropped_pending)
-        shell_printf(sh, " (%u local change(s) dropped: gone on the server, or reset)",
+        shell_printf(sh, " (%u local change(s) dropped: gone on the server, reset, or over the "
+                         "account's cap)",
                      (unsigned)st->dropped_pending);
     if (st->unreliable)
         shell_printf(sh, " (the server changed the folder while it was listed: nothing removed "

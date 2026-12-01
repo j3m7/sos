@@ -112,7 +112,8 @@ typedef struct {
     uint32_t self_dropped;          // deletes or moves whose destination is this folder itself
                                     // (a Trash LIST doesn't mark, a move to itself): dropped, the
                                     // messages back in the list
-    uint32_t dropped_pending;       // changes dropped: a UIDVALIDITY reset or the message gone
+    uint32_t dropped_pending;       // changes dropped: a UIDVALIDITY reset, the message gone, or
+                                    // more local changes than the account's cap keeps (#527)
     uint32_t adopted;               // files already in cur/ taken as their message's: under its
                                     // exact name before downloading, or renamed (reconcile)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time

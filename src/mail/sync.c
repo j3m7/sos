@@ -371,8 +371,11 @@ static bool load_trimmed(mail_sync_t *y, FIL *f) {
         fail(y, "the folder's state can't be read", fr_text(fr));
         return false;
     }
-    if (bad) {
+    if (bad) {                              // as mail_fstate_parse() leaves a bad file
         y->st.n = 0;
+        y->st.uidvalidity = y->st.uidnext = 0;
+        y->st.modseq = 0;
+        y->st.trash = false;
         y->stats.state_broken = true;
         return true;
     }
@@ -579,7 +582,7 @@ static void step_clean(mail_sync_t *y) {
 
 static bool pending_any(const mail_sync_t *y) {
     for (uint32_t i = 0; i < y->st.n; i++)
-        if ((y->st.r[i].pending & 0x1f) || (y->st.r[i].state & (MAIL_REC_DELETE | MAIL_REC_MOVE)))
+        if (mail_rec_pending(&y->st.r[i]))
             return true;
     return false;
 }
@@ -587,7 +590,7 @@ static bool pending_any(const mail_sync_t *y) {
 static uint32_t pending_count(const mail_sync_t *y) {
     uint32_t n = 0;
     for (uint32_t i = 0; i < y->st.n; i++)
-        if ((y->st.r[i].pending & 0x1f) || (y->st.r[i].state & (MAIL_REC_DELETE | MAIL_REC_MOVE)))
+        if (mail_rec_pending(&y->st.r[i]))
             n++;
     return n;
 }
@@ -956,7 +959,7 @@ static void step_prune(mail_sync_t *y) {
             r->flags = l->flags;
             continue;
         }
-        if ((r->pending & 0x1f) || (r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE)))
+        if (mail_rec_pending(r))
             y->stats.dropped_pending++;     // the server wins: gone there, change dropped
         mail_fstate_remove(&y->st, r->uid);
         y->stats.removed++;
