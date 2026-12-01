@@ -391,6 +391,8 @@ set(SOS_SOURCES_NET
     src/net/wifi_pick.c
     src/net/wifi_names.c
     src/net/ping.c
+    src/net/resolve.c
+    src/net/dns_stats.c
     src/net/ping_msg.c
 )
 set(SOS_SOURCES_TLS

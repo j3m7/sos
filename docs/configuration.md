@@ -133,6 +133,10 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   power saving on or off), so after the router forgets it (~20 minutes here) clients get
   "no route to host". `net` shows ARP packets received and sent; `wifi keepalive off` turns
   the announcement off until the next reboot, for testing.
+- Names are looked up through lwIP's resolver, which keeps the 4 most recent answers. `net`'s
+  `dns:` line counts lookups since boot: hits answered from that table, misses that sent a
+  query, and refusals when it was full of queries in flight (the command then says "the
+  resolver's table is full"). docs/design/dns.md has the why and what the counts decide.
 - Storage: one record in two alternating flash sectors below the key sector, with a sequence
   number and CRC, so a power cut while saving keeps the previous version. It survives
   reflashing.

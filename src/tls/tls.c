@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "tls/tls.h"
+#include "net/resolve.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -71,6 +72,7 @@ struct tls_conn {
 
     // Written in lwIP context (interrupt), read in the main loop under the lwIP lock.
     volatile bool dns_done, dns_ok;
+    bool dns_refused;                   // lwIP took no lookup (net_resolve_refused() says why)
     ip_addr_t addr;
     volatile bool connected, peer_closed, tcp_failed;
     volatile err_t tcp_err;
@@ -810,11 +812,11 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     if (slot < TLS_MAX_CONNS) {
         c->id = next_id++;
         conns[slot] = c;
-        err_t err = dns_gethostbyname(c->host, &c->addr, dns_found, (void *)(uintptr_t)c->id);
+        err_t err = net_resolve(c->host, &c->addr, dns_found, (void *)(uintptr_t)c->id);
         if (err == ERR_OK)
             c->dns_ok = c->dns_done = true;     // cached, or an IP address
         else if (err != ERR_INPROGRESS)
-            c->dns_done = true;                 // dns_ok stays false
+            c->dns_done = c->dns_refused = true;    // dns_ok stays false
     }
     cyw43_arch_lwip_end();
     if (slot == TLS_MAX_CONNS)
@@ -845,7 +847,9 @@ tls_state_t tls_poll(tls_conn_t *c) {
     switch (c->state) {
     case TLS_RESOLVING:
         if (c->dns_done) {
-            if (!c->dns_ok)
+            if (!c->dns_ok && c->dns_refused)
+                fail(c, "%s", net_resolve_refused());
+            else if (!c->dns_ok)
                 fail(c, "DNS lookup of %s failed", c->host);
             else
                 start_connect(c);

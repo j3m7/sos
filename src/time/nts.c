@@ -3,6 +3,7 @@
 
 #include "time/nts.h"
 #include "core/board.h"
+#include "net/resolve.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,6 +82,7 @@ static struct {
 
     // Written in lwIP context, read in the main loop.
     volatile bool dns_done, dns_ok;
+    bool dns_refused;               // lwIP took no lookup (net_resolve_refused())
     ip_addr_t addr;
     volatile bool got;
     volatile uint64_t rx_boot_us;   // boot timer when the reply arrived
@@ -362,11 +364,11 @@ static const char *q_begin(void) {
     static uint32_t next_id = 1;
     cyw43_arch_lwip_begin();
     q.id = next_id++;
-    err_t err = dns_gethostbyname(q.server, &q.addr, q_dns_found, (void *)(uintptr_t)q.id);
+    err_t err = net_resolve(q.server, &q.addr, q_dns_found, (void *)(uintptr_t)q.id);
     if (err == ERR_OK)
         q.dns_ok = q.dns_done = true;
     else if (err != ERR_INPROGRESS)
-        q.dns_done = true;
+        q.dns_done = q.dns_refused = true;
     cyw43_arch_lwip_end();
     return NULL;
 }
@@ -513,7 +515,7 @@ static void q_poll(void) {
         if (!q.dns_done)
             return;
         if (!q.dns_ok) {
-            q_finish(false, "DNS lookup failed");
+            q_finish(false, q.dns_refused ? net_resolve_refused() : "DNS lookup failed");
             return;
         }
         q_send();

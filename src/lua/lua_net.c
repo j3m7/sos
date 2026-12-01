@@ -5,6 +5,7 @@
 
 #include "lua/lua_net.h"
 #include "core/board.h"
+#include "net/resolve.h"
 
 #include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
@@ -27,7 +28,7 @@ static bool scan_mine;                  // the scan's name collection is ours to
 // The lookup's answer, from lwIP's callback (under the lwIP lock). dns_id tells a late answer to
 // an abandoned lookup from the current one's.
 static uint32_t dns_id;
-static bool dns_done, dns_ok;
+static bool dns_done, dns_ok, dns_refused;
 static ip_addr_t dns_addr;
 
 static ping_run_t *run;
@@ -78,12 +79,12 @@ static bool start(int type, const char *host, uint32_t count, const char **err) 
         }
         cyw43_arch_lwip_begin();
         uint32_t id = ++dns_id;
-        dns_done = dns_ok = false;
-        err_t e = dns_gethostbyname(host, &dns_addr, dns_cb, (void *)(uintptr_t)id);
+        dns_done = dns_ok = dns_refused = false;
+        err_t e = net_resolve(host, &dns_addr, dns_cb, (void *)(uintptr_t)id);
         if (e == ERR_OK)
             dns_done = dns_ok = true;           // an address, or a name in lwIP's cache
         else if (e != ERR_INPROGRESS)
-            dns_done = true;
+            dns_done = dns_refused = true;
         cyw43_arch_lwip_end();
         return true;
     }
@@ -130,7 +131,8 @@ static bool poll(lua_info_t *w, const char **err) {
         if (!done && elapsed < DNS_TIMEOUT_US)
             return false;
         if (!done || !ok) {
-            *err = done ? "DNS lookup failed" : "DNS lookup timed out";
+            *err = !done ? "DNS lookup timed out" : dns_refused ? net_resolve_refused()
+                                                                : "DNS lookup failed";
             return true;
         }
         char ip[IPADDR_STRLEN_MAX];
