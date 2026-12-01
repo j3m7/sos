@@ -7,17 +7,25 @@
 #
 #   tools/tidy.sh [file...]      all of SOS's sources, or only the files named
 #
-# Two compile databases: the host tests' (build-tests/), which covers the sources the tests
-# build, and the firmware's (build/, the debug preset) for the rest, read for the Cortex-M33
-# with the ARM toolchain's headers. Either is configured here if it doesn't exist yet; the
-# firmware's also needs one build for its generated files. Exits 1 if there are findings.
+# Three compile databases (#548): the host tests' (build-tests/), for the sources the tests
+# build; the firmware's (build/, the debug preset), read for the Cortex-M33 with the ARM
+# toolchain's headers, for every firmware source, those the host tests also build included (they
+# have firmware-only #if branches and 32-bit integers the host build doesn't see); and
+# build-tidy/, the debug preset with the burn image, the test commands and the TLS profile on,
+# for the sources only those options build. Each is configured here if it doesn't exist yet; the
+# firmware ones also need one build for their generated files.
+#
+# Exits 1 if there are findings, 2 if clang-tidy couldn't do its job (not installed, crashed, a
+# toolchain missing): its errors are shown, and "no findings" is never said then.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-tools/build-dir.sh build build-tests
+tools/build-dir.sh build build-tests build-tidy
 
 command -v clang-tidy >/dev/null || { echo "tidy: clang-tidy isn't installed" >&2; exit 2; }
+command -v arm-none-eabi-gcc >/dev/null ||
+    { echo "tidy: arm-none-eabi-gcc isn't installed (the firmware's headers)" >&2; exit 2; }
 
 [[ -f build-tests/compile_commands.json ]] ||
     cmake -S tests -B build-tests -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
@@ -25,6 +33,12 @@ if [[ ! -f build/compile_commands.json ]]; then
     cmake --preset debug >/dev/null
 fi
 [[ -f build/generated/sos_version.c ]] || cmake --build build >/dev/null
+# The option-gated sources (CMakeLists.txt: SOS_BURN_IMAGE, SOS_TEST_COMMANDS, SOS_TLS_PROFILE).
+if [[ ! -f build-tidy/compile_commands.json ]]; then
+    cmake --preset debug -B build-tidy -DSOS_BURN_IMAGE=ON -DSOS_TEST_COMMANDS=ON \
+        -DSOS_TLS_PROFILE=ON -DSOS_SIGN_KEY=none >/dev/null 2>&1
+fi
+[[ -f build-tidy/generated/sos_version.c ]] || cmake --build build-tidy >/dev/null
 
 # Which database each source is read from: the host's when the tests build it.
 mapfile -t lists < <(python3 - "$root" "$@" <<'EOF'
@@ -34,50 +48,78 @@ def ours(f):
     rel = os.path.relpath(f, root)
     return (rel.startswith(("src/", "tools/host/")) and rel.endswith(".c")
             and "pico-sshd" not in rel and rel != "src/ssh/sftp_wolf.c")
-host = {e["file"] for e in json.load(open(f"{root}/build-tests/compile_commands.json")) if ours(e["file"])}
-fw = {e["file"] for e in json.load(open(f"{root}/build/compile_commands.json")) if ours(e["file"])} - host
+def files(db):
+    return {e["file"] for e in json.load(open(f"{root}/{db}/compile_commands.json")) if ours(e["file"])}
+host = files("build-tests")
+fw = files("build")
+opt = files("build-tidy") - fw         # built only with the options on
 if wanted:
-    host, fw = host & wanted, fw & wanted
+    host, fw, opt = host & wanted, fw & wanted, opt & wanted
 print(" ".join(sorted(host)))
 print(" ".join(sorted(fw)))
+print(" ".join(sorted(opt)))
 EOF
 )
 read -ra host <<<"${lists[0]:-}"
 read -ra fw <<<"${lists[1]:-}"
-if [[ $# -gt 0 && ${#host[@]} -eq 0 && ${#fw[@]} -eq 0 ]]; then
+read -ra opt <<<"${lists[2]:-}"
+if [[ $# -gt 0 && ${#host[@]} -eq 0 && ${#fw[@]} -eq 0 && ${#opt[@]} -eq 0 ]]; then
     echo "tidy: none of those files is one of SOS's sources in a compile database" >&2
     exit 2
 fi
 
-out=$(mktemp)
-trap 'rm -f "$out"' EXIT
+out=$(mktemp) err=$(mktemp)
+trap 'rm -f "$out" "$err"' EXIT
 filter="^$root/(src|tools/host)/"
 jobs=$(nproc 2>/dev/null || echo 4)
 common=(--quiet "--header-filter=$filter" --extra-arg=-Wno-unknown-warning-option)
 
+# A batch of clang-tidy runs: xargs exits 0, or 123 when a run exited 1-125 (clang-tidy says 1
+# for a file with compiler errors, which are findings on stdout; and for a crash, which isn't).
+# Anything else (a run killed, clang-tidy not runnable) fails the whole check.
+batch() {      # batch <database> [extra args...] < NUL-separated files
+    local db=$1 status=0
+    shift
+    xargs -0 -P "$jobs" -n 4 clang-tidy -p "$db" "${common[@]}" "$@" >>"$out" 2>>"$err" ||
+        status=$?
+    if [[ $status -ne 0 && $status -ne 123 ]]; then
+        echo "tidy: clang-tidy failed (xargs status $status):" >&2
+        tail -n 30 "$err" >&2
+        exit 2
+    fi
+    ((status == 0)) || batch_errors=1
+}
+batch_errors=0
+
 if [[ ${#host[@]} -gt 0 ]]; then
-    printf '%s\0' "${host[@]}" |
-        xargs -0 -P "$jobs" -n 4 clang-tidy -p build-tests "${common[@]}" >>"$out" 2>/dev/null || true
+    batch build-tests < <(printf '%s\0' "${host[@]}")
 fi
-if [[ ${#fw[@]} -gt 0 ]]; then
-    # The firmware is compiled by arm-none-eabi-gcc: give clang the target and that
-    # toolchain's header directories.
-    gcc_inc=$(arm-none-eabi-gcc -print-file-name=include)
+if [[ ${#fw[@]} -gt 0 || ${#opt[@]} -gt 0 ]]; then
+    # The firmware is compiled by arm-none-eabi-gcc: give clang the target and newlib's headers
+    # (the toolchain's sysroot). Not GCC's own include directory: its stdatomic.h and the like
+    # are written for GCC's builtins, and clang rejects them (the Pico SDK's stdatomic.h
+    # include_next's into it: heaptag.c's atomics); clang's own built-in headers stand in.
     sys_inc=$(arm-none-eabi-gcc -print-sysroot 2>/dev/null)/include
     if [[ ! -d $sys_inc ]]; then
         libgcc=$(arm-none-eabi-gcc -print-libgcc-file-name)
         sys_inc=$(dirname "$libgcc")/../../../../arm-none-eabi/include
     fi
-    printf '%s\0' "${fw[@]}" |
-        xargs -0 -P "$jobs" -n 4 clang-tidy -p build "${common[@]}" \
-            --extra-arg=--target=arm-none-eabi --extra-arg=-mcpu=cortex-m33 \
-            "--extra-arg=-isystem$gcc_inc" "--extra-arg=-isystem$sys_inc" >>"$out" 2>/dev/null || true
+    arm=(--extra-arg=--target=arm-none-eabi --extra-arg=-mcpu=cortex-m33
+         "--extra-arg=-isystem$sys_inc")
+    [[ ${#fw[@]} -eq 0 ]] || batch build "${arm[@]}" < <(printf '%s\0' "${fw[@]}")
+    [[ ${#opt[@]} -eq 0 ]] || batch build-tidy "${arm[@]}" < <(printf '%s\0' "${opt[@]}")
 fi
 
 # One report per finding (a header's finding comes once per file that includes it), in SOS's
 # files only: the analyzer reports a path that ends in a library header there.
 findings=$(grep -E "^$root/.*: (warning|error): " "$out" | sort -u || true)
-echo "tidy: $((${#host[@]} + ${#fw[@]})) files (${#host[@]} host, ${#fw[@]} firmware)"
+echo "tidy: $((${#host[@]} + ${#fw[@]} + ${#opt[@]})) files (${#host[@]} host, ${#fw[@]} firmware, ${#opt[@]} option-gated)"
+# A run that failed without a finding on stdout crashed or couldn't start: not "no findings".
+if [[ $batch_errors -ne 0 && -z $(grep -E "^$root/.*: error: " "$out" || true) ]]; then
+    echo "tidy: clang-tidy failed without reporting a finding:" >&2
+    tail -n 30 "$err" >&2
+    exit 2
+fi
 if [[ -n $findings ]]; then
     sed "s|^$root/||" <<<"$findings"
     echo "tidy: $(wc -l <<<"$findings") findings"
