@@ -4,6 +4,7 @@
 // sos.wifi.scan, sos.net.resolve and sos.ping on core 0: see lua_net.h.
 
 #include "lua/lua_net.h"
+#include "core/board.h"
 
 #include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
@@ -49,9 +50,11 @@ void lua_net_drop(void) {
     if (scan_mine && wifi_names_active())
         wifi_names_stop();
     scan_mine = false;
-    cyw43_arch_lwip_begin();
-    dns_id++;                               // a late answer is ignored
-    cyw43_arch_lwip_end();
+    if (board_radio_ok()) {                 // no lwIP without the Wi-Fi chip (#546)
+        cyw43_arch_lwip_begin();
+        dns_id++;                           // a late answer is ignored
+        cyw43_arch_lwip_end();
+    }
     pending = -1;
 }
 

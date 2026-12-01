@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "time/nts.h"
+#include "core/board.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -339,6 +340,8 @@ static void q_finish(bool ok, const char *why) {
 }
 
 static const char *q_begin(void) {
+    if (!board_radio_ok())
+        return "no network: the Wi-Fi chip didn't start";      // no lwIP (#546)
     if (ke.state == KE_RUNNING || q.state == Q_RESOLVING || q.state == Q_WAITING)
         return "busy";
     if (!have_keys)

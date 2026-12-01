@@ -29,9 +29,15 @@
 #include "time/nts.h"
 #include "time/nts_ke.h"
 #include "time/nts_ntp.h"
+#include "core/board.h"
 #include "tls/tls.h"
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/aes.h>
+
+// The radio is up here (#546: nts.c asks before it touches lwIP).
+bool board_radio_ok(void) {
+    return true;
+}
 
 #include "test.h"
 
