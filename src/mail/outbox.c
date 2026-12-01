@@ -80,10 +80,11 @@ static void close_all(outbox_build_t *b) {
 static void fail(outbox_build_t *b, const char *what, const char *detail) {
     if (b->phase == P_FAILED)
         return;
-    if (detail && detail[0])
-        snprintf(b->error, sizeof(b->error), "%s: %s", what, detail);
-    else
-        snprintf(b->error, sizeof(b->error), "%s", what);
+    // Cut to fit, on purpose; the length is looked at so GCC -O2 knows the cut is meant.
+    int n = detail && detail[0] ? snprintf(b->error, sizeof(b->error), "%s: %s", what, detail)
+                                : snprintf(b->error, sizeof(b->error), "%s", what);
+    if (n < 0)
+        b->error[0] = '\0';
     close_all(b);
     b->phase = P_FAILED;
 }

@@ -211,29 +211,26 @@ static uint32_t visible(const list_job_t *j) {
     return k;
 }
 
-static bool list_step(shell_t *sh, void *arg, bool cancel) {
-    list_job_t *j = arg;
-    while (!cancel && j->i > 0 && !(j->st.r[j->i - 1].state & MAIL_REC_STORED))
-        j->i--;                             // deleted or moved here: not listed
-    if (cancel || j->i == 0) {
-        if (!cancel && visible(j) == 0)
-            shell_printf(sh, "no messages\n");
-        heap_release(HEAP_MAIL, j);
-        return false;
-    }
-    mail_rec_t *r = &j->st.r[--j->i];
-    unsigned long num = 0;
-    for (uint32_t i = j->i; i < j->st.n; i++)
-        num += (j->st.r[i].state & MAIL_REC_STORED) != 0;
-    char path[MAIL_SYNC_PATH_MAX], date[16] = "-", from[64] = "", subject[96] = "";
-    size_t got = 0;
+// The start of a message's file into j->buf: the bytes read (0 if it isn't on the card).
+// read_head and list_line are separate leaves under list_step (noinline): the path and the FIL
+// never sit beside the header fields. All in one frame they came to 1560 bytes in an -O2
+// build, past -Wstack-usage's 1536 (#500).
+static __attribute__((noinline)) size_t read_head(list_job_t *j, const mail_rec_t *r) {
+    char path[MAIL_SYNC_PATH_MAX];
     FIL f;
+    UINT n = 0;
     if (msg_file(j, r, path, sizeof(path)) && f_open(&f, path, FA_READ) == FR_OK) {
-        UINT n = 0;
         f_read(&f, j->buf, HEADER_READ, &n);
         f_close(&f);
-        got = n;
     }
+    return n;
+}
+
+// One line of `mail list`: message `num`, from the `got` bytes of its header in j->buf.
+static __attribute__((noinline)) void list_line(shell_t *sh, const list_job_t *j,
+                                                const mail_rec_t *r, unsigned long num,
+                                                size_t got) {
+    char date[16] = "-", from[64] = "", subject[96] = "";
     char field[200];
     if (mail_header_field(j->buf, got, "Date", field, sizeof(field))) {
         int64_t t;
@@ -267,6 +264,24 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
     if (r->state & MAIL_REC_HEADER_ONLY)
         shell_printf(sh, "  [header only]");
     shell_printf(sh, "\n");
+}
+
+static bool list_step(shell_t *sh, void *arg, bool cancel) {
+    list_job_t *j = arg;
+    while (!cancel && j->i > 0 && !(j->st.r[j->i - 1].state & MAIL_REC_STORED))
+        j->i--;                             // deleted or moved here: not listed
+    if (cancel || j->i == 0) {
+        if (!cancel && visible(j) == 0)
+            shell_printf(sh, "no messages\n");
+        heap_release(HEAP_MAIL, j);
+        return false;
+    }
+    mail_rec_t *r = &j->st.r[--j->i];
+    unsigned long num = 0;
+    for (uint32_t i = j->i; i < j->st.n; i++)
+        num += (j->st.r[i].state & MAIL_REC_STORED) != 0;
+    size_t got = read_head(j, r);
+    list_line(sh, j, r, num, got);
     return true;
 }
 

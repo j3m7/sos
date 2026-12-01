@@ -76,8 +76,8 @@ static size_t card_fail_at;
 static int card_opens, card_closes;
 static int card_dummy;
 
-bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *card) {
-    *card = 1;
+bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *gen) {
+    *gen = 1;
     if (card_refuse) {
         shell_printf(s, "tee: %s: not allowed to change this path\n", name);
         return false;
@@ -88,8 +88,8 @@ bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint
 
 static const char *card_open_fails;         // the open fails with this text (NULL: it works)
 
-pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const char **why) {
-    CHECK_EQ(card, 1);
+pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t gen, const char **why) {
+    CHECK_EQ(gen, 1);
     if (card_open_fails) {
         *why = card_open_fails;
         return NULL;

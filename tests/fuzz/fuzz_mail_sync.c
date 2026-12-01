@@ -292,8 +292,12 @@ static void snapshot_cur(void) {
     ncur = 0;
     if (f_opendir(&d, MAILDIR "/cur") != FR_OK)
         return;
-    while (ncur < CUR_MAX && f_readdir(&d, &fi) == FR_OK && fi.fname[0])
-        snprintf(cur_names[ncur++], sizeof(cur_names[0]), "%s", fi.fname);
+    while (ncur < CUR_MAX && f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+        // Cut to the longest mail file name (a longer one is no message of ours anyway).
+        size_t n = strnlen(fi.fname, sizeof(cur_names[0]) - 1);
+        memcpy(cur_names[ncur], fi.fname, n);
+        cur_names[ncur++][n] = '\0';
+    }
     f_closedir(&d);
 }
 
