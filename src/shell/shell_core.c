@@ -108,7 +108,7 @@ static void pipe_append(shell_t *sh, const char *buf, size_t len) {
         size_t cap = p->cap;
         while (cap < p->len + len)
             cap += PIPE_STEP;
-        char *b = heap_realloc(HEAP_EDIT, p->buf, cap);
+        char *b = heap_realloc_reserved(HEAP_EDIT, p->buf, cap);  // leaves HEAP_RESERVE (#541)
         if (!b) {                       // the rest is lost: say so in the text
             p->cut = p->oom = true;
             p->done = !file;
@@ -709,13 +709,14 @@ static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
         return false;
     p->out = term_out;
     if (p->sink == PIPE_SINK_PAGER) {
-        p->buf = heap_alloc(HEAP_EDIT, PIPE_STEP);
+        p->buf = heap_alloc_reserved(HEAP_EDIT, PIPE_STEP);    // leaves HEAP_RESERVE (#541)
         if (p->buf) {
             p->cap = PIPE_STEP;
             p->out = pipe_append;
         } else {
             p->sink = PIPE_SINK_TERMINAL;
-            shell_eprintf(sh, "%s: out of memory, running without the pager\n", p->name);
+            shell_eprintf(sh, "%s: not enough free memory for the pager, running without it "
+                              "(closing an SSH session may help)\n", p->name);
         }
     }
     return true;
@@ -899,8 +900,9 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
                 ok = false;
             }
         }
-        if (ok && !pipe_ring_init(&c->ring[k])) {
-            shell_eprintf(sh, "out of memory\n");
+        if (ok && !pipe_ring_init(&c->ring[k])) {          // leaves HEAP_RESERVE (#541)
+            shell_eprintf(sh, "not enough free memory for the pipe (closing an SSH session "
+                              "may help)\n");
             ok = false;
         }
     }

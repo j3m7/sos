@@ -34,7 +34,6 @@
 // needs about this much, see docs/tls.md), so an editor can't take what SSH and HTTPS need to
 // keep working; and if a block that size can't be had (the heap is fragmented), the room is
 // halved down to MIN_ROOM before giving up. Save and open again for more room.
-#define HEAP_RESERVE    (64 * 1024)
 #define GROWTH          (32 * 1024)
 #define MIN_ROOM        1024
 
