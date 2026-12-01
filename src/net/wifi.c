@@ -8,10 +8,13 @@
 
 #include "pico/stdlib.h"
 #include "lwip/dhcp.h"
+#include "lwip/prot/dhcp.h"
+#include "lwip/dns.h"
 #include "lwip/etharp.h"
 #include "lwip/netif.h"
 #include "lwip/stats.h"
 
+#include "core/board.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -20,7 +23,7 @@
 
 #define CONNECT_TIMEOUT_MS  30000   // one attempt
 #define REJOIN_INTERVAL_MS  3000    // re-issue the join while the network isn't found
-#define RETRY_DELAY_MS      15000   // after a failed attempt or a dropped link
+// After a failed attempt or a dropped link: wifi_pick_round_delay_ms(), 15 s doubling to 5 min.
 // Attempts that are retried after QUICK_RETRY_DELAY_MS instead. Some access points leave
 // authentication frames unanswered now and then; when the firmware's own retry times out too,
 // the join fails (SET_SSID status 1, CYW43_LINK_FAIL) but an immediate new attempt usually works.
@@ -48,7 +51,7 @@
 // (a hidden network, or out of reach). A network is given up on for the round after
 // QUICK_RETRIES + 1 failed attempts, or, when there are others to try, at once on a wrong
 // password or if the scan didn't see it. When every network has failed the round starts again
-// after RETRY_DELAY_MS. With one network saved this is the same as before there were several.
+// after wifi_pick_round_delay_ms(). With one network saved this is the same as before there were several.
 //
 // A network may also have several access points (a mesh, or repeaters), and the device should
 // be on the strongest. The chip doesn't see to that: joining by name, it took one at -66 dBm
@@ -66,6 +69,23 @@
 _Static_assert(CONFIG_WIFI_NETS <= WIFI_PICK_MAX_NETS, "one bit per network in failed");
 
 typedef enum { W_OFF, W_SCANNING, W_CONNECTING, W_VERIFY, W_UP, W_WAIT } wifi_st_t;
+
+static unsigned failed_rounds;          // rounds of attempts that all failed since the last link
+
+static unsigned round_delay_ms(void) {
+    return wifi_pick_round_delay_ms(failed_rounds);
+}
+
+// Station mode really up: cyw43_arch_enable_sta_mode() returns nothing, and when the chip's
+// bring-up fails it leaves the interface down; every scan and join then fails with
+// -CYW43_EPERM until it's enabled again (#535, audit F161).
+static bool sta_up(void) {
+    return (cyw43_state.itf_state & (1u << CYW43_ITF_STA)) != 0;
+}
+
+// The hostname sent with DHCP: lwIP keeps the pointer and reads it from its timer, so a copy
+// here, written under the lock, not the live setting `hostname set` rewrites (#535, F158).
+static char dhcp_hostname[sizeof(((sos_config_t *)0)->hostname)];
 
 static wifi_st_t state = W_OFF;
 static absolute_time_t deadline;        // W_CONNECTING: give up; W_WAIT: retry
@@ -133,6 +153,91 @@ static struct netif *sta(void) {
     return &cyw43_state.netif[CYW43_ITF_STA];
 }
 
+// --- static settings (#610) ----------------------------------------------------------------------
+
+static absolute_time_t next_dns_check;  // W_UP: when apply_dns() runs again
+
+static void ip4_from(ip4_addr_t *out, const uint8_t b[4]) {
+    IP4_ADDR(out, b[0], b[1], b[2], b[3]);
+}
+
+static bool bytes_set(const uint8_t b[4]) {
+    return b[0] | b[1] | b[2] | b[3];
+}
+
+bool wifi_static_ip(void) {
+    return settings()->ip_prefix != 0;
+}
+
+bool wifi_static_dns(void) {
+    return bytes_set(settings()->dns_servers[0]);
+}
+
+// The static address is on the interface: set by the last join (apply_addressing()), and so not
+// always what the settings say since a `net ip` without a `wifi connect`.
+static bool static_active;
+
+bool wifi_static_ip_active(void) {
+    return static_active;
+}
+
+// The resolvers lwIP asks: the static ones when set; with a static address in use and none set,
+// the gateway (a static address has no lease to name any). Otherwise the lease's, left as DHCP
+// put them. DHCP writes its servers at every bind, renewals included, so this runs again while
+// the link is up and changes them only when they differ. Under the lwIP lock.
+static void apply_dns(void) {
+    const sos_config_t *c = settings();
+    const uint8_t *want[CONFIG_DNS_SERVERS] = {NULL, NULL};
+    if (wifi_static_dns()) {
+        for (int i = 0; i < CONFIG_DNS_SERVERS; i++)
+            if (bytes_set(c->dns_servers[i]))
+                want[i] = c->dns_servers[i];
+    } else if (static_active) {
+        want[0] = c->ip_gateway;
+    } else {
+        return;
+    }
+    _Static_assert(CONFIG_DNS_SERVERS <= DNS_MAX_SERVERS, "lwIP keeps fewer resolvers");
+    for (u8_t i = 0; i < CONFIG_DNS_SERVERS; i++) {
+        ip_addr_t a;
+        if (want[i])
+            ip4_from(ip_2_ip4(&a), want[i]);
+        else
+            ip_addr_set_zero(&a);
+        if (!ip_addr_cmp(dns_getserver(i), &a))
+            dns_setserver(i, &a);
+    }
+}
+
+// At every join, before the link comes up: the address the settings ask for. The driver starts
+// DHCP once, when the interface comes up, and a reconnect keeps the interface's address, so the
+// choice is made here rather than at "joined, no address yet" (which a reconnect never shows).
+// Static: DHCP stopped (a bound lease is released) and the stored address set. Auto after a
+// static one: no address, and DHCP started again (it waits for the link). Under the lwIP lock.
+static void apply_addressing(void) {
+    struct netif *n = sta();
+    const struct dhcp *d = netif_dhcp_data(n);
+    bool dhcp_on = d && d->state != DHCP_STATE_OFF;
+    if (wifi_static_ip()) {
+        const sos_config_t *c = settings();
+        ip4_addr_t addr, mask, gw;
+        ip4_from(&addr, c->ip_addr);
+        ip4_from(&gw, c->ip_gateway);
+        ip4_addr_set_u32(&mask, lwip_htonl(~0u << (32 - c->ip_prefix)));
+        if (dhcp_on)
+            dhcp_stop(n);
+        netif_set_addr(n, &addr, &mask, &gw);
+        static_active = true;
+        apply_dns();
+    } else if (!dhcp_on) {
+        netif_set_addr(n, IP4_ADDR_ANY4, IP4_ADDR_ANY4, IP4_ADDR_ANY4);
+        static_active = false;
+        dhcp_start(n);
+    } else {
+        static_active = false;
+    }
+}
+
 static uint32_t auth_mode(void) {
     return nets[cur].password[0] ? CYW43_AUTH_WPA2_AES_PSK : CYW43_AUTH_OPEN;
 }
@@ -196,6 +301,9 @@ static unsigned cur_aps(void) {
 // Ask the chip to join: the access point chosen by the scan, or any with the network's name.
 static int join(void) {
     const config_wifi_net_t *n = &nets[cur];
+    cyw43_arch_lwip_begin();
+    apply_addressing();
+    cyw43_arch_lwip_end();
     // No channel is passed: with the scan's channel (cyw43_wifi_join's last argument) the join
     // never completed on this chip firmware.
     if (join_bssid_set)
@@ -259,8 +367,9 @@ static void start_join(void) {
     int err = join();
     if (err) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: connect request failed (%d)", err);
+        failed_rounds++;
         state = W_WAIT;
-        deadline = make_timeout_time_ms(RETRY_DELAY_MS);
+        deadline = make_timeout_time_ms(round_delay_ms());
         return;
     }
     state = W_CONNECTING;
@@ -272,8 +381,10 @@ static void start_join(void) {
 // Forget which networks failed: after a connection, or when the saved networks change.
 static void reset_failures(void) {
     failed = 0;
+    failed_rounds = 0;
     memset(tries, 0, sizeof(tries));
 }
+
 
 static void begin_attempt(void) {
     const sos_config_t *c = settings();
@@ -283,6 +394,19 @@ static void begin_attempt(void) {
         return;
     }
     attempt++;
+    if (!sta_up()) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the radio didn't start; starting it again");
+        cyw43_arch_enable_sta_mode();
+        if (!sta_up()) {
+            failed_rounds++;
+            state = W_WAIT;
+            deadline = make_timeout_time_ms(round_delay_ms());
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the radio still isn't up; retrying in "
+                    "%u s", round_delay_ms() / 1000);
+            return;
+        }
+        wifi_apply_power();             // enabling sets the SDK's default power mode again
+    }
     static config_wifi_net_t now[CONFIG_WIFI_NETS];     // 485 bytes: not on the stack
     memset(now, 0, sizeof(now));
     for (unsigned i = 0; i < count; i++)
@@ -298,8 +422,11 @@ static void begin_attempt(void) {
         reset_failures();
         prefer_bssid = false;
     }
-    // The hostname is sent with DHCP requests; the string must stay valid (it's in settings).
-    netif_set_hostname(sta(), c->hostname);
+    // The hostname is sent with DHCP requests (lwIP keeps the pointer): a copy, under the lock.
+    cyw43_arch_lwip_begin();
+    snprintf(dhcp_hostname, sizeof(dhcp_hostname), "%s", c->hostname);
+    netif_set_hostname(sta(), dhcp_hostname);
+    cyw43_arch_lwip_end();
     if (net_count == 1)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
                 "wifi: connecting to '%s' (attempt %u)", nets[0].ssid, attempt);
@@ -357,6 +484,7 @@ static bool move_to_strongest(void) {
 static void connected(void) {
     char ip[16];
     cyw43_arch_lwip_begin();
+    apply_dns();
     ip4addr_ntoa_r(netif_ip4_addr(sta()), ip, sizeof(ip));
     cyw43_arch_lwip_end();
     uint8_t b[6] = {0};
@@ -385,15 +513,17 @@ static void retry_later(const char *why, bool wrong_password) {
     if (give_up)
         failed |= 1u << cur;
     bool round_over = failed == (1u << net_count) - 1;
-    if (round_over)
+    if (round_over) {
         failed = 0;
+        failed_rounds++;
+    }
     // Joining by address keeps failing, or the network is given up for another: back to
     // joining by name.
     if (prefer_bssid && (attempt > QUICK_RETRIES + 1 || (net_count > 1 && give_up)))
         prefer_bssid = false;
     // The first failures are often transient (see QUICK_RETRIES), so retry those soon, and
     // move on to the next network soon too. Wait longer once every network has failed.
-    unsigned delay_ms = round_over ? RETRY_DELAY_MS : QUICK_RETRY_DELAY_MS;
+    unsigned delay_ms = round_over ? round_delay_ms() : QUICK_RETRY_DELAY_MS;
     if (net_count > 1 && give_up && !round_over)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: '%s': %s; trying the next network in %u s",
                 nets[cur].ssid, why, delay_ms / 1000);
@@ -406,6 +536,8 @@ static void retry_later(const char *why, bool wrong_password) {
 }
 
 void wifi_apply_power(void) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return;
     // On: the SDK's default (PM2: the radio sleeps between beacons after 200 ms without traffic).
     // Off: the radio stays awake.
     bool on = settings()->wifi_powersave;
@@ -457,7 +589,13 @@ static void read_version(void) {
 }
 
 void wifi_start(void) {
+#ifdef SOS_TEST_WIFI_STA_FAIL
+    // TEST ONLY: the first bring-up "fails" (station mode left down), as a radio that didn't
+    // start would leave it; begin_attempt() must notice and start it (#535).
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: TEST: station mode not enabled at start");
+#else
     cyw43_arch_enable_sta_mode();   // sets the SDK's default power mode
+#endif
     started = true;
     down_since_s = uptime_s();
     read_version();
@@ -471,6 +609,8 @@ void wifi_start(void) {
 }
 
 void wifi_reconnect(void) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return;
     if (state == W_UP)
         down_since_s = uptime_s();  // asked for: not a drop
     if (state != W_OFF)
@@ -483,6 +623,8 @@ void wifi_reconnect(void) {
 }
 
 void wifi_names_start(void) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return;
     if (!started)
         return;
     if (!names) {
@@ -503,6 +645,8 @@ void wifi_names_start(void) {
 }
 
 bool wifi_names_each(void (*fn)(const char *ssid, int rssi, void *arg), void *arg) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return false;
     wifi_name_t copy[WIFI_NAMES_MAX];   // 576 bytes: fn may take its time, and print
     unsigned n = 0;
     cyw43_arch_lwip_begin();
@@ -524,6 +668,8 @@ bool wifi_names_active(void) {
 }
 
 void wifi_names_stop(void) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return;
     cyw43_arch_lwip_begin();
     wifi_name_t *n = names;
     names = NULL;
@@ -590,6 +736,13 @@ void wifi_poll(void) {
         break;
     case W_UP:
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+        if (link == CYW43_LINK_UP && (wifi_static_dns() || static_active) &&
+            time_reached(next_dns_check)) {
+            cyw43_arch_lwip_begin();
+            apply_dns();                // again: a DHCP renewal writes the lease's servers
+            cyw43_arch_lwip_end();
+            next_dns_check = make_timeout_time_ms(1000);
+        }
         if (link != CYW43_LINK_UP) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
                     "wifi: link lost (status %d), reconnecting", link);
@@ -627,6 +780,10 @@ bool wifi_keepalive(void) {
 }
 
 void wifi_arp_counts(unsigned *received, unsigned *sent) {
+    if (!board_radio_ok()) {        // the chip's driver didn't start (#546)
+        *received = *sent = 0;
+        return;
+    }
     cyw43_arch_lwip_begin();
     *received = lwip_stats.etharp.recv;
     *sent = lwip_stats.etharp.xmit;
@@ -679,6 +836,10 @@ bool wifi_fault_drop(void) {
 #endif
 
 bool wifi_radio(wifi_radio_t *r) {
+    if (!board_radio_ok()) {        // the chip's driver didn't start (#546)
+        memset(r, 0, sizeof(*r));
+        return false;
+    }
     memset(r, 0, sizeof(*r));
     if (state != W_UP)
         return false;
@@ -700,6 +861,8 @@ bool wifi_radio(wifi_radio_t *r) {
 }
 
 unsigned wifi_chip_counters(uint32_t out[WIFI_CHIP_COUNTER_WORDS]) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return 0;
     const size_t bytes = WIFI_CHIP_COUNTER_WORDS * sizeof(uint32_t);
     memset(out, 0, bytes);
     strcpy((char *)out, "counters");            // the request goes in the buffer the answer uses
@@ -709,6 +872,8 @@ unsigned wifi_chip_counters(uint32_t out[WIFI_CHIP_COUNTER_WORDS]) {
 }
 
 int wifi_iovar_get(const char *name, uint32_t *value) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return -1;
     uint8_t buf[64] = {0};
     size_t n = strlen(name);
     if (n + 1 > sizeof(buf) - 4)
@@ -720,6 +885,8 @@ int wifi_iovar_get(const char *name, uint32_t *value) {
 }
 
 int wifi_iovar_set(const char *name, uint32_t value) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return -1;
     uint8_t buf[64] = {0};
     size_t n = strlen(name);
     if (n + 1 > sizeof(buf) - 4)

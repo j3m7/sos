@@ -37,6 +37,7 @@
 #include "core/stackguard.h"
 #include "core/stackmon.h"
 #include "core/wdog.h"
+#include "core/load.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #endif
@@ -46,6 +47,7 @@
 #include "mail/mailkey.h"
 #endif
 #if SOS_HAVE_LUA
+#include "lua/lua_bridge.h"
 #include "lua/lua_host.h"
 #endif
 #if SOS_HAVE_NET
@@ -164,7 +166,7 @@ static void chat_stamp(char *buf, size_t len) {
     }
 }
 
-static const chat_hooks_t chat_hooks = { chat_now, chat_stamp };
+static const chat_hooks_t chat_hooks = { chat_now, chat_stamp, 0 };  // 0: CHAT_PER_SEC
 
 // The reasons worth a line of their own (core/resetwhy.h): a power-on, a reboot or the reset pin
 // is ordinary, and the glitch detector's reset is reported by glitchdet_start() with what it kept.
@@ -220,15 +222,14 @@ int main(void) {
 #if SOS_HAVE_TLS
     tls_init();                         // and TLS connections' peaks from it
 #endif
-    if (wolfCrypt_Init() != 0) {
-        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "crypto init failed");
-        return 1;
-    }
+    // Nothing works without these: a panic, whose record names why (core/fault.c), rather than
+    // returning from main(), which the SDK turns into a breakpoint, a hard fault with no reason
+    // and a reboot (#546, audit F208).
+    if (wolfCrypt_Init() != 0)
+        panic("crypto init failed (wolfCrypt)");
 #if SOS_HAVE_SSH
-    if (wolfSSH_Init() != WS_SUCCESS) {
-        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "crypto init failed");
-        return 1;
-    }
+    if (wolfSSH_Init() != WS_SUCCESS)
+        panic("crypto init failed (wolfSSH)");
 #endif
     // Self-checks (core/health.h), before anything below can make a key: a failed check closes
     // the gates that the root secret, the owner secret and the host key ask first.
@@ -257,11 +258,22 @@ int main(void) {
 #endif
 
 #if SOS_HAVE_NET
-    if (cyw43_arch_init_with_country(wifi_country_code())) {
-        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "cyw43 init failed");
-        return 1;
-    }
-    wifi_start();                       // connects in the background; the console works meanwhile
+    // The Wi-Fi chip's driver. If it doesn't start, SOS boots on without the network (#546,
+    // audit F208): returning from main() rebooted the board forever with no console to say
+    // why. Everything that would take the driver's lock checks board_radio_ok() first.
+#ifdef SOS_TEST_CYW43_INIT_FAIL
+    // TEST ONLY: as if the driver failed to start (the init isn't called at all).
+    log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "TEST: the Wi-Fi chip's driver is not started");
+    bool radio = false;
+#else
+    bool radio = cyw43_arch_init_with_country(wifi_country_code()) == 0;
+#endif
+    board_radio_set(radio);
+    if (radio)
+        wifi_start();                   // connects in the background; the console works meanwhile
+    else
+        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "cyw43 init failed: no Wi-Fi until a reset; the "
+                "console works");
 #endif
     board_led_init();
     pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)
@@ -290,8 +302,10 @@ int main(void) {
     bool locked_was = login_locked();
     absolute_time_t next_blink = get_absolute_time();
     bool led = false;
+    load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
+        load_pass_begin(&sos_load, time_us_64());
 #if SOS_HAVE_NET
         wifi_poll();
 #endif
@@ -315,7 +329,7 @@ int main(void) {
 #endif
 #if SOS_HAVE_NET
         if (wifi_up())
-            timesync_network_up();      // starts SNTP only if the RTC had no valid time
+            timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
 #endif
         sensors_poll();                 // before glitchdet_poll, which keeps the latest readings
         health_poll();                  // one step of a background check, when one is due
@@ -360,6 +374,13 @@ int main(void) {
             board_led_set(led);
             next_blink = make_timeout_time_ms(led ? 50 : 1950);   // brief blink every 2 s
         }
+        // The pass's work ends here; the sleep is core 0's idle time (core/load.h). Core 1 is
+        // sampled: a script that runs and isn't waiting for anything is busy.
+        bool core1_busy = false;
+#if SOS_HAVE_LUA
+        core1_busy = lua_job.state == LJ_RUNNING && lua_beat.waiting == LUA_WAIT_NONE;
+#endif
+        load_pass_end(&sos_load, time_us_64(), core1_busy);
         sleep_ms(5);
     }
 }

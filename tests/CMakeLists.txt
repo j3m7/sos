@@ -58,9 +58,11 @@ add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 find_program(PYTHON3_EXE python3)
 if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
+    # tools/lint-console-only.py: a SHELL_ADMIN command's page marks it console only (#542).
+    add_test(NAME lint_console_only COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-console-only.py ${SOS_ROOT})
 else()
     # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
-    message(WARNING "python3 not found: the lint_messages test is skipped")
+    message(WARNING "python3 not found: the lint_messages and lint_console_only tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
@@ -70,7 +72,7 @@ target_include_directories(test_ringbuffer PRIVATE ${SOS_ROOT}/src/ssh/pico-sshd
 add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test).
-add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
@@ -118,12 +120,23 @@ add_test(NAME pipe COMMAND test_pipe)
 # src/shell/login.c: the console's lock (password prompt, delays, the gate), with the real
 # shell_core.c.
 add_executable(test_login test_login.c stub_version.c ${SOS_ROOT}/src/shell/login.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_login PRIVATE ${SOS_ROOT}/src)
 add_test(NAME login COMMAND test_login)
 
 # src/net/wifi_pick.c: which saved Wi-Fi network to try.
+# src/net/dns_stats.c: lookups counted as hits, misses and refusals, and the ring (#616).
+add_executable(test_dns_stats test_dns_stats.c ${SOS_ROOT}/src/net/dns_stats.c)
+target_include_directories(test_dns_stats PRIVATE ${SOS_ROOT}/src)
+add_test(NAME dns_stats COMMAND test_dns_stats)
+
+# src/net/resolve.c: lookups through lwIP's resolver, counted; a full table refused (#616).
+add_executable(test_resolve test_resolve.c ${SOS_ROOT}/src/net/resolve.c ${SOS_ROOT}/src/net/dns_stats.c)
+target_include_directories(test_resolve PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/resolve
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+add_test(NAME resolve COMMAND test_resolve)
+
 add_executable(test_wifi_pick test_wifi_pick.c ${SOS_ROOT}/src/net/wifi_pick.c)
 target_include_directories(test_wifi_pick PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_pick COMMAND test_wifi_pick)
@@ -165,12 +178,22 @@ add_test(NAME lineedit_render COMMAND test_lineedit_render)
 
 # src/mail/: IMAP responses, commands and folder names (docs/design/email.md, #374).
 add_executable(test_imap test_imap.c ${SOS_ROOT}/src/mail/imap_parse.c
-    ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/mutf7.c)
+    ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_imap PRIVATE ${SOS_ROOT}/src)
 add_test(NAME imap COMMAND test_imap)
-add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
+add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c
+    ${SOS_ROOT}/src/mail/draft.c)
 target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_account COMMAND test_mail_account)
+# src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
+add_executable(test_progress test_progress.c)
+target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
+add_test(NAME progress COMMAND test_progress)
+
+add_executable(test_load test_load.c ${SOS_ROOT}/src/core/load.c)
+target_include_directories(test_load PRIVATE ${SOS_ROOT}/src)
+add_test(NAME load COMMAND test_load)
+
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)
@@ -187,7 +210,7 @@ target_include_directories(test_mail_draft PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_draft COMMAND test_mail_draft)
 # src/mail/reply.c, reply_mark.c: mail reply's draft and mark (email-send.md §8).
 set(MAIL_REPLY_SOURCES ${SOS_ROOT}/src/mail/reply.c ${SOS_ROOT}/src/mail/reply_mark.c
-    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
     ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 add_executable(test_mail_reply test_mail_reply.c ${MAIL_REPLY_SOURCES})
 target_include_directories(test_mail_reply PRIVATE ${SOS_ROOT}/src)
@@ -221,11 +244,11 @@ add_test(NAME mime_codec COMMAND test_mime_codec)
 add_executable(test_mime_html test_mime_html.c ${SOS_ROOT}/src/mail/mime_html.c)
 target_include_directories(test_mime_html PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mime_html COMMAND test_mime_html)
-add_executable(test_mime_hdr test_mime_hdr.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
+add_executable(test_mime_hdr test_mime_hdr.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
     ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mime_hdr PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mime_hdr COMMAND test_mime_hdr)
-add_executable(test_mime_parse test_mime_parse.c ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+add_executable(test_mime_parse test_mime_parse.c ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
     ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mime_parse PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mime_parse PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
@@ -240,6 +263,13 @@ add_test(NAME charwidth COMMAND test_charwidth)
 add_executable(test_editor test_editor.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_editor PRIVATE ${SOS_ROOT}/src)
 add_test(NAME editor COMMAND test_editor)
+# src/edit/edit.c: `edit <file>` on a card in memory (tests/stubs/ff.h): saving through
+# <file>.~edit, what a leftover means, a file changed since it was opened, 64-bit sizes (#539).
+add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/editor.c
+    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME edit_cmd COMMAND test_edit_cmd)
 
 # src/edit/pager.c: the pager's window, keys and screen.
 add_executable(test_pager test_pager.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -389,6 +419,10 @@ if (BASH_EXE)
     add_test(NAME flash_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/flash-guard-test.sh)
     # tools/provision.sh: dev-1's slot and minimum-commit checks, dry runs only (#478).
     add_test(NAME provision_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/provision-guard-test.sh)
+    # tools/lint-printf.py: shell_printf()/shell_eprintf() formats short enough not to be cut (#650).
+    add_test(NAME lint_printf COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-printf-test.sh)
+    # tools/lint-keys.sh and the pre-commit hook: no private key committed (#502).
+    add_test(NAME lint_keys COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-keys-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
@@ -427,6 +461,13 @@ add_executable(test_timeconv test_timeconv.c ${SOS_ROOT}/src/time/timeconv.c
                ${SOS_ROOT}/src/time/utc_libc.c)
 target_include_directories(test_timeconv PRIVATE ${SOS_ROOT}/src)
 add_test(NAME timeconv COMMAND test_timeconv)
+
+# src/time/timetrust.c: trusting the clock (#488): the floor, the boot check, the relaxed retry's
+# rule and `time set`'s value.
+add_executable(test_timetrust test_timetrust.c ${SOS_ROOT}/src/time/timetrust.c
+               ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_timetrust PRIVATE ${SOS_ROOT}/src)
+add_test(NAME timetrust COMMAND test_timetrust)
 
 # src/time/tzrule.c: POSIX TZ rules and local time, checked against the C library for every zone
 # in tz/zones.bundle.
@@ -494,7 +535,7 @@ add_test(NAME http_msg COMMAND test_http_msg)
 
 # src/chat/chat.c: wall, chat and who between shells (with the real shell_core.c and termtext.c).
 add_executable(test_chat test_chat.c stub_version.c ${SOS_ROOT}/src/chat/chat.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_chat PRIVATE ${SOS_ROOT}/src)
 add_test(NAME chat COMMAND test_chat)
@@ -502,7 +543,7 @@ add_test(NAME chat COMMAND test_chat)
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
 add_executable(test_ssh_detach test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/ssh/detach.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_ssh_detach PRIVATE ${SOS_ROOT}/src)
@@ -619,7 +660,7 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.
     add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
-        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
         ${SOS_ROOT}/src/core/rootsecret.c)
     target_include_directories(test_mailseal PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mailseal PRIVATE wolfcrypt_host)
@@ -713,7 +754,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
-        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
         ${SOS_ROOT}/src/time/timeconv.c)
@@ -756,11 +797,27 @@ if (NOT DEFINED LUA_ROOT)
     set(LUA_ROOT ${SOS_ROOT}/lib/lua)
 endif()
 if (EXISTS ${LUA_ROOT}/lua.h)
+# lstrlib.c is compiled from src/lua/lstrlib_sos.c: Lua's, with a stop check in the pattern
+    # matcher (#483; the difference is src/lua/patches/lstrlib-tick.patch). The copy was made from
+    # the upstream file with this SHA-256; a Lua update that changes it must make the copy again.
+    set(SOS_LSTRLIB_UPSTREAM_SHA256 d386f8bbb75d5ef7b04c8ca9e747ff256525a9546bb6ff01c788b912b6995aa6)
+    function(sos_check_lstrlib root)
+        file(SHA256 ${root}/lstrlib.c have)
+        if (NOT have STREQUAL SOS_LSTRLIB_UPSTREAM_SHA256)
+            message(FATAL_ERROR "${root}/lstrlib.c is not the one src/lua/lstrlib_sos.c was made "
+                "from (#483). Make the copy again: cp ${root}/lstrlib.c src/lua/lstrlib_sos.c, apply "
+                "src/lua/patches/lstrlib-tick.patch by hand (patch -p0 or an editor), regenerate the "
+                "patch with diff -u, and record the new SHA-256 (sha256sum ${root}/lstrlib.c) in "
+                "SOS_LSTRLIB_UPSTREAM_SHA256 in CMakeLists.txt and tests/CMakeLists.txt.")
+        endif()
+    endfunction()
+    sos_check_lstrlib(${LUA_ROOT})
     set(LUA_HOST_SOURCES)
     foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
-              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lstrlib ltablib lmathlib)
+              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib)
         list(APPEND LUA_HOST_SOURCES ${LUA_ROOT}/${f}.c)
     endforeach()
+    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c)
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
     target_include_directories(lua_host PUBLIC ${LUA_ROOT})
     target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about
@@ -778,6 +835,12 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_stdin PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_stdin PRIVATE lua_host)
     add_test(NAME lua_stdin COMMAND test_lua_stdin)
+
+    # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
+    add_executable(test_lua_match test_lua_match.c)
+    target_include_directories(test_lua_match PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_match PRIVATE lua_host)
+    add_test(NAME lua_match COMMAND test_lua_match)
 
     # src/lua/lua_headers.c: sos.http's response headers as a table, a cut last line included (#518).
     add_executable(test_lua_headers test_lua_headers.c ${SOS_ROOT}/src/lua/lua_headers.c)
@@ -829,7 +892,9 @@ endif()
 set(FATFS_DIR ${SDCARD_ROOT}/src/ff15/source)
 if (EXISTS ${FATFS_DIR}/ff.c)
     add_library(fatfs_host STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
-    target_include_directories(fatfs_host PUBLIC ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+    # config/fatfs first, as in the firmware (FF_USE_CHMOD 1: f_utime(), FILINFO's layout).
+    target_include_directories(fatfs_host PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
     target_compile_options(fatfs_host PRIVATE -w)     # the library's code, not ours to warn about
     add_executable(test_fsck test_fsck.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c)
@@ -876,15 +941,35 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close)
     add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
 
+    # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
+    # FAT32 and exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
+    add_executable(test_tar_fatfs test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
+        ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
+        ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
+        ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
+        ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    # fatfs_host's ff.h and ffconf.h ahead of tests/stubs, whose ff.h is the in-memory card's;
+    # the stubs give pico/stdlib.h.
+    target_include_directories(test_tar_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_tar_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_tar_fatfs PRIVATE
+        ARCHIVES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/archives")
+    target_link_libraries(test_tar_fatfs PRIVATE fatfs_host zlib_host)
+    add_test(NAME tar_fatfs COMMAND test_tar_fatfs)
+
     # src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
     # test_mail_folder_fatfs checks it against real FAT32 and exFAT images.
     add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
-        ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/files/path.c)
+        ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
     target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_folder PRIVATE fatfs_host)
     add_test(NAME mail_folder COMMAND test_mail_folder)
     add_executable(test_mail_folder_fatfs test_mail_folder_fatfs.c fsck_disk.c
-        ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/files/path.c)
+        ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
     target_include_directories(test_mail_folder_fatfs PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
     add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
@@ -948,7 +1033,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # (docs/design/fs-layout.md §4), on FAT32 and exFAT images.
     # src/mail/mime_view.c: the render job, over FatFs on a card in RAM, with the MIME fixtures.
     add_executable(test_mime_view test_mime_view.c fsck_disk.c ${SOS_ROOT}/src/mail/mime_view.c
-        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
         ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_mime_view PRIVATE ${SOS_ROOT}/src)
@@ -958,7 +1043,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     add_test(NAME mime_view COMMAND test_mime_view)
     # src/mail/mail_save.c: `mail save` over FatFs in RAM with the real staging helper.
     add_executable(test_mail_save test_mail_save.c fsck_disk.c ${SOS_ROOT}/src/mail/mail_save.c
-        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c
+        ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
         ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/stage.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
     target_include_directories(test_mail_save PRIVATE ${SOS_ROOT}/src)
@@ -1157,6 +1242,7 @@ sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heapta
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(config)                                    # includes config.c itself
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
+sos_fuzz(bootkey ${SOS_ROOT}/src/core/bootkey.c)    # an image's metadata blocks (F205, #547)
 sos_fuzz(terminal ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 if (TARGET lua_host)                                # sos.json.decode: what HTTPS servers send
     sos_fuzz(json ${SOS_ROOT}/src/lua/lua_json.c)
@@ -1166,13 +1252,13 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
-sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c)
+sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 if (EXISTS ${FATFS_DIR}/ffunicode.c)
-    sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c
+    sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
         ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)
     sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
     # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
-    sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c
+    sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
         ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)
     sos_fuzz_use(mail_pick INCLUDE ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
 endif()
@@ -1199,7 +1285,7 @@ if (TARGET fatfs_host)
 endif()
 sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
 # 4b's encoders read back by 3a's decoders: encode then decode is the input.
-sos_fuzz(mime_roundtrip ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/mime_hdr.c
+sos_fuzz(mime_roundtrip ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
     ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_draft ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
@@ -1213,18 +1299,18 @@ sos_fuzz(mime_qp ${SOS_ROOT}/src/mail/mime_qp.c)
 sos_fuzz(mime_b64 ${SOS_ROOT}/src/mail/mime_b64.c)
 sos_fuzz(mime_cs ${SOS_ROOT}/src/mail/mime_cs.c)
 sos_fuzz(mime_html ${SOS_ROOT}/src/mail/mime_html.c)
-sos_fuzz(mime_hdr ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+sos_fuzz(mime_hdr ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
     ${SOS_ROOT}/src/files/path.c)
-sos_fuzz(mime_parse ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
+sos_fuzz(mime_parse ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
     ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 # Whole messages through the walker and every part's decoder chain, whole vs in pieces (3a).
-sos_fuzz(mime_message ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c
+sos_fuzz(mime_message ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
     ${SOS_ROOT}/src/mail/mime_html.c ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c)
 sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-    ${SOS_ROOT}/src/mail/mutf7.c)
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(lineedit ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
 sos_fuzz(lineedit_render ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
 sos_fuzz(tzrule ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)

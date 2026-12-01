@@ -1,7 +1,9 @@
 # Lua scripts (prototype)
 
 Lua 5.4 runs on the second core (core 1), so a script can compute flat out without slowing the
-console, SSH or the watchdog on core 0. Scripts live on the SD card:
+console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap
+(its stack, shown by `mem` under `lua`) and parked again 30 s after the last script ends, so an
+idle board doesn't pay for it (#657). Scripts live on the SD card:
 
 ```sh
 lua -e 'print(1 + 1)'            # a one-liner
@@ -142,13 +144,15 @@ option, a body over `max_body`). Options, all optional except `url` for `request
 
 `sos.http.download(url, path [, opts])` writes the body to the file at `path` (as `sos.write`
 does, so not under `/sys` or `/var/conf`), 4 KB at a time, so it can be far larger than a script's memory. Only a
-2xx response is written: the response then has `size` (the bytes written) instead of `body`. Any
+200 or 203 response (the whole file) is written: the response then has `size` (the bytes written) instead of `body`. Any
 other status leaves the file alone and comes back with its `body` as `get` would (an error page,
 say). With no `max_body`, a download has no size limit (the error page still stops at 32 KB). If
 the transfer fails (the connection, the card, a body over `max_body`), the call returns `nil` and
 the message. The body is written to `<path>.part` and renamed over `path` only once it's all
 there, so a failed download never touches a file already at `path`: refreshing a file is safe.
-A failure removes the `.part` file once anything was written to it; Ctrl-C leaves it. The one
+A failure removes the `.part` file once anything was written to it; Ctrl-C leaves it. A
+`<path>.part` already there is someone's file: the call returns `nil` and `exists (move or
+remove it)`, and leaves it as it was. The one
 exception is the replace itself: the old file is removed first (FatFs can't rename over a file).
 If the rename then fails (the card went, say), the `.part` is kept, and the message says so:
 `<why>: <path> was removed; the download is at <path>.part`.
@@ -271,7 +275,7 @@ print(t - now)
 | Field | |
 |---|---|
 | `set` | whether the clock has a time |
-| `source` | where it came from: `"nts"` (authenticated), `"sntp"`, `"rtc"` (the battery-backed clock at boot), or `nil` |
+| `source` | where it came from: `"nts"` (authenticated, the only verified one), `"sntp"`, `"rtc"` (the battery-backed clock at boot), `"console"` (`time set`), or `nil` |
 | `time` | seconds since 1970, when set |
 | `server`, `server_default` | the NTS server, and whether it's the build's default |
 | `auto_hours` | how often it syncs (`time auto`), 0 for never |
@@ -519,10 +523,12 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 ## Limits and internals
 
 - **Stopping:** Ctrl-C ends the script even if it catches errors with `pcall` or `xpcall`: from
-  then on, any code it runs outside a `pcall` raises "interrupted" again. The exception is a
-  single long call into C, such as a pattern match that backtracks for minutes, which can't be
-  interrupted until it returns. Core 0, SSH and the watchdog keep running meanwhile, but no
-  other script can start.
+  then on, any code it runs outside a `pcall` raises "interrupted" again. A pattern match that
+  backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483).
+  No other C call a script can make runs long: the rest of the libraries are bounded by the
+  script's 128 KB, and every `sos` call that does work runs on core 0 with its own limits.
+  Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
+  can start until it does (docs/design/lua-stop.md has the core 1 reset designed for that).
 
 - **Reading files:** `sos.read`, `sos.copy`, `require` and `sos.list` read a file or directory in
   4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file

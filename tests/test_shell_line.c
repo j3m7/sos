@@ -10,12 +10,16 @@
 #include "files/path.h"
 #include "shell/complete.h"
 #include "shell/login.h"
+#include "core/log.h"
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "test.h"
 #include "vt_model.h"
 
 // --- fake channel ----------------------------------------------------------------------------
+
+#define X10 "xxxxxxxxxx"
+#define X100 X10 X10 X10 X10 X10 X10 X10 X10 X10 X10
 
 typedef struct {
     const char *in;
@@ -483,6 +487,22 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         piped_seen = shell_output_piped(sh);
         return true;
     }
+    if (!strcmp(cmd, "toolong")) {          // a 300-byte format: cut, ending in a newline (#650)
+        shell_eprintf(sh, X100 X100 X100);
+        return true;
+    }
+    if (!strcmp(cmd, "toolong2")) {         // another long format: logged once, however often
+        shell_eprintf(sh, "y" X100 X100 X100);
+        return true;
+    }
+    if (!strcmp(cmd, "toolongp")) {         // over the limit through an argument, cut mid-character
+        shell_printf(sh, "%.*s%s\n", 253, X100 X100 X100, "\xc3\xa9\xc3\xa9");
+        return true;
+    }
+    if (!strcmp(cmd, "fits")) {             // 255 bytes exactly: unchanged
+        shell_eprintf(sh, "%.*s\n", 254, X100 X100 X100);
+        return true;
+    }
     if (!strcmp(cmd, "bye")) {              // ends the session, as logout does on SSH
         shell_printf(sh, "bye\n");
         shell_end(sh);
@@ -701,6 +721,59 @@ static bool piped_now(void) {
     } while (0)
 
 // --- tests -----------------------------------------------------------------------------------
+
+// The log (core/log.c) behind shell_printf()'s cut note (#650).
+static uint64_t log_now(void) { return 0; }
+static bool log_irq(void) { return false; }
+static uint32_t log_lock(void) { return 0; }
+static void log_unlock(uint32_t saved) { (void)saved; }
+static void log_write(const char *s, size_t n) { (void)s, (void)n; }
+static const log_hooks_t log_hooks = {
+    .now_us = log_now, .in_irq = log_irq, .lock = log_lock, .unlock = log_unlock, .write = log_write,
+};
+
+// How many history lines contain `text`.
+static int logged(const char *text) {
+    uint32_t cur = 0;
+    char line[LOG_LINE_MAX + 32];
+    int n = 0;
+    while (log_history_next(&cur, line, sizeof(line), NULL))
+        n += strstr(line, text) != NULL;
+    return n;
+}
+
+// Output over shell_printf()'s 255 bytes is cut to end in a newline, so the prompt is on its own
+// line, and the cut is logged at debug, once per format (#650).
+TEST(output_over_the_limit_ends_in_a_newline_and_is_logged) {
+    log_init(&log_hooks);
+    log_set_history_level(SOS_LOG_DEBUG);
+    log_set_console_level(SOS_LOG_ERR);
+    start(&io_plain);
+    clear_out();
+    type("toolong\r");
+    char want[512];
+    snprintf(want, sizeof(want), "toolong\n%.*s\nsos> ", 254, X100 X100 X100);
+    CHECK_OUT(want);
+    CHECK_EQ(logged("shell: output over 255 bytes cut: \"" X10 X10 X10 X10 "\""), 1);
+    clear_out();
+    type("toolong2\r");
+    snprintf(want, sizeof(want), "toolong2\ny%.*s\nsos> ", 253, X100 X100 X100);
+    CHECK_OUT(want);
+    CHECK_EQ(logged("shell: output over 255 bytes cut"), 2);   // a second format: logged too
+    clear_out();
+    type("toolong2\r");
+    CHECK_EQ(logged("shell: output over 255 bytes cut"), 2);   // the same one again: not again
+    clear_out();
+    type("toolongp\r");                     // 253 x's, then é cut at byte 255: x's and a newline
+    snprintf(want, sizeof(want), "toolongp\n%.*s\nsos> ", 253, X100 X100 X100);
+    CHECK_OUT(want);
+    clear_out();
+    type("fits\r");                         // exactly 255 bytes: as it was
+    snprintf(want, sizeof(want), "fits\n%.*s\nsos> ", 254, X100 X100 X100);
+    CHECK_OUT(want);
+    CHECK_EQ(logged("shell: output over 255 bytes cut"), 3);   // toolongp's; fits logs nothing
+    log_init(NULL);
+}
 
 TEST(init_prints_greeting_and_prompt) {
     memset(&fake, 0, sizeof(fake));
@@ -4388,6 +4461,55 @@ TEST(output_mid_search_draws_the_search_prompt_again) {
     CHECK(screen_shows(80, "(reverse-i-search)'two': "));
 }
 
+// --- the input loop's budgets (#536) ----------------------------------------------------------
+
+// A paste fills the typeahead while a job runs, then Ctrl-C: the job is still cancelled (F185).
+TEST(ctrl_c_after_a_full_typeahead_cancels_the_job) {
+    start(&io_plain);
+    job_steps = 100000;
+    type("job\r");
+    static char paste[600];
+    memset(paste, 'x', sizeof(paste) - 2);
+    paste[sizeof(paste) - 2] = 0x03;
+    paste[sizeof(paste) - 1] = '\0';
+    feed(paste);
+    for (int i = 0; i < 5 && fake.in_pos < fake.in_len; i++)
+        shell_poll(&sh);                    // a few passes: the reads are bounded per pass
+    CHECK_EQ(fake.in_pos, fake.in_len);     // all read, the excess dropped
+    CHECK_EQ(job_cancels, 1);
+    CHECK_EQ(sh.ahead_len, 0u);             // Ctrl-C drops what was typed ahead
+}
+
+// A paste of many command lines runs a few a pass, the rest waiting as typeahead (F186).
+TEST(a_paste_of_lines_runs_a_few_a_pass) {
+    start(&io_plain);
+    feed("l1\rl2\rl3\rl4\rl5\rl6\rl7\rl8\rl9\rl10\r");
+    CHECK(n_executed > 0 && n_executed <= 4);
+    int passes = 1;
+    while (n_executed < 10 && passes < 10) {
+        shell_poll(&sh);
+        passes++;
+    }
+    CHECK_EQ(n_executed, 10);
+    CHECK(passes >= 3);
+    for (int i = 0; i < 10; i++) {         // in order
+        char want[8];
+        snprintf(want, sizeof(want), "l%d", i + 1);
+        CHECK(!strcmp(executed[i], want));
+    }
+}
+
+// Without a terminal (ssh -T) Up and Down don't reach the history: the line stays as typed (F172).
+TEST(history_keys_need_a_terminal) {
+    start(&io_noterm);
+    type("first\r");
+    type("xy\x1b[A");
+    CHECK_EQ(sh.le.len, 2u);
+    CHECK(!memcmp(sh.le.text, "xy", 2));
+    type("\x1b[B\r");
+    CHECK(!strcmp(executed[n_executed - 1], "xy"));
+}
+
 // --- abort paths reset what they started (#537) ------------------------------------------------
 
 // A question in a chain is refused ("not in a pipeline"), and all of it goes: a secret question
@@ -4435,6 +4557,7 @@ TEST(the_end_of_a_session_wipes_what_was_typed) {
 }
 
 TEST_MAIN(
+    RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
     RUN(editing_moves_and_inserts);
     RUN(editing_deletes_and_kills);
     RUN(editing_on_a_wrapped_line);
@@ -4669,6 +4792,9 @@ TEST_MAIN(
     RUN(term_ctl_passes_unfiltered_and_not_into_a_pipe);
     RUN(rebind_drops_half_a_character_held_for_the_old_terminal);
     RUN(line_refuses_characters_the_terminal_would_not_show);
+    RUN(ctrl_c_after_a_full_typeahead_cancels_the_job);
+    RUN(a_paste_of_lines_runs_a_few_a_pass);
+    RUN(history_keys_need_a_terminal);
     RUN(a_secret_question_refused_in_a_chain_leaves_echo_on);
     RUN(the_end_of_a_session_wipes_what_was_typed);
 )

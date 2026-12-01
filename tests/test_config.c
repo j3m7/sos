@@ -475,6 +475,82 @@ TEST(new_fields_round_trip) {
 
 
 
+// #610: static resolvers and a static address.
+TEST(ipv4_parse) {
+    uint8_t a[4];
+    CHECK(config_parse_ipv4("192.168.1.5", a) && a[0] == 192 && a[1] == 168 && a[2] == 1 &&
+          a[3] == 5);
+    CHECK(config_parse_ipv4("0.0.0.0", a));
+    CHECK(config_parse_ipv4("255.255.255.255", a) && a[3] == 255);
+    CHECK(!config_parse_ipv4("256.1.1.1", a));
+    CHECK(!config_parse_ipv4("1.2.3", a));
+    CHECK(!config_parse_ipv4("1.2.3.4.5", a));
+    CHECK(!config_parse_ipv4("1.2.3.4 ", a));
+    CHECK(!config_parse_ipv4("1..2.3", a));
+    CHECK(!config_parse_ipv4("01234.1.1.1", a));
+    CHECK(!config_parse_ipv4("a.b.c.d", a));
+    CHECK(!config_parse_ipv4("", a));
+}
+
+TEST(dns_servers_checked) {
+    uint8_t s[CONFIG_DNS_SERVERS][4] = {{0}};
+    CHECK(config_check_dns_servers(s) == NULL);                 // none: DHCP's
+    memcpy(s[0], (uint8_t[]){9, 9, 9, 9}, 4);
+    CHECK(config_check_dns_servers(s) == NULL);
+    memcpy(s[1], (uint8_t[]){149, 112, 112, 112}, 4);
+    CHECK(config_check_dns_servers(s) == NULL);
+    memset(s[0], 0, 4);
+    CHECK(config_check_dns_servers(s) != NULL);                 // second without the first
+    memcpy(s[0], (uint8_t[]){127, 0, 0, 1}, 4);
+    CHECK(config_check_dns_servers(s) != NULL);
+    memcpy(s[0], (uint8_t[]){224, 0, 0, 251}, 4);
+    CHECK(config_check_dns_servers(s) != NULL);
+    memcpy(s[0], (uint8_t[]){0, 1, 2, 3}, 4);
+    CHECK(config_check_dns_servers(s) != NULL);
+}
+
+TEST(static_ip_checked) {
+    const uint8_t zero[4] = {0}, a[4] = {192, 168, 1, 50}, gw[4] = {192, 168, 1, 1};
+    CHECK(config_check_static_ip(zero, 0, zero) == NULL);       // DHCP
+    CHECK(config_check_static_ip(a, 24, gw) == NULL);
+    CHECK(config_check_static_ip(a, 0, gw) != NULL);            // half-set
+    CHECK(config_check_static_ip(a, 7, gw) != NULL);
+    CHECK(config_check_static_ip(a, 31, gw) != NULL);
+    CHECK(config_check_static_ip((uint8_t[]){192, 168, 1, 0}, 24, gw) != NULL);    // network
+    CHECK(config_check_static_ip((uint8_t[]){192, 168, 1, 255}, 24, gw) != NULL);  // broadcast
+    CHECK(config_check_static_ip(a, 24, (uint8_t[]){192, 168, 2, 1}) != NULL);    // outside
+    CHECK(config_check_static_ip(a, 24, a) != NULL);                               // itself
+    CHECK(config_check_static_ip(a, 24, zero) != NULL);
+    CHECK(config_check_static_ip((uint8_t[]){127, 0, 0, 5}, 8, (uint8_t[]){127, 0, 0, 1}) != NULL);
+    CHECK(config_check_static_ip((uint8_t[]){10, 1, 2, 3}, 8, (uint8_t[]){10, 0, 0, 1}) == NULL);
+}
+
+TEST(static_network_round_trips) {
+    sos_config_t a, b;
+    blank_flash();
+    sample(&a, "x");
+    CHECK(config_save(&store, &a));
+    CHECK(config_load(&store, &b, NULL));
+    CHECK_EQ(b.ip_prefix, 0);                                   // default: DHCP
+    CHECK_EQ(b.dns_servers[0][0], 0);
+    memcpy(a.dns_servers[0], (uint8_t[]){9, 9, 9, 9}, 4);
+    memcpy(a.dns_servers[1], (uint8_t[]){149, 112, 112, 112}, 4);
+    memcpy(a.ip_addr, (uint8_t[]){192, 168, 1, 50}, 4);
+    a.ip_prefix = 24;
+    memcpy(a.ip_gateway, (uint8_t[]){192, 168, 1, 1}, 4);
+    CHECK(config_save(&store, &a));
+    CHECK(config_load(&store, &b, NULL));
+    CHECK(!memcmp(b.dns_servers, a.dns_servers, sizeof(a.dns_servers)));
+    CHECK(!memcmp(b.ip_addr, a.ip_addr, 4) && b.ip_prefix == 24 && !memcmp(b.ip_gateway,
+                                                                           a.ip_gateway, 4));
+    // Invalid values aren't saved.
+    a.ip_prefix = 31;
+    CHECK(!config_save(&store, &a));
+    a.ip_prefix = 24;
+    memcpy(a.dns_servers[0], (uint8_t[]){127, 0, 0, 1}, 4);
+    CHECK(!config_save(&store, &a));
+}
+
 TEST(wifi_country_checked) {
     CHECK(config_check_country("") == NULL);
     CHECK(config_check_country("US") == NULL);
@@ -1058,6 +1134,23 @@ TEST(plain_record_loads_then_is_sealed_and_erased) {
     CHECK(config_scrub_plain(&sealed_store));
 }
 
+
+// The sealed record is written but blanking the plain one fails (#561): the plain record would
+// win at the next boot, without what the save added (an owner secret, say): the save fails.
+TEST(plain_record_left_by_a_failed_blank_fails_the_save) {
+    sos_config_t a;
+    uint32_t seq = 0;
+    sealed_start();
+    plain_record("HomeNet");
+    CHECK(config_load(&sealed_store, &a, &seq));
+    flash.cut_after = flash.writes + 1;             // the sealed write lands, the blank doesn't
+    CHECK(!config_save(&sealed_store, &a));
+    CHECK(slot_contains(0, "correct horse"));       // the plain record is still there
+    flash.cut_after = 0;
+    CHECK(config_save(&sealed_store, &a));          // a later save that blanks it is fine
+    CHECK(!slot_contains(0, "correct horse") && !slot_contains(1, "correct horse"));
+    CHECK_EQ(config_stored(&sealed_store), CONFIG_STORED_SEALED);
+}
 
 // Power is lost after the sealed record is written and before the plain one is erased. The
 // plain record is still the current one at the next boot (same contents), so the board seals
@@ -3082,6 +3175,10 @@ TEST_MAIN(
     RUN(both_corrupt_loads_defaults);
     RUN(out_of_range_contents_rejected_even_with_valid_crc);
     RUN(new_fields_round_trip);
+    RUN(ipv4_parse);
+    RUN(dns_servers_checked);
+    RUN(static_ip_checked);
+    RUN(static_network_round_trips);
     RUN(wifi_country_checked);
     RUN(wifi_powersave_out_of_range_rejected);
     RUN(sequence_wraps_around);
@@ -3124,6 +3221,7 @@ TEST_MAIN(
     RUN(sealed_contents_out_of_range_rejected);
     RUN(store_without_sealer_ignores_sealed_records);
     RUN(plain_record_loads_then_is_sealed_and_erased);
+    RUN(plain_record_left_by_a_failed_blank_fails_the_save);
     RUN(an_interrupted_sealing_is_done_again);
     RUN(plain_record_saved_after_a_downgrade_wins);
     RUN(secured_board_ignores_a_plain_record_saved_after_a_downgrade);

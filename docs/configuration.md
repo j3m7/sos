@@ -22,8 +22,8 @@ width comes from the client and follows window resizes; the console asks its ter
 session, when a line first nears 80 columns (80 if it doesn't answer), so after resizing the
 console's window a long line can show wrongly until the next session (the line itself is still
 right). Password prompts take only typing and Backspace. Without a terminal (`ssh -T`, scripts)
-the line takes typing, Backspace and Tab only. Ctrl-L, Ctrl-T and Ctrl-R are not built
-([#371](https://github.com/j3m7/sos/issues/371)).
+the line takes typing, Backspace and Tab only (no history keys, no Ctrl-R). Ctrl-L redraws the
+screen, Ctrl-T swaps two characters and Ctrl-R searches the history (`man intro`).
 
 `help` lists the commands. [docs/commands.md](commands.md) is the full reference, and marks
 which commands work only on the console. The greeting above the first prompt (and after each SSH
@@ -56,6 +56,8 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (paste ~/.ssh/id_ed25519.pu
 | `wifi keepalive on` / `wifi keepalive off` | address announcement (see below); off is for testing and lasts until reboot |
 | `key list` / `key add [line]` / `key del <n>` | trusted keys (ssh-ed25519, ecdsa-sha2-nistp256; up to 8) |
 | `hostname <name>` | hostname (applies at the next Wi-Fi connect) |
+| `net dns <addr> [<addr>]` / `net dns auto` | static DNS servers instead of the DHCP lease's (in use within a second; `auto` at the next connect) |
+| `net ip <addr>/<prefix> <gateway>` / `net ip auto` | a static address, no DHCP (at the next Wi-Fi connect) |
 | `time auto <hours>` / `time auto off` | periodic NTS sync (default off; see [Timekeeping](time.md#timekeeping)) |
 | `time cal <ppm>` / `time cal off` | RTC calibration: how fast the RTC runs, in ppm (default off; see [RTC calibration](time.md#rtc-calibration)) |
 | `temp cal <degrees>` / `temp cal off` | chip temperature calibration: what a thermometer beside the board reads (default off; see [Chip temperature calibration](system.md#chip-temperature-calibration)) |
@@ -81,6 +83,10 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   the count along with the rest of the flash (the USB bootloader allows it), so what limits a
   determined guesser is the cost of each check: choose a password that isn't guessable in a
   few thousand tries. Wrong attempts are logged (`dmesg`).
+- **A locked console shows nothing**: no log lines (they wait), and no output from libraries
+  either. The Wi-Fi driver's messages, which used to go straight to `printf` and could reach
+  the port while locked, go to the log at debug level (`wifi: driver says: ...`), rate-limited
+  (#543).
 - **It locks itself** when the USB terminal goes away (the cable is unplugged or the terminal
   program closes the port) and after 10 minutes with nothing typed
   (the CMake setting `SOS_CONSOLE_IDLE_LOCK_MIN`; 0 turns the idle lock off).
@@ -119,7 +125,10 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   password.
 - Changes apply immediately: a new key works for the next login, `wifi set` reconnects.
 - Wi-Fi connects in the background, retries after failures (wrong password, network not
-  found) and reconnects if the link drops; the console is usable throughout.
+  found) and reconnects if the link drops; the console is usable throughout. The first
+  failures are retried after a second; once every saved network has failed, the board waits
+  15 s, then twice as long after each further round, up to 5 minutes, until it connects. A
+  radio that didn't start is started again before the next attempt.
 - On a network with several access points (a mesh), the device scans when connecting and
   ends up on the strongest one; the log names it and its signal.
 - Wi-Fi power saving is off by default. With it on, the radio sleeps between beacons when
@@ -130,6 +139,18 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   power saving on or off), so after the router forgets it (~20 minutes here) clients get
   "no route to host". `net` shows ARP packets received and sent; `wifi keepalive off` turns
   the announcement off until the next reboot, for testing.
+- Names are looked up through lwIP's resolver, which keeps the 4 most recent answers, asking
+  the resolvers the Wi-Fi network's DHCP lease names. `net`'s `dns:` line shows them
+  (`dns:   192.168.1.1 (dhcp)`), and the line under it counts lookups since boot: hits answered from that table, misses that sent a
+  query, and refusals when it was full of queries in flight (the command then says "the
+  resolver's table is full"). docs/design/dns.md has the why and what the counts decide.
+- **Static DNS servers and address** (`net dns`, `net ip`, also in provisioning files as
+  `dns_servers` and `ip`): static servers replace the lease's, and are put back after every
+  DHCP renewal, which writes the lease's again. A static address skips DHCP at the next
+  connect (one DISCOVER may still go out as the link comes up); without static servers the
+  gateway is asked for names. The router's DNS doesn't learn a static address, so the
+  board's name may stop resolving on the LAN. A wrong address leaves SSH unreachable: the
+  console still works, and `net ip auto` or `config reset` recovers.
 - Storage: one record in two alternating flash sectors below the key sector, with a sequence
   number and CRC, so a power cut while saving keeps the previous version. It survives
   reflashing.

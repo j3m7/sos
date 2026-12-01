@@ -248,7 +248,7 @@ static int verify_with_card(const cert_t *cert, unsigned *loaded) {
     WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     if (!ctx)
         return -1;
-    *loaded = certstore_load(ctx);
+    *loaded = certstore_load(ctx, false);
     WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
     int r = wolfSSL_CertManagerVerifyBuffer(cm, cert->der, (long)cert->len, WOLFSSL_FILETYPE_ASN1);
     wolfSSL_CTX_free(ctx);

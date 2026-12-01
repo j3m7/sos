@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "tls/tls.h"
+#include "net/resolve.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -21,6 +22,7 @@
 
 #include "pico-sshd/ringbuffer.h"
 
+#include "core/board.h"
 #include "core/cryptoheap.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
@@ -70,6 +72,7 @@ struct tls_conn {
 
     // Written in lwIP context (interrupt), read in the main loop under the lwIP lock.
     volatile bool dns_done, dns_ok;
+    bool dns_refused;                   // lwIP took no lookup (net_resolve_refused() says why)
     ip_addr_t addr;
     volatile bool connected, peer_closed, tcp_failed;
     volatile err_t tcp_err;
@@ -85,6 +88,8 @@ struct tls_conn {
     tls_chain_fn chain_fn;
     void *chain_arg;
     bool chain_given;               // chain_fn has been called (once per connection)
+    bool relax_dates;               // tls_opts_t.relax_dates (honoured for TLS_SYSTEM only)
+    bool refused_dates, refused_other;  // verify_cb() refused a certificate: on dates, otherwise
 
     WOLFSSL_CTX *ctx;
     WOLFSSL *ssl;
@@ -553,18 +558,27 @@ static void give_chain(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
 
 // wolfSSL calls this for every certificate that fails, and (WOLFSSL_ALWAYS_VERIFY_CB) for the
 // leaf even when it passed. The verdict is wolfSSL's, except that dates are let through for the
-// system's own connection (NTS-KE) while the clock isn't set. The leaf, if accepted, is noted
-// for the stats.
+// system's own connection (NTS-KE) while the clock isn't set, or when it asked for that
+// (relax_dates). The leaf, if accepted, is noted for the stats. A refusal is noted as one on
+// dates alone or not (stats.dates_refused), for NTS's relaxed retry.
 static int verify_cb(int preverify, WOLFSSL_X509_STORE_CTX *store) {
     int ok = preverify;
     if (verifying)
         give_chain(verifying, store);
+    bool date_error = store->error == ASN_BEFORE_DATE_E || store->error == ASN_AFTER_DATE_E;
     // Only the system's connection (NTS-KE, which sets the clock): a TLS_USER one isn't even
-    // started while the clock is unset (tls_admit_clock(), #487).
-    if (!ok && (store->error == ASN_BEFORE_DATE_E || store->error == ASN_AFTER_DATE_E) &&
-        verifying && tls_dates_waived(verifying->use, timesync_clock_set())) {
+    // started while the clock is unset (tls_admit_clock(), #487), and can't relax dates.
+    if (!ok && date_error && verifying &&
+        tls_dates_waived(verifying->use, timesync_clock_set(), verifying->relax_dates)) {
         verifying->stats.dates_unchecked = true;
         ok = 1;
+    }
+    if (!ok && verifying) {
+        if (date_error)
+            verifying->refused_dates = true;
+        else
+            verifying->refused_other = true;
+        verifying->stats.dates_refused = verifying->refused_dates && !verifying->refused_other;
     }
     if (ok && verifying && store->error_depth == 0)
         note_leaf(verifying, store);
@@ -638,7 +652,8 @@ static bool setup_session(tls_conn_t *c) {
     // This connection's own context, so its CAs are its own: the built-in roots, the approved
     // card file, and the extra root if tls_open_ex() was given one (trust.h).
     const char *what = "loading root certificate";
-    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, &what);
+    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len,
+                           tls_dates_waived(c->use, timesync_clock_set(), c->relax_dates), &what);
     if (r != WOLFSSL_SUCCESS) {
         wolf_error(c, what, r);
         return false;
@@ -749,6 +764,10 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         fail(c, "%s", TLS_IP_HOST);
         return c;
     }
+    if (!board_radio_ok()) {            // no lwIP: the Wi-Fi chip didn't start (#546)
+        fail(c, "no network: the Wi-Fi chip didn't start");
+        return c;
+    }
     const char *no_clock = tls_admit_clock(use, plain, timesync_clock_set());
     if (no_clock) {
         fail(c, "%s", no_clock);
@@ -770,6 +789,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     if (o) {
         c->chain_fn = o->chain_fn;
         c->chain_arg = o->chain_arg;
+        c->relax_dates = o->relax_dates;
     }
 
     cyw43_arch_lwip_begin();
@@ -792,11 +812,11 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     if (slot < TLS_MAX_CONNS) {
         c->id = next_id++;
         conns[slot] = c;
-        err_t err = dns_gethostbyname(c->host, &c->addr, dns_found, (void *)(uintptr_t)c->id);
+        err_t err = net_resolve(c->host, &c->addr, dns_found, (void *)(uintptr_t)c->id);
         if (err == ERR_OK)
             c->dns_ok = c->dns_done = true;     // cached, or an IP address
         else if (err != ERR_INPROGRESS)
-            c->dns_done = true;                 // dns_ok stays false
+            c->dns_done = c->dns_refused = true;    // dns_ok stays false
     }
     cyw43_arch_lwip_end();
     if (slot == TLS_MAX_CONNS)
@@ -827,7 +847,9 @@ tls_state_t tls_poll(tls_conn_t *c) {
     switch (c->state) {
     case TLS_RESOLVING:
         if (c->dns_done) {
-            if (!c->dns_ok)
+            if (!c->dns_ok && c->dns_refused)
+                fail(c, "%s", net_resolve_refused());
+            else if (!c->dns_ok)
                 fail(c, "DNS lookup of %s failed", c->host);
             else
                 start_connect(c);
@@ -961,7 +983,10 @@ void tls_close(tls_conn_t *c) {
     if (c->ctx)
         wolfSSL_CTX_free(c->ctx);
 
-    cyw43_arch_lwip_begin();
+    // Without the Wi-Fi chip's driver (#546) its lock doesn't exist and no pcb was made.
+    bool radio = board_radio_ok();
+    if (radio)
+        cyw43_arch_lwip_begin();
     for (unsigned i = 0; i < TLS_MAX_CONNS; i++)
         if (conns[i] == c)
             conns[i] = NULL;
@@ -973,7 +998,8 @@ void tls_close(tls_conn_t *c) {
             tcp_abort(c->pcb);
         c->pcb = NULL;
     }
-    cyw43_arch_lwip_end();
+    if (radio)
+        cyw43_arch_lwip_end();
 
     if (c->rx.buf)
         ssh_ringbuffer_destroy(&c->rx);

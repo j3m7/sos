@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "shell/shell.h"
+#include "core/board.h"
 #include "shell/words.h"
 #include "shell/login.h"
 #include "shell/pin_cmd.h"
@@ -36,6 +37,7 @@
 #include "core/glitchdet.h"
 #include "core/resetwhy.h"
 #include "core/health.h"
+#include "core/load.h"
 #include "core/statecheck.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
@@ -76,6 +78,7 @@
 #include "files/tar.h"
 #endif
 #if SOS_HAVE_LUA
+#include "lua/lua_bridge.h"
 #include "lua/lua_core1.h"
 #include "lua/lua_host.h"
 #endif
@@ -326,6 +329,7 @@ static void cmd_bootkey(shell_t *sh) {
 static void cmd_help(shell_t *sh) {
     shell_printf(sh, "help              this list\n");
     shell_printf(sh, "uptime [history]  time since boot, and why it last reset; recorded boots\n");
+    shell_printf(sh, "load              how busy the two cores are, and the main loop's pass time\n");
     shell_printf(sh, "temp              chip temperature, lowest and highest since boot\n");
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
@@ -461,6 +465,38 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "reboot            restart the device\n");
 }
 
+// `load: core 0 12 % 9 % 7 %, core 1 0 % 0 % 3 % (1, 5, 15 min)`: uptime's second line.
+static void load_line(shell_t *sh) {
+    const load_t *l = &sos_load;
+    shell_printf(sh, "load: core 0 %u %% %u %% %u %%, core 1 %u %% %u %% %u %% (1, 5, 15 min)\n",
+                 load_percent(l->core0[0]), load_percent(l->core0[1]), load_percent(l->core0[2]),
+                 load_percent(l->core1[0]), load_percent(l->core1[1]), load_percent(l->core1[2]));
+}
+
+// `load`: the two cores' busy fractions and the passes' work time (core/load.h).
+static void cmd_load(shell_t *sh) {
+    const load_t *l = &sos_load;
+    shell_printf(sh, "core 0:  %3u %% %3u %% %3u %%   (1, 5, 15 min)\n", load_percent(l->core0[0]),
+                 load_percent(l->core0[1]), load_percent(l->core0[2]));
+#if SOS_HAVE_LUA
+    const char *lua = lua_job.state == LJ_RUNNING || lua_job.state == LJ_START
+                          ? "   (lua running)" : "   (lua idle)";
+#else
+    const char *lua = "";
+#endif
+    shell_printf(sh, "core 1:  %3u %% %3u %% %3u %%%s\n", load_percent(l->core1[0]),
+                 load_percent(l->core1[1]), load_percent(l->core1[2]), lua);
+    uint32_t last_avg = load_minute_avg_us(&l->last), cur_avg = load_minute_avg_us(&l->cur);
+    if (l->last.passes)
+        shell_printf(sh, "pass:    %lu.%lu ms avg, %lu ms max, %lu passes (last minute); ",
+                     (unsigned long)(last_avg / 1000), (unsigned long)(last_avg / 100 % 10),
+                     (unsigned long)(l->last.max_us / 1000), (unsigned long)l->last.passes);
+    else
+        shell_printf(sh, "pass:    no complete minute yet; ");
+    shell_printf(sh, "now %lu.%lu ms avg, %lu ms max\n", (unsigned long)(cur_avg / 1000),
+                 (unsigned long)(cur_avg / 100 % 10), (unsigned long)(l->cur.max_us / 1000));
+}
+
 static void cmd_uptime(shell_t *sh) {
     uint64_t s = to_us_since_boot(get_absolute_time()) / 1000000;
     // The reason (core/resetwhy.h); a fault's record gets a line of its own (it's long).
@@ -468,6 +504,7 @@ static void cmd_uptime(shell_t *sh) {
     shell_printf(sh, "up %llud %02llu:%02llu:%02llu (last reset: %s)\n",
                  s / 86400, (s / 3600) % 24, (s / 60) % 60, s % 60,
                  fault ? resetwhy_name(resetwhy()) : resetwhy_text());
+    load_line(sh);
     if (fault)
         shell_printf(sh, "last reset: %s\n", resetwhy_text());
     // Each flash write stops everything else for as long as it takes (core/flashop.h).
@@ -585,7 +622,9 @@ static void cmd_temp(shell_t *sh, char *args) {
 static void cmd_power(shell_t *sh) {
     int mv = sensors_read_vsys();
     if (mv == SENSORS_NONE) {
-        shell_printf(sh, "this board has no supply voltage reading\n");
+        shell_printf(sh, board_radio_ok() ? "this board has no supply voltage reading\n"
+                         : "no supply voltage reading: the Wi-Fi chip didn't start at boot, and "
+                           "it switches the reading in\n");
         return;
     }
     char v[SENSORS_TEXT_MAX];
@@ -594,10 +633,12 @@ static void cmd_power(shell_t *sh) {
     shell_printf(sh, "supply (VSYS): %s, %s\n", v,
                  usb > 0 ? "USB power present" : usb == 0 ? "no USB power" : "USB power unknown");
     print_since_boot(sh, sensors_vsys_stats(), sensors_format_mv);
+    // One line a call: shell_printf() formats at most 255 bytes (#650).
     shell_printf(sh, "VSYS is the board's input: USB power through a diode (about 0.35 V below it), "
-                     "or what feeds\nthe VSYS pin. Within a few percent; a reading taken during a "
-                     "Wi-Fi transmission shows\nits dip (about 0.13 V on USB), so the lowest can "
-                     "be a brief one.\n");
+                     "or what feeds\n");
+    shell_printf(sh, "the VSYS pin. Within a few percent; a reading taken during a Wi-Fi "
+                     "transmission shows\n");
+    shell_printf(sh, "its dip (about 0.13 V on USB), so the lowest can be a brief one.\n");
 }
 
 static void cmd_mem(shell_t *sh) {
@@ -617,20 +658,25 @@ static void cmd_mem(shell_t *sh) {
     }
     shell_printf(sh, "  %-8s %7u\n", "other", (unsigned)(h.used > tagged ? h.used - tagged : 0));
 #if SOS_HAVE_NET
-    cyw43_arch_lwip_begin();
-    struct stats_mem net = lwip_stats.mem;
-    cyw43_arch_lwip_end();
-    // lwIP's heap only (MEM_SIZE); its packet and connection pools are in `wifi stats`.
-    shell_printf(sh, "lwip:  %u in use, %u peak, %u total (lwIP's own heap, not part of the above; "
-                     "its pools: wifi stats)\n",
-                 (unsigned)net.used, (unsigned)net.max, (unsigned)net.avail);
+    if (!board_radio_ok()) {
+        shell_printf(sh, "lwip:  not started (the Wi-Fi chip didn't start)\n");
+    } else {
+        cyw43_arch_lwip_begin();
+        struct stats_mem net = lwip_stats.mem;
+        cyw43_arch_lwip_end();
+        // lwIP's heap only (MEM_SIZE); its packet and connection pools are in `wifi stats`.
+        shell_printf(sh, "lwip:  %u in use, %u peak, %u total (lwIP's own heap, not part of the "
+                         "above; its pools: wifi stats)\n",
+                     (unsigned)net.used, (unsigned)net.max, (unsigned)net.avail);
+    }
 #endif
     shell_printf(sh, "stack: %u peak of %u bytes\n",
                  (unsigned)stackmon_peak(), (unsigned)stackmon_size());
 #if SOS_HAVE_LUA
     if (lua_core1_stack_peak())
-        shell_printf(sh, "lua:   %u peak of %u bytes of core 1 stack (last script)\n",
-                     (unsigned)lua_core1_stack_peak(), (unsigned)LUA_CORE1_STACK);
+        shell_printf(sh, "lua:   %u peak of %u bytes of core 1 stack (last script%s)\n",
+                     (unsigned)lua_core1_stack_peak(), (unsigned)LUA_CORE1_STACK,
+                     lua_core1_up() ? "" : ", parked: the stack is given back");
 #endif
 #ifdef SOS_TEST_COMMANDS
     if (memhold_count())
@@ -936,7 +982,7 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s set to '%s'", what, field);
 #if SOS_HAVE_NET
     if (field == settings()->hostname)
-        shell_eprintf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
+        shell_eprintf(sh, "sent from the next Wi-Fi connect ('wifi connect')\n");
 #endif
 }
 
@@ -1139,11 +1185,8 @@ static void burn_report(shell_t *sh, const rootburn_report_t *rep) {
             rep->nothing_landed ? ", nothing landed" : "");
     if (rootburn_must_stop(rep->result)) {
         burn_stopped = true;
-        shell_printf(sh, "\nSTOP HERE. Do not run `rootsecret burn` again, on this board or "
-                         "another, until the cause is\nunderstood: a fault in how OTP is "
-                         "written would spend the remaining pages the same way.\nThis image "
-                         "refuses further runs until the board is restarted. `dmesg` has the "
-                         "details.\n");
+        for (const char *const *line = rootburn_stop_lines; *line; line++)
+            shell_write(sh, *line, strlen(*line));  // one line a write: never cut (#650)
     } else if (rep->result == ROOTBURN_OK) {
         shell_printf(sh, "Now flash the everyday firmware; `rootsecret` there must report the "
                          "secret in OTP page %u.\n", rep->page);
@@ -1202,9 +1245,10 @@ static void on_burn_word(shell_t *sh, char *answer, void *arg) {
     burn_deadline_ms = time_us_64() / 1000 + BURN_WAIT_MS;
     burn_held_since_ms = 0;
     shell_printf(sh, "Hold the BOOTSEL button now, and keep it held until told to let go "
-                     "(%u s to start; Ctrl-C cancels).\nIf the board restarts while the button "
-                     "is held it comes up in the USB bootloader, not broken:\n`picotool reboot` "
-                     "brings it back.\n", BURN_WAIT_MS / 1000u);
+                     "(%u s to start; Ctrl-C cancels).\n", BURN_WAIT_MS / 1000u);
+    shell_printf(sh, "If the board restarts while the button is held it comes up in the USB "
+                     "bootloader, not broken:\n");
+    shell_printf(sh, "`picotool reboot` brings it back.\n");
     shell_run_job(sh, burn_job, NULL);
 }
 
@@ -1275,11 +1319,14 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
         shell_printf(sh, "Rehearsal: it writes 32 random bytes into that page and stops before "
                          "they become a root\nsecret. The page is then spent for good, and "
                          "locked. This board has %u such pages.\n", (unsigned)ROOTOTP_PAGES);
-    else
+    else {
         shell_printf(sh, "It writes a new root secret into that page and locks it. Everything "
-                         "this board has\nsealed so far (configuration, host key, cards) is "
-                         "under its old root secret and will\nnot open afterwards. The secret "
-                         "is made on the board and never shown.\n");
+                         "this board has\n");
+        shell_printf(sh, "sealed so far (configuration, host key, cards) is under its old root "
+                         "secret and will\n");
+        shell_printf(sh, "not open afterwards. The secret is made on the board and never "
+                         "shown.\n");
+    }
     shell_ask(sh, "Type this board's serial number to go on: ", false, on_burn_serial, NULL);
 }
 #endif // SOS_BURN_IMAGE
@@ -1355,9 +1402,10 @@ static void cmd_config(shell_t *sh, char *args) {
     if (args && !strcmp(args, "reset")) {
         if (require_admin(sh)) {
             shell_printf(sh, "This also destroys the owner secret that unlocks this board's "
-                             "encrypted SD cards.\nCards it encrypted can then only be read on "
-                             "a PC, with the key shown when each was\nformatted. Setting the "
-                             "board up again does not bring them back.\n");
+                             "encrypted SD cards.\n");
+            shell_printf(sh, "Cards it encrypted can then only be read on a PC, with the key "
+                             "shown when each was\n");
+            shell_printf(sh, "formatted. Setting the board up again does not bring them back.\n");
             shell_ask(sh, "Erase Wi-Fi settings, trusted keys and the owner secret? Type 'yes': ",
                       false, on_reset_confirm, NULL);
         }
@@ -1385,6 +1433,25 @@ static void cmd_config(shell_t *sh, char *args) {
         shell_printf(sh, "sync every %u h\n", (unsigned)c->ntp_sync_hours);
     else
         shell_printf(sh, "periodic sync off\n");
+#endif
+#if SOS_HAVE_NET
+    // Static network settings (#610), as `net dns` / `net ip` set them.
+    if (c->dns_servers[0][0] | c->dns_servers[0][1] | c->dns_servers[0][2] | c->dns_servers[0][3]) {
+        shell_printf(sh, "dns:           %u.%u.%u.%u", c->dns_servers[0][0], c->dns_servers[0][1],
+                     c->dns_servers[0][2], c->dns_servers[0][3]);
+        if (c->dns_servers[1][0])
+            shell_printf(sh, ", %u.%u.%u.%u", c->dns_servers[1][0], c->dns_servers[1][1],
+                         c->dns_servers[1][2], c->dns_servers[1][3]);
+        shell_printf(sh, " (static)\n");
+    } else {
+        shell_printf(sh, "dns:           auto (DHCP)\n");
+    }
+    if (c->ip_prefix)
+        shell_printf(sh, "ip:            %u.%u.%u.%u/%u, gateway %u.%u.%u.%u (static)\n",
+                     c->ip_addr[0], c->ip_addr[1], c->ip_addr[2], c->ip_addr[3], c->ip_prefix,
+                     c->ip_gateway[0], c->ip_gateway[1], c->ip_gateway[2], c->ip_gateway[3]);
+    else
+        shell_printf(sh, "ip:            auto (DHCP)\n");
 #endif
     char cal[40];
     timesync_cal_str(cal, sizeof(cal));
@@ -1769,7 +1836,8 @@ static void format_up(char *buf, size_t len, uint32_t s) {
 }
 
 // `uptime history`: the history sector (core/history.h), newest first: each boot with its reason
-// and how long the board had been up before it, and each time sync that set the RTC.
+// and how long the board had been up before it, each time sync that set the RTC, `time set`, and
+// the NTS floor (time/timetrust.h).
 static void cmd_uptime_history(shell_t *sh) {
     const uint8_t *sector = history_sector();
     history_scan_t s;
@@ -1790,10 +1858,14 @@ static void cmd_uptime_history(shell_t *sh) {
         char when[24] = "(clock not set)", up[16], cal[40];
         if (r.wall != HISTORY_NONE)
             timeconv_format(r.wall, when, sizeof(when));
-        if (r.kind == HISTORY_KIND_RTC) {
+        if (r.kind == HISTORY_KIND_RTC && r.uptime_s == HISTORY_RTC_BY_HAND) {
+            shell_printf(sh, "    -  %-19s  rtc set by hand\n", when);
+        } else if (r.kind == HISTORY_KIND_RTC) {
             timeconv_format_setup(cal, sizeof(cal), r.cal_steps, r.rtc_load);
             shell_printf(sh, "    -  %-19s  rtc set (%s)%s\n", when, cal,
                          r.confirmed ? "" : ", not taken");
+        } else if (r.kind == HISTORY_KIND_NTS) {
+            shell_printf(sh, "    -  %-19s  nts verified (floor)\n", when);
         } else if (r.kind == HISTORY_KIND_BOOT) {
             format_up(up, sizeof(up), r.uptime_s);
             shell_printf(sh, "%5u  %-19s  %-16s  %s\n", r.boot_no, when,
@@ -1816,6 +1888,14 @@ static void run_uptime(shell_t *sh, char *args) {
         cmd_uptime(sh);
 }
 static void run_power(shell_t *sh, char *args) { (void)args; cmd_power(sh); }
+static void run_load(shell_t *sh, char *args) {
+    if (args && *args) {
+        shell_eprintf(sh, "usage: load\n");
+        shell_job_failed(sh);
+        return;
+    }
+    cmd_load(sh);
+}
 static void run_version(shell_t *sh, char *args) { (void)args; cmd_version(sh); }
 static void run_mem(shell_t *sh, char *args) {
     if (!args) {
@@ -2192,6 +2272,7 @@ static const shell_cmd_t commands[] = {
     {"help", run_help, NULL, NULL, 0},
     {"?", run_help, NULL, NULL, SHELL_HIDDEN},
     {"uptime", run_uptime, NULL, uptime_words, 0},
+    {"load", run_load, NULL, NULL, 0},
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},

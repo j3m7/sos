@@ -13,6 +13,7 @@
 #include <strings.h>
 
 #include "files/path.h"
+#include "shell/termtext.h"
 
 #define WORD_MAX    200         // an encoded-word, "=?" to "?=" (D9; RFC 2047 says 75)
 #define CS_NAME_MAX 40          // a charset's name in an encoded-word or a 2231 value
@@ -522,9 +523,10 @@ size_t mime_hdr_token(const char *value, char *out, size_t cap) {
 // --- the name a part is saved under (§7) --------------------------------------------------------
 
 // The length of the UTF-8 sequence at s (n bytes left) if path_name_check() takes it as a
-// character (valid, not overlong, no surrogate, not a C1 control), else 0.
-static size_t good_seq(const uint8_t *s, size_t n) {
+// character (valid, not overlong, no surrogate, not a C1 control), else 0; its code point in *cp.
+static size_t good_seq(const uint8_t *s, size_t n, uint32_t *out) {
     uint8_t c = s[0];
+    *out = c;
     if (c < 0x80)
         return 1;
     size_t len = (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 0;
@@ -539,17 +541,28 @@ static size_t good_seq(const uint8_t *s, size_t n) {
     static const uint32_t min[5] = {0, 0, 0x80, 0x800, 0x10000};
     if (cp < min[len] || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) || cp < 0xa0)
         return 0;
+    *out = cp;
     return len;
 }
 
 // src's n bytes into dst, made safe byte for byte (a control, DEL, a FAT-invalid character or a
-// byte of a bad sequence becomes '_'), whole characters only, at most `lim` bytes. Returns the
-// length written.
+// byte of a bad sequence becomes '_'), whole characters only, at most `lim` bytes. A character
+// the terminal shows as '.' and the line editor won't take (bidi controls, zero-width ones:
+// termtext_hidden()) becomes one '_' (#529): "invoice<U+202E>fdp.exe" can't pass for another
+// name, and the saved name can be typed. Returns the length written.
 static size_t map_name(const char *src, size_t n, char *dst, size_t lim) {
     const uint8_t *s = (const uint8_t *)src;
     size_t i = 0, o = 0;
     while (i < n) {
-        size_t len = good_seq(s + i, n - i);
+        uint32_t cp;
+        size_t len = good_seq(s + i, n - i, &cp);
+        if (len > 1 && termtext_hidden(cp)) {
+            if (o + 1 > lim)
+                break;
+            dst[o++] = '_';
+            i += len;
+            continue;
+        }
         if (len == 1 && (s[i] < 0x20 || s[i] == 0x7f || strchr("\"*:<>?|", s[i])))
             len = 0;
         size_t take = len ? len : 1;

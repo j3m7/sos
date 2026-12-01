@@ -257,6 +257,9 @@ static int pick(const view_t *v, unsigned c, unsigned level) {
         return is_text(p) ? (int)c : -1;
     if (!strncmp(p->type, "message/", 8) || level > MIME_DEPTH_MAX)
         return -1;                      // listed, not opened (D3)
+    if (p->attachment)
+        return -1;                      // an attachment, whatever is inside: listed, never the
+                                        // text shown or quoted (#530, F055)
     bool alt = !strcmp(p->type, "multipart/alternative");
     int other = -1;
     for (unsigned i = 0; i < c; i++) {
@@ -610,20 +613,41 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
 
 // --- one view file per shell ------------------------------------------------------------------------
 
+// Slots are held by live shells and given back when one ends (mime_view_forget(), from sshd's
+// teardown). Handing a ninth shell the next slot round (as before #530) could take one from a
+// live shell whose pager still had its view open (refused, FR_LOCKED) or overwrite its text.
 #define SLOTS 8
 static const shell_t *slots[SLOTS];
-static unsigned slot_next;
 
-void mime_view_path(const shell_t *sh, char *out) {
-    unsigned k = 0;
-    while (k < SLOTS && slots[k] != sh)
-        k++;
-    if (k == SLOTS) {                   // a shell not seen yet: the next slot, round
-        k = slot_next;
-        slot_next = (slot_next + 1) % SLOTS;
+static void slot_file(unsigned k, char *out) {
+    snprintf(out, MIME_VIEW_PATH_MAX, CARD_VAR_TMP "/mail-view-%u.txt", k);
+}
+
+bool mime_view_path(const shell_t *sh, char *out) {
+    unsigned k = 0, free_k = SLOTS;
+    for (; k < SLOTS && slots[k] != sh; k++)
+        if (!slots[k] && free_k == SLOTS)
+            free_k = k;
+    if (k == SLOTS) {                   // a shell not seen yet: the first free slot
+        if (free_k == SLOTS) {
+            out[0] = '\0';
+            return false;
+        }
+        k = free_k;
         slots[k] = sh;
     }
-    snprintf(out, MIME_VIEW_PATH_MAX, CARD_VAR_TMP "/mail-view-%u.txt", k);
+    slot_file(k, out);
+    return true;
+}
+
+void mime_view_forget(const shell_t *sh) {
+    for (unsigned k = 0; k < SLOTS; k++)
+        if (slots[k] == sh) {
+            slots[k] = NULL;
+            char path[MIME_VIEW_PATH_MAX];
+            slot_file(k, path);
+            f_unlink(path);                 // a message's text: not left for the next session
+        }
 }
 
 // --- mail read --------------------------------------------------------------------------------------
@@ -640,7 +664,11 @@ static void opened(shell_t *sh, mime_view_status_t st, const char *out_path, voi
 
 void mail_view_open(shell_t *sh, const char *msg_path, bool header_only) {
     char out[MIME_VIEW_PATH_MAX];
-    mime_view_path(sh, out);
+    if (!mime_view_path(sh, out)) {
+        shell_eprintf(sh, "mail read: " MIME_VIEW_BUSY "\n");
+        shell_job_failed(sh);
+        return;
+    }
     // A line with stages (`mail read a 1 | grep x`, `| more`, `> f`): the text, not the pager, as
     // `more <file>` and `man` do. The pager can't start from inside a line's command.
     bool piped = in_line(sh);

@@ -8,7 +8,12 @@
 
 #include <stdint.h>
 
-// `flags` are wolfSSH's WOLFSSH_O_* for FatFs (FA_* bits). Returns a descriptor, or -1.
+// The SFTP EXCL open flag, in a bit no FA_* uses (they end at 0x30): wolfSSH's port maps it to
+// FA_OPEN_EXISTING, 0, so it was lost (sftp_wolf.c redefines WOLFSSH_O_EXCL to this; #521).
+#define SFTP_FS_EXCL 0x40
+
+// `flags` are wolfSSH's WOLFSSH_O_* for FatFs (FA_* bits, and SFTP_FS_EXCL). Returns a
+// descriptor, or -1.
 int sftp_fs_open(const char *path, int flags);
 // Read/write at `offset` (the SFTP request's: two words, low first, as wolfSSH's word32[2]);
 // bytes done, or -1.

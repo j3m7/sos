@@ -154,6 +154,8 @@ static bool mark_of(const char *draft_path, char *out, size_t cap) {
 // The first free "draft-<k>" (k 1-99) of the account, into name; false after saying so. With
 // `reserve`, the name is taken at once with an empty file (FA_CREATE_NEW): a draft written over
 // several steps (mail reply) can't meet another shell's `mail compose` picking the same name.
+// An empty draft-<k> already there is such a placeholder that a reset left (#526, F031), and is
+// taken again: mail reply holds the mail lock, so no other reply is filling it.
 static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
                            char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
     static FILINFO fi;
@@ -169,6 +171,8 @@ static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
             f_close(&f);
             return true;
         }
+        if (reserve && f_stat(path, &fi) == FR_OK && fi.fsize == 0 && !(fi.fattrib & AM_DIR))
+            return true;
     }
     name[0] = '\0';
     fail(sh, cmd, account, "99 drafts already: send or remove some");
@@ -268,7 +272,9 @@ static void draft_line(shell_t *sh, drafts_work_t *w, const char *account, const
         }
     }
     shell_printf(sh, "%-12s %6lu  ", fi->fname, (unsigned long)fi->fsize);
-    if (!ok) {
+    if (fi->fsize == 0) {                   // a reply's placeholder a reset left (#526)
+        shell_printf(sh, "(empty: the next mail reply reuses it)");
+    } else if (!ok) {
         shell_printf(sh, "(not sendable: ");
         if (w->d.error_line)
             shell_printf(sh, "line %u: ", w->d.error_line);
@@ -854,8 +860,14 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         bool ok = j->src && outbox_source_open(j->src, &j->p->env);
         if (ok)
             body = outbox_source_body(j->src);
-        if (!ok || !smtp_send(j->m, &e, &body, now_ms())) {
-            j->why = !ok ? "the message can't be read from the card" : smtp_error(j->m);
+        // The "maybe sent" mark before anything goes out (#526): a reset while the server's
+        // answer is awaited (it can take minutes) leaves the warning on the draft. Settled
+        // with the outcome. Not sent without it.
+        bool marked = ok && outbox_mark_inflight(&j->p->env, j->p->draft_path);
+        if (!marked || !smtp_send(j->m, &e, &body, now_ms())) {
+            j->why = !ok       ? "the message can't be read from the card"
+                     : !marked ? "the draft can't be marked while it is sent"
+                               : smtp_error(j->m);
             report(sh, j);
             smtp_quit(j->m, now_ms());
         }
@@ -874,6 +886,20 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     return true;
+}
+
+// The account as saved now differs from the one the message was built with: server, login, From,
+// Sent policy or the sealed password.
+static bool account_changed(const pending_t *p) {
+    static mail_account_t now;              // the main loop's: off the shell's stack
+    bool changed = mail_store_load(p->a.name, &now) != NULL ||
+                   strcmp(now.host, p->a.host) || now.port != p->a.port ||
+                   strcmp(now.smtp, p->a.smtp) || now.smtp_port != p->a.smtp_port ||
+                   strcmp(now.user, p->a.user) || strcmp(now.from, p->a.from) ||
+                   now.sent_append != p->a.sent_append || now.sealed_len != p->a.sealed_len ||
+                   memcmp(now.sealed, p->a.sealed, now.sealed_len) != 0;
+    keyprov_wipe(&now, sizeof(now));
+    return changed;
 }
 
 static void on_answer(shell_t *sh, char *answer, void *arg) {
@@ -895,6 +921,15 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     }
     if (!mail_store_exists(pending->a.name)) {
         fail(sh, "mail send", pending->a.name, "not sent: the account was removed meanwhile");
+        drop_pending();
+        return;
+    }
+    // Removed and added again with other settings while the question was open (#527, F048):
+    // the message was built for the old From and would go out with the old password, server
+    // and Sent policy. Asked again instead.
+    if (account_changed(pending)) {
+        fail(sh, "mail send", pending->a.name,
+             "not sent: the account was changed meanwhile; send it again");
         drop_pending();
         return;
     }
@@ -964,6 +999,7 @@ typedef struct {
     mail_reply_mark_t mark;
     bool header_only, no_text;
     bool reserved;                          // j->path is our empty placeholder until committed
+    uint32_t gen;                           // sdcard_generation() when it was made (#526, F052)
     // The draft being written (the quote step's state).
     char name[MAIL_DRAFT_NAME_MAX + 1];
     char path[OUTBOX_PATH_MAX], markp[OUTBOX_PATH_MAX + 4];
@@ -1085,8 +1121,10 @@ static void reply_free(reply_job_t *j) {
         f_close(&j->view);
     if (j->st_open)
         stage_abort(&j->st);                // not committed: the draft never appears
-    if (j->reserved)
-        f_unlink(j->path);                  // the placeholder new_draft_name() made
+    // The placeholder new_draft_name() made, on the card it was made on: after a card swap the
+    // name is another card's file (F052).
+    if (j->reserved && sdcard_mounted() && sdcard_generation() == j->gen)
+        f_unlink(j->path);
     heap_release(HEAP_MAIL, j);
 }
 
@@ -1198,6 +1236,7 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
         return;
     }
     j->reserved = true;
+    j->gen = sdcard_generation();
     if (!draft_file(j->account, j->name, j->path, sizeof(j->path)) ||
         !mark_of(j->path, j->markp, sizeof(j->markp))) {
         fail(sh, "mail reply", NULL, "the path is too long");
@@ -1261,7 +1300,12 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
     if (!mail_reply_mark_of_path(MAIL_DIR, account, path, &j->mark))
         j->mark.uid = 0;                    // no mark: the reply is written all the same
     char out[MIME_VIEW_PATH_MAX];
-    mime_view_path(sh, out);
+    if (!mime_view_path(sh, out)) {
+        mail_lock_release();
+        heap_release(HEAP_MAIL, j);
+        fail(sh, "mail reply", NULL, MIME_VIEW_BUSY);
+        return;
+    }
     mime_view_render(sh, "mail reply", path, out,
                      MIME_VIEW_TEXT_ONLY | (j->header_only ? MIME_VIEW_HEADER_ONLY : 0),
                      reply_rendered, j);    // takes the lock; reply_rendered frees j

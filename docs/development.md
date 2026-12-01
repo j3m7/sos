@@ -22,6 +22,7 @@ git clone --depth 1 -b v5.9.4-stable https://github.com/wolfSSL/wolfssl.git
 git clone --depth 1 -b v1.6.0-stable https://github.com/wolfSSL/wolfssh.git
 git clone --depth 1 -b v3.6.2 https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico.git
 git clone --depth 1 -b v5.4.9 https://github.com/lua/lua.git
+git clone https://github.com/madler/zlib.git      # then check out the commit the submodule pins
 ```
 
 ```cmake
@@ -30,6 +31,7 @@ set(WOLFSSL_ROOT "<deps-dir>/wolfssl")
 set(WOLFSSH_ROOT "<deps-dir>/wolfssh")
 set(SDCARD_ROOT  "<deps-dir>/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico")
 set(LUA_ROOT     "<deps-dir>/lua")
+set(ZLIB_ROOT    "<deps-dir>/zlib")
 ```
 
 ```sh
@@ -37,9 +39,11 @@ set(LUA_ROOT     "<deps-dir>/lua")
 export PICO_SDK_PATH="<deps-dir>/pico-sdk"
 ```
 
-The submodules can then stay uninitialized. `git submodule status` shows the pinned commits;
-when they change, check out the same commits in your copies. `-DWOLFSSL_ROOT=...` on the
-command line or a git-ignored `CMakeUserPresets.json` work too.
+The submodules can then stay uninitialized. zlib isn't optional, though: with `lib/zlib` empty,
+`ZLIB_ROOT` must point at a checkout, or the build stops with an error (`cmake/zlib.cmake`). `git submodule status` shows the pinned commits; when they change, check out the
+same commits in your copies. `-DWOLFSSL_ROOT=...` on the command line or a git-ignored
+`CMakeUserPresets.json` work too. In a clone that keeps the submodules, `lib/zlib` must be
+initialized (`git submodule update --init lib/zlib`; `just new-worktree` does it).
 
 ## Before a pull request
 
@@ -293,7 +297,11 @@ the hash of the key the refused image is signed with.
 A test board is used by one person or session at a time, for a slot: from flashing a branch's
 image to putting current main's image back. `tools/board/lock.sh` keeps the slot, the queue of
 those waiting for it, and the history of past slots, so that nobody tracks them by hand. Every
-worktree of the clone sees the same ones (in `.git/board-slots/`).
+worktree of one clone sees the same ones: they live in the clone's git common directory
+(`.git/board-slots/`). Two separate clones that share a board would each keep their own slots,
+so set `SOS_BOARD_SLOTS` to one directory in both (`export SOS_BOARD_SLOTS=~/board-slots`) and
+every `tools/board/lock.sh` call, and the scripts that check the slot, use that directory
+instead.
 
 ```sh
 tools/board/lock.sh status          # the holder, the queue, the last releases
@@ -661,6 +669,17 @@ the script, or, for a finding that is wrong in that place, add a
 skips this with a note. `just lint` (or `tools/lint-shell.sh`) checks every script in the working
 tree; `.shellcheckrc` holds the settings.
 
+**Private keys.** The repository is public, so a key committed once is published for good. The
+hook refuses, on every commit, a staged file holding a private key (a PEM `-----BEGIN ...
+PRIVATE KEY-----` line, OpenSSH's included, or a PuTTY key) and any file under `keys/` other than
+the published dev keys and their README. It names the file; unstage it with
+`git rm --cached <file>` and keep the key outside the repository. The only keys allowed are the
+ones published on purpose, listed in `tools/lint-keys.sh` (`keys/dev-INSECURE-*.pem` and the
+fuzz targets' `tests/fuzz/keys/user-INSECURE-*`). `.gitignore` ignores `*.pem`, `*.key`, `*.p12`
+and `*.pfx` (except those keys and the test certificates in `tests/data/certs/`), so `git add .`
+doesn't stage one. `just lint`, and so CI, runs the same check over the working tree
+(`tools/lint-keys.sh`), for a clone without the hook or a `--no-verify` commit.
+
 `just lint` also runs `tools/lint-tests.sh`, which fails when a host test is defined but never
 run: a `TEST(name)` in `tests/*.c` with no `RUN(name)` in the same file (#340). GCC only warns
 about such a test, and its suite passes without it. The `tests_are_run` ctest runs the same
@@ -675,6 +694,13 @@ goes in `tools/lint-messages.allow` as `<file> | <start of the message> | <why>`
 stage's usage, refused while the line is parsed and before the pipeline opens. Review checks the
 reason of every new entry. An entry that no longer matches anything fails the check too. The
 `lint_messages` ctest runs it.
+
+And `tools/lint-printf.py`: `shell_printf()` and `shell_eprintf()` format into 256 bytes, so a
+longer message is cut (it still ends in a newline, and the first cut from each format is logged
+at debug level: `log history debug`, then `dmesg`). It flags a format over 200 bytes in either
+call (adjacent literals joined, string macros expanded, each branch of a `?:` on its own); split
+such a message into one call per line (#650). The `lint_printf` ctest runs it on planted formats
+and on `src/`.
 
 ## Time zone bundle
 
@@ -701,10 +727,16 @@ board's config fields (39 and 63 characters).
 
 `just tidy` (`tools/tidy.sh`) runs clang-tidy, with the clang static analyzer, on SOS's own C
 sources: `src/` and `tools/host/`, not Lua, wolfSSL, wolfSSH, the SD card driver or the copied
-pico-sshd. It reads the host tests' compile database (`build-tests/`) for the sources the tests
-build and the firmware's (`build/`, debug preset) for the rest, configuring either if needed. It
-takes about a minute and exits 1 if anything is reported; `just tidy src/files/path.c` checks
-named files only.
+pico-sshd. It reads three compile databases: the host tests' (`build-tests/`) for the sources the
+tests build, the firmware's (`build/`, debug preset) for every firmware source, those the tests
+also build included (their firmware-only `#if` branches and 32-bit integers are analysed too),
+and `build-tidy/` (the debug preset with `SOS_BURN_IMAGE`, `SOS_TEST_COMMANDS` and
+`SOS_TLS_PROFILE` on) for the sources only those options build. It configures any of them that
+is missing. A full run takes about five minutes; `just tidy src/files/path.c` checks named
+files only. It exits 1 if anything is reported, and 2 if clang-tidy couldn't do its job (not
+installed, a crash, no ARM toolchain), showing its errors: it never says "no findings" then.
+`tools/tidy-changed.sh <base>` checks the C files a branch changes, and everything when a header,
+the tidy setup, a CMake file, `CMakePresets.json` or anything under `lib/` changes.
 
 `.clang-tidy` says which checks are on and, for each one turned off, why. For a finding that is
 wrong in one place, prefer a change the analyzer can follow (an explicit terminator, a zeroed

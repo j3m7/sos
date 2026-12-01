@@ -150,12 +150,30 @@ if (NOT EXISTS "${LUA_ROOT}/lua.h")
 endif()
 # The core and the safe libraries only: no io, os, package (loadlib) or debug, and no linit.c
 # (src/lua/lua_core1.c opens the libraries itself).
+# lstrlib.c is compiled from src/lua/lstrlib_sos.c: Lua's, with a stop check in the pattern
+# matcher (#483; the difference is src/lua/patches/lstrlib-tick.patch). The copy was made from
+# the upstream file with this SHA-256; a Lua update that changes it must make the copy again.
+set(SOS_LSTRLIB_UPSTREAM_SHA256 d386f8bbb75d5ef7b04c8ca9e747ff256525a9546bb6ff01c788b912b6995aa6)
+function(sos_check_lstrlib root)
+    file(SHA256 ${root}/lstrlib.c have)
+    if (NOT have STREQUAL SOS_LSTRLIB_UPSTREAM_SHA256)
+        message(FATAL_ERROR "${root}/lstrlib.c is not the one src/lua/lstrlib_sos.c was made "
+            "from (#483). Make the copy again: cp ${root}/lstrlib.c src/lua/lstrlib_sos.c, apply "
+            "src/lua/patches/lstrlib-tick.patch by hand (patch -p0 or an editor), regenerate the "
+            "patch with diff -u, and record the new SHA-256 (sha256sum ${root}/lstrlib.c) in "
+            "SOS_LSTRLIB_UPSTREAM_SHA256 in CMakeLists.txt and tests/CMakeLists.txt.")
+    endif()
+endfunction()
 set(LUA_SOURCES)
 foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
           lstate lstring ltable ltm lundump lvm lzio
-          lauxlib lbaselib lcorolib lmathlib lstrlib ltablib lutf8lib loadlib)
+          lauxlib lbaselib lcorolib lmathlib ltablib lutf8lib loadlib)
     list(APPEND LUA_SOURCES ${LUA_ROOT}/${f}.c)
 endforeach()
+if (EXISTS ${LUA_ROOT}/lstrlib.c)
+    sos_check_lstrlib(${LUA_ROOT})
+endif()
+list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # Lua formats numbers with snprintf("%.14g"); the SDK's lightweight printf (which SOS's own code
 # uses) prints doubles with ~10 digits and trailing zeros, so Lua uses the C library's.
 set_source_files_properties(${LUA_SOURCES} PROPERTIES
@@ -257,7 +275,7 @@ if (SOS_FEATURE_NET)
     file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_config.h sos_cyw43_config)
     sos_count_guard(WIFI_FN "${sos_count_names}" "${sos_cyw43_ll}${sos_cyw43_lwip}"
         "${PICO_CYW43_DRIVER_PATH}/src/cyw43_ll.c or cyw43_lwip.c")
-    foreach(hook CYW43_FAIL_FAST_CHECK CYW43_WARN)
+    foreach(hook CYW43_FAIL_FAST_CHECK CYW43_WARN CYW43_PRINTF)
         if (NOT sos_cyw43_config MATCHES "#ifndef ${hook}\n")
             message(FATAL_ERROR "the CYW43 driver no longer leaves ${hook} to its port "
                 "(cyw43_config.h): config/cyw43_sos.h's hook wouldn't be used")
@@ -287,6 +305,7 @@ set(SOS_SOURCES
     src/core/pwverify.c
     src/core/random.c
     src/core/wdog.c
+    src/core/load.c
     src/core/fault.c
     src/core/stackmon.c
     src/core/stackguard.c
@@ -356,6 +375,7 @@ set(SOS_SOURCES
     src/files/cardkey.c
     src/time/rtc.c
     src/time/timeconv.c
+    src/time/timetrust.c
     src/time/utc_libc.c
     src/time/timesync.c
     src/time/time_cmd.c
@@ -372,6 +392,8 @@ set(SOS_SOURCES_NET
     src/net/wifi_pick.c
     src/net/wifi_names.c
     src/net/ping.c
+    src/net/resolve.c
+    src/net/dns_stats.c
     src/net/ping_msg.c
 )
 set(SOS_SOURCES_TLS
@@ -529,7 +551,8 @@ target_sources(sos PRIVATE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC})
 
 # Warnings for our own code only (third-party sources are compiled into this target too).
 # -Wstack-usage: any one function's frame over 1.5K, or unbounded (alloca), against an 8K core 0
-# stack shared with interrupt handlers and a 4K core 1 stack. The largest today are ~1K: two
+# stack shared with interrupt handlers (core 1 gets LUA_CORE1_STACK bytes from the heap, in
+# src/lua/lua_core1.h). The largest today are ~1K: two
 # 512-byte path copies (path_is_protected), a FatFs FIL with its sector buffer (sd test).
 include(cmake/warnings.cmake)
 set(SOS_FIRMWARE_WARNINGS ${SOS_WARNINGS} -Wstack-usage=1536)
@@ -610,6 +633,10 @@ if (SOS_FEATURE_NET)
         # counted for the `wifi` health check and its warnings logged, never printed
         # (config/cyw43_sos.h).
         CYW43_CONFIG_FILE="cyw43_sos.h"
+        # pico_cyw43_arch's own debug output goes straight to printf in debug builds: off, so
+        # nothing of the radio's reaches a locked console's port (#543; its messages are about
+        # connect failures, which wifi.c logs itself).
+        PICO_CYW43_ARCH_DEBUG_ENABLED=0
     )
 endif()
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
@@ -734,6 +761,32 @@ if (SOS_FORCE_CONSOLE_ONLY)
     message(STATUS "SOS: this image treats every board as console-only (SOS_FORCE_CONSOLE_ONLY)")
 endif()
 
+# Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
+# as if its init had failed, so the board run can see SOS boot on without the network.
+option(SOS_TEST_CYW43_INIT_FAIL "TEST ONLY: the Wi-Fi chip's driver doesn't start" OFF)
+if (SOS_TEST_CYW43_INIT_FAIL)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_TEST_CYW43_INIT_FAIL needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+        message(FATAL_ERROR "SOS_TEST_CYW43_INIT_FAIL is refused in ${CMAKE_BUILD_TYPE} builds")
+    endif()
+    target_compile_definitions(sos PRIVATE SOS_TEST_CYW43_INIT_FAIL=1)
+    message(WARNING "SOS: TEST BUILD: the Wi-Fi chip's driver isn't started (SOS_TEST_CYW43_INIT_FAIL)")
+endif()
+# Test builds only (#535): -DSOS_TEST_WIFI_STA_FAIL=ON skips the first station-mode bring-up,
+# as a radio that failed to start would, so the board run can see wifi.c notice and recover.
+option(SOS_TEST_WIFI_STA_FAIL "TEST ONLY: the first Wi-Fi bring-up fails" OFF)
+if (SOS_TEST_WIFI_STA_FAIL)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_TEST_WIFI_STA_FAIL needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+        message(FATAL_ERROR "SOS_TEST_WIFI_STA_FAIL is refused in ${CMAKE_BUILD_TYPE} builds")
+    endif()
+    target_compile_definitions(sos PRIVATE SOS_TEST_WIFI_STA_FAIL=1)
+    message(WARNING "SOS: TEST BUILD: the first Wi-Fi bring-up is skipped (SOS_TEST_WIFI_STA_FAIL)")
+endif()
 # Test builds only (#372): -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON makes the image read and write
 # configuration schema 13 / min_schema 13 (core/config.h), so that every normal image keeps its
 # records as a newer firmware's: the downgrade-guard state, for board runs, without flashing an

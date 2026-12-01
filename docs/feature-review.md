@@ -121,7 +121,7 @@ All in **[console]**; each also works over SSH, except `pin` (rows 11-14: consol
 | 4 | `temp` | chip temperature, lowest and highest since boot, then either `Calibrated ...` or `Uncalibrated:` |
 | 5 | `power` | supply voltage, and USB power present |
 | 6 | `mem` | heap and stack use, by feature; core 0 stack high-water mark |
-| 7 | `net` | Wi-Fi link state, address, ARP counters |
+| 7 | `net` | Wi-Fi link state, address, the resolvers (`dns:`, with their source) and DNS lookups (hits, misses, refused), ARP counters |
 | 8 | `health` | one line per check (resets, clocks, flash, trng, crypto, crypto-ssh, glitch, stack, heap, chip-temp, supply, rtc-drift ...), each PASS, WARN, FAIL or SKIP with a reason, and the boot checks' time |
 | 9 | `health run heap` | that check run now, with its result |
 | 10 | `health full` | every check run now; a healthy board shows no FAIL |
@@ -254,6 +254,13 @@ Keep one SSH session open beside the console.
 4. `ping one.one.one.one 2`
    You should see: the name resolved (`one.one.one.one (1.1.1.1)` or `1.0.0.1`), two replies.
    Not every host answers pings: `ping letsencrypt.org` resolves but times out.
+4a. `net`
+   You should see: `dns:   <address> (dhcp)` and, under it, the lookup counts. **[console]**
+   `net dns 9.9.9.9`, then `net` within a second or two: `9.9.9.9 (static)`, and `ping
+   dns9.quad9.net 2` resolves. `net dns auto`, then `wifi connect`: `(dhcp)` again.
+   A static address (only one nobody answers at: `ping <address>` gets no reply) takes effect
+   at the next `wifi connect`: `net ip <address>/24 <gateway>`, `wifi connect`, then `net`:
+   `ip:    <address> (static)`. `net ip auto`, `wifi connect`: the DHCP address again.
 5. `wifi add`, then at the network name question press Tab twice, then Ctrl-C.
    You should see: the networks around, strongest first, with their signal; Ctrl-C cancels
    without saving anything.
@@ -517,6 +524,22 @@ Keep one SSH session open beside the console.
    You should see: each setting shown, unchanged (`time cal` is off on dev-1). Don't change
    it: the drift readings on #275 (the RTC runs about 100 ppm fast) are for you to decide a
    calibration from, and a change starts the measurement over.
+
+12. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
+   You should see: `(from rtc, not verified since boot)`; after an NTS sync, `(from nts,
+   authenticated)`. `uptime history` lists `nts verified (floor)` lines for NTS syncs.
+13. **[console]** `time set 25x`, `time set 2101-01-01`, then `time set` over SSH.
+   You should see: the first two refused (`not set: give the time as ...`, `not set: the time
+   must be from this firmware's build to 2099-12-31`), the third refused as console only. Don't
+   set a real time here: `time set` makes the clock unverified until the next sync, and a
+   value before the last verified time gives a warning. (With a time set, `time sync` puts it
+   right.)
+14. Boot check and relaxed retry: there is nothing to do on a healthy board (its RTC is
+   right). After a boot whose RTC is before the last verified time, or long after it, the log
+   has `time: the RTC's ... checking it with NTS` and `nts: getting the time from ... (checking
+   the RTC)`; if the certificate dates are refused by such a clock, `nts: certificate dates
+   refused with the clock unverified (...); retrying with dates unchecked`. Test builds can
+   force it with `time rtc-set` (docs/time.md).
 
 ## 14. TLS, HTTPS and mail accounts
 

@@ -26,6 +26,7 @@
 #include "time/timesync.h"
 #include "tls/certadd.h"
 #include "tls/certbundle.h"
+#include "tls/certcheck.h"
 #include "tls/tls.h"
 #include "tls/trust.h"
 #include "tls/tls_roots.h"
@@ -176,7 +177,7 @@ static uint8_t *parse(const uint8_t *file, size_t len, certbundle_cert_t *certs,
     return der;
 }
 
-unsigned certstore_load(struct WOLFSSL_CTX *ctx) {
+unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
     uint8_t *file;
     size_t len;
     const char *why = NULL;
@@ -194,7 +195,7 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx) {
     for (size_t i = 0; der && i < count; i++) {
         // Skipped, the rest still load: one that isn't a CA (in a file approved before #489),
         // or one that has expired since it was approved (#487).
-        int r = tls_load_root(ctx, der + certs[i].off, certs[i].len);
+        int r = tls_load_root_ex(ctx, der + certs[i].off, certs[i].len, dates_ok);
         if (r == WOLFSSL_SUCCESS) {
             loaded++;
         } else if (!sk.count++) {
@@ -214,36 +215,6 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx) {
 static void print_hex(shell_t *sh, const uint8_t *b, size_t n) {
     for (size_t i = 0; i < n; i++)
         shell_printf(sh, "%s%02X", i ? ":" : "", b[i]);
-}
-
-// The certificate's notAfter as Unix time (UTCTime or GeneralizedTime); false if unparsable.
-static bool cert_expiry(const uint8_t *d, int n, int64_t *t) {
-    if (n > 2 && (d[0] == 0x17 || d[0] == 0x18) && d[1] == n - 2) {
-        d += 2;                                 // skip the ASN.1 tag and length
-        n -= 2;
-    }
-    int digits = n == 13 ? 12 : n == 15 ? 14 : 0;
-    if (!digits || d[n - 1] != 'Z')
-        return false;
-    int v[7] = {0};
-    for (int i = 0; i < digits; i++) {
-        if (d[i] < '0' || d[i] > '9')
-            return false;
-    }
-    int k = 0;
-    if (digits == 12) {
-        int yy = (d[0] - '0') * 10 + (d[1] - '0');
-        v[0] = yy < 50 ? 2000 + yy : 1900 + yy;  // RFC 5280 UTCTime window
-        k = 2;
-    } else {
-        v[0] = (d[0] - '0') * 1000 + (d[1] - '0') * 100 + (d[2] - '0') * 10 + (d[3] - '0');
-        k = 4;
-    }
-    for (int i = 1; i < 6; i++, k += 2)
-        v[i] = (d[k] - '0') * 10 + (d[k + 1] - '0');
-    timeconv_cal_t cal = {.year = v[0], .month = v[1], .day = v[2], .hour = v[3], .min = v[4],
-                          .sec = v[5]};
-    return timeconv_from_cal(&cal, t);
 }
 
 // Print one certificate; returns false if wolfSSL can't parse it.
@@ -274,7 +245,7 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
         shell_printf(sh, ": %s%s", dc->keyOID == RSAk ? "RSA" : dc->keyOID == ECDSAk ? "ECDSA"
                      : "other key type", dc->isCA ? ", CA" : ", NOT A CA");
         int64_t t;
-        if (cert_expiry(dc->afterDate, dc->afterDateLen, &t)) {
+        if (certcheck_date(dc->afterDate, dc->afterDateLen, &t)) {
             char buf[24];
             timeconv_format(t, buf, sizeof(buf));
             buf[10] = '\0';                     // date only

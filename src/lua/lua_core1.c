@@ -130,6 +130,14 @@ static int interrupt(lua_State *L) {
     return luaL_error(L, "interrupted");
 }
 
+// The pattern matcher's own check (lstrlib_sos.c, #483): a match that backtracks runs in C,
+// where the hook never fires; this lets Ctrl-C and `lua stop` end it as they end a loop.
+void sos_lua_match_tick(lua_State *L) {
+    lua_beat.beats++;
+    if (lua_job.cancel)
+        interrupt(L);
+}
+
 static void hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
     lua_beat.beats++;                       // the `core1` health check's heartbeat
@@ -300,12 +308,16 @@ static int l_uptime(lua_State *L) {
 static int l_sleep(lua_State *L) {
     lua_Integer ms = luaL_checkinteger(L, 1);
     absolute_time_t until = make_timeout_time_ms((uint32_t)(ms > 0 ? ms : 0));
+    lua_beat.waiting = LUA_WAIT_SLEEP;          // not busy: the load accounting (core/load.h)
     while (!time_reached(until)) {
-        if (lua_job.cancel)
+        if (lua_job.cancel) {
+            lua_beat.waiting = LUA_WAIT_NONE;
             return interrupt(L);
+        }
         lua_beat.beats++;
         sleep_ms(5);
     }
+    lua_beat.waiting = LUA_WAIT_NONE;
     return 0;
 }
 
@@ -700,12 +712,14 @@ static void push_stats(lua_State *L, const lua_http_stats_t *s) {
 }
 
 // The request described by the options table at index t.
-// sos.http.download's file: one piece of the body, already in lua_req.data (lua_req.len bytes),
-// written to it (the first piece creates or truncates it). False if the write failed.
+// sos.http.download's file (its .part): one piece of the body, already in lua_req.data
+// (lua_req.len bytes), written to it. The first piece creates it, and only a new file: a
+// <file>.part already there is someone's and is refused, not truncated (#556). False if the
+// write failed.
 static bool file_piece(const char *file, bool first) {
     memcpy(lua_req.path, file, strlen(file) + 1);
     lua_req.type = LR_WRITE;
-    lua_req.offset = first ? LR_WRITE_FIRST : LR_WRITE_MORE;
+    lua_req.offset = first ? LR_WRITE_NEW : LR_WRITE_MORE;
     request();
     return lua_req.result >= 0;
 }
@@ -787,7 +801,8 @@ static int http_request(lua_State *L, int t, const char *file) {
     push_headers(L);
     lua_setfield(L, -2, "headers");
 
-    bool to_file = file && status >= 200 && status < 300;
+    // As fetch (http_status_complete(), #514): only a whole representation goes to the file.
+    bool to_file = file && (status == 200 || status == 203);
     lua_Integer limit = max_body >= 0 ? max_body : to_file ? 0x7fffffff : HTTP_LUA_BODY_MAX;
     luaL_Buffer b;
     luaL_buffinit(L, &b);
@@ -996,8 +1011,10 @@ static int run_timers(lua_State *L) {
             lua_pop(L, 1);
             return LUA_OK;                              // none left: the script ends normally
         }
+        lua_beat.waiting = LUA_WAIT_SLEEP;              // a timer's wait isn't busy (core/load.h)
         for (;;) {                                      // wait for it
             if (lua_job.cancel) {
+                lua_beat.waiting = LUA_WAIT_NONE;
                 lua_pop(L, 1);
                 lua_pushliteral(L, "interrupted");
                 return LUA_ERRRUN;
@@ -1008,6 +1025,7 @@ static int run_timers(lua_State *L) {
             lua_beat.beats++;
             sleep_us(left < 5000 ? (uint64_t)left : 5000);
         }
+        lua_beat.waiting = LUA_WAIT_NONE;
         lua_rawgeti(L, -1, id);
         lua_getfield(L, -1, "every");
         lua_Integer every = lua_tointeger(L, -1);
@@ -1699,6 +1717,7 @@ static int load_script(lua_State *L) {
 #define STACK_PATTERN 0x5a5aa5a5u
 
 static uint32_t *stack;                 // LUA_CORE1_STACK bytes from the heap; grows down to here
+static size_t last_peak;                // the last script's, kept while the stack is given back
 
 // Fill the unused part of the stack with a pattern, so lua_core1_stack_peak() can see how deep
 // the script goes. Leaves a margin below the current frame for this function and interrupts.
@@ -1711,7 +1730,7 @@ static void __attribute__((noinline)) stack_paint(void) {
 
 size_t lua_core1_stack_peak(void) {
     if (!stack)
-        return 0;
+        return last_peak;
     const uint32_t *p = stack, *top = stack + LUA_CORE1_STACK / 4;
     while (p < top && *p == STACK_PATTERN)
         p++;
@@ -1929,4 +1948,20 @@ bool lua_core1_start(void) {
         return false;
     multicore_launch_core1_with_stack(core1_main, stack, LUA_CORE1_STACK);
     return true;
+}
+
+bool lua_core1_up(void) {
+    return stack != NULL;
+}
+
+void lua_core1_stop(void) {
+    if (!stack)
+        return;
+    __dmb();
+    if (lua_job.state != LJ_IDLE)       // the caller's condition, checked again right here
+        return;
+    multicore_reset_core1();            // core 1 held in reset; nothing runs on the stack now
+    last_peak = lua_core1_stack_peak();
+    heap_release(HEAP_LUA, stack);
+    stack = NULL;
 }

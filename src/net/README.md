@@ -279,7 +279,8 @@ reply, and the statistics and their text (pure C, host tested).
 - **Several at once:** every run gets its own ICMP identifier (a counter, seeded at random once
   per boot), so runs in different shells don't take each other's replies. lwIP has 4 raw PCBs,
   one per shell (the console and 3 SSH sessions); a fifth run is refused.
-- **Names:** `dns_gethostbyname()`, as `tls/` does. The DNS callback gets the run's id, not a
+- **Names:** `net_resolve()` (`resolve.c`, lwIP's resolver, counted for `net`: #616), as `tls/`
+  does. The DNS callback gets the run's id, not a
   pointer, and looks the run up: a run can be cancelled and freed before DNS answers. The raw
   PCB's callback can take a pointer, because the PCB is removed (under the lwIP lock) before the
   run is freed.

@@ -6,7 +6,9 @@ SYNOPSIS
     uptime history
 
 DESCRIPTION
-    The time since the board started, and why it last reset:
+    The time since the board started, and why it last reset, then a 'load:'
+    line with the two cores' busy fractions over the last 1, 5 and 15
+    minutes (see 'load'):
 
         (last reset: power-on)          power applied
         (last reset: reboot)            asked for: 'reboot', picotool, flashing
@@ -24,8 +26,11 @@ DESCRIPTION
     'uptime history' lists the boots kept in flash, newest first: when (if
     the clock was set), why, and how long the board had been up before it ('?'
     after a power-on, a brownout or the reset pin, which leave nothing to read
-    it from), with the times a sync set the RTC between them. Up to 240
-    records; when full, the newest 16 boots are kept. The 'resets' health
+    it from), with the times a sync set the RTC between them. A line
+    'nts verified (floor)' is a time an NTS sync checked, the floor a sync
+    with unchecked certificate dates may not go back past; 'rtc set by
+    hand' is a 'time set'. Up to 240 records; when full, the newest 16 boots
+    are kept. The 'resets' health
     check warns when three resets in a row, none asked for, each ended a run
     of under 3 minutes.
 

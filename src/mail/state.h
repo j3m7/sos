@@ -79,6 +79,17 @@ typedef struct {
 // wrong (st->n is then 0).
 const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st);
 
+// The same in pieces, for a file read a record at a time (a state with more records than the
+// account now keeps, #527): the header (MAIL_STATE_HEADER bytes) into st's header fields (st->n
+// 0) and the record count; then each record (MAIL_STATE_RECORD bytes), checked against the UID
+// before it (`last`, 0 for the first) and st->uidnext. NULL, or what's wrong.
+const char *mail_fstate_header(const uint8_t *buf, mail_fstate_t *st, uint32_t *count);
+const char *mail_fstate_record(const uint8_t *p, const mail_fstate_t *st, uint32_t last,
+                               mail_rec_t *r);
+
+// A record with a local change not yet sent: a flag change, a delete or a move.
+bool mail_rec_pending(const mail_rec_t *r);
+
 // The file's bytes for st into out (cap bytes, at least MAIL_STATE_HEADER + 16 × st->n). Its
 // length, or 0 if it doesn't fit or st isn't valid (unsorted, a zero UID, no UIDVALIDITY).
 size_t mail_fstate_write(const mail_fstate_t *st, uint8_t *out, size_t cap);

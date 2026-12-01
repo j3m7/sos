@@ -160,6 +160,18 @@ TEST(the_secret_is_a_sealed_password) {
     CHECK(variant("secret=", longer) != NULL);
 }
 
+// #527 (F045): mail add takes only a From that mail send can send from: a bare login (the default
+// when nothing is typed) or anything without a domain is refused before it's saved.
+TEST(a_from_without_a_domain_is_refused) {
+    CHECK(mail_account_from_ok("me@example.com"));
+    CHECK(mail_account_from_ok("first.last+tag@mail.example.org"));
+    CHECK(!mail_account_from_ok("jdoe"));
+    CHECK(!mail_account_from_ok("jdoe@"));
+    CHECK(!mail_account_from_ok("@example.com"));
+    CHECK(!mail_account_from_ok("a b@example.com"));
+    CHECK(!mail_account_from_ok(""));
+}
+
 TEST(names) {
     CHECK(mail_name_ok("work"));
     CHECK(mail_name_ok("a-1"));
@@ -192,6 +204,7 @@ int main(void) {
     RUN(the_layout_is_fixed);
     RUN(the_secret_is_a_sealed_password);
     RUN(names);
+    RUN(a_from_without_a_domain_is_refused);
     RUN(format_needs_valid_fields_and_a_secret);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

@@ -207,7 +207,7 @@ bool pager_init(pager_t *p, const char *name, pager_source_t src, size_t window)
         window = PAGER_WINDOW;
     p->growing = src.growing;
     p->win_cap = src.size < window && !src.growing ? src.size : window;
-    p->win = heap_alloc(HEAP_EDIT, p->win_cap ? p->win_cap : 1);
+    p->win = heap_alloc_reserved(HEAP_EDIT, p->win_cap ? p->win_cap : 1);   // #541
     if (!p->win)
         return false;
     snprintf(p->msg, sizeof(p->msg), "q quits, h lists the keys");

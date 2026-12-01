@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "time/nts.h"
+#include "core/board.h"
+#include "net/resolve.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +45,7 @@ static struct {
     uint8_t *response;              // NTS_KE_RESPONSE_MAX bytes while running
     size_t response_len;
     tls_stats_t stats;              // copied from the TLS connection when it ends
+    bool relax_dates;               // certificate dates unchecked on request (nts_sync_start())
     char error[160];
 } ke;
 
@@ -51,8 +54,9 @@ static struct {
 static nts_ke_result_t result;
 static uint8_t key_c2s[NTS_KEY_LEN], key_s2c[NTS_KEY_LEN];
 static bool have_keys;
-// The keys came from an exchange that skipped certificate dates (the clock wasn't set): good
-// for the one sync that sets the clock, then dropped, so the next sync checks them (#487).
+// The keys came from an exchange that skipped certificate dates (the clock wasn't set, or the
+// retry with dates relaxed, #488): good for the one sync that sets the clock, then dropped, so
+// the next sync checks them (#487).
 static bool keys_dates_unchecked;
 
 // --- query state ---------------------------------------------------------------------------------
@@ -78,6 +82,7 @@ static struct {
 
     // Written in lwIP context, read in the main loop.
     volatile bool dns_done, dns_ok;
+    bool dns_refused;               // lwIP took no lookup (net_resolve_refused())
     ip_addr_t addr;
     volatile bool got;
     volatile uint64_t rx_boot_us;   // boot timer when the reply arrived
@@ -179,13 +184,13 @@ static void succeed(void) {
             (unsigned long)(ke.stats.handshake_us / 1000),
             (unsigned long)(ke.stats.longest_step_us / 1000), (unsigned)ke.stats.heap_peak);
     if (ke.stats.dates_unchecked)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                "nts: certificate dates not checked (clock not set)");
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "nts: certificate dates not checked (%s)",
+                ke.relax_dates ? "retry with the clock unverified" : "clock not set");
 }
 
 static bool sync_active(void);
 
-static bool ke_begin(const char *host) {
+static bool ke_begin(const char *host, bool relax_dates) {
     if (ke.state == KE_RUNNING || q.state == Q_RESOLVING || q.state == Q_WAITING)
         return false;
     memset(&ke, 0, sizeof(ke));
@@ -193,19 +198,22 @@ static bool ke_begin(const char *host) {
     snprintf(ke.host, sizeof(ke.host), "%s", host ? host : NTS_DEFAULT_SERVER);
     ke.started_us = time_us_64();
     ke.state = KE_RUNNING;
+    ke.relax_dates = relax_dates;
     ke.request_len = nts_ke_build_request(ke.request, sizeof(ke.request));
     ke.response = heap_alloc(HEAP_TIME, NTS_KE_RESPONSE_MAX);
-    ke.tls = tls_open(ke.host, NTS_KE_PORT, NTS_KE_ALPN, KE_TIMEOUT_MS, TLS_SYSTEM);
+    tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates};
+    ke.tls = tls_open_ex(ke.host, NTS_KE_PORT, &o, KE_TIMEOUT_MS, TLS_SYSTEM);
     if (!ke.response || !ke.tls) {
         fail("out of memory");
         return true;
     }
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "nts: key exchange with %s:%u", ke.host, NTS_KE_PORT);
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "nts: key exchange with %s:%u%s", ke.host, NTS_KE_PORT,
+            relax_dates ? ", certificate dates unchecked" : "");
     return true;
 }
 
 bool nts_ke_start(const char *host) {
-    return !sync_active() && ke_begin(host);
+    return !sync_active() && ke_begin(host, false);
 }
 
 static void ke_poll(void) {
@@ -301,7 +309,10 @@ static void q_udp_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_
                        u16_t port) {
     (void)arg;
     (void)pcb;
-    if (!q.got && q.state == Q_WAITING && port == q.port && ip_addr_cmp(addr, &q.addr) &&
+    // The newest datagram replaces one not yet checked: a stream of forgeries from the server's
+    // address could otherwise hold the slot while the real reply was dropped (#513, audit
+    // F135). q_check_reply() copies it out under the lock before it parses.
+    if (q.state == Q_WAITING && port == q.port && ip_addr_cmp(addr, &q.addr) &&
         p->tot_len <= NTS_NTP_PACKET_MAX) {
         q.rx_len = pbuf_copy_partial(p, q_rx, p->tot_len, 0);
         q.rx_boot_us = time_us_64();
@@ -331,6 +342,8 @@ static void q_finish(bool ok, const char *why) {
 }
 
 static const char *q_begin(void) {
+    if (!board_radio_ok())
+        return "no network: the Wi-Fi chip didn't start";      // no lwIP (#546)
     if (ke.state == KE_RUNNING || q.state == Q_RESOLVING || q.state == Q_WAITING)
         return "busy";
     if (!have_keys)
@@ -351,11 +364,11 @@ static const char *q_begin(void) {
     static uint32_t next_id = 1;
     cyw43_arch_lwip_begin();
     q.id = next_id++;
-    err_t err = dns_gethostbyname(q.server, &q.addr, q_dns_found, (void *)(uintptr_t)q.id);
+    err_t err = net_resolve(q.server, &q.addr, q_dns_found, (void *)(uintptr_t)q.id);
     if (err == ERR_OK)
         q.dns_ok = q.dns_done = true;
     else if (err != ERR_INPROGRESS)
-        q.dns_done = true;
+        q.dns_done = q.dns_refused = true;
     cyw43_arch_lwip_end();
     return NULL;
 }
@@ -365,20 +378,26 @@ const char *nts_query_start(void) {
 }
 
 static void q_send(void) {
-    // Use the newest cookie and ask for enough new ones to have NTS_NTP_MAX_COOKIES again.
-    unsigned i = --result.cookie_count;
-    unsigned placeholders = NTS_NTP_MAX_COOKIES - 1 - result.cookie_count;
+    // Use the newest cookie and ask for enough new ones to have NTS_NTP_MAX_COOKIES again, as
+    // many as fit in the packet: large cookies with several lost replies overflowed it, and the
+    // cookie was spent on a request never sent (#513, audit F144).
+    unsigned i = result.cookie_count - 1;
+    unsigned placeholders = NTS_NTP_MAX_COOKIES - 1 - i;
+    unsigned fit = nts_ntp_max_placeholders(result.cookie_len[i], NTS_NTP_PACKET_MAX);
+    if (placeholders > fit)
+        placeholders = fit;
     uint8_t nonce[NTS_NTP_NONCE_LEN];
     random_bytes(q.uid, sizeof(q.uid));
     random_bytes(nonce, sizeof(nonce));
     random_bytes(q.xmt, sizeof(q.xmt));         // the real send time stays here (RFC 9109)
     size_t len = nts_ntp_build_request(q_tx, NTS_NTP_PACKET_MAX, q.xmt, q.uid, result.cookies[i],
                                        result.cookie_len[i], placeholders, nonce, &aead_c2s);
-    memset(result.cookies[i], 0, sizeof(result.cookies[i]));   // a cookie is used only once
     if (!len) {
-        q_finish(false, "building the request failed");
+        q_finish(false, "building the request failed");     // the cookie is still unused
         return;
     }
+    result.cookie_count = i;                    // a cookie is used only once
+    memset(result.cookies[i], 0, sizeof(result.cookies[i]));
 
     cyw43_arch_lwip_begin();
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)len, PBUF_RAM);
@@ -399,16 +418,25 @@ static void q_send(void) {
 }
 
 static void q_check_reply(void) {
-    // T4: the clock now, minus the time since the reply arrived.
-    int64_t t4 = clock_now_us() - (int64_t)(time_us_64() - q.rx_boot_us);
-    nts_ntp_reply_t *r = heap_alloc(HEAP_TIME, sizeof(*r));
+    // The parsed reply and a copy of the datagram, in one block (freed together).
+    nts_ntp_reply_t *r = heap_alloc(HEAP_TIME, sizeof(*r) + NTS_NTP_PACKET_MAX);
     if (!r) {
         q_finish(false, "out of memory");
         return;
     }
+    uint8_t *rx = (uint8_t *)(r + 1);
+    // Copied under the lock: lwIP context may put a newer datagram in q_rx meanwhile.
+    cyw43_arch_lwip_begin();
+    size_t rx_len = q.rx_len;
+    uint64_t rx_boot_us = q.rx_boot_us;
+    memcpy(rx, q_rx, rx_len);
+    q.got = false;
+    cyw43_arch_lwip_end();
+    // T4: the clock now, minus the time since the reply arrived.
+    int64_t t4 = clock_now_us() - (int64_t)(time_us_64() - rx_boot_us);
     const char *why = NULL;
     // The request has been sent: its buffer is free to decrypt the reply into.
-    nts_ntp_status_t st = nts_ntp_parse_reply(q_rx, q.rx_len, q.xmt, q.uid, &aead_s2c, q_tx,
+    nts_ntp_status_t st = nts_ntp_parse_reply(rx, rx_len, q.xmt, q.uid, &aead_s2c, q_tx,
                                               NTS_NTP_PACKET_MAX, r, &why);
     if (st == NTS_NTP_INVALID) {
         // Not ours or not authentic: ignore it and keep waiting, so a forged packet can't
@@ -416,7 +444,6 @@ static void q_check_reply(void) {
         q.ignored++;
         q.last_reason = why;
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "nts: ignored a reply from %s: %s", q.server, why);
-        q.got = false;
         heap_release(HEAP_TIME, r);
         return;
     }
@@ -424,7 +451,6 @@ static void q_check_reply(void) {
         // A NAK isn't authenticated, so anyone who saw the request can send one. Keep waiting
         // for an authentic reply (RFC 8915 5.7); q_poll() acts on the NAK at the timeout.
         q.nak = true;
-        q.got = false;
         heap_release(HEAP_TIME, r);
         return;
     }
@@ -489,7 +515,7 @@ static void q_poll(void) {
         if (!q.dns_done)
             return;
         if (!q.dns_ok) {
-            q_finish(false, "DNS lookup failed");
+            q_finish(false, q.dns_refused ? net_resolve_refused() : "DNS lookup failed");
             return;
         }
         q_send();
@@ -506,6 +532,8 @@ static struct {
     nts_sync_state_t outcome;       // reported once by nts_sync_result()
     enum { SY_KE, SY_QUERY } phase;
     char host[64];
+    bool relax_dates;               // nts_sync_start()'s
+    unsigned flags;                 // NTS_SYNC_*, for nts_sync_result()
     bool ke_retried;                // after an NTS NAK
     unsigned samples, ok;
     int64_t best_offset_us, best_delay_us;
@@ -518,7 +546,10 @@ static bool sync_active(void) {
 
 static void sync_finish(bool ok, const char *why) {
     sy.active = false;
-    if (ok && keys_dates_unchecked) {
+    // A relaxed sync is never strict, even if its chain passed the dates anyway: its roots were
+    // loaded without date checks (Reviewer, #638).
+    if (ok && (keys_dates_unchecked || sy.relax_dates)) {
+        sy.flags |= NTS_SYNC_DATES_UNCHECKED;   // not a strict sync: timesync checks the floor
         // This sync sets the clock: the next one makes a new exchange, with dates checked,
         // instead of living on keys and cookies whose certificate was never date-checked.
         forget_keys();
@@ -543,20 +574,21 @@ static void sync_query(void) {
 }
 
 static void sync_ke(void) {
-    if (!ke_begin(sy.host))
+    if (!ke_begin(sy.host, sy.relax_dates))
         sync_finish(false, "busy");
     else
         sy.phase = SY_KE;
 }
 
-bool nts_sync_start(const char *host) {
+bool nts_sync_start(const char *host, bool relax_dates) {
     if (sy.active || ke.state == KE_RUNNING || q.state == Q_RESOLVING || q.state == Q_WAITING)
         return false;
     memset(&sy, 0, sizeof(sy));
     sy.active = true;
     sy.outcome = NTS_SYNC_RUNNING;
+    sy.relax_dates = relax_dates;
     snprintf(sy.host, sizeof(sy.host), "%s", host ? host : NTS_DEFAULT_SERVER);
-    if (!have_keys || result.cookie_count == 0 || strcmp(ke.host, sy.host))
+    if (relax_dates || !have_keys || result.cookie_count == 0 || strcmp(ke.host, sy.host))
         sync_ke();
     else
         sync_query();
@@ -570,6 +602,8 @@ static void sync_poll(void) {
         if (ke.state == KE_RUNNING)
             return;
         if (ke.state != KE_DONE) {
+            if (ke.stats.dates_refused)
+                sy.flags |= NTS_SYNC_DATES_REFUSED;
             sync_finish(false, ke.error);
             return;
         }
@@ -603,8 +637,11 @@ static void sync_poll(void) {
         sync_finish(false, sy.error[0] ? sy.error : "no reply");
 }
 
-nts_sync_state_t nts_sync_result(int64_t *offset_us, int64_t *delay_us, const char **error) {
+nts_sync_state_t nts_sync_result(int64_t *offset_us, int64_t *delay_us, const char **error,
+                                 unsigned *flags) {
     nts_sync_state_t st = sy.active ? NTS_SYNC_RUNNING : sy.outcome;
+    if (st == NTS_SYNC_OK || st == NTS_SYNC_FAILED)
+        *flags = sy.flags;
     if (st == NTS_SYNC_OK) {
         *offset_us = sy.best_offset_us;
         *delay_us = sy.best_delay_us;

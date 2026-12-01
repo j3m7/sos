@@ -3,13 +3,16 @@
 
 // The `wifi` and `net` commands (moved from shell/shell.c, docs/design/build-features.md §4.1).
 
+#include "net/dns_stats.h"
 #include "net/wifi_cmd.h"
+#include "core/board.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "pico/cyw43_arch.h"
+#include "lwip/dns.h"
 #include "lwip/memp.h"
 #include "lwip/netif.h"
 #include "lwip/stats.h"
@@ -22,7 +25,17 @@
 #include "net/wifi.h"
 #include "net/wifistat.h"
 
+// The Wi-Fi chip's driver didn't start at boot (#546): say so instead of touching it.
+static bool no_radio(shell_t *sh, const char *what) {
+    if (board_radio_ok())
+        return false;
+    shell_printf(sh, "%s: no network: the Wi-Fi chip didn't start at boot (see dmesg)\n", what);
+    return true;
+}
+
 static void cmd_net(shell_t *sh) {
+    if (no_radio(sh, "net"))
+        return;
     int link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
     const char *s = link == CYW43_LINK_UP ? "up" : link == CYW43_LINK_JOIN ? "joined"
                   : link == CYW43_LINK_NOIP ? "no ip" : link == CYW43_LINK_FAIL ? "failed"
@@ -38,11 +51,38 @@ static void cmd_net(shell_t *sh) {
     ip4addr_ntoa_r(netif_ip4_addr(n), ip, sizeof(ip));
     ip4addr_ntoa_r(netif_ip4_gw(n), gw, sizeof(gw));
     host = netif_get_hostname(n);
+    dns_counts_t dns;
+    dns_stats_counts(&dns);                 // counted under the lock (net/resolve.c)
+    // The resolvers in use (#610): from the DHCP lease, the only source so far.
+    char servers[DNS_MAX_SERVERS * (IPADDR_STRLEN_MAX + 2)] = "";
+    for (u8_t i = 0; i < DNS_MAX_SERVERS; i++) {
+        const ip_addr_t *a = dns_getserver(i);
+        if (!a || ip_addr_isany(a))
+            continue;
+        char one[IPADDR_STRLEN_MAX];
+        ipaddr_ntoa_r(a, one, sizeof(one));
+        size_t len = strlen(servers);
+        snprintf(servers + len, sizeof(servers) - len, "%s%s", len ? ", " : "", one);
+    }
     cyw43_arch_lwip_end();
 
     shell_printf(sh, "wifi:  %s, rssi %ld dBm\n", s, (long)rssi);
-    shell_printf(sh, "ip:    %s\n", ip);
+    // The address in use, and a change waiting for the next join (#610).
+    bool active = wifi_static_ip_active(), want = wifi_static_ip();
+    shell_printf(sh, "ip:    %s%s\n", ip,
+                 active && want ? " (static)"
+                 : active ? " (static; DHCP from the next 'wifi connect')"
+                 : want ? " (dhcp; static from the next 'wifi connect')" : "");
     shell_printf(sh, "gw:    %s\n", gw);
+    if (servers[0])
+        shell_printf(sh, "dns:   %s (%s)\n", servers, wifi_static_dns() ? "static"
+                     : active ? "static address: the gateway" : "dhcp");
+    else
+        shell_printf(sh, "dns:   (none)\n");
+    // lwIP's answer table since boot (#616): hits answered from it, misses that sent a query,
+    // refused when it was full of queries in flight.
+    shell_printf(sh, "       %lu hits, %lu misses, %lu refused\n", (unsigned long)dns.hits,
+                 (unsigned long)dns.misses, (unsigned long)dns.refused);
     shell_printf(sh, "host:  %s\n", host ? host : "");
     unsigned arp_in, arp_out;
     wifi_arp_counts(&arp_in, &arp_out);
@@ -50,7 +90,134 @@ static void cmd_net(shell_t *sh) {
                  wifi_keepalive() ? "on" : "off (testing)");
 }
 
-void net_command(shell_t *sh, char *args) { (void)args; cmd_net(sh); }
+// --- static settings (#610) ----------------------------------------------------------------------
+
+static void ipv4_text(char *out, size_t cap, const uint8_t b[4]) {
+    snprintf(out, cap, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+}
+
+static void applied_later(shell_t *sh) {
+    shell_eprintf(sh, "takes effect at the next Wi-Fi connect ('wifi connect')\n");
+}
+
+// `net dns`: show; `net dns <addr> [<addr>]`: static resolvers; `net dns auto`: the lease's.
+static void cmd_dns(shell_t *sh, char *args) {
+    sos_config_t *c = settings();
+    char *a = strtok(args, " "), *b = a ? strtok(NULL, " ") : NULL;
+    if (!a) {
+        char one[16], two[16];
+        ipv4_text(one, sizeof(one), c->dns_servers[0]);
+        ipv4_text(two, sizeof(two), c->dns_servers[1]);
+        if (!wifi_static_dns())
+            shell_printf(sh, "dns: auto (the Wi-Fi network's DHCP lease)\n");
+        else
+            shell_printf(sh, "dns: %s%s%s (static)\n", one, c->dns_servers[1][0] ? ", " : "",
+                         c->dns_servers[1][0] ? two : "");
+        return;
+    }
+    if (!shell_require_admin(sh))
+        return;
+    uint8_t want[CONFIG_DNS_SERVERS][4] = {{0}};
+    if (!strcmp(a, "auto") && !b) {
+        // nothing set: the lease's
+    } else if (strtok(NULL, " ") || !config_parse_ipv4(a, want[0]) ||
+               (b && !config_parse_ipv4(b, want[1]))) {
+        shell_eprintf(sh, "usage: net dns <address> [<address>] | net dns auto\n");
+        shell_job_failed(sh);
+        return;
+    }
+    const char *why = config_check_dns_servers(want);
+    if (why) {
+        shell_eprintf(sh, "net dns: %s\n", why);
+        shell_job_failed(sh);
+        return;
+    }
+    memcpy(c->dns_servers, want, sizeof(want));
+    shell_save_settings(sh);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: DNS servers set to %s%s%s", a,
+            b ? " " : "", b ? b : "");
+    if (wifi_static_dns())
+        shell_eprintf(sh, "in use within a second while connected\n");
+    else
+        applied_later(sh);              // the lease's servers come back with DHCP
+}
+
+// `net ip`: show; `net ip <addr>/<prefix> <gateway>`: a static address; `net ip auto`: DHCP.
+static void cmd_ip(shell_t *sh, char *args) {
+    sos_config_t *c = settings();
+    char *a = strtok(args, " "), *g = a ? strtok(NULL, " ") : NULL;
+    if (!a) {
+        char addr[16], gw[16];
+        ipv4_text(addr, sizeof(addr), c->ip_addr);
+        ipv4_text(gw, sizeof(gw), c->ip_gateway);
+        if (!wifi_static_ip())
+            shell_printf(sh, "ip: auto (DHCP)\n");
+        else
+            shell_printf(sh, "ip: %s/%u, gateway %s (static)\n", addr, c->ip_prefix, gw);
+        return;
+    }
+    if (!shell_require_admin(sh))
+        return;
+    uint8_t addr[4] = {0}, gw[4] = {0}, prefix = 0;
+    if (!strcmp(a, "auto") && !g) {
+        // DHCP
+    } else {
+        char *slash = strchr(a, '/');
+        char *end = NULL;
+        long p = slash ? strtol(slash + 1, &end, 10) : -1;
+        if (slash)
+            *slash = '\0';
+        if (!slash || !g || strtok(NULL, " ") || !end || *end || p < 0 || p > 32 ||
+            !config_parse_ipv4(a, addr) || !config_parse_ipv4(g, gw)) {
+            shell_eprintf(sh, "usage: net ip <address>/<prefix> <gateway> | net ip auto\n");
+            shell_job_failed(sh);
+            return;
+        }
+        prefix = (uint8_t)p;
+        if (!prefix) {
+            shell_eprintf(sh, "net ip: the prefix length must be 8 to 30\n");
+            shell_job_failed(sh);
+            return;
+        }
+    }
+    const char *why = config_check_static_ip(addr, prefix, gw);
+    if (why) {
+        shell_eprintf(sh, "net ip: %s\n", why);
+        shell_job_failed(sh);
+        return;
+    }
+    memcpy(c->ip_addr, addr, 4);
+    memcpy(c->ip_gateway, gw, 4);
+    c->ip_prefix = prefix;
+    shell_save_settings(sh);
+    if (prefix) {
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: static address %s/%u, gateway %s", a,
+                prefix, g);
+        if (!wifi_static_dns())
+            shell_eprintf(sh, "no DNS servers set ('net dns'): the gateway will be asked\n");
+        shell_eprintf(sh, "a static address isn't registered with the router's DNS: the "
+                          "board's name may stop resolving on the network\n");
+    } else {
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: address from DHCP");
+    }
+    applied_later(sh);
+}
+
+void net_command(shell_t *sh, char *args) {
+    while (args && *args == ' ')
+        args++;
+    if (!args || !*args) {
+        cmd_net(sh);
+    } else if (!strncmp(args, "dns", 3) && (args[3] == ' ' || !args[3])) {
+        cmd_dns(sh, args + 3);
+    } else if (!strncmp(args, "ip", 2) && (args[2] == ' ' || !args[2])) {
+        cmd_ip(sh, args + 2);
+    } else {
+        shell_eprintf(sh, "usage: net | net dns [<address> [<address>] | auto] | "
+                          "net ip [<address>/<prefix> <gateway> | auto]\n");
+        shell_job_failed(sh);
+    }
+}
 
 // --- Wi-Fi ---------------------------------------------------------------------------------------
 
@@ -86,6 +253,8 @@ static void stats_row(shell_t *sh, const char *name, const struct stats_proto *p
 
 // Radio state and packet counters, for chasing packet loss.
 static void wifi_stats(shell_t *sh, bool chip) {
+    if (no_radio(sh, "wifi stats"))
+        return;
     wifi_radio_t r;
     if (wifi_radio(&r))
         shell_printf(sh, "radio:  signal %d dBm, channel %u, access point "

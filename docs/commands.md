@@ -116,13 +116,14 @@ pasted are left out.
 |---|---|---|
 | `help`<br>`?` | any | list the commands this channel may use ([page](../man/help.txt)) |
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
+| `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(console only to change)* | any (marked forms: console only) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
-| `pin`<br>`pin <n>`<br>`pin <n> in [up \| down \| none]`<br>`pin <n> out 0 \| 1`<br>`pin <n> toggle`<br>`pin <n> watch` | any | read and set the board's GPIO pins ([page](../man/pin.txt)) |
+| `pin` *(console only)*<br>`pin <n>` *(console only)*<br>`pin <n> in [up \| down \| none]` *(console only)*<br>`pin <n> out 0 \| 1` *(console only)*<br>`pin <n> toggle` *(console only)*<br>`pin <n> watch` *(console only)* | console only | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware commit, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
 | `health`<br>`health run [<name>]` *(console only)*<br>`health full` *(console only)* | any (marked forms: console only) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |
-| `net` | any | Wi-Fi link state, address and ARP counters ([page](../man/net.txt)) |
+| `net`<br>`net dns [<address> [<address>] \| auto]          (setting: console only)`<br>`net ip [<address>/<prefix> <gateway> \| auto]    (setting: console only)` | any | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
 | `ssh` | any | the SSH server: host key, sessions and refused connections ([page](../man/ssh.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
 | `dmesg`<br>`dmesg -f <facility>` | any | the system log kept in memory ([page](../man/dmesg.txt)) |
@@ -164,7 +165,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `time`<br>`time sync`<br>`time sync sntp` *(console only)*<br>`time auto [<hours> \| off]` *(console only to change)*<br>`time cal [<ppm> \| off]` *(console only to change)*<br>`time server [<name> \| default]` *(console only to change)*<br>`time zone [<name> \| utc]` *(console only to change)*<br>`time zone list [<prefix>]`<br>`time zone install`<br>`time zone install --from <file>` *(console only)* | any (marked forms: console only) | the clock, the RTC and time sync over NTS ([page](../man/time.txt)) |
+| `time`<br>`time sync`<br>`time sync sntp` *(console only)*<br>`time set <YYYY-MM-DD HH:MM[:SS] \| unix-s>` *(console only)*<br>`time auto [<hours> \| off]` *(console only to change)*<br>`time cal [<ppm> \| off]` *(console only to change)*<br>`time server [<name> \| default]` *(console only to change)*<br>`time zone [<name> \| utc]` *(console only to change)*<br>`time zone list [<prefix>]`<br>`time zone install`<br>`time zone install --from <file>` *(console only)* | any (marked forms: console only) | the clock, the RTC and time sync over NTS ([page](../man/time.txt)) |
 | `nts`<br>`nts ke`<br>`nts ke <host>` *(console only)*<br>`nts query` | any (marked forms: console only) | NTS state, and its two steps run by hand ([page](../man/nts.txt)) |
 | `tls roots`<br>`tls roots add <host>[:port] [<root-url>]` *(console only)*<br>`tls roots approve` *(console only)*<br>`tls roots forget` *(console only)* | any (marked forms: console only) | the root certificates TLS trusts ([page](../man/tls.txt)) |
 

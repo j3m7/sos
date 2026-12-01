@@ -121,7 +121,7 @@ DESCRIPTION
     Joins the chat room: shows the last few lines and who is there, then each
     line typed at the 'chat> ' prompt goes to everyone else in the room, as
 
-        [14:03 UTC] alice@laptop: hi
+        [14:03 UTC] alice@laptop/2: hi
 
     Lines typed in the room are sent as they are: unlike a command line
     (QUOTING in 'man intro'), quotes, '|' and '>' in them are plain text.
@@ -135,8 +135,9 @@ DESCRIPTION
     the room (a name with a space in it isn't offered).
 
     Messages are kept only in memory (the last 16), never in the log or on the
-    card. See 'wall' for how messages arrive and what happens to a reader who
-    falls behind.
+    card. At most 10 lines a second are sent (with walls); more are refused.
+    See 'wall' for how messages arrive, how names and long lines are shown,
+    and what happens to a reader who falls behind.
 
 SEE ALSO
     wall, who
@@ -191,8 +192,12 @@ SYNOPSIS
     cp <from> <to>
 
 DESCRIPTION
-    Copies a file. Copying to a directory keeps the name. A job: Ctrl-C stops
-    it and removes the partial copy, as does the console locking itself. About
+    Copies a file. Copying to a directory keeps the name. The copy goes to
+    <to>.part and takes the name <to> only when it is whole (an existing <to>
+    is moved aside to <to>.old for the swap, then removed). A job: Ctrl-C
+    stops it and removes the .part, as does the console locking itself; an
+    existing <to> stays as it was. A <to>.part already there is someone's
+    file: cp refuses ('exists (move or remove it)') and leaves it. About
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
@@ -357,13 +362,16 @@ DESCRIPTION
     is complete: the length the server announced arrived, or the last chunk,
     or the server ended TLS cleanly (on plain http: closed the connection,
     see below). A failure or Ctrl-C deletes the .part,
-    so a cut download never looks finished. An existing <file> isn't replaced
+    so a cut download never looks finished. A <file>.part already there is
+    someone's file: fetch refuses ('exists (move or remove it)') and leaves
+    it. An existing <file> isn't replaced
     without -f; with -f it is moved aside to <file>.old until the download
     has taken its name, so a failed rename loses neither.
 
-    Only a 2xx status saves anything. Any other status prints the status line
-    and the first 256 bytes of what came with it, filtered as 'http get'
-    filters text, and saves nothing.
+    Only a 200 or 203 status saves anything: the whole file. Any other
+    status (a 206 Partial Content or 204 No Content too) prints the status
+    line and the first 256 bytes of what came with it, filtered as 'http
+    get' filters text, and saves nothing.
 
     On the console a progress line (bytes, percent of the announced size,
     rate) is redrawn twice a second; over SSH, into a pipe or with '-' only
@@ -535,7 +543,9 @@ DESCRIPTION
     The output is written to '<name>.part' and renamed to '<name>' only when
     the whole input has been read and checked: each part's CRC-32 and length
     must match. Any error deletes the .part and keeps the input, so a
-    'gunzip' that didn't finish leaves nothing half-written behind. The
+    'gunzip' that didn't finish leaves nothing half-written behind. A
+    '<name>.part' already there is refused ('exists (move or remove it)')
+    and left as it was. The
     input is deleted after success unless -k is given. With several files,
     a file that fails is reported and the next one is decompressed.
 
@@ -606,10 +616,12 @@ DESCRIPTION
 
     The output is written to 'x.gz.part' and renamed to 'x.gz' only when
     the whole input has been read. Any error deletes the .part and keeps
-    the input. The input is deleted after success unless -k is given. With
-    several files, a file that fails is reported and the next one is
-    compressed. At the end it says the sizes, the time and the speed of
-    the input: 'x.gz: <n> bytes from <n> (<percent>%) in <ms> ms (<n> KB/s)'.
+    the input. An 'x.gz.part' already there is refused ('exists (move
+    or remove it)') and left as it was. The input is deleted after
+    success unless -k is given. With several files, a file that fails is
+    reported and the next one is compressed. At the end it says the
+    sizes, the time and the speed of the input:
+    'x.gz: <n> bytes from <n> (<percent>%) in <ms> ms (<n> KB/s)'.
 
     A job: Ctrl-C stops it and removes the .part, as does the session
     ending. A full card stops it with 'card full'. The .part is synced to
@@ -1083,6 +1095,46 @@ DESCRIPTION
 
 SEE ALSO
     ssh, setup, who, config
+@@ load
+NAME
+    load - how busy the two cores are, and the main loop's pass time
+
+SYNOPSIS
+    load
+
+DESCRIPTION
+    Three lines, from any shell:
+
+        core 0:   12 %   9 %   7 %   (1, 5, 15 min)
+        core 1:    0 %   0 %   3 %   (lua idle)
+        pass:    6.1 ms avg, 48 ms max, 9832 passes (last minute); now ...
+
+    Core 0 runs everything but Lua as one loop of passes, each ending in a
+    short sleep: its figures are the share of time spent outside that sleep,
+    averaged over the last 1, 5 and 15 minutes (as Unix load averages are
+    smoothed, but these are percentages of one core, not a count of waiting
+    processes: the board has no scheduler). Core 1 runs Lua: it counts as
+    busy while a script runs and isn't waiting for core 0, for room for its
+    output, for a line at the prompt, or in sos.sleep or a timer's wait; it
+    is sampled once per pass of core 0.
+
+    The 'pass' line is about responsiveness: the longest pass is what makes
+    SSH typing lag, delays Wi-Fi handling and, past 8 seconds, resets the
+    board through the watchdog. It shows the average and the longest pass of
+    the last whole minute (with how many passes there were) and of the minute
+    in progress.
+
+    Interrupt time (the Wi-Fi driver, lwIP's timers, USB) isn't accounted
+    apart: it counts as idle when it lands in the sleep and as busy when it
+    lands in a pass. A minute after boot the figures mean something; the 15
+    minute one settles after a quarter of an hour.
+
+    The 'load' health check (see 'health') runs once a minute and warns when
+    core 0's 1-minute figure is over 80 %; its text carries the last minute's
+    longest pass.
+
+SEE ALSO
+    uptime, health, mem, lua
 @@ log
 NAME
     log - the log levels, the log files on the card and their rotation
@@ -1225,8 +1277,12 @@ SYNOPSIS
 
 DESCRIPTION
     Lua 5.4 runs on core 1, so a script can compute flat out without slowing
-    the console, SSH or the watchdog. 'lua <file>' runs a script from the card
-    (a relative path starts at the working directory); 'lua -e <code>' runs
+    the console, SSH or the watchdog. Core 1 is started for the first script
+    with 32 KB of heap for its stack ('mem' shows it under 'lua') and parked
+    again, the memory given back, 30 s after the last script has ended; a
+    script that starts while the heap is too short for the stack says so.
+    'lua <file>' runs a script from the card (a relative path starts at the
+    working directory); 'lua -e <code>' runs
     the code given; 'lua' opens a prompt where each line runs as entered, in
     one state for the session (an expression's value is printed; Ctrl-C
     interrupts a line; Ctrl-D on an empty line or 'exit' leaves; Tab completes
@@ -1402,6 +1458,11 @@ DESCRIPTION
     /var/tmp/mail-view-<n>.txt, one file for each session. 'mail read -r'
     shows the message as stored, header and body undecoded.
 
+    The commands that read the card ('list', 'read', 'save', 'flag',
+    'delete', 'move') take the folder as the server or 'mail folders' shows
+    it, with '/' or '.' between levels. A name that joins the levels with
+    another delimiter the server uses (':', say) isn't found.
+
     'mail save <name> <n> <part> [<folder>]' writes one part of message n
     (an attachment, by the part number 'mail read' lists) to
     /var/mail/_saved/<name>/, decoded from the way it was sent: the file
@@ -1410,7 +1471,9 @@ DESCRIPTION
     no hidden names; a part without a usable name is saved as
     part-<part>.<ext>. A forwarded message is saved whole, as .eml. When a
     file of that name exists, the new one is numbered (report-2.pdf, ...);
-    -f replaces it instead. It says where it wrote and the size. Ctrl-C
+    -f replaces it instead. A file made at the chosen name while the save
+    runs (by another shell) is kept and the save refused ('<path> appeared
+    while saving: kept'). It says where it wrote and the size. Ctrl-C
     stops it and leaves nothing behind. Any shell may run it; the saved
     files can be fetched over SFTP.
 
@@ -1422,9 +1485,12 @@ DESCRIPTION
     folder itself a delete is permanent: it asks first, and the server
     deletes exactly that message. 'mail move' takes it off the list here,
     and the next sync moves it to <to-folder> on the server; it logs in
-    to check that the folder exists. The sync's line says how many changes
-    it sent; a change the server refuses waits for the next sync, and one
-    for a message gone from the server is dropped (the server wins).
+    to check that the folder exists. The list of move targets holds at
+    most 255 different folders per account and is never compacted, so
+    once it is full a sync doesn't make room and a move to a new folder
+    is refused. The sync's line says how many changes it sent; a change
+    the server refuses waits for the next sync, and one for a message gone
+    from the server is dropped (the server wins).
 
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.
@@ -1463,7 +1529,8 @@ SENDING
     opens the editor.
 
     'mail drafts <name>' lists the drafts: size, first recipient, subject,
-    or why one can't be sent yet.
+    or why one can't be sent yet. An empty one is a reply a reset cut short;
+    the next 'mail reply' takes it again.
 
     'mail send <name> <draft>' builds the message (UTF-8 text, quoted-
     printable when it isn't plain ASCII), then shows everything that goes
@@ -1586,7 +1653,8 @@ DESCRIPTION
     A build without a feature leaves its tags out ('version' shows the
     features line); without editor and pager, 'editor' is named 'pipes'.
     After a Lua script has run, also how deep the last script went into core
-    1's 32 KB stack.
+    1's 32 KB stack. That stack is heap, counted under 'lua' while a script
+    runs and for 30 s after; then core 1 is parked and the 32 KB come back.
 
     The heap is about 345 KB and is shared: an SSH session uses up to ~100 KB
     while transferring, a TLS handshake needs about 64 KB free, a Lua script
@@ -1742,18 +1810,49 @@ SEE ALSO
     cp, rm, ls
 @@ net
 NAME
-    net - Wi-Fi link state, address and ARP counters
+    net - Wi-Fi link state, address, DNS and ARP counters
 
 SYNOPSIS
     net
+    net dns [<address> [<address>] | auto]          (setting: console only)
+    net ip [<address>/<prefix> <gateway> | auto]    (setting: console only)
 
 DESCRIPTION
     The Wi-Fi link state and signal strength (RSSI), the IP address, gateway
-    and hostname, and the ARP packets received and sent with the keepalive
-    state. While connected the board announces its address once a minute (a
+    and hostname, the resolvers and the name lookups since boot, and the ARP
+    packets received and sent with the keepalive state.
+
+    The 'dns:' line names the resolvers in use and where they came from
+    ('(dhcp)': the Wi-Fi network's lease), or '(none)'. The line under it
+    counts the lookups of names (not of IP addresses) made by http, fetch,
+    mail, ping, Lua and NTS: hits were answered at once from the resolver's
+    table of 4 recent answers, misses sent a query, and refused ones found the
+    table full of queries in flight ("the resolver's table is full"). A name
+    asked again soon after its last answer is logged at debug level ('dns:
+    <name> asked again <n> s after its last answer').
+
+    While connected the board announces its address once a minute (a
     gratuitous ARP), without which a device that sends nothing stops receiving
     broadcasts and clients get "no route to host" once the router forgets it;
     'wifi keepalive off' turns the announcement off until reboot, for testing.
+
+    'net dns' shows the static resolvers, or auto. 'net dns <address>
+    [<address>]' uses those instead of the ones the DHCP lease names, from a
+    second later while connected and after every lease renewal; 'net dns auto'
+    goes back to the lease's at the next Wi-Fi connect. Addresses must be
+    unicast IPv4 (not 0.x, 127.x or multicast).
+
+    'net ip <address>/<prefix> <gateway>' gives the board a static address:
+    from the next 'wifi connect' it takes no address from DHCP. The prefix is
+    8 to 30, the address not the subnet's network or broadcast address, the
+    gateway another host inside the subnet. Without 'net dns' servers the
+    gateway is asked for names. A static address isn't registered with the
+    router's DNS, so the board's name may stop resolving on the network; and a
+    wrong one leaves SSH unreachable: the console still works, and 'net ip
+    auto' (DHCP at the next connect) or 'config reset' recovers. Both settings
+    are saved with the configuration and shown by 'config'. Until the next
+    connect, 'net' shows the address in use with the change that waits: '(dhcp;
+    static from the next 'wifi connect')', or the reverse.
 
 SEE ALSO
     wifi, hostname, ssh
@@ -1810,12 +1909,12 @@ NAME
     pin - read and set the board's GPIO pins
 
 SYNOPSIS
-    pin
-    pin <n>
-    pin <n> in [up | down | none]
-    pin <n> out 0 | 1
-    pin <n> toggle
-    pin <n> watch
+    pin                                 (console only)
+    pin <n>                             (console only)
+    pin <n> in [up | down | none]       (console only)
+    pin <n> out 0 | 1                   (console only)
+    pin <n> toggle                      (console only)
+    pin <n> watch                       (console only)
 
 DESCRIPTION
     'pin' alone lists every pin, one line each: its function (sio for plain
@@ -2052,12 +2151,13 @@ DESCRIPTION
     without losing data a file still reaches: lost clusters are freed,
     chains longer than their file are cut to the file's size (the rest
     freed), a second FAT that differs from the first gets the first's
-    sectors, and FSInfo's free count is set to unknown so that the next
-    mount counts it again. On exFAT the allocation bitmap is what's
-    repaired: bits of lost clusters are cleared, and clusters a file uses
-    but the bitmap calls free are marked in use. It never touches cross-linked
-    files, broken or short chains, damaged directory entries or names, the
-    boot sector or the partition table: each of those means choosing whose
+    sectors, and FSInfo's free count is set to unknown while it works,
+    then to the free space counted after it. On exFAT the allocation
+    bitmap is what's repaired: bits of lost clusters are cleared, and
+    clusters a file uses but the bitmap calls free are marked in use. It
+    never touches cross-linked files, broken or short chains, damaged
+    directory entries or names, the boot sector or the partition table:
+    each of those means choosing whose
     data wins, which is for a PC and a backup. With cross-links on the card
     it doesn't cut chains either ('trims skipped: cross-linked files, fix
     those on a PC first'), and when part of the directory tree couldn't be
@@ -2427,6 +2527,8 @@ SAFETY
 WRITING
     Each file is written to '<name>.part' and renamed at its end, so an
     interrupted extraction leaves no half-written file under a real name.
+    A '<name>.part' already there is someone's file: that entry is skipped
+    ('its .part exists (move or remove it)') and the .part left as it was.
     Directories are made as needed. Files and directories get the date
     stored in the archive; modes and owners are ignored.
 
@@ -2503,7 +2605,9 @@ CREATING
     path that doesn't exist, a name longer than 'tar xf' reads back.
 
     The archive is written to '<archive>.part' and renamed at the end; an
-    existing archive is replaced only with -f. Ctrl-C, a write error or a
+    existing archive is replaced only with -f, and an
+    '<archive>.part' already there is refused ('exists (move or remove
+    it)'). Ctrl-C, a write error or a
     full card stops it ('stopped: <why>; <archive> not made') and removes
     the .part; so does an archive with nothing in it ('nothing to
     archive'). At the end: '<archive>: <n> files, <n> directories, <size>
@@ -2597,6 +2701,7 @@ SYNOPSIS
     time
     time sync
     time sync sntp                      (console only)
+    time set <YYYY-MM-DD HH:MM[:SS] | unix-s>  (console only)
     time auto [<hours> | off]           (change: console only)
     time cal [<ppm> | off]              (change: console only)
     time server [<name> | default]      (change: console only)
@@ -2615,18 +2720,50 @@ DESCRIPTION
     server's key. There is no fallback to plain NTP: without NTS and without
     an RTC time, the clock stays unset.
 
-    'time' shows the date and time and where it came from (RTC, NTS or SNTP),
-    the RTC's reading, backup-battery state and crystal load, the
-    calibration, the drift the last sync measured, the last sync with its
-    correction and round trip, a failed attempt and when it is retried, the
-    server and the periodic setting.
+    'time' shows the date and time and where it came from (RTC, NTS, SNTP or
+    the console) and whether it is verified, the RTC's reading,
+    backup-battery state and crystal load, the calibration, the drift the
+    last sync measured, the last sync with its correction and round trip, a
+    failed attempt and when it is retried, the server and the periodic
+    setting.
 
     'time sync' syncs the clock and the RTC from NTS now. The board also syncs
-    by itself when the RTC has no valid time (retrying with doubling delays),
+    by itself when the RTC has no valid time or disagrees with the floor at
+    boot (see below; retrying with doubling delays),
     and periodically if 'time auto <hours>' (1 to 720; default off) is set:
     one interval after the last successful sync, or after boot if there has
     been none. A correction of more than 5 minutes is logged as a warning.
     'time sync sntp' does one plain, unauthenticated SNTP sync on request.
+
+    Trust: only an NTS sync accepted since boot verifies the clock. A time
+    from the RTC, SNTP or 'time set' is set but not verified:
+
+        2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
+
+    NTS checks certificate dates whenever the clock is set. If the key
+    exchange is refused on certificate dates alone and the clock isn't
+    verified, the sync tries once more at once with dates unchecked (the
+    signatures and the host name are still checked), and logs it:
+
+        nts: certificate dates refused with the clock unverified (from
+        rtc, 2031-03-02); retrying with dates unchecked
+
+    Such a sync may not take the clock more than a day before the floor:
+    the newest time a sync with dates checked verified (kept in flash; the
+    firmware's build time until there is one). An earlier time is refused
+    and logged. Other TLS users (fetch, http, mail) never relax dates.
+
+    At boot, an RTC time before the floor, or more than the periodic
+    interval after it (7 days with 'time auto off', plus a day), starts an
+    NTS sync, retried until one works: a wrong RTC corrects itself.
+
+    'time set' sets the clock and the RTC by hand, in UTC, the last resort
+    when no sync works: 'time set 2026-12-01 14:30' or 'time set
+    1796135400'. The time must be from the firmware's build to 2099. It is
+    unverified ('from console, not verified since boot'), ends the RTC's
+    drift baseline, and never moves the floor; before the floor it warns
+    that a sync will move the clock forward again. Refused while a sync
+    runs. Logged as 'time: set by hand to ... (was ...)'.
 
     'time server <name>' sets the NTS server (host name or IPv4 address);
     'default' goes back to the build-time one (time.cloudflare.com). Its
@@ -2804,7 +2941,9 @@ SYNOPSIS
     uptime history
 
 DESCRIPTION
-    The time since the board started, and why it last reset:
+    The time since the board started, and why it last reset, then a 'load:'
+    line with the two cores' busy fractions over the last 1, 5 and 15
+    minutes (see 'load'):
 
         (last reset: power-on)          power applied
         (last reset: reboot)            asked for: 'reboot', picotool, flashing
@@ -2822,8 +2961,11 @@ DESCRIPTION
     'uptime history' lists the boots kept in flash, newest first: when (if
     the clock was set), why, and how long the board had been up before it ('?'
     after a power-on, a brownout or the reset pin, which leave nothing to read
-    it from), with the times a sync set the RTC between them. Up to 240
-    records; when full, the newest 16 boots are kept. The 'resets' health
+    it from), with the times a sync set the RTC between them. A line
+    'nts verified (floor)' is a time an NTS sync checked, the floor a sync
+    with unchecked certificate dates may not go back past; 'rtc set by
+    hand' is a 'time set'. Up to 240 records; when full, the newest 16 boots
+    are kept. The 'resets' health
     check warns when three resets in a row, none asked for, each ended a run
     of under 3 minutes.
 
@@ -2881,14 +3023,18 @@ SYNOPSIS
 DESCRIPTION
     Shows the message in every other shell at once, as
 
-        [wall 14:02 UTC alice@laptop] message
+        [wall 14:02 UTC alice@laptop/2] message
 
-    and says how many shells it was sent to. Times are UTC and say so, or time
-    since boot ('+1h02m') until the clock is set. A message arrives between the
-    reader's keystrokes: their line is cleared, the message printed, and the
-    prompt and their typing redrawn; during a running command it appears on its
-    own line. A full-screen program (edit, more, man) holds messages until it
-    quits.
+    and says how many shells it was sent to. The sender is named with its slot
+    ('who' lists them), so two names that look alike are told apart. A long
+    message is broken into the reader's rows, each row after the first indented
+    by two spaces. A shell sends at most 10 messages (wall and chat lines
+    together) a second; more are refused with a message. Times are UTC and say
+    so, or time since boot ('+1h02m') until the clock is set. A message arrives
+    between the reader's keystrokes: their line is cleared, the message
+    printed, and the prompt and their typing redrawn; during a running command
+    it appears on its own line. A full-screen program (edit, more, man) holds
+    messages until it quits.
 
     Messages are kept only in memory (the last 16), never in the log or on the
     card. A reader whose client has stopped reading doesn't hold the sender up

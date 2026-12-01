@@ -227,7 +227,9 @@ const char *shell_last_command(const shell_t *sh);
 // regularly from the main loop.
 void shell_poll(shell_t *sh);
 
-// printf-style output to the shell's channel.
+// printf-style output to the shell's channel. At most 255 bytes a call (shell_eprintf() too):
+// longer output is cut, still ending in a newline, and logged at debug level once per format.
+// Print one line a call; tools/lint-printf.py flags format literals over 200 bytes (#650).
 void shell_printf(shell_t *sh, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 // Raw output (any bytes, any length). Into a pipeline or a file it goes as it is; on the
 // terminal it shows as text, with the channel's newline translation: controls, escape
@@ -411,6 +413,9 @@ void shell_raw_key(shell_t *sh, int key);
 
 // Bytes of output the channel takes now without waiting (jobs size their output by it); a fixed
 // SHELL_FILE_SPACE when the line ends in `> path`, since nothing then goes to the channel.
+// The terminal's width in columns as the line editor uses it (80 when not known, or with no
+// terminal): for text that must lay out by rows (chat messages, #538).
+unsigned shell_width(shell_t *sh);
 int shell_write_space(shell_t *sh);
 
 // For commands outside shell.c that change the configuration: true on an admin channel (the

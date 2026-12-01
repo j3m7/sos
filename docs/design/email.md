@@ -81,7 +81,7 @@ in every server probed; IMAP4rev2 (RFC 9051) isn't needed.
 
 | Command | Used for |
 |---|---|
-| `AUTHENTICATE PLAIN` (with `SASL-IR`) / `LOGIN` | login with an app password |
+| `AUTHENTICATE PLAIN` (with `SASL-IR` when offered) | login with an app password; a server without `AUTH=PLAIN` is refused (see the limits in §6) |
 | `LIST "" "*"` (+ `SPECIAL-USE` when offered) | folders; finding Sent/Drafts/Trash |
 | `SELECT` / `EXAMINE`, `STATUS` | open a folder, count unread |
 | `UID SEARCH` | unread, since a date, from someone |
@@ -225,6 +225,10 @@ redirect through a browser on another machine.
   should warn on a plain card.
 - **Who may use it:** any shell, SSH included (D2); setting up accounts and passwords is
   console-only.
+- **Limits:** host names (IMAP and SMTP) are at most 63 bytes (`MAIL_HOST_MAX`,
+  `src/mail/account.h`). IMAP logs in with `AUTHENTICATE PLAIN` only (a server without
+  `AUTH=PLAIN`, or with `LOGINDISABLED`, is refused); SMTP with `AUTH PLAIN` or, failing that,
+  `AUTH LOGIN`.
 - **Sending is outward-facing:** `send` shows the envelope (from, to, subject, size) and asks
   for `yes`, like `tls roots add`.
 

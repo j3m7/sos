@@ -13,8 +13,12 @@ SYNOPSIS
 
 DESCRIPTION
     Lua 5.4 runs on core 1, so a script can compute flat out without slowing
-    the console, SSH or the watchdog. 'lua <file>' runs a script from the card
-    (a relative path starts at the working directory); 'lua -e <code>' runs
+    the console, SSH or the watchdog. Core 1 is started for the first script
+    with 32 KB of heap for its stack ('mem' shows it under 'lua') and parked
+    again, the memory given back, 30 s after the last script has ended; a
+    script that starts while the heap is too short for the stack says so.
+    'lua <file>' runs a script from the card (a relative path starts at the
+    working directory); 'lua -e <code>' runs
     the code given; 'lua' opens a prompt where each line runs as entered, in
     one state for the session (an expression's value is printed; Ctrl-C
     interrupts a line; Ctrl-D on an empty line or 'exit' leaves; Tab completes

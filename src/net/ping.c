@@ -10,6 +10,7 @@
 // comes later than that is dropped, not counted.
 
 #include "net/ping.h"
+#include "net/resolve.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -59,6 +60,7 @@ struct ping_run {
     ping_state_t state;
     uint16_t seq;                   // the latest request's sequence number (the first is 1)
     bool dns_done, dns_ok;
+    bool dns_refused;                   // lwIP took no lookup (net_resolve_refused())
     ip_addr_t addr;
     ping_answer_t answer;           // what came back for request `seq`:
     uint64_t reply_us;              //   when a reply arrived
@@ -250,10 +252,14 @@ static bool advance(shell_t *sh, ping_run_t *r) {
         if (!done && now - r->start_us < DNS_TIMEOUT_US)
             return true;
         if (!done || !ok) {
-            r->failure = done ? "DNS lookup failed" : "DNS lookup timed out";
+            r->failure = !done ? "DNS lookup timed out"
+                       : r->dns_refused ? net_resolve_refused() : "DNS lookup failed";
             if (sh) {
-                shell_eprintf(sh, "ping: DNS lookup of %s %s\n", r->host,
-                              done ? "failed" : "timed out");
+                if (r->dns_refused)
+                    shell_eprintf(sh, "ping: %s: %s\n", r->host, r->failure);
+                else
+                    shell_eprintf(sh, "ping: DNS lookup of %s %s\n", r->host,
+                                  done ? "failed" : "timed out");
                 shell_job_failed(sh);
             }
             return false;
@@ -339,11 +345,11 @@ ping_run_t *ping_begin(const char *host, unsigned count, const char **err) {
         r->icmp_id = next_icmp_id++;
         raw_recv(r->pcb, recv_cb, r);
         runs[slot] = r;
-        err_t e = dns_gethostbyname(r->host, &r->addr, dns_found, (void *)(uintptr_t)r->id);
+        err_t e = net_resolve(r->host, &r->addr, dns_found, (void *)(uintptr_t)r->id);
         if (e == ERR_OK)
             r->dns_ok = r->dns_done = true;     // an address, or a name in lwIP's cache
         else if (e != ERR_INPROGRESS)
-            r->dns_done = true;                 // dns_ok stays false
+            r->dns_done = r->dns_refused = true;    // dns_ok stays false
     }
     cyw43_arch_lwip_end();
     if (refused) {
