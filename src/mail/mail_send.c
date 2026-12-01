@@ -1300,7 +1300,12 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
     if (!mail_reply_mark_of_path(MAIL_DIR, account, path, &j->mark))
         j->mark.uid = 0;                    // no mark: the reply is written all the same
     char out[MIME_VIEW_PATH_MAX];
-    mime_view_path(sh, out);
+    if (!mime_view_path(sh, out)) {
+        mail_lock_release();
+        heap_release(HEAP_MAIL, j);
+        fail(sh, "mail reply", NULL, MIME_VIEW_BUSY);
+        return;
+    }
     mime_view_render(sh, "mail reply", path, out,
                      MIME_VIEW_TEXT_ONLY | (j->header_only ? MIME_VIEW_HEADER_ONLY : 0),
                      reply_rendered, j);    // takes the lock; reply_rendered frees j

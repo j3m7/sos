@@ -50,9 +50,15 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
                       unsigned flags, mime_view_done_fn done, void *arg);
 
 // The file this shell's renders go to: /var/tmp/mail-view-<n>.txt, one per live shell. out holds
-// at least MIME_VIEW_PATH_MAX bytes.
+// at least MIME_VIEW_PATH_MAX bytes. False, out empty, when every one belongs to another live
+// shell (#530: a slot is never taken from a shell that may still have its view open).
 #define MIME_VIEW_PATH_MAX 32
-void mime_view_path(const shell_t *sh, char *out);
+#define MIME_VIEW_BUSY "every mail view is in use by another session; try again when one ends"
+bool mime_view_path(const shell_t *sh, char *out);
+
+// A shell has ended (sshd's teardown): its view slot is free again, and its view file removed
+// (it held a message's text).
+void mime_view_forget(const shell_t *sh);
 
 // `mail read`: the render with the header block and the part list, then the pager on the file
 // (in the same step, so the card can't change between them); in a line with stages, the text to
