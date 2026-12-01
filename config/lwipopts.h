@@ -17,9 +17,16 @@
 #define MEM_SIZE                    32000
 
 #define MEMP_NUM_TCP_SEG            48
-// Active TCP connections: SSH sessions plus recently closed ones still in TIME_WAIT
-// (lwIP reuses the oldest TIME_WAIT pcb when this runs out).
-#define MEMP_NUM_TCP_PCB            8
+// Active TCP connections, one pool for all (about 200 bytes each): SSH sessions (3) and the
+// ones still being refused (2), connections being opened to port 22 (at most 3, below), the
+// board's own (fetch/http, mail, NTS-KE, tls roots add: up to 3), and recently closed ones in
+// TIME_WAIT, which lwIP reuses when the pool runs out. It must not shrink without revisiting
+// #486: with 8, a SYN every 2.5 s to port 22 filled it with half-open connections (each lives
+// 20 s in SYN_RCVD), and nothing else could connect.
+#define MEMP_NUM_TCP_PCB            12
+// Half-open connections per listener capped at its backlog (the SSH server's: its 3 sessions):
+// without this lwIP ignores the backlog, and every SYN takes a pcb from the pool above (#486).
+#define TCP_LISTEN_BACKLOG          1
 #define MEMP_NUM_ARP_QUEUE          10
 // Buffers for received frames, about 1.5 KB each. A frame is copied out of its buffer and the
 // buffer freed as soon as it is delivered, so few are in use at once: under the SSH and SFTP
