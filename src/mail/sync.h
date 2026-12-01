@@ -87,6 +87,12 @@ typedef struct {
     uint32_t exists;                // EXISTS on the server
     uint32_t listed;                // messages among the newest `cap`
     uint32_t downloaded, header_only, removed;
+    // Messages the server sent more for than it announced (#484): discarded, the rest of their
+    // batch kept, and their header fetched at the next sync. The last one's UID, announced size
+    // and the bytes that came.
+    uint32_t oversized, oversized_uid, oversized_size;
+    uint64_t oversized_seen;
+    bool oversized_header;          // the last one's header was over too: given up
     uint64_t bytes;                 // message bytes written this sync
     bool reset;                     // UIDVALIDITY changed: the local copy was emptied
     bool unreliable;                // the folder changed while being listed: nothing removed

@@ -249,14 +249,21 @@ Status: implemented (#439). After #438 a first sync spends ~90 ms of card time p
 - **Limits (P5, P7), per message:** while the UID isn't known, the bytes are held to the
   largest limit in the batch (they're all the size cap for a header batch). When the UID is
   known, they're checked against that message's own limit, its announced size plus slack.
-  Over either: as now, the file goes and the sync stops ("the server sent more for a message
-  than it announced"). The per-sync byte cap (P7) counts every byte as it arrives, as now. The
-  messages finished before it are kept.
+  Over either, the answer is read to its end without being written, so its UID is known, and
+  only that message is skipped (#484): its file goes, its record is kept as `OVERSIZED`, the
+  rest of the batch and the folder go on, and the report names its UID ("UID 15: the server
+  sent 20000 bytes for a message it announced as 82; skipped, its header comes at the next
+  sync"). The next sync fetches its header only, as for a message over the size cap; a header
+  over its limit too is given up (`OVERSIZED` and `HEADER_ONLY` without `STORED`, never asked
+  for again). Stopping the sync here instead, as the first version did, cut the same batch at
+  every sync: the server answers in UID order, so the newer messages after the liar never came.
+  The per-sync byte cap (P7) counts every byte as it arrives, kept or not: past it, the batch
+  is cut as before.
 - **A message missing from the answer** (expunged meanwhile, or a server that leaves it out) gets
   no record. The sync goes on with the next batch, and the next sync asks for it again. That's
   the same as today's `UID FETCH` that brings no body.
-- **Stopping a batch early:** once nothing more of a batch can be kept (a stop, a body over its
-  limit, the per-sync cap, a card error), the rest of its answers (up to 7 whole bodies) isn't
+- **Stopping a batch early:** once nothing more of a batch can be kept (a stop, the per-sync
+  cap, a card error), the rest of its answers (up to 7 whole bodies) isn't
   read just to be thrown away. The session is ended at once (`mail_session_abort()`), as a
   dropped connection would end it, and what was finished is saved. Ctrl-C at the shell already
   ends the job at once (`mail_sync_save_now()`).

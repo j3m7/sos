@@ -1100,6 +1100,14 @@ static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
     shell_printf(sh, ": %u new", (unsigned)st->downloaded);
     if (st->header_only)
         shell_printf(sh, " (%u as header only: over 1 MB)", (unsigned)st->header_only);
+    if (st->oversized)                      // #484: the rest of its batch was kept
+        shell_printf(sh, " (UID %u: the server sent %llu bytes for a message it announced as %u;"
+                         " %s%s)",
+                     (unsigned)st->oversized_uid, (unsigned long long)st->oversized_seen,
+                     (unsigned)st->oversized_size,
+                     st->oversized_header ? "its header was too large too, so it is skipped"
+                                          : "skipped, its header comes at the next sync",
+                     st->oversized > 1 ? "; others too" : "");
     if (st->removed)
         shell_printf(sh, ", %u removed", (unsigned)st->removed);
     shell_printf(sh, "; %u kept of %u on the server", (unsigned)st->listed, (unsigned)st->exists);

@@ -418,14 +418,15 @@ TEST(lies_within_a_batch) {
     CHECK(on_card(4, 0) && on_card(2, 0) && on_card(1, 0) && !on_card(3, 0));
 }
 
-// A body over its limit mid-batch: what came before it is kept, and the session is ended at once
-// instead of reading the rest of the batch only to drop it (Reviewer, #450).
-TEST(a_batch_cut_short) {
+// A body over its limit mid-batch (#484, which replaced #450's cut for this case): the message is
+// skipped by its UID and the rest of the batch kept, the session goes on (the next folders can be
+// synced), and the next sync fetches that message's header only.
+TEST(a_body_over_its_limit_mid_batch) {
     fresh_card();
     for (uint32_t u = 1; u <= 5; u++)
         add(u, 0, "m");
     memset(lie_for, 0, sizeof(lie_for));
-    lie_for[2] = FAKE_LIE_BIG;                          // 20 KB for a ~70-byte message
+    lie_for[2] = FAKE_LIE_BIG;                          // 40 KB for a ~70-byte message
     srv.big = 40000;
     for (unsigned i = 0; i < 5; i++)
         lie_uids[i] = i + 1;
@@ -434,20 +435,18 @@ TEST(a_batch_cut_short) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     srv.choose = NULL;
     srv.big = 0;
-    CHECK(mail_sync_stats(y)->stopped);
-    CHECK(!strcmp(mail_sync_stats(y)->stop_why,
-                  "the server sent more for a message than it announced; stopped"));
-    CHECK(mail_sync_stats(y)->cut);
-    CHECK_EQ(sess.st, MAIL_S_DONE);                     // ended by us, not drained, no failure
-    CHECK(!strcmp(mail_session_error(&sess), ""));
-    CHECK_EQ(mail_sync_stats(y)->downloaded, 1);        // 1 came before 2's lie
-    CHECK(on_card(1, 0) && !on_card(3, 0));
+    CHECK(!mail_sync_stats(y)->stopped && !mail_sync_stats(y)->cut);
+    CHECK_EQ(sess.st, MAIL_S_READY);                    // the session goes on
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 4);        // all but 2
+    CHECK_EQ(mail_sync_stats(y)->oversized_uid, 2);
+    CHECK(on_card(1, 0) && !on_card(2, 0) && on_card(3, 0) && on_card(5, 0));
     CHECK(load());
-    CHECK_EQ(loaded.n, files_in_sub("/cur"));
+    CHECK_EQ(loaded.n, files_in_sub("/cur") + 1);       // 2's record has no file yet
     CHECK_EQ(files_in_sub("/tmp"), 0);
-    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // the rest, next time
-    CHECK_EQ(mail_sync_stats(y)->downloaded, 4);
-    CHECK(files_are_their_messages());
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // 2's header, next time
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 1);
+    CHECK_EQ(mail_sync_stats(y)->header_only, 1);
+    CHECK_EQ(files_in_sub("/cur"), 5);
 }
 
 // The per-sync cap cut mid-batch (a server sending more than it announced, in total): the step
@@ -546,16 +545,78 @@ static bool card_file_is(uint32_t uid, const char *want) {
     return !strcmp(got, want);
 }
 
+// #484, the audit's repro: 20 messages, UID 15 announced small and sent as 20000 bytes. Before,
+// the batch it was in was cut at every sync and the newer messages never came. Now the first sync
+// keeps every other message, the folder isn't cut (the next folders go on), and UID 15 is
+// remembered; the second fetches its header only; the third has nothing to do.
+TEST(an_oversized_message_is_skipped_alone) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 20; u++)
+        add(u, 0, "m");
+    srv.msgs[14].lie = FAKE_LIE_BIG;
+    srv.big = 20000;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    const mail_sync_stats_t *st = mail_sync_stats(y);
+    CHECK(!st->stopped && !st->cut);
+    CHECK_EQ(st->downloaded, 19);
+    CHECK_EQ(st->oversized, 1);
+    CHECK_EQ(st->oversized_uid, 15);
+    CHECK(!st->oversized_header);
+    CHECK_EQ(files_in_sub("/cur"), 19);
+    CHECK(load() && mail_fstate_find(&loaded, 15) &&
+          mail_fstate_find(&loaded, 15)->state == MAIL_REC_OVERSIZED);
+    CHECK(mail_fstate_find(&loaded, 16) && mail_fstate_find(&loaded, 20));
+
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // its header, alone
+    st = mail_sync_stats(y);
+    CHECK_EQ(st->downloaded, 1);
+    CHECK_EQ(st->header_only, 1);
+    CHECK_EQ(st->oversized, 0);
+    CHECK_EQ(files_in_sub("/cur"), 20);
+    CHECK(load() && mail_fstate_find(&loaded, 15) &&
+          mail_fstate_find(&loaded, 15)->state ==
+              (MAIL_REC_STORED | MAIL_REC_HEADER_ONLY | MAIL_REC_OVERSIZED));
+
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // nothing more
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
+    srv.big = 0;
+}
+
+// Its header is too large as well (a lie for the header too): given up, never asked for again.
+TEST(an_oversized_header_is_given_up) {
+    fresh_card();
+    add(1, 0, "a");
+    add(2, 0, "b");
+    srv.msgs[0].lie = FAKE_LIE_BIG;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 1);
+    srv.lie = FAKE_LIE_BIG;                             // now the header lies too: 40 KB,
+    size_cap = 20000;                                   // past a header's limit (the size cap)
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->oversized, 1);
+    CHECK(mail_sync_stats(y)->oversized_header);
+    CHECK(load() && mail_fstate_find(&loaded, 1) &&
+          mail_fstate_find(&loaded, 1)->state == (MAIL_REC_OVERSIZED | MAIL_REC_HEADER_ONLY));
+    srv.lie = 0;
+    size_cap = 0;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // not asked for again
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
+    CHECK_EQ(mail_sync_stats(y)->oversized, 0);
+}
+
 TEST(a_lying_server) {
     fresh_card();                                       // much more than RFC822.SIZE said
     add(1, 0, "a");
     srv.lie = FAKE_LIE_BIG;
-    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    CHECK(mail_sync_stats(y)->stopped);
-    CHECK(strstr(mail_sync_stats(y)->stop_why, "more for a message than it announced") != NULL);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // skipped alone, not a stop (#484)
+    CHECK(!mail_sync_stats(y)->stopped && !mail_sync_stats(y)->cut);
+    CHECK_EQ(mail_sync_stats(y)->oversized, 1);
+    CHECK_EQ(mail_sync_stats(y)->oversized_uid, 1);
+    CHECK_EQ(mail_sync_stats(y)->oversized_seen, 40000);   // read to its end, counted
     CHECK_EQ(files_in_sub("/cur"), 0);
     CHECK_EQ(files_in_sub("/tmp"), 0);
-    CHECK(mail_sync_stats(y)->bytes < 40000);
+    CHECK(load() && mail_fstate_find(&loaded, 1) &&
+          mail_fstate_find(&loaded, 1)->state == MAIL_REC_OVERSIZED);
 
     fresh_card();                                       // the section again: ignored
     add(1, 0, "a");
@@ -926,6 +987,8 @@ int main(void) {
     RUN(a_lost_or_broken_state);
     RUN(a_message_gone_meanwhile);
     RUN(a_lying_server);
+    RUN(an_oversized_message_is_skipped_alone);
+    RUN(an_oversized_header_is_given_up);
     RUN(the_sync_cap_holds_inside_a_message);
     RUN(two_folders_share_the_cap);
     RUN(timings_with_a_clock);
@@ -944,7 +1007,7 @@ int main(void) {
     RUN(batches_of_messages);
     RUN(a_batch_is_of_one_kind);
     RUN(lies_within_a_batch);
-    RUN(a_batch_cut_short);
+    RUN(a_body_over_its_limit_mid_batch);
     RUN(a_cap_cut_saves_then_ends_the_session);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
