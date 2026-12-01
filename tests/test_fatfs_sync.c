@@ -34,6 +34,7 @@ TEST(a_failed_sync_fails_f_sync_and_f_close) {
     fsck_disk_sync_fails = true;
     CHECK_EQ(f_sync(&f), FR_DISK_ERR);
     fsck_disk_sync_fails = false;
+    CHECK_EQ(f_close(&f), FR_OK);
 
     // The log writer's way: append, then f_close() as the sync.
     CHECK_EQ(f_open(&f, "/log.txt", FA_OPEN_APPEND | FA_WRITE), FR_OK);
@@ -41,6 +42,13 @@ TEST(a_failed_sync_fails_f_sync_and_f_close) {
     fsck_disk_sync_fails = true;
     CHECK_EQ(f_close(&f), FR_DISK_ERR);
     fsck_disk_sync_fails = false;
+    // ...and the file is let go all the same (src/files/fclose_wrap.c): FatFs alone keeps its
+    // FF_FS_LOCK slot after a failed sync, and opening it to write again says FR_LOCKED.
+    CHECK(f.obj.fs == NULL);
+    CHECK_EQ(f_open(&f, "/log.txt", FA_OPEN_APPEND | FA_WRITE), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
+    // The same for the f_sync() failure above: that file's slot is still held (its FIL is
+    // open), and its f_close() now writes nothing and succeeds.
 
     fsck_disk_unmount();
     fsck_disk_free(disk);

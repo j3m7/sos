@@ -819,9 +819,11 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
     # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
-    add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c)
+    # f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
+    add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c)
     target_include_directories(test_fatfs_sync PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
+    target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close)
     add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
 
     # src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
