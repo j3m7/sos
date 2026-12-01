@@ -113,6 +113,39 @@ TEST(plain_login_and_a_message) {
     CHECK_EQ(run_until(settled, 100), SMTP_S_DONE);
 }
 
+// smtp_send() copies the rcpt pointers (#481): the envelope is built on a frame that is gone,
+// and its stack is overwritten, before RCPT TO goes out. Without the copy, next_rcpt() reads the
+// dead array (ASan: stack-use-after-return; here, the poison's pointers).
+static const char rcpt_a[] = "ana@example.com", rcpt_b[] = "bo@example.org";
+
+static bool __attribute__((noinline)) send_from_a_dead_frame(void) {
+    const char *rcpt[2] = {rcpt_a, rcpt_b};
+    smtp_envelope_t env = {.from = USER, .rcpt = rcpt, .nrcpt = 2, .size = (uint32_t)msg_len};
+    smtp_body_t body = {src_read, src_check, NULL};
+    return smtp_send(&s, &env, &body, now);
+}
+
+static void __attribute__((noinline)) overwrite_the_stack(void) {
+    volatile const char *junk[512];
+    for (size_t i = 0; i < sizeof(junk) / sizeof(junk[0]); i++)
+        junk[i] = "mallory@example.net";
+    (void)junk[0];
+}
+
+TEST(the_envelope_can_be_on_the_callers_stack) {
+    fake_smtp_init(&srv);
+    login();
+    source("Subject: hi\r\n\r\nbody\r\n");
+    CHECK(send_from_a_dead_frame());
+    overwrite_the_stack();
+    CHECK_EQ(run_until(settled, 100000), SMTP_S_READY);
+    CHECK_EQ(smtp_outcome(&s), SMTP_SENT);
+    CHECK(strstr(srv.log, "RCPT TO:<ana@example.com>\nRCPT TO:<bo@example.org>\nDATA\n") != NULL);
+    CHECK(strstr(srv.log, "mallory") == NULL);
+    smtp_quit(&s, now);
+    CHECK_EQ(run_until(settled, 100), SMTP_S_DONE);
+}
+
 TEST(login_mechanism) {
     fake_smtp_init(&srv);
     srv.auth = FAKE_SMTP_LOGIN;
@@ -440,6 +473,7 @@ TEST(silence_and_closing) {
 
 TEST_MAIN(
     RUN(plain_login_and_a_message);
+    RUN(the_envelope_can_be_on_the_callers_stack);
     RUN(login_mechanism);
     RUN(a_refused_literal_then_the_domain);
     RUN(a_wrong_password);

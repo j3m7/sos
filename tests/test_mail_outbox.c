@@ -244,6 +244,20 @@ static smtp_state_t send_built(void) {
     return s.st;
 }
 
+// mail send's Sent copy allocates its source zeroed and may fail before opening it (TLS, login,
+// LIST, Ctrl-C); its cleanup still closes it (#481). A zeroed source, and a closed one, close as
+// nothing: no f_close() on a FIL never opened, no wc_Sha256Free() on a hash never started.
+TEST(a_source_never_opened_closes_as_nothing) {
+    outbox_source_t *fresh = calloc(1, outbox_source_size());
+    CHECK(fresh != NULL);
+    outbox_source_close(fresh);
+    outbox_source_close(fresh);
+    void *zero = calloc(1, outbox_source_size());
+    CHECK(zero && !memcmp(fresh, zero, outbox_source_size()));  // nothing written into it either
+    free(zero);
+    free(fresh);
+}
+
 // A reply's In-Reply-To reaches the envelope: mail send matches the reply mark against it.
 TEST(a_reply_keeps_in_reply_to) {
     static const char re[] = "To: ana@example.com\nSubject: Re: Lunch\n"
@@ -352,6 +366,7 @@ TEST_MAIN(
     RUN(drafts_it_refuses);
     RUN(the_draft_is_held_during_the_build);
     RUN(stopped_mid_build);
+    RUN(a_source_never_opened_closes_as_nothing);
     RUN(a_reply_keeps_in_reply_to);
     RUN(sent_and_settled);
     RUN(an_open_copy_is_reported_left);

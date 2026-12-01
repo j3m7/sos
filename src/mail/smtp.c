@@ -481,6 +481,9 @@ bool smtp_send(smtp_t *s, const smtp_envelope_t *env, const smtp_body_t *body, u
         return false;
     }
     s->env = *env;
+    for (unsigned i = 0; i < env->nrcpt; i++)
+        s->rcpt[i] = env->rcpt[i];          // the caller's array may be on a frame that's gone
+    s->env.rcpt = s->rcpt;
     s->body = *body;
     s->rcpt_i = 0;
     s->refused = -1;
