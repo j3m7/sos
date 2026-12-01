@@ -132,6 +132,22 @@ static uint32_t get_num_sectors_cached(sd_card_t *c) {
     return lib_get_num_sectors(c);
 }
 
+// FatFs's CTRL_SYNC, with the driver's answer. The library's glue (lib/sdcard src/src/glue.c,
+// v3.6.2) calls sync() and returns RES_OK whatever it said, so a failed stop of an open
+// multi-block write (CMD25) never reached FatFs: f_sync() and f_close() said FR_OK for bytes the
+// card may not have (#494). The link wraps disk_ioctl (CMakeLists.txt) and this answers
+// CTRL_SYNC itself; everything else goes to the library's.
+DRESULT __real_disk_ioctl(BYTE pdrv, BYTE cmd, void *buff);
+DRESULT __wrap_disk_ioctl(BYTE pdrv, BYTE cmd, void *buff);
+DRESULT __wrap_disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {
+    if (cmd != CTRL_SYNC)
+        return __real_disk_ioctl(pdrv, cmd, buff);
+    sd_card_t *c = sd_get_by_num(pdrv);
+    if (!c)
+        return RES_PARERR;
+    return c->sync(c) == SD_BLOCK_DEVICE_ERROR_NONE ? RES_OK : RES_ERROR;
+}
+
 static struct { uint32_t writes, reads, sectors, last_sector, last_count; } io_stats;
 
 // A card that stopped answering (pulled out, or dead): the block hooks set this on the driver's
@@ -1373,9 +1389,15 @@ static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, 
     va_end(ap);
     if (j) {
         // The driver can leave a multi-block write open between calls: finish it before the
-        // card may be taken out.
-        if (j->written && !(card.state.m_Status & STA_NOINIT))
-            card.sync(&card);
+        // card may be taken out. If that fails, the last sectors written may not be on the card,
+        // whatever the repair said (#494).
+        if (j->written && !(card.state.m_Status & STA_NOINIT) &&
+            card.sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE) {
+            size_t n = strlen(line);
+            snprintf(line + n, sizeof(line) - n, "; but the card refused the last write (its "
+                     "final sync failed): run sd check again");
+            ok = false;
+        }
         size_t len = sizeof(*j) + j->mem_len;
         sdcrypt_wipe(j, len);               // sectors of the decrypted volume
         heap_release(HEAP_FILES, j);
