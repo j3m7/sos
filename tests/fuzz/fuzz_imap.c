@@ -197,8 +197,10 @@ static void folder_names(const uint8_t *data, size_t size) {
     }
     n = mutf7_encode((const char *)data, size, a, sizeof(a));
     if (n) {
+        // The decoder refuses names with controls or code points the terminal hides (#529): the
+        // raw mUTF-7 is shown then. Whatever it does decode is the name encoded.
         size_t m = mutf7_decode(a, n, b, sizeof(b));
-        if (size && (m != size || memcmp(b, data, size) != 0))
+        if (size && m && (m != size || memcmp(b, data, size) != 0))
             abort();
     }
 }

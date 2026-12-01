@@ -30,6 +30,7 @@
 #include "time/nts_ke.h"
 #include "time/nts_ntp.h"
 #include "net/resolve.h"
+#include "core/board.h"
 #include "tls/tls.h"
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/aes.h>
@@ -41,6 +42,11 @@ err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback found, v
 
 const char *net_resolve_refused(void) {
     return "DNS lookup refused";
+}
+
+// The radio is up here (#546: nts.c asks before it touches lwIP).
+bool board_radio_ok(void) {
+    return true;
 }
 
 #include "test.h"

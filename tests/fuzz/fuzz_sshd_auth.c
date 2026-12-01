@@ -183,6 +183,7 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {     // attach's messages
 void shell_job_failed(shell_t *sh) { (void)sh; }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 void lua_host_forget(shell_t *sh) { (void)sh; }
+void mime_view_forget(const shell_t *sh) { (void)sh; }
 // Each session's shell is on the heap (HEAP_SHELL): calloc, so ASan sees leaks and overruns.
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_zalloc(heap_tag_t tag, size_t n) { (void)tag; return calloc(1, n); }

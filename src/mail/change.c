@@ -251,7 +251,8 @@ const char *mail_targets_add(const char *targets_file, const char *name, int *in
             goto out;
         }
     if (n == MAIL_TARGETS_MAX) {
-        why = "too many different move targets wait; sync first";
+        why = "too many different move targets (255, never compacted): "
+              "use a folder already moved to";
         goto out;
     }
     size_t len = 0;
@@ -262,7 +263,8 @@ const char *mail_targets_add(const char *targets_file, const char *name, int *in
         len += m + 1;
     }
     if (len + k + 1 > MAIL_TARGETS_FILE_MAX) {
-        why = "the move targets file is full; sync first";
+        why = "the move targets file is full (never compacted): "
+              "use a folder already moved to";
         goto out;
     }
     memcpy(out + len, name, k);

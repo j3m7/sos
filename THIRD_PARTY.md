@@ -184,3 +184,10 @@ Both add restrictions beyond those GPLv3 permits, which may conflict with distri
 firmware binaries under GPL-3.0-or-later. Building and running SOS for yourself is not affected.
 Before distributing firmware images, get this reviewed; other GPL projects on the Pico W face the
 same question.
+
+## Data
+
+| Data | Where | Origin |
+|---|---|---|
+| Two TLS root certificates (DER), compiled into the firmware: SSL.com Root Certification Authority ECC and ISRG Root X1 | `src/tls/tls_roots.c` | The CAs' public root certificates, taken from the system CA store; the file's comments give each one's SHA-256 fingerprint |
+| Time zone rules, one line per IANA zone, installed on the card (not compiled into the firmware) | `tz/zones.bundle` | The IANA time zone database (tzdata), built by `tools/tz-bundle.sh` from IANA's signed release; the release is named in `tz/VERSION` |

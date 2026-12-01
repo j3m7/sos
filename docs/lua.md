@@ -142,7 +142,7 @@ option, a body over `max_body`). Options, all optional except `url` for `request
 
 `sos.http.download(url, path [, opts])` writes the body to the file at `path` (as `sos.write`
 does, so not under `/sys` or `/var/conf`), 4 KB at a time, so it can be far larger than a script's memory. Only a
-2xx response is written: the response then has `size` (the bytes written) instead of `body`. Any
+200 or 203 response (the whole file) is written: the response then has `size` (the bytes written) instead of `body`. Any
 other status leaves the file alone and comes back with its `body` as `get` would (an error page,
 say). With no `max_body`, a download has no size limit (the error page still stops at 32 KB). If
 the transfer fails (the connection, the card, a body over `max_body`), the call returns `nil` and

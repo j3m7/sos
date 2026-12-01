@@ -48,46 +48,72 @@ static bool pending_ok(uint16_t pending) {
     return !(pending & ~0x1f1fu) && !((pending >> 8) & ~pending & 0x1f);
 }
 
-const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st) {
+const char *mail_fstate_header(const uint8_t *buf, mail_fstate_t *st, uint32_t *count) {
     st->n = 0;
     st->uidvalidity = st->uidnext = 0;
     st->modseq = 0;
     st->trash = false;
-    if (len < MAIL_STATE_HEADER || memcmp(buf, magic, sizeof(magic)) != 0)
+    if (memcmp(buf, magic, sizeof(magic)) != 0)
         return "not a state file";
-    uint32_t count = get32(buf + 24);
-    if (count > MAIL_STATE_MAX || count > st->cap)
+    *count = get32(buf + 24);
+    if (*count > MAIL_STATE_MAX)
         return "more records than a folder keeps";
-    if (len != MAIL_STATE_HEADER + (size_t)count * MAIL_STATE_RECORD)
-        return "the size doesn't match the record count";
     uint32_t hflags = get32(buf + 28);
     if (hflags & ~1u)
         return "unknown header flags";
-    uint32_t uidvalidity = get32(buf + 8), uidnext = get32(buf + 12);
+    uint32_t uidvalidity = get32(buf + 8);
     if (uidvalidity == 0)
         return "no UIDVALIDITY";
-    uint32_t last = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        const uint8_t *p = buf + MAIL_STATE_HEADER + (size_t)i * MAIL_STATE_RECORD;
-        mail_rec_t r = {
-            .uid = get32(p), .size = get32(p + 4), .flags = get16(p + 8),
-            .pending = get16(p + 10), .state = p[12], .move_to = p[13], .name_flags = p[14],
-        };
-        if (r.uid <= last)
-            return "the records aren't in UID order";
-        if (p[15] != 0 || (r.name_flags & ~0x1fu) || !state_ok(r.state) ||
-            !pending_ok(r.pending) ||
-            (!(r.state & MAIL_REC_MOVE) && r.move_to))
-            return "a record isn't valid";
-        if (uidnext && r.uid >= uidnext)
-            return "a record's UID is past UIDNEXT";
-        st->r[i] = r;
-        last = r.uid;
-    }
     st->uidvalidity = uidvalidity;
-    st->uidnext = uidnext;
+    st->uidnext = get32(buf + 12);
     st->modseq = (uint64_t)get32(buf + 16) | (uint64_t)get32(buf + 20) << 32;
     st->trash = hflags & 1u;
+    return NULL;
+}
+
+const char *mail_fstate_record(const uint8_t *p, const mail_fstate_t *st, uint32_t last,
+                               mail_rec_t *r) {
+    *r = (mail_rec_t){
+        .uid = get32(p), .size = get32(p + 4), .flags = get16(p + 8),
+        .pending = get16(p + 10), .state = p[12], .move_to = p[13], .name_flags = p[14],
+    };
+    if (r->uid <= last)
+        return "the records aren't in UID order";
+    if (p[15] != 0 || (r->name_flags & ~0x1fu) || !state_ok(r->state) ||
+        !pending_ok(r->pending) || (!(r->state & MAIL_REC_MOVE) && r->move_to))
+        return "a record isn't valid";
+    if (st->uidnext && r->uid >= st->uidnext)
+        return "a record's UID is past UIDNEXT";
+    return NULL;
+}
+
+bool mail_rec_pending(const mail_rec_t *r) {
+    return (r->pending & 0x1f) || (r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE));
+}
+
+const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st) {
+    uint32_t count = 0;
+    if (len < MAIL_STATE_HEADER) {
+        st->n = 0;
+        return "not a state file";
+    }
+    const char *why = mail_fstate_header(buf, st, &count);
+    if (!why && count > st->cap)
+        why = "more records than a folder keeps";
+    if (!why && len != MAIL_STATE_HEADER + (size_t)count * MAIL_STATE_RECORD)
+        why = "the size doesn't match the record count";
+    uint32_t last = 0;
+    for (uint32_t i = 0; !why && i < count; i++) {
+        why = mail_fstate_record(buf + MAIL_STATE_HEADER + (size_t)i * MAIL_STATE_RECORD, st,
+                                 last, &st->r[i]);
+        last = st->r[i].uid;
+    }
+    if (why) {
+        st->uidvalidity = st->uidnext = 0;
+        st->modseq = 0;
+        st->trash = false;
+        return why;
+    }
     st->n = count;
     return NULL;
 }

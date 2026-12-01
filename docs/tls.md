@@ -157,7 +157,8 @@ sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   announced length, the last chunk, or a clean TLS close; on plain http, the TCP close). A
   failure or Ctrl-C deletes it. A `<file>.part` already there is refused (`exists (move or
   remove it)`) and left as it was.
-- **Only `2xx` is saved;** another status prints its line and the first 256 bytes of the body
+- **Only `200` or `203` is saved** (the whole representation); another status, `206 Partial
+  Content` or `204 No Content` included, prints its line and the first 256 bytes of the body
   (filtered), and saves nothing.
 - **Redirects** are followed (at most 5, each hop printed as `-> <url>`, each with its own
   certificate check); https to plain http only with `-k`, http to https always.

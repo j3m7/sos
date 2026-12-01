@@ -99,7 +99,9 @@ is never shown. The order is the one in `src/core/rootburn.h`:
    error-corrected rows. (`rehearse` stops here on purpose: the page is spent, and locked like
    any other spent page.)
 4. It writes the check over the secret.
-5. It reads the secret and the check back the careful way and verifies them.
+5. It reads the secret and the check back through the unguarded read alias and verifies them: a
+   row that did not take is then reported as a failed write, not a fault in the middle of the
+   burn. The firmware that later uses the secret reads it guarded.
 6. It writes the marker. Only now does the page hold a root secret.
 7. It locks the page: bootloader inaccessible, Non-secure inaccessible, Secure read-only (which
    also stops a later bug from rewriting the page). On an A2 the bootloader lock is the one

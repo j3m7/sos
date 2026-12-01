@@ -21,6 +21,7 @@
 // (docs/design/build-features.md §4.8).
 
 #include "core/sensors.h"
+#include "core/board.h"
 
 #include "hardware/adc.h"
 #if SOS_HAVE_NET
@@ -81,6 +82,13 @@ int sensors_read_temp(void) {
 
 int sensors_read_vsys(void) {
 #if SOS_HAVE_NET && defined(PICO_VSYS_PIN) && defined(CYW43_WL_GPIO_VBUS_PIN)
+    // Without the Wi-Fi chip's driver (#546) there is no reading: USB power comes from the chip,
+    // and the VSYS divider is only switched onto the shared pin while the driver holds the chip's
+    // select line high (unswitched, the pin reads about 0.06 V).
+    if (!board_radio_ok()) {
+        usb = -1;
+        return SENSORS_NONE;
+    }
     cyw43_thread_enter();
     // USB power, from the Wi-Fi chip's VBUS sense pin. Asking also wakes the Wi-Fi chip, which
     // Raspberry Pi's read_vsys example does before reading VSYS.

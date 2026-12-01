@@ -54,6 +54,11 @@ size_t http_url_format(const http_url_t *u, char *out, size_t size);
 // The statuses a client follows: 301, 302, 303, 307, 308 (with a Location header).
 bool http_status_redirects(int status);
 
+// A response that is the whole representation, to save as the download: 200 or 203 (#514). Any
+// other 2xx (206 Partial Content to a request that asked for no range, 204 No Content, ...) is
+// not; it's shown as a status, as a non-2xx is.
+bool http_status_complete(int status);
+
 // Resolve a Location header's value against the URL of the request that got it (RFC 3986 §5.2):
 // absolute ("https://h/p"), without the scheme ("//h/p", the base's scheme), an absolute path ("/p"), a query ("?q")
 // or a relative path ("../p", "p"), with "." and ".." segments removed. A fragment is dropped.
@@ -67,7 +72,8 @@ const char *http_url_resolve(const http_url_t *base, const char *location, char 
 // (http_url_parse_any(): no user:password@, no IPv6, the limits). https is always allowed (from
 // http too). Plain http only with allow_plain, and from an https URL also only with
 // allow_downgrade (fetch -k), each refusal with its own message. Any other scheme is refused.
-// Returns NULL, or what's wrong; on failure *url is unspecified.
+// Returns NULL, or what's wrong; on failure *url and text are left as they were (#514: the
+// request's URL, still to be logged, isn't half overwritten by a refused target).
 const char *http_redirect_target(http_url_t *url, const char *location, bool allow_plain,
                                  bool allow_downgrade, char *text, size_t size);
 
