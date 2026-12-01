@@ -49,6 +49,15 @@ const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_u
 #define TLS_CLOCK_NOT_SET "the clock isn't set, so certificates can't be checked; run 'time sync'"
 const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set);
 
+// TLS to an IP address isn't supported: wolfSSL checks the host against the certificate's DNS
+// names only, so an address could never verify (#490, audit F153; the user's decision: refuse
+// it plainly rather than fail inside the handshake). True for a host of only digits and dots
+// (an IPv4 address in any of its forms) or with a ':' (IPv6). tls_open() refuses such a
+// host with TLS_IP_HOST; a plain connection takes it.
+#define TLS_IP_HOST "TLS needs a host name: an IP address can't be checked against the server's " \
+                    "certificate"
+bool tls_host_is_ip(const char *host);
+
 // Whether verify_cb() lets a certificate date error through: only for TLS_SYSTEM, and only
 // while the clock isn't set.
 bool tls_dates_waived(tls_use_t use, bool clock_set);

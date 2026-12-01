@@ -20,6 +20,9 @@ DESCRIPTION
     When a site fails with "no trusted root", 'tls roots add <host>' finds the
     root it chains to and adds it:
 
+      <host> is a DNS name: TLS to an IP address is refused (an address can't
+      be checked against a certificate), here and in http, fetch and Lua.
+
       1. It connects to <host> (port 443, or :port; 4460 is NTS-KE) and keeps
          the certificates the server sends.
       2. From the highest one, it downloads each issuer's certificate from the
