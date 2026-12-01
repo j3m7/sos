@@ -168,6 +168,11 @@ add_test(NAME imap COMMAND test_imap)
 add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
 target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_account COMMAND test_mail_account)
+# src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
+add_executable(test_progress test_progress.c)
+target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
+add_test(NAME progress COMMAND test_progress)
+
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)

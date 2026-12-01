@@ -471,7 +471,31 @@ TEST(silence_and_closing) {
     CHECK(!strcmp(smtp_error(&s), "the server is closing the connection: 4.3.2 going down"));
 }
 
+// #532 (F139): a reply that trickles in a byte every 10 s never goes silent; it gets no more
+// time in all than silence would (SMTP_TIMEOUT_MS).
+TEST(a_dripping_reply_meets_its_deadline) {
+    fake_smtp_init(&srv);
+    login();
+    CHECK_EQ(s.st, SMTP_S_READY);
+    source("x\r\n");
+    smtp_envelope_t env = {.from = USER, .rcpt = two, .nrcpt = 1, .size = 3};
+    smtp_body_t body = {src_read, src_check, NULL};
+    CHECK(smtp_send(&s, &env, &body, now));
+    srv.out_len = srv.out_pos = 0;                  // the server's answer to MAIL: a drip
+    static const char reply[] = "250-a very long reply that never seems to end\r\n";
+    uint32_t t = now;
+    for (size_t i = 0; s.st == SMTP_S_MAIL && i < sizeof(reply) - 1; i++) {
+        t += 10000;
+        srv.out[srv.out_len++] = reply[i];
+        smtp_step(&s, t);
+    }
+    CHECK_EQ(s.st, SMTP_S_FAILED);
+    CHECK(!strcmp(smtp_error(&s), "the server's reply came too slowly"));
+    CHECK(t - now <= SMTP_TIMEOUT_MS + 10000);
+}
+
 TEST_MAIN(
+    RUN(a_dripping_reply_meets_its_deadline);
     RUN(plain_login_and_a_message);
     RUN(the_envelope_can_be_on_the_callers_stack);
     RUN(login_mechanism);
