@@ -130,6 +130,14 @@ static int interrupt(lua_State *L) {
     return luaL_error(L, "interrupted");
 }
 
+// The pattern matcher's own check (lstrlib_sos.c, #483): a match that backtracks runs in C,
+// where the hook never fires; this lets Ctrl-C and `lua stop` end it as they end a loop.
+void sos_lua_match_tick(lua_State *L) {
+    lua_beat.beats++;
+    if (lua_job.cancel)
+        interrupt(L);
+}
+
 static void hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
     lua_beat.beats++;                       // the `core1` health check's heartbeat

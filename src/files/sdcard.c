@@ -344,16 +344,19 @@ static bool locked_no_memory;
 // initialized. Fills `info` on SDCRYPT_OK; *from_backup says the backup opened it.
 static int open_card(sdcrypt_info_t *info, bool *from_backup) {
     uint8_t *primary = cs->buf, *backup = cs->buf + SDCRYPT_SECTOR;
-    if (read_blocks_logged(&card, primary, 0, 1) != SD_BLOCK_DEVICE_ERROR_NONE) {
+    // An unreadable sector 0 is what the backup header is for (#561): it can still open the
+    // card, and repair_after_mount() writes sector 0 again from it.
+    bool have_primary = read_blocks_logged(&card, primary, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
+    bool have_backup = read_blocks_logged(&card, backup, SDCRYPT_BACKUP, 1) ==
+                       SD_BLOCK_DEVICE_ERROR_NONE;
+    if (!have_primary && !have_backup) {
         memset(info, 0, sizeof(*info));
         return SDCRYPT_PLAIN;   // unreadable: FatFs will say so
     }
-    bool have_backup = read_blocks_logged(&card, backup, SDCRYPT_BACKUP, 1) ==
-                       SD_BLOCK_DEVICE_ERROR_NONE;
     uint8_t key[CARDKEY_LEN];
     bool have_key = cardkey_get(key);
-    int r = sdcrypt_card_open(primary, have_backup ? backup : NULL, have_key ? key : NULL, info,
-                              from_backup);
+    int r = sdcrypt_card_open(have_primary ? primary : NULL, have_backup ? backup : NULL,
+                              have_key ? key : NULL, info, from_backup);
     sdcrypt_wipe(key, sizeof(key));
     return r;
 }
