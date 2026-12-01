@@ -1628,15 +1628,20 @@ DESCRIPTION
     A search brings the line with the match to the top (near the end, the
     last screen is shown instead), shows every match on screen in reverse
     video, and says on the bottom row which line the match is on ('found on
-    line 42'), so a match on a page that fits the screen is shown too.
+    line 42'), so a match on a page that fits the screen is shown too. On a
+    large file a search reads it a piece at a time, and the bottom row says
+    how far it is ('searching: 12.5 MB of 48.0 MB'); Ctrl-C stops it, q
+    leaves, other keys wait until it's done. The rest of the board carries
+    on meanwhile.
 
 KEYS
     Space, f, PgDn / b, PgUp    a screen forward / back
     d / u                       half a screen forward / back
     j, Enter, Down / k, Up      a line forward / back
     g, Home / G, End            the start / the end of the file (the first G
-                                on a large file counts its lines, about a
-                                second per megabyte)
+                                on a large file counts its lines, about two
+                                seconds per megabyte: the bottom row shows
+                                how far it is; Ctrl-C stops it)
     Left / Right                half a screen sideways, for long lines
     / (Ctrl-F)                  find: type the text, Enter finds the first
                                 match from the top line on (empty: the last

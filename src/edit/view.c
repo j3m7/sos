@@ -58,7 +58,9 @@ static void view_key(shell_t *sh, int key, void *arg) {
             pager_resize(&v->pg, rows, cols);
         return;
     }
-    if (v->live && key == 0x03 && !v->pg.finding) {  // Ctrl-C stops the command, not the pager
+    // Ctrl-C stops the command, not the pager; during a scan (a search, the line count) it stops
+    // the scan (pager_key()).
+    if (v->live && key == 0x03 && !v->pg.finding && !pager_busy(&v->pg)) {
         v->stop = true;
         return;
     }
@@ -125,6 +127,8 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
         view_free(v);
         return false;
     }
+    if (pager_busy(&v->pg))                 // a scan of the text: a step of it a pass (#540)
+        pager_step(&v->pg);
     int waiting = v->pg.log_waiting;
     bool draw = fsterm_step(sh, &v->term, &waiting);
     pager_set_log_waiting(&v->pg, waiting);

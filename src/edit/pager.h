@@ -20,7 +20,9 @@
 // separated by '\n'; a CR before it shows as '?', like any control character, so a CRLF file
 // reads with a '?' at each line's end. Lines don't wrap: the view scrolls sideways (Left/Right).
 // Line numbers are counted from the start as the view moves, and the total is counted (one pass
-// over the text) the first time it is needed: the end key, or a search that wraps around.
+// over the text) the first time it is needed: the end key, or a match in the last screenful. That
+// pass and a search are scans, stepped PAGER_SCAN_STEP bytes at a time (pager_step()) so a large
+// file doesn't hold the main loop (#540).
 //
 // Search (/ or Ctrl-F, then n for the next): a new search starts at the top line shown, n just
 // past the match before it while that is still on screen (else at the top line), and both wrap
@@ -30,6 +32,10 @@
 
 #define PAGER_WINDOW   (16 * 1024)      // of the text in RAM at a time
 #define PAGER_FIND_MAX 64
+// A scan over the whole text (the line count for the end key, a search) reads at most this much
+// per pager_step(), so a large file on the card doesn't hold the main loop (and the watchdog)
+// for its whole length (#540): the first step runs in pager_key(), the rest one per pass.
+#define PAGER_SCAN_STEP (32 * 1024)
 
 typedef struct {
     // Copy up to n bytes from off into buf; the count copied, fewer than asked only at the end of
@@ -79,6 +85,20 @@ typedef struct {
     char msg[128];              // shown instead of the status until the next key
     int log_waiting;            // console log messages held back while paging
 
+    // A scan in progress (pager_busy()): the line count (then go to the end, or show the match
+    // found), or a search (from `from` to the end, then from the start to `from`).
+    struct {
+        int kind;               // 0 none, else SCAN_COUNT or SCAN_FIND (pager.c)
+        int after;              // a count: what to do with it
+        size_t off, stop;       // the part still to read: [off, stop)
+        size_t from;            // a search: where it started
+        long from_line;         // ...and that line's number
+        long n;                 // '\n's so far (from the start, or from where this part began)
+        unsigned char last;     // a count: the last byte read
+        bool wrapped;           // a search: in its second part, from the start of the text
+        char msg[64];           // shown when the scan ends (a count for a match: its message)
+    } scan;
+
     // Drawing: where the row being rendered starts, and how many lines the frame has shown.
     size_t draw_pos;
     bool draw_past_end;
@@ -90,8 +110,16 @@ typedef struct {
 bool pager_init(pager_t *p, const char *name, pager_source_t src, size_t window);
 void pager_free(pager_t *p);
 
-// Handle one key: a byte or a KEY_* code (keys.h). Returns what the caller must do next.
+// Handle one key: a byte or a KEY_* code (keys.h). Returns what the caller must do next. A key
+// that needs a scan of the text (the end key while the lines aren't counted, a search) reads at
+// most PAGER_SCAN_STEP bytes of it here, and leaves the rest to pager_step(). While a scan runs,
+// Ctrl-C (or Ctrl-G) stops it and q quits; other keys are ignored.
 pager_action_t pager_key(pager_t *p, int key);
+
+// A scan is in progress: call pager_step() once a pass until it isn't.
+bool pager_busy(const pager_t *p);
+// Read up to PAGER_SCAN_STEP more bytes of the scan, and finish it when that was the last.
+void pager_step(pager_t *p);
 
 // The terminal's size, from the cursor position report; clamped to screen.h's limits.
 void pager_resize(pager_t *p, int rows, int cols);
