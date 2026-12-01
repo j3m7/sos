@@ -52,6 +52,10 @@ bool sdcard_exfat(void);
 // however it ended: the log writer's quiet retry waits a minute after it (core/logfile.h).
 uint64_t sdcard_last_mount_us(void);
 
+// Did the last mount attempt find no card at all (none answered, or card detect says the socket is
+// empty), rather than a card that failed? For callers that stay quiet without a card (autorun).
+bool sdcard_last_mount_no_card(void);
+
 // What `sd info` shows, as values (for Lua's sos.sd.info()). Mounts the card if it can; false
 // (and *info zeroed) if there's no card or it won't mount. total and free are the volume's bytes;
 // free_ok is false if counting the free space failed.

@@ -906,8 +906,14 @@ static int l_http_download(lua_State *L) {
     if (written && !rename_to(part, file, LR_RENAME_REPLACE | LR_RENAME_FINISH)) {
         char err[sizeof(lua_req.error)];
         memcpy(err, lua_req.error, sizeof(err));
-        remove_quietly(part);
         lua_pushnil(L);
+        if (lua_req.result == LUA_REQ_RENAME_REMOVED) {
+            // The old file is gone and the new one didn't take its place: the .part is all
+            // there is, so it stays (#519).
+            lua_pushfstring(L, "%s: %s was removed; the download is at %s", err, file, part);
+            return 2;
+        }
+        remove_quietly(part);
         lua_pushstring(L, err);
         return 2;
     }
