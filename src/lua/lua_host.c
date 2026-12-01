@@ -87,6 +87,8 @@ static void script_log(int level, const char *text) {
     log_msg(SOS_LOG_USER | level, "%s: %s", job_tag, text);
 }
 static uint64_t job_start_us;
+static uint64_t idle_since_us;          // when the last job finished: core 1 is parked after
+                                        // LUA_CORE1_PARK_S of this (lua_core1_stop(), #657)
 
 // The script may still act: its shell is there, or it runs in the background. A script whose
 // shell has gone has been stopped and changes nothing more.
@@ -733,6 +735,15 @@ static void finish(void) {
     stdin_piped = false;
     __dmb();
     lua_job.state = LJ_IDLE;
+    idle_since_us = time_us_64();
+}
+
+// Park core 1 (give its 32 KB stack back) once no script has run for LUA_CORE1_PARK_S. Only
+// with the job idle and nobody about to start one; the next script launches it again.
+static void park_check(void) {
+    if (lua_job.state == LJ_IDLE && !owner && lua_core1_up() &&
+        time_us_64() - idle_since_us >= (uint64_t)LUA_CORE1_PARK_S * 1000000u)
+        lua_core1_stop();
 }
 
 // --- background scripts --------------------------------------------------------------------------
@@ -816,6 +827,8 @@ static void autorun_check(void);
 void lua_host_poll(bool main_loop) {
     autorun_check();
     lua_held_idle(&held, time_us_64());         // not left locked while the script waits
+    if (main_loop)
+        park_check();
     if (lua_req.pending && !lua_req.done) {
         __dmb();                        // the payload after `pending`, as core 1 wrote them (#518)
         serve(main_loop);
@@ -1087,7 +1100,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     if (lua_job.state != LJ_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
     if (!lua_core1_start())
-        return "out of memory starting core 1";
+        return "not enough free memory for core 1's stack (32 KB): try again in a moment";
     if (!alloc_buffers())
         return "out of memory";
     memset(&lua_job, 0, sizeof(lua_job));
