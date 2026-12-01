@@ -17,6 +17,7 @@
 #include "mail/account.h"
 #include "mail/imap.h"
 #include "mail/mailkey.h"
+#include "mail/state.h"
 #include "mail/store.h"
 #include "mail_cmd_stubs.h"
 
@@ -424,6 +425,111 @@ TEST(add_on_the_console) {
 }
 
 // Not on the console: refused before any question.
+// #527 (F047): a name that was another mailbox before (mail remove keeps the state on the card)
+// gets that mailbox's sync state removed at mail add, its pending changes counted; the same
+// mailbox, or a state from before the stamp, keeps it.
+static void write_state(const char *path, uint32_t pending_uid) {
+    static mail_rec_t recs[3];
+    mail_fstate_t st = {.uidvalidity = 77, .uidnext = 10, .cap = 3, .r = recs, .n = 3};
+    for (uint32_t i = 0; i < 3; i++)
+        recs[i] = (mail_rec_t){.uid = i + 1, .size = 10, .state = MAIL_REC_STORED};
+    if (pending_uid)
+        recs[pending_uid - 1].pending = IMAP_FLAG_SEEN | (IMAP_FLAG_SEEN << 8);
+    static uint8_t buf[MAIL_STATE_HEADER + 3 * MAIL_STATE_RECORD];
+    size_t n = mail_fstate_write(&st, buf, sizeof(buf));
+    CHECK(n > 0);
+    FIL f;
+    UINT w = 0;
+    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, buf, (UINT)n, &w) == FR_OK);
+    f_close(&f);
+}
+
+static bool exists_file(const char *path) {
+    FILINFO fi;
+    return f_stat(path, &fi) == FR_OK;
+}
+
+#define NEW1_STATE CARD_MAIL_STATE "/new1"
+
+TEST(add_drops_another_mailboxs_state) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    mkdirs(NEW1_STATE);
+    write_file(NEW1_STATE "/owner", "imap.other.org\nold@other.org\n");
+    write_state(NEW1_STATE "/INBOX.state", 2);
+    write_file(NEW1_STATE "/folders", "Archive\n");
+    W.console = true;
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(stub_said("'new1' was another mailbox before: its sync state here (1 folder(s), 1 "
+                    "local change(s) not sent) was removed"));
+    CHECK(!exists_file(NEW1_STATE "/INBOX.state") && !exists_file(NEW1_STATE "/folders"));
+    char own[128] = "";
+    FIL f;
+    UINT got = 0;
+    CHECK(f_open(&f, NEW1_STATE "/owner", FA_READ) == FR_OK);
+    f_read(&f, own, sizeof(own) - 1, &got);
+    f_close(&f);
+    CHECK(!strcmp(own, "imap.example.com\nme@example.com\n"));
+    stub_done();
+}
+
+TEST(add_keeps_the_same_mailboxs_state) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    mkdirs(NEW1_STATE);
+    write_file(NEW1_STATE "/owner", "imap.example.com\nme@example.com\n");
+    write_state(NEW1_STATE "/INBOX.state", 2);
+    W.console = true;
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(!stub_said("was another mailbox"));
+    CHECK(exists_file(NEW1_STATE "/INBOX.state"));
+    stub_done();
+
+    stub_reset();                               // before stamps: kept, and stamped now
+    mkdirs(CARD_CONF_TMP);
+    mkdirs(NEW1_STATE);
+    write_state(NEW1_STATE "/INBOX.state", 0);
+    W.console = true;
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(exists_file(NEW1_STATE "/INBOX.state") && exists_file(NEW1_STATE "/owner"));
+    stub_done();
+}
+
+// #527 (F048): the account removed and added again with another From while the send's question
+// was open: refused, nothing sent.
+static void change_the_account(void) {
+    CHECK(mail_store_remove(ACCOUNT) == NULL);
+    mail_account_t a;
+    memset(&a, 0, sizeof(a));
+    snprintf(a.name, sizeof(a.name), "%s", ACCOUNT);
+    snprintf(a.host, sizeof(a.host), "imap.example.com");
+    a.port = STUB_IMAP_PORT;
+    snprintf(a.smtp, sizeof(a.smtp), "smtp.example.com");
+    a.smtp_port = STUB_SMTP_PORT;
+    snprintf(a.user, sizeof(a.user), "me@example.com");
+    snprintf(a.from, sizeof(a.from), "other@example.com");
+    a.cap = 500;
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
+}
+
+TEST(send_refused_when_the_account_changed) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    W.before_answer = change_the_account;
+    MAIL("mail", "send", ACCOUNT, "hello");
+    CHECK(stub_said("not sent: the account was changed meanwhile; send it again"));
+    CHECK_EQ(W.smtp.messages, 0u);
+    CHECK(exists_file(DRAFTS "/hello"));
+    stub_done();
+}
+
 TEST(add_refused_over_ssh) {
     stub_reset();
     stub_answers(8, add_answers);
@@ -479,6 +585,9 @@ TEST_MAIN(
     RUN(folders_lists_the_server);
     RUN(folders_case_groups_and_a_cut_name);
     RUN(add_on_the_console);
+    RUN(add_drops_another_mailboxs_state);
+    RUN(add_keeps_the_same_mailboxs_state);
+    RUN(send_refused_when_the_account_changed);
     RUN(add_refused_over_ssh);
     RUN(add_cancelled_at_the_password);
     RUN(add_login_refused);

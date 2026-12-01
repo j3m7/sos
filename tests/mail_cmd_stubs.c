@@ -151,6 +151,8 @@ static void __attribute__((noinline)) scribble_the_stack(void) {
 static bool step_once(unsigned *steps, unsigned cancel_at) {
     shell_t *sh = &W.sh;
     if (sh->answer) {
+        if (W.before_answer)
+            W.before_answer();
         shell_answer_fn fn = sh->answer;
         void *arg = sh->answer_arg;
         sh->answer = NULL;
@@ -234,6 +236,7 @@ void stub_reset(void) {
     W.reads_per_step = 0;
     W.views = 0;
     W.viewed[0] = '\0';
+    W.before_answer = NULL;
     fake_imap_free(&W.imap);
     fake_imap_init(&W.imap);
     fake_smtp_init(&W.smtp);

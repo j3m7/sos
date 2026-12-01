@@ -163,7 +163,8 @@ add_executable(test_imap test_imap.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/mutf7.c)
 target_include_directories(test_imap PRIVATE ${SOS_ROOT}/src)
 add_test(NAME imap COMMAND test_imap)
-add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
+add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c
+    ${SOS_ROOT}/src/mail/draft.c)
 target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_account COMMAND test_mail_account)
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
@@ -614,7 +615,7 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.
     add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
-        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
         ${SOS_ROOT}/src/core/rootsecret.c)
     target_include_directories(test_mailseal PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mailseal PRIVATE wolfcrypt_host)
@@ -1161,7 +1162,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
-sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c)
+sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 if (EXISTS ${FATFS_DIR}/ffunicode.c)
     sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c
         ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)

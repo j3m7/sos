@@ -876,6 +876,20 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
+// The account as saved now differs from the one the message was built with: server, login, From,
+// Sent policy or the sealed password.
+static bool account_changed(const pending_t *p) {
+    static mail_account_t now;              // the main loop's: off the shell's stack
+    bool changed = mail_store_load(p->a.name, &now) != NULL ||
+                   strcmp(now.host, p->a.host) || now.port != p->a.port ||
+                   strcmp(now.smtp, p->a.smtp) || now.smtp_port != p->a.smtp_port ||
+                   strcmp(now.user, p->a.user) || strcmp(now.from, p->a.from) ||
+                   now.sent_append != p->a.sent_append || now.sealed_len != p->a.sealed_len ||
+                   memcmp(now.sealed, p->a.sealed, now.sealed_len) != 0;
+    keyprov_wipe(&now, sizeof(now));
+    return changed;
+}
+
 static void on_answer(shell_t *sh, char *answer, void *arg) {
     if (!pending || (uintptr_t)arg != pending->seq || pending->sh != sh) {
         if (answer)                         // what this shell was shown isn't waiting any more
@@ -895,6 +909,15 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     }
     if (!mail_store_exists(pending->a.name)) {
         fail(sh, "mail send", pending->a.name, "not sent: the account was removed meanwhile");
+        drop_pending();
+        return;
+    }
+    // Removed and added again with other settings while the question was open (#527, F048):
+    // the message was built for the old From and would go out with the old password, server
+    // and Sent policy. Asked again instead.
+    if (account_changed(pending)) {
+        fail(sh, "mail send", pending->a.name,
+             "not sent: the account was changed meanwhile; send it again");
         drop_pending();
         return;
     }

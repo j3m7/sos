@@ -47,6 +47,8 @@ typedef struct {
     unsigned views;                 // edit_view_file()
     char viewed[256];
     unsigned bigjobs;               // bigjob slots held now
+    void (*before_answer)(void);    // called before a question is answered (another shell
+                                    // acting meanwhile, #527)
 } stub_world_t;
 
 extern stub_world_t W;
