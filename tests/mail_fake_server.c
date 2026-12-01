@@ -430,7 +430,7 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
                 }
             say(s, "%s OK stored\r\n", tag);
         } else if (!strcmp(sub, "MOVE") || !strcmp(sub, "COPY")) {
-            char to[128];
+            char to[sizeof(s->boxes[0].name)];      // a whole box name (255-byte targets)
             folder_arg(after, to, sizeof(to));
             bool move = !strcmp(sub, "MOVE");
             fake_box_t *box = fake_imap_box(s, to);

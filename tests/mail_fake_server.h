@@ -93,7 +93,7 @@ typedef struct {
 typedef struct {
     uint32_t uid;
     bool copy;                              // COPY (the message stays) rather than MOVE
-    char to[128];
+    char to[320];                           // the target, as a box name holds it
 } fake_op_t;
 
 typedef struct {
