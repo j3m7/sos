@@ -6,6 +6,7 @@
 
 #include "core/version.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -63,10 +64,9 @@ bool version_tag(const char *describe, char *tag, size_t tag_cap, unsigned *sinc
             tag_len = (size_t)(dash - 1 - describe);
         }
     }
-    if (tag_len + 1 > tag_cap)
+    if (tag_len >= tag_cap || tag_len > INT_MAX)
         return false;
-    memcpy(tag, describe, tag_len);
-    tag[tag_len] = '\0';
+    snprintf(tag, tag_cap, "%.*s", (int)tag_len, describe);
     *since = n;
     return true;
 }
