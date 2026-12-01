@@ -638,8 +638,7 @@ bool wifi_keepalive(void) {
 }
 
 void wifi_arp_counts(unsigned *received, unsigned *sent) {
-    if (!board_radio_ok())          // the chip's driver didn't start (#546)
-        {
+    if (!board_radio_ok()) {        // the chip's driver didn't start (#546)
         *received = *sent = 0;
         return;
     }
@@ -695,8 +694,7 @@ bool wifi_fault_drop(void) {
 #endif
 
 bool wifi_radio(wifi_radio_t *r) {
-    if (!board_radio_ok())          // the chip's driver didn't start (#546)
-        {
+    if (!board_radio_ok()) {        // the chip's driver didn't start (#546)
         memset(r, 0, sizeof(*r));
         return false;
     }
