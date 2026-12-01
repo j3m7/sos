@@ -84,6 +84,21 @@ TEST(plain_connections_need_less_heap) {
           NULL);
 }
 
+// #487 (F143): with the clock unset only the system's connection (NTS-KE) goes ahead, dates
+// waived; a user's TLS connection is refused, a plain one isn't.
+TEST(clock_not_set) {
+    CHECK(tls_admit_clock(TLS_SYSTEM, false, false) == NULL);
+    const char *why = tls_admit_clock(TLS_USER, false, false);
+    CHECK(why && strstr(why, "the clock isn't set") && strstr(why, "time sync"));
+    CHECK(tls_admit_clock(TLS_USER, true, false) == NULL);
+    CHECK(tls_admit_clock(TLS_USER, false, true) == NULL);
+    CHECK(tls_admit_clock(TLS_SYSTEM, false, true) == NULL);
+    CHECK(tls_dates_waived(TLS_SYSTEM, false));
+    CHECK(!tls_dates_waived(TLS_USER, false));
+    CHECK(!tls_dates_waived(TLS_SYSTEM, true));
+    CHECK(!tls_dates_waived(TLS_USER, true));
+}
+
 TEST_MAIN(
     RUN(limits_are_consistent);
     RUN(user_requests_leave_a_slot_for_the_system);
@@ -94,4 +109,5 @@ TEST_MAIN(
     RUN(refusal_names_the_limit);
     RUN(plain_connections_share_the_slots);
     RUN(plain_connections_need_less_heap);
+    RUN(clock_not_set);
 )

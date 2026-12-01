@@ -549,16 +549,18 @@ static void give_chain(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
 }
 
 // wolfSSL calls this for every certificate that fails, and (WOLFSSL_ALWAYS_VERIFY_CB) for the
-// leaf even when it passed. The verdict is wolfSSL's, except that dates are let through while
-// the clock isn't set. The leaf, if accepted, is noted for the stats.
+// leaf even when it passed. The verdict is wolfSSL's, except that dates are let through for the
+// system's own connection (NTS-KE) while the clock isn't set. The leaf, if accepted, is noted
+// for the stats.
 static int verify_cb(int preverify, WOLFSSL_X509_STORE_CTX *store) {
     int ok = preverify;
     if (verifying)
         give_chain(verifying, store);
+    // Only the system's connection (NTS-KE, which sets the clock): a TLS_USER one isn't even
+    // started while the clock is unset (tls_admit_clock(), #487).
     if (!ok && (store->error == ASN_BEFORE_DATE_E || store->error == ASN_AFTER_DATE_E) &&
-        !timesync_clock_set()) {
-        if (verifying)
-            verifying->stats.dates_unchecked = true;
+        verifying && tls_dates_waived(verifying->use, timesync_clock_set())) {
+        verifying->stats.dates_unchecked = true;
         ok = 1;
     }
     if (ok && verifying && store->error_depth == 0)
@@ -738,6 +740,11 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     c->state = TLS_RESOLVING;
     if (strlen(host) > TLS_HOST_MAX || (alpn && strlen(alpn) > TLS_ALPN_MAX)) {
         fail(c, "host name or ALPN too long");
+        return c;
+    }
+    const char *no_clock = tls_admit_clock(use, plain, timesync_clock_set());
+    if (no_clock) {
+        fail(c, "%s", no_clock);
         return c;
     }
     if (o && o->extra_root) {

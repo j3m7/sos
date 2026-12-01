@@ -51,6 +51,9 @@ static struct {
 static nts_ke_result_t result;
 static uint8_t key_c2s[NTS_KEY_LEN], key_s2c[NTS_KEY_LEN];
 static bool have_keys;
+// The keys came from an exchange that skipped certificate dates (the clock wasn't set): good
+// for the one sync that sets the clock, then dropped, so the next sync checks them (#487).
+static bool keys_dates_unchecked;
 
 // --- query state ---------------------------------------------------------------------------------
 
@@ -120,6 +123,7 @@ static void forget_keys(void) {
     memset(key_c2s, 0, sizeof(key_c2s));
     memset(key_s2c, 0, sizeof(key_s2c));
     have_keys = false;
+    keys_dates_unchecked = false;
 }
 
 // --- key exchange --------------------------------------------------------------------------------
@@ -160,7 +164,8 @@ static void succeed(void) {
         return;
     }
     have_keys = true;
-    finish(true);
+    finish(true);                               // copies the connection's stats into ke.stats
+    keys_dates_unchecked = ke.stats.dates_unchecked;
     unsigned total = 0;
     for (unsigned i = 0; i < result.cookie_count; i++)
         total += result.cookie_len[i];
@@ -513,9 +518,19 @@ static bool sync_active(void) {
 
 static void sync_finish(bool ok, const char *why) {
     sy.active = false;
+    if (ok && keys_dates_unchecked) {
+        // This sync sets the clock: the next one makes a new exchange, with dates checked,
+        // instead of living on keys and cookies whose certificate was never date-checked.
+        forget_keys();
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
+                "nts: keys from an exchange without date checks dropped; the next sync makes a "
+                "new one");
+    }
     sy.outcome = ok ? NTS_SYNC_OK : NTS_SYNC_FAILED;
-    if (!ok)
-        // Cut to fit on purpose (a query's error can be longer); the bounded format says so.
+    // Cut to fit on purpose (a query's error can be longer); the bounded format says so. `why`
+    // may be sy.error itself (sync_poll()): copying it onto itself is undefined, and came out
+    // empty on the host (test_nts_sync).
+    if (!ok && why != sy.error)
         snprintf(sy.error, sizeof(sy.error), "%.*s", (int)sizeof(sy.error) - 1, why);
 }
 
