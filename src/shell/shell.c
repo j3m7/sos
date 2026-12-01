@@ -29,6 +29,7 @@
 #include "core/bootkey.h"
 #include "core/chipinfo.h"
 #include "core/config.h"
+#include "core/decimal.h"
 #include "core/failflash.h"
 #include "core/fault.h"
 #include "core/flashop.h"
@@ -640,12 +641,12 @@ static void cmd_mem(shell_t *sh) {
 #ifdef SOS_TEST_COMMANDS
 // `mem hold ...` and `mem release`, test builds only (core/memhold.h, issue #188): take heap
 // memory and keep it, to make the out-of-memory paths happen.
+// No C library float parsing: newlib's is core 1's (Lua), core/decimal.h (#512).
 static bool kb_arg(const char *s, size_t *bytes) {
-    char *end;
-    double kb = s ? strtod(s, &end) : -1;
-    if (!s || end == s || *end || !(kb >= 0 && kb <= 1024))     // rejects NaN too
+    uint32_t milli;
+    if (!decimal_milli(s, 1024000, &milli))     // 0 to 1024 KB, up to 3 decimals
         return false;
-    *bytes = (size_t)(kb * 1024);
+    *bytes = (size_t)((uint64_t)milli * 1024 / 1000);
     return true;
 }
 
