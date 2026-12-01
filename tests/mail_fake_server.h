@@ -68,7 +68,8 @@ enum {
 #define FAKE_IMAP_BOXES_MAX 8
 #define FAKE_IMAP_BOX_MSGS  32
 typedef struct {
-    char name[128];                         // as LIST gives it (and MOVE must name it)
+    char name[320];                         // as LIST gives it (and MOVE must name it); longer
+                                            // than IMAP_TOKEN_MAX for a cut name (#564)
     bool trash;                             // \Trash in LIST (with SPECIAL-USE)
     bool sent;                              // \Sent in LIST (with SPECIAL-USE): test_mail_cmd
     fake_msg_t msgs[FAKE_IMAP_BOX_MSGS];    // what arrived, with the UIDs given here
@@ -92,7 +93,7 @@ typedef struct {
 typedef struct {
     uint32_t uid;
     bool copy;                              // COPY (the message stays) rather than MOVE
-    char to[128];
+    char to[320];                           // the target, as a box name holds it
 } fake_op_t;
 
 typedef struct {

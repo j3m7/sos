@@ -250,6 +250,58 @@ TEST(sync_two_folders_then_list_and_read) {
     stub_done();
 }
 
+// mail list on Gmail-shaped messages (#573): ~6 KB of ARC, DKIM and Received fields before Date,
+// From and Subject, as on dev-1's card. The list used to read the first 2 KB only and show "-",
+// no sender and no subject. Each synced file is rewritten in place (list reads the card).
+static void gmail_shaped(const char *path, unsigned k) {
+    static char msg[12000];
+    size_t n = 0;
+    for (int i = 0; i < 24; i++)
+        n += (size_t)snprintf(msg + n, sizeof(msg) - n,
+                              "ARC-Seal: i=%d; a=rsa-sha256; t=1764500000; cv=none; d=google.com; "
+                              "s=arc-20240605; b=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n"
+                              "\t BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\r\n"
+                              "Received: by 2002:a05:6000:%d with SMTP id x; Mon, 30 Nov 2026\r\n",
+                              i, i);
+    n += (size_t)snprintf(msg + n, sizeof(msg) - n,
+                          "Date: Mon, 30 Nov 2026 10:%02u:00 +0000\r\n"
+                          "From: Ana Example <ana@example.com>\r\n"
+                          "Subject: Gmail-shaped %u\r\n\r\nBody.\r\n", k, k);
+    CHECK(n > 4096 && n < sizeof(msg));
+    write_file(path, msg);
+}
+
+TEST(list_reads_a_long_header_whole) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    DIR d;
+    FILINFO fi;
+    unsigned k = 0;
+    CHECK(f_opendir(&d, CARD_MAIL "/" ACCOUNT "/cur") == FR_OK);
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+        char path[320];
+        snprintf(path, sizeof(path), "%s/%s", CARD_MAIL "/" ACCOUNT "/cur", fi.fname);
+        gmail_shaped(path, ++k);
+    }
+    f_closedir(&d);
+    CHECK_EQ(k, 3u);
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    for (unsigned i = 1; i <= 3; i++) {
+        char want[64];
+        snprintf(want, sizeof(want), "Nov 30 10:%02u  Ana Example", i);
+        CHECK(stub_said(want));
+        snprintf(want, sizeof(want), "Gmail-shaped %u", i);
+        CHECK(stub_said(want));
+    }
+    CHECK_EQ(W.failed, 0u);
+    if (!stub_said("Gmail-shaped 3"))
+        show_output();
+    stub_done();
+}
+
 // Ctrl-C in the middle of a sync: the job ends, nothing is left held (ASan's leak check), and the
 // next sync runs and completes the folder.
 TEST(sync_cancelled_then_again) {
@@ -276,6 +328,40 @@ TEST(folders_lists_the_server) {
     CHECK(stub_said("Sent"));
     CHECK_EQ(W.failed, 0u);
     if (W.failed)
+        show_output();
+    stub_done();
+}
+
+// mail folders over names FAT would take for one, and a name longer than the parser keeps (#564):
+// all three of Work, work and WORK are left out, whatever the LIST order (the third used to stay
+// eligible); Mail is kept; the cut name is refused for its length, and its card name is never
+// read (it was never written: an uninitialised strlen, found by MemorySanitizer).
+static bool folder_line(const char *name, const char *note) {
+    char want[400];
+    snprintf(want, sizeof(want), "  %s%s\n", name, note);
+    return strstr(W.out, want) != NULL;
+}
+
+TEST(folders_case_groups_and_a_cut_name) {
+    world(false);
+    W.imap.caps = FAKE_CAP_SPECIALUSE;
+    static const char *const names[] = {"Work", "Mail", "work", "WORK"};
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        CHECK(fake_imap_add_box(&W.imap, names[i], false) != NULL);
+    char longname[300];
+    memset(longname, 'L', sizeof(longname) - 1);
+    longname[sizeof(longname) - 1] = '\0';
+    CHECK(fake_imap_add_box(&W.imap, longname, false) != NULL);
+    CHECK(MAIL("mail", "folders", ACCOUNT));
+    static const char clash[] = "  (not kept on the card: the same name as another folder apart "
+                                "from case (FAT can't keep both))";
+    CHECK(folder_line("Work", clash));
+    CHECK(folder_line("work", clash));
+    CHECK(folder_line("WORK", clash));
+    CHECK(folder_line("Mail", ""));
+    CHECK(strstr(W.out, "(not kept on the card: the server's name is too long)") != NULL);
+    CHECK_EQ(W.failed, 0u);
+    if (W.failed || !folder_line("WORK", clash))
         show_output();
     stub_done();
 }
@@ -361,8 +447,10 @@ TEST_MAIN(
     RUN(send_append_fails_before_list);
     RUN(send_append_login_refused);
     RUN(sync_two_folders_then_list_and_read);
+    RUN(list_reads_a_long_header_whole);
     RUN(sync_cancelled_then_again);
     RUN(folders_lists_the_server);
+    RUN(folders_case_groups_and_a_cut_name);
     RUN(add_on_the_console);
     RUN(add_refused_over_ssh);
     RUN(add_cancelled_at_the_password);
