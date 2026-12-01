@@ -46,10 +46,19 @@ bool sdcard_mounted(void) {
     return true;
 }
 
+static uint32_t card_generation = 1;     // a card change: +1
+uint32_t sdcard_generation(void) {
+    return card_generation;
+}
+
+static unsigned card_opens;              // f_open calls of CERTSTORE_FILE
+static uint16_t card_ftime;                  // the file's timestamp (a rewrite: another)
+
 FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
     (void)mode;
     if (!card_has_file || strcmp(path, CERTSTORE_FILE))
         return FR_NO_FILE;
+    card_opens++;
     memset(fp, 0, sizeof(*fp));
     return FR_OK;
 }
@@ -73,8 +82,13 @@ FRESULT f_close(FIL *fp) {
 }
 
 FRESULT f_stat(const char *path, FILINFO *fno) {
-    (void)fno;
-    return card_has_file && !strcmp(path, CERTSTORE_FILE) ? FR_OK : FR_NO_FILE;
+    if (!card_has_file || strcmp(path, CERTSTORE_FILE))
+        return FR_NO_FILE;
+    memset(fno, 0, sizeof(*fno));
+    fno->fsize = card_len;
+    fno->fdate = 0x5b81;
+    fno->ftime = card_ftime;
+    return FR_OK;
 }
 
 // The card file: these fixtures' PEM, one after the other.
@@ -364,6 +378,63 @@ TEST(load_skips_expired) {
           NULL);
 }
 
+// sos.tls.roots() in a loop: the approved file is read, hashed and parsed once, until its size,
+// timestamp, the pinned hash, the card or the clock's state changes (#520).
+TEST(info_is_cached_until_something_changes) {
+    const char *names[] = {"root_a", NULL};
+    card_put(names);
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    approve();
+    CHECK(approved());
+    clock_set = true;
+    certstore_info_t first, again;
+    unsigned before = card_opens;
+    certstore_info(&first);
+    CHECK(first.used && first.count == 1 && first.why == NULL);
+    CHECK_EQ(card_opens, before + 1);
+    for (int i = 0; i < 10; i++)
+        certstore_info(&again);
+    CHECK_EQ(card_opens, before + 1);                   // read once
+    CHECK(!strcmp(again.state, first.state) && again.count == first.count && again.used);
+    // Each change reads it again, once.
+    card_ftime = (uint16_t)(card_ftime + 1);   // rewritten in place, same size
+    certstore_info(&again);
+    certstore_info(&again);
+    CHECK_EQ(card_opens, before + 2);
+    card_generation++;                                   // another card (or the same, again)
+    certstore_info(&again);
+    certstore_info(&again);
+    CHECK_EQ(card_opens, before + 3);
+    clock_set = false;                                   // the roots' dates stop counting
+    certstore_info(&again);
+    certstore_info(&again);
+    CHECK_EQ(card_opens, before + 4);
+    clock_set = true;
+    certstore_info(&again);
+    CHECK_EQ(card_opens, before + 5);
+    // The file grows (another certificate appended) without a new approval: changed, and then
+    // cached so.
+    const char *two[] = {"root_a", "inter_a", NULL};
+    card_put(two);
+    certstore_info(&again);
+    CHECK(!again.used && again.why && !strcmp(again.why, "SHA-256 differs; re-approve it on the console"));
+    certstore_info(&again);
+    CHECK_EQ(card_opens, before + 6);
+    // Approved again: a new pinned hash, read again; then cached.
+    approve();
+    before = card_opens;
+    certstore_info(&again);
+    CHECK(again.used && again.count == 2);
+    certstore_info(&again);
+    CHECK_EQ(card_opens, before + 1);
+    // No file: nothing cached, nothing read.
+    card_has_file = false;
+    certstore_info(&again);
+    CHECK(!again.used);
+    CHECK_EQ(card_opens, before + 1);
+    card_has_file = true;
+}
+
 int main(void) {
     wolfSSL_Init();
     sh.io = &io_console;
@@ -381,6 +452,7 @@ int main(void) {
     RUN(approve_names_expired);
     RUN(approve_clock_not_set);
     RUN(load_skips_expired);
+    RUN(info_is_cached_until_something_changes);
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
