@@ -608,7 +608,9 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
     char text[CERTCHAIN_COMMENT_MAX + 1], date[24];
     timeconv_format(now_s(), date, sizeof(date));
     date[10] = '\0';
-    snprintf(text, sizeof(text), "%s, added for %s on %s", cn_or(p->cn), p->host, date);
+    // Cut to fit, on purpose; the length is looked at so GCC -O2 knows the cut is meant.
+    if (snprintf(text, sizeof(text), "%s, added for %s on %s", cn_or(p->cn), p->host, date) < 0)
+        text[0] = '\0';
     size_t cap = old_len + certchain_pem_len(p->len) + CERTCHAIN_COMMENT_MAX + 8;
     if (cap > CERTCHAIN_FILE_MAX)
         cap = CERTCHAIN_FILE_MAX;

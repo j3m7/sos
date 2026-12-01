@@ -494,9 +494,8 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
         return;
     }
     if (!timesync_clock_set()) {
-        fail(sh, "mail send", NULL, "the clock isn't set yet (a message needs its date, and the "
-                                    "server's certificate its check): try again once the time is "
-                                    "synced (time)");
+        fail(sh, "mail send", NULL, "the clock isn't set (a message needs its date, and the "
+                                    "server's certificate its check); run 'time sync'");
         return;
     }
     if (!mail_lock_take()) {
@@ -821,11 +820,10 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         }
         if (st != TLS_READY)
             return true;
-        const tls_stats_t *ts = tls_stats(j->tls);
+        // The certificate's dates were checked: with the clock unset, tls/ doesn't start a
+        // TLS_USER connection (tls_admit_clock()).
         char pw[MAIL_PASSWORD_MAX + 1];
-        const char *err = ts && ts->dates_unchecked ? "the clock isn't set: the certificate "
-                                                      "can't be checked"
-                                                    : mailkey_open(&j->p->a, pw, sizeof(pw));
+        const char *err = mailkey_open(&j->p->a, pw, sizeof(pw));
         mail_io_t io = {io_read, io_write, j->tls};
         bool ok = !err && smtp_start(j->m, &io, j->p->a.user, pw, strlen(pw),
                                      from_domain(j->p->a.from), now_ms());

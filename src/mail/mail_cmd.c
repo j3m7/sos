@@ -342,15 +342,8 @@ static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
         }
         if (st != TLS_READY)
             return true;
-        // With the clock unset, tls/ accepts a certificate without checking its dates (an
-        // expired one too). Good enough for a page, not for sending an app password.
-        const tls_stats_t *ts = tls_stats(j->tls);
-        if (ts && ts->dates_unchecked) {
-            fail(sh, "mail", j->a.name, "the clock isn't set yet, so the server's certificate "
-                 "can't be checked; try again once the time is synced (time)");
-            job_free(j);
-            return false;
-        }
+        // With the clock unset, tls/ doesn't start this connection at all (TLS_USER,
+        // tls_admit_clock()): the certificate's dates were checked.
         mail_io_t io = {io_read, io_write, j->tls};
         bool ok = mail_session_start(&j->s, &io, j->a.user, j->pw, j->pw_len, now_ms());
         keyprov_wipe(j->pw, sizeof(j->pw));
@@ -935,7 +928,12 @@ static bool is_inbox_name(const char *s, size_t n) {
     return n == 5 && !strncasecmp(s, "INBOX", 5);
 }
 
-static void say_folder(shell_t *sh, const char *name, size_t len, const char *what) {
+// noinline, with only_matches, sync_report and read_targets: each has a buffer of its own (a
+// shown name, the targets line), and inlined into sync_work they piled up to 1848 bytes in an
+// -O2 build, past -Wstack-usage's 1536 (#500). Apart, each is a leaf below sync_work, and the
+// deepest chain stays under that figure.
+static __attribute__((noinline)) void say_folder(shell_t *sh, const char *name, size_t len,
+                                                 const char *what) {
     char shown[IMAP_TOKEN_MAX * 3 + 1];
     mail_folder_display(name, len, shown, sizeof(shown));
     shell_eprintf(sh, "mail sync: ");
@@ -985,7 +983,8 @@ static bool wire_name_ok(const char *name, size_t n) {
 
 // The account's move-target file into names[] (text keeps them). -1 if it breaks a rule, 0 if
 // there is none.
-static int read_targets(const char *account, char *text, const char *names[MAIL_TARGETS_MAX]) {
+static __attribute__((noinline)) int read_targets(const char *account, char *text,
+                                                  const char *names[MAIL_TARGETS_MAX]) {
     char path[MAIL_SYNC_PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
     FIL f;
@@ -1035,6 +1034,15 @@ static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) 
         w->targets[i] = idx[i] >= 0 ? names[i] : NULL;
 }
 
+// Whether `sync <folder>` names this folder: its server name, its shown name, or INBOX.
+static __attribute__((noinline)) bool only_matches(const char *only, const char *name,
+                                                   size_t len) {
+    char shown[IMAP_TOKEN_MAX * 3 + 1];
+    mail_folder_display(name, len, shown, sizeof(shown));
+    return (strlen(only) == len && !memcmp(only, name, len)) || !strcmp(only, shown) ||
+           (is_inbox_name(name, len) && !strcasecmp(only, "INBOX"));
+}
+
 static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
     folders_t *fs = w->fs;
     w->nt = 0;
@@ -1043,11 +1051,7 @@ static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
         const char *name = fs->names + f->off;
         bool want;
         if (w->only[0]) {
-            char shown[IMAP_TOKEN_MAX * 3 + 1];
-            mail_folder_display(name, f->len, shown, sizeof(shown));
-            want = (strlen(w->only) == f->len && !memcmp(w->only, name, f->len)) ||
-                   !strcmp(w->only, shown) ||
-                   (is_inbox_name(name, f->len) && !strcasecmp(w->only, "INBOX"));
+            want = only_matches(w->only, name, f->len);
         } else {
             want = is_inbox_name(name, f->len) || (f->attrs & IMAP_LIST_SENT);
         }
@@ -1078,7 +1082,8 @@ static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
     }
 }
 
-static void sync_report(shell_t *sh, sync_work_t *w, const sync_target_t *t) {
+static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
+                                                  const sync_target_t *t) {
     const mail_sync_stats_t *st = mail_sync_stats(w->y);
     char shown[IMAP_TOKEN_MAX * 3 + 1];
     mail_folder_display(t->name, t->len, shown, sizeof(shown));

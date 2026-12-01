@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Moving a directory into itself (#492, audit F058/F059/F078), on real FatFs (ff.c built for the
+// host) over a RAM disk, FAT32 and exFAT. FatFs's f_rename("/a", "/a/b") returns FR_OK and loses
+// the tree; src/files/samepath.c compares paths by the names the card stores (case, 8.3 aliases,
+// trailing dots), and mv (src/files/files.c) and SFTP rename (src/ssh/sftp_fs.c), run here for
+// real, refuse it before FatFs sees it. sos.rename (src/lua/lua_host.c, core 0) asks the same
+// samepath_move(); it has no host build.
+
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+
+#include "ff.h"
+#include "f_util.h"
+#include "pico/stdlib.h"
+
+#include "files/files.h"
+#include "files/path.h"
+#include "files/samepath.h"
+#include "files/sdcard.h"
+#include "shell/shell.h"
+#include "ssh/sftp_fs.h"
+#include "fsck_disk.h"
+#include "test.h"
+
+// --- what files.c and sftp_fs.c use besides FatFs -----------------------------------------------
+
+static char out[2048];
+static size_t out_len;
+static int failed_calls;
+
+uint64_t time_us_64(void) {
+    return 0;
+}
+
+const char *FRESULT_str(FRESULT i) {
+    (void)i;
+    return "error";
+}
+bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
+bool sdcard_mounted(void) { return true; }
+uint32_t sdcard_generation(void) { return 1; }
+
+void shell_write(shell_t *sh, const char *buf, size_t len) {
+    (void)sh;
+    if (out_len + len >= sizeof(out))
+        len = sizeof(out) - 1 - out_len;
+    memcpy(out + out_len, buf, len);
+    out_len += len;
+    out[out_len] = '\0';
+}
+
+void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
+    shell_write(sh, buf, len);
+}
+
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_write(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+}
+
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_write(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+}
+
+void shell_job_failed(shell_t *sh) {
+    (void)sh;
+    failed_calls++;
+}
+
+#define SHELL_PIPE_STUB_OWN_MESSAGES
+#include "shell_pipe_stub.h"
+
+int shell_write_space(shell_t *sh) { (void)sh; return 1024; }
+
+void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    for (int steps = 1; step(sh, arg, false); steps++)
+        if (steps >= 100000) {
+            CHECK(!"the job never ended");
+            return;
+        }
+}
+
+// --- helpers -------------------------------------------------------------------------------------
+
+#define SECTORS (1u << 18)      // 128 MB
+
+static const shell_io_t io_console = {.name = "console", .admin = true};
+static shell_t sh;
+
+static bool exists(const char *path) {
+    FILINFO fi;
+    return f_stat(path, &fi) == FR_OK;
+}
+
+// The name the card stores for the entry in the root named `name` in any spelling, as a listing
+// shows it (f_stat()'s fname is the name its lookup matched: on FAT32 "/docs" can match the 8.3
+// entry and give "docs" whatever the long name is).
+static const char *stored(const char *name) {
+    static FILINFO fi;
+    DIR d;
+    if (f_opendir(&d, "/") != FR_OK)
+        return "(none)";
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+        if (!strcasecmp(fi.fname, name) || !strcasecmp(fi.altname, name)) {
+            f_closedir(&d);
+            return fi.fname;
+        }
+    f_closedir(&d);
+    return "(none)";
+}
+
+// `mv`/`cp` with two words, as the shell runs it (cwd as given); returns its output.
+static const char *run(const char *cmd, const char *cwd, const char *a, const char *b) {
+    out_len = 0;
+    out[0] = '\0';
+    snprintf(sh.cwd, sizeof(sh.cwd), "%s", cwd);
+    char w0[8], w1[128], w2[128];
+    snprintf(w0, sizeof(w0), "%s", cmd);
+    snprintf(w1, sizeof(w1), "%s", a);
+    snprintf(w2, sizeof(w2), "%s", b);
+    char *argv[] = {w0, w1, w2, NULL};
+    for (const shell_cmd_t *c = files_commands; c->name; c++)
+        if (!strcmp(c->name, cmd)) {
+            c->runv(&sh, 3, argv);
+            return out;
+        }
+    CHECK(!"no such command");
+    return out;
+}
+
+// The tree every test starts from: /a/x/f, /docs/n.txt, /d, /other, /LongDirectoryName/f.
+static fsck_disk_t *card(BYTE fmt) {
+    fsck_disk_t *d = fsck_disk_format(SECTORS, fmt, 1, 0);
+    CHECK(d != NULL);
+    CHECK(fsck_disk_mount(d));
+    CHECK(f_mkdir("/a") == FR_OK && f_mkdir("/a/x") == FR_OK);
+    CHECK(fsck_disk_put_file("/a/x/f", 100, 1));
+    CHECK(f_mkdir("/docs") == FR_OK);
+    CHECK(fsck_disk_put_file("/docs/n.txt", 50, 2));
+    CHECK(f_mkdir("/d") == FR_OK && f_mkdir("/other") == FR_OK);
+    CHECK(f_mkdir("/LongDirectoryName") == FR_OK);
+    CHECK(fsck_disk_put_file("/LongDirectoryName/f", 10, 3));
+    memset(&sh, 0, sizeof(sh));
+    sh.io = &io_console;
+    failed_calls = 0;
+    return d;
+}
+
+static bool tree_intact(void) {
+    return exists("/a/x/f") && exists("/docs/n.txt") && exists("/d") &&
+           exists("/LongDirectoryName/f");
+}
+
+// --- tests ---------------------------------------------------------------------------------------
+
+// Why the check exists: FatFs itself takes the rename and loses the directory.
+static void fatfs_loses_the_tree(BYTE fmt) {
+    fsck_disk_t *d = card(fmt);
+    CHECK_EQ(f_rename("/a", "/a/b"), FR_OK);
+    CHECK(!exists("/a"));
+    CHECK(!exists("/a/x/f"));
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+static void samepath_cases(BYTE fmt) {
+    fsck_disk_t *d = card(fmt);
+    CHECK_EQ(samepath_move("/a", "/a/b"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move("/a", "/a/x/y"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move("/a", "/a/x"), SAMEPATH_INSIDE);         // an existing subdirectory
+    CHECK_EQ(samepath_move("/a", "/A/b"), SAMEPATH_INSIDE);         // another case
+    CHECK_EQ(samepath_move("/a", "/a./b"), SAMEPATH_INSIDE);        // a trailing dot
+    CHECK_EQ(samepath_move("/A", "/a/b"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move("/", "/x"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move("/d", "/d"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move("/D", "/d"), SAMEPATH_RESPELLED);        // FatFs: a no-op rename
+    CHECK_EQ(samepath_move("/docs", "/Docs"), SAMEPATH_RESPELLED);
+    CHECK_EQ(samepath_move("/docs/n.txt", "/DOCS/N.TXT"), SAMEPATH_RESPELLED);
+    CHECK_EQ(samepath_move("/docs/n.txt", "/DOCS/n.txt"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move("/a", "/other/a"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move("/a", "/ab"), SAMEPATH_APART);           // a prefix, not a parent
+    CHECK_EQ(samepath_move("/docs/n.txt", "/docs/n.txt/x"), SAMEPATH_APART);   // below a file
+    CHECK_EQ(f_rename("/docs/n.txt", "/docs/n.txt/x"), FR_NO_PATH);         // ...FatFs says why
+    CHECK_EQ(samepath_move("/nosuch", "/nosuch/x"), SAMEPATH_APART);    // f_rename says why
+    char longp[300] = "/a/";
+    memset(longp + 3, 'z', sizeof(longp) - 4);
+    longp[sizeof(longp) - 1] = '\0';
+    CHECK_EQ(samepath_move("/a", longp), SAMEPATH_TOO_LONG);
+    char st[256], st2[256];
+    CHECK(samepath_stored("/DOCS/N.TXT", st, sizeof(st)) &&
+          samepath_stored("/docs/n.txt", st2, sizeof(st2)) && !strcmp(st, st2));
+    CHECK(samepath_stored("/Docs/new/x", st, sizeof(st)) &&
+          samepath_stored("/docs", st2, sizeof(st2)) && !strncmp(st, st2, strlen(st2)) &&
+          !strcmp(st + strlen(st2), "/new/x"));                     // the missing part as typed
+    CHECK(samepath_stored("/", st, sizeof(st)) && !strcmp(st, "/"));
+    FILINFO fi;
+    CHECK(f_stat("/LongDirectoryName", &fi) == FR_OK);
+    if (fi.altname[0] && strcmp(fi.altname, fi.fname)) {                // FAT32: an 8.3 alias
+        char alias[64];
+        snprintf(alias, sizeof(alias), "/%s/z", fi.altname);
+        CHECK_EQ(samepath_move("/LongDirectoryName", alias), SAMEPATH_INSIDE);
+        snprintf(alias, sizeof(alias), "/%s", fi.altname);
+        CHECK_EQ(samepath_move("/LongDirectoryName", alias), SAMEPATH_RESPELLED);
+    } else {
+        CHECK(fmt == FM_EXFAT);                                     // exFAT keeps no 8.3 names
+    }
+    CHECK(tree_intact());
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+static void mv_refuses_and_renames_in_place(BYTE fmt) {
+    fsck_disk_t *d = card(fmt);
+    CHECK(!strcmp(run("mv", "/", "/a", "/a/b"), "mv: /a: can't move a directory into itself\n"));
+    CHECK(!strcmp(run("mv", "/", "a", "A/b"), "mv: a: can't move a directory into itself\n"));
+    CHECK(!strcmp(run("mv", "/", "a", "a./b"), "mv: a: can't move a directory into itself\n"));
+    CHECK(!strcmp(run("mv", "/", "a", "a/x"), "mv: a: can't move a directory into itself\n"));
+    CHECK(!strcmp(run("mv", "/", "d", "d"), "mv: d: source and destination are the same\n"));
+    CHECK(!strcmp(run("mv", "/a", "/a", "."), "mv: /a: source and destination are the same\n"));
+    CHECK(!strcmp(run("mv", "/a/x", "/a", ".."), "mv: /a: source and destination are the same\n"));
+    CHECK_EQ(failed_calls, 7);
+    CHECK(strstr(run("mv", "/", "docs/n.txt", "docs/n.txt/x"), "into itself") == NULL);
+    CHECK_EQ(failed_calls, 8);                                      // FatFs's own error
+    CHECK(tree_intact());
+    // A case-only rename of a directory: in place, not into itself.
+    CHECK(!strcmp(run("mv", "/", "docs", "Docs"), ""));
+    CHECK(!strcmp(stored("docs"), "Docs"));
+    CHECK(exists("/Docs/n.txt") && !exists("/Docs/docs"));
+    CHECK(!strcmp(run("mv", "/", "LongDirectoryName", "longdirectoryNAME"), ""));
+    CHECK(!strcmp(stored("longdirectoryname"), "longdirectoryNAME"));
+    CHECK(exists("/longdirectoryname/f"));
+    // Into another directory still works.
+    CHECK(!strcmp(run("mv", "/", "a", "other"), ""));
+    CHECK(exists("/other/a/x/f") && !exists("/a"));
+    CHECK_EQ(failed_calls, 8);
+    // cp onto itself under another spelling is the same file.
+    CHECK(!strcmp(run("cp", "/", "/Docs/n.txt", "/DOCS/N.TXT"),
+                  "cp: source and destination are the same\n"));
+    CHECK(exists("/docs/n.txt"));
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+static void sftp_rename(BYTE fmt) {
+    fsck_disk_t *d = card(fmt);
+    CHECK_EQ(sftp_fs_rename("/a", "/a/b"), -1);
+    CHECK_EQ(sftp_fs_rename("/a", "/A/x/y"), -1);
+    CHECK_EQ(sftp_fs_rename("/a", "/a./b"), -1);
+    CHECK(tree_intact());
+    CHECK_EQ(sftp_fs_rename("/docs", "/DOCS"), 0);                  // in place
+    CHECK(!strcmp(stored("docs"), "DOCS") && exists("/docs/n.txt"));
+    CHECK_EQ(sftp_fs_rename("/a", "/other/a"), 0);
+    CHECK(exists("/other/a/x/f"));
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+TEST(fatfs_itself_loses_the_tree) {
+    fatfs_loses_the_tree(FM_FAT32);
+    fatfs_loses_the_tree(FM_EXFAT);
+}
+
+TEST(paths_compared_as_stored) {
+    samepath_cases(FM_FAT32);
+    samepath_cases(FM_EXFAT);
+}
+
+TEST(mv_and_cp) {
+    mv_refuses_and_renames_in_place(FM_FAT32);
+    mv_refuses_and_renames_in_place(FM_EXFAT);
+}
+
+TEST(sftp_rename_refuses_into_itself) {
+    sftp_rename(FM_FAT32);
+    sftp_rename(FM_EXFAT);
+}
+
+TEST_MAIN(
+    RUN(fatfs_itself_loses_the_tree);
+    RUN(paths_compared_as_stored);
+    RUN(mv_and_cp);
+    RUN(sftp_rename_refuses_into_itself);
+)

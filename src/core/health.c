@@ -294,9 +294,17 @@ static bool step_once(unsigned i) {
     if (c->step(&states[i], false, &r) == HEALTH_MORE)
         return false;
     states[i] = NULL;
-    record(i, &r, false);
+    // A gated check that SKIPs didn't run (no memory for it, #477): it holds no gate, but it
+    // doesn't clear an earlier FAIL either (only a run that passes does), and a background one
+    // tries again in HEALTH_RETRY_S, not after its whole period.
+    bool gated_skip = c->gates && r.status == HEALTH_SKIP;
+    if (gated_skip && entries[i].result.status == HEALTH_FAIL)
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "health: %s didn't run (%s); still FAIL",
+                c->name, r.text);
+    else
+        record(i, &r, false);
     if (c->tier == HEALTH_BACKGROUND)
-        schedule(i, c->period_s);
+        schedule(i, gated_skip && HEALTH_RETRY_S < c->period_s ? HEALTH_RETRY_S : c->period_s);
     return true;
 }
 

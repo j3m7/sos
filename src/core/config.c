@@ -708,7 +708,8 @@ static bool write_record(const config_store_t *store, const slots_t *sp, unsigne
         .saved_at = store->now ? store->now() : 0,
     };
     if (store->writer)
-        strncpy(h.writer, store->writer, sizeof(h.writer));     // zero-padded, unterminated
+        // Zero-padded (h is zeroed), unterminated when the name fills it.
+        memcpy(h.writer, store->writer, strnlen(store->writer, sizeof(h.writer)));
     memcpy(io.bytes, &h, HEADER_LEN);
     if (sealed) {
         bool ok = store->sealer->seal(store->sealer->ctx, io.bytes, HEADER_AAD, scratch.bytes,

@@ -17,6 +17,7 @@
 
 #include "core/heaptag.h"
 #include "files/files.h"
+#include "files/samepath.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssh/error.h>              // WS_PERMISSIONS
@@ -117,6 +118,11 @@ int sftp_fs_remove(const char *path) {
 
 int sftp_fs_rename(const char *from, const char *to) {
     if (!files_write_allowed(NULL, from) || !files_write_allowed(NULL, to))
+        return -1;
+    // A directory moved into itself would be lost (#492). The same entry under another spelling
+    // (a change of case) is a rename in place, as FatFs does it.
+    samepath_t same = samepath_move(from, to);
+    if (same == SAMEPATH_INSIDE || same == SAMEPATH_TOO_LONG)
         return -1;
     return f_rename(from, to) == FR_OK ? 0 : -1;
 }

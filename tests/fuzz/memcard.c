@@ -385,10 +385,18 @@ FRESULT f_rename(const char *path_old, const char *path_new) {
         return FR_NO_FILE;
     if (!parent_there(to))
         return FR_NO_PATH;
-    if (find(to) >= 0)
+    int k = find(to);
+    if (k == i)
+        return FR_OK;                   // the same entry (another case): FatFs renames in place
+    if (k >= 0)
         return FR_EXIST;
-    if (card[i].dir && at_or_below(to, from))
-        return FR_INVALID_NAME;         // into itself
+    // Into itself: FatFs returns FR_OK and loses the tree (#492), so this is the oracle's: SOS
+    // must refuse it before f_rename().
+    if (card[i].dir && at_or_below(to, from)) {
+        fprintf(stderr, "memcard: f_rename(\"%s\", \"%s\") would lose the directory\n",
+                path_old, path_new);
+        abort();
+    }
     size_t from_len = strlen(from);
     for (int j = 0; j < CARD_ENTRIES; j++)
         if (card[j].used && at_or_below(card[j].path, from) &&

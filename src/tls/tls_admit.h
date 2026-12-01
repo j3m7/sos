@@ -42,4 +42,15 @@ typedef enum {
 const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
                       bool plain, size_t heap_free);
 
+// While the clock isn't set, a certificate's dates can't be checked. The system's own connection
+// (NTS-KE, the one that sets the clock) goes ahead with dates waived (tls_dates_waived()); a
+// TLS_USER one is refused before it starts, with TLS_CLOCK_NOT_SET, until the time is synced
+// (#487, audit F143). A plain connection has no certificate: never refused for this.
+#define TLS_CLOCK_NOT_SET "the clock isn't set, so certificates can't be checked; run 'time sync'"
+const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set);
+
+// Whether verify_cb() lets a certificate date error through: only for TLS_SYSTEM, and only
+// while the clock isn't set.
+bool tls_dates_waived(tls_use_t use, bool clock_set);
+
 #endif
