@@ -50,7 +50,7 @@ cmake --preset debug -DSOS_SIGN_KEY=$PWD/keys/dev-INSECURE-1.pem && cmake --buil
 cmake --preset debug -B build-burn -DSOS_BURN_IMAGE=ON -DSOS_SIGN_KEY=$PWD/keys/dev-INSECURE-1.pem && cmake --build build-burn
 cmake --preset debug -B build-key2 -DSOS_SIGN_KEY=$PWD/keys/dev-INSECURE-2.pem && cmake --build build-key2
 cmake --preset debug -B build-unsigned -DSOS_SIGN_KEY=none && cmake --build build-unsigned
-for b in build build-burn build-key2 build-unsigned; do tools/flash.sh -n $b/sos.bin; done
+for b in build build-burn build-key2 build-unsigned; do SOS_FLASH_SPECIAL_IMAGE=1 tools/flash.sh -n $b/sos.bin; done
 ```
 
 | Directory | What it is |
@@ -79,7 +79,7 @@ This is how you get the board back if a later flash leaves it in the bootloader.
 ## 3. Flash the burn image
 
 ```sh
-tools/flash.sh build-burn/sos.bin
+SOS_FLASH_SPECIAL_IMAGE=1 tools/flash.sh build-burn/sos.bin
 ```
 
 On the console: `version`, then `rootsecret burn plan`. Then hold BOOTSEL and run
