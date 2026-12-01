@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# tools/board/lock.sh, on a slots directory of its own (ctest `board_lock`).
+# tools/board/lock.sh, on a slots directory of its own (ctest `board_lock`), with a boards.conf
+# of its own whose one shared board, "dev-1", is lock.sh's default without --board.
 
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 lock=$root/tools/board/lock.sh
 tmp=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$tmp"' EXIT
-export SOS_BOARD_SLOTS=$tmp/slots SOS_BOARD_LOCK_POLL=1
+export SOS_BOARD_SLOTS=$tmp/slots SOS_BOARD_LOCK_POLL=1 SOS_BOARDS_CONF=$tmp/boards.conf
+printf '[0123456789ABCDEF]\nname = dev-1\nshared = yes\nopen = yes\n' > "$SOS_BOARDS_CONF"
 unset SOS_BOARD_LOCK_NOW
 failed=0
 

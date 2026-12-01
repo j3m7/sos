@@ -42,16 +42,20 @@ network, mostly asleep, and you connect to it to get basic tasks done.
 
 ## Quick start
 
-You need `arm-none-eabi-gcc` with newlib, CMake, Ninja, `picotool` 2.x and a Pico SDK 2.3.1
-checkout in `PICO_SDK_PATH` ([details](docs/building.md#setup)).
+You need `arm-none-eabi-gcc` with newlib, CMake, Ninja, [just](https://github.com/casey/just),
+`picotool` 2.x and a Pico SDK 2.3.1 checkout ([details](docs/building.md#setup)).
 
 ```sh
 git clone --recurse-submodules <repository-url> sos && cd sos
-cmake --preset debug                         # or: release, minsize
-cmake --build --preset debug                 # build/sos.uf2 and build/sos.elf
-cmake --build --preset debug --target flash  # load it onto the board over USB
+cp local.cmake.example local.cmake           # then set PICO_SDK_PATH in it to your SDK
+just flash                                   # build, check, ask, and load it over USB
 picocom -b 115200 /dev/ttyACM0               # the serial console
 ```
+
+`just flash` needs nothing else on a fresh clone: it builds `build/sos.bin`, says what it is
+about to load, and asks first. Sharing a board with a team, or boards with secure boot? List
+them in `~/.config/sos/boards.conf`: `just flash` then checks the image's key and takes the
+shared board's slot for you ([Boards and board slots](docs/development.md#boards-and-board-slots)).
 
 On the console of a new board, `setup` asks for a console password, the Wi-Fi network and your
 SSH public key ([Configuration](docs/configuration.md#configuration)). Once the board is on the
@@ -62,8 +66,9 @@ ssh <device-ip>
 ```
 
 `help` lists the commands. `man <command>` explains one once the manual pages are on the SD
-card: `man install` fetches them ([manual pages](docs/editor.md#manual-pages)). If [just](https://github.com/casey/just) is installed, `just` lists shortcuts for building,
-flashing, provisioning and testing.
+card: `man install` fetches them ([manual pages](docs/editor.md#manual-pages)). `just` lists
+the shortcuts for building, flashing, provisioning and testing; plain CMake works too
+(`cmake --preset debug`, `cmake --build --preset debug --target flash`).
 
 ## Documentation
 

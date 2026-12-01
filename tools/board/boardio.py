@@ -16,13 +16,65 @@ PROMPT = "sos> "
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>78]|\x07")
 
 
-def slot_holder_check(who, board="dev-1", lock=None):
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def boards():
+    """This machine's boards.conf (tools/board/boards.sh reads it; docs/development.md, "Boards
+    and board slots"): a list of dicts with serial, name, shared, development and min_image.
+    Empty with no file. Raises RuntimeError on a mistake in the file."""
+    p = subprocess.run([os.path.join(_HERE, "boards.sh"), "list"], capture_output=True,
+                       text=True)
+    if p.returncode != 0:
+        raise RuntimeError(p.stderr.strip() or "boards.sh list failed")
+    out = []
+    for line in p.stdout.splitlines():
+        serial, name, shared, dev, min_image = line.split("\t")
+        out.append({"serial": serial, "name": name, "shared": shared == "yes",
+                    "development": dev == "yes", "min_image": min_image})
+    return out
+
+
+def pick_board(name=None):
+    """The board a script works on: the one boards.conf calls `name` (by name or serial), or,
+    with no name, the one board it lists as shared, else the only board it lists. Returns
+    (board dict or None, why not or None): (None, None) with no boards.conf and no name."""
+    try:
+        listed = boards()
+    except RuntimeError as e:
+        return None, str(e)
+    if name:
+        for b in listed:
+            if name in (b["name"], b["serial"]) or name.upper() == b["serial"]:
+                return b, None
+        if not listed:
+            return {"serial": None, "name": name, "shared": False, "development": False,
+                    "min_image": ""}, None
+        return None, f"no board {name!r} in boards.conf"
+    shared = [b for b in listed if b["shared"]]
+    if len(shared) == 1:
+        return shared[0], None
+    if len(listed) == 1:
+        return listed[0], None
+    if not listed:
+        return None, None
+    return None, "boards.conf lists several boards: name one with --board"
+
+
+def console_port(board):
+    """The USB console of a board, by its serial; None when the serial isn't known."""
+    if not board or not board.get("serial"):
+        return None
+    return f"/dev/serial/by-id/usb-Raspberry_Pi_Pico_{board['serial']}-if00"
+
+
+def slot_holder_check(who, board, lock=None):
     """Whether `who` holds `board`'s slot: None if so, else why not (a line to print).
 
     Asks `lock.sh holder`, which prints the holder's name alone, and compares it exactly, as
-    tools/board/dev1.sh does for flash.sh: `--who Alice` doesn't pass while "Alice Smith" holds
+    tools/board/boards.sh does for flash.sh: `--who Alice` doesn't pass while "Alice Smith" holds
     the slot (#550). `lock`: lock.sh's path (default: beside this file)."""
-    lock = lock or os.path.join(os.path.dirname(os.path.abspath(__file__)), "lock.sh")
+    lock = lock or os.path.join(_HERE, "lock.sh")
     st = subprocess.run([lock, "holder", "--board", board], capture_output=True, text=True)
     if st.returncode == 3:
         return f"{board} is free: take the slot first: tools/board/lock.sh take --who {who!r} " \

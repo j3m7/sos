@@ -8,8 +8,8 @@
 #   - The tag's message past its subject line: the upgrade notes and known issues you write when
 #     you tag (docs/releasing.md). The gate refuses a tag without them.
 #   - Upgrade facts read from the tree: the config schema this release writes, against the
-#     previous release's (a downgrade past a schema bump loses the configuration), and dev-1's
-#     minimum image (tools/board/min-image).
+#     previous release's (a downgrade past a schema bump loses the configuration). A board's
+#     minimum image is the machine's (boards.conf, docs/development.md), not the release's.
 #   - Which image is which, and how to check them.
 #   - The dependency table (tools/release/deps.sh's output, DEPS).
 #
@@ -56,8 +56,6 @@ else
         echo "- **$prev wrote schema ${was:-older}: going back to $prev or older loses the saved configuration** (back up the config sectors first, docs/configuration.md)."
     fi
 fi
-floor=$(git show "$commit:tools/board/min-image" | grep -vE '^#|^$' | tail -1)
-echo "- dev-1's minimum image (tools/board/min-image): \`$floor\`."
 echo
 echo "### Images"
 echo

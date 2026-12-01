@@ -3,6 +3,10 @@
 # This file holds no device configuration (Wi-Fi, keys): nothing of that kind is compiled into
 # the firmware. See provision.conf.example for setting up a board from this machine.
 
+# The Pico SDK 2.3.1 checkout (docs/building.md, "Setup"). Wins over the PICO_SDK_PATH
+# environment variable.
+# set(PICO_SDK_PATH "/path/to/pico-sdk")
+
 # Optional: use existing wolfSSL / wolfSSH checkouts instead of the lib/ submodules
 # (they must be at the versions pinned by the submodules).
 # set(WOLFSSL_ROOT "/path/to/wolfssl")

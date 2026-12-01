@@ -111,10 +111,14 @@ flash-check-all:
     done
     exit $status
 
-# Build, show the flash guard's verdict, ask, then flash (serial: default $SOS_FLASH_SERIAL)
+# Build (configuring first if needed), show the flash guard's verdict, ask, then flash (serial: default $SOS_FLASH_SERIAL)
 flash serial="" dir="build":
     #!/usr/bin/env bash
     set -euo pipefail
+    if [[ ! -f {{ quote(dir / "build.ninja") }} ]]; then
+        tools/build-dir.sh {{ quote(dir) }}
+        cmake --preset debug -B {{ quote(dir) }}
+    fi
     cmake --build {{ quote(dir) }} --target sos
     [[ -z {{ quote(serial) }} ]] || export SOS_FLASH_SERIAL={{ quote(serial) }}
     tools/flash.sh -n {{ quote(dir / "sos.bin") }}

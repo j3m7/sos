@@ -75,12 +75,15 @@ bare commit or the previous tag: the tag doesn't exist yet.
 
 ```sh
 tools/board/lock.sh take --who "<your name>" --expect 4h --note "release $V" --wait
-SOS_BOARD_WHO="<your name>" SOS_FLASH_SERIAL=F94525FD61D9A1CC tools/flash.sh dist/sos-$V-release-dev-INSECURE.bin
+SOS_BOARD_WHO="<your name>" tools/flash.sh dist/sos-$V-release-dev-INSECURE.bin
 ```
 
-You should see the flash guard accept the image, `dev-1: image built from <commit>, which
-contains <min-image>`, and picotool load, verify and start it. On the board's console, `version`
-says `SOS <describe> (<first 12 digits of $C>)`.
+dev-1 is found because it is attached and listed in your `boards.conf` (docs/development.md,
+"Boards and board slots"); with another listed board attached too, add
+`SOS_FLASH_SERIAL=<dev-1's serial>`. You should see the flash guard accept the image,
+`dev-1: image built from <commit>, which contains <its min-image>` (dev-1's `min-image` in
+`boards.conf`, a commit or a tag), and picotool load, verify and start it. On the board's
+console, `version` says `SOS <describe> (<first 12 digits of $C>)`.
 
 ## 3. Walk the feature review on it
 
@@ -136,7 +139,6 @@ SOS v0.1.0
 
 Upgrade notes:
 - Config schema 12, as in v0.0.9: going back keeps the configuration.
-- Flash dev-1-style boards only with images at or after tools/board/min-image (23c3531).
 - <anything a person upgrading must do or know>
 
 Known issues:
@@ -198,7 +200,7 @@ and flash it in a slot of your own (step 2's commands):
 
 ```sh
 git fetch -q origin --tags
-SOS_BOARD_WHO="<your name>" SOS_FLASH_SERIAL=F94525FD61D9A1CC tools/flash.sh rel/sos-$V-release-dev-INSECURE.bin
+SOS_BOARD_WHO="<your name>" tools/flash.sh rel/sos-$V-release-dev-INSECURE.bin
 ```
 
 You should see `image: rel/sos-$V-release-dev-INSECURE.bin, release $V` and

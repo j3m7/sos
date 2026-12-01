@@ -92,7 +92,7 @@ Every build records two things in the image, both from git at build time
 (`cmake/version.cmake`):
 
 - `SOS-COMMIT=<commit>`: the 12-digit commit, `-dirty` if tracked files differ from it.
-  `tools/flash.sh`, `tools/board/min-image` and the fault records key on this one.
+  `tools/flash.sh` (a board's `min-image` in boards.conf) and the fault records key on this one.
 - `SOS-VERSION=<describe>`: `git describe --tags --match 'v[0-9]*' --always --dirty
   --abbrev=12`, so `v0.3.0` on a tagged commit, `v0.3.0-14-g<commit>` 14 commits after it, or
   the bare commit before the first tag.
@@ -264,11 +264,14 @@ cmake --build --preset debug --target flash
 
 This runs `tools/flash.sh`, which checks the image and then runs `picotool load -f -v -x`: that
 reboots a running SOS image into BOOTSEL over USB, loads, verifies and starts it. The checks,
-before anything is sent: the image's signing key against this machine's list of accepted key
-hashes, if it has one (the flash guard, see
+before anything is sent: the image's signing key against the keys this machine's
+`boards.conf` accepts for the board, if it has one (the flash guard, see
 [development.md](development.md#flashing-and-the-flash-guard)), and that the signature verifies
-(#333). For dev-1 two more: the image's commit is at or after `tools/board/min-image`, and you
-hold dev-1's slot (`tools/board/lock.sh`) and name it in `SOS_BOARD_WHO` (#392).
+(#333). For a board whose section says so, two more: the image's commit contains its
+`min-image`, and, on a shared board, the slot is yours (`tools/board/lock.sh`; a person at a
+terminal gets it for the flash, a script names it in `SOS_BOARD_WHO`; see
+[Boards and board slots](development.md#boards-and-board-slots)). `just flash` builds, shows
+this, asks, then flashes.
 `--target flash-check` (`tools/flash.sh -n`) says what would happen and sends nothing. For a board running some other firmware, hold BOOTSEL while
 plugging it in first. Flashing leaves the board's saved configuration and SSH host key
 alone; a new board has neither a network nor a trusted key until it's set up

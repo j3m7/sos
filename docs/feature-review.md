@@ -7,8 +7,9 @@ last ones change or erase things and are marked.
 - **This is a review, not a test gate.** If what you see differs from "You should see", write
   it in the [notes](#notes) at the end (section and step number, what you saw) and go on. Stop
   only where a step says **Stop**.
-- Board: dev-1 (serial `F94525FD61D9A1CC`), on a main image at or after the commit in
-  `tools/board/min-image`, with an SD card in. Another board works too: change the serial below.
+- Board: dev-1 (serial `F94525FD61D9A1CC`), on a main image that contains its `min-image`
+  (`tools/board/boards.sh list` shows it), with an SD card in. Another board works too: change
+  the serial below.
 - What each feature does in detail is in its manual page (`man <command>` on the board, or
   [man/](../man/)) and the guides listed in the [README](../README.md#documentation). Where a
   step says "as `man x` says", that page is the reference.
@@ -21,8 +22,8 @@ last ones change or erase things and are marked.
   `tools/board/lock.sh take --who "<your name>" --expect 3h --wait`. It waits for the sessions
   ahead of you; when it returns, the board is yours. **Stop** if it fails: the Reviewer
   session sorts out contention.
-- [ ] The board runs current main: `version` on its console names a commit at or after the one
-  in `tools/board/min-image`. If not, flash main in your slot first, with
+- [ ] The board runs current main: `version` on its console names a commit that contains
+  dev-1's `min-image`. If not, flash main in your slot first, with
   `SOS_BOARD_WHO="<your name>"` set (`tools/flash.sh` refuses an older image or a slot that
   isn't yours).
 - [ ] You know the console password, and your SSH key is one the board trusts.

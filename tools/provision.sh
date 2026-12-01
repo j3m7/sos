@@ -23,22 +23,24 @@
 # This machine can't see whether a board is console-only: the marker is in the board's OTP, and
 # reading it would mean `picotool otp get`, which reboots a running board. Know the board.
 #
-# dev-1 gets tools/flash.sh's checks (tools/board/dev1.sh): when it is named, or when no board
-# is named and it is attached, the caller must hold its slot (SOS_BOARD_WHO, tools/board/lock.sh)
-# and this tree must contain tools/board/min-image's commit. SOS_FLASH_NO_LOCK=1 skips the
-# slot check, for emergencies.
+# A board listed in this machine's boards.conf gets tools/flash.sh's checks (tools/board/boards.sh)
+# when it is named, or when no board is named and it is the one listed board attached: this tree
+# must contain its min-image, and a shared board's slot must be the caller's (SOS_BOARD_WHO,
+# tools/board/lock.sh), or, for a person at a terminal with SOS_BOARD_WHO unset, is taken for the
+# run and given back. SOS_FLASH_NO_LOCK=1 skips the slot check, for emergencies.
 #
 #   -n  build the image and say where it would go, but don't write it
 #   -s  the board's serial (16 hex digits, as `version` and `picotool info` show it); default
-#       $SOS_FLASH_SERIAL, the variable `ninja flash` uses. Required when this machine has a
-#       flash key list (see tools/flash.sh), which means it works with more than one board.
-#       Without one, picotool takes the board that is attached (and if dev-1 is attached,
-#       dev-1's checks apply)
+#       $SOS_FLASH_SERIAL, the variable `ninja flash` uses. Without one: the one board
+#       boards.conf lists that is attached; with a boards.conf and none of its boards attached,
+#       refused. With no boards.conf, picotool takes the board that is attached
 #   -f  flash size in bytes (default 4194304, the Pico 2 W)
 #   -w  where to put the tool and the image (default: a temporary directory)
 #   provision.conf  default: $SOS_PROVISION_FILE, or provision.conf in the source tree
 #                   (see provision.conf.example)
 
+# boards_conf, board_serial and board_*[]: set by tools/board/boards.sh, sourced below.
+# shellcheck disable=SC2154
 set -euo pipefail
 umask 077           # the tool, the record and -w's directory: the record holds the passwords
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -65,39 +67,49 @@ conf=${1:-${SOS_PROVISION_FILE:-$root/provision.conf}}
 # Upper case, as the board reports it.
 serial=${serial^^}
 ser=() board="the board on USB"
+if [[ -n $serial && ! $serial =~ ^[0-9A-F]{16}$ ]]; then
+    echo "not a board serial (16 hex digits): $serial" >&2
+    exit 2
+fi
+# shellcheck source=/dev/null
+. "$root/tools/board/boards.sh"
+boards_target "$serial"
+serial=$board_serial
 if [[ -n $serial ]]; then
-    [[ $serial =~ ^[0-9A-F]{16}$ ]] || { echo "not a board serial (16 hex digits): $serial" >&2; exit 2; }
     ser=(--ser "$serial") board="board $serial"
-else
-    keys=${SOS_FLASH_KEYS:-${XDG_CONFIG_HOME:-$HOME/.config}/sos/flash-keys}
-    if [[ -e $keys ]]; then
-        echo "REFUSED: name the board: -s <serial> or SOS_FLASH_SERIAL=<serial>." >&2
-        echo "  This machine has a flash key list ($keys)," >&2
-        echo "  so it works with more than one board. \`version\` on the board's console and" >&2
-        echo "  \`picotool info\` show the serial." >&2
-        exit 3
-    fi
+elif boards_present; then
+    echo "REFUSED: name the board: -s <serial> or SOS_FLASH_SERIAL=<serial>." >&2
+    echo "  This machine lists its boards in $boards_conf, and none of them is" >&2
+    echo "  attached. \`version\` on the board's console and \`picotool info\` show the serial." >&2
+    exit 3
 fi
 
-# dev-1 (tools/board/dev1.sh, as tools/flash.sh): named, or attached with no board named. Its
-# slot must be held under $SOS_BOARD_WHO, and this tree must contain tools/board/min-image's
-# commit: firmware that new reads the record this tree writes, and the floor says dev-1 runs
-# nothing older. Checked with -n too, before anything is built.
-# shellcheck source=/dev/null
-. "$root/tools/board/dev1.sh"
-if dev1_is_target "$serial"; then
-    if ! head=$(git -C "${SOS_FLASH_GIT:-$root}" rev-parse --verify -q 'HEAD^{commit}'); then
-        echo "dev-1: REFUSED. $root is not a git checkout, so whether it contains" >&2
-        echo "  tools/board/min-image's commit can't be checked." >&2
-        exit 3
+# A listed board (tools/board/boards.sh, as tools/flash.sh): this tree must contain its
+# min-image (firmware that new reads the record this tree writes, and the floor says the board
+# runs nothing older), and a shared board's slot must be the caller's. Checked with -n too,
+# before anything is built. A slot taken here for a person is given back on the way out.
+if [[ -n $serial && -n ${board_name[$serial]+x} ]]; then
+    nm=${board_name[$serial]}
+    if [[ -n ${board_min[$serial]} ]]; then
+        if ! head=$(git -C "${SOS_FLASH_GIT:-$root}" rev-parse --verify -q 'HEAD^{commit}'); then
+            echo "$nm: REFUSED. $root is not a git checkout, so whether it contains" >&2
+            echo "  min-image ${board_min[$serial]} can't be checked." >&2
+            exit 3
+        fi
+        board_check_commit "$head" "this tree (the record)"
     fi
-    dev1_check_commit "$head" "this tree (the record)"
-    dev1_check_slot
+    if [[ -n $dry ]]; then
+        board_check_slot take dry
+    else
+        trap 'board_release' EXIT
+        trap 'exit 130' HUP INT TERM
+        board_check_slot take
+    fi
 fi
 
 if [[ -z $work ]]; then
     work=$(mktemp -d)
-    trap 'rm -rf "$work"' EXIT      # the image holds the Wi-Fi password
+    trap 'board_release; rm -rf "$work"' EXIT      # the image holds the Wi-Fi password
 fi
 mkdir -p "$work"
 
