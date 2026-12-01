@@ -48,6 +48,7 @@ enum {
     FAKE_UID_AFTER     = 1u << 15,  // the UID item after the body, not before
     FAKE_NO_UID        = 1u << 16,  // no UID item at all
     FAKE_REORDER       = 1u << 17,  // the command's messages answered last first
+    FAKE_LIST_SHORT    = 1u << 18,  // FETCH (the listing): the second row left out, still OK
 };
 
 typedef struct {

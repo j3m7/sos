@@ -30,6 +30,10 @@
 #define HTTP_HEAD_MAX        1536           // request line and headers, together
 #define HTTP_DEFAULT_TIMEOUT 30000          // ms
 #define HTTP_ERROR_MAX       112            // http_error()'s text at most, with its NUL
+// The body's progress floor (net/progress.h, #532): under this many bytes in a window fails the
+// request, however often a byte comes. 68 bytes/s, far below any real transfer.
+#define HTTP_FLOOR_WINDOW_MS 60000
+#define HTTP_FLOOR_BYTES     4096
 
 typedef enum {
     HTTP_CONNECTING,    // DNS, TCP, TLS handshake (https)
@@ -48,7 +52,8 @@ typedef struct {
     const void *body;
     size_t body_len;                // up to HTTP_BODY_MAX
     uint32_t timeout_ms;            // until the headers arrive, then between pieces of the
-                                    // body; 0: HTTP_DEFAULT_TIMEOUT
+                                    // body; 0: HTTP_DEFAULT_TIMEOUT. The body also has a floor
+                                    // (HTTP_FLOOR_BYTES a window), so a drip can't hold it.
     // Redirects: 0 (the default) hands the caller a 3xx as it is. Otherwise a 301, 302, 303,
     // 307 or 308 with a Location is followed, up to this many hops (HTTP_REDIRECTS_MAX at
     // most): each a new connection, with its own certificate check and timeout. Only for GET

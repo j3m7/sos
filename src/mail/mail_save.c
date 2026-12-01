@@ -220,7 +220,15 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         return fail(s, "can't write on the card (is it full?)");
     if (files_card_changed(s->card))    // (stage_commit checks too; this says why)
         return fail(s, FILES_CARD_CHANGED);
-    if (stage_commit(&s->st) != FR_OK)
+    // Without -f the name was free when chosen; a file made there since is kept (#556).
+    FRESULT fr = s->force ? stage_commit(&s->st) : stage_commit_new(&s->st);
+    if (fr == FR_EXIST && !s->force) {
+        shell_eprintf(s->sh, "mail save: %s appeared while saving: kept (run it again)\n",
+                      s->target);
+        end_job(s, false);
+        return false;
+    }
+    if (fr != FR_OK)
         return fail(s, "can't write on the card");
     s->staged = false;
     char sz[24];

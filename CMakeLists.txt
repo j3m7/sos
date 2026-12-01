@@ -758,6 +758,19 @@ endif()
 # records as a newer firmware's: the downgrade-guard state, for board runs, without flashing an
 # image below the board floor. Refused without SOS_TEST_COMMANDS and in release builds; the
 # image says so at boot and in `version`. Back up the config sectors before flashing it.
+# Test builds only (#535): -DSOS_TEST_WIFI_STA_FAIL=ON skips the first station-mode bring-up,
+# as a radio that failed to start would, so the board run can see wifi.c notice and recover.
+option(SOS_TEST_WIFI_STA_FAIL "TEST ONLY: the first Wi-Fi bring-up fails" OFF)
+if (SOS_TEST_WIFI_STA_FAIL)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_TEST_WIFI_STA_FAIL needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+        message(FATAL_ERROR "SOS_TEST_WIFI_STA_FAIL is refused in ${CMAKE_BUILD_TYPE} builds")
+    endif()
+    target_compile_definitions(sos PRIVATE SOS_TEST_WIFI_STA_FAIL=1)
+    message(WARNING "SOS: TEST BUILD: the first Wi-Fi bring-up is skipped (SOS_TEST_WIFI_STA_FAIL)")
+endif()
 option(SOS_TEST_CONFIG_SCHEMA_BUMP "TEST ONLY: write config schema 13 (guard-state board runs)" OFF)
 if (SOS_TEST_CONFIG_SCHEMA_BUMP)
     if (NOT SOS_TEST_COMMANDS)
