@@ -141,9 +141,11 @@ write their directories today. They write directly, not through the check file c
 be made to write something the caller chose:
 - **Installs** take their content from a fixed, trusted source the caller can't choose: a URL
   compiled into the firmware, fetched over TLS against the trust store. Neither install command
-  takes an argument (`man install`, `time zone install`). The URLs are `MAN_URL_FMT` at the
-  firmware's own commit (`src/man/man.c:56`) and `TZZONE_URL` at `main`
-  (`src/time/tzzone.c:32`).
+  takes an argument (`man install`, `time zone install`). Both URLs are the repository at the
+  firmware's own commit (`repo_url()`, `src/core/repo_url.c`): `man/pages.bundle` and
+  `tz/zones.bundle`. Nothing else is tried: no fallback to `main` on a 404, and a firmware
+  that isn't a commit (a changed tree) downloads nothing (#498). That makes the source fixed
+  in content as well as in place.
 - **The logger** writes caller-influenced text (`logger <msg>`) into files whose names the
   caller doesn't choose. That's fine: it is log content, not a file the caller names.
 - **A `/sys` writer never takes a source the caller supplies** (a URL, a path, a card file) from
@@ -151,9 +153,8 @@ be made to write something the caller chose:
   host tools' offline route (§8) uses `man install --from <file>` and
   `time zone install --from <file>`, which are console-only.
 
-Optional, not part of this work: the time zone bundle comes from `main`, a moving target.
-Pinning it to the firmware's commit, as `man install` does, or checking a hash would make the
-source fixed in content as well as in place.
+Content from anywhere else, a newer tzdata or pages for an unpushed build, comes in by the
+console's `--from` route, where the person at the console names the file.
 
 ## 4. Writing and replacing files
 

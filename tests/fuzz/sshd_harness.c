@@ -348,6 +348,10 @@ void sh_pass(void) {
     pass();
 }
 
+ssh_server_t *sh_server(void) {
+    return st;
+}
+
 void sh_destroy(void) {
     ssh_server_destroy(st);
     st = NULL;

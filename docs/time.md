@@ -160,8 +160,11 @@ local:  2026-11-27 14:03:05 CET (UTC+01:00, Europe/Madrid)
   release), it says so, and `time zone <name>` again takes the card's rule.
 - **`time zone list [<prefix>]`** lists the card's zones with their rules. `time zone list
   europe/ | more` pages them.
-- **`time zone install`** downloads `tz/zones.bundle` from this repository's main branch on
-  GitHub (not from the firmware's commit, so a board gets a tzdata update without a reflash). It
+- **`time zone install`** downloads `tz/zones.bundle` from this repository on GitHub at the
+  firmware's own commit, and nowhere else (#498: a push to `main` can't change what a board
+  installs). A newer tzdata comes with a newer firmware, or from a computer with
+  `time zone install --from <file>` on the console. A firmware built from a commit that isn't on
+  GitHub gets nothing to download and says so. It
   stages it in `/sys/tmp`, checks that every line is a zone with a rule the board can use, then
   moves it into place, so a failed download, or a power cut at any point, leaves the old bundle. It then says whether
   the saved zone's rule changed. It works from any shell, SSH included, although `/sys` is

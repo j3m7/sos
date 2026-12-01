@@ -75,6 +75,10 @@ void fake_all_ack(void);
 // Whether thread context holds the lwIP lock now (cyw43_arch_lwip_begin() without its end).
 bool fake_lwip_locked(void);
 
+// Connections whose pcb lwIP has freed are forgotten, so their slots (64 in all) can be used
+// again: for tests that make many connections. Their fake_conn_t pointers are then invalid.
+void fake_forget_closed(void);
+
 // pcbs lwIP holds now, the listener included.
 unsigned fake_live_pcbs(void);
 

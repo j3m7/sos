@@ -271,6 +271,7 @@ set(SOS_SOURCES
     src/main.c
     src/core/log.c
     src/core/config.c
+    src/core/decimal.c
     src/core/config_tlv.c
     src/core/settings.c
     src/core/keysector.c
@@ -291,6 +292,7 @@ set(SOS_SOURCES
     src/core/stackguard.c
     src/core/heap.c
     src/core/heaptag.c
+    src/core/repo_url.c
     src/core/cryptoheap.c
     src/core/glitchdet.c
     src/core/resetwhy.c

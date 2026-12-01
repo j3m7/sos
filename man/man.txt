@@ -22,8 +22,10 @@ DESCRIPTION
     none. When there are none, 'man' offers to download them. 'man install'
     downloads them from the SOS repository on GitHub over HTTPS (the board
     needs the network): one file, man/pages.bundle, from the commit this
-    firmware was built from so the pages match it, or from main
-    if that commit's pages aren't on GitHub. Each page is staged in
+    firmware was built from, and from nowhere else, so the pages match it.
+    A firmware built from a commit that isn't on GitHub (or from a changed
+    tree) gets none: install them with --from on the console. Downloads
+    larger than 512 KB aren't a page bundle and stop. Each page is staged in
     /sys/tmp and moved into place when complete, so a download that fails
     midway leaves the earlier pages whole, and a power cut leaves each page
     whole, old or new. It works from
