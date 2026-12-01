@@ -116,7 +116,9 @@ Each connection's context loads two sets of roots:
   file invalid.
 - **`trust.c`** loads one connection's trust anchors into its own `WOLFSSL_CTX` (wolfSSL keeps
   CAs per context): the built-in roots, the approved card file, and, through `tls_open_ex()`,
-  one extra root for that connection only. `tls_load_root()` lives here. Host tested.
+  one extra root for that connection only. `tls_load_root()` lives here: it refuses a
+  certificate that isn't a CA (CA:TRUE, keyCertSign if it has a key usage), which wolfSSL
+  doesn't check for loaded roots (#489). Host tested (test_certchain, test_certstore).
 - **`certcheck.c`** (wolfSSL, host tested, fuzzed) and **`certchain.c`** (pure C, host tested,
   fuzzed) are `tls roots add`'s building blocks (docs/design/tls-roots-add.md): what a
   certificate says and whether one issued another (signature, dates, path length), and the new
