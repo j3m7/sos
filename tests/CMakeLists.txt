@@ -95,6 +95,11 @@ target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
 
 # src/shell/words.c: the shell's tokenizer (quotes, backslashes, operators) and the join.
+# src/core/decimal.c: command-line decimals without the C library's floats (#512).
+add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
+target_include_directories(test_decimal PRIVATE ${SOS_ROOT}/src)
+add_test(NAME decimal COMMAND test_decimal)
+
 add_executable(test_words test_words.c ${SOS_ROOT}/src/shell/words.c)
 target_include_directories(test_words PRIVATE ${SOS_ROOT}/src)
 add_test(NAME words COMMAND test_words)
