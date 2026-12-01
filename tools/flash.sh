@@ -77,6 +77,19 @@ shift $((OPTIND - 1))
 image=${1:-}
 [[ -n $image && -r $image ]] || { echo "usage: $0 [-n] [-w workdir] <sos.bin>" >&2; exit 1; }
 
+# One copy of the image, made now: every check below and the load read it, so a rebuild into
+# the same directory during the run can't swap the file between them (#565). Its hash is said.
+if [[ -z $work ]]; then
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+fi
+mkdir -p "$work"
+src=$image
+image=$work/image.bin
+cp -- "$src" "$image"
+img_hash=$(sha256sum < "$image")
+echo "image: $src (sha256 ${img_hash%% *})"
+
 keys=${SOS_FLASH_KEYS:-${XDG_CONFIG_HOME:-$HOME/.config}/sos/flash-keys}
 
 if [[ -n ${SOS_FLASH_UNGUARDED:-} ]]; then
@@ -158,11 +171,6 @@ else
         exit 3
     fi
 
-    if [[ -z $work ]]; then
-        work=$(mktemp -d)
-        trap 'rm -rf "$work"' EXIT
-    fi
-    mkdir -p "$work"
     ${HOSTCC:-cc} -std=c11 -O1 -Wall -Wextra -I"$root/src" \
         -o "$work/sos-imgkey" "$root/tools/host/imgkey.c" "$root/src/core/bootkey.c"
     status=0
@@ -170,17 +178,17 @@ else
     case $status in
     0) ;;
     3)
-        echo "flash guard: REFUSED. $image is not signed." >&2
+        echo "flash guard: REFUSED. $src is not signed." >&2
         echo "  The key list ($keys) says board $serial takes signed firmware only." >&2
         echo "  Set SOS_SIGN_KEY for this checkout (docs/development.md, \"Signed builds\")," >&2
         echo "  configure again and rebuild." >&2
         exit 3 ;;
     4)
-        echo "flash guard: REFUSED. $image doesn't look like a firmware image" >&2
+        echo "flash guard: REFUSED. $src doesn't look like a firmware image" >&2
         echo "  (no image description found), so its signature can't be checked." >&2
         exit 3 ;;
     *)
-        echo "flash guard: checking $image failed" >&2
+        echo "flash guard: checking $src failed" >&2
         exit 1 ;;
     esac
     [[ $(stat -c %s "$work/pubkey") -eq 64 ]] || { echo "flash guard: bad key length" >&2; exit 1; }
@@ -191,7 +199,7 @@ else
         [[ $h == "$hash" ]] && found=1
     done
     if [[ -z $found ]]; then
-        echo "flash guard: REFUSED. $image is signed with a key that $keys" >&2
+        echo "flash guard: REFUSED. $src is signed with a key that $keys" >&2
         echo "  doesn't list for $whose:" >&2
         echo "  $hash" >&2
         echo "  A board with secure boot would not start it." >&2
@@ -207,7 +215,7 @@ else
     pt=${SOS_FLASH_PICOTOOL:-picotool}
     if ! command -v "$pt" >/dev/null; then
         echo "flash guard: REFUSED. picotool ($pt) isn't installed, so the signature of" >&2
-        echo "  $image can't be checked." >&2
+        echo "  $src can't be checked." >&2
         exit 3
     fi
     status=0
@@ -215,10 +223,10 @@ else
     sig=$(sed -n 's/^ *signature: *//p' <<<"$info" | head -1)
     ihash=$(sed -n 's/^ *hash: *//p' <<<"$info" | head -1)
     if [[ $status -ne 0 || $sig != verified || ( -n $ihash && $ihash != verified ) ]]; then
-        echo "flash guard: REFUSED. $image's signature doesn't verify" >&2
+        echo "flash guard: REFUSED. $src's signature doesn't verify" >&2
         echo "  (picotool: signature ${sig:-not shown}${ihash:+, hash $ihash})." >&2
         echo "  A board with secure boot would not start it. picotool's seal sometimes writes a" >&2
-        echo "  bad signature (#325): build again, and check with: picotool info $image -b" >&2
+        echo "  bad signature (#325): build again, and check with: picotool info $src -b" >&2
         exit 3
     fi
     echo "flash guard: signature verified"
@@ -235,7 +243,7 @@ else
         F94525FD61D9A1CC    # dev-1
     )
     if [[ " ${public_dev_keys[*]} " == *" $hash "* && " ${development_boards[*]} " != *" $serial "* ]]; then
-        echo "flash guard: WARNING. $image is signed with a PUBLIC development key," >&2
+        echo "flash guard: WARNING. $src is signed with a PUBLIC development key," >&2
         echo "  and board $serial is not a development board. Anyone can sign with that key:" >&2
         echo "  a board whose OTP holds its hash runs anyone's firmware. Take it out of" >&2
         echo "  $keys for this board unless the board is meant to be open;" >&2
@@ -248,17 +256,17 @@ fi
 # shellcheck source=/dev/null
 . "$root/tools/board/dev1.sh"
 if dev1_is_target "${SOS_FLASH_SERIAL:-}"; then
-    dev1_check_image "$image"
+    dev1_image_name=$src dev1_check_image "$image"
     dev1_check_slot
 fi
 
 if [[ -n $dry ]]; then
-    echo "would flash $image"
+    echo "would flash $src (sha256 ${img_hash%% *})"
     exit 0
 fi
 command -v picotool >/dev/null || { echo "picotool not found" >&2; exit 1; }
 # -f: reboot a running board into BOOTSEL for the load. -v: verify. -x: run it afterwards.
-# The .bin is what was checked above, so it is what is loaded; flash is mapped at 0x10000000.
+# The copy is what was checked above, so it is what is loaded; flash is mapped at 0x10000000.
 # $SOS_FLASH_SERIAL picks one board when several are connected.
 # Upper case, as the board reports it.
 ser=()
