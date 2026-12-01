@@ -781,12 +781,14 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: stopped from another shell; nothing running, and its end in the log.
 15. `lua -e 'while true do end'`, then Ctrl-C.
    You should see: the script stops; the console stayed responsive meanwhile.
-15a. `echo 'while true do end' > /review/busy.lua`, `lua -b /review/busy.lua`, wait a minute,
-   then `load` and `health run load`; then `lua stop` and, after another minute, `load`.
+15a. **[console]** `echo 'while true do end' > /review/busy.lua`, `lua -b /review/busy.lua`,
+   wait a minute, then `load` and `health run load`; then `lua stop` and, after another minute,
+   `load`.
    You should see: `core 1:` climbing to about 60 % in the first column after a minute (the
    1-minute average answers a step in about 60 s; dev-1 showed 66 % at 65 s) with `(lua running)`,
-   core 0 unchanged; `load  PASS  core 0 N %, core 1 N %, pass max N ms` (a WARN only over 80 %
-   on core 0); after the stop, core 1 falling back toward 0 (#655).
+   core 0 unchanged; the health row `load  PASS  <when>  core 0 N %, core 1 N %, pass max N ms`
+   (a WARN only over 80 % on core 0; `health run` is console only, `health` over SSH shows the
+   row updated within a minute); after the stop, core 1 falling back toward 0 (#655).
 16. `echo 'local n = 0 for l in sos.stdin.lines() do n = n + 1 end print(n)' > /review/n.lua`,
    then `dmesg | lua /review/n.lua` and `dmesg | wc`
    You should see: the script prints the same number of lines as `wc` counts (give or take a
