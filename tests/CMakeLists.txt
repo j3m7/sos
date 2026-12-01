@@ -740,6 +740,12 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_stdin PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_stdin PRIVATE lua_host)
     add_test(NAME lua_stdin COMMAND test_lua_stdin)
+
+    # src/lua/lua_headers.c: sos.http's response headers as a table, a cut last line included (#518).
+    add_executable(test_lua_headers test_lua_headers.c ${SOS_ROOT}/src/lua/lua_headers.c)
+    target_include_directories(test_lua_headers PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_headers PRIVATE lua_host)
+    add_test(NAME lua_headers COMMAND test_lua_headers)
     add_executable(test_lua_date test_lua_date.c ${SOS_ROOT}/src/lua/lua_date.c
                    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c)
     target_include_directories(test_lua_date PRIVATE ${SOS_ROOT}/src)

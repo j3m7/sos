@@ -401,6 +401,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_json.c
     src/lua/lua_sandbox.c
     src/lua/lua_stdin.c
+    src/lua/lua_headers.c
 )
 set(SOS_SOURCES_CHAT
     src/chat/chat.c
