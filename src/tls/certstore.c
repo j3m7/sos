@@ -417,7 +417,66 @@ static void cmd_approve(shell_t *sh) {
     shell_ask(sh, prompt, false, on_approve, NULL);
 }
 
+// certstore_info()'s last answer for an approved file, and what it was computed from: the file's
+// size and timestamp (one f_stat), the pinned hash, the card, and whether the clock was set (the
+// roots' dates count once it is). sos.tls.roots() in a loop would otherwise read, hash and parse
+// up to 64 KB on core 0 every main-loop pass (#520). TLS connections don't use it: they read and
+// check the file each time (certstore_load()).
+typedef struct {
+    bool valid;
+    certstore_info_t info;
+    FSIZE_t size;
+    uint16_t fdate, ftime;
+    uint8_t hash[CONFIG_CERTS_HASH_LEN];
+    uint32_t card;
+    bool clock_set;
+} info_cache_t;
+static info_cache_t info_cache;
+
+// Fill `key` (the cache's fields but info) for the file as it is now. False: nothing to key on
+// (no approval, no card, no file): the slow path is cheap then.
+static bool info_key(info_cache_t *key) {
+    if (!pinned() || !sdcard_mounted())
+        return false;
+    FILINFO fi;
+    if (f_stat(CERTSTORE_FILE, &fi) != FR_OK)
+        return false;
+    key->size = fi.fsize;
+    key->fdate = fi.fdate;
+    key->ftime = fi.ftime;
+    memcpy(key->hash, settings()->certs_hash, sizeof(key->hash));
+    key->card = sdcard_generation();
+    key->clock_set = timesync_clock_set();
+    return true;
+}
+
+static bool same_key(const info_cache_t *a, const info_cache_t *b) {
+    return a->size == b->size && a->fdate == b->fdate && a->ftime == b->ftime &&
+           !memcmp(a->hash, b->hash, sizeof(a->hash)) && a->card == b->card &&
+           a->clock_set == b->clock_set;
+}
+
+static void info_uncached(certstore_info_t *info);
+
 void certstore_info(certstore_info_t *info) {
+    info_cache_t key = {0};
+    bool keyed = info_key(&key);
+    if (keyed && info_cache.valid && same_key(&key, &info_cache)) {
+        *info = info_cache.info;
+        return;
+    }
+    info_cache.valid = false;
+    info_uncached(info);
+    // Keep an answer that comes from the file itself: approved and counted, or changed since
+    // the approval. Not a passing failure (out of memory, can't open it).
+    if (keyed && (info->used ? info->why == NULL : !strcmp(info->state, state_text[ST_CHANGED]))) {
+        key.info = *info;
+        key.valid = true;
+        info_cache = key;
+    }
+}
+
+static void info_uncached(certstore_info_t *info) {
     uint8_t *file;
     size_t len;
     const char *why = NULL;
