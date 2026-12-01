@@ -599,6 +599,9 @@ target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
+# FatFs's CTRL_SYNC returns the SD driver's answer (src/files/sdcard.c; the library's glue drops
+# it, #494).
+target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
     FILES memory_ram.incl sections_stack.incl section_end.incl)
 

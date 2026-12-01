@@ -278,12 +278,14 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
     return RES_OK;
 }
 
+bool fsck_disk_sync_fails;
+
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {
     if (pdrv || !cur)
         return RES_PARERR;
     switch (cmd) {
     case CTRL_SYNC:
-        return RES_OK;
+        return fsck_disk_sync_fails ? RES_ERROR : RES_OK;
     case GET_SECTOR_COUNT:
         *(LBA_t *)buff = cur->sectors;
         return RES_OK;
