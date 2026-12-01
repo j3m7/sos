@@ -150,6 +150,15 @@ static void version_table(lua_info_t *w) {
     pico_get_unique_board_id_string(serial, sizeof(serial));
     chipinfo_format(chip, sizeof(chip), rp2350_chip_version(), rp2350_rom_version());
     lua_info_str(w, "firmware", sos_version);
+    // The release (issue #658): describe whole, then its tag and the commits past it; no tag
+    // before the first release.
+    lua_info_str(w, "describe", sos_describe);
+    char tag[48];
+    unsigned since;
+    if (version_tag(sos_describe, tag, sizeof tag, &since)) {
+        lua_info_str(w, "tag", tag);
+        lua_info_int(w, "since_tag", since);
+    }
     lua_info_str(w, "serial", serial);
     lua_info_str(w, "chip", chip);
     lua_info_int(w, "chip_revision", rp2350_chip_version());

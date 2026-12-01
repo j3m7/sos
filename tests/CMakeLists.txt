@@ -72,12 +72,17 @@ target_include_directories(test_ringbuffer PRIVATE ${SOS_ROOT}/src/ssh/pico-sshd
 add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test).
-add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 add_test(NAME shell_line COMMAND test_shell_line)
+
+# src/core/version_text.c: the release tag in `git describe`, and the name `version` prints.
+add_executable(test_version test_version.c ${SOS_ROOT}/src/core/version_text.c)
+target_include_directories(test_version PRIVATE ${SOS_ROOT}/src)
+add_test(NAME version COMMAND test_version)
 
 # src/files/files.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
 # of tee and `>` under the real src/shell/pipe.c (when a file being written is synced), with FatFs
@@ -97,6 +102,11 @@ target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
 
 # src/shell/words.c: the shell's tokenizer (quotes, backslashes, operators) and the join.
+# src/files/cardid.h: the card at an answer is the card asked about (#559).
+add_executable(test_cardid test_cardid.c)
+target_include_directories(test_cardid PRIVATE ${SOS_ROOT}/src)
+add_test(NAME cardid COMMAND test_cardid)
+
 # src/core/decimal.c: command-line decimals without the C library's floats (#512).
 add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
 target_include_directories(test_decimal PRIVATE ${SOS_ROOT}/src)
@@ -114,7 +124,7 @@ add_test(NAME pipe COMMAND test_pipe)
 
 # src/shell/login.c: the console's lock (password prompt, delays, the gate), with the real
 # shell_core.c.
-add_executable(test_login test_login.c stub_version.c ${SOS_ROOT}/src/shell/login.c
+add_executable(test_login test_login.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/login.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_login PRIVATE ${SOS_ROOT}/src)
@@ -418,6 +428,8 @@ if (BASH_EXE)
     add_test(NAME lint_printf COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-printf-test.sh)
     # tools/lint-keys.sh and the pre-commit hook: no private key committed (#502).
     add_test(NAME lint_keys COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-keys-test.sh)
+    # cmake/version.cmake against a scratch repository with release tags (issue #658).
+    add_test(NAME version_cmake COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/version-cmake-test.sh)
     # tools/release/gate.sh: a release is a tag on main whose CI passed (#658).
     add_test(NAME release_gate COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-gate-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
@@ -531,7 +543,7 @@ target_include_directories(test_http_msg PRIVATE ${SOS_ROOT}/src)
 add_test(NAME http_msg COMMAND test_http_msg)
 
 # src/chat/chat.c: wall, chat and who between shells (with the real shell_core.c and termtext.c).
-add_executable(test_chat test_chat.c stub_version.c ${SOS_ROOT}/src/chat/chat.c
+add_executable(test_chat test_chat.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_chat PRIVATE ${SOS_ROOT}/src)
@@ -539,7 +551,7 @@ add_test(NAME chat COMMAND test_chat)
 
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
-add_executable(test_ssh_detach test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/ssh/detach.c
+add_executable(test_ssh_detach test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)

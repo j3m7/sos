@@ -43,9 +43,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DEFAULT_PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico_F94525FD61D9A1CC-if00"
 A_TXT = "one\ntwo\n"
 
+# The first line of `version`: "SOS <commit>" before any release tag, "SOS <describe> (<commit>)"
+# after one (issue #658); group 1 is the commit either way.
+VERSION_LINE = r"^SOS (?:v[0-9]\S* \()?([0-9a-f]{12})"
+
 # (name, command, patterns every one of which must match the output). Run over SSH, in order.
 SSH_STEPS = [
-    ("version", "version", [r"^SOS [0-9a-f]{12}", r"board: serial [0-9A-F]{16}"]),
+    ("version", "version", [VERSION_LINE, r"board: serial [0-9A-F]{16}"]),
     ("uptime", "uptime", [r"^up \d+d \d\d:\d\d:\d\d \(last reset: "]),
     ("glitch", "glitch", [r"detector resets since power-on: \d+"]),
     ("health", "health", [r"^resets +PASS", r"boot checks: \d+ ms"]),
@@ -121,7 +125,7 @@ def ssh_steps(run, ssh, only=None):
             out = ssh.run(cmd, timeout=60)
             ok, detail = expect(out, patterns)
             if name == "version" and ok:
-                run.facts["image"] = re.search(r"^SOS ([0-9a-f]{12})", out, re.M).group(1)
+                run.facts["image"] = re.search(VERSION_LINE, out, re.M).group(1)
                 run.facts["serial"] = re.search(r"serial ([0-9A-F]{16})", out).group(1)
             if name == "glitch" and ok:
                 run.facts["glitch resets"] = int(re.search(r"power-on: (\d+)", out).group(1))
@@ -231,7 +235,7 @@ def console_steps(run, port, password, ssh):
 
         def version():
             out = con.run("version")
-            ok, detail = expect(out, [r"^SOS [0-9a-f]{12}"])
+            ok, detail = expect(out, [VERSION_LINE])
             if ok and "image" in run.facts and run.facts["image"] not in out:
                 return False, "a different commit than over SSH"
             return ok, detail

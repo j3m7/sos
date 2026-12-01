@@ -312,6 +312,7 @@ set(SOS_SOURCES
     src/core/heap.c
     src/core/heaptag.c
     src/core/repo_url.c
+    src/core/version_text.c
     src/core/cryptoheap.c
     src/core/glitchdet.c
     src/core/resetwhy.c

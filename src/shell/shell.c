@@ -161,13 +161,15 @@ void shell_save_settings(shell_t *sh) {
 
 // --- information ---------------------------------------------------------------------------------
 
-// The commit, then which board and chip this is. The serial is the one the board shows over USB
+// The release and commit, then which board and chip this is. The serial is the one the board shows over USB
 // (and to picotool); the chip revision decides which published attacks apply (issue #64).
 static void cmd_version(shell_t *sh) {
     char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1], chip[64];
     pico_get_unique_board_id_string(serial, sizeof(serial));
     chipinfo_format(chip, sizeof(chip), rp2350_chip_version(), rp2350_rom_version());
-    shell_printf(sh, "SOS %s\n", sos_version);
+    char name[VERSION_NAME_MAX];
+    version_name(name, sizeof name, sos_describe, sos_version);
+    shell_printf(sh, "SOS %s\n", name);
     // What this image was built with (docs/design/build-features.md §7): a stripped image never
     // looks like a full one with commands missing.
     shell_printf(sh, "features: %s\n", SOS_FEATURE_LIST);
