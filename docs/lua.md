@@ -148,7 +148,9 @@ say). With no `max_body`, a download has no size limit (the error page still sto
 the transfer fails (the connection, the card, a body over `max_body`), the call returns `nil` and
 the message. The body is written to `<path>.part` and renamed over `path` only once it's all
 there, so a failed download never touches a file already at `path`: refreshing a file is safe.
-A failure removes the `.part` file once anything was written to it; Ctrl-C leaves it. The one
+A failure removes the `.part` file once anything was written to it; Ctrl-C leaves it. A
+`<path>.part` already there is someone's file: the call returns `nil` and `exists (move or
+remove it)`, and leaves it as it was. The one
 exception is the replace itself: the old file is removed first (FatFs can't rename over a file).
 If the rename then fails (the card went, say), the `.part` is kept, and the message says so:
 `<why>: <path> was removed; the download is at <path>.part`.
@@ -271,7 +273,7 @@ print(t - now)
 | Field | |
 |---|---|
 | `set` | whether the clock has a time |
-| `source` | where it came from: `"nts"` (authenticated), `"sntp"`, `"rtc"` (the battery-backed clock at boot), or `nil` |
+| `source` | where it came from: `"nts"` (authenticated, the only verified one), `"sntp"`, `"rtc"` (the battery-backed clock at boot), `"console"` (`time set`), or `nil` |
 | `time` | seconds since 1970, when set |
 | `server`, `server_default` | the NTS server, and whether it's the build's default |
 | `auto_hours` | how often it syncs (`time auto`), 0 for never |

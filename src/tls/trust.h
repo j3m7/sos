@@ -27,6 +27,9 @@ bool tls_root_is_ca(const uint8_t *der, size_t len);
 // clock isn't set, a root's own dates can't be checked, so they're ignored then, as tls.c's
 // verify_cb() does for the chain. Returns the wolfSSL result (WOLFSSL_SUCCESS).
 int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len);
+// The same, the root's own dates ignored also on a set clock if `dates_ok` (a connection with
+// dates relaxed: tls_dates_waived()).
+int tls_load_root_ex(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bool dates_ok);
 
 // Why tls_load_root() refused a root, for people: "expired", "not valid yet", "not a CA
 // certificate", "out of memory", the key too small (RSA under 2048 bits, ECC under 256), an
@@ -37,10 +40,11 @@ const char *tls_root_error(int r);
 // Load a new connection's trust anchors into `ctx`: the built-in roots, the approved card file
 // (if any; a missing or changed file only logs), and `extra` (extra_len bytes of DER) if not
 // NULL. A built-in root that can't be loaded (expired, with the clock set) is skipped and
-// logged once by name. Returns WOLFSSL_SUCCESS; or, with *what naming it, the wolfSSL error of
-// the last built-in root if no root loaded at all ("loading root certificate"), or of the
-// extra root ("loading the extra root").
-int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len,
+// logged once by name. `dates_ok`: every root's own dates are ignored, as while the clock isn't
+// set (the connection's dates are waived: tls_dates_waived()). Returns WOLFSSL_SUCCESS; or,
+// with *what naming it, the wolfSSL error of the last built-in root if no root loaded at all
+// ("loading root certificate"), or of the extra root ("loading the extra root").
+int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
                    const char **what);
 
 #endif
