@@ -525,7 +525,9 @@ static bool sync_active(void) {
 
 static void sync_finish(bool ok, const char *why) {
     sy.active = false;
-    if (ok && keys_dates_unchecked) {
+    // A relaxed sync is never strict, even if its chain passed the dates anyway: its roots were
+    // loaded without date checks (Reviewer, #638).
+    if (ok && (keys_dates_unchecked || sy.relax_dates)) {
         sy.flags |= NTS_SYNC_DATES_UNCHECKED;   // not a strict sync: timesync checks the floor
         // This sync sets the clock: the next one makes a new exchange, with dates checked,
         // instead of living on keys and cookies whose certificate was never date-checked.

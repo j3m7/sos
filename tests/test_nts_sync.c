@@ -611,6 +611,9 @@ TEST(dates_refused_then_relaxed) {
     CHECK_EQ(run_sync_ex("e.example", true, &error), NTS_SYNC_OK);
     CHECK_EQ(tls_opens, opens + 4);
     CHECK(last_relax_dates);
+    // Its chain passed the dates (nothing refused them), yet it was relaxed: never strict, so
+    // it can't move the floor.
+    CHECK_EQ(sync_flags, NTS_SYNC_DATES_UNCHECKED);
 
     // A failure that isn't on dates doesn't say dates.
     srv.silent = true;

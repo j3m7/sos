@@ -343,11 +343,15 @@ static void nts_done(void) {
                                        timesync_clock_verified(), nts_relaxed)) {
         // Refused on certificate dates alone, with a clock nothing has verified this boot: the
         // clock may be what is wrong. Once more at once, dates unchecked (§3.2).
+        // Logged once the retry has started, so the log never claims one that didn't run.
         char d[12];
         format_date(now_us() / 1000000, d, sizeof(d));
+        bool started = nts_sync_start(nts_server_used, true);
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "nts: certificate dates refused with the clock "
-                "unverified (from %s, %s); retrying with dates unchecked", source_name(source), d);
-        if (nts_sync_start(nts_server_used, true)) {
+                "unverified (from %s, %s); %s", source_name(source), d,
+                started ? "retrying with dates unchecked"
+                        : "not retried with dates unchecked: busy (an nts command is running)");
+        if (started) {
             nts_running = true;
             nts_relaxed = true;
             return;
