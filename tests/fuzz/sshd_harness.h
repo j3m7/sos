@@ -38,5 +38,6 @@ fake_conn_t *sh_conn(unsigned i);               // the script's connection i (0.
 // sshd_stop() does (#485). sh_end() must not follow sh_destroy().
 void sh_pass(void);
 void sh_destroy(void);
+struct ssh_server_t *sh_server(void);           // the server sh_begin() started
 
 #endif
