@@ -35,7 +35,7 @@ sos> tls roots add github.com http://crt.usertrust.com/USERTrustECCCertification
 Root: USERTrust ECC Certification Authority
   ECC P-384, CA, self-signed, expires 2038-01-18
   SHA-256 4F:F4:60:D5:4B:9C:86:DA:BF:BC:FC:57:12:E0:40:0D:2B:ED:3F:BC:4D:4F:BD:AA:86:E0:6A:DC:D2:A9:AD:7A
-  github.com verifies with it (checked by a second handshake)
+  a second connection to github.com verified with it added to the trusted roots
 Compare the fingerprint with a source you trust, for example on your computer:
   tools/root-lookup.sh 4FF460D54B9C86DABFBCFC5712E0400D2BED3FBC4D4FBDAA86E06ADCD2A9AD7A
 Add it to /certs/roots.pem and trust the file? Type 'yes':
@@ -219,7 +219,8 @@ Print the path from the server's certificate up to the candidate, one line per c
 
 - subject, key type and size, CA, self-signed, expiry;
 - full SHA-256 fingerprint, and the command to look it up with the whole fingerprint (§8);
-- "`<host>` verifies with it".
+- "a second connection to `<host>` verified with it added to the trusted roots" (what §4.3
+  checks: the candidate on top of the built-in and approved roots; #534);
 
 Add a warning line when:
 - the root expires within 1 year;
