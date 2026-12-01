@@ -411,6 +411,9 @@ void shell_raw_key(shell_t *sh, int key);
 
 // Bytes of output the channel takes now without waiting (jobs size their output by it); a fixed
 // SHELL_FILE_SPACE when the line ends in `> path`, since nothing then goes to the channel.
+// The terminal's width in columns as the line editor uses it (80 when not known, or with no
+// terminal): for text that must lay out by rows (chat messages, #538).
+unsigned shell_width(shell_t *sh);
 int shell_write_space(shell_t *sh);
 
 // For commands outside shell.c that change the configuration: true on an admin channel (the

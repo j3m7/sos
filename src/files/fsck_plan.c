@@ -79,7 +79,8 @@ void fsck_plan_show(const fsck_plan_t *p, uint32_t cluster_bytes, bool problems,
             line(ctx, s);
         }
         if (p->fsinfo)
-            line(ctx, "  set FSInfo's free count to unknown (counted again at the next mount)");
+            line(ctx, "  set FSInfo's free count to unknown first, then to the count after the "
+                      "repair");
     }
     bool skip_unread = p->unread && (p->lost_clusters || p->trims);
     bool skip_cross = !p->unread && p->cross_links && p->trims;
@@ -186,7 +187,7 @@ void fsck_done_line(const fsck_plan_t *d, uint32_t cluster_bytes, uint32_t write
         sep = ", ";
     }
     if (d->fsinfo)
-        add(out, n, "%sFSInfo's free count set to unknown", sep);
+        add(out, n, "%sFSInfo's free count set", sep);
     add(out, n, "%s%" PRIu32 " sector%s written", *out ? "; " : "", writes,
         plural(writes, "", "s"));
 }

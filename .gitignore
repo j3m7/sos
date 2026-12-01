@@ -8,3 +8,11 @@ local.cmake
 provision.conf
 CMakeUserPresets.json
 __pycache__/
+# Private keys never go in (the repository is public; tools/lint-keys.sh, #502). The published
+# dev keys and the test certificates (no keys) are the exceptions.
+*.pem
+*.key
+*.p12
+*.pfx
+!keys/dev-INSECURE-*.pem
+!tests/data/certs/*.pem

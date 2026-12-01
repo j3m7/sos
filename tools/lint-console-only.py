@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# Console-only commands, said the same way in both places (#542): a command whose shell_cmd_t
+# entry carries SHELL_ADMIN (the handler refuses other shells; Tab offers it on the console only)
+# must have a manual page whose every SYNOPSIS form is marked "(console only)", which is what
+# docs/commands.md's "where" column is made from (tools/man-docs.py). Hidden commands
+# (SHELL_HIDDEN) have no page and are skipped. Forms that are console only within an otherwise
+# open command are words in its word tables, checked by their handlers; not here.
+#
+#   tools/lint-console-only.py [<checkout>]      (`just lint`, ctest lint_console_only)
+#
+# Exits 0 when they agree, 1 listing each command whose page doesn't say so.
+
+import glob
+import os
+import re
+import sys
+
+root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..")
+os.chdir(root)
+
+ENTRY = re.compile(r'\{\s*"([^"]+)"\s*,[^{}"]*?,[^{}"]*?,[^{}"]*?,\s*([A-Z_| ]+)\}')
+TABLE = re.compile(r'shell_cmd_t\s+\w+\[\]\s*=\s*\{(.*?)\};', re.S)
+
+admin = {}
+for path in sorted(glob.glob("src/**/*.c", recursive=True)):
+    text = open(path, encoding="utf-8", errors="replace").read()
+    for table in TABLE.finditer(text):
+        for m in ENTRY.finditer(table.group(1)):
+            flags = m.group(2)
+            if "SHELL_ADMIN" in flags and "SHELL_HIDDEN" not in flags:
+                admin[m.group(1)] = path
+
+bad = []
+for name, path in sorted(admin.items()):
+    page = os.path.join("man", name + ".txt")
+    if not os.path.exists(page):
+        bad.append(f"{name} ({path}): SHELL_ADMIN, but no man/{name}.txt")
+        continue
+    synopsis, inside = [], False
+    for line in open(page, encoding="utf-8"):
+        if re.match(r"^[A-Z][A-Z ]*$", line.rstrip()):
+            inside = line.strip() == "SYNOPSIS"
+            continue
+        if inside and line.strip():
+            synopsis.append(line.strip())
+    unmarked = [f for f in synopsis if "(console only)" not in f]
+    if not synopsis or unmarked:
+        bad.append(f"{name} ({path}): SHELL_ADMIN, but man/{name}.txt doesn't mark "
+                   f"{', '.join(repr(f) for f in unmarked) or 'its SYNOPSIS'} '(console only)'")
+
+for b in bad:
+    print("lint-console-only: " + b)
+if not admin:
+    print("lint-console-only: no SHELL_ADMIN commands found: is the table pattern still right?")
+    sys.exit(1)
+sys.exit(1 if bad else 0)

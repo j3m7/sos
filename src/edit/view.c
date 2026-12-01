@@ -11,6 +11,7 @@
 
 #include "edit/edit.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -140,8 +141,9 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
 // Start the job on a source that is ready. Frees `v` (and its text, not the shell's) and says so
 // if the pager can't start.
 static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
-    if (!pager_init(&v->pg, name, src, 0)) {
-        shell_eprintf(sh, "%s: out of memory\n", name);
+    if (!pager_init(&v->pg, name, src, 0)) {    // its window leaves HEAP_RESERVE free (#541)
+        shell_eprintf(sh, "%s: not enough free memory for the pager (closing an SSH session "
+                          "may help)\n", name);
 
         shell_job_failed(sh);
         view_free(v);
@@ -179,6 +181,13 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     if (fr != FR_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", name, path, files_error(fr));
 
+        shell_job_failed(sh);
+        heap_release(HEAP_EDIT, v);
+        return;
+    }
+    if (f_size(&v->file) > (FSIZE_t)SIZE_MAX) {     // exFAT: 64-bit sizes, a 32-bit size_t (#539)
+        f_close(&v->file);
+        shell_eprintf(sh, "%s: %s: too big for the pager\n", name, path);
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
         return;

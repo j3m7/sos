@@ -225,7 +225,15 @@ const char *mail_targets_add(const char *targets_file, const char *name, int *in
     static const char *names[MAIL_TARGETS_MAX];     // the main loop's, off the stack
     static FIL f;
     int n = 0;
-    if (f_open(&f, targets_file, FA_READ) == FR_OK) {
+    // Only a missing file means "no map yet": one that is there but can't be opened (a card
+    // error, FR_LOCKED, a directory in its place) must not be replaced by a fresh map, whose
+    // indexes the queued moves don't use (#528, F044).
+    FRESULT ofr = f_open(&f, targets_file, FA_READ);
+    if (ofr != FR_OK && ofr != FR_NO_FILE && ofr != FR_NO_PATH) {
+        why = "the move targets file can't be read";
+        goto out;
+    }
+    if (ofr == FR_OK) {
         FSIZE_t size = f_size(&f);
         UINT got = 0;
         FRESULT fr = size <= MAIL_TARGETS_FILE_MAX ? f_read(&f, text, (UINT)size, &got)

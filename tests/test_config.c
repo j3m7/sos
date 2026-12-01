@@ -1059,6 +1059,23 @@ TEST(plain_record_loads_then_is_sealed_and_erased) {
 }
 
 
+// The sealed record is written but blanking the plain one fails (#561): the plain record would
+// win at the next boot, without what the save added (an owner secret, say): the save fails.
+TEST(plain_record_left_by_a_failed_blank_fails_the_save) {
+    sos_config_t a;
+    uint32_t seq = 0;
+    sealed_start();
+    plain_record("HomeNet");
+    CHECK(config_load(&sealed_store, &a, &seq));
+    flash.cut_after = flash.writes + 1;             // the sealed write lands, the blank doesn't
+    CHECK(!config_save(&sealed_store, &a));
+    CHECK(slot_contains(0, "correct horse"));       // the plain record is still there
+    flash.cut_after = 0;
+    CHECK(config_save(&sealed_store, &a));          // a later save that blanks it is fine
+    CHECK(!slot_contains(0, "correct horse") && !slot_contains(1, "correct horse"));
+    CHECK_EQ(config_stored(&sealed_store), CONFIG_STORED_SEALED);
+}
+
 // Power is lost after the sealed record is written and before the plain one is erased. The
 // plain record is still the current one at the next boot (same contents), so the board seals
 // it again, above both sequence numbers, and this time erases it.
@@ -3124,6 +3141,7 @@ TEST_MAIN(
     RUN(sealed_contents_out_of_range_rejected);
     RUN(store_without_sealer_ignores_sealed_records);
     RUN(plain_record_loads_then_is_sealed_and_erased);
+    RUN(plain_record_left_by_a_failed_blank_fails_the_save);
     RUN(an_interrupted_sealing_is_done_again);
     RUN(plain_record_saved_after_a_downgrade_wins);
     RUN(secured_board_ignores_a_plain_record_saved_after_a_downgrade);

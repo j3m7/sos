@@ -518,6 +518,30 @@ TEST(gunzip_goes_on_after_a_bad_file) {
     check_released();
 }
 
+// #554 (F074): file mode fails the command on a bad file (it did only on a pipe), and on an
+// output it can't put in place.
+TEST(gunzip_file_mode_failures_fail_the_command) {
+    setup();
+    failed_calls = 0;
+    card_put("/bad.gz", "badcrc.gz");
+    run("gunzip bad.gz");
+    CHECK_HAS("gunzip: bad.gz: CRC error: the data is corrupt\n");
+    CHECK_EQ(failed_calls, 1);
+    setup();
+    failed_calls = 0;
+    card_put("/a.gz", "text.txt.gz");
+    card_add("/a", false, "old", 3);
+    run("gunzip a.gz");                         // not replaced without -f
+    CHECK_HAS("gunzip: a: already exists (-f replaces it)");
+    CHECK_EQ(failed_calls, 1);
+    setup();
+    failed_calls = 0;
+    card_put("/good.gz", "text.txt.gz");
+    run("gunzip good.gz");
+    CHECK_EQ(failed_calls, 0);
+    check_released();
+}
+
 TEST(gunzip_errors_delete_the_output) {
     static const char *const bad[] = {"junk.gz", "zerosjunk.gz", "badlen.gz", "truncated.gz",
                                       "empty.gz", "notgz.gz", "baddata.gz", "badmember.gz"};
@@ -1000,6 +1024,7 @@ TEST_MAIN(
     RUN(gunzip_k_keeps_the_input_and_tgz_gives_tar);
     RUN(gunzip_does_not_replace_without_f);
     RUN(gunzip_goes_on_after_a_bad_file);
+    RUN(gunzip_file_mode_failures_fail_the_command);
     RUN(gunzip_errors_delete_the_output);
     RUN(gunzip_notes_trailing_zeros);
     RUN(ctrl_c_leaves_no_part);

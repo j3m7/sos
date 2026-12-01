@@ -4,7 +4,10 @@
 // The `card` and `sd-bus` health checks' reads (docs/design/health.md §9.3, §9.9), moved from
 // core/statecheck_board.c and core/countcheck_board.c (docs/design/build-features.md §4.3).
 // - card: yields to whatever owns the card, never mounts one; hashes /var/conf/tls/roots.pem 2 KB a
-//   step, holding the files layer (files_hold) in between so a format or unmount waits.
+//   step. Nothing stays open between steps (#562): each step opens the file, seeks to where the
+//   last one stopped, reads, and closes it, so `tls roots add` can replace the file meanwhile
+//   (FatFs refuses to rename an open file). A file replaced or a card changed between steps
+//   ends the run as SKIP; the next run hashes it whole.
 //   core/statecheck.c judges.
 // - sd-bus: the counters files/sdcard.c keeps in RAM, nothing sent to the card.
 //   core/countcheck.c judges.
@@ -36,11 +39,11 @@
 
 typedef struct {
     statecheck_card_t seen;
-    FIL file;
     wc_Sha256 sha;
     uint32_t generation;                // the mount being read
+    FSIZE_t pos, size;                  // hashed so far; the file's size at the start
+    uint16_t fdate, ftime;              // its timestamp at the start: a rewrite changes it
     uint8_t buf[CARD_CHUNK];
-    files_hold_t hold;              // the files hold (files.h), given back at the end
 } card_state_t;
 
 static bool approved(void) {
@@ -70,13 +73,9 @@ static const char *card_yield(const sdcard_health_t *sd) {
     return NULL;
 }
 
-static void card_free(void **state, bool close) {
+static void card_free(void **state) {
     card_state_t *c = *state;
     if (c) {
-        if (close) {
-            f_close(&c->file);
-            files_release(c->hold);
-        }
         wc_Sha256Free(&c->sha);
         heap_release(HEAP_FILES, c);
     }
@@ -114,22 +113,23 @@ static health_step_t card_start(void **state, health_result_t *out) {
     }
     c->seen = seen;
     c->generation = sd.generation;
-    FRESULT fr = f_open(&c->file, CERTSTORE_FILE, FA_READ);
-    if (fr != FR_OK || f_size(&c->file) > CERTSTORE_FILE_MAX) {
-        if (fr == FR_OK)
-            f_close(&c->file);
+    FILINFO fi;
+    FRESULT fr = f_stat(CERTSTORE_FILE, &fi);
+    if (fr != FR_OK || fi.fsize > CERTSTORE_FILE_MAX) {
         c->seen.roots = fr == FR_NO_FILE || fr == FR_NO_PATH ? STATECHECK_ROOTS_MISSING
                       : fr == FR_OK ? STATECHECK_ROOTS_TOO_BIG : STATECHECK_ROOTS_UNREADABLE;
         statecheck_judge_card(&c->seen, out);
         heap_release(HEAP_FILES, c);
         return HEALTH_DONE;
     }
-    c->hold = files_hold();             // a format or unmount waits for this, as for any file
+    c->size = fi.fsize;
+    c->fdate = fi.fdate;
+    c->ftime = fi.ftime;
     *state = c;
     if (wc_InitSha256(&c->sha) != 0) {
         c->seen.roots = STATECHECK_ROOTS_UNREADABLE;
         statecheck_judge_card(&c->seen, out);
-        card_free(state, true);
+        card_free(state);
         return HEALTH_DONE;
     }
     return HEALTH_MORE;
@@ -137,7 +137,7 @@ static health_step_t card_start(void **state, health_result_t *out) {
 
 health_step_t card_check_step(void **state, bool cancel, health_result_t *out) {
     if (cancel) {
-        card_free(state, true);
+        card_free(state);
         return HEALTH_DONE;
     }
     card_state_t *c = *state;
@@ -149,15 +149,33 @@ health_step_t card_check_step(void **state, bool cancel, health_result_t *out) {
     if (!sd.mounted || sd.busy || sd.generation != c->generation) {
         out->status = HEALTH_SKIP;
         snprintf(out->text, sizeof(out->text), "the card changed during the check; next run");
-        files_release(c->hold);         // a hold on the old card: no longer counted anyway
-        card_free(state, false);        // that file is gone with its mount: nothing to close
+        card_free(state);
+        return HEALTH_DONE;
+    }
+    // Replaced or rewritten since the last step (`tls roots add`): hashing on would mix the
+    // two; the next run hashes the new one whole.
+    FILINFO fi;
+    FRESULT fr = f_stat(CERTSTORE_FILE, &fi);
+    if (fr == FR_OK && (fi.fsize != c->size || fi.fdate != c->fdate || fi.ftime != c->ftime)) {
+        out->status = HEALTH_SKIP;
+        snprintf(out->text, sizeof(out->text), "roots.pem changed during the check; next run");
+        card_free(state);
         return HEALTH_DONE;
     }
     UINT got = 0;
-    FRESULT fr = f_read(&c->file, c->buf, sizeof(c->buf), &got);
+    FIL f;
+    if (fr == FR_OK)
+        fr = f_open(&f, CERTSTORE_FILE, FA_READ);
+    if (fr == FR_OK) {
+        fr = f_lseek(&f, c->pos);
+        if (fr == FR_OK)
+            fr = f_read(&f, c->buf, sizeof(c->buf), &got);
+        f_close(&f);                    // not held open between steps
+    }
+    c->pos += got;
     if (fr != FR_OK || wc_Sha256Update(&c->sha, c->buf, got) != 0) {
         c->seen.roots = STATECHECK_ROOTS_UNREADABLE;
-    } else if (got == sizeof(c->buf)) {
+    } else if (got == sizeof(c->buf) && c->pos < c->size) {
         return HEALTH_MORE;
     } else {
         uint8_t hash[32];
@@ -166,7 +184,7 @@ health_step_t card_check_step(void **state, bool cancel, health_result_t *out) {
                             ? STATECHECK_ROOTS_MATCH : STATECHECK_ROOTS_CHANGED;
     }
     statecheck_judge_card(&c->seen, out);
-    card_free(state, true);
+    card_free(state);
     return HEALTH_DONE;
 }
 

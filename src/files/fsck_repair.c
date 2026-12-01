@@ -20,7 +20,8 @@
 #define FSI_Free_Count  488
 #define NO_LBA          UINT64_MAX
 
-enum { PH_CHECK, PH_PLAN, PH_REPAIR, PH_FINAL, PH_DONE, PH_FAILED };
+// PH_FSI: after the final check, FSInfo's free count is set (one step: a read and a write).
+enum { PH_CHECK, PH_PLAN, PH_REPAIR, PH_FINAL, PH_FSI, PH_DONE, PH_FAILED };
 
 struct fsck_repair {
     fsck_io_t io;               // the caller's: the checks report through it
@@ -32,6 +33,8 @@ struct fsck_repair {
     bool second;                // the second (one-pass) repair run is running or done
     uint32_t writes;            // in the runs before the one running
     const char *why;
+    uint32_t fsi_count;         // PH_FSI: the free clusters the final check counted
+    bool fsi_failed;            // PH_FSI's read or write failed (the final check didn't)
     void *mem;                  // the checker's memory, for each run
     size_t mem_len;
     fsck_t *f;
@@ -45,9 +48,12 @@ static void charge(fsck_fix_t *x) {
 }
 
 // Where repair may write: FAT32's reserved area (FSInfo) and FATs; exFAT's FAT and what
-// follows it (the bitmap is in the heap), never its boot regions. Nothing before the volume
-// hook has said which kind the volume is.
+// follows it (the bitmap is in the heap), never its boot regions; and never at or past the
+// volume's end, which lies within its partition (#558). Nothing before the volume hook has said
+// which kind the volume is.
 static bool writable(const fsck_fix_t *x, uint64_t lba) {
+    if (lba >= x->vol_end)
+        return false;
     switch (x->kind) {
     case FSCK_KIND_FAT32:
         return lba + x->nrsv >= x->fat_lba && lba < x->fat_lba + (uint64_t)x->nfats * x->fsize;
@@ -94,9 +100,10 @@ static void set_entry(const fsck_fix_t *x, uint8_t *fatbuf, uint32_t c, uint32_t
 // --- the hooks (fsck_repair.h) --------------------------------------------------------------
 
 static void fix_volume(fsck_fix_t *x, fsck_kind_t kind, uint64_t fat_lba, uint32_t fsize,
-                       uint8_t nfats, uint16_t nrsv, uint32_t *passes) {
+                       uint8_t nfats, uint16_t nrsv, uint64_t vol_end, uint32_t *passes) {
     x->kind = kind;
     x->fat_lba = fat_lba;
+    x->vol_end = vol_end;
     x->fsize = fsize;
     x->nfats = nfats;
     x->nrsv = nrsv;
@@ -110,6 +117,7 @@ static int fix_fsinfo(fsck_fix_t *x, uint64_t lba, uint8_t *sector) {
                | (uint32_t)sector[FSI_Free_Count + 3] << 24;
     x->fsi_valid = x->nrsv > 1;                 // else it is FAT sector 0 too: never written
     x->fsi_free = v;
+    x->fsi_lba = lba;
     if (!x->write || !x->fsinfo || !x->fsi_valid || v == UINT32_MAX)
         return FSCK_FIX_OK;
     memset(sector + FSI_Free_Count, 0xFF, 4);
@@ -283,6 +291,42 @@ fsck_repair_t *fsck_repair_new(const fsck_io_t *io, void *mem, size_t mem_len) {
     return r->f ? r : NULL;
 }
 
+// The repair set FSInfo's free count to unknown before its first write, so that a repair cut
+// short leaves FatFs to recount. Once the final check has counted the repaired volume, that count
+// goes there (PH_FSI), so the next `sd` (f_getfree()) needn't scan the whole FAT: seconds on a
+// big card (#558). Only when this repair set it unknown (an FSInfo that was unknown already is
+// left so: FatFs recounts it, as before) and the final check read it valid and still unknown;
+// the write goes through put(), so writable()'s bounds hold for it too.
+static bool wants_free_count(const fsck_repair_t *r) {
+    const fsck_fix_t *x = &r->fix;
+    return r->done.fsinfo && x->kind == FSCK_KIND_FAT32 && x->fsi_valid &&
+           x->fsi_free == UINT32_MAX;
+}
+
+// PH_FSI's step: read FSInfo, put the count in, write it. A failure fails the repair, as any
+// failed read or write does (the card may be going); FSInfo then stays unknown.
+static int set_free_count(fsck_repair_t *r) {
+    uint8_t s[SECTOR];
+    fsck_fix_t *x = &r->fix;                    // the final run's: kind, bounds, budget
+    uint64_t lba = x->fsi_lba;
+    bool ok = lba < r->io.sectors && r->io.read(r->io.ctx, lba, 1, s);
+    if (!ok) {
+        snprintf(x->why, sizeof(x->why), "read error at sector %" PRIu64, lba);
+    } else {
+        for (unsigned i = 0; i < 4; i++)
+            s[FSI_Free_Count + i] = (uint8_t)(r->fsi_count >> (8 * i));
+        ok = put(x, lba, s);                    // counted in x->writes, why set on failure
+    }
+    if (!ok) {
+        r->why = x->why;
+        r->fsi_failed = true;
+        r->phase = PH_FAILED;
+        return FSCK_FAILED;
+    }
+    r->phase = PH_DONE;
+    return FSCK_DONE;
+}
+
 int fsck_repair_step(fsck_repair_t *r, uint32_t budget) {
     switch (r->phase) {
     case PH_PLAN:
@@ -291,6 +335,8 @@ int fsck_repair_step(fsck_repair_t *r, uint32_t budget) {
         return FSCK_DONE;
     case PH_FAILED:
         return FSCK_FAILED;
+    case PH_FSI:
+        return set_free_count(r);
     default:
         break;
     }
@@ -324,6 +370,11 @@ int fsck_repair_step(fsck_repair_t *r, uint32_t budget) {
         return FSCK_MORE;
     default:                                    // PH_FINAL
         plan_from(&r->fix, res, &r->left);
+        if (wants_free_count(r)) {
+            r->fsi_count = res->free_clusters;
+            r->phase = PH_FSI;
+            return FSCK_MORE;
+        }
         r->phase = PH_DONE;
         return FSCK_DONE;
     }
@@ -343,7 +394,7 @@ void fsck_repair_confirm(fsck_repair_t *r) {
 fsck_phase_t fsck_repair_phase(const fsck_repair_t *r) {
     static const fsck_phase_t phases[] = {
         [PH_CHECK] = FSCK_PHASE_CHECK, [PH_PLAN] = FSCK_PHASE_PLAN,
-        [PH_REPAIR] = FSCK_PHASE_REPAIR, [PH_FINAL] = FSCK_PHASE_FINAL,
+        [PH_REPAIR] = FSCK_PHASE_REPAIR, [PH_FINAL] = FSCK_PHASE_FINAL, [PH_FSI] = FSCK_PHASE_FINAL,
         [PH_DONE] = FSCK_PHASE_DONE, [PH_FAILED] = FSCK_PHASE_FAILED,
     };
     return phases[r->phase];
@@ -367,6 +418,10 @@ const fsck_result_t *fsck_repair_result(const fsck_repair_t *r) {
 
 const fsck_result_t *fsck_repair_check(const fsck_repair_t *r) {
     return &r->check;
+}
+
+bool fsck_repair_fsinfo_failed(const fsck_repair_t *r) {
+    return r->fsi_failed;
 }
 
 uint32_t fsck_repair_writes(const fsck_repair_t *r) {

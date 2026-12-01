@@ -111,7 +111,7 @@ static void card(void) {
         disk = fsck_disk_fat32(1);
         CHECK(disk != NULL);
         CHECK(fsck_disk_mount(disk));
-        CHECK(stage_make_layout() == FR_OK);
+        CHECK(stage_make_layout(NULL) == FR_OK);
         CHECK(f_mkdir("/var/mail/a") == FR_OK);
         CHECK(f_mkdir("/var/mail/a/cur") == FR_OK);
     }
