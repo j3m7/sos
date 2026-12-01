@@ -262,7 +262,10 @@ static void list(shell_t *sh, const char *prefix) {
 // files/stage.h): check it is a bundle, every line of it a zone, and put it in place. Then say
 // what it means for the zone set. False (said, and the staged copy removed) if it isn't put in
 // place: the card's bundle is then as it was, as it is after a power cut at any point.
-static bool put_new_in_place(shell_t *sh, stage_t *st) {
+// noinline: without HTTP, install_from() is its only caller, and an optimised build inlines it,
+// putting its tzbundle_find_t on the same frame as install_from()'s (1720 bytes, over the
+// -Wstack-usage limit in the Release offline and pico2 builds, #658).
+static __attribute__((noinline)) bool put_new_in_place(shell_t *sh, stage_t *st) {
     tzbundle_find_t f;
     tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
     char staged[STAGE_PATH_MAX];

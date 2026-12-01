@@ -792,7 +792,9 @@ docs/releasing.md has the whole process). It runs in four jobs:
    `-rc.N`), annotated, signed and with a message. It must name a commit on `main`, and that
    commit's 8 checks above must be green.
 2. **build:** `tools/release/build.sh` builds each supported preset (release, minsize, offline,
-   pico2, headless) from scratch, unsigned, without ccache and without a warning. It also builds
+   pico2, headless) from scratch, unsigned, without ccache and without a warning. Every one is
+   an optimised build: Release, or MinSizeRel for minsize, though `just features` builds
+   offline, pico2 and headless with the debug preset's `-Og`. It also builds
    `release-dev`, the release preset signed with the public development key. Each image's
    `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the tag.
 3. **package:** `tools/release/package.sh` adds the man and time zone bundles,
@@ -808,7 +810,7 @@ tools. Move both together, by hand, between releases.
 
 A pull request that changes the release tooling runs the workflow as a dry run under a
 stand-in tag, `v0.0.1-rc.1`, and so does a workflow_dispatch. The gate checks the newest `main`
-commit in the branch, and every build, the packaging and the notes run. The result is kept as a
+commit in the branch (a check still running there isn't judged), and every build, the packaging and the notes run. The result is kept as a
 workflow artifact for 7 days. A dry run makes no tag, attestation or Release.
 
 To see locally what a release would hold, from a clean checkout:

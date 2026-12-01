@@ -8,7 +8,8 @@
 #
 #   tools/release/build.sh PRESET TAG OUTDIR [--describe WANT]
 #
-# PRESET: one of the supported set (release, minsize, offline, pico2, headless), built unsigned:
+# PRESET: one of the supported set (release, minsize, offline, pico2, headless), built as Release
+# (minsize: MinSizeRel) and unsigned:
 # the user signs (or seals) for a board, never CI (docs/releasing.md). Or release-dev: the
 # release preset signed with the public development key keys/dev-INSECURE-1.pem, for development
 # boards that trust it; never for a board that should only run the user's images.
@@ -28,8 +29,14 @@ if [[ $# -ne 3 && ! ($# -eq 5 && $4 == --describe) ]]; then
 fi
 preset=$1 tag=$2 out=$3 want=${5:-}
 
+# Every release image is optimised: Release (-O3), or MinSizeRel for minsize. offline, pico2
+# and headless inherit the debug preset's build type (`just features` builds them so); the -D
+# below, given with --preset, overrides it.
+build_type=Release
 case $preset in
-    release|minsize|offline|pico2|headless)
+    minsize)
+        cmake_preset=$preset key=none name=$preset build_type=MinSizeRel ;;
+    release|offline|pico2|headless)
         cmake_preset=$preset key=none name=$preset ;;
     release-dev)
         cmake_preset=release key=$root/keys/dev-INSECURE-1.pem name=release-dev-INSECURE ;;
@@ -43,11 +50,17 @@ tools/build-dir.sh "$dir"
 rm -rf "${dir:?}"/*
 mkdir -p "$out"
 log=$out/build-$preset.log
-echo "build: $preset (cmake --preset $cmake_preset, SOS_SIGN_KEY=$key) in $dir"
-if ! { cmake --preset "$cmake_preset" -B "$dir" -DSOS_SIGN_KEY="$key" &&
+echo "build: $preset (cmake --preset $cmake_preset, $build_type, SOS_SIGN_KEY=$key) in $dir"
+if ! { cmake --preset "$cmake_preset" -B "$dir" -DCMAKE_BUILD_TYPE="$build_type" \
+             -DSOS_SIGN_KEY="$key" &&
        cmake --build "$dir"; } >"$log" 2>&1; then
     tail -40 "$log"
     echo "build: $preset FAILED (log: $log)" >&2
+    exit 1
+fi
+# The build type the cache ended up with: a preset's own can't win over the -D.
+if ! grep -qx "CMAKE_BUILD_TYPE:STRING=$build_type" "$dir/CMakeCache.txt"; then
+    echo "build: $preset: not configured as $build_type ($(grep '^CMAKE_BUILD_TYPE:' "$dir/CMakeCache.txt"))" >&2
     exit 1
 fi
 # A release builds without a warning, as every `just features` combination must.

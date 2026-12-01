@@ -61,6 +61,7 @@ echo "- dev-1's minimum image (tools/board/min-image): \`$floor\`."
 echo
 echo "### Images"
 echo
+echo "- Every image is an optimised build: Release (\`-O3\`), minsize MinSizeRel (\`-Os\`)."
 echo "- \`sos-$tag-<preset>.uf2\`, \`.bin\`, \`.elf\` for release, minsize, offline, pico2 and headless:"
 echo "  **unsigned**. A board with secure boot runs only an image signed with its key: seal one"
 echo "  for your board from the \`.elf\` (docs/releasing.md, \"Seal a release for your board\")."

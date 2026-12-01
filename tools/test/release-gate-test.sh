@@ -138,8 +138,16 @@ check "a failed check" 1 --dry-run v0.2.0 "$c2"
 says "a failed check" "\"features 3/6\" on ${c2:0:12}: completed failure"
 green
 sed -i 's/^host tests and lint\tcompleted\tsuccess$/host tests and lint\tin_progress\t/' "$tmp/runs"
-check "a check still running" 1 --dry-run v0.2.0 "$c2"
-says "a check still running" "in_progress"
+check "a check still running, a real tag" 1 v0.2.0 "$c2"
+says "a check still running, a real tag" "in_progress"
+check "a check still running, a dry run" 0 --dry-run v0.2.0 "$c2"
+says "a check still running, a dry run" "not judged in a dry run"
+green
+sed -i 's/^clang-tidy\tcompleted\tsuccess$/clang-tidy\tqueued\t/' "$tmp/runs"
+check "a check queued, a dry run" 0 --dry-run v0.2.0 "$c2"
+green
+sed -i 's/^clang-tidy\tcompleted\tsuccess$/clang-tidy\tcompleted\tfailure/' "$tmp/runs"
+check "a failed check, a dry run" 1 --dry-run v0.2.0 "$c2"
 green
 printf 'something else\tcompleted\tfailure\n' >>"$tmp/runs"
 check "a check that isn't required" 0 --dry-run v0.2.0 "$c2"

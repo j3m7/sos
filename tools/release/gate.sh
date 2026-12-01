@@ -16,8 +16,8 @@
 #   tools/release/gate.sh [--dry-run] TAG COMMIT
 #
 # --dry-run: TAG is a stand-in (a pull request or workflow_dispatch trying the workflow), so 2 is
-# skipped. 1, 3 and 4 still run as written; the workflow passes the newest main commit in the
-# branch for COMMIT.
+# skipped. 1, 3 and 4 still run; the workflow passes the newest main commit in the branch for
+# COMMIT, and a check still running there (queued, in progress) is not judged.
 #
 # Needs git with origin/main fetched (full history) and the gh CLI with GH_TOKEN (checks: read).
 # Prints what it checked; exits 0 when every check passed, 1 when one failed, 2 on bad usage.
@@ -103,6 +103,10 @@ else
             fail "CI check \"$name\" never ran on ${full:0:12}"
         elif [[ $line == *$'\tcompleted\tsuccess' ]]; then
             ok "CI check \"$name\" passed"
+        elif $dry && [[ $(cut -f2 <<<"$line") != completed ]]; then
+            # A dry run checks the newest main commit in the branch, whose CI may still be
+            # running just after a merge: not judged. A real release needs it finished.
+            ok "CI check \"$name\" still running on ${full:0:12}: not judged in a dry run"
         else
             fail "CI check \"$name\" on ${full:0:12}: $(cut -f2,3 <<<"$line" | tr '\t' ' ')"
         fi
