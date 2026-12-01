@@ -261,6 +261,14 @@ extern time_t ssh_server_my_time(time_t *);
 #define NO_DH
 #endif
 
+/* The smallest keys a certificate may have, root or chain (#499, audit F132): RSA 2048 and ECC
+   256 bits, up from wolfSSL's defaults of 1024 and 224. They matter most for roots a person
+   approves (`tls roots approve`/`add`), where a weak key would otherwise pass unnoticed. The
+   SSH side uses Ed25519, P-256 and X25519 only. A smaller key fails with RSA_KEY_SIZE_E or
+   ECC_KEY_SIZE_E (tls.c and trust.c name them). */
+#define WOLFSSL_MIN_RSA_BITS 2048
+#define WOLFSSL_MIN_ECC_BITS 256
+
 /* ECC */
 #undef HAVE_ECC
 #if 1
@@ -401,7 +409,9 @@ extern time_t ssh_server_my_time(time_t *);
 /* ------------------------------------------------------------------------- */
 /* Hashing */
 /* ------------------------------------------------------------------------- */
-/* Sha */
+/* Sha. SHA-1 stays compiled: `sha1sum` and Lua's sos.hash offer it, and wolfSSL hashes
+   certificate key IDs with it. Certificates signed with SHA-1 aren't issued by public CAs any
+   more; TLS 1.3 handshake signatures never use it (#499, audit F132). */
 #undef NO_SHA
 #if 1
     /* 1k smaller, but 25% slower */
