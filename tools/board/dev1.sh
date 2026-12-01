@@ -70,6 +70,7 @@ dev1_check_commit() {       # dev1_check_commit <full commit> <what is built fro
 
 dev1_check_image() {
     local image=$1 git_dir=${SOS_FLASH_GIT:-$root} floor c full marked=true
+    local shown=${dev1_image_name:-$1}         # the name to say: flash.sh checks a copy (#565)
     local versions=() commits=() unknown=()
     floor=$(dev1_floor) || exit 1
     # The version: after "SOS-COMMIT=" (cmake/version.cmake), whatever bytes surround it. An
@@ -90,20 +91,20 @@ dev1_check_image() {
         fi
     done
     if [[ ${#commits[@]} -eq 0 ]] && $marked; then
-        echo "dev-1: REFUSED. $image is built from commit ${unknown[*]}, not found in this" >&2
+        echo "dev-1: REFUSED. $shown is built from commit ${unknown[*]}, not found in this" >&2
         echo "  checkout ($git_dir): git fetch? It must contain ${floor:0:12}" >&2
         echo "  (tools/board/min-image), and that can't be checked without the commit." >&2
         exit 3
     fi
     if [[ ${#commits[@]} -eq 0 ]]; then
-        echo "dev-1: REFUSED. $image has no version (SOS-COMMIT=<commit>, from" >&2
+        echo "dev-1: REFUSED. $shown has no version (SOS-COMMIT=<commit>, from" >&2
         echo "  cmake/version.cmake, nor a commit of this checkout), so whether it contains" >&2
         echo "  ${floor:0:12} (tools/board/min-image) can't be checked. Is it an SOS build?" >&2
         echo "  An image built from a branch not fetched here: git fetch, then try again." >&2
         exit 3
     fi
     if [[ ${#commits[@]} -ne 1 ]]; then
-        echo "dev-1: REFUSED. $image names ${#commits[@]} commits of this repository" >&2
+        echo "dev-1: REFUSED. $shown names ${#commits[@]} commits of this repository" >&2
         echo "  (${versions[*]}), so which one it's built from is unclear." >&2
         exit 3
     fi
@@ -119,9 +120,9 @@ dev1_check_image() {
     fi
     if [[ -n $kind ]]; then
         if [[ -n ${SOS_FLASH_SPECIAL_IMAGE:-} ]]; then
-            echo "dev-1: $image is $kind; allowed (SOS_FLASH_SPECIAL_IMAGE is set)" >&2
+            echo "dev-1: $shown is $kind; allowed (SOS_FLASH_SPECIAL_IMAGE is set)" >&2
         else
-            echo "dev-1: REFUSED. $image is $kind." >&2
+            echo "dev-1: REFUSED. $shown is $kind." >&2
             echo "  Not for everyday use on dev-1. A reused build directory keeps the option in" >&2
             echo "  its cache: configure with -DSOS_BURN_IMAGE=OFF -DSOS_FORCE_CONSOLE_ONLY=OFF, or" >&2
             echo "  use a fresh one. SOS_FLASH_SPECIAL_IMAGE=1 when you mean it (the OTP runbook)." >&2

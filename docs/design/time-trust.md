@@ -1,6 +1,6 @@
 # Trusting the clock: design note (#488)
 
-Status (2026-12-01): final; not built yet. The user decided §7 on 2026-12-01: all four as
+Status (2026-12-01): final; built: PR pending. The user decided §7 on 2026-12-01: all four as
 recommended, the 7-day window for §3.4, and a console `time set` as the last resort (§3.6).
 
 ## 1. The problem

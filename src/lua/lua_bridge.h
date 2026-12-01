@@ -133,6 +133,8 @@ typedef enum {
 #define LR_WRITE_FIRST   0          // create or truncate
 #define LR_WRITE_MORE    1          // append: the rest of the same write
 #define LR_WRITE_APPEND  2          // append: the first chunk of sos.append-style writes
+#define LR_WRITE_NEW     3          // a new file only, refused if one is there: a download's
+                                    // .part, which is never someone else's file (#556)
 // LR_REMOVE's offset 1: the file the last write made, removed after that write failed. Refused
 // once the card changed since the write's first chunk, like a continuation.
 #define LR_REMOVE_CLEANUP 1

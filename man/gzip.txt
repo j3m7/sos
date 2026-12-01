@@ -16,10 +16,12 @@ DESCRIPTION
 
     The output is written to 'x.gz.part' and renamed to 'x.gz' only when
     the whole input has been read. Any error deletes the .part and keeps
-    the input. The input is deleted after success unless -k is given. With
-    several files, a file that fails is reported and the next one is
-    compressed. At the end it says the sizes, the time and the speed of
-    the input: 'x.gz: <n> bytes from <n> (<percent>%) in <ms> ms (<n> KB/s)'.
+    the input. An 'x.gz.part' already there is refused ('exists (move
+    or remove it)') and left as it was. The input is deleted after
+    success unless -k is given. With several files, a file that fails is
+    reported and the next one is compressed. At the end it says the
+    sizes, the time and the speed of the input:
+    'x.gz: <n> bytes from <n> (<percent>%) in <ms> ms (<n> KB/s)'.
 
     A job: Ctrl-C stops it and removes the .part, as does the session
     ending. A full card stops it with 'card full'. The .part is synced to

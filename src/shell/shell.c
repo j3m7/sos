@@ -1788,7 +1788,8 @@ static void format_up(char *buf, size_t len, uint32_t s) {
 }
 
 // `uptime history`: the history sector (core/history.h), newest first: each boot with its reason
-// and how long the board had been up before it, and each time sync that set the RTC.
+// and how long the board had been up before it, each time sync that set the RTC, `time set`, and
+// the NTS floor (time/timetrust.h).
 static void cmd_uptime_history(shell_t *sh) {
     const uint8_t *sector = history_sector();
     history_scan_t s;
@@ -1809,10 +1810,14 @@ static void cmd_uptime_history(shell_t *sh) {
         char when[24] = "(clock not set)", up[16], cal[40];
         if (r.wall != HISTORY_NONE)
             timeconv_format(r.wall, when, sizeof(when));
-        if (r.kind == HISTORY_KIND_RTC) {
+        if (r.kind == HISTORY_KIND_RTC && r.uptime_s == HISTORY_RTC_BY_HAND) {
+            shell_printf(sh, "    -  %-19s  rtc set by hand\n", when);
+        } else if (r.kind == HISTORY_KIND_RTC) {
             timeconv_format_setup(cal, sizeof(cal), r.cal_steps, r.rtc_load);
             shell_printf(sh, "    -  %-19s  rtc set (%s)%s\n", when, cal,
                          r.confirmed ? "" : ", not taken");
+        } else if (r.kind == HISTORY_KIND_NTS) {
+            shell_printf(sh, "    -  %-19s  nts verified (floor)\n", when);
         } else if (r.kind == HISTORY_KIND_BOOT) {
             format_up(up, sizeof(up), r.uptime_s);
             shell_printf(sh, "%5u  %-19s  %-16s  %s\n", r.boot_no, when,

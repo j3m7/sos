@@ -35,6 +35,7 @@ dns_outcome_t dns_stats_lookup(const char *name, bool literal, dns_result_t r, u
 void dns_stats_answer(const char *name, uint64_t now_us);
 
 void dns_stats_counts(dns_counts_t *out);
+// Back to nothing counted and an empty ring: for the host tests (the firmware counts since boot).
 void dns_stats_reset(void);
 
 #endif

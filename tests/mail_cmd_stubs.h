@@ -47,6 +47,11 @@ typedef struct {
     unsigned views;                 // edit_view_file()
     char viewed[256];
     unsigned bigjobs;               // bigjob slots held now
+    // The card's generation (sdcard_generation()): mounted again after `swap_at_step` job steps
+    // (0: never), as a card pulled and put back mid-command (#526).
+    uint32_t gen;
+    unsigned swap_at_step;
+    unsigned steps;                 // job steps the last command took
 } stub_world_t;
 
 extern stub_world_t W;
