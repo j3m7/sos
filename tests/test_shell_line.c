@@ -4280,6 +4280,55 @@ TEST(ctrl_r_query_never_starts_with_a_mark) {
     CHECK_EQ(sh.search.q_len, 0);
 }
 
+// #495: a history entry that starts with a zero-width character (typed after a space before the
+// fix, or kept from before it). lineedit_set() leaves the mark out of the line, so the match's
+// offset in the entry is past the line's end unless the cursor is moved back by what was left
+// out. Each edit key after the search must keep cursor <= len (ASan: a memmove of SIZE_MAX).
+static const char *const edit_keys[] = {"\x15", "\x17", "x", "\x7f", "\x14", "\x0b", "\x04",
+                                        "\x19", NULL};
+
+static void history_put_raw(const char *entry) {
+    size_t n = strlen(entry) + 1;
+    memcpy(sh.history + sh.history_len, entry, n);
+    sh.history_len += n;
+}
+
+TEST(ctrl_r_on_an_entry_that_starts_with_a_mark) {
+    for (int k = 0; edit_keys[k]; k++) {
+        start(&io_crlf);
+        history_put_raw("\xcc\x81" "ab");
+        type("\x12" "b");
+        CHECK(line_is("ab"));
+        CHECK_EQ(sh.le.cursor, 1);                  // at "b": 3 in the entry, less the mark's 2
+        type_n(edit_keys[k], strlen(edit_keys[k]));
+        CHECK(sh.le.cursor <= sh.le.len);
+        CHECK(sh.le.len <= LINEEDIT_MAX);
+    }
+    start(&io_crlf);                                // the query is the mark's letter's neighbour
+    history_put_raw("\xcc\x81" "ab");
+    type("\x12" "a");
+    CHECK_EQ(sh.le.cursor, 0);
+}
+
+// The audit's sequence: a line typed as space, combining mark, "ab"; then Ctrl-R b and each edit
+// key. The history keeps "ab" (no mark first), and nothing goes past the line's end.
+TEST(a_mark_after_a_leading_space_stays_out_of_the_history) {
+    start(&io_crlf);
+    type(" \xcc\x81" "ab\r");
+    CHECK(!strcmp(executed[n_executed - 1], "ab"));
+    type(UP);
+    CHECK(line_is("ab"));
+    for (int k = 0; edit_keys[k]; k++) {
+        start(&io_crlf);
+        type(" \xcc\x81" "ab\r");
+        type("\x12" "b");
+        CHECK(line_is("ab"));
+        CHECK_EQ(sh.le.cursor, 1);
+        type_n(edit_keys[k], strlen(edit_keys[k]));
+        CHECK(sh.le.cursor <= sh.le.len);
+    }
+}
+
 TEST(ctrl_r_pasted_query_is_one_redraw) {
     char line[100], q[SHELL_SEARCH_MAX + 10];
     memset(line, 'x', sizeof(line));
@@ -4368,6 +4417,8 @@ TEST_MAIN(
     RUN(ctrl_r_wide_query_on_a_wrapped_line);
     RUN(ctrl_r_long_failing_query_on_an_empty_line);
     RUN(ctrl_r_query_never_starts_with_a_mark);
+    RUN(ctrl_r_on_an_entry_that_starts_with_a_mark);
+    RUN(a_mark_after_a_leading_space_stays_out_of_the_history);
     RUN(ctrl_r_pasted_query_is_one_redraw);
     RUN(ctrl_r_only_at_the_command_prompt);
     RUN(ctrl_r_last_query_wiped_with_the_history);

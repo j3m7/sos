@@ -955,8 +955,16 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
 // command with its output going through them: to the terminal, into the file, or captured and
 // then paged with `more` last.
 static void run_line(shell_t *sh, char *cmd) {
-    while (*cmd == ' ')
-        cmd++;
+    // Leading spaces, and zero-width characters (a mark typed after a space): the history keeps
+    // the line editor's rule that a line never starts with one (#495).
+    for (;;) {
+        while (*cmd == ' ')
+            cmd++;
+        size_t skip = lineedit_lead_skip(cmd, strlen(cmd));
+        if (!skip)
+            break;
+        cmd += skip;
+    }
     char *end = cmd + strlen(cmd);
     while (end > cmd && end[-1] == ' ')
         *--end = '\0';
@@ -1707,7 +1715,7 @@ static void line_tab(shell_t *sh, bool again) {
                                     : "\n(more: the directory is too large to list here)");
     write_out(sh, "\n", 1);
     prompt(sh);
-    sh->le.cursor = cursor;
+    lineedit_set_cursor(&sh->le, cursor);
     edit_draw(sh, edit_emit);
 }
 
@@ -1732,8 +1740,10 @@ static bool search_find(shell_t *sh, int from) {
         size_t n = strlen(e);
         for (size_t i = n >= q ? n - q + 1 : 0; i-- > 0;) {
             if (memcmp(e + i, sh->search.q, q) == 0) {
-                lineedit_set(&sh->le, e, n);
-                sh->le.cursor = i;
+                // The line leaves out zero-width characters at the entry's start (an entry
+                // from before #495 may have them): the match is that much earlier in it.
+                size_t skip = lineedit_set(&sh->le, e, n);
+                lineedit_set_cursor(&sh->le, i > skip ? i - skip : 0);
                 sh->search.entry = back;
                 return true;
             }
@@ -1791,8 +1801,7 @@ static void search_cancel(shell_t *sh) {
         lineedit_set(&sh->le, sh->draft, sh->draft_len);
         draft_wipe(sh);
     }
-    if (sh->search.before_cursor <= sh->le.len)
-        sh->le.cursor = sh->search.before_cursor;
+    lineedit_set_cursor(&sh->le, sh->search.before_cursor);
     sh->history_pos = pos;
     search_end(sh, true);
 }

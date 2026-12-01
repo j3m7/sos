@@ -41,8 +41,17 @@ void lineedit_clear(lineedit_t *le);
 
 // Replace the line with `text` (valid UTF-8, at most LINEEDIT_MAX bytes; longer is cut at a
 // character boundary; zero-width characters at its start are left out), cursor at the end: what
-// Up/Down put in. The kill buffer is kept.
-void lineedit_set(lineedit_t *le, const char *text, size_t n);
+// Up/Down put in. The kill buffer is kept. Returns the bytes left out at the start, so a position
+// in `text` is that much less in the line.
+size_t lineedit_set(lineedit_t *le, const char *text, size_t n);
+
+// The bytes of zero-width characters at the start of text (what lineedit_set() leaves out).
+size_t lineedit_lead_skip(const char *text, size_t n);
+
+// Put the cursor at `at`, clamped to the line's end and moved back to a character's start: for a
+// cursor that comes from outside (a search match, a saved position). Edits take len - cursor as a
+// size, so a cursor past the end would be a memmove of SIZE_MAX (#495).
+void lineedit_set_cursor(lineedit_t *le, size_t at);
 
 // Insert n bytes of complete characters at the cursor, which moves past them. At the start of the
 // line, leading zero-width characters are left out (the line never starts with one). Nothing is

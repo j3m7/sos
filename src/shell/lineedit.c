@@ -151,18 +151,34 @@ void lineedit_clear(lineedit_t *le) {
     le->len = le->cursor = 0;
 }
 
-void lineedit_set(lineedit_t *le, const char *text, size_t n) {
+size_t lineedit_lead_skip(const char *text, size_t n) {
+    size_t skip = 0;
+    while (zero_width(text, n, skip))
+        skip = next_char(text, n, skip);
+    return skip;
+}
+
+size_t lineedit_set(lineedit_t *le, const char *text, size_t n) {
     lineedit_clear(le);
     if (n > LINEEDIT_MAX) {
         n = LINEEDIT_MAX;
         while (n > 0 && is_cont((unsigned char)text[n]))
             n--;                            // don't cut a character
     }
-    size_t skip = 0;                        // never a zero-width character first (insert)
-    while (zero_width(text, n, skip))
-        skip = next_char(text, n, skip);
+    size_t skip = lineedit_lead_skip(text, n);  // never a zero-width character first (insert)
     memcpy(le->text, text + skip, n - skip);
     le->len = le->cursor = n - skip;
+    return skip;
+}
+
+void lineedit_set_cursor(lineedit_t *le, size_t at) {
+    // Every edit takes len - cursor as a size: a cursor past the end is a memmove of SIZE_MAX
+    // (#495). And never inside a character.
+    if (at > le->len)
+        at = le->len;
+    while (at > 0 && at < le->len && is_cont((unsigned char)le->text[at]))
+        at--;
+    le->cursor = at;
 }
 
 bool lineedit_insert(lineedit_t *le, const char *s, size_t n) {
