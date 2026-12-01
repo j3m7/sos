@@ -219,7 +219,9 @@ checking a password and logging in all keep working. A board with a failing chec
 looked at, logged into and reflashed.
 
 A gate is open while no check that holds it is at FAIL. NONE, SKIP, PASS and WARN don't close
-it. So until the boot tier has run, every gate is open, which is the same as today. Phase 1
+it. For a check that holds a gate, SKIP means it couldn't run (no memory for it): that result
+doesn't replace a FAIL (the log says `health: <name> didn't run (...); still FAIL`), and a
+background one is retried in `HEALTH_RETRY_S` (5 minutes) instead of its period (#477). So until the boot tier has run, every gate is open, which is the same as today. Phase 1
 adds the gate API and the call sites, but none of its checks hold a gate. A test-only command
 (§9) forces a FAIL so that the refusals can be tested on the board.
 
@@ -411,9 +413,14 @@ at another size. The RSA vectors aren't from a standard: they are two certificat
 wolfSSL's own test data, checked with OpenSSL (`pkeyutl -verifyrecover` gives the same
 DigestInfo, `openssl verify` accepts both). wolfCrypt's Hash-DRBG runs its own health test when it is instantiated.
 X25519 has no refusal test: every input gives some secret, so only the comparison applies. The
-contexts take about 2 KB of heap (`HEAP_NET`) while a check runs; on a board with no heap to
-spare it FAILs with `no memory to run the tests`, the conservative choice for a check holding
-gates.
+contexts take about 2 KB of heap (`HEAP_NET`) while a check runs. At boot the heap is nearly
+empty, so no memory there is a fault: `crypto` FAILs with `no memory to run the tests`. Later
+(the daily `crypto-ssh`, or `health run`) the heap can just be busy: an SSH or TLS session, a
+Lua script or a mail sync holding it. The check then didn't run, which is SKIP, `no memory to
+run the tests; next run in 5 min`: it doesn't close the gates, and `crypto-ssh` tries again in
+`HEALTH_RETRY_S` (5 minutes) instead of a day. Until #477 this was FAIL, and one busy instant
+closed KEYS and CRYPTO (no configuration saves, no keys) for 24 hours. A SKIP doesn't clear an
+earlier FAIL either: only a run that passes opens the gates again.
 
 *The X25519 failure (#242).* The firmware has an RNG (Hash-DRBG), and with an RNG and the C
 Curve25519 code wolfSSL turns on Curve25519 blinding by itself (`WOLFSSL_CURVE25519_BLINDING`,

@@ -285,6 +285,87 @@ TEST(more_resumes_on_later_polls) {
     CHECK_EQ(fakes[4].frees, 1);
 }
 
+// A gated background check that SKIPs (no memory to run it, #477) holds no gate, keeps an earlier
+// FAIL and tries again in HEALTH_RETRY_S, not after its whole period.
+static const health_check_t gated_table[] = {
+    {"crypto-ssh", HEALTH_BACKGROUND, 86400, 30, HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO, step0},
+    {"heap", HEALTH_BACKGROUND, 86400, 30, 0, step1},
+};
+
+static void gated_setup(void) {
+    setup();
+    health_init(gated_table, 2, fake_clock);
+}
+
+TEST(gated_skip_holds_no_gate_and_retries_soon) {
+    gated_setup();
+    fakes[0].status = HEALTH_SKIP;
+    fakes[0].text = "no memory to run the tests; next run in 5 min";
+    advance_s(30);
+    health_poll();
+    health_poll();
+    CHECK_EQ(fakes[0].calls, 1);
+    CHECK_EQ(status_of("crypto-ssh"), HEALTH_SKIP);
+    CHECK(health_gate(HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO) == NULL);
+    advance_s(HEALTH_RETRY_S - 1);
+    health_poll();
+    CHECK_EQ(fakes[0].calls, 1);                // not yet
+    advance_s(1);
+    fakes[0].status = HEALTH_PASS;              // the heap is free again
+    health_poll();
+    CHECK_EQ(fakes[0].calls, 2);
+    CHECK_EQ(status_of("crypto-ssh"), HEALTH_PASS);
+    advance_s(HEALTH_RETRY_S);                  // a PASS waits for the whole period
+    health_poll();
+    CHECK_EQ(fakes[0].calls, 2);
+    advance_s(86400 - HEALTH_RETRY_S);
+    health_poll();                              // heap is due too: one check a poll
+    health_poll();
+    CHECK_EQ(fakes[0].calls, 3);
+    // An ungated check that SKIPs keeps its period: only gated checks retry early.
+    CHECK_EQ(fakes[1].calls, 2);                // at 30 s and a day later
+    fakes[1].status = HEALTH_SKIP;
+    advance_s(86400);
+    health_poll();
+    health_poll();
+    CHECK_EQ(fakes[1].calls, 3);
+    advance_s(HEALTH_RETRY_S);
+    health_poll();
+    CHECK_EQ(fakes[1].calls, 3);
+}
+
+TEST(gated_skip_keeps_an_earlier_fail) {
+    gated_setup();
+    fakes[0].status = HEALTH_FAIL;
+    fakes[0].text = "Ed25519 signature differs";
+    advance_s(30);
+    health_poll();
+    health_poll();                              // and heap, so only crypto-ssh retries below
+    CHECK(!strcmp(health_gate(HEALTH_GATE_CRYPTO), "crypto-ssh"));
+    unsigned runs = health_entry(0)->runs;
+    // `health run` with the heap busy: it didn't run, so the FAIL and its gates stand.
+    fakes[0].status = HEALTH_SKIP;
+    fakes[0].text = "no memory to run the tests; next run in 5 min";
+    log_reset();
+    CHECK(health_job_start(HEALTH_JOB_RUN, "crypto-ssh", NULL, NULL) == NULL);
+    while (health_job_step(1000000, false)) {
+    }
+    CHECK_EQ(fakes[0].calls, 2);
+    CHECK_EQ(status_of("crypto-ssh"), HEALTH_FAIL);
+    CHECK(!strcmp(health_entry(0)->result.text, "Ed25519 signature differs"));
+    CHECK_EQ(health_entry(0)->runs, runs);
+    CHECK(!strcmp(health_gate(HEALTH_GATE_KEYS), "crypto-ssh"));
+    CHECK_EQ(log_count, 1);
+    CHECK(strstr(logged[0], "crypto-ssh didn't run") && strstr(logged[0], "still FAIL"));
+    // It still retries soon, and a run that passes opens the gates.
+    fakes[0].status = HEALTH_PASS;
+    advance_s(HEALTH_RETRY_S);
+    health_poll();
+    CHECK_EQ(fakes[0].calls, 3);
+    CHECK_EQ(status_of("crypto-ssh"), HEALTH_PASS);
+    CHECK(health_gate(HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO) == NULL);
+}
+
 // --- jobs ----------------------------------------------------------------------------------------
 
 static int done_order[16], done_count;
@@ -562,6 +643,8 @@ TEST_MAIN(
     RUN(background_waits_for_its_period);
     RUN(most_overdue_first_one_per_poll);
     RUN(more_resumes_on_later_polls);
+    RUN(gated_skip_holds_no_gate_and_retries_soon);
+    RUN(gated_skip_keeps_an_earlier_fail);
     RUN(run_job_covers_boot_and_background);
     RUN(full_job_and_one_check);
     RUN(job_budget_and_multi_step);

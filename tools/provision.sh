@@ -40,6 +40,7 @@
 #                   (see provision.conf.example)
 
 set -euo pipefail
+umask 077           # the tool, the record and -w's directory: the record holds the passwords
 root=$(cd "$(dirname "$0")/.." && pwd)
 dry='' flash=$((4 * 1024 * 1024)) work=''
 serial=${SOS_FLASH_SERIAL:-}

@@ -181,7 +181,8 @@ FRESULT f_mkdir(const char *path) {
     return FR_DENIED;                   // (directories aren't modelled)
 }
 
-// What files.c uses besides; SFTP never gets there.
+// What files.c uses besides. sftp_fs_rename()'s samepath_move() calls f_stat(): with nothing
+// found it says APART, so the check is inert here (tests/fuzz/memcard.c models it for fuzz_sftp).
 FRESULT f_stat(const char *path, FILINFO *fno) { (void)path; (void)fno; return FR_NO_FILE; }
 FRESULT f_opendir(DIR *dp, const char *path) { (void)dp; (void)path; return FR_NO_PATH; }
 FRESULT f_readdir(DIR *dp, FILINFO *fno) { (void)dp; fno->fname[0] = '\0'; return FR_OK; }

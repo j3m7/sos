@@ -60,7 +60,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.write(path, s)`, `sos.append(path, s)` | write / append (through `files_write_allowed()`) |
 | `sos.list([path])` | `{ {name=, size=, dir=}, ... }` |
 | `sos.remove(path)`, `sos.mkdir(path)` | delete a file or empty directory, create a directory |
-| `sos.rename(from, to [, replace])` | rename or move a file or directory. `to` mustn't exist, unless `replace` is true and it's a file, which is then replaced (there's a moment when only `from` exists). The same path, or one differing only in case, is refused |
+| `sos.rename(from, to [, replace])` | rename or move a file or directory. `to` mustn't exist, unless `replace` is true and it's a file, which is then replaced (there's a moment when only `from` exists). The same file or directory under any spelling (another case, an 8.3 alias) is refused, and so is moving a directory into itself |
 | `sos.copy(from, to)` | copy a file (4 KB per request each way); `to` is created or replaced; returns the size. Copying a file onto itself (however it's spelled) is refused. A failure after part of it was written removes the copy |
 | `sos.stat(path)`, `sos.exists(path)` | `{size=, dir=, time=}` (`time` in seconds since 1970, from the card's timestamp) or `nil` and `"no such file"`; `true` or `false` |
 | `sos.sd.info()` | what `sd info` shows: `{mounted=, card=, card_bytes=, encrypted=, fs=, total=, free=, cluster=}` (bytes; `mounted` false and nothing else without a card). Once a card has started since boot, also `errors = {failed_reads=, failed_writes=, crc=, cmd=, write=, timeouts=}` since its last start (what the `sd-bus` health check judges) and `spi_khz`. On a FAT32 card the first call counts the free space, which can take seconds on a large card (later ones are quick; exFAT is always quick) |
@@ -173,7 +173,7 @@ The response also says how long the request took, for scripts that check a serve
 | `tls.handshake_ms` | the TLS handshake, from the TCP connection to the handshake done |
 | `tls.longest_step_us` | the longest single wolfSSL call, in microseconds: how long the main loop was held up at most |
 | `tls.heap_peak` | the most heap wolfSSL used at once, in bytes |
-| `tls.dates_unchecked` | `true` if the certificate dates weren't checked because the clock wasn't set |
+| `tls.dates_unchecked` | always `false` now: while the clock isn't set, `sos.http` over https is refused ("the clock isn't set...") |
 | `tls.cert` | the server's own certificate, once the handshake accepted it: `{subject=, issuer=, not_before=, not_after=}`: its common name, the issuer's name as wolfSSL writes it (`/C=US/O=Let's Encrypt/CN=R11`, cut at 127 characters), and when it's valid from and until, in seconds since 1970 (UTC). Missing if it couldn't be read |
 
 A request that fails returns `nil` and a message, without timings.

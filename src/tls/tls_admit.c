@@ -22,3 +22,13 @@ const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_u
                      : "not enough free memory for a TLS connection";
     return 0;
 }
+
+const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set) {
+    if (use == TLS_USER && !plain && !clock_set)
+        return TLS_CLOCK_NOT_SET;
+    return 0;
+}
+
+bool tls_dates_waived(tls_use_t use, bool clock_set) {
+    return use == TLS_SYSTEM && !clock_set;
+}

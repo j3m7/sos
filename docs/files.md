@@ -9,7 +9,7 @@ working directory:
 |---|---|
 | `ls [path]`, `cd [dir]`, `pwd` | list, change and show the working directory |
 | `cat <file>` | print a file |
-| `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name) |
+| `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; to the same name in another case, as `mv docs Docs`: renames in place). A directory can't be moved into itself (`mv /a /a/b` is refused) |
 | `rm <path>`, `mkdir <dir>` | delete a file or an empty directory, create a directory |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo <text>` | print the text; `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
@@ -375,7 +375,10 @@ kind is in.
   only then: no command shows it later. Store it offline: it's the only way to read the card
   if the board is lost or its configuration erased. With it, a Linux PC reads the card
   (`tools/host/sdcrypt.c` decrypts an image of it with the key in a file, and `sdcrypt info`
-  prints the `cryptsetup` line to open the card directly). A card whose key wasn't saved can't
+  prints the `cryptsetup` line to open the card directly). `sdcrypt decrypt` writes a new file
+  only, readable by you alone (it refuses an existing one, so it can't overwrite the card or its
+  image), and fails, naming the sector, when reading stops early or the image ends partway
+  through a sector. A card whose key wasn't saved can't
   have it shown again; formatting it anew shows a new key (and erases the card).
 - **Cards from older firmware** were encrypted under a device key kept in flash, which this
   firmware no longer uses. They are refused with a message: format them again, or read them
