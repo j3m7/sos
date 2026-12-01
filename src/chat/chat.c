@@ -491,8 +491,11 @@ unsigned chat_peers(chat_peer_t *out, unsigned max) {
                 continue;
             chat_peer_t *o = &out[n++];
             o->slot = p->slot;
-            snprintf(o->name, sizeof(o->name), "%s", p->name);
-            snprintf(o->from, sizeof(o->from), "%s", p->from);
+            // The same sizes, both terminated: copied whole (snprintf made GCC -O2 suspect a cut).
+            _Static_assert(sizeof(o->name) == sizeof(p->name), "chat_peer_t.name");
+            _Static_assert(sizeof(o->from) == sizeof(p->from), "chat_peer_t.from");
+            memcpy(o->name, p->name, sizeof(o->name));
+            memcpy(o->from, p->from, sizeof(o->from));
             o->since_s = (uint32_t)((now - p->since_us) / 1000000);
             o->in_chat = p->in_room;
         }
