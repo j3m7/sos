@@ -777,7 +777,7 @@ check hashes the page again and compares. It never opens the record.
 | Status | When | Text |
 |---|---|---|
 | PASS | key in use; page unchanged since it was loaded; sealed for this owner | `sealed, as loaded; SHA256:abcdefghijklmnop...` (dev-1: its fingerprint) |
-| WARN | in use unsealed (no root secret on an open board, `HOSTKEY_USE_PLAIN_UNSEALED`) | `stored unsealed (no root secret); SHA256:...` |
+| WARN | in use unsealed (no root secret on an open board, `HOSTKEY_USE_PLAIN_UNSEALED`; or a plain key taken over whose sealing failed, #524) | `stored unsealed; SHA256:...` (the log says why) |
 | FAIL | the page changed since the key was loaded (nothing but `hostkey.c` writes it) | `stored record changed since boot; sshd serves the key in RAM` |
 | FAIL | no key, and `hostkey.c` gave up (no root secret, or the store failed) | `no host key (see dmesg); sshd isn't running` |
 | SKIP | the board isn't set up (no owner secret), or no key asked for yet | `board not set up: no host key yet` |

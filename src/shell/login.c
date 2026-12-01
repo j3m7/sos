@@ -13,6 +13,9 @@ static unsigned failures;               // answers counted since the last right 
 static uint64_t not_before;             // no check starts before this time (ms)
 static char pending[LOGIN_PASSWORD_MAX + 1];    // the answer, from typed until its check starts
 static bool have_pending, checking;
+// The answer being checked is the current password for a command at the open console
+// (login_check_password()): this runs after a right one; a wrong one goes back to the prompt.
+static void (*then_fn)(shell_t *sh);
 static uint64_t last_activity;          // when something was last typed (ms)
 static bool was_connected;
 static bool dropping;                   // the terminal went away and hasn't come back yet ...
@@ -48,7 +51,10 @@ static void wrong(shell_t *sh) {
     if (hooks->failed)
         hooks->failed(failures);
     shell_printf(sh, "wrong password\n");
-    ask(sh);
+    if (then_fn)
+        then_fn = NULL;                 // a command's check: back to the prompt
+    else
+        ask(sh);
 }
 
 // The job that checks an answer: wait out the delay, then the check in slices.
@@ -64,7 +70,10 @@ static bool check_job(shell_t *sh, void *arg, bool cancel) {
         checking = false;
         have_pending = false;
         wipe(pending, sizeof(pending));
-        ask(sh);
+        if (then_fn)
+            then_fn = NULL;
+        else
+            ask(sh);
         return false;
     }
     if (!checking) {
@@ -89,11 +98,17 @@ static bool check_job(shell_t *sh, void *arg, bool cancel) {
         wrong(sh);
         return false;
     }
-    locked = false;
     failures = 0;
     not_before = 0;
     if (hooks->clear_count)
         hooks->clear_count();
+    if (then_fn) {                      // a command's check: it goes on
+        void (*then)(shell_t *) = then_fn;
+        then_fn = NULL;
+        then(sh);
+        return false;
+    }
+    locked = false;
     last_activity = hooks->now_ms();
     shell_clear_history(sh);            // nothing typed while locked is offered by Up
     hooks->opened(sh);
@@ -146,6 +161,21 @@ void login_start(shell_t *console, const login_hooks_t *h) {
     locked = false;
     hooks->first_use(console);
     shell_show_input(console);
+}
+
+void login_check_password(shell_t *sh, char *answer, void (*then)(shell_t *sh)) {
+    size_t n = strlen(answer);
+    if (!hooks || locked || checking || then_fn || !then) {
+        wipe(answer, n);
+        shell_printf(sh, "wrong password\n");
+        return;
+    }
+    have_pending = n > 0 && n <= LOGIN_PASSWORD_MAX;    // empty or too long: wrong, unchecked
+    if (have_pending)
+        memcpy(pending, answer, n + 1);
+    wipe(answer, n);
+    then_fn = then;
+    shell_run_job(sh, check_job, NULL);
 }
 
 bool login_locked(void) {

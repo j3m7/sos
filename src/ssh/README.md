@@ -120,8 +120,10 @@ not a tuning knob, which is why it is on.
 
 ## Host key (`hostkey.c`)
 
-The Ed25519 host key is the first page of the key sector, the last 4 KB of flash
-(`core/keysector.c`). It's generated on
+The Ed25519 host key is kept in two copies (#410): the first page of the key sector, the last
+4 KB of flash (`core/keysector.c`), and a second copy in a sector of its own
+(`keysector_copy_page()`), written first, so a power cut leaves one whole copy. A copy that
+differs from the one that opened is repaired from it. It's generated on
 the device when the board is set up (`hostkey_get()`) and survives reflashing; the
 private key never leaves the device. The flash write goes through `flash_safe_execute()`.
 
@@ -145,8 +147,12 @@ private key never leaves the device. The flash write goes through `flash_safe_ex
   secret** no key is opened or made: there is no host key, so no SSH, and the log says why.
 - **Downgrade:** older firmware doesn't know the sealed record and makes itself a new host key.
 - **A secured board** must not take over a plain key (someone who can write the flash could
-  plant one they know): `refuse_plain` in `hostkey.c`, off on an open board, goes with the
-  configuration's.
+  plant one they know): `hostrec_decide(kind, have_base, have_owner, consoleonly())` in
+  `hostkey_record.c` decides what `hostkey_get()` does with what's stored, and on a
+  console-only board a plain or base-sealed key is replaced, not carried over.
+- **Taking a key over** (an open board): a plain key whose sealing fails this boot is still
+  used, and `health` reports it unsealed (WARN); a base-sealed copy A that doesn't open first
+  tries an owner-sealed copy B of the same key before a new key is made (#524).
 
 ## SFTP (`sftp_wolf.c`, `sftp_fs.c`)
 

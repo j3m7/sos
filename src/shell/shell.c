@@ -1154,7 +1154,7 @@ static void burn_report(shell_t *sh, const rootburn_report_t *rep) {
 
 static bool burn_job(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
-    uint64_t now = to_ms_since_boot(get_absolute_time());
+    uint64_t now = time_us_64() / 1000;     // 64-bit: no wrap at 49.7 days (#544)
     if (cancel) {
         shell_printf(sh, "\ncancelled: nothing was written\n");
         return false;
@@ -1198,7 +1198,7 @@ static void on_burn_word(shell_t *sh, char *answer, void *arg) {
         shell_eprintf(sh, "not confirmed: nothing was written\n");
         return;
     }
-    burn_deadline_ms = to_ms_since_boot(get_absolute_time()) + BURN_WAIT_MS;
+    burn_deadline_ms = time_us_64() / 1000 + BURN_WAIT_MS;
     burn_held_since_ms = 0;
     shell_printf(sh, "Hold the BOOTSEL button now, and keep it held until told to let go "
                      "(%u s to start; Ctrl-C cancels).\nIf the board restarts while the button "
@@ -1409,7 +1409,9 @@ static void cmd_config(shell_t *sh, char *args) {
 static void cmd_setup(shell_t *sh);
 static void ask_new_password(shell_t *sh, void (*then)(shell_t *sh));
 
-static uint64_t console_now_ms(void) { return to_ms_since_boot(get_absolute_time()); }
+// 64-bit: to_ms_since_boot() is 32 bits and wraps after 49.7 days, which would strand a delay
+// that ends past the wrap (#544).
+static uint64_t console_now_ms(void) { return time_us_64() / 1000; }
 static int console_check_step(void) {
     int r = settings_console_check_step();
     return r == 0 ? LOGIN_MORE : r == 1 ? LOGIN_RIGHT : LOGIN_WRONG;
@@ -1508,6 +1510,17 @@ static struct {
     bool wifi_changed;
 } setup_state;
 
+#if SOS_HAVE_NET || SOS_HAVE_SSH
+// Setup ends without saving (Ctrl-C at one of its questions): what it collected so far, the Wi-Fi
+// password among it, doesn't stay in RAM (#537).
+static void setup_cancelled(shell_t *sh) {
+    volatile unsigned char *v = (volatile unsigned char *)&setup_state;
+    for (size_t i = 0; i < sizeof(setup_state); i++)
+        v[i] = 0;
+    shell_printf(sh, "setup cancelled; nothing changed\n");
+}
+#endif
+
 static void setup_finish(shell_t *sh) {
     sos_config_t *c = settings();
     bool wifi_changed = setup_state.wifi_changed;
@@ -1532,7 +1545,7 @@ static void setup_finish(shell_t *sh) {
 static void on_setup_key(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
-        shell_printf(sh, "setup cancelled; nothing changed\n");
+        setup_cancelled(sh);
         return;
     }
     if (*answer && !key_add_line(sh, answer)) {
@@ -1560,11 +1573,12 @@ static void ask_setup_key(shell_t *sh) {
 static void on_setup_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
-        shell_printf(sh, "setup cancelled; nothing changed\n");
+        setup_cancelled(sh);
         return;
     }
     const char *err = config_check_password(answer);
     if (err) {
+        memset(answer, 0, strlen(answer));      // refused, but typed as a secret all the same
         shell_printf(sh, "%s\n", err);
         shell_ask(sh, "Wi-Fi password (empty for an open network): ", true, on_setup_password, NULL);
         return;
@@ -1579,7 +1593,7 @@ static void on_setup_ssid(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     wifi_names_stop();
     if (!answer) {
-        shell_printf(sh, "setup cancelled; nothing changed\n");
+        setup_cancelled(sh);
         return;
     }
     if (!*answer && settings()->wifi[0].ssid[0]) {      // keep the current network
@@ -1668,23 +1682,18 @@ static void on_new_password(shell_t *sh, char *answer, void *arg) {
     shell_ask(sh, "Again: ", true, on_new_password_again, NULL);
 }
 
-// The current password, checked in one go (a few hundred milliseconds), before changing it: an
-// unlocked console left alone shouldn't be enough to change the password.
+static void current_password_right(shell_t *sh) {
+    ask_new_password(sh, NULL);
+}
+
+// The current password, before changing it: an unlocked console left alone shouldn't be enough to
+// change the password. Checked as a login answer (login_check_password()): counted, the delay
+// after wrong ones, in slices (#544).
 static void on_current_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer)
         return;
-    int r = settings_console_check_begin(answer) ? 0 : -1;
-    wipe_text(answer, strlen(answer));
-    while (r == 0)
-        r = settings_console_check_step();
-    if (r != 1) {
-        shell_printf(sh, "wrong password\n");
-        log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
-                "console: wrong current password given to `passwd`");
-        return;
-    }
-    ask_new_password(sh, NULL);
+    login_check_password(sh, answer, current_password_right);
 }
 
 static void cmd_passwd(shell_t *sh) {
