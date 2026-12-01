@@ -174,6 +174,13 @@ TEST(time_zone_line) {
     CHECK(!strcmp(back.tz_rule, "CET-1CEST,M3.5.0,M10.5.0/3"));
     CHECK(!parse("tz = Europe/Madrid\ntz = UTC\n", &cfg));
     CHECK_EQ(cfg.tz_name[0], '\0');
+    // A second tz line leaves nothing of the first: the record still loads back as cfg (#552).
+    CHECK(mkconfig_image(&cfg, image));
+    CHECK(!parse("tz = UTC\ntz = Europe/Madrid\n", &cfg));
+    CHECK(mkconfig_image(&cfg, image));
+    CHECK(!parse("tz = America/Los_Angeles\ntz = Asia/Tokyo\n", &cfg));   // longer, then shorter
+    CHECK(!strcmp(cfg.tz_name, "Asia/Tokyo"));
+    CHECK(mkconfig_image(&cfg, image));
     const char *err = parse("wifi_ssid = net\ntz = Europe/Madird\n", &cfg);
     CHECK(err && strstr(err, "line 2: tz: no zone Europe/Madird") &&
           strstr(err, "did you mean Europe/Madrid"));
