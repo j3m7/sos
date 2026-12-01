@@ -121,7 +121,7 @@ All in **[console]**; each also works over SSH, except `pin` (rows 11-14: consol
 | 4 | `temp` | chip temperature, lowest and highest since boot, then either `Calibrated ...` or `Uncalibrated:` |
 | 5 | `power` | supply voltage, and USB power present |
 | 6 | `mem` | heap and stack use, by feature; core 0 stack high-water mark |
-| 7 | `net` | Wi-Fi link state, address, ARP counters |
+| 7 | `net` | Wi-Fi link state, address, DNS lookups (hits, misses, refused), ARP counters |
 | 8 | `health` | one line per check (resets, clocks, flash, trng, crypto, crypto-ssh, glitch, stack, heap, chip-temp, supply, rtc-drift ...), each PASS, WARN, FAIL or SKIP with a reason, and the boot checks' time |
 | 9 | `health run heap` | that check run now, with its result |
 | 10 | `health full` | every check run now; a healthy board shows no FAIL |

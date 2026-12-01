@@ -3,6 +3,7 @@
 
 // The `wifi` and `net` commands (moved from shell/shell.c, docs/design/build-features.md §4.1).
 
+#include "net/dns_stats.h"
 #include "net/wifi_cmd.h"
 
 #include <stdio.h>
@@ -38,11 +39,17 @@ static void cmd_net(shell_t *sh) {
     ip4addr_ntoa_r(netif_ip4_addr(n), ip, sizeof(ip));
     ip4addr_ntoa_r(netif_ip4_gw(n), gw, sizeof(gw));
     host = netif_get_hostname(n);
+    dns_counts_t dns;
+    dns_stats_counts(&dns);                 // counted under the lock (net/resolve.c)
     cyw43_arch_lwip_end();
 
     shell_printf(sh, "wifi:  %s, rssi %ld dBm\n", s, (long)rssi);
     shell_printf(sh, "ip:    %s\n", ip);
     shell_printf(sh, "gw:    %s\n", gw);
+    // lwIP's answer table since boot (#616): hits answered from it, misses that sent a query,
+    // refused when it was full of queries in flight.
+    shell_printf(sh, "dns:   %lu hits, %lu misses, %lu refused\n", (unsigned long)dns.hits,
+                 (unsigned long)dns.misses, (unsigned long)dns.refused);
     shell_printf(sh, "host:  %s\n", host ? host : "");
     unsigned arp_in, arp_out;
     wifi_arp_counts(&arp_in, &arp_out);

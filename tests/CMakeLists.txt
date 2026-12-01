@@ -121,6 +121,11 @@ target_include_directories(test_login PRIVATE ${SOS_ROOT}/src)
 add_test(NAME login COMMAND test_login)
 
 # src/net/wifi_pick.c: which saved Wi-Fi network to try.
+# src/net/dns_stats.c: lookups counted as hits, misses and refusals, and the ring (#616).
+add_executable(test_dns_stats test_dns_stats.c ${SOS_ROOT}/src/net/dns_stats.c)
+target_include_directories(test_dns_stats PRIVATE ${SOS_ROOT}/src)
+add_test(NAME dns_stats COMMAND test_dns_stats)
+
 add_executable(test_wifi_pick test_wifi_pick.c ${SOS_ROOT}/src/net/wifi_pick.c)
 target_include_directories(test_wifi_pick PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_pick COMMAND test_wifi_pick)
