@@ -125,10 +125,14 @@ static int open_one(const uint8_t *sector, const uint8_t *devkey, sdcrypt_info_t
 int sdcrypt_card_open(const uint8_t primary[SDCRYPT_SECTOR], const uint8_t *backup,
                       const uint8_t *devkey, sdcrypt_info_t *info, bool *from_backup) {
     *from_backup = false;
-    int r = open_one(primary, devkey, info);
+    int r = SDCRYPT_PLAIN;
+    if (primary)
+        r = open_one(primary, devkey, info);
+    else
+        memset(info, 0, sizeof(*info));         // sector 0 unreadable: only the backup can say
     if (r == SDCRYPT_OK)
         return r;
-    bool boot_sector = r == SDCRYPT_PLAIN && primary[510] == 0x55 && primary[511] == 0xaa;
+    bool boot_sector = primary && r == SDCRYPT_PLAIN && primary[510] == 0x55 && primary[511] == 0xaa;
     if (boot_sector || !backup || !sdcrypt_is_header(backup))
         return r;
     int rb = open_one(backup, devkey, info);

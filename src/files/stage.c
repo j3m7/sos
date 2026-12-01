@@ -20,8 +20,12 @@
 // It reads each directory once in full, then settles at most SETS_MAX sets (a rename and up to
 // three deletes each) and removes at most STRAYS_MAX other files (each found by a scan that
 // stops at the first one).
-#define SETS_MAX   32
-#define STRAYS_MAX 16
+#define SETS_MAX    32
+#define STRAYS_MAX  16
+// Directory entries read per directory and pass (#555): about 1 ms a directory sector (#357), so
+// a flooded directory can't hold a mount near the watchdog. A directory with more is only
+// cleared of strays that mount (its sets may lie past the cap: settling half a set is unsafe).
+#define ENTRIES_MAX 512
 
 static unsigned next_name;              // <n>: a counter, checked against what's there
 
@@ -44,7 +48,11 @@ const char *stage_dir_for(const char *target) {
     return NULL;
 }
 
-// Make `dir` and its parents; one that exists is fine.
+// Make `dir` and its parents; one that exists is fine, a file in the way isn't (FR_EXIST, its
+// path in *where: #555, F068).
+static const char *layout_bad;
+static char layout_bad_path[STAGE_PATH_MAX];
+
 static FRESULT make_dirs(const char *dir) {
     char p[STAGE_PATH_MAX];
     size_t len = strlen(dir);
@@ -56,10 +64,26 @@ static FRESULT make_dirs(const char *dir) {
         memcpy(p, dir, i);
         p[i] = '\0';
         FRESULT fr = f_mkdir(p);
-        if (fr != FR_OK && fr != FR_EXIST)
+        if (fr == FR_EXIST) {
+            FILINFO fi;
+            if (f_stat(p, &fi) == FR_OK && !(fi.fattrib & AM_DIR)) {
+                snprintf(layout_bad_path, sizeof(layout_bad_path), "%s", p);
+                layout_bad = layout_bad_path;
+                return FR_EXIST;        // a file where the directory goes
+            }
+        } else if (fr != FR_OK) {
+            snprintf(layout_bad_path, sizeof(layout_bad_path), "%s", p);
+            layout_bad = layout_bad_path;
             return fr;
+        }
     }
     return FR_OK;
+}
+
+// Removed, or not there: a file that's gone.
+static bool unlinked(const char *path) {
+    FRESULT fr = f_unlink(path);
+    return fr == FR_OK || fr == FR_NO_FILE;
 }
 
 static void set_path(char *out, size_t cap, const char *tmp, const char *name, const char *ext) {
@@ -188,13 +212,15 @@ FRESULT stage_commit(stage_t *s) {
         f_unlink(pdst);
         return fr;
     }
-    if (replace)
-        f_unlink(pold);                                               // 5
-    f_unlink(pdst);
+    // 5: the record goes only once the old file has (#555, F081): a .old the unlink left still
+    // has its record, so the sweep knows whose it is.
+    if (!replace || unlinked(pold))
+        f_unlink(pdst);
     return FR_OK;
 }
 
-FRESULT stage_make_layout(void) {
+FRESULT stage_make_layout(const char **where) {
+    layout_bad = NULL;
     static const char *const dirs[] = {
         CARD_LOG_DIR, CARD_MAN_DIR, CARD_TZ_DIR, CARD_SYS_TMP,
         CARD_TLS_DIR, CARD_MAIL_ACCOUNTS, CARD_CONF_TMP,
@@ -202,8 +228,11 @@ FRESULT stage_make_layout(void) {
     };
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
         FRESULT fr = make_dirs(dirs[i]);
-        if (fr != FR_OK)
+        if (fr != FR_OK) {
+            if (where)
+                *where = layout_bad ? layout_bad : dirs[i];
             return fr;
+        }
     }
     return FR_OK;
 }
@@ -330,8 +359,8 @@ static bool settle(sweep_t *w, const char *tmp, const set_t *s, stage_say_fn fn,
             say(fn, arg, "staging: %s/%s: couldn't finish %s; left", tmp, s->name, target);
             return true;
         }
-        f_unlink(pold);
-        f_unlink(pdst);
+        if (unlinked(pold))
+            f_unlink(pdst);
         say(fn, arg, "staging: %s: finished the replace of %s", s->name, target);
         return false;
     }
@@ -346,8 +375,8 @@ static bool settle(sweep_t *w, const char *tmp, const set_t *s, stage_say_fn fn,
     }
     if (!here)
         say(fn, arg, "staging: %s: %s is missing and nothing staged is left", s->name, target);
-    f_unlink(pold);                     // cut in step 5: the new file is in place
-    f_unlink(pdst);
+    if (unlinked(pold))                 // cut in step 5: the new file is in place
+        f_unlink(pdst);
     return false;
 }
 
@@ -363,24 +392,29 @@ static set_t *set_of(set_t *sets, unsigned *n, const char *name) {
     return s;
 }
 
-// The first file in `dir` that isn't part of a set left in place, or false if none.
-static bool next_stray(sweep_t *w, const char *dir, unsigned n) {
+// A staged file's name: <8 characters>.new, .dst or .old.
+static bool set_file(const char *name) {
+    const char *dot = strrchr(name, '.');
+    return dot && dot - name == 8 && strlen(dot) == 4 &&
+           (!strcasecmp(dot, ".new") || !strcasecmp(dot, ".dst") || !strcasecmp(dot, ".old"));
+}
+
+// The first file in `dir` that isn't a staged file, or false if none (or the directory can't be
+// read). A staged file is never a stray (#555, F079): one of a set past SETS_MAX, or not settled
+// this time, may be the only copy of its target (a .old) or share its clusters (a .new).
+static bool next_stray(sweep_t *w, const char *dir) {
     DIR d;
     FILINFO *fi = &w->fi;
     bool found = false;
     if (f_opendir(&d, dir) != FR_OK)
         return false;
-    while (!found && f_readdir(&d, fi) == FR_OK && fi->fname[0]) {
-        if (fi->fattrib & AM_DIR)
+    for (unsigned read = 0; !found && read < ENTRIES_MAX; read++) {
+        if (f_readdir(&d, fi) != FR_OK || !fi->fname[0])
+            break;                      // the end, or an error: nothing more removed this time
+        if ((fi->fattrib & AM_DIR) || set_file(fi->fname))
             continue;
-        bool keep = false;
-        for (unsigned i = 0; i < n && !keep; i++)
-            keep = w->kept[i] && !strncasecmp(fi->fname, w->sets[i].name, 8) &&
-                   fi->fname[8] == '.';
-        if (!keep) {
-            snprintf(w->path, sizeof(w->path), "%s/%s", dir, fi->fname);
-            found = true;
-        }
+        snprintf(w->path, sizeof(w->path), "%s/%s", dir, fi->fname);
+        found = true;
     }
     f_closedir(&d);
     return found;
@@ -394,13 +428,15 @@ static unsigned sweep_dir(sweep_t *w, const char *tmp, stage_say_fn fn, void *ar
     if (f_opendir(&d, tmp) != FR_OK)
         return 0;
     // Read first, then act: changing a directory while reading it isn't safe in FatFs.
-    while (f_readdir(&d, fi) == FR_OK && fi->fname[0]) {
+    FRESULT fr = FR_OK;
+    unsigned read = 0;
+    for (; read < ENTRIES_MAX; read++) {
+        if ((fr = f_readdir(&d, fi)) != FR_OK || !fi->fname[0])
+            break;
+        if ((fi->fattrib & AM_DIR) || !set_file(fi->fname))
+            continue;
         const char *dot = strrchr(fi->fname, '.');
-        if ((fi->fattrib & AM_DIR) || !dot || dot - fi->fname != 8 || strlen(dot) != 4)
-            continue;
         bool is_new = !strcasecmp(dot, ".new"), is_dst = !strcasecmp(dot, ".dst");
-        if (!is_new && !is_dst && strcasecmp(dot, ".old"))
-            continue;
         char name[12];
         memcpy(name, fi->fname, 8);
         name[8] = '\0';
@@ -415,12 +451,23 @@ static unsigned sweep_dir(sweep_t *w, const char *tmp, stage_say_fn fn, void *ar
             s->has_old = true;
     }
     f_closedir(&d);
+    // A directory that can't be read whole is left as it is (#555, F080): a set seen without its
+    // .old would be taken for "the replace never started" and its files deleted.
+    if (fr != FR_OK) {
+        say(fn, arg, "staging: %s can't be read; left for the next mount", tmp);
+        return 0;
+    }
+    if (read == ENTRIES_MAX) {          // more than a pass reads: sets maybe cut, none settled
+        say(fn, arg, "staging: %s holds more than %u entries; only other files removed this "
+                     "mount", tmp, ENTRIES_MAX);
+        n = 0;
+    }
     for (unsigned i = 0; i < n; i++) {
         w->kept[i] = settle(w, tmp, &sets[i], fn, arg);
         left += w->kept[i];
     }
     // Anything else in a staging directory is removed, a file at a time.
-    for (int done = 0; done < STRAYS_MAX && next_stray(w, tmp, n); done++)
+    for (int done = 0; done < STRAYS_MAX && next_stray(w, tmp); done++)
         if (f_unlink(w->path) != FR_OK)
             break;
     return left;

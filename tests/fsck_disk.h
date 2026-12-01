@@ -66,6 +66,8 @@ bool fsck_disk_mount(fsck_disk_t *d);
 // CTRL_SYNC answers RES_ERROR while this is set, as the board's glue does when the SD driver's
 // sync() fails (src/files/sdcard.c, #494).
 extern bool fsck_disk_sync_fails;
+// Reads FatFs makes before every read fails (RES_ERROR, #555); -1: no limit (the default).
+extern int64_t fsck_disk_reads_left;
 void fsck_disk_unmount(void);
 FATFS *fsck_disk_fs(void);
 

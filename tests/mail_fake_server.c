@@ -406,6 +406,8 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
             }
             if (q > s->n)
                 break;
+            if ((lie & FAKE_LIST_SHORT) && q == from + 1)
+                continue;                   // a row missing from an OK answer (#528)
             say(s, "* %u FETCH (UID %u FLAGS (%s) RFC822.SIZE %u)\r\n", q,
                 (unsigned)s->msgs[q - 1].uid, flags_text(s->msgs[q - 1].flags),
                 (unsigned)s->msgs[q - 1].size);

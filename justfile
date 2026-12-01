@@ -75,8 +75,10 @@ pr-ready *opts:
 # shellcheck on the shell scripts, tests that are never run, messages printed as output
 lint:
     tools/lint-shell.sh
+    tools/lint-keys.sh
     tools/lint-tests.sh
     tools/lint-messages.py
+    tools/lint-console-only.py
 
 # clang-tidy on SOS's C sources (checks in .clang-tidy); extra arguments: only those files
 tidy *files:
