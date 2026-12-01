@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# The release notes' dependency table (issue #658): each library a release image is built from,
+# with the version its own headers state and the commit it was taken at. Run where the image was
+# built (.github/workflows/release.yml, the release job): the Pico SDK at $PICO_SDK_PATH, the
+# others as the build takes them, the submodules in lib/ unless WOLFSSL_ROOT, WOLFSSH_ROOT,
+# SDCARD_ROOT or LUA_ROOT name other trees (local.cmake's overrides, given in the environment).
+#
+#   tools/release/deps.sh > deps.md
+#
+# Exits 1 if a library or its version can't be found: the table is never written with a gap.
+
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$PWD
+
+sdk=${PICO_SDK_PATH:?PICO_SDK_PATH is not set}
+wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
+wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
+sdcard=${SDCARD_ROOT:-$root/lib/sdcard}
+lua=${LUA_ROOT:-$root/lib/lua}
+zlib=$root/lib/zlib
+
+# define <file> <macro>: the value of #define <macro> in <file>, quotes dropped.
+define() {
+    local v
+    v=$(sed -nE "s/^#define[[:space:]]+$2[[:space:]]+\"?([^\"[:space:]]+)\"?.*/\1/p" "$1" | head -1)
+    [[ -n $v ]] || { echo "deps: no $2 in $1" >&2; exit 1; }
+    echo "$v"
+}
+# commit <dir>: the commit a tree is checked out at, 12 digits ("-dirty" if it has changes).
+commit() {
+    git -C "$1" describe --always --dirty --abbrev=12 --exclude='*' 2>/dev/null ||
+        { echo "deps: $1 is not a git checkout" >&2; exit 1; }
+}
+
+ff=$(find "$sdcard/src" -name ff.h -path '*source*' | head -1)
+[[ -n $ff ]] || { echo "deps: no ff.h under $sdcard/src" >&2; exit 1; }
+fatfs=$(sed -nE 's/.*FatFs - Generic FAT Filesystem module +(R[0-9.a-z]+).*/\1/p' "$ff" | head -1)
+[[ -n $fatfs ]] || { echo "deps: no FatFs release in $ff" >&2; exit 1; }
+# cmakeset <name>: set(<name> <value>) in the SDK's pico_sdk_version.cmake.
+cmakeset() {
+    local v
+    v=$(sed -nE "s/^[[:space:]]*set\($1 ([0-9]+)\)/\1/p" "$sdk/pico_sdk_version.cmake" | head -1)
+    [[ -n $v ]] || { echo "deps: no $1 in $sdk/pico_sdk_version.cmake" >&2; exit 1; }
+    echo "$v"
+}
+# One substitution per assignment, so that set -e stops at the first value missing.
+sdk_major=$(cmakeset PICO_SDK_VERSION_MAJOR)
+sdk_minor=$(cmakeset PICO_SDK_VERSION_MINOR)
+sdk_rev=$(cmakeset PICO_SDK_VERSION_REVISION)
+lwip_h=$sdk/lib/lwip/src/include/lwip/init.h
+lwip_major=$(define "$lwip_h" LWIP_VERSION_MAJOR)
+lwip_minor=$(define "$lwip_h" LWIP_VERSION_MINOR)
+lwip_rev=$(define "$lwip_h" LWIP_VERSION_REVISION)
+wolfssl_v=$(define "$wolfssl/wolfssl/version.h" LIBWOLFSSL_VERSION_STRING)
+wolfssh_v=$(define "$wolfssh/wolfssh/version.h" LIBWOLFSSH_VERSION_STRING)
+lua_major=$(define "$lua/lua.h" LUA_VERSION_MAJOR)
+lua_minor=$(define "$lua/lua.h" LUA_VERSION_MINOR)
+lua_rev=$(define "$lua/lua.h" LUA_VERSION_RELEASE)
+zlib_v=$(define "$zlib/zlib.h" ZLIB_VERSION)
+sdk_c=$(commit "$sdk")
+lwip_c=$(commit "$sdk/lib/lwip")
+wolfssl_c=$(commit "$wolfssl")
+wolfssh_c=$(commit "$wolfssh")
+sdcard_c=$(commit "$sdcard")
+lua_c=$(commit "$lua")
+zlib_c=$(commit "$zlib")
+
+echo "| Library | Version | Commit |"
+echo "|---|---|---|"
+echo "| Pico SDK | $sdk_major.$sdk_minor.$sdk_rev | $sdk_c |"
+echo "| lwIP (the Pico SDK's) | $lwip_major.$lwip_minor.$lwip_rev | $lwip_c |"
+echo "| wolfSSL | $wolfssl_v | $wolfssl_c |"
+echo "| wolfSSH | $wolfssh_v | $wolfssh_c |"
+echo "| SD card library (carlk3) | | $sdcard_c |"
+echo "| FatFs (in the SD card library) | $fatfs | |"
+echo "| Lua | $lua_major.$lua_minor.$lua_rev | $lua_c |"
+echo "| zlib | $zlib_v | $zlib_c |"

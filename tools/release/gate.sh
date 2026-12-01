@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# The release gate (issue #658), run by .github/workflows/release.yml before anything is built:
+# a release is a tag on main whose commit passed CI. Checks, for TAG at COMMIT:
+#
+#   1. TAG is a release name: vMAJOR.MINOR.PATCH, or a candidate vMAJOR.MINOR.PATCH-rc.N.
+#   2. (a real tag) TAG is an annotated tag with a signature and a message (the upgrade notes
+#      and known issues the release notes carry); it names COMMIT. CI can't verify the
+#      signature: it has no copy of the user's key. Checking it is the runbook's step.
+#   3. COMMIT is on main (origin/main contains it).
+#   4. COMMIT's CI passed: each of the required checks (REQUIRED below, the same 8 contexts
+#      main's branch protection requires) has a run on that commit whose conclusion is success.
+#
+#   tools/release/gate.sh [--dry-run] TAG COMMIT
+#
+# --dry-run: TAG is a stand-in (a pull request or workflow_dispatch trying the workflow), so 2 is
+# skipped. 1, 3 and 4 still run as written; the workflow passes the newest main commit in the
+# branch for COMMIT.
+#
+# Needs git with origin/main fetched (full history) and the gh CLI with GH_TOKEN (checks: read).
+# Prints what it checked; exits 0 when every check passed, 1 when one failed, 2 on bad usage.
+# On success it also prints "prerelease=true|false": every v0.x release and every candidate is
+# a pre-release on GitHub until 1.0.
+
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 2
+
+# CI's required checks (.github/workflows/ci.yml job names; GitHub repository settings, "main
+# requires 8 CI checks"). Change both together.
+REQUIRED=("host tests and lint" "clang-tidy" "features 1/6" "features 2/6" "features 3/6"
+          "features 4/6" "features 5/6" "features 6/6")
+
+dry=false
+if [[ ${1:-} == --dry-run ]]; then
+    dry=true
+    shift
+fi
+if [[ $# -ne 2 ]]; then
+    sed -n '17,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+fi
+tag=$1 commit=$2
+failed=0
+fail() { echo "gate: FAIL: $*"; failed=1; }
+ok() { echo "gate: ok: $*"; }
+
+# 1. The name.
+num='(0|[1-9][0-9]*)'
+if [[ $tag =~ ^v$num\.$num\.$num(-rc\.[1-9][0-9]*)?$ ]]; then
+    ok "$tag is a release name"
+else
+    fail "$tag is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-rc.N"
+fi
+
+full=$(git rev-parse --verify -q "$commit^{commit}") || { fail "no commit $commit here"; exit 1; }
+
+# 2. The tag itself.
+if ! $dry; then
+    if [[ $(git cat-file -t "refs/tags/$tag" 2>/dev/null) != tag ]]; then
+        fail "$tag is not an annotated tag (git tag -s makes one, signed)"
+    else
+        body=$(git cat-file tag "refs/tags/$tag")
+        if [[ $(git rev-parse "refs/tags/$tag^{commit}") != "$full" ]]; then
+            fail "$tag names $(git rev-parse --short=12 "refs/tags/$tag^{commit}"), not ${full:0:12}"
+        fi
+        if grep -qE '^-----BEGIN (PGP|SSH) SIGNATURE-----$' <<<"$body"; then
+            ok "$tag is annotated and signed (the signature is checked by hand: docs/releasing.md)"
+        else
+            fail "$tag has no signature (tag it with git tag -s)"
+        fi
+        # The message: after the header and its blank line, before the signature, past the
+        # subject line. The release notes carry it.
+        notes=$(sed -e '1,/^$/d' -e '/^-----BEGIN .* SIGNATURE-----$/,$d' <<<"$body" | sed '1d' |
+                grep -v '^[[:space:]]*$' || true)
+        if [[ -n $notes ]]; then
+            ok "$tag has a message for the release notes"
+        else
+            fail "$tag's message has nothing after its subject line: write the upgrade notes and known issues there (docs/releasing.md)"
+        fi
+    fi
+fi
+
+# 3. On main.
+if ! git rev-parse --verify -q origin/main >/dev/null; then
+    fail "origin/main isn't fetched here"
+elif git merge-base --is-ancestor "$full" origin/main; then
+    ok "${full:0:12} is on main"
+else
+    fail "${full:0:12} is not on main (origin/main doesn't contain it)"
+fi
+
+# 4. CI on that commit. The check runs GitHub keeps for it, the newest of each name.
+repo=${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)}
+if ! runs=$(gh api --paginate "repos/$repo/commits/$full/check-runs?filter=latest&per_page=100" \
+            -q '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"' 2>&1); then
+    fail "can't read the checks of ${full:0:12}: $runs"
+else
+    for name in "${REQUIRED[@]}"; do
+        line=$(awk -F'\t' -v n="$name" '$1 == n' <<<"$runs" | head -1)
+        if [[ -z $line ]]; then
+            fail "CI check \"$name\" never ran on ${full:0:12}"
+        elif [[ $line == *$'\tcompleted\tsuccess' ]]; then
+            ok "CI check \"$name\" passed"
+        else
+            fail "CI check \"$name\" on ${full:0:12}: $(cut -f2,3 <<<"$line" | tr '\t' ' ')"
+        fi
+    done
+fi
+
+if ((failed)); then
+    echo "gate: $tag at ${full:0:12} is NOT releasable"
+    exit 1
+fi
+if [[ $tag == v0.* || $tag == *-rc.* ]]; then
+    echo "prerelease=true"
+else
+    echo "prerelease=false"
+fi
+echo "gate: $tag at ${full:0:12} passed"

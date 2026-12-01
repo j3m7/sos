@@ -1,0 +1,209 @@
+# A release (issue #658, docs/releasing.md): a signed tag vMAJOR.MINOR.PATCH (or -rc.N) pushed
+# by the user. The gate checks the tag names a commit on main whose CI passed; then every
+# supported preset is built from scratch, unsigned, plus the release preset signed with the public
+# development key; the files are packaged with SHA256SUMS, attested (build provenance) and
+# published as a GitHub Release with curated notes. Nothing here holds a key: signing for a
+# board stays with its owner.
+#
+# A pull request changing the release tooling, or a workflow_dispatch, runs it all as a dry run
+# under a stand-in tag: the gate against the newest main commit in the branch, every build, the
+# packaging and the notes, kept as a workflow artifact for 7 days. No tag, no attestation and no
+# Release are made by a dry run.
+#
+# The container is pinned by digest and its packages to the Arch Linux Archive of the same day,
+# so a release can be rebuilt with the same tools. Move both together, by hand, between releases.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/setup/**
+      - tools/release/**
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: stand-in tag for the dry run
+        default: v0.0.1-rc.1
+
+permissions:
+  contents: read
+
+# bash -eo pipefail: a gate that fails through `| tee` fails its step.
+defaults:
+  run:
+    shell: bash
+
+# One run per tag, never cancelled; a newer push to the same pull request replaces its dry run.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      tag: ${{ steps.what.outputs.tag }}
+      dry: ${{ steps.what.outputs.dry }}
+      prerelease: ${{ steps.gate.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0      # main's history and the tags, for the gate and the notes
+      - id: what
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ $EVENT == push ]]; then
+            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "dry=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${INPUT_TAG:-v0.0.1-rc.1}" >> "$GITHUB_OUTPUT"
+            echo "dry=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.what.outputs.tag }}
+          DRY: ${{ steps.what.outputs.dry }}
+        run: |
+          git fetch -q origin main
+          if [[ $DRY == true ]]; then
+            # The newest main commit in what is checked out: on main, with CI finished.
+            base=$(git merge-base HEAD origin/main)
+            tools/release/gate.sh --dry-run "$TAG" "$base" | tee gate.log
+          else
+            tools/release/gate.sh "$TAG" "$GITHUB_SHA" | tee gate.log
+          fi
+          grep '^prerelease=' gate.log >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build ${{ matrix.preset }}
+    needs: gate
+    runs-on: ubuntu-latest
+    # archlinux base-20261129.0.632636; packages from the archive of 2026/11/29 (below).
+    container: archlinux@sha256:2c5ac1ad1892a11f26b77c0de62d15556ab4b11e97c166db9706f13e35ab77a7
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        preset: [release, minsize, offline, pico2, headless, release-dev]
+    env:
+      ARCHIVE_DATE: 2026/11/29
+      CCACHE_DISABLE: "1"     # a release is compiled from scratch, never from a cache
+    steps:
+      - name: git (for the checkout's submodules)
+        run: |
+          # shellcheck disable=SC2016 # $repo and $arch are pacman's
+          echo "Server = https://archive.archlinux.org/repos/$ARCHIVE_DATE/"'$repo/os/$arch' \
+            > /etc/pacman.d/mirrorlist
+          pacman -Syy --noconfirm git >/dev/null
+          git config --global init.defaultBranch main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          fetch-depth: 0      # the tags: the image records its describe string
+      - uses: ./.github/actions/setup
+        with:
+          firmware: "true"
+          ccache-key: release-${{ matrix.preset }}
+          archive-date: ${{ env.ARCHIVE_DATE }}
+      - name: tools/release/build.sh ${{ matrix.preset }}
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+          DRY: ${{ needs.gate.outputs.dry }}
+          PRESET: ${{ matrix.preset }}
+        run: |
+          if [[ $DRY == true ]]; then
+            tools/release/build.sh "$PRESET" "$TAG" dist
+          else
+            tools/release/build.sh "$PRESET" "$TAG" dist --describe "$TAG"
+          fi
+          if [[ $PRESET == release ]]; then
+            tools/release/deps.sh > dist/deps.md
+            cat dist/deps.md
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.preset }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+      - name: build log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-log-${{ matrix.preset }}
+          path: dist/build-*.log
+          if-no-files-found: ignore
+
+  package:
+    name: package
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0      # the previous release's tag, for the notes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: images
+      - name: tools/release/package.sh and notes.sh
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          tools/release/package.sh "$TAG" images release
+          tools/release/notes.sh "$TAG" HEAD images/image-release/deps.md > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ needs.gate.outputs.tag }}
+          path: |
+            release/
+            notes.md
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: [gate, package]
+    if: needs.gate.outputs.dry == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write         # the Release
+      id-token: write         # the attestation's signing certificate
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.gate.outputs.tag }}
+          path: out
+      - name: the checksums still hold
+        run: cd out/release && sha256sum -c SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: out/release/SHA256SUMS
+      - name: gh release create
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          PRERELEASE: ${{ needs.gate.outputs.prerelease }}
+        run: |
+          flags=(--verify-tag --title "SOS $TAG" --notes-file out/notes.md --generate-notes)
+          if [[ $PRERELEASE == true ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$TAG" "${flags[@]}" out/release/*

@@ -785,6 +785,40 @@ uninitialized. Everything else is built from source and instrumented. Known repo
 third-party code (two in FatFs, benign) are in `tests/msan.supp`, each with its reason; a new
 report is a bug to fix, not a line to add there.
 
+A third, `.github/workflows/release.yml`, makes a release from a tag `v*` (issue #658;
+docs/releasing.md has the whole process). It runs in four jobs:
+
+1. **gate:** `tools/release/gate.sh`. The tag must be a release name (`vMAJOR.MINOR.PATCH` or
+   `-rc.N`), annotated, signed and with a message. It must name a commit on `main`, and that
+   commit's 8 checks above must be green.
+2. **build:** `tools/release/build.sh` builds each supported preset (release, minsize, offline,
+   pico2, headless) from scratch, unsigned, without ccache and without a warning. It also builds
+   `release-dev`, the release preset signed with the public development key. Each image's
+   `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the tag.
+3. **package:** `tools/release/package.sh` adds the man and time zone bundles,
+   `provision.conf.example`, a tools tarball and `SHA256SUMS`. `tools/release/notes.sh` writes
+   the curated notes: the tag's message, the config schema against the previous release's,
+   dev-1's minimum image, and the dependency table from `tools/release/deps.sh`.
+4. **publish:** attests the files' build provenance and creates the GitHub Release, a
+   pre-release for `v0.x` and candidates.
+
+The release container is pinned by digest, and its packages come from the Arch Linux Archive of
+the same day (the setup action's `archive-date`), so a release can be rebuilt with the same
+tools. Move both together, by hand, between releases.
+
+A pull request that changes the release tooling runs the workflow as a dry run under a
+stand-in tag, `v0.0.1-rc.1`, and so does a workflow_dispatch. The gate checks the newest `main`
+commit in the branch, and every build, the packaging and the notes run. The result is kept as a
+workflow artifact for 7 days. A dry run makes no tag, attestation or Release.
+
+To see locally what a release would hold, from a clean checkout:
+
+```sh
+for p in release minsize offline pico2 headless release-dev; do
+    tools/release/build.sh $p v0.0.1-rc.1 dist || break
+done && tools/release/package.sh v0.0.1-rc.1 dist dist/release
+```
+
 `.github/actions/setup` installs the tools: Arch packages, the Pico SDK 2.3.1 and picotool 2.3.1
 (built once, then cached), and one ccache per job. The submodules under `lib/` are checked out
 at their pinned commits, so CI doesn't use `local.cmake`. No job touches a board or needs a

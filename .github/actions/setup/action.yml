@@ -11,19 +11,35 @@ inputs:
   ccache-key:
     description: name of this job's ccache
     required: true
+  archive-date:
+    description: >-
+      YYYY/MM/DD: install packages from the Arch Linux Archive as of that day instead of the
+      mirrors, so that a container pinned by digest gets the same packages every run (release.yml)
+    default: ""
 runs:
   using: composite
   steps:
     - name: Packages
       shell: bash
+      env:
+        ARCHIVE_DATE: ${{ inputs.archive-date }}
       run: |
         pkgs=(base-devel cmake ninja ccache python openssl just shellcheck clang libusb pkgconf)
         if [[ "${{ inputs.firmware }}" == true ]]; then
           pkgs+=(arm-none-eabi-gcc arm-none-eabi-newlib)
         fi
+        if [[ -n $ARCHIVE_DATE ]]; then
+          [[ $ARCHIVE_DATE =~ ^[0-9]{4}/[0-9]{2}/[0-9]{2}$ ]] || { echo "::error::archive-date $ARCHIVE_DATE"; exit 1; }
+          # shellcheck disable=SC2016 # $repo and $arch are pacman's, not the shell's
+          echo "Server = https://archive.archlinux.org/repos/$ARCHIVE_DATE/"'$repo/os/$arch' \
+            > /etc/pacman.d/mirrorlist
+          upgrade=-Syyuu      # the day's packages exactly: refresh, and downgrade what's newer
+        else
+          upgrade=-Syu
+        fi
         # Only what the image lacks: --needed would warn about each one it already has.
         mapfile -t missing < <(pacman -T "${pkgs[@]}" || true)
-        pacman -Syu --noconfirm "${missing[@]}" >/dev/null
+        pacman "$upgrade" --noconfirm "${missing[@]}" >/dev/null
         # archlinux:latest moves: the versions in every run's log, so that a sudden red can be
         # traced to an image change.
         echo "::group::tool versions"
