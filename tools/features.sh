@@ -13,8 +13,13 @@
 #                                  check with I = 1: CI's matrix runs N of these side by side
 #   tools/features.sh --wait ...   wait for another run to finish instead of exiting
 #
+# A name that isn't a combination (nor `cache`) is an error (exit 2), before anything is built:
+# a list that drifted from the one here fails loudly instead of building nothing (#549).
+#
 # One run at a time on the machine, from any checkout: the script holds a lock (flock) on
-# ${XDG_RUNTIME_DIR:-/tmp}/sos-features.lock, which also says who holds it. A second run exits 3
+# $XDG_RUNTIME_DIR/sos-features.lock (without XDG_RUNTIME_DIR: /tmp/sos-features-<uid>/, made
+# mode 700 and checked to be the user's), which also says who holds it; a symlink there is
+# refused, so the lock's writes never land elsewhere (#549). A second run exits 3
 # with that, unless --wait. A combination that builds without a warning has its build directory
 # deleted (about 60 MB to 400 MB each; ccache makes the next build quick), and its log kept;
 # SOS_FEATURES_KEEP=1 keeps them all.
@@ -64,7 +69,34 @@ if [[ ${1:-} == --wait ]]; then
     shift
 fi
 
-lock=${XDG_RUNTIME_DIR:-/tmp}/sos-features.lock
+# Every name asked for is a combination (or the cache check).
+for name in "$@"; do
+    [[ $name == --shard || $name =~ ^[0-9]+/[0-9]+$ || $name == cache ]] && continue
+    known=false
+    for entry in "${combos[@]}"; do
+        [[ ${entry%%:*} == "$name" ]] && known=true
+    done
+    if ! $known; then
+        echo "features: unknown combination $name (tools/features.sh lists them)" >&2
+        exit 2
+    fi
+done
+
+if [[ -n ${XDG_RUNTIME_DIR:-} ]]; then
+    lockdir=$XDG_RUNTIME_DIR
+else
+    lockdir=/tmp/sos-features-$(id -u)
+    [[ -e $lockdir ]] || mkdir -m 700 "$lockdir"
+    if [[ -L $lockdir || ! -O $lockdir ]]; then
+        echo "features: $lockdir isn't a directory of yours: remove it" >&2
+        exit 2
+    fi
+fi
+lock=$lockdir/sos-features.lock
+if [[ -L $lock ]]; then
+    echo "features: $lock is a symlink: remove it" >&2
+    exit 2
+fi
 exec 9<>"$lock"
 if ! flock -n 9; then
     if ! $wait; then

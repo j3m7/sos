@@ -135,7 +135,7 @@ test commands. CI builds every combination on each pull request
 ([development](development.md#ci)).
 
 Only one run builds at a time on the machine, whichever checkout it starts from: the script locks
-`$XDG_RUNTIME_DIR/sos-features.lock` (`/tmp` without it). A second run prints who holds the lock
+`$XDG_RUNTIME_DIR/sos-features.lock` (without it, in `/tmp/sos-features-<uid>/`, kept to your user). A name that isn't a combination is an error (exit 2). A second run prints who holds the lock
 and exits 3, or waits with `tools/features.sh --wait ...`. A combination that passes has its build
 directory deleted and its log (`build-features/<name>.log`) kept. Set `SOS_FEATURES_KEEP=1` to
 keep the directories: a re-run in an existing directory rebuilds only what changed, while a new
