@@ -173,8 +173,13 @@ static void serve_write(void) {
     } else {
         write_card = files_card();
     }
-    BYTE mode = FA_WRITE | (lua_req.offset != LR_WRITE_FIRST ? FA_OPEN_APPEND : FA_CREATE_ALWAYS);
+    BYTE mode = FA_WRITE | (lua_req.offset == LR_WRITE_FIRST ? FA_CREATE_ALWAYS
+                            : lua_req.offset == LR_WRITE_NEW ? FA_CREATE_NEW : FA_OPEN_APPEND);
     FRESULT fr = f_open(&f, path, mode);
+    if (fr == FR_EXIST) {
+        req_error("exists (move or remove it)");
+        return;
+    }
     if (fr == FR_OK) {
         fr = f_write(&f, lua_req.data, lua_req.len, &n);
         FRESULT cr = f_close(&f);

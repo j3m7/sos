@@ -54,6 +54,12 @@ while getopts "ns:f:w:" opt; do
     esac
 done
 shift $((OPTIND - 1))
+# The flash size decides where the record goes (the three sectors below the end): a whole
+# number of 4 KB sectors, 4 KB to 16 MB, as the RP2350's flash can be (#565).
+if [[ ! $flash =~ ^[0-9]+$ ]] || ((flash < 4096 || flash > 16 * 1024 * 1024 || flash % 4096)); then
+    echo "provision: -f $flash: the flash size in bytes, a multiple of 4096 from 4096 to 16777216" >&2
+    exit 2
+fi
 conf=${1:-${SOS_PROVISION_FILE:-$root/provision.conf}}
 [[ -r $conf ]] || { echo "no provisioning file: $conf (copy provision.conf.example)" >&2; exit 1; }
 # Upper case, as the board reports it.

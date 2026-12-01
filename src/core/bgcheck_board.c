@@ -240,9 +240,12 @@ static void dump_history(health_print_fn print, void *arg) {
     for (unsigned i = 0; i < n; i++) {
         const history_rec_t *r = &recs[i];
         if (r->kind == HISTORY_KIND_RTC)
-            dump(print, arg, "history: rtc set to %lu, cal steps %d, load %u, %s",
+            dump(print, arg, "history: rtc set to %lu, cal steps %d, load %u, %s%s",
                  (unsigned long)r->wall, r->cal_steps, r->rtc_load,
-                 r->confirmed ? "confirmed" : "unconfirmed");
+                 r->confirmed ? "confirmed" : "unconfirmed",
+                 r->uptime_s == HISTORY_RTC_BY_HAND ? ", by hand" : "");
+        else if (r->kind == HISTORY_KIND_NTS)
+            dump(print, arg, "history: nts floor %lu", (unsigned long)r->wall);
         else if (r->kind == HISTORY_KIND_BOOT)
         {
             // "?" for what isn't known, as `uptime history` shows it (a brownout, power-on or

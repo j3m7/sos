@@ -30,12 +30,21 @@ typedef enum { NTS_SYNC_IDLE, NTS_SYNC_RUNNING, NTS_SYNC_OK, NTS_SYNC_FAILED } n
 
 // Get authenticated time from host: a key exchange if there are no keys or cookies for it,
 // then up to NTS_SYNC_SAMPLES queries (another key exchange after an NTS NAK). False if busy.
-bool nts_sync_start(const char *host);
+// `relax_dates`: a new key exchange whatever keys there are, with certificate dates unchecked
+// (tls_opts_t.relax_dates): timesync's one retry after a sync refused on dates with the clock
+// unverified (docs/design/time-trust.md §3.2).
+bool nts_sync_start(const char *host, bool relax_dates);
+
+// nts_sync_result()'s *flags.
+#define NTS_SYNC_DATES_REFUSED  1u  // FAILED: the key exchange was refused on certificate dates alone
+#define NTS_SYNC_DATES_UNCHECKED 2u // OK: the keys came from an exchange with dates unchecked (the
+                                    // clock wasn't set, or relax_dates): not a strict sync
 
 // The outcome of the sync. NTS_SYNC_OK and NTS_SYNC_FAILED are returned once, then IDLE.
 // On OK, *offset_us is server minus local clock and *delay_us the round trip of the sample
-// used; on FAILED, *error says why.
-nts_sync_state_t nts_sync_result(int64_t *offset_us, int64_t *delay_us, const char **error);
+// used; on FAILED, *error says why. *flags (NTS_SYNC_*) is set on both.
+nts_sync_state_t nts_sync_result(int64_t *offset_us, int64_t *delay_us, const char **error,
+                                 unsigned *flags);
 
 // Start an NTS-protected NTP query with the current keys. NULL if started, otherwise why not.
 const char *nts_query_start(void);

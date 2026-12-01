@@ -93,10 +93,20 @@ TEST(clock_not_set) {
     CHECK(tls_admit_clock(TLS_USER, true, false) == NULL);
     CHECK(tls_admit_clock(TLS_USER, false, true) == NULL);
     CHECK(tls_admit_clock(TLS_SYSTEM, false, true) == NULL);
-    CHECK(tls_dates_waived(TLS_SYSTEM, false));
-    CHECK(!tls_dates_waived(TLS_USER, false));
-    CHECK(!tls_dates_waived(TLS_SYSTEM, true));
-    CHECK(!tls_dates_waived(TLS_USER, true));
+    CHECK(tls_dates_waived(TLS_SYSTEM, false, false));
+    CHECK(!tls_dates_waived(TLS_USER, false, false));
+    CHECK(!tls_dates_waived(TLS_SYSTEM, true, false));
+    CHECK(!tls_dates_waived(TLS_USER, true, false));
+}
+
+// #488: dates are relaxed on a set clock only for the system's connection (the NTS-KE retry) that
+// asks for it with tls_opts_t.relax_dates; a user's connection never, even if it asks.
+TEST(relax_dates_system_only) {
+    CHECK(tls_dates_waived(TLS_SYSTEM, true, true));
+    CHECK(!tls_dates_waived(TLS_SYSTEM, true, false));
+    CHECK(!tls_dates_waived(TLS_USER, true, true));
+    CHECK(!tls_dates_waived(TLS_USER, false, true));
+    CHECK(tls_dates_waived(TLS_SYSTEM, false, true));     // unset: waived anyway
 }
 
 // #490 (F153): TLS to an IP address is refused before it starts.
@@ -118,6 +128,7 @@ TEST(ip_literal_hosts) {
 TEST_MAIN(
     RUN(limits_are_consistent);
     RUN(user_requests_leave_a_slot_for_the_system);
+    RUN(relax_dates_system_only);
     RUN(system_connection_doesnt_count_against_users);
     RUN(total_limit);
     RUN(low_heap_is_refused);
