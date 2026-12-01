@@ -308,12 +308,16 @@ static int l_uptime(lua_State *L) {
 static int l_sleep(lua_State *L) {
     lua_Integer ms = luaL_checkinteger(L, 1);
     absolute_time_t until = make_timeout_time_ms((uint32_t)(ms > 0 ? ms : 0));
+    lua_beat.waiting = LUA_WAIT_SLEEP;          // not busy: the load accounting (core/load.h)
     while (!time_reached(until)) {
-        if (lua_job.cancel)
+        if (lua_job.cancel) {
+            lua_beat.waiting = LUA_WAIT_NONE;
             return interrupt(L);
+        }
         lua_beat.beats++;
         sleep_ms(5);
     }
+    lua_beat.waiting = LUA_WAIT_NONE;
     return 0;
 }
 
@@ -1007,8 +1011,10 @@ static int run_timers(lua_State *L) {
             lua_pop(L, 1);
             return LUA_OK;                              // none left: the script ends normally
         }
+        lua_beat.waiting = LUA_WAIT_SLEEP;              // a timer's wait isn't busy (core/load.h)
         for (;;) {                                      // wait for it
             if (lua_job.cancel) {
+                lua_beat.waiting = LUA_WAIT_NONE;
                 lua_pop(L, 1);
                 lua_pushliteral(L, "interrupted");
                 return LUA_ERRRUN;
@@ -1019,6 +1025,7 @@ static int run_timers(lua_State *L) {
             lua_beat.beats++;
             sleep_us(left < 5000 ? (uint64_t)left : 5000);
         }
+        lua_beat.waiting = LUA_WAIT_NONE;
         lua_rawgeti(L, -1, id);
         lua_getfield(L, -1, "every");
         lua_Integer every = lua_tointeger(L, -1);

@@ -280,9 +280,10 @@ void bgcheck_judge_core1(bgcheck_core1_state_t *st, const bgcheck_core1_in_t *in
         set(out, HEALTH_WARN, "%.16s in one C call for %lu s: Ctrl-C waits for it", name,
             (unsigned long)(still / 1000000));
     } else if (in->waiting != BGCHECK_WAIT_NONE) {
-        static const char *const what[] = {"", "core 0", "room for output", "a line"};
+        static const char *const what[] = {"", "core 0", "room for output", "a line",
+                                           "a sleep to end"};
         set(out, HEALTH_PASS, "%.16s waiting for %s, running %lu s", name,
-            what[in->waiting <= BGCHECK_WAIT_LINE ? in->waiting : 0], (unsigned long)in->run_s);
+            what[in->waiting <= BGCHECK_WAIT_SLEEP ? in->waiting : 0], (unsigned long)in->run_s);
     } else if (dt && delta) {
         set(out, HEALTH_PASS, "%.16s running %lu s, %lu hooks/s", name, (unsigned long)in->run_s,
             (unsigned long)((uint64_t)delta * 1000000 / dt));

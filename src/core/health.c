@@ -484,6 +484,13 @@ void health_judge_heap(size_t free_bytes, health_status_t was, health_result_t *
         out->status = HEALTH_PASS;
 }
 
+void health_judge_load(unsigned core0_pct, unsigned core1_pct, uint32_t max_pass_us,
+                       health_result_t *out) {
+    snprintf(out->text, sizeof(out->text), "core 0 %u %%, core 1 %u %%, pass max %lu ms",
+             core0_pct, core1_pct, (unsigned long)(max_pass_us / 1000));
+    out->status = core0_pct > HEALTH_LOAD_WARN_PCT ? HEALTH_WARN : HEALTH_PASS;
+}
+
 void health_judge_temp(int tenths, health_result_t *out) {
     if (tenths == SENSORS_NONE) {
         set_result(out, HEALTH_SKIP, "no reading");
