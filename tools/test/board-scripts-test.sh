@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# Test of the board scripts' guards (#550), without a board: the slot check smoke.py and
+# mail-test.py share (tools/board/boardio.py slot_holder_check(): the holder's name exactly, as
+# tools/board/dev1.sh compares it for flash.sh), against a slot directory of the test's own; and
+# mail-test.py refusing a test-account file others can read, before any network or board access.
+# Exits with the number of failed checks.
+#
+# Usage: tools/test/board-scripts-test.sh
+
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+lock=$root/tools/board/lock.sh
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SOS_BOARD_SLOTS=$tmp/slots
+unset SOS_BOARD_LOCK_NOW
+failed=0
+fail() { echo "FAIL: $*"; failed=$((failed + 1)); }
+
+# check <who>: slot_holder_check()'s answer ("ok", or why not).
+check() {
+    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import boardio
+why = boardio.slot_holder_check(sys.argv[2], "dev-1")
+print(why or "ok")' "$root/tools/board" "$1"
+}
+
+[[ $(check Alice) == *"is free"* ]] || fail "a free slot: $(check Alice)"
+"$lock" take --who "Alice Smith" --expect 5 >/dev/null
+[[ $(check Alice) == *"held by 'Alice Smith', not 'Alice'"* ]] ||
+    fail "Alice passed while Alice Smith holds it: $(check Alice)"
+[[ $(check A) != ok ]] || fail "A passed while Alice Smith holds it"
+[[ $(check "Alice Smith") == ok ]] || fail "the holder refused: $(check "Alice Smith")"
+"$lock" release --who "Alice Smith" >/dev/null
+"$lock" take --who Alice --expect 5 >/dev/null
+[[ $(check Alice) == ok ]] || fail "Alice refused while holding it: $(check Alice)"
+[[ $(check "Alice Smith") != ok ]] || fail "Alice Smith passed while Alice holds it"
+
+# mail-test.py with a test-account file others can read: exit 2, said, nothing else done.
+printf 'MAIL_TEST_HOST=imap.example.com\nMAIL_TEST_USER=u\nMAIL_TEST_APP_PASSWORD=x\n' >"$tmp/env"
+chmod 644 "$tmp/env"
+out=$(MAIL_TEST_ENV=$tmp/env timeout 30 python3 -I "$root/tools/board/mail-test.py" --who Alice 2>&1)
+status=$?
+[[ $status -eq 2 && $out == *"readable by others"* ]] ||
+    fail "a 644 account file: status $status, output: $out"
+chmod 600 "$tmp/env"
+out=$(MAIL_TEST_ENV=$tmp/env SOS_BOARD_SLOTS=$tmp/other timeout 30 \
+      python3 -I "$root/tools/board/mail-test.py" --who Alice 2>&1)
+[[ $out != *"readable by others"* && $out == *"is free"* ]] ||
+    fail "a 600 account file should pass that check and stop at the slot: $out"
+
+if [[ $failed -eq 0 ]]; then
+    echo "board scripts: all passed"
+fi
+exit "$failed"

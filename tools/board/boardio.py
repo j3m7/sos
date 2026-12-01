@@ -16,6 +16,35 @@ PROMPT = "sos> "
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>78]|\x07")
 
 
+def slot_holder_check(who, board="dev-1", lock=None):
+    """Whether `who` holds `board`'s slot: None if so, else why not (a line to print).
+
+    Asks `lock.sh holder`, which prints the holder's name alone, and compares it exactly, as
+    tools/board/dev1.sh does for flash.sh: `--who Alice` doesn't pass while "Alice Smith" holds
+    the slot (#550). `lock`: lock.sh's path (default: beside this file)."""
+    lock = lock or os.path.join(os.path.dirname(os.path.abspath(__file__)), "lock.sh")
+    st = subprocess.run([lock, "holder", "--board", board], capture_output=True, text=True)
+    if st.returncode == 3:
+        return f"{board} is free: take the slot first: tools/board/lock.sh take --who {who!r} " \
+               "--expect <time>"
+    holder = st.stdout.strip()
+    if st.returncode != 0 or holder != who:
+        return f"{board} is held by {holder!r}, not {who!r}: wait for the slot, or pass " \
+               "--who as you hold it"
+    return None
+
+
+def private_file_check(path):
+    """None if `path` is the user's own and not readable by anyone else (mode 600 or narrower);
+    else why not. Checked before the file is opened, as ssh does for a key (#550)."""
+    st = os.stat(path)
+    if st.st_uid != os.getuid():
+        return f"{path} isn't yours (owner uid {st.st_uid})"
+    if st.st_mode & 0o077:
+        return f"{path} is readable by others (mode {st.st_mode & 0o777:o}): chmod 600 {path}"
+    return None
+
+
 def clean(text):
     """Terminal output as plain text: no escape sequences, no carriage returns."""
     return _ANSI.sub("", text).replace("\r", "")

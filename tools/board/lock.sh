@@ -13,6 +13,7 @@
 #   tools/board/lock.sh take --who NAME --expect TIME [--pr N] [--note TEXT] [--board B]
 #                           [--wait] [--force]
 #   tools/board/lock.sh release --who NAME [--board B] [--force]
+#   tools/board/lock.sh extend --who NAME --expect TIME [--note TEXT] [--board B]
 #   tools/board/lock.sh run --who NAME --expect TIME [--pr N] [--note TEXT] [--board B]
 #                          [--wait] -- CMD...
 #
@@ -25,6 +26,9 @@
 # whose process is gone leaves the queue. Taking a slot you already hold keeps its start time
 # and changes its note and expected time.
 # release: 4 when someone else holds the slot, unless --force.
+# extend: the holder needs TIME more, from now: the slot's expected time becomes what it has held
+# so far plus TIME (the queue's estimates follow), and history gets an "extended" line. Refused
+# (4) when NAME isn't the holder, 3 when the slot is free.
 # run: take, run CMD, release (not when the slot was already yours; also on HUP, INT or
 # TERM), and exit with CMD's status.
 # status: the holder (time held, of the time expected; OVERDUE past it), the queue with
@@ -40,21 +44,21 @@
 set -euo pipefail
 
 usage() {
-    sed -n '9,19p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '9,20p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
 [[ $# -ge 1 ]] || usage
 cmd=$1
 shift
-board=dev-1 who='' pr='' note='' expect='' wait=false force=false count=10
+board=dev-1 who='' pr='' note='' expect='' wait=false force=false count=10 note_given=false
 run_cmd=()
 while [[ $# -gt 0 ]]; do
     case $1 in
         --board) board=${2:?}; shift 2 ;;
         --who) who=${2:?}; shift 2 ;;
         --pr) pr=${2:?}; shift 2 ;;
-        --note) note=${2:?}; shift 2 ;;
+        --note) note=${2:?}; note_given=true; shift 2 ;;
         --expect) expect=${2:?}; shift 2 ;;
         -n) count=${2:?}; shift 2 ;;
         --wait) wait=true; shift ;;
@@ -310,6 +314,27 @@ release() {     # release [how]
     echo "$board: released by $who"
 }
 
+extend() {
+    need_expect
+    if [[ ! -s $slot ]]; then
+        echo "$board: free: take it (lock.sh take)" >&2
+        exit 3
+    fi
+    if [[ $(holder) != "$who" ]]; then
+        holder_line >&2
+        echo "lock: not yours: only the holder extends" >&2
+        exit 4
+    fi
+    local held more=$exp_min
+    held=$((($(now) - $(since_s)) / 60))
+    $note_given || note=$(field note)
+    pr=$(field pr)
+    log_release "extended"              # the slot so far, in history
+    exp_min=$((held + more))
+    write_slot
+    holder_line
+}
+
 case $cmd in
     status)
         prune
@@ -326,6 +351,7 @@ case $cmd in
         history_lines "$count" ;;
     take) take ;;
     release) release ;;
+    extend) extend ;;
     run)
         [[ ${#run_cmd[@]} -gt 0 ]] || usage
         need_expect

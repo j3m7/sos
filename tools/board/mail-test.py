@@ -839,6 +839,10 @@ def main():
     if not os.path.exists(env):
         print(f"mail-test: skipped: no test account file ({env})")
         return 0
+    why = boardio.private_file_check(env)       # it holds an app password (#550)
+    if why:
+        print(f"mail-test: {why}", file=sys.stderr)
+        return 2
     cfg = load_env(env)
     missing = [k for k in ("MAIL_TEST_HOST", "MAIL_TEST_USER", "MAIL_TEST_APP_PASSWORD")
                if not cfg.get(k)]
@@ -846,11 +850,9 @@ def main():
         print(f"mail-test: {env} lacks {', '.join(missing)}", file=sys.stderr)
         return 2
 
-    lock = os.path.join(ROOT, "tools", "board", "lock.sh")
-    st = subprocess.run([lock, "status", "--board", a.board], capture_output=True, text=True)
-    if f"held by {a.who}" not in st.stdout:
-        print(f"mail-test: take the slot first: tools/board/lock.sh take --who {a.who!r} "
-              f"--expect 20m\n  {st.stdout.strip()}", file=sys.stderr)
+    why = boardio.slot_holder_check(a.who, a.board)
+    if why:
+        print(f"mail-test: {why}", file=sys.stderr)
         return 2
     console_pw = os.environ.get("SOS_CONSOLE_PASSWORD")
     if not console_pw:
