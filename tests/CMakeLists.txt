@@ -355,6 +355,10 @@ add_test(NAME consoleonly COMMAND test_consoleonly)
 find_program(BASH_EXE bash)
 if (BASH_EXE)
     add_test(NAME flash_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/flash-guard-test.sh)
+    # tools/provision.sh: dev-1's slot and minimum-commit checks, dry runs only (#478).
+    add_test(NAME provision_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/provision-guard-test.sh)
+    # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
+    add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
     # tools/board/lock.sh: who has a test board (docs/development.md, "Board slots").

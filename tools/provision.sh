@@ -20,11 +20,20 @@
 # Use the source tree the board's firmware was built from: firmware older than the record's
 # format ignores it and starts empty.
 #
+# This machine can't see whether a board is console-only: the marker is in the board's OTP, and
+# reading it would mean `picotool otp get`, which reboots a running board. Know the board.
+#
+# dev-1 gets tools/flash.sh's checks (tools/board/dev1.sh): when it is named, or when no board
+# is named and it is attached, the caller must hold its slot (SOS_BOARD_WHO, tools/board/lock.sh)
+# and this tree must contain tools/board/min-image's commit. SOS_FLASH_NO_LOCK=1 skips the
+# slot check, for emergencies.
+#
 #   -n  build the image and say where it would go, but don't write it
 #   -s  the board's serial (16 hex digits, as `version` and `picotool info` show it); default
 #       $SOS_FLASH_SERIAL, the variable `ninja flash` uses. Required when this machine has a
 #       flash key list (see tools/flash.sh), which means it works with more than one board.
-#       Without one, picotool takes the board that is attached
+#       Without one, picotool takes the board that is attached (and if dev-1 is attached,
+#       dev-1's checks apply)
 #   -f  flash size in bytes (default 4194304, the Pico 2 W)
 #   -w  where to put the tool and the image (default: a temporary directory)
 #   provision.conf  default: $SOS_PROVISION_FILE, or provision.conf in the source tree
@@ -61,6 +70,22 @@ else
         echo "  \`picotool info\` show the serial." >&2
         exit 3
     fi
+fi
+
+# dev-1 (tools/board/dev1.sh, as tools/flash.sh): named, or attached with no board named. Its
+# slot must be held under $SOS_BOARD_WHO, and this tree must contain tools/board/min-image's
+# commit: firmware that new reads the record this tree writes, and the floor says dev-1 runs
+# nothing older. Checked with -n too, before anything is built.
+# shellcheck source=/dev/null
+. "$root/tools/board/dev1.sh"
+if dev1_is_target "$serial"; then
+    if ! head=$(git -C "${SOS_FLASH_GIT:-$root}" rev-parse --verify -q 'HEAD^{commit}'); then
+        echo "dev-1: REFUSED. $root is not a git checkout, so whether it contains" >&2
+        echo "  tools/board/min-image's commit can't be checked." >&2
+        exit 3
+    fi
+    dev1_check_commit "$head" "this tree (the record)"
+    dev1_check_slot
 fi
 
 if [[ -z $work ]]; then

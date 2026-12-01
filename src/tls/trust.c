@@ -10,6 +10,7 @@
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
 #include "core/heaptag.h"
+#include "core/log.h"
 #include "time/timesync.h"
 #include "tls/certstore.h"
 #include "tls/tls_roots.h"
@@ -50,16 +51,48 @@ int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len) {
     return r ? r : load_root(ctx, der, len);
 }
 
+const char *tls_root_error(int r) {
+    switch (r) {
+    case ASN_AFTER_DATE_E:
+        return "expired";
+    case ASN_BEFORE_DATE_E:
+        return "not valid yet";
+    case NOT_CA_ERROR:
+        return "not a CA certificate";
+    case MEMORY_E:
+        return "out of memory";
+    default:
+        return "unsupported key type or size?";
+    }
+}
+
 int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len,
                    const char **what) {
+    // A built-in root that fails is skipped, logged once, and the others still load: ISRG Root
+    // X1 expires in 2035 while the root NTS needs runs to 2041, and a clock set years ahead
+    // must not take every root with it (#487).
+    static uint32_t logged;                     // bit i: tls_roots[i]'s failure was logged
+    unsigned loaded = 0;
+    int last = WOLFSSL_FAILURE;
     for (unsigned i = 0; i < tls_root_count; i++) {
         int r = load_root(ctx, tls_roots[i].der, tls_roots[i].len);
-        if (r != WOLFSSL_SUCCESS) {
-            *what = "loading root certificate";
-            return r;
+        uint32_t bit = i < 32 ? 1u << i : 0;
+        if (r == WOLFSSL_SUCCESS) {
+            loaded++;
+            logged &= ~bit;
+            continue;
         }
+        last = r;
+        if (!(logged & bit))
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "tls: built-in root %s not used: %s",
+                    tls_roots[i].name, tls_root_error(r));
+        logged |= bit;
     }
-    certstore_load(ctx);                        // approved extra roots from the SD card, if any
+    loaded += certstore_load(ctx);              // approved extra roots from the SD card, if any
+    if (!loaded) {
+        *what = "loading root certificate";
+        return last;
+    }
     if (extra) {
         int r = tls_load_root(ctx, extra, extra_len);
         if (r != WOLFSSL_SUCCESS) {

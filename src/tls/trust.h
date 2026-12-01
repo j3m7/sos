@@ -28,10 +28,16 @@ bool tls_root_is_ca(const uint8_t *der, size_t len);
 // verify_cb() does for the chain. Returns the wolfSSL result (WOLFSSL_SUCCESS).
 int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len);
 
+// Why tls_load_root() refused a root, for people: "expired", "not valid yet", "not a CA
+// certificate", "out of memory", or "unsupported key type or size?" for anything else.
+const char *tls_root_error(int r);
+
 // Load a new connection's trust anchors into `ctx`: the built-in roots, the approved card file
 // (if any; a missing or changed file only logs), and `extra` (extra_len bytes of DER) if not
-// NULL. Returns WOLFSSL_SUCCESS, or the wolfSSL error of the first anchor that failed, with
-// *what naming it ("loading root certificate", "loading the extra root").
+// NULL. A built-in root that can't be loaded (expired, with the clock set) is skipped and
+// logged once by name. Returns WOLFSSL_SUCCESS; or, with *what naming it, the wolfSSL error of
+// the last built-in root if no root loaded at all ("loading root certificate"), or of the
+// extra root ("loading the extra root").
 int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len,
                    const char **what);
 

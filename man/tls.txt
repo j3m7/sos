@@ -13,7 +13,9 @@ DESCRIPTION
     X1, Let's Encrypt) and, optionally, extra ones from the card in
     /var/conf/tls/roots.pem: a PEM bundle (text between the certificates is
     fine) or DER certificates, up to 64 KB and 32 certificates. The file is
-    used only while it is exactly the file approved on the console.
+    used only while it is exactly the file approved on the console. Once the
+    clock is set, a root that has expired is skipped (and logged once); the
+    others still work.
 
     When a site fails with "no trusted root", 'tls roots add <host>' finds the
     root it chains to and adds it:

@@ -100,8 +100,10 @@ just drop-worktree my-branch         # after the merge: builds, worktree, local 
   end (`PICO_SDK_PATH`, `WOLFSSL_ROOT`, `WOLFSSH_ROOT`, `SDCARD_ROOT`, `LUA_ROOT`), so they win.
   It also initializes `lib/zlib`. `local.cmake` is read before the SDK is imported, so
   `PICO_SDK_PATH` there works without changing the shell profile.
-- `drop-worktree` refuses a branch that isn't merged into `origin/main`; add `--force` to drop it
-  anyway.
+- `drop-worktree` refuses a branch that isn't merged into `origin/main`, and a worktree with
+  modified or untracked files (`git status`; ignored files such as build directories and
+  `local.cmake` don't count, nor does `lib/zlib` as `new-worktree` set it up). Add `--force` to
+  drop it anyway, losing them.
 - `sync-deps` again after a dependency's pinned commit changes (update the original in the main
   checkout's dependency directory first). The originals are never changed.
 - ccache keys include the dependency paths, so the first builds after moving miss once (about
@@ -245,13 +247,18 @@ refuse first.
   signature was not checked.
 - **`ninja flash-check`** runs the check and flashes nothing.
 - **`SOS_FLASH_UNGUARDED=1`** flashes without the check.
-- **What it doesn't cover:** `picotool load` typed by hand, and `tools/provision.sh`, which
-  writes a configuration record and no firmware. It trusts the serial it is given: it doesn't
+- **What it doesn't cover:** `picotool load` typed by hand, and the key check in
+  `tools/provision.sh`, which writes a configuration record and no firmware (it gets dev-1's
+  slot and floor checks below, not the key check). It trusts the serial it is given: it doesn't
   ask the board which keys it holds. An `open` board, no list, or `SOS_FLASH_UNGUARDED=1`
   means no check at all, the signature's included.
 
-**dev-1 only** (`SOS_FLASH_SERIAL=F94525FD61D9A1CC`), two more checks before anything is sent;
-other boards skip them:
+**dev-1 only**, more checks before anything is sent; other boards skip them. dev-1 is the
+target when `SOS_FLASH_SERIAL=F94525FD61D9A1CC`, or when no serial is named and dev-1 is
+attached: its serial is in `/sys/bus/usb/devices/*/serial` (read without touching the board),
+and picotool, given no serial, takes whichever board is there. That holds with
+`SOS_FLASH_UNGUARDED=1` or no key list too. The checks live in
+[`tools/board/dev1.sh`](../tools/board/dev1.sh), which `tools/provision.sh` uses as well:
 
 - **A recent enough image.** The image must be built from a commit that contains the one in
   [`tools/board/min-image`](../tools/board/min-image) (`git merge-base --is-ancestor`; 23c3531,
@@ -265,8 +272,17 @@ other boards skip them:
   under which name: `SOS_BOARD_WHO=<name> ninja flash`. If nobody holds the slot, or someone
   else does, flashing is refused with the holder's name. `SOS_FLASH_NO_LOCK=1` skips this
   check, for emergencies, with a loud message.
+- **No special image.** A burn image (`SOS_BURN_IMAGE`, which can write OTP) or a
+  console-only-forced one (`SOS_FORCE_CONSOLE_ONLY`) is refused, found by the lines `version`
+  prints for them. Both options stay in a reused build directory's cache, so a later everyday
+  build there is still special. `SOS_FLASH_SPECIAL_IMAGE=1` allows them (the
+  [OTP runbook](otp/dev-1/RUNBOOK.md)).
 
-Both refusals exit 3, like the key guard's, and `ninja flash-check` runs them as well.
+`tools/provision.sh` (`ninja provision`) applies the slot check to dev-1 the same way, and in
+place of the image's commit checks the commit of the tree it builds the record from (`HEAD`)
+against `tools/board/min-image`. With `-n` too, before anything is built.
+
+All these refusals exit 3, like the key guard's, and `ninja flash-check` runs them as well.
 
 To get a key's hash for the list without a board:
 `openssl ec -in <key>.pem -pubout -outform DER | tail -c 64 | sha256sum`. A refusal also prints
@@ -320,8 +336,9 @@ recent:
   stopped by a signal).
 - `--board <name>` for a board other than dev-1.
 
-For dev-1, `tools/flash.sh` checks the slot (see below). Nothing else does: a terminal or
-`picotool` typed by hand still reaches the board.
+For dev-1, `tools/flash.sh` and `tools/provision.sh` check the slot (see
+[Flashing, and the flash guard](#flashing-and-the-flash-guard)). Nothing else does: a terminal
+or `picotool` typed by hand still reaches the board.
 
 ## Board smoke run
 
