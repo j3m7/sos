@@ -133,6 +133,8 @@ static bool require_admin(shell_t *sh) {
     return false;
 }
 
+// A change that wasn't saved fails the command (#477): it lives only in RAM, and a script
+// checking the status must see that.
 static void save(shell_t *sh) {
     if (settings_save())
         return;
@@ -141,6 +143,7 @@ static void save(shell_t *sh) {
                       settings_save_refused());
     else
         shell_eprintf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
+    shell_job_failed(sh);
 }
 
 bool shell_require_admin(shell_t *sh) {

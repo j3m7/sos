@@ -54,12 +54,17 @@ typedef struct {
 #define HEALTH_GATE_KEYS    (1u << 0)   // making a key or secret from random numbers
 #define HEALTH_GATE_CRYPTO  (1u << 1)   // encrypting new data (sealing, encrypting a card)
 
+// A gated background check that SKIPs (it couldn't run: no memory) tries again this soon.
+#define HEALTH_RETRY_S      300
+
 typedef struct health_check {
     const char *name;
     health_tier_t tier;
     uint32_t period_s;              // HEALTH_BACKGROUND: how often
     uint32_t first_s;               // HEALTH_BACKGROUND: first run after boot; 0 = period_s
-    uint32_t gates;                 // HEALTH_GATE_* bits refused while this check FAILs
+    uint32_t gates;                 // HEALTH_GATE_* bits refused while this check FAILs;
+                                    // a SKIP (it couldn't run) keeps a FAIL and, in the
+                                    // background tier, retries after HEALTH_RETRY_S
     // One step of the check. *state is NULL on the first call and is the check's to use; a
     // check that needs more than one step returns HEALTH_MORE and is called again on a later
     // pass. With cancel set it must free what *state holds and return HEALTH_DONE. Fills *out

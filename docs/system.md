@@ -83,7 +83,10 @@ guard, both cores' stacks, free heap, the chip's temperature and the supply. `he
 latest result of each (PASS, WARN, FAIL or SKIP, with the reason), in any shell; `health run`
 and `health full` run them now, on the console only. A change of status is logged (`kern`): a
 healthy board logs only `health: boot checks ... in N ms`. A failed check refuses what depends
-on it (making keys, encrypting new data), never what only reads what is stored. Lua scripts read
+on it (making keys, encrypting new data), never what only reads what is stored, until a run of
+it passes: `health run` on the console checks again, and a refused configuration change fails
+its command (it holds only until a reboot). A check that couldn't run for want of memory is
+SKIP, which refuses nothing, and is tried again in 5 minutes. Lua scripts read
 the results with `sos.health()`. See `man health` and the design,
 [`docs/design/health.md`](design/health.md).
 
