@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// See mail_cmd_stubs.h. Every function here stands in for the board's own, with the same
+// declaration (the board's headers are included, so a changed signature fails the build).
+
+#include "mail_cmd_stubs.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "pico/time.h"
+
+#include "core/heap.h"
+#include "core/heaptag.h"
+#include "core/keyprov.h"
+#include "core/log.h"
+#include "core/random.h"
+#include "core/settings.h"
+#include "edit/edit.h"
+#include "ff.h"
+#include "files/bigjob.h"
+#include "files/files.h"
+#include "files/sdcard.h"
+#include "fsck_disk.h"
+#include "mail/account.h"
+#include "mail/mail_cmd.h"
+#include "mail/mailkey.h"
+#include "time/timesync.h"
+#include "tls/tls.h"
+
+stub_world_t W;
+static fsck_disk_t *disk;
+static unsigned reads_this_step;
+static uint64_t clock_us = 1000000;
+
+// --- the clock --------------------------------------------------------------------------------
+
+uint64_t time_us_64(void) {
+    return clock_us;
+}
+
+void stub_clock_add_ms(uint64_t ms) {
+    clock_us += ms * 1000;
+}
+
+bool timesync_clock_set(void) {
+    return true;
+}
+
+// --- the shell --------------------------------------------------------------------------------
+
+static void put(bool err, const char *s, size_t n) {
+    if (W.out_len + n < sizeof(W.out)) {
+        memcpy(W.out + W.out_len, s, n);
+        W.out_len += n;
+        W.out[W.out_len] = '\0';
+    }
+    if (err && W.err_len + n < sizeof(W.err)) {
+        memcpy(W.err + W.err_len, s, n);
+        W.err_len += n;
+        W.err[W.err_len] = '\0';
+    }
+}
+
+static void vput(bool err, const char *fmt, va_list ap) {
+    char buf[4096];
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    if (n > 0)
+        put(err, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+}
+
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    vput(false, fmt, ap);
+    va_end(ap);
+}
+
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    vput(true, fmt, ap);
+    va_end(ap);
+}
+
+void shell_write(shell_t *sh, const char *buf, size_t len) {
+    (void)sh;
+    put(false, buf, len);
+}
+
+void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
+    (void)sh;
+    put(true, buf, len);
+}
+
+int shell_write_space(shell_t *sh) {
+    (void)sh;
+    return 4096;
+}
+
+bool shell_output_piped(const shell_t *sh) {
+    (void)sh;
+    return false;
+}
+
+void shell_job_failed(shell_t *sh) {
+    (void)sh;
+    W.failed++;
+}
+
+void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    sh->job = step;
+    sh->job_arg = arg;
+}
+
+void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
+    put(false, prompt, strlen(prompt));
+    sh->answer = answer;
+    sh->answer_arg = arg;
+    sh->secret = secret;
+    W.asked++;
+    W.secret_asked |= secret;
+}
+
+void stub_answers(unsigned n, const char *const *answers) {
+    W.nanswers = n < 8 ? n : 8;
+    W.answered = 0;
+    for (unsigned i = 0; i < W.nanswers; i++)
+        W.answers[i] = answers[i];
+}
+
+bool stub_said(const char *text) {
+    return strstr(W.out, text) != NULL;
+}
+
+// Between steps the stack is written over, as the board's main loop does with whatever it runs
+// next: a job that left a pointer into its own frame for a later step then reads this (#481).
+static void __attribute__((noinline)) scribble_the_stack(void) {
+    volatile const char *junk[1024];
+    for (size_t i = 0; i < sizeof(junk) / sizeof(junk[0]); i++)
+        junk[i] = STUB_STACK_JUNK;
+    (void)junk[0];
+}
+
+// Step the job; answer a question. True while there's something to do.
+static bool step_once(unsigned *steps, unsigned cancel_at) {
+    shell_t *sh = &W.sh;
+    if (sh->answer) {
+        shell_answer_fn fn = sh->answer;
+        void *arg = sh->answer_arg;
+        sh->answer = NULL;
+        sh->answer_arg = NULL;
+        char line[SHELL_LINE_MAX + 1];
+        const char *a = W.answered < W.nanswers ? W.answers[W.answered++] : NULL;
+        if (a) {
+            snprintf(line, sizeof(line), "%s", a);
+            put(false, "\n", 1);
+            fn(sh, line, arg);
+        } else {
+            fn(sh, NULL, arg);              // Ctrl-C, or no answer left in the script
+        }
+        scribble_the_stack();
+        return true;
+    }
+    if (sh->job) {
+        reads_this_step = 0;
+        bool cancel = cancel_at && *steps >= cancel_at;
+        shell_job_fn job = sh->job;
+        void *arg = sh->job_arg;
+        if (!job(sh, arg, cancel)) {
+            if (sh->job == job && sh->job_arg == arg) {
+                sh->job = NULL;
+                sh->job_arg = NULL;
+            }
+        }
+        (*steps)++;
+        stub_clock_add_ms(10);
+        scribble_the_stack();
+        return true;
+    }
+    return false;
+}
+
+static const shell_io_t console_io = {.name = "console", .admin = true};
+static const shell_io_t ssh_io = {.name = "ssh", .admin = false};
+
+static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *const *argv) {
+    W.sh.io = W.console ? &console_io : &ssh_io;
+    char *args[16];
+    char copy[16][256];
+    int n = argc < 16 ? argc : 16;
+    for (int i = 0; i < n; i++) {
+        snprintf(copy[i], sizeof(copy[i]), "%s", argv[i]);
+        args[i] = copy[i];
+    }
+    const shell_cmd_t *cmd = NULL;
+    for (const shell_cmd_t *c = mail_commands; c->name; c++)
+        if (!strcmp(c->name, "mail"))
+            cmd = c;
+    if (!cmd || !cmd->runv)
+        return false;
+    cmd->runv(&W.sh, n, args);
+    unsigned steps = 0;
+    while (steps < max_steps && step_once(&steps, cancel_at))
+        ;
+    return !W.sh.job && !W.sh.answer;
+}
+
+bool stub_mail(unsigned max_steps, int argc, const char *const *argv) {
+    return run(max_steps, 0, argc, argv);
+}
+
+bool stub_mail_cancel(unsigned steps, int argc, const char *const *argv) {
+    return run(100000, steps ? steps : 1, argc, argv);
+}
+
+// --- the card ---------------------------------------------------------------------------------
+
+void stub_reset(void) {
+    stub_done();
+    memset(&W.sh, 0, sizeof(W.sh));
+    W.out_len = W.err_len = 0;
+    W.out[0] = W.err[0] = '\0';
+    W.nanswers = W.answered = W.asked = W.failed = 0;
+    W.secret_asked = false;
+    W.console = false;
+    W.imap_opens = W.smtp_opens = 0;
+    W.imap_fail_connect = W.smtp_fail_connect = false;
+    W.reads_per_step = 0;
+    W.views = 0;
+    W.viewed[0] = '\0';
+    fake_imap_free(&W.imap);
+    fake_imap_init(&W.imap);
+    fake_smtp_init(&W.smtp);
+    disk = fsck_disk_fat32(1);
+    if (disk)
+        fsck_disk_mount(disk);
+}
+
+void stub_done(void) {
+    if (disk) {
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+        disk = NULL;
+    }
+}
+
+bool sdcard_mount(shell_t *sh) {
+    (void)sh;
+    return disk != NULL;
+}
+
+bool sdcard_mounted(void) {
+    return disk != NULL;
+}
+
+uint32_t sdcard_generation(void) {
+    return disk ? 1 : 0;
+}
+
+files_card_t files_card(void) {
+    return sdcard_generation();
+}
+
+bool files_card_changed(files_card_t card) {
+    return card != sdcard_generation();
+}
+
+const char *files_error(int fr) {
+    static char buf[32];
+    snprintf(buf, sizeof(buf), "FatFs error %d", fr);
+    return fr == FR_NO_FILE || fr == FR_NO_PATH ? "no such file" : buf;
+}
+
+int files_make_dirs(const char *path, bool self) {
+    char p[256];
+    snprintf(p, sizeof(p), "%s", path);
+    size_t n = strlen(p);
+    if (!self) {
+        char *slash = strrchr(p, '/');
+        if (!slash || slash == p)
+            return FR_OK;
+        *slash = '\0';
+        n = strlen(p);
+    }
+    for (size_t i = 1; i <= n; i++) {
+        if (p[i] == '/' || p[i] == '\0') {
+            char c = p[i];
+            p[i] = '\0';
+            FRESULT fr = f_mkdir(p);
+            p[i] = c;
+            if (fr != FR_OK && fr != FR_EXIST)
+                return fr;
+        }
+    }
+    return FR_OK;
+}
+
+void files_cat(shell_t *sh, const char *who, const char *arg) {
+    (void)who;
+    FIL f;
+    if (f_open(&f, arg, FA_READ) != FR_OK)
+        return;
+    char buf[512];
+    UINT got;
+    while (f_read(&f, buf, sizeof(buf), &got) == FR_OK && got)
+        shell_write(sh, buf, got);
+    f_close(&f);
+}
+
+const char *bigjob_try_begin(const char *name, const void *owner) {
+    (void)name;
+    (void)owner;
+    W.bigjobs++;
+    return NULL;
+}
+
+void bigjob_end(const void *owner) {
+    (void)owner;
+    if (W.bigjobs)
+        W.bigjobs--;
+}
+
+// --- the pager and the editor -----------------------------------------------------------------
+
+void edit_view_file(shell_t *sh, const char *path, const char *name) {
+    (void)sh;
+    (void)name;
+    W.views++;
+    snprintf(W.viewed, sizeof(W.viewed), "%s", path);
+}
+
+void edit_command(shell_t *sh, int argc, char **argv) {
+    (void)sh;
+    (void)argc;
+    (void)argv;
+}
+
+// --- the rest of the board --------------------------------------------------------------------
+
+void log_msg(int priority, const char *fmt, ...) {
+    (void)priority;
+    (void)fmt;
+}
+
+size_t heap_free(void) {
+    return 256 * 1024;
+}
+
+bool random_bytes(void *ctx, uint8_t *out, size_t len) {
+    (void)ctx;
+    static uint32_t x = 12345;
+    for (size_t i = 0; i < len; i++) {
+        x = x * 1103515245u + 12345u;
+        out[i] = (uint8_t)(x >> 16);
+    }
+    return true;
+}
+
+void keyprov_wipe(void *p, size_t len) {
+    volatile uint8_t *v = p;
+    while (len--)
+        *v++ = 0;
+}
+
+sos_config_t *settings(void) {
+    static sos_config_t cfg;                // no time zone: UTC
+    return &cfg;
+}
+
+// Account passwords: kept as they are, behind a marker (the sealing itself is tested in
+// test_mailseal; here only that the commands carry it).
+// Longer than SEALER_OVERHEAD, as a real sealed password is.
+#define SEAL_MARK "stub-sealed-password-for-the-tests:"
+
+const char *mailkey_unavailable(void) {
+    return NULL;
+}
+
+const char *mailkey_seal(mail_account_t *a, const char *pw, size_t n) {
+    if (n + sizeof(SEAL_MARK) > sizeof(a->sealed))
+        return "too long";
+    memcpy(a->sealed, SEAL_MARK, sizeof(SEAL_MARK) - 1);
+    memcpy(a->sealed + sizeof(SEAL_MARK) - 1, pw, n);
+    a->sealed_len = sizeof(SEAL_MARK) - 1 + n;
+    return NULL;
+}
+
+const char *mailkey_open(const mail_account_t *a, char *out, size_t cap) {
+    size_t m = sizeof(SEAL_MARK) - 1;
+    if (a->sealed_len < m || memcmp(a->sealed, SEAL_MARK, m) || a->sealed_len - m >= cap)
+        return "can't open the password";
+    memcpy(out, a->sealed + m, a->sealed_len - m);
+    out[a->sealed_len - m] = '\0';
+    return NULL;
+}
+
+// --- TLS: a connection is one to a fake server -----------------------------------------------
+
+// A new SMTP connection: the server's state anew, the test's knobs kept.
+static void smtp_connect(void) {
+    static fake_smtp_t k;
+    k = W.smtp;
+    fake_smtp_init(&W.smtp);
+    W.smtp.auth = k.auth;
+    W.smtp.size = k.size;
+    W.smtp.refuse_literal = k.refuse_literal;
+    W.smtp.refuse_rcpt = k.refuse_rcpt;
+    W.smtp.refuse_mail = k.refuse_mail;
+    W.smtp.data_code = k.data_code;
+    W.smtp.dot_code = k.dot_code;
+    W.smtp.close_after_dot = k.close_after_dot;
+    W.smtp.silent_after_dot = k.silent_after_dot;
+    W.smtp.talk_in_data = k.talk_in_data;
+    W.smtp.chunk = k.chunk;
+    W.smtp.wchunk = k.wchunk;
+    W.smtp.user = k.user;
+    W.smtp.password = k.password;
+}
+
+struct tls_conn {
+    mail_io_t io;
+    bool fail;
+    bool closed_by_server;
+    tls_stats_t stats;
+};
+
+tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t timeout_ms,
+                     tls_use_t use) {
+    (void)host;
+    (void)alpn;
+    (void)timeout_ms;
+    (void)use;
+    tls_conn_t *c = calloc(1, sizeof(*c));
+    if (!c)
+        return NULL;
+    if (port == STUB_IMAP_PORT) {
+        W.imap_opens++;
+        fake_imap_connect(&W.imap);
+        c->io = fake_imap_io(&W.imap);
+        c->fail = W.imap_fail_connect;
+    } else if (port == STUB_SMTP_PORT) {
+        W.smtp_opens++;
+        smtp_connect();
+        c->io = fake_smtp_io(&W.smtp);
+        c->fail = W.smtp_fail_connect;
+    } else {
+        c->fail = true;
+    }
+    return c;
+}
+
+tls_state_t tls_poll(tls_conn_t *c) {
+    if (!c || c->fail)
+        return TLS_FAILED;
+    return c->closed_by_server ? TLS_CLOSED : TLS_READY;
+}
+
+int tls_read(tls_conn_t *c, void *buf, size_t len) {
+    if (!c || c->fail)
+        return -1;
+    if (W.reads_per_step && reads_this_step >= W.reads_per_step)
+        return 0;                           // nothing more has arrived in this step
+    reads_this_step++;
+    int r = c->io.read(c->io.ctx, buf, len);
+    if (r < 0)
+        c->closed_by_server = true;
+    return r;
+}
+
+int tls_write(tls_conn_t *c, const void *buf, size_t len) {
+    if (!c || c->fail)
+        return -1;
+    return c->io.write(c->io.ctx, buf, len);
+}
+
+void tls_close(tls_conn_t *c) {
+    free(c);
+}
+
+const char *tls_error(const tls_conn_t *c) {
+    return c && c->fail ? "connection refused (test)" : "closed";
+}
+
+const tls_stats_t *tls_stats(const tls_conn_t *c) {
+    return c ? &c->stats : NULL;
+}

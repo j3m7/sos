@@ -61,7 +61,7 @@ enum {
     FAKE_CAP_MOVE       = 1u << 0,          // MOVE (RFC 6851)
     FAKE_CAP_UIDPLUS    = 1u << 1,          // UIDPLUS: UID EXPUNGE (RFC 4315)
     FAKE_CAP_NONE       = 1u << 2,          // none of them (caps 0 means all, like Gmail)
-    FAKE_CAP_SPECIALUSE = 1u << 3,          // SPECIAL-USE: LIST shows \Trash (RFC 6154)
+    FAKE_CAP_SPECIALUSE = 1u << 3,          // SPECIAL-USE: LIST shows \Trash, \Sent (RFC 6154)
 };
 
 // Another folder: where MOVE and COPY put messages, listed by LIST.
@@ -70,6 +70,7 @@ enum {
 typedef struct {
     char name[128];                         // as LIST gives it (and MOVE must name it)
     bool trash;                             // \Trash in LIST (with SPECIAL-USE)
+    bool sent;                              // \Sent in LIST (with SPECIAL-USE): test_mail_cmd
     fake_msg_t msgs[FAKE_IMAP_BOX_MSGS];    // what arrived, with the UIDs given here
     unsigned n;
     uint32_t uidnext;

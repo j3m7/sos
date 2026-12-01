@@ -68,6 +68,8 @@ static void drop(uint32_t uid) {
 
 static unsigned most_per_step;                          // downloads finished in one step, at most
 
+static unsigned cut_at_saved;          // 0: no cut (see sync_once)
+
 static mail_sync_result_t sync_once(bool stop_after_first) {
     fake_imap_connect(&srv);
     mail_io_t io = fake_imap_io(&srv);
@@ -94,6 +96,13 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
             most_per_step = mail_sync_stats(y)->downloaded - before;
         if (stop_after_first && mail_sync_stats(y)->downloaded == 1)
             mail_sync_stop(y);
+        // F029 (#516): the link drops right after the step that saved message `cut_at_saved`
+        // (finish_part(), alone in its step), before the session is stepped again.
+        if (cut_at_saved && mail_sync_stats(y)->downloaded == cut_at_saved &&
+            mail_sync_stats(y)->downloaded != before) {
+            srv.in_pos = srv.in_len;                    // what was in flight is lost too
+            srv.closed = true;
+        }
         if (swap_at && !other_card && mail_sync_stats(y)->downloaded >= swap_at &&
             after++ == swap_steps)
             swap_card();
@@ -653,6 +662,27 @@ static bool records_have_files(void) {
     return true;
 }
 
+// F029 (#516): a message's card work is done in a step of its own (finish_part(), §5a), and the
+// link drops right after it, before the session reads again: for each message of a batch. The
+// state then names only files that exist, and the next sync completes the folder.
+TEST(a_cut_right_after_a_saved_message) {
+    for (unsigned k = 1; k <= 4; k++) {
+        fresh_card();
+        for (uint32_t u = 1; u <= 5; u++)
+            add(u, 0, "m");
+        cut_at_saved = k;
+        CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+        cut_at_saved = 0;
+        CHECK(records_have_files());
+        CHECK_EQ(files_in_sub("/cur"), k);
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        CHECK_EQ(files_in_sub("/cur"), 5u);
+        CHECK(records_have_files());
+        for (uint32_t u = 1; u <= 5; u++)
+            CHECK(on_card(u, 0));
+    }
+}
+
 TEST(a_lost_state_and_a_new_uidvalidity) {             // find 2
     fresh_card();
     add(1, 0, "a");
@@ -902,6 +932,7 @@ int main(void) {
     RUN(a_lost_state_and_a_new_uidvalidity);
     RUN(a_lost_state_and_changed_flags);
     RUN(pruned_records_go_before_their_files);
+    RUN(a_cut_right_after_a_saved_message);
     RUN(an_expunge_while_listing_removes_nothing);
     RUN(a_renamed_file_is_adopted_and_a_duplicate_deleted);
     RUN(large_messages_through_the_write_buffer);
