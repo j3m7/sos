@@ -18,6 +18,8 @@
 
 #include "ssh/sftp_fs.h"
 
+#undef WOLFSSH_O_EXCL
+#define WOLFSSH_O_EXCL              SFTP_FS_EXCL    // the port's is 0: lost (#521, F118)
 #undef WOPEN
 #undef WPREAD
 #undef WPWRITE
