@@ -736,9 +736,12 @@ static bool write_record(const config_store_t *store, const slots_t *sp, unsigne
     // firmware or provisioning), in the other slot, must not stay readable. If this fails or
     // power is lost first, the plain record is still the current one at the next boot (see
     // scan) and is sealed again. A plain record from newer firmware is kept (§3.3).
+    // A blank that fails is a failed save: at the next boot the plain record wins, without
+    // what this save added. An owner secret made for this save would then be gone, with every
+    // card encrypted under it (#561, the #372 rule): say so now.
     unsigned other = 1 - target;
     if (sealed && plain_header(&s.info[other]) && s.info[other].kind != CONFIG_SLOT_NEWER)
-        blank_slot(store, other);
+        return blank_slot(store, other);
     return true;
 }
 

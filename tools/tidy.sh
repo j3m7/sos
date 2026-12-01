@@ -47,7 +47,8 @@ root, wanted = sys.argv[1], {os.path.abspath(f) for f in sys.argv[2:]}
 def ours(f):
     rel = os.path.relpath(f, root)
     return (rel.startswith(("src/", "tools/host/")) and rel.endswith(".c")
-            and "pico-sshd" not in rel and rel != "src/ssh/sftp_wolf.c")
+            and "pico-sshd" not in rel and rel != "src/ssh/sftp_wolf.c"
+            and rel != "src/lua/lstrlib_sos.c")     # Lua's own code, copied (#483)
 def files(db):
     return {e["file"] for e in json.load(open(f"{root}/{db}/compile_commands.json")) if ours(e["file"])}
 host = files("build-tests")

@@ -62,7 +62,9 @@ nts_ke_status_t nts_ke_parse(const uint8_t *buf, size_t len, nts_ke_result_t *re
 
         switch (type) {
         case NTS_KE_END:
-            if (blen != 0)
+            if (!critical)                  // RFC 8915 4.1.1: it MUST be set (#513, F147)
+                why = "End of Message without the critical bit";
+            else if (blen != 0)
                 why = "End of Message with a body";
             else if (off != len)
                 why = "data after End of Message";
