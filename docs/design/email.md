@@ -81,7 +81,7 @@ in every server probed; IMAP4rev2 (RFC 9051) isn't needed.
 
 | Command | Used for |
 |---|---|
-| `AUTHENTICATE PLAIN` (with `SASL-IR`) / `LOGIN` | login with an app password |
+| `AUTHENTICATE PLAIN` (with `SASL-IR` when offered) | login with an app password; a server without `AUTH=PLAIN` is refused (see the limits in §6) |
 | `LIST "" "*"` (+ `SPECIAL-USE` when offered) | folders; finding Sent/Drafts/Trash |
 | `SELECT` / `EXAMINE`, `STATUS` | open a folder, count unread |
 | `UID SEARCH` | unread, since a date, from someone |
