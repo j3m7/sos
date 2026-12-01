@@ -7,6 +7,11 @@ from the card in `/var/conf/tls/roots.pem`: a PEM bundle (text between the certi
 CA files, is fine) or DER certificates, up to 64 KB and 32 certificates. The file is used only
 while it's exactly the file approved on the console.
 
+Once the clock is set, a root that has expired (or isn't valid yet) is skipped and logged once,
+and the other roots still work: the built-in ISRG Root X1 expires on 2035-06-04, the SSL.com root
+NTS needs on 2041-02-12. A connection fails for want of roots only if none at all could be
+loaded. `tls roots approve` names why a certificate can't be used (expired, not a CA...).
+
 ### Adding a site's root: `tls roots add`
 
 When a site fails with "no trusted root", run this on the console:
