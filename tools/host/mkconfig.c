@@ -3,8 +3,15 @@
 //
 // sos-mkconfig <provision.conf> <out.bin>: see mkconfig.h and tools/provision.sh.
 
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L     // open, fchmod, fdopen
+#endif
 #include "mkconfig.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -274,6 +281,28 @@ bool mkconfig_image(const sos_config_t *cfg, uint8_t image[MKCONFIG_IMAGE_SIZE])
 
 // --- command -------------------------------------------------------------------------------------
 
+bool mkconfig_write(const char *path, const uint8_t image[MKCONFIG_IMAGE_SIZE]) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0)
+        return false;
+    // An existing file keeps its mode through open(): narrow it before anything is written.
+    if (fchmod(fd, 0600)) {
+        int e = errno;
+        close(fd);
+        errno = e;
+        return false;
+    }
+    FILE *out = fdopen(fd, "wb");
+    if (!out) {
+        int e = errno;
+        close(fd);
+        errno = e;
+        return false;
+    }
+    bool ok = fwrite(image, 1, MKCONFIG_IMAGE_SIZE, out) == MKCONFIG_IMAGE_SIZE;
+    return fclose(out) == 0 && ok;
+}
+
 #ifndef MKCONFIG_NO_MAIN
 int main(int argc, char **argv) {
     if (argc != 3 && argc != 4) {
@@ -309,8 +338,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "building the configuration record failed\n");
         return 1;
     }
-    FILE *out = fopen(argv[2], "wb");
-    if (!out || fwrite(image, 1, sizeof(image), out) != sizeof(image) || fclose(out)) {
+    if (!mkconfig_write(argv[2], image)) {
         perror(argv[2]);
         return 1;
     }

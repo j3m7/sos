@@ -12,16 +12,24 @@
 // The key file holds the 64 hex digits `sd format` printed (`-` reads them from stdin), so the key
 // doesn't end up in the shell history or the process list.
 //
-// `decrypt` writes the plain volume: a partition table and one FAT/exFAT partition, as `sd
+// `decrypt` writes the plain volume to a new file, readable by its owner only: it refuses an
+// <out-image> that exists (so the card or its image can't be overwritten by mistake). It exits
+// non-zero, keeping what it wrote, when reading stops early or the input ends partway through
+// a sector. It writes the plain volume: a partition table and one FAT/exFAT partition, as `sd
 // format` made it. `fdisk -l out-image` shows where the partition starts; Linux mounts it with
 // `sudo mount -o loop,offset=$((<start>*512)) out-image /mnt`. On Linux, cryptsetup can also
 // open the card directly, without a copy: see `sdcrypt info`.
 
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L     // fseeko, open, fdopen
+#endif
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <openssl/evp.h>
 
@@ -66,6 +74,29 @@ int sdcrypt_tool_header(const uint8_t sector[SECTOR], uint32_t *offset) {
         return -1;
     *offset = get_le32(sector + HDR_OFFSET);
     return *offset ? 0 : -1;
+}
+
+sdcrypt_copy_t sdcrypt_tool_copy(FILE *in, FILE *out, const uint8_t key[KEY_LEN],
+                                 uint64_t *sectors, size_t *extra) {
+    static uint8_t buf[64 * SECTOR], plain[64 * SECTOR];
+    *sectors = 0;
+    *extra = 0;
+    for (;;) {
+        // Bytes, not sectors: fread(buf, SECTOR, ...) would drop a last partial sector unseen.
+        // A short count means the end of the file or an error, told apart below.
+        size_t got = fread(buf, 1, sizeof(buf), in);
+        size_t n = got / SECTOR;
+        if (n && (sdcrypt_tool_xts(0, key, *sectors, buf, plain, (unsigned)n) ||
+                  fwrite(plain, SECTOR, n, out) != n))
+            return SDCRYPT_COPY_FAILED;
+        *sectors += n;
+        if (got == sizeof(buf))
+            continue;
+        if (ferror(in))
+            return SDCRYPT_COPY_READ_ERROR;
+        *extra = got % SECTOR;
+        return *extra ? SDCRYPT_COPY_PARTIAL : SDCRYPT_COPY_OK;
+    }
 }
 
 #ifndef SDCRYPT_TOOL_NO_MAIN
@@ -137,7 +168,7 @@ int main(int argc, char **argv) {
     }
     if (argc != 5 || strcmp(argv[1], "decrypt")) {
         fprintf(stderr, "usage: sdcrypt info <card-or-image>\n"
-                        "       sdcrypt decrypt <card-or-image> <key-file|-> <out-image>\n");
+                        "       sdcrypt decrypt <card-or-image> <key-file|-> <new-out-image>\n");
         return 2;
     }
     uint8_t key[KEY_LEN];
@@ -165,9 +196,19 @@ int main(int argc, char **argv) {
         fclose(in);
         return 1;
     }
-    FILE *out = fopen(argv[4], "wb");
+    // A new file only, readable by its owner alone: the plain image holds the card's files.
+    // O_EXCL refuses any existing name, so the input itself (the same path, a hard link to it,
+    // the card's device named twice) can't be truncated before it is read.
+    int fd = open(argv[4], O_WRONLY | O_CREAT | O_EXCL, 0600);
+    FILE *out = fd >= 0 ? fdopen(fd, "wb") : NULL;
     if (!out) {
-        fprintf(stderr, "%s: %s\n", argv[4], strerror(errno));
+        if (errno == EEXIST)
+            fprintf(stderr, "%s: already exists; sdcrypt writes a new file only (remove it, or "
+                            "name another)\n", argv[4]);
+        else
+            fprintf(stderr, "%s: %s\n", argv[4], strerror(errno));
+        if (fd >= 0)
+            close(fd);
         fclose(in);
         return 1;
     }
@@ -175,20 +216,30 @@ int main(int argc, char **argv) {
         fprintf(stderr, "%s: can't seek to the volume\n", argv[2]);
         return 1;
     }
-    static uint8_t buf[64 * SECTOR], plain[64 * SECTOR];
-    uint64_t lsector = 0;
-    size_t n;
-    while ((n = fread(buf, SECTOR, 64, in)) > 0) {
-        if (sdcrypt_tool_xts(0, key, lsector, buf, plain, (unsigned)n) ||
-            fwrite(plain, SECTOR, n, out) != n) {
-            fprintf(stderr, "decrypt/write failed at sector %llu\n", (unsigned long long)lsector);
-            return 1;
-        }
-        lsector += n;
-    }
+    uint64_t lsector;
+    size_t extra;
+    sdcrypt_copy_t rc = sdcrypt_tool_copy(in, out, key, &lsector, &extra);
+    int read_errno = errno;
     fclose(in);
-    if (fclose(out)) {
+    if (fclose(out) && rc == SDCRYPT_COPY_OK) {
         fprintf(stderr, "%s: %s\n", argv[4], strerror(errno));
+        return 1;
+    }
+    switch (rc) {
+    case SDCRYPT_COPY_OK:
+        break;
+    case SDCRYPT_COPY_READ_ERROR:
+        fprintf(stderr, "%s: read error at volume sector %llu (%s); %s holds only the sectors "
+                        "before it\n", argv[2], (unsigned long long)lsector, strerror(read_errno),
+                argv[4]);
+        return 1;
+    case SDCRYPT_COPY_PARTIAL:
+        fprintf(stderr, "%s: ends %zu bytes into volume sector %llu, not on a sector boundary "
+                        "(a cut-off image?); %s holds the %llu whole sectors\n", argv[2], extra,
+                (unsigned long long)lsector, argv[4], (unsigned long long)lsector);
+        return 1;
+    case SDCRYPT_COPY_FAILED:
+        fprintf(stderr, "decrypt/write failed at sector %llu\n", (unsigned long long)lsector);
         return 1;
     }
     fprintf(stderr, "wrote %llu sectors (%llu MB); `fdisk -l` shows where its partition starts\n",

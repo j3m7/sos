@@ -5,10 +5,14 @@
 // built for the host, cross-checked against tools/host/sdcrypt.c (OpenSSL's libcrypto).
 
 #define _GNU_SOURCE            // memmem
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 #include "files/sdcrypt.h"
 #include "sdcrypt_tool.h"       // tools/host/sdcrypt.c, built with SDCRYPT_TOOL_NO_MAIN
@@ -264,7 +268,126 @@ TEST(tool_decrypts_image) {
     remove("sdcrypt-test.key");
     remove("sdcrypt-test.out");
 }
+
+// file_size <path>: its size in bytes, or -1.
+static long long file_size(const char *path) {
+    struct stat st;
+    return stat(path, &st) ? -1 : (long long)st.st_size;
+}
+
+// #480: the output is a new file, 0600 whatever the umask; the input can't be overwritten; an
+// input cut partway through a sector is an error.
+TEST(tool_output_rules) {
+    setup();
+    static sdcrypt_t c;
+    static uint8_t sector[512], plain[512];
+    const unsigned volume = 8;
+    FILE *f = fopen("sdcrypt-rules.img", "wb");
+    CHECK(f != NULL);
+    if (!f)
+        return;
+    sdcrypt_header_build(sector, devkey, card_id, nonce, data_key);
+    for (unsigned s = 0; s < SDCRYPT_OFFSET; s++) {
+        static const uint8_t zero[512];
+        fwrite(s == 0 || s == SDCRYPT_BACKUP ? sector : zero, 1, 512, f);
+    }
+    CHECK(sdcrypt_start(&c, data_key));
+    for (unsigned s = 0; s < volume; s++) {
+        fill(plain, 512, (uint8_t)s);
+        sdcrypt_encrypt(&c, sector, plain, s, 1);
+        fwrite(sector, 1, 512, f);
+    }
+    sdcrypt_stop(&c);
+    fclose(f);
+    f = fopen("sdcrypt-rules.key", "w");
+    for (int i = 0; i < 32; i++)
+        fprintf(f, "%02x", data_key[i]);
+    fprintf(f, "\n");
+    fclose(f);
+    long long size = file_size("sdcrypt-rules.img");
+    CHECK_EQ(size, (long long)(SDCRYPT_OFFSET + volume) * 512);
+
+#define TOOL SDCRYPT_TOOL_PATH " decrypt sdcrypt-rules.img sdcrypt-rules.key "
+    // The input named as the output, directly or through a hard link: refused, input intact.
+    CHECK(system(TOOL "sdcrypt-rules.img >/dev/null 2>&1") != 0);
+    CHECK_EQ(file_size("sdcrypt-rules.img"), size);
+    remove("sdcrypt-rules.link");
+    CHECK_EQ(link("sdcrypt-rules.img", "sdcrypt-rules.link"), 0);
+    CHECK(system(TOOL "sdcrypt-rules.link >/dev/null 2>&1") != 0);
+    CHECK_EQ(file_size("sdcrypt-rules.img"), size);
+    remove("sdcrypt-rules.link");
+    // A good run, with a permissive umask: the output is 0600 all the same.
+    remove("sdcrypt-rules.out");
+    mode_t old = umask(0);
+    CHECK_EQ(system(TOOL "sdcrypt-rules.out >/dev/null 2>&1"), 0);
+    umask(old);
+    struct stat st;
+    CHECK_EQ(stat("sdcrypt-rules.out", &st), 0);
+    CHECK_EQ(st.st_mode & 0777, 0600u);
+    CHECK_EQ(file_size("sdcrypt-rules.out"), (long long)volume * 512);
+    // An existing output, the one just written: refused, left as it is.
+    CHECK(system(TOOL "sdcrypt-rules.out >/dev/null 2>&1") != 0);
+    CHECK_EQ(file_size("sdcrypt-rules.out"), (long long)volume * 512);
+    // An image cut 100 bytes into its last sector: an error, the whole sectors written.
+    CHECK_EQ(truncate("sdcrypt-rules.img", size - 412), 0);
+    remove("sdcrypt-rules.out");
+    CHECK(system(TOOL "sdcrypt-rules.out >/dev/null 2>&1") != 0);
+    CHECK_EQ(file_size("sdcrypt-rules.out"), (long long)(volume - 1) * 512);
+#undef TOOL
+    remove("sdcrypt-rules.img");
+    remove("sdcrypt-rules.key");
+    remove("sdcrypt-rules.out");
+}
 #endif
+
+// A stream that gives `left` bytes of zeros, then a read error (glibc's fopencookie).
+static ssize_t failing_read(void *cookie, char *buf, size_t size) {
+    size_t *left = cookie;
+    if (*left == 0) {
+        errno = EIO;
+        return -1;
+    }
+    size_t n = size < *left ? size : *left;
+    memset(buf, 0, n);
+    *left -= n;
+    return (ssize_t)n;
+}
+
+// #480: a read error partway through is reported, with the whole sectors before it written; the
+// end of the input is not.
+TEST(tool_copy_read_error) {
+    uint8_t key[32];
+    fill(key, sizeof(key), 7);
+    size_t left = 70 * 512;                 // more than the copy's 64-sector buffer
+    FILE *in = fopencookie(&left, "rb", (cookie_io_functions_t){ .read = failing_read });
+    FILE *out = tmpfile();
+    CHECK(in != NULL && out != NULL);
+    if (!in || !out)
+        return;
+    uint64_t sectors = 99;
+    size_t extra = 99;
+    CHECK_EQ(sdcrypt_tool_copy(in, out, key, &sectors, &extra), SDCRYPT_COPY_READ_ERROR);
+    CHECK_EQ(sectors, 70u);
+    fclose(in);
+    fclose(out);
+    // The same without the error: all of it, and OK.
+    char zeros[3 * 512] = {0};
+    in = fmemopen(zeros, sizeof(zeros), "rb");
+    out = tmpfile();
+    CHECK_EQ(sdcrypt_tool_copy(in, out, key, &sectors, &extra), SDCRYPT_COPY_OK);
+    CHECK_EQ(sectors, 3u);
+    CHECK_EQ(extra, 0u);
+    fclose(in);
+    fclose(out);
+    // Cut 10 bytes into a sector.
+    in = fmemopen(zeros, 2 * 512 + 10, "rb");
+    out = tmpfile();
+    CHECK_EQ(sdcrypt_tool_copy(in, out, key, &sectors, &extra), SDCRYPT_COPY_PARTIAL);
+    CHECK_EQ(sectors, 2u);
+    CHECK_EQ(extra, 10u);
+    fclose(in);
+    fclose(out);
+}
 
 TEST(wipe) {
     uint8_t k[32];
@@ -348,6 +471,8 @@ TEST_MAIN(
     RUN(unaligned_buffers);
 #ifdef SDCRYPT_TOOL_PATH
     RUN(tool_decrypts_image);
+    RUN(tool_output_rules);
 #endif
+    RUN(tool_copy_read_error);
     RUN(wipe);
 )

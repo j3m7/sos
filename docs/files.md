@@ -375,7 +375,10 @@ kind is in.
   only then: no command shows it later. Store it offline: it's the only way to read the card
   if the board is lost or its configuration erased. With it, a Linux PC reads the card
   (`tools/host/sdcrypt.c` decrypts an image of it with the key in a file, and `sdcrypt info`
-  prints the `cryptsetup` line to open the card directly). A card whose key wasn't saved can't
+  prints the `cryptsetup` line to open the card directly). `sdcrypt decrypt` writes a new file
+  only, readable by you alone (it refuses an existing one, so it can't overwrite the card or its
+  image), and fails, naming the sector, when reading stops early or the image ends partway
+  through a sector. A card whose key wasn't saved can't
   have it shown again; formatting it anew shows a new key (and erases the card).
 - **Cards from older firmware** were encrypted under a device key kept in flash, which this
   firmware no longer uses. They are refused with a message: format them again, or read them
