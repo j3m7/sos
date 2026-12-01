@@ -289,7 +289,8 @@ Keep one SSH session open beside the console.
    #556), and `ls` shows no `big.txt.part`. `rm big.txt`.
 8a. `echo x > c.part`, then `cp a.txt c`.
    You should see: `cp: c.part exists (move or remove it)`: a `.part` already there is someone's
-   file, never written over (`fetch`, `gzip` and `tar` refuse the same way). `rm c.part`.
+   file, never written over (`fetch` and `gzip` say the same; `tar xf` skips the entry with `its
+   .part exists (move or remove it)`). `rm c.part`.
 9. A file with escape sequences: `cd /review`, then
    `lua -e "sos.write('/review/esc.txt', '\27]0;pwned\7 \27[31mred\27[0m \226\128\174 x\n')"`,
    then `cat esc.txt`.
@@ -598,8 +599,8 @@ redirects) and the minimum key sizes are recorded in
 7c. `fetch https://nosuch.invalid/ - | sha256sum`
    You should see: fetch's error, then `sha256sum: -: input failed`; no hash.
 7d. `fetch http://httpbin.org/status/204 /review/none.html`
-   You should see: `http: not encrypted; check its hash`, the status `HTTP/1.1 204 No Content`,
-   then `fetch: nothing saved`: only a `200` or `203` is a download (#514). `ls /review` shows
+   You should see: `http: not encrypted; check its hash`, the status line `fetch: HTTP/1.1 204
+   No Content`, then `fetch: nothing saved`: only a `200` or `203` is a download (#514). `ls /review` shows
    neither `none.html` nor a `.part`.
 7e. `echo x > /review/x.part`, then `fetch https://letsencrypt.org/ /review/x`.
    You should see: `fetch: /review/x.part: exists (move or remove it)`, and `cat /review/x.part`
@@ -669,10 +670,13 @@ and `<me>` its From address, both from `mail accounts`. Step 27 sends one messag
 account to itself; steps 30-31 delete it again. Only delete the message you sent.
 
 21. `mail sync <name>`
-   You should see: `mail: logging in to <server>:993 as <user>...`, then one `mail: sync <name>
-   <folder>: <n> new, <n> removed, <n> KB; per message <n> ms ...` line for INBOX and for the
-   folder the server marks as sent mail. A first sync of a full folder takes minutes (500
-   messages at most); Ctrl-C stops it and the next sync goes on from there.
+   You should see: `mail: logging in to <server>:993 as <user>...`, then one line per folder,
+   INBOX and the folder the server marks as sent mail: `<folder>: <n> new, <n> removed; <n>
+   kept of <m> on the server`, with notes when they apply (`(<n> as header only: over 1 MB)`,
+   `, <n> flag change(s) sent`, `, <n> moved to Trash`). The timing per message is a log line
+   (`dmesg`), not printed. A first sync of a full folder takes minutes (500 messages per folder
+   by default, up to 2000 as `mail add` was told); Ctrl-C stops it and the next sync goes on
+   from there.
 22. `mail list <name>`, then `mail list <name> | head 3`
    You should see: the messages on the card, newest first, numbered from 1: `N` for new, `F`
    flagged, `A` answered, the date in the board's zone, the sender, the subject (encoded words
@@ -691,8 +695,8 @@ account to itself; steps 30-31 delete it again. Only delete the message you sent
    #529). The same again numbers the new file (`-2`) rather than replacing it; `-f` replaces.
 26. `mail flag <name> 1 flagged`, `mail list <name> | head 1`, `mail flag <name> 1 unflagged`,
    then `mail sync <name>`
-   You should see: `F` on the line after the first flag, gone after the second; the sync line
-   says how many changes it sent (the read mark of step 23 and these two).
+   You should see: `F` on the line after the first flag, gone after the second; the INBOX line
+   of the sync ends with `, <n> flag change(s) sent` (the read mark of step 23 and these two).
 27. `mail compose <name>`
    You should see: the editor on a new draft (`/var/mail/_drafts/<name>/draft-1`) with `To:`,
    `Cc:`, `Bcc:`, `Subject:` lines and an empty line. Fill `To: <me>` and `Subject: review
@@ -716,8 +720,8 @@ account to itself; steps 30-31 delete it again. Only delete the message you sent
    `mail list <name> "<sent folder>"` (as `mail folders` names it; `"[Gmail]/Sent Mail"` on
    Gmail, quoted for the space), `mail delete <name> <its number> "<sent folder>"`, `mail sync
    <name>`.
-   You should see: each message gone from its list at once, and each sync's line counting the
-   change sent: on the server they go to Trash.
+   You should see: each message gone from its list at once, and the folder's line of each sync
+   ending with `, 1 moved to Trash`: on the server they go to the Trash folder.
 32. `mail accounts`
    You should see: the account's line ends with who keeps the copy of sent mail: the server for
    a Gmail account, the board (append) for others. `mail sent <name> server|append` changes it,
