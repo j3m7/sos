@@ -40,7 +40,10 @@ DESCRIPTION
                     boot, those of SSH and TLS: Ed25519 signing and verifying
                     (and that a changed message is refused), X25519, RSA-2048
                     and RSA-4096 certificate signatures (and that a changed
-                    signature is refused). FAIL refuses as crypto does
+                    signature is refused). FAIL refuses as crypto does.
+                    SKIP when there is no memory to run them (a busy heap):
+                    that refuses nothing and keeps an earlier FAIL, and the
+                    check tries again in 5 minutes
     and these read what SOS already keeps:
         glitch      every minute: WARN if the glitch detector's loop guard
                     left it off at this boot (see 'glitch')
@@ -136,7 +139,8 @@ DESCRIPTION
     what depends on the check: making keys (the root secret, the owner secret,
     the SSH host key, an encrypted card, a console password's salt) or
     encrypting new data (saving the configuration). The refusal names the
-    check, and the latest result counts: a check that passes again lifts it.
+    check, and the latest run counts: a check that passes again lifts it
+    ('health run'). A refused configuration change fails its command.
     Reading what is already stored is never refused. Only trng, crypto,
     crypto-ssh, ram and image refuse anything: a FAIL of the others says what
     the board is doing, and the feature's own command fixes it. The slow
