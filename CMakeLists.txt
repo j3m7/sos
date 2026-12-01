@@ -317,6 +317,8 @@ set(SOS_SOURCES
     src/core/selftest.c
     src/core/logfile.c
     src/core/logfile_board.c
+    src/core/logfile_fat.c
+    src/core/logger.c
     src/core/bootkey.c
     src/core/otpread.c
     src/core/consoleonly.c

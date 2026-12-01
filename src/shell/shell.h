@@ -190,7 +190,6 @@ struct shell {
         char q[SHELL_SEARCH_MAX];
         char last[SHELL_SEARCH_MAX];
     } search;
-    log_quota_t logger_quota;   // `logger`'s rate limit for this shell
     bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
     // `<command> | grep x | more`: the filters the command's output goes through, and the sink
     // (the terminal, or the capture for the pager), see pipe.h.
