@@ -1520,6 +1520,7 @@ static struct {
     bool wifi_changed;
 } setup_state;
 
+#if SOS_HAVE_NET || SOS_HAVE_SSH
 // Setup ends without saving (Ctrl-C at one of its questions): what it collected so far, the Wi-Fi
 // password among it, doesn't stay in RAM (#537).
 static void setup_cancelled(shell_t *sh) {
@@ -1528,6 +1529,7 @@ static void setup_cancelled(shell_t *sh) {
         v[i] = 0;
     shell_printf(sh, "setup cancelled; nothing changed\n");
 }
+#endif
 
 static void setup_finish(shell_t *sh) {
     sos_config_t *c = settings();
