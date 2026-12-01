@@ -1,6 +1,7 @@
 # Trusting the clock: design note (#488)
 
-Status (2026-12-01): proposal, not built. Decisions for the user are in §7.
+Status (2026-12-01): final; not built yet. The user decided §7 on 2026-12-01: all four as
+recommended, the 7-day window for §3.4, and a console `time set` as the last resort (§3.6).
 
 ## 1. The problem
 
@@ -12,6 +13,7 @@ places (`src/time/timesync.c`):
 | RTC | read at boot (`:391`), accepted if `plausible()`: from the build date to 2099 | no |
 | NTS | the first sync with no time, `time sync`, or a periodic sync | yes |
 | SNTP | `time sync sntp` on the console | no |
+| console | `time set` (§3.6, new) | no |
 
 Once there is any value, `timesync_clock_set()` is true. TLS then checks certificate dates
 for every connection, including NTS-KE itself (`tls.c:561`, `tls_dates_waived()`). It also
@@ -135,6 +137,28 @@ like the unset-clock case until it succeeds once.
   NTS sync may then correct it through §3.2.
 - **A sync's correction size isn't limited.** The large-correction warning stays as it is.
 
+### 3.6 `time set`: the console's last resort
+
+The user's requirement: a way to set the date by hand on the console, whatever else fails.
+
+```
+time set 2026-12-01 14:30:00      (UTC; seconds optional)
+time set 1764599400               (Unix seconds)
+```
+
+- **Console only**, like `time sync sntp`. It needs a value `plausible()` accepts: from the
+  build date to 2099.
+- **It writes the clock and the RTC.** It is no drift measurement: the RTC's drift baseline ends
+  there, and the next sync starts a new one.
+- **It gives an unverified clock**, like SNTP (`time` shows `from console, not verified since
+  boot`). TLS_USER connections then check dates against it strictly. The next NTS sync may
+  correct it, through §3.2 if the certificate dates disagree with it.
+- **The floor never refuses it**, since it's the owner at the console. It does warn when the
+  value is before the floor: `earlier than the last time NTS verified (2026-11-30); a sync
+  will move the clock forward again`.
+- **A manual set never moves the floor.**
+- It is logged at notice (`time: set by hand to ... (was ...)`), like a sync's step.
+
 ## 4. Changes
 
 | Where | What |
@@ -143,8 +167,9 @@ like the unset-clock case until it succeeds once.
 | `nts.c` / `nts_ke.c` | pass "dates relaxed" into `tls_open` for the retry; report "failed on dates" distinctly from other failures |
 | `tls.c`, `tls_admit.c`, `trust.c` | `tls_dates_waived()` and the root load flags take a per-connection "relax dates" option instead of reading `timesync_clock_set()`; only `TLS_SYSTEM` may set it |
 | `core/history.c/.h` | a record kind for the NTS floor (wall time; carried back on erase) |
+| `time_cmd.c`, `timesync.c` | `time set <YYYY-MM-DD HH:MM[:SS] | unix s>` (console only): parse, `plausible()`, write clock and RTC, `SRC_CONSOLE` (unverified), end the drift baseline, warn below the floor, log; `time rtc-set <unix>` (`SOS_TEST_COMMANDS`: the RTC only, for the board run) |
 | `docs/time.md`, `man time` | the trust levels, the boot check, the relaxed retry and its log lines |
-| tests | `test_timesync`-style host tests of the decision logic: the boot-sync window, the retry only on date failures with an unverified clock, the floor's accept/refuse table above. `tls_admit` host test: relaxation only for `TLS_SYSTEM` with the option set. A host TLS test of the relaxed handshake isn't practical today (no host TLS server); the board run covers it |
+| tests | `test_timesync`-style host tests of the decision logic: the boot-sync window, the retry only on date failures with an unverified clock, the floor's accept/refuse table above, and `time set`'s parsing (both forms, out-of-range and malformed values) and its floor warning. `tls_admit` host test: relaxation only for `TLS_SYSTEM` with the option set. A host TLS test of the relaxed handshake isn't practical today (no host TLS server); the board run covers it |
 
 No configuration change. A new history record kind is not readable by older firmware's history
 scan; per the no-backward-compatibility rule for now, that's accepted, and noted in the PR.
@@ -160,7 +185,13 @@ writes the RTC and nothing else.
 2. The same with 2024-06-01.
 3. Before the fix, the same image without the change shows step 1 never syncing. That settles the
    symptom the audit didn't observe.
-4. smoke.py. The RTC ends right: the sync writes it.
+4. `time set` to a value a day before the floor: the warning, `from console, not verified`.
+   Then `time sync`: a strict sync (the date check passes with a clock a day off) moves it
+   back to the right time, `from nts, authenticated`.
+5. smoke.py. The RTC ends right: the last sync writes it.
+
+Each step changes the RTC only through the test hook or `time set` on the console. The plan goes
+to the Reviewer before the run.
 
 ## 6. Alternatives considered
 
@@ -172,13 +203,16 @@ writes the RTC and nothing else.
 - **Floor from the RTC records already in the history.** Wrong: SNTP writes them too.
 - **Trust the RTC less at boot** (treat it as unset). That would block every user TLS
   connection until a sync, on every boot, for a fault that is rare.
-- **A `time set` console command.** It is still a person typing a time, and does nothing for an
-  unattended board. Possibly useful later; not a fix for this.
+- **`time set` instead of the rest.** It does nothing for an unattended board, so it is the last
+  resort (§3.6), not the fix.
 
-## 7. Decisions for the user
+## 7. Decisions (the user, 2026-12-01)
 
-1. Strict-then-relaxed (§3.2) rather than relaxed-while-unverified? Recommended.
-2. The floor (§3.3), with one day of slack? Recommended.
-3. The boot check (§3.4), with a 7-day window when periodic sync is off? Or always sync at boot
-   when periodic sync is off?
-4. The test hook `time rtc-set` in `SOS_TEST_COMMANDS` builds only? Recommended.
+1. Strict first, relaxed once on a date-only failure (§3.2): yes. The relaxed retry happens at
+   most once per sync attempt and is logged every time.
+2. The floor with one day of slack (§3.3): yes.
+3. The boot check only outside the window, `ntp_sync_hours` or 7 days when periodic sync is off
+   (§3.4): yes; not a sync at every boot.
+4. The test hook `time rtc-set` in `SOS_TEST_COMMANDS` builds only: yes.
+5. Added by the user: a console `time set` as the last resort (§3.6). It was "possibly useful
+   later" in §6.
