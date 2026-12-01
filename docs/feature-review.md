@@ -116,13 +116,14 @@ All in **[console]**; each also works over SSH, except `pin` (rows 11-14: consol
 | # | Type | You should see |
 |---|---|---|
 | 1 | `version` | commit, board serial `F94525FD61D9A1CC`, chip revision A2, and how it is secured: secure boot, debug port, root secret, console-only setup (the key hash is `bootkey`'s, section 19) |
-| 2 | `uptime` | time since boot and the last reset's cause |
+| 2 | `uptime` | time since boot and the last reset's cause, then `load: core 0 N % N % N %, core 1 N % N % N % (1, 5, 15 min)` (#655) |
+| 2a | `load` | three lines (#655): `core 0:` and `core 1:` with each core's busy share over the last 1, 5 and 15 minutes (`(lua idle)` or `(lua running)` after core 1; an idle dev-1 shows core 0 under about 10 % and core 1 near 0), then `pass:` with the main loop's average and longest pass of the last complete minute and of the current one (`no complete minute yet` in the first minute after boot) |
 | 3 | `uptime history` | the recent resets, each with its cause and how long the board had been up, and RTC events such as `rtc set (no cal, 12.5 pF)` |
 | 4 | `temp` | chip temperature, lowest and highest since boot, then either `Calibrated ...` or `Uncalibrated:` |
 | 5 | `power` | supply voltage, and USB power present |
 | 6 | `mem` | heap and stack use, by feature; core 0 stack high-water mark |
 | 7 | `net` | Wi-Fi link state, address, the resolvers (`dns:`, with their source) and DNS lookups (hits, misses, refused), ARP counters |
-| 8 | `health` | one line per check (resets, clocks, flash, trng, crypto, crypto-ssh, glitch, stack, heap, chip-temp, supply, rtc-drift ...), each PASS, WARN, FAIL or SKIP with a reason, and the boot checks' time |
+| 8 | `health` | one line per check (resets, clocks, flash, trng, crypto, crypto-ssh, glitch, stack, heap, chip-temp, supply, rtc-drift, load ...), each PASS, WARN, FAIL or SKIP with a reason, and the boot checks' time |
 | 9 | `health run heap` | that check run now, with its result |
 | 10 | `health full` | every check run now; a healthy board shows no FAIL |
 | 11 | `pin` | every pin GP0-GP29 with function, direction, pull, level and owner: GP16-19 `SD card (SPI ...)`, GP4-5 `RTC (I2C ...)`, GP23-25 and GP29 `board (Wi-Fi ...)`, GP0-1 `console (UART ...)` |
@@ -780,6 +781,12 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: stopped from another shell; nothing running, and its end in the log.
 15. `lua -e 'while true do end'`, then Ctrl-C.
    You should see: the script stops; the console stayed responsive meanwhile.
+15a. `echo 'while true do end' > /review/busy.lua`, `lua -b /review/busy.lua`, wait a minute,
+   then `load` and `health run load`; then `lua stop` and, after another minute, `load`.
+   You should see: `core 1:` climbing to about 60 % in the first column after a minute (the
+   1-minute average answers a step in about 60 s; dev-1 showed 66 % at 65 s) with `(lua running)`,
+   core 0 unchanged; `load  PASS  core 0 N %, core 1 N %, pass max N ms` (a WARN only over 80 %
+   on core 0); after the stop, core 1 falling back toward 0 (#655).
 16. `echo 'local n = 0 for l in sos.stdin.lines() do n = n + 1 end print(n)' > /review/n.lua`,
    then `dmesg | lua /review/n.lua` and `dmesg | wc`
    You should see: the script prints the same number of lines as `wc` counts (give or take a
