@@ -810,7 +810,9 @@ no stored protection to read.
 
 **Roots.** If `settings()->certs_hash` is set, `/certs/roots.pem` is hashed (SHA-256, 2 KB a
 step, so a 64 KB file is 32 steps, each releasing the main loop) and compared, as
-`certstore.c` does before using it.
+`certstore.c` does before using it. Nothing stays open between steps (#562): each step opens
+the file, seeks to its place, reads 2 KB and closes it, so `tls roots add` can replace the
+file while a run is part way (FatFs refuses to rename an open file).
 
 **Not checked: the man bundle.** `man install` puts the pages of whatever commit is running on the
 card, and a card may legitimately hold another commit's; there is no approved reference to
@@ -918,8 +920,10 @@ build, where a dev key in a valid slot is named in the PASS.
   board's, or a configuration erased since its format); a card locked for lack of a key (a board
   not set up yet) or of memory is SKIP `no card mounted`, since mounting looks at it again. A
   card unmounted, remounted or taken by `sd check` between hashing steps ends the check with SKIP
-  `the card changed during the check; next run`; no memory for the 2.8 KB of hashing state
-  (`HEAP_FILES`) is SKIP `no memory to read roots.pem; next run`.
+  `the card changed during the check; next run`; a `roots.pem` whose size or timestamp changed
+  between steps (replaced by `tls roots add`) ends it with SKIP `roots.pem changed during the
+  check; next run`; no memory for the 2.3 KB of hashing state (`HEAP_FILES`) is SKIP `no memory
+  to read roots.pem; next run`.
 - `hostkey.c` records the page digest at the end of every successful `hostkey_get()` (after any
   store: a new key, or one taken over), and clears it in `hostkey_owner_gone()` (`config reset`,
   which doesn't reboot: the check is then SKIP until setup makes the next key) and
@@ -939,8 +943,8 @@ bytes, the image's block loop), `rootsecret`, `failcount` and `hostkey` under 0.
 **Cost** (debug build, `arm-none-eabi-size`, against main 61ea7d6): text +8.8 KB
 (1229096 to 1238152 bytes), bss +536 bytes (the OTP rows gathered, 400 bytes, kept off the
 stack; the config check's two slot records; the host key digest). While `card` hashes
-`roots.pem`, about 2.8 KB of heap (`HEAP_FILES`: the open file, a SHA-256 context and a 2 KB
-buffer).
+`roots.pem`, about 2.3 KB of heap (`HEAP_FILES`: a SHA-256 context and a 2 KB buffer; the file
+is opened and closed within each step since #562).
 
 **Board run:** as §9.3 lists, with the texts above.
 
@@ -1419,7 +1423,7 @@ JSON, hashing a few hundred KB) is well under a second.
 | PASS | a script runs and `beats` moved since the last run | `loop.lua running 42 s, 9800 hooks/s` |
 | PASS | core 1 is waiting for core 0, the output or a line | `loop.lua waiting for core 0 (http) for 12 s` |
 | WARN | no beat for 30 s, not waiting, no stop asked | `loop.lua in one C call for 31 s: Ctrl-C waits for it` |
-| FAIL | a stop was asked 10 s ago or more, and no beat since and still running | `core 1 ignored stop for 40 s: no new script until it returns` (seen on dev-1: the stuck call returning frees core 1 again, and the check says so; a call that never returns needs a reboot) |
+| FAIL | a stop was asked 10 s ago or more, and no beat since and still running | `core 1 ignored stop for 40 s: no new script until it returns` (seen on dev-1: the stuck call returning frees core 1 again, and the check says so; a call that never returns needs a reboot; the pattern matcher, the one such call known, checks for a stop itself since #483 and beats while it runs, and resetting core 1 for any other is designed in docs/design/lua-stop.md, parked) |
 | PASS | the script ended after this check had WARNed or FAILed (logged as the change back) | `core 1 free again: script ended after 52 s` |
 | SKIP | no script running (the usual case) | `no script running` |
 

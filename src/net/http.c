@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "net/http.h"
+#include "net/progress.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -35,6 +36,8 @@ struct http_req {
     size_t rx_pos, rx_len;
 
     uint64_t start_us, deadline_us, headers_us, end_us;
+    progress_t body_progress;           // the body's floor (#532): idle alone lets a drip go on
+    uint64_t last_read_us;              // the caller's last http_read(), to tell its pauses
     char error[HTTP_ERROR_MAX];
 };
 
@@ -241,7 +244,8 @@ static void read_headers(http_req_t *r) {
                 follow_redirect(r);
                 return;
             }
-            r->headers_us = time_us_64();
+            r->headers_us = r->last_read_us = time_us_64();
+            progress_restart(&r->body_progress, (uint32_t)(r->headers_us / 1000));
             refresh_deadline(r);
             if (r->resp.state == HTTP_P_DONE)
                 finish(r);
@@ -300,6 +304,19 @@ int http_read(http_req_t *r, void *buf, size_t len) {
     }
     if (len == 0)
         return 0;
+    // The body's progress floor: a server sending a byte every few seconds never trips the idle
+    // timeout. Time the caller spent elsewhere (a pager, the card) isn't the server's: a gap
+    // between reads starts the window again.
+    uint64_t now = time_us_64();
+    uint32_t now_ms = (uint32_t)(now / 1000);
+    if (now - r->last_read_us > 1000000)
+        progress_restart(&r->body_progress, now_ms);
+    r->last_read_us = now;
+    if (!progress_ok(&r->body_progress, now_ms, HTTP_FLOOR_WINDOW_MS, HTTP_FLOOR_BYTES)) {
+        fail(r, "the server sent under %u KB in %u s", HTTP_FLOOR_BYTES / 1024,
+             HTTP_FLOOR_WINDOW_MS / 1000);
+        return -1;
+    }
     for (int i = 0; i < 16; i++) {
         int f = fill(r);
         if (f < 0)
@@ -318,6 +335,7 @@ int http_read(http_req_t *r, void *buf, size_t len) {
             finish(r);
         if (body_len) {
             memcpy(buf, body, body_len);
+            progress_add(&r->body_progress, body_len);
             refresh_deadline(r);
             return (int)body_len;
         }

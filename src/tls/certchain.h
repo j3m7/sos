@@ -36,6 +36,11 @@ void certchain_comment(const char *text, char *out);
 // CERTBUNDLE_MAX_CERTS certificates. The result is parsed again before it's returned: it must
 // hold exactly the old certificates and then `der`. Returns its length; `out` holds `cap` bytes
 // (CERTCHAIN_FILE_MAX is always enough).
+// The bytes certchain_append() needs for old (old_len bytes) plus a der_len-byte certificate:
+// a PEM file is copied as it is, a DER one written again as PEM, certificate by certificate.
+// CERTCHAIN_FILE_MAX at most (also when old doesn't parse: certchain_append() says why).
+size_t certchain_append_cap(const uint8_t *old, size_t old_len, size_t der_len);
+
 size_t certchain_append(const uint8_t *old, size_t old_len, const uint8_t *der, size_t der_len,
                         const char *comment, uint8_t *out, size_t cap, const char **why);
 

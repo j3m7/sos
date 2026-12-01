@@ -150,12 +150,30 @@ if (NOT EXISTS "${LUA_ROOT}/lua.h")
 endif()
 # The core and the safe libraries only: no io, os, package (loadlib) or debug, and no linit.c
 # (src/lua/lua_core1.c opens the libraries itself).
+# lstrlib.c is compiled from src/lua/lstrlib_sos.c: Lua's, with a stop check in the pattern
+# matcher (#483; the difference is src/lua/patches/lstrlib-tick.patch). The copy was made from
+# the upstream file with this SHA-256; a Lua update that changes it must make the copy again.
+set(SOS_LSTRLIB_UPSTREAM_SHA256 d386f8bbb75d5ef7b04c8ca9e747ff256525a9546bb6ff01c788b912b6995aa6)
+function(sos_check_lstrlib root)
+    file(SHA256 ${root}/lstrlib.c have)
+    if (NOT have STREQUAL SOS_LSTRLIB_UPSTREAM_SHA256)
+        message(FATAL_ERROR "${root}/lstrlib.c is not the one src/lua/lstrlib_sos.c was made "
+            "from (#483). Make the copy again: cp ${root}/lstrlib.c src/lua/lstrlib_sos.c, apply "
+            "src/lua/patches/lstrlib-tick.patch by hand (patch -p0 or an editor), regenerate the "
+            "patch with diff -u, and record the new SHA-256 (sha256sum ${root}/lstrlib.c) in "
+            "SOS_LSTRLIB_UPSTREAM_SHA256 in CMakeLists.txt and tests/CMakeLists.txt.")
+    endif()
+endfunction()
 set(LUA_SOURCES)
 foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
           lstate lstring ltable ltm lundump lvm lzio
-          lauxlib lbaselib lcorolib lmathlib lstrlib ltablib lutf8lib loadlib)
+          lauxlib lbaselib lcorolib lmathlib ltablib lutf8lib loadlib)
     list(APPEND LUA_SOURCES ${LUA_ROOT}/${f}.c)
 endforeach()
+if (EXISTS ${LUA_ROOT}/lstrlib.c)
+    sos_check_lstrlib(${LUA_ROOT})
+endif()
+list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # Lua formats numbers with snprintf("%.14g"); the SDK's lightweight printf (which SOS's own code
 # uses) prints doubles with ~10 digits and trailing zeros, so Lua uses the C library's.
 set_source_files_properties(${LUA_SOURCES} PROPERTIES
@@ -751,6 +769,18 @@ if (SOS_TEST_CYW43_INIT_FAIL)
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_CYW43_INIT_FAIL=1)
     message(WARNING "SOS: TEST BUILD: the Wi-Fi chip's driver isn't started (SOS_TEST_CYW43_INIT_FAIL)")
+# Test builds only (#535): -DSOS_TEST_WIFI_STA_FAIL=ON skips the first station-mode bring-up,
+# as a radio that failed to start would, so the board run can see wifi.c notice and recover.
+option(SOS_TEST_WIFI_STA_FAIL "TEST ONLY: the first Wi-Fi bring-up fails" OFF)
+if (SOS_TEST_WIFI_STA_FAIL)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR "SOS_TEST_WIFI_STA_FAIL needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+        message(FATAL_ERROR "SOS_TEST_WIFI_STA_FAIL is refused in ${CMAKE_BUILD_TYPE} builds")
+    endif()
+    target_compile_definitions(sos PRIVATE SOS_TEST_WIFI_STA_FAIL=1)
+    message(WARNING "SOS: TEST BUILD: the first Wi-Fi bring-up is skipped (SOS_TEST_WIFI_STA_FAIL)")
 endif()
 option(SOS_TEST_CONFIG_SCHEMA_BUMP "TEST ONLY: write config schema 13 (guard-state board runs)" OFF)
 if (SOS_TEST_CONFIG_SCHEMA_BUMP)

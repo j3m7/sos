@@ -661,6 +661,17 @@ the script, or, for a finding that is wrong in that place, add a
 skips this with a note. `just lint` (or `tools/lint-shell.sh`) checks every script in the working
 tree; `.shellcheckrc` holds the settings.
 
+**Private keys.** The repository is public, so a key committed once is published for good. The
+hook refuses, on every commit, a staged file holding a private key (a PEM `-----BEGIN ...
+PRIVATE KEY-----` line, OpenSSH's included, or a PuTTY key) and any file under `keys/` other than
+the published dev keys and their README. It names the file; unstage it with
+`git rm --cached <file>` and keep the key outside the repository. The only keys allowed are the
+ones published on purpose, listed in `tools/lint-keys.sh` (`keys/dev-INSECURE-*.pem` and the
+fuzz targets' `tests/fuzz/keys/user-INSECURE-*`). `.gitignore` ignores `*.pem`, `*.key`, `*.p12`
+and `*.pfx` (except those keys and the test certificates in `tests/data/certs/`), so `git add .`
+doesn't stage one. `just lint`, and so CI, runs the same check over the working tree
+(`tools/lint-keys.sh`), for a clone without the hook or a `--no-verify` commit.
+
 `just lint` also runs `tools/lint-tests.sh`, which fails when a host test is defined but never
 run: a `TEST(name)` in `tests/*.c` with no `RUN(name)` in the same file (#340). GCC only warns
 about such a test, and its suite passes without it. The `tests_are_run` ctest runs the same

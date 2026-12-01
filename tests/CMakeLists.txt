@@ -58,9 +58,11 @@ add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 find_program(PYTHON3_EXE python3)
 if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
+    # tools/lint-console-only.py: a SHELL_ADMIN command's page marks it console only (#542).
+    add_test(NAME lint_console_only COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-console-only.py ${SOS_ROOT})
 else()
     # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
-    message(WARNING "python3 not found: the lint_messages test is skipped")
+    message(WARNING "python3 not found: the lint_messages and lint_console_only tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
@@ -166,6 +168,11 @@ add_test(NAME imap COMMAND test_imap)
 add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
 target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_account COMMAND test_mail_account)
+# src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
+add_executable(test_progress test_progress.c)
+target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
+add_test(NAME progress COMMAND test_progress)
+
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)
@@ -391,6 +398,8 @@ if (BASH_EXE)
     add_test(NAME flash_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/flash-guard-test.sh)
     # tools/provision.sh: dev-1's slot and minimum-commit checks, dry runs only (#478).
     add_test(NAME provision_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/provision-guard-test.sh)
+    # tools/lint-keys.sh and the pre-commit hook: no private key committed (#502).
+    add_test(NAME lint_keys COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-keys-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
@@ -715,7 +724,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
-        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
         ${SOS_ROOT}/src/time/timeconv.c)
@@ -758,11 +767,27 @@ if (NOT DEFINED LUA_ROOT)
     set(LUA_ROOT ${SOS_ROOT}/lib/lua)
 endif()
 if (EXISTS ${LUA_ROOT}/lua.h)
+# lstrlib.c is compiled from src/lua/lstrlib_sos.c: Lua's, with a stop check in the pattern
+    # matcher (#483; the difference is src/lua/patches/lstrlib-tick.patch). The copy was made from
+    # the upstream file with this SHA-256; a Lua update that changes it must make the copy again.
+    set(SOS_LSTRLIB_UPSTREAM_SHA256 d386f8bbb75d5ef7b04c8ca9e747ff256525a9546bb6ff01c788b912b6995aa6)
+    function(sos_check_lstrlib root)
+        file(SHA256 ${root}/lstrlib.c have)
+        if (NOT have STREQUAL SOS_LSTRLIB_UPSTREAM_SHA256)
+            message(FATAL_ERROR "${root}/lstrlib.c is not the one src/lua/lstrlib_sos.c was made "
+                "from (#483). Make the copy again: cp ${root}/lstrlib.c src/lua/lstrlib_sos.c, apply "
+                "src/lua/patches/lstrlib-tick.patch by hand (patch -p0 or an editor), regenerate the "
+                "patch with diff -u, and record the new SHA-256 (sha256sum ${root}/lstrlib.c) in "
+                "SOS_LSTRLIB_UPSTREAM_SHA256 in CMakeLists.txt and tests/CMakeLists.txt.")
+        endif()
+    endfunction()
+    sos_check_lstrlib(${LUA_ROOT})
     set(LUA_HOST_SOURCES)
     foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
-              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lstrlib ltablib lmathlib)
+              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib)
         list(APPEND LUA_HOST_SOURCES ${LUA_ROOT}/${f}.c)
     endforeach()
+    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c)
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
     target_include_directories(lua_host PUBLIC ${LUA_ROOT})
     target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about
@@ -780,6 +805,12 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_stdin PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_stdin PRIVATE lua_host)
     add_test(NAME lua_stdin COMMAND test_lua_stdin)
+
+    # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
+    add_executable(test_lua_match test_lua_match.c)
+    target_include_directories(test_lua_match PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_match PRIVATE lua_host)
+    add_test(NAME lua_match COMMAND test_lua_match)
 
     # src/lua/lua_headers.c: sos.http's response headers as a table, a cut last line included (#518).
     add_executable(test_lua_headers test_lua_headers.c ${SOS_ROOT}/src/lua/lua_headers.c)

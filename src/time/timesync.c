@@ -177,6 +177,11 @@ static void apply_time(int64_t t_us, time_source_t src) {
     bool prev_set = source != SRC_NONE;
     step_was_unset = source == SRC_NONE;        // a step from 1970 means nothing
     step_ms = step_was_unset ? 0 : (t_us - now_us()) / 1000;
+    // A large correction is worth a warning whichever source made it: SNTP's is unauthenticated
+    // (#513, audit F133; it was NTS's alone).
+    if (!step_was_unset && (step_ms > LARGE_STEP_S * 1000LL || step_ms < -LARGE_STEP_S * 1000LL))
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "%s: large correction (%+lld s); the RTC was off",
+                src == SRC_NTS ? "nts" : "sntp", (long long)(step_ms / 1000));
     set_clock_us(t_us);
     source = src;
     synced_us = periodic_us = time_us_64();     // any accepted sync restarts the interval
@@ -187,7 +192,10 @@ static void apply_time(int64_t t_us, time_source_t src) {
     // for the drift measurement (one I2C read, about 1 ms); after, record the time it was set to,
     // the next measurement's baseline, confirmed only if the RTC took it.
     int64_t next = (t_us / 1000000 + 1) * 1000000;
-    busy_wait_us((uint64_t)(next - t_us));
+    // Without an RTC there's nothing to keep in phase: no wait (up to 1 s with the main loop
+    // stopped; #513, audit F156).
+    if (rtc_boot_status != RTC_ABSENT)
+        busy_wait_us((uint64_t)(next - t_us));
     uint32_t delay_ms = src == SRC_NTS ? (uint32_t)(synced_delay_us / 1000) : SNTP_DELAY_MS;
     measure(next / 1000000, step_ms, prev_sync_us, prev_set, delay_ms);
     bool rtc_ok = rtc_write(next / 1000000);
@@ -249,11 +257,6 @@ static void nts_done(void) {
         if (!plausible(t_us / 1000000)) {
             err = "server time earlier than this firmware's build";
         } else {
-            if (source != SRC_NONE && (offset_us > LARGE_STEP_S * 1000000LL ||
-                                       offset_us < -LARGE_STEP_S * 1000000LL))
-                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                        "nts: large correction (%+lld s); the RTC was off",
-                        (long long)(offset_us / 1000000));
             synced_delay_us = delay_us;
             retry_at_us = 0;
             retry_delay_ms = 0;

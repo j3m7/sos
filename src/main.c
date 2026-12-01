@@ -325,7 +325,7 @@ int main(void) {
 #endif
 #if SOS_HAVE_NET
         if (wifi_up())
-            timesync_network_up();      // starts SNTP only if the RTC had no valid time
+            timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
 #endif
         sensors_poll();                 // before glitchdet_poll, which keeps the latest readings
         health_poll();                  // one step of a background check, when one is due

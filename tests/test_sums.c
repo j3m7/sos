@@ -424,6 +424,27 @@ TEST(names_with_backslash_are_escaped_and_control_characters_refused) {
     CHECK_OUT("sha256sum: a?b: name has control characters\n");
 }
 
+// #554 (F072): the setup's refusals fail the command, so `sha256sum -c missing | wc` stops its
+// reader: usage, a list that doesn't open.
+TEST(setup_refusals_fail_the_command) {
+    setup();
+    failed_calls = 0;
+    run("sha256sum -c missing.sha256");
+    CHECK_EQ(failed_calls, 1);
+    setup();
+    failed_calls = 0;
+    run("sha256sum");
+    CHECK_EQ(failed_calls, 1);
+    setup();
+    failed_calls = 0;
+    run("sha256sum -c a b");
+    CHECK_EQ(failed_calls, 1);
+    setup();
+    failed_calls = 0;
+    run("sha256sum abc");
+    CHECK_EQ(failed_calls, 0);
+}
+
 TEST(a_read_error_is_said) {
     setup();
     read_result = FR_DISK_ERR;
@@ -790,6 +811,7 @@ TEST_MAIN(
     RUN(a_big_file_is_hashed_over_many_steps);
     RUN(names_with_backslash_are_escaped_and_control_characters_refused);
     RUN(a_read_error_is_said);
+    RUN(setup_refusals_fail_the_command);
     RUN(output_waits_for_room);
     RUN(ctrl_c_stops_a_hash);
     RUN(usage_and_options);

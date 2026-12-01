@@ -31,6 +31,13 @@ typedef struct {
 // the net_count networks has failed (or there are none).
 int wifi_pick(const wifi_ap_t *aps, unsigned n, unsigned net_count, uint32_t failed);
 
+// The wait before the next round of attempts after `rounds` rounds that all failed since the
+// last link: 15 s, then twice as long each round, up to 5 minutes (#535, audit F157: it was
+// 15 s forever, about 46 s an attempt with the network gone).
+#define WIFI_RETRY_DELAY_MS     15000
+#define WIFI_RETRY_DELAY_MAX_MS 300000
+unsigned wifi_pick_round_delay_ms(unsigned rounds);
+
 // True if the scan saw network net.
 bool wifi_pick_seen(const wifi_ap_t *aps, unsigned n, unsigned net);
 
