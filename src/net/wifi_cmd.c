@@ -67,11 +67,16 @@ static void cmd_net(shell_t *sh) {
     cyw43_arch_lwip_end();
 
     shell_printf(sh, "wifi:  %s, rssi %ld dBm\n", s, (long)rssi);
-    shell_printf(sh, "ip:    %s%s\n", ip, wifi_static_ip() ? " (static)" : "");
+    // The address in use, and a change waiting for the next join (#610).
+    bool active = wifi_static_ip_active(), want = wifi_static_ip();
+    shell_printf(sh, "ip:    %s%s\n", ip,
+                 active && want ? " (static)"
+                 : active ? " (static; DHCP from the next 'wifi connect')"
+                 : want ? " (dhcp; static from the next 'wifi connect')" : "");
     shell_printf(sh, "gw:    %s\n", gw);
     if (servers[0])
         shell_printf(sh, "dns:   %s (%s)\n", servers, wifi_static_dns() ? "static"
-                     : wifi_static_ip() ? "static address: the gateway" : "dhcp");
+                     : active ? "static address: the gateway" : "dhcp");
     else
         shell_printf(sh, "dns:   (none)\n");
     // lwIP's answer table since boot (#616): hits answered from it, misses that sent a query,

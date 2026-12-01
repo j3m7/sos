@@ -104,10 +104,12 @@ typedef struct {
 } wifi_counts_t;
 void wifi_counts(wifi_counts_t *out);
 
-// Static network settings in effect (#610): an address instead of DHCP, resolvers instead of
-// the lease's. Both take effect at the next `wifi connect`.
+// Static network settings (#610), as configured: an address instead of DHCP, resolvers instead
+// of the lease's. Resolvers take effect within a second while connected; the address at the next
+// join (`wifi connect`), and wifi_static_ip_active() says whether the interface has it now.
 bool wifi_static_ip(void);
 bool wifi_static_dns(void);
+bool wifi_static_ip_active(void);
 
 #ifdef SOS_TEST_COMMANDS
 // `wifi fault drop`: disassociate as cyw43_wifi_leave() does, without telling the state machine,

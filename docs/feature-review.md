@@ -258,6 +258,9 @@ Keep one SSH session open beside the console.
    You should see: `dns:   <address> (dhcp)` and, under it, the lookup counts. **[console]**
    `net dns 9.9.9.9`, then `net` within a second or two: `9.9.9.9 (static)`, and `ping
    dns9.quad9.net 2` resolves. `net dns auto`, then `wifi connect`: `(dhcp)` again.
+   A static address (only one nobody answers at: `ping <address>` gets no reply) takes effect
+   at the next `wifi connect`: `net ip <address>/24 <gateway>`, `wifi connect`, then `net`:
+   `ip:    <address> (static)`. `net ip auto`, `wifi connect`: the DHCP address again.
 5. `wifi add`, then at the network name question press Tab twice, then Ctrl-C.
    You should see: the networks around, strongest first, with their signal; Ctrl-C cancels
    without saving anything.

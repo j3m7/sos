@@ -8,6 +8,7 @@
 
 #include "pico/stdlib.h"
 #include "lwip/dhcp.h"
+#include "lwip/prot/dhcp.h"
 #include "lwip/dns.h"
 #include "lwip/etharp.h"
 #include "lwip/netif.h"
@@ -172,10 +173,18 @@ bool wifi_static_dns(void) {
     return bytes_set(settings()->dns_servers[0]);
 }
 
-// The resolvers lwIP asks: the static ones when set; with a static address and none set, the
-// gateway (a static address has no lease to name any). Otherwise the lease's, left as DHCP put
-// them. DHCP writes its servers at every bind, renewals included, so this runs again while the
-// link is up and changes them only when they differ. Under the lwIP lock.
+// The static address is on the interface: set by the last join (apply_addressing()), and so not
+// always what the settings say since a `net ip` without a `wifi connect`.
+static bool static_active;
+
+bool wifi_static_ip_active(void) {
+    return static_active;
+}
+
+// The resolvers lwIP asks: the static ones when set; with a static address in use and none set,
+// the gateway (a static address has no lease to name any). Otherwise the lease's, left as DHCP
+// put them. DHCP writes its servers at every bind, renewals included, so this runs again while
+// the link is up and changes them only when they differ. Under the lwIP lock.
 static void apply_dns(void) {
     const sos_config_t *c = settings();
     const uint8_t *want[CONFIG_DNS_SERVERS] = {NULL, NULL};
@@ -183,7 +192,7 @@ static void apply_dns(void) {
         for (int i = 0; i < CONFIG_DNS_SERVERS; i++)
             if (bytes_set(c->dns_servers[i]))
                 want[i] = c->dns_servers[i];
-    } else if (wifi_static_ip()) {
+    } else if (static_active) {
         want[0] = c->ip_gateway;
     } else {
         return;
@@ -200,18 +209,33 @@ static void apply_dns(void) {
     }
 }
 
-// Joined with no address yet and a static one configured: no DHCP, the stored address instead.
-// The driver starts DHCP when the link comes up; this stops it at once (one DISCOVER may have
-// gone out). Under the lwIP lock.
-static void apply_static_ip(void) {
-    const sos_config_t *c = settings();
-    ip4_addr_t addr, mask, gw;
-    ip4_from(&addr, c->ip_addr);
-    ip4_from(&gw, c->ip_gateway);
-    ip4_addr_set_u32(&mask, lwip_htonl(c->ip_prefix ? ~0u << (32 - c->ip_prefix) : 0));
-    dhcp_stop(sta());
-    netif_set_addr(sta(), &addr, &mask, &gw);
-    apply_dns();
+// At every join, before the link comes up: the address the settings ask for. The driver starts
+// DHCP once, when the interface comes up, and a reconnect keeps the interface's address, so the
+// choice is made here rather than at "joined, no address yet" (which a reconnect never shows).
+// Static: DHCP stopped (a bound lease is released) and the stored address set. Auto after a
+// static one: no address, and DHCP started again (it waits for the link). Under the lwIP lock.
+static void apply_addressing(void) {
+    struct netif *n = sta();
+    const struct dhcp *d = netif_dhcp_data(n);
+    bool dhcp_on = d && d->state != DHCP_STATE_OFF;
+    if (wifi_static_ip()) {
+        const sos_config_t *c = settings();
+        ip4_addr_t addr, mask, gw;
+        ip4_from(&addr, c->ip_addr);
+        ip4_from(&gw, c->ip_gateway);
+        ip4_addr_set_u32(&mask, lwip_htonl(~0u << (32 - c->ip_prefix)));
+        if (dhcp_on)
+            dhcp_stop(n);
+        netif_set_addr(n, &addr, &mask, &gw);
+        static_active = true;
+        apply_dns();
+    } else if (!dhcp_on) {
+        netif_set_addr(n, IP4_ADDR_ANY4, IP4_ADDR_ANY4, IP4_ADDR_ANY4);
+        static_active = false;
+        dhcp_start(n);
+    } else {
+        static_active = false;
+    }
 }
 
 static uint32_t auth_mode(void) {
@@ -277,6 +301,9 @@ static unsigned cur_aps(void) {
 // Ask the chip to join: the access point chosen by the scan, or any with the network's name.
 static int join(void) {
     const config_wifi_net_t *n = &nets[cur];
+    cyw43_arch_lwip_begin();
+    apply_addressing();
+    cyw43_arch_lwip_end();
     // No channel is passed: with the scan's channel (cyw43_wifi_join's last argument) the join
     // never completed on this chip firmware.
     if (join_bssid_set)
@@ -675,11 +702,7 @@ void wifi_poll(void) {
             badauth_seen = true;
             badauth_until = make_timeout_time_ms(BADAUTH_GRACE_MS);
         }
-        if (link == CYW43_LINK_NOIP && wifi_static_ip()) {
-            cyw43_arch_lwip_begin();
-            apply_static_ip();          // the link is up at the next pass
-            cyw43_arch_lwip_end();
-        } else if (link == CYW43_LINK_UP) {
+        if (link == CYW43_LINK_UP) {
             // A scan that found one access point may have missed another: look once more.
             cyw43_wifi_scan_options_t opts = {0};
             if (cur_aps() < 2 && !verified &&
@@ -713,7 +736,7 @@ void wifi_poll(void) {
         break;
     case W_UP:
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
-        if (link == CYW43_LINK_UP && (wifi_static_dns() || wifi_static_ip()) &&
+        if (link == CYW43_LINK_UP && (wifi_static_dns() || static_active) &&
             time_reached(next_dns_check)) {
             cyw43_arch_lwip_begin();
             apply_dns();                // again: a DHCP renewal writes the lease's servers
