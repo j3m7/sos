@@ -72,6 +72,9 @@ void fake_all_hang_up(void);
 // Every client ACKs all it was sent so far.
 void fake_all_ack(void);
 
+// Whether thread context holds the lwIP lock now (cyw43_arch_lwip_begin() without its end).
+bool fake_lwip_locked(void);
+
 // pcbs lwIP holds now, the listener included.
 unsigned fake_live_pcbs(void);
 

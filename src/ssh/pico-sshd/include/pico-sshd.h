@@ -89,6 +89,7 @@ typedef struct ssh_session_t {
 	struct tcp_pcb *client;            /* lwIP connection (irq: cleared on error) */
 	volatile ssh_connection_state_t cstate;
 	WOLFSSH *ssh;                      /* wolfSSH session */
+	WOLFSSH *ssh_dead;                 /* a closed session's, freed outside the lwIP lock */
 	ssh_ringbuffer_t rb_tcp_in;        /* TCP (encrypted) input buffer (irq: filled) */
 	struct pbuf *rx_held;              /* (irq) input that arrived before the buffers were
 	                                      allocated; moved into rb_tcp_in by setup */

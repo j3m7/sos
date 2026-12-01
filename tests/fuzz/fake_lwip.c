@@ -113,6 +113,10 @@ uint64_t time_us_64(void) {
     return now_us;
 }
 
+bool fake_lwip_locked(void) {
+    return lock_depth > 0;
+}
+
 static void need_lock(void) {
     if (!in_irq && lock_depth <= 0)
         die("lwIP called from thread context without the lwIP lock");
