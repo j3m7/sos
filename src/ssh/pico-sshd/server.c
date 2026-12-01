@@ -143,6 +143,12 @@
 #define SSH_KEEPALIVE_INTVL_MS 10000
 #define SSH_KEEPALIVE_COUNT    6
 
+/* An address as text, in a buffer of the caller's (a compound literal that lives until the end
+   of the enclosing block), not ip4addr_ntoa()'s one static buffer: that one is shared by
+   interrupt context (accept, FIN) and thread context, so a coincident accept could swap the
+   address in a log line (#522, audit F104). */
+#define IP_STR(ip) ipaddr_ntoa_r((ip), (char[IPADDR_STRLEN_MAX]){0}, IPADDR_STRLEN_MAX)
+
 #define SSH_PROTO_ID_STR "SSH-2.0-picoSSH wolfSSHv" LIBWOLFSSH_VERSION_STRING "\r\n"
 
 #define SSH_BUSY_POLL_TIME SSH_POLL_TICKS(2000)
@@ -293,7 +299,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 	if (!p) {
 		/* Connection closed by client: tear down in ssh_server_service(). */
 		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH client closed connection from %s:%u",
-			ip4addr_ntoa(&pcb->remote_ip), pcb->remote_port);
+			IP_STR(&pcb->remote_ip), pcb->remote_port);
 		ss->peer_closed = true;
 		return ERR_OK;
 	}
@@ -665,7 +671,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	if (st->allow_connect_cb) {
 		if (st->allow_connect_cb(&pcb->remote_ip) <= 0) {
 			LOG_MSG(LOG_AUTH | LOG_ERR, "SSH connection rejected from %s",
-				ip4addr_ntoa(&pcb->remote_ip));
+				IP_STR(&pcb->remote_ip));
 			return ERR_MEM;
 		}
 	}
@@ -683,7 +689,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	}
 
 	LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted connection from %s:%u (session %u)",
-		ip4addr_ntoa(&pcb->remote_ip), pcb->remote_port, ss->index + 1);
+		IP_STR(&pcb->remote_ip), pcb->remote_port, ss->index + 1);
 
 	/* The wolfSSH session is created by ssh_session_setup() in thread context: wolfSSH_new()
 	   allocates, and this callback runs in interrupt context. rb_in and rb_out are reset there
@@ -810,16 +816,35 @@ static int user_auth_types_cb(WOLFSSH *ssh, void *ctx)
 }
 
 
-/* Called by wolfSSH after it has verified the signature of a public key request (user_auth_cb
-   runs before that, so it can't tell a good signature from a junk one). Records the key the
-   login is made with, so the application can tell which of its keys a session uses. */
+/* Called by wolfSSH after it has checked the signature of a public key request (user_auth_cb
+   runs before that, so it can't tell a good signature from a junk one), with the outcome: the
+   one place a login can be logged as accepted (#522, audit F095). Records the key the login is
+   made with, so the application can tell which of its keys a session uses. */
 static int user_auth_result_cb(byte result, WS_UserAuthData *auth_data, void *ctx)
 {
 	ssh_session_t *ss = ctx;
+	ssh_server_t *st = ss ? ss->server : NULL;	/* LOG_MSG's */
 
 	if (!ss || !auth_data)
 		return WS_SUCCESS;
 	ss->auth_key_len = 0;
+	if (auth_data->type == WOLFSSH_USERAUTH_PUBLICKEY) {
+		char hash[64] = "?";
+		char ip[IPADDR_STRLEN_MAX];
+
+		ssh_server_get_pubkey_hash(auth_data->sf.publicKey.publicKey,
+					auth_data->sf.publicKey.publicKeySz, hash, sizeof(hash));
+		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
+		if (result == WOLFSSH_USERAUTH_SUCCESS) {
+			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted publickey for %s"
+				" (SHA256:%s) from %s (session %u)",
+				auth_data->username, hash, ip, ss->index + 1);
+		} else {
+			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH publickey signature failed for %s"
+				" (SHA256:%s) from %s (session %u)",
+				auth_data->username, hash, ip, ss->index + 1);
+		}
+	}
 	if (result == WOLFSSH_USERAUTH_SUCCESS && auth_data->type == WOLFSSH_USERAUTH_PUBLICKEY) {
 		word32 klen = auth_data->sf.publicKey.publicKeySz;
 		if (klen <= sizeof(ss->auth_key)) {
@@ -844,7 +869,7 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 
 
 	if (auth_type == WOLFSSH_USERAUTH_PUBLICKEY) {
-		char hash[64];
+		char hash[64] = "?";	/* left as is if hashing fails (F103) */
 		ret = st->auth_cb(st->auth_cb_ctx,
 				auth_data->username,
 				auth_data->usernameSz,
@@ -857,15 +882,12 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 		/* Where from, so a line in the auth log stands on its own. */
 		char ip[IPADDR_STRLEN_MAX];
 		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
-		if (ret == WOLFSSH_USERAUTH_SUCCESS) {
-			if (auth_data->sf.publicKey.hasSignature)
-				LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted publickey for %s"
-					" (SHA256:%s) from %s (session %u)",
-					auth_data->username, hash, ip, ss->index + 1);
-		} else if (ret == WOLFSSH_USERAUTH_INVALID_USER) {
+		/* A trusted key isn't logged here: its signature isn't checked yet, and anyone can
+		   offer a public key; user_auth_result_cb() logs the outcome (F095). */
+		if (ret == WOLFSSH_USERAUTH_INVALID_USER) {
 			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for invalid user"
 				" %s (SHA256:%s) from %s", auth_data->username, hash, ip);
-		} else {
+		} else if (ret != WOLFSSH_USERAUTH_SUCCESS) {
 			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for user"
 				" %s (SHA256:%s) from %s", auth_data->username, hash, ip);
 		}
@@ -1341,7 +1363,7 @@ static void ssh_session_service(ssh_session_t *ss)
 			uint16_t port;
 			if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
 				LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH login timed out for %s:%u (session %u)",
-					ip4addr_ntoa(&ip), port, ss->index + 1);
+					IP_STR(&ip), port, ss->index + 1);
 			ssh_close_session(ss);
 			return;
 		}
@@ -1396,7 +1418,7 @@ static void ssh_session_service(ssh_session_t *ss)
 				uint16_t port;
 				if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
 					LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH connection rejected from %s:%u",
-						ip4addr_ntoa(&ip), port);
+						IP_STR(&ip), port);
 			} else {
 				LOG_MSG(LOG_INFO, "wolfSSH_accept(): failed: %d (%d)", err, res);
 			}
@@ -1756,7 +1778,7 @@ err_t ssh_session_disconnect(ssh_session_t *ss)
 
 	if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
 		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH user (%s) disconnected from %s:%u (session %u)",
-			ss->login[0] ? ss->login : "<unknown>", ip4addr_ntoa(&ip), port,
+			ss->login[0] ? ss->login : "<unknown>", IP_STR(&ip), port,
 			ss->index + 1);
 
 	if (ss->cstate == CS_CONNECT && ss->ssh && !ss->peer_closed) {
