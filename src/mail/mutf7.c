@@ -7,6 +7,8 @@
 
 #include <stdint.h>
 
+#include "shell/termtext.h"
+
 static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,";
 
 static int b64_value(char c) {
@@ -200,7 +202,10 @@ size_t mutf7_decode(const char *in, size_t n, char *out, size_t cap) {
             if (high) {
                 if (unit < 0xdc00 || unit > 0xdfff)
                     return 0;           // a high surrogate without its low one
-                utf8_put(&s, 0x10000 + ((high - 0xd800) << 10) + (unit - 0xdc00));
+                uint32_t cp = 0x10000 + ((high - 0xd800) << 10) + (unit - 0xdc00);
+                if (termtext_hidden(cp))
+                    return 0;           // shown as '.', can't be typed (#529)
+                utf8_put(&s, cp);
                 high = 0;
             } else if (unit >= 0xd800 && unit <= 0xdbff) {
                 high = unit;
@@ -208,6 +213,12 @@ size_t mutf7_decode(const char *in, size_t n, char *out, size_t cap) {
                 return 0;               // a low surrogate alone
             } else if (printable((int32_t)unit) || unit == 0) {
                 return 0;               // printable ASCII must be itself; no NUL
+            } else if (unit < 0x20 || unit == 0x7f || (unit >= 0x80 && unit <= 0x9f) ||
+                       unit == 0x2028 || unit == 0x2029 || termtext_hidden(unit)) {
+                // A control (a "\n" in a folder name prints as a second row), a line or
+                // paragraph separator, or what the terminal hides: not decoded, so the name
+                // is shown as the server's raw mUTF-7, which is ASCII (#529, F026).
+                return 0;
             } else {
                 utf8_put(&s, unit);
             }
