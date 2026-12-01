@@ -1,0 +1,17 @@
+# MemorySanitizer's ignore list for the host tests (SOS_TEST_MSAN, #553): functions MSan doesn't
+# check. Each entry says why; keep it short: a new report is a bug to fix, not a line to add.
+
+# FatFs (lib/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico, ff15/source/ff.c): cmp_lfn() compares a long-name
+# directory entry's part with the name looked up, at the offset the entry's sequence number gives,
+# and for a part that starts past the looked-up name's end it reads the LFN work buffer (a heap
+# block with FF_USE_LFN 3) beyond the name's terminator. The verdict doesn't depend on those
+# bytes: the first part compares the terminator, and the last-part length check rejects the rest.
+# Upstream code, not ours to change; draft report in #553's PR.
+fun:cmp_lfn
+
+# FatFs again: on exFAT, get_fat() tests `obj->objsize != 0 && obj->sclust != 0` first, and a DIR on
+# the root directory (sclust 0) never has objsize set (dir_sdi() sets only stat = 0 for it). The
+# test can't change the outcome (sclust is 0), stat 0 then reads the FAT itself, and the clen
+# computed from objsize is used only for stat 2. Seen in the fsck repair tests (an exFAT root
+# directory longer than a cluster). Upstream code; draft report in #553's PR.
+fun:get_fat

@@ -258,7 +258,7 @@ static bool send_cmd(mail_session_t *s, const char *name, const char *arg) {
     }
     s->out_len = n;
     s->out_pos = 0;
-    memcpy(s->tag, tag, sizeof(tag));
+    memcpy(s->tag, tag, strlen(tag) + 1);   // the tag, not the stack bytes past it (#553)
     s->done = false;
     s->cont = false;
     return true;
