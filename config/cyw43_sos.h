@@ -7,6 +7,11 @@
 //
 //   CYW43_FAIL_FAST_CHECK(res)  every error return, at its origin: counted by wifistat_fail()
 //   CYW43_WARN(...)             every warning: counted by function and logged, never printed
+//   CYW43_PRINTF(...)           everything else the driver says (CYW43_DEBUG, CYW43_INFO and
+//                               direct calls such as a failed backplane write): logged at debug
+//                               level, rate-limited, never printed. printf() reached the serial
+//                               port while the console was locked, in its slice of each pass
+//                               (#543, audit F184).
 //
 // Both go to src/net/wifistat.c. The driver leaves both macros to the port (cyw43_config.h
 // defines them only if undefined); CMakeLists.txt checks that at configure time.
@@ -24,7 +29,11 @@ int wifistat_fail(int res, const char *func);
 void wifistat_warn(const char *func, int line, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 
+// Logs the driver's other output at debug level, at most a line a second (the rest counted).
+void wifistat_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
 #define CYW43_FAIL_FAST_CHECK(res) wifistat_fail((res), __func__)
+#define CYW43_PRINTF(...) wifistat_print(__VA_ARGS__)
 #define CYW43_WARN(...) wifistat_warn(__func__, __LINE__, __VA_ARGS__)
 
 #endif

@@ -122,6 +122,34 @@ void wifistat_warn(const char *func, int line, const char *fmt, ...) {
     va_end(ap);
 }
 
+void wifistat_print(const char *fmt, ...) {
+    static uint64_t last_us;
+    static uint32_t held;
+    uint64_t now = time_us_64();
+    uint32_t saved = save_and_disable_interrupts();
+    bool log = !last_us || now - last_us >= 1000000;
+    uint32_t was_held = held;
+    if (log) {
+        last_us = now ? now : 1;
+        held = 0;
+    } else {
+        held++;
+    }
+    restore_interrupts(saved);
+    if (!log)
+        return;
+    char prefix[48];
+    if (was_held)
+        snprintf(prefix, sizeof(prefix), "wifi: driver says (%lu more held back): ",
+                 (unsigned long)was_held);
+    else
+        snprintf(prefix, sizeof(prefix), "wifi: driver says: ");
+    va_list ap;
+    va_start(ap, fmt);
+    log_vmsg_prefixed(SOS_LOG_DAEMON | SOS_LOG_DEBUG, prefix, fmt, ap);
+    va_end(ap);
+}
+
 void wifistat_get(wifistat_t *out) {
     uint32_t saved = save_and_disable_interrupts();
     *out = st;
