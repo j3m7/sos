@@ -300,6 +300,7 @@ tools/board/lock.sh status          # the holder, the queue, the last releases
 tools/board/lock.sh take --who "Build Improvements" --expect 40m --pr 380 --note "smoke run"
 tools/board/lock.sh take --who NAME --expect 1h --pr N --wait    # join the queue
 tools/board/lock.sh release --who "Build Improvements"
+tools/board/lock.sh extend --who NAME --expect 20m          # holder: 20 min more from now
 tools/board/lock.sh run --who NAME --expect 5m --pr N -- tools/flash.sh build/sos.bin
 tools/board/lock.sh queue           # who waits, in order, with estimated starts
 tools/board/lock.sh history -n 20   # past slots: who, PR, start, expected, held, how it ended
@@ -352,6 +353,9 @@ SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who NAME
 tools/board/lock.sh release --who NAME
 ```
 
+`--who` must be the slot's holder exactly (`lock.sh holder`), as for `flash.sh`; `mail-test.py`
+checks the same, and refuses a test-account file others can read (chmod 600).
+
 - **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
   `net`, `temp`, `power`, `time`, `time zone`, `tls roots`, `wifi`, two pings (one by name),
   `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and Lua (`sos.hash`,
@@ -359,6 +363,9 @@ tools/board/lock.sh release --who NAME
 - **In `/smoke`:** a file round trip: write and hash, `fetch`, gzip (the decompressed hash must
   match), tar, and SFTP up and back (256 KB, hashed on both sides). `/smoke` is removed at the
   end.
+- **First, on the console** (with the `fs` module): `health run card`. The card check skips
+  while files are open (a file command or an SFTP transfer just before) and only runs again
+  after 6 hours, so the fs module's card step would otherwise read that stale SKIP.
 - **On the console:** a login, the same commit as over SSH, more commands than SSH, and a
   `wall` that the SSH session must receive. `logout` at the end, and closing the port locks the
   console.
