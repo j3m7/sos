@@ -67,7 +67,14 @@ side_c=$(commit side)
 printf '# the floor\n%s\n' "${floor_c:0:7}" > "$tmp/min-image"
 export SOS_FLASH_GIT=$repo SOS_FLASH_MIN_IMAGE=$tmp/min-image SOS_BOARD_SLOTS=$tmp/slots
 export SOS_BOARD_WHO=tester
-unset SOS_FLASH_NO_LOCK
+unset SOS_FLASH_NO_LOCK SOS_FLASH_SPECIAL_IMAGE
+# The USB devices attached, as /sys/bus/usb/devices shows them: none, unless a run says so
+# (this machine may have dev-1 attached, and an unnamed board would then be dev-1).
+mkdir -p "$tmp/usb-none" "$tmp/usb-dev1/1-4" "$tmp/usb-dev1/usb1" "$tmp/usb-other/1-4"
+echo F94525FD61D9A1CC > "$tmp/usb-dev1/1-4/serial"
+echo 0000:02:00.0 > "$tmp/usb-dev1/usb1/serial"
+echo AAAAAAAAAAAAAAAA > "$tmp/usb-other/1-4/serial"
+export SOS_USB_DEVICES=$tmp/usb-none
 "$root/tools/board/lock.sh" take --who tester --expect 5 >/dev/null
 # version <text> : a version string as the build puts it in an image, between NULs.
 version() { printf 'SOS-COMMIT=%s\0' "$1"; }
@@ -278,6 +285,36 @@ run 0 "would flash" "another board: no slot needed" SOS_FLASH_KEYS="$tmp/keys" \
     SOS_FLASH_SERIAL=$board \
     -- "$tmp/old.bin"
 "$root/tools/board/lock.sh" take --who tester --expect 5 >/dev/null
+
+# dev-1 attached and no board named (#478): picotool would take whichever board is there, so
+# dev-1's checks apply; with another board named, they don't.
+att=(SOS_FLASH_KEYS="$tmp/absent" SOS_FLASH_SERIAL= SOS_USB_DEVICES="$tmp/usb-dev1")
+run 0 "no board named, and dev-1 (F94525FD61D9A1CC) is attached" "attached dev-1: noticed" \
+    "${att[@]}" -- "$tmp/dev1.bin"
+run 0 "slot held by tester" "attached dev-1: the slot is checked" "${att[@]}" -- "$tmp/dev1.bin"
+run 3 "which doesn't contain" "attached dev-1: an older image" "${att[@]}" -- "$tmp/old.bin"
+run 3 "held by \"tester\"" "attached dev-1: someone else's slot" "${att[@]}" SOS_BOARD_WHO=other \
+    -- "$tmp/dev1.bin"
+run 3 "which doesn't contain" "attached dev-1, guard skipped: still checked" "${att[@]}" \
+    SOS_FLASH_UNGUARDED=1 -- "$tmp/old.bin"
+run 0 "would flash" "another board attached: no dev-1 checks" SOS_FLASH_KEYS="$tmp/absent" \
+    SOS_FLASH_SERIAL= SOS_USB_DEVICES="$tmp/usb-other" -- "$tmp/old.bin"
+run 0 "would flash" "dev-1 attached, another board named: no dev-1 checks" \
+    SOS_FLASH_KEYS="$tmp/absent" SOS_FLASH_SERIAL=$board SOS_USB_DEVICES="$tmp/usb-dev1" \
+    -- "$tmp/old.bin"
+
+# dev-1: no burn image and no console-only-forced one (#478), unless SOS_FLASH_SPECIAL_IMAGE.
+{ cat "$tmp/dev1.bin"; printf 'THIS IS THE BURN IMAGE: it can write OTP\0'; } > "$tmp/burn.bin"
+{ cat "$tmp/dev1.bin"; printf 'build: console-only forced\n\0'; } > "$tmp/co.bin"
+{ cat "$tmp/dev1.bin"; printf 'build: test commands, console-only forced\n\0'; } > "$tmp/tco.bin"
+list "$devhash1"
+run 3 "is the burn image" "dev-1: a burn image" "${d1[@]}" -- "$tmp/burn.bin"
+run 3 "console-only-forced" "dev-1: a console-only-forced image" "${d1[@]}" -- "$tmp/co.bin"
+run 3 "console-only-forced" "dev-1: test commands, console-only forced" "${d1[@]}" -- "$tmp/tco.bin"
+run 3 "is the burn image" "attached dev-1: a burn image" "${att[@]}" -- "$tmp/burn.bin"
+run 0 "allowed (SOS_FLASH_SPECIAL_IMAGE is set)" "dev-1: a burn image, allowed" "${d1[@]}" \
+    SOS_FLASH_SPECIAL_IMAGE=1 -- "$tmp/burn.bin"
+run 0 "would flash" "another board: a burn image" SOS_FLASH_KEYS="$tmp/absent" -- "$tmp/burn.bin"
 
 # With -n nothing is flashed, and it says what it would do.
 list "$hash1"

@@ -29,13 +29,13 @@
 # TERM), and exit with CMD's status.
 # status: the holder (time held, of the time expected; OVERDUE past it), the queue with
 # estimated starts, and the last releases; exit 0 when the board is free, 3 when held.
-# holder: only the holder's name (tools/flash.sh reads it); exit 3 when free.
+# holder: only the holder's name (tools/board/dev1.sh reads it); exit 3 when free.
 # queue: the waiters in order, each with an estimated start. history: the last N (10) slots.
 #
 # Files, in <git common dir>/board-slots/ or $SOS_BOARD_SLOTS: <board> (the slot),
 # <board>.queue, <board>.log (one line per release, trimmed to the last 500). A flock on the
-# directory keeps every change atomic. The slot is a record: only tools/flash.sh (for dev-1)
-# checks it before using the board.
+# directory keeps every change atomic. The slot is a record: only tools/flash.sh and
+# tools/provision.sh (for dev-1, through tools/board/dev1.sh) check it before using the board.
 
 set -euo pipefail
 
