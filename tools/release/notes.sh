@@ -64,12 +64,14 @@ echo
 echo "- Every image is an optimised build: Release (\`-O3\`), minsize MinSizeRel (\`-Os\`)."
 echo "- \`sos-$tag-<preset>.uf2\`, \`.bin\`, \`.elf\` for release, minsize, offline, pico2 and headless:"
 echo "  **unsigned**. A board with secure boot runs only an image signed with its key: seal one"
-echo "  for your board from the \`.elf\` (docs/releasing.md, \"Seal a release for your board\")."
+echo "  for your board from its \`.unsealed.elf\` with \`tools/release/seal.sh\` in the tools"
+echo "  tarball, which needs picotool 2.3.1 and the arm-none-eabi binutils on your machine"
+echo "  (docs/releasing.md, \"Seal a release for your board\")."
 echo "  The \`.elf\` keeps the symbols for addr2line against a fault record."
 echo "- \`sos-$tag-release-dev-INSECURE.*\`: the release preset signed with the **public**"
 echo "  development key (keys/dev-INSECURE-1.pem), for development boards that trust it only."
 echo "- \`sos-$tag-man.bundle\`, \`sos-$tag-tz.bundle\`: \`man install --from\`, \`time zone install --from\`."
-echo "- \`sos-$tag-tools.tar.gz\`: flash.sh, provision.sh, tools/board/ and tools/host/."
+echo "- \`sos-$tag-tools.tar.gz\`: flash.sh, provision.sh, seal.sh, tools/board/ and tools/host/."
 echo
 echo "Check what you downloaded:"
 echo

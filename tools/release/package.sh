@@ -10,10 +10,12 @@
 #
 # IMAGES: a directory holding the build jobs' sos-TAG-*.{uf2,bin,elf}, at any depth. OUT gets:
 #   sos-TAG-<preset>.uf2/.bin/.elf     every supported preset, unsigned, and release-dev-INSECURE
+#   sos-TAG-<preset>.unsealed.elf      the same ELF before any seal, for tools/release/seal.sh
 #   sos-TAG-man.bundle                 man/pages.bundle (`man install --from`)
 #   sos-TAG-tz.bundle                  tz/zones.bundle (`time zone install --from`)
 #   sos-TAG-provision.conf.example     provision.conf.example
-#   sos-TAG-tools.tar.gz               flash.sh, provision.sh, tools/board/, tools/host/ and the
+#   sos-TAG-tools.tar.gz               flash.sh, provision.sh, tools/board/, tools/host/,
+#                                      tools/release/seal.sh with tools/seal-check.sh, and the
 #                                      SOS sources those compile on the host, from git
 #   SHA256SUMS                         every file above
 # The tools tarball is unpacked and its two host programs compiled before it is kept, so it
@@ -37,7 +39,7 @@ mkdir -p "$out"
 
 # The images.
 for p in "${PRESETS[@]}"; do
-    for ext in uf2 bin elf; do
+    for ext in uf2 bin elf unsealed.elf; do
         f=sos-$tag-$p.$ext
         src=$(find "$images" -name "$f" -type f | head -1)
         [[ -n $src ]] || { echo "package: no $f under $images" >&2; exit 1; }
@@ -61,6 +63,7 @@ deps=$({ "$cc" -std=c11 -Isrc -MM "${imgkey_src[@]}"
          "$cc" -std=c11 -D_POSIX_C_SOURCE=200809L -Isrc -Itools/host -MM "${mkconfig_src[@]}"; } |
        sed 's/^[^:]*://; s/\\$//' | tr ' ' '\n' | grep -v '^$' | grep -v '^/' | sort -u)
 mapfile -t files < <( { printf '%s\n' tools/flash.sh tools/provision.sh provision.conf.example \
+                          tools/release/seal.sh tools/seal-check.sh \
                           tz/zones.bundle README.md LICENSE
                         git ls-files tools/board tools/host
                         printf '%s\n' "$deps"; } | sort -u)

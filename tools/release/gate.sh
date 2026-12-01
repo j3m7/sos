@@ -9,7 +9,8 @@
 #   2. (a real tag) TAG is an annotated tag with a signature and a message (the upgrade notes
 #      and known issues the release notes carry); it names COMMIT. CI can't verify the
 #      signature: it has no copy of the user's key. Checking it is the runbook's step.
-#   3. COMMIT is on main (origin/main contains it).
+#   3. COMMIT is on main (origin/main contains it), or, for a patch release vX.Y.Z with Z > 0,
+#      on release/vX.Y (origin/release/vX.Y contains it).
 #   4. COMMIT's CI passed: each of the required checks (REQUIRED below, the same 8 contexts
 #      main's branch protection requires) has a run on that commit whose conclusion is success.
 #
@@ -19,7 +20,7 @@
 # skipped. 1, 3 and 4 still run; the workflow passes the newest main commit in the branch for
 # COMMIT, and a check still running there (queued, in progress) is not judged.
 #
-# Needs git with origin/main fetched (full history) and the gh CLI with GH_TOKEN (checks: read).
+# Needs git with origin/main and any origin/release/* fetched (full history) and the gh CLI with GH_TOKEN (checks: read).
 # Prints what it checked; exits 0 when every check passed, 1 when one failed, 2 on bad usage.
 # On success it also prints "prerelease=true|false": every v0.x release and every candidate is
 # a pre-release on GitHub until 1.0.
@@ -82,13 +83,24 @@ if ! $dry; then
     fi
 fi
 
-# 3. On main.
+# 3. On main, or for a patch release (vX.Y.Z, Z > 0, not a candidate) on release/vX.Y: the
+# branch made from vX.Y.0 when an older release needs a fix (docs/releasing.md, "Patch an older
+# release").
+branch=
+if [[ $tag =~ ^v([0-9]+)\.([0-9]+)\.([1-9][0-9]*)$ ]]; then
+    branch=release/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
+fi
 if ! git rev-parse --verify -q origin/main >/dev/null; then
     fail "origin/main isn't fetched here"
 elif git merge-base --is-ancestor "$full" origin/main; then
     ok "${full:0:12} is on main"
+elif [[ -n $branch ]] && git rev-parse --verify -q "origin/$branch" >/dev/null &&
+     git merge-base --is-ancestor "$full" "origin/$branch"; then
+    ok "${full:0:12} is on $branch (a patch release)"
+elif [[ -n $branch ]]; then
+    fail "${full:0:12} is on neither main nor $branch"
 else
-    fail "${full:0:12} is not on main (origin/main doesn't contain it)"
+    fail "${full:0:12} is not on main (origin/main doesn't contain it; only a patch release vX.Y.Z, Z > 0, may come from release/vX.Y)"
 fi
 
 # 4. CI on that commit. The check runs GitHub keeps for it, the newest of each name.

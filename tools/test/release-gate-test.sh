@@ -124,6 +124,22 @@ q g checkout -q main
 check "a commit not on main" 1 --dry-run v0.2.0 "$c3"
 says "a commit not on main" "is not on main"
 check "an older main commit" 0 --dry-run v0.2.0 "$c1"
+
+# A patch release from release/vX.Y: c3 is on side, not main.
+g update-ref refs/remotes/origin/release/v0.1 "$c3"
+check "a patch release on its release branch" 0 --dry-run v0.1.1 "$c3"
+says "a patch release on its release branch" "is on release/v0.1 (a patch release)"
+check "a .0 release on a release branch" 1 --dry-run v0.1.0 "$c3"
+says "a .0 release on a release branch" "is not on main"
+check "a candidate on a release branch" 1 --dry-run v0.1.1-rc.1 "$c3"
+says "a candidate on a release branch" "is not on main"
+check "a patch release on another line's branch" 1 --dry-run v0.2.1 "$c3"
+says "a patch release on another line's branch" "on neither main nor release/v0.2"
+check "a patch release of a major on a minor's branch" 1 --dry-run v1.1.1 "$c3"
+g update-ref -d refs/remotes/origin/release/v0.1
+check "a patch release with no release branch" 1 --dry-run v0.1.1 "$c3"
+says "a patch release with no release branch" "on neither main nor release/v0.1"
+check "a patch release on main" 0 --dry-run v0.1.1 "$c2"
 check "no such commit" 1 --dry-run v0.2.0 deadbeef
 says "no such commit" "no commit deadbeef"
 

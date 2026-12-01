@@ -11,7 +11,10 @@
 #                                   attached (picotool would take whichever board is there).
 #   dev1_check_image <image>        the image is built from a commit that contains the floor
 #                                   (tools/board/min-image), and is not a burn image or a
-#                                   console-only-forced one.
+#                                   console-only-forced one. A release image (SOS-VERSION a
+#                                   release tag exactly): the tag is here, names the image's
+#                                   commit, and is on origin/main (a patch release: or on
+#                                   origin/release/vX.Y). min-image may name a tag.
 #   dev1_check_commit <commit> <what>  the commit contains the floor.
 #   dev1_check_slot                 the caller holds dev-1's slot under $SOS_BOARD_WHO.
 #
@@ -68,6 +71,40 @@ dev1_check_commit() {       # dev1_check_commit <full commit> <what is built fro
     echo "dev-1: $2 built from ${1:0:12}, which contains ${floor:0:12}"
 }
 
+# True when <describe> is a release tag exactly: vMAJOR.MINOR.PATCH or -rc.N, nothing after it
+# (an image between tags, "v0.1.0-3-g<commit>", or "-dirty", is checked by its commit only).
+dev1_release_tag() {
+    local n='(0|[1-9][0-9]*)'
+    [[ $1 =~ ^v$n\.$n\.$n(-rc\.[1-9][0-9]*)?$ ]]
+}
+
+dev1_check_tag() {          # dev1_check_tag <tag> <the image's full commit> <the image's name>
+    local tag=$1 commit=$2 shown=$3 git_dir=${SOS_FLASH_GIT:-$root} t branch=''
+    if ! t=$(git -C "$git_dir" rev-parse --verify -q "refs/tags/$tag^{commit}" 2>/dev/null); then
+        echo "dev-1: REFUSED. $shown says it is release $tag, a tag not in this checkout" >&2
+        echo "  ($git_dir): git fetch --tags, then try again." >&2
+        exit 3
+    fi
+    if [[ $t != "$commit" ]]; then
+        echo "dev-1: REFUSED. $shown says it is release $tag, built from ${commit:0:12}," >&2
+        echo "  but $tag is ${t:0:12}: the image isn't what it says it is." >&2
+        exit 3
+    fi
+    if [[ $tag =~ ^v([0-9]+)\.([0-9]+)\.([1-9][0-9]*)$ ]]; then
+        branch=release/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
+    fi
+    if git -C "$git_dir" merge-base --is-ancestor "$t" origin/main 2>/dev/null; then
+        echo "dev-1: $shown is release $tag, on main"
+    elif [[ -n $branch ]] &&
+         git -C "$git_dir" merge-base --is-ancestor "$t" "origin/$branch" 2>/dev/null; then
+        echo "dev-1: $shown is release $tag, on $branch"
+    else
+        echo "dev-1: REFUSED. $shown says it is release $tag, but ${t:0:12} is not on main" >&2
+        echo "  (origin/main${branch:+ or origin/$branch}): a release is a tag on main. git fetch?" >&2
+        exit 3
+    fi
+}
+
 dev1_check_image() {
     local image=$1 git_dir=${SOS_FLASH_GIT:-$root} floor c full marked=true
     local shown=${dev1_image_name:-$1}         # the name to say: flash.sh checks a copy (#565)
@@ -107,6 +144,20 @@ dev1_check_image() {
         echo "dev-1: REFUSED. $shown names ${#commits[@]} commits of this repository" >&2
         echo "  (${versions[*]}), so which one it's built from is unclear." >&2
         exit 3
+    fi
+    # A release image (issue #658): its SOS-VERSION is a release tag exactly, so the tag must be
+    # here, name the image's commit, and be on main (or, for a patch release, on its release
+    # branch), as the release workflow's gate required.
+    local described=()
+    mapfile -t described < <(grep -aoE 'SOS-VERSION=[[:alnum:].+-]+' "$image" |
+        sed 's/^SOS-VERSION=//' | sort -u)
+    if [[ ${#described[@]} -gt 1 ]]; then
+        echo "dev-1: REFUSED. $shown names ${#described[@]} versions (${described[*]})," >&2
+        echo "  so which one it is is unclear." >&2
+        exit 3
+    fi
+    if [[ ${#described[@]} -eq 1 ]] && dev1_release_tag "${described[0]}"; then
+        dev1_check_tag "${described[0]}" "${commits[0]}" "$shown"
     fi
     dev1_check_commit "${commits[0]}" "image"
 

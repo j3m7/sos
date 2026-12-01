@@ -1,0 +1,286 @@
+# Releasing SOS: runbook
+
+How a commit on `main` becomes a release: a signed tag, the images and files CI builds from
+it, and the notes. Each step gives a command, what you should see, and when to stop. Why the
+process is this way is in issue #658. How versions are numbered and stamped into an image is in
+[building.md](building.md#versions). What the release workflow does is in
+[development.md](development.md#ci).
+
+- **If what you see differs from "You should see", stop.** Don't retry and don't go on.
+- **Step 7 needs the release signing key.** Only the user signs and pushes a release tag. Until
+  then, everything is reversible and nothing is public.
+- Run from the top of a worktree of your own (`just new-worktree release-<version>`), never from
+  the main checkout.
+- Expect half a day: most of it is the feature review in step 3.
+
+## Before you start
+
+- [ ] Your worktree is at the commit you mean to release, and that commit is on `main`. Set
+      these once, in a terminal that stays open:
+
+      ```sh
+      export V=v0.1.0                     # the release: see "Which number" below
+      export C=$(git rev-parse origin/main)   # or the main commit you chose
+      git fetch -q origin --tags && git checkout -q --detach "$C" && git status --short
+      ```
+
+      You should see no output from `git status`.
+- [ ] `main`'s 8 CI checks passed on `$C`:
+      `gh api "repos/j3m7/sos/commits/$C/check-runs" -q '.check_runs[] | "\(.name) \(.conclusion)"'`
+      lists 8 lines ending in `success`. If one is missing or still running, wait for it.
+- [ ] The tag doesn't exist yet: `git ls-remote --tags origin "$V"` prints nothing.
+
+### Which number
+
+Releases are `vMAJOR.MINOR.PATCH`, and they stay at `v0.x` until the user declares 1.0. A
+candidate is `vMAJOR.MINOR.PATCH-rc.N`. Bump against the previous release
+(`git describe --tags --abbrev=0 --match 'v[0-9]*' "$C"`):
+
+| Bump | When |
+|---|---|
+| PATCH | fixes only |
+| MINOR | features, and any config schema bump |
+| MAJOR | a card layout or sealed-format change: the card must be reformatted or the board provisioned again |
+
+A schema bump is a change to `CONFIG_SCHEMA` in `src/core/config.h` since the previous release.
+Going back past it loses the saved configuration:
+
+```sh
+git diff "$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$C")" "$C" -- src/core/config.h | grep CONFIG_SCHEMA
+```
+
+Release a candidate first (`$V` = `v0.1.0-rc.1`), then the release itself from the same commit
+once the candidate holds up.
+
+**The first candidate is also the publish job's first run.** A dry run (a pull request changing
+the release tooling, or a workflow_dispatch) runs the gate, the builds and the packaging, but
+never the publish job. So `v0.1.0-rc.1` is the first time the attestation and
+`gh release create` run at all. Watch that job closely in step 8, and expect to fix it on
+`main` and tag `-rc.2`.
+
+## 1. Build the candidate image
+
+```sh
+tools/release/build.sh release-dev "$V" dist
+```
+
+You should see `build: release-dev: SOS-COMMIT=<first 12 digits of $C>`, then three files,
+`dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2}`. This is the image the release workflow will
+build, signed with the public development key that dev-1 trusts. `SOS-VERSION` is still the
+bare commit or the previous tag: the tag doesn't exist yet.
+
+**Stop** if it says `FAILED` or `warning`: the commit isn't releasable as it is.
+
+## 2. Flash it on dev-1
+
+```sh
+tools/board/lock.sh take --who "<your name>" --expect 4h --note "release $V" --wait
+SOS_BOARD_WHO="<your name>" SOS_FLASH_SERIAL=F94525FD61D9A1CC tools/flash.sh dist/sos-$V-release-dev-INSECURE.bin
+```
+
+You should see the flash guard accept the image, `dev-1: image built from <commit>, which
+contains <min-image>`, and picotool load, verify and start it. On the board's console, `version`
+says `SOS <describe> (<first 12 digits of $C>)`.
+
+## 3. Walk the feature review on it
+
+Follow [feature-review.md](feature-review.md), sections 1 to 18, on this image. You hold the
+slot already, so skip its "Before you start" step about taking it.
+
+You should see every step as written, or a note for each difference. A difference is a known
+issue for the release notes (step 6), or a reason to stop: **stop** if one loses data, crashes
+the board, or breaks a feature the release is for. Fix it on `main` and start again from
+"Before you start" with the new commit.
+
+## 4. Smoke, every feature combination and the fuzz corpora
+
+Still on the board:
+
+```sh
+SOS_CONSOLE_PASSWORD=<dev-1's console password> tools/board/smoke.py --who "<your name>"
+```
+
+You should see every check pass (`smoke: N/N passed`). Then on this machine:
+
+```sh
+just features && just test
+```
+
+You should see every combination build without a warning, and `100% tests passed`. `just test`
+replays every fuzz target's corpus (`fuzz_<name>` tests). Also check the last nightly fuzz run on
+`main` passed:
+
+```sh
+gh run list --workflow fuzz.yml --branch main --limit 1
+```
+
+You should see `completed  success`. **Stop** on any failure.
+
+## 5. Give the board back
+
+Flash current `main` and release the slot, as after any board run. If `$C` is still the tip of
+`main`, the image you have on the board is current main, and you can release the slot directly:
+
+```sh
+tools/board/lock.sh release --who "<your name>"
+```
+
+## 6. Write the tag message
+
+The tag's message is the release notes' first section: the upgrade notes and known issues. CI
+adds the rest (the schema facts, the images, the dependency table and the list of pull
+requests). Write it to a file:
+
+```text
+SOS v0.1.0
+
+Upgrade notes:
+- Config schema 12, as in v0.0.9: going back keeps the configuration.
+- Flash dev-1-style boards only with images at or after tools/board/min-image (23c3531).
+- <anything a person upgrading must do or know>
+
+Known issues:
+- #NNN <title>: <what happens, and the workaround if there is one>
+```
+
+The first line is the subject, `SOS <version>`. After it there must be at least one line of
+text: the release workflow refuses a tag without it. Write "None." under a heading that has
+nothing.
+
+## 7. Sign and push the tag (the user)
+
+The user does this step, with the release signing key:
+
+```sh
+git tag -s "$V" -F tag-message.txt "$C"
+git tag -v "$V"
+git push origin "$V"
+```
+
+You should see `Good signature` from `git tag -v`, with the user's key, and the push create
+the tag on GitHub. **Stop** if the signature isn't good: delete the local tag
+(`git tag -d "$V"`) and find out why before signing again.
+
+## 8. Watch the release workflow
+
+```sh
+gh run watch "$(gh run list --workflow release.yml --event push --limit 1 --json databaseId -q '.[0].databaseId')"
+```
+
+You should see the gate, six builds, the package and publish jobs finish green, in about 20
+minutes. The gate's log lists what it checked (`gate: ok: ...`). Until a release has gone
+through, the publish job (attestation and `gh release create`) has never run: read its log.
+
+**Stop** if a job fails. Nothing is published unless every job before publish passed. A tag
+that failed the gate stays on GitHub until the user deletes it: ask the user. Don't delete
+or move a pushed tag yourself.
+
+## 9. Check what was published
+
+```sh
+gh release download "$V" -D rel
+(cd rel && sha256sum -c SHA256SUMS)
+gh attestation verify "rel/sos-$V-release.uf2" --repo j3m7/sos
+grep -aoE 'SOS-(COMMIT|VERSION)=[[:alnum:].+-]+' "rel/sos-$V-release.bin"
+```
+
+You should see:
+
+- every file `OK` from `sha256sum`;
+- `Verification succeeded!` from `gh attestation verify`, naming `.github/workflows/release.yml`
+  at the tag;
+- `SOS-COMMIT=<first 12 digits of $C>` and `SOS-VERSION=$V`.
+
+Then put the published image itself on dev-1. It is built from the same commit as the one you
+tested in steps 2 to 4, but by CI's toolchain and with the tag in it, so it is not the same
+bytes. Fetch the tag, so that `tools/flash.sh` can check the image is the release it says it is,
+and flash it in a slot of your own (step 2's commands):
+
+```sh
+git fetch -q origin --tags
+SOS_BOARD_WHO="<your name>" SOS_FLASH_SERIAL=F94525FD61D9A1CC tools/flash.sh rel/sos-$V-release-dev-INSECURE.bin
+```
+
+You should see `image: rel/sos-$V-release-dev-INSECURE.bin, release $V` and
+`dev-1: ... is release $V, on main`. On the board, `version` says `SOS $V (<commit>)`. Run smoke
+again (step 4's first command), then give the board back (step 5).
+
+**Stop** if a hash or the attestation doesn't verify: tell the user, and don't announce the
+release.
+
+## 10. Check the notes
+
+Open the release on GitHub (`gh release view "$V" --web`). You should see:
+
+- your tag message at the top;
+- the upgrade facts, saying the same schema story as your message;
+- the images and the dependency table;
+- the generated list of pull requests since the previous release.
+
+It is a pre-release for any `v0.x` and every candidate. Fix wording with
+`gh release edit "$V" --notes-file <file>` if needed; the files themselves are never replaced.
+
+## Seal a release for your board
+
+The published images are unsigned, plus `release-dev-INSECURE`, which is signed with the
+public development key. A board with secure boot runs only images signed with a key whose
+hash is in its OTP, so you seal a release for it yourself, with your own key. Nothing about
+that key ever goes to CI.
+
+Seal from the ELF as linked, `sos-$V-<preset>.unsealed.elf`, never from the published `.elf`:
+every image is already sealed with its hash, and sealing a sealed image appends a second
+signed block instead of replacing the first (#333). `tools/release/seal.sh`, in the tools
+tarball, takes the steps the build takes when it seals again (`tools/seal-check.sh`): seal with
+hash and signature, make the `.bin` and `.uf2` from the sealed ELF, and verify all three.
+
+```sh
+tar -xzf "sos-$V-tools.tar.gz"
+"sos-$V-tools/tools/release/seal.sh" "sos-$V-release.unsealed.elf" <keys-dir>/sos-sign.pem sealed
+```
+
+It needs `picotool` 2.3.1 and the arm-none-eabi binutils on your machine, for
+`arm-none-eabi-objcopy` (the host's own `objcopy` can't read an ARM image; set `OBJCOPY` to use
+another, and `PICOTOOL` for another picotool). You should see `seal: sealed/sos-$V-release.{elf,bin,uf2}:
+hash verified, signature verified`. Check which key it is signed with and flash it:
+
+```sh
+"sos-$V-tools/tools/flash.sh" -n sealed/sos-$V-release.bin      # prints the key's hash
+"sos-$V-tools/tools/flash.sh" sealed/sos-$V-release.bin
+```
+
+**Stop** if the key hash isn't the one your board's OTP holds: a board with secure boot won't
+start the image, and stays in its bootloader.
+
+## Branches
+
+Development is trunk-based: every change merges to `main`, and every release is a tag on
+`main`. A `release/vX.Y` branch is made only when a release older than `main`'s needs a patch.
+
+### Patch an older release
+
+Only for a fix that can't wait for the next release from `main`, to a line `main` has moved
+past (say `main` is at `v0.3.x` and boards in use run `v0.2.x`).
+
+1. Create the branch from the line's first release, once per line:
+
+   ```sh
+   git push origin "v0.2.0^{commit}:refs/heads/release/v0.2"
+   ```
+
+   You should see the branch created on GitHub.
+2. **Before anything merges into it,** the branch needs the same protection as `main`: a
+   `release/*` branch rule in the repository settings that requires the same 8 CI checks. The
+   user sets this. The release gate trusts "on `release/vX.Y` with its checks green" only
+   because of that rule: without it, anyone with push access could put an unchecked commit
+   there. **Stop** until the user confirms the rule is in place.
+3. Fix it on `main` first, then cherry-pick the fix into a pull request against
+   `release/v0.2`. CI runs on the pull request, and again on the branch after the merge
+   (ci.yml runs on pushes to `release/**`).
+4. Release from the branch with this runbook, with `$C` the merge commit on `release/v0.2` and
+   `$V` the next patch, `v0.2.1`. The gate accepts a commit on `release/vX.Y` only for a patch
+   release `vX.Y.Z` with `Z` above 0. A `.0` release or a candidate must come from `main`.
+
+## Out of scope
+
+Over-the-air updates: a release is flashed over USB with `tools/flash.sh` or by copying the
+`.uf2` to the board in BOOTSEL mode.

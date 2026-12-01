@@ -898,15 +898,16 @@ endif()
 # Seeds the guard: never protected, whatever the target's or the toolchain's default.
 set_property(SOURCE src/core/stackguard.c APPEND PROPERTY COMPILE_OPTIONS -fno-stack-protector)
 
-# Signed builds: keep a copy of the ELF as linked, before the SDK's seal below, so that
-# tools/seal-check.sh can seal it again from scratch (#325). POST_BUILD commands run in the
-# order they are added, so this one, added before pico_add_extra_outputs(), runs before the seal.
-if (SOS_SIGN_KEY)
-    add_custom_command(TARGET sos POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:sos> ${CMAKE_CURRENT_BINARY_DIR}/sos.unsealed.elf
-        BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/sos.unsealed.elf
-        VERBATIM)
-endif()
+# Every build: keep a copy of the ELF as linked, before the SDK's seal below (a hash, and a
+# signature with SOS_SIGN_KEY). A signed build's tools/seal-check.sh seals it again from scratch
+# (#325); a release ships it, so that a board's owner can seal an unsigned release with their own
+# key (tools/release/seal.sh, #658). Sealing a sealed image appends a second block (#333).
+# POST_BUILD commands run in the order they are added, so this one, added before
+# pico_add_extra_outputs(), runs before the seal.
+add_custom_command(TARGET sos POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:sos> ${CMAKE_CURRENT_BINARY_DIR}/sos.unsealed.elf
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/sos.unsealed.elf
+    VERBATIM)
 
 pico_add_extra_outputs(sos)   # .uf2, .hex, .bin, .dis, .map
 
