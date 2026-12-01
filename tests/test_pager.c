@@ -22,6 +22,7 @@ typedef struct {
     size_t len;
     int reads;
     size_t largest;                         // the biggest read asked for
+    size_t bytes;                           // bytes read in all
     size_t fail_from;                       // reads reaching this offset fail (0: never)
 } src_t;
 
@@ -30,6 +31,7 @@ static src_t source;
 static size_t src_read(void *ctx, size_t off, char *buf, size_t n) {
     src_t *s = ctx;
     s->reads++;
+    s->bytes += n;
     if (n > s->largest)
         s->largest = n;
     if (s->fail_from && off + n > s->fail_from)
@@ -858,6 +860,123 @@ TEST(random_keys_with_growth_keep_invariants) {
     grow_close();
 }
 
+// --- scans of a big text (#540) ----------------------------------------------------------------
+
+#define BIG_LINES 400000                    // about 10 MB
+#define BIG_NEEDLE_LINE 390001              // the line holding "zzz" (1-based)
+
+static char *big_text(void) {
+    char *text = malloc((size_t)BIG_LINES * 32 + 1);
+    size_t o = 0;
+    for (int i = 1; i <= BIG_LINES; i++)
+        o += (size_t)sprintf(text + o, i == BIG_NEEDLE_LINE ? "line %d zzz here\n"
+                                                             : "line %d of a long file\n", i);
+    return text;
+}
+
+// One step reads at most a step's worth plus a few windows, whatever the text's size: at() loads
+// whole windows, a search that wraps loads one at the start, and a match found then loads the
+// line's start and the last screenful.
+#define STEP_READ_MAX (PAGER_SCAN_STEP + 3 * PAGER_WINDOW)
+
+// Step a scan to its end: the steps taken, each checked against STEP_READ_MAX.
+static unsigned finish_scan(void) {
+    unsigned steps = 0;
+    while (pager_busy(&pg) && steps < 100000) {
+        size_t before = source.bytes;
+        pager_step(&pg);
+        CHECK(source.bytes - before <= STEP_READ_MAX);
+        steps++;
+    }
+    return steps;
+}
+
+TEST(the_end_key_on_a_big_text_counts_in_steps) {
+    char *text = big_text();
+    open_text(text, 10, 60, 0);
+    CHECK(source.len > 9u * 1024 * 1024);
+    draw();
+    source.bytes = 0;
+    key('G');
+    CHECK(source.bytes <= STEP_READ_MAX);   // the key itself: one step, not the whole text
+    CHECK(pager_busy(&pg));
+    CHECK_EQ(pg.top, 0u);                   // the view moves once the count is done
+    draw();
+    CHECK(strstr(status(), "counting lines:") != NULL);
+    CHECK(strstr(status(), "Ctrl-C stops") != NULL);
+    unsigned steps = finish_scan();
+    CHECK(steps > 100);
+    CHECK(!pager_busy(&pg));
+    CHECK_EQ(pg.lines, (long)BIG_LINES);    // what one synchronous pass gave
+    draw();
+    CHECK_LINE(8, "line 400000 of a long file");
+    char want[64];
+    snprintf(want, sizeof(want), "lines %d-%d/%d END", BIG_LINES - 8, BIG_LINES, BIG_LINES);
+    CHECK(strstr(status(), want) != NULL);
+    source.bytes = 0;
+    key('g');
+    key('G');                               // counted: the end at once
+    CHECK(!pager_busy(&pg));
+    CHECK(source.bytes <= 2 * PAGER_WINDOW);
+    pager_free(&pg);
+    free(text);
+}
+
+TEST(a_search_on_a_big_text_runs_in_steps) {
+    char *text = big_text();
+    open_text(text, 10, 60, 0);
+    draw();
+    source.bytes = 0;
+    keys("/zzz\r");
+    CHECK(source.bytes <= STEP_READ_MAX);
+    CHECK(pager_busy(&pg));
+    draw();
+    CHECK(strstr(status(), "searching:") != NULL);
+    finish_scan();
+    draw();
+    CHECK_LINE(0, "line 390001 zzz here");
+    char want[64];
+    snprintf(want, sizeof(want), "found on line %d", BIG_NEEDLE_LINE);
+    CHECK(strstr(status(), want) != NULL);
+    // n wraps around: on from the match to the end, then from the start back to it.
+    key('n');
+    finish_scan();
+    draw();
+    CHECK(strstr(status(), "search wrapped around: found on line 390001") != NULL);
+    // Not found: both parts, then the view stays.
+    keys("/no such words\r");
+    finish_scan();
+    draw();
+    CHECK(strstr(status(), "not found") != NULL);
+    CHECK_LINE(0, "line 390001 zzz here");
+    pager_free(&pg);
+    free(text);
+}
+
+TEST(a_scan_stops_on_ctrl_c_and_q_quits) {
+    char *text = big_text();
+    open_text(text, 10, 60, 0);
+    draw();
+    keys("/no such words\r");
+    CHECK(pager_busy(&pg));
+    CHECK_EQ(key('j'), PAGER_NONE);         // other keys wait for the scan
+    CHECK_EQ(pg.top, 0u);
+    CHECK_EQ(key(0x03), PAGER_NONE);          // Ctrl-C
+    CHECK(!pager_busy(&pg));
+    draw();
+    CHECK(strstr(status(), "stopped") != NULL);
+    CHECK_LINE(0, "line 1 of a long file");
+    key('j');                               // the pager goes on
+    draw();
+    CHECK_LINE(0, "line 2 of a long file");
+    key('G');
+    CHECK(pager_busy(&pg));
+    CHECK_EQ(key('q'), PAGER_QUIT);
+    CHECK(!pager_busy(&pg));
+    pager_free(&pg);
+    free(text);
+}
+
 TEST_MAIN(
     RUN(shows_text_and_status);
     RUN(no_newline_at_the_end_and_empty_text);
@@ -888,4 +1007,7 @@ TEST_MAIN(
     RUN(the_status_row_while_growing);
     RUN(follow_stays_on_the_end_until_a_movement_key);
     RUN(random_keys_with_growth_keep_invariants);
+    RUN(the_end_key_on_a_big_text_counts_in_steps);
+    RUN(a_search_on_a_big_text_runs_in_steps);
+    RUN(a_scan_stops_on_ctrl_c_and_q_quits);
 )

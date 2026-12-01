@@ -20,6 +20,10 @@
 #define CTRL(c) ((c) & 0x1f)
 #define NO_POS  ((size_t)-1)
 
+// pager_t.scan (#540): a count or a search stepped over the text, PAGER_SCAN_STEP bytes at a time.
+enum { SCAN_NONE, SCAN_COUNT, SCAN_FIND };
+enum { AFTER_END, AFTER_HIT };              // a count: then go to the end, or show the match
+
 // --- the window ----------------------------------------------------------------------------------
 
 // The bytes from off on: a pointer into the window and how many are there (at least min(want,
@@ -125,19 +129,6 @@ static bool count_nls(pager_t *p, size_t from, size_t to, long *n, unsigned char
     return true;
 }
 
-// Lines in the text: '\n's, plus one for a last line without one. One pass over the text.
-static long count_lines(pager_t *p) {
-    if (p->lines >= 0)
-        return p->lines;
-    long n = 0;
-    unsigned char last = '\n';
-    bool ok = count_nls(p, 0, p->src.size, &n, &last);
-    if (p->src.size > 0 && last != '\n')
-        n++;
-    if (ok && !p->failed)                   // a count cut short by a read error isn't kept
-        p->lines = n;
-    return n;
-}
 
 // The `top` that puts the last line on the bottom row (0 if the text fits), and how many lines
 // are then on screen: found by walking back from the end, so only the tail of the text is read.
@@ -163,16 +154,19 @@ static size_t end_top(pager_t *p) {
     return start;
 }
 
-// The line number of end_top(): costs the one pass over the text that counts the lines, the
-// first time.
-static long end_line(pager_t *p) {
+// The line number of end_top() into *line, once the lines are counted (pager_t.lines); false
+// until then: counting them is a scan (start_count()).
+static bool end_line(pager_t *p, long *line) {
     end_top(p);
     if (p->end_top_line < 0) {
-        p->end_top_line = count_lines(p) - p->end_shown;
+        if (p->lines < 0)
+            return false;
+        p->end_top_line = p->lines - p->end_shown;
         if (p->end_top_line < 0)
             p->end_top_line = 0;
     }
-    return p->end_top_line;
+    *line = p->end_top_line;
+    return true;
 }
 
 // --- setup ---------------------------------------------------------------------------------------
@@ -261,7 +255,9 @@ void pager_grow(pager_t *p, size_t size) {
             p->lines = -1;
         }
     }
-    if (p->follow)
+    if (pager_busy(p) && p->scan.stop == old && !(p->scan.kind == SCAN_FIND && p->scan.wrapped))
+        p->scan.stop = size;                // a scan to the end goes on to the new end
+    if (p->follow && !pager_busy(p))
         go_end(p);
     changed(p);                             // the end, or the percentage in the status row
 }
@@ -295,9 +291,17 @@ static void move_up(pager_t *p, int k) {
     }
 }
 
+static void start_count(pager_t *p, int after, const char *msg);
+
+// To the last screenful: at once when the lines are counted, else once they are (a scan).
 static void go_end(pager_t *p) {
+    long line;
+    if (!end_line(p, &line)) {
+        start_count(p, AFTER_END, "");
+        return;
+    }
     p->top = end_top(p);
-    p->top_line = end_line(p);
+    p->top_line = line;
 }
 
 static unsigned char fold_byte(unsigned char c) {
@@ -328,17 +332,25 @@ static bool matches(pager_t *p, size_t off, size_t qn) {
     return s && avail >= qn && same(p, s, p->last_find, qn);
 }
 
-// Search [from, stop) for last_find: *hit is where it starts and *nls the '\n's before it from
-// `from` (how many lines down it is).
-static bool search(pager_t *p, size_t from, size_t stop, size_t *hit, long *nls) {
+// Search on in [*off, stop) for last_find, reading at most `budget` bytes: 1 and *hit when found,
+// 0 when [*off, stop) holds no match, -1 when the budget ran out first (*off: where to go on),
+// -2 when a read failed. *nls counts the '\n's passed (how many lines down the match is).
+static int search(pager_t *p, size_t *off_io, size_t stop, size_t budget, size_t *hit, long *nls) {
     const char *q = p->last_find;
-    size_t qn = strlen(q), off = from;
-    long count = 0;
+    size_t qn = strlen(q), off = *off_io, start = off;
+    long count = *nls;
+    int r = 0;
     while (off < stop) {
+        if (off - start >= budget) {
+            r = -1;
+            break;
+        }
         size_t avail;
         const unsigned char *s = at(p, off, 1, false, &avail);
-        if (!s || !avail)
-            return false;
+        if (!s || !avail) {
+            r = -2;
+            break;
+        }
         if (off + avail > stop)
             avail = stop - off;
         size_t i = 0;
@@ -348,13 +360,15 @@ static bool search(pager_t *p, size_t from, size_t stop, size_t *hit, long *nls)
                     if (same(p, s + i, q, qn)) {
                         *hit = off + i;
                         *nls = count;
-                        return true;
+                        *off_io = off + i;
+                        return 1;
                     }
                 } else {                    // across the window's edge: at() may move it
                     if (matches(p, off + i, qn)) {
                         *hit = off + i;
                         *nls = count;
-                        return true;
+                        *off_io = off + i;
+                        return 1;
                     }
                     if (q[0] == '\n')
                         count++;
@@ -368,19 +382,29 @@ static bool search(pager_t *p, size_t from, size_t stop, size_t *hit, long *nls)
         }
         off += i;
     }
-    return false;
+    *off_io = off;
+    *nls = count;
+    return r;
 }
 
-// Show the line holding `hit`, with its number given by the '\n's before it.
-static void show_line(pager_t *p, size_t hit, long line) {
+// Show the line holding `hit`, with its number given by the '\n's before it, and say `msg`. In
+// the last screenful the view shows that, whose line number needs the lines counted: a scan
+// first, if they aren't yet.
+static void show_line(pager_t *p, size_t hit, long line, const char *msg) {
     size_t start = line_start(p, hit), stop = end_top(p);
     if (start > stop) {                     // in the last screenful: show that
+        long end;
+        if (!end_line(p, &end)) {
+            start_count(p, AFTER_HIT, msg);
+            return;
+        }
         p->top = stop;
-        p->top_line = end_line(p);
+        p->top_line = end;
     } else {
         p->top = start;
         p->top_line = line;
     }
+    pager_message(p, msg);
 }
 
 // Just past the last line on screen (the end of the text if it is on screen).
@@ -409,26 +433,119 @@ static void find_next(pager_t *p, bool again) {
         pager_message(p, "");
         return;
     }
-    size_t from = p->top, hit;
-    long from_line = p->top_line, nls;
+    size_t from = p->top;
+    long from_line = p->top_line;
     if (again && p->hit != NO_POS && p->hit >= p->top && p->hit < screen_end(p)) {
         from = p->hit + 1;                  // a match starting with '\n' ends its line
         from_line = p->hit_line + (q[0] == '\n' ? 1 : 0);
     }
+    memset(&p->scan, 0, sizeof(p->scan));
+    p->scan.kind = SCAN_FIND;
+    p->scan.from = from;
+    p->scan.from_line = from_line;
+    p->scan.off = from;
+    p->scan.stop = p->src.size;
+}
+
+// --- scans (#540) --------------------------------------------------------------------------------
+
+bool pager_busy(const pager_t *p) {
+    return p->scan.kind != SCAN_NONE;
+}
+
+// Count the lines (pager_t.lines), then `after`: go to the end, or show the match (p->hit) with
+// `msg`.
+static void start_count(pager_t *p, int after, const char *msg) {
+    memset(&p->scan, 0, sizeof(p->scan));
+    p->scan.kind = SCAN_COUNT;
+    p->scan.after = after;
+    p->scan.stop = p->src.size;
+    p->scan.last = '\n';
+    snprintf(p->scan.msg, sizeof(p->scan.msg), "%s", msg);
+    // Run from pager_step(): a count started by a search's step waits for the next.
+}
+
+static void scan_end(pager_t *p) {
+    p->scan.kind = SCAN_NONE;
+    changed(p);
+}
+
+// The steps below read at most `budget` bytes and return how many they read.
+static size_t count_step(pager_t *p, size_t budget) {
+    size_t from = p->scan.off;
+    size_t to = p->scan.stop - from > budget ? from + budget : p->scan.stop;
+    if (!count_nls(p, from, to, &p->scan.n, &p->scan.last) || p->failed) {
+        scan_end(p);                        // the status row says the read failed
+        return to - from;
+    }
+    p->scan.off = to;
+    if (p->scan.off < p->scan.stop)
+        return to - from;
+    long n = p->scan.n;
+    if (p->src.size > 0 && p->scan.last != '\n')
+        n++;
+    p->lines = n;
+    scan_end(p);
+    long end;
+    if (!end_line(p, &end))
+        return to - from;
+    if (p->scan.after == AFTER_END) {
+        p->top = end_top(p);
+        p->top_line = end;
+    } else {
+        p->top = end_top(p);                // the match is in the last screenful
+        p->top_line = end;
+        pager_message(p, p->scan.msg);
+    }
+    return to - from;
+}
+
+static size_t find_step(pager_t *p, size_t budget) {
+    size_t hit, from = p->scan.off;
+    long nls = p->scan.n;
+    int r = search(p, &p->scan.off, p->scan.stop, budget, &hit, &nls);
+    size_t used = p->scan.off - from;
+    p->scan.n = nls;
+    if (r == -1)
+        return used;                        // more next step
+    if (r == -2) {
+        scan_end(p);
+        return used;
+    }
+    if (r == 0 && !p->scan.wrapped) {       // on from the start, up to where it began
+        p->scan.wrapped = true;
+        p->scan.off = 0;
+        p->scan.stop = p->scan.from;
+        p->scan.n = 0;
+        return used;
+    }
+    scan_end(p);
+    if (r == 0) {
+        pager_message(p, "not found");
+        return used;
+    }
     char msg[64];
-    if (search(p, from, p->src.size, &hit, &nls)) {
-        p->hit_line = from_line + nls;
+    if (!p->scan.wrapped) {
+        p->hit_line = p->scan.from_line + nls;
         snprintf(msg, sizeof(msg), "found on line %ld", p->hit_line + 1);
-    } else if (search(p, 0, from, &hit, &nls)) {
+    } else {
         p->hit_line = nls;
         snprintf(msg, sizeof(msg), "search wrapped around: found on line %ld", p->hit_line + 1);
-    } else {
-        pager_message(p, "not found");
-        return;
     }
     p->hit = hit;
-    show_line(p, hit, p->hit_line);
-    pager_message(p, msg);
+    show_line(p, hit, p->hit_line, msg);
+    return used;
+}
+
+// PAGER_SCAN_STEP bytes of the scan, across its parts (a search's wrap, a count after a match):
+// a scan whose work fits ends within this call.
+void pager_step(pager_t *p) {
+    size_t budget = PAGER_SCAN_STEP;
+    for (int parts = 0; pager_busy(p) && budget > 0 && parts < 8; parts++) {
+        size_t used = p->scan.kind == SCAN_COUNT ? count_step(p, budget) : find_step(p, budget);
+        budget = used < budget ? budget - used : 0;
+    }
+    changed(p);
 }
 
 // --- keys ----------------------------------------------------------------------------------------
@@ -453,8 +570,30 @@ static pager_action_t find_key(pager_t *p, int key) {
     return PAGER_NONE;
 }
 
-pager_action_t pager_key(pager_t *p, int key) {
+static pager_action_t key(pager_t *p, int key);
+
+pager_action_t pager_key(pager_t *p, int k) {
     changed(p);
+    if (pager_busy(p)) {                    // a scan: it can be stopped, or the pager left
+        if (k == CTRL('C') || k == CTRL('G')) {
+            scan_end(p);
+            pager_message(p, "stopped");
+        } else if (k == 'q' || k == 'Q' || k == CTRL('Q') || k == CTRL('X')) {
+            scan_end(p);
+            return PAGER_QUIT;
+        } else if (k == CTRL('L')) {
+            screen_invalidate(&p->scr);
+            return PAGER_RESIZE;
+        }
+        return PAGER_NONE;
+    }
+    pager_action_t a = key(p, k);
+    if (pager_busy(p))                      // the key started a scan: its first step now
+        pager_step(p);
+    return a;
+}
+
+static pager_action_t key(pager_t *p, int key) {
     if (p->finding)
         return find_key(p, key);
     p->msg[0] = '\0';
@@ -597,8 +736,29 @@ static size_t text_row(pager_t *p, size_t pos, char *out, size_t n) {
     return n;
 }
 
+// A size for the status row: "512 KB", "12.5 MB".
+static void size_text(char *out, size_t cap, size_t bytes) {
+    if (bytes < 1024 * 1024)
+        snprintf(out, cap, "%lu KB", (unsigned long)(bytes / 1024));
+    else
+        snprintf(out, cap, "%lu.%lu MB", (unsigned long)(bytes / (1024 * 1024)),
+                 (unsigned long)(bytes % (1024 * 1024) * 10 / (1024 * 1024)));
+}
+
 static size_t status_row(pager_t *p, char *out, size_t n) {
     size_t cols = (size_t)p->scr.cols;
+    if (pager_busy(p)) {
+        char done[24], all[24], line[96];
+        size_t read = p->scan.kind == SCAN_FIND && p->scan.wrapped
+                          ? p->src.size - p->scan.from + p->scan.off
+                          : p->scan.off - (p->scan.kind == SCAN_FIND ? p->scan.from : 0);
+        size_t total = p->scan.kind == SCAN_FIND ? p->src.size : p->scan.stop;
+        size_text(done, sizeof(done), read);
+        size_text(all, sizeof(all), total);
+        snprintf(line, sizeof(line), "%s: %s of %s (Ctrl-C stops)",
+                 p->scan.kind == SCAN_COUNT ? "counting lines" : "searching", done, all);
+        return screen_put_text(out, n, line, cols, NULL);
+    }
     if (p->finding) {
         n = screen_put(out, n, "Search: ", 8);
         return screen_put_text(out, n, p->find, cols - 8, NULL);
