@@ -9,7 +9,7 @@
 // - One fixed label per purpose, so a key made for one use can't stand in for another. A
 //   caller can't supply any part of the label.
 // - Where the root secret comes from is the backend's business: a flash sector on an open board
-//   (core/rootflash.c), OTP memory on a secured one (later).
+//   (core/rootflash.c), OTP memory on a board that has one (core/rootsource.c).
 // - Derive at boot, then lock. All keys are derived during boot; keyprov_lock() ends that, and
 //   from then on keyprov_derive() fails until reset. On an open board the lock is a flag. On a
 //   secured board the backend also locks the OTP page until reset, so a later bug can't read

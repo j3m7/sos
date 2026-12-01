@@ -374,9 +374,11 @@ kind is in.
   comes back is a new owner, and cards the old one encrypted can only be read with the key
   shown when each was formatted. This is deliberate: otherwise someone who has the board
   could erase its configuration, set it up as their own, and have it unlock the cards.
-  `config reset` warns before it does this.
-- **What it protects:** a lost or removed card. Not yet a stolen board: on a board without
-  secure boot the root secret is in flash, which can be read out (issue #64).
+  `config reset` warns before it does this. This holds for the live board: a copy of the
+  configuration sectors taken from flash earlier, put back, brings the old owner back (rollback,
+  accepted in #64, decision 8).
+- **What it protects:** a lost or removed card. Not yet a stolen board: on a board with no
+  valid root secret in OTP the root secret is in flash, which can be read out (issue #64).
 - **Recovery:** an encrypted `sd format` prints the card's id and data key when it finishes, and
   only then: no command shows it later. Store it offline: it's the only way to read the card
   if the board is lost or its configuration erased. With it, a Linux PC reads the card
