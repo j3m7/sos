@@ -12,6 +12,7 @@
 // when not connected, fault_last() when there was no fault).
 
 #include "lua/lua_health.h"
+#include "core/board.h"
 #include "lua/lua_health_table.h"
 
 #include <string.h>
@@ -115,22 +116,24 @@ static void mem_table(lua_info_t *w) {
     }
     lua_info_close(w);
 #if SOS_HAVE_NET
-    cyw43_arch_lwip_begin();
-    struct stats_mem net = lwip_stats.mem;
-    unsigned pool_err = lwip_stats.memp[MEMP_PBUF_POOL]->err;
-    unsigned seg_err = lwip_stats.memp[MEMP_TCP_SEG]->err;
-    cyw43_arch_lwip_end();
-    lua_info_open(w, "lwip");
-    lua_info_int(w, "used", (int64_t)net.used);
-    lua_info_int(w, "peak", (int64_t)net.max);
-    lua_info_int(w, "total", (int64_t)net.avail);
-    // What the `net-pools` check judges, since boot (lwIP's counters, which wrap at 65536).
-    lua_info_open(w, "failures");
-    lua_info_int(w, "packets", pool_err);
-    lua_info_int(w, "segments", seg_err);
-    lua_info_int(w, "heap", net.err);
-    lua_info_close(w);
-    lua_info_close(w);
+    if (board_radio_ok()) {             // no lwIP without the Wi-Fi chip (#546)
+        cyw43_arch_lwip_begin();
+        struct stats_mem net = lwip_stats.mem;
+        unsigned pool_err = lwip_stats.memp[MEMP_PBUF_POOL]->err;
+        unsigned seg_err = lwip_stats.memp[MEMP_TCP_SEG]->err;
+        cyw43_arch_lwip_end();
+        lua_info_open(w, "lwip");
+        lua_info_int(w, "used", (int64_t)net.used);
+        lua_info_int(w, "peak", (int64_t)net.max);
+        lua_info_int(w, "total", (int64_t)net.avail);
+        // What the `net-pools` check judges, since boot (lwIP's counters, which wrap at 65536).
+        lua_info_open(w, "failures");
+        lua_info_int(w, "packets", pool_err);
+        lua_info_int(w, "segments", seg_err);
+        lua_info_int(w, "heap", net.err);
+        lua_info_close(w);
+        lua_info_close(w);
+    }
 #endif
     lua_info_open(w, "stack");
     lua_info_int(w, "peak", (int64_t)stackmon_peak());

@@ -4,6 +4,7 @@
 // The `time` and `nts` commands (moved from shell/shell.c, docs/design/build-features.md §4.1).
 
 #include "time/time_cmd.h"
+#include "core/board.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -175,6 +176,11 @@ void time_command(shell_t *sh, char *args) {
         // against. So only on the console, like the configuration.
         if (!shell_require_admin(sh))
             return;
+        if (!board_radio_ok()) {
+            shell_eprintf(sh, "sntp: no network: the Wi-Fi chip didn't start at boot\n");
+            shell_job_failed(sh);
+            return;
+        }
         shell_eprintf(sh, timesync_request_sntp()
                       ? "sntp: unauthenticated sync from " SOS_NTP_SERVER
                         " started; 'time' shows the result\n"

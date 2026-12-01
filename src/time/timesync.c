@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "time/timesync.h"
+#include "core/board.h"
 
 #include <stdio.h>
 #include <sys/time.h>
@@ -510,7 +511,7 @@ bool timesync_request_nts(void) {
 
 bool timesync_request_sntp(void) {
 #if SOS_HAVE_NET
-    if (nts_running || sntp_running)
+    if (nts_running || sntp_running || !board_radio_ok())  // no lwIP without the chip (#546)
         return false;
     sntp_begin();
     return true;

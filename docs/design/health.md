@@ -2148,7 +2148,8 @@ An ioctl the chip answers with an error status isn't reported at all
 (`sdpcm_process_rx_packet()` has a TODO for it); only failures to get an answer are. The
 driver's failures while initialising the chip at boot (`F2 not ready`, `HT not ready`,
 backplane timeouts during `cyw43_arch_init()`) can't be judged by a check: if it fails, `main()`
-stops there (`cyw43 init failed`).
+logs `cyw43 init failed` and the board boots on without the network (#546): the console, the
+card and the checks work, `wifi`, `net` and TLS say there's no network, and `net-pools` SKIPs.
 
 **Where the counters live, with no driver change.** The driver includes `CYW43_CONFIG_FILE` in
 place of the SDK's `cyw43_configport.h` when it is defined. SOS defines it in `CMakeLists.txt`

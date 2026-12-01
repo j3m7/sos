@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "shell/shell.h"
+#include "core/board.h"
 #include "shell/words.h"
 #include "shell/login.h"
 #include "shell/pin_cmd.h"
@@ -617,13 +618,17 @@ static void cmd_mem(shell_t *sh) {
     }
     shell_printf(sh, "  %-8s %7u\n", "other", (unsigned)(h.used > tagged ? h.used - tagged : 0));
 #if SOS_HAVE_NET
-    cyw43_arch_lwip_begin();
-    struct stats_mem net = lwip_stats.mem;
-    cyw43_arch_lwip_end();
-    // lwIP's heap only (MEM_SIZE); its packet and connection pools are in `wifi stats`.
-    shell_printf(sh, "lwip:  %u in use, %u peak, %u total (lwIP's own heap, not part of the above; "
-                     "its pools: wifi stats)\n",
-                 (unsigned)net.used, (unsigned)net.max, (unsigned)net.avail);
+    if (!board_radio_ok()) {
+        shell_printf(sh, "lwip:  not started (the Wi-Fi chip didn't start)\n");
+    } else {
+        cyw43_arch_lwip_begin();
+        struct stats_mem net = lwip_stats.mem;
+        cyw43_arch_lwip_end();
+        // lwIP's heap only (MEM_SIZE); its packet and connection pools are in `wifi stats`.
+        shell_printf(sh, "lwip:  %u in use, %u peak, %u total (lwIP's own heap, not part of the "
+                         "above; its pools: wifi stats)\n",
+                     (unsigned)net.used, (unsigned)net.max, (unsigned)net.avail);
+    }
 #endif
     shell_printf(sh, "stack: %u peak of %u bytes\n",
                  (unsigned)stackmon_peak(), (unsigned)stackmon_size());

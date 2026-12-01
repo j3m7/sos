@@ -220,15 +220,14 @@ int main(void) {
 #if SOS_HAVE_TLS
     tls_init();                         // and TLS connections' peaks from it
 #endif
-    if (wolfCrypt_Init() != 0) {
-        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "crypto init failed");
-        return 1;
-    }
+    // Nothing works without these: a panic, whose record names why (core/fault.c), rather than
+    // returning from main(), which the SDK turns into a breakpoint, a hard fault with no reason
+    // and a reboot (#546, audit F208).
+    if (wolfCrypt_Init() != 0)
+        panic("crypto init failed (wolfCrypt)");
 #if SOS_HAVE_SSH
-    if (wolfSSH_Init() != WS_SUCCESS) {
-        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "crypto init failed");
-        return 1;
-    }
+    if (wolfSSH_Init() != WS_SUCCESS)
+        panic("crypto init failed (wolfSSH)");
 #endif
     // Self-checks (core/health.h), before anything below can make a key: a failed check closes
     // the gates that the root secret, the owner secret and the host key ask first.
@@ -257,11 +256,22 @@ int main(void) {
 #endif
 
 #if SOS_HAVE_NET
-    if (cyw43_arch_init_with_country(wifi_country_code())) {
-        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "cyw43 init failed");
-        return 1;
-    }
-    wifi_start();                       // connects in the background; the console works meanwhile
+    // The Wi-Fi chip's driver. If it doesn't start, SOS boots on without the network (#546,
+    // audit F208): returning from main() rebooted the board forever with no console to say
+    // why. Everything that would take the driver's lock checks board_radio_ok() first.
+#ifdef SOS_TEST_CYW43_INIT_FAIL
+    // TEST ONLY: as if the driver failed to start (the init isn't called at all).
+    log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "TEST: the Wi-Fi chip's driver is not started");
+    bool radio = false;
+#else
+    bool radio = cyw43_arch_init_with_country(wifi_country_code()) == 0;
+#endif
+    board_radio_set(radio);
+    if (radio)
+        wifi_start();                   // connects in the background; the console works meanwhile
+    else
+        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "cyw43 init failed: no Wi-Fi until a reset; the "
+                "console works");
 #endif
     board_led_init();
     pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)

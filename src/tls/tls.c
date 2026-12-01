@@ -21,6 +21,7 @@
 
 #include "pico-sshd/ringbuffer.h"
 
+#include "core/board.h"
 #include "core/cryptoheap.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
@@ -747,6 +748,10 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     }
     if (!plain && tls_host_is_ip(host)) {
         fail(c, "%s", TLS_IP_HOST);
+        return c;
+    }
+    if (!board_radio_ok()) {            // no lwIP: the Wi-Fi chip didn't start (#546)
+        fail(c, "no network: the Wi-Fi chip didn't start");
         return c;
     }
     const char *no_clock = tls_admit_clock(use, plain, timesync_clock_set());

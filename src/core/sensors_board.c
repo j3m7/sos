@@ -21,6 +21,7 @@
 // (docs/design/build-features.md §4.8).
 
 #include "core/sensors.h"
+#include "core/board.h"
 
 #include "hardware/adc.h"
 #if SOS_HAVE_NET
@@ -81,16 +82,21 @@ int sensors_read_temp(void) {
 
 int sensors_read_vsys(void) {
 #if SOS_HAVE_NET && defined(PICO_VSYS_PIN) && defined(CYW43_WL_GPIO_VBUS_PIN)
-    cyw43_thread_enter();
+    // Without the Wi-Fi chip's driver (#546) its lock can't be taken: USB power is unknown, and
+    // VSYS is read with nobody else on the shared pin.
+    bool radio = board_radio_ok();
+    if (radio)
+        cyw43_thread_enter();
     // USB power, from the Wi-Fi chip's VBUS sense pin. Asking also wakes the Wi-Fi chip, which
     // Raspberry Pi's read_vsys example does before reading VSYS.
-    usb = cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN) ? 1 : 0;
+    usb = radio ? (cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN) ? 1 : 0) : -1;
     adc_gpio_init(PICO_VSYS_PIN);
     adc_select_input(PICO_VSYS_PIN - ADC_BASE_PIN);
     for (unsigned i = 0; i < SENSORS_VSYS_DISCARD; i++)
         (void)adc_read();
     uint32_t sum = sum_conversions();
-    cyw43_thread_exit();
+    if (radio)
+        cyw43_thread_exit();
     int mv = sensors_vsys_mv(sum, SENSORS_SAMPLES, SENSORS_VREF_UV, SENSORS_VSYS_DIVIDER);
     sensors_stats_add(&vsys_stats, mv, uptime_s());
     sensors_window_add(&vsys_window, mv);
