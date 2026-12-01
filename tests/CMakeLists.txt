@@ -385,6 +385,9 @@ if (BASH_EXE)
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
     # tools/board/lock.sh: who has a test board (docs/development.md, "Board slots").
     add_test(NAME board_lock COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-lock-test.sh)
+    # tools/board/boardio.py and mail-test.py: the slot check by exact name, the account
+    # file's mode (#550).
+    add_test(NAME board_scripts COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-scripts-test.sh)
     # Timed waits (queue order, a stopped waiter leaving): alone, not beside the heavy suites,
     # until the rare failure under full parallel load is understood (#399).
     set_tests_properties(board_lock PROPERTIES RUN_SERIAL TRUE)
