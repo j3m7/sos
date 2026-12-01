@@ -1277,8 +1277,12 @@ SYNOPSIS
 
 DESCRIPTION
     Lua 5.4 runs on core 1, so a script can compute flat out without slowing
-    the console, SSH or the watchdog. 'lua <file>' runs a script from the card
-    (a relative path starts at the working directory); 'lua -e <code>' runs
+    the console, SSH or the watchdog. Core 1 is started for the first script
+    with 32 KB of heap for its stack ('mem' shows it under 'lua') and parked
+    again, the memory given back, 30 s after the last script has ended; a
+    script that starts while the heap is too short for the stack says so.
+    'lua <file>' runs a script from the card (a relative path starts at the
+    working directory); 'lua -e <code>' runs
     the code given; 'lua' opens a prompt where each line runs as entered, in
     one state for the session (an expression's value is printed; Ctrl-C
     interrupts a line; Ctrl-D on an empty line or 'exit' leaves; Tab completes
@@ -1649,7 +1653,8 @@ DESCRIPTION
     A build without a feature leaves its tags out ('version' shows the
     features line); without editor and pager, 'editor' is named 'pipes'.
     After a Lua script has run, also how deep the last script went into core
-    1's 32 KB stack.
+    1's 32 KB stack. That stack is heap, counted under 'lua' while a script
+    runs and for 30 s after; then core 1 is parked and the 32 KB come back.
 
     The heap is about 345 KB and is shared: an SSH session uses up to ~100 KB
     while transferring, a TLS handshake needs about 64 KB free, a Lua script
