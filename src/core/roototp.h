@@ -42,7 +42,9 @@
 // it, someone with a cable could read those bytes, add the check and the marker, and make it
 // the board's root secret: one they know. So every page of the list up to and including the
 // secret's must be locked against the bootloader's writes (the page's permanent lock word,
-// LOCK_BL not "read-write"; the burn image sets it). The firmware reads those lock words at
+// LOCK_BL not "read-write"; the burn image sets it), and the secret's own page against its
+// reads as well: LOCK_BL "inaccessible", since at "read-only" the boot ROM still serves the page
+// to `picotool otp get` (#515). The burn locks every page it writes inaccessible. The firmware reads those lock words at
 // boot (roototp_locks_ok). A console-only board whose pages aren't locked so has no source; an
 // open board is warned.
 //
@@ -136,12 +138,18 @@ typedef enum {
 // be read, which counts the same).
 bool roototp_bootloader_can_write(uint32_t lock1_raw);
 
+// LOCK_BL isn't "inaccessible" (3, what the burn writes), so the bootloader may still read the
+// page: read-only (1) serves `picotool otp get`. A word that can't be read counts the same.
+// The secret's page must not pass this (#515).
+bool roototp_bootloader_can_read(uint32_t lock1_raw);
+
 // The lock word's LOCK_S field says Secure code (the firmware) may write the page. A word that
 // can't be read counts as "may not".
 bool roototp_secure_can_write(uint32_t lock1_raw);
 
-// Are all pages of the list up to and including `index` locked against the bootloader's
-// writes? If not, *open_page (may be NULL) is the first that isn't, as an OTP page number.
+// Are the pages of the list before `index` locked against the bootloader's writes, and page
+// `index` (the secret's) against its reads too (LOCK_BL inaccessible)? If not, *open_page (may be
+// NULL) is the first that isn't, as an OTP page number.
 bool roototp_locks_ok(const roototp_reader_t *r, unsigned index, unsigned *open_page);
 
 // Which source this board uses. `otp_secret_ok`: for ROOTOTP_FOUND, whether roototp_read()
