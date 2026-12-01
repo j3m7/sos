@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The root secret's record on an open board: 32 random bytes from which every other key is
-// derived (core/keyprov.h, issue #64). On a board without secure boot it's kept in flash, in
-// a sector of its own (core/rootflash.c). That protects nothing: anyone with the board can read
-// the flash. It's there so the same formats and code run on an open board as on a secured one,
-// where the secret is in OTP memory instead.
+// derived (core/keyprov.h, issue #64). On a board with no valid root secret in OTP it's kept in
+// flash, in a sector of its own (core/rootflash.c). That protects nothing: anyone with the board
+// can read the flash. It's there so the same formats and code run on an open board as on a
+// secured one, where the secret is in OTP memory instead.
 //
 // The sector holds the same record twice, in its first two 256-byte flash pages (copy A in page
 // 0, copy B in page 1), so one damaged page doesn't lose everything derived from the secret.

@@ -529,7 +529,8 @@ target_sources(sos PRIVATE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC})
 
 # Warnings for our own code only (third-party sources are compiled into this target too).
 # -Wstack-usage: any one function's frame over 1.5K, or unbounded (alloca), against an 8K core 0
-# stack shared with interrupt handlers and a 4K core 1 stack. The largest today are ~1K: two
+# stack shared with interrupt handlers (core 1 gets LUA_CORE1_STACK bytes from the heap, in
+# src/lua/lua_core1.h). The largest today are ~1K: two
 # 512-byte path copies (path_is_protected), a FatFs FIL with its sector buffer (sd test).
 include(cmake/warnings.cmake)
 set(SOS_FIRMWARE_WARNINGS ${SOS_WARNINGS} -Wstack-usage=1536)

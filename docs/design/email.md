@@ -225,6 +225,10 @@ redirect through a browser on another machine.
   should warn on a plain card.
 - **Who may use it:** any shell, SSH included (D2); setting up accounts and passwords is
   console-only.
+- **Limits:** host names (IMAP and SMTP) are at most 63 bytes (`MAIL_HOST_MAX`,
+  `src/mail/account.h`). IMAP logs in with `AUTHENTICATE PLAIN` only (a server without
+  `AUTH=PLAIN`, or with `LOGINDISABLED`, is refused); SMTP with `AUTH PLAIN` or, failing that,
+  `AUTH LOGIN`.
 - **Sending is outward-facing:** `send` shows the envelope (from, to, subject, size) and asks
   for `yes`, like `tls roots add`.
 

@@ -22,6 +22,7 @@ git clone --depth 1 -b v5.9.4-stable https://github.com/wolfSSL/wolfssl.git
 git clone --depth 1 -b v1.6.0-stable https://github.com/wolfSSL/wolfssh.git
 git clone --depth 1 -b v3.6.2 https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico.git
 git clone --depth 1 -b v5.4.9 https://github.com/lua/lua.git
+git clone https://github.com/madler/zlib.git      # then check out the commit the submodule pins
 ```
 
 ```cmake
@@ -30,6 +31,7 @@ set(WOLFSSL_ROOT "<deps-dir>/wolfssl")
 set(WOLFSSH_ROOT "<deps-dir>/wolfssh")
 set(SDCARD_ROOT  "<deps-dir>/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico")
 set(LUA_ROOT     "<deps-dir>/lua")
+set(ZLIB_ROOT    "<deps-dir>/zlib")
 ```
 
 ```sh
@@ -37,9 +39,11 @@ set(LUA_ROOT     "<deps-dir>/lua")
 export PICO_SDK_PATH="<deps-dir>/pico-sdk"
 ```
 
-The submodules can then stay uninitialized. `git submodule status` shows the pinned commits;
-when they change, check out the same commits in your copies. `-DWOLFSSL_ROOT=...` on the
-command line or a git-ignored `CMakeUserPresets.json` work too.
+The submodules can then stay uninitialized. zlib isn't optional, though: with `lib/zlib` empty,
+`ZLIB_ROOT` must point at a checkout, or the build stops with an error (`cmake/zlib.cmake`). `git submodule status` shows the pinned commits; when they change, check out the
+same commits in your copies. `-DWOLFSSL_ROOT=...` on the command line or a git-ignored
+`CMakeUserPresets.json` work too. In a clone that keeps the submodules, `lib/zlib` must be
+initialized (`git submodule update --init lib/zlib`; `just new-worktree` does it).
 
 ## Before a pull request
 
@@ -293,7 +297,11 @@ the hash of the key the refused image is signed with.
 A test board is used by one person or session at a time, for a slot: from flashing a branch's
 image to putting current main's image back. `tools/board/lock.sh` keeps the slot, the queue of
 those waiting for it, and the history of past slots, so that nobody tracks them by hand. Every
-worktree of the clone sees the same ones (in `.git/board-slots/`).
+worktree of one clone sees the same ones: they live in the clone's git common directory
+(`.git/board-slots/`). Two separate clones that share a board would each keep their own slots,
+so set `SOS_BOARD_SLOTS` to one directory in both (`export SOS_BOARD_SLOTS=~/board-slots`) and
+every `tools/board/lock.sh` call, and the scripts that check the slot, use that directory
+instead.
 
 ```sh
 tools/board/lock.sh status          # the holder, the queue, the last releases
