@@ -40,6 +40,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/hwtest.h"
+#include "core/load.h"
 #include "core/log.h"
 #include "core/selftest.h"
 #include "core/sensors.h"
@@ -93,6 +94,15 @@ static health_step_t check_heap(void **state, bool cancel, health_result_t *out)
     int self = health_find("heap");
     const health_entry_t *e = self >= 0 ? health_entry((unsigned)self) : NULL;
     health_judge_heap(heap_free(), e ? e->result.status : HEALTH_NONE, out);
+    return HEALTH_DONE;
+}
+
+// The load accounting's current averages (core/load.h): the last complete minute's longest pass.
+static health_step_t check_load(void **state, bool cancel, health_result_t *out) {
+    (void)state;
+    if (!cancel)
+        health_judge_load(load_percent(sos_load.core0[0]), load_percent(sos_load.core1[0]),
+                          sos_load.last.max_us, out);
     return HEALTH_DONE;
 }
 
@@ -404,6 +414,7 @@ static const health_check_t checks[] = {
     {"heap", HEALTH_BACKGROUND, SEED_PERIOD_S, 0, 0, check_heap},
     {"chip-temp", HEALTH_BACKGROUND, SEED_PERIOD_S, 0, 0, check_temp},
     {"supply", HEALTH_BACKGROUND, SEED_PERIOD_S, 0, 0, check_supply},
+    {"load", HEALTH_BACKGROUND, 60, 0, 0, check_load},
     {"config", HEALTH_BACKGROUND, STATE_PERIOD_S, 40, 0, statecheck_config_step},
     {"rootsecret", HEALTH_BACKGROUND, STATE_PERIOD_S, 45, 0, statecheck_root_step},
     {"otp", HEALTH_BACKGROUND, STATE_PERIOD_S, 50, 0, statecheck_otp_step},

@@ -185,6 +185,10 @@ add_executable(test_progress test_progress.c)
 target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progress COMMAND test_progress)
 
+add_executable(test_load test_load.c ${SOS_ROOT}/src/core/load.c)
+target_include_directories(test_load PRIVATE ${SOS_ROOT}/src)
+add_test(NAME load COMMAND test_load)
+
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)

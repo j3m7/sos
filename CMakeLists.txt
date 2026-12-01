@@ -305,6 +305,7 @@ set(SOS_SOURCES
     src/core/pwverify.c
     src/core/random.c
     src/core/wdog.c
+    src/core/load.c
     src/core/fault.c
     src/core/stackmon.c
     src/core/stackguard.c

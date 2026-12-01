@@ -96,6 +96,21 @@ SKIP, which refuses nothing, and is tried again in 5 minutes. Lua scripts read
 the results with `sos.health()`. See `man health` and the design,
 [`docs/design/health.md`](design/health.md).
 
+## CPU load
+
+`load` shows how busy the two cores are and how long the main loop's passes take
+([man page](../man/load.txt)); `uptime` repeats the cores' line. Core 0 runs everything but Lua
+as a loop of passes that each end in a 5 ms sleep, so its load is the share of wall time outside
+that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated once a
+second, integer arithmetic). Core 1 runs Lua and is sampled once per pass: busy while a script
+runs and isn't waiting for core 0, output, a prompt line, `sos.sleep` or a timer. Interrupt time
+(the Wi-Fi driver, lwIP, USB) counts as idle when it lands in the sleep and as busy when it lands
+in a pass. The `pass` line keeps the average and the longest pass of the last whole minute and of
+the one in progress: the longest pass is what makes SSH lag and, past the watchdog's 8 s, resets
+the board. The `load` health check warns when core 0's 1-minute figure is over 80 %
+(`HEALTH_LOAD_WARN_PCT`); a threshold on the longest pass waits for board numbers (#655). The
+code is src/core/load.c, pure C with host tests.
+
 ## Chip temperature calibration
 
 `temp` reads the RP2350's own temperature sensor. Uncalibrated it is a few degrees off: the

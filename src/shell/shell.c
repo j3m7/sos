@@ -37,6 +37,7 @@
 #include "core/glitchdet.h"
 #include "core/resetwhy.h"
 #include "core/health.h"
+#include "core/load.h"
 #include "core/statecheck.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
@@ -77,6 +78,7 @@
 #include "files/tar.h"
 #endif
 #if SOS_HAVE_LUA
+#include "lua/lua_bridge.h"
 #include "lua/lua_core1.h"
 #include "lua/lua_host.h"
 #endif
@@ -327,6 +329,7 @@ static void cmd_bootkey(shell_t *sh) {
 static void cmd_help(shell_t *sh) {
     shell_printf(sh, "help              this list\n");
     shell_printf(sh, "uptime [history]  time since boot, and why it last reset; recorded boots\n");
+    shell_printf(sh, "load              how busy the two cores are, and the main loop's pass time\n");
     shell_printf(sh, "temp              chip temperature, lowest and highest since boot\n");
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
@@ -462,6 +465,38 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "reboot            restart the device\n");
 }
 
+// `load: core 0 12 % 9 % 7 %, core 1 0 % 0 % 3 % (1, 5, 15 min)`: uptime's second line.
+static void load_line(shell_t *sh) {
+    const load_t *l = &sos_load;
+    shell_printf(sh, "load: core 0 %u %% %u %% %u %%, core 1 %u %% %u %% %u %% (1, 5, 15 min)\n",
+                 load_percent(l->core0[0]), load_percent(l->core0[1]), load_percent(l->core0[2]),
+                 load_percent(l->core1[0]), load_percent(l->core1[1]), load_percent(l->core1[2]));
+}
+
+// `load`: the two cores' busy fractions and the passes' work time (core/load.h).
+static void cmd_load(shell_t *sh) {
+    const load_t *l = &sos_load;
+    shell_printf(sh, "core 0:  %3u %% %3u %% %3u %%   (1, 5, 15 min)\n", load_percent(l->core0[0]),
+                 load_percent(l->core0[1]), load_percent(l->core0[2]));
+#if SOS_HAVE_LUA
+    const char *lua = lua_job.state == LJ_RUNNING || lua_job.state == LJ_START
+                          ? "   (lua running)" : "   (lua idle)";
+#else
+    const char *lua = "";
+#endif
+    shell_printf(sh, "core 1:  %3u %% %3u %% %3u %%%s\n", load_percent(l->core1[0]),
+                 load_percent(l->core1[1]), load_percent(l->core1[2]), lua);
+    uint32_t last_avg = load_minute_avg_us(&l->last), cur_avg = load_minute_avg_us(&l->cur);
+    if (l->last.passes)
+        shell_printf(sh, "pass:    %lu.%lu ms avg, %lu ms max, %lu passes (last minute); ",
+                     (unsigned long)(last_avg / 1000), (unsigned long)(last_avg / 100 % 10),
+                     (unsigned long)(l->last.max_us / 1000), (unsigned long)l->last.passes);
+    else
+        shell_printf(sh, "pass:    no complete minute yet; ");
+    shell_printf(sh, "now %lu.%lu ms avg, %lu ms max\n", (unsigned long)(cur_avg / 1000),
+                 (unsigned long)(cur_avg / 100 % 10), (unsigned long)(l->cur.max_us / 1000));
+}
+
 static void cmd_uptime(shell_t *sh) {
     uint64_t s = to_us_since_boot(get_absolute_time()) / 1000000;
     // The reason (core/resetwhy.h); a fault's record gets a line of its own (it's long).
@@ -469,6 +504,7 @@ static void cmd_uptime(shell_t *sh) {
     shell_printf(sh, "up %llud %02llu:%02llu:%02llu (last reset: %s)\n",
                  s / 86400, (s / 3600) % 24, (s / 60) % 60, s % 60,
                  fault ? resetwhy_name(resetwhy()) : resetwhy_text());
+    load_line(sh);
     if (fault)
         shell_printf(sh, "last reset: %s\n", resetwhy_text());
     // Each flash write stops everything else for as long as it takes (core/flashop.h).
@@ -1851,6 +1887,14 @@ static void run_uptime(shell_t *sh, char *args) {
         cmd_uptime(sh);
 }
 static void run_power(shell_t *sh, char *args) { (void)args; cmd_power(sh); }
+static void run_load(shell_t *sh, char *args) {
+    if (args && *args) {
+        shell_eprintf(sh, "usage: load\n");
+        shell_job_failed(sh);
+        return;
+    }
+    cmd_load(sh);
+}
 static void run_version(shell_t *sh, char *args) { (void)args; cmd_version(sh); }
 static void run_mem(shell_t *sh, char *args) {
     if (!args) {
@@ -2227,6 +2271,7 @@ static const shell_cmd_t commands[] = {
     {"help", run_help, NULL, NULL, 0},
     {"?", run_help, NULL, NULL, SHELL_HIDDEN},
     {"uptime", run_uptime, NULL, uptime_words, 0},
+    {"load", run_load, NULL, NULL, 0},
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},

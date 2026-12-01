@@ -78,7 +78,7 @@ extern lua_job_t lua_job;
 // every instruction once a stop was asked) and in its own wait loops (sos.sleep, the timers),
 // and sets `waiting` while it waits for something else: core 0's answer to a request, room in
 // the output buffer, or the prompt's next line. A script inside one long C call does neither.
-enum { LUA_WAIT_NONE, LUA_WAIT_CORE0, LUA_WAIT_OUTPUT, LUA_WAIT_LINE };
+enum { LUA_WAIT_NONE, LUA_WAIT_CORE0, LUA_WAIT_OUTPUT, LUA_WAIT_LINE, LUA_WAIT_SLEEP };
 typedef struct {
     volatile uint32_t beats;
     volatile uint8_t waiting;
