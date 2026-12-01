@@ -163,6 +163,8 @@ static void serve_write(void) {
     UINT n = 0;
     if (!req_path(path) || !req_may_write(path))
         return;
+    if (held.kind != LUA_HELD_NONE && !strcmp(held.path, path))
+        lua_held_release(&held);                // not locked against its own script
     if (lua_req.offset == LR_WRITE_MORE) {
         if (files_card_changed(write_card)) {
             req_error(FILES_CARD_CHANGED);
@@ -603,8 +605,11 @@ static void serve(bool main_loop) {
 #if !SOS_HAVE_HTTP && !SOS_HAVE_NET
     (void)main_loop;                    // only the network's requests wait for the main loop
 #endif
-    if (lua_req.type != LR_READ && lua_req.type != LR_LIST)
-        lua_held_release(&held);                // the script has moved on from what it read
+    // The script has moved on from what it read. Not a write: sos.copy writes each chunk it
+    // reads, and the file it reads stays held across them (a write to that file itself lets
+    // go of it first, in serve_write()).
+    if (lua_req.type != LR_READ && lua_req.type != LR_LIST && lua_req.type != LR_WRITE)
+        lua_held_release(&held);
     if (lua_req.type == LR_STDIN) {
         // Answered from lua_step(), the script's own step, which can read the pipe; here only
         // when there is nothing to wait for: no pipe (the end), or the script is stopping.
