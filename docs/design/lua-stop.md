@@ -1,7 +1,7 @@
 # Stopping a script stuck in one C call: design note (#483)
 
 Status (2026-12-01): final, decided by the Reviewer (the user left this one to them): build A
-(§3A) with a copied, patched `lstrlib.c` (§5); B is parked. A built (PR pending); B parked. Part of #415 (the Lua
+(§3A) with a copied, patched `lstrlib.c` (§5), built (PR pending); B is parked. Part of #415 (the Lua
 security model); audit F005.
 
 ## 1. The problem
