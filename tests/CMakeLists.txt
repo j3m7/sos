@@ -58,9 +58,11 @@ add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 find_program(PYTHON3_EXE python3)
 if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
+    # tools/lint-console-only.py: a SHELL_ADMIN command's page marks it console only (#542).
+    add_test(NAME lint_console_only COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-console-only.py ${SOS_ROOT})
 else()
     # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
-    message(WARNING "python3 not found: the lint_messages test is skipped")
+    message(WARNING "python3 not found: the lint_messages and lint_console_only tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
@@ -235,6 +237,13 @@ add_test(NAME charwidth COMMAND test_charwidth)
 add_executable(test_editor test_editor.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_editor PRIVATE ${SOS_ROOT}/src)
 add_test(NAME editor COMMAND test_editor)
+# src/edit/edit.c: `edit <file>` on a card in memory (tests/stubs/ff.h): saving through
+# <file>.~edit, what a leftover means, a file changed since it was opened, 64-bit sizes (#539).
+add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/editor.c
+    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME edit_cmd COMMAND test_edit_cmd)
 
 # src/edit/pager.c: the pager's window, keys and screen.
 add_executable(test_pager test_pager.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
