@@ -388,12 +388,113 @@ TEST(sweep_is_bounded_per_mount) {
     fsck_disk_free(d);
 }
 
+// --- #555 -------------------------------------------------------------------------------------
+
+static void put_set_file(const char *dir, unsigned k, const char *ext) {
+    char p[64];
+    snprintf(p, sizeof(p), "%s/%08x%s", dir, k, ext);
+    CHECK(write_file(p, 10, k));
+}
+
+// F079: more sets than a sweep tracks (SETS_MAX): the untracked sets' files aren't strays (a .old
+// may be the only copy of its target); the next mount settles them.
+TEST(untracked_sets_survive_the_sweep) {
+    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    CHECK(fsck_disk_mount(d));
+    f_mkdir("/sys/tmp");
+    for (unsigned k = 0; k < 40; k++)
+        put_set_file("/sys/tmp", k, ".new");            // never complete: settled by deleting
+    CHECK_EQ(stage_sweep(NULL, NULL), 0);
+    CHECK_EQ(entries("/sys/tmp"), 8);                    // the 8 past SETS_MAX, kept
+    CHECK_EQ(stage_sweep(NULL, NULL), 0);
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+// F080: a staging directory that can't be read whole is left as it is.
+TEST(a_read_error_leaves_the_directory) {
+    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    CHECK(fsck_disk_mount(d));
+    f_mkdir("/sys/tmp");
+    for (unsigned k = 0; k < 60; k++)                   // several directory sectors
+        put_set_file("/sys/tmp", k, ".new");
+    CHECK(write_file("/sys/tmp/stray", 10, 1));
+    unsigned before = entries("/sys/tmp");
+    fsck_disk_unmount();
+    CHECK(fsck_disk_mount(d));                          // a cold cache: the walk reads the card
+    said[0] = '\0';
+    fsck_disk_reads_left = 2;
+    stage_sweep(say, NULL);
+    fsck_disk_reads_left = -1;
+    CHECK(strstr(said, "/sys/tmp can't be read") != NULL);
+    CHECK_EQ(entries("/sys/tmp"), before);
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+// F081: a .old that can't be removed (open elsewhere: FF_FS_LOCK) keeps its record, the .dst.
+TEST(a_kept_old_keeps_its_record) {
+    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    CHECK(fsck_disk_mount(d));
+    f_mkdir("/sys/tmp");
+    static const char rec[] = "replace\n" TARGET "\n";
+    FIL f;
+    UINT w = 0;
+    CHECK(f_open(&f, "/sys/tmp/0000abcd.dst", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, rec, sizeof(rec) - 1, &w) == FR_OK);
+    f_close(&f);
+    CHECK(write_file("/sys/tmp/0000abcd.old", OLD_SIZE, 1));  // cut in step 5
+    FIL held;
+    CHECK(f_open(&held, "/sys/tmp/0000abcd.old", FA_READ) == FR_OK);
+    stage_sweep(NULL, NULL);
+    FILINFO fi;
+    CHECK(f_stat("/sys/tmp/0000abcd.old", &fi) == FR_OK);
+    CHECK(f_stat("/sys/tmp/0000abcd.dst", &fi) == FR_OK);    // kept with it
+    f_close(&held);
+    stage_sweep(NULL, NULL);
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    CHECK_EQ(which(TARGET), 1);
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+// F082: a pass reads at most ENTRIES_MAX entries of a directory; with more, no set is settled
+// (one may lie past the cap) and the mount says so.
+TEST(a_flooded_directory_is_read_in_bounds) {
+    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    CHECK(fsck_disk_mount(d));
+    f_mkdir("/sys/tmp");
+    for (unsigned k = 0; k < 600; k++)
+        put_set_file("/sys/tmp", k, ".new");
+    said[0] = '\0';
+    CHECK_EQ(stage_sweep(say, NULL), 0);
+    CHECK(strstr(said, "/sys/tmp holds more than 512 entries") != NULL);
+    CHECK_EQ(entries("/sys/tmp"), 600);
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+// F068: a file where a layout directory goes fails the layout, with its path.
+TEST(a_file_in_the_layouts_way) {
+    fsck_disk_t *d = fsck_disk_fat32(1);
+    CHECK(d != NULL);
+    CHECK(fsck_disk_mount(d));
+    CHECK(f_mkdir("/var") == FR_OK);
+    CHECK(write_file("/var/tmp", 10, 1));
+    const char *where = NULL;
+    CHECK_EQ(stage_make_layout(&where), FR_EXIST);
+    CHECK(where && !strcmp(where, "/var/tmp"));
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
 TEST(layout_made_on_a_new_card) {
     fsck_disk_t *d = fsck_disk_fat32(1);
     CHECK(d != NULL);
     CHECK(fsck_disk_mount(d));
-    CHECK(stage_make_layout() == FR_OK);
-    CHECK(stage_make_layout() == FR_OK);            // again: nothing to do
+    CHECK(stage_make_layout(NULL) == FR_OK);
+    CHECK(stage_make_layout(NULL) == FR_OK);            // again: nothing to do
     static const char *const dirs[] = {
         "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var/conf/tls", "/var/conf/mail",
         "/var/conf/tmp", "/var/mail/_state", "/var/lua/lib", "/var/inbox", "/var/tmp",
@@ -410,6 +511,11 @@ TEST(layout_made_on_a_new_card) {
 TEST_MAIN(
     RUN(tree_mapping);
     RUN(layout_made_on_a_new_card);
+    RUN(untracked_sets_survive_the_sweep);
+    RUN(a_read_error_leaves_the_directory);
+    RUN(a_kept_old_keeps_its_record);
+    RUN(a_flooded_directory_is_read_in_bounds);
+    RUN(a_file_in_the_layouts_way);
     RUN(abort_leaves_the_target);
     RUN(a_card_change_leaves_the_staged_names_alone);
     RUN(cut_while_staging_leaves_the_old_file);
