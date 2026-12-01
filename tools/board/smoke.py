@@ -204,6 +204,25 @@ def file_steps(run, ssh, host, user):
     run.step("cleanup", cleanup)
 
 
+def refresh_card_check(run, port, password):
+    """`health run card` on the console, before the SSH steps read the health table.
+
+    The card check yields to whatever holds files ("files open"), is not gated, and so only runs
+    again after its 6-hour period: a file command or SFTP transfer in the minutes before the
+    smoke run leaves a SKIP that the fs module's card step would report (#550). `health run` is
+    console-only."""
+    con = boardio.Console(port, password)
+    try:
+        def refresh():
+            con.login()
+            out = con.run("health run card")
+            ok = re.search(r"^card\s+(PASS|WARN|FAIL|SKIP)\b", out, re.M) is not None
+            return ok, "" if ok else f"health run card gave {out[:120]!r}"
+        run.step("card check refreshed", refresh)
+    finally:
+        con.close()
+
+
 def console_steps(run, port, password, ssh):
     con = boardio.Console(port, password)
     try:
@@ -328,6 +347,7 @@ def main():
             print(f"  ssh      {name:<20} {cmd}")
         for name in ("files", "fetch", "gzip", "tar", "sftp", "cleanup"):
             print(f"  ssh      {name:<20} (in /smoke)")
+        print("  console  card check refreshed (first, with the fs module: health run card)")
         for name in ("console login", "console version", "console help", "wall"):
             print(f"  console  {name}")
         for name, mod in mods.items():
@@ -338,12 +358,9 @@ def main():
     if not args.who:
         ap.error("--who is required (the name you hold the board slot under)")
 
-    lock = os.path.join(ROOT, "tools", "board", "lock.sh")
-    st = subprocess.run([lock, "status", "--board", args.board], capture_output=True, text=True)
-    if f"held by {args.who}" not in st.stdout:
-        print(f"smoke: take the slot first: tools/board/lock.sh take --who {args.who!r} "
-              f"--expect 10m\n"
-              f"  {st.stdout.strip()}", file=sys.stderr)
+    why = boardio.slot_holder_check(args.who, args.board)
+    if why:
+        print(f"smoke: {why}", file=sys.stderr)
         return 2
     password = os.environ.get("SOS_CONSOLE_PASSWORD")
     if "core" not in wanted:
@@ -360,6 +377,8 @@ def main():
     t0 = time.monotonic()
     now = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
     print(f"smoke run on {args.board} ({args.host}), {now}")
+    if not args.no_console and "fs" in wanted:
+        refresh_card_check(run, args.port, password)
     ssh = boardio.Ssh(args.host, args.user)
     try:
         if not run.step("ssh login", lambda: (ssh.login(), (True, ""))[1]):

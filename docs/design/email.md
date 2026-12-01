@@ -143,6 +143,35 @@ design connects per command and keeps no connection open (§8 D5).
 
 Phase 0 measures the real heap figures.
 
+### 4.1 Measured baseline (F030, 2026-12-01)
+
+The heap while the mail commands run, measured on dev-1 for the audit's question F030 (is the
+64 KB handshake reserve enough?). The user's decision: no change, the reserve stays, and these
+numbers are the baseline to compare later changes with.
+
+Setup: image c1222aa1 (PR #599, on main 1d1a8e1), a fresh boot (the peaks count from it), three
+SSH sessions open, and a `fetch https://letsencrypt.org/` started just before each command.
+`mem` was sampled from another session about 3 s into each command. The heap is 349,896 bytes.
+
+| Moment | Heap in use | Heap peak so far |
+|---|---|---|
+| 3 SSH sessions, idle | 164,136 | 181,960 |
+| `mail list`, with the fetch | 164,136 (it ended before the sample) | 255,688 |
+| `mail read`, pager open, with the fetch | 178,888 | 255,688 |
+| `mail reply`, editor open on the draft, with the fetch | 211,768 (~138 KB left) | 255,688 |
+
+Per feature: `ssh/tls` 144,844 bytes in use (peak 182,728); `editor` 14,744 with the pager and
+47,624 with the reply draft open; `mail` peak 59,648 (during `mail sync`, before these
+commands). The 255,688 peak (73% of the heap) is the fetch's TLS handshake overlapping
+`mail list` with three sessions open.
+
+Caveat: three SSH sessions alone hold about 145 KB (`ssh/tls`), so most of the heap in use
+above is the sessions, not mail. With fewer sessions the same commands leave far more room.
+
+To repeat it: `SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who <name> --heap` (on a
+fresh boot, with the test account file; read-only on the mail, and `mail reply`'s draft is
+removed). It prints the same table.
+
 ## 5. Microsoft: OAuth2
 
 Outlook.com and Microsoft 365 accept only OAuth2 (`XOAUTH2`) on IMAP and SMTP. On the board

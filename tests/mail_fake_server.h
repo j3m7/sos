@@ -55,6 +55,8 @@ typedef struct {
     unsigned flags;                 // IMAP_FLAG_*
     uint32_t size;                  // generated body of this size when text is empty
     char text[FAKE_IMAP_TEXT_MAX];  // the message as given (fake_imap_add())
+    unsigned lie;                   // FAKE_LIE_* for this message alone, when its whole body is
+                                    // asked for (its header is answered as it is, #484)
 } fake_msg_t;
 
 enum {

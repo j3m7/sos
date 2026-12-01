@@ -72,6 +72,10 @@ void fake_all_hang_up(void);
 // Every client ACKs all it was sent so far.
 void fake_all_ack(void);
 
+// Connections whose pcb lwIP has freed are forgotten, so their slots (64 in all) can be used
+// again: for tests that make many connections. Their fake_conn_t pointers are then invalid.
+void fake_forget_closed(void);
+
 // pcbs lwIP holds now, the listener included.
 unsigned fake_live_pcbs(void);
 

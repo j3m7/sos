@@ -41,6 +41,16 @@ TEST(round_trip) {
     r.name_flags = 0x11;
     CHECK(mail_fstate_find(&st, 3500) == NULL);           // 4000 - 7k never hits 3500
     CHECK(mail_fstate_add(&st, &r));
+    // #484's three oversized forms: header due, header kept, given up.
+    static const uint8_t over[] = {
+        MAIL_REC_OVERSIZED, MAIL_REC_OVERSIZED | MAIL_REC_STORED | MAIL_REC_HEADER_ONLY,
+        MAIL_REC_OVERSIZED | MAIL_REC_HEADER_ONLY,
+    };
+    for (unsigned i = 0; i < 3; i++) {
+        mail_rec_t o = rec(4500 + i);
+        o.state = over[i];
+        CHECK(mail_fstate_add(&st, &o));
+    }
     size_t n = mail_fstate_write(&st, file, sizeof(file));
     CHECK_EQ(n, MAIL_STATE_HEADER + st.n * MAIL_STATE_RECORD);
     CHECK(mail_fstate_parse(file, n, &back) == NULL);
@@ -78,6 +88,8 @@ TEST(find_add_remove) {
     CHECK_EQ(st.r[2].uid, 40);
     mail_rec_t bad = rec(60);
     bad.state = MAIL_REC_HEADER_ONLY;                           // header-only but not stored
+    CHECK(!mail_fstate_add(&st, &bad));
+    bad.state = 1u << 6;                                        // an unknown bit
     CHECK(!mail_fstate_add(&st, &bad));
     bad.state = MAIL_REC_STORED | MAIL_REC_DELETE;              // 2d: a deleted one has no file
     CHECK(!mail_fstate_add(&st, &bad));

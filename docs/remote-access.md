@@ -35,9 +35,12 @@ ssh <device-ip>
   ("Too many connections: all 3 SSH sessions are in use, try again later"). Each session gets
   its own shell, separate from the others and from the USB console.
 - Connections that don't log in can't hold the server. A connection has 30 s to log in, but
-  only 5 s while every session is in use. An address whose connections end without a login 30
-  times within a minute is refused (its connections are reset) until it has stayed away for a
-  minute; successful logins don't count. `ssh` shows how often either happened.
+  only 5 s once another connection has been refused while it is still logging in (someone is
+  waiting for its slot). An address whose connections end without a login 30 times within a
+  minute is refused (its connections are reset) until it has stayed away for a minute;
+  successful logins don't count. Up to 16 addresses are tracked, and an address that has been
+  refused keeps its place, so rotating through addresses doesn't free one. `ssh` shows how
+  often either happened.
 - Keys and nonces come from wolfCrypt's Hash-DRBG, seeded from the RP2350's hardware random
   number generator through the SDK.
 - `help` lists commands; `ssh` shows the active sessions (yours marked `*`) and `who` who is

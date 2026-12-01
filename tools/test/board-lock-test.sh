@@ -166,6 +166,24 @@ for _ in $(seq 1 650); do printf '1\0372\0375\037X\037\037released\037\n'; done 
 n=$(wc -l <"$SOS_BOARD_SLOTS/dev-1.log")
 ((n <= 600)) || fail "the log has $n lines after trimming"
 
+# extend: the holder needs more time, from now; others can't; history says so.
+"$lock" release --who X --force >/dev/null 2>&1
+"$lock" release --who Y --force >/dev/null 2>&1
+"$lock" release --who Z --force >/dev/null 2>&1
+start=$(date +%s)
+SOS_BOARD_LOCK_NOW=$start expect 0 "held by E" "E takes it" -- take --who E --expect 20 --note "batch"
+SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) expect 3 "OVERDUE by 10 min" "E is overdue" -- status
+expect 4 "only the holder extends" "F can't extend E's slot" -- extend --who F --expect 15
+expect 2 "needs --expect TIME" "extend needs a time" -- extend --who E
+SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) expect 0 "(30 min of 45 min expected) - batch" \
+    "E extends by 15 min from now: 45 in all, note kept" -- extend --who E --expect 15
+SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) "$lock" status | grep -q OVERDUE && fail "still overdue after extend"
+SOS_BOARD_LOCK_NOW=$((start + 31 * 60)) expect 0 "two more PRs" "a new note" \
+    -- extend --who E --expect 30 --note "two more PRs"
+expect 0 "extended" "history records the extension" -- history -n 3
+SOS_BOARD_LOCK_NOW=$((start + 40 * 60)) expect 0 "released by E" "E releases" -- release --who E
+expect 3 "free: take it" "extend on a free slot" -- extend --who E --expect 5
+
 # Two takers at once: exactly one gets it.
 for who in X Y Z; do
     ( "$lock" take --who "$who" --expect 5 >/dev/null 2>&1; echo $? >"$tmp/$who" ) &

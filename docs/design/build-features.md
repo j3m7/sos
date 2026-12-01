@@ -88,7 +88,7 @@ are merged into one section and not counted per part below, so every figure is a
 | wolfSSL | 331 KB | 0.3 KB | SP math, Ed25519, ASN.1, the TLS layer (about 55 KB), ML-KEM |
 | CYW43 driver and firmware | 235 KB | 2.6 KB | Wi-Fi chip; also drives the LED on the Pico 2 W |
 | Lua (library 92 KB + `src/lua` 34 KB) | 125 KB | 2 KB | plus the script heap and core 1 |
-| wolfSSH + `src/ssh` | 68 KB | 7 KB | plus about 23 KB of heap per session slot (3 slots) |
+| wolfSSH + `src/ssh` | 68 KB | 7 KB | plus heap per connection: about 29 KB before login (measured on dev-1: 11.4 KB TCP input, the rest wolfSSH's state), whose input buffer can grow to the packet length a client claims, up to 35 KB more, before key exchange; 12 KB more (shell input and output) only after login (#523) |
 | lwIP + `src/net` | 57 KB | 56 KB | most of the RAM is lwIP's buffers |
 | FatFs, SD driver | 37 KB | 0.7 KB | |
 | `src/files` | 47 KB | 1 KB | `sd check` 24 KB, file tools (sums, gzip) 7 KB, the rest 16 KB |
