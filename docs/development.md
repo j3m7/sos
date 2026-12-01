@@ -100,8 +100,10 @@ just drop-worktree my-branch         # after the merge: builds, worktree, local 
   end (`PICO_SDK_PATH`, `WOLFSSL_ROOT`, `WOLFSSH_ROOT`, `SDCARD_ROOT`, `LUA_ROOT`), so they win.
   It also initializes `lib/zlib`. `local.cmake` is read before the SDK is imported, so
   `PICO_SDK_PATH` there works without changing the shell profile.
-- `drop-worktree` refuses a branch that isn't merged into `origin/main`; add `--force` to drop it
-  anyway.
+- `drop-worktree` refuses a branch that isn't merged into `origin/main`, and a worktree with
+  modified or untracked files (`git status`; ignored files such as build directories and
+  `local.cmake` don't count, nor does `lib/zlib` as `new-worktree` set it up). Add `--force` to
+  drop it anyway, losing them.
 - `sync-deps` again after a dependency's pinned commit changes (update the original in the main
   checkout's dependency directory first). The originals are never changed.
 - ccache keys include the dependency paths, so the first builds after moving miss once (about
