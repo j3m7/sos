@@ -7,6 +7,7 @@
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/asn.h>
 #include <wolfssl/error-ssl.h>
+#include <wolfssl/wolfcrypt/ecc.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
 #include "core/heaptag.h"
@@ -14,6 +15,25 @@
 #include "time/timesync.h"
 #include "tls/certstore.h"
 #include "tls/tls_roots.h"
+
+// 0 if the SubjectPublicKeyInfo holds an ECC key of at least WOLFSSL_MIN_ECC_BITS, else
+// ECC_KEY_SIZE_E, or the decoding error: curves under that size aren't built at all
+// (ECC_MIN_KEY_SZ follows it), so a P-224 key fails as an unknown curve.
+static int ecc_size_check(const byte *spki, word32 len) {
+    ecc_key *k = heap_alloc(HEAP_NET, sizeof(*k));
+    if (!k)
+        return MEMORY_E;
+    word32 idx = 0;
+    int r = wc_ecc_init(k);
+    if (r == 0) {
+        r = wc_EccPublicKeyDecode(spki, &idx, k, len);
+        if (r == 0 && wc_ecc_size(k) * 8 < WOLFSSL_MIN_ECC_BITS)
+            r = ECC_KEY_SIZE_E;
+        wc_ecc_free(k);
+    }
+    heap_release(HEAP_NET, k);
+    return r;
+}
 
 // 0 if `der` can be a trust anchor, NOT_CA_ERROR if it parses but can't, or the error that
 // stopped the check (MEMORY_E, a parse error): never 0 without having looked.
@@ -27,6 +47,11 @@ static int ca_check(const uint8_t *der, size_t len) {
     int r = wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL);
     if (r == 0 && (!dc->isCA || (dc->extKeyUsageSet && !(dc->extKeyUsage & KEYUSE_KEY_CERT_SIGN))))
         r = NOT_CA_ERROR;
+    // wolfSSL's own ECC minimum for CAs compares the key's SubjectPublicKeyInfo length (91
+    // bytes for P-256, 80 for P-224) with the minimum in bytes (32), so it never refuses one:
+    // the key's real size is checked here (#499; upstream draft in the PR). RSA's check works.
+    if (r == 0 && dc->keyOID == ECDSAk)
+        r = ecc_size_check(dc->publicKey, dc->pubKeySize);
     wc_FreeDecodedCert(dc);
     heap_release(HEAP_NET, dc);
     return r;
@@ -61,6 +86,13 @@ const char *tls_root_error(int r) {
         return "not a CA certificate";
     case MEMORY_E:
         return "out of memory";
+    case ASN_OBJECT_ID_E:
+    case ECC_CURVE_OID_E:
+        return "unsupported ECC curve (P-256 or larger only)";
+    case RSA_KEY_SIZE_E:
+        return "RSA key smaller than 2048 bits";
+    case ECC_KEY_SIZE_E:
+        return "ECC key smaller than 256 bits";
     default:
         return "unsupported key type or size?";
     }

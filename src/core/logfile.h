@@ -22,8 +22,8 @@
 // so. A mount is tried quietly every LOGFILE_RETRY_MS meanwhile (not after `sd unmount`), so a
 // card put back in is written to without anyone typing a command. After a failed write the writer
 // stops, says so once in the log, and starts again at the next mount; a failure that is only
-// temporary (memory short: FatFs allocates its long-name buffer for every open) is tried again
-// every LOGFILE_RETRY_TEMP_MS instead, with no mount needed (#194). Platform access goes through
+// temporary (memory short, the file open in a reader, every FatFs lock entry held, the card full)
+// is tried again every LOGFILE_RETRY_TEMP_MS instead, with no mount needed (#194, #493). Platform access goes through
 // hooks, so the module runs in host tests.
 //
 // Rotation: every `days` days at a time of day (UTC; default every 7 days at 00:00), each file
@@ -32,7 +32,8 @@
 // afternoon, with a week at 00:00, makes the next one the following Tuesday at 00:00. The time
 // of the last rotation is kept on the card (LOGFILE_DIR "/.rotated"), so a reboot doesn't
 // restart the count, and a rotation that fell while the board was off or had no card happens at
-// the first chance after. Without the clock set nothing rotates by itself.
+// the first chance after. Without the clock set nothing rotates by date; a file that reaches
+// LOGFILE_SIZE_MAX goes to <name>.1 by itself either way (logfile_fat.c).
 
 #ifndef SOS_LOGFILE_H
 #define SOS_LOGFILE_H
@@ -49,6 +50,7 @@
 #define LOGFILE_FLUSHES_PER_POLL 2  // file writes in one main-loop pass, at most
 #define LOGFILE_RETRY_MS  60000     // with no card mounted, try mounting one this often
 #define LOGFILE_RETRY_TEMP_MS 5000  // after a temporary failure, write again this long after it
+#define LOGFILE_SIZE_MAX  (1u << 20) // a file this large goes to <name>.1, clock or not (#493)
 
 typedef struct {
     uint64_t (*now_us)(void);                       // time since boot
@@ -76,7 +78,8 @@ typedef struct {
     // as `sd speed`'s failed mount made 8 s, the watchdog's limit, and reset the board.
     uint64_t (*last_mount_us)(void);
     // True if the last failed append, rotate_file or save_rotated failed only for a while
-    // (memory short), so trying again later may work without a mount. NULL: never.
+    // (memory short, the file in use, no lock entry, the card full), so trying again later may
+    // work without a mount. NULL: never.
     bool (*temporary)(void);
 } logfile_hooks_t;
 
