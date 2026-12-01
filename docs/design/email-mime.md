@@ -181,7 +181,12 @@ The render gives it up before the pager opens: the pager reads the view file, no
   used as given.** The part's filename (Content-Disposition `filename`, RFC 2231-decoded, else
   RFC 2047, else Content-Type `name`) is reduced to one path component by `mime_save_name()`:
   - everything up to the last `/` or `\` dropped;
-  - control characters, DEL, and FAT's invalid characters (`"*:<>?|`) replaced with `_`;
+  - control characters, DEL, and FAT's invalid characters (`"*:<>?|`) replaced with `_`, and
+    so is each character the terminal shows as `.` and the line editor won't take
+    (`termtext_hidden()`: bidi and zero-width controls), one `_` for the whole character, so
+    `invoice<U+202E>fdp.exe` can't pass for another name and the saved name can be typed
+    (#529). Folder names get the same rule: `mutf7_decode()` refuses controls, C1, U+2028,
+    U+2029 and those characters, and the folder is shown by its raw mUTF-7 name instead;
   - leading dots and spaces dropped (no `.`, `..` or hidden name), trailing dots and spaces
     dropped (FAT would);
   - cut to 100 bytes on a UTF-8 boundary, keeping the extension;
