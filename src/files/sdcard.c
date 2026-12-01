@@ -39,6 +39,7 @@
 #include "core/wdog.h"
 #include "files/files.h"
 #include "files/cardkey.h"
+#include "files/cardid.h"
 #include "files/fsck.h"
 #include "files/fsck_plan.h"
 #include "files/fsck_repair.h"
@@ -1003,6 +1004,7 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
 
 static BYTE format_type;                    // FM_EXFAT or FM_FAT32
 static bool format_plain;                   // no encryption
+static uint8_t format_cid[CARDID_LEN];      // the card the question showed (#559)
 
 // Start an encrypted card: a new random data key and card id in a header at sector 0 and its
 // backup, then turn the layer on, so f_mkfs writes the volume encrypted.
@@ -1130,7 +1132,19 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
     card.state.mounted = false;
     crypt_off();
     const char *name = format_type == FM_EXFAT ? "exFAT" : "FAT32";
-    if ((disk_initialize(0) & STA_NOINIT) ||
+    // Initialized again for real, so its CID is read again: card detect sleeps while the
+    // question waits, and the card may have been swapped (#559).
+    card.state.m_Status |= STA_NOINIT;
+    card.state.sectors = 0;
+    if (!(disk_initialize(0) & STA_NOINIT) &&
+        !cardid_same(format_cid, (const uint8_t *)&card.state.CID)) {
+        shell_eprintf(sh, "not formatted: the card changed since the question (put the card "
+                          "shown back, or run sd format again)\n");
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, work);
+        return;
+    }
+    if ((disk_status(0) & STA_NOINIT) ||
         !(format_plain ? start_plain(sh) : start_encrypted(sh))) {
         if (disk_status(0) & STA_NOINIT)
             shell_printf(sh, "format failed: no card\n");
@@ -1232,6 +1246,8 @@ static void cmd_format(shell_t *sh, const char *type, const char *mode) {
         shell_printf(sh, "no card\n");
         return;
     }
+    // The card shown is the one the answer formats (#559).
+    memcpy(format_cid, &card.state.CID, CARDID_LEN);
     // One line per shell_printf (its buffer is 256 bytes). One-line prompt: log lines redraw
     // only the input line.
     const char *name = format_type == FM_EXFAT ? "exFAT" : "FAT32";
@@ -1292,6 +1308,7 @@ typedef struct {
     fsck_phase_t phase_shown;   // sd check fix: the run whose passes are shown
     fsck_phase_t ran;           // sd check fix: the phase the last step ran in
     uint32_t written;           // sd check fix: sectors written (a failed write isn't)
+    uint8_t cid[CARDID_LEN];    // the card checked: the repair writes only to it (#559)
     size_t mem_len;             // bytes in `mem`: the checker's state and the cluster window
     uint8_t mem[];
 } check_job_t;
@@ -1577,6 +1594,15 @@ static void on_fix_confirm(shell_t *sh, char *answer, void *arg) {
         check_end(sh, j, "not repaired");
         return;
     }
+    // The plan is for the card checked; card detect slept while the question waited, so make
+    // sure it's still that card before anything is written (#559): the driver's own
+    // initialization reads the CID again (lib_init, not the layer's: the card's kind and key are
+    // as the check found them, and a different card is refused anyway).
+    card.state.m_Status |= STA_NOINIT;
+    if ((lib_init(&card) & STA_NOINIT) || !cardid_same(j->cid, (const uint8_t *)&card.state.CID)) {
+        check_end(sh, j, "not repaired: the card changed since the question");
+        return;
+    }
     fsck_repair_confirm(j->r);
     j->budget = 8;                          // writes are slower than reads: adapt again
     shell_run_job(sh, check_step, j);
@@ -1638,6 +1664,7 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
         return NULL;
     }
     j->sh = sh;
+    memcpy(j->cid, &card.state.CID, CARDID_LEN);
     j->budget = 8;
     j->target_us = sh ? CHECK_STEP_US : CHECK_HEALTH_STEP_US;
     j->mem_len = state + window;
