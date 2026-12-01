@@ -27,15 +27,16 @@ static void put32(uint8_t *p, uint32_t v) {
         p[i] = (uint8_t)(v >> (8 * i));
 }
 
-// The state bits that may go together: header-only only with STORED; DELETE and MOVE not both,
-// and neither with STORED (2d: the file goes once the record says so).
+// The state bits that may go together: header-only only with STORED, or with OVERSIZED (given
+// up: even its header was too large, #484); DELETE and MOVE not both, and neither with STORED
+// (2d: the file goes once the record says so).
 static bool state_ok(uint8_t state) {
     if (state & ~(MAIL_REC_STORED | MAIL_REC_HEADER_ONLY | MAIL_REC_DELETE | MAIL_REC_MOVE |
-                  MAIL_REC_PERMANENT))
+                  MAIL_REC_PERMANENT | MAIL_REC_OVERSIZED))
         return false;
     if ((state & MAIL_REC_PERMANENT) && !(state & MAIL_REC_DELETE))
         return false;
-    if ((state & MAIL_REC_HEADER_ONLY) && !(state & MAIL_REC_STORED))
+    if ((state & MAIL_REC_HEADER_ONLY) && !(state & (MAIL_REC_STORED | MAIL_REC_OVERSIZED)))
         return false;
     bool gone = state & (MAIL_REC_DELETE | MAIL_REC_MOVE);
     return !((state & MAIL_REC_DELETE) && (state & MAIL_REC_MOVE)) &&

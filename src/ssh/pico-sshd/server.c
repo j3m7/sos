@@ -415,17 +415,22 @@ static bool penalty_note_failure(ssh_server_t *st, const ip_addr_t *ip)
 	ssh_penalty_t *p = penalty_find(st, ip);
 
 	if (!p) {
-		/* A free entry, or else the one whose window started first. */
-		p = &st->penalties[0];
+		/* A free entry, or else the one whose window started first among those not yet at
+		   the limit: a blocked address keeps its entry, so rotating through more addresses
+		   than there are entries can't free one (#523, audit F097). All blocked: not
+		   tracked. */
+		p = NULL;
 		for (int i = 0; i < SSH_PENALTY_SLOTS; i++) {
 			ssh_penalty_t *q = &st->penalties[i];
 			if (!q->fails) {
 				p = q;
 				break;
 			}
-			if (q->start_us < p->start_us)
+			if (q->fails < SSH_PENALTY_FAILS && (!p || q->start_us < p->start_us))
 				p = q;
 		}
+		if (!p)
+			return false;
 		ip_addr_set(&p->ip, ip);
 		p->fails = 0;
 		p->start_us = time_us_64();
@@ -718,6 +723,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	ss->session_id = 0;
 	ss->handshake_us = 0;
 	ss->accept_start_us = time_us_64();
+	ss->busy_at_accept = st->rejected_busy;
 	ss->peer_closed = false;
 	ss->work_pending = true;
 	ss->cstate = CS_ACCEPT;
@@ -1238,6 +1244,21 @@ static int term_resize_cb(WOLFSSH *ssh, word32 columns, word32 rows, word32 widt
 
 /* Create the wolfSSH session for a newly accepted connection (deferred from ssh_server_accept,
    which runs in interrupt context). Also frees the session left behind by a reclaimed slot. */
+/* The shell's input and output buffers, at login (thread context; they're used only there).
+   A slot reclaimed from a closing session may still have them. False if out of memory. */
+static bool ssh_session_login_buffers(ssh_session_t *ss)
+{
+	ssh_server_t *st = ss->server;
+
+	if (!ss->rb_in.buf && ssh_ringbuffer_init(&ss->rb_in, NULL, st->rxbuf_size))
+		return false;
+	if (!ss->rb_out.buf && ssh_ringbuffer_init(&ss->rb_out, NULL, st->txbuf_size))
+		return false;
+	ssh_ringbuffer_flush(&ss->rb_in);
+	ssh_ringbuffer_flush(&ss->rb_out);
+	return true;
+}
+
 static bool ssh_session_setup(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
@@ -1248,25 +1269,21 @@ static bool ssh_session_setup(ssh_session_t *ss)
 		ss->ssh = NULL;
 	}
 
-	/* Allocate the session buffers, unless this slot was reclaimed from a closing session
-	   (interrupt context can't free, so it keeps them and they are reused). */
+	/* Allocate the TCP input buffer, unless this slot was reclaimed from a closing session
+	   (interrupt context can't free, so it keeps its buffers and they are reused). rb_in and
+	   rb_out wait for the login (ssh_session_login_buffers()): before it, a connection costs
+	   only this one, plus what wolfSSH allocates (#523, audit F098). */
 	if (!ss->rb_tcp_in.buf) {
-		ssh_ringbuffer_t tcp_in = {0}, in = {0}, out = {0};
-		if (ssh_ringbuffer_init(&tcp_in, NULL, st->tcp_in_size) ||
-		    ssh_ringbuffer_init(&in, NULL, st->rxbuf_size) ||
-		    ssh_ringbuffer_init(&out, NULL, st->txbuf_size)) {
+		ssh_ringbuffer_t tcp_in = {0};
+		if (ssh_ringbuffer_init(&tcp_in, NULL, st->tcp_in_size)) {
 			ssh_ringbuffer_destroy(&tcp_in);
-			ssh_ringbuffer_destroy(&in);
-			ssh_ringbuffer_destroy(&out);
 			LOG_MSG(LOG_ERR, "ssh_session_setup: out of memory for session buffers");
 			return false;
 		}
-		/* Install them and move any input held by ssh_server_recv() under the lock, so the
+		/* Install it and move any input held by ssh_server_recv() under the lock, so the
 		   receive callback sees either no buffer or a complete one. */
 		bool fits = true;
 		cyw43_arch_lwip_begin();
-		ss->rb_in = in;
-		ss->rb_out = out;
 		ss->rb_tcp_in = tcp_in;
 		if (ss->rx_held) {
 			fits = ss->rx_held->tot_len <= ssh_ringbuffer_free(&ss->rb_tcp_in);
@@ -1348,13 +1365,11 @@ static void ssh_session_service(ssh_session_t *ss)
 	cyw43_arch_lwip_end();
 
 	if (ss->cstate == CS_ACCEPT) {
-		/* With every slot in use, others are waiting for this one: less time to log in. */
-		bool full = true;
-		for (unsigned i = 0; i < st->max_sessions; i++) {
-			const ssh_session_t *o = &st->sessions[i];
-			if (o->cstate == CS_NONE || (o->cstate == CS_CLOSING && o->exit_sent))
-				full = false;	/* free, or reclaimable by a new connection */
-		}
+		/* Once a connection has been refused for want of a slot while this one is still
+		   logging in, others are waiting for it: less time to log in. Every slot merely being
+		   in use isn't enough: the last free slot's own login would always get the short
+		   grace, too short for a passphrase or a hardware key (#523, audit F096). */
+		bool full = st->rejected_busy != ss->busy_at_accept;
 		uint64_t grace = full ? SSH_LOGIN_GRACE_BUSY_US : SSH_LOGIN_GRACE_US;
 		if (full && time_us_64() - ss->accept_start_us > grace)
 			st->dropped_stale++;
@@ -1396,6 +1411,12 @@ static void ssh_session_service(ssh_session_t *ss)
 		res = SSH_TIMED(st, wolfSSH_accept(ss->ssh));
 		if (res == WS_SUCCESS || res == WS_SFTP_COMPLETE) {	/* shell, or sftp subsystem */
 			LOG_MSG(LOG_DEBUG, "wolfSSH_accept(): ok");
+			if (!ssh_session_login_buffers(ss)) {
+				LOG_MSG(LOG_ERR, "SSH session %u: out of memory for session buffers",
+					ss->index + 1);
+				ssh_close_session(ss);
+				return;
+			}
 			ss->cstate = CS_CONNECT;
 			ss->session_id = ++st->logins;
 			ss->handshake_us = (uint32_t)(time_us_64() - ss->accept_start_us);
