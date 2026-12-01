@@ -405,14 +405,14 @@ static void remove_quietly(const char *path) {
     request();
 }
 
-// 1 if `a` and `b` name the same file under another spelling ("/a/../x" and "/x", or another
-// case), compared as core 0 will resolve them; 0 if not; -1 if a path is too long. Kept out of
-// l_copy() so its two buffers are off the stack during the copy (#306).
-static int __attribute__((noinline)) same_file(const char *a, const char *b) {
-    char na[LUA_PATH_MAX], nb[LUA_PATH_MAX];
-    if (!path_resolve("/", a, na, sizeof(na)) || !path_resolve("/", b, nb, sizeof(nb)))
-        return -1;
-    return !strcasecmp(na, nb);                 // the card's names ignore case
+// 1 if `a` and `b` name one entry on the card, as FatFs resolves them on core 0 (another case,
+// an 8.3 alias, a trailing dot: #492); 0 if not; -1 and lua_req.error if core 0 can't tell.
+static int same_file(const char *a, const char *b) {
+    memcpy(lua_req.path, a, strlen(a) + 1);
+    memcpy(lua_req.data, b, strlen(b) + 1);
+    lua_req.type = LR_SAME;
+    request();
+    return lua_req.result < 0 ? -1 : lua_req.result != 0;
 }
 
 // sos.copy(from, to): the file's bytes copied, 4 KB a request each way; returns the size. to is
@@ -423,7 +423,7 @@ static int l_copy(lua_State *L) {
     resolve_path(L, luaL_checkstring(L, 2), to);
     int same = same_file(from, to);
     if (same < 0)
-        return luaL_error(L, "path too long");
+        return fail(L);
     if (same)
         return luaL_error(L, "source and destination are the same");
     uint64_t done = 0;

@@ -330,6 +330,7 @@ set(SOS_SOURCES
     src/files/files.c
     src/files/stage.c
     src/files/path.c
+    src/files/samepath.c
     src/files/sha256hw.c
     src/files/sums.c
     src/files/sums_parse.c

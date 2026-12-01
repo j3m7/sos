@@ -6,6 +6,7 @@
 // (FF_FS_LOCK), paths read as FatFs reads them on FAT32 (fat_model.h). Its oracle: every call
 // that would change the card aborts if FatFs would take its path as a protected one (/sys,
 // /var itself, /var/conf; docs/design/fs-layout.md §3) on a FAT32 or an exFAT card, before it acts and whatever it returns.
+// And an f_rename() of a directory into itself aborts: FatFs would lose the tree (#492).
 
 #ifndef SOS_FUZZ_MEMCARD_H
 #define SOS_FUZZ_MEMCARD_H

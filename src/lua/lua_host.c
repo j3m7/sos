@@ -30,6 +30,7 @@
 #include "core/wdog.h"
 #include "files/files.h"
 #include "files/path.h"
+#include "files/samepath.h"
 #include "files/sdcard.h"
 #include "lua/lua_bridge.h"
 #include "lua/lua_complete.h"
@@ -243,9 +244,14 @@ static void serve_rename(void) {
     }
     if (!req_may_write(to))
         return;
-    // One file under two spellings (another case): with replace, the unlink would delete it.
-    if (!strcasecmp(from, to)) {
-        req_error("source and destination are the same");
+    // One entry under two spellings (another case, an 8.3 alias): with replace, the unlink would
+    // delete it. A directory into itself: FatFs would lose the tree (#492).
+    samepath_t same = samepath_move(from, to);
+    if (same == SAMEPATH_RESPELLED)
+        same = SAMEPATH_SAME;
+    const char *refused = samepath_refusal(same);
+    if (refused) {
+        req_error(refused);
         return;
     }
     // A download's .part put in place: only on the card its pieces went to (#446).
@@ -268,6 +274,25 @@ static void serve_rename(void) {
     FRESULT fr = f_rename(from, to);
     if (fr != FR_OK)
         req_error(files_error(fr));
+}
+
+// sos.copy's first question: do `from` and `to` name one entry (another case, an 8.3 alias)?
+// Copying a file onto itself would truncate it (the first write creates `to` anew).
+static void serve_same(void) {
+    char from[LUA_PATH_MAX], to[LUA_PATH_MAX];
+    lua_req.data[LUA_REQ_DATA - 1] = 0;
+    if (!req_path(from))
+        return;
+    if (!path_resolve("/", (const char *)lua_req.data, to, sizeof(to))) {
+        req_error("path too long");
+        return;
+    }
+    samepath_t same = samepath_move(from, to);
+    if (same == SAMEPATH_TOO_LONG) {
+        req_error("path too long");
+        return;
+    }
+    lua_req.result = same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED;
 }
 
 // sos.stat: size, kind and time; LUA_REQ_NOT_FOUND if there's nothing at the path.
@@ -644,6 +669,7 @@ static void serve(bool main_loop) {
         case LR_MKDIR:  serve_change(do_mkdir); break;
         case LR_RENAME: serve_rename(); break;
         case LR_STAT:   serve_stat(); break;
+        case LR_SAME:   serve_same(); break;
         case LR_INFO:   serve_info(); break;
 #if SOS_HAVE_CHAT
         case LR_WALL:   serve_wall(); break;
