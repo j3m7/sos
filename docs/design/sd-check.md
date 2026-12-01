@@ -418,9 +418,10 @@ Only fixes that can't lose data that is still reachable:
   and the up-case table aren't trimmed. There is no FSInfo and no second FAT.
 - **FAT32's FSInfo free count** is set to `0xFFFFFFFF` (unknown) before any other write, so
   that a repair cut short leaves FatFs to recount. Once the final check has counted the
-  repaired volume, that count is written there (one more step: a read and a write of FSInfo),
-  so the next `sd` needn't scan the whole FAT, seconds on a big card (#558). If that write
-  fails, the repair fails, as for any failed write, and FSInfo stays unknown.
+  repaired volume, that count is written there (one more step: a read and a write of FSInfo,
+  through the same bounds as every repair write), so the next `sd` needn't scan the whole FAT,
+  seconds on a big card (#558). If that write fails, the repair fails, as for any failed
+  write, and FSInfo stays unknown.
 - **A second FAT copy** (FAT32 with two FATs) gets every change written to the first copy:
   the first copy's whole sector, as FatFs's `sync_window()` writes it. A sector where the second
   copy differs from the first is repaired from the first, since FatFs reads only the first copy
@@ -443,11 +444,6 @@ Left alone, though §10.1 would otherwise repair them:
   sector too), isn't already `0xFFFFFFFF`, and is either stale or the repair writes anything
   else.
 
-- **No write lands past the volume's end**, and the volume must lie within its partition: the
-  MBR entry's start and sector count, or the GPT entry's first and last sectors, not just the
-  device. A boot sector that claims more is refused, `volume larger than its partition`, before
-  anything is read further (#558).
-
 Only reported, never changed: cross-links, chains shorter than their file or broken, damaged
 entry sets or names, a damaged boot region, GPT or MBR. Each of those needs a choice about whose
 data wins, and that is for a person with a PC and a backup.
@@ -466,7 +462,14 @@ Every file still reads the same bytes as before the repair. (b) can't be avoided
 single-sector writes ends a chain early and frees a tail that runs past the end mark's FAT
 sector without a lost or a broken chain in between, and a broken chain would be worse.
 
-- FSInfo is invalidated first.
+- FSInfo is invalidated first, and set last: once the final check has counted the repaired
+  volume, its free count is written there (#558). Only an FSInfo this repair invalidated is
+  set; one that was unknown already stays so, and FatFs counts it at the next mount.
+- No write lands at or past the volume's end, and the volume must lie within its partition:
+  the MBR entry's start and sector count, or the GPT entry's first and last sectors, not just
+  the device. An end that makes no sense (a length of 0, past the device) counts as the
+  device's. A boot sector that claims more is refused (`volume larger than its partition`)
+  before anything is read further, let alone written (#558).
 - A trim writes the new end-of-chain mark before freeing anything. Until the tail is freed,
   it is a run of lost clusters, which the checker already handles.
 - On FAT32, the first FAT copy is written before the second.

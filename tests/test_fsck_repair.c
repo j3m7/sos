@@ -949,6 +949,35 @@ TEST(unread_directory_frees_nothing) {
     fsck_disk_free(d);
 }
 
+// FSInfo already unknown before the repair: the repair doesn't invalidate it, so it doesn't set
+// it either (#558): FatFs counts it at the next mount, as before. Not in the damage catalogue,
+// whose stale-FSInfo fault refuses an FSInfo that is unknown already.
+TEST(unknown_fsinfo_is_left_unknown) {
+    fsck_disk_t *d = fsck_disk_copy(base[0]);
+    damage_fat32_t g;
+    CHECK(damage_fat32_parse(d, &g));
+    uint8_t s[512];
+    fsck_disk_get(d, g.vol + g.fsinfo, s);
+    memset(s + 488, 0xff, 4);
+    fsck_disk_put(d, g.vol + g.fsinfo, s);
+    damage_fault_t lost;
+    CHECK(damage_apply(d, &base_cat[0], &damage_fat32_kinds[DAMAGE_LOST_CHAIN], 7, &lost));
+    fsck_disk_snapshot(d);
+    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
+                    .sectors = fsck_disk_sectors(d)};
+    rep_t r;
+    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
+    CHECK(r.plan.lost_clusters >= lost.n_clusters);
+    CHECK(!r.plan.fsinfo);
+    CHECK_EQ(damage_fsinfo_free(d, &g), UINT32_MAX);
+    static uint64_t lba[64];
+    size_t n = fsck_disk_changed(d, lba, 64);
+    CHECK(n > 0);
+    for (size_t i = 0; i < n && i < 64; i++)
+        CHECK(lba[i] != g.vol + g.fsinfo);
+    fsck_disk_free(d);
+}
+
 // An empty file with a chain isn't trimmed: its entry would have to change.
 TEST(empty_file_with_chain) {
     fsck_disk_t *d = fsck_disk_copy(base[0]);
@@ -1106,6 +1135,7 @@ TEST_MAIN(
     RUN(clean_image);
     RUN(stop_at_plan);
     RUN(unread_directory_frees_nothing);
+    RUN(unknown_fsinfo_is_left_unknown);
     RUN(empty_file_with_chain);
     RUN(exfat_one_write_per_sector);
     RUN(exfat_broken_chain_frees_nothing);

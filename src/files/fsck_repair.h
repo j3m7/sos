@@ -134,6 +134,10 @@ int fsck_repair_step(fsck_repair_t *r, uint32_t budget);
 // once and the final check is the first one.
 void fsck_repair_confirm(fsck_repair_t *r);
 
+// FSCK_FAILED in FSCK_PHASE_FINAL because setting FSInfo's free count after the final check
+// failed (the final check itself finished): FSInfo is left unknown.
+bool fsck_repair_fsinfo_failed(const fsck_repair_t *r);
+
 fsck_phase_t fsck_repair_phase(const fsck_repair_t *r);
 // The plan: valid from FSCK_PLAN on.
 const fsck_plan_t *fsck_repair_plan(const fsck_repair_t *r);
