@@ -833,6 +833,114 @@ TEST(an_expunge_while_listing_removes_nothing) {       // find 4
     CHECK(records_have_files());
 }
 
+// #527 (F041): the account's cap lowered (mail remove, mail add): a state with more records than
+// the new cap is loaded a record at a time, the records with local changes kept first and then
+// the newest, and the trim counted. It used to be refused as a whole and every queued change lost.
+TEST(a_state_over_a_lowered_cap_is_trimmed) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 20; u++)
+        add(u, 0, "m");
+    cap = 20;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(load() && loaded.n == 20);
+    for (uint32_t u = 1; u <= 2; u++)                   // the two oldest: \Seen, to set
+        mail_fstate_find(&loaded, u)->pending = (uint16_t)(IMAP_FLAG_SEEN | (IMAP_FLAG_SEEN << 8));
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    size_t n = mail_fstate_write(&loaded, buf, sizeof(buf));
+    FIL f;
+    UINT w = 0;
+    CHECK(n > 0 && f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, buf, (UINT)n, &w) == FR_OK && w == n);
+    f_close(&f);
+    cap = 10;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->trimmed, 10);
+    CHECK_EQ(mail_sync_stats(y)->dropped_pending, 0);
+    CHECK(!mail_sync_stats(y)->state_broken);
+    CHECK(srv.msgs[0].flags & IMAP_FLAG_SEEN);          // the changes were kept and sent
+    CHECK(srv.msgs[1].flags & IMAP_FLAG_SEEN);
+    CHECK(load() && loaded.n == 10);
+    CHECK(records_have_files());
+}
+
+// More local changes than the lowered cap holds: the newest of them kept, the oldest dropped and
+// counted.
+TEST(pending_changes_over_a_lowered_cap) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 20; u++)
+        add(u, 0, "m");
+    cap = 20;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(load() && loaded.n == 20);
+    for (uint32_t u = 1; u <= 12; u++)                  // 12 changes, a cap of 10
+        mail_fstate_find(&loaded, u)->pending = (uint16_t)(IMAP_FLAG_SEEN | (IMAP_FLAG_SEEN << 8));
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    size_t n = mail_fstate_write(&loaded, buf, sizeof(buf));
+    FIL f;
+    UINT w = 0;
+    CHECK(n > 0 && f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, buf, (UINT)n, &w) == FR_OK && w == n);
+    f_close(&f);
+    cap = 10;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->trimmed, 10);
+    CHECK_EQ(mail_sync_stats(y)->dropped_pending, 2);
+    CHECK(!(srv.msgs[0].flags & IMAP_FLAG_SEEN) && !(srv.msgs[1].flags & IMAP_FLAG_SEEN));
+    CHECK(srv.msgs[2].flags & IMAP_FLAG_SEEN);          // the newest 10 changes sent
+    CHECK(srv.msgs[11].flags & IMAP_FLAG_SEEN);
+}
+
+// A state over the cap whose size doesn't match its count, or with a record out of order, is
+// not a usable state: the folder starts again (reported), nothing half-kept.
+TEST(a_broken_state_over_the_cap) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 20; u++)
+        add(u, 0, "m");
+    cap = 20;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    UINT got = 0;
+    FIL f;
+    CHECK(f_open(&f, STATE, FA_READ) == FR_OK);
+    f_read(&f, buf, sizeof(buf), &got);
+    f_close(&f);
+    CHECK(got == MAIL_STATE_HEADER + 20 * MAIL_STATE_RECORD);
+    memcpy(buf + MAIL_STATE_HEADER + 5 * MAIL_STATE_RECORD,    // record 5's UID becomes 1:
+           buf + MAIL_STATE_HEADER, 4);                         // out of order
+    UINT w = 0;
+    CHECK(f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, buf, got, &w) == FR_OK && w == got);
+    f_close(&f);
+    cap = 10;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->state_broken);
+    CHECK_EQ(mail_sync_stats(y)->trimmed, 0);
+    CHECK(load() && loaded.n == 10);                    // started again: the newest 10
+    CHECK(records_have_files());
+
+    CHECK(f_open(&f, STATE, FA_WRITE | FA_OPEN_APPEND) == FR_OK);   // a size that doesn't
+    CHECK(f_write(&f, "xx", 2, &w) == FR_OK);                       // match its count
+    f_close(&f);
+    cap = 5;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->state_broken);
+}
+
+// A state file that isn't valid starts the folder again, and says so.
+TEST(a_broken_state_is_reported) {
+    fresh_card();
+    add(1, 0, "a");
+    cap = 8;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    FIL f;
+    UINT w = 0;
+    CHECK(f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, "not a state", 11, &w) == FR_OK);
+    f_close(&f);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(mail_sync_stats(y)->state_broken);
+}
+
 // #531: the state file rewritten from `loaded` (a test editing records as a later phase would).
 static void save_loaded(void) {
     static uint8_t buf[MAIL_STATE_FILE_MAX];
@@ -1148,6 +1256,10 @@ int main(void) {
     RUN(pruned_records_go_before_their_files);
     RUN(a_cut_right_after_a_saved_message);
     RUN(an_expunge_while_listing_removes_nothing);
+    RUN(a_state_over_a_lowered_cap_is_trimmed);
+    RUN(a_broken_state_is_reported);
+    RUN(pending_changes_over_a_lowered_cap);
+    RUN(a_broken_state_over_the_cap);
     RUN(a_vanished_file_is_downloaded_again);
     RUN(a_vanished_file_with_a_pending_change);
     RUN(a_pending_delete_is_not_downloaded);

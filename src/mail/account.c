@@ -5,6 +5,8 @@
 
 #include "mail/account.h"
 
+#include "mail/draft.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -51,6 +53,10 @@ static bool word_ok(const char *s, size_t max) {
         if ((unsigned char)s[i] < 0x21 || (unsigned char)s[i] > 0x7e)
             return false;
     return true;
+}
+
+bool mail_account_from_ok(const char *from) {
+    return draft_addr_ok(from, strlen(from));
 }
 
 const char *mail_account_check(const mail_account_t *a) {
