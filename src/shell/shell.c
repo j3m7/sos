@@ -586,7 +586,9 @@ static void cmd_temp(shell_t *sh, char *args) {
 static void cmd_power(shell_t *sh) {
     int mv = sensors_read_vsys();
     if (mv == SENSORS_NONE) {
-        shell_printf(sh, "this board has no supply voltage reading\n");
+        shell_printf(sh, board_radio_ok() ? "this board has no supply voltage reading\n"
+                         : "no supply voltage reading: the Wi-Fi chip didn't start at boot, and "
+                           "it switches the reading in\n");
         return;
     }
     char v[SENSORS_TEXT_MAX];

@@ -966,7 +966,10 @@ void tls_close(tls_conn_t *c) {
     if (c->ctx)
         wolfSSL_CTX_free(c->ctx);
 
-    cyw43_arch_lwip_begin();
+    // Without the Wi-Fi chip's driver (#546) its lock doesn't exist and no pcb was made.
+    bool radio = board_radio_ok();
+    if (radio)
+        cyw43_arch_lwip_begin();
     for (unsigned i = 0; i < TLS_MAX_CONNS; i++)
         if (conns[i] == c)
             conns[i] = NULL;
@@ -978,7 +981,8 @@ void tls_close(tls_conn_t *c) {
             tcp_abort(c->pcb);
         c->pcb = NULL;
     }
-    cyw43_arch_lwip_end();
+    if (radio)
+        cyw43_arch_lwip_end();
 
     if (c->rx.buf)
         ssh_ringbuffer_destroy(&c->rx);
