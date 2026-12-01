@@ -47,4 +47,10 @@ void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the s
 #define LUA_PATH_DEFAULT                CARD_LUA_LIB "/?.lua;" CARD_LUA_LIB "/?/init.lua;./?.lua;./?/init.lua"
 #define LUA_CPATH_DEFAULT               ""
 
+// The pattern matcher's stop check (src/lua/lstrlib_sos.c, #483): called every 1024 steps of
+// its match(), it does what the count hook does (lua_core1.c). A heartbeat for `health`'s
+// core1 check only, not progress for core 0's watchdog.
+struct lua_State;
+void sos_lua_match_tick(struct lua_State *L);
+
 #endif

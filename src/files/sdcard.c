@@ -344,16 +344,19 @@ static bool locked_no_memory;
 // initialized. Fills `info` on SDCRYPT_OK; *from_backup says the backup opened it.
 static int open_card(sdcrypt_info_t *info, bool *from_backup) {
     uint8_t *primary = cs->buf, *backup = cs->buf + SDCRYPT_SECTOR;
-    if (read_blocks_logged(&card, primary, 0, 1) != SD_BLOCK_DEVICE_ERROR_NONE) {
+    // An unreadable sector 0 is what the backup header is for (#561): it can still open the
+    // card, and repair_after_mount() writes sector 0 again from it.
+    bool have_primary = read_blocks_logged(&card, primary, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
+    bool have_backup = read_blocks_logged(&card, backup, SDCRYPT_BACKUP, 1) ==
+                       SD_BLOCK_DEVICE_ERROR_NONE;
+    if (!have_primary && !have_backup) {
         memset(info, 0, sizeof(*info));
         return SDCRYPT_PLAIN;   // unreadable: FatFs will say so
     }
-    bool have_backup = read_blocks_logged(&card, backup, SDCRYPT_BACKUP, 1) ==
-                       SD_BLOCK_DEVICE_ERROR_NONE;
     uint8_t key[CARDKEY_LEN];
     bool have_key = cardkey_get(key);
-    int r = sdcrypt_card_open(primary, have_backup ? backup : NULL, have_key ? key : NULL, info,
-                              from_backup);
+    int r = sdcrypt_card_open(have_primary ? primary : NULL, have_backup ? backup : NULL,
+                              have_key ? key : NULL, info, from_backup);
     sdcrypt_wipe(key, sizeof(key));
     return r;
 }
@@ -1169,11 +1172,13 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
         // The layout's directories (docs/design/fs-layout.md §5): /sys and /var with the
         // stores' places, the staging directories and the inbox, so nothing waits for a
         // console mkdir.
-        FRESULT lr = stage_make_layout();
+        const char *where = NULL;
+        FRESULT lr = stage_make_layout(&where);
         if (lr == FR_OK)
             shell_printf(sh, "made /sys and /var (the layout SOS keeps its data in)\n");
         else
-            shell_printf(sh, "making /sys and /var failed: %s\n", FRESULT_str(lr));
+            shell_printf(sh, "making /sys and /var failed: %s: %s\n", where ? where : "?",
+                         lr == FR_EXIST ? "a file is in the way" : FRESULT_str(lr));
         cmd_info(sh);
     }
     if (!format_plain)

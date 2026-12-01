@@ -98,8 +98,7 @@ static void file_failed(shell_t *sh, gzjob_t *j, const char *why) {
     // On the terminal, after output that may not end its line.
     bool nl = j->to_out && !shell_output_piped(sh);
     shell_eprintf(sh, "%s%s: %s: %s\n", nl ? "\n" : "", j->cmd, j->arg, why);
-    if (j->to_out)
-        shell_job_failed(sh);               // what went down the pipe is incomplete
+    shell_job_failed(sh);                   // a bad file, in file mode too (#554)
 }
 
 // The input ended cleanly: gunzip and gzip rename the .part into place and delete the input.
@@ -112,6 +111,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
         return;
     if (fr != FR_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error((int)fr));
+        shell_job_failed(sh);
         return;
     }
     const char *why;
@@ -121,6 +121,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
         if (r == FILES_NOT_INSTALLED)
             f_unlink(j->part_path);
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->out_path, why);
+        shell_job_failed(sh);
         return;                             // the input is kept
     }
     if (zeros)
@@ -229,9 +230,10 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error((int)fr));
         return false;
     }
-    if (!j->to_out && (fr = f_open(&j->out, j->part_path, FA_WRITE | FA_CREATE_ALWAYS)) != FR_OK) {
+    // A new .part only: one already there is someone's file (#556).
+    if (!j->to_out && (fr = f_open(&j->out, j->part_path, FA_WRITE | FA_CREATE_NEW)) != FR_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
-                     files_error((int)fr));
+                     fr == FR_EXIST ? "exists (move or remove it)" : files_error((int)fr));
         f_close(&j->in);
         return false;
     }
@@ -385,8 +387,10 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
         if (!j->open) {
             if (j->next == j->n)
                 return job_end(sh, j);
-            if (!start_file(sh, j) && j->to_out)
-                shell_job_failed(sh);       // `zcat nosuch | ...`: the output lacks that file
+            // A file that can't start (missing, a .gz with no output name, one not replaced
+            // without -f) fails the command, in file mode too (#554); the others go on.
+            if (!start_file(sh, j))
+                shell_job_failed(sh);
         } else if (!advance(sh, j)) {
             return true;                    // zcat: the terminal is full
         }

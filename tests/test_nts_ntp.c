@@ -331,8 +331,29 @@ TEST(offset_and_delay) {
     CHECK_EQ(delay, 40000);
 }
 
+// #513 (F144): with the largest cookies NTS-KE accepts (256 bytes), seven placeholders don't
+// fit in NTS_NTP_PACKET_MAX: nts_ntp_max_placeholders() says how many do, and a request with
+// that many builds, for every cookie count; 100-byte cookies still fit all seven.
+TEST(placeholders_capped_to_the_packet) {
+    static uint8_t big[256];
+    memset(big, 0x5a, sizeof(big));
+    unsigned fit = nts_ntp_max_placeholders(sizeof(big), NTS_NTP_PACKET_MAX);
+    CHECK(fit < NTS_NTP_MAX_COOKIES - 1);
+    CHECK(fit >= 1);
+    uint8_t req[NTS_NTP_PACKET_MAX];
+    for (unsigned want = 0; want < NTS_NTP_MAX_COOKIES; want++) {
+        unsigned p = want < fit ? want : fit;
+        CHECK(nts_ntp_build_request(req, sizeof(req), xmt, uid, big, sizeof(big), p, nonce, &c2s) >
+              0);
+    }
+    CHECK_EQ(nts_ntp_build_request(req, sizeof(req), xmt, uid, big, sizeof(big), fit + 1, nonce,
+                                   &c2s), 0);
+    CHECK_EQ(nts_ntp_max_placeholders(100, NTS_NTP_PACKET_MAX), NTS_NTP_MAX_COOKIES - 1);
+}
+
 TEST_MAIN(
     init_values();
+    RUN(placeholders_capped_to_the_packet);
     RUN(request_layout);
     RUN(request_limits);
     RUN(good_reply);

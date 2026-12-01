@@ -192,8 +192,12 @@ SYNOPSIS
     cp <from> <to>
 
 DESCRIPTION
-    Copies a file. Copying to a directory keeps the name. A job: Ctrl-C stops
-    it and removes the partial copy, as does the console locking itself. About
+    Copies a file. Copying to a directory keeps the name. The copy goes to
+    <to>.part and takes the name <to> only when it is whole (an existing <to>
+    is moved aside to <to>.old for the swap, then removed). A job: Ctrl-C
+    stops it and removes the .part, as does the console locking itself; an
+    existing <to> stays as it was. A <to>.part already there is someone's
+    file: cp refuses ('exists (move or remove it)') and leaves it. About
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
@@ -358,7 +362,9 @@ DESCRIPTION
     is complete: the length the server announced arrived, or the last chunk,
     or the server ended TLS cleanly (on plain http: closed the connection,
     see below). A failure or Ctrl-C deletes the .part,
-    so a cut download never looks finished. An existing <file> isn't replaced
+    so a cut download never looks finished. A <file>.part already there is
+    someone's file: fetch refuses ('exists (move or remove it)') and leaves
+    it. An existing <file> isn't replaced
     without -f; with -f it is moved aside to <file>.old until the download
     has taken its name, so a failed rename loses neither.
 
@@ -536,7 +542,9 @@ DESCRIPTION
     The output is written to '<name>.part' and renamed to '<name>' only when
     the whole input has been read and checked: each part's CRC-32 and length
     must match. Any error deletes the .part and keeps the input, so a
-    'gunzip' that didn't finish leaves nothing half-written behind. The
+    'gunzip' that didn't finish leaves nothing half-written behind. A
+    '<name>.part' already there is refused ('exists (move or remove it)')
+    and left as it was. The
     input is deleted after success unless -k is given. With several files,
     a file that fails is reported and the next one is decompressed.
 
@@ -607,10 +615,12 @@ DESCRIPTION
 
     The output is written to 'x.gz.part' and renamed to 'x.gz' only when
     the whole input has been read. Any error deletes the .part and keeps
-    the input. The input is deleted after success unless -k is given. With
-    several files, a file that fails is reported and the next one is
-    compressed. At the end it says the sizes, the time and the speed of
-    the input: 'x.gz: <n> bytes from <n> (<percent>%) in <ms> ms (<n> KB/s)'.
+    the input. An 'x.gz.part' already there is refused ('exists (move
+    or remove it)') and left as it was. The input is deleted after
+    success unless -k is given. With several files, a file that fails is
+    reported and the next one is compressed. At the end it says the
+    sizes, the time and the speed of the input:
+    'x.gz: <n> bytes from <n> (<percent>%) in <ms> ms (<n> KB/s)'.
 
     A job: Ctrl-C stops it and removes the .part, as does the session
     ending. A full card stops it with 'card full'. The .part is synced to
@@ -1416,7 +1426,9 @@ DESCRIPTION
     no hidden names; a part without a usable name is saved as
     part-<part>.<ext>. A forwarded message is saved whole, as .eml. When a
     file of that name exists, the new one is numbered (report-2.pdf, ...);
-    -f replaces it instead. It says where it wrote and the size. Ctrl-C
+    -f replaces it instead. A file made at the chosen name while the save
+    runs (by another shell) is kept and the save refused ('<path> appeared
+    while saving: kept'). It says where it wrote and the size. Ctrl-C
     stops it and leaves nothing behind. Any shell may run it; the saved
     files can be fetched over SFTP.
 
@@ -1472,7 +1484,8 @@ SENDING
     opens the editor.
 
     'mail drafts <name>' lists the drafts: size, first recipient, subject,
-    or why one can't be sent yet.
+    or why one can't be sent yet. An empty one is a reply a reset cut short;
+    the next 'mail reply' takes it again.
 
     'mail send <name> <draft>' builds the message (UTF-8 text, quoted-
     printable when it isn't plain ASCII), then shows everything that goes
@@ -2437,6 +2450,8 @@ SAFETY
 WRITING
     Each file is written to '<name>.part' and renamed at its end, so an
     interrupted extraction leaves no half-written file under a real name.
+    A '<name>.part' already there is someone's file: that entry is skipped
+    ('its .part exists (move or remove it)') and the .part left as it was.
     Directories are made as needed. Files and directories get the date
     stored in the archive; modes and owners are ignored.
 
@@ -2513,7 +2528,9 @@ CREATING
     path that doesn't exist, a name longer than 'tar xf' reads back.
 
     The archive is written to '<archive>.part' and renamed at the end; an
-    existing archive is replaced only with -f. Ctrl-C, a write error or a
+    existing archive is replaced only with -f, and an
+    '<archive>.part' already there is refused ('exists (move or remove
+    it)'). Ctrl-C, a write error or a
     full card stops it ('stopped: <why>; <archive> not made') and removes
     the .part; so does an archive with nothing in it ('nothing to
     archive'). At the end: '<archive>: <n> files, <n> directories, <size>

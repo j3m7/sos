@@ -68,13 +68,19 @@ void stage_new_path(const stage_t *s, char *out, size_t cap);
 // card allows: the sweep removes the rest).
 FRESULT stage_commit(stage_t *s);
 
+// stage_commit() for a new file only: FR_EXIST if the target exists by now (it is kept and the
+// staged file removed), so a file made since the caller chose the name is never replaced (#556).
+FRESULT stage_commit_new(stage_t *s);
+
 // Give up: close and delete .new. The target is untouched.
 void stage_abort(stage_t *s);
 
 // The layout's directories (docs/design/fs-layout.md §2, §5), as `sd format` makes them on a new
 // card: /sys/{log,man,tz,tmp}, /var/conf/{tls,mail,tmp}, /var/mail/_state, /var/lua/lib,
-// /var/inbox and /var/tmp. Ones that exist are fine. FR_OK, or the first failure.
-FRESULT stage_make_layout(void);
+// /var/inbox and /var/tmp. Ones that exist are fine; a file where one goes is a failure (FR_EXIST:
+// every stage into it would fail later, #555). FR_OK, or the first failure, its path in *where
+// (if where isn't NULL).
+FRESULT stage_make_layout(const char **where);
 
 // At mount: settle and empty the three staging directories (the table in fs-layout.md §4).
 // `say` gets one line per thing worth logging (a replace finished or undone, a record ignored,

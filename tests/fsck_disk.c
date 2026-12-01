@@ -254,9 +254,15 @@ DSTATUS disk_status(BYTE pdrv) {
     return pdrv == 0 && cur ? 0 : STA_NOINIT;
 }
 
+int64_t fsck_disk_reads_left = -1;
+
 DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
     if (pdrv || !cur)
         return RES_PARERR;
+    if (fsck_disk_reads_left == 0)
+        return RES_ERROR;                   // the card stopped answering reads
+    if (fsck_disk_reads_left > 0)
+        fsck_disk_reads_left--;
     return fsck_disk_read(cur, sector, count, buff) ? RES_OK : RES_PARERR;
 }
 

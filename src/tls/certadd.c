@@ -293,12 +293,22 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
     shell_eprintf(sh, "  %s", ci->key_type);
     if (ci->key_bits)
         shell_eprintf(sh, " %u", ci->key_bits);
-    shell_eprintf(sh, ", CA, self-signed, valid until ");
-    print_date(sh, ci->not_after);
+    shell_eprintf(sh, ", CA, self-signed");
+    // A date in a form certcheck_date() doesn't read is left out, warning and all: shown as
+    // 1970 it read as long expired (#534, audit F141).
+    if (ci->not_after) {
+        shell_eprintf(sh, ", valid until ");
+        print_date(sh, ci->not_after);
+    } else {
+        shell_eprintf(sh, ", expiry date in a form not shown");
+    }
     shell_eprintf(sh, "\n  SHA-256 ");
     print_hex(sh, ci->sha256, sizeof(ci->sha256), true);
-    shell_eprintf(sh, "\n  %s verifies with it (checked by a second connection)\n", j->host);
-    if (ci->not_after - now_s() < YEAR_S)
+    // What the second connection proves: with this root added to the trusted ones (built-in and
+    // approved), <host> verified, its chain linked to it above (#534, audit F127).
+    shell_eprintf(sh, "\n  a second connection to %s verified with it added to the trusted roots\n",
+                  j->host);
+    if (ci->not_after && ci->not_after - now_s() < YEAR_S)
         shell_eprintf(sh, "  warning: it expires within a year\n");
     if (j->plain)
         shell_eprintf(sh, "  note: fetched over plain http; the signature checks above are what "
@@ -611,9 +621,8 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
     // Cut to fit, on purpose; the length is looked at so GCC -O2 knows the cut is meant.
     if (snprintf(text, sizeof(text), "%s, added for %s on %s", cn_or(p->cn), p->host, date) < 0)
         text[0] = '\0';
-    size_t cap = old_len + certchain_pem_len(p->len) + CERTCHAIN_COMMENT_MAX + 8;
-    if (cap > CERTCHAIN_FILE_MAX)
-        cap = CERTCHAIN_FILE_MAX;
+    // A DER file is written again as PEM, about 1.37 times its size (#534, audit F136).
+    size_t cap = certchain_append_cap(old, old_len, p->len);
     out = heap_alloc(HEAP_NET, cap);
     if (!out) {
         shell_eprintf(sh, CMD ": out of memory\n");
@@ -689,29 +698,29 @@ static bool parse_target(const char *s, add_job_t *j) {
     return true;
 }
 
-void certadd_command(shell_t *sh, char *args) {
+// The command up to its job: false, after saying why, when it doesn't start.
+static bool certadd_start(shell_t *sh, char *args) {
     if (!sh->io->admin) {
         shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
-        shell_job_failed(sh);           // `&&` doesn't go on (#542)
-        return;
+        return false;                   // certadd_command() fails it: `&&` doesn't go on (#542)
     }
     char *argv[3] = {NULL};
     int argc = 0;
     for (char *t = strtok(args, " "); t; t = strtok(NULL, " ")) {
         if (argc == 2) {
             usage(sh);
-            return;
+            return false;
         }
         argv[argc++] = t;
     }
     if (argc < 1) {
         usage(sh);
-        return;
+        return false;
     }
     // The checks compare dates: without the time, an expired certificate would pass (§4.3).
     if (!timesync_clock_set()) {
         shell_eprintf(sh, CMD ": the clock isn't set: run 'time sync' first\n");
-        return;
+        return false;
     }
     // The same check as before writing (add_root(), which makes it again): said now, it saves
     // the connections and the question when the answer could only be a refusal.
@@ -722,23 +731,23 @@ void certadd_command(shell_t *sh, char *args) {
     heap_release(HEAP_NET, base_buf);
     if (base == CERTSTORE_BASE_REFUSED) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, base_why ? base_why : "can't be used");
-        return;
+        return false;
     }
     drop_pending();                             // a question left unanswered by an earlier run
     add_job_t *j = heap_zalloc(HEAP_NET, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, CMD ": out of memory\n");
-        return;
+        return false;
     }
     if (!parse_target(argv[0], j)) {
         shell_eprintf(sh, CMD ": %s: not a host name, with an optional :port\n", argv[0]);
         heap_release(HEAP_NET, j);
-        return;
+        return false;
     }
     if (tls_host_is_ip(j->host)) {
         shell_eprintf(sh, CMD ": %s: " TLS_IP_HOST "; use its name\n", j->host);
         heap_release(HEAP_NET, j);
-        return;
+        return false;
     }
     if (argv[1]) {
         http_url_t u;
@@ -746,15 +755,23 @@ void certadd_command(shell_t *sh, char *args) {
         if (err || strlen(argv[1]) > CERTCHECK_URL_MAX) {
             shell_eprintf(sh, CMD ": %s: %s\n", argv[1], err ? err : "URL too long");
             heap_release(HEAP_NET, j);
-            return;
+            return false;
         }
         snprintf(j->root_url, sizeof(j->root_url), "%s", argv[1]);
     }
     shell_eprintf(sh, "connecting to %s:%u\n", j->host, j->port);
     if (!open_conn(sh, j, NULL, 0)) {
         heap_release(HEAP_NET, j);
-        return;
+        return false;
     }
     j->phase = P_CAPTURE;
     shell_run_job(sh, add_step, j);
+    return true;
+}
+
+// Every refusal before the job fails the command (#554): a scripted console session, or a line
+// with a pipe, can tell it from a success.
+void certadd_command(shell_t *sh, char *args) {
+    if (!certadd_start(sh, args))
+        shell_job_failed(sh);
 }

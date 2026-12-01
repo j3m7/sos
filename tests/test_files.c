@@ -95,6 +95,8 @@ FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
     int i = card_find(path);
     if (i >= 0 && card[i].dir)
         return FR_DENIED;
+    if (i >= 0 && (mode & FA_CREATE_NEW))
+        return FR_EXIST;                            // as FatFs: a new file only
     if (mode & FA_WRITE) {
         if (i < 0 && (i = card_add(path, false, "")) >= 0)
             card[i].fdate = card[i].ftime = 0;      // new: the entry is written at sync
@@ -730,7 +732,36 @@ TEST(cp_stops_when_the_card_changes_and_deletes_nothing) {
     CHECK(strstr(out, "cp: stopped after ") != NULL);
     CHECK(strstr(out, " of 200 bytes: the card changed\n") != NULL);
     CHECK(strstr(out, "partial copy removed") == NULL);
-    CHECK(card_find("/copy") >= 0); // the name is the new card's: left alone
+    CHECK(card_find("/copy.part") >= 0);    // the name is the new card's: left alone
+    CHECK(card_find("/copy") < 0);
+}
+
+// cp writes <to>.part and installs it once whole (#556): a copy that fails leaves the old <to>
+// as it was, and a <to>.part that is already there is refused, not overwritten.
+TEST(cp_keeps_the_old_destination_and_never_clobbers_a_part) {
+    setup();
+    char data[201];
+    fill(data, 200);
+    card_add("/big", false, data);
+    card_add("/copy", false, "the old copy");
+    read_max = 1;
+    tick = 5000;
+    sync_result = FR_DISK_ERR;                  // fails mid-copy
+    run("cp big copy");
+    CHECK(strstr(out, "partial copy removed") != NULL);
+    CHECK(card_find("/copy") >= 0 && !strcmp(card[card_find("/copy")].data, "the old copy"));
+    CHECK(card_find("/copy.part") < 0);
+    sync_result = FR_OK;
+    read_max = 0;
+    run("cp big copy");                         // a whole copy replaces it
+    CHECK(!strncmp(out, "copied 200 bytes", 16));
+    CHECK(!strcmp(card[card_find("/copy")].data, data));
+    CHECK(card_find("/copy.part") < 0 && card_find("/copy.old") < 0);
+    card_add("/other.part", false, "mine");
+    run("cp big other");
+    CHECK(strstr(out, "cp: other.part exists") != NULL);
+    CHECK(!strcmp(card[card_find("/other.part")].data, "mine"));
+    CHECK(card_find("/other") < 0);
 }
 
 TEST(holds_from_an_older_card_no_longer_count) {
@@ -972,4 +1003,5 @@ TEST_MAIN(
     RUN(install_puts_the_old_file_back_when_the_part_cant_take_its_name);
     RUN(install_keeps_both_when_the_old_file_cant_be_put_back);
     RUN(install_says_when_the_old_file_cant_be_removed);
+    RUN(cp_keeps_the_old_destination_and_never_clobbers_a_part);
 )

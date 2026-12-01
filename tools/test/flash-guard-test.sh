@@ -58,10 +58,13 @@ chmod +x "$tmp/fakepicotool"
 repo=$tmp/repo
 git -c init.defaultBranch=main init -q "$repo"
 commit() {
-    git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$1"
+    # No signing: a workstation that forces it would leave the commit out (#565).
+    git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c tag.gpgsign=false \
+        commit -q --allow-empty -m "$1" || { echo "FAIL: can't make test commit $1" >&2; exit 1; }
     git -C "$repo" rev-parse HEAD
 }
 old_c=$(commit old) floor_c=$(commit floor) new_c=$(commit new)
+[[ -n $old_c && -n $floor_c && -n $new_c ]] || { echo "FAIL: the test repository" >&2; exit 1; }
 git -C "$repo" checkout -q -b side "$old_c"
 side_c=$(commit side)
 printf '# the floor\n%s\n' "${floor_c:0:7}" > "$tmp/min-image"

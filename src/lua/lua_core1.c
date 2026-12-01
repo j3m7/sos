@@ -130,6 +130,14 @@ static int interrupt(lua_State *L) {
     return luaL_error(L, "interrupted");
 }
 
+// The pattern matcher's own check (lstrlib_sos.c, #483): a match that backtracks runs in C,
+// where the hook never fires; this lets Ctrl-C and `lua stop` end it as they end a loop.
+void sos_lua_match_tick(lua_State *L) {
+    lua_beat.beats++;
+    if (lua_job.cancel)
+        interrupt(L);
+}
+
 static void hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
     lua_beat.beats++;                       // the `core1` health check's heartbeat
@@ -700,12 +708,14 @@ static void push_stats(lua_State *L, const lua_http_stats_t *s) {
 }
 
 // The request described by the options table at index t.
-// sos.http.download's file: one piece of the body, already in lua_req.data (lua_req.len bytes),
-// written to it (the first piece creates or truncates it). False if the write failed.
+// sos.http.download's file (its .part): one piece of the body, already in lua_req.data
+// (lua_req.len bytes), written to it. The first piece creates it, and only a new file: a
+// <file>.part already there is someone's and is refused, not truncated (#556). False if the
+// write failed.
 static bool file_piece(const char *file, bool first) {
     memcpy(lua_req.path, file, strlen(file) + 1);
     lua_req.type = LR_WRITE;
-    lua_req.offset = first ? LR_WRITE_FIRST : LR_WRITE_MORE;
+    lua_req.offset = first ? LR_WRITE_NEW : LR_WRITE_MORE;
     request();
     return lua_req.result >= 0;
 }

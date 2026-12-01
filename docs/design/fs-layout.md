@@ -248,6 +248,24 @@ it can only move files within `/var/mail` and `/var/lua`, which SSH can change a
 - This protects file contents, not FAT's directory consistency. `f_rename` adds the new entry
   before removing the old (#357), so a cut between the two leaves two entries for one file;
   `sd check fix` repairs that.
+- **The sweep's work per mount is bounded** (#555), so a staging directory full of files
+  (`/var/tmp` is SSH-writable) can't hold a mount near the watchdog. Per directory and mount:
+  - It reads at most `ENTRIES_MAX`, 512, entries (about 1 ms a directory sector, #357). At 512
+    it can't know the rest, and a set may lie past the cut; settling half a set is unsafe, so no
+    set is settled that mount and only other files (strays) are removed. Exactly 512 entries
+    counts as more: one extra read would tell them apart, not worth it for now.
+  - It settles at most `SETS_MAX`, 32, sets; the rest wait for the next mount.
+  - It removes at most `STRAYS_MAX`, 16, other files.
+  - Staged names (`<n>.new`, `.dst`, `.old`) are never strays: a set not settled this time may
+    hold the only copy of its target (`.old`) or share its clusters (`.new`).
+  - A read error leaves the directory untouched that mount (`staging: <dir> can't be read`): a
+    set seen without its `.old` would look like a replace that never started.
+
+  So a staging directory holding more than 512 staged files never shrinks by itself: SOS writes
+  one set at a time, so only a forged flood (in `/var/tmp`) or damage gets there, and the mount
+  log says `holds more than 512 entries`. Thin it by hand on the console: delete `.new` files
+  whose set has no `.old` and no `.dst` (look at each `.dst` before deleting a set) until under
+  512 are left, and the next mount settles the rest.
 - The user's own files keep their beside-the-file temporaries. The editor's `.~edit` recovery
   and the `.part` of `fetch`, `gzip` and `tar` stay as they are.
 
