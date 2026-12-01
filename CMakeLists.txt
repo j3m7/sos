@@ -275,7 +275,7 @@ if (SOS_FEATURE_NET)
     file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_config.h sos_cyw43_config)
     sos_count_guard(WIFI_FN "${sos_count_names}" "${sos_cyw43_ll}${sos_cyw43_lwip}"
         "${PICO_CYW43_DRIVER_PATH}/src/cyw43_ll.c or cyw43_lwip.c")
-    foreach(hook CYW43_FAIL_FAST_CHECK CYW43_WARN)
+    foreach(hook CYW43_FAIL_FAST_CHECK CYW43_WARN CYW43_PRINTF)
         if (NOT sos_cyw43_config MATCHES "#ifndef ${hook}\n")
             message(FATAL_ERROR "the CYW43 driver no longer leaves ${hook} to its port "
                 "(cyw43_config.h): config/cyw43_sos.h's hook wouldn't be used")
@@ -632,6 +632,10 @@ if (SOS_FEATURE_NET)
         # counted for the `wifi` health check and its warnings logged, never printed
         # (config/cyw43_sos.h).
         CYW43_CONFIG_FILE="cyw43_sos.h"
+        # pico_cyw43_arch's own debug output goes straight to printf in debug builds: off, so
+        # nothing of the radio's reaches a locked console's port (#543; its messages are about
+        # connect failures, which wifi.c logs itself).
+        PICO_CYW43_ARCH_DEBUG_ENABLED=0
     )
 endif()
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
