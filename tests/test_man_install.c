@@ -54,8 +54,10 @@ void shell_write(shell_t *sh, const char *buf, size_t len) {
     out[out_len] = '\0';
 }
 
+// As shell_core.c's shell_eprintf(): at most 255 bytes a call, the rest cut (a message that runs
+// past it loses its end on the board, #603's board run).
 static void vsay(const char *fmt, va_list ap) {
-    char buf[1024];
+    char buf[256];
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     if (n > 0)
         shell_write(NULL, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
@@ -278,7 +280,8 @@ TEST(a_404_tries_nothing_else) {
     CHECK_EQ(http_starts, 1);
     CHECK(strstr(last_url, "/main/") == NULL);
     CHECK(strstr(out, "no pages for this firmware (0123456789ab) on GitHub") != NULL);
-    CHECK(strstr(out, "man install --from") != NULL);
+    CHECK(strstr(out, "'man install --from " CARD_INBOX "/man.bundle' on the console installs it\n")
+          != NULL);                                     // the whole hint, not cut
     CHECK(!exists(CARD_MAN_DIR));
     CHECK_EQ(failed_calls, 1);
     finish();
@@ -291,6 +294,7 @@ TEST(a_dirty_build_asks_nothing) {
     man("install");
     CHECK_EQ(http_starts, 0);
     CHECK(strstr(out, "no pages for this firmware (0123456789ab-dirty)") != NULL);
+    CHECK(strstr(out, "on the console installs it\n") != NULL);
     CHECK_EQ(failed_calls, 1);
     finish();
 }

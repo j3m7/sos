@@ -31,6 +31,11 @@
 
 #define TZZONE_PATH     "tz/zones.bundle"           // in the repository, at the firmware's
                                                     // commit (core/repo_url.h, #498)
+// How to install the bundle when there's none to download for this firmware (one eprintf: at
+// most 255 bytes).
+#define TZZONE_FROM_HINT                                                                       \
+    "put the bundle on the card (tools/tz-install.sh) and run 'time zone install --from "      \
+    "<file>' on the console\n"
 #define TZZONE_SIZE_MAX (64 * 1024)                 // the bundle is about 17 KB
 #define TZZONE_STEP_US  20000                       // most of a main-loop pass a job takes
 #define TZZONE_LIST_LINE (TZBUNDLE_LINE_MAX + 8)    // a listing line: "  name  rule\r\n"
@@ -427,13 +432,14 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
             j->shown = true;
             int status = http_response(j->req)->status;
             if (status != 200) {
-                if (status == 404)              // this commit isn't on GitHub: nothing else
+                if (status == 404) {            // this commit isn't on GitHub: nothing else
                     shell_eprintf(sh, "time zone install: no zone bundle for this firmware (%s) "
-                                      "on GitHub; build from a pushed commit, or put the bundle "
-                                      "on the card (tools/tz-install.sh) and run 'time zone "
-                                      "install --from <file>' on the console\n", sos_version);
-                else
+                                      "on GitHub; build from a pushed commit, or:\n",
+                                  sos_version);
+                    shell_eprintf(sh, TZZONE_FROM_HINT);
+                } else {
                     shell_eprintf(sh, "time zone install: %s: HTTP %d\n", j->url, status);
+                }
                 shell_job_failed(sh);
                 return install_end(j);
             }
@@ -487,10 +493,9 @@ static void install(shell_t *sh) {
         return;
     }
     if (!repo_url(sos_version, TZZONE_PATH, j->url, sizeof(j->url))) {
-        shell_eprintf(sh, "time zone install: no zone bundle to download for this firmware "
-                          "(%s, not a commit); put the bundle on the card (tools/tz-install.sh) "
-                          "and run 'time zone install --from <file>' on the console\n",
-                      sos_version);
+        shell_eprintf(sh, "time zone install: no zone bundle to download for this firmware (%s, "
+                          "not a commit):\n", sos_version);
+        shell_eprintf(sh, TZZONE_FROM_HINT);
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;

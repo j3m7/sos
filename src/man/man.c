@@ -131,10 +131,11 @@ static bool bundle_url(char *url, size_t url_cap) {
 }
 
 // No pages to download for this firmware: a build from a dirty tree, or a commit not on GitHub.
+// (Two calls: shell_eprintf() formats at most 255 bytes.)
 static void no_pages_for_this_build(shell_t *sh) {
     shell_eprintf(sh, "man install: no pages for this firmware (%s) on GitHub; build from a "
-                      "pushed commit, or install from a file on the console:\n" MAN_FROM_INBOX,
-                  sos_version);
+                      "pushed commit, or install from a file on the console:\n", sos_version);
+    shell_eprintf(sh, MAN_FROM_INBOX);
     shell_job_failed(sh);
 }
 
