@@ -265,6 +265,13 @@ void tcp_poll(struct tcp_pcb *pcb, tcp_poll_fn f, u8_t interval) {
 }
 
 void tcp_nagle_disable(struct tcp_pcb *pcb) { need_lock(); conn_of(pcb); }
+// The listener's too, which isn't a connection: only recorded, no pool to reclaim from here.
+void tcp_setprio(struct tcp_pcb *pcb, u8_t prio) {
+    need_lock();
+    if (!pcb)
+        die("NULL pcb");
+    pcb->prio = prio;
+}
 
 err_t tcp_write(struct tcp_pcb *pcb, const void *data, u16_t len, u8_t flags) {
     (void)flags;

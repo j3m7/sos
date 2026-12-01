@@ -692,6 +692,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 
 	/* Notice clients that vanish without closing (e.g. dropped off Wi-Fi); an idle shell sends
 	   nothing, so otherwise the slot would be held forever. */
+	tcp_setprio(pcb, TCP_PRIO_NORMAL);	/* half-open no more: not reclaimed (#486) */
 	ip_set_option(pcb, SOF_KEEPALIVE);
 	pcb->keep_idle = SSH_KEEPALIVE_IDLE_MS;
 	pcb->keep_intvl = SSH_KEEPALIVE_INTVL_MS;
@@ -1518,6 +1519,12 @@ static bool ssh_server_open(ssh_server_t *st) {
 		LOG_MSG(LOG_ERR, "ssh_server_open: failed to listen on port %d", st->port);
 		goto panic;
 	}
+
+	/* Half-open connections inherit the listener's priority: the lowest, so an outgoing
+	   connection (fetch, mail, NTS) that finds the pcb pool full takes one of them
+	   (tcp_kill_prio), and a new SYN can't take anything. A session is raised to normal
+	   once accepted (#486). */
+	tcp_setprio(st->listen, TCP_PRIO_MIN);
 
 	st->ssh_ctx = ctx;
 	build_busy_msg(st);        /* before the first connection can be refused */

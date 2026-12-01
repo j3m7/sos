@@ -62,6 +62,7 @@ struct tcp_pcb {
     u16_t remote_port;
     u32_t keep_idle, keep_intvl, keep_cnt;
     u8_t so_options;
+    u8_t prio;                  // tcp_setprio()
     // The fake's own (fake_lwip.c).
     struct fake_conn *fake;
 };
@@ -82,5 +83,9 @@ void tcp_recved(struct tcp_pcb *pcb, u16_t len);
 err_t tcp_close(struct tcp_pcb *pcb);
 void tcp_abort(struct tcp_pcb *pcb);
 void tcp_nagle_disable(struct tcp_pcb *pcb);
+#define TCP_PRIO_MIN    1
+#define TCP_PRIO_NORMAL 64
+#define TCP_PRIO_MAX    127
+void tcp_setprio(struct tcp_pcb *pcb, u8_t prio);
 u16_t tcp_sndbuf(const struct tcp_pcb *pcb);
 u16_t tcp_sndqueuelen(const struct tcp_pcb *pcb);

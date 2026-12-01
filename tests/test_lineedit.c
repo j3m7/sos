@@ -286,6 +286,37 @@ TEST(transpose_in_the_middle_and_at_the_end) {
     CHECK(is(&le, "ba|"));
 }
 
+// lineedit_set() says how many bytes it left out at the start (#495): a position in the text is
+// that much less in the line.
+TEST(set_returns_the_marks_it_left_out) {
+    lineedit_t le;
+    memset(&le, 0, sizeof(le));
+    CHECK_EQ(lineedit_set(&le, "\xcc\x81" "ab", 4), 2);
+    CHECK(!strcmp(show(&le), "ab|"));
+    CHECK_EQ(lineedit_set(&le, "ab", 2), 0);
+    CHECK_EQ(lineedit_set(&le, "\xcc\x81\xcc\x82", 4), 4);     // nothing but marks
+    CHECK(!strcmp(show(&le), "|"));
+    CHECK_EQ(lineedit_lead_skip("\xcc\x81x", 3), 2);
+    CHECK_EQ(lineedit_lead_skip("x\xcc\x81", 3), 0);
+}
+
+// A cursor from outside is clamped to the end and to a character's start: every edit takes
+// len - cursor as a size (#495).
+TEST(set_cursor_clamps) {
+    lineedit_t le = at("ab");
+    lineedit_set_cursor(&le, 5);
+    CHECK(!strcmp(show(&le), "ab|"));
+    lineedit_set_cursor(&le, 1);
+    CHECK(!strcmp(show(&le), "a|b"));
+    le = at("a\xc3\xa9" "b");                      // "aéb": 1 is é's start, 2 its middle
+    lineedit_set_cursor(&le, 2);
+    CHECK_EQ(le.cursor, 1);
+    lineedit_set_cursor(&le, 3);
+    CHECK_EQ(le.cursor, 3);
+    lineedit_set_cursor(&le, 0);
+    CHECK_EQ(le.cursor, 0);
+}
+
 TEST(transpose_does_nothing_at_the_start_or_with_one_character) {
     lineedit_t le = at("|abc");
     CHECK(!lineedit_transpose(&le));
@@ -342,6 +373,8 @@ int main(void) {
     RUN(transpose_does_nothing_at_the_start_or_with_one_character);
     RUN(transpose_moves_whole_characters);
     RUN(transpose_keeps_the_kill_buffer);
+    RUN(set_returns_the_marks_it_left_out);
+    RUN(set_cursor_clamps);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }
