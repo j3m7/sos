@@ -20,6 +20,23 @@ if (SOS_TEST_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+# MemorySanitizer: reads of uninitialized memory, which ASan and UBSan don't see (#553). Clang
+# only, and not with ASan. CI runs it nightly (.github/workflows/msan.yml), without the tests
+# that link the system's OpenSSL (not instrumented: every byte it writes would look
+# uninitialized): sdcrypt, seal, tls_yield. Known reports to leave alone: tests/msan.supp.
+option(SOS_TEST_MSAN "Build with MemorySanitizer (clang; SOS_TEST_SANITIZE=OFF)" OFF)
+if (SOS_TEST_MSAN)
+    if (SOS_TEST_SANITIZE)
+        message(FATAL_ERROR "SOS_TEST_MSAN needs -DSOS_TEST_SANITIZE=OFF: MSan and ASan don't mix")
+    endif()
+    if (NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "SOS_TEST_MSAN needs clang (CC=clang)")
+    endif()
+    add_compile_options(-fsanitize=memory -fsanitize-memory-track-origins=2
+        -fno-omit-frame-pointer -O1
+        -fsanitize-ignorelist=${CMAKE_CURRENT_SOURCE_DIR}/msan.supp)
+    add_link_options(-fsanitize=memory)
+endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
 foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL)
