@@ -40,7 +40,8 @@ bool settings_save(void);
 // person about a failed save says `the configuration wasn't saved: health check <name> failed`
 // then (SETTINGS_REFUSED_FMT), so a refused change is never dropped silently.
 const char *settings_save_refused(void);
-#define SETTINGS_REFUSED_FMT "the configuration wasn't saved: health check %s failed\n"
+#define SETTINGS_REFUSED_FMT "the configuration wasn't saved: health check %s failed " \
+    "('health' says why; 'health run' on the console checks again)\n"
 
 // --- the console password (shell/login.h asks for it; core/pwverify.h is how it's checked) ---
 //
