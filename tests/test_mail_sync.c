@@ -833,6 +833,93 @@ TEST(an_expunge_while_listing_removes_nothing) {       // find 4
     CHECK(records_have_files());
 }
 
+// #531: the state file rewritten from `loaded` (a test editing records as a later phase would).
+static void save_loaded(void) {
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    size_t n = mail_fstate_write(&loaded, buf, sizeof(buf));
+    CHECK(n > 0);
+    FIL f;
+    UINT w = 0;
+    CHECK(f_open(&f, STATE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, buf, (UINT)n, &w) == FR_OK && w == n);
+    f_close(&f);
+}
+
+// Record uid's file in cur/ removed (an rm over SSH, a repair).
+static void remove_file_of(uint32_t uid) {
+    CHECK(load());
+    const mail_rec_t *r = mail_fstate_find(&loaded, uid);
+    CHECK(r != NULL);
+    char name[64], p[160];
+    mail_maildir_name(uid, loaded.uidvalidity, r ? r->name_flags : 0, name, sizeof(name));
+    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+    CHECK(f_unlink(p) == FR_OK);
+}
+
+// #531 (F040): a message whose file has gone from cur/ while its record stayed is downloaded
+// again by the next sync (it used to count as "already here" for good), its flags as they were.
+TEST(a_vanished_file_is_downloaded_again) {
+    fresh_card();
+    add(1, 0, "a");
+    add(2, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED, "b");
+    add(3, 0, "c");
+    cap = 8;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    remove_file_of(2);
+    CHECK_EQ(files_in_sub("/cur"), 2);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->refetched, 1);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 1);
+    CHECK_EQ(files_in_sub("/cur"), 3);
+    CHECK(on_card(2, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED));
+    CHECK(load() && mail_fstate_find(&loaded, 2) &&
+          mail_fstate_find(&loaded, 2)->state == MAIL_REC_STORED &&
+          mail_fstate_find(&loaded, 2)->flags == (IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED));
+    CHECK(records_have_files());
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // nothing more to do
+    CHECK_EQ(mail_sync_stats(y)->refetched, 0);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
+}
+
+// A record with a pending flag change whose file has gone: the change still goes to the server
+// (the push runs first) and the file comes back.
+TEST(a_vanished_file_with_a_pending_change) {
+    fresh_card();
+    add(1, 0, "a");
+    add(2, 0, "b");
+    cap = 8;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    remove_file_of(2);
+    mail_rec_t *r = mail_fstate_find(&loaded, 2);
+    r->pending = (uint16_t)(IMAP_FLAG_SEEN | (IMAP_FLAG_SEEN << 8));   // \Seen, to set
+    save_loaded();
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(srv.msgs[1].flags & IMAP_FLAG_SEEN);          // the change reached the server
+    CHECK_EQ(mail_sync_stats(y)->refetched, 1);
+    CHECK_EQ(files_in_sub("/cur"), 2);
+    CHECK(records_have_files());
+}
+
+// A record deleted here (DELETE, its file gone by design, the move to Trash pending) isn't a
+// missing file: not downloaded again.
+TEST(a_pending_delete_is_not_downloaded) {
+    fresh_card();
+    add(1, 0, "a");
+    add(2, 0, "b");
+    cap = 8;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    remove_file_of(2);
+    mail_rec_t *r = mail_fstate_find(&loaded, 2);
+    r->state = MAIL_REC_DELETE;
+    save_loaded();
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // no Trash here: the delete waits
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
+    CHECK_EQ(mail_sync_stats(y)->refetched, 0);
+    CHECK_EQ(files_in_sub("/cur"), 1);
+    CHECK(load() && mail_fstate_find(&loaded, 2) &&
+          (mail_fstate_find(&loaded, 2)->state & MAIL_REC_DELETE));
+}
+
 // A file renamed to other flags (a Maildir client, 2d, SFTP) before its state was saved is the
 // only copy: adopted, not deleted. A second copy next to the record's own file is deleted.
 TEST(a_renamed_file_is_adopted_and_a_duplicate_deleted) {
@@ -1022,6 +1109,9 @@ int main(void) {
     RUN(pruned_records_go_before_their_files);
     RUN(a_cut_right_after_a_saved_message);
     RUN(an_expunge_while_listing_removes_nothing);
+    RUN(a_vanished_file_is_downloaded_again);
+    RUN(a_vanished_file_with_a_pending_change);
+    RUN(a_pending_delete_is_not_downloaded);
     RUN(a_renamed_file_is_adopted_and_a_duplicate_deleted);
     RUN(large_messages_through_the_write_buffer);
     RUN(a_lost_state_keeps_what_is_there);

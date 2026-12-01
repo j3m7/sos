@@ -85,6 +85,10 @@ struct mail_sync {
     // tmp/ cleanup
     DIR d;
     bool d_open;
+    // The reconcile walk (#531): which records' files it met (by index in st.r), so a STORED
+    // record whose file has gone is downloaded again; redownload: that pass already ran once.
+    uint8_t rec_seen[(MAIL_STATE_MAX + 7) / 8];
+    bool redownload;
     // Room: records, the list, the state file's bytes (sized by cap).
     size_t file_cap;
     uint8_t *file;
@@ -896,6 +900,13 @@ static void step_prune(mail_sync_t *y) {
     y->phase = PH_DOWNLOAD;
 }
 
+// The reconcile walk met record r's file.
+static void seen_rec(mail_sync_t *y, const mail_rec_t *r) {
+    uint32_t i = (uint32_t)(r - y->st.r);
+    if (i < MAIL_STATE_MAX)
+        y->rec_seen[i / 8] = (uint8_t)(y->rec_seen[i / 8] | (1u << (i % 8)));
+}
+
 // After a complete download pass: one entry of cur/ per step. A file whose name is ours (it
 // parses) is
 //   - deleted when no record has its UID, or its UIDVALIDITY is an old one;
@@ -922,6 +933,7 @@ static void step_reconcile(mail_sync_t *y) {
             return;
         }
         y->d_open = true;
+        memset(y->rec_seen, 0, sizeof(y->rec_seen));
         return;
     }
     FILINFO fi;
@@ -935,11 +947,14 @@ static void step_reconcile(mail_sync_t *y) {
         // after the state is saved; a cut between leaves this one).
         bool ours = r && (r->state & MAIL_REC_STORED) && uv == y->st.uidvalidity &&
                     mail_maildir_name(uid, uv, r->name_flags, own, sizeof(own));
-        if (ours && !strcmp(own, fi.fname))
+        if (ours && !strcmp(own, fi.fname)) {
+            seen_rec(y, r);
             return;                         // its record's file
+        }
         if (ours) {
             FILINFO other;
             if (!path(p, y->o.maildir, "/cur/", own) || f_stat(p, &other) != FR_OK) {
+                seen_rec(y, r);
                 r->name_flags = (uint8_t)(mail_maildir_flags(fi.fname) & 0x1f);
                 y->stats.adopted++;         // renamed (flags changed) before a save: kept
                 y->since_save++;
@@ -954,6 +969,30 @@ static void step_reconcile(mail_sync_t *y) {
     y->d_open = false;
     y->phase = PH_SAVE;
     y->after_save = PH_DONE;
+    // The records the walk met no file for: their files have gone (an rm over SSH, a repair).
+    // Marked not stored, pending changes kept, and downloaded again in a second pass of this
+    // sync (once: what that pass can't bring waits for the next sync) (#531).
+    uint32_t gone = 0;
+    for (uint32_t i = 0; i < y->st.n; i++) {
+        mail_rec_t *r = &y->st.r[i];
+        if (!(r->state & MAIL_REC_STORED) || (y->rec_seen[i / 8] & (1u << (i % 8))))
+            continue;
+        // A liar's kept header goes back to "header due"; any other header-only or whole file
+        // to a plain record, fetched as its size says.
+        r->state = (uint8_t)(r->state & MAIL_REC_OVERSIZED ? MAIL_REC_OVERSIZED
+                                                           : r->state & ~(MAIL_REC_STORED |
+                                                                          MAIL_REC_HEADER_ONLY));
+        gone++;
+    }
+    if (gone) {
+        y->stats.refetched += gone;
+        y->since_save += gone;
+        if (!y->redownload) {
+            y->redownload = true;
+            y->after_save = PH_DOWNLOAD;
+            y->i = y->list_n;
+        }
+    }
 }
 
 // The batch built so far goes out as one UID FETCH, tmp/batch.part open for its first answer.
@@ -997,6 +1036,13 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
 
 // A record over its announced size whose header hasn't been fetched yet (#484): the download
 // asks for that header, as for a message over the size cap.
+// A record whose file is to be downloaded (again): none of the state bits that say where its
+// message is (#531: one whose file had gone from cur/ was cleared back to this).
+static bool file_due(const mail_rec_t *r) {
+    return !(r->state & (MAIL_REC_STORED | MAIL_REC_HEADER_ONLY | MAIL_REC_DELETE | MAIL_REC_MOVE |
+                         MAIL_REC_OVERSIZED));
+}
+
 static bool header_due(const mail_rec_t *r) {
     return (r->state & MAIL_REC_OVERSIZED) && !(r->state & (MAIL_REC_STORED | MAIL_REC_HEADER_ONLY));
 }
@@ -1027,7 +1073,7 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
     }
     for (; y->i > 0; y->i--) {              // already here (an oversized one's header is not)
         const mail_rec_t *have = mail_fstate_find(&y->st, y->list[y->i - 1].uid);
-        if (!have || header_due(have))
+        if (!have || header_due(have) || file_due(have))
             break;
     }
     if (y->nbatch && (y->i == 0 || y->nbatch >= MAIL_SYNC_BATCH ||
