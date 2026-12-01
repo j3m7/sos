@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The file or directory a script is reading, held open between requests (see lua_held.h).
+
+#include "lua/lua_held.h"
+
+#include <string.h>
+
+void lua_held_release(lua_held_t *h) {
+    if (h->open) {
+        if (h->kind == LUA_HELD_FILE)
+            f_close(&h->f);
+        else if (h->kind == LUA_HELD_DIR)
+            f_closedir(&h->d);
+    }
+    h->open = false;
+    h->has_carry = false;
+    h->kind = LUA_HELD_NONE;
+    h->path[0] = '\0';
+    h->pos = 0;
+}
+
+// Is `path` held as `kind`, on `card`? A held path on another card is let go: LUA_HELD_CARD_CHANGED.
+static FRESULT same(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t card,
+                    bool *held) {
+    *held = h->kind == kind && !strcmp(h->path, path);
+    if (*held && h->card != card) {
+        lua_held_release(h);
+        *held = false;
+        return LUA_HELD_CARD_CHANGED;
+    }
+    if (!*held)
+        lua_held_release(h);
+    return FR_OK;
+}
+
+static void take(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t card) {
+    h->kind = kind;
+    h->card = card;
+    h->pos = 0;
+    h->has_carry = false;
+    strncpy(h->path, path, sizeof(h->path) - 1);
+    h->path[sizeof(h->path) - 1] = '\0';
+}
+
+FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                      void *buf, UINT cap, UINT *got) {
+    *got = 0;
+    bool held;
+    FRESULT fr = same(h, LUA_HELD_FILE, path, card, &held);
+    if (fr != FR_OK)
+        return fr;
+    if (held && !h->open && offset == h->pos)
+        return FR_OK;                           // the end, already reached: nothing more
+    if (!held || !h->open) {
+        lua_held_release(h);
+        take(h, LUA_HELD_FILE, path, card);
+        h->opens++;
+        fr = f_open(&h->f, path, FA_READ);
+        if (fr != FR_OK) {
+            h->kind = LUA_HELD_NONE;
+            return fr;
+        }
+        h->open = true;
+    }
+    if (offset != h->pos) {
+        fr = f_lseek(&h->f, offset);
+        if (fr == FR_OK)
+            h->pos = offset;
+    }
+    if (fr == FR_OK)
+        fr = f_read(&h->f, buf, cap, got);
+    if (fr != FR_OK) {
+        lua_held_release(h);
+        return fr;
+    }
+    h->pos += *got;
+    if (*got < cap) {                           // the end: let go of the file, keep the place
+        f_close(&h->f);
+        h->open = false;
+    }
+    return FR_OK;
+}
+
+// Pack one entry; false if it doesn't fit.
+static bool pack(const FILINFO *fi, uint8_t *buf, uint32_t cap, uint32_t *used) {
+    size_t need = 5 + strlen(fi->fname) + 1;
+    if (*used + need > cap)
+        return false;
+    uint32_t size = fi->fsize > 0xffffffffu ? 0xffffffffu : (uint32_t)fi->fsize;
+    memcpy(buf + *used, &size, 4);
+    buf[*used + 4] = (fi->fattrib & AM_DIR) ? 1 : 0;
+    memcpy(buf + *used + 5, fi->fname, need - 5);
+    *used += (uint32_t)need;
+    return true;
+}
+
+FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t offset, uint32_t card,
+                      uint8_t *buf, uint32_t cap, uint32_t *used, int64_t *count) {
+    *used = 0;
+    *count = 0;
+    bool held;
+    FRESULT fr = same(h, LUA_HELD_DIR, path, card, &held);
+    if (fr != FR_OK)
+        return fr;
+    if (held && offset != h->pos)
+        lua_held_release(h), held = false;      // a jump: start the directory again
+    if (held && !h->open)
+        return FR_OK;                           // the end, already reached
+    if (!held) {
+        take(h, LUA_HELD_DIR, path, card);
+        h->opens++;
+        fr = f_opendir(&h->d, path);
+        if (fr != FR_OK) {
+            h->kind = LUA_HELD_NONE;
+            return fr;
+        }
+        h->open = true;
+        FILINFO fi;
+        while (h->pos < offset && (fr = f_readdir(&h->d, &fi)) == FR_OK && fi.fname[0])
+            h->pos++;
+        if (fr != FR_OK) {
+            lua_held_release(h);
+            return fr;
+        }
+    }
+    if (h->has_carry) {
+        if (!pack(&h->carry, buf, cap, used))
+            return FR_OK;                       // can't happen: one entry fits a page
+        h->has_carry = false;
+        (*count)++;
+    }
+    for (;;) {
+        fr = f_readdir(&h->d, &h->carry);
+        if (fr != FR_OK) {
+            lua_held_release(h);
+            return fr;
+        }
+        if (!h->carry.fname[0]) {               // the end: let go of the directory
+            f_closedir(&h->d);
+            h->open = false;
+            break;
+        }
+        if (!pack(&h->carry, buf, cap, used)) {
+            h->has_carry = true;                // the first of the next page
+            break;
+        }
+        (*count)++;
+    }
+    h->pos += (uint64_t)*count;
+    return FR_OK;
+}

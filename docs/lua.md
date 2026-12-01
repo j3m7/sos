@@ -524,6 +524,12 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   interrupted until it returns. Core 0, SSH and the watchdog keep running meanwhile, but no
   other script can start.
 
+- **Reading files:** `sos.read`, `sos.copy`, `require` and `sos.list` read a file or directory in
+  4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file
+  is opened once and read in order, a listing visits each entry once, and what the script gets
+  is one version of the file. While a file is open so, removing or renaming it (another shell's
+  `rm`, an SFTP upload over it, a download's replace) is refused (`locked`) until the script has
+  read to its end or moves on. A card changed mid-read fails the read with "the card changed".
 - **How it works:** core 1 never touches the card, network or shells. Each `sos` call is a
   request that core 0's main loop answers (one per pass; an HTTPS request is answered once its
   headers or the next piece of its body are in, with the main loop going on meanwhile); output goes through a buffer that the

@@ -824,6 +824,12 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
+    # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
+    add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c)
+    target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_held PRIVATE fatfs_host)
+    add_test(NAME lua_held COMMAND test_lua_held)
+
     # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
     # f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
     add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c)
