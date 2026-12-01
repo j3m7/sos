@@ -291,6 +291,7 @@ set(SOS_SOURCES
     src/core/stackguard.c
     src/core/heap.c
     src/core/heaptag.c
+    src/core/repo_url.c
     src/core/cryptoheap.c
     src/core/glitchdet.c
     src/core/resetwhy.c
