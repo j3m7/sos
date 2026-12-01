@@ -1182,7 +1182,8 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
 
 static void cmd_format(shell_t *sh, const char *type, const char *mode) {
     if (!sh->io->admin) {
-        shell_printf(sh, "the card can only be formatted on the serial console\n");
+        shell_eprintf(sh, "the card can only be formatted on the serial console\n");
+        shell_job_failed(sh);           // `&&` doesn't go on (#542)
         return;
     }
     if (files_in_use(sh))
@@ -1807,7 +1808,8 @@ static void fault_show(shell_t *sh) {
 // `sd fault [fail <N>|reboot <N>|read <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (!sh->io->admin) {
-        shell_printf(sh, "sd fault works only on the serial console\n");
+        shell_eprintf(sh, "sd fault works only on the serial console\n");
+        shell_job_failed(sh);           // `&&` doesn't go on (#542)
         return;
     }
     uint32_t n = 0;
