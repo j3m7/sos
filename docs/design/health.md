@@ -671,7 +671,7 @@ step runs to completion).
 
 **Reads:** nothing new from OTP. The source and what `rootsource_init()` found at boot
 (`rootsource()`, `rootsource_otp_found()`, `rootsource_otp_index()`, a new accessor for its
-`locks_ok`, `rootsource_otp_locked()`), `consoleonly_state()`, and on an OTP board the
+`locks_ok`), `consoleonly_state()`, and on an OTP board the
 **soft-lock register** `otp_hw->sw_lock[page]` (a register, not an OTP row: it says whether the
 secret's page is still inaccessible). On an open board, `rootflash_state()` and
 `rootflash_degraded()`: the same in-place check of the flash record that `rootsecret` runs from

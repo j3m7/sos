@@ -119,6 +119,18 @@ typedef struct ssh_session_t {
 
 /* Room for the "all sessions are in use" reply: version string plus disconnect packet. */
 #define SSH_BUSY_MSG_MAX 224
+/* Refused ("server busy") connections: at most this many are kept open at once to deliver the
+   disconnect message (beyond that they are reset), each for at most about 2 s. */
+#define SSH_BUSY_MAX_PENDING 2
+
+
+
+/* A refused connection still open (busy_pcb_t.pcb), and its server: the lwIP callbacks' arg, so
+   ssh_server_close() can find and abort it before the server is freed (#485). */
+typedef struct {
+	struct ssh_server_t *st;
+	struct tcp_pcb *pcb;               /* NULL: slot free */
+} busy_pcb_t;
 
 /* SSH Server Instance */
 struct ssh_server_t {
@@ -133,6 +145,7 @@ struct ssh_server_t {
 	uint32_t logins;                   /* successful logins */
 	volatile uint32_t rejected_busy;   /* (irq) connections refused because all slots were in use */
 	uint8_t busy_pending;              /* refused connections still being closed (irq only) */
+	busy_pcb_t busy[SSH_BUSY_MAX_PENDING];  /* (irq) those connections */
 	/* What a refused client is sent: our version string and an SSH disconnect message.
 	   Built once by ssh_server_start(), so the accept callback (interrupt context) only
 	   queues it. */

@@ -1310,7 +1310,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
         // In OTP, or none at all: there is no flash record in play, and nothing to forget.
         shell_printf(sh, "root secret: %s\n", rootsource_describe());
         if (rootsource() == ROOTSRC_OTP)
-            shell_printf(sh, "its OTP page is %s\n", rootsource_otp_locked()
+            shell_printf(sh, "its OTP page is %s\n", rootsource_otp_soft_locked()
                              ? "locked until the next reset"
                              : "still readable by the firmware (boot hasn't finished)");
         if (args && *args)

@@ -204,6 +204,26 @@ static void round_trips(void) {
     CHECK(holds("return json.encode(json.decode([[\"\\u00e9\"]])) == '\"\\xc3\\xa9\"'"));
 }
 
+// A weak-value table loses its entries when the collector runs, and frees their keys a cycle
+// later: both can happen inside one encode, since growing the output and looking keys up again
+// allocate. With small collector steps the encode used to read a freed key (#504; ASan catches
+// it). Every entry's value is a fresh table, so only the weak table refers to it.
+static void encode_weak_values(void) {
+    CHECK(holds("collectgarbage('stop') "
+                "local t = setmetatable({}, {__mode = 'v'}) "
+                "for i = 1, 20000 do "
+                "  t[string.rep('k', 50) .. string.format('%010d', i)] = {string.rep('v', 300), i} "
+                "end "
+                "collectgarbage('incremental', 0, 1) "
+                "collectgarbage('restart') "
+                "local out = json.encode(t) "
+                "for k in out:gmatch('\"(k+%d+)\":') do "
+                "  if #k ~= 60 then return 'bad key ' .. k end "
+                "end "
+                "collectgarbage('incremental', 200, 100) "
+                "return out:sub(1, 1) == '{' and out:sub(-1) == '}'"));
+}
+
 TEST_MAIN(
     L = luaL_newstate();
     luaL_requiref(L, "_G", luaopen_base, 1);
@@ -226,5 +246,6 @@ TEST_MAIN(
     RUN(encode_tables);
     RUN(encode_refusals);
     RUN(round_trips);
+    RUN(encode_weak_values);
     lua_close(L);
 )
