@@ -548,6 +548,12 @@ uint64_t sdcard_last_mount_us(void) {
     return last_mount_us;
 }
 
+static bool last_mount_no_card;         // the last mount found no card (sdcard_last_mount_no_card)
+
+bool sdcard_last_mount_no_card(void) {
+    return last_mount_no_card;
+}
+
 static bool mount(shell_t *sh) {
     if (card.state.mounted)
         return true;
@@ -565,6 +571,7 @@ static bool mount(shell_t *sh) {
     FRESULT fr = open == CARD_NONE ? FR_NOT_READY
                                    : f_mount(&card.state.fatfs, sd_get_drive_prefix(&card), 1);
     last_mount_us = time_us_64();
+    last_mount_no_card = open == CARD_NONE || (fr != FR_OK && detect_says_empty());
     uint32_t ms = (uint32_t)((last_mount_us - t0) / 1000);
     if (fr != FR_OK && detect_says_empty()) {
         // The switch already said so: no init was tried, so nothing failed (#451).
@@ -861,8 +868,10 @@ bool sdcard_mount_retry(void) {
     settle_lost();
     if (unmounted_by_hand || card.state.mounted)
         return card.state.mounted;
-    if (detect_says_empty())
+    if (detect_says_empty()) {
+        last_mount_no_card = true;
         return false;                       // the switch says there's no card: don't try
+    }
     quiet = true;
     bool ok = driver_init() && mount(NULL);
     quiet = false;
