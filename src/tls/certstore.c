@@ -421,7 +421,9 @@ static void cmd_approve(shell_t *sh) {
 // size and timestamp (one f_stat), the pinned hash, the card, and whether the clock was set (the
 // roots' dates count once it is). sos.tls.roots() in a loop would otherwise read, hash and parse
 // up to 64 KB on core 0 every main-loop pass (#520). TLS connections don't use it: they read and
-// check the file each time (certstore_load()).
+// check the file each time (certstore_load()). A same-size rewrite within FAT's 2 s timestamp
+// grain can go unnoticed here: `tls roots` and sos.tls.roots() may then show a stale count until
+// the next change, but what TLS trusts is never taken from this cache.
 typedef struct {
     bool valid;
     certstore_info_t info;
