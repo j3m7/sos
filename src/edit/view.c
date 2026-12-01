@@ -11,6 +11,7 @@
 
 #include "edit/edit.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -179,6 +180,13 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     if (fr != FR_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", name, path, files_error(fr));
 
+        shell_job_failed(sh);
+        heap_release(HEAP_EDIT, v);
+        return;
+    }
+    if (f_size(&v->file) > (FSIZE_t)SIZE_MAX) {     // exFAT: 64-bit sizes, a 32-bit size_t (#539)
+        f_close(&v->file);
+        shell_eprintf(sh, "%s: %s: too big for the pager\n", name, path);
         shell_job_failed(sh);
         heap_release(HEAP_EDIT, v);
         return;

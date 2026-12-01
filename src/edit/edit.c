@@ -46,6 +46,15 @@ typedef struct {
     bool quit;
     files_card_t card;              // the card the file is on: opened from, or last saved to
     files_card_t warned;            // a save on this other card was refused once (#446)
+    // The file as it was when opened or last saved (#539): a save first checks it is still so,
+    // and asks once if not (changed over SFTP, from Lua, in another shell).
+    bool known;                     // there was a file then
+    FSIZE_t known_size;
+    uint16_t known_date, known_time;
+    bool overwrite_ok;              // asked: Ctrl-S again saves over the change
+    // <file>.~edit is ours to replace: left by this editor's own save, or the leftover this
+    // session was opened from. Otherwise a file of that name is someone's, and stays (#539).
+    bool tmp_ours;
 } edit_t;
 
 // A size for a message: whole KB once rounding down loses under a tenth, else bytes.
@@ -58,6 +67,32 @@ static const char *size_text(char *buf, size_t cap, size_t n) {
 }
 
 // --- saving --------------------------------------------------------------------------------------
+
+// What the file is now, for edit_t.known: false if it isn't there.
+static bool file_now(const char *path, FSIZE_t *size, uint16_t *date, uint16_t *time) {
+    FILINFO fi;
+    if (f_stat(path, &fi) != FR_OK || (fi.fattrib & AM_DIR))
+        return false;
+    *size = fi.fsize;
+    *date = fi.fdate;
+    *time = fi.ftime;
+    return true;
+}
+
+static void remember(edit_t *e) {
+    e->known = file_now(e->path, &e->known_size, &e->known_date, &e->known_time);
+    e->overwrite_ok = false;
+}
+
+// Changed since it was opened or saved: another size or time, or there now and not then (a
+// file removed since doesn't count: saving puts it back).
+static bool changed_since(const edit_t *e) {
+    FSIZE_t size;
+    uint16_t date, time;
+    if (!file_now(e->path, &size, &date, &time))
+        return false;
+    return !e->known || size != e->known_size || date != e->known_date || time != e->known_time;
+}
 
 static void save(shell_t *sh, edit_t *e) {
     char tmp[PATH_LEN + sizeof(TMP_SUFFIX)];
@@ -80,8 +115,24 @@ static void save(shell_t *sh, edit_t *e) {
                                     "onto the card now in");
         return;
     }
+    if (!e->overwrite_ok && changed_since(e)) {
+        e->overwrite_ok = true;
+        editor_saved(&e->ed, false, "not saved: the file changed on the card since it was "
+                                    "opened; Ctrl-S again saves over it");
+        return;
+    }
     files_hold_t hold = files_hold();
-    FRESULT fr = f_open(&e->file, tmp, FA_WRITE | FA_CREATE_ALWAYS);
+    // A new file only: <file>.~edit that isn't ours is someone's file, not a leftover (#539).
+    FRESULT fr = f_open(&e->file, tmp, FA_WRITE | FA_CREATE_NEW);
+    if (fr == FR_EXIST && e->tmp_ours && f_unlink(tmp) == FR_OK)
+        fr = f_open(&e->file, tmp, FA_WRITE | FA_CREATE_NEW);
+    if (fr == FR_EXIST) {
+        files_release(hold);
+        snprintf(msg, sizeof(msg), "not saved: %s is in the way (move or remove it)",
+                 path_basename(tmp));
+        editor_saved(&e->ed, false, msg);
+        return;
+    }
     if (fr == FR_OK) {
         size_t pos = 0, n;
         while (fr == FR_OK && (n = editor_export(&e->ed, &pos, e->term.out, sizeof(e->term.out))) > 0) {
@@ -104,6 +155,7 @@ static void save(shell_t *sh, edit_t *e) {
                 fr = ur;
             } else if ((fr = f_rename(tmp, e->path)) != FR_OK) {
                 // Still "modified": quitting warns, and Ctrl-S tries again.
+                e->tmp_ours = true;
                 files_release(hold);
                 snprintf(msg, sizeof(msg), "only saved as %s: %s", path_basename(tmp),
                          files_error(fr));
@@ -113,8 +165,11 @@ static void save(shell_t *sh, edit_t *e) {
         }
     }
     files_release(hold);
-    if (fr == FR_OK)
+    if (fr == FR_OK) {
         e->card = now;                  // the file is on this card now
+        e->tmp_ours = false;            // renamed away
+        remember(e);                    // the next save compares with this one
+    }
     if (fr == FR_OK)
         snprintf(msg, sizeof(msg), "saved, %lu bytes", (unsigned long)editor_saved_len(&e->ed));
     else
@@ -191,6 +246,12 @@ static bool stat_file(shell_t *sh, const char *path, bool quiet_missing, bool *e
     }
     if (fi.fattrib & AM_DIR) {
         shell_printf(sh, "edit: %s: is a directory\n", path);
+        return false;
+    }
+    // FSIZE_t is 64 bits on exFAT: compared before the narrowing, so 4 GB + n doesn't pass as n.
+    if (fi.fsize > (FSIZE_t)EDITOR_MAX_TEXT) {
+        shell_printf(sh, "edit: %s: too big to edit (%llu KB, %u KB at most)\n", path,
+                     (unsigned long long)(fi.fsize / 1024), EDITOR_MAX_TEXT / 1024);
         return false;
     }
     *size = (size_t)fi.fsize;
@@ -284,6 +345,16 @@ void edit_command(shell_t *sh, int argc, char **argv) {
     FILINFO tfi;
     bool tmp_left = f_stat(tmp, &tfi) == FR_OK && !(tfi.fattrib & AM_DIR);
     bool recovered = tmp_left && !exists;
+    // Both there, the .~edit newer: a finished save whose rename was cut short (the old file
+    // still in place). Open the newer text; Ctrl-S installs it (#539).
+    bool finished = false;
+    if (tmp_left && exists) {
+        FSIZE_t osize;
+        uint16_t odate, otime;
+        if (file_now(e->path, &osize, &odate, &otime) &&
+            ((uint32_t)tfi.fdate << 16 | tfi.ftime) > ((uint32_t)odate << 16 | otime))
+            finished = recovered = true;
+    }
     bool ok;
     if (recovered) {
         bool tmp_exists;
@@ -296,15 +367,22 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     bool is_new = !exists && !recovered;
-    if (recovered)
+    remember(e);                            // the file as opened (#539)
+    if (recovered) {
         e->ed.modified = true;              // saving puts it under the real name
+        e->tmp_ours = true;                 // and replaces the leftover
+    }
     if (!files_write_allowed(sh, e->path))
         editor_message(&e->ed, "read only: this path can only be changed on the console");
+    else if (finished)
+        editor_message(&e->ed, "a finished save wasn't renamed: this is " TMP_SUFFIX
+                       ", newer than the file; Ctrl-S installs it");
     else if (recovered)
         editor_message(&e->ed, "recovered from an interrupted save (" TMP_SUFFIX
                        "), may be incomplete: Ctrl-S saves it");
     else if (tmp_left)
-        editor_message(&e->ed, "an interrupted save left " TMP_SUFFIX " (incomplete): saving replaces it");
+        editor_message(&e->ed, TMP_SUFFIX " is beside it (an interrupted save, or a file of that "
+                       "name): saving needs it moved or removed");
     else if (is_new)
         editor_message(&e->ed, "new file; Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-L redraw");
     fsterm_enter(sh, &e->term);
