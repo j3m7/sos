@@ -4384,6 +4384,55 @@ TEST(output_mid_search_draws_the_search_prompt_again) {
     CHECK(screen_shows(80, "(reverse-i-search)'two': "));
 }
 
+// --- the input loop's budgets (#536) ----------------------------------------------------------
+
+// A paste fills the typeahead while a job runs, then Ctrl-C: the job is still cancelled (F185).
+TEST(ctrl_c_after_a_full_typeahead_cancels_the_job) {
+    start(&io_plain);
+    job_steps = 100000;
+    type("job\r");
+    static char paste[600];
+    memset(paste, 'x', sizeof(paste) - 2);
+    paste[sizeof(paste) - 2] = 0x03;
+    paste[sizeof(paste) - 1] = '\0';
+    feed(paste);
+    for (int i = 0; i < 5 && fake.in_pos < fake.in_len; i++)
+        shell_poll(&sh);                    // a few passes: the reads are bounded per pass
+    CHECK_EQ(fake.in_pos, fake.in_len);     // all read, the excess dropped
+    CHECK_EQ(job_cancels, 1);
+    CHECK_EQ(sh.ahead_len, 0u);             // Ctrl-C drops what was typed ahead
+}
+
+// A paste of many command lines runs a few a pass, the rest waiting as typeahead (F186).
+TEST(a_paste_of_lines_runs_a_few_a_pass) {
+    start(&io_plain);
+    feed("l1\rl2\rl3\rl4\rl5\rl6\rl7\rl8\rl9\rl10\r");
+    CHECK(n_executed > 0 && n_executed <= 4);
+    int passes = 1;
+    while (n_executed < 10 && passes < 10) {
+        shell_poll(&sh);
+        passes++;
+    }
+    CHECK_EQ(n_executed, 10);
+    CHECK(passes >= 3);
+    for (int i = 0; i < 10; i++) {         // in order
+        char want[8];
+        snprintf(want, sizeof(want), "l%d", i + 1);
+        CHECK(!strcmp(executed[i], want));
+    }
+}
+
+// Without a terminal (ssh -T) Up and Down don't reach the history: the line stays as typed (F172).
+TEST(history_keys_need_a_terminal) {
+    start(&io_noterm);
+    type("first\r");
+    type("xy\x1b[A");
+    CHECK_EQ(sh.le.len, 2u);
+    CHECK(!memcmp(sh.le.text, "xy", 2));
+    type("\x1b[B\r");
+    CHECK(!strcmp(executed[n_executed - 1], "xy"));
+}
+
 TEST_MAIN(
     RUN(editing_moves_and_inserts);
     RUN(editing_deletes_and_kills);
@@ -4619,4 +4668,7 @@ TEST_MAIN(
     RUN(term_ctl_passes_unfiltered_and_not_into_a_pipe);
     RUN(rebind_drops_half_a_character_held_for_the_old_terminal);
     RUN(line_refuses_characters_the_terminal_would_not_show);
+    RUN(ctrl_c_after_a_full_typeahead_cancels_the_job);
+    RUN(a_paste_of_lines_runs_a_few_a_pass);
+    RUN(history_keys_need_a_terminal);
 )

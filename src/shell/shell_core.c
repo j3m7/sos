@@ -1175,8 +1175,8 @@ void shell_end(shell_t *sh) {
 }
 
 // While a job runs: only Ctrl-C counts; then one step.
-// Keep input that arrives while a job runs, to process once it's done. Beyond the buffer, input
-// stays unread in the channel (an SSH client then waits).
+// Keep input that arrives while a job runs, to process once it's done. Beyond the buffer it is
+// dropped (poll_job(): Ctrl-C must still be seen).
 static void stash(shell_t *sh, const char *buf, size_t n) {
     size_t room = sizeof(sh->ahead) - sh->ahead_len;
     if (n > room)
@@ -1933,6 +1933,11 @@ static bool edit_key(shell_t *sh, int k) {
 // Line editing for `n` input bytes. Edits change the line; the screen follows in one render when
 // the bytes are done (edit_flush(), from shell_poll) or before anything is printed. Stops early
 // (stashing the rest) if a command starts a job.
+// Command lines run in one shell_poll() pass (#536): a long paste of commands runs a few a pass,
+// the rest kept as typeahead for the next, so the main loop (and the other sessions) keep going.
+#define LINES_PER_PASS 4
+static unsigned lines_this_pass;
+
 static void process_input(shell_t *sh, const char *buf, size_t n) {
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
@@ -1972,9 +1977,11 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             }
             continue;
         }
-        if (k == KEY_UP || k == KEY_DOWN) {
-            edit_flush(sh);
-            history_key(sh, k);
+        if (k == KEY_UP || k == KEY_DOWN) {     // history: with a terminal only, as Ctrl-R
+            if (editing(sh)) {
+                edit_flush(sh);
+                history_key(sh, k);
+            }
             continue;
         }
         if (k == 0x04 && sh->le.len && editing(sh)) {   // Ctrl-D in a line: delete
@@ -2003,6 +2010,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 return;
             }
             prompt(sh);
+            if (++lines_this_pass >= LINES_PER_PASS) {      // enough for this pass
+                stash(sh, buf + i + 1, n - (i + 1));
+                return;
+            }
         } else if (c == 0x7f || c == '\b') {
             line_backspace(sh);
         } else if (c == 0x03) {                  // Ctrl-C: discard line, cancel a question
@@ -2100,21 +2111,25 @@ static void poll_raw(shell_t *sh) {
 }
 
 // While a job runs: Ctrl-C cancels it (and drops input typed meanwhile); other input is kept.
+// Input read while a job runs, at most this much a pass: kept as typeahead while it fits, the rest
+// dropped, but read all the same so that a Ctrl-C after a long paste still stops the job (#536).
+#define JOB_PASS_MAX 256
+
 static void poll_job(shell_t *sh) {
     char buf[32];
     int n;
     bool cancel = false;
-    while (!cancel && sh->ahead_len < sizeof(sh->ahead)) {
-        size_t room = sizeof(sh->ahead) - sh->ahead_len;
-        if ((n = sh->io->read(sh->ctx, buf, room < sizeof(buf) ? (int)room : (int)sizeof(buf))) <= 0)
-            break;
+    size_t total = 0;
+    while (!cancel && total < JOB_PASS_MAX && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+        total += (size_t)n;
         for (int i = 0; i < n && !cancel; i++) {
             if (buf[i] == 0x03)
                 cancel = true;
-            else
+            else if (sh->ahead_len < sizeof(sh->ahead))
                 stash(sh, &buf[i], 1);
         }
     }
+    wipe(buf, sizeof(buf));                 // it may have held a password's bytes
     if (cancel) {
         sh->ahead_len = 0;
         const char *mark = sh->at_line_start ? "^C\n" : "\n^C\n";
@@ -2157,6 +2172,7 @@ static void poll_job(shell_t *sh) {
 void shell_poll(shell_t *sh) {
     char buf[32];
     int n;
+    lines_this_pass = 0;
     if (sh->pipe.first)         // a line runs: tee and `>` sync a stalled stream
         pipe_tick(&sh->pipe);
     for (int k = 0; sh->chain && k < sh->chain->n - 1; k++)
@@ -2183,7 +2199,10 @@ void shell_poll(shell_t *sh) {
         if (sh->job)
             return;
     }
-    while (!sh->job && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
+    // Until a line starts a job or the pass has run its lines (the rest of what was read then
+    // waits as typeahead: process_input()).
+    while (!sh->job && !sh->ahead_len && lines_this_pass < LINES_PER_PASS &&
+           (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
         process_input(sh, buf, (size_t)n);
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
     if (sh->width_query == WQ_ASKED && ++sh->width_passes >= WIDTH_WAIT)
