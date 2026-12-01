@@ -81,6 +81,10 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   the count along with the rest of the flash (the USB bootloader allows it), so what limits a
   determined guesser is the cost of each check: choose a password that isn't guessable in a
   few thousand tries. Wrong attempts are logged (`dmesg`).
+- **A locked console shows nothing**: no log lines (they wait), and no output from libraries
+  either. The Wi-Fi driver's messages, which used to go straight to `printf` and could reach
+  the port while locked, go to the log at debug level (`wifi: driver says: ...`), rate-limited
+  (#543).
 - **It locks itself** when the USB terminal goes away (the cable is unplugged or the terminal
   program closes the port) and after 10 minutes with nothing typed
   (the CMake setting `SOS_CONSOLE_IDLE_LOCK_MIN`; 0 turns the idle lock off).
