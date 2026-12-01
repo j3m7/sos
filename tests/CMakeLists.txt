@@ -20,6 +20,23 @@ if (SOS_TEST_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+# MemorySanitizer: reads of uninitialized memory, which ASan and UBSan don't see (#553). Clang
+# only, and not with ASan. CI runs it nightly (.github/workflows/msan.yml), without the tests
+# that link the system's OpenSSL (not instrumented: every byte it writes would look
+# uninitialized): sdcrypt, seal, tls_yield. Known reports to leave alone: tests/msan.supp.
+option(SOS_TEST_MSAN "Build with MemorySanitizer (clang; SOS_TEST_SANITIZE=OFF)" OFF)
+if (SOS_TEST_MSAN)
+    if (SOS_TEST_SANITIZE)
+        message(FATAL_ERROR "SOS_TEST_MSAN needs -DSOS_TEST_SANITIZE=OFF: MSan and ASan don't mix")
+    endif()
+    if (NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "SOS_TEST_MSAN needs clang (CC=clang)")
+    endif()
+    add_compile_options(-fsanitize=memory -fsanitize-memory-track-origins=2
+        -fno-omit-frame-pointer -O1
+        -fsanitize-ignorelist=${CMAKE_CURRENT_SOURCE_DIR}/msan.supp)
+    add_link_options(-fsanitize=memory)
+endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
 foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL)
@@ -1201,6 +1218,14 @@ if (TARGET wolfcrypt_host)
     sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
+    # `key del` ends that key's live sessions (#497): sshd.c behind sshd_auth's stand-ins.
+    add_executable(test_sshd_keydel test_sshd_keydel.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c)
+    target_include_directories(test_sshd_keydel BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
+        ${SOS_ROOT}/src/ssh/pico-sshd/include ${CMAKE_CURRENT_SOURCE_DIR}/fuzz
+        ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(test_sshd_keydel PRIVATE wolfcrypt_host)
+    add_test(NAME sshd_keydel COMMAND test_sshd_keydel)
 endif()
 
 # pico-sshd's real server.c, with real wolfSSH, over a fake lwIP (tests/fuzz/fake_lwip.c) and a
