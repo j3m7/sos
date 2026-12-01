@@ -1126,8 +1126,10 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
 
 #define AUTORUN_PATH CARD_AUTORUN
 #define AUTORUN_DELAY_US 3000000
-// A card that isn't ready at 3 s (slow, a passing driver error, `sd check` holding it) is tried
-// again every AUTORUN_RETRY_US until AUTORUN_GIVE_UP_US; then the last try says why (#519).
+// A card that answers but isn't ready at 3 s (slow, a passing driver error, `sd check` holding
+// it) is tried again every AUTORUN_RETRY_US until AUTORUN_GIVE_UP_US; then the last try says why
+// (#519). No card at all ends it at once, silently: each try against an empty socket without a
+// detect pin runs the driver's init and its timeouts in the main loop.
 #define AUTORUN_RETRY_US 2000000
 #define AUTORUN_GIVE_UP_US 13000000
 
@@ -1140,13 +1142,16 @@ static void autorun_check(void) {
         return;
     bool last = now >= AUTORUN_GIVE_UP_US;
     if (!(last ? sdcard_mount(NULL) : sdcard_mount_retry())) {
+        if (sdcard_last_mount_no_card()) {      // no card: nothing to run, nothing to say
+            autorun_done = true;
+            return;
+        }
         autorun_next_us = now + AUTORUN_RETRY_US;
         if (!last)
             return;
         autorun_done = true;
-        if (!sdcard_last_mount_no_card())       // no card: nothing to say
-            log_msg(SOS_LOG_USER | SOS_LOG_WARNING,
-                    "lua: %s not started: the card couldn't be mounted", AUTORUN_PATH);
+        log_msg(SOS_LOG_USER | SOS_LOG_WARNING,
+                "lua: %s not started: the card couldn't be mounted", AUTORUN_PATH);
         return;
     }
     autorun_done = true;
