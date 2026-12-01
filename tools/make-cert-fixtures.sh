@@ -22,6 +22,9 @@
 #   root_p.pem       self-signed CA with pathlen:0, "SOS Test Root P"
 #   inter_p.pem      CA signed by root P: a CA below pathlen:0, so the link must fail
 #   leaf_p.pem       "p.example", signed by root P directly (allowed by pathlen:0)
+#   dev_n.pem        a device's self-signed CA:FALSE certificate, "dev.example" (#489)
+#   evil_n.pem       "bank.example", signed with dev N's key: must not verify under dev N
+#   ku_n.pem         self-signed CA:TRUE whose key usage lacks keyCertSign (#489)
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -73,6 +76,21 @@ keyUsage = critical, digitalSignature
 extendedKeyUsage = serverAuth
 subjectAltName = DNS:p.example
 authorityKeyIdentifier = keyid
+
+[dev_n]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+subjectAltName = DNS:dev.example
+
+[evil_n]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:bank.example
+
+[ku_n]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, digitalSignature
 EOF
 
 # signed <name> <subject> <section> <issuer> [x509 options...]: signed by <issuer>.
@@ -115,6 +133,19 @@ ec inter_p
 signed inter_p "/O=SOS Test/CN=SOS Test Intermediate P" ca root_p -days 36500
 ec leaf_p
 signed leaf_p "/CN=p.example" leaf_p root_p -days 36500
+
+# self <name> <subject> <section>: a self-signed certificate with that extension section.
+self() {
+    openssl req -new -x509 -key "$tmp/$1.key" -subj "$2" -days 36500 -sha256 -extensions "$3" \
+        -config <(cat /etc/ssl/openssl.cnf "$tmp/ext.cnf") -out "$out/$1.pem"
+}
+
+ec dev_n
+self dev_n "/CN=dev.example" dev_n
+ec evil_n
+signed evil_n "/CN=bank.example" evil_n dev_n -days 36500
+ec ku_n
+self ku_n "/O=SOS Test/CN=SOS Test Root N (no keyCertSign)" ku_n
 
 for f in "$out"/*.pem; do
     printf '%-24s %s\n' "$(basename "$f")" "$(openssl x509 -in "$f" -noout -subject -nameopt oneline)"

@@ -11,14 +11,21 @@
 #ifndef SOS_TLS_TRUST_H
 #define SOS_TLS_TRUST_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 struct WOLFSSL_CTX;
 
-// Add a trust anchor (DER) to a TLS context. While the clock isn't set, a root's own dates
-// can't be checked, so they're ignored then, as tls.c's verify_cb() does for the chain. Returns
-// the wolfSSL result (WOLFSSL_SUCCESS).
+// Whether a certificate (DER) can be a trust anchor: it parses, says CA:TRUE, and its key usage,
+// if it has one, includes keyCertSign. wolfSSL doesn't check either for roots loaded here, so
+// a device's own CA:FALSE certificate would otherwise vouch for any host name (#489).
+bool tls_root_is_ca(const uint8_t *der, size_t len);
+
+// Add a trust anchor (DER) to a TLS context: NOT_CA_ERROR if it parses but isn't a CA by
+// tls_root_is_ca()'s rules, and nothing is loaded without that check. While the
+// clock isn't set, a root's own dates can't be checked, so they're ignored then, as tls.c's
+// verify_cb() does for the chain. Returns the wolfSSL result (WOLFSSL_SUCCESS).
 int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len);
 
 // Load a new connection's trust anchors into `ctx`: the built-in roots, the approved card file
