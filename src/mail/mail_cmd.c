@@ -1666,16 +1666,19 @@ static void save_args(shell_t *sh, int argc, char **argv) {
 }
 
 static void usage(shell_t *sh) {
-    shell_eprintf(sh, "usage: mail accounts | mail add <name> | mail check <name> | "
-                      "mail folders <name> | mail sync <name> [<folder>] |\n"
-                      "       mail list <name> [<folder>] | mail read [-r] <name> <n> [<folder>] |\n"
-                      "       mail save <name> <n> <part> [-f] [<folder>] |\n"
-                      "       mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>] |\n"
-                      "       mail delete <name> <n> [<folder>] |\n"
-                      "       mail move <name> <n> <to-folder> [<folder>] | mail remove <name> |\n"
-                      "       mail compose <name> [<draft>] | mail drafts <name> |\n"
-                      "       mail reply [-a] <name> <n> [<folder>] |\n"
-                      "       mail send <name> <draft> | mail sent <name> server|append\n");
+    // One line a call: shell_eprintf() formats at most 255 bytes (#650).
+    shell_eprintf(sh, "usage: mail accounts | mail add <name> | mail check <name> |\n");
+    shell_eprintf(sh, "       mail folders <name> | mail sync <name> [<folder>] |\n");
+    shell_eprintf(sh, "       mail list <name> [<folder>] |\n");
+    shell_eprintf(sh, "       mail read [-r] <name> <n> [<folder>] |\n");
+    shell_eprintf(sh, "       mail save <name> <n> <part> [-f] [<folder>] |\n");
+    shell_eprintf(sh, "       mail flag <name> <n> seen|unseen|flagged|unflagged [<folder>] |\n");
+    shell_eprintf(sh, "       mail delete <name> <n> [<folder>] |\n");
+    shell_eprintf(sh, "       mail move <name> <n> <to-folder> [<folder>] |\n");
+    shell_eprintf(sh, "       mail remove <name> |\n");
+    shell_eprintf(sh, "       mail compose <name> [<draft>] | mail drafts <name> |\n");
+    shell_eprintf(sh, "       mail reply [-a] <name> <n> [<folder>] |\n");
+    shell_eprintf(sh, "       mail send <name> <draft> | mail sent <name> server|append\n");
     shell_job_failed(sh);
 }
 

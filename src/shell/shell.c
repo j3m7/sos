@@ -597,10 +597,12 @@ static void cmd_power(shell_t *sh) {
     shell_printf(sh, "supply (VSYS): %s, %s\n", v,
                  usb > 0 ? "USB power present" : usb == 0 ? "no USB power" : "USB power unknown");
     print_since_boot(sh, sensors_vsys_stats(), sensors_format_mv);
+    // One line a call: shell_printf() formats at most 255 bytes (#650).
     shell_printf(sh, "VSYS is the board's input: USB power through a diode (about 0.35 V below it), "
-                     "or what feeds\nthe VSYS pin. Within a few percent; a reading taken during a "
-                     "Wi-Fi transmission shows\nits dip (about 0.13 V on USB), so the lowest can "
-                     "be a brief one.\n");
+                     "or what feeds\n");
+    shell_printf(sh, "the VSYS pin. Within a few percent; a reading taken during a Wi-Fi "
+                     "transmission shows\n");
+    shell_printf(sh, "its dip (about 0.13 V on USB), so the lowest can be a brief one.\n");
 }
 
 static void cmd_mem(shell_t *sh) {
@@ -1146,11 +1148,8 @@ static void burn_report(shell_t *sh, const rootburn_report_t *rep) {
             rep->nothing_landed ? ", nothing landed" : "");
     if (rootburn_must_stop(rep->result)) {
         burn_stopped = true;
-        shell_printf(sh, "\nSTOP HERE. Do not run `rootsecret burn` again, on this board or "
-                         "another, until the cause is\nunderstood: a fault in how OTP is "
-                         "written would spend the remaining pages the same way.\nThis image "
-                         "refuses further runs until the board is restarted. `dmesg` has the "
-                         "details.\n");
+        for (const char *const *line = rootburn_stop_lines; *line; line++)
+            shell_write(sh, *line, strlen(*line));  // one line a write: never cut (#650)
     } else if (rep->result == ROOTBURN_OK) {
         shell_printf(sh, "Now flash the everyday firmware; `rootsecret` there must report the "
                          "secret in OTP page %u.\n", rep->page);
@@ -1209,9 +1208,10 @@ static void on_burn_word(shell_t *sh, char *answer, void *arg) {
     burn_deadline_ms = time_us_64() / 1000 + BURN_WAIT_MS;
     burn_held_since_ms = 0;
     shell_printf(sh, "Hold the BOOTSEL button now, and keep it held until told to let go "
-                     "(%u s to start; Ctrl-C cancels).\nIf the board restarts while the button "
-                     "is held it comes up in the USB bootloader, not broken:\n`picotool reboot` "
-                     "brings it back.\n", BURN_WAIT_MS / 1000u);
+                     "(%u s to start; Ctrl-C cancels).\n", BURN_WAIT_MS / 1000u);
+    shell_printf(sh, "If the board restarts while the button is held it comes up in the USB "
+                     "bootloader, not broken:\n");
+    shell_printf(sh, "`picotool reboot` brings it back.\n");
     shell_run_job(sh, burn_job, NULL);
 }
 
@@ -1282,11 +1282,14 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
         shell_printf(sh, "Rehearsal: it writes 32 random bytes into that page and stops before "
                          "they become a root\nsecret. The page is then spent for good, and "
                          "locked. This board has %u such pages.\n", (unsigned)ROOTOTP_PAGES);
-    else
+    else {
         shell_printf(sh, "It writes a new root secret into that page and locks it. Everything "
-                         "this board has\nsealed so far (configuration, host key, cards) is "
-                         "under its old root secret and will\nnot open afterwards. The secret "
-                         "is made on the board and never shown.\n");
+                         "this board has\n");
+        shell_printf(sh, "sealed so far (configuration, host key, cards) is under its old root "
+                         "secret and will\n");
+        shell_printf(sh, "not open afterwards. The secret is made on the board and never "
+                         "shown.\n");
+    }
     shell_ask(sh, "Type this board's serial number to go on: ", false, on_burn_serial, NULL);
 }
 #endif // SOS_BURN_IMAGE
@@ -1362,9 +1365,10 @@ static void cmd_config(shell_t *sh, char *args) {
     if (args && !strcmp(args, "reset")) {
         if (require_admin(sh)) {
             shell_printf(sh, "This also destroys the owner secret that unlocks this board's "
-                             "encrypted SD cards.\nCards it encrypted can then only be read on "
-                             "a PC, with the key shown when each was\nformatted. Setting the "
-                             "board up again does not bring them back.\n");
+                             "encrypted SD cards.\n");
+            shell_printf(sh, "Cards it encrypted can then only be read on a PC, with the key "
+                             "shown when each was\n");
+            shell_printf(sh, "formatted. Setting the board up again does not bring them back.\n");
             shell_ask(sh, "Erase Wi-Fi settings, trusted keys and the owner secret? Type 'yes': ",
                       false, on_reset_confirm, NULL);
         }

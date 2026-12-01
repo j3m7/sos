@@ -213,6 +213,14 @@ bool rootburn_must_stop(rootburn_result_t result) {
     }
 }
 
+const char *const rootburn_stop_lines[] = {
+    "\n",
+    "STOP HERE. Do not run `rootsecret burn` again, on this board or another, until the cause is\n",
+    "understood: a fault in how OTP is written would spend the remaining pages the same way.\n",
+    "This image refuses further runs until the board is restarted. `dmesg` has the details.\n",
+    NULL,
+};
+
 const char *rootburn_result_text(rootburn_result_t result) {
     switch (result) {
     case ROOTBURN_OK:           return "the root secret is written, verified and its page locked";

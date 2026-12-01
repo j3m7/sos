@@ -587,6 +587,26 @@ TEST(when_to_stop) {
     CHECK(!roototp_secure_can_write(0xffffffffu));      // can't be read: don't count on it
 }
 
+// The STOP HERE text (#650): whole, every line ending in a newline and short enough for one
+// shell_printf(), and it still says where to look.
+TEST(the_stop_text_is_whole) {
+    char all[1024] = "";
+    int n = 0;
+    for (const char *const *l = rootburn_stop_lines; *l; l++, n++) {
+        size_t len = strlen(*l);
+        CHECK(len > 0 && len < 200);
+        CHECK((*l)[len - 1] == '\n');
+        CHECK(strchr(*l, '\n') == *l + len - 1);         // one line each
+        CHECK(strlen(all) + len < sizeof(all));
+        strcat(all, *l);
+    }
+    CHECK_EQ(n, 4);
+    CHECK(!strcmp(all, "\nSTOP HERE. Do not run `rootsecret burn` again, on this board or "
+                       "another, until the cause is\nunderstood: a fault in how OTP is written "
+                       "would spend the remaining pages the same way.\nThis image refuses "
+                       "further runs until the board is restarted. `dmesg` has the details.\n"));
+}
+
 // The model itself: it must refuse what the chip refuses, or the tests above prove nothing.
 TEST(the_model_refuses_what_the_chip_refuses) {
     fresh();
@@ -621,4 +641,5 @@ TEST_MAIN(
     RUN(power_lost_anywhere_then_run_again);
     RUN(a_page_with_a_stray_bit);
     RUN(when_to_stop);
+    RUN(the_stop_text_is_whole);
 )
