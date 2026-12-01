@@ -42,8 +42,9 @@ typedef struct {
     uint32_t opens;         // f_open/f_opendir calls since boot (for the tests)
 } lua_held_t;
 
-// The card changed under a held path: neither read nor list touches it then.
-#define LUA_HELD_CARD_CHANGED ((FRESULT)-1)
+// The card changed under a held path: neither read nor list touches it then. FatFs's own answer
+// for a file or directory of an earlier mount, which a fresh open never gives.
+#define LUA_HELD_CARD_CHANGED FR_INVALID_OBJECT
 
 // Close whatever is held (no-op if nothing).
 void lua_held_release(lua_held_t *h);
