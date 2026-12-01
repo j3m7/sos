@@ -20,9 +20,10 @@ ssh <device-ip>
 - Only public-key login is accepted, with one of the trusted keys. The user name doesn't
   matter: any name logs in with a trusted key, and the name is only shown (`ssh`, `who`, the
   log). The keys are what decide who gets in.
-- The Ed25519 host key is generated on the device when it is first set up and stored in the
-  last 4 KB flash sector (the key sector), sealed; it survives reflashing. The private key
-  never leaves the device.
+- The Ed25519 host key is generated on the device when it is first set up and stored sealed,
+  in two copies: in the last 4 KB flash sector (the key sector) and in a sector of its own, so
+  a power cut while it's written leaves one whole copy. It survives reflashing. The private
+  key never leaves the device.
 - **The host key belongs to the board's owner.** It is sealed under a key that depends on the
   board and on the owner secret in its configuration. Erasing the configuration (`config
   reset`, provisioning it again, or erasing it over USB) therefore makes the host key
