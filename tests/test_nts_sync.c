@@ -28,9 +28,19 @@
 #include "time/nts.h"
 #include "time/nts_ke.h"
 #include "time/nts_ntp.h"
+#include "net/resolve.h"
 #include "tls/tls.h"
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/aes.h>
+
+// nts.c resolves through net/resolve.c (#616): here straight to the fake lwIP's DNS.
+err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback found, void *arg) {
+    return dns_gethostbyname(name, addr, found, arg);
+}
+
+const char *net_resolve_refused(void) {
+    return "DNS lookup refused";
+}
 
 #include "test.h"
 
