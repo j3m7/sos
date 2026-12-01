@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "pico/cyw43_arch.h"
+#include "lwip/dns.h"
 #include "lwip/memp.h"
 #include "lwip/netif.h"
 #include "lwip/stats.h"
@@ -41,14 +42,29 @@ static void cmd_net(shell_t *sh) {
     host = netif_get_hostname(n);
     dns_counts_t dns;
     dns_stats_counts(&dns);                 // counted under the lock (net/resolve.c)
+    // The resolvers in use (#610): from the DHCP lease, the only source so far.
+    char servers[DNS_MAX_SERVERS * (IPADDR_STRLEN_MAX + 2)] = "";
+    for (u8_t i = 0; i < DNS_MAX_SERVERS; i++) {
+        const ip_addr_t *a = dns_getserver(i);
+        if (!a || ip_addr_isany(a))
+            continue;
+        char one[IPADDR_STRLEN_MAX];
+        ipaddr_ntoa_r(a, one, sizeof(one));
+        size_t len = strlen(servers);
+        snprintf(servers + len, sizeof(servers) - len, "%s%s", len ? ", " : "", one);
+    }
     cyw43_arch_lwip_end();
 
     shell_printf(sh, "wifi:  %s, rssi %ld dBm\n", s, (long)rssi);
     shell_printf(sh, "ip:    %s\n", ip);
     shell_printf(sh, "gw:    %s\n", gw);
+    if (servers[0])
+        shell_printf(sh, "dns:   %s (dhcp)\n", servers);
+    else
+        shell_printf(sh, "dns:   (none)\n");
     // lwIP's answer table since boot (#616): hits answered from it, misses that sent a query,
     // refused when it was full of queries in flight.
-    shell_printf(sh, "dns:   %lu hits, %lu misses, %lu refused\n", (unsigned long)dns.hits,
+    shell_printf(sh, "       %lu hits, %lu misses, %lu refused\n", (unsigned long)dns.hits,
                  (unsigned long)dns.misses, (unsigned long)dns.refused);
     shell_printf(sh, "host:  %s\n", host ? host : "");
     unsigned arp_in, arp_out;

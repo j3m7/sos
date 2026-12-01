@@ -6,15 +6,17 @@ SYNOPSIS
 
 DESCRIPTION
     The Wi-Fi link state and signal strength (RSSI), the IP address, gateway
-    and hostname, the name lookups since boot, and the ARP packets received
-    and sent with the keepalive state.
+    and hostname, the resolvers and the name lookups since boot, and the ARP
+    packets received and sent with the keepalive state.
 
-    The 'dns:' line counts the lookups of names (not of IP addresses) made by
-    http, fetch, mail, ping, Lua and NTS: hits were answered at once from the
-    resolver's table of 4 recent answers, misses sent a query, and refused
-    ones found the table full of queries in flight ("the resolver's table is
-    full"). A name asked again soon after its last answer is logged at debug
-    level ('dns: <name> asked again <n> s after its last answer').
+    The 'dns:' line names the resolvers in use and where they came from
+    ('(dhcp)': the Wi-Fi network's lease), or '(none)'. The line under it
+    counts the lookups of names (not of IP addresses) made by http, fetch,
+    mail, ping, Lua and NTS: hits were answered at once from the resolver's
+    table of 4 recent answers, misses sent a query, and refused ones found the
+    table full of queries in flight ("the resolver's table is full"). A name
+    asked again soon after its last answer is logged at debug level ('dns:
+    <name> asked again <n> s after its last answer').
 
     While connected the board announces its address once a minute (a
     gratuitous ARP), without which a device that sends nothing stops receiving
