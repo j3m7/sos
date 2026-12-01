@@ -14,6 +14,7 @@
 #include <wolfssl/ssl.h>
 #include <wolfssl/error-ssl.h>
 #include <wolfssl/wolfcrypt/asn.h>
+#include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
 #include "core/config.h"
@@ -130,16 +131,23 @@ static certs_state_t read_checked(uint8_t **buf, size_t *len, const char **why) 
     return ST_OK;
 }
 
-// Log the state when it changes (TLS calls this per connection), and certificates that aren't
-// CAs, skipped, once per change of their count.
-static void note(certs_state_t st, const char *why, unsigned loaded, unsigned not_ca) {
+// Log the state when it changes (TLS calls this per connection), and certificates skipped (not
+// CAs, expired...), once per change of what's skipped, naming the first and why.
+typedef struct {
+    unsigned count, first;          // how many were skipped; the first one's number (from 1)
+    const char *why;                // the first one's reason (tls_root_error())
+} skipped_t;
+
+static void note(certs_state_t st, const char *why, unsigned loaded, const skipped_t *sk) {
     static int last = -1;
-    static unsigned last_not_ca;
-    if (not_ca != last_not_ca && not_ca)
+    static skipped_t last_sk;
+    skipped_t now = sk ? *sk : (skipped_t){0, 0, NULL};
+    if (now.count && (now.count != last_sk.count || now.first != last_sk.first ||
+                      now.why != last_sk.why))
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                "tls: %u certificate(s) in %s are not CAs: skipped, they can't be roots",
-                not_ca, CERTSTORE_FILE);
-    last_not_ca = not_ca;
+                "tls: %u certificate(s) in %s skipped (no. %u: %s)", now.count, CERTSTORE_FILE,
+                now.first, now.why);
+    last_sk = now;
     if ((int)st == last)
         return;
     last = (int)st;
@@ -174,26 +182,30 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx) {
     const char *why = NULL;
     certs_state_t st = read_checked(&file, &len, &why);
     if (st != ST_OK) {
-        note(st, why, 0, 0);
+        note(st, why, 0, NULL);
         return 0;
     }
     static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
     size_t count = 0;
     uint8_t *der = parse(file, len, certs, &count, &why);
     heap_release(HEAP_NET, file);
-    unsigned loaded = 0, not_ca = 0;
+    unsigned loaded = 0;
+    skipped_t sk = {0, 0, NULL};
     for (size_t i = 0; der && i < count; i++) {
-        // A file approved before #489 may hold one that isn't a CA: tls_load_root() skips it.
+        // Skipped, the rest still load: one that isn't a CA (in a file approved before #489),
+        // or one that has expired since it was approved (#487).
         int r = tls_load_root(ctx, der + certs[i].off, certs[i].len);
-        if (r == WOLFSSL_SUCCESS)
+        if (r == WOLFSSL_SUCCESS) {
             loaded++;
-        else if (r == NOT_CA_ERROR)
-            not_ca++;
+        } else if (!sk.count++) {
+            sk.first = (unsigned)i + 1;
+            sk.why = tls_root_error(r);
+        }
     }
     heap_release(HEAP_NET, der);
     if (!der && !why)
         why = "no certificates";
-    note(der ? ST_OK : ST_UNREADABLE, why, loaded, not_ca);
+    note(der ? ST_OK : ST_UNREADABLE, why, loaded, &sk);
     return loaded;
 }
 
@@ -366,15 +378,19 @@ static void cmd_approve(shell_t *sh) {
     shell_printf(sh, "%s holds %u certificate(s):\n", CERTSTORE_FILE, (unsigned)count);
     for (size_t i = 0; i < count; i++) {
         describe(sh, (unsigned)i + 1, der + certs[i].off, certs[i].len);
-        int r = ctx ? tls_load_root(ctx, der + certs[i].off, certs[i].len) : WOLFSSL_FAILURE;
+        int r = ctx ? tls_load_root(ctx, der + certs[i].off, certs[i].len) : MEMORY_E;
         if (r == WOLFSSL_SUCCESS)
             usable++;
         else if (r == NOT_CA_ERROR) {
             not_ca++;
             shell_printf(sh, "    (not a CA certificate: it can't be a root)\n");
         } else
-            shell_printf(sh, "    (TLS can't use this one: unsupported key type or size?)\n");
+            shell_printf(sh, "    (TLS can't use this one: %s)\n", tls_root_error(r));
     }
+    if (!timesync_clock_set())
+        // Roots load without their dates checked until then (trust.c); one that has expired is
+        // skipped once the clock is set, and logged (#487).
+        shell_printf(sh, "note: the clock isn't set, so these dates weren't checked\n");
     if (ctx)
         wolfSSL_CTX_free(ctx);
     heap_release(HEAP_NET, der);

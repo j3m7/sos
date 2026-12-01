@@ -109,8 +109,9 @@ const char *settings_save_refused(void) {
     return NULL;
 }
 
+static bool clock_set = true;
 bool timesync_clock_set(void) {
-    return true;
+    return clock_set;
 }
 
 static char logged[1024];
@@ -315,13 +316,52 @@ TEST(load_skips_device_cert_approved_before) {
     unsigned loaded = 0;
     CHECK(verify_with_card(&evil_n, &loaded) != WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 1);
-    CHECK(strstr(logged, "1 certificate(s) in " CERTSTORE_FILE " are not CAs: skipped") != NULL);
+    CHECK(strstr(logged, "1 certificate(s) in " CERTSTORE_FILE " skipped (no. 2: not a CA certificate)") != NULL);
     CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);  // root A still works
 
     // Logged once, not per connection.
     logged[0] = '\0';
     CHECK(verify_with_card(&evil_n, &loaded) != WOLFSSL_SUCCESS);
-    CHECK(strstr(logged, "not CAs") == NULL);
+    CHECK(strstr(logged, "skipped") == NULL);
+}
+
+// #487: approve names why a root can't be used; one that expired after approval is skipped
+// and logged, and the rest still load.
+TEST(approve_names_expired) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    const char *names[] = {"expired_a", NULL};
+    card_put(names);
+    approve();
+    CHECK(job_failed);
+    CHECK(!approved());
+    CHECK(strstr(out, "EXPIRED 2001-01-01") != NULL);
+    CHECK(strstr(out, "(TLS can't use this one: expired)") != NULL);
+    CHECK(strstr(out, "unsupported key type") == NULL);
+    CHECK(strstr(out, "none of them can be used by TLS: not approved") != NULL);
+}
+
+TEST(approve_clock_not_set) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    const char *names[] = {"root_a", "expired_a", NULL};
+    card_put(names);
+    clock_set = false;
+    approve();
+    clock_set = true;
+    CHECK(!job_failed);
+    CHECK(approved());
+    CHECK(strstr(out, "note: the clock isn't set, so these dates weren't checked") != NULL);
+}
+
+TEST(load_skips_expired) {
+    const char *names[] = {"root_a", "expired_a", NULL};
+    card_put(names);
+    pin_as_is();
+    logged[0] = '\0';
+    unsigned loaded = 0;
+    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 1);
+    CHECK(strstr(logged, "1 certificate(s) in " CERTSTORE_FILE " skipped (no. 2: expired)") !=
+          NULL);
 }
 
 int main(void) {
@@ -338,6 +378,9 @@ int main(void) {
     RUN(approve_refuses_device_cert);
     RUN(approve_refuses_no_keycertsign);
     RUN(load_skips_device_cert_approved_before);
+    RUN(approve_names_expired);
+    RUN(approve_clock_not_set);
+    RUN(load_skips_expired);
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

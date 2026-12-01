@@ -8,13 +8,16 @@
 // - src/tls/trust.c: a connection's trust anchors, the extra root in its own context only.
 // Over the fixtures in tests/data/certs (tools/make-cert-fixtures.sh), valid until 2125.
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/ssl.h>
+#include <wolfssl/error-ssl.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
@@ -24,6 +27,7 @@
 #include "tls/certstore.h"
 #include "time/timesync.h"
 #include "tls/trust.h"
+#include "tls/tls_roots.h"
 #include "test.h"
 
 // --- stand-ins for trust.c's firmware neighbours ---------------------------------------------
@@ -31,6 +35,30 @@
 static bool clock_set = true;
 bool timesync_clock_set(void) {
     return clock_set;
+}
+
+// wolfSSL reads the date with time() (XTIME): fake_now, when set, is "now" for it.
+static time_t fake_now;
+time_t time(time_t *t) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    time_t now = fake_now ? fake_now : ts.tv_sec;
+    if (t)
+        *t = now;
+    return now;
+}
+
+static char logged[1024];
+void log_msg(int priority, const char *fmt, ...) {
+    (void)priority;
+    size_t n = strlen(logged);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged + n, sizeof(logged) - n, fmt, ap);
+    va_end(ap);
+    n = strlen(logged);
+    if (n < sizeof(logged) - 1)
+        strcat(logged, "\n");
 }
 
 static unsigned card_loads;
@@ -466,6 +494,72 @@ TEST(extra_root_clock_not_set) {
     clock_set = true;
 }
 
+// --- trust.c: a built-in root that has expired doesn't take the others with it (#487) -------
+
+// wolfSSL's verdict on built-in root `name` itself with the CAs of `ctx`: its own dates and
+// whether its signer (itself) was loaded.
+static int verify_builtin(WOLFSSL_CTX *ctx, const char *name) {
+    for (unsigned i = 0; i < tls_root_count; i++)
+        if (!strcmp(tls_roots[i].name, name)) {
+            WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
+            return wolfSSL_CertManagerVerifyBuffer(cm, tls_roots[i].der,
+                                                   (long)tls_roots[i].len, WOLFSSL_FILETYPE_ASN1);
+        }
+    return -1;
+}
+
+TEST(builtin_root_expired) {
+    // 2036-01-01: ISRG Root X1 expired on 2035-06-04, the SSL.com root lasts until 2041.
+    fake_now = 2082758400;
+    logged[0] = '\0';
+    WOLFSSL_CTX *ctx = new_ctx(&root_a);
+    CHECK(ctx != NULL);
+    CHECK(strstr(logged, "tls: built-in root ISRG Root X1 not used: expired") != NULL);
+    CHECK(strstr(logged, "SSL.com") == NULL);
+    if (ctx) {
+        CHECK_EQ(verify_builtin(ctx, "SSL.com Root Certification Authority ECC"),
+                 WOLFSSL_SUCCESS);
+        CHECK_EQ(verify_in(ctx, &inter_a), WOLFSSL_SUCCESS);     // and a chain under root A
+        wolfSSL_CTX_free(ctx);
+    }
+    // Logged once, not per connection.
+    logged[0] = '\0';
+    ctx = new_ctx(NULL);
+    CHECK(ctx != NULL);
+    CHECK(strstr(logged, "ISRG") == NULL);
+    wolfSSL_CTX_free(ctx);
+
+    // Clock unset: no dates checked, both load (and the next failure is logged again).
+    clock_set = false;
+    ctx = new_ctx(NULL);
+    CHECK(ctx != NULL);
+    wolfSSL_CTX_free(ctx);
+    clock_set = true;
+    fake_now = 0;
+}
+
+TEST(builtin_roots_all_expired) {
+    // 2050: both have expired and the card has none: nothing to trust, the connection fails.
+    fake_now = 2524608000;
+    logged[0] = '\0';
+    WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    CHECK(ctx != NULL);
+    const char *what = NULL;
+    CHECK_EQ(tls_trust_load(ctx, NULL, 0, &what), ASN_AFTER_DATE_E);
+    CHECK(what && !strcmp(what, "loading root certificate"));
+    CHECK(strstr(logged, "SSL.com Root Certification Authority ECC not used: expired") != NULL);
+    wolfSSL_CTX_free(ctx);
+    fake_now = 0;
+}
+
+TEST(root_error_text) {
+    CHECK(!strcmp(tls_root_error(ASN_AFTER_DATE_E), "expired"));
+    CHECK(!strcmp(tls_root_error(ASN_BEFORE_DATE_E), "not valid yet"));
+    CHECK(!strcmp(tls_root_error(NOT_CA_ERROR), "not a CA certificate"));
+    CHECK(!strcmp(tls_root_error(MEMORY_E), "out of memory"));
+    CHECK(!strcmp(tls_root_error(ASN_PARSE_E), "unsupported key type or size?"));
+}
+
 int main(void) {
     wolfSSL_Init();
     load_all();
@@ -493,6 +587,9 @@ int main(void) {
     RUN(extra_root_stays_in_its_context);
     RUN(extra_root_bad);
     RUN(extra_root_clock_not_set);
+    RUN(builtin_root_expired);
+    RUN(builtin_roots_all_expired);
+    RUN(root_error_text);
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
