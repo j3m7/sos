@@ -348,6 +348,67 @@ TEST(a_changed_message_isnt_sent) {
     CHECK_EQ(srv.messages, 0);
 }
 
+// #526: the "maybe sent" mark is made before the message goes out (a reset while the server's
+// answer is awaited leaves the warning), and settled with the outcome.
+TEST(the_mark_is_made_before_the_send) {
+    fresh_card();
+    write_file(DRAFT, draft, sizeof(draft) - 1);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    CHECK(!outbox_maybe_sent(DRAFT));
+    CHECK(outbox_mark_inflight(&env, DRAFT));
+    CHECK(outbox_maybe_sent(DRAFT));                    // there before any answer (F038)
+    CHECK(env.mark_made && !env.mark_before);
+    CHECK_EQ(send_built(), SMTP_S_READY);
+    CHECK_EQ(smtp_outcome(&s), SMTP_SENT);
+    CHECK(outbox_settle(&env, DRAFT, SMTP_SENT, false) == NULL);
+    CHECK(!outbox_maybe_sent(DRAFT) && !exists(DRAFT));
+
+    fresh_card();                                       // not sent: this attempt's mark goes
+    write_file(DRAFT, draft, sizeof(draft) - 1);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    CHECK(outbox_mark_inflight(&env, DRAFT));
+    CHECK(outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false) == NULL);
+    CHECK(!outbox_maybe_sent(DRAFT) && exists(DRAFT));
+
+    fresh_card();                                       // ...but a mark from an earlier attempt
+    write_file(DRAFT, draft, sizeof(draft) - 1);        // stays: that one may have gone out
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    CHECK(outbox_settle(&env, DRAFT, SMTP_MAYBE_SENT, false) == NULL);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);                 // sent again later
+    CHECK(outbox_mark_inflight(&env, DRAFT));
+    CHECK(env.mark_before);
+    CHECK(outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false) == NULL);
+    CHECK(outbox_maybe_sent(DRAFT));
+}
+
+// F039: a draft that can't be removed (open elsewhere, FF_FS_LOCK) keeps its mark.
+TEST(a_draft_held_open_keeps_its_mark) {
+    fresh_card();
+    write_file(DRAFT, draft, sizeof(draft) - 1);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    CHECK(outbox_mark_inflight(&env, DRAFT));
+    FIL held;
+    CHECK(f_open(&held, DRAFT, FA_READ) == FR_OK);
+    const char *left = outbox_settle(&env, DRAFT, SMTP_SENT, false);
+    CHECK(left && strstr(left, "the draft couldn't be removed"));
+    CHECK(exists(DRAFT) && outbox_maybe_sent(DRAFT));
+    f_close(&held);
+}
+
+// F046: a draft edited (another shell) between the build and the settle is kept, not deleted:
+// what was sent is the version shown.
+TEST(a_draft_edited_meanwhile_is_kept) {
+    fresh_card();
+    write_file(DRAFT, draft, sizeof(draft) - 1);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    CHECK(outbox_mark_inflight(&env, DRAFT));
+    static const char edited[] = "To: ana@example.com\nSubject: Lunch, later\n\nNew text\n";
+    write_file(DRAFT, edited, sizeof(edited) - 1);     // another size
+    const char *left = outbox_settle(&env, DRAFT, SMTP_SENT, false);
+    CHECK(left && strstr(left, "changed since it was built: kept"));
+    CHECK(exists(DRAFT) && !outbox_maybe_sent(DRAFT) && !exists(env.eml));
+}
+
 TEST(maybe_sent_marks_the_draft) {
     fresh_card();
     write_file(DRAFT, draft, sizeof(draft) - 1);
@@ -372,4 +433,7 @@ TEST_MAIN(
     RUN(an_open_copy_is_reported_left);
     RUN(a_changed_message_isnt_sent);
     RUN(maybe_sent_marks_the_draft);
+    RUN(the_mark_is_made_before_the_send);
+    RUN(a_draft_held_open_keeps_its_mark);
+    RUN(a_draft_edited_meanwhile_is_kept);
 )

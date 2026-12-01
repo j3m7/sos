@@ -74,6 +74,7 @@
 #define GPTH_PteSize      84
 #define GPTH_PtBcc        88
 #define GPTE_FstLba       32
+#define GPTE_LstLba       40              // the last sector, inclusive
 #define SZ_GPTE           128u
 
 // Directory entry fields.
@@ -177,12 +178,14 @@ struct fsck {
     unsigned vf_fmt;            // check_fs()'s answer for the last candidate
     uint32_t vf_i;
     uint32_t mbr_pt[4];
+    uint32_t mbr_len[4];                // each entry's sector count (#558)
     uint64_t gpt_lba;
     uint32_t gpt_n, gpt_crc, gpt_want;
     uint64_t err_lba;
 
     // The volume.
     uint64_t vol_lba, fat_lba, data_lba, tsect;
+    uint64_t part_end;                  // the end (exclusive) of the volume's partition, or the device
     uint32_t fsize, count, csize, cbytes, epc, root, dir_expected;
     uint16_t nrsv, fsinfo, bkboot;
     uint8_t nfats, media;
@@ -431,7 +434,10 @@ static int fail_read(fsck_t *f) {
     return R_OK;
 }
 
-static void found(fsck_t *f, uint64_t lba, unsigned fmt) {
+// The volume at `lba`, in a partition ending (exclusive) at `end`: what its partition table says,
+// for no repair to write past it (#558). An end that makes no sense is the device's.
+static void found(fsck_t *f, uint64_t lba, unsigned fmt, uint64_t end) {
+    f->part_end = end > lba && end <= f->io.sectors ? end : f->io.sectors;
     f->vol_lba = lba;
     f->vf_fmt = fmt;
     f->state = ST_BPB;                          // the VBR is in aux
@@ -445,15 +451,17 @@ static int st_find0(fsck_t *f) {
         return fail_read(f);
     unsigned fmt = check_fs(f->aux);
     if (fmt <= 1) {
-        found(f, 0, fmt);                       // no partition table
+        found(f, 0, fmt, f->io.sectors);        // no partition table
     } else if (fmt == 3) {
         refuse(f, "no FAT32 or exFAT volume");
     } else if (f->aux[MBR_Table + 4] == 0xEE) {
         f->state = ST_GPT_HEADER;               // a protective MBR
     } else {
         // The type bytes are ignored, as FatFs ignores them.
-        for (unsigned i = 0; i < 4; i++)
+        for (unsigned i = 0; i < 4; i++) {
             f->mbr_pt[i] = le32(f->aux + MBR_Table + i * 16 + 8);
+            f->mbr_len[i] = le32(f->aux + MBR_Table + i * 16 + 12);
+        }
         f->vf_i = 0;
         f->vf_fmt = 3;
         f->state = ST_MBR;
@@ -520,12 +528,13 @@ static int st_gpt_scan(fsck_t *f) {
         }
         if (!memcmp(f->dirbuf + ofs, guid_ms_basic, 16)) {
             uint64_t first = le64(f->dirbuf + ofs + GPTE_FstLba);
+            uint64_t last = le64(f->dirbuf + ofs + GPTE_LstLba);
             int r = rd(f, first, f->aux);
             if (r == R_YIELD)
                 return r;
             unsigned fmt = r == R_FAIL ? 4 : check_fs(f->aux);
             if (fmt <= 1) {
-                found(f, first, fmt);
+                found(f, first, fmt, last + 1);
                 return R_OK;
             }
         }
@@ -546,7 +555,7 @@ static int st_mbr(fsck_t *f) {
                 return r;
             f->vf_fmt = r == R_FAIL ? 4 : check_fs(f->aux);
             if (f->vf_fmt <= 1) {
-                found(f, lba, f->vf_fmt);
+                found(f, lba, f->vf_fmt, (uint64_t)lba + f->mbr_len[f->vf_i]);
                 return R_OK;
             }
         } else {
@@ -627,9 +636,11 @@ static int st_bpb(fsck_t *f) {
         refuse(f, "FAT too small for the cluster count");
         return R_OK;
     }
-    // Not mount_volume()'s, but the checker can't read what isn't there.
-    if (f->vol_lba + tsect > f->io.sectors) {
-        refuse(f, "volume larger than the device");
+    // Not mount_volume()'s, but the checker can't read what isn't there, and a repair mustn't
+    // write into the next partition (#558).
+    if (f->vol_lba + tsect > f->part_end) {
+        refuse(f, f->part_end < f->io.sectors ? "volume larger than its partition"
+                                              : "volume larger than the device");
         return R_OK;
     }
     f->count = (uint32_t)nclst;
@@ -658,7 +669,7 @@ static int st_bpb(fsck_t *f) {
     f->res.cluster_bytes = f->cbytes;
     f->res.passes = (f->count - 1) / f->win_bits + 1;
     fsck_fix_volume(f->fix, FSCK_KIND_FAT32, f->fat_lba, f->fsize, f->nfats, f->nrsv,
-                    &f->res.passes);
+                    f->vol_lba + tsect, &f->res.passes);
     f->state = ST_BACKUP;
     return R_OK;
 }
@@ -2095,7 +2106,10 @@ static uint32_t upcase_subset(uint32_t c) {
 static int st_xbpb(fsck_t *f) {
     f->res.kind = FSCK_KIND_EXFAT;
     const fsck_exfat_geom_t *g = &f->geom;
-    const char *why = fsck_exfat_vbr(f->aux, f->vol_lba, f->io.sectors, &f->geom);
+    // Bounded by the partition, not just the device (#558).
+    const char *why = fsck_exfat_vbr(f->aux, f->vol_lba, f->part_end, &f->geom);
+    if (why && f->part_end < f->io.sectors && !strcmp(why, "volume larger than the device"))
+        why = "volume larger than its partition";
     if (why) {
         refuse(f, why);
         return R_OK;
@@ -2118,7 +2132,8 @@ static int st_xbpb(fsck_t *f) {
     f->res.clusters = f->count;
     f->res.cluster_bytes = f->cbytes;
     f->res.passes = (f->count - 1) / f->win_bits + 1;
-    fsck_fix_volume(f->fix, FSCK_KIND_EXFAT, f->fat_lba, g->fat_sectors, 1, 0, &f->res.passes);
+    fsck_fix_volume(f->fix, FSCK_KIND_EXFAT, f->fat_lba, g->fat_sectors, 1, 0,
+                    f->vol_lba + g->volume_sectors, &f->res.passes);
     // VolumeFlags: as FAT32's entry 1, only what another system left behind.
     if (g->volume_flags & FSCK_EXFAT_FLAG_DIRTY) {
         f->res.dirty = true;

@@ -76,8 +76,9 @@ bool sdcrypt_is_header(const uint8_t sector[SDCRYPT_SECTOR]);
 int sdcrypt_header_open(const uint8_t sector[SDCRYPT_SECTOR],
                         const uint8_t devkey[SDCRYPT_DEVKEY_LEN], sdcrypt_info_t *info);
 
-// Open a card from its sector 0 (`primary`) and the backup copy at SDCRYPT_BACKUP (`backup`,
-// NULL if it couldn't be read), with the board's card key (`devkey`; NULL if there is none):
+// Open a card from its sector 0 (`primary`, NULL if it couldn't be read: #561) and the backup
+// copy at SDCRYPT_BACKUP (`backup`, NULL if it couldn't be read), with the board's card key
+// (`devkey`; NULL if there is none):
 // - sector 0 is a header that opens: SDCRYPT_OK.
 // - otherwise the backup, if it's a header, unless sector 0 is a plain card's boot sector or
 //   MBR (ends in 0x55AA: a plain card, or one a PC formatted over an encrypted one). If the

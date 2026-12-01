@@ -219,6 +219,22 @@ TEST(long_garbage_sequence_ends) {
     CHECK_EQ(out[1], 'x');
 }
 
+// A sequence cut short by a UTF-8 character or DEL: the sequence is abandoned and the byte is
+// kept, so an accented letter typed after a stray ESC [ isn't eaten (#536).
+TEST(a_utf8_byte_or_del_ends_an_unfinished_csi) {
+    keys_t k = KEYS_INIT;
+    int out[8];
+    int n = feed(&k, "\x1b[\xc3\xa9", out, 8);
+    CHECK_EQ(n, 2);
+    CHECK_EQ(out[0], 0xc3);
+    CHECK_EQ(out[1], 0xa9);
+    k = (keys_t)KEYS_INIT;
+    n = feed(&k, "\x1b[1\x7f", out, 8);
+    CHECK_EQ(n, 1);
+    CHECK_EQ(out[0], 0x7f);
+    CHECK_EQ(one("\x1b[A"), KEY_UP);       // a whole sequence still decodes
+}
+
 TEST_MAIN(
     RUN(plain_bytes_pass_through);
     RUN(csi_arrows_home_end);
@@ -235,4 +251,5 @@ TEST_MAIN(
     RUN(split_byte_at_a_time);
     RUN(state_resets_between_sequences);
     RUN(long_garbage_sequence_ends);
+    RUN(a_utf8_byte_or_del_ends_an_unfinished_csi);
 )

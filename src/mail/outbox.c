@@ -215,6 +215,12 @@ bool outbox_build_start(outbox_build_t *b, const char *draft_path, const char *o
         return false;
     }
     b->draft_open = true;
+    FILINFO fi;                             // what it is now, to tell an edit at the settle
+    if (f_stat(draft_path, &fi) == FR_OK) {
+        env->draft_size = (uint32_t)fi.fsize;
+        env->draft_date = fi.fdate;
+        env->draft_time = fi.ftime;
+    }
     draft_init(&b->d, NULL, NULL);
     return true;
 }
@@ -444,6 +450,35 @@ static bool gone(const char *eml) {
 
 static const char *eml_left = "the message's copy in /var/mail/_out couldn't be removed";
 
+static FRESULT make_mark(const char *mark) {
+    FIL f;
+    FRESULT fr = f_open(&f, mark, FA_WRITE | FA_CREATE_ALWAYS);
+    if (fr == FR_OK)
+        fr = f_close(&f);
+    return fr;
+}
+
+bool outbox_mark_inflight(outbox_env_t *env, const char *draft_path) {
+    char mark[OUTBOX_PATH_MAX + 8];
+    FILINFO fi;
+    if (!mark_path(draft_path, mark, sizeof(mark)))
+        return false;
+    env->mark_before = f_stat(mark, &fi) == FR_OK;
+    if (!env->mark_before && make_mark(mark) != FR_OK)
+        return false;
+    env->mark_made = true;
+    return true;
+}
+
+// The draft is still the one built (size and time as at the build): false if edited since.
+static bool draft_as_built(const outbox_env_t *env, const char *draft_path) {
+    FILINFO fi;
+    if (f_stat(draft_path, &fi) != FR_OK)
+        return true;                        // gone: nothing to keep
+    return fi.fsize == env->draft_size && fi.fdate == env->draft_date &&
+           fi.ftime == env->draft_time;
+}
+
 const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_outcome_t outcome,
                           bool keep_copy) {
     char mark[OUTBOX_PATH_MAX + 8];
@@ -451,19 +486,28 @@ const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_
         return "a path is too long";
     FRESULT fr = FR_OK;
     switch (outcome) {
-    case SMTP_SENT:
-        fr = f_unlink(draft_path);
-        f_unlink(mark);
-        if (fr != FR_OK && fr != FR_NO_FILE)
-            return "the draft couldn't be removed";
-        return keep_copy || gone(env->eml) ? NULL : eml_left;
+    case SMTP_SENT: {
+        const char *kept = NULL;
+        if (!draft_as_built(env, draft_path)) {
+            kept = "the draft was changed since it was built: kept (what was sent is the version "
+                   "shown)";
+            f_unlink(mark);                 // what the mark was about has gone out
+        } else {
+            fr = f_unlink(draft_path);
+            if (fr != FR_OK && fr != FR_NO_FILE)
+                return "the draft couldn't be removed";     // its mark stays with it (F039)
+            f_unlink(mark);
+        }
+        if (!keep_copy && !gone(env->eml))
+            return eml_left;
+        return kept;
+    }
     case SMTP_NOT_SENT:
+        if (env->mark_made && !env->mark_before)
+            f_unlink(mark);                 // this attempt's: nothing went out
         return gone(env->eml) ? NULL : eml_left;
     case SMTP_MAYBE_SENT: {
-        FIL f;
-        fr = f_open(&f, mark, FA_WRITE | FA_CREATE_ALWAYS);
-        if (fr == FR_OK)
-            fr = f_close(&f);
+        fr = make_mark(mark);
         return fr == FR_OK ? NULL : "the draft couldn't be marked";
     }
     }

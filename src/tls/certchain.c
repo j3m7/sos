@@ -119,6 +119,25 @@ static bool check_result(const uint8_t *file, size_t len, const uint8_t *old_der
     return ok;
 }
 
+size_t certchain_append_cap(const uint8_t *old, size_t old_len, size_t der_len) {
+    size_t need = CERTCHAIN_COMMENT_MAX + 3 + certchain_pem_len(der_len);   // "# ", line, "\n"
+    if (old_len && has_pem_block(old, old_len)) {
+        need += old_len + 1;            // copied as it is, and a newline if it lacks one
+    } else if (old_len) {
+        // DER: each certificate is written again as PEM (about 1.37 times, plus its lines).
+        static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
+        size_t count = 0;
+        const char *why = NULL;
+        uint8_t *d = parse(old, old_len, certs, &count, &why);
+        if (!d)
+            return CERTCHAIN_FILE_MAX;  // certchain_append() will say what's wrong
+        for (size_t i = 0; i < count; i++)
+            need += certchain_pem_len(certs[i].len);
+        heap_release(HEAP_NET, d);
+    }
+    return need < CERTCHAIN_FILE_MAX ? need : CERTCHAIN_FILE_MAX;
+}
+
 size_t certchain_append(const uint8_t *old, size_t old_len, const uint8_t *der, size_t der_len,
                         const char *comment, uint8_t *out, size_t cap, const char **why) {
     *why = NULL;
@@ -160,7 +179,8 @@ size_t certchain_append(const uint8_t *old, size_t old_len, const uint8_t *der, 
     ok = ok && put(out, cap, &o, "# ", 2) && put(out, cap, &o, line, strlen(line)) &&
          put(out, cap, &o, "\n", 1) && put_pem(out, cap, &o, der, der_len);
     if (!ok && !*why)
-        *why = "the file would be larger than 64 KB";
+        *why = cap >= CERTCHAIN_FILE_MAX ? "the file would be larger than 64 KB"
+                                         : "no room for the new file (certchain_append_cap())";
     if (ok && !check_result(out, o, old_der, old_certs, old_count, der, der_len)) {
         *why = "the new file doesn't read back as the old certificates plus the new one";
         ok = false;

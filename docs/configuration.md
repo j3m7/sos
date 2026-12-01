@@ -22,8 +22,8 @@ width comes from the client and follows window resizes; the console asks its ter
 session, when a line first nears 80 columns (80 if it doesn't answer), so after resizing the
 console's window a long line can show wrongly until the next session (the line itself is still
 right). Password prompts take only typing and Backspace. Without a terminal (`ssh -T`, scripts)
-the line takes typing, Backspace and Tab only. Ctrl-L, Ctrl-T and Ctrl-R are not built
-([#371](https://github.com/j3m7/sos/issues/371)).
+the line takes typing, Backspace and Tab only (no history keys, no Ctrl-R). Ctrl-L redraws the
+screen, Ctrl-T swaps two characters and Ctrl-R searches the history (`man intro`).
 
 `help` lists the commands. [docs/commands.md](commands.md) is the full reference, and marks
 which commands work only on the console. The greeting above the first prompt (and after each SSH
@@ -123,7 +123,10 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   password.
 - Changes apply immediately: a new key works for the next login, `wifi set` reconnects.
 - Wi-Fi connects in the background, retries after failures (wrong password, network not
-  found) and reconnects if the link drops; the console is usable throughout.
+  found) and reconnects if the link drops; the console is usable throughout. The first
+  failures are retried after a second; once every saved network has failed, the board waits
+  15 s, then twice as long after each further round, up to 5 minutes, until it connects. A
+  radio that didn't start is started again before the next attempt.
 - On a network with several access points (a mesh), the device scans when connecting and
   ends up on the strongest one; the log names it and its signal.
 - Wi-Fi power saving is off by default. With it on, the radio sleeps between beacons when
