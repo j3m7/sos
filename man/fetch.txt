@@ -22,9 +22,10 @@ DESCRIPTION
     without -f; with -f it is moved aside to <file>.old until the download
     has taken its name, so a failed rename loses neither.
 
-    Only a 2xx status saves anything. Any other status prints the status line
-    and the first 256 bytes of what came with it, filtered as 'http get'
-    filters text, and saves nothing.
+    Only a 200 or 203 status saves anything: the whole file. Any other
+    status (a 206 Partial Content or 204 No Content too) prints the status
+    line and the first 256 bytes of what came with it, filtered as 'http
+    get' filters text, and saves nothing.
 
     On the console a progress line (bytes, percent of the announced size,
     rate) is redrawn twice a second; over SSH, into a pipe or with '-' only

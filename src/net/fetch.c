@@ -293,11 +293,12 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     return false;
 }
 
-// The headers of the last hop are in. A 2xx opens the .part; anything else shows its status.
+// The headers of the last hop are in. A complete response (200, 203) opens the .part; anything
+// else, a 206 or 204 too, shows its status (#514: a fragment was saved and hashed as the file).
 // False if the job can't go on (after saying why).
 static bool headers_in(shell_t *sh, fetch_job_t *j) {
     const http_resp_t *p = http_response(j->req);
-    if (p->status / 100 != 2) {
+    if (!http_status_complete(p->status)) {
         shell_eprintf(sh, "fetch: HTTP/1.%d %d ", p->minor, p->status);
         write_text(sh, p->reason, strlen(p->reason));
         shell_ewrite(sh, "\n", 1);
