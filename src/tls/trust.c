@@ -61,19 +61,24 @@ bool tls_root_is_ca(const uint8_t *der, size_t len) {
     return ca_check(der, len) == 0;
 }
 
-// Add a root without the CA check (the built-in ones are known to be CAs).
-static int load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len) {
-    word32 flags = timesync_clock_set() ? WOLFSSL_LOAD_VERIFY_DEFAULT_FLAGS
-                                        : WOLFSSL_LOAD_FLAG_DATE_ERR_OKAY;
+// Add a root without the CA check (the built-in ones are known to be CAs). Its own dates are
+// ignored while the clock isn't set, or if `dates_ok`.
+static int load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bool dates_ok) {
+    word32 flags = timesync_clock_set() && !dates_ok ? WOLFSSL_LOAD_VERIFY_DEFAULT_FLAGS
+                                                     : WOLFSSL_LOAD_FLAG_DATE_ERR_OKAY;
     return wolfSSL_CTX_load_verify_buffer_ex(ctx, der, (long)len, WOLFSSL_FILETYPE_ASN1, 0, flags);
 }
 
-int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len) {
+int tls_load_root_ex(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bool dates_ok) {
     // wolfSSL adds these as WOLFSSL_USER_CA, which it doesn't check for CA:TRUE, and it never
     // looks at a signer's basicConstraints when building a path: a device certificate loaded
     // here would sign for any host name (audit F124, #489).
     int r = ca_check(der, len);
-    return r ? r : load_root(ctx, der, len);
+    return r ? r : load_root(ctx, der, len, dates_ok);
+}
+
+int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len) {
+    return tls_load_root_ex(ctx, der, len, false);
 }
 
 const char *tls_root_error(int r) {
@@ -98,7 +103,7 @@ const char *tls_root_error(int r) {
     }
 }
 
-int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len,
+int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
                    const char **what) {
     // A built-in root that fails is skipped, logged once, and the others still load: ISRG Root
     // X1 expires in 2035 while the root NTS needs runs to 2041, and a clock set years ahead
@@ -107,7 +112,7 @@ int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_l
     unsigned loaded = 0;
     int last = WOLFSSL_FAILURE;
     for (unsigned i = 0; i < tls_root_count; i++) {
-        int r = load_root(ctx, tls_roots[i].der, tls_roots[i].len);
+        int r = load_root(ctx, tls_roots[i].der, tls_roots[i].len, dates_ok);
         uint32_t bit = i < 32 ? 1u << i : 0;
         if (r == WOLFSSL_SUCCESS) {
             loaded++;
@@ -120,13 +125,13 @@ int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_l
                     tls_roots[i].name, tls_root_error(r));
         logged |= bit;
     }
-    loaded += certstore_load(ctx);              // approved extra roots from the SD card, if any
+    loaded += certstore_load(ctx, dates_ok);    // approved extra roots from the SD card, if any
     if (!loaded) {
         *what = "loading root certificate";
         return last;
     }
     if (extra) {
-        int r = tls_load_root(ctx, extra, extra_len);
+        int r = tls_load_root_ex(ctx, extra, extra_len, dates_ok);
         if (r != WOLFSSL_SUCCESS) {
             *what = "loading the extra root";
             return r;

@@ -16,7 +16,9 @@ DESCRIPTION
     The output is written to '<name>.part' and renamed to '<name>' only when
     the whole input has been read and checked: each part's CRC-32 and length
     must match. Any error deletes the .part and keeps the input, so a
-    'gunzip' that didn't finish leaves nothing half-written behind. The
+    'gunzip' that didn't finish leaves nothing half-written behind. A
+    '<name>.part' already there is refused ('exists (move or remove it)')
+    and left as it was. The
     input is deleted after success unless -k is given. With several files,
     a file that fails is reported and the next one is decompressed.
 

@@ -370,9 +370,10 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
             say(sh, j, j->rel, "directory");
         return;
     }
-    fr = f_open(&j->out, j->part, FA_WRITE | FA_CREATE_ALWAYS);
+    fr = f_open(&j->out, j->part, FA_WRITE | FA_CREATE_NEW);   // never someone's .part (#556)
     if (fr != FR_OK) {
-        skip(sh, j, name, files_error((int)fr));
+        skip(sh, j, name, fr == FR_EXIST ? "its .part exists (move or remove it)"
+                                         : files_error((int)fr));
         return;
     }
     j->out_open = true;

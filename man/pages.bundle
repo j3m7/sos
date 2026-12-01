@@ -192,8 +192,12 @@ SYNOPSIS
     cp <from> <to>
 
 DESCRIPTION
-    Copies a file. Copying to a directory keeps the name. A job: Ctrl-C stops
-    it and removes the partial copy, as does the console locking itself. About
+    Copies a file. Copying to a directory keeps the name. The copy goes to
+    <to>.part and takes the name <to> only when it is whole (an existing <to>
+    is moved aside to <to>.old for the swap, then removed). A job: Ctrl-C
+    stops it and removes the .part, as does the console locking itself; an
+    existing <to> stays as it was. A <to>.part already there is someone's
+    file: cp refuses ('exists (move or remove it)') and leaves it. About
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
@@ -358,7 +362,9 @@ DESCRIPTION
     is complete: the length the server announced arrived, or the last chunk,
     or the server ended TLS cleanly (on plain http: closed the connection,
     see below). A failure or Ctrl-C deletes the .part,
-    so a cut download never looks finished. An existing <file> isn't replaced
+    so a cut download never looks finished. A <file>.part already there is
+    someone's file: fetch refuses ('exists (move or remove it)') and leaves
+    it. An existing <file> isn't replaced
     without -f; with -f it is moved aside to <file>.old until the download
     has taken its name, so a failed rename loses neither.
 
@@ -536,7 +542,9 @@ DESCRIPTION
     The output is written to '<name>.part' and renamed to '<name>' only when
     the whole input has been read and checked: each part's CRC-32 and length
     must match. Any error deletes the .part and keeps the input, so a
-    'gunzip' that didn't finish leaves nothing half-written behind. The
+    'gunzip' that didn't finish leaves nothing half-written behind. A
+    '<name>.part' already there is refused ('exists (move or remove it)')
+    and left as it was. The
     input is deleted after success unless -k is given. With several files,
     a file that fails is reported and the next one is decompressed.
 
@@ -607,10 +615,12 @@ DESCRIPTION
 
     The output is written to 'x.gz.part' and renamed to 'x.gz' only when
     the whole input has been read. Any error deletes the .part and keeps
-    the input. The input is deleted after success unless -k is given. With
-    several files, a file that fails is reported and the next one is
-    compressed. At the end it says the sizes, the time and the speed of
-    the input: 'x.gz: <n> bytes from <n> (<percent>%) in <ms> ms (<n> KB/s)'.
+    the input. An 'x.gz.part' already there is refused ('exists (move
+    or remove it)') and left as it was. The input is deleted after
+    success unless -k is given. With several files, a file that fails is
+    reported and the next one is compressed. At the end it says the
+    sizes, the time and the speed of the input:
+    'x.gz: <n> bytes from <n> (<percent>%) in <ms> ms (<n> KB/s)'.
 
     A job: Ctrl-C stops it and removes the .part, as does the session
     ending. A full card stops it with 'card full'. The .part is synced to
@@ -1411,7 +1421,9 @@ DESCRIPTION
     no hidden names; a part without a usable name is saved as
     part-<part>.<ext>. A forwarded message is saved whole, as .eml. When a
     file of that name exists, the new one is numbered (report-2.pdf, ...);
-    -f replaces it instead. It says where it wrote and the size. Ctrl-C
+    -f replaces it instead. A file made at the chosen name while the save
+    runs (by another shell) is kept and the save refused ('<path> appeared
+    while saving: kept'). It says where it wrote and the size. Ctrl-C
     stops it and leaves nothing behind. Any shell may run it; the saved
     files can be fetched over SFTP.
 
@@ -2430,6 +2442,8 @@ SAFETY
 WRITING
     Each file is written to '<name>.part' and renamed at its end, so an
     interrupted extraction leaves no half-written file under a real name.
+    A '<name>.part' already there is someone's file: that entry is skipped
+    ('its .part exists (move or remove it)') and the .part left as it was.
     Directories are made as needed. Files and directories get the date
     stored in the archive; modes and owners are ignored.
 
@@ -2506,7 +2520,9 @@ CREATING
     path that doesn't exist, a name longer than 'tar xf' reads back.
 
     The archive is written to '<archive>.part' and renamed at the end; an
-    existing archive is replaced only with -f. Ctrl-C, a write error or a
+    existing archive is replaced only with -f, and an
+    '<archive>.part' already there is refused ('exists (move or remove
+    it)'). Ctrl-C, a write error or a
     full card stops it ('stopped: <why>; <archive> not made') and removes
     the .part; so does an archive with nothing in it ('nothing to
     archive'). At the end: '<archive>: <n> files, <n> directories, <size>
@@ -2600,6 +2616,7 @@ SYNOPSIS
     time
     time sync
     time sync sntp                      (console only)
+    time set <YYYY-MM-DD HH:MM[:SS] | unix-s>  (console only)
     time auto [<hours> | off]           (change: console only)
     time cal [<ppm> | off]              (change: console only)
     time server [<name> | default]      (change: console only)
@@ -2618,18 +2635,50 @@ DESCRIPTION
     server's key. There is no fallback to plain NTP: without NTS and without
     an RTC time, the clock stays unset.
 
-    'time' shows the date and time and where it came from (RTC, NTS or SNTP),
-    the RTC's reading, backup-battery state and crystal load, the
-    calibration, the drift the last sync measured, the last sync with its
-    correction and round trip, a failed attempt and when it is retried, the
-    server and the periodic setting.
+    'time' shows the date and time and where it came from (RTC, NTS, SNTP or
+    the console) and whether it is verified, the RTC's reading,
+    backup-battery state and crystal load, the calibration, the drift the
+    last sync measured, the last sync with its correction and round trip, a
+    failed attempt and when it is retried, the server and the periodic
+    setting.
 
     'time sync' syncs the clock and the RTC from NTS now. The board also syncs
-    by itself when the RTC has no valid time (retrying with doubling delays),
+    by itself when the RTC has no valid time or disagrees with the floor at
+    boot (see below; retrying with doubling delays),
     and periodically if 'time auto <hours>' (1 to 720; default off) is set:
     one interval after the last successful sync, or after boot if there has
     been none. A correction of more than 5 minutes is logged as a warning.
     'time sync sntp' does one plain, unauthenticated SNTP sync on request.
+
+    Trust: only an NTS sync accepted since boot verifies the clock. A time
+    from the RTC, SNTP or 'time set' is set but not verified:
+
+        2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
+
+    NTS checks certificate dates whenever the clock is set. If the key
+    exchange is refused on certificate dates alone and the clock isn't
+    verified, the sync tries once more at once with dates unchecked (the
+    signatures and the host name are still checked), and logs it:
+
+        nts: certificate dates refused with the clock unverified (from
+        rtc, 2031-03-02); retrying with dates unchecked
+
+    Such a sync may not take the clock more than a day before the floor:
+    the newest time a sync with dates checked verified (kept in flash; the
+    firmware's build time until there is one). An earlier time is refused
+    and logged. Other TLS users (fetch, http, mail) never relax dates.
+
+    At boot, an RTC time before the floor, or more than the periodic
+    interval after it (7 days with 'time auto off', plus a day), starts an
+    NTS sync, retried until one works: a wrong RTC corrects itself.
+
+    'time set' sets the clock and the RTC by hand, in UTC, the last resort
+    when no sync works: 'time set 2026-12-01 14:30' or 'time set
+    1796135400'. The time must be from the firmware's build to 2099. It is
+    unverified ('from console, not verified since boot'), ends the RTC's
+    drift baseline, and never moves the floor; before the floor it warns
+    that a sync will move the clock forward again. Refused while a sync
+    runs. Logged as 'time: set by hand to ... (was ...)'.
 
     'time server <name>' sets the NTS server (host name or IPv4 address);
     'default' goes back to the build-time one (time.cloudflare.com). Its
@@ -2825,8 +2874,11 @@ DESCRIPTION
     'uptime history' lists the boots kept in flash, newest first: when (if
     the clock was set), why, and how long the board had been up before it ('?'
     after a power-on, a brownout or the reset pin, which leave nothing to read
-    it from), with the times a sync set the RTC between them. Up to 240
-    records; when full, the newest 16 boots are kept. The 'resets' health
+    it from), with the times a sync set the RTC between them. A line
+    'nts verified (floor)' is a time an NTS sync checked, the floor a sync
+    with unchecked certificate dates may not go back past; 'rtc set by
+    hand' is a 'time set'. Up to 240 records; when full, the newest 16 boots
+    are kept. The 'resets' health
     check warns when three resets in a row, none asked for, each ended a run
     of under 3 minutes.
 

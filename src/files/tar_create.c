@@ -640,9 +640,10 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     if (to_out && !(j->q = heap_alloc(HEAP_FILES, QUEUE)))
         fr = FR_NOT_ENOUGH_CORE;
     else if (!to_out)
-        fr = f_open(&j->out, part, FA_WRITE | FA_CREATE_ALWAYS);
+        fr = f_open(&j->out, part, FA_WRITE | FA_CREATE_NEW);   // never someone's .part (#556)
     if (fr != FR_OK) {
-        shell_eprintf(sh, "tar: %s: %s\n", path_basename(part), files_error((int)fr));
+        shell_eprintf(sh, "tar: %s: %s\n", path_basename(part),
+                      fr == FR_EXIST ? "exists (move or remove it)" : files_error((int)fr));
         shell_job_failed(sh);
         if (gz)
             gzw_end(&j->gzw);

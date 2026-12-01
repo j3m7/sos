@@ -54,6 +54,8 @@ SAFETY
 WRITING
     Each file is written to '<name>.part' and renamed at its end, so an
     interrupted extraction leaves no half-written file under a real name.
+    A '<name>.part' already there is someone's file: that entry is skipped
+    ('its .part exists (move or remove it)') and the .part left as it was.
     Directories are made as needed. Files and directories get the date
     stored in the archive; modes and owners are ignored.
 
@@ -130,7 +132,9 @@ CREATING
     path that doesn't exist, a name longer than 'tar xf' reads back.
 
     The archive is written to '<archive>.part' and renamed at the end; an
-    existing archive is replaced only with -f. Ctrl-C, a write error or a
+    existing archive is replaced only with -f, and an
+    '<archive>.part' already there is refused ('exists (move or remove
+    it)'). Ctrl-C, a write error or a
     full card stops it ('stopped: <why>; <archive> not made') and removes
     the .part; so does an archive with nothing in it ('nothing to
     archive'). At the end: '<archive>: <n> files, <n> directories, <size>
