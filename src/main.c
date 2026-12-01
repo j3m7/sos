@@ -164,7 +164,7 @@ static void chat_stamp(char *buf, size_t len) {
     }
 }
 
-static const chat_hooks_t chat_hooks = { chat_now, chat_stamp };
+static const chat_hooks_t chat_hooks = { chat_now, chat_stamp, 0 };  // 0: CHAT_PER_SEC
 
 // The reasons worth a line of their own (core/resetwhy.h): a power-on, a reboot or the reset pin
 // is ordinary, and the glitch detector's reset is reported by glitchdet_start() with what it kept.

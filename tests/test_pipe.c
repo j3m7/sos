@@ -8,10 +8,18 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "core/heap.h"
 #include "core/heaptag.h"
 #include "shell/pipe.h"
 #include "shell/shell.h"
 #include "test.h"
+
+// The heap's free bytes as core/heap.c would say (heap_alloc_reserved() asks): plenty, unless a
+// test says otherwise (#541).
+static size_t fake_heap_free = 1024 * 1024;
+size_t heap_free(void) {
+    return fake_heap_free;
+}
 
 // --- fakes -----------------------------------------------------------------------------------
 
@@ -605,6 +613,17 @@ TEST(the_line_after_the_command_follows_the_grammar) {
     CHECK_STR(out, "1 1 2\n");
 }
 
+// A chain's ring, and its growth, leave HEAP_RESERVE free for TLS (#541).
+TEST(a_ring_leaves_the_heap_reserve) {
+    pipe_ring_t r;
+    fake_heap_free = HEAP_RESERVE + PIPE_RING - 1;
+    CHECK(!pipe_ring_init(&r));
+    fake_heap_free = HEAP_RESERVE + PIPE_RING;
+    CHECK(pipe_ring_init(&r));
+    pipe_ring_free(&r);
+    fake_heap_free = 1024 * 1024;
+}
+
 TEST_MAIN(
     RUN(grep_passes_matching_lines);
     RUN(grep_text_is_one_word_and_may_start_with_a_dash);
@@ -624,4 +643,5 @@ TEST_MAIN(
     RUN(tee_takes_a_quoted_path_with_spaces);
     RUN(redirect_is_a_quiet_tee);
     RUN(the_line_after_the_command_follows_the_grammar);
+    RUN(a_ring_leaves_the_heap_reserve);
 )
