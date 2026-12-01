@@ -9,7 +9,11 @@
 #   tools/worktree.sh new <branch> [<base>]   a worktree for a new branch from <base>
 #                                             (origin/main), ready to build
 #   tools/worktree.sh drop <branch> [--force] after a merge: its builds, the worktree, the
-#                                             local branch (--force: even if not merged)
+#                                             local branch. Refused when the branch isn't
+#                                             merged into origin/main, or when the worktree
+#                                             has modified or untracked files (git status;
+#                                             ignored files such as builds don't count);
+#                                             --force drops it anyway, losing them
 #   tools/worktree.sh deps-sync               copy the dependencies to the local disk again
 #   tools/worktree.sh where                   the settings in use
 #
@@ -25,7 +29,7 @@
 
 set -euo pipefail
 
-usage() { sed -n '9,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '9,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
 cmd=$1
 shift
@@ -136,6 +140,21 @@ drop)
         awk -v b="refs/heads/$branch" '/^worktree /{w=substr($0,10)} $0=="branch " b {print w}')
     [[ -n $dir ]] || { echo "worktree: no worktree has branch $branch" >&2; exit 1; }
     [[ $dir != "$main" ]] || { echo "worktree: $branch is the main checkout's branch" >&2; exit 1; }
+    # Work that was never committed (a follow-up started after the merge, notes, a board log):
+    # the removal below is forced, for lib/zlib, so git's own refusal doesn't apply. Checked
+    # before clean-all, which deletes too.
+    if [[ $force != --force && -d $dir ]]; then
+        if ! dirty=$(git -C "$dir" status --porcelain --ignore-submodules=none); then
+            echo "worktree: git status failed in $dir; drop $branch --force to remove it anyway" >&2
+            exit 1
+        fi
+        if [[ -n $dirty ]]; then
+            echo "worktree: $dir has modified or untracked files:" >&2
+            head -20 <<<"$dirty" | sed 's/^/  /' >&2
+            echo "  commit or move them, or drop $branch --force to lose them" >&2
+            exit 1
+        fi
+    fi
     if [[ -d $dir ]]; then
         (cd "$dir" && just --yes clean-all >/dev/null 2>&1) || true
     fi
