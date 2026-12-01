@@ -119,7 +119,10 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   password.
 - Changes apply immediately: a new key works for the next login, `wifi set` reconnects.
 - Wi-Fi connects in the background, retries after failures (wrong password, network not
-  found) and reconnects if the link drops; the console is usable throughout.
+  found) and reconnects if the link drops; the console is usable throughout. The first
+  failures are retried after a second; once every saved network has failed, the board waits
+  15 s, then twice as long after each further round, up to 5 minutes, until it connects. A
+  radio that didn't start is started again before the next attempt.
 - On a network with several access points (a mesh), the device scans when connecting and
   ends up on the strongest one; the log names it and its signal.
 - Wi-Fi power saving is off by default. With it on, the radio sleeps between beacons when

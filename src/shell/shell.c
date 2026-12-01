@@ -935,7 +935,7 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s set to '%s'", what, field);
 #if SOS_HAVE_NET
     if (field == settings()->hostname)
-        shell_eprintf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
+        shell_eprintf(sh, "sent from the next Wi-Fi connect ('wifi connect')\n");
 #endif
 }
 
