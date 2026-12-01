@@ -170,6 +170,14 @@ Ctrl-C works up to the final dot: the engine closes the connection without the d
 server drops the message. Once the dot is written, the server's reply can take minutes. Ctrl-C
 then stops the wait, and the result is "may have been sent".
 
+The mark (`<draft>.maybe`) is written before the message goes out, not when the result is known
+(#526): a reset while the server's answer is awaited leaves the warning, where it used to leave
+the draft unmarked and a second `mail send` would send it again. "Not sent" removes the mark
+this attempt made (one from an earlier attempt stays), "sent" removes it after the draft (a
+draft open in another shell keeps both), and "maybe sent" keeps it. The build records the
+draft's size and time: a draft edited in another shell before the result is kept after a send
+(what went out is the version shown), not deleted.
+
 ### 5.3 The copy in Sent
 
 Some providers already put mail sent through their SMTP server into Sent (Gmail does). An

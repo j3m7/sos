@@ -104,6 +104,11 @@ DESCRIPTION
     /var/tmp/mail-view-<n>.txt, one file for each session. 'mail read -r'
     shows the message as stored, header and body undecoded.
 
+    The commands that read the card ('list', 'read', 'save', 'flag',
+    'delete', 'move') take the folder as the server or 'mail folders' shows
+    it, with '/' or '.' between levels. A name that joins the levels with
+    another delimiter the server uses (':', say) isn't found.
+
     'mail save <name> <n> <part> [<folder>]' writes one part of message n
     (an attachment, by the part number 'mail read' lists) to
     /var/mail/_saved/<name>/, decoded from the way it was sent: the file
@@ -112,7 +117,9 @@ DESCRIPTION
     no hidden names; a part without a usable name is saved as
     part-<part>.<ext>. A forwarded message is saved whole, as .eml. When a
     file of that name exists, the new one is numbered (report-2.pdf, ...);
-    -f replaces it instead. It says where it wrote and the size. Ctrl-C
+    -f replaces it instead. A file made at the chosen name while the save
+    runs (by another shell) is kept and the save refused ('<path> appeared
+    while saving: kept'). It says where it wrote and the size. Ctrl-C
     stops it and leaves nothing behind. Any shell may run it; the saved
     files can be fetched over SFTP.
 
@@ -124,9 +131,12 @@ DESCRIPTION
     folder itself a delete is permanent: it asks first, and the server
     deletes exactly that message. 'mail move' takes it off the list here,
     and the next sync moves it to <to-folder> on the server; it logs in
-    to check that the folder exists. The sync's line says how many changes
-    it sent; a change the server refuses waits for the next sync, and one
-    for a message gone from the server is dropped (the server wins).
+    to check that the folder exists. The list of move targets holds at
+    most 255 different folders per account and is never compacted, so
+    once it is full a sync doesn't make room and a move to a new folder
+    is refused. The sync's line says how many changes it sent; a change
+    the server refuses waits for the next sync, and one for a message gone
+    from the server is dropped (the server wins).
 
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.
@@ -165,7 +175,8 @@ SENDING
     opens the editor.
 
     'mail drafts <name>' lists the drafts: size, first recipient, subject,
-    or why one can't be sent yet.
+    or why one can't be sent yet. An empty one is a reply a reset cut short;
+    the next 'mail reply' takes it again.
 
     'mail send <name> <draft>' builds the message (UTF-8 text, quoted-
     printable when it isn't plain ASCII), then shows everything that goes

@@ -73,6 +73,11 @@ bool mail_host_ok(const char *host);
 // The fields' rules (all but the secret's presence): NULL if they hold, else what's wrong.
 const char *mail_account_check(const mail_account_t *a);
 
+// The From address is one mail send can send from (draft_addr_ok(): local@domain), as `mail add`
+// asks before saving (#527, F045). Not part of mail_account_check(): an account saved before
+// this still loads and syncs; only its sends are refused, as they always were.
+bool mail_account_from_ok(const char *from);
+
 // Parse the file `name` (n bytes of text). NULL and *a filled, or what's wrong (a is then
 // unspecified).
 const char *mail_account_parse(const char *name, const char *text, size_t n, mail_account_t *a);

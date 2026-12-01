@@ -12,7 +12,8 @@
 //
 // What's tested is #487: keys from an exchange that skipped certificate dates (the clock wasn't
 // set) serve the one sync that sets the clock, then are dropped, so the next sync makes a new
-// exchange; keys from a checked exchange are kept, and a failed sync drops nothing.
+// exchange; keys from a checked exchange are kept, and a failed sync drops nothing. And #488: an
+// exchange refused on dates is reported as such, and the relaxed retry asks TLS for it.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -150,6 +151,7 @@ static void derive_key(unsigned gen, bool s2c, uint8_t key[NTS_KEY_LEN]) {
 
 struct tls_conn {
     unsigned gen;                   // which exchange (1, 2, ...): keys and cookies follow it
+    bool fails;                     // the handshake fails (fake_refuse_dates)
     tls_stats_t stats;
     uint8_t response[1024];
     size_t response_len, read_pos;
@@ -158,6 +160,9 @@ struct tls_conn {
 
 static unsigned tls_opens;          // connections opened since the start
 static bool fake_dates_unchecked;   // what the next connection's stats will say
+static bool fake_refuse_dates;      // the next connection's handshake is refused on dates, unless
+                                    // it asked for relax_dates
+static bool last_relax_dates;       // what the last connection asked for
 static unsigned exported;           // keys exported (both directions count)
 
 #define KE_COOKIES 8
@@ -182,19 +187,23 @@ static void make_cookie(uint8_t cookie[COOKIE_LEN], unsigned gen, unsigned seria
     cookie[0] = (uint8_t)gen;
 }
 
-tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t timeout_ms,
-                     tls_use_t use) {
+tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
+                        uint32_t timeout_ms, tls_use_t use) {
     (void)host;
     (void)timeout_ms;
-    (void)use;
-    if (port != NTS_KE_PORT || !alpn || strcmp(alpn, NTS_KE_ALPN))
+    if (port != NTS_KE_PORT || !o || !o->alpn || strcmp(o->alpn, NTS_KE_ALPN) || use != TLS_SYSTEM)
         return NULL;
     struct tls_conn *c = calloc(1, sizeof(*c));
     if (!c)
         return NULL;
     c->gen = ++tls_opens;
+    last_relax_dates = o->relax_dates;
     c->stats.handshake_us = 50000;
-    c->stats.dates_unchecked = fake_dates_unchecked;
+    c->stats.dates_unchecked = fake_dates_unchecked || (o->relax_dates && fake_refuse_dates);
+    if (fake_refuse_dates && !o->relax_dates) {
+        c->fails = true;
+        c->stats.dates_refused = true;
+    }
     const uint8_t proto[2] = {0, NTS_PROTOCOL_NTPV4}, aead[2] = {0, NTS_AEAD_AES_SIV_CMAC_256};
     put_record(c, NTS_KE_NEXT_PROTOCOL, true, proto, 2);
     put_record(c, NTS_KE_AEAD, false, aead, 2);
@@ -208,8 +217,7 @@ tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t
 }
 
 tls_state_t tls_poll(tls_conn_t *c) {
-    (void)c;
-    return TLS_READY;
+    return c->fails ? TLS_FAILED : TLS_READY;
 }
 
 int tls_write(tls_conn_t *c, const void *buf, size_t len) {
@@ -234,8 +242,7 @@ void tls_close(tls_conn_t *c) {
 }
 
 const char *tls_error(const tls_conn_t *c) {
-    (void)c;
-    return "";
+    return c->fails ? "certificate expired" : "";
 }
 
 const tls_stats_t *tls_stats(const tls_conn_t *c) {
@@ -450,8 +457,11 @@ void udp_remove(struct udp_pcb *pcb) {
 
 // Deliver a waiting reply, poll, and move the boot timer when the server is silent (so the
 // queries time out). Returns the sync's outcome once it's over.
-static nts_sync_state_t run_sync(const char *host, const char **error) {
-    if (!nts_sync_start(host))
+static unsigned sync_flags;          // the last sync's NTS_SYNC_* flags
+
+static nts_sync_state_t run_sync_ex(const char *host, bool relax, const char **error) {
+    sync_flags = 0xff;
+    if (!nts_sync_start(host, relax))
         return NTS_SYNC_IDLE;
     for (int i = 0; i < 2000; i++) {
         if (srv.reply_len && open_pcb && open_pcb->recv) {
@@ -462,7 +472,7 @@ static nts_sync_state_t run_sync(const char *host, const char **error) {
         }
         nts_poll();
         int64_t offset, delay;
-        nts_sync_state_t st = nts_sync_result(&offset, &delay, error);
+        nts_sync_state_t st = nts_sync_result(&offset, &delay, error, &sync_flags);
         if (st != NTS_SYNC_RUNNING) {
             if (st == NTS_SYNC_OK)
                 CHECK(delay >= 0 && delay < 2000000);
@@ -472,6 +482,10 @@ static nts_sync_state_t run_sync(const char *host, const char **error) {
             now_us += 250000;
     }
     return NTS_SYNC_RUNNING;            // never finished
+}
+
+static nts_sync_state_t run_sync(const char *host, const char **error) {
+    return run_sync_ex(host, false, error);
 }
 
 static void reset_server(void) {
@@ -567,8 +581,58 @@ TEST(failed_sync_keeps_unchecked_keys) {
         log_dump();
 }
 
+// #488: a key exchange refused on certificate dates alone fails the sync with
+// NTS_SYNC_DATES_REFUSED; the retry with relax_dates makes a new exchange that asks the TLS
+// connection for it, succeeds with NTS_SYNC_DATES_UNCHECKED, and its keys are dropped after it.
+TEST(dates_refused_then_relaxed) {
+    const char *error = NULL;
+    reset_server();
+    log_clear();
+    fake_dates_unchecked = false;
+    // Keys from a checked exchange first: the relaxed retry must not live on them.
+    CHECK_EQ(run_sync("d.example", &error), NTS_SYNC_OK);
+    CHECK_EQ(sync_flags, 0u);
+    unsigned opens = tls_opens;
+
+    fake_refuse_dates = true;
+    CHECK_EQ(run_sync_ex("e.example", false, &error), NTS_SYNC_FAILED);
+    CHECK(sync_flags & NTS_SYNC_DATES_REFUSED);
+    CHECK(!last_relax_dates);
+    CHECK(error && strstr(error, "certificate expired"));
+    CHECK_EQ(tls_opens, opens + 1);
+
+    log_clear();
+    CHECK_EQ(run_sync_ex("e.example", true, &error), NTS_SYNC_OK);
+    CHECK(last_relax_dates);
+    CHECK_EQ(tls_opens, opens + 2);
+    CHECK_EQ(sync_flags, NTS_SYNC_DATES_UNCHECKED);
+    CHECK(log_has("certificate dates not checked (retry with the clock unverified)"));
+    CHECK(log_has(DROPPED));
+
+    // A relaxed start makes a new exchange even with good keys for the host.
+    fake_refuse_dates = false;
+    CHECK_EQ(run_sync("e.example", &error), NTS_SYNC_OK);      // new keys, checked
+    CHECK_EQ(tls_opens, opens + 3);
+    CHECK_EQ(sync_flags, 0u);
+    CHECK_EQ(run_sync_ex("e.example", true, &error), NTS_SYNC_OK);
+    CHECK_EQ(tls_opens, opens + 4);
+    CHECK(last_relax_dates);
+    // Its chain passed the dates (nothing refused them), yet it was relaxed: never strict, so
+    // it can't move the floor.
+    CHECK_EQ(sync_flags, NTS_SYNC_DATES_UNCHECKED);
+
+    // A failure that isn't on dates doesn't say dates.
+    srv.silent = true;
+    CHECK_EQ(run_sync("e.example", &error), NTS_SYNC_FAILED);
+    CHECK_EQ(sync_flags & NTS_SYNC_DATES_REFUSED, 0u);
+    srv.silent = false;
+    if (test_failures)
+        log_dump();
+}
+
 TEST_MAIN(
     RUN(unchecked_keys_dropped_after_sync);
+    RUN(dates_refused_then_relaxed);
     RUN(checked_keys_kept);
     RUN(failed_sync_keeps_unchecked_keys);
 )

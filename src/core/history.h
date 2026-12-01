@@ -28,15 +28,21 @@
 #define HISTORY_VERSION 1
 #define HISTORY_CARRY_BOOTS 16          // boot records copied back when the sector is erased
 #define HISTORY_NONE    0xffffffffu     // an uptime or a time not known
+#define HISTORY_RTC_BY_HAND 1u          // an RTC record's uptime_s: set by `time set`, not a sync
 
 typedef enum {
     HISTORY_KIND_BOOT = 1,
     HISTORY_KIND_RTC = 2,
+    // The NTS floor (docs/design/time-trust.md §3.3): `wall` is a time a strict NTS sync
+    // (certificate dates checked) verified. Written by NTS syncs only, when the floor moves a day
+    // or more. Firmware before #488 doesn't know the kind and counts these records as damaged.
+    HISTORY_KIND_NTS = 3,
     HISTORY_KIND_TEST = 0x7f,           // `health history-fill` (test builds): shown, never judged
 } history_kind_t;
 
 // One record. Bytes on flash: 0 kind (0xff free); 1 reason (boot: resetwhy_t) or the RTC
-// calibration's steps (int8); 2-3 the boot number (wraps); 4-7 the uptime before the reset, s;
+// calibration's steps (int8); 2-3 the boot number (wraps); 4-7 the uptime before the reset, s
+// (RTC: 0, or HISTORY_RTC_BY_HAND for `time set`; NTS: 0);
 // 8-11 the wall time (boot: at boot; RTC: what was written to it), Unix s; 12 extra (boot: the
 // glitch detectors fired; RTC: the crystal load in force, RTC_LOAD_* in tenths of a pF, 0 in the
 // records of firmware before #275, which wrote 0 there and never read it); 13 0xff, programmed to
@@ -100,8 +106,8 @@ unsigned history_list(const uint8_t *sector, uint8_t kind, history_rec_t *out, u
 uint16_t history_next_boot_no(const uint8_t *sector);
 
 // Append a record: writes the header first into an erased or foreign sector; when the sector is
-// full, erases it and copies back the newest HISTORY_CARRY_BOOTS boot records and the newest
-// confirmed RTC record. Every write is read back. Returns the slot written, or -1 (no sector, a
+// full, erases it and copies back the newest HISTORY_CARRY_BOOTS boot records, the newest
+// confirmed RTC record and the newest NTS floor record. Every write is read back. Returns the slot written, or -1 (no sector, a
 // newer version's, or a write that didn't take). Never touches a NEWER sector.
 int history_append(const history_store_t *store, const history_rec_t *rec);
 
@@ -133,6 +139,14 @@ const uint8_t *history_sector(void);
 // the drift baseline.
 int history_rtc_begin(uint32_t t, int cal_steps, uint8_t load);
 void history_rtc_done(int slot);
+
+// `time set` wrote `t` into the RTC: an RTC record marked HISTORY_RTC_BY_HAND and never
+// confirmed, so it ends the drift baseline (a time typed by hand measures nothing).
+void history_rtc_by_hand(uint32_t t, int cal_steps, uint8_t load);
+
+// A strict NTS sync verified the time `t` and the floor moved a day or more: append an NTS
+// record. False if it wasn't written.
+bool history_nts_floor(uint32_t t);
 
 #ifdef SOS_TEST_COMMANDS
 // `health history-fill`: test records until the sector is full, so the next record (the next

@@ -165,7 +165,8 @@ add_executable(test_imap test_imap.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/mutf7.c)
 target_include_directories(test_imap PRIVATE ${SOS_ROOT}/src)
 add_test(NAME imap COMMAND test_imap)
-add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
+add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c
+    ${SOS_ROOT}/src/mail/draft.c)
 target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_account COMMAND test_mail_account)
 # src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
@@ -439,6 +440,13 @@ add_executable(test_timeconv test_timeconv.c ${SOS_ROOT}/src/time/timeconv.c
 target_include_directories(test_timeconv PRIVATE ${SOS_ROOT}/src)
 add_test(NAME timeconv COMMAND test_timeconv)
 
+# src/time/timetrust.c: trusting the clock (#488): the floor, the boot check, the relaxed retry's
+# rule and `time set`'s value.
+add_executable(test_timetrust test_timetrust.c ${SOS_ROOT}/src/time/timetrust.c
+               ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_timetrust PRIVATE ${SOS_ROOT}/src)
+add_test(NAME timetrust COMMAND test_timetrust)
+
 # src/time/tzrule.c: POSIX TZ rules and local time, checked against the C library for every zone
 # in tz/zones.bundle.
 add_executable(test_tzrule test_tzrule.c ${SOS_ROOT}/src/time/tzrule.c
@@ -630,7 +638,7 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.
     add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
-        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
         ${SOS_ROOT}/src/core/rootsecret.c)
     target_include_directories(test_mailseal PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mailseal PRIVATE wolfcrypt_host)
@@ -862,7 +870,9 @@ endif()
 set(FATFS_DIR ${SDCARD_ROOT}/src/ff15/source)
 if (EXISTS ${FATFS_DIR}/ff.c)
     add_library(fatfs_host STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
-    target_include_directories(fatfs_host PUBLIC ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+    # config/fatfs first, as in the firmware (FF_USE_CHMOD 1: f_utime(), FILINFO's layout).
+    target_include_directories(fatfs_host PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
     target_compile_options(fatfs_host PRIVATE -w)     # the library's code, not ours to warn about
     add_executable(test_fsck test_fsck.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c)
@@ -908,6 +918,26 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
     target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close)
     add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
+
+    # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
+    # FAT32 and exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
+    add_executable(test_tar_fatfs test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
+        ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
+        ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
+        ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
+        ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    # fatfs_host's ff.h and ffconf.h ahead of tests/stubs, whose ff.h is the in-memory card's;
+    # the stubs give pico/stdlib.h.
+    target_include_directories(test_tar_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_tar_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_tar_fatfs PRIVATE
+        ARCHIVES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/archives")
+    target_link_libraries(test_tar_fatfs PRIVATE fatfs_host zlib_host)
+    add_test(NAME tar_fatfs COMMAND test_tar_fatfs)
 
     # src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
     # test_mail_folder_fatfs checks it against real FAT32 and exFAT images.
@@ -1200,7 +1230,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c)
-sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c)
+sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 if (EXISTS ${FATFS_DIR}/ffunicode.c)
     sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c
         ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c)

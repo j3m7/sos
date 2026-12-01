@@ -42,8 +42,9 @@ typedef struct {
 //   "the folder was reset since"           a flag: c->uidvalidity set and not the folder's
 //   "the folder changed since the question; nothing deleted"  (a permanent delete)
 // and for mail_targets_add(): "not a folder name that can be a target" (empty, too long, a
-// control byte), "the move targets file isn't valid", "too many different move targets wait;
-// sync first", "the move targets file is full; sync first". A flag already so is NULL (nothing
+// control byte), "the move targets file isn't valid", "too many different move targets
+// (255, never compacted): use a folder already moved to", "the move targets file is full (never
+// compacted): use a folder already moved to". A flag already so is NULL (nothing
 // to do); so is a rename that fails after the change was saved (the change stands).
 // They touch only c->maildir's cur/, c->state_file and the targets file, and files/stage.h's
 // staging directory for those (/var/tmp for /var/mail). `uid` names the message.

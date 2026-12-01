@@ -43,7 +43,8 @@ in its TZ parsing and `sscanf()`, about 10 KB (#123).
     30 minutes;
   - on `time sync`;
   - every N hours with `time auto` (off by default): N hours after the last accepted sync, or
-    after boot if there was none. A boot with a valid RTC time doesn't sync.
+    after boot if there was none. A boot with a valid RTC time doesn't sync, unless that time
+    disagrees with the floor (below).
 - **Applying a sync** sets the clock and then the RTC. A step over 5 minutes is logged as a
   warning.
 - **RTC calibration:** the setting `rtc_offset` holds the offset register's value (`time cal`
@@ -134,6 +135,26 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
 The first key exchange can't check certificate dates. `tls/` then loads roots and accepts
 chains whatever their dates (signatures and the host name are still checked), and logs
 `certificate dates not checked (clock not set)`.
+
+## Trusting the clock (`timetrust.c`, #488)
+
+Design: docs/design/time-trust.md. `timetrust.c` (pure C, host tested) holds the decisions;
+`timesync.c` acts on them.
+
+- **Verified:** `timesync_clock_verified()` is true once an NTS sync was accepted this boot
+  (`SRC_NTS`). The RTC, SNTP and `time set` (`SRC_CONSOLE`) give an unverified clock.
+- **Relaxed retry:** `nts_sync_result()` reports `NTS_SYNC_DATES_REFUSED` when the key exchange
+  was refused on certificate dates alone (`tls_stats_t.dates_refused`, from `verify_cb()`). On a
+  set, unverified clock `nts_done()` then calls `nts_sync_start(host, true)` once: a new key
+  exchange with `tls_opts_t.relax_dates`, honoured only for `TLS_SYSTEM` (`tls_dates_waived()`).
+- **Floor:** a history record (`HISTORY_KIND_NTS`) of the newest time a strict sync verified,
+  written when it moves a day or more, and carried back on erase. A result with
+  `NTS_SYNC_DATES_UNCHECKED` (the relaxed retry, or the first sync with no time) more than a day
+  before it is refused. Only a strict sync moves it.
+- **Boot check:** at the first `timesync_network_up()`, an RTC time before the floor or more
+  than the window after it sets `rtc_check`: `WHY_RTC_CHECK` syncs, retried until one works.
+- **`time set`:** `timesync_set_by_hand()` writes the clock and the RTC and an RTC history
+  record marked `HISTORY_RTC_BY_HAND`, never confirmed, which ends the drift baseline.
 
 ## Commands
 

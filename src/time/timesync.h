@@ -9,6 +9,10 @@
 //
 // There is no automatic fallback to plain SNTP: it's unauthenticated. `time sync sntp` uses it
 // once on request, and accepts a reply only if it's after the firmware build time.
+//
+// Trust (docs/design/time-trust.md): only an NTS sync verifies the clock. With an unverified one
+// (RTC, SNTP, `time set`), a key exchange refused on certificate dates is retried once with dates
+// unchecked, bounded by the floor; and at boot an RTC time outside the floor's window starts a sync.
 
 #ifndef SOS_TIMESYNC_H
 #define SOS_TIMESYNC_H
@@ -33,8 +37,30 @@ bool timesync_request_nts(void);
 // `time sync sntp`: one unauthenticated SNTP sync now. Returns false if a sync is running.
 bool timesync_request_sntp(void);
 
-// True once the system clock holds a real time (RTC, NTS or SNTP), so dates can be checked.
+// True once the system clock holds a real time (RTC, NTS, SNTP or `time set`), so dates can be
+// checked.
 bool timesync_clock_set(void);
+
+// True once an NTS sync has been accepted in this boot (docs/design/time-trust.md §3.1). A clock
+// from the RTC, SNTP or `time set` is set but not verified: while it isn't, an NTS key exchange
+// refused on certificate dates alone is tried once more with dates unchecked (§3.2), and the
+// time that gives may not be more than a day before the floor (§3.3).
+bool timesync_clock_verified(void);
+
+// The floor: the newest time a strict NTS sync verified (kept in the history sector), or this
+// firmware's build time if there is none.
+int64_t timesync_floor(void);
+
+// `time set` (console only): set the clock and the RTC to t (Unix s, UTC) by hand. The clock is
+// then unverified (`from console`); the RTC's drift baseline ends; the floor doesn't move and
+// doesn't refuse it. Logged at notice.
+typedef enum {
+    TIMESYNC_SET_OK,
+    TIMESYNC_SET_NO_RTC,        // the clock is set, but the RTC didn't take it
+    TIMESYNC_SET_BUSY,          // a sync is running: nothing changed
+    TIMESYNC_SET_RANGE,         // before this firmware's build or after 2099: nothing changed
+} timesync_set_t;
+timesync_set_t timesync_set_by_hand(int64_t t);
 
 // Put the saved RTC calibration (settings()->rtc_offset) into the RTC if it isn't there already.
 // Call after settings_init(), and whenever the setting changes. False if the RTC didn't take it
@@ -48,6 +74,10 @@ void timesync_cal_str(char *buf, unsigned len);
 // sets the build's again; the configuration is not touched. A change is logged and makes the
 // drift measurement start again. False if the RTC didn't take it.
 bool timesync_set_load(uint8_t load);
+// `time rtc-set <time>` (test builds): write t into the RTC and nothing else (not the clock, not
+// the history), for the board run of docs/design/time-trust.md §5. False if the RTC didn't
+// take it.
+bool timesync_rtc_set(int64_t t);
 #endif
 
 // Apply a sync result, if one arrived; stop a periodic sync that was turned off. Call from the
@@ -59,7 +89,8 @@ void timesync_poll(void);
 // storage and stay valid until the next sync starts or the configuration changes.
 #define TIMESYNC_NEVER UINT32_MAX
 typedef struct {
-    const char *source;         // where the clock's time came from: "rtc", "nts", "sntp"; NULL: not set
+    const char *source;         // where the clock's time came from: "rtc", "nts", "sntp",
+                                // "console" (`time set`); NULL: not set. Only "nts" is verified.
     const char *syncing;        // the server of a sync running now, NULL if none
     bool syncing_sntp;          // ...and that sync is plain SNTP
     uint32_t synced_ago_s;      // since the last accepted sync, TIMESYNC_NEVER: none since boot

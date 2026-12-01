@@ -25,7 +25,7 @@ is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals 
    [Getting started with Raspberry Pi Pico](sdk/getting-started-with-pico.pdf) for
    per-OS instructions.
 
-2. **Source,** including the submodules (wolfSSL, wolfSSH, the SD card library and Lua):
+2. **Source,** including the submodules (wolfSSL, wolfSSH, the SD card library, Lua and zlib):
 
    ```sh
    git clone --recurse-submodules <repository-url> sos

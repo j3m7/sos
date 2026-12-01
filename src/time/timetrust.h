@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Trusting the clock (docs/design/time-trust.md, #488): the decisions timesync.c makes about a
+// clock that is set but not verified, as pure functions for the host tests (tests/test_timetrust.c).
+//
+// - The floor: the newest time a strict NTS sync (certificate dates checked) verified, kept in the
+//   history sector; the build time if there is none. A sync whose certificate dates weren't
+//   checked may not take the clock more than a day (TIMETRUST_SLACK_S) before it.
+// - The boot check: an RTC time before the floor, or too long after it, starts an NTS sync at boot.
+// - The relaxed retry: an NTS key exchange refused only on certificate dates, with the clock set
+//   but not verified, is tried once more with dates unchecked.
+// - `time set`'s value: "YYYY-MM-DD HH:MM[:SS]" (UTC) or Unix seconds.
+//
+// Integers only: no floating point (core/decimal.h says why).
+
+#ifndef SOS_TIMETRUST_H
+#define SOS_TIMETRUST_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define TIMETRUST_LATEST    4102444799LL    // 2099-12-31 23:59:59 UTC, the RTC's last second
+#define TIMETRUST_SLACK_S   86400           // the floor's slack, and the step it is written in
+#define TIMETRUST_IDLE_WINDOW_S (7 * 86400) // the boot check's window with periodic sync off
+
+// A time the clock may take: from `earliest` (the firmware's build time) to TIMETRUST_LATEST.
+bool timetrust_plausible(int64_t t, int64_t earliest);
+
+// The floor: the stored record (if `have_record`), but never earlier than `earliest` (the build
+// time, which is also the floor of a board that has had no strict sync).
+int64_t timetrust_floor(bool have_record, int64_t record, int64_t earliest);
+
+typedef enum {
+    TIMETRUST_RTC_OK,           // inside the window: no sync at boot
+    TIMETRUST_RTC_BEFORE,       // before the floor
+    TIMETRUST_RTC_AFTER,        // more than the window after it
+} timetrust_rtc_t;
+
+// The boot check's window after the floor: ntp_sync_hours, or TIMETRUST_IDLE_WINDOW_S with
+// periodic sync off (sync_hours 0), plus TIMETRUST_SLACK_S, since the floor is written only when
+// it moves a day or more and so may be up to a day behind the last strict sync.
+int64_t timetrust_window_s(unsigned sync_hours);
+
+// The boot check (§3.4): whether the RTC's time at boot is before the floor or more than the
+// window after it.
+timetrust_rtc_t timetrust_boot_check(int64_t rtc, int64_t floor, unsigned sync_hours);
+
+// Whether a failed NTS sync is tried once more with certificate dates unchecked (§3.2): only when
+// its key exchange was refused on certificate dates alone, the clock is set (while it isn't,
+// dates are never checked) and not verified, and this attempt hasn't been relaxed already.
+bool timetrust_retry_relaxed(bool dates_refused, bool clock_set, bool verified, bool relaxed);
+
+// Whether a time from a sync with certificate dates unchecked is accepted (§3.3): no earlier than
+// the floor less TIMETRUST_SLACK_S. A strict sync is never refused by the floor.
+bool timetrust_floor_accepts(int64_t t, int64_t floor);
+
+// Whether a strict sync's time `t` is written as a new floor record: a day or more after the
+// one stored (`stored`, or the build time if there is none).
+bool timetrust_floor_write(int64_t t, int64_t stored);
+
+// Whether `time set` to t warns (§3.6): it is before the floor. The floor never refuses it.
+bool timetrust_set_warns(int64_t t, int64_t floor);
+
+// `time set`'s value, UTC: "YYYY-MM-DD HH:MM" or "YYYY-MM-DD HH:MM:SS" (a 'T' may stand for the
+// space), or Unix seconds (digits only). False if it isn't one of those or names no real date.
+// The range is checked separately (timetrust_plausible()).
+bool timetrust_parse(const char *s, int64_t *t);
+
+// The RTC is off by more than any crystal drifts (TIMETRUST_DRIFT_MAX_PPM over `interval_s`,
+// with 2 s of reading slack): it was set wrong (`time rtc-set`, a bad backup cell), and isn't
+// measured as drift.
+#define TIMETRUST_DRIFT_MAX_PPM 1000
+bool timetrust_rtc_way_off(int64_t err_s, int64_t interval_s);
+
+#endif

@@ -400,6 +400,23 @@ TEST(no_trash_leaves_deletes_pending) {
 
 // --- moves ---------------------------------------------------------------------------------------
 
+// #528 (F044): a move-target map that is there but can't be read (held open for writing:
+// FR_LOCKED) isn't taken for "no map": a fresh map would give the new target index 0 while
+// queued moves use the old indexes. The move is refused and the map left as it was.
+TEST(an_unreadable_target_map_refuses_the_move) {
+    fresh();
+    three();                                    // the account's state directory, as a sync makes
+    int index = -1;
+    CHECK(mail_targets_add(TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
+    FIL held;
+    CHECK(f_open(&held, TARGETS, FA_WRITE) == FR_OK);
+    const char *why = mail_targets_add(TARGETS, "Work", &index, NULL, NULL);
+    CHECK(why && strstr(why, "can't be read"));
+    f_close(&held);
+    CHECK(mail_targets_add(TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
+    CHECK(mail_targets_add(TARGETS, "Work", &index, NULL, NULL) == NULL && index == 1);
+}
+
 TEST(a_move_with_an_awkward_name) {
     fresh();
     static const char odd[] = "Odd \"q\" \\b";
@@ -527,6 +544,7 @@ int main(void) {
     RUN(trash_without_uidplus_is_only_flagged);
     RUN(a_long_awkward_target_and_many_moves);
     RUN(no_trash_leaves_deletes_pending);
+    RUN(an_unreadable_target_map_refuses_the_move);
     RUN(a_move_with_an_awkward_name);
     RUN(self_targets_come_back);
     RUN(a_move_into_the_trash_being_synced);

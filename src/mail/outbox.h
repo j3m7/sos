@@ -54,6 +54,15 @@ typedef struct {
     char eml[OUTBOX_PATH_MAX];          // the built message
     uint32_t size;
     uint8_t hash[32];                   // its SHA-256
+    // The draft as it was built (#526, F046): a draft that differs at the settle was edited
+    // meanwhile and is kept. FAT times are 2 s apart: an edit within them keeping the size isn't
+    // seen.
+    uint32_t draft_size;
+    uint16_t draft_date, draft_time;
+    // The "maybe sent" mark (#526, F038): made by outbox_mark_inflight() before the message goes
+    // out, so a reset while waiting for the server's answer leaves it; mark_before: the draft
+    // already carried one from an earlier attempt (it stays, whatever this one's outcome).
+    bool mark_made, mark_before;
 } outbox_env_t;
 
 typedef enum {
@@ -88,9 +97,18 @@ mail_source_t outbox_source_literal(outbox_source_t *s);
 // failure before outbox_source_open() still ends in this close, #481) and on one already closed.
 void outbox_source_close(outbox_source_t *s);
 
+// Before smtp_send(): the draft gets its "maybe sent" mark now (env->mark_made, and
+// env->mark_before if it had one), so a reset before the outcome is known leaves the warning
+// (#526). False if the mark can't be written: then don't send.
+bool outbox_mark_inflight(outbox_env_t *env, const char *draft_path);
+
 // The files after the outcome. keep_copy: sent=append, the .eml stays for APPEND. NULL, or what
 // couldn't be done (the outcome stands: this only says what's left on the card). Close the source
 // first: FF_FS_LOCK refuses to remove a file that is open.
+//   sent: the draft removed, then its mark (only once the draft is gone: a draft open elsewhere
+//         keeps both, F039); a draft edited since the build is kept, and said so (F046).
+//   not sent: the .eml removed; the mark too, if this attempt made it (one from before stays).
+//   maybe sent: the mark kept (made again if it had gone).
 const char *outbox_settle(const outbox_env_t *env, const char *draft_path, smtp_outcome_t outcome,
                           bool keep_copy);
 

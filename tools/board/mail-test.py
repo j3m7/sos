@@ -416,6 +416,25 @@ def mem_numbers(text):
     return out
 
 
+def refetch_steps(ch, run):
+    """#531: a message's file removed from cur/ (as an rm over SSH would) comes back with the
+    next mail sync. The account's own mail only; the file is the sync's to rewrite."""
+    print("== refetch (#531)")
+    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+    m = re.search(r"(\d+\.\d+\.sos;2,[DFRST]*)\s*$", out, re.M)
+    run.check("a message file to remove", m is not None)
+    if not m:
+        return
+    name = m.group(1)
+    out = cmd(ch, run, f"rm '{MAILROOT}/{ACCOUNT}/cur/{name}'")
+    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+    run.check("the file is gone", name not in out)
+    out = cmd(ch, run, f"mail sync {ACCOUNT} INBOX", timeout=300)
+    run.check("mail sync downloads it again", "1 downloaded again: their files had gone" in out)
+    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+    run.check("the file is back", name in out)
+
+
 def heap_steps(ch, run, a):
     """F030 (the user's reserve-policy question, via the Reviewer): the heap while mail commands
     run with three SSH sessions open and a fetch going. Read-only on the mail: mail list, mail
@@ -745,6 +764,8 @@ def console_steps(ch, run, a, cfg):
         run.check("a second sync: nothing new", re.search(r"^INBOX: 0 new", out, re.M) is not None)
         out = cmd(ch, run, f"mail read {ACCOUNT} 99999")
         run.check("mail read: no such message", "no message 99999" in out)
+        if a.refetch:
+            refetch_steps(ch, run)
         if a.changes:
             changes_steps(ch, run, a, cfg)
             out = cmd(ch, run, f"mail delete {ACCOUNT} 99999")
@@ -894,6 +915,9 @@ def main():
                     help="with --append: Ctrl-C as soon as the board starts the copy in Sent "
                          "(#481); the message is sent, the copy reported kept on the card, and "
                          "removed with the rest")
+    ap.add_argument("--refetch", action="store_true",
+                    help="with --sync: rm one message file in cur/, then mail sync brings it "
+                         "back (#531)")
     ap.add_argument("--heap", action="store_true",
                     help="F030: the heap while mail list/read/reply run with 3 SSH sessions and a "
                          "fetch going (read-only; mail reply's draft is removed)")

@@ -144,8 +144,8 @@ One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, 
 - **`message.c`** writes the message's headers itself from the parsed draft: Date in UTC, From,
   To/Cc one address per line, Subject, Message-ID from random bytes, In-Reply-To/References one
   id per line, MIME. Bcc is never written. The body is 7bit when ASCII with lines of at most 998,
-  otherwise quoted-printable. `mail_draft_same()` refuses a build when the draft changed between
-  the two parses.
+  otherwise quoted-printable. The send guard is in `outbox.c`: a digest of the draft from each of
+  the two parses must match, or the build is refused. `mail_draft_same()` is only used by tests.
 - **`mime_enc.c`** has base64 (also the SASL credentials of both sessions), a streaming
   quoted-printable encoder (76-column lines, white space at a line end encoded, soft breaks that
   never cut an `=XX`), and RFC 2047 words (75 at most, folded within 78, whole characters).
