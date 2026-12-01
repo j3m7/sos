@@ -1212,6 +1212,14 @@ if (TARGET wolfcrypt_host)
     sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
+    # `key del` ends that key's live sessions (#497): sshd.c behind sshd_auth's stand-ins.
+    add_executable(test_sshd_keydel test_sshd_keydel.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c)
+    target_include_directories(test_sshd_keydel BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
+        ${SOS_ROOT}/src/ssh/pico-sshd/include ${CMAKE_CURRENT_SOURCE_DIR}/fuzz
+        ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(test_sshd_keydel PRIVATE wolfcrypt_host)
+    add_test(NAME sshd_keydel COMMAND test_sshd_keydel)
 endif()
 
 # pico-sshd's real server.c, with real wolfSSH, over a fake lwIP (tests/fuzz/fake_lwip.c) and a
