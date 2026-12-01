@@ -117,6 +117,15 @@ TEST(unknown_records) {
     CHECK(!strcmp(why, "unknown critical record"));
 }
 
+// #513 (F147): End of Message must have the critical bit (RFC 8915 4.1.1).
+TEST(end_without_critical_refused) {
+    const char *why;
+    good_response(false);
+    rec(NTS_KE_END, false, NULL, 0);
+    CHECK_EQ(parse(&why), NTS_KE_INVALID);
+    CHECK(!strcmp(why, "End of Message without the critical bit"));
+}
+
 TEST(error_and_warning_refused) {
     const char *why;
     msg_len = 0;
@@ -255,4 +264,5 @@ TEST_MAIN(
     RUN(malformed_records);
     RUN(extra_cookies_ignored);
     RUN(exporter_context);
+    RUN(end_without_critical_refused);
 )

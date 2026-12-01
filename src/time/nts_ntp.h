@@ -45,6 +45,10 @@ typedef struct {
     void *ctx;
 } nts_aead_t;
 
+// How many placeholders (0-7) a request with a cookie_len-byte cookie can carry in buflen
+// bytes: with 256-byte cookies (NTS-KE allows them) 7 don't fit in NTS_NTP_PACKET_MAX (#513).
+unsigned nts_ntp_max_placeholders(size_t cookie_len, size_t buflen);
+
 // Build a request using cookie, asking for `placeholders` more cookies (0-7). xmt is the
 // transmit timestamp to send (random: the real send time is kept locally), uid and nonce are
 // fresh random values. Returns the packet length, or 0 if it doesn't fit or sealing fails.

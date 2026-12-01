@@ -1,0 +1,43 @@
+--- lstrlib.c (Lua 5.4, lib/lua)
++++ src/lua/lstrlib_sos.c
+@@ -1,4 +1,6 @@
+ /*
++** SOS: a copy of Lua 5.4's lstrlib.c with a stop check in match() (#483; see
++** src/lua/patches/lstrlib-tick.patch). CMakeLists.txt checks the upstream file is unchanged.
+ ** $Id: lstrlib.c $
+ ** Standard library for string operations and pattern-matching
+ ** See Copyright Notice in lua.h
+@@ -379,6 +381,22 @@
+ #endif
+ 
+ 
++/*
++** SOS (#483): a pattern that backtracks can run for minutes inside this file, where Lua's
++** count hook never fires, so Ctrl-C and `lua stop` couldn't end it. Every SOS_MATCH_TICK steps
++** of 'match' this calls sos_lua_match_tick() (src/lua/lua_core1.c), which counts a heartbeat
++** and raises "interrupted" when the script is being stopped. The error unwinds out of the
++** matcher, which holds nothing but its MatchState on the C stack. The default does nothing
++** (the host tests that don't care).
++*/
++#define SOS_MATCH_TICK	1024
++#if !defined(SOS_LUA_PORT_H)	/* the firmware's lua_port.h declares it */
++void sos_lua_match_tick (lua_State *L);
++#endif
++__attribute__((weak)) void sos_lua_match_tick (lua_State *L) { (void)L; }
++static unsigned sos_match_ticks = SOS_MATCH_TICK;
++
++
+ #define L_ESC		'%'
+ #define SPECIALS	"^$*+?.([%-"
+ 
+@@ -570,6 +588,10 @@
+ static const char *match (MatchState *ms, const char *s, const char *p) {
+   if (l_unlikely(ms->matchdepth-- == 0))
+     luaL_error(ms->L, "pattern too complex");
++  if (l_unlikely(--sos_match_ticks == 0)) {  /* SOS (#483) */
++    sos_match_ticks = SOS_MATCH_TICK;
++    sos_lua_match_tick(ms->L);
++  }
+   init: /* using goto to optimize tail recursion */
+   if (p != ms->p_end) {  /* end of pattern? */
+     switch (*p) {

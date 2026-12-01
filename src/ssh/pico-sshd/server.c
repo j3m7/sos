@@ -452,8 +452,28 @@ static bool penalty_blocked(ssh_server_t *st, const ip_addr_t *ip)
 }
 
 
-/* Tear down a session and free its slot. Thread context only (wolfSSH_free uses the heap);
-   takes the lwIP lock (recursive), so callers may already hold it. */
+/* Free a closed session's wolfSSH state. Not under the lwIP lock (#525, audit F122):
+   wolfSSH_free() closes the session's open SFTP files, and f_close() writes the card, which
+   would hold up all networking meanwhile (the lwIP worker waits for the lock). Thread context;
+   called where the lock is free: after each service pass, before a slot is set up again, and
+   by ssh_server_start()/ssh_server_destroy() after they release it. */
+static void free_dead(ssh_session_t *ss)
+{
+	if (ss->ssh_dead) {
+		wolfSSH_free(ss->ssh_dead);
+		ss->ssh_dead = NULL;
+	}
+}
+
+static void free_dead_all(ssh_server_t *st)
+{
+	for (unsigned i = 0; i < st->max_sessions; i++)
+		free_dead(&st->sessions[i]);
+}
+
+/* Tear down a session and free its slot. Thread context only; takes the lwIP lock (recursive),
+   so callers may already hold it. The wolfSSH state is only detached here (ssh_dead) and freed
+   by free_dead() once the lock is free. */
 static err_t ssh_close_session(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
@@ -476,7 +496,9 @@ static err_t ssh_close_session(ssh_session_t *ss)
 		ss->client = NULL;
 	}
 	if (ss->ssh) {
-		wolfSSH_free(ss->ssh);
+		if (ss->ssh_dead)	/* can't happen: freed before the slot was set up again */
+			wolfSSH_free(ss->ssh_dead);
+		ss->ssh_dead = ss->ssh;
 		ss->ssh = NULL;
 	}
 	if (ss->rx_held) {
@@ -1382,6 +1404,7 @@ static void ssh_session_service(ssh_session_t *ss)
 			ssh_close_session(ss);
 			return;
 		}
+		free_dead(ss);		/* this slot's last session, if a reclaim left one */
 		if (ss->setup_pending && !ssh_session_setup(ss)) {
 			ssh_close_session(ss);
 			return;
@@ -1504,6 +1527,7 @@ void ssh_server_service(ssh_server_t *st)
 	ssh_busy_log_service(st);
 	for (unsigned i = 0; i < st->max_sessions; i++)
 		ssh_session_service(&st->sessions[i]);
+	free_dead_all(st);
 }
 
 
@@ -1625,12 +1649,20 @@ static err_t ssh_server_close(ssh_server_t *st) {
 		st->listen = NULL;
 	}
 
+	/* The wolfSSH context is freed by the caller, after the sessions' (free_dead_all()),
+	   which use it, and outside the lock: ssh_server_free_ctx(). */
+	return err;
+}
+
+/* After ssh_server_close() and the lock: the closed sessions' wolfSSH state, then the context
+   they were made with. */
+static void ssh_server_free_ctx(ssh_server_t *st)
+{
+	free_dead_all(st);
 	if (st->ssh_ctx) {
 		wolfSSH_CTX_free(st->ssh_ctx);
 		st->ssh_ctx = NULL;
 	}
-
-	return err;
 }
 
 
@@ -1641,6 +1673,8 @@ bool ssh_server_start(ssh_server_t *st)
 	if (!res)
 		ssh_server_close(st);
 	cyw43_arch_lwip_end();
+	if (!res)
+		ssh_server_free_ctx(st);
 
 	return res;
 }
@@ -1653,6 +1687,7 @@ void ssh_server_destroy(ssh_server_t *st)
 	cyw43_arch_lwip_begin();
 	ssh_server_close(st);
 	cyw43_arch_lwip_end();
+	ssh_server_free_ctx(st);
 	for (unsigned i = 0; i < st->max_sessions; i++) {
 		ssh_ringbuffer_destroy(&st->sessions[i].rb_tcp_in);
 		ssh_ringbuffer_destroy(&st->sessions[i].rb_in);

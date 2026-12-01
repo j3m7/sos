@@ -24,9 +24,11 @@ uint64_t pin_changed_mask(void) {
     return changed;
 }
 
+// A pin a feature has claimed since (`sd detect <gpio>` refuses one `pin` changed, but a claim
+// can come another way) is the feature's now: left as it set it up (#560).
 void pin_release_all(void) {
     for (unsigned p = 0; hw && p < hw->count && p < 64; p++)
-        if (changed & (1ull << p))
+        if ((changed & (1ull << p)) && !pins_owner(p))
             hw->set_input(p, PIN_PULL_NONE);
     changed = 0;
 }

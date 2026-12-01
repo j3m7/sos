@@ -701,10 +701,16 @@ board's config fields (39 and 63 characters).
 
 `just tidy` (`tools/tidy.sh`) runs clang-tidy, with the clang static analyzer, on SOS's own C
 sources: `src/` and `tools/host/`, not Lua, wolfSSL, wolfSSH, the SD card driver or the copied
-pico-sshd. It reads the host tests' compile database (`build-tests/`) for the sources the tests
-build and the firmware's (`build/`, debug preset) for the rest, configuring either if needed. It
-takes about a minute and exits 1 if anything is reported; `just tidy src/files/path.c` checks
-named files only.
+pico-sshd. It reads three compile databases: the host tests' (`build-tests/`) for the sources the
+tests build, the firmware's (`build/`, debug preset) for every firmware source, those the tests
+also build included (their firmware-only `#if` branches and 32-bit integers are analysed too),
+and `build-tidy/` (the debug preset with `SOS_BURN_IMAGE`, `SOS_TEST_COMMANDS` and
+`SOS_TLS_PROFILE` on) for the sources only those options build. It configures any of them that
+is missing. A full run takes about five minutes; `just tidy src/files/path.c` checks named
+files only. It exits 1 if anything is reported, and 2 if clang-tidy couldn't do its job (not
+installed, a crash, no ARM toolchain), showing its errors: it never says "no findings" then.
+`tools/tidy-changed.sh <base>` checks the C files a branch changes, and everything when a header,
+the tidy setup, a CMake file, `CMakePresets.json` or anything under `lib/` changes.
 
 `.clang-tidy` says which checks are on and, for each one turned off, why. For a finding that is
 wrong in one place, prefer a change the analyzer can follow (an explicit terminator, a zeroed

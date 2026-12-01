@@ -20,7 +20,8 @@ full=''
 sources=()
 for f in "${changed[@]}"; do
     case $f in
-        *.h | .clang-tidy | tools/tidy.sh | CMakeLists.txt | */CMakeLists.txt | cmake/* | config/*)
+        *.h | .clang-tidy | tools/tidy.sh | tools/tidy-changed.sh | CMakeLists.txt | \
+        */CMakeLists.txt | CMakePresets.json | cmake/* | config/* | lib/*)
             full="$f" ;;
         src/*.c | tools/host/*.c)
             sources+=("$f") ;;

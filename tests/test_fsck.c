@@ -753,6 +753,43 @@ TEST(volume_larger_than_device) {
     disk_free(v.d);
 }
 
+// The volume reaches past its partition (#558): with another partition after it, a repair could
+// write into that one. Refused before anything is read further, let alone written; the same
+// volume in an entry whose size is 0 (nonsense) is bounded by the device as before.
+TEST(volume_larger_than_its_partition) {
+    vol_t v = copy_base();
+    uint8_t s[512];
+    disk_get(v.d, 0, s);
+    uint32_t len = rd32(s + 446 + 12);
+    CHECK(len > 1);
+    wr32(s + 446 + 12, len - 1);                  // the next partition would start inside it
+    disk_put(v.d, 0, s);
+    EXPECT_FAIL(v.d, "volume larger than its partition");
+    wr32(s + 446 + 12, 0);
+    disk_put(v.d, 0, s);
+    EXPECT(v.d, "no problems", NULL);
+    disk_free(v.d);
+}
+
+// The same with a GPT: the entry's last sector inside the volume.
+TEST(gpt_volume_larger_than_its_partition) {
+    vol_t v = gpt;
+    v.d = disk_copy(gpt.d);
+    uint8_t h[512], e[512];
+    disk_get(v.d, 1, h);
+    uint64_t entries = (uint64_t)rd32(h + 72) | (uint64_t)rd32(h + 76) << 32;
+    disk_get(v.d, entries, e);                    // the first entry: the volume's
+    uint64_t last = (uint64_t)rd32(e + 40) | (uint64_t)rd32(e + 44) << 32;
+    CHECK(last > v.vol);
+    wr32(e + 40, (uint32_t)(last - 1));
+    wr32(e + 44, (uint32_t)((last - 1) >> 32));
+    disk_put(v.d, entries, e);
+    // The entry array's CRC no longer matches: said, and the check goes on to the volume.
+    expect_full(v.d, 0, 4096, NO_FAIL, LINES_OF("GPT: the partition entry array's CRC is wrong"),
+                FSCK_FAILED, "volume larger than its partition");
+    disk_free(v.d);
+}
+
 TEST(read_error) {
     vol_t v = copy_base();
     uint64_t lba = clus_lba(&v, at.dir.clust);
@@ -1746,6 +1783,7 @@ TEST_MAIN(
     RUN(clean_one_sector_clusters);
     RUN(clean_gpt);
     RUN(gpt_header_crc_wrong);
+    RUN(gpt_volume_larger_than_its_partition);
     RUN(gpt_entry_array_crc_wrong);
     RUN(fat16_refused);
     RUN(no_volume);
@@ -1753,6 +1791,7 @@ TEST_MAIN(
     RUN(mbr_second_entry);
     RUN(boot_sector_refusals);
     RUN(volume_larger_than_device);
+    RUN(volume_larger_than_its_partition);
     RUN(read_error);
     RUN(backup_boot_sector_differs);
     RUN(fsinfo_signature_wrong);
