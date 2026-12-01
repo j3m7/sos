@@ -365,8 +365,9 @@ UTF-7), in order of first use, at most 255. A move appends its target if new (a 
 before the record is saved. The directory is writable from any shell, so the file is parsed
 strictly: each line at most `IMAP_TOKEN_MAX` bytes, no CR, NUL or control byte in it, at most 255
 lines, and a file that breaks any of that means no move is pushed this sync (reported), never a
-guess. Lines are never removed (a record may point at any of them); with 255 different targets
-waiting, `mail move` asks for a sync first. Compacting the file once nothing points at a line
+guess. Lines are never removed (a record may point at any of them), and a sync doesn't remove them
+either: once 255 targets are used (or the file is full), `mail move` refuses a new target and
+only folders already moved to work (#563, F051). Compacting the file once nothing points at a line
 is left for later: it needs every folder's state.
 
 **Folder names on the wire.** Neither the target the owner types nor a line of the folders file
