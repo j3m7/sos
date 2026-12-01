@@ -168,6 +168,11 @@ add_test(NAME imap COMMAND test_imap)
 add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
 target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_account COMMAND test_mail_account)
+# src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
+add_executable(test_progress test_progress.c)
+target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
+add_test(NAME progress COMMAND test_progress)
+
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)
@@ -717,7 +722,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
-        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
         ${SOS_ROOT}/src/time/timeconv.c)
