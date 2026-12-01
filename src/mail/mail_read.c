@@ -36,7 +36,12 @@
 #include "edit/edit.h"
 #endif
 
-#define HEADER_READ 2048                // bytes of a message read for its header fields
+// A message's header block is read whole, up to HEADER_READ bytes, as mail reply reads it: Gmail
+// puts ~10 KB of ARC, DKIM and Received fields before Date, From and Subject (#573). In pieces,
+// stopping at the empty line that ends it, so a short header costs one piece as before. In the
+// job (heap), not on a frame.
+#define HEADER_READ  (16u << 10)
+#define HEADER_PIECE 2048
 
 static void put_out(shell_t *sh, const char *s) {
     termtext_t t = TERMTEXT_INIT;
@@ -211,19 +216,38 @@ static uint32_t visible(const list_job_t *j) {
     return k;
 }
 
-// The start of a message's file into j->buf: the bytes read (0 if it isn't on the card).
+// Does buf[0, n) hold the empty line that ends a header (LF LF or LF CR LF)?
+static bool header_ended(const char *buf, size_t n) {
+    for (size_t i = 0; i + 1 < n; i++)
+        if (buf[i] == '\n' && (buf[i + 1] == '\n' || (buf[i + 1] == '\r' && i + 2 < n &&
+                                                       buf[i + 2] == '\n')))
+            return true;
+    return false;
+}
+
+// A message's header into j->buf: the bytes read (0 if it isn't on the card), HEADER_PIECE at a
+// time until the empty line after the header is in, or HEADER_READ bytes.
 // read_head and list_line are separate leaves under list_step (noinline): the path and the FIL
 // never sit beside the header fields. All in one frame they came to 1560 bytes in an -O2
 // build, past -Wstack-usage's 1536 (#500).
 static __attribute__((noinline)) size_t read_head(list_job_t *j, const mail_rec_t *r) {
     char path[MAIL_SYNC_PATH_MAX];
     FIL f;
-    UINT n = 0;
-    if (msg_file(j, r, path, sizeof(path)) && f_open(&f, path, FA_READ) == FR_OK) {
-        f_read(&f, j->buf, HEADER_READ, &n);
-        f_close(&f);
+    size_t got = 0;
+    if (!msg_file(j, r, path, sizeof(path)) || f_open(&f, path, FA_READ) != FR_OK)
+        return 0;
+    while (got < HEADER_READ) {
+        UINT n = 0;
+        size_t want = HEADER_READ - got < HEADER_PIECE ? HEADER_READ - got : HEADER_PIECE;
+        if (f_read(&f, j->buf + got, (UINT)want, &n) != FR_OK || n == 0)
+            break;
+        size_t from = got > 2 ? got - 2 : 0;    // an empty line across the pieces' seam
+        got += n;
+        if (header_ended(j->buf + from, got - from))
+            break;
     }
-    return n;
+    f_close(&f);
+    return got;
 }
 
 // One line of `mail list`: message `num`, from the `got` bytes of its header in j->buf.
