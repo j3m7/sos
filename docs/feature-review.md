@@ -789,6 +789,11 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    core 0 unchanged; the health row `load  PASS  <when>  core 0 N %, core 1 N %, pass max N ms`
    (a WARN only over 80 % on core 0; `health run` is console only, `health` over SSH shows the
    row updated within a minute); after the stop, core 1 falling back toward 0 (#655).
+15b. Right after 15a's `lua stop`: `mem`; then wait 35 s and `mem` again.
+   You should see: first `lua` at 32768 bytes with the line `lua:   N peak of 32768 bytes of core 1
+   stack (last script)`; after the wait `lua` at 0 and the same line ending `(last script, parked:
+   the stack is given back)`: core 1 is parked 30 s after the last script and its stack returns
+   to the heap (#657). `lua -e 'print(1)'` then runs as before (the core is launched again).
 16. `echo 'local n = 0 for l in sos.stdin.lines() do n = n + 1 end print(n)' > /review/n.lua`,
    then `dmesg | lua /review/n.lua` and `dmesg | wc`
    You should see: the script prints the same number of lines as `wc` counts (give or take a
