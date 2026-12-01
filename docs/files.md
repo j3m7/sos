@@ -9,7 +9,7 @@ working directory:
 |---|---|
 | `ls [path]`, `cd [dir]`, `pwd` | list, change and show the working directory |
 | `cat <file>` | print a file |
-| `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name) |
+| `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; to the same name in another case, as `mv docs Docs`: renames in place). A directory can't be moved into itself (`mv /a /a/b` is refused) |
 | `rm <path>`, `mkdir <dir>` | delete a file or an empty directory, create a directory |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo <text>` | print the text; `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |

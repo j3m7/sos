@@ -48,6 +48,7 @@ typedef struct {
     uint16_t fdate, ftime;
     uint8_t fattrib;
     char fname[256];
+    char altname[13];       // the 8.3 name (FF_USE_LFN); the doubles leave it as the caller set it
 } FILINFO;
 
 FSIZE_t test_f_size(const FIL *fp);

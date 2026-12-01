@@ -99,6 +99,8 @@ typedef enum {
     LR_RENAME,                      // path: from, data: to (NUL-terminated), offset:
                                     // LR_RENAME_* (below; 1: replace a file already at `to`)
     LR_STAT,                        // path -> data: lua_stat_t (result LUA_REQ_NOT_FOUND: none)
+    LR_SAME,                        // path: from, data: to (NUL-terminated) -> result 1 if they
+                                    // name one entry, as FatFs resolves them (#492), else 0
     LR_HASH,                        // offset: step, arg: algorithm (lua_hash.h), data/len: key or
                                     // message -> after the last step, data/len: the digest
     LR_REBOOT,                      // data: why (may be empty) -> restarts the board, or an

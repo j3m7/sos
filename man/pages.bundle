@@ -1719,9 +1719,12 @@ SYNOPSIS
     mv <from> <to>
 
 DESCRIPTION
-    Moves or renames. Moving to a directory keeps the name. A file a running
-    command has open can't be moved. Only the console may move anything into
-    or out of /sys or /var/conf, or move /var itself.
+    Moves or renames. Moving to a directory keeps the name. A directory
+    can't be moved into itself or below itself (mv /a /a/b is refused).
+    Names ignore case, so mv docs Docs renames docs in place to Docs; mv d d
+    is refused. A file a running command has open can't be moved. Only the
+    console may move anything into or out of /sys or /var/conf, or move /var
+    itself.
 
 SEE ALSO
     cp, rm, ls
