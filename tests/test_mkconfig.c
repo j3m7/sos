@@ -4,7 +4,11 @@
 // tools/host/mkconfig.c: the provisioning file parser and the config image it produces, checked
 // by loading the image the way the device does.
 
+#define _POSIX_C_SOURCE 200809L     // umask, chmod
 #include "mkconfig.h"
+
+#include <stdio.h>
+#include <sys/stat.h>
 
 #include "test.h"
 
@@ -245,6 +249,28 @@ TEST(bad_wifi_lists_name_the_line) {
     CHECK(e && strstr(e, "without a wifi_ssid"));
 }
 
+// #480 (F262): the record holds the passwords in the clear, so the file is 0600 whatever the
+// umask, and an existing file is narrowed to 0600 too.
+TEST(record_file_is_private) {
+    static uint8_t image[MKCONFIG_IMAGE_SIZE];
+    memset(image, 0x5a, sizeof(image));
+    const char *path = "mkconfig-test.bin";
+    remove(path);
+    mode_t old = umask(0);
+    CHECK(mkconfig_write(path, image));
+    struct stat st;
+    CHECK_EQ(stat(path, &st), 0);
+    CHECK_EQ(st.st_mode & 0777, 0600u);
+    CHECK_EQ((long long)st.st_size, (long long)MKCONFIG_IMAGE_SIZE);
+    CHECK_EQ(chmod(path, 0644), 0);
+    CHECK(mkconfig_write(path, image));
+    CHECK_EQ(stat(path, &st), 0);
+    CHECK_EQ(st.st_mode & 0777, 0600u);
+    umask(old);
+    remove(path);
+    CHECK(!mkconfig_write("no-such-dir/mkconfig-test.bin", image));
+}
+
 TEST_MAIN(
     RUN(sd_card_detect_line);
     RUN(time_zone_line);
@@ -256,4 +282,5 @@ TEST_MAIN(
     RUN(full_file_loads_like_on_the_device);
     RUN(empty_file_gives_defaults);
     RUN(errors_name_the_line);
+    RUN(record_file_is_private);
 )
