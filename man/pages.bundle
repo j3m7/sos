@@ -1549,8 +1549,10 @@ DESCRIPTION
     none. When there are none, 'man' offers to download them. 'man install'
     downloads them from the SOS repository on GitHub over HTTPS (the board
     needs the network): one file, man/pages.bundle, from the commit this
-    firmware was built from so the pages match it, or from main
-    if that commit's pages aren't on GitHub. Each page is staged in
+    firmware was built from, and from nowhere else, so the pages match it.
+    A firmware built from a commit that isn't on GitHub (or from a changed
+    tree) gets none: install them with --from on the console. Downloads
+    larger than 512 KB aren't a page bundle and stop. Each page is staged in
     /sys/tmp and moved into place when complete, so a download that fails
     midway leaves the earlier pages whole, and a power cut leaves each page
     whole, old or new. It works from
@@ -2679,8 +2681,10 @@ TIME ZONES
     starting with <prefix> if one is given; 'time zone list europe/ | more'
     pages them.
 
-    'time zone install' downloads tz/zones.bundle from the main branch of
-    the SOS repository on GitHub into /sys/tz (the board needs the network),
+    'time zone install' downloads tz/zones.bundle from the SOS repository on
+    GitHub, at the commit this firmware was built from (a newer tzdata comes
+    with a newer firmware, or with --from), into /sys/tz (the board needs
+    the network),
     checks every line of it, and says whether the saved zone's rule changed.
     It works from any shell, SSH included, on purpose: the source is a fixed
     URL in the firmware, so the caller can't choose what is written, and

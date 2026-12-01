@@ -29,6 +29,7 @@
 #include <wolfssl/wolfcrypt/random.h>
 
 #include "core/cardpaths.h"
+#include "core/decimal.h"
 #include "shell/pin_cmd.h"
 #include "core/health.h"
 #include "core/heaptag.h"
@@ -966,8 +967,9 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
                      (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));
         return;
     }
-    float f = strtof(mhz, NULL);
-    if (f < 1 || f > 75) {
+    // No C library float parsing: newlib's is core 1's (Lua), core/decimal.h (#512).
+    uint32_t khz;
+    if (!decimal_milli(mhz, 75000, &khz) || khz < 1000) {
         shell_eprintf(sh, "usage: sd speed [MHz], 1 to 75\n");
         shell_job_failed(sh);
         return;
@@ -984,7 +986,7 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
     crypt_off();
     card.state.m_Status |= STA_NOINIT;      // next mount initializes the card at the new rate
     card.state.sectors = 0;                 // and stores its size again
-    spi.baud_rate = (uint)(f * 1000000);
+    spi.baud_rate = (uint)khz * 1000u;
     if (mount(sh))
         shell_printf(sh, "SPI clock: %lu kHz (asked for %lu)\n",
                      (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000),

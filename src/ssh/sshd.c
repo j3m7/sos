@@ -329,8 +329,10 @@ static void session_dropped(unsigned i) {
     if (detach_wanted(s)) {
         const char *why;
         if (detach_shell(s, time_us_64(), &why)) {
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u detached (%s, %s: %s)",
-                    i + 1, s->who, detach_state(s), shell_last_command(&s->sh));
+            // The state only: `dmesg` is open to every key, and the command line is shown
+            // only to its own key and the console (sshd_status(); #522, audit F109).
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u detached (%s, %s)",
+                    i + 1, s->who, detach_state(s));
             return;
         }
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sshd: session %u not detached (%s): ended",

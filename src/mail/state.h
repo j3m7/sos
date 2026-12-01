@@ -52,6 +52,11 @@ enum {
                                             // sync; not with STORED or DELETE
     MAIL_REC_PERMANENT   = 1u << 4,         // with DELETE: the owner confirmed a permanent delete
                                             // (in Trash, D-2d-1); the push expunges only these
+    MAIL_REC_OVERSIZED   = 1u << 5,         // the server sent more for it than it announced
+                                            // (#484). Alone: its header is fetched at the next
+                                            // sync; with STORED and HEADER_ONLY: that header is
+                                            // kept; with HEADER_ONLY but not STORED: its header
+                                            // was too large too, and it isn't asked for again
 };
 
 typedef struct {
