@@ -930,8 +930,7 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
             ok = false;
         } else if (sh->answer || m->raw) {
             shell_eprintf(sh, "%s: not in a pipeline\n", m->name);
-            sh->answer = NULL;
-            sh->ask_complete = NULL;
+            shell_cancel_question(sh);      // all of it: a secret question turns echo off (#537)
             ok = false;
         } else if (!m->running && (k > 0 || m->failed)) {
             ok = false;                     // it refused (it said why): the readers are stopped
@@ -1170,8 +1169,17 @@ void shell_end(shell_t *sh) {
     }
     pipe_drop(sh);
     sh->answer = NULL;
+    sh->secret = false;
+    sh->ask_eof = false;
     sh->ask_complete = NULL;
     shell_clear_history(sh);    // the session's commands don't wait in RAM for the next one
+    // Nor what was typed: the line being edited, the last line entered (an answer, a password
+    // the question refused) and input typed ahead (#537).
+    lineedit_wipe(&sh->le);
+    wipe(sh->line, sizeof(sh->line));
+    wipe(sh->ahead, sizeof(sh->ahead));
+    sh->ahead_len = 0;
+    pend_drop(sh);
 }
 
 // While a job runs: only Ctrl-C counts; then one step.
