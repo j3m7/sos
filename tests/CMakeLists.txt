@@ -46,6 +46,8 @@ endforeach()
 # Every TEST() in tests/*.c is RUN() by its suite: one that isn't compiles and passes unseen
 # (#340). tools/lint-tests.sh, also part of `just lint`.
 add_test(NAME tests_are_run COMMAND ${SOS_ROOT}/tools/lint-tests.sh ${SOS_ROOT})
+# ... and lint-tests.sh itself: comments and `#if 0` don't count, indented TESTs do (#551).
+add_test(NAME lint_tests_check COMMAND ${SOS_ROOT}/tools/test/lint-tests-test.sh)
 
 # cmake/image-fits.cmake: the build's check that the image ends below the flash stores (#412).
 add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
@@ -56,6 +58,9 @@ add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 find_program(PYTHON3_EXE python3)
 if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
+else()
+    # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
+    message(WARNING "python3 not found: the lint_messages test is skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
@@ -90,6 +95,11 @@ target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
 
 # src/shell/words.c: the shell's tokenizer (quotes, backslashes, operators) and the join.
+# src/core/decimal.c: command-line decimals without the C library's floats (#512).
+add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
+target_include_directories(test_decimal PRIVATE ${SOS_ROOT}/src)
+add_test(NAME decimal COMMAND test_decimal)
+
 add_executable(test_words test_words.c ${SOS_ROOT}/src/shell/words.c)
 target_include_directories(test_words PRIVATE ${SOS_ROOT}/src)
 add_test(NAME words COMMAND test_words)
@@ -386,6 +396,9 @@ if (BASH_EXE)
     # Timed waits (queue order, a stopped waiter leaving): alone, not beside the heavy suites,
     # until the rare failure under full parallel load is understood (#399).
     set_tests_properties(board_lock PROPERTIES RUN_SERIAL TRUE)
+else()
+    message(WARNING "bash not found: the flash_guard, provision_guard, worktree_drop, seal_check, "
+                    "board_lock, board_scripts and features_names tests are skipped")
 endif()
 
 # src/core/heaptag.c: heap use by feature (the `mem` command's breakdown).
