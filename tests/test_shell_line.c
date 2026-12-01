@@ -498,6 +498,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_ask(sh, "Really? ", false, fake_answer, NULL);
         return true;
     }
+    if (!strcmp(cmd, "asksecret")) {        // as passwd asks: no echo
+        shell_ask(sh, "Password: ", true, fake_answer, NULL);
+        return true;
+    }
     if (!strcmp(cmd, "askjob")) {           // a job with a question pending (as chat's can be)
         shell_printf(sh, "hold on\n");
         shell_ask(sh, "Really? ", false, fake_answer, NULL);
@@ -4433,6 +4437,52 @@ TEST(history_keys_need_a_terminal) {
     CHECK(!strcmp(executed[n_executed - 1], "xy"));
 }
 
+// --- abort paths reset what they started (#537) ------------------------------------------------
+
+// A question in a chain is refused ("not in a pipeline"), and all of it goes: a secret question
+// left echo off, so the next line typed didn't show (F163, `passwd | wc` on the console).
+TEST(a_secret_question_refused_in_a_chain_leaves_echo_on) {
+    start(&io_plain);
+    type("asksecret | rd\r");
+    CHECK(strstr(fake.out, "asksecret: not in a pipeline") != NULL);
+    CHECK(!sh.secret);
+    CHECK(!sh.ask_eof);
+    CHECK(sh.answer == NULL);
+    clear_out();
+    type("abc");
+    CHECK_OUT("abc");                           // echoed, as at any prompt
+    type("\r");
+    CHECK_EQ(n_executed, 3);                   // asksecret and rd, then abc as a command
+    CHECK(!strcmp(executed[2], "abc"));
+}
+
+// shell_end() leaves nothing that was typed in RAM: the line being edited, the last line
+// entered (an answer the question refused included) and input typed ahead (F169).
+TEST(the_end_of_a_session_wipes_what_was_typed) {
+    start(&io_plain);
+    type("hello\r");
+    type("half typed");
+    memcpy(sh.ahead, "ahead", 5);
+    sh.ahead_len = 5;
+    CHECK(!all_zero(sh.line, sizeof(sh.line)));
+    CHECK(sh.le.len > 0);
+    shell_end(&sh);
+    CHECK(all_zero(sh.le.text, sizeof(sh.le.text)));
+    CHECK_EQ(sh.le.len, 0u);
+    CHECK(all_zero(sh.line, sizeof(sh.line)));
+    CHECK(all_zero(sh.ahead, sizeof(sh.ahead)));
+    CHECK_EQ(sh.ahead_len, 0u);
+    // A secret question pending when the session ends: its state goes too.
+    start(&io_plain);
+    type("asksecret\r");
+    CHECK(sh.secret);
+    type("hunter2");
+    shell_end(&sh);
+    CHECK(!sh.secret);
+    CHECK(sh.answer == NULL);
+    CHECK(all_zero(sh.le.text, sizeof(sh.le.text)));
+}
+
 TEST_MAIN(
     RUN(editing_moves_and_inserts);
     RUN(editing_deletes_and_kills);
@@ -4671,4 +4721,6 @@ TEST_MAIN(
     RUN(ctrl_c_after_a_full_typeahead_cancels_the_job);
     RUN(a_paste_of_lines_runs_a_few_a_pass);
     RUN(history_keys_need_a_terminal);
+    RUN(a_secret_question_refused_in_a_chain_leaves_echo_on);
+    RUN(the_end_of_a_session_wipes_what_was_typed);
 )

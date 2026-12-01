@@ -23,19 +23,25 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   quietly every minute (not after `sd unmount`, until something mounts the card again), and
   once one is in they're written, with a line saying how many were dropped meanwhile.
   Encrypted or plain, whichever card is in. A failed write stops the files until the card is
-  mounted again (with the card still mounted: `sd unmount`, then `sd`); one that failed only
-  because memory was short is tried again every 5 s by itself. `log` shows the state; `log file <level>` sets what's written (default `info`).
+  mounted again (with the card still mounted: `sd unmount`, then `sd`). One that fails only for
+  a while is tried again every 5 s by itself: memory short, a log file open in a reader (an SFTP
+  get of `auth.log`, `more`), every FatFs file handle in use, or the card full (until space is
+  freed). `log` shows the state; `log file <level>` sets what's written (default `info`).
 - **Rotation:** every 7 days at 00:00 UTC by default, each file becomes `<name>.1` (replacing
   the previous one) and a new one starts, so the card holds the current period and the one
   before. `log rotate` rotates now; `log rotate every <N>d` and `log rotate at <HH:MM>` change
   when (saved in the configuration; console only). The time of the last rotation is kept on
   the card (`/sys/log/.rotated`), so a reboot keeps the count and a rotation missed while the
-  board was off happens at the first chance; without the clock set nothing rotates.
+  board was off happens at the first chance; without the clock set nothing rotates by date.
+  Any file that reaches 1 MB also becomes `<name>.1`, clock or not, so a flood can't fill the
+  card (`log` shows it).
 - **Protected:** `/sys/log`, like all of `/sys`, can be read from anywhere (SSH, SFTP, Lua)
   but changed with file commands only on the console, so a session that gets in can't erase
   its traces. The logger writes it whichever shell a message comes from.
 - `logger [-p <level>] <message>` adds a line to the log from any shell (facility `user`, at
-  `notice` unless `-p` says otherwise), tagged with the shell it came from. At most 10 a second.
+  `notice` unless `-p` says otherwise), tagged with the shell it came from. At most 10 a second
+  from all shells together, so sessions flooding it can't push a login out of the history
+  before it's written.
 - `log console <level>` sets what the console prints (default `notice`); `log history <level>`
   what's kept for `dmesg` (default `info`). Levels: err, warning, notice, info, debug. Console
   only to change; `log` shows the levels in any shell.
