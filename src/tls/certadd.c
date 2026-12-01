@@ -662,7 +662,8 @@ static void usage(shell_t *sh) {
     shell_eprintf(sh, "usage: tls roots add <host>[:port] [<root-url>]\n");
 }
 
-// "<host>[:port]": a DNS name or an IPv4 address, and a port (443 if none).
+// "<host>[:port]": a DNS name and a port (443 if none). An IP address parses, and is then
+// refused with TLS_IP_HOST (#490).
 static bool parse_target(const char *s, add_job_t *j) {
     const char *colon = strchr(s, ':');
     size_t n = colon ? (size_t)(colon - s) : strlen(s);
@@ -729,8 +730,12 @@ void certadd_command(shell_t *sh, char *args) {
         return;
     }
     if (!parse_target(argv[0], j)) {
-        shell_eprintf(sh, CMD ": %s: not a host name or IPv4 address, with an optional :port\n",
-                      argv[0]);
+        shell_eprintf(sh, CMD ": %s: not a host name, with an optional :port\n", argv[0]);
+        heap_release(HEAP_NET, j);
+        return;
+    }
+    if (tls_host_is_ip(j->host)) {
+        shell_eprintf(sh, CMD ": %s: " TLS_IP_HOST "; use its name\n", j->host);
         heap_release(HEAP_NET, j);
         return;
     }

@@ -99,6 +99,22 @@ TEST(clock_not_set) {
     CHECK(!tls_dates_waived(TLS_USER, true));
 }
 
+// #490 (F153): TLS to an IP address is refused before it starts.
+TEST(ip_literal_hosts) {
+    CHECK(tls_host_is_ip("192.168.1.10"));
+    CHECK(tls_host_is_ip("10.1"));                       // inet_aton forms too
+    CHECK(tls_host_is_ip("127.0.0.1"));
+    CHECK(tls_host_is_ip("::1"));
+    CHECK(tls_host_is_ip("fe80::1"));
+    CHECK(!tls_host_is_ip("letsencrypt.org"));
+    CHECK(!tls_host_is_ip("1.2.3.4.nip.io"));
+    CHECK(!tls_host_is_ip("123abc"));
+    CHECK(!tls_host_is_ip("nas"));                       // F154: a policy row, not refused here
+    CHECK(!tls_host_is_ip(""));
+    CHECK(!tls_host_is_ip(NULL));
+    CHECK(strstr(TLS_IP_HOST, "host name") != NULL);
+}
+
 TEST_MAIN(
     RUN(limits_are_consistent);
     RUN(user_requests_leave_a_slot_for_the_system);
@@ -110,4 +126,5 @@ TEST_MAIN(
     RUN(plain_connections_share_the_slots);
     RUN(plain_connections_need_less_heap);
     RUN(clock_not_set);
+    RUN(ip_literal_hosts);
 )

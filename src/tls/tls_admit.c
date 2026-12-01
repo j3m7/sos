@@ -29,6 +29,19 @@ const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set) {
     return 0;
 }
 
+bool tls_host_is_ip(const char *host) {
+    if (!host || !*host)
+        return false;
+    bool digits_dots = true;
+    for (const char *p = host; *p; p++) {
+        if (*p == ':')
+            return true;
+        if (!((*p >= '0' && *p <= '9') || *p == '.'))
+            digits_dots = false;
+    }
+    return digits_dots;
+}
+
 bool tls_dates_waived(tls_use_t use, bool clock_set) {
     return use == TLS_SYSTEM && !clock_set;
 }

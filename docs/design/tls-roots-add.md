@@ -16,6 +16,13 @@ its comments are the reference (one such: an `.old` left by an earlier replaceme
 before writing when the file is in place, and refused when the file is missing, since it then
 holds the only copy of the old file).
 
+Hosts (the user's decision on #490, 2026-12-01): `<host>` is a DNS name. An IP address is
+refused at once ("TLS needs a host name: an IP address can't be checked against the server's
+certificate"), here and in every TLS connection (`tls_open()`): wolfSSL checks the host against
+the certificate's DNS names only, so an address could never verify. IP-SAN matching could be
+added later if someone needs it. Single-label names (`nas`) still fail in wolfSSL's name check;
+whether to accept them is a separate policy question (audit F154), unchanged.
+
 The workflow it replaces is upload over SFTP, `mv` into `/certs`, then `tls roots approve`, after
 finding the right root on another machine. The new one:
 
