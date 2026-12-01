@@ -1508,6 +1508,17 @@ static struct {
     bool wifi_changed;
 } setup_state;
 
+#if SOS_HAVE_NET || SOS_HAVE_SSH
+// Setup ends without saving (Ctrl-C at one of its questions): what it collected so far, the Wi-Fi
+// password among it, doesn't stay in RAM (#537).
+static void setup_cancelled(shell_t *sh) {
+    volatile unsigned char *v = (volatile unsigned char *)&setup_state;
+    for (size_t i = 0; i < sizeof(setup_state); i++)
+        v[i] = 0;
+    shell_printf(sh, "setup cancelled; nothing changed\n");
+}
+#endif
+
 static void setup_finish(shell_t *sh) {
     sos_config_t *c = settings();
     bool wifi_changed = setup_state.wifi_changed;
@@ -1532,7 +1543,7 @@ static void setup_finish(shell_t *sh) {
 static void on_setup_key(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
-        shell_printf(sh, "setup cancelled; nothing changed\n");
+        setup_cancelled(sh);
         return;
     }
     if (*answer && !key_add_line(sh, answer)) {
@@ -1560,11 +1571,12 @@ static void ask_setup_key(shell_t *sh) {
 static void on_setup_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
-        shell_printf(sh, "setup cancelled; nothing changed\n");
+        setup_cancelled(sh);
         return;
     }
     const char *err = config_check_password(answer);
     if (err) {
+        memset(answer, 0, strlen(answer));      // refused, but typed as a secret all the same
         shell_printf(sh, "%s\n", err);
         shell_ask(sh, "Wi-Fi password (empty for an open network): ", true, on_setup_password, NULL);
         return;
@@ -1579,7 +1591,7 @@ static void on_setup_ssid(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     wifi_names_stop();
     if (!answer) {
-        shell_printf(sh, "setup cancelled; nothing changed\n");
+        setup_cancelled(sh);
         return;
     }
     if (!*answer && settings()->wifi[0].ssid[0]) {      // keep the current network
