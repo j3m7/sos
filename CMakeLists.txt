@@ -752,11 +752,6 @@ if (SOS_FORCE_CONSOLE_ONLY)
     message(STATUS "SOS: this image treats every board as console-only (SOS_FORCE_CONSOLE_ONLY)")
 endif()
 
-# Test builds only (#372): -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON makes the image read and write
-# configuration schema 13 / min_schema 13 (core/config.h), so that every normal image keeps its
-# records as a newer firmware's: the downgrade-guard state, for board runs, without flashing an
-# image below the board floor. Refused without SOS_TEST_COMMANDS and in release builds; the
-# image says so at boot and in `version`. Back up the config sectors before flashing it.
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
 # as if its init had failed, so the board run can see SOS boot on without the network.
 option(SOS_TEST_CYW43_INIT_FAIL "TEST ONLY: the Wi-Fi chip's driver doesn't start" OFF)
@@ -769,6 +764,7 @@ if (SOS_TEST_CYW43_INIT_FAIL)
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_CYW43_INIT_FAIL=1)
     message(WARNING "SOS: TEST BUILD: the Wi-Fi chip's driver isn't started (SOS_TEST_CYW43_INIT_FAIL)")
+endif()
 # Test builds only (#535): -DSOS_TEST_WIFI_STA_FAIL=ON skips the first station-mode bring-up,
 # as a radio that failed to start would, so the board run can see wifi.c notice and recover.
 option(SOS_TEST_WIFI_STA_FAIL "TEST ONLY: the first Wi-Fi bring-up fails" OFF)
@@ -782,6 +778,11 @@ if (SOS_TEST_WIFI_STA_FAIL)
     target_compile_definitions(sos PRIVATE SOS_TEST_WIFI_STA_FAIL=1)
     message(WARNING "SOS: TEST BUILD: the first Wi-Fi bring-up is skipped (SOS_TEST_WIFI_STA_FAIL)")
 endif()
+# Test builds only (#372): -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON makes the image read and write
+# configuration schema 13 / min_schema 13 (core/config.h), so that every normal image keeps its
+# records as a newer firmware's: the downgrade-guard state, for board runs, without flashing an
+# image below the board floor. Refused without SOS_TEST_COMMANDS and in release builds; the
+# image says so at boot and in `version`. Back up the config sectors before flashing it.
 option(SOS_TEST_CONFIG_SCHEMA_BUMP "TEST ONLY: write config schema 13 (guard-state board runs)" OFF)
 if (SOS_TEST_CONFIG_SCHEMA_BUMP)
     if (NOT SOS_TEST_COMMANDS)
