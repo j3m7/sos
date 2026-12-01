@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The mail commands as typed (#516): src/mail/mail_cmd.c, mail_send.c and mail_read.c with the
+// rest of src/mail/, a card in RAM and the fake IMAP and SMTP servers behind a stand-in for TLS
+// (mail_cmd_stubs.c). Under ASan and UBSan with the other host tests, so the jobs' lifetimes
+// across steps (the questions, Ctrl-C, the send's envelope, the Sent copy's early failures) are
+// checked as the board runs them.
+
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/cardpaths.h"
+#include "ff.h"
+#include "mail/account.h"
+#include "mail/imap.h"
+#include "mail/mailkey.h"
+#include "mail/store.h"
+#include "mail_cmd_stubs.h"
+
+#include "test.h"
+
+#define ACCOUNT "t1"
+#define DRAFTS  CARD_MAIL_DRAFTS "/" ACCOUNT
+#define OUTDIR  CARD_MAIL_OUT "/" ACCOUNT
+
+static void write_file(const char *path, const char *text) {
+    FIL f;
+    UINT w;
+    size_t n = strlen(text);
+    CHECK(f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, text, (UINT)n, &w) == FR_OK && w == n);
+    f_close(&f);
+}
+
+static unsigned files_in(const char *dir) {
+    DIR d;
+    FILINFO fi;
+    unsigned n = 0;
+    if (f_opendir(&d, dir) != FR_OK)
+        return 0;
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+        n++;
+    f_closedir(&d);
+    return n;
+}
+
+static void mkdirs(const char *path) {
+    char p[256];
+    snprintf(p, sizeof(p), "%s", path);
+    for (char *s = p + 1; *s; s++) {
+        if (*s == '/') {
+            *s = '\0';
+            f_mkdir(p);
+            *s = '/';
+        }
+    }
+    f_mkdir(p);
+}
+
+// A card with account t1 (IMAP and SMTP at the fake servers), sent copies kept by the server
+// unless `append`.
+static void world(bool append) {
+    stub_reset();
+    mkdirs(CARD_MAIL_ACCOUNTS);
+    mkdirs(CARD_CONF_TMP);
+    mkdirs(DRAFTS);
+    mail_account_t a;
+    memset(&a, 0, sizeof(a));
+    snprintf(a.name, sizeof(a.name), "%s", ACCOUNT);
+    snprintf(a.host, sizeof(a.host), "imap.example.com");
+    a.port = STUB_IMAP_PORT;
+    snprintf(a.smtp, sizeof(a.smtp), "smtp.example.com");
+    a.smtp_port = STUB_SMTP_PORT;
+    snprintf(a.user, sizeof(a.user), "me@example.com");
+    snprintf(a.from, sizeof(a.from), "me@example.com");
+    a.cap = 500;
+    a.sent_append = append;
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);    // what both fake servers take
+    const char *err = mail_store_add(&a);
+    if (err)
+        printf("mail_store_add: %s\n", err);
+    CHECK(err == NULL);
+}
+
+static const char draft[] = "To: Ana <ana@example.com>, bo@example.org, cy@example.net\n"
+                            "Subject: Lunch\n\nHi Ana,\nsee you\n";
+
+static void show_output(void) {
+    printf("--- output ---\n%s--- end ---\n", W.out);
+}
+
+// mail send, answered yes: the message reaches the SMTP server with every recipient, and the
+// record in _out is settled (the server keeps the Sent copy).
+TEST(send_delivers_to_every_recipient) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.asked, 1u);
+    CHECK_EQ(W.smtp.messages, 1u);
+    CHECK(strstr(W.smtp.log, "RCPT TO:<ana@example.com>") != NULL);
+    CHECK(strstr(W.smtp.log, "RCPT TO:<bo@example.org>") != NULL);
+    CHECK(strstr(W.smtp.log, "RCPT TO:<cy@example.net>") != NULL);
+    CHECK(strstr(W.smtp.data, "Subject: Lunch") != NULL);
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(W.bigjobs, 0u);
+    if (W.failed || W.smtp.messages != 1)
+        show_output();
+    stub_done();
+}
+
+// #481 (a): the envelope's recipients were pointers into a frame gone by the time RCPT TO went
+// out. The server here hands its replies over a few bytes at a time and one read per step, so
+// each RCPT goes out in a later step than the one that set the envelope up, and the harness
+// writes junk over the stack between steps (STUB_STACK_JUNK): a dead frame's pointers send that.
+TEST(send_envelope_outlives_its_setup_step) {
+    world(false);
+    W.smtp.chunk = 3;
+    W.smtp.wchunk = 7;
+    W.reads_per_step = 1;
+    write_file(DRAFTS "/hello", draft);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.smtp.messages, 1u);
+    CHECK(strstr(W.smtp.log, "RCPT TO:<ana@example.com>") != NULL);
+    CHECK(strstr(W.smtp.log, "RCPT TO:<cy@example.net>") != NULL);
+    CHECK(strstr(W.smtp.log, STUB_STACK_JUNK) == NULL);
+    if (W.smtp.messages != 1)
+        show_output();
+    stub_done();
+}
+
+// Not answered yes: nothing is sent, the draft stays, and the built record is removed.
+TEST(send_not_confirmed) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    const char *no[] = {"no"};
+    stub_answers(1, no);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.smtp.messages, 0u);
+    CHECK_EQ(W.smtp_opens, 0u);
+    CHECK_EQ(files_in(DRAFTS), 1u);
+    CHECK_EQ(files_in(OUTDIR), 0u);
+    stub_done();
+}
+
+// Ctrl-C at the question: the same.
+TEST(send_question_cancelled) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    const char *ctrl_c[] = {NULL};
+    stub_answers(1, ctrl_c);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.smtp_opens, 0u);
+    CHECK_EQ(files_in(OUTDIR), 0u);
+    // The lock is free again: a second send runs.
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.smtp.messages, 1u);
+    stub_done();
+}
+
+// #481 (b): sent=append, and the IMAP connection fails before LIST: the message went out, no
+// copy is in Sent, the record is kept, and the job ends cleanly (its Sent-copy source was never
+// opened).
+TEST(send_append_fails_before_list) {
+    world(true);
+    W.imap_fail_connect = true;
+    write_file(DRAFTS "/hello", draft);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.smtp.messages, 1u);
+    CHECK_EQ(W.imap_opens, 1u);
+    CHECK(stub_said("no copy is in Sent"));
+    CHECK_EQ(files_in(OUTDIR), 1u);         // the .eml, for a later copy by hand
+    CHECK_EQ(W.bigjobs, 0u);
+    if (!stub_said("no copy is in Sent"))
+        show_output();
+    stub_done();
+}
+
+// The same when the login is refused (the session fails before LIST).
+TEST(send_append_login_refused) {
+    world(true);
+    W.imap.lie = FAKE_REFUSE;
+    write_file(DRAFTS "/hello", draft);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.smtp.messages, 1u);
+    CHECK(stub_said("no copy is in Sent"));
+    CHECK_EQ(files_in(OUTDIR), 1u);
+    if (!stub_said("no copy is in Sent"))
+        show_output();
+    stub_done();
+}
+
+// --- mail sync, list, read -----------------------------------------------------------------------
+
+// The server: three messages, and a folder marked Sent (SPECIAL-USE), so `mail sync` has two
+// targets (INBOX and Sent; the fake serves the same messages in each).
+static void three_messages(void) {
+    W.imap.caps = FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS | FAKE_CAP_SPECIALUSE;
+    fake_box_t *sent = fake_imap_add_box(&W.imap, "Sent", false);
+    CHECK(sent != NULL);
+    if (sent)
+        sent->sent = true;
+    fake_imap_add(&W.imap, 11, 0, "First of three");
+    fake_imap_add(&W.imap, 12, IMAP_FLAG_SEEN, "Second of three");
+    fake_imap_add(&W.imap, 13, 0, "Third of three");
+}
+
+// mail sync over two folders, then mail list and mail read from the card.
+TEST(sync_two_folders_then_list_and_read) {
+    world(false);
+    three_messages();
+    W.reads_per_step = 2;                   // the sync spreads over many steps
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("INBOX: 3 new"));
+    CHECK(stub_said("Sent: 3 new"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
+    if (!stub_said("Sent: 3 new"))
+        show_output();
+
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("Third of three"));
+    CHECK(stub_said("First of three"));
+    // Newest first: message 1 is the third.
+    const char *one = strstr(W.out, "   1 ");
+    CHECK(one && strstr(one, "Third of three") && strstr(one, "Third of three") < strstr(W.out, "   2 "));
+    if (!one)
+        show_output();
+
+    CHECK(MAIL("mail", "read", ACCOUNT, "2"));
+    CHECK_EQ(W.views, 1u);
+    CHECK_EQ(W.failed, 0u);
+    CHECK(MAIL("mail", "read", ACCOUNT, "9"));
+    CHECK(stub_said("no message 9"));
+    CHECK_EQ(W.failed, 1u);
+    stub_done();
+}
+
+// Ctrl-C in the middle of a sync: the job ends, nothing is left held (ASan's leak check), and the
+// next sync runs and completes the folder.
+TEST(sync_cancelled_then_again) {
+    world(false);
+    three_messages();
+    W.reads_per_step = 1;
+    const char *argv[] = {"mail", "sync", ACCOUNT};
+    CHECK(stub_mail_cancel(25, 3, argv));
+    CHECK_EQ(W.bigjobs, 0u);
+    W.reads_per_step = 0;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
+    if (files_in(CARD_MAIL "/" ACCOUNT "/cur") != 3)
+        show_output();
+    stub_done();
+}
+
+// mail folders: the server's folders, with Sent marked.
+TEST(folders_lists_the_server) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "folders", ACCOUNT));
+    CHECK(stub_said("INBOX"));
+    CHECK(stub_said("Sent"));
+    CHECK_EQ(W.failed, 0u);
+    if (W.failed)
+        show_output();
+    stub_done();
+}
+
+// --- mail add ------------------------------------------------------------------------------------
+
+static const char *const add_answers[] = {
+    "imap.example.com", "",                 // IMAP server, port 993
+    "", "",                                 // SMTP server (smtp.example.com offered), port 465
+    "me@example.com",                       // user
+    "",                                     // From: the user
+    "",                                     // messages kept per folder: the default
+    "secret pw",                            // the app password
+};
+
+// mail add on the console: the questions in turn, the password asked without echo, both logins
+// tried, then the account saved; `mail accounts` shows it.
+TEST(add_on_the_console) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.console = true;
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(W.secret_asked);
+    CHECK_EQ(W.answered, 8u);
+    CHECK_EQ(W.imap_opens, 1u);
+    CHECK_EQ(W.smtp_opens, 1u);
+    CHECK(mail_store_exists("new1"));
+    if (!mail_store_exists("new1"))
+        show_output();
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("new1"));
+    stub_done();
+}
+
+// Not on the console: refused before any question.
+TEST(add_refused_over_ssh) {
+    stub_reset();
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK_EQ(W.asked, 0u);
+    CHECK(stub_said("only on the serial console"));
+    CHECK(!mail_store_exists("new1"));
+    stub_done();
+}
+
+// Ctrl-C at the password: nothing saved, nothing connected, and mail add can start again.
+TEST(add_cancelled_at_the_password) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.console = true;
+    const char *answers[8];
+    memcpy(answers, add_answers, sizeof(answers));
+    answers[7] = NULL;
+    stub_answers(8, answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK_EQ(W.imap_opens, 0u);
+    CHECK(!mail_store_exists("new1"));
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(mail_store_exists("new1"));
+    stub_done();
+}
+
+// A login that fails: the account isn't saved.
+TEST(add_login_refused) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.console = true;
+    W.imap.lie = FAKE_REFUSE;
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(!mail_store_exists("new1"));
+    CHECK_EQ(W.smtp_opens, 0u);
+    stub_done();
+}
+
+TEST_MAIN(
+    RUN(send_delivers_to_every_recipient);
+    RUN(send_envelope_outlives_its_setup_step);
+    RUN(send_not_confirmed);
+    RUN(send_question_cancelled);
+    RUN(send_append_fails_before_list);
+    RUN(send_append_login_refused);
+    RUN(sync_two_folders_then_list_and_read);
+    RUN(sync_cancelled_then_again);
+    RUN(folders_lists_the_server);
+    RUN(add_on_the_console);
+    RUN(add_refused_over_ssh);
+    RUN(add_cancelled_at_the_password);
+    RUN(add_login_refused);
+)

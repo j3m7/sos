@@ -862,6 +862,26 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_mail_outbox PRIVATE fatfs_host wolfcrypt_host)
     add_test(NAME mail_outbox COMMAND test_mail_outbox)
 
+    # src/mail/mail_cmd.c, mail_send.c, mail_read.c: the mail commands' jobs, with a stub shell
+    # and the fake servers (#516).
+    set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
+        ${SOS_ROOT}/src/mail/mail_read.c)
+    foreach(f account change draft folder header imap_cmd imap_parse maildir mail_save
+            message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
+            mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store sync)
+        list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
+    endforeach()
+    add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+        mail_fake_server.c fsck_disk.c
+        ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c
+        ${SOS_ROOT}/src/files/stage.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c)
+    target_include_directories(test_mail_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
+        ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_mail_cmd PRIVATE fatfs_host wolfcrypt_host)
+    add_test(NAME mail_cmd COMMAND test_mail_cmd)
+
     # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
     add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
     target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
