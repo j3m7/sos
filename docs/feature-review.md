@@ -281,9 +281,15 @@ Keep one SSH session open beside the console.
    You should see: only `a.txt`.
 7. `cd ..`, `rm /review`
    You should see: refused: the directory isn't empty.
-8. `cd /review`, then `cp /sys/log/daemon.log big.txt` and press Ctrl-C while it copies (if it
-   finishes first, `rm big.txt` and skip this step).
-   You should see: the copy stops and `big.txt` isn't left behind.
+8. `cd /review`, `echo keep > big.txt`, then `cp /sys/log/daemon.log big.txt` and press Ctrl-C
+   while it copies (if it finishes first, run it again and press Ctrl-C quicker; a small log
+   finishes in a blink: then `cp /sys/log/auth.log big.txt`).
+   You should see: `cp: stopped after <n> of <m> bytes; partial copy removed`, `cat big.txt` is
+   still `keep` (the copy went to `big.txt.part` and replaces the destination only when whole,
+   #556), and `ls` shows no `big.txt.part`. `rm big.txt`.
+8a. `echo x > c.part`, then `cp a.txt c`.
+   You should see: `cp: c.part exists (move or remove it)`: a `.part` already there is someone's
+   file, never written over (`fetch`, `gzip` and `tar` refuse the same way). `rm c.part`.
 9. A file with escape sequences: `cd /review`, then
    `lua -e "sos.write('/review/esc.txt', '\27]0;pwned\7 \27[31mred\27[0m \226\128\174 x\n')"`,
    then `cat esc.txt`.
@@ -414,8 +420,11 @@ Keep one SSH session open beside the console.
     mkdir -p pkg/docs && echo hi > pkg/README && echo x > pkg/readme && echo hello > pkg/docs/a.txt
     ln -sf README pkg/link
     tar -czf pkg.tgz pkg && tar -cf bad.tar -P ../sos-review/pkg/docs/a.txt
+    cp pkg.tgz dmg.tgz && printf 'x' | dd of=dmg.tgz bs=1 seek=$(( $(stat -c%s dmg.tgz) - 6 )) conv=notrunc 2>/dev/null
     ```
-    then `sftp $B`, `put pkg.tgz /review/pkg.tgz`, `put bad.tar /review/bad.tar`, `bye`.
+    (`dmg.tgz` is `pkg.tgz` with one byte of its gzip trailer changed: the data inflates, the
+    CRC doesn't match.) Then `sftp $B`, `put pkg.tgz /review/pkg.tgz`, `put bad.tar
+    /review/bad.tar`, `put dmg.tgz /review/dmg.tgz`, `bye`.
 11. **[console]** `tar tf /review/pkg.tgz`
     You should see: one line per entry with its type (`d`, `-`, `l`), size, UTC date and name;
     the link reads `pkg/link -> README  (link skipped (FAT has no links))`. The gzip is
@@ -428,6 +437,9 @@ Keep one SSH session open beside the console.
     `<n> files, <n> directories, <n> skipped`.
 14. `cat /review/out/pkg/docs/a.txt`
     You should see: `hello`.
+14a. `ls /review/out/pkg/docs`
+    You should see: `a.txt` with the date it has on your computer (the archive's time, kept
+    through FatFs's `f_utime()`, #557), not the time of the extraction.
 15. The same `tar xvf` again.
     You should see: each file, `README` and `readme` both, skipped with `exists (-f replaces
     it)`. With `-f` added after the archive they are replaced, except the second of the case
@@ -435,6 +447,10 @@ Keep one SSH session open beside the console.
     the word after the mode).
 16. `tar xf /review/bad.tar -C /review/out`
     You should see: the entry skipped as `unsafe path`, then `0 files, 0 directories, 1 skipped`.
+16a. `mkdir /review/dmg`, then `tar xvf /review/dmg.tgz -C /review/dmg`
+    You should see: every entry extracted (the damage is in the trailer, after the data), then
+    `stopped: CRC error: the data is corrupt`: a gzipped archive is read to its trailer and the
+    CRC checked even after tar's end marker (#557). What was extracted stays (`ls /review/dmg/pkg`).
 17. `tar czvf /review/back.tgz -C /review/out pkg`
     You should see: each name as it is added, one per line, stored as `pkg/...` (relative to
     `-C`; directories end in `/`), then `/review/back.tgz: <n> files, <n> directories, <bytes>
@@ -497,15 +513,14 @@ Keep one SSH session open beside the console.
    or a measured rate (`rtc +103+-35 ppm in 8 h ...`) once two syncs have run.
 2. `health run rtc-drift`
    You should see: the check's result. Between syncs it is `SKIP  RTC set <n> min ago (or
-   <n> h ago) (no cal, 12.5 pF): drift at the next sync`, as on dev-1 until its measurement
-   ends; after a sync that measured it reads like `WARN  RTC +103+-35 ppm in 8 h, no cal: try
-   time cal 103.1`. It only reads (so do `health`, `time` and `uptime history`): safe during a
-   measurement.
-3. `time sync`: **on dev-1, ask the Reviewer first whether an RTC drift measurement is
-   running (#275; one runs until about 06:30 UTC on 2026-11-29).** A manual sync starts the
-   measurement over and loses the hours measured so far; skip this step while one runs.
+   <n> h ago) (no cal, 12.5 pF): drift at the next sync`; after a sync that measured it, the
+   measured rate (`RTC <rate>+-<error> ppm in <n> h`, PASS within the calibration's range, WARN
+   with `try time cal ...` past it; dev-1 measured about -19 ppm). It only reads (so do
+   `health`, `time` and `uptime history`).
+3. `time sync`
    You should see: a sync over NTS within a few seconds; `time` then shows its correction and
-   round trip.
+   round trip. (A manual sync restarts the drift measurement from this sync; dev-1's readings
+   are done, #275, so that costs nothing.)
 4. `nts`
    You should see: cookies, the last key exchange and query.
 5. `nts ke`, then `nts query`
@@ -521,9 +536,9 @@ Keep one SSH session open beside the console.
 10. If you change the zone here, note the old one and set it back after (`time zone <old>` or
    `time zone utc`).
 11. `time auto`, `time server`, `time cal`
-   You should see: each setting shown, unchanged (`time cal` is off on dev-1). Don't change
-   it: the drift readings on #275 (the RTC runs about 100 ppm fast) are for you to decide a
-   calibration from, and a change starts the measurement over.
+   You should see: each setting shown, unchanged (`time cal` is off on dev-1: at 12.5 pF its
+   RTC runs within about 20 ppm, #275, and the user decided that needs no calibration). Don't
+   change them here.
 
 12. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
    You should see: `(from rtc, not verified since boot)`; after an NTS sync, `(from nts,
@@ -557,7 +572,8 @@ redirects) and the minimum key sizes are recorded in
    - approved: `approved, <n> certificate(s)`, then `pinned:` and the start of its hash
    - approved, then removed or edited: `missing: not used (no such file)` or `changed since
      approval: not used (SHA-256 differs; re-approve it on the console)`, then `pinned:`. The board falls back to the built-in roots. dev-1
-     has had no approval since its config reset on 2026-11-28, so these won't show there.
+     has an approved bundle with one root (GTS Root R4, for Gmail): expect `approved, 1
+     certificate(s)` and `pinned:` there.
 2. Only if step 1 said `nothing to approve`: `tls roots approve`
    You should see: `/var/conf/tls/roots.pem: no such file`, then the same `put a PEM bundle ...` line.
    Nothing is saved. Skip this step if the file is there: approving it changes the saved
@@ -581,6 +597,13 @@ redirects) and the minimum key sizes are recorded in
    You should see: the same hex again, and `le3.html` the same size as `le.html`.
 7c. `fetch https://nosuch.invalid/ - | sha256sum`
    You should see: fetch's error, then `sha256sum: -: input failed`; no hash.
+7d. `fetch http://httpbin.org/status/204 /review/none.html`
+   You should see: `http: not encrypted; check its hash`, the status `HTTP/1.1 204 No Content`,
+   then `fetch: nothing saved`: only a `200` or `203` is a download (#514). `ls /review` shows
+   neither `none.html` nor a `.part`.
+7e. `echo x > /review/x.part`, then `fetch https://letsencrypt.org/ /review/x`.
+   You should see: `fetch: /review/x.part: exists (move or remove it)`, and `cat /review/x.part`
+   is still `x` (#556). `rm /review/x.part`.
 8. `fetch http://letsencrypt.org/ /review/le2.html`
    You should see: `http: not encrypted; check its hash` and a redirect to https followed
    (`-> https://...`).
@@ -636,6 +659,69 @@ redirects) and the minimum key sizes are recorded in
    `<name> (<server>): <n> folder(s)`, then one line per folder with its messages and unseen
    counts (INBOX first on most servers), special folders marked `(sent)`, `(trash)` and so on,
    and `(holds only folders)` for a folder like Gmail's `[Gmail]`.
+20. `mail` with no arguments.
+   You should see: the whole usage, 12 lines from `usage: mail accounts | ...` to the `mail send
+   ... | mail sent ...` line, and the prompt on a line of its own (#650: it was cut after three
+   lines, with the prompt on the cut line).
+
+Steps 21-31 need an account (step 16) and talk to its servers. `<name>` is the account's name
+and `<me>` its From address, both from `mail accounts`. Step 27 sends one message from the
+account to itself; steps 30-31 delete it again. Only delete the message you sent.
+
+21. `mail sync <name>`
+   You should see: `mail: logging in to <server>:993 as <user>...`, then one `mail: sync <name>
+   <folder>: <n> new, <n> removed, <n> KB; per message <n> ms ...` line for INBOX and for the
+   folder the server marks as sent mail. A first sync of a full folder takes minutes (500
+   messages at most); Ctrl-C stops it and the next sync goes on from there.
+22. `mail list <name>`, then `mail list <name> | head 3`
+   You should see: the messages on the card, newest first, numbered from 1: `N` for new, `F`
+   flagged, `A` answered, the date in the board's zone, the sender, the subject (encoded words
+   decoded). The second shows three lines: the list reads the card only, and pipes work on it.
+23. `mail read <name> 1`
+   You should see: the pager with Date, From, To, Cc and Subject decoded, then the text; an
+   HTML-only message is marked `(HTML, shown as text)`; other parts (attachments) are listed at
+   the end with part numbers, names, types and sizes. `q` leaves. The message loses its `N`
+   in `mail list` (marked read at the next sync).
+24. `mail read <name> 1 | head 5`, the same again, then `mail read -r <name> 1 | head 5`
+   You should see: the first five decoded lines twice (the view's slot is given back each time,
+   #530), then the stored header, undecoded.
+25. Only if step 23 listed a part: `mail save <name> 1 <part>`
+   You should see: `mail save: part <part>, <size>, written to /var/mail/_saved/<name>/<file>`,
+   the file named after the attachment made safe for FAT (no directories, no hidden characters,
+   #529). The same again numbers the new file (`-2`) rather than replacing it; `-f` replaces.
+26. `mail flag <name> 1 flagged`, `mail list <name> | head 1`, `mail flag <name> 1 unflagged`,
+   then `mail sync <name>`
+   You should see: `F` on the line after the first flag, gone after the second; the sync line
+   says how many changes it sent (the read mark of step 23 and these two).
+27. `mail compose <name>`
+   You should see: the editor on a new draft (`/var/mail/_drafts/<name>/draft-1`) with `To:`,
+   `Cc:`, `Bcc:`, `Subject:` lines and an empty line. Fill `To: <me>` and `Subject: review
+   <today>`, type a line of text below the empty line, Ctrl-S, Ctrl-Q. Then `mail drafts <name>`.
+   You should see: the draft with its size, first recipient and subject.
+28. `mail send <name> draft-1`
+   You should see: `mail send: connecting to <smtp>:465...`, then everything that goes out
+   (From, To, Subject, the size, the server, the text's first lines) and a `yes` question; type
+   `yes`. Then `mail send: sent to 1 recipient (<n> ms); the server says: ...`, and `mail drafts
+   <name>` lists nothing. (Anything but `yes`: `mail send: not sent`, draft kept.) A send needs
+   the clock set (section 13).
+29. `mail sync <name>`, then `mail list <name> | head 2`
+   You should see: your message in INBOX (Gmail delivers to self within seconds) as the newest
+   line, from `<me>` with the subject of step 27.
+30. `mail reply <name> 1`
+   You should see: the editor on a draft answering it: `To: <me>`, `Subject: Re: review ...`, the
+   text quoted with `> ` under an `On <date>, <name> wrote:` line. Ctrl-Q without saving sends
+   nothing; the draft stays: `mail drafts <name>` lists `draft-2`, and `rm
+   /var/mail/_drafts/<name>/draft-2` removes it.
+31. Clean up: `mail delete <name> 1` (your own message, step 29), then `mail sync <name>`; then
+   `mail list <name> "<sent folder>"` (as `mail folders` names it; `"[Gmail]/Sent Mail"` on
+   Gmail, quoted for the space), `mail delete <name> <its number> "<sent folder>"`, `mail sync
+   <name>`.
+   You should see: each message gone from its list at once, and each sync's line counting the
+   change sent: on the server they go to Trash.
+32. `mail accounts`
+   You should see: the account's line ends with who keeps the copy of sent mail: the server for
+   a Gmail account, the board (append) for others. `mail sent <name> server|append` changes it,
+   on the console only. Don't.
 
 Not covered: answering `yes` to `tls roots add`, and approving a bundle with `tls roots
 approve`. Both change the saved configuration; follow [docs/tls.md](tls.md#trusted-root-certificates)
@@ -791,9 +877,7 @@ Parts of SOS can be left out of the image at build time: each is a CMake option
 `SOS_FEATURE_<NAME>`, `AUTO` (the default), `ON` or `OFF`
 ([docs/building.md](building.md#build-features)). This section builds images on this machine,
 then flashes two reduced ones to the board and puts main back. Flashing leaves the
-configuration alone, so Wi-Fi, keys and the password are the same afterwards. During an RTC
-drift measurement (ask the Reviewer), don't run `time sync`, `time set` or `time cal` in these
-steps: none asks you to, but step 19 brings Wi-Fi back.
+configuration alone, so Wi-Fi, keys and the password are the same afterwards.
 
 Run the **[host]** steps from the repository root, on current main, in the terminal where
 `SOS_FLASH_SERIAL` is set:
