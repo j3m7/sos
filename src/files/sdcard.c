@@ -1169,11 +1169,13 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
         // The layout's directories (docs/design/fs-layout.md §5): /sys and /var with the
         // stores' places, the staging directories and the inbox, so nothing waits for a
         // console mkdir.
-        FRESULT lr = stage_make_layout();
+        const char *where = NULL;
+        FRESULT lr = stage_make_layout(&where);
         if (lr == FR_OK)
             shell_printf(sh, "made /sys and /var (the layout SOS keeps its data in)\n");
         else
-            shell_printf(sh, "making /sys and /var failed: %s\n", FRESULT_str(lr));
+            shell_printf(sh, "making /sys and /var failed: %s: %s\n", where ? where : "?",
+                         lr == FR_EXIST ? "a file is in the way" : FRESULT_str(lr));
         cmd_info(sh);
     }
     if (!format_plain)
