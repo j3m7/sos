@@ -34,9 +34,12 @@ static bool read_file(void *ctx, char *buf, size_t cap) {
 }
 
 // tz = <name>: looked up in tz/zones.bundle, as `time zone <name>` does on the card; "utc": none.
+// Both fields are zeroed whole before they're written, as set_text() does: a second tz line after
+// a longer first one must leave no tail, or the record's read-back differs (#552).
 static const char *apply_zone(sos_config_t *cfg, const char *value, char *msg, size_t msglen) {
     if (!strcasecmp(value, "utc")) {
-        cfg->tz_name[0] = cfg->tz_rule[0] = '\0';
+        memset(cfg->tz_name, 0, sizeof(cfg->tz_name));
+        memset(cfg->tz_rule, 0, sizeof(cfg->tz_rule));
         return NULL;
     }
     if (strlen(value) > TZBUNDLE_NAME_MAX)
@@ -59,6 +62,8 @@ static const char *apply_zone(sos_config_t *cfg, const char *value, char *msg, s
             snprintf(msg + n, msglen - (size_t)n, "?");
         return msg;
     }
+    memset(cfg->tz_name, 0, sizeof(cfg->tz_name));
+    memset(cfg->tz_rule, 0, sizeof(cfg->tz_rule));
     snprintf(cfg->tz_name, sizeof(cfg->tz_name), "%s", found.name);
     snprintf(cfg->tz_rule, sizeof(cfg->tz_rule), "%s", found.rule);
     return NULL;
@@ -326,7 +331,9 @@ int main(int argc, char **argv) {
     }
     text[n] = '\0';
 
-    // Zeroed first: the struct's padding goes into the record, and the read-back compares it.
+    // Zeroed first: the record stores strings up to their terminator and the read-back starts
+    // from zeroed defaults, so the struct must have nothing after a terminator (or in padding)
+    // for mkconfig_image()'s byte-for-byte compare.
     static sos_config_t cfg;
     char err[160];
     if (mkconfig_parse(text, &cfg, err, sizeof(err))) {
