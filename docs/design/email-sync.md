@@ -258,7 +258,10 @@ Status: implemented (#439). After #438 a first sync spends ~90 ms of card time p
   for again). Stopping the sync here instead, as the first version did, cut the same batch at
   every sync: the server answers in UID order, so the newer messages after the liar never came.
   The per-sync byte cap (P7) counts every byte as it arrives, kept or not: past it, the batch
-  is cut as before.
+  is cut as before. Known residual, by design: a liar whose one body is larger than what's left
+  of the per-sync cap is cut before its answer ends, so its UID isn't known and it gets no
+  record; its batch-mates and the later folders wait until a sync starts with enough room.
+  Learning its UID earlier would mean trusting sequence numbers, which the engine refuses.
 - **A message missing from the answer** (expunged meanwhile, or a server that leaves it out) gets
   no record. The sync goes on with the next batch, and the next sync asks for it again. That's
   the same as today's `UID FETCH` that brings no body.

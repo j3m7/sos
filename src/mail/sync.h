@@ -93,7 +93,8 @@ typedef struct {
     uint32_t oversized, oversized_uid, oversized_size;
     uint64_t oversized_seen;
     bool oversized_header;          // the last one's header was over too: given up
-    uint64_t bytes;                 // message bytes written this sync
+    uint32_t oversized_kept;        // headers kept for messages skipped as oversized before
+    uint64_t bytes;                 // message bytes received this sync, kept or not (P7)
     bool reset;                     // UIDVALIDITY changed: the local copy was emptied
     bool unreliable;                // the folder changed while being listed: nothing removed
     uint32_t cleaned;               // files in cur/ no record named, deleted (reconcile pass)

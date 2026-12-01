@@ -322,8 +322,8 @@ TEST(sync_skips_an_oversized_message_and_goes_on) {
     W.out_len = 0;
     W.out[0] = '\0';
     CHECK(MAIL("mail", "sync", ACCOUNT));        // its header now
-    CHECK(stub_said("INBOX: 1 new (1 as header only"));
-    CHECK(stub_said("Sent: 1 new (1 as header only"));
+    CHECK(stub_said("INBOX: 1 new (1 as header only: larger than the server announced)"));
+    CHECK(stub_said("Sent: 1 new (1 as header only: larger than the server announced)"));
     W.imap.big = 0;
     stub_done();
 }

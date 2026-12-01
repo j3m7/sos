@@ -445,7 +445,7 @@ TEST(a_body_over_its_limit_mid_batch) {
     CHECK_EQ(files_in_sub("/tmp"), 0);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // 2's header, next time
     CHECK_EQ(mail_sync_stats(y)->downloaded, 1);
-    CHECK_EQ(mail_sync_stats(y)->header_only, 1);
+    CHECK_EQ(mail_sync_stats(y)->oversized_kept, 1);
     CHECK_EQ(files_in_sub("/cur"), 5);
 }
 
@@ -570,7 +570,7 @@ TEST(an_oversized_message_is_skipped_alone) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // its header, alone
     st = mail_sync_stats(y);
     CHECK_EQ(st->downloaded, 1);
-    CHECK_EQ(st->header_only, 1);
+    CHECK_EQ(st->oversized_kept, 1);
     CHECK_EQ(st->oversized, 0);
     CHECK_EQ(files_in_sub("/cur"), 20);
     CHECK(load() && mail_fstate_find(&loaded, 15) &&
@@ -580,6 +580,30 @@ TEST(an_oversized_message_is_skipped_alone) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // nothing more
     CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
     srv.big = 0;
+}
+
+// The other way a body is over its own limit (#484 review): smaller than the batch's largest
+// limit, so it is written as it comes, and only its own limit, checked when its UID is known, says
+// it lied. A 30 KB message (limit ~46 KB) in the batch with a small liar sending 20 KB.
+TEST(a_liar_under_the_batchs_largest_limit) {
+    fresh_card();
+    fake_imap_add_sized(&srv, 1, 0, 30000);
+    add(2, 0, "small");
+    add(3, 0, "small");
+    srv.msgs[1].lie = FAKE_LIE_BIG;
+    srv.big = 20000;                                    // over 2's limit (~16 KB), under 1's
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    srv.big = 0;
+    const mail_sync_stats_t *st = mail_sync_stats(y);
+    CHECK(!st->stopped && !st->cut);
+    CHECK_EQ(st->downloaded, 2);
+    CHECK_EQ(st->oversized, 1);
+    CHECK_EQ(st->oversized_uid, 2);
+    CHECK_EQ(st->oversized_seen, 20000);
+    CHECK(on_card(1, 0) && !on_card(2, 0) && on_card(3, 0));
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    CHECK(load() && mail_fstate_find(&loaded, 2) &&
+          mail_fstate_find(&loaded, 2)->state == MAIL_REC_OVERSIZED);
 }
 
 // Its header is too large as well (a lie for the header too): given up, never asked for again.
@@ -989,6 +1013,7 @@ int main(void) {
     RUN(a_lying_server);
     RUN(an_oversized_message_is_skipped_alone);
     RUN(an_oversized_header_is_given_up);
+    RUN(a_liar_under_the_batchs_largest_limit);
     RUN(the_sync_cap_holds_inside_a_message);
     RUN(two_folders_share_the_cap);
     RUN(timings_with_a_clock);

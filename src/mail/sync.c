@@ -1179,7 +1179,10 @@ static void finish_part(mail_sync_t *y) {
             return;
         }
         y->stats.downloaded++;
-        if (y->dl_header)
+        const mail_rec_t *kept = mail_fstate_find(&y->st, y->batch[to].uid);
+        if (y->dl_header && kept && (kept->state & MAIL_REC_OVERSIZED))
+            y->stats.oversized_kept++;      // a liar's header (#484), not one over the size cap
+        else if (y->dl_header)
             y->stats.header_only++;
         y->since_save++;
     } else if (had) {
@@ -1211,8 +1214,9 @@ static void finish_part(mail_sync_t *y) {
     mail_session_release(y->s);
 }
 
-// Nothing more of the batch can be kept (Ctrl-C, the per-sync cap, a card error): rather than read the rest of its answers (up to 7 whole bodies) only to drop them, the
-// session is ended at once, as a dropped connection would end it, and what was finished is saved.
+// Nothing more of the batch can be kept (Ctrl-C, the per-sync cap, a card error): rather than
+// read the rest of its answers (up to 7 whole bodies) only to drop them, the session is ended at
+// once, as a dropped connection would end it, and what was finished is saved.
 static void cut_batch(mail_sync_t *y) {
     if (y->f_open) {
         y->wlen = 0;
