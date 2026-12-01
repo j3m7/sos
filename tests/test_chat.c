@@ -135,6 +135,15 @@ static void type(int i, const char *s) {
     fk[i].in_len += n;
 }
 
+static void pass(void);
+
+// Passes until shell i is running a job (waiting for room), at most 20: the shell runs a few
+// typed lines a pass (#536), so a paste of walls takes several.
+static void pass_until_waiting(int i) {
+    for (int k = 0; k < 20 && !shell_job_running(&sh[i]); k++)
+        pass();
+}
+
 // A main-loop pass: every shell's input, then delivery to every shell. (On the device each
 // shell's delivery follows its own poll, so a shell polled earlier gets it on the next pass.)
 static void pass(void) {
@@ -399,8 +408,7 @@ TEST(slow_client_throttled_then_missed) {
     clear(1);
     for (int k = 0; k < CHAT_RING + 3; k++)
         type(1, "wall more\r");
-    pass();
-    pass();
+    pass_until_waiting(1);
     CHECK(shell_job_running(&sh[1]));           // alice waits for room
     CHECK_EQ(count(1, "sent to"), CHAT_RING);
     fake_now += CHAT_WAIT_US;
@@ -442,7 +450,7 @@ TEST(ctrl_c_while_waiting) {
     fk[2].space = 0;
     for (int k = 0; k < CHAT_RING + 1; k++)
         type(1, "wall w\r");
-    pass();
+    pass_until_waiting(1);
     CHECK(shell_job_running(&sh[1]));
     type(1, "\x03");
     pass();
@@ -455,8 +463,7 @@ TEST(ctrl_c_while_waiting) {
     fake_now += CHAT_WAIT_US;                   // let the old walls go
     for (int k = 0; k < CHAT_RING + 1; k++)
         type(3, "c\r");
-    pass();
-    pass();
+    pass_until_waiting(3);
     CHECK(shell_job_running(&sh[3]));
     type(3, "\x03");
     pass();
@@ -468,8 +475,7 @@ TEST(ctrl_c_while_waiting) {
     fake_now += CHAT_WAIT_US;
     for (int k = 0; k < CHAT_RING + 1; k++)
         type(1, "d\r");
-    pass();
-    pass();
+    pass_until_waiting(1);
     CHECK(shell_job_running(&sh[1]));
     shell_end(&sh[1]);
     chat_unregister(&sh[1]);
