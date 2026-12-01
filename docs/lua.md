@@ -314,7 +314,9 @@ field the board doesn't know (no reading yet, Wi-Fi not connected) is `nil`.
 
 | Field | |
 |---|---|
-| `firmware` | the firmware's commit, as `version` prints it |
+| `firmware` | the firmware's commit (`"c5cecd6d7a43"`, `-dirty` if built with uncommitted changes) |
+| `describe` | where that commit stands among the releases: `"v0.3.0"`, `"v0.3.0-14-gc5cecd6d7a43"`, or the commit before the first release |
+| `tag`, `since_tag` | the release tag (`"v0.3.0"`) and how many commits the firmware is past it; `nil` before the first release |
 | `serial` | the board's serial number |
 | `chip`, `chip_revision`, `rom_version` | the chip (`"RP2350 A2 (revision 2, ROM 2)"`), and its revision and ROM version as numbers |
 | `secure_boot` | `true` if only firmware signed with a boot key in OTP starts |

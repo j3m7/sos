@@ -1336,14 +1336,15 @@ DESCRIPTION
     sos.net.resolve and sos.ping; sos.http.get/post/head/request and
     sos.http.download (into a file) for HTTPS (the response includes how long
     the request took; redirects only with the redirects option); tables about
-    the board: sos.sensors, sos.mem, sos.version, sos.reset_reason,
-    sos.glitch, sos.wifi.status and sos.health (the self-checks' latest
-    results); sos.dmesg for the system log (with a cursor, for only the newer
-    lines); sos.hash, sos.hmac (SHA-1, SHA-2), sos.hashfile (a file's digest,
-    read on core 0, any size), sos.base64 and sos.json; and sos.reboot([why]),
-    refused until the board has been up 10 minutes. There is no io, os or
-    debug. Failures return nil and a message. Each script may allocate up to
-    128 KB. Full details: docs/lua.md in the repository.
+    the board: sos.sensors, sos.mem, sos.version (with the release tag and
+    commit), sos.reset_reason, sos.glitch, sos.wifi.status and sos.health
+    (the self-checks' latest results); sos.dmesg for the system log (with a
+    cursor, for only the newer lines); sos.hash, sos.hmac (SHA-1, SHA-2),
+    sos.hashfile (a file's digest, read on core 0, any size), sos.base64 and
+    sos.json; and sos.reboot([why]), refused until the board has been up 10
+    minutes. There is no io, os or debug. Failures return nil and a message.
+    Each script may allocate up to 128 KB. Full details: docs/lua.md in the
+    repository.
 
 SEE ALSO
     dmesg, logger, http, mem, health
@@ -2973,17 +2974,24 @@ SEE ALSO
     version, glitch, reboot, crash, health
 @@ version
 NAME
-    version - firmware commit, board serial, chip revision, how it is secured
+    version - firmware release, board serial, chip revision, how it is secured
 
 SYNOPSIS
     version
 
 DESCRIPTION
-    The first line names the commit the firmware was built from: 12 hex
-    digits, '-dirty' if the build had uncommitted changes, 'unknown' if it was
-    not built from a git checkout. It names the SOS commit only, not libraries
-    a build takes from outside the tree. The same line greets the console
-    above its first prompt and each SSH login.
+    The first line names the release and the commit the firmware was built
+    from:
+
+        SOS v0.3.0 (c5cecd6d7a43)        a release
+        SOS v0.3.0-14-gc5cecd6d7a43 (c5cecd6d7a43)
+                                         14 commits after release v0.3.0
+        SOS c5cecd6d7a43                 before the first release
+
+    The commit is 12 hex digits, '-dirty' if the build had uncommitted
+    changes, 'unknown' if it was not built from a git checkout. It names the
+    SOS commit only, not libraries a build takes from outside the tree. The
+    same line greets the console above its first prompt and each SSH login.
 
     Then:
 

@@ -120,7 +120,7 @@ pasted are left out.
 | `temp`<br>`temp cal [<degrees> \| off]` *(console only to change)* | any (marked forms: console only) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
 | `pin` *(console only)*<br>`pin <n>` *(console only)*<br>`pin <n> in [up \| down \| none]` *(console only)*<br>`pin <n> out 0 \| 1` *(console only)*<br>`pin <n> toggle` *(console only)*<br>`pin <n> watch` *(console only)* | console only | read and set the board's GPIO pins ([page](../man/pin.txt)) |
-| `version` | any | firmware commit, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
+| `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
 | `health`<br>`health run [<name>]` *(console only)*<br>`health full` *(console only)* | any (marked forms: console only) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |
 | `net`<br>`net dns [<address> [<address>] \| auto]          (setting: console only)`<br>`net ip [<address>/<prefix> <gateway> \| auto]    (setting: console only)` | any | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
