@@ -388,9 +388,12 @@ static bool walk(shell_t *sh, tarc_t *j) {
     l->read++;
     size_t name_len = strlen(fi.fname);
     size_t abs_sep = l->abs_len > 1 ? 1 : 0, rel_sep = l->rel_len ? 1 : 0;
-    // The stored name must fit what tar_parse.c reads back, with a directory's '/'.
+    // The stored name must fit what tar_parse.c reads back, with a directory's '/', and what
+    // tar xf can restore: "/" + the name under PATH_LEN, extracting into the root (#557, F067).
+    // Deeper -C directories leave less.
+    size_t rel_max = TAR_NAME_MAX - 2 < PATH_LEN - 2 ? TAR_NAME_MAX - 2 : PATH_LEN - 2;
     if (l->abs_len + abs_sep + name_len >= ABS_LEN ||
-        l->rel_len + rel_sep + name_len > TAR_NAME_MAX - 2) {
+        l->rel_len + rel_sep + name_len > rel_max) {
         char *rel = j->rel + l->rel_len;
         snprintf(rel, TAR_NAME_MAX - l->rel_len, "%s%s", rel_sep ? "/" : "", fi.fname);
         skip(sh, j, j->rel, "name too long, skipped");

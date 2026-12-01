@@ -29,7 +29,7 @@ checking that www.python.org verifies with GlobalSign
 Root: GlobalSign
   RSA 2048, CA, self-signed, valid until 2029-03-18
   SHA-256 CB:B5:22:D7:B7:F1:27:AD:6A:01:13:86:5B:DF:1C:D4:10:2E:7D:07:59:AF:63:5A:7C:F4:72:0D:C9:63:C5:3B
-  www.python.org verifies with it (checked by a second connection)
+  a second connection to www.python.org verified with it added to the trusted roots
   note: fetched over plain http; the signature checks above are what make that safe
 Compare the fingerprint with a source you trust, for example on your computer:
   tools/root-lookup.sh CBB522D7B7F127AD6A0113865BDF1CD4102E7D0759AF635A7CF4720DC963C53B
@@ -132,6 +132,11 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   always kept free for time sync (NTS).
 - Only `fetch` takes plain `http://` URLs; `http` and `sos.http` refuse them.
 - A request is refused while the heap is too low for a TLS handshake (about 64 KB free).
+- A response has 30 s to start and then 30 s of silence at most between pieces of its body;
+  a body that trickles in at under 4 KB a minute is given up as well, so a server (or whoever
+  sits on a plain-http path) can't hold a request with a byte every few seconds. Mail sessions
+  have the same kind of floor once logged in (IMAP: 1 KB in 2 minutes per answer; SMTP: a
+  reply gets no more time in all than silence would).
 
 See [man/http.txt](../man/http.txt) and [`src/net/`](../src/net/README.md).
 

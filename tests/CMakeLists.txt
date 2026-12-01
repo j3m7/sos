@@ -168,6 +168,11 @@ add_test(NAME imap COMMAND test_imap)
 add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c)
 target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_account COMMAND test_mail_account)
+# src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
+add_executable(test_progress test_progress.c)
+target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
+add_test(NAME progress COMMAND test_progress)
+
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)
@@ -393,6 +398,8 @@ if (BASH_EXE)
     add_test(NAME flash_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/flash-guard-test.sh)
     # tools/provision.sh: dev-1's slot and minimum-commit checks, dry runs only (#478).
     add_test(NAME provision_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/provision-guard-test.sh)
+    # tools/lint-keys.sh and the pre-commit hook: no private key committed (#502).
+    add_test(NAME lint_keys COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-keys-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
@@ -717,7 +724,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
-        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
         ${SOS_ROOT}/src/time/timeconv.c)
@@ -855,7 +862,9 @@ endif()
 set(FATFS_DIR ${SDCARD_ROOT}/src/ff15/source)
 if (EXISTS ${FATFS_DIR}/ff.c)
     add_library(fatfs_host STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
-    target_include_directories(fatfs_host PUBLIC ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+    # config/fatfs first, as in the firmware (FF_USE_CHMOD 1: f_utime(), FILINFO's layout).
+    target_include_directories(fatfs_host PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
     target_compile_options(fatfs_host PRIVATE -w)     # the library's code, not ours to warn about
     add_executable(test_fsck test_fsck.c ${SOS_ROOT}/src/files/fsck.c
         ${SOS_ROOT}/src/files/fsck_exfat.c)
@@ -901,6 +910,26 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
     target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close)
     add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
+
+    # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
+    # FAT32 and exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
+    add_executable(test_tar_fatfs test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
+        ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
+        ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
+        ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
+        ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    # fatfs_host's ff.h and ffconf.h ahead of tests/stubs, whose ff.h is the in-memory card's;
+    # the stubs give pico/stdlib.h.
+    target_include_directories(test_tar_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_tar_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_tar_fatfs PRIVATE
+        ARCHIVES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/archives")
+    target_link_libraries(test_tar_fatfs PRIVATE fatfs_host zlib_host)
+    add_test(NAME tar_fatfs COMMAND test_tar_fatfs)
 
     # src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
     # test_mail_folder_fatfs checks it against real FAT32 and exFAT images.

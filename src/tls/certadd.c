@@ -293,12 +293,22 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
     shell_eprintf(sh, "  %s", ci->key_type);
     if (ci->key_bits)
         shell_eprintf(sh, " %u", ci->key_bits);
-    shell_eprintf(sh, ", CA, self-signed, valid until ");
-    print_date(sh, ci->not_after);
+    shell_eprintf(sh, ", CA, self-signed");
+    // A date in a form certcheck_date() doesn't read is left out, warning and all: shown as
+    // 1970 it read as long expired (#534, audit F141).
+    if (ci->not_after) {
+        shell_eprintf(sh, ", valid until ");
+        print_date(sh, ci->not_after);
+    } else {
+        shell_eprintf(sh, ", expiry date in a form not shown");
+    }
     shell_eprintf(sh, "\n  SHA-256 ");
     print_hex(sh, ci->sha256, sizeof(ci->sha256), true);
-    shell_eprintf(sh, "\n  %s verifies with it (checked by a second connection)\n", j->host);
-    if (ci->not_after - now_s() < YEAR_S)
+    // What the second connection proves: with this root added to the trusted ones (built-in and
+    // approved), <host> verified, its chain linked to it above (#534, audit F127).
+    shell_eprintf(sh, "\n  a second connection to %s verified with it added to the trusted roots\n",
+                  j->host);
+    if (ci->not_after && ci->not_after - now_s() < YEAR_S)
         shell_eprintf(sh, "  warning: it expires within a year\n");
     if (j->plain)
         shell_eprintf(sh, "  note: fetched over plain http; the signature checks above are what "
@@ -611,9 +621,8 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
     // Cut to fit, on purpose; the length is looked at so GCC -O2 knows the cut is meant.
     if (snprintf(text, sizeof(text), "%s, added for %s on %s", cn_or(p->cn), p->host, date) < 0)
         text[0] = '\0';
-    size_t cap = old_len + certchain_pem_len(p->len) + CERTCHAIN_COMMENT_MAX + 8;
-    if (cap > CERTCHAIN_FILE_MAX)
-        cap = CERTCHAIN_FILE_MAX;
+    // A DER file is written again as PEM, about 1.37 times its size (#534, audit F136).
+    size_t cap = certchain_append_cap(old, old_len, p->len);
     out = heap_alloc(HEAP_NET, cap);
     if (!out) {
         shell_eprintf(sh, CMD ": out of memory\n");

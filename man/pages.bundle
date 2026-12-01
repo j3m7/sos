@@ -1476,7 +1476,8 @@ SENDING
     opens the editor.
 
     'mail drafts <name>' lists the drafts: size, first recipient, subject,
-    or why one can't be sent yet.
+    or why one can't be sent yet. An empty one is a reply a reset cut short;
+    the next 'mail reply' takes it again.
 
     'mail send <name> <draft>' builds the message (UTF-8 text, quoted-
     printable when it isn't plain ASCII), then shows everything that goes

@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <strings.h>
 
+#include <zlib.h>
+
 #include "ff.h"
 #include "f_util.h"
 #include "pico/stdlib.h"
@@ -1286,7 +1288,8 @@ TEST(cf_depth_and_name_limits) {
                             {"w/a/after", false, (const uint8_t *)"1", 1, C_T0},
                             {"w/after", false, (const uint8_t *)"0", 1, C_T0}};
     CHECK(tt_check("tar", a, len, w, sizeof(w) / sizeof(w[0])));
-    // A name longer than the reader takes: skipped. (Components of 250: the third makes 764.)
+    // A name longer than tar xf can restore (#557: "/" + the name under 256 bytes): skipped,
+    // with what's below it. (Components of 250: the second makes 503.)
     char name[CARD_PATH] = "/n";
     card_mk(name, true, "", 0);
     for (int d = 0; d < 3; d++) {
@@ -1298,8 +1301,136 @@ TEST(cf_depth_and_name_limits) {
     card_mk(name, false, "x", 1);
     run("tar cf b.tar n");
     CHECK_HAS("tar: n/aaaa");
-    CHECK_HAS("/ffffffffff: name too long, skipped\n");
-    CHECK_HAS("b.tar: 0 files, 4 directories, ");
+    CHECK_HAS("bbbb: name too long, skipped\n");
+    CHECK_HAS("b.tar: 0 files, 2 directories, ");
+    check_released();
+}
+
+// #557 (F067): what tar cf stores, tar xf restores. A 254-byte name (the most "/" + name fits in
+// 256) goes through cf and back through xf; one byte more is skipped at cf with the message.
+TEST(cf_names_xf_can_restore) {
+    setup();
+    char name[300] = "/r/";
+    card_mk("/r", true, "", 0);
+    memset(name + 3, 'k', 252);                         // "r/" + 252: 254 bytes stored
+    name[255] = '\0';
+    card_mk(name, false, "kept", 4);
+    char longer[300] = "/s/";
+    card_mk("/s", true, "", 0);
+    memset(longer + 3, 'l', 253);                       // 255 bytes stored: one too many
+    longer[256] = '\0';
+    card_mk(longer, false, "x", 1);
+    run("tar cf r.tar r s");
+    CHECK_HAS("name too long, skipped\n");
+    CHECK_HAS("r.tar: 1 files, 2 directories, ");
+    int i = card_find(name);
+    CHECK(i >= 0);
+    if (i >= 0)
+        card[i].path[0] = '\0';                        // gone: xf must bring it back
+    run("tar xf r.tar");
+    size_t n = 0;
+    const uint8_t *got = card_data(name, &n);
+    CHECK(got && n == 4 && !memcmp(got, "kept", 4));
+    check_released();
+}
+
+// #557 (F061): a .tar.gz whose data was corrupted in a way inflate can't see (here a stored
+// block: the bytes are as they are) and whose tar end marker is intact fails on the gzip trailer's
+// CRC. It used to end at the end marker, before the trailer, with a clean summary.
+static voidpf z_alloc(voidpf opaque, uInt items, uInt size) {
+    (void)opaque;
+    return calloc(items, size);
+}
+static void z_free(voidpf opaque, voidpf p) {
+    (void)opaque;
+    free(p);
+}
+
+static size_t gzip_stored(const uint8_t *in, size_t n, uint8_t *dst, size_t cap) {
+    z_stream z;
+    memset(&z, 0, sizeof(z));
+    z.zalloc = z_alloc;                                 // the build's zlib has no default one
+    z.zfree = z_free;
+    if (deflateInit2(&z, 0, Z_DEFLATED, 31, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        return 0;
+    z.next_in = (Bytef *)(uintptr_t)in;
+    z.avail_in = (uInt)n;
+    z.next_out = dst;
+    z.avail_out = (uInt)cap;
+    int r = deflate(&z, Z_FINISH);
+    size_t len = cap - z.avail_out;
+    deflateEnd(&z);
+    return r == Z_STREAM_END ? len : 0;
+}
+
+TEST(xf_checks_the_gzip_trailer_after_the_end_marker) {
+    setup();
+    card_mk("/d", true, "", 0);
+    card_mk("/d/f.txt", false, "PAYLOAD-PAYLOAD", 15);
+    run("tar cf p.tar d");
+    size_t n = 0;
+    const uint8_t *tar = card_data("/p.tar", &n);
+    CHECK(tar && n > 0);
+    static uint8_t gz[64 << 10];
+    size_t gn = tar ? gzip_stored(tar, n, gz, sizeof(gz)) : 0;
+    CHECK(gn > 0);
+    uint8_t *hit = gn ? memmem(gz, gn, "PAYLOAD-PAYLOAD", 15) : NULL;
+    CHECK(hit != NULL);
+    if (hit)
+        hit[3] ^= 0x20;                                 // "PAYload": inflate can't tell
+    card_add("/p.tgz", false, gz, gn);
+    card_mk("/out", true, "", 0);
+    run("tar xf p.tgz -C out");
+    CHECK_HAS("CRC error");
+    if (hit)
+        hit[3] ^= 0x20;                                 // the same archive, whole: extracts
+    int i = card_find("/p.tgz");
+    if (i >= 0)
+        card[i].path[0] = '\0';
+    card_add("/q.tgz", false, gz, gn);
+    card_mk("/out2", true, "", 0);
+    run("tar xf q.tgz -C out2");
+    CHECK(!strstr(out ? out : "", "CRC error"));
+    size_t fl = 0;
+    const uint8_t *f = card_data("/out2/d/f.txt", &fl);
+    CHECK(f && fl == 15 && !memcmp(f, "PAYLOAD-PAYLOAD", 15));
+    check_released();
+}
+
+// #557 (F070): a huge GNU base-256 mtime wrapped in the calendar conversion and could land in
+// FAT's range; it's out of range, so the file keeps its extraction date.
+TEST(xf_ignores_an_mtime_past_fats_range) {
+    setup();
+    card_mk("/m.txt", false, "m", 1);
+    run("tar cf m.tar m.txt");
+    size_t n = 0;
+    const uint8_t *tar = card_data("/m.tar", &n);
+    CHECK(tar && n >= 512);
+    static uint8_t a[64 << 10];
+    if (!tar || n > sizeof(a))
+        return;
+    memcpy(a, tar, n);
+    // mtime: 12 bytes, base-256 form. 2000-06-15 in the year 2^32 + 2000, which an int year
+    // wraps to 2000: inside FAT's range, so the old code dated the file 2000-06-15.
+    uint8_t *mt = a + 136;
+    memset(mt, 0, 12);
+    mt[0] = 0x80;
+    uint64_t t = 135536077762574400ull;
+    for (int k = 0; k < 8; k++)
+        mt[11 - k] = (uint8_t)(t >> (8 * k));
+    memset(a + 148, ' ', 8);                            // the header's checksum again
+    unsigned sum = 0;
+    for (int k = 0; k < 512; k++)
+        sum += a[k];
+    snprintf((char *)a + 148, 8, "%06o", sum);
+    a[155] = ' ';
+    int i = card_find("/m.txt");
+    if (i >= 0)
+        card[i].path[0] = '\0';
+    card_add("/m2.tar", false, a, n);
+    run("tar xf m2.tar");
+    i = card_find("/m.txt");
+    CHECK(i >= 0 && card[i].fdate == NOW_DATE);         // the extraction's date, not a wrapped one
     check_released();
 }
 
@@ -1594,6 +1725,9 @@ TEST_MAIN(
     RUN(cf_names_as_given);
     RUN(cf_skips);
     RUN(cf_depth_and_name_limits);
+    RUN(cf_names_xf_can_restore);
+    RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
+    RUN(xf_ignores_an_mtime_past_fats_range);
     RUN(cf_stops);
     card_clear();
     free(out);

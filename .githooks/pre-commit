@@ -2,17 +2,26 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Refuses a commit whose generated files are stale, or whose shell scripts shellcheck finds
-# fault with. Enabled once per clone with
+# Refuses a commit that stages a private key, whose generated files are stale, or whose shell
+# scripts shellcheck finds fault with. Enabled once per clone with
 #
 #   git config core.hooksPath .githooks
 #
-# (docs/development.md, "Git hooks"). It checks what is staged, not the working tree, and only
-# when the commit touches the files involved. `git commit --no-verify` skips it.
+# (docs/development.md, "Git hooks"). It checks what is staged, not the working tree: keys on
+# every commit, the rest only when the commit touches the files involved. `git commit
+# --no-verify` skips it, which is why `just lint` (and CI) checks for keys too.
 
 set -euo pipefail
 
 staged=$(git diff --cached --name-only --diff-filter=ACMRD)
+
+# Private keys (#502): nothing staged may hold one, except the published test keys that
+# tools/lint-keys.sh lists, and keys/ holds only those. Every commit, whatever it touches.
+if ! bash "$(git rev-parse --show-toplevel)/tools/lint-keys.sh" --cached; then
+    echo >&2
+    echo "pre-commit: a private key is staged (above)." >&2
+    exit 1
+fi
 
 # The manual pages: man/pages.bundle and docs/commands.md are built from man/*.txt by
 # tools/man-bundle.sh, and `man install` downloads the bundle from GitHub as committed.
