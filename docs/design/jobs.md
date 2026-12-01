@@ -5,7 +5,14 @@ the `SHELL_SCREEN` flag, §3.2 one background step per shell per pass, §3.3 the
 change, §3.5 what stays the terminal's, §3.6 heap tag and bigjob, §4.2 settled from the code);
 nothing built. The user's intent: `tail -f` and `watch`
 on the board, and proper job management (`&`, `jobs`, `fg`, `bg`, Ctrl-Z, `kill`) for the long
-commands. §8 lists the decisions the user takes before phase 1 starts.
+commands. The user decided §8 on 2026-12-01: background output is **held** until `fg` or the
+done notice (decision 1, against the recommendation: §3.3 is written for that); caps 4/6 with
+one background step per shell per pass; Ctrl-Z never stops a full-screen program; `dmesg -w`;
+file forms for all four filters; phase 0 first.
+
+**Implementation on hold (the user, 2026-12-01):** the design is final, but no phase starts and
+no phase issue is opened until the user has run through the board's current functionality
+(docs/feature-review.md) and says so.
 
 ## 1. The problem
 
@@ -39,9 +46,9 @@ channel, now", and any rule for a job that asks a question while it isn't the on
 
 ## 3. The design
 
-Decision proposed: **a small job table per shell; one job at most is in the foreground and owns
-input; background jobs run at the same per-pass budget and their output is printed above the
-line being edited when the shell is idle, held in a ring otherwise.** The job contract (step,
+Decision (the user, 2026-12-01): **a small job table per shell; one job at most is in the
+foreground and owns input and the terminal; background jobs run paced as §3.2 says and their
+terminal output is held in a ring until `fg` or the done notice.** The job contract (step,
 cancel) does not change, so the 34 job commands and the two raw-mode programs are not rewritten.
 
 ### 3.1 The job table
@@ -113,29 +120,30 @@ callers). The rules:
 
 1. **Foreground output** goes to the channel as today, through the job's pipeline.
 2. **Background output** goes through the job's pipeline to its sink. If the sink is a file
-   (`>`, `tee`) nothing changes. If the sink is the terminal:
-   - while the shell is *idle at the prompt or editing a line*, each whole line of output is
-     printed above the line being edited and the prompt and line are redrawn: the
-     `shell_hide_input()` / `shell_show_input()` pair the shell uses for asynchronous messages
-     (shell_core.c:501-528). Its test "a job runs: don't erase, just newline" on `sh->job`
-     becomes "a *foreground* job runs"; that is the concrete change. A partial last line waits
-     in the ring for its newline;
-   - while a *foreground job runs or a raw-mode program owns the screen*, the output is held in
-     the job's ring (`SHELL_JOB_RING`, 4 KB from `HEAP_EDIT` as the pipe rings are, allocated at the first byte,
-     freed when shown or the job ends); the ring keeps the newest bytes and sets `ring_cut`;
-   - when the foreground job ends or the shell returns to the prompt, held rings are printed,
-     oldest job first, each preceded by `[n] output:` and, if cut, `[n] ... (N bytes lost)`.
-3. **`shell_write_space()` for a background job** returns the ring's room when the output is
-   being held, and the channel's room when it is being printed live. Producers already pace
-   themselves by it, so a background `cat big.log` fills its ring and waits rather than flooding.
-4. **Done notices.** When a background job ends, `[n] done: <line>` or `[n] failed: <line>` is
-   printed by rule 2 (above the line, or when the shell is next at the prompt). The entry stays
-   `JOB_DONE` until its notice and ring are shown, then the slot is free.
+   (`>`, `tee`) nothing changes. If the sink is the terminal, the output is **held** in the
+   job's ring (`SHELL_JOB_RING`, 4 KB from `HEAP_EDIT` as the pipe rings are, allocated at the
+   first byte, freed when shown or the job ends). The ring keeps the newest bytes and sets
+   `ring_cut` when older output was lost. Nothing a background job prints reaches the screen
+   while it is in the background: the terminal is the foreground's (Unix with `stty tostop`).
+3. **`shell_write_space()` for a background job** returns the ring's room. Producers already
+   pace themselves by it, so a background `cat big.log` fills its ring and waits rather than
+   losing output; a command that keeps printing (`ping`, `dmesg -w`) keeps only its newest 4 KB.
+4. **Showing a ring.** `fg %n` prints the job's ring first, then the job runs live. When a
+   background job ends, the done notice `[n] done: <line>` or `[n] failed: <line>` is printed
+   when the shell is next at the prompt (or at once if it is idle there), followed by the ring's
+   contents and, if cut, `[n] ... (N bytes lost)`; the `shell_hide_input()` /
+   `shell_show_input()` pair the shell uses for asynchronous messages (shell_core.c:501-528)
+   does the printing, and its test "a job runs: don't erase, just newline" on `sh->job` becomes
+   "a *foreground* job runs". The entry stays `JOB_DONE` until its notice and ring are shown,
+   then the slot is free. `jobs -o %n` shows a running job's ring without bringing it forward
+   (and empties it).
 
-Alternative considered: hold all background output until `fg` or the done notice (Unix with
-`stty tostop`). Simpler, and the ring never prints into an edited line; but it defeats
-`tail -f &` and a background `ping`, which are exactly what the user wants to see while typing.
-Rule 2 is recommended; §8 (1) asks.
+Alternative considered and declined (the user, 2026-12-01): printing background output live
+above the line being edited when the shell is idle, holding it only while a foreground job or a
+full-screen program owns the screen. It would have made `dmesg -w &` a live log while typing, at
+the cost of output interleaving with the edited line over slow SSH clients. Held output keeps
+the terminal the foreground's alone; a live follow is a foreground job (`dmesg -w`, Ctrl-C to
+leave), and over SSH a second session is the way to watch and type at once.
 
 ### 3.4 Input, control and questions
 
@@ -211,8 +219,9 @@ It prints the last 10 lines of the history (filtered by facility), then becomes 
 step drains new entries from `log_history_entry()` from its cursor, formats them as `dmesg`
 does, and writes them sized by `shell_write_space()`. If `lost` is set it prints
 `... (N messages lost)` and continues from the oldest kept. Ctrl-C ends it. It is an ordinary
-job: with `&` it is the live log above the prompt (§3.3 rule 2), and it needs nothing from §3
-to exist, so it is phase 0.
+foreground job and needs nothing from §3 to exist, so it is phase 0. In the background (§3.3)
+it only fills its ring with the newest 4 KB of log, which `fg` or `jobs -o` shows: a way to
+collect while doing something else, not a live view.
 
 ### 4.2 `tail [-f] [<n>] <file>` and the file forms of the filters
 
@@ -294,31 +303,33 @@ as an inner job, captures its output, and paints the screen.
    background jobs, `attach`, rings replayed in order.
 
 Each phase is a PR with the design's section as its reference; the Reviewer reviews; a board
-pass in a dev-1 slot; merge by the owner (the standing default).
+pass in a dev-1 slot; merge by the owner (the standing default). None of it starts before the
+user lifts the hold in the status line.
 
 ## 8. Decisions for the user
 
 1. **Background output** (§3.3): printed live above the line when the shell is idle, held in a
-   ring otherwise (recommended); or held until `fg`/done always.
-2. **Follow flag for the log** (§4.1): `dmesg -w` (recommended, since `-f` is the facility
+   ring otherwise (recommended by the note and the Reviewer); or held until `fg`/done always.
+   **The user chose held (2026-12-01).**
+2. **Follow flag for the log** (§4.1, decided as recommended): `dmesg -w` (recommended, since `-f` is the facility
    filter); or rename the facility flag.
-3. **File forms** (§4.2): all four filters get `<file>` forms (recommended: one mechanism); or
+3. **File forms** (§4.2, decided as recommended): all four filters get `<file>` forms (recommended: one mechanism); or
    `tail` alone.
-4. **Caps and pacing** (§3.2): 4 jobs per shell and 6 background jobs board-wide as the
+4. **Caps and pacing** (§3.2, decided as recommended): 4 jobs per shell and 6 background jobs board-wide as the
    admission bound, with one background step per shell per pass so a pass costs at most two
    steps per shell (recommended); or smaller caps.
-5. **Ctrl-Z on raw-mode programs** (§3.4): stays a key for the program, never stops it
+5. **Ctrl-Z on raw-mode programs** (§3.4, decided as recommended): stays a key for the program, never stops it
    (recommended); or stop the editor/pager too (then the screen must be redrawn on `fg`, as
    detach's phase 3 does, which is real work).
-6. **Order**: phase 0 first for immediate value (recommended), or §3 first.
+6. **Order** (decided as recommended): phase 0 first for immediate value (recommended), or §3 first.
 
 ## 9. Risks
 
 - **Pass time.** Six background jobs plus the foreground ones add steps to every pass. The caps
   bound it; phase 1's board run measures it with `health` and SSH typing latency.
-- **Redraw correctness.** Printing above an edited line over SSH with a slow client, in three
-  sessions at once, is where visual glitches would appear. The mechanism exists for
-  asynchronous messages; phase 1 exercises it harder.
+- **Redraw correctness.** Done notices and rings are printed only at the prompt, through the
+  mechanism asynchronous messages already use, so the held-output decision keeps this risk
+  where it is today.
 - **Hidden terminal assumptions.** 22 `shell_write_space()` callers and 41 `shell_ask()` callers
   behave correctly under the rules by construction (room from the ring; a question stops the
   job), but a command that prints a prompt-like partial line and waits for a key without raw
