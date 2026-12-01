@@ -290,6 +290,10 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 22 | | `tz_name` | string, ..39 |
 | 23 | | `tz_rule` | string, ..63 |
 | 24 | | `sd_card_detect` | u8, 0..30: the card-detect GPIO plus one, 0 = not wired (#191; added without a schema bump: older readers carry it) |
+| 25 | | `dns_servers` | bytes, 8: two IPv4 resolvers, four bytes each in order, zero = unset (#610; added without a schema bump: older readers carry it) |
+| 26 | | `ip_addr` | bytes, 4: the static IPv4 address, zero = DHCP (#610; added without a schema bump: older readers carry it) |
+| 27 | | `ip_prefix` | u8, 0 or 8..30: its prefix length, 0 = DHCP (#610; added without a schema bump: older readers carry it) |
+| 28 | | `ip_gateway` | bytes, 4: the static gateway (#610; added without a schema bump: older readers carry it) |
 
 Strings are stored without a terminator and must not contain NUL. Reading:
 
