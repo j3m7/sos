@@ -14,7 +14,9 @@
 # release preset signed with the public development key keys/dev-INSECURE-1.pem, for development
 # boards that trust it; never for a board that should only run the user's images.
 #
-# Writes OUTDIR/sos-TAG-PRESET.{uf2,bin,elf} (release-dev: sos-TAG-release-dev-INSECURE.*).
+# Writes OUTDIR/sos-TAG-PRESET.{uf2,bin,elf,unsealed.elf} (release-dev:
+# sos-TAG-release-dev-INSECURE.*). The .unsealed.elf is the ELF as linked, before any seal: what
+# tools/release/seal.sh seals with a board owner's key.
 # Refuses, exit 1, when the build fails or warns, when the image's SOS-COMMIT isn't this
 # checkout's HEAD or is -dirty, or with --describe, when its SOS-VERSION isn't WANT (the tag, for
 # a real release: the image must say what it is).
@@ -85,7 +87,7 @@ if [[ -n $want && $describe != "SOS-VERSION=$want" ]]; then
 fi
 echo "build: $preset: $commit $describe"
 
-for ext in uf2 bin elf; do
+for ext in uf2 bin elf unsealed.elf; do
     cp "$dir/sos.$ext" "$out/sos-$tag-$name.$ext"
 done
 ls -l "$out"/sos-"$tag"-"$name".*

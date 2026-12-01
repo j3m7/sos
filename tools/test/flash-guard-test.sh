@@ -275,6 +275,66 @@ printf '# nothing\n' > "$tmp/min-empty"
 run 1 "can't read the minimum image commit" "dev-1: an empty min-image" "${d1[@]}" \
     SOS_FLASH_MIN_IMAGE="$tmp/min-empty" -- "$tmp/dev1.bin"
 
+# Release images (issue #658): SOS-VERSION is a release tag exactly. The tag must be here, name
+# the image's commit and be on origin/main (a patch release: or on origin/release/vX.Y). Off the
+# main line: off, from new, which contains the floor. Tags are unsigned here (tag.gpgsign=false).
+git -C "$repo" checkout -q -b off "$new_c"
+off_c=$(commit off)
+tag() {         # tag <name> <commit>
+    git -C "$repo" -c user.name=t -c user.email=t@t -c tag.gpgsign=false \
+        tag -a -m "SOS $1" "$1" "$2" || { echo "FAIL: can't make test tag $1" >&2; exit 1; }
+}
+git -C "$repo" update-ref refs/remotes/origin/main "$new_c"
+tag v0.1.0 "$new_c"
+tag v0.3.0 "$off_c"
+tag v0.3.1 "$off_c"
+# described <text>: the SOS-VERSION record as the build puts it in an image.
+described() { printf 'SOS-VERSION=%s\0' "$1"; }
+relimg() {      # relimg <commit> <describe> <file>
+    devimg "$devkey1" "${1:0:12}" "$3"
+    described "$2" >> "$3"
+}
+relimg "$new_c" v0.1.0 "$tmp/rel.bin"
+relimg "$new_c" v0.9.0 "$tmp/rel-notag.bin"
+relimg "$floor_c" v0.1.0 "$tmp/rel-mislabeled.bin"
+relimg "$off_c" v0.3.0 "$tmp/rel-offmain.bin"
+relimg "$off_c" v0.3.1 "$tmp/rel-patch.bin"
+relimg "$new_c" "v0.1.0-1-g${new_c:0:12}" "$tmp/rel-between.bin"
+relimg "$new_c" "v0.1.0-dirty" "$tmp/rel-dirty.bin"
+{ cat "$tmp/rel.bin"; described v0.1.1; } > "$tmp/rel-two.bin"
+run 0 "image: $tmp/rel.bin, release v0.1.0 (sha256" "a release image: its tag on the image line" \
+    "${d1[@]}" -- "$tmp/rel.bin"
+run 0 "would flash $tmp/rel.bin, release v0.1.0" "a release image: its tag on the last line" \
+    "${d1[@]}" -- "$tmp/rel.bin"
+run 0 "is release v0.1.0, on main" "dev-1: a release image" "${d1[@]}" -- "$tmp/rel.bin"
+run 3 "git fetch --tags" "dev-1: a release tag not here" "${d1[@]}" -- "$tmp/rel-notag.bin"
+run 3 "isn't what it says it is" "dev-1: a tag that names another commit" "${d1[@]}" \
+    -- "$tmp/rel-mislabeled.bin"
+run 3 "is not on main" "dev-1: a release tag off main" "${d1[@]}" -- "$tmp/rel-offmain.bin"
+run 3 "is not on main" "dev-1: a patch tag with no release branch" "${d1[@]}" \
+    -- "$tmp/rel-patch.bin"
+git -C "$repo" update-ref refs/remotes/origin/release/v0.3 "$off_c"
+run 0 "is release v0.3.1, on release/v0.3" "dev-1: a patch release on its branch" "${d1[@]}" \
+    -- "$tmp/rel-patch.bin"
+run 3 "is not on main" "dev-1: a .0 release on a release branch" "${d1[@]}" \
+    -- "$tmp/rel-offmain.bin"
+run 0 "image built from ${new_c:0:12}" "dev-1: between tags, checked by commit" "${d1[@]}" \
+    -- "$tmp/rel-between.bin"
+run 0 "image: $tmp/rel-dirty.bin (sha256" "a -dirty build of a tag isn't a release" "${d1[@]}" \
+    -- "$tmp/rel-dirty.bin"
+run 3 "names 2 versions" "dev-1: two versions named" "${d1[@]}" -- "$tmp/rel-two.bin"
+run 0 "would flash $tmp/rel-notag.bin, release v0.9.0" "another board: no tag check" \
+    SOS_FLASH_KEYS="$tmp/keys" SOS_FLASH_SERIAL=$board -- "$tmp/rel-notag.bin"
+# min-image may name a tag.
+printf '# a release\nv0.1.0\n' > "$tmp/min-tag"
+run 0 "contains ${new_c:0:12}" "dev-1: a tag as the floor" "${d1[@]}" \
+    SOS_FLASH_MIN_IMAGE="$tmp/min-tag" -- "$tmp/rel.bin"
+run 3 "which doesn't contain" "dev-1: older than a tag floor" "${d1[@]}" \
+    SOS_FLASH_MIN_IMAGE="$tmp/min-tag" -- "$tmp/floor.bin"
+printf 'v9.9.9\n' > "$tmp/min-notag"
+run 1 "can't read the minimum image commit" "dev-1: a floor tag not here" "${d1[@]}" \
+    SOS_FLASH_MIN_IMAGE="$tmp/min-notag" -- "$tmp/dev1.bin"
+
 # dev-1: the caller must hold its slot (tools/board/lock.sh), unless SOS_FLASH_NO_LOCK.
 run 0 "slot held by tester" "dev-1: the slot is the caller's" "${d1[@]}" -- "$tmp/dev1.bin"
 run 3 "held by \"tester\"" "dev-1: someone else's slot" "${d1[@]}" SOS_BOARD_WHO=other \

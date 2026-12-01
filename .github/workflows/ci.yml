@@ -5,7 +5,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # release/*: a branch for patching an older release (docs/releasing.md); a patch release's
+    # commit needs these checks green there for the release gate (issue #658).
+    branches: [main, "release/**"]
   pull_request:
   workflow_dispatch:
   # Nightly, on main: the full clang-tidy and everything else, and a moving archlinux image's

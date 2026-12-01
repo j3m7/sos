@@ -103,6 +103,9 @@ the log's boot line say the same. In Lua, `sos.version()` has `firmware` (the co
 `describe`, and `tag` and `since_tag` once there is a tag. A build needs the tags fetched to
 see them: a shallow clone without tags gets the bare commit.
 
+How a release is made, and how to seal one for a board with secure boot:
+[releasing.md](releasing.md).
+
 Which number a release bumps:
 
 | Bump | When |

@@ -49,7 +49,9 @@
 # SOS_FLASH_SERIAL=F94525FD61D9A1CC, or when no serial is named and dev-1 is attached (its serial
 # in /sys/bus/usb/devices/*/serial): picotool would then take whichever board is there.
 #   - The image must be built from a commit at or after the one in tools/board/min-image
-#     (older images can't read the board's saved configuration). The commit follows
+#     (older images can't read the board's saved configuration; min-image may name a tag).
+#     A release image (its SOS-VERSION a release tag exactly, issue #658) must be what it
+#     says: the tag here (git fetch --tags), naming the image's commit, on origin/main. The commit follows
 #     "SOS-COMMIT=" in the image (cmake/version.cmake; in an older image, a bare 12-digit hash
 #     that is a commit here); an image whose commit can't be found here is refused.
 #   - Not a burn image (SOS_BURN_IMAGE) nor a console-only-forced one (SOS_FORCE_CONSOLE_ONLY),
@@ -88,7 +90,12 @@ src=$image
 image=$work/image.bin
 cp -- "$src" "$image"
 img_hash=$(sha256sum < "$image")
-echo "image: $src (sha256 ${img_hash%% *})"
+# A release image says so: its SOS-VERSION record (cmake/version.cmake) is the tag exactly.
+# (Between tags, "v0.1.0-3-g<commit>", or -dirty, it isn't one.)
+release=$(grep -aoE 'SOS-VERSION=[[:alnum:].+-]+' "$image" | head -1 || true)
+release=${release#SOS-VERSION=}
+[[ $release =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || release=''
+echo "image: $src${release:+, release $release} (sha256 ${img_hash%% *})"
 
 keys=${SOS_FLASH_KEYS:-${XDG_CONFIG_HOME:-$HOME/.config}/sos/flash-keys}
 
@@ -261,7 +268,7 @@ if dev1_is_target "${SOS_FLASH_SERIAL:-}"; then
 fi
 
 if [[ -n $dry ]]; then
-    echo "would flash $src (sha256 ${img_hash%% *})"
+    echo "would flash $src${release:+, release $release} (sha256 ${img_hash%% *})"
     exit 0
 fi
 command -v picotool >/dev/null || { echo "picotool not found" >&2; exit 1; }

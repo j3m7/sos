@@ -76,7 +76,7 @@ jobs:
           TAG: ${{ steps.what.outputs.tag }}
           DRY: ${{ steps.what.outputs.dry }}
         run: |
-          git fetch -q origin main
+          git fetch -q origin main '+refs/heads/release/*:refs/remotes/origin/release/*'
           if [[ $DRY == true ]]; then
             # The newest main commit in what is checked out: on main, with CI finished.
             base=$(git merge-base HEAD origin/main)

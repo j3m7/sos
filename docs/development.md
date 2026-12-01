@@ -829,6 +829,9 @@ cancelled, so every commit there is tested to the end. A pull request runs the w
 made before the workflow existed gets CI too. A push to such a branch without a pull request
 doesn't.
 
+Pushes to `release/**` branches run the same jobs: a branch for patching an older release
+(docs/releasing.md, "Patch an older release") needs its commits checked for the release gate.
+
 `main` is protected: a pull request merges (`gh pr merge N --merge`) only when all 8 checks
 above are green, documentation-only ones included. Wait for them; don't try to get around it.
 GitHub deletes a pull request's branch on merge, so after a merge delete only your local branch
