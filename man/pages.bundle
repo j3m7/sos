@@ -2717,8 +2717,9 @@ DESCRIPTION
       4. It shows the root: name, key, expiry and SHA-256 fingerprint. Compare
          the fingerprint with a source of your own before you type 'yes': the
          board proves that this is the root <host> uses, not that you should
-         trust it. On a computer, tools/root-lookup.sh <first 8 hex digits>
-         looks it up in that computer's trusted roots.
+         trust it. On a computer, tools/root-lookup.sh <fingerprint> (the
+         whole one shown, or at least its first 16 hex digits) looks it up in
+         that computer's trusted roots.
       5. After 'yes' it adds the root to /var/conf/tls/roots.pem (the file
          and its directories are made if missing) and approves the new file,
          as 'tls roots approve' would.
@@ -2748,7 +2749,10 @@ DESCRIPTION
       3. On the console: 'tls roots approve'. It lists each certificate
          (common name, key type, whether it is a CA, expiry, SHA-256
          fingerprint), checks TLS can use it, and after 'yes' trusts exactly
-         that file; its SHA-256 is saved with the configuration.
+         that file; its SHA-256 is saved with the configuration. Only CA
+         certificates can be roots: a file holding a server's or device's own
+         certificate is refused, since as a root it would vouch for any host
+         name. Add the CA that issued it instead.
 
     Only the console can change anything under /var/conf, under any
     spelling. A changed file isn't used until approved again: TLS then logs

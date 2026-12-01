@@ -9,15 +9,16 @@
 #
 #   tools/root-lookup.sh [-d <dir>] <fingerprint>
 #
-# <fingerprint>: at least 8 hex digits from its start, colons and case as you like (the board
-# prints the first 8 next to the prompt). <dir>: the certificates to search (default
+# <fingerprint>: at least 16 hex digits from its start, colons and case as you like (the board
+# prints the whole fingerprint next to the prompt: paste that). Fewer than 16 are refused: an
+# 8-digit prefix is about 2^32 tries to forge, minutes on a PC (#489). <dir>: the certificates to search (default
 # /etc/ssl/certs; every file that holds one certificate). Prints each match, or "not in your
 # trust store". Exit status 0 if found, 1 if not, 2 on bad usage.
 
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 [-d <dir>] <fingerprint (at least 8 hex digits)>" >&2
+    echo "usage: $0 [-d <dir>] <fingerprint (at least 16 hex digits)>" >&2
     exit 2
 }
 
@@ -31,7 +32,7 @@ done
 shift $((OPTIND - 1))
 [[ $# -eq 1 ]] || usage
 want=$(printf '%s' "$1" | tr -d ':' | tr '[:lower:]' '[:upper:]')
-[[ $want =~ ^[0-9A-F]{8,64}$ ]] || usage
+[[ $want =~ ^[0-9A-F]{16,64}$ ]] || usage
 [[ -d $dir ]] || { echo "$0: $dir: no such directory" >&2; exit 2; }
 command -v openssl >/dev/null || { echo "$0: needs openssl" >&2; exit 2; }
 
