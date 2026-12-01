@@ -807,8 +807,10 @@ static void autorun_check(void);
 
 void lua_host_poll(bool main_loop) {
     autorun_check();
-    if (lua_req.pending && !lua_req.done)
+    if (lua_req.pending && !lua_req.done) {
+        __dmb();                        // the payload after `pending`, as core 1 wrote them (#518)
         serve(main_loop);
+    }
     // At the prompt, the owner's shell is always either answering our question or running one of
     // our jobs. If it's doing neither, its session ended (shell_end() or shell_init() dropped the
     // question): close the prompt.
@@ -864,7 +866,10 @@ static void drain(shell_t *sh) {
 // sos.stdin's request, from the script's own step: the shell then knows the script is the command
 // reading the pipe (shell_read_in()). Nothing there yet: the request waits for the next pass.
 static void serve_stdin(shell_t *sh) {
-    if (!lua_req.pending || lua_req.done || lua_req.type != LR_STDIN || !stdin_piped)
+    if (!lua_req.pending || lua_req.done)
+        return;
+    __dmb();                            // the payload after `pending` (#518)
+    if (lua_req.type != LR_STDIN || !stdin_piped)
         return;
     uint32_t want = lua_req.offset;
     if (want == 0 || want > LUA_REQ_DATA)
