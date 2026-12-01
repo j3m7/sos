@@ -18,7 +18,8 @@ step exists is in [`docs/security/design.md`](../../security/design.md) and [REC
 
 ## Before you start
 
-- [ ] `~/.config/sos/flash-keys` lists `e2f7cff0...0d51` and `b97c0fd7...c910`.
+- [ ] `~/.config/sos/boards.conf` has dev-1's section with `key = e2f7cff0...0d51` and
+      `key = b97c0fd7...c910` (docs/development.md, "This project's shared board: dev-1").
 - [ ] Nobody else is using the board, and its USB cable and power won't be touched for an hour.
 - [ ] You can reach the BOOTSEL button.
 

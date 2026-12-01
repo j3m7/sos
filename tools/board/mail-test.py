@@ -42,7 +42,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import boardio  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico_F94525FD61D9A1CC-if00"
 ACCOUNT = "t1"                                  # the account name used on the board
 ACCTS = "/var/conf/mail"                        # core/cardpaths.h CARD_MAIL_ACCOUNTS
 DRAFTS = "/var/mail/_drafts/" + ACCOUNT         # CARD_MAIL_DRAFTS (email-send.md §2)
@@ -894,11 +893,14 @@ def cleanup(ch, run, port, console_pw):
 
 def main():
     ap = argparse.ArgumentParser(description="Scripted mail run on a test board.")
-    ap.add_argument("--who", required=True, help="your name in the board slot (lock.sh)")
-    ap.add_argument("--board", default="dev-1", help="the slot's board name (default dev-1)")
+    ap.add_argument("--who", help="your name in the board slot (lock.sh); needed for a shared "
+                    "board")
+    ap.add_argument("--board", help="the board's name in boards.conf (default: its one shared "
+                    "board)")
     ap.add_argument("--host", default="sos", help="the board's SSH address (default sos)")
     ap.add_argument("--user", default=None, help="SSH user (default: ssh's own choice)")
-    ap.add_argument("--port", default=DEFAULT_PORT, help="the console's serial port")
+    ap.add_argument("--port", help="the console's serial port (default: the board's, by its "
+                    "serial in boards.conf)")
     ap.add_argument("--folders", action="store_true", help="also mail folders")
     ap.add_argument("--sync", action="store_true", help="also mail sync, list and read")
     ap.add_argument("--changes", action="store_true",
@@ -950,10 +952,24 @@ def main():
         print(f"mail-test: {env} lacks {', '.join(missing)}", file=sys.stderr)
         return 2
 
-    why = boardio.slot_holder_check(a.who, a.board)
+    board, why = boardio.pick_board(a.board)
     if why:
         print(f"mail-test: {why}", file=sys.stderr)
         return 2
+    board = board or {"name": "the board", "shared": False}
+    a.port = a.port or boardio.console_port(board)
+    if not a.port:
+        print("mail-test: which console? --port PATH, or list the board in boards.conf",
+              file=sys.stderr)
+        return 2
+    if board["shared"]:
+        if not a.who:
+            print(f"mail-test: --who is required: {board['name']} is shared", file=sys.stderr)
+            return 2
+        why = boardio.slot_holder_check(a.who, board["name"])
+        if why:
+            print(f"mail-test: {why}", file=sys.stderr)
+            return 2
     console_pw = os.environ.get("SOS_CONSOLE_PASSWORD")
     if not console_pw:
         print("mail-test: set SOS_CONSOLE_PASSWORD", file=sys.stderr)

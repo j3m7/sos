@@ -100,9 +100,10 @@ fi
 # 3. What it still needs.
 echo
 if $firmware || $board; then
-    echo "needs: a dev-1 run before merging ($($firmware && echo firmware)$($firmware && $board && echo ", ")$($board && echo "flash or board tooling") changed):"
+    shared=$(tools/board/boards.sh default 2>/dev/null) || shared="the shared board"
+    echo "needs: a run on $shared before merging ($($firmware && echo firmware)$($firmware && $board && echo ", ")$($board && echo "flash or board tooling") changed):"
     echo "  tools/board/lock.sh take --who <name> --expect <time> --pr <n> --wait"
-    echo "  SOS_BOARD_WHO=<name> SOS_FLASH_SERIAL=F94525FD61D9A1CC tools/flash.sh build/sos.bin"
+    echo "  SOS_BOARD_WHO=<name> tools/flash.sh build/sos.bin   (SOS_FLASH_SERIAL=<serial> if several boards are attached)"
     echo "  SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who <name>   (and your feature's checks)"
     echo "  flash current main back, then tools/board/lock.sh release --who <name>"
 else

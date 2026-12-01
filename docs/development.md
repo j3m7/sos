@@ -197,111 +197,117 @@ running flash with the same hash while the board is up.
 
 ## Flashing, and the flash guard
 
-`ninja flash` (`cmake --build --preset debug --target flash`) loads `build/sos.bin` over USB
-with `tools/flash.sh`. Set `SOS_FLASH_SERIAL` to a board's serial number (`version` on its
-console, or `picotool info`) to say which board; with a key list (below) it is required.
-`tools/provision.sh` (`ninja provision`) writes to the same board when it is set, and with a
-key list it refuses to run without it.
+`just flash` builds, shows what the guard says about the image, asks, then flashes it over USB
+with `tools/flash.sh` (`ninja flash` runs the same script without asking). On a fresh clone
+there is nothing to set up: with no `boards.conf` (below), the image is flashed to the board
+that is attached, and the output says that its signature was not checked.
+
+`SOS_FLASH_SERIAL=<serial>` names the board (`version` on its console, or `picotool info`
+shows the serial). With a `boards.conf`, a board it lists that is attached is found without
+it; with two of them attached, or none, name one. `tools/provision.sh` (`just provision`)
+writes to the same board.
 
 A board with secure boot starts only firmware signed with a key whose hash is in its
 one-time-programmable memory. Flash it anything else and it doesn't start: it waits in the USB
 bootloader until a good image is loaded. That is easy to do by accident from a checkout whose
-build isn't set up to sign, or by flashing the wrong one of two boards, so `tools/flash.sh` can
-refuse first.
+build isn't set up to sign, or by flashing the wrong one of two boards, so `tools/flash.sh`
+refuses first when `boards.conf` lists the keys a board accepts:
 
-- **The list.** A file saying which key hashes each board accepts. A hash is the SHA-256 of a
-  public key, 64 hex digits: what `bootkey` prints on a board and what a board's OTP holds.
-  The rest of a line after `#` is a comment. It holds no private key.
-
-  With one kind of board, the hashes alone: every board this machine flashes accepts them.
-
-  ```
-  # ~/.config/sos/flash-keys
-  <64 hex digits>         # the key in use
-  <64 hex digits>         # the spare
-  ```
-
-  With boards that accept different keys, a section for each board instead:
-
-  ```
-  [0123456789ABCDEF]      # a board, by its serial
-  <64 hex digits>         #   the keys that board accepts, and only those
-
-  [FEDCBA9876543210]
-  open                    #   an open board: it takes anything, nothing is checked
-  ```
-
-  It is `$SOS_FLASH_KEYS` if set, else `${XDG_CONFIG_HOME:-~/.config}/sos/flash-keys`: one per
-  machine, outside every checkout, so that a fresh checkout or worktree with no `local.cmake`
-  is guarded too.
-- **With a list, the board must be named** with `SOS_FLASH_SERIAL`, and flashing is refused
-  without it (exit status 3). Which keys are accepted depends on the board, and with two
-  boards attached `picotool` would otherwise pick one.
-- **Which keys apply.** In a list without sections, all of them, for every board. In a list
-  with sections, a board takes its own section's keys only, and **a board with no section is
-  refused**: the list is then the list of boards this machine flashes. A hash before the
-  first section is an error. A section with `open` turns the check off for that board.
 - **What is refused** before anything is sent to the board: an image that is unsigned,
-  signed with a key the list doesn't give for that board, or **whose signature doesn't
+  signed with a key `boards.conf` doesn't give for that board, or **whose signature doesn't
   verify** (`picotool info -b` must say `signature: verified`, and `hash: verified` when the
   image has a hash; #325). The message says which, with the hash of the image's key or what
-  picotool said. A list with a line it can't read is an error for every board. The signature
-  check needs `picotool` installed (flashing does anyway); without it the image is refused.
-- **Without a list** there is no guard: the image is flashed as before, and the output says the
-  signature was not checked.
-- **`ninja flash-check`** runs the check and flashes nothing.
-- **`SOS_FLASH_UNGUARDED=1`** flashes without the check.
+  picotool said. The signature check needs `picotool` installed (flashing does anyway);
+  without it the image is refused.
+- **A board without a section** in a `boards.conf` that exists is refused: the file is then the
+  list of boards this machine flashes. A section with `open = yes` turns the key check off for
+  that board; one with neither keys nor `open` accepts nothing.
+- **A mistake in the file** (a line it can't read, an unknown field, a board listed twice) is an
+  error for every board.
+- **A public development key** (`keys/dev-INSECURE-*.pem`) on a board not marked
+  `development = yes` gets a warning, and is still flashed: anyone can sign with those keys.
+- **`just flash-check`** (`tools/flash.sh -n`) runs every check and flashes nothing.
+- **`SOS_FLASH_UNGUARDED=1`** flashes without the key check (the board's other checks still run).
 - **What it doesn't cover:** `picotool load` typed by hand, and the key check in
-  `tools/provision.sh`, which writes a configuration record and no firmware (it gets dev-1's
-  slot and floor checks below, not the key check). It trusts the serial it is given: it doesn't
-  ask the board which keys it holds. An `open` board, no list, or `SOS_FLASH_UNGUARDED=1`
-  means no check at all, the signature's included.
+  `tools/provision.sh`, which writes a configuration record and no firmware (it gets the floor
+  and slot checks below, not the key check). It trusts the serial it is given: it doesn't ask
+  the board which keys it holds.
 
-**dev-1 only**, more checks before anything is sent; other boards skip them. dev-1 is the
-target when `SOS_FLASH_SERIAL=F94525FD61D9A1CC`, or when no serial is named and dev-1 is
-attached: its serial is in `/sys/bus/usb/devices/*/serial` (read without touching the board),
-and picotool, given no serial, takes whichever board is there. That holds with
-`SOS_FLASH_UNGUARDED=1` or no key list too. The checks live in
-[`tools/board/dev1.sh`](../tools/board/dev1.sh), which `tools/provision.sh` uses as well:
+A board's section can ask for more, checked before anything is sent; the checks live in
+[`tools/board/boards.sh`](../tools/board/boards.sh), which `tools/provision.sh` uses as well:
 
-- **A recent enough image.** The image must be built from a commit that contains the one in
-  [`tools/board/min-image`](../tools/board/min-image) (`git merge-base --is-ancestor`; 23c3531,
-  config stage 2, since 2026-11-29). Older firmware can't read dev-1's saved configuration and
-  locks the card. The commit is the version string the build puts in the image
-  (`cmake/version.cmake`). An image with none, with more than one, or with one this checkout
-  doesn't have (`git fetch` first: the refusal names the commit) is refused. When a change makes
-  older firmware unsafe on dev-1, raise the floor
-  in its own commit.
-- **The board's slot.** The caller must hold dev-1's slot ([Board slots](#board-slots)) and say
-  under which name: `SOS_BOARD_WHO=<name> ninja flash`. If nobody holds the slot, or someone
-  else does, flashing is refused with the holder's name. `SOS_FLASH_NO_LOCK=1` skips this
-  check, for emergencies, with a loud message.
-- **No special image.** A burn image (`SOS_BURN_IMAGE`, which can write OTP) or a
-  console-only-forced one (`SOS_FORCE_CONSOLE_ONLY`) is refused, found by the lines `version`
-  prints for them. Both options stay in a reused build directory's cache, so a later everyday
-  build there is still special. `SOS_FLASH_SPECIAL_IMAGE=1` allows them (the
-  [OTP runbook](otp/dev-1/RUNBOOK.md)).
+- **`min-image`: a recent enough image.** The image must be built from a commit that contains
+  this commit or tag (`git merge-base --is-ancestor`). Firmware older than a stored-format
+  change can't read the board's saved configuration and locks the card. The commit is the
+  version string the build puts in the image (`cmake/version.cmake`). An image with none, with
+  more than one, or with one this checkout doesn't have (`git fetch` first: the refusal names
+  the commit) is refused. On such a board a release image (`SOS-VERSION` a release tag
+  exactly, #658) must also be what it says: the tag here (`git fetch --tags`), naming the
+  image's commit, on `origin/main` (a patch release vX.Y.Z with Z > 0: or on
+  `origin/release/vX.Y`). `tools/provision.sh` checks the commit of the tree it builds the
+  record from (`HEAD`) instead, with `-n` too, before anything is built.
+- **`shared = yes`: the board's slot** (next section), and **no special image**: a burn image
+  (`SOS_BURN_IMAGE`, which can write OTP) or a console-only-forced one
+  (`SOS_FORCE_CONSOLE_ONLY`) is refused, found by the lines `version` prints for them. Both
+  options stay in a reused build directory's cache, so a later everyday build there is still
+  special. `SOS_FLASH_SPECIAL_IMAGE=1` allows them (the [OTP runbook](otp/dev-1/RUNBOOK.md)).
 
-`tools/provision.sh` (`ninja provision`) applies the slot check to dev-1 the same way, and in
-place of the image's commit checks the commit of the tree it builds the record from (`HEAD`)
-against `tools/board/min-image`. With `-n` too, before anything is built.
+All these refusals exit 3, and `just flash-check` runs them as well.
 
-All these refusals exit 3, like the key guard's, and `ninja flash-check` runs them as well.
-
-To get a key's hash for the list without a board:
+To get a key's hash for `boards.conf` without a board:
 `openssl ec -in <key>.pem -pubout -outform DER | tail -c 64 | sha256sum`. A refusal also prints
 the hash of the key the refused image is signed with.
 
-## Board slots
+## Boards and board slots
 
-A test board is used by one person or session at a time, for a slot: from flashing a branch's
-image to putting current main's image back. `tools/board/lock.sh` keeps the slot, the queue of
-those waiting for it, and the history of past slots, so that nobody tracks them by hand. Every
-worktree of one clone sees the same ones: they live in the clone's git common directory
+Teams that share a board, and anyone whose boards have secure boot, describe them in one file
+per machine: `${XDG_CONFIG_HOME:-~/.config}/sos/boards.conf` (`$SOS_BOARDS_CONF` if set),
+outside every checkout, so that a fresh checkout or worktree is covered too. Nothing about a
+particular board lives in the repository. A section per board, by its serial; every field is
+optional, and the rest of a line after `#` is a comment:
+
+```
+# ~/.config/sos/boards.conf
+[0123456789ABCDEF]
+name        = bench          # what slots, messages and --board call it (default: the serial)
+shared      = yes            # several people or agents use it: the slot applies (default no)
+min-image   = v0.3.0         # images must contain this commit or tag (default: no floor)
+development = yes            # a public development key is expected here (default no)
+key         = <64 hex digits>    # an accepted key's hash, one line per key
+key         = <64 hex digits>
+
+[FEDCBA9876543210]
+name = breadboard
+open = yes                   # takes any image: no key check
+```
+
+A key's hash is the SHA-256 of a public key, what `bootkey` prints on a board and what a
+board's OTP holds; the file holds no private key. Raise a shared board's `min-image`, and tell
+the people who share it, when a change makes older firmware unsafe on it.
+`tools/board/boards.sh list` prints what the file says.
+
+**The slot.** A shared board is used by one person or session at a time, for a slot: from
+flashing a branch's image to putting current main's image back. `tools/board/lock.sh` keeps the
+slot, the queue of those waiting for it, and the history of past slots, so that nobody tracks
+them by hand. `tools/flash.sh` and `tools/provision.sh` check it before using a shared board:
+
+- **A person at a terminal** with `SOS_BOARD_WHO` unset gets the slot for the run: `just flash`
+  takes it under your login name (`$USER`), flashes, and gives it back, whether the flash
+  worked or not. If someone else holds it, it stops before anything is sent to the board and says
+  who, and for how long: `bench is held by Worker 4 (12 of 30 min): try later, or
+  SOS_BOARD_WHO=<that name>` (exit 3). For longer work (flash, test, flash main back), take
+  the slot yourself with `lock.sh take` first; a flash then uses it and leaves it yours.
+- **Scripts and agents** (no terminal) must hold the slot and say under which name:
+  `SOS_BOARD_WHO=<name> tools/flash.sh build/sos.bin`. If nobody holds it, or someone else
+  does, flashing is refused with the holder's name. Nothing is taken for them.
+- `SOS_FLASH_NO_LOCK=1` skips the slot check, for emergencies, with a loud message.
+
+Every worktree of one clone sees the same slots: they live in the clone's git common directory
 (`.git/board-slots/`). Two separate clones that share a board would each keep their own slots,
 so set `SOS_BOARD_SLOTS` to one directory in both (`export SOS_BOARD_SLOTS=~/board-slots`) and
 every `tools/board/lock.sh` call, and the scripts that check the slot, use that directory
-instead.
+instead. Without `--board`, `lock.sh` works on the one board `boards.conf` lists as shared;
+with none or several, name it.
 
 ```sh
 tools/board/lock.sh status          # the holder, the queue, the last releases
@@ -317,7 +323,7 @@ tools/board/lock.sh history -n 20   # past slots: who, PR, start, expected, held
 `status` looks like this:
 
 ```
-dev-1: held by Binary Pipes, PR #390, since 19:30 UTC (12 min of 45 min expected) - #390 run
+bench: held by Binary Pipes, PR #390, since 19:30 UTC (12 min of 45 min expected) - #390 run
 waiting:
   1. Build Improvements, PR #393, 10 min expected, queued 19:31 UTC, est. start 20:15 UTC - smoke
 recent:
@@ -332,7 +338,8 @@ recent:
 - **The queue is first come, first served.** `take --wait` joins it, and a free slot goes to
   the first waiter (checked every 30 s). A waiter that is stopped (Ctrl-C), or whose process is
   gone, leaves the queue. A `take` without `--wait` while others wait is refused (exit 3);
-  `--force` goes ahead of the queue, but never takes a slot someone holds.
+  `--force` goes ahead of the queue, but never takes a slot someone holds. A person's
+  `just flash` doesn't jump the queue either: with others waiting for a free board, it stops.
 - **Estimated start**: when the holder's expected time ends (or now, if it's past), plus the
   expected times of those ahead in the queue.
 - `take` exits 3 when the board isn't free for you, and shows why. `release` exits 4 if the slot
@@ -340,14 +347,33 @@ recent:
   ended: ask its owner first.
 - `run` holds the slot only while the command runs, unless you already held it, and releases
   it on HUP, INT or TERM too.
-- **Every release is logged** (`.git/board-slots/dev-1.log`, the last 500): who, PR, note, start,
-  end, expected time, and how the slot ended (`released`, `forced`, or `signal` for a `run`
-  stopped by a signal).
-- `--board <name>` for a board other than dev-1.
+- **Every release is logged** (`.git/board-slots/<board>.log`, the last 500): who, PR, note,
+  start, end, expected time, and how the slot ended (`released`, `forced`, or `signal` for a
+  `run` stopped by a signal).
 
-For dev-1, `tools/flash.sh` and `tools/provision.sh` check the slot (see
-[Flashing, and the flash guard](#flashing-and-the-flash-guard)). Nothing else does: a terminal
-or `picotool` typed by hand still reaches the board.
+Only `tools/flash.sh` and `tools/provision.sh` check the slot. A terminal or `picotool` typed by
+hand still reaches the board.
+
+### This project's shared board: dev-1
+
+The project's own development board, dev-1 (serial F94525FD61D9A1CC), is shared by the people
+and agent sessions working on SOS. Its section, on the machine it is attached to:
+
+```
+[F94525FD61D9A1CC]
+name        = dev-1
+shared      = yes
+min-image   = 23c3531
+development = yes
+key         = e2f7cff033600f5ab00e33b6f891a0ff6e635ad0f2088613ca8b71b5f56d0d51   # dev-INSECURE-1, boot key slot 0
+key         = b97c0fd7efb68937e733c4916b44ce4f940141c4e6ecc90994c941f396d7c910   # dev-INSECURE-2, the spare, slot 1
+```
+
+Its floor's history (the floor was the file `tools/board/min-image` in the repository from
+059eca84, 2026-11-29, until boards.conf replaced it):
+
+- 23c3531, set 2026-11-29: config stage 2 (TLV, schema 11), #366. Older firmware can't read
+  dev-1's saved configuration and locks the card. The only value the file ever held.
 
 ## Board smoke run
 

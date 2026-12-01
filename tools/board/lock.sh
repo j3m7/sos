@@ -4,10 +4,10 @@
 #
 # Who has a test board, for how long, who is waiting, and who had it: one slot per board, from
 # `take` to `release`, across as many commands and sessions as the work needs. Every checkout
-# of this clone (each worktree) sees the same slots (docs/development.md, "Board slots").
+# of this clone (each worktree) sees the same slots (docs/development.md, "Boards and board slots").
 #
 #   tools/board/lock.sh status [--board B]
-#   tools/board/lock.sh holder [--board B]
+#   tools/board/lock.sh holder [--board B] [--times]
 #   tools/board/lock.sh queue [--board B]
 #   tools/board/lock.sh history [--board B] [-n N]
 #   tools/board/lock.sh take --who NAME --expect TIME [--pr N] [--note TEXT] [--board B]
@@ -33,13 +33,18 @@
 # TERM), and exit with CMD's status.
 # status: the holder (time held, of the time expected; OVERDUE past it), the queue with
 # estimated starts, and the last releases; exit 0 when the board is free, 3 when held.
-# holder: only the holder's name (tools/board/dev1.sh reads it); exit 3 when free.
+# holder: only the holder's name (tools/board/boards.sh reads it); with --times, then a tab, the
+# minutes held, a tab and the minutes expected; exit 3 when free.
 # queue: the waiters in order, each with an estimated start. history: the last N (10) slots.
+#
+# --board: a board's name in this machine's boards.conf (tools/board/boards.sh). Without it, the
+# one board that file lists as shared; with none or several, --board is needed.
 #
 # Files, in <git common dir>/board-slots/ or $SOS_BOARD_SLOTS: <board> (the slot),
 # <board>.queue, <board>.log (one line per release, trimmed to the last 500). A flock on the
 # directory keeps every change atomic. The slot is a record: only tools/flash.sh and
-# tools/provision.sh (for dev-1, through tools/board/dev1.sh) check it before using the board.
+# tools/provision.sh (for a shared board, through tools/board/boards.sh) check it before using
+# the board.
 
 set -euo pipefail
 
@@ -51,7 +56,7 @@ usage() {
 [[ $# -ge 1 ]] || usage
 cmd=$1
 shift
-board=dev-1 who='' pr='' note='' expect='' wait=false force=false count=10 note_given=false
+board='' who='' pr='' note='' expect='' wait=false force=false count=10 note_given=false times=false
 run_cmd=()
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -63,10 +68,16 @@ while [[ $# -gt 0 ]]; do
         -n) count=${2:?}; shift 2 ;;
         --wait) wait=true; shift ;;
         --force) force=true; shift ;;
+        --times) times=true; shift ;;
         --) shift; run_cmd=("$@"); break ;;
         *) usage ;;
     esac
 done
+if [[ -z $board ]] && ! board=$("$(dirname "$0")/boards.sh" default); then
+    echo "lock: name the board: --board <name>. This machine's boards.conf (docs/development.md," >&2
+    echo "  \"Boards and board slots\") doesn't list exactly one shared board." >&2
+    exit 2
+fi
 [[ $board =~ ^[A-Za-z0-9._-]+$ ]] || { echo "lock: bad board name: $board" >&2; exit 2; }
 [[ $count =~ ^[0-9]+$ ]] || { echo "lock: -n wants a number" >&2; exit 2; }
 # The queue and the log keep a record per line, its fields separated by US (0x1f, which read
@@ -343,7 +354,11 @@ case $cmd in
         exit 0 ;;
     holder)
         [[ -s $slot ]] || exit 3
-        holder ;;
+        if $times; then
+            printf '%s\t%s\t%s\n' "$(holder)" "$((($(now) - $(since_s)) / 60))" "$(field expect)"
+        else
+            holder
+        fi ;;
     queue)
         prune
         show_queue "" ;;

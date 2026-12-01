@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Test of dev-1's checks in tools/provision.sh (#478): the slot and the minimum commit, for dev-1
-# named or attached with no board named. Every run is a dry run (-n), against a repository, a
-# slot directory and a USB device list of the test's own, so no board is needed or touched.
-# Exits with the number of failed checks.
+# Test of the board checks in tools/provision.sh (#478), from boards.conf: the slot of a shared
+# board and its min-image, for the board named or the one listed board attached with none named,
+# and a person's own take of the slot at a terminal (script(1)). Every run is a dry run (-n),
+# against a boards.conf, a repository, a slot directory and a USB device list of the test's own,
+# so no board is needed or touched. Exits with the number of failed checks.
 #
 # Usage: tools/test/provision-guard-test.sh
 
@@ -15,7 +16,7 @@ prov=$root/tools/provision.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0
-dev1=F94525FD61D9A1CC
+bench=CCCCCCCCCCCCCCCC         # the shared board, "bench"
 other=AAAAAAAAAAAAAAAA
 
 # The repository: old -> floor -> new; HEAD stands for the tree the record is built from.
@@ -29,14 +30,15 @@ commit() {
 }
 old_c=$(commit old) floor_c=$(commit floor) new_c=$(commit new)
 [[ -n $old_c && -n $floor_c && -n $new_c ]] || { echo "FAIL: the test repository" >&2; exit 1; }
-printf '%s\n' "${floor_c:0:7}" > "$tmp/min-image"
+printf '[%s]\nname = bench\nshared = yes\nmin-image = %s\nkey = %s\n' "$bench" "${floor_c:0:7}" \
+    "$(printf 'e%.0s' {1..64})" > "$tmp/boards.conf"
 printf 'hostname = sos-test\n' > "$tmp/provision.conf"     # nothing secret
-mkdir -p "$tmp/usb-none" "$tmp/usb-dev1/1-4"
-echo "$dev1" > "$tmp/usb-dev1/1-4/serial"
-export SOS_FLASH_GIT=$repo SOS_FLASH_MIN_IMAGE=$tmp/min-image SOS_BOARD_SLOTS=$tmp/slots
+mkdir -p "$tmp/usb-none" "$tmp/usb-bench/1-4"
+echo "$bench" > "$tmp/usb-bench/1-4/serial"
+export SOS_FLASH_GIT=$repo SOS_BOARDS_CONF=$tmp/boards.conf SOS_BOARD_SLOTS=$tmp/slots
 export SOS_BOARD_WHO=tester SOS_USB_DEVICES=$tmp/usb-none
 unset SOS_FLASH_NO_LOCK SOS_FLASH_SERIAL
-"$root/tools/board/lock.sh" take --who tester --expect 5 >/dev/null
+"$root/tools/board/lock.sh" take --board bench --who tester --expect 5 >/dev/null
 
 # run <expected status> <text expected in the output> <description> [VAR=value...] -- [args]
 run() {
@@ -45,8 +47,8 @@ run() {
     local env=()
     while [[ $1 != -- ]]; do env+=("$1"); shift; done
     shift
-    out=$(env SOS_FLASH_KEYS="$tmp/absent" "${env[@]}" \
-          timeout 120 "$prov" -n -w "$tmp/work" "$@" "$tmp/provision.conf" 2>&1) ||
+    out=$(env "${env[@]}" \
+          timeout 120 "$prov" -n -w "$tmp/work" "$@" "$tmp/provision.conf" 2>&1 < /dev/null) ||
         status=$?
     if [[ $status -ne $want || $out != *"$text"* ]]; then
         echo "FAIL: $what: status $status (wanted $want), output:"
@@ -55,17 +57,17 @@ run() {
     fi
 }
 
-# dev-1 named: the slot and the floor.
-run 0 "slot held by tester" "dev-1 named, slot held" -- -s $dev1
-run 0 "would load" "dev-1 named, slot held: built" -- -s ${dev1,,}
-run 3 "held by \"tester\"" "dev-1 named, someone else's slot" SOS_BOARD_WHO=other -- -s $dev1
-run 3 "held by \"tester\"" "dev-1 named, no SOS_BOARD_WHO" SOS_BOARD_WHO= -- -s $dev1
-run 0 "SLOT NOT CHECKED" "dev-1 named, the override" SOS_BOARD_WHO=other SOS_FLASH_NO_LOCK=1 \
-    -- -s $dev1
-run 3 "held by \"tester\"" "dev-1 by SOS_FLASH_SERIAL" SOS_FLASH_SERIAL=$dev1 SOS_BOARD_WHO=other --
+# The shared board named: the slot and the floor.
+run 0 "slot held by tester" "named, slot held" -- -s $bench
+run 0 "would load" "named, slot held: built" -- -s ${bench,,}
+run 3 "held by \"tester\"" "named, someone else's slot" SOS_BOARD_WHO=other -- -s $bench
+run 3 "held by \"tester\"" "named, no SOS_BOARD_WHO, no terminal" SOS_BOARD_WHO= -- -s $bench
+run 0 "SLOT NOT CHECKED" "named, the override" SOS_BOARD_WHO=other SOS_FLASH_NO_LOCK=1 \
+    -- -s $bench
+run 3 "held by \"tester\"" "by SOS_FLASH_SERIAL" SOS_FLASH_SERIAL=$bench SOS_BOARD_WHO=other --
 # Refused before anything is built.
 rm -rf "$tmp/work"
-run 3 "Nobody holds dev-1's slot" "a free slot" SOS_BOARD_SLOTS="$tmp/free" -- -s $dev1
+run 3 "Nobody holds bench's slot" "a free slot" SOS_BOARD_SLOTS="$tmp/free" -- -s $bench
 if [[ -e $tmp/work/sos-mkconfig ]]; then
     echo "FAIL: a refused run built the tool"
     failed=$((failed + 1))
@@ -73,21 +75,44 @@ fi
 
 # The tree must contain the floor.
 git -C "$repo" checkout -q "$old_c"
-run 3 "which doesn't contain" "dev-1: a tree older than the floor" -- -s $dev1
+run 3 "which doesn't contain" "a tree older than the floor" -- -s $bench
 git -C "$repo" checkout -q "$new_c"
-run 0 "contains ${floor_c:0:12}" "dev-1: a tree with the floor" -- -s $dev1
+run 0 "contains ${floor_c:0:12}" "a tree with the floor" -- -s $bench
 
-# No board named and dev-1 attached: the same checks.
-run 3 "dev-1 ($dev1) is attached" "attached dev-1, someone else's slot" \
-    SOS_USB_DEVICES="$tmp/usb-dev1" SOS_BOARD_WHO=other --
-run 0 "slot held by tester" "attached dev-1, slot held" SOS_USB_DEVICES="$tmp/usb-dev1" --
+# No board named and the shared board attached: the same checks.
+run 3 "bench ($bench) is attached" "attached, someone else's slot" \
+    SOS_USB_DEVICES="$tmp/usb-bench" SOS_BOARD_WHO=other --
+run 0 "slot held by tester" "attached, slot held" SOS_USB_DEVICES="$tmp/usb-bench" --
+run 3 "name the board" "a boards.conf, none of its boards attached" --
+run 0 "would load" "no boards.conf, nothing named" SOS_BOARDS_CONF="$tmp/absent" --
 
-# Another board: no dev-1 checks, named or attached.
-"$root/tools/board/lock.sh" release --who tester >/dev/null
+# A person at a terminal with SOS_BOARD_WHO unset: told who holds it; a free slot would be
+# theirs for the run (-n takes nothing).
+tty() {
+    local want=$1 text=$2 what=$3 out status=0 cmd
+    shift 3
+    cmd=$(printf '%q ' timeout 120 "$prov" -n -w "$tmp/work" "$@" "$tmp/provision.conf")
+    out=$(env -u SOS_BOARD_WHO USER=pat script -qefc "$cmd" /dev/null 2>&1 < /dev/null |
+          tr -d '\r') || status=$?
+    if [[ $status -ne $want || $out != *"$text"* ]]; then
+        echo "FAIL: $what: status $status (wanted $want), output:"
+        echo "$out" | sed 's/^/    /'
+        failed=$((failed + 1))
+    fi
+}
+tty 3 "bench is held by tester" "a person, someone else's slot" -s $bench
+
+# Another board: no checks, named; and none once the slot is free (a person: would take it).
+"$root/tools/board/lock.sh" release --board bench --who tester >/dev/null
+tty 0 "this takes it under pat" "a person, a free slot" -s $bench
+if "$root/tools/board/lock.sh" holder --board bench >/dev/null 2>&1; then
+    echo "FAIL: -n took the slot"
+    failed=$((failed + 1))
+fi
 run 0 "would load" "another board named, free slot" -- -s $other
-run 0 "would load" "dev-1 attached, another named" SOS_USB_DEVICES="$tmp/usb-dev1" -- -s $other
-run 0 "would load" "nothing attached, nothing named" --
-run 3 "Nobody holds dev-1's slot" "dev-1 named, free slot" -- -s $dev1
+run 0 "would load" "the shared board attached, another named" SOS_USB_DEVICES="$tmp/usb-bench" \
+    -- -s $other
+run 3 "Nobody holds bench's slot" "named, free slot" -- -s $bench
 
 if [[ $failed -eq 0 ]]; then
     echo "provision guard: all checks passed"

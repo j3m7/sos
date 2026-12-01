@@ -10,61 +10,53 @@
 # The guard: a board with secure boot runs only firmware signed with a key whose hash is in its
 # OTP memory. Flash anything else and it doesn't start; it sits in the USB bootloader until a
 # good image is loaded. That is easy to do by accident, from a checkout whose build isn't set
-# up to sign. So when this machine has a list of accepted key hashes, an image that isn't
-# signed with one of them is refused before anything is sent to the board.
+# up to sign. So when this machine's boards.conf lists the keys a board accepts, an image that
+# isn't signed with one of them is refused before anything is sent to the board.
 #
-# The list is a file of SHA-256 hashes of public keys, one per line (64 hex digits; the rest of
-# a line and lines starting with # are comments), the hash `bootkey` prints on a board and that
-# a board's OTP holds. It holds no private key. It is looked for in:
-#   $SOS_FLASH_KEYS, else ${XDG_CONFIG_HOME:-~/.config}/sos/flash-keys
-# It belongs to the machine, not to a checkout, so that every checkout and worktree on the
-# machine is guarded, including one with no build settings of its own.
+# boards.conf (tools/board/boards.sh has the format; docs/development.md, "Boards and board
+# slots") belongs to the machine, not to a checkout: $SOS_BOARDS_CONF, else
+# ${XDG_CONFIG_HOME:-~/.config}/sos/boards.conf. A section per board, by serial, with its
+# accepted key hashes (the hash `bootkey` prints and a board's OTP holds; no private key), or
+# `open = yes` for a board that takes anything.
 #
-# A list of hashes alone means: every board this machine flashes accepts these keys. Boards
-# that differ in the keys they accept get a section each instead:
-#
-#   [F94525FD61D9A1CC]      # a board, by the serial `version` and picotool show
-#   <hash>                  #   the keys that board accepts, and only those
-#   [0123456789ABCDEF]
-#   open                    #   an open board: takes anything, nothing is checked
-#
-# With a list, the board must be named: SOS_FLASH_SERIAL=<serial>. The keys can't be chosen
-# without knowing the board, and with two boards attached picotool would otherwise pick one.
-# Once the list has sections, every board needs one: a board without a section is refused, and
-# a hash before the first section is an error, since it would belong to no board.
-#
-# No list: no guard, and the image is flashed as before (this says so). SOS_FLASH_UNGUARDED=1
-# flashes without the check.
+# No file: no key check, no slot, no floor, and the image is flashed as before (this says so); a
+# fresh clone needs nothing. With a file, the board is the one named (SOS_FLASH_SERIAL=<serial>)
+# or, with none named, the one listed board attached; a board without a section is refused.
+# SOS_FLASH_UNGUARDED=1 flashes without the key check.
 #
 # An image signed with one of the public development keys (keys/dev-INSECURE-*.pem) and going
-# to a board that isn't listed below as a development board gets a warning: anyone can sign
-# with those keys.
+# to a board not marked `development = yes` gets a warning: anyone can sign with those keys.
 #
 # The signature must also verify (picotool info -b; #325): a seal that wrote a bad signature
 # gives an image signed "with" an accepted key that no board will start.
 #
 # It guards this script only. `picotool load` typed by hand goes around it.
 #
-# Flashing dev-1, more checks; other boards skip them. dev-1 is the target when
-# SOS_FLASH_SERIAL=F94525FD61D9A1CC, or when no serial is named and dev-1 is attached (its serial
-# in /sys/bus/usb/devices/*/serial): picotool would then take whichever board is there.
-#   - The image must be built from a commit at or after the one in tools/board/min-image
-#     (older images can't read the board's saved configuration; min-image may name a tag).
-#     A release image (its SOS-VERSION a release tag exactly, issue #658) must be what it
-#     says: the tag here (git fetch --tags), naming the image's commit, on origin/main. The commit follows
+# Per board, from its section:
+#   - min-image = <commit or tag>: the image must be built from a commit that contains it
+#     (older images can't read the board's saved configuration). On such a board a release
+#     image (its SOS-VERSION a release tag exactly, issue #658) must also be what it says: the
+#     tag here (git fetch --tags), naming the image's commit, on origin/main (or, for a patch
+#     release vX.Y.Z with Z > 0, on origin/release/vX.Y). The commit follows
 #     "SOS-COMMIT=" in the image (cmake/version.cmake; in an older image, a bare 12-digit hash
 #     that is a commit here); an image whose commit can't be found here is refused.
-#   - Not a burn image (SOS_BURN_IMAGE) nor a console-only-forced one (SOS_FORCE_CONSOLE_ONLY),
-#     which a reused build directory keeps in its cache; SOS_FLASH_SPECIAL_IMAGE=1 allows them.
-#   - The caller must hold dev-1's slot (tools/board/lock.sh) and say so: SOS_BOARD_WHO=<the
-#     name the slot is held under>. SOS_FLASH_NO_LOCK=1 flashes without it, for emergencies.
-# The checks are in tools/board/dev1.sh, which tools/provision.sh uses too.
+#   - shared = yes: the slot (tools/board/lock.sh). A caller without a terminal (an agent, a
+#     script) must hold it and say so: SOS_BOARD_WHO=<the name it is held under>. A person at a
+#     terminal with SOS_BOARD_WHO unset gets it for the flash, under their login name, and it is
+#     given back afterwards whatever happens; if someone else holds it, this says who and for
+#     how long, and stops (3). SOS_FLASH_NO_LOCK=1 flashes without it, for emergencies. A shared
+#     board also refuses a burn image (SOS_BURN_IMAGE) or a console-only-forced one
+#     (SOS_FORCE_CONSOLE_ONLY), which a reused build directory keeps in its cache;
+#     SOS_FLASH_SPECIAL_IMAGE=1 allows them.
+# The checks are in tools/board/boards.sh, which tools/provision.sh uses too.
 #
 #   -n  check only: say what would happen, send nothing to the board
 #   -w  where to build the helper (default: a temporary directory)
 #
 # Exit status: 0 flashed (or, with -n, would be), 3 refused by the guard, 1 anything else.
 
+# boards_conf, board_serial and board_*[]: set by tools/board/boards.sh, sourced below.
+# shellcheck disable=SC2154
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 dry='' work=''
@@ -81,8 +73,10 @@ image=${1:-}
 
 # One copy of the image, made now: every check below and the load read it, so a rebuild into
 # the same directory during the run can't swap the file between them (#565). Its hash is said.
+made_work=''
 if [[ -z $work ]]; then
     work=$(mktemp -d)
+    made_work=1
     trap 'rm -rf "$work"' EXIT
 fi
 mkdir -p "$work"
@@ -97,84 +91,53 @@ release=${release#SOS-VERSION=}
 [[ $release =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || release=''
 echo "image: $src${release:+, release $release} (sha256 ${img_hash%% *})"
 
-keys=${SOS_FLASH_KEYS:-${XDG_CONFIG_HOME:-$HOME/.config}/sos/flash-keys}
+# shellcheck source=/dev/null
+. "$root/tools/board/boards.sh"
+boards_load
+own_open='' serial=''
+if [[ -n ${SOS_FLASH_KEYS:-} || -e ${XDG_CONFIG_HOME:-$HOME/.config}/sos/flash-keys ]] &&
+        ! boards_present; then
+    echo "flash guard: NOTE. The key list flash-keys (or \$SOS_FLASH_KEYS) is not read any more:" >&2
+    echo "  the keys go in $boards_conf now (docs/development.md, \"Boards and board" >&2
+    echo "  slots\"). Until it exists, nothing below is checked for any board." >&2
+fi
+if ! boards_present; then
+    echo "flash guard: off (no $boards_conf); the image's signature is not checked"
+else
+    boards_target "${SOS_FLASH_SERIAL:-}"
+    serial=$board_serial
+    if [[ -z $serial ]]; then
+        echo "flash guard: REFUSED. Name the board: SOS_FLASH_SERIAL=<its 16-digit serial>." >&2
+        echo "  This machine lists its boards in $boards_conf, and none of them is" >&2
+        echo "  attached. \`version\` on the board's console and \`picotool info\` show the serial." >&2
+        exit 3
+    fi
+    if [[ ! $serial =~ ^[0-9A-F]{16}$ ]]; then
+        echo "flash guard: REFUSED. $serial is not a board serial (16 hex digits)." >&2
+        exit 3
+    fi
+    if [[ -z ${board_name[$serial]+x} ]]; then
+        echo "flash guard: REFUSED. Board $serial has no section in $boards_conf." >&2
+        echo "  Add [$serial] with the key hashes it accepts, or 'open = yes' if it takes" >&2
+        echo "  anything. Check the serial first: is this the board you meant?" >&2
+        exit 3
+    fi
+    [[ ${board_open[$serial]} == yes ]] && own_open=1
+    read -ra accepted <<< "${board_keys[$serial]}"
+    whose="board $serial (${board_name[$serial]})"
+fi
 
 if [[ -n ${SOS_FLASH_UNGUARDED:-} ]]; then
     echo "flash guard: skipped (SOS_FLASH_UNGUARDED is set)"
-elif [[ ! -e $keys ]]; then
-    echo "flash guard: off (no key list at $keys); the image's signature is not checked"
-else
-    [[ -r $keys ]] || { echo "flash guard: can't read the key list $keys" >&2; exit 1; }
-    serial=${SOS_FLASH_SERIAL:-}
-    serial=${serial^^}
-    if [[ ! $serial =~ ^[0-9A-F]{16}$ ]]; then
-        echo "flash guard: REFUSED. Name the board: SOS_FLASH_SERIAL=<its 16-digit serial>." >&2
-        echo "  This machine has a key list ($keys)," >&2
-        echo "  and which keys are accepted depends on the board. \`version\` on the board's" >&2
-        echo "  console and \`picotool info\` show the serial." >&2
-        exit 3
-    fi
-    # The accepted hashes for this board, lower case: its own section's, or, in a list with
-    # no sections, all of them. A line that is none of comment, hash, [serial] or "open" is a
-    # mistake in the list, and a list with a mistake is not trusted.
-    default=() own=() own_open='' has_own='' section='' sections=
-    lineno=0
-    while IFS= read -r line || [[ -n $line ]]; do
-        lineno=$((lineno + 1))
-        line=${line%%#*}
-        [[ $line =~ ^[[:space:]]*$ ]] && continue
-        if [[ $line =~ ^[[:space:]]*\[([0-9a-fA-F]{16})\][[:space:]]*$ ]]; then
-            section=${BASH_REMATCH[1]^^}
-            sections=1
-            [[ $section == "$serial" ]] && has_own=1
-        elif [[ $line =~ ^[[:space:]]*([0-9a-fA-F]{64})([[:space:]].*)?$ ]]; then
-            if [[ -z $section ]]; then
-                default+=("${BASH_REMATCH[1],,}")
-            elif [[ $section == "$serial" ]]; then
-                own+=("${BASH_REMATCH[1],,}")
-            fi
-        elif [[ $line =~ ^[[:space:]]*open[[:space:]]*$ && -n $section ]]; then
-            [[ $section == "$serial" ]] && own_open=1
-        else
-            echo "flash guard: $keys line $lineno is not a key hash (64 hex digits)," >&2
-            echo "             a [serial] line (16 hex digits) or 'open' under one" >&2
-            exit 1
-        fi
-    done < "$keys"
-    if [[ -n $has_own && -n $own_open && ${#own[@]} -gt 0 ]]; then
-        echo "flash guard: $keys lists board $serial as open and with keys; it can't be both" >&2
-        exit 1
-    fi
-    if [[ -n $sections && ${#default[@]} -gt 0 ]]; then
-        echo "flash guard: $keys has key hashes before its first [serial] line." >&2
-        echo "             In a list with sections every hash goes under the board it is for" >&2
-        exit 1
-    fi
-    accepted=()
-    if [[ -n $sections ]]; then
-        if [[ -z $has_own ]]; then
-            echo "flash guard: REFUSED. Board $serial has no section in $keys." >&2
-            echo "  Add [$serial] with the key hashes it accepts, or 'open' if it takes" >&2
-            echo "  anything. Check the serial first: is this the board you meant?" >&2
-            exit 3
-        fi
-        accepted=("${own[@]}")
-        whose="board $serial"
-    else
-        accepted=("${default[@]}")
-        whose="every board"
-    fi
-fi
-
-if [[ -n ${SOS_FLASH_UNGUARDED:-} || ! -e $keys ]]; then
+elif ! boards_present; then
     :
 elif [[ -n $own_open ]]; then
     echo "flash guard: board $serial is listed as open; the image's signature is not checked"
 else
     if [[ ${#accepted[@]} -eq 0 ]]; then
-        echo "flash guard: REFUSED. $keys lists no key for $whose," >&2
-        echo "  so no image can be accepted for board $serial. Add its keys under [$serial]," >&2
-        echo "  or 'open' there if it takes anything." >&2
+        echo "flash guard: REFUSED. $boards_conf lists no key for $whose," >&2
+        echo "  so no image can be accepted for it. Add its keys (key = <hash>) under" >&2
+        echo "  [$serial], or 'open = yes' there if it takes anything." >&2
         exit 3
     fi
 
@@ -186,7 +149,7 @@ else
     0) ;;
     3)
         echo "flash guard: REFUSED. $src is not signed." >&2
-        echo "  The key list ($keys) says board $serial takes signed firmware only." >&2
+        echo "  $boards_conf says $whose takes signed firmware only." >&2
         echo "  Set SOS_SIGN_KEY for this checkout (docs/development.md, \"Signed builds\")," >&2
         echo "  configure again and rebuild." >&2
         exit 3 ;;
@@ -206,7 +169,7 @@ else
         [[ $h == "$hash" ]] && found=1
     done
     if [[ -z $found ]]; then
-        echo "flash guard: REFUSED. $src is signed with a key that $keys" >&2
+        echo "flash guard: REFUSED. $src is signed with a key that $boards_conf" >&2
         echo "  doesn't list for $whose:" >&2
         echo "  $hash" >&2
         echo "  A board with secure boot would not start it." >&2
@@ -240,31 +203,33 @@ else
 
     # The public development keys (keys/dev-INSECURE-*.pem): anyone can sign with them, so a
     # board whose OTP holds one of these hashes runs anyone's firmware. Fine on a development
-    # board; on any other it is a mistake, most likely in the key list, and worth saying
-    # loudly before it is copied into a board's OTP. The development boards are listed here.
+    # board; on any other it is a mistake, most likely in boards.conf, and worth saying loudly
+    # before it is copied into a board's OTP.
     public_dev_keys=(
         e2f7cff033600f5ab00e33b6f891a0ff6e635ad0f2088613ca8b71b5f56d0d51   # dev-INSECURE-1
         b97c0fd7efb68937e733c4916b44ce4f940141c4e6ecc90994c941f396d7c910   # dev-INSECURE-2
     )
-    development_boards=(
-        F94525FD61D9A1CC    # dev-1
-    )
-    if [[ " ${public_dev_keys[*]} " == *" $hash "* && " ${development_boards[*]} " != *" $serial "* ]]; then
+    if [[ " ${public_dev_keys[*]} " == *" $hash "* && ${board_dev[$serial]} != yes ]]; then
         echo "flash guard: WARNING. $src is signed with a PUBLIC development key," >&2
         echo "  and board $serial is not a development board. Anyone can sign with that key:" >&2
-        echo "  a board whose OTP holds its hash runs anyone's firmware. Take it out of" >&2
-        echo "  $keys for this board unless the board is meant to be open;" >&2
-        echo "  a new development board goes in development_boards in tools/flash.sh." >&2
+        echo "  a board whose OTP holds its hash runs anyone's firmware. Take the key out of" >&2
+        echo "  [$serial] in $boards_conf unless the board is meant to be open;" >&2
+        echo "  a development board says 'development = yes' there." >&2
     fi
 fi
 
-# dev-1: a recent enough image, not a burn image, and the board's slot (see the top of this
-# file; the checks are in tools/board/dev1.sh, shared with tools/provision.sh).
-# shellcheck source=/dev/null
-. "$root/tools/board/dev1.sh"
-if dev1_is_target "${SOS_FLASH_SERIAL:-}"; then
-    dev1_image_name=$src dev1_check_image "$image"
-    dev1_check_slot
+# The board's own checks: a recent enough image, no burn image on a shared board, and a shared
+# board's slot (see the top of this file; tools/board/boards.sh, shared with tools/provision.sh).
+# A slot taken here for a person is given back on the way out, whatever happens.
+if boards_present && [[ -n $serial ]]; then
+    board_image_name=$src board_check_image "$image"
+    if [[ -n $dry ]]; then
+        board_check_slot take dry
+    else
+        trap 'board_release; [[ -n $made_work ]] && rm -rf "$work"' EXIT
+        trap 'exit 130' HUP INT TERM
+        board_check_slot take
+    fi
 fi
 
 if [[ -n $dry ]]; then
@@ -274,10 +239,11 @@ fi
 command -v picotool >/dev/null || { echo "picotool not found" >&2; exit 1; }
 # -f: reboot a running board into BOOTSEL for the load. -v: verify. -x: run it afterwards.
 # The copy is what was checked above, so it is what is loaded; flash is mapped at 0x10000000.
-# $SOS_FLASH_SERIAL picks one board when several are connected.
 # Upper case, as the board reports it.
+# The board found in boards.conf (named or attached), else the one named, if any.
 ser=()
-[[ -n ${SOS_FLASH_SERIAL:-} ]] && ser=(--ser "${SOS_FLASH_SERIAL^^}")
+serial=${serial:-${SOS_FLASH_SERIAL:-}}
+[[ -n $serial ]] && ser=(--ser "${serial^^}")
 # picotool wants the file first, then its type and offset, then the options that pick and
 # reboot the device, together at the end.
 picotool load -v -x "$image" -t bin -o 0x10000000 -f "${ser[@]}"

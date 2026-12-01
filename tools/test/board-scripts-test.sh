@@ -4,7 +4,8 @@
 #
 # Test of the board scripts' guards (#550), without a board: the slot check smoke.py and
 # mail-test.py share (tools/board/boardio.py slot_holder_check(): the holder's name exactly, as
-# tools/board/dev1.sh compares it for flash.sh), against a slot directory of the test's own; and
+# tools/board/boards.sh compares it for flash.sh), against a slot directory and a boards.conf of
+# the test's own (one shared board, "bench", lock.sh's default without --board); and
 # mail-test.py refusing a test-account file others can read, before any network or board access.
 # Exits with the number of failed checks.
 #
@@ -15,7 +16,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 lock=$root/tools/board/lock.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export SOS_BOARD_SLOTS=$tmp/slots
+export SOS_BOARD_SLOTS=$tmp/slots SOS_BOARDS_CONF=$tmp/boards.conf
+printf '[CCCCCCCCCCCCCCCC]\nname = bench\nshared = yes\nopen = yes\n' > "$SOS_BOARDS_CONF"
 unset SOS_BOARD_LOCK_NOW
 failed=0
 fail() { echo "FAIL: $*"; failed=$((failed + 1)); }
@@ -23,7 +25,7 @@ fail() { echo "FAIL: $*"; failed=$((failed + 1)); }
 # check <who>: slot_holder_check()'s answer ("ok", or why not).
 check() {
     python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import boardio
-why = boardio.slot_holder_check(sys.argv[2], "dev-1")
+why = boardio.slot_holder_check(sys.argv[2], "bench")
 print(why or "ok")' "$root/tools/board" "$1"
 }
 
@@ -50,6 +52,33 @@ out=$(MAIL_TEST_ENV=$tmp/env SOS_BOARD_SLOTS=$tmp/other timeout 30 \
       python3 -I "$root/tools/board/mail-test.py" --who Alice 2>&1)
 [[ $out != *"readable by others"* && $out == *"is free"* ]] ||
     fail "a 600 account file should pass that check and stop at the slot: $out"
+
+# boards.conf, as the scripts read it (tools/board/boards.sh): the shared board by default, a
+# board by name or serial, its console by its serial; lock.sh needs --board without exactly one
+# shared board.
+boards=$root/tools/board/boards.sh
+[[ $("$boards" default) == bench ]] || fail "boards.sh default: $("$boards" default 2>&1)"
+[[ $("$boards" serial bench) == CCCCCCCCCCCCCCCC ]] || fail "boards.sh serial bench"
+[[ $("$boards" serial cccccccccccccccc) == CCCCCCCCCCCCCCCC ]] || fail "boards.sh serial by serial"
+"$boards" serial nosuch >/dev/null 2>&1; [[ $? -eq 3 ]] || fail "boards.sh serial of an unlisted board"
+pick() {
+    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import boardio
+b, why = boardio.pick_board(sys.argv[2] or None)
+print(why or (b and b["name"] + " " + str(boardio.console_port(b))) or "none")' "$root/tools/board" "${1:-}"
+}
+[[ $(pick) == "bench /dev/serial/by-id/usb-Raspberry_Pi_Pico_CCCCCCCCCCCCCCCC-if00" ]] ||
+    fail "pick_board default: $(pick)"
+[[ $(pick nosuch) == *"no board 'nosuch'"* ]] || fail "pick_board unlisted: $(pick nosuch)"
+[[ $(SOS_BOARDS_CONF=$tmp/absent pick) == none ]] || fail "pick_board, no file: $(SOS_BOARDS_CONF=$tmp/absent pick)"
+printf '[DDDDDDDDDDDDDDDD]\nname = two\nshared = yes\nopen = yes\n' >> "$SOS_BOARDS_CONF"
+[[ $(pick) == *"several boards"* ]] || fail "pick_board, two shared: $(pick)"
+"$lock" status >/dev/null 2>&1; [[ $? -eq 2 ]] || fail "lock.sh with two shared boards and no --board"
+[[ $("$lock" status --board two) == "two: free" ]] || fail "lock.sh --board two"
+SOS_BOARDS_CONF=$tmp/absent "$lock" status >/dev/null 2>&1
+[[ $? -eq 2 ]] || fail "lock.sh with no boards.conf and no --board"
+"$lock" take --board two --who Bo --expect 7 >/dev/null
+[[ $("$lock" holder --board two --times) == $'Bo\t0\t7' ]] ||
+    fail "holder --times: $("$lock" holder --board two --times | od -c | head -2)"
 
 if [[ $failed -eq 0 ]]; then
     echo "board scripts: all passed"

@@ -197,15 +197,17 @@ tools/provision.sh other.conf     # the same, from another file; -n only builds 
 
 With more than one board on USB, name the board by its serial (`version` on its console, or
 `picotool info`): `tools/provision.sh -s <serial>`, or `SOS_FLASH_SERIAL=<serial>`, the
-variable `ninja flash` uses, which `ninja provision` follows too. It is required when the
-machine has a flash key list (see [Flashing, and the flash guard](development.md#flashing-and-the-flash-guard));
-without a list and without a serial, picotool writes to whichever board is attached.
+variable `ninja flash` uses, which `ninja provision` follows too. With a `boards.conf` (see
+[Boards and board slots](development.md#boards-and-board-slots)), the one listed board that is
+attached is used without it, and with none attached it is required; without that file and
+without a serial, picotool writes to whichever board is attached.
 `just provision` shows what it would write (`ninja provision-check`, the same command with
 `-n`), asks, then writes.
 
-dev-1, named or attached with no board named, gets `tools/flash.sh`'s dev-1 checks: the slot
-must be held under `SOS_BOARD_WHO`, and the tree must contain `tools/board/min-image`'s commit
-(see [Flashing, and the flash guard](development.md#flashing-and-the-flash-guard)).
+A board listed in `boards.conf` gets `tools/flash.sh`'s board checks: the tree must contain
+its `min-image`, and a shared board's slot must be yours (a person at a terminal gets it for
+the run; a script names it in `SOS_BOARD_WHO`; see
+[Flashing, and the flash guard](development.md#flashing-and-the-flash-guard)).
 
 `provision.conf` (git-ignored; see `provision.conf.example`) lists the console password, the Wi-Fi network, hostname,
 trusted keys and the optional settings. The script builds the saved record on this

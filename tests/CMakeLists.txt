@@ -436,7 +436,7 @@ if (BASH_EXE)
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
-    # tools/board/lock.sh: who has a test board (docs/development.md, "Board slots").
+    # tools/board/lock.sh: who has a test board (docs/development.md, "Boards and board slots").
     add_test(NAME board_lock COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-lock-test.sh)
     # tools/board/boardio.py and mail-test.py: the slot check by exact name, the account
     # file's mode (#550).

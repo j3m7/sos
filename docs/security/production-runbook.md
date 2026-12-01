@@ -85,9 +85,9 @@ the board with one key.
 - [ ] The tagged firmware, signed with the `BOOTKEY0` key, **boots and works on this board while
       it is still open**: `picotool info -a` shows the signature verified; `version`, Wi-Fi and
       SSH work.
-- [ ] The flash guard's key list (`~/.config/sos/flash-keys`, or `$SOS_FLASH_KEYS`) on the
-      flashing machine has a `[<this board's serial>]` section listing only the production
-      keys' hashes.
+- [ ] The flashing machine's `~/.config/sos/boards.conf` (or `$SOS_BOARDS_CONF`) has a
+      `[<this board's serial>]` section whose `key =` lines are only the production keys'
+      hashes, with no `development = yes`.
 - [ ] Only this board is connected over USB. Every `picotool` command names its serial with
       `--ser`.
 - [ ] Stable power; nobody else is using the board.

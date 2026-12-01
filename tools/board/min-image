@@ -1,7 +1,0 @@
-# The oldest commit an image for dev-1 may be built from: every image tools/flash.sh puts on
-# dev-1 must contain it (git merge-base --is-ancestor). Older images can't read the board's
-# saved configuration and lock the card. Raise it, in its own commit, when a change makes
-# older firmware unsafe on dev-1; say why below.
-#
-# 23c3531  config stage 2 (TLV, schema 11), #366, 2026-11-29
-23c3531

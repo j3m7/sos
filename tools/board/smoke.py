@@ -20,7 +20,9 @@
 # extends its module instead of a scratch script (docs/development.md, "Board smoke run").
 #
 # It changes nothing but /smoke on the card (made, then removed) and the log: no settings, no
-# clock, no OTP, no flashing. The slot must be yours first (lock.sh take --who NAME --expect T);
+# clock, no OTP, no flashing. The board is --board, or the one boards.conf lists as shared
+# (docs/development.md, "Boards and board slots"); its console is found by its serial. A shared
+# board's slot must be yours first (lock.sh take --who NAME --expect T);
 # the password comes only from the environment and is never printed. Exits 0 when every step
 # passes, 1 when one fails, 2 when it couldn't run.
 
@@ -40,7 +42,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import boardio  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_PORT = "/dev/serial/by-id/usb-Raspberry_Pi_Pico_F94525FD61D9A1CC-if00"
 A_TXT = "one\ntwo\n"
 
 # The first line of `version`: "SOS <commit>" before any release tag, "SOS <describe> (<commit>)"
@@ -265,8 +266,9 @@ def console_steps(run, port, password, ssh):
         con.close()                      # logout; closing the port locks the console as well
 
 
-def behind_main(image):
-    """How the image compares with current main: a board is handed back on main's image."""
+def behind_main(image, min_image=""):
+    """How the image compares with current main (a board is handed back on main's image), and
+    with the board's min-image in boards.conf when it has one."""
     def git(*a):
         p = subprocess.run(["git", "-C", ROOT, *a], capture_output=True, text=True, timeout=60)
         return p.stdout.strip() if p.returncode == 0 else None
@@ -279,11 +281,26 @@ def behind_main(image):
     behind = git("rev-list", "--count", f"{image}..origin/main")
     ahead = git("rev-list", "--count", f"origin/main..{image}")
     if behind == "0" and ahead == "0":
-        return f"main is {main_c}: the board runs current main"
+        return f"main is {main_c}: the board runs current main" + \
+            floor_note(git, image, min_image)
     text = f"main is {main_c}: the image is {behind} commit(s) behind it"
     if ahead != "0":
         text += f" and {ahead} ahead (a branch build)"
-    return text
+    return text + floor_note(git, image, min_image)
+
+
+def floor_note(git, image, min_image):
+    """", and contains the board's min-image X", or why that can't be said (empty when the board
+    has no floor)."""
+    if not min_image:
+        return ""
+    if git("rev-parse", "--verify", "-q", f"{min_image}^{{commit}}") is None:
+        return f"; the board's min-image {min_image} isn't in this checkout"
+    p = subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", min_image, image],
+                       capture_output=True, timeout=60)
+    if p.returncode == 0:
+        return f", and contains the board's min-image {min_image}"
+    return f"; it does NOT contain the board's min-image {min_image}"
 
 
 def load_modules():
@@ -330,10 +347,12 @@ def module_steps(run, ssh, name, mod):
 def main():
     ap = argparse.ArgumentParser(description="Scripted smoke run on a test board.")
     ap.add_argument("--who", help="your name in the board slot (tools/board/lock.sh)")
-    ap.add_argument("--board", default="dev-1", help="the slot's board name (default dev-1)")
+    ap.add_argument("--board", help="the board's name in boards.conf (default: its one shared "
+                    "board)")
     ap.add_argument("--host", default="sos", help="the board's SSH address (default sos)")
     ap.add_argument("--user", default=None, help="SSH user (default: ssh's own choice)")
-    ap.add_argument("--port", default=DEFAULT_PORT, help="the console's serial port")
+    ap.add_argument("--port", help="the console's serial port (default: the board's, by its "
+                    "serial in boards.conf)")
     ap.add_argument("--no-console", action="store_true", help="SSH steps only")
     ap.add_argument("--only", help="comma-separated modules (smoke.d/), and `core` for the "
                     "built-in steps; default: all")
@@ -360,19 +379,30 @@ def main():
             for step_name, _ in mod.STEPS:
                 print(f"  ssh      {step_name}")
         return 0
-    if not args.who:
-        ap.error("--who is required (the name you hold the board slot under)")
-
-    why = boardio.slot_holder_check(args.who, args.board)
+    board, why = boardio.pick_board(args.board)
     if why:
         print(f"smoke: {why}", file=sys.stderr)
         return 2
+    board = board or {"name": "the board", "shared": False, "min_image": ""}
+    args.port = args.port or boardio.console_port(board)
+    if board["shared"]:
+        if not args.who:
+            ap.error(f"--who is required: {board['name']} is shared (the name you hold its "
+                     "slot under)")
+        why = boardio.slot_holder_check(args.who, board["name"])
+        if why:
+            print(f"smoke: {why}", file=sys.stderr)
+            return 2
     password = os.environ.get("SOS_CONSOLE_PASSWORD")
     if "core" not in wanted:
         args.no_console = True                      # the console steps are core's
     if not args.no_console:
         if not password:
             print("smoke: set SOS_CONSOLE_PASSWORD, or --no-console for SSH only", file=sys.stderr)
+            return 2
+        if not args.port:
+            print("smoke: which console? --port PATH, or list the board in boards.conf; "
+                  "--no-console for SSH only", file=sys.stderr)
             return 2
         if subprocess.run(["fuser", "-s", args.port]).returncode == 0:
             print(f"smoke: {args.port} is open in another program (picocom?)", file=sys.stderr)
@@ -381,7 +411,7 @@ def main():
     run = Run(args.verbose)
     t0 = time.monotonic()
     now = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
-    print(f"smoke run on {args.board} ({args.host}), {now}")
+    print(f"smoke run on {board['name']} ({args.host}), {now}")
     if not args.no_console and "fs" in wanted:
         refresh_card_check(run, args.port, password)
     ssh = boardio.Ssh(args.host, args.user)
@@ -405,7 +435,7 @@ def main():
     f = run.facts
     print(f"image {f.get('image', '?')}, serial {f.get('serial', '?')}, "
           f"glitch detector resets since power-on: {f.get('glitch resets', '?')}")
-    print(behind_main(f.get("image")))
+    print(behind_main(f.get("image"), board["min_image"]))
     for line in f.get("health warn", []):
         print(f"health WARN: {' '.join(line.split())}")
     failed = run.failed()
