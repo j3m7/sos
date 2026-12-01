@@ -17,3 +17,9 @@ that accepts them accepts anyone's firmware.
 To sign a build with one: `cmake --preset debug -DSOS_SIGN_KEY=keys/dev-INSECURE-1.pem`.
 
 To check a hash: `openssl ec -in <key>.pem -pubout -outform DER | tail -c 64 | sha256sum`.
+
+**Only these two files (and this README) belong here.** `tools/lint-keys.sh`, run by the
+pre-commit hook and `just lint`, refuses any other file in `keys/` and any private key elsewhere
+in the tree (#502): a production key must never be committed, even by mistake.
+The check goes by path, so it can't tell if one of these two files has had its content replaced
+by a real key: never put a production key under a `dev-INSECURE-*` name.

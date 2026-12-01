@@ -97,6 +97,7 @@ typedef struct {
     uint64_t bytes;                 // message bytes received this sync, kept or not (P7)
     bool reset;                     // UIDVALIDITY changed: the local copy was emptied
     bool unreliable;                // the folder changed while being listed: nothing removed
+    bool short_listing;             // ...because it listed fewer messages than it has (#528)
     uint32_t cleaned;               // files in cur/ no record named, deleted (reconcile pass)
     uint32_t pushed_flags;          // flag changes the server took (one per message and flag)
     uint32_t pushed_deletes;        // moved to Trash

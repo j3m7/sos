@@ -842,24 +842,45 @@ static void step_list(mail_sync_t *y, uint32_t now_ms) {
         y->phase = PH_LIST_WAIT;
 }
 
+static listed_t *find_listed(mail_sync_t *y, uint32_t uid);
+
 // The listed messages, by UID (sequence order is UID order; unreported ones dropped).
 static void listed(mail_sync_t *y) {
     if (mail_session_result(y->s) != IMAP_OK) {
         fail(y, "the server won't list the folder's messages", mail_session_text(y->s));
         return;
     }
-    uint32_t k = 0;
+    uint32_t k = 0, reported = 0, last = 0;
     // A message flagged \\Deleted is as good as gone (it waits for an expunge): not kept.
-    for (uint32_t i = 0; i < y->list_n; i++)
-        if (y->list[i].uid && !(y->list[i].flags & IMAP_FLAG_DELETED) &&
-            (k == 0 || y->list[i].uid > y->list[k - 1].uid))
+    for (uint32_t i = 0; i < y->list_n; i++) {
+        if (!y->list[i].uid || y->list[i].uid <= last)
+            continue;                       // not reported, or out of UID order
+        last = y->list[i].uid;
+        reported++;
+        if (!(y->list[i].flags & IMAP_FLAG_DELETED))
             y->list[k++] = y->list[i];
+    }
+    // An OK listing with fewer usable rows than the folder has (rows without a UID, out of
+    // order, missing) can't say what's gone: as with an expunge during it, nothing is removed
+    // (#528, F049).
+    if (reported < y->list_n) {
+        y->stats.short_listing = !y->stats.unreliable;  // an expunge during it says it better
+        y->stats.unreliable = true;
+    }
     y->list_n = k;
     y->stats.listed = k;
     y->i = y->st.n;
     y->phase = y->stats.unreliable ? PH_DOWNLOAD : PH_PRUNE;
-    if (y->stats.unreliable)
+    if (y->stats.unreliable) {
+        // The flags of the messages it did name are as the server has them now (F028): the
+        // refresh step_prune does for a full listing, without its removals.
+        for (uint32_t i = 0; i < y->st.n; i++) {
+            const listed_t *l = find_listed(y, y->st.r[i].uid);
+            if (l)
+                y->st.r[i].flags = l->flags;
+        }
         y->i = y->list_n;
+    }
 }
 
 static listed_t *find_listed(mail_sync_t *y, uint32_t uid) {
