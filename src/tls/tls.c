@@ -85,6 +85,8 @@ struct tls_conn {
     tls_chain_fn chain_fn;
     void *chain_arg;
     bool chain_given;               // chain_fn has been called (once per connection)
+    bool relax_dates;               // tls_opts_t.relax_dates (honoured for TLS_SYSTEM only)
+    bool refused_dates, refused_other;  // verify_cb() refused a certificate: on dates, otherwise
 
     WOLFSSL_CTX *ctx;
     WOLFSSL *ssl;
@@ -553,18 +555,27 @@ static void give_chain(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
 
 // wolfSSL calls this for every certificate that fails, and (WOLFSSL_ALWAYS_VERIFY_CB) for the
 // leaf even when it passed. The verdict is wolfSSL's, except that dates are let through for the
-// system's own connection (NTS-KE) while the clock isn't set. The leaf, if accepted, is noted
-// for the stats.
+// system's own connection (NTS-KE) while the clock isn't set, or when it asked for that
+// (relax_dates). The leaf, if accepted, is noted for the stats. A refusal is noted as one on
+// dates alone or not (stats.dates_refused), for NTS's relaxed retry.
 static int verify_cb(int preverify, WOLFSSL_X509_STORE_CTX *store) {
     int ok = preverify;
     if (verifying)
         give_chain(verifying, store);
+    bool date_error = store->error == ASN_BEFORE_DATE_E || store->error == ASN_AFTER_DATE_E;
     // Only the system's connection (NTS-KE, which sets the clock): a TLS_USER one isn't even
-    // started while the clock is unset (tls_admit_clock(), #487).
-    if (!ok && (store->error == ASN_BEFORE_DATE_E || store->error == ASN_AFTER_DATE_E) &&
-        verifying && tls_dates_waived(verifying->use, timesync_clock_set())) {
+    // started while the clock is unset (tls_admit_clock(), #487), and can't relax dates.
+    if (!ok && date_error && verifying &&
+        tls_dates_waived(verifying->use, timesync_clock_set(), verifying->relax_dates)) {
         verifying->stats.dates_unchecked = true;
         ok = 1;
+    }
+    if (!ok && verifying) {
+        if (date_error)
+            verifying->refused_dates = true;
+        else
+            verifying->refused_other = true;
+        verifying->stats.dates_refused = verifying->refused_dates && !verifying->refused_other;
     }
     if (ok && verifying && store->error_depth == 0)
         note_leaf(verifying, store);
@@ -638,7 +649,8 @@ static bool setup_session(tls_conn_t *c) {
     // This connection's own context, so its CAs are its own: the built-in roots, the approved
     // card file, and the extra root if tls_open_ex() was given one (trust.h).
     const char *what = "loading root certificate";
-    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, &what);
+    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len,
+                           tls_dates_waived(c->use, timesync_clock_set(), c->relax_dates), &what);
     if (r != WOLFSSL_SUCCESS) {
         wolf_error(c, what, r);
         return false;
@@ -770,6 +782,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     if (o) {
         c->chain_fn = o->chain_fn;
         c->chain_arg = o->chain_arg;
+        c->relax_dates = o->relax_dates;
     }
 
     cyw43_arch_lwip_begin();

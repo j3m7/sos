@@ -16,6 +16,7 @@
 #include "time/rtc.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
+#include "time/timetrust.h"
 #include "time/tzzone.h"
 
 static void show_ntp_sync_hours(shell_t *sh) {
@@ -128,7 +129,76 @@ static void cmd_time_server(shell_t *sh, const char *value) {
     shell_eprintf(sh, "used from the next sync ('time sync' to sync now)\n");
 }
 
+#define TIME_SET_FORMS "YYYY-MM-DD HH:MM[:SS] (UTC) or Unix seconds"
+
+// `time set <YYYY-MM-DD HH:MM[:SS] | unix s>` (console only): the last resort when no sync works
+// (docs/design/time-trust.md §3.6). The clock and the RTC take it, unverified.
+static void cmd_time_set(shell_t *sh, const char *value) {
+    while (*value == ' ')
+        value++;
+    if (!*value) {
+        shell_eprintf(sh, "usage: time set <" TIME_SET_FORMS ">\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!shell_require_admin(sh))
+        return;
+    int64_t t;
+    if (!timetrust_parse(value, &t)) {
+        shell_eprintf(sh, "not set: give the time as " TIME_SET_FORMS "\n");
+        shell_job_failed(sh);
+        return;
+    }
+    char buf[24], date[24];
+    switch (timesync_set_by_hand(t)) {
+    case TIMESYNC_SET_RANGE:
+        shell_eprintf(sh, "not set: the time must be from this firmware's build to 2099-12-31\n");
+        shell_job_failed(sh);
+        return;
+    case TIMESYNC_SET_BUSY:
+        shell_eprintf(sh, "not set: a sync is running ('time' shows it); try again when it ends\n");
+        shell_job_failed(sh);
+        return;
+    case TIMESYNC_SET_NO_RTC:
+        shell_eprintf(sh, "the RTC didn't take it: the clock is set until the next boot\n");
+        break;
+    case TIMESYNC_SET_OK:
+        break;
+    }
+    timeconv_format(t, buf, sizeof(buf));
+    shell_eprintf(sh, "time:   %s UTC (from console, not verified since boot)\n", buf);
+    int64_t floor = timesync_floor();
+    if (timetrust_set_warns(t, floor)) {
+        timeconv_format(floor, date, sizeof(date));
+        shell_eprintf(sh, "warning: earlier than the last time NTS verified (%.10s); a sync will "
+                          "move the clock forward again\n", date);
+    }
+}
+
 #ifdef SOS_TEST_COMMANDS
+// `time rtc-set <time>` (test builds, console only): write the RTC alone, for the board run of
+// docs/design/time-trust.md §5; the next boot reads it.
+static void cmd_time_rtc_set(shell_t *sh, const char *value) {
+    while (*value == ' ')
+        value++;
+    if (!shell_require_admin(sh))
+        return;
+    int64_t t;
+    if (!timetrust_parse(value, &t)) {
+        shell_eprintf(sh, "usage: time rtc-set <" TIME_SET_FORMS ">\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!timesync_rtc_set(t)) {
+        shell_eprintf(sh, "the RTC didn't take it (2000 to 2099 only)\n");
+        shell_job_failed(sh);
+        return;
+    }
+    char buf[24];
+    timeconv_format(t, buf, sizeof(buf));
+    shell_eprintf(sh, "rtc:    %s UTC (the clock is unchanged; reboot to read it)\n", buf);
+}
+
 // `time load [7 | 12.5]` (test builds): the RTC crystal's load capacitance (CAP_SEL), set until
 // the next boot puts the build's (SOS_RTC_LOAD_PF) back. Not a setting: the configuration is
 // left alone.
@@ -185,15 +255,20 @@ void time_command(shell_t *sh, char *args) {
         cmd_time_server(sh, args + 6);
     else if (!strncmp(args, "cal", 3) && (args[3] == ' ' || !args[3]))
         cmd_time_cal(sh, args + 3);
+    else if (!strncmp(args, "set", 3) && (args[3] == ' ' || !args[3]))
+        cmd_time_set(sh, args + 3);
     else if (!strncmp(args, "zone", 4) && (args[4] == ' ' || !args[4]))
         tzzone_command(sh, args + 4);
 #ifdef SOS_TEST_COMMANDS
     else if (!strncmp(args, "load", 4) && (args[4] == ' ' || !args[4]))
         cmd_time_load(sh, args + 4);
+    else if (!strncmp(args, "rtc-set", 7) && (args[7] == ' ' || !args[7]))
+        cmd_time_rtc_set(sh, args + 7);
 #endif
     else {
-        shell_eprintf(sh, "usage: time [sync [sntp] | auto [off | <hours>] | server [<name> | default] | "
-                          "cal [off | <ppm>] | zone [<name> | utc | list [<prefix>] | install]]\n");
+        shell_eprintf(sh, "usage: time [sync [sntp] | set <time> | auto [off | <hours>] | "
+                          "server [<name> | default] | cal [off | <ppm>] | "
+                          "zone [<name> | utc | list [<prefix>] | install]]\n");
         shell_job_failed(sh);
     }
 }
@@ -266,12 +341,14 @@ static const shell_values_t time_zones = SHELL_VALUES_INIT(tzzone_tab);
 #define W(name) {name, NULL, 0}
 const shell_word_t time_words[] = {
     {"sync", (const shell_word_t[]){{"sntp", NULL, SHELL_ADMIN}, END}, 0},
+    {"set", NULL, SHELL_ADMIN},
     {"auto", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},
     {"server", SHELL_VALUES_OF(time_servers), 0},
     {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ADMIN}, END}, 0},
     {"zone", SHELL_VALUES_OF(time_zones), 0},
 #ifdef SOS_TEST_COMMANDS
     {"load", (const shell_word_t[]){W("7"), W("12.5"), END}, SHELL_ADMIN | SHELL_HIDDEN},
+    {"rtc-set", NULL, SHELL_ADMIN | SHELL_HIDDEN},
 #endif
     END};
 const shell_word_t nts_words[] = {{"ke", SHELL_VALUES_OF(nts_hosts), 0}, W("query"), END};

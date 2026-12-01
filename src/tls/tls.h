@@ -10,7 +10,8 @@
 // (trust.h).
 // Certificate dates are checked only when the clock is set (timesync); before that, a chain
 // that is otherwise valid is accepted and the fact is logged, since the clock may be what this
-// connection is about to set (NTS).
+// connection is about to set (NTS). The system's connection may also ask for that on a set clock
+// (tls_opts_t.relax_dates).
 //
 // tls_open_plain() opens the same kind of connection without TLS (plain TCP, for plain http in
 // fetch): the same DNS, connect, timeouts, receive buffering and flow control, and the same
@@ -41,7 +42,10 @@ typedef struct {
     uint64_t handshake_us;      // TCP connected -> handshake done
     uint32_t longest_step_us;   // longest single wolfSSL call (main loop blocked that long)
     size_t heap_peak;           // most wolfSSL heap in use at once since tls_open()
-    bool dates_unchecked;       // certificate dates skipped (clock not set)
+    bool dates_unchecked;       // certificate dates skipped (clock not set, or relax_dates)
+    // The handshake was refused on certificate dates alone (ASN_BEFORE_DATE_E or
+    // ASN_AFTER_DATE_E, and no other certificate error): what NTS retries with dates relaxed.
+    bool dates_refused;
     // The server's own certificate (the chain's leaf), once the handshake accepted it. cert_known
     // is false if it couldn't be read; then the rest is empty.
     bool cert_known;
@@ -82,6 +86,11 @@ typedef struct {
     size_t extra_root_len;
     tls_chain_fn chain_fn;      // gets the chain the server sent (tls roots add, §4.1)
     void *chain_arg;
+    // Check no certificate dates, as while the clock isn't set: the chain's, and the roots' own
+    // while loading them for this connection. Honoured only for TLS_SYSTEM (tls_dates_waived()):
+    // NTS-KE's one retry after a refusal on dates with the clock unverified
+    // (docs/design/time-trust.md §3.2). Signatures and the host name are still checked.
+    bool relax_dates;
 } tls_opts_t;
 
 // Start a connection. alpn may be NULL. `use` says whose it is: TLS_USER connections (requests

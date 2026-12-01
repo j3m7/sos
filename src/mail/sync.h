@@ -115,6 +115,8 @@ typedef struct {
                                     // messages back in the list
     uint32_t dropped_pending;       // changes dropped: a UIDVALIDITY reset, the message gone, or
                                     // more local changes than the account's cap keeps (#527)
+    uint32_t refetched;             // records whose file had gone from cur/: downloaded again
+                                    // (#531)
     uint32_t adopted;               // files already in cur/ taken as their message's: under its
                                     // exact name before downloading, or renamed (reconcile)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time

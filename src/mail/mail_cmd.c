@@ -1205,6 +1205,9 @@ static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
                          "local changes kept)", (unsigned)st->trimmed);
     if (st->state_broken)
         shell_printf(sh, " (the folder's state here wasn't valid: started again)");
+    if (st->refetched)                      // #531
+        shell_printf(sh, " (%u downloaded again: their files had gone)",
+                     (unsigned)st->refetched);
     shell_printf(sh, "; %u kept of %u on the server", (unsigned)st->listed, (unsigned)st->exists);
     if (st->reset)
         shell_printf(sh, " (the server reset the folder: its copy here started again)");

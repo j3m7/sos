@@ -170,6 +170,8 @@ FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
         return FR_DENIED;
     if (i >= 0 && card[i].locked)
         return FR_LOCKED;
+    if (i >= 0 && (mode & FA_CREATE_NEW) == FA_CREATE_NEW)
+        return FR_EXIST;
     if (mode & FA_WRITE) {
         if (!parent_ok(path))
             return FR_NO_PATH;
@@ -674,6 +676,23 @@ TEST(xf_stops_when_the_card_changes_and_deletes_nothing) {
     CHECK(part_seen);                       // some swap caught a file half written
 }
 
+// A .part already there is someone's file: that entry is skipped, the .part kept as it was and
+// the rest extracted (#556).
+TEST(xf_never_overwrites_a_part) {
+    setup();
+    card_put("/a.tar", "tar/ustar.tar");
+    card_add("/out", true, "", 0);
+    card_add("/out/dir", true, "", 0);
+    card_add("/out/dir/random.bin.part", false, "mine", 4);
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("dir/random.bin: its .part exists (move or remove it)\n");
+    CHECK_HAS("3 files, 2 directories, 1 skipped\n");  // dir/ was already there
+    CHECK(card_text("/out/dir/random.bin.part", "mine"));
+    CHECK(card_exact("/out/dir/random.bin") < 0);
+    CHECK(card_exact("/out/dir/lines.txt") >= 0);
+    check_released();
+}
+
 TEST(xf_v7_b256_signed_global) {
     setup();
     card_put("/v7.tar", "tar/v7.tar");
@@ -1084,6 +1103,19 @@ TEST(cf_round_trip) {
     run("tar xf a.tar -C /out");
     CHECK_HAS("6 files, 16 directories, 0 skipped\n");
     CHECK(same_tree("/t", "/out/t"));
+    check_released();
+}
+
+// A .part already there is someone's file: refused, kept as it was, no archive (#556).
+TEST(cf_never_overwrites_a_part) {
+    setup();
+    static tt_entry_t e[32];
+    c_tree(e);
+    card_add("/a.tar.part", false, "mine", 4);
+    run("tar cf a.tar t");
+    CHECK_HAS("tar: a.tar.part: exists (move or remove it)\n");
+    CHECK(card_text("/a.tar.part", "mine"));
+    CHECK(card_exact("/a.tar") < 0);
     check_released();
 }
 
@@ -1676,6 +1708,8 @@ TEST_MAIN(
     RUN(x_from_a_pipe_usage_and_memory);
     RUN(xf_each_format);
     RUN(xf_stops_when_the_card_changes_and_deletes_nothing);
+    RUN(xf_never_overwrites_a_part);
+    RUN(cf_never_overwrites_a_part);
     RUN(xf_v7_b256_signed_global);
     RUN(tf_lists_and_says_what_xf_would_skip);
     RUN(tf_is_paced_by_the_terminal);
