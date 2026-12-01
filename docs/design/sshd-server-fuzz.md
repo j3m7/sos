@@ -281,8 +281,10 @@ it through the same `run_event()` the target uses, so a replay is the recording.
 checks each still gets that far. A session counts as logged in once `server.c` has counted the
 login, even if the application ends it in the same pass.
 
-Recordings stay under `just fuzz`'s `-max_len` (8400 bytes), so there is no rekey session: its
-second key exchange makes it 13 KB, and the `ssh` target covers rekeys. With these seeds the
+Recordings were kept under 8400 bytes, the `-max_len` `just fuzz` passed until #547, so there is
+no rekey session here: its second key exchange makes it 13 KB. The `ssh` target's rekey seed is
+14474 bytes; `just fuzz` now lets libFuzzer take its length cap from the corpus (the longest
+seed), so that seed is mutated whole. With these seeds the
 target starts at coverage 1216 and passes phase 1's 20-minute figure (1287) within 3 minutes.
 
 ## 11. As built (phase 3)
