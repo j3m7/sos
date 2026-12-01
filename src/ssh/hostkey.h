@@ -37,7 +37,8 @@ void hostkey_owner_gone(void);
 typedef struct {
     bool have_key;              // a host key is in use
     bool gave_up;               // none, for a reason that lasts until a reboot (or a refusal)
-    bool unsealed;              // the key in use is a plain record, used as it is
+    bool unsealed;              // the key in use is a plain record, used as it is (no root
+                                // secret, or sealing it failed this boot)
     bool page_matches;          // have_key, and the stored page is the one loaded
 } hostkey_health_t;
 void hostkey_health(hostkey_health_t *out);
