@@ -293,6 +293,16 @@ TEST(save_names) {
     STR_EQ(save(NULL, "../1/x", "image/jpeg"), "part---1.jpg");
 }
 
+// #529 (F025): a character the terminal shows as '.' and the line editor won't take becomes one
+// '_' in the saved name: "invoice<U+202E>fdp.exe" can't pass for "invoice.exe.pdf", and the name
+// can be typed. Accented and CJK names stay as they are.
+TEST(save_names_without_hidden_characters) {
+    STR_EQ(save("invoice\xe2\x80\xae" "fdp.exe", "2", NULL), "invoice_fdp.exe");    // U+202E
+    STR_EQ(save("a\xe2\x80\x8b" "b.txt", "2", NULL), "a_b.txt");                    // U+200B
+    STR_EQ(save("caf\xc3\xa9.txt", "2", NULL), "caf\xc3\xa9.txt");
+    STR_EQ(save("\xe6\x97\xa5\xe6\x9c\xac.pdf", "2", NULL), "\xe6\x97\xa5\xe6\x9c\xac.pdf");
+}
+
 TEST(save_names_long) {
     char raw[400];
     // 300 bytes: cut to 100, the extension kept.
@@ -338,4 +348,5 @@ TEST_MAIN(
     RUN(token);
     RUN(save_names);
     RUN(save_names_long);
+    RUN(save_names_without_hidden_characters);
 )

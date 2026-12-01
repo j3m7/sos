@@ -58,8 +58,11 @@ const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set);
                     "certificate"
 bool tls_host_is_ip(const char *host);
 
-// Whether verify_cb() lets a certificate date error through: only for TLS_SYSTEM, and only
-// while the clock isn't set.
-bool tls_dates_waived(tls_use_t use, bool clock_set);
+// Whether verify_cb() lets a certificate date error through, and a root's own dates are ignored
+// while loading it: only for TLS_SYSTEM, and only while the clock isn't set or when the
+// connection asked for it (`relax`: tls_opts_t.relax_dates, the NTS-KE retry after a refusal on
+// dates with the clock unverified, docs/design/time-trust.md §3.2). A TLS_USER connection
+// never has dates waived, whatever it asks.
+bool tls_dates_waived(tls_use_t use, bool clock_set, bool relax);
 
 #endif

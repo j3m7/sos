@@ -708,12 +708,14 @@ static void push_stats(lua_State *L, const lua_http_stats_t *s) {
 }
 
 // The request described by the options table at index t.
-// sos.http.download's file: one piece of the body, already in lua_req.data (lua_req.len bytes),
-// written to it (the first piece creates or truncates it). False if the write failed.
+// sos.http.download's file (its .part): one piece of the body, already in lua_req.data
+// (lua_req.len bytes), written to it. The first piece creates it, and only a new file: a
+// <file>.part already there is someone's and is refused, not truncated (#556). False if the
+// write failed.
 static bool file_piece(const char *file, bool first) {
     memcpy(lua_req.path, file, strlen(file) + 1);
     lua_req.type = LR_WRITE;
-    lua_req.offset = first ? LR_WRITE_FIRST : LR_WRITE_MORE;
+    lua_req.offset = first ? LR_WRITE_NEW : LR_WRITE_MORE;
     request();
     return lua_req.result >= 0;
 }
@@ -795,7 +797,8 @@ static int http_request(lua_State *L, int t, const char *file) {
     push_headers(L);
     lua_setfield(L, -2, "headers");
 
-    bool to_file = file && status >= 200 && status < 300;
+    // As fetch (http_status_complete(), #514): only a whole representation goes to the file.
+    bool to_file = file && (status == 200 || status == 203);
     lua_Integer limit = max_body >= 0 ? max_body : to_file ? 0x7fffffff : HTTP_LUA_BODY_MAX;
     luaL_Buffer b;
     luaL_buffinit(L, &b);

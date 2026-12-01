@@ -98,6 +98,8 @@ typedef struct {
     bool reset;                     // UIDVALIDITY changed: the local copy was emptied
     bool unreliable;                // the folder changed while being listed: nothing removed
     bool short_listing;             // ...because it listed fewer messages than it has (#528)
+    uint32_t trimmed;               // records over the account's cap dropped at load (#527)
+    bool state_broken;              // the state file wasn't valid: the folder started again
     uint32_t cleaned;               // files in cur/ no record named, deleted (reconcile pass)
     uint32_t pushed_flags;          // flag changes the server took (one per message and flag)
     uint32_t pushed_deletes;        // moved to Trash
@@ -111,7 +113,10 @@ typedef struct {
     uint32_t self_dropped;          // deletes or moves whose destination is this folder itself
                                     // (a Trash LIST doesn't mark, a move to itself): dropped, the
                                     // messages back in the list
-    uint32_t dropped_pending;       // changes dropped: a UIDVALIDITY reset or the message gone
+    uint32_t dropped_pending;       // changes dropped: a UIDVALIDITY reset, the message gone, or
+                                    // more local changes than the account's cap keeps (#527)
+    uint32_t refetched;             // records whose file had gone from cur/: downloaded again
+                                    // (#531)
     uint32_t adopted;               // files already in cur/ taken as their message's: under its
                                     // exact name before downloading, or renamed (reconcile)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time

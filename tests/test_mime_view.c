@@ -601,6 +601,53 @@ TEST(a_view_file_per_shell) {
     CHECK(!strncmp(pa, "/var/tmp/mail-view-", 19));
 }
 
+// #530 (F032): slots are held by live shells. When every one is taken, a new shell is refused
+// (it used to take the next slot round, possibly one whose pager still had the file open); a
+// shell that ends gives its slot back (and its file goes), and the next shell gets that one.
+TEST(view_slots_are_given_back_not_taken) {
+    card();
+    static shell_t shells[9];
+    char path[9][MIME_VIEW_PATH_MAX];
+    unsigned got = 0;
+    while (got < 9 && mime_view_path(&shells[got], path[got]))
+        got++;
+    CHECK(got >= 2 && got < 9);                         // others' slots (earlier tests) count
+    CHECK(!path[got][0]);                               // refused: nothing to write to
+    put_file(path[1], "another session's view", 22);
+    FIL open_view;
+    CHECK(f_open(&open_view, path[1], FA_READ) == FR_OK);   // its pager has it open
+    put_file(path[0], "the first's view", 16);
+    mime_view_forget(&shells[0]);                       // the first session ended
+    FILINFO fi;
+    CHECK(f_stat(path[0], &fi) == FR_NO_FILE);          // its text isn't left behind
+    char again[MIME_VIEW_PATH_MAX];
+    CHECK(mime_view_path(&shells[got], again));
+    CHECK(!strcmp(again, path[0]) && strcmp(again, path[1]) != 0);
+    f_close(&open_view);
+    for (unsigned i = 1; i <= got; i++)
+        mime_view_forget(&shells[i]);
+}
+
+// #530 (F055): a multipart marked as an attachment is listed, never the text shown or quoted.
+TEST(an_attached_multipart_is_not_the_text) {
+    static const char attached[] =
+        "Subject: a\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"o\"\r\n\r\n"
+        "--o\r\nContent-Type: multipart/alternative; boundary=\"i\"\r\n"
+        "Content-Disposition: attachment; filename=\"inner.txt\"\r\n\r\n"
+        "--i\r\nContent-Type: text/plain\r\n\r\nAttached text\r\n--i--\r\n--o--\r\n";
+    CHECK_EQ(render(attached, sizeof(attached) - 1, MIME_VIEW_TEXT_ONLY), MIME_VIEW_NO_TEXT);
+    LACKS("Attached text");
+    static const char with_text[] =
+        "Subject: b\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"o\"\r\n\r\n"
+        "--o\r\nContent-Type: multipart/alternative; boundary=\"i\"\r\n"
+        "Content-Disposition: attachment\r\n\r\n"
+        "--i\r\nContent-Type: text/plain\r\n\r\nAttached text\r\n--i--\r\n"
+        "--o\r\nContent-Type: text/plain\r\n\r\nSibling text\r\n--o--\r\n";
+    CHECK_EQ(render(with_text, sizeof(with_text) - 1, MIME_VIEW_TEXT_ONLY), MIME_VIEW_DONE);
+    HAS("Sibling text");
+    LACKS("Attached text");
+}
+
 TEST_MAIN(
     RUN(plain);
     RUN(alternative_shows_the_plain_text);
@@ -622,4 +669,6 @@ TEST_MAIN(
     RUN(last_in_a_chain);
     RUN(output_cancelled);
     RUN(a_view_file_per_shell);
+    RUN(view_slots_are_given_back_not_taken);
+    RUN(an_attached_multipart_is_not_the_text);
 )

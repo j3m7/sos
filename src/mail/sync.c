@@ -85,6 +85,10 @@ struct mail_sync {
     // tmp/ cleanup
     DIR d;
     bool d_open;
+    // The reconcile walk (#531): which records' files it met (by index in st.r), so a STORED
+    // record whose file has gone is downloaded again; redownload: that pass already ran once.
+    uint8_t rec_seen[(MAIL_STATE_MAX + 7) / 8];
+    bool redownload;
     // Room: records, the list, the state file's bytes (sized by cap).
     size_t file_cap;
     uint8_t *file;
@@ -334,6 +338,77 @@ static bool card_same(mail_sync_t *y) {
 
 // --- the state file ------------------------------------------------------------------------------
 
+// One record of the state file open in f, at index i.
+static FRESULT read_rec(FIL *f, uint32_t i, uint8_t rec[MAIL_STATE_RECORD]) {
+    UINT got = 0;
+    FRESULT fr = f_lseek(f, MAIL_STATE_HEADER + (FSIZE_t)i * MAIL_STATE_RECORD);
+    if (fr == FR_OK)
+        fr = f_read(f, rec, MAIL_STATE_RECORD, &got);
+    return fr == FR_OK && got != MAIL_STATE_RECORD ? FR_INT_ERR : fr;
+}
+
+// A state with more records than the account keeps now (its cap was lowered: mail remove, then
+// mail add, #527). Read a record at a time (the buffers hold `cap`): every record with a local
+// change not yet sent first, then the newest of the rest, up to the cap. What doesn't fit is
+// counted and reported, and the trimmed state saved. False if the file can't be read (the sync
+// fails, as for any unreadable state: starting again would lose the local changes).
+static bool load_trimmed(mail_sync_t *y, FIL *f) {
+    uint8_t rec[MAIL_STATE_HEADER];
+    UINT got = 0;
+    uint32_t count = 0, pending = 0, last = 0;
+    FRESULT fr = f_read(f, rec, MAIL_STATE_HEADER, &got);
+    if (fr == FR_OK && got != MAIL_STATE_HEADER)
+        fr = FR_INT_ERR;
+    const char *bad = fr == FR_OK ? mail_fstate_header(rec, &y->st, &count) : NULL;
+    if (!bad && fr == FR_OK &&
+        f_size(f) != MAIL_STATE_HEADER + (FSIZE_t)count * MAIL_STATE_RECORD)
+        bad = "the size doesn't match the record count";
+    mail_rec_t r;
+    for (uint32_t i = 0; !bad && fr == FR_OK && i < count; i++) {   // check, count the changes
+        fr = read_rec(f, i, rec);
+        if (fr == FR_OK && !(bad = mail_fstate_record(rec, &y->st, last, &r))) {
+            last = r.uid;
+            pending += mail_rec_pending(&r);
+        }
+    }
+    if (fr != FR_OK) {
+        fail(y, "the folder's state can't be read", fr_text(fr));
+        return false;
+    }
+    if (bad) {                              // as mail_fstate_parse() leaves a bad file
+        y->st.n = 0;
+        y->st.uidvalidity = y->st.uidnext = 0;
+        y->st.modseq = 0;
+        y->st.trash = false;
+        y->stats.state_broken = true;
+        return true;
+    }
+    uint32_t cap = y->st.cap;
+    uint32_t keep_pending = pending < cap ? pending : cap;
+    uint32_t keep_rest = cap - keep_pending;
+    uint32_t rest = count - pending;
+    uint32_t skip_pending = pending - keep_pending, skip_rest = rest > keep_rest ? rest - keep_rest : 0;
+    uint32_t seen_pending = 0, seen_rest = 0;
+    for (uint32_t i = 0; i < count; i++) {          // oldest dropped first, of each kind
+        if ((fr = read_rec(f, i, rec)) != FR_OK)
+            break;
+        mail_fstate_record(rec, &y->st, 0, &r);
+        bool keep = mail_rec_pending(&r) ? seen_pending++ >= skip_pending
+                                         : seen_rest++ >= skip_rest;
+        if (keep)
+            y->st.r[y->st.n++] = r;
+    }
+    if (fr != FR_OK) {
+        y->st.n = 0;
+        fail(y, "the folder's state can't be read", fr_text(fr));
+        return false;
+    }
+    y->stats.trimmed = count - y->st.n;
+    y->stats.dropped_pending += skip_pending;
+    y->since_save++;
+    return true;
+}
+
 // The folder's state, or none when it has no state file yet (or a broken one: it starts again,
 // keeping the files it finds, see step_download). Any other error fails the folder: starting
 // again then would save an empty state over one that may hold local changes not yet pushed.
@@ -349,14 +424,21 @@ static bool load_state(mail_sync_t *y) {
         return false;
     }
     UINT got = 0;
+    if (f_size(&f) > y->file_cap) {         // more records than the account now keeps
+        bool ok = load_trimmed(y, &f);
+        f_close(&f);
+        return ok;
+    }
     fr = f_read(&f, y->file, (UINT)y->file_cap, &got);
     f_close(&f);
     if (fr != FR_OK) {
         fail(y, "the folder's state can't be read", fr_text(fr));
         return false;
     }
-    if (mail_fstate_parse(y->file, got, &y->st) != NULL)
+    if (mail_fstate_parse(y->file, got, &y->st) != NULL) {
         y->st.n = 0;                        // no usable state: the folder starts again
+        y->stats.state_broken = got > 0;    // ...and the report says so (#527)
+    }
     return true;
 }
 
@@ -504,7 +586,7 @@ static void step_clean(mail_sync_t *y) {
 
 static bool pending_any(const mail_sync_t *y) {
     for (uint32_t i = 0; i < y->st.n; i++)
-        if ((y->st.r[i].pending & 0x1f) || (y->st.r[i].state & (MAIL_REC_DELETE | MAIL_REC_MOVE)))
+        if (mail_rec_pending(&y->st.r[i]))
             return true;
     return false;
 }
@@ -512,7 +594,7 @@ static bool pending_any(const mail_sync_t *y) {
 static uint32_t pending_count(const mail_sync_t *y) {
     uint32_t n = 0;
     for (uint32_t i = 0; i < y->st.n; i++)
-        if ((y->st.r[i].pending & 0x1f) || (y->st.r[i].state & (MAIL_REC_DELETE | MAIL_REC_MOVE)))
+        if (mail_rec_pending(&y->st.r[i]))
             n++;
     return n;
 }
@@ -902,7 +984,7 @@ static void step_prune(mail_sync_t *y) {
             r->flags = l->flags;
             continue;
         }
-        if ((r->pending & 0x1f) || (r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE)))
+        if (mail_rec_pending(r))
             y->stats.dropped_pending++;     // the server wins: gone there, change dropped
         mail_fstate_remove(&y->st, r->uid);
         y->stats.removed++;
@@ -915,6 +997,13 @@ static void step_prune(mail_sync_t *y) {
         return;
     }
     y->phase = PH_DOWNLOAD;
+}
+
+// The reconcile walk met record r's file.
+static void seen_rec(mail_sync_t *y, const mail_rec_t *r) {
+    uint32_t i = (uint32_t)(r - y->st.r);
+    if (i < MAIL_STATE_MAX)
+        y->rec_seen[i / 8] = (uint8_t)(y->rec_seen[i / 8] | (1u << (i % 8)));
 }
 
 // After a complete download pass: one entry of cur/ per step. A file whose name is ours (it
@@ -943,6 +1032,7 @@ static void step_reconcile(mail_sync_t *y) {
             return;
         }
         y->d_open = true;
+        memset(y->rec_seen, 0, sizeof(y->rec_seen));
         return;
     }
     FILINFO fi;
@@ -956,11 +1046,14 @@ static void step_reconcile(mail_sync_t *y) {
         // after the state is saved; a cut between leaves this one).
         bool ours = r && (r->state & MAIL_REC_STORED) && uv == y->st.uidvalidity &&
                     mail_maildir_name(uid, uv, r->name_flags, own, sizeof(own));
-        if (ours && !strcmp(own, fi.fname))
+        if (ours && !strcmp(own, fi.fname)) {
+            seen_rec(y, r);
             return;                         // its record's file
+        }
         if (ours) {
             FILINFO other;
             if (!path(p, y->o.maildir, "/cur/", own) || f_stat(p, &other) != FR_OK) {
+                seen_rec(y, r);
                 r->name_flags = (uint8_t)(mail_maildir_flags(fi.fname) & 0x1f);
                 y->stats.adopted++;         // renamed (flags changed) before a save: kept
                 y->since_save++;
@@ -975,6 +1068,30 @@ static void step_reconcile(mail_sync_t *y) {
     y->d_open = false;
     y->phase = PH_SAVE;
     y->after_save = PH_DONE;
+    // The records the walk met no file for: their files have gone (an rm over SSH, a repair).
+    // Marked not stored, pending changes kept, and downloaded again in a second pass of this
+    // sync (once: what that pass can't bring waits for the next sync) (#531).
+    uint32_t gone = 0;
+    for (uint32_t i = 0; i < y->st.n; i++) {
+        mail_rec_t *r = &y->st.r[i];
+        if (!(r->state & MAIL_REC_STORED) || (y->rec_seen[i / 8] & (1u << (i % 8))))
+            continue;
+        // A liar's kept header goes back to "header due"; any other header-only or whole file
+        // to a plain record, fetched as its size says.
+        r->state = (uint8_t)(r->state & MAIL_REC_OVERSIZED ? MAIL_REC_OVERSIZED
+                                                           : r->state & ~(MAIL_REC_STORED |
+                                                                          MAIL_REC_HEADER_ONLY));
+        gone++;
+    }
+    if (gone) {
+        y->stats.refetched += gone;
+        y->since_save += gone;
+        if (!y->redownload) {
+            y->redownload = true;
+            y->after_save = PH_DOWNLOAD;
+            y->i = y->list_n;
+        }
+    }
 }
 
 // The batch built so far goes out as one UID FETCH, tmp/batch.part open for its first answer.
@@ -1018,6 +1135,13 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
 
 // A record over its announced size whose header hasn't been fetched yet (#484): the download
 // asks for that header, as for a message over the size cap.
+// A record whose file is to be downloaded (again): none of the state bits that say where its
+// message is (#531: one whose file had gone from cur/ was cleared back to this).
+static bool file_due(const mail_rec_t *r) {
+    return !(r->state & (MAIL_REC_STORED | MAIL_REC_HEADER_ONLY | MAIL_REC_DELETE | MAIL_REC_MOVE |
+                         MAIL_REC_OVERSIZED));
+}
+
 static bool header_due(const mail_rec_t *r) {
     return (r->state & MAIL_REC_OVERSIZED) && !(r->state & (MAIL_REC_STORED | MAIL_REC_HEADER_ONLY));
 }
@@ -1048,7 +1172,7 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
     }
     for (; y->i > 0; y->i--) {              // already here (an oversized one's header is not)
         const mail_rec_t *have = mail_fstate_find(&y->st, y->list[y->i - 1].uid);
-        if (!have || header_due(have))
+        if (!have || header_due(have) || file_due(have))
             break;
     }
     if (y->nbatch && (y->i == 0 || y->nbatch >= MAIL_SYNC_BATCH ||

@@ -659,7 +659,33 @@ TEST(folder_names_round_trip) {
     CHECK(encodes("~peter/mail/\xe5\x8f\xb0\xe5\x8c\x97/\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e",
                   "~peter/mail/&U,BTFw-/&ZeVnLIqe-"));              // RFC 3501
     CHECK(encodes("\xf0\x9f\x98\x80 fun", "&2D3eAA- fun"));          // a surrogate pair
-    CHECK(encodes("tab\there", "tab&AAk-here"));                      // controls go in a shift
+    // Controls go in a shift; such a name isn't decoded for display (#529: a "\n" would print as
+    // a second row), so it shows as the raw mUTF-7.
+    CHECK(mutf7_encode("tab\there", 8, m, sizeof(m)) && !strcmp(m, "tab&AAk-here"));
+    CHECK_EQ(mutf7_decode("tab&AAk-here", 12, u, sizeof(u)), 0);
+}
+
+// #529 (F026): what the terminal can't show plainly doesn't decode: controls (a "\n", a "\t"),
+// C1 (U+0085), the line and paragraph separators, bidi and zero-width characters, inside or
+// outside the BMP. Ordinary names still decode.
+TEST(folder_names_without_hidden_characters) {
+    static const char *const refused[] = {
+        "Work&AAo-INBOX",           // "\n"
+        "a&AIU-b",                  // U+0085
+        "a&ICg-b",                  // U+2028
+        "a&ICk-b",                  // U+2029
+        "a&IC4-b",                  // U+202E (right-to-left override)
+        "a&IAs-b",                  // U+200B (zero width space)
+        "a&AH8-b",                  // DEL
+    };
+    for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        CHECK_EQ(mutf7_decode(refused[i], strlen(refused[i]), u, sizeof(u)), 0);
+        if (mutf7_decode(refused[i], strlen(refused[i]), u, sizeof(u)))
+            fprintf(stderr, "  decoded %s\n", refused[i]);
+    }
+    CHECK(mutf7_decode("Archiv&AOQ-", 11, u, sizeof(u)) && !strcmp(u, "Archiv\xc3\xa4"));
+    CHECK(mutf7_decode("&ZeVnLIqe-", 10, u, sizeof(u)) &&
+          !strcmp(u, "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"));
 }
 
 TEST(folder_names_strict) {
@@ -711,6 +737,7 @@ int main(void) {
     RUN(commands_send_the_rest_as_literals);
     RUN(commands_refuse_what_cant_be_sent);
     RUN(folder_names_round_trip);
+    RUN(folder_names_without_hidden_characters);
     RUN(folder_names_strict);
     RUN(a_hold_stops_after_the_response);
     printf("%d checks, %d failed\n", test_checks, test_failures);
