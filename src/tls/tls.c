@@ -150,6 +150,9 @@ static const char *error_text(int err) {
     case ASN_SIG_CONFIRM_E:
     case VERIFY_CERT_ERROR:
         return "the server's certificate failed verification";
+    case RSA_KEY_SIZE_E:
+    case ECC_KEY_SIZE_E:
+        return "a certificate's key is too small (RSA under 2048 bits, ECC under 256)";
     case ASN_SELF_SIGNED_E:
         return "the server's certificate is self-signed";
     case FATAL_ERROR:

@@ -25,6 +25,8 @@
 #   dev_n.pem        a device's self-signed CA:FALSE certificate, "dev.example" (#489)
 #   evil_n.pem       "bank.example", signed with dev N's key: must not verify under dev N
 #   ku_n.pem         self-signed CA:TRUE whose key usage lacks keyCertSign (#489)
+#   weak_rsa.pem     self-signed CA with an RSA 1024 key: under the 2048-bit minimum (#499)
+#   weak_ecc.pem     self-signed CA with a P-224 key: under the 256-bit minimum (#499)
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -146,6 +148,11 @@ ec evil_n
 signed evil_n "/CN=bank.example" evil_n dev_n -days 36500
 ec ku_n
 self ku_n "/O=SOS Test/CN=SOS Test Root N (no keyCertSign)" ku_n
+
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -out "$tmp/weak_rsa.key" 2>/dev/null
+self weak_rsa "/O=SOS Test/CN=SOS Test Weak RSA 1024" root
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-224 -out "$tmp/weak_ecc.key"
+self weak_ecc "/O=SOS Test/CN=SOS Test Weak P-224" root
 
 for f in "$out"/*.pem; do
     printf '%-24s %s\n' "$(basename "$f")" "$(openssl x509 -in "$f" -noout -subject -nameopt oneline)"

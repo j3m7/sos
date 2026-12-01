@@ -95,6 +95,29 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
 - `tls roots` shows the built-in roots and the file's state; `tls roots forget` (console) stops
   trusting it. A private key, or any PEM block other than a certificate, makes the file invalid.
 
+## What TLS checks, and what it doesn't
+
+Decisions recorded on 2026-12-01 (#499), answering the external audit's questions:
+
+- **Key sizes (F132):** a certificate's key must be at least RSA 2048 or ECC 256 bits (P-256,
+  P-384, P-521). Smaller curves aren't built at all, and a root with a smaller key is refused
+  by `tls roots approve` and `tls roots add` with the reason. wolfSSL's defaults were RSA 1024
+  and ECC 224. SHA-1 stays compiled: `sha1sum` and Lua's `sos.hash` use it. Public CAs haven't
+  issued SHA-1-signed certificates for years, and TLS 1.3 never signs a handshake with it.
+- **No revocation checking (F131):** SOS builds no OCSP, CRL or OCSP stapling, so a revoked
+  certificate that still chains to a trusted root is accepted. If a root you trust is
+  compromised, take it out of `/var/conf/tls/roots.pem` and approve the file again, or `tls
+  roots forget`; a built-in root needs a firmware update. OCSP stapling would be the option if
+  this changes.
+- **Where `tls roots add` downloads from (F128):** it follows the certificates' "CA Issuers"
+  URLs, or the `<root-url>` you give, usually over plain http, with up to 5 redirects to any
+  host, a LAN address included. It's console only, GET only, at most 3 downloads of at most
+  4 KB each, and nothing is trusted until you've seen the root and typed `yes`.
+- **Where redirects go (F129):** `fetch` follows up to 5 redirects to any host. TLS to an IP
+  address is refused (#490), so only plain-http hops can reach a LAN address by number. Lua's
+  `sos.http` can be pointed at any host directly; that's by design, and its scripts run with
+  SFTP's rights.
+
 ## HTTPS client
 
 The device can make HTTPS requests: from Lua scripts with `sos.http` (see [Lua scripts](lua.md#https)), and from any shell

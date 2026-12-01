@@ -520,6 +520,10 @@ Keep one SSH session open beside the console.
 
 ## 14. TLS, HTTPS and mail accounts
 
+What TLS deliberately doesn't do (no revocation checking, any destination for AIA downloads and
+redirects) and the minimum key sizes are recorded in
+[docs/tls.md](tls.md#what-tls-checks-and-what-it-doesnt).
+
 1. **[console]** `tls roots`
    You should see: `built-in: SSL.com Root Certification Authority ECC, ISRG Root X1`, then an
    `sd:` line with the state of `/var/conf/tls/roots.pem`. What follows

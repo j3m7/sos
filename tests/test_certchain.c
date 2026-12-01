@@ -560,6 +560,28 @@ TEST(root_error_text) {
     CHECK(!strcmp(tls_root_error(ASN_PARSE_E), "unsupported key type or size?"));
 }
 
+// #499 (F132): roots with keys under the minimums (RSA 2048, ECC 256 bits) are refused by
+// name; RSA 2048 (root B), P-256 (root A) and the built-in P-384 and RSA 4096 are accepted.
+TEST(weak_keys_refused) {
+    cert_t weak_rsa = load("weak_rsa"), weak_ecc = load("weak_ecc");
+    WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    CHECK(ctx != NULL);
+    int r = tls_load_root(ctx, weak_rsa.der, weak_rsa.len);
+    CHECK_EQ(r, RSA_KEY_SIZE_E);
+    CHECK(!strcmp(tls_root_error(r), "RSA key smaller than 2048 bits"));
+    // P-224: with the 256-bit minimum the curve isn't built at all (ECC_MIN_KEY_SZ), so the
+    // key doesn't decode; wolfSSL alone would have loaded it (its CA check is ineffective).
+    r = tls_load_root(ctx, weak_ecc.der, weak_ecc.len);
+    CHECK(r == ASN_OBJECT_ID_E || r == ECC_CURVE_OID_E || r == ECC_KEY_SIZE_E);
+    CHECK(!strcmp(tls_root_error(r), "unsupported ECC curve (P-256 or larger only)") ||
+          !strcmp(tls_root_error(r), "ECC key smaller than 256 bits"));
+    CHECK_EQ(tls_load_root(ctx, root_b.der, root_b.len), WOLFSSL_SUCCESS);
+    CHECK_EQ(tls_load_root(ctx, root_a.der, root_a.len), WOLFSSL_SUCCESS);
+    for (unsigned i = 0; i < tls_root_count; i++)
+        CHECK_EQ(tls_load_root(ctx, tls_roots[i].der, tls_roots[i].len), WOLFSSL_SUCCESS);
+    wolfSSL_CTX_free(ctx);
+}
+
 int main(void) {
     wolfSSL_Init();
     load_all();
@@ -590,6 +612,7 @@ int main(void) {
     RUN(builtin_root_expired);
     RUN(builtin_roots_all_expired);
     RUN(root_error_text);
+    RUN(weak_keys_refused);
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
