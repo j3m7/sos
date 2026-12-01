@@ -932,13 +932,19 @@ TEST(unread_directory_frees_nothing) {
     CHECK(r.plan.unread);
     CHECK(r.plan.lost_clusters >= lost.n_clusters);
     CHECK_EQ(r.plan.trims, 1);
-    // Freeing the directory's cluster made FSInfo stale: that is all that is written.
+    // Freeing the directory's cluster made FSInfo stale: that is all that is written. It is
+    // set unknown first, then to the final check's count (#558), which is what the FAT says:
+    // two writes, of the one sector.
     CHECK(r.plan.fsinfo);
-    CHECK_EQ(r.writes, 1);
+    CHECK_EQ(r.writes, 2);
     CHECK_EQ(r.done.lost_clusters + r.done.trims, 0);
     uint64_t lba[2];
     CHECK_EQ(fsck_disk_changed(d, lba, 2), 1);
     CHECK_EQ(lba[0], g.vol + g.fsinfo);
+    uint32_t fsi = damage_fsinfo_free(d, &g);
+    CHECK(fsi != UINT32_MAX);
+    CHECK_EQ(fsi, damage_count_free(d, &g));
+    CHECK_EQ(fsi, rep_final.res.free_clusters);
     CHECK(r.left.unread && r.left.lost_clusters == r.plan.lost_clusters);
     fsck_disk_free(d);
 }
