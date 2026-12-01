@@ -56,7 +56,18 @@ TEST(net_count_is_bounded) {
     CHECK_EQ(wifi_pick(NULL, 0, 100, 0xffffffffu), -1);
 }
 
+TEST(retry_delay_backs_off_to_a_cap) {
+    CHECK_EQ(wifi_pick_round_delay_ms(0), 15000);
+    CHECK_EQ(wifi_pick_round_delay_ms(1), 15000);
+    CHECK_EQ(wifi_pick_round_delay_ms(2), 30000);
+    CHECK_EQ(wifi_pick_round_delay_ms(3), 60000);
+    CHECK_EQ(wifi_pick_round_delay_ms(5), 240000);
+    CHECK_EQ(wifi_pick_round_delay_ms(6), 300000);
+    CHECK_EQ(wifi_pick_round_delay_ms(1000), 300000);    // capped, no overflow
+}
+
 TEST_MAIN(
+    RUN(retry_delay_backs_off_to_a_cap);
     RUN(no_networks);
     RUN(one_network);
     RUN(saved_order_wins_over_signal);

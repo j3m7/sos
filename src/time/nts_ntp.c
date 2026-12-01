@@ -41,16 +41,28 @@ static uint8_t *put_ef(uint8_t *p, uint16_t type, const uint8_t *body, size_t le
     return p + total;
 }
 
+// The request's size with `placeholders` placeholders for a cookie_len-byte cookie.
+static size_t request_len(size_t cookie_len, unsigned placeholders) {
+    size_t cookie_ef = 4 + pad4(cookie_len);
+    size_t auth_ef = 4 + 4 + NTS_NTP_NONCE_LEN + NTS_NTP_TAG_LEN;
+    return NTS_NTP_HEADER_LEN + 4 + NTS_NTP_UID_LEN + cookie_ef * (1 + placeholders) + auth_ef;
+}
+
+unsigned nts_ntp_max_placeholders(size_t cookie_len, size_t buflen) {
+    unsigned p = NTS_NTP_MAX_COOKIES - 1;
+    while (p && request_len(cookie_len, p) > buflen)
+        p--;
+    return p;
+}
+
 size_t nts_ntp_build_request(uint8_t *buf, size_t buflen, const uint8_t xmt[8],
                              const uint8_t uid[NTS_NTP_UID_LEN], const uint8_t *cookie,
                              size_t cookie_len, unsigned placeholders,
                              const uint8_t nonce[NTS_NTP_NONCE_LEN], const nts_aead_t *c2s) {
     if (cookie_len == 0 || cookie_len > NTS_NTP_COOKIE_MAX || placeholders >= NTS_NTP_MAX_COOKIES)
         return 0;
-    size_t cookie_ef = 4 + pad4(cookie_len);
     size_t auth_ef = 4 + 4 + NTS_NTP_NONCE_LEN + NTS_NTP_TAG_LEN;
-    size_t need = NTS_NTP_HEADER_LEN + 4 + NTS_NTP_UID_LEN + cookie_ef * (1 + placeholders) +
-                  auth_ef;
+    size_t need = request_len(cookie_len, placeholders);
     if (need > buflen)
         return 0;
 

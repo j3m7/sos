@@ -303,7 +303,10 @@ static void q_udp_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_
                        u16_t port) {
     (void)arg;
     (void)pcb;
-    if (!q.got && q.state == Q_WAITING && port == q.port && ip_addr_cmp(addr, &q.addr) &&
+    // The newest datagram replaces one not yet checked: a stream of forgeries from the server's
+    // address could otherwise hold the slot while the real reply was dropped (#513, audit
+    // F135). q_check_reply() copies it out under the lock before it parses.
+    if (q.state == Q_WAITING && port == q.port && ip_addr_cmp(addr, &q.addr) &&
         p->tot_len <= NTS_NTP_PACKET_MAX) {
         q.rx_len = pbuf_copy_partial(p, q_rx, p->tot_len, 0);
         q.rx_boot_us = time_us_64();
@@ -367,20 +370,26 @@ const char *nts_query_start(void) {
 }
 
 static void q_send(void) {
-    // Use the newest cookie and ask for enough new ones to have NTS_NTP_MAX_COOKIES again.
-    unsigned i = --result.cookie_count;
-    unsigned placeholders = NTS_NTP_MAX_COOKIES - 1 - result.cookie_count;
+    // Use the newest cookie and ask for enough new ones to have NTS_NTP_MAX_COOKIES again, as
+    // many as fit in the packet: large cookies with several lost replies overflowed it, and the
+    // cookie was spent on a request never sent (#513, audit F144).
+    unsigned i = result.cookie_count - 1;
+    unsigned placeholders = NTS_NTP_MAX_COOKIES - 1 - i;
+    unsigned fit = nts_ntp_max_placeholders(result.cookie_len[i], NTS_NTP_PACKET_MAX);
+    if (placeholders > fit)
+        placeholders = fit;
     uint8_t nonce[NTS_NTP_NONCE_LEN];
     random_bytes(q.uid, sizeof(q.uid));
     random_bytes(nonce, sizeof(nonce));
     random_bytes(q.xmt, sizeof(q.xmt));         // the real send time stays here (RFC 9109)
     size_t len = nts_ntp_build_request(q_tx, NTS_NTP_PACKET_MAX, q.xmt, q.uid, result.cookies[i],
                                        result.cookie_len[i], placeholders, nonce, &aead_c2s);
-    memset(result.cookies[i], 0, sizeof(result.cookies[i]));   // a cookie is used only once
     if (!len) {
-        q_finish(false, "building the request failed");
+        q_finish(false, "building the request failed");     // the cookie is still unused
         return;
     }
+    result.cookie_count = i;                    // a cookie is used only once
+    memset(result.cookies[i], 0, sizeof(result.cookies[i]));
 
     cyw43_arch_lwip_begin();
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)len, PBUF_RAM);
@@ -401,16 +410,25 @@ static void q_send(void) {
 }
 
 static void q_check_reply(void) {
-    // T4: the clock now, minus the time since the reply arrived.
-    int64_t t4 = clock_now_us() - (int64_t)(time_us_64() - q.rx_boot_us);
-    nts_ntp_reply_t *r = heap_alloc(HEAP_TIME, sizeof(*r));
+    // The parsed reply and a copy of the datagram, in one block (freed together).
+    nts_ntp_reply_t *r = heap_alloc(HEAP_TIME, sizeof(*r) + NTS_NTP_PACKET_MAX);
     if (!r) {
         q_finish(false, "out of memory");
         return;
     }
+    uint8_t *rx = (uint8_t *)(r + 1);
+    // Copied under the lock: lwIP context may put a newer datagram in q_rx meanwhile.
+    cyw43_arch_lwip_begin();
+    size_t rx_len = q.rx_len;
+    uint64_t rx_boot_us = q.rx_boot_us;
+    memcpy(rx, q_rx, rx_len);
+    q.got = false;
+    cyw43_arch_lwip_end();
+    // T4: the clock now, minus the time since the reply arrived.
+    int64_t t4 = clock_now_us() - (int64_t)(time_us_64() - rx_boot_us);
     const char *why = NULL;
     // The request has been sent: its buffer is free to decrypt the reply into.
-    nts_ntp_status_t st = nts_ntp_parse_reply(q_rx, q.rx_len, q.xmt, q.uid, &aead_s2c, q_tx,
+    nts_ntp_status_t st = nts_ntp_parse_reply(rx, rx_len, q.xmt, q.uid, &aead_s2c, q_tx,
                                               NTS_NTP_PACKET_MAX, r, &why);
     if (st == NTS_NTP_INVALID) {
         // Not ours or not authentic: ignore it and keep waiting, so a forged packet can't
@@ -418,7 +436,6 @@ static void q_check_reply(void) {
         q.ignored++;
         q.last_reason = why;
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "nts: ignored a reply from %s: %s", q.server, why);
-        q.got = false;
         heap_release(HEAP_TIME, r);
         return;
     }
@@ -426,7 +443,6 @@ static void q_check_reply(void) {
         // A NAK isn't authenticated, so anyone who saw the request can send one. Keep waiting
         // for an authentic reply (RFC 8915 5.7); q_poll() acts on the NAK at the timeout.
         q.nak = true;
-        q.got = false;
         heap_release(HEAP_TIME, r);
         return;
     }
