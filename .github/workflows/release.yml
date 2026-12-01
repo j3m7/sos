@@ -106,7 +106,12 @@ jobs:
           # shellcheck disable=SC2016 # $repo and $arch are pacman's
           echo "Server = https://archive.archlinux.org/repos/$ARCHIVE_DATE/"'$repo/os/$arch' \
             > /etc/pacman.d/mirrorlist
-          pacman -Syy --noconfirm git >/dev/null
+          for try in 1 2 3; do
+            pacman -Syy --disable-download-timeout --noconfirm git >/dev/null && break
+            [[ $try -lt 3 ]] || exit 1
+            echo "::warning::pacman failed (try $try of 3); trying again in 30 s"
+            sleep 30
+          done
           git config --global init.defaultBranch main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

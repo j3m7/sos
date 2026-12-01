@@ -34,12 +34,23 @@ runs:
           echo "Server = https://archive.archlinux.org/repos/$ARCHIVE_DATE/"'$repo/os/$arch' \
             > /etc/pacman.d/mirrorlist
           upgrade=-Syyuu      # the day's packages exactly: refresh, and downgrade what's newer
+          # The archive is one slow server, and a release's jobs fetch from it at once: no
+          # low-speed abort, and up to 3 tries (a stalled transfer failed a dry run, #661).
+          opts=(--disable-download-timeout)
+          tries=3
         else
           upgrade=-Syu
+          opts=()
+          tries=1
         fi
         # Only what the image lacks: --needed would warn about each one it already has.
         mapfile -t missing < <(pacman -T "${pkgs[@]}" || true)
-        pacman "$upgrade" --noconfirm "${missing[@]}" >/dev/null
+        for ((try = 1; ; try++)); do
+          pacman "$upgrade" "${opts[@]}" --noconfirm "${missing[@]}" >/dev/null && break
+          ((try < tries)) || exit 1
+          echo "::warning::pacman failed (try $try of $tries); trying again in 30 s"
+          sleep 30
+        done
         # archlinux:latest moves: the versions in every run's log, so that a sudden red can be
         # traced to an image change.
         echo "::group::tool versions"

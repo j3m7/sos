@@ -81,6 +81,36 @@ SFTP hardware tests pass with it. One 2 MB SFTP download took longer (10.8 s aga
 single reading over Wi-Fi each). Its main-loop stack peak was a little higher (3,720 against
 about 3,550 of 8,192 bytes). `debug` remains the default.
 
+### Versions
+
+A release is an annotated, signed tag `vMAJOR.MINOR.PATCH` on main, such as `v0.3.0`, and
+nothing else: there is no version file and no commit that bumps a number. A release candidate
+is tagged like `v0.4.0-rc.1`. Versions stay at `v0.x` until 1.0 is declared. Only the user
+tags a release.
+
+Every build records two things in the image, both from git at build time
+(`cmake/version.cmake`):
+
+- `SOS-COMMIT=<commit>`: the 12-digit commit, `-dirty` if tracked files differ from it.
+  `tools/flash.sh`, `tools/board/min-image` and the fault records key on this one.
+- `SOS-VERSION=<describe>`: `git describe --tags --match 'v[0-9]*' --always --dirty
+  --abbrev=12`, so `v0.3.0` on a tagged commit, `v0.3.0-14-g<commit>` 14 commits after it, or
+  the bare commit before the first tag.
+
+`version` prints both, as `SOS v0.3.0 (c5cecd6d7a43)` or `SOS v0.3.0-14-gc5cecd6d7a43
+(c5cecd6d7a43)`; before any tag only the commit, `SOS c5cecd6d7a43`. The shell greeting and
+the log's boot line say the same. In Lua, `sos.version()` has `firmware` (the commit),
+`describe`, and `tag` and `since_tag` once there is a tag. A build needs the tags fetched to
+see them: a shallow clone without tags gets the bare commit.
+
+Which number a release bumps:
+
+| Bump | When |
+|---|---|
+| PATCH | fixes only |
+| MINOR | features, and any config schema bump: going back to an image from before the bump loses the configuration |
+| MAJOR | a card layout or sealed-format change that needs the card reformatted or the board provisioned again |
+
 ### Build features
 
 Parts of SOS can be left out of the image at compile time

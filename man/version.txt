@@ -1,15 +1,22 @@
 NAME
-    version - firmware commit, board serial, chip revision, how it is secured
+    version - firmware release, board serial, chip revision, how it is secured
 
 SYNOPSIS
     version
 
 DESCRIPTION
-    The first line names the commit the firmware was built from: 12 hex
-    digits, '-dirty' if the build had uncommitted changes, 'unknown' if it was
-    not built from a git checkout. It names the SOS commit only, not libraries
-    a build takes from outside the tree. The same line greets the console
-    above its first prompt and each SSH login.
+    The first line names the release and the commit the firmware was built
+    from:
+
+        SOS v0.3.0 (c5cecd6d7a43)        a release
+        SOS v0.3.0-14-gc5cecd6d7a43 (c5cecd6d7a43)
+                                         14 commits after release v0.3.0
+        SOS c5cecd6d7a43                 before the first release
+
+    The commit is 12 hex digits, '-dirty' if the build had uncommitted
+    changes, 'unknown' if it was not built from a git checkout. It names the
+    SOS commit only, not libraries a build takes from outside the tree. The
+    same line greets the console above its first prompt and each SSH login.
 
     Then:
 

@@ -33,7 +33,9 @@ static bool wall_us(int64_t *us) {
 }
 
 static void boot_text(char *buf, size_t len) {
-    snprintf(buf, len, "SOS %s, last reset: %s", sos_version, resetwhy_text());
+    char name[VERSION_NAME_MAX];
+    version_name(name, sizeof name, sos_describe, sos_version);
+    snprintf(buf, len, "SOS %s, last reset: %s", name, resetwhy_text());
 }
 
 static void retry_mount(void) { sdcard_mount_retry(); }
