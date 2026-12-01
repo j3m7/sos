@@ -62,7 +62,8 @@ void log_msg(int priority, const char *fmt, ...) {
 }
 
 static unsigned card_loads;
-unsigned certstore_load(struct WOLFSSL_CTX *ctx) {
+unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
+    (void)dates_ok;
     (void)ctx;
     card_loads++;
     return 0;                           // no card file
@@ -444,8 +445,8 @@ static int verify_in(WOLFSSL_CTX *ctx, const cert_t *cert) {
 static WOLFSSL_CTX *new_ctx(const cert_t *extra) {
     WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     const char *what = NULL;
-    if (ctx && tls_trust_load(ctx, extra ? extra->der : NULL, extra ? extra->len : 0, &what) !=
-                   WOLFSSL_SUCCESS) {
+    if (ctx && tls_trust_load(ctx, extra ? extra->der : NULL, extra ? extra->len : 0, false,
+                              &what) != WOLFSSL_SUCCESS) {
         fprintf(stderr, "tls_trust_load: %s\n", what ? what : "?");
         wolfSSL_CTX_free(ctx);
         return NULL;
@@ -480,7 +481,7 @@ TEST(extra_root_bad) {
     CHECK(ctx != NULL);
     static const uint8_t junk[] = {0x30, 0x03, 0x02, 0x01, 0x05};
     const char *what = NULL;
-    CHECK(tls_trust_load(ctx, junk, sizeof(junk), &what) != WOLFSSL_SUCCESS);
+    CHECK(tls_trust_load(ctx, junk, sizeof(junk), false, &what) != WOLFSSL_SUCCESS);
     CHECK(what && strstr(what, "extra"));
     wolfSSL_CTX_free(ctx);
 }
@@ -545,9 +546,21 @@ TEST(builtin_roots_all_expired) {
     WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     CHECK(ctx != NULL);
     const char *what = NULL;
-    CHECK_EQ(tls_trust_load(ctx, NULL, 0, &what), ASN_AFTER_DATE_E);
+    CHECK_EQ(tls_trust_load(ctx, NULL, 0, false, &what), ASN_AFTER_DATE_E);
     CHECK(what && !strcmp(what, "loading root certificate"));
     CHECK(strstr(logged, "SSL.com Root Certification Authority ECC not used: expired") != NULL);
+    wolfSSL_CTX_free(ctx);
+    fake_now = 0;
+}
+
+// #488: the NTS-KE retry with dates relaxed (tls_dates_waived()) loads the roots whatever their
+// own dates say, on a set clock too.
+TEST(builtin_roots_expired_load_relaxed) {
+    fake_now = 2524608000;                  // 2050, as above
+    WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    CHECK(ctx != NULL);
+    const char *what = NULL;
+    CHECK_EQ(tls_trust_load(ctx, NULL, 0, true, &what), WOLFSSL_SUCCESS);
     wolfSSL_CTX_free(ctx);
     fake_now = 0;
 }
@@ -611,6 +624,7 @@ int main(void) {
     RUN(extra_root_clock_not_set);
     RUN(builtin_root_expired);
     RUN(builtin_roots_all_expired);
+    RUN(builtin_roots_expired_load_relaxed);
     RUN(root_error_text);
     RUN(weak_keys_refused);
     wolfSSL_Cleanup();

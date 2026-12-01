@@ -42,6 +42,6 @@ bool tls_host_is_ip(const char *host) {
     return digits_dots;
 }
 
-bool tls_dates_waived(tls_use_t use, bool clock_set) {
-    return use == TLS_SYSTEM && !clock_set;
+bool tls_dates_waived(tls_use_t use, bool clock_set, bool relax) {
+    return use == TLS_SYSTEM && (!clock_set || relax);
 }

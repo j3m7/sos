@@ -43,6 +43,7 @@ static struct {
     uint8_t *response;              // NTS_KE_RESPONSE_MAX bytes while running
     size_t response_len;
     tls_stats_t stats;              // copied from the TLS connection when it ends
+    bool relax_dates;               // certificate dates unchecked on request (nts_sync_start())
     char error[160];
 } ke;
 
@@ -51,8 +52,9 @@ static struct {
 static nts_ke_result_t result;
 static uint8_t key_c2s[NTS_KEY_LEN], key_s2c[NTS_KEY_LEN];
 static bool have_keys;
-// The keys came from an exchange that skipped certificate dates (the clock wasn't set): good
-// for the one sync that sets the clock, then dropped, so the next sync checks them (#487).
+// The keys came from an exchange that skipped certificate dates (the clock wasn't set, or the
+// retry with dates relaxed, #488): good for the one sync that sets the clock, then dropped, so
+// the next sync checks them (#487).
 static bool keys_dates_unchecked;
 
 // --- query state ---------------------------------------------------------------------------------
@@ -179,13 +181,13 @@ static void succeed(void) {
             (unsigned long)(ke.stats.handshake_us / 1000),
             (unsigned long)(ke.stats.longest_step_us / 1000), (unsigned)ke.stats.heap_peak);
     if (ke.stats.dates_unchecked)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                "nts: certificate dates not checked (clock not set)");
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "nts: certificate dates not checked (%s)",
+                ke.relax_dates ? "retry with the clock unverified" : "clock not set");
 }
 
 static bool sync_active(void);
 
-static bool ke_begin(const char *host) {
+static bool ke_begin(const char *host, bool relax_dates) {
     if (ke.state == KE_RUNNING || q.state == Q_RESOLVING || q.state == Q_WAITING)
         return false;
     memset(&ke, 0, sizeof(ke));
@@ -193,19 +195,22 @@ static bool ke_begin(const char *host) {
     snprintf(ke.host, sizeof(ke.host), "%s", host ? host : NTS_DEFAULT_SERVER);
     ke.started_us = time_us_64();
     ke.state = KE_RUNNING;
+    ke.relax_dates = relax_dates;
     ke.request_len = nts_ke_build_request(ke.request, sizeof(ke.request));
     ke.response = heap_alloc(HEAP_TIME, NTS_KE_RESPONSE_MAX);
-    ke.tls = tls_open(ke.host, NTS_KE_PORT, NTS_KE_ALPN, KE_TIMEOUT_MS, TLS_SYSTEM);
+    tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates};
+    ke.tls = tls_open_ex(ke.host, NTS_KE_PORT, &o, KE_TIMEOUT_MS, TLS_SYSTEM);
     if (!ke.response || !ke.tls) {
         fail("out of memory");
         return true;
     }
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "nts: key exchange with %s:%u", ke.host, NTS_KE_PORT);
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "nts: key exchange with %s:%u%s", ke.host, NTS_KE_PORT,
+            relax_dates ? ", certificate dates unchecked" : "");
     return true;
 }
 
 bool nts_ke_start(const char *host) {
-    return !sync_active() && ke_begin(host);
+    return !sync_active() && ke_begin(host, false);
 }
 
 static void ke_poll(void) {
@@ -506,6 +511,8 @@ static struct {
     nts_sync_state_t outcome;       // reported once by nts_sync_result()
     enum { SY_KE, SY_QUERY } phase;
     char host[64];
+    bool relax_dates;               // nts_sync_start()'s
+    unsigned flags;                 // NTS_SYNC_*, for nts_sync_result()
     bool ke_retried;                // after an NTS NAK
     unsigned samples, ok;
     int64_t best_offset_us, best_delay_us;
@@ -519,6 +526,7 @@ static bool sync_active(void) {
 static void sync_finish(bool ok, const char *why) {
     sy.active = false;
     if (ok && keys_dates_unchecked) {
+        sy.flags |= NTS_SYNC_DATES_UNCHECKED;   // not a strict sync: timesync checks the floor
         // This sync sets the clock: the next one makes a new exchange, with dates checked,
         // instead of living on keys and cookies whose certificate was never date-checked.
         forget_keys();
@@ -543,20 +551,21 @@ static void sync_query(void) {
 }
 
 static void sync_ke(void) {
-    if (!ke_begin(sy.host))
+    if (!ke_begin(sy.host, sy.relax_dates))
         sync_finish(false, "busy");
     else
         sy.phase = SY_KE;
 }
 
-bool nts_sync_start(const char *host) {
+bool nts_sync_start(const char *host, bool relax_dates) {
     if (sy.active || ke.state == KE_RUNNING || q.state == Q_RESOLVING || q.state == Q_WAITING)
         return false;
     memset(&sy, 0, sizeof(sy));
     sy.active = true;
     sy.outcome = NTS_SYNC_RUNNING;
+    sy.relax_dates = relax_dates;
     snprintf(sy.host, sizeof(sy.host), "%s", host ? host : NTS_DEFAULT_SERVER);
-    if (!have_keys || result.cookie_count == 0 || strcmp(ke.host, sy.host))
+    if (relax_dates || !have_keys || result.cookie_count == 0 || strcmp(ke.host, sy.host))
         sync_ke();
     else
         sync_query();
@@ -570,6 +579,8 @@ static void sync_poll(void) {
         if (ke.state == KE_RUNNING)
             return;
         if (ke.state != KE_DONE) {
+            if (ke.stats.dates_refused)
+                sy.flags |= NTS_SYNC_DATES_REFUSED;
             sync_finish(false, ke.error);
             return;
         }
@@ -603,8 +614,11 @@ static void sync_poll(void) {
         sync_finish(false, sy.error[0] ? sy.error : "no reply");
 }
 
-nts_sync_state_t nts_sync_result(int64_t *offset_us, int64_t *delay_us, const char **error) {
+nts_sync_state_t nts_sync_result(int64_t *offset_us, int64_t *delay_us, const char **error,
+                                 unsigned *flags) {
     nts_sync_state_t st = sy.active ? NTS_SYNC_RUNNING : sy.outcome;
+    if (st == NTS_SYNC_OK || st == NTS_SYNC_FAILED)
+        *flags = sy.flags;
     if (st == NTS_SYNC_OK) {
         *offset_us = sy.best_offset_us;
         *delay_us = sy.best_delay_us;

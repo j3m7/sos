@@ -19,8 +19,9 @@ struct WOLFSSL_CTX;
 
 // Add the approved SD roots to a TLS context. Returns how many were loaded: 0 when none are
 // approved (the card isn't touched then) or the file doesn't match its approval. Logs changes
-// of state (e.g. the file changed since approval) once, not per connection.
-unsigned certstore_load(struct WOLFSSL_CTX *ctx);
+// of state (e.g. the file changed since approval) once, not per connection. `dates_ok`: the
+// roots' own dates are ignored (tls_load_root_ex()).
+unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok);
 
 // `tls roots [approve | forget | add ...]`. Approving, forgetting and adding need the console.
 void certstore_command(shell_t *sh, char *args);

@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/time/timetrust.c, the decisions of docs/design/time-trust.md (#488): the
+// floor and its day of slack, the boot check's window, when an NTS sync is retried with dates
+// unchecked, and `time set`'s value (both forms, malformed and out-of-range ones).
+
+#include "time/timetrust.h"
+#include "test.h"
+
+#define DAY 86400
+#define BUILD   1795996800LL            // 2026-11-30 00:00:00 UTC, standing for SOS_BUILD_EPOCH
+#define VERIFIED (BUILD + 10 * DAY)     // a floor record: 2026-12-10
+
+TEST(plausible_range) {
+    CHECK(timetrust_plausible(BUILD, BUILD));
+    CHECK(!timetrust_plausible(BUILD - 1, BUILD));
+    CHECK(timetrust_plausible(TIMETRUST_LATEST, BUILD));
+    CHECK(!timetrust_plausible(TIMETRUST_LATEST + 1, BUILD));
+}
+
+// No record: the build time. A record is used, but never earlier than the build time.
+TEST(floor_from_record) {
+    CHECK_EQ(timetrust_floor(false, 0, BUILD), BUILD);
+    CHECK_EQ(timetrust_floor(true, VERIFIED, BUILD), VERIFIED);
+    CHECK_EQ(timetrust_floor(true, BUILD - DAY, BUILD), BUILD);
+}
+
+// §3.3's table: a relaxed result is accepted down to a day before the floor; earlier is refused.
+TEST(floor_accepts_with_a_day_of_slack) {
+    CHECK(timetrust_floor_accepts(VERIFIED + 365 * DAY, VERIFIED));    // RTC ahead, real time later
+    CHECK(timetrust_floor_accepts(VERIFIED, VERIFIED));
+    CHECK(timetrust_floor_accepts(VERIFIED - DAY, VERIFIED));          // a cert expired yesterday
+    CHECK(!timetrust_floor_accepts(VERIFIED - DAY - 1, VERIFIED));
+    CHECK(!timetrust_floor_accepts(1682899200LL, VERIFIED));           // 2023: refused
+    CHECK(timetrust_floor_accepts(BUILD - DAY, BUILD));                // never synced: build time
+}
+
+// A record is written when a strict sync moves the floor a day or more.
+TEST(floor_written_a_day_at_a_time) {
+    CHECK(!timetrust_floor_write(VERIFIED, VERIFIED));
+    CHECK(!timetrust_floor_write(VERIFIED + DAY - 1, VERIFIED));
+    CHECK(timetrust_floor_write(VERIFIED + DAY, VERIFIED));
+    CHECK(!timetrust_floor_write(VERIFIED - 5 * DAY, VERIFIED));       // never backwards
+}
+
+// §3.4: a sync at boot only when the RTC is before the floor, or more than the window after it:
+// ntp_sync_hours, or 7 days with periodic sync off, plus the floor's day of write slack.
+TEST(boot_check_window) {
+    CHECK_EQ(timetrust_window_s(0), 8 * DAY);
+    CHECK_EQ(timetrust_window_s(24), 2 * DAY);
+    CHECK_EQ(timetrust_window_s(1), 3600 + DAY);
+    CHECK_EQ(timetrust_boot_check(VERIFIED, VERIFIED, 0), TIMETRUST_RTC_OK);
+    CHECK_EQ(timetrust_boot_check(VERIFIED + 8 * DAY, VERIFIED, 0), TIMETRUST_RTC_OK);
+    CHECK_EQ(timetrust_boot_check(VERIFIED + 8 * DAY + 1, VERIFIED, 0), TIMETRUST_RTC_AFTER);
+    CHECK_EQ(timetrust_boot_check(VERIFIED - 1, VERIFIED, 0), TIMETRUST_RTC_BEFORE);
+    CHECK_EQ(timetrust_boot_check(VERIFIED + 2 * DAY, VERIFIED, 24), TIMETRUST_RTC_OK);
+    CHECK_EQ(timetrust_boot_check(VERIFIED + 2 * DAY + 1, VERIFIED, 24), TIMETRUST_RTC_AFTER);
+    CHECK_EQ(timetrust_boot_check(1930212672LL, VERIFIED, 0), TIMETRUST_RTC_AFTER);   // 2031
+}
+
+// §3.2: once, only after a refusal on dates alone, only on a set clock that isn't verified.
+TEST(retry_relaxed_only_on_dates_unverified) {
+    CHECK(timetrust_retry_relaxed(true, true, false, false));
+    CHECK(!timetrust_retry_relaxed(false, true, false, false));    // failed on something else
+    CHECK(!timetrust_retry_relaxed(true, true, true, false));      // the clock is verified
+    CHECK(!timetrust_retry_relaxed(true, false, false, false));    // unset: dates already waived
+    CHECK(!timetrust_retry_relaxed(true, true, false, true));      // this was the retry: once
+}
+
+TEST(parse_date_forms) {
+    int64_t t = 0;
+    CHECK(timetrust_parse("2026-12-01 14:30:00", &t));
+    CHECK_EQ(t, 1796135400LL);
+    CHECK(timetrust_parse("2026-12-01 14:30", &t));                // seconds optional
+    CHECK_EQ(t, 1796135400LL);
+    CHECK(timetrust_parse("2026-12-01T14:30:05", &t));
+    CHECK_EQ(t, 1796135405LL);
+    CHECK(timetrust_parse("2024-02-29 12:00", &t));                // a leap day
+    CHECK_EQ(t, 1709208000LL);
+    CHECK(timetrust_parse("2099-12-31 23:59:59", &t));
+    CHECK_EQ(t, TIMETRUST_LATEST);
+}
+
+TEST(parse_unix_seconds) {
+    int64_t t = 0;
+    CHECK(timetrust_parse("1796135400", &t));
+    CHECK_EQ(t, 1796135400LL);
+    CHECK(timetrust_parse("0", &t));                               // parses; the range refuses it
+    CHECK_EQ(t, 0);
+    CHECK(!timetrust_parse("123456789012", &t));                   // 12 digits
+    CHECK(!timetrust_parse("-1", &t));
+    CHECK(!timetrust_parse("+1796135400", &t));
+    CHECK(!timetrust_parse("1796135400.5", &t));
+    CHECK(!timetrust_parse("1796135400 ", &t));
+}
+
+TEST(parse_malformed) {
+    int64_t t = 0;
+    CHECK(!timetrust_parse("", &t));
+    CHECK(!timetrust_parse(NULL, &t));
+    CHECK(!timetrust_parse("2026-12-01", &t));                     // no time
+    CHECK(!timetrust_parse("2026-12-01 14", &t));
+    CHECK(!timetrust_parse("2026-12-01 14:3", &t));
+    CHECK(!timetrust_parse("2026-12-01 14:30:", &t));
+    CHECK(!timetrust_parse("2026-12-01 14:30:00Z", &t));
+    CHECK(!timetrust_parse("2026-12-01  14:30", &t));              // two spaces
+    CHECK(!timetrust_parse("2026-2-01 14:30", &t));
+    CHECK(!timetrust_parse("2026/12/01 14:30", &t));
+    CHECK(!timetrust_parse("2026-13-01 14:30", &t));               // no 13th month
+    CHECK(!timetrust_parse("2026-02-29 14:30", &t));               // not a leap year
+    CHECK(!timetrust_parse("2026-12-01 24:00", &t));
+    CHECK(!timetrust_parse("2026-12-01 14:60", &t));
+    CHECK(!timetrust_parse("2026-12-01 14:30:60", &t));
+    CHECK(!timetrust_parse("tomorrow", &t));
+}
+
+// `time set`'s range is plausible()'s: both forms of a time before the build or after 2099 parse
+// but are refused there; the floor only warns (t < floor), never refuses.
+TEST(set_range_and_floor_warning) {
+    int64_t t = 0;
+    CHECK(timetrust_parse("2024-06-01 00:00", &t));
+    CHECK(!timetrust_plausible(t, BUILD));
+    CHECK(timetrust_parse("1717200000", &t));
+    CHECK(!timetrust_plausible(t, BUILD));
+    CHECK(timetrust_parse("4102444800", &t));                      // 2100-01-01
+    CHECK(!timetrust_plausible(t, BUILD));
+    CHECK(timetrust_parse("2026-12-09 00:00", &t));                // a day before the floor
+    CHECK(timetrust_plausible(t, BUILD));
+    CHECK(timetrust_set_warns(t, VERIFIED));
+    CHECK(!timetrust_set_warns(VERIFIED, VERIFIED));
+    CHECK(!timetrust_set_warns(VERIFIED + DAY, VERIFIED));
+    CHECK(!timetrust_set_warns(BUILD, BUILD));                     // no NTS floor: never warns
+}
+
+TEST_MAIN(
+    RUN(plausible_range);
+    RUN(floor_from_record);
+    RUN(floor_accepts_with_a_day_of_slack);
+    RUN(floor_written_a_day_at_a_time);
+    RUN(boot_check_window);
+    RUN(retry_relaxed_only_on_dates_unverified);
+    RUN(parse_date_forms);
+    RUN(parse_unix_seconds);
+    RUN(parse_malformed);
+    RUN(set_range_and_floor_warning);
+)

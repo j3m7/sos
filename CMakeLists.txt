@@ -356,6 +356,7 @@ set(SOS_SOURCES
     src/files/cardkey.c
     src/time/rtc.c
     src/time/timeconv.c
+    src/time/timetrust.c
     src/time/utc_libc.c
     src/time/timesync.c
     src/time/time_cmd.c

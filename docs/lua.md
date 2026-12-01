@@ -271,7 +271,7 @@ print(t - now)
 | Field | |
 |---|---|
 | `set` | whether the clock has a time |
-| `source` | where it came from: `"nts"` (authenticated), `"sntp"`, `"rtc"` (the battery-backed clock at boot), or `nil` |
+| `source` | where it came from: `"nts"` (authenticated, the only verified one), `"sntp"`, `"rtc"` (the battery-backed clock at boot), `"console"` (`time set`), or `nil` |
 | `time` | seconds since 1970, when set |
 | `server`, `server_default` | the NTS server, and whether it's the build's default |
 | `auto_hours` | how often it syncs (`time auto`), 0 for never |

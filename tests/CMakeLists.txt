@@ -423,6 +423,13 @@ add_executable(test_timeconv test_timeconv.c ${SOS_ROOT}/src/time/timeconv.c
 target_include_directories(test_timeconv PRIVATE ${SOS_ROOT}/src)
 add_test(NAME timeconv COMMAND test_timeconv)
 
+# src/time/timetrust.c: trusting the clock (#488): the floor, the boot check, the relaxed retry's
+# rule and `time set`'s value.
+add_executable(test_timetrust test_timetrust.c ${SOS_ROOT}/src/time/timetrust.c
+               ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_timetrust PRIVATE ${SOS_ROOT}/src)
+add_test(NAME timetrust COMMAND test_timetrust)
+
 # src/time/tzrule.c: POSIX TZ rules and local time, checked against the C library for every zone
 # in tz/zones.bundle.
 add_executable(test_tzrule test_tzrule.c ${SOS_ROOT}/src/time/tzrule.c

@@ -4,6 +4,7 @@
 #include "time/timesync.h"
 
 #include <stdio.h>
+#include <string.h>
 #include <sys/time.h>
 
 #include "hardware/sync.h"
@@ -24,6 +25,7 @@
 #endif
 #include "time/rtc.h"
 #include "time/timeconv.h"
+#include "time/timetrust.h"
 #include "time/tzzone.h"
 
 // Set by CMake: the configure time (or SOURCE_DATE_EPOCH). No valid time can be earlier.
@@ -39,16 +41,31 @@
 #define RETRY_MAX_MS        (30 * 60 * 1000)
 #define SNTP_TIMEOUT_MS     30000
 
-typedef enum { SRC_NONE, SRC_RTC, SRC_NTS, SRC_SNTP } time_source_t;
-typedef enum { WHY_UNSET, WHY_MANUAL, WHY_PERIODIC } sync_reason_t;
+// Only SRC_NTS is verified (docs/design/time-trust.md §3.1): it is set only by an NTS sync
+// accepted in this boot.
+typedef enum { SRC_NONE, SRC_RTC, SRC_NTS, SRC_SNTP, SRC_CONSOLE } time_source_t;
+// WHY_RTC_CHECK: the RTC's time at boot disagreed with the floor (§3.4).
+typedef enum { WHY_UNSET, WHY_MANUAL, WHY_PERIODIC, WHY_RTC_CHECK } sync_reason_t;
 
 static time_source_t source;
 static rtc_status_t rtc_boot_status;
+static int64_t rtc_boot_t;              // the RTC's time at boot, if rtc_boot_status is RTC_OK
+
+// Trust (docs/design/time-trust.md, time/timetrust.h).
+static bool boot_checked;               // the boot check ran (at the first network_up)
+static bool rtc_check;                  // ...and asks for an NTS sync, retried until one is accepted
+static bool floor_loaded;
+static int64_t floor_stored;            // the newest NTS floor record's time; 0: none
+static int64_t floor_t;                 // the floor: that, the build time, strict syncs this boot
+static bool by_hand;                    // `time set` since the last accepted sync
 
 // NTS sync.
 static bool nts_running;
 static sync_reason_t nts_reason;
 static bool nts_cancelled;              // periodic sync turned off while running: ignore result
+#if SOS_HAVE_NTS
+static bool nts_relaxed;                // the running sync is the retry with dates unchecked
+#endif
 static uint64_t nts_started_us;
 static char nts_server_used[CONFIG_NTP_SERVER_MAX + 1];
 static uint64_t retry_at_us;            // boot timer; 0 = no retry delay pending
@@ -60,6 +77,7 @@ static char failed_why[128];
 
 // Last accepted sync (NTS or SNTP).
 static uint64_t synced_us;              // boot timer (0 = never)
+static time_source_t synced_src;        // SRC_NTS or SRC_SNTP
 // Boot timer, start of the current periodic interval: the last accepted sync, or 0 (boot) if
 // none since. Starting at boot means a restart doesn't sync when the RTC had the time: it has
 // kept it, and its drift is what the interval is for.
@@ -110,7 +128,49 @@ static void set_clock_us(int64_t t_us) {
 }
 
 static bool plausible(int64_t t) {
-    return t >= SOS_BUILD_EPOCH && t <= 4102444799LL;      // up to 2099-12-31, the RTC's limit
+    return timetrust_plausible(t, SOS_BUILD_EPOCH);         // up to 2099-12-31, the RTC's limit
+}
+
+// The floor (§3.3), read from the history sector once.
+static void floor_load(void) {
+    if (floor_loaded)
+        return;
+    floor_loaded = true;
+    history_rec_t r;
+    bool have = history_list(history_sector(), HISTORY_KIND_NTS, &r, 1) == 1 &&
+                r.wall != HISTORY_NONE;
+    floor_stored = have ? (int64_t)r.wall : 0;
+    floor_t = timetrust_floor(have, floor_stored, SOS_BUILD_EPOCH);
+}
+
+static int64_t floor_now(void) {
+    floor_load();
+    return floor_t;
+}
+
+#if SOS_HAVE_NTS
+// A strict NTS sync verified `t`: the floor moves to it, and a record is written when it moved a
+// day or more past the stored one.
+static void floor_advance(int64_t t) {
+    floor_load();
+    if (t > floor_t)
+        floor_t = t;
+    if (timetrust_floor_write(t, timetrust_floor(floor_stored != 0, floor_stored, SOS_BUILD_EPOCH))
+        && history_nts_floor((uint32_t)t))
+        floor_stored = t;
+}
+#endif
+
+// "2026-11-30": the date of t (UTC).
+static void format_date(int64_t t, char *buf, unsigned len) {
+    char full[24];
+    timeconv_format(t, full, sizeof(full));
+    snprintf(buf, len, "%.10s", full);
+}
+
+static const char *source_name(time_source_t src) {
+    static const char *const names[] = {NULL, "rtc", "nts", "sntp", "console"};
+    return names[src];
 }
 
 static uint64_t periodic_interval_us(void) {
@@ -172,8 +232,11 @@ static void measure(int64_t next, int64_t step, uint64_t prev_sync_us, bool prev
 
 // Set the system clock and the RTC to t_us (microseconds since 1970).
 static void apply_time(int64_t t_us, time_source_t src) {
-    uint64_t prev_sync_us = synced_us;
+    // After `time set` the clock's error since the last sync is the person's, not the crystal's.
+    uint64_t prev_sync_us = by_hand ? 0 : synced_us;
     bool prev_set = source != SRC_NONE;
+    by_hand = false;
+    synced_src = src;
     step_was_unset = source == SRC_NONE;        // a step from 1970 means nothing
     step_ms = step_was_unset ? 0 : (t_us - now_us()) / 1000;
     set_clock_us(t_us);
@@ -219,15 +282,17 @@ static bool start_nts(sync_reason_t reason) {
     return false;
 #else
     snprintf(nts_server_used, sizeof(nts_server_used), "%s", configured_server());
-    if (!nts_sync_start(nts_server_used))
+    if (!nts_sync_start(nts_server_used, false))   // strict first (§3.2)
         return false;                           // busy (e.g. an `nts ke` in progress)
     nts_running = true;
     nts_cancelled = false;
+    nts_relaxed = false;
     nts_reason = reason;
     nts_started_us = time_us_64();
     log_msg(SOS_LOG_DAEMON | (reason == WHY_PERIODIC ? SOS_LOG_INFO : SOS_LOG_NOTICE),
-            "nts: getting the time from %s%s",
-            nts_server_used, reason == WHY_PERIODIC ? " (periodic sync)" : "");
+            "nts: getting the time from %s%s", nts_server_used,
+            reason == WHY_PERIODIC ? " (periodic sync)"
+            : reason == WHY_RTC_CHECK ? " (checking the RTC)" : "");
     return true;
 #endif
 }
@@ -236,17 +301,29 @@ static void nts_done(void) {
 #if SOS_HAVE_NTS
     int64_t offset_us = 0, delay_us = 0;
     const char *err = NULL;
-    nts_sync_state_t st = nts_sync_result(&offset_us, &delay_us, &err);
+    unsigned flags = 0;
+    nts_sync_state_t st = nts_sync_result(&offset_us, &delay_us, &err, &flags);
     if (st == NTS_SYNC_RUNNING || st == NTS_SYNC_IDLE)
         return;
     nts_running = false;
     if (nts_cancelled)
         return;
 
+    char why[96];
     if (st == NTS_SYNC_OK) {
         int64_t t_us = now_us() + offset_us;
+        // Strict: the keys came from an exchange that checked certificate dates. Otherwise (the
+        // clock wasn't set, or the relaxed retry) the floor bounds how far back it may go (§3.3).
+        bool strict = !(flags & NTS_SYNC_DATES_UNCHECKED);
         if (!plausible(t_us / 1000000)) {
             err = "server time earlier than this firmware's build";
+        } else if (!strict && !timetrust_floor_accepts(t_us / 1000000, floor_now())) {
+            char t[12], f[12];
+            format_date(t_us / 1000000, t, sizeof(t));
+            format_date(floor_now(), f, sizeof(f));
+            snprintf(why, sizeof(why), "time %s refused: more than a day before the last "
+                     "verified time (%s)", t, f);
+            err = why;
         } else {
             if (source != SRC_NONE && (offset_us > LARGE_STEP_S * 1000000LL ||
                                        offset_us < -LARGE_STEP_S * 1000000LL))
@@ -256,16 +333,32 @@ static void nts_done(void) {
             synced_delay_us = delay_us;
             retry_at_us = 0;
             retry_delay_ms = 0;
+            rtc_check = false;
             apply_time(t_us, SRC_NTS);
+            if (strict)                         // only a strict sync moves the floor
+                floor_advance(t_us / 1000000);
+            return;
+        }
+    } else if (timetrust_retry_relaxed(flags & NTS_SYNC_DATES_REFUSED, source != SRC_NONE,
+                                       timesync_clock_verified(), nts_relaxed)) {
+        // Refused on certificate dates alone, with a clock nothing has verified this boot: the
+        // clock may be what is wrong. Once more at once, dates unchecked (§3.2).
+        char d[12];
+        format_date(now_us() / 1000000, d, sizeof(d));
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "nts: certificate dates refused with the clock "
+                "unverified (from %s, %s); retrying with dates unchecked", source_name(source), d);
+        if (nts_sync_start(nts_server_used, true)) {
+            nts_running = true;
+            nts_relaxed = true;
             return;
         }
     }
 
-    // Failed. Retry automatically while the clock has no time, or for a periodic sync; a manual
-    // `time sync` on a set clock just reports.
+    // Failed. Retry automatically while the clock has no time, while the boot check's sync hasn't
+    // worked, or for a periodic sync; a manual `time sync` on a set clock just reports.
     failed_us = time_us_64();
     snprintf(failed_why, sizeof(failed_why), "%s", err ? err : "?");
-    if (source == SRC_NONE || nts_reason == WHY_PERIODIC) {
+    if (source == SRC_NONE || rtc_check || nts_reason == WHY_PERIODIC) {
         retry_delay_ms = retry_delay_ms ? retry_delay_ms * 2 : RETRY_FIRST_MS;
         if (retry_delay_ms > RETRY_MAX_MS)
             retry_delay_ms = RETRY_MAX_MS;
@@ -389,6 +482,7 @@ void timesync_boot(void) {
     }
     set_clock_us(t * 1000000);
     source = SRC_RTC;
+    rtc_boot_t = t;
     char buf[24];
     timeconv_format(t, buf, sizeof(buf));
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "rtc: %s UTC", buf);
@@ -477,13 +571,52 @@ bool timesync_clock_set(void) {
     return source != SRC_NONE;
 }
 
+bool timesync_clock_verified(void) {
+    return source == SRC_NTS;
+}
+
+// The boot check (§3.4), once, when the network first comes up (the setting it needs is loaded
+// after timesync_boot()): an RTC time before the floor, or more than the window after it, asks
+// for an NTS sync, retried until one is accepted. A healthy board's RTC is inside the window.
+static void boot_check(void) {
+    if (!SOS_HAVE_NTS || source != SRC_RTC || synced_us)
+        return;
+    unsigned hours = settings()->ntp_sync_hours;
+    int64_t fl = floor_now();
+    timetrust_rtc_t r = timetrust_boot_check(rtc_boot_t, fl, hours);
+    if (r == TIMETRUST_RTC_OK)
+        return;
+    rtc_check = true;
+    char rtc[24], date[12], what[48], win[12];
+    timeconv_format(rtc_boot_t, rtc, sizeof(rtc));
+    format_date(fl, date, sizeof(date));
+    snprintf(what, sizeof(what), "%s (%s)",
+             fl > SOS_BUILD_EPOCH ? "the last verified time" : "this firmware's build", date);
+    if (r == TIMETRUST_RTC_BEFORE) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "time: the RTC's %s UTC is before %s; "
+                "checking it with NTS", rtc, what);
+    } else {
+        timeconv_format_span(win, sizeof(win), (uint32_t)timetrust_window_s(hours));
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "time: the RTC's %s UTC is more than %s after %s; "
+                "checking it with NTS", rtc, win, what);
+    }
+}
+
 void timesync_network_up(void) {
+    if (!boot_checked) {
+        boot_checked = true;
+        boot_check();
+    }
     if (nts_running || sntp_running)
         return;
     if (retry_at_us && time_us_64() < retry_at_us)
         return;
     if (source == SRC_NONE) {
         start_nts(WHY_UNSET);
+        return;
+    }
+    if (rtc_check) {
+        start_nts(WHY_RTC_CHECK);
         return;
     }
     // Periodic sync: one interval after the last accepted sync, or after boot if there was none
@@ -519,6 +652,47 @@ bool timesync_request_sntp(void) {
 #endif
 }
 
+int64_t timesync_floor(void) {
+    return floor_now();
+}
+
+timesync_set_t timesync_set_by_hand(int64_t t) {
+    // A sync's result is an offset from the clock as it was: setting the clock under it would
+    // make that sync step it wrong.
+    if (nts_running || sntp_running)
+        return TIMESYNC_SET_BUSY;
+    if (!plausible(t))
+        return TIMESYNC_SET_RANGE;
+    char was[32] = "not set", to[24];
+    if (source != SRC_NONE) {
+        timeconv_format(now_us() / 1000000, was, sizeof(was));
+        snprintf(was + strlen(was), sizeof(was) - strlen(was), " UTC");
+    }
+    set_clock_us(t * 1000000);
+    source = SRC_CONSOLE;                       // unverified: the next NTS sync may correct it
+    by_hand = true;
+    // No drift measurement spans it: the record below, never confirmed, ends the RTC's baseline,
+    // and the next sync starts a new one.
+    drift_measured = false;
+    bool rtc_ok = rtc_write(t);
+    history_rtc_by_hand((uint32_t)t, settings()->rtc_offset, rtc_load());
+    timeconv_format(t, to, sizeof(to));
+    log_msg(SOS_LOG_DAEMON | (rtc_ok ? SOS_LOG_NOTICE : SOS_LOG_WARNING),
+            "time: set by hand to %s UTC (was %s)%s", to, was, rtc_ok ? "" : "; rtc not updated");
+    return rtc_ok ? TIMESYNC_SET_OK : TIMESYNC_SET_NO_RTC;
+}
+
+#ifdef SOS_TEST_COMMANDS
+bool timesync_rtc_set(int64_t t) {
+    bool ok = rtc_write(t);
+    char buf[24];
+    timeconv_format(t, buf, sizeof(buf));
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "rtc: set to %s UTC by test command%s (the clock "
+            "is unchanged)", buf, ok ? "" : " failed");
+    return ok;
+}
+#endif
+
 void timesync_poll(void) {
     if (nts_running) {
         // Periodic sync turned off while it runs: let it finish, but don't use the result.
@@ -550,10 +724,9 @@ static uint32_t seconds_since(uint64_t then_us, uint64_t now) {
 }
 
 void timesync_info(timesync_info_t *info) {
-    static const char *const names[] = {NULL, "rtc", "nts", "sntp"};
     uint64_t now = time_us_64();
     *info = (timesync_info_t){
-        .source = names[source],
+        .source = source_name(source),
         .syncing = nts_running ? nts_server_used : sntp_running ? sntp_server : NULL,
         .syncing_sntp = !nts_running && sntp_running,
         .synced_ago_s = synced_us ? seconds_since(synced_us, now) : TIMESYNC_NEVER,
@@ -604,8 +777,9 @@ static void print_drift(shell_t *sh) {
 
 void timesync_status(shell_t *sh) {
     char buf[24];
-    static const char *const names[] = {"not set", "from rtc", "from nts, authenticated",
-                                         "from sntp, unauthenticated"};
+    static const char *const names[] = {"not set", "from rtc, not verified since boot",
+                                         "from nts, authenticated", "from sntp, unauthenticated",
+                                         "from console, not verified since boot"};
     if (source == SRC_NONE) {
         shell_printf(sh, "time:   not set\n");
     } else {
@@ -652,12 +826,12 @@ void timesync_status(shell_t *sh) {
         print_duration(sh, now - sntp_started_us);
         shell_printf(sh, ")");
     } else if (synced_us) {
-        shell_printf(sh, "%s ", source == SRC_SNTP ? "sntp" : "nts");
+        shell_printf(sh, "%s ", synced_src == SRC_SNTP ? "sntp" : "nts");
         print_duration(sh, now - synced_us);
         char step[40];
         format_step(step, sizeof(step));
         shell_printf(sh, " ago, %s", step);
-        if (source == SRC_NTS)
+        if (synced_src == SRC_NTS)
             shell_printf(sh, ", delay %lld ms", (long long)(synced_delay_us / 1000));
     } else {
         shell_printf(sh, "not synced since boot");

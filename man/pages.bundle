@@ -2597,6 +2597,7 @@ SYNOPSIS
     time
     time sync
     time sync sntp                      (console only)
+    time set <YYYY-MM-DD HH:MM[:SS] | unix-s>  (console only)
     time auto [<hours> | off]           (change: console only)
     time cal [<ppm> | off]              (change: console only)
     time server [<name> | default]      (change: console only)
@@ -2615,18 +2616,50 @@ DESCRIPTION
     server's key. There is no fallback to plain NTP: without NTS and without
     an RTC time, the clock stays unset.
 
-    'time' shows the date and time and where it came from (RTC, NTS or SNTP),
-    the RTC's reading, backup-battery state and crystal load, the
-    calibration, the drift the last sync measured, the last sync with its
-    correction and round trip, a failed attempt and when it is retried, the
-    server and the periodic setting.
+    'time' shows the date and time and where it came from (RTC, NTS, SNTP or
+    the console) and whether it is verified, the RTC's reading,
+    backup-battery state and crystal load, the calibration, the drift the
+    last sync measured, the last sync with its correction and round trip, a
+    failed attempt and when it is retried, the server and the periodic
+    setting.
 
     'time sync' syncs the clock and the RTC from NTS now. The board also syncs
-    by itself when the RTC has no valid time (retrying with doubling delays),
+    by itself when the RTC has no valid time or disagrees with the floor at
+    boot (see below; retrying with doubling delays),
     and periodically if 'time auto <hours>' (1 to 720; default off) is set:
     one interval after the last successful sync, or after boot if there has
     been none. A correction of more than 5 minutes is logged as a warning.
     'time sync sntp' does one plain, unauthenticated SNTP sync on request.
+
+    Trust: only an NTS sync accepted since boot verifies the clock. A time
+    from the RTC, SNTP or 'time set' is set but not verified:
+
+        2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
+
+    NTS checks certificate dates whenever the clock is set. If the key
+    exchange is refused on certificate dates alone and the clock isn't
+    verified, the sync tries once more at once with dates unchecked (the
+    signatures and the host name are still checked), and logs it:
+
+        nts: certificate dates refused with the clock unverified (from
+        rtc, 2031-03-02); retrying with dates unchecked
+
+    Such a sync may not take the clock more than a day before the floor:
+    the newest time a sync with dates checked verified (kept in flash; the
+    firmware's build time until there is one). An earlier time is refused
+    and logged. Other TLS users (fetch, http, mail) never relax dates.
+
+    At boot, an RTC time before the floor, or more than the periodic
+    interval after it (7 days with 'time auto off', plus a day), starts an
+    NTS sync, retried until one works: a wrong RTC corrects itself.
+
+    'time set' sets the clock and the RTC by hand, in UTC, the last resort
+    when no sync works: 'time set 2026-12-01 14:30' or 'time set
+    1796135400'. The time must be from the firmware's build to 2099. It is
+    unverified ('from console, not verified since boot'), ends the RTC's
+    drift baseline, and never moves the floor; before the floor it warns
+    that a sync will move the clock forward again. Refused while a sync
+    runs. Logged as 'time: set by hand to ... (was ...)'.
 
     'time server <name>' sets the NTS server (host name or IPv4 address);
     'default' goes back to the build-time one (time.cloudflare.com). Its

@@ -176,7 +176,7 @@ static uint8_t *parse(const uint8_t *file, size_t len, certbundle_cert_t *certs,
     return der;
 }
 
-unsigned certstore_load(struct WOLFSSL_CTX *ctx) {
+unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
     uint8_t *file;
     size_t len;
     const char *why = NULL;
@@ -194,7 +194,7 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx) {
     for (size_t i = 0; der && i < count; i++) {
         // Skipped, the rest still load: one that isn't a CA (in a file approved before #489),
         // or one that has expired since it was approved (#487).
-        int r = tls_load_root(ctx, der + certs[i].off, certs[i].len);
+        int r = tls_load_root_ex(ctx, der + certs[i].off, certs[i].len, dates_ok);
         if (r == WOLFSSL_SUCCESS) {
             loaded++;
         } else if (!sk.count++) {

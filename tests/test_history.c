@@ -190,6 +190,37 @@ TEST(full_sector_starts_again_with_the_newest) {
     CHECK_EQ(out[HISTORY_CARRY_BOOTS].boot_no, HISTORY_SLOTS - HISTORY_CARRY_BOOTS);
 }
 
+// #488: the newest NTS floor record is copied back when the sector starts again, like the RTC
+// baseline; an RTC record set by hand keeps its mark.
+TEST(nts_floor_carried_back) {
+    reset();
+    history_rec_t f1 = {.kind = HISTORY_KIND_NTS, .wall = 1764000000u};
+    history_rec_t f2 = {.kind = HISTORY_KIND_NTS, .wall = 1764100000u};
+    CHECK_EQ(history_append(&store, &f1), 0);
+    CHECK_EQ(history_append(&store, &f2), 1);
+    history_rec_t hand = {.kind = HISTORY_KIND_RTC, .uptime_s = HISTORY_RTC_BY_HAND,
+                          .wall = 1764200000u};
+    CHECK_EQ(history_append(&store, &hand), 2);
+    history_rec_t got;
+    CHECK_EQ(history_list(flash, HISTORY_KIND_RTC, &got, 1), 1);
+    CHECK_EQ(got.uptime_s, HISTORY_RTC_BY_HAND);
+    CHECK(!got.confirmed);
+    for (unsigned i = 3; i < HISTORY_SLOTS; i++) {
+        history_rec_t r = boot(RESETWHY_REBOOT, (uint16_t)i, 50, HISTORY_NONE);
+        CHECK_EQ(history_append(&store, &r), (int)i);
+    }
+    history_scan_t s;
+    history_scan(flash, &s);
+    CHECK_EQ(s.valid, HISTORY_SLOTS);               // the NTS kind is a known one
+    history_rec_t r = boot(RESETWHY_FAULT, 999, 10, HISTORY_NONE);
+    CHECK_EQ(history_append(&store, &r), HISTORY_CARRY_BOOTS + 1);
+    CHECK_EQ(erases, 1);
+    history_rec_t out[4];
+    CHECK_EQ(history_list(flash, HISTORY_KIND_NTS, out, 4), 1);
+    CHECK_EQ(out[0].wall, 1764100000u);
+    CHECK_EQ(history_list(flash, HISTORY_KIND_RTC, out, 4), 0);   // none confirmed
+}
+
 TEST(damaged_and_stray) {
     reset();
     for (uint16_t i = 0; i < 3; i++) {
@@ -309,6 +340,7 @@ TEST_MAIN(
     RUN(rtc_record_keeps_the_crystal_load);
     RUN(rtc_record_from_older_firmware);
     RUN(full_sector_starts_again_with_the_newest);
+    RUN(nts_floor_carried_back);
     RUN(damaged_and_stray);
     RUN(newer_version_never_written);
     RUN(foreign_sector_erased_first);

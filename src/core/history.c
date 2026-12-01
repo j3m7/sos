@@ -44,7 +44,8 @@ static const uint8_t *slot_at(const uint8_t *sector, unsigned slot) {
 }
 
 static bool known_kind(uint8_t k) {
-    return k == HISTORY_KIND_BOOT || k == HISTORY_KIND_RTC || k == HISTORY_KIND_TEST;
+    return k == HISTORY_KIND_BOOT || k == HISTORY_KIND_RTC || k == HISTORY_KIND_NTS ||
+           k == HISTORY_KIND_TEST;
 }
 
 void history_encode(const history_rec_t *rec, uint8_t out[HISTORY_RECORD]) {
@@ -178,12 +179,12 @@ static bool write_slot(const history_store_t *store, unsigned slot, const uint8_
     return write_at(store, HISTORY_PAGE + slot * HISTORY_RECORD, rec, HISTORY_RECORD);
 }
 
-// Erase, header, and the newest boot records and the newest confirmed RTC record back, in their
-// order. Returns the next free slot, or -1.
+// Erase, header, and the newest boot records, the newest confirmed RTC record and the newest NTS
+// floor record back, in their order. Returns the next free slot, or -1.
 static int start_again(const history_store_t *store, const uint8_t *sector) {
-    uint8_t keep[HISTORY_CARRY_BOOTS + 1][HISTORY_RECORD];
+    uint8_t keep[HISTORY_CARRY_BOOTS + 2][HISTORY_RECORD];
     unsigned n = 0, boots = 0;
-    bool rtc = false;
+    bool rtc = false, nts = false;
     if (sector) {
         history_scan_t s;
         history_scan(sector, &s);
@@ -192,11 +193,13 @@ static int start_again(const history_store_t *store, const uint8_t *sector) {
             if (!decode(slot_at(sector, i), &r))
                 continue;
             bool take = (r.kind == HISTORY_KIND_BOOT && boots < HISTORY_CARRY_BOOTS) ||
-                        (r.kind == HISTORY_KIND_RTC && !rtc && r.confirmed);
+                        (r.kind == HISTORY_KIND_RTC && !rtc && r.confirmed) ||
+                        (r.kind == HISTORY_KIND_NTS && !nts);
             if (!take)
                 continue;
             boots += r.kind == HISTORY_KIND_BOOT;
             rtc = rtc || r.kind == HISTORY_KIND_RTC;
+            nts = nts || r.kind == HISTORY_KIND_NTS;
             memcpy(keep[n++], slot_at(sector, i), HISTORY_RECORD);
         }
     }
