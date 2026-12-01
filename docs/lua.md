@@ -1,7 +1,9 @@
 # Lua scripts (prototype)
 
 Lua 5.4 runs on the second core (core 1), so a script can compute flat out without slowing the
-console, SSH or the watchdog on core 0. Scripts live on the SD card:
+console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap
+(its stack, shown by `mem` under `lua`) and parked again 30 s after the last script ends, so an
+idle board doesn't pay for it (#657). Scripts live on the SD card:
 
 ```sh
 lua -e 'print(1 + 1)'            # a one-liner

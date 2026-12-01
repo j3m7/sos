@@ -676,8 +676,9 @@ static void cmd_mem(shell_t *sh) {
                  (unsigned)stackmon_peak(), (unsigned)stackmon_size());
 #if SOS_HAVE_LUA
     if (lua_core1_stack_peak())
-        shell_printf(sh, "lua:   %u peak of %u bytes of core 1 stack (last script)\n",
-                     (unsigned)lua_core1_stack_peak(), (unsigned)LUA_CORE1_STACK);
+        shell_printf(sh, "lua:   %u peak of %u bytes of core 1 stack (last script%s)\n",
+                     (unsigned)lua_core1_stack_peak(), (unsigned)LUA_CORE1_STACK,
+                     lua_core1_up() ? "" : ", parked: the stack is given back");
 #endif
 #ifdef SOS_TEST_COMMANDS
     if (memhold_count())

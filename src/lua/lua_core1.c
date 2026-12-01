@@ -1717,6 +1717,7 @@ static int load_script(lua_State *L) {
 #define STACK_PATTERN 0x5a5aa5a5u
 
 static uint32_t *stack;                 // LUA_CORE1_STACK bytes from the heap; grows down to here
+static size_t last_peak;                // the last script's, kept while the stack is given back
 
 // Fill the unused part of the stack with a pattern, so lua_core1_stack_peak() can see how deep
 // the script goes. Leaves a margin below the current frame for this function and interrupts.
@@ -1729,7 +1730,7 @@ static void __attribute__((noinline)) stack_paint(void) {
 
 size_t lua_core1_stack_peak(void) {
     if (!stack)
-        return 0;
+        return last_peak;
     const uint32_t *p = stack, *top = stack + LUA_CORE1_STACK / 4;
     while (p < top && *p == STACK_PATTERN)
         p++;
@@ -1947,4 +1948,20 @@ bool lua_core1_start(void) {
         return false;
     multicore_launch_core1_with_stack(core1_main, stack, LUA_CORE1_STACK);
     return true;
+}
+
+bool lua_core1_up(void) {
+    return stack != NULL;
+}
+
+void lua_core1_stop(void) {
+    if (!stack)
+        return;
+    __dmb();
+    if (lua_job.state != LJ_IDLE)       // the caller's condition, checked again right here
+        return;
+    multicore_reset_core1();            // core 1 held in reset; nothing runs on the stack now
+    last_peak = lua_core1_stack_peak();
+    heap_release(HEAP_LUA, stack);
+    stack = NULL;
 }
