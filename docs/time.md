@@ -36,8 +36,13 @@ time earlier than the firmware's configure time is rejected.
 
 While the clock isn't set, certificate dates can't be checked, so that first key exchange
 accepts certificates whatever their dates (signatures and the host name are still checked) and
-logs `certificate dates not checked (clock not set)`. Once the clock is set, dates are checked
-as usual.
+logs `certificate dates not checked (clock not set)`. The keys from that exchange serve only the
+sync that sets the clock: they're then dropped, and the next sync makes a new exchange with dates
+checked. Once the clock is set, dates are checked as usual.
+
+That exception is NTS's alone. Everything else that uses TLS (`fetch`, `http`, Lua's
+`sos.http`, mail, `tls roots add`) is refused while the clock isn't set, with `the clock isn't
+set, so certificates can't be checked; run 'time sync'`. Plain `http://` isn't affected.
 
 There is no automatic fallback to plain, unauthenticated NTP: if the NTS server can't be
 reached (for example because the network blocks port 4460) and the RTC has no time, the clock

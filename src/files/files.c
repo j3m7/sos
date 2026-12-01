@@ -22,6 +22,7 @@
 
 #include "core/heaptag.h"
 #include "files/path.h"
+#include "files/samepath.h"
 #include "files/sdcard.h"
 #include "shell/complete.h"
 
@@ -127,9 +128,13 @@ static bool is_dir(const char *path) {
     return f_stat(path, &fi) == FR_OK && (fi.fattrib & AM_DIR);
 }
 
-// cp/mv to a directory: the destination is <dir>/<basename of the source>.
+// cp/mv to a directory: the destination is <dir>/<basename of the source>. Unless that directory
+// is the source itself (`mv docs Docs`): then it's a rename in place (#492).
 static bool into_dir(shell_t *sh, const char *src, char *dst) {
     if (!is_dir(dst))
+        return true;
+    samepath_t same = samepath_move(src, dst);
+    if (same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED)
         return true;
     char dir[PATH_LEN];
     strcpy(dir, dst);
@@ -405,6 +410,13 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     if (!resolve(sh, a, src) || !resolve(sh, b, dst) || !into_dir(sh, src, dst) ||
         !may_write(sh, "mv", src) || !may_write(sh, "mv", dst))
         return;
+    // FatFs would move a directory into itself and lose it (#492).
+    const char *refused = samepath_refusal(samepath_move(src, dst));
+    if (refused) {
+        shell_eprintf(sh, "mv: %s: %s\n", a, refused);
+        shell_job_failed(sh);
+        return;
+    }
     FRESULT fr = f_rename(src, dst);
     if (fr != FR_OK) {
         shell_eprintf(sh, "mv: %s\n", files_error(fr));
@@ -630,7 +642,8 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
         goto fail;
     if (!may_write(sh, "cp", j->dst_path))
         goto fail;
-    if (!strcmp(src, j->dst_path)) {
+    samepath_t same = samepath_move(src, j->dst_path);     // also under another spelling
+    if (same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED) {
         shell_eprintf(sh, "cp: source and destination are the same\n");
         shell_job_failed(sh);
         goto fail;
