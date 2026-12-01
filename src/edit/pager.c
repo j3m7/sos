@@ -501,7 +501,7 @@ static size_t count_step(pager_t *p, size_t budget) {
 }
 
 static size_t find_step(pager_t *p, size_t budget) {
-    size_t hit, from = p->scan.off;
+    size_t hit = NO_POS, from = p->scan.off;    // set by search() when it finds
     long nls = p->scan.n;
     int r = search(p, &p->scan.off, p->scan.stop, budget, &hit, &nls);
     size_t used = p->scan.off - from;
