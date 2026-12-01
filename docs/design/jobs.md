@@ -1,0 +1,299 @@
+# Jobs in the shell: design note (#652)
+
+Status (2026-12-01): draft for review; nothing built. The user's intent: `tail -f` and `watch`
+on the board, and proper job management (`&`, `jobs`, `fg`, `bg`, Ctrl-Z, `kill`) for the long
+commands. §8 lists the decisions the user takes before phase 1 starts.
+
+## 1. The problem
+
+A command either finishes at once or becomes *the* shell's job: a step function stepped once per
+main-loop pass until it returns false (`shell_run_job()`, src/shell/shell.h:114-117). While it
+runs the shell takes no commands; what is typed is held and replayed when the job ends. So:
+
+- Nothing can be watched while something else is typed. There is no live view of the log
+  except the serial console's own printing, and no `tail -f`.
+- `fetch`, `tar`, `sd check`, a mail sync hold the shell for their whole run. Over SSH the way
+  round is a second session (three at most, `SOS_SSH_MAX_SESSIONS`).
+- `watch` has no place to exist: it needs to run a line repeatedly while owning the screen.
+
+## 2. What exists, and what the design reuses
+
+| Piece | Where | Reused for |
+|---|---|---|
+| The job: step function, argument, cancel flag; `shell_poll()` steps it with a per-pass byte budget (`JOB_PASS_MAX`); Ctrl-C arrives as `cancel` | shell_core.c `poll_job()`, :2131 | unchanged contract for every one of the 34 job commands |
+| Raw mode: the job takes every key (`shell_run_raw()`); the editor and the pager | shell_core.c:1096 | `watch` is a raw-mode job |
+| A line of several commands is one job that steps each command's own job in turn, with a 4 KB ring between them (`chain_t`, `chain_step()`) | shell_core.c:46-69, binary-pipes.md §2 | the precedent for stepping several jobs under one shell; `watch` steps its inner line the same way |
+| Filters (`grep`, `head`, `tail`, `wc`) run on the producer's call stack; sinks: the terminal, the pager's capture, `tee`, `>` | pipe.c, shell-pipes.md | per job instead of per shell (§3.5) |
+| A detached SSH shell keeps its job running and writes into a 4 KB ring, replayed by `attach` | ssh/detach.c, ssh-detach.md | background output goes into a ring the same way (§3.3) |
+| The shell redraws the prompt and the line being edited after something printed asynchronously (`redraw`, shell.h:144) | shell_core.c | background output printed above the line (§3.3) |
+| `bigjob`: one heavy file job across all shells, owned by the shell | files/bigjob.h | owner becomes the job (§3.6) |
+| `lua -b <file>`, `lua ps`, `lua stop` | lua | unchanged: scripts stay on core 1 |
+| The log history: cursor iteration with a `lost` flag when entries were overwritten | core/log.h:120 `log_history_entry()` | `dmesg -w` (§4.1) |
+| `run_line()` runs a line of text | shell_core.c:958 | `watch` (§5) |
+
+What there is none of: a job list, a notion of foreground, any output path other than "the
+channel, now", and any rule for a job that asks a question while it isn't the one in front.
+
+## 3. The design
+
+Decision proposed: **a small job table per shell; one job at most is in the foreground and owns
+input; background jobs run at the same per-pass budget and their output is printed above the
+line being edited when the shell is idle, held in a ring otherwise.** The job contract (step,
+cancel) does not change, so the 34 job commands and the two raw-mode programs are not rewritten.
+
+### 3.1 The job table
+
+```c
+#define SHELL_JOBS_MAX 4            // per shell, foreground included
+typedef struct {
+    unsigned id;                    // 1-based, shown as %1; reused when the slot is free
+    shell_job_fn step;
+    void *arg;
+    shell_key_fn key;               // raw mode: foreground only
+    enum { JOB_RUNNING, JOB_STOPPED, JOB_DONE } state;
+    bool foreground;
+    bool failed;                    // shell_job_failed()
+    bool asked;                     // stopped because it asked a question (§3.4)
+    pipeline_t pipe;                // its filters and sink (moved from shell_t)
+    struct chain *chain;            // its line of several commands, if any
+    char *ring;                     // background output not yet shown, SHELL_JOB_RING bytes
+    size_t ring_len;
+    bool ring_cut;                  // the ring overflowed: oldest output lost
+    uint64_t started_us;
+    char line[48];                  // the command line, cut, for `jobs` and notices
+} shell_job_t;
+```
+
+`shell_t` keeps `jobs[SHELL_JOBS_MAX]` and `cur`, the job being stepped now (so `write_out()`
+and `shell_write_space()` know whose output this is). Today's `job`, `job_arg`, `key`, `pipe`
+and `chain` fields move into the entries. `shell_job_running()` means "a foreground job runs";
+`shell_busy()` means "any job runs or input waits", which is what the SSH server and detach ask.
+
+A command that starts without `&` takes the foreground slot: behaviour as today. With `&`
+(§3.4) it starts in the background. A line is refused with `&` when it would run a raw-mode
+program (`edit`, `more <file>`, `| more`, `watch`, `man`): those own the screen.
+
+### 3.2 Stepping and the pass budget
+
+`shell_poll()` steps the foreground job as today (input first, then one step), then each
+running background job once, round-robin from a rotating start so none starves. Each step keeps
+its own bound (the commands already size work by `shell_write_space()` and their own chunking),
+so a pass costs at most one step per job. To keep the pass time where it is, two caps:
+
+- `SHELL_JOBS_MAX` 4 per shell, so a shell adds at most three background steps per pass.
+- `SOS_JOBS_BG_MAX` 6 background jobs across all shells (console and SSH, detached included):
+  the seventh `&` is refused with "too many background jobs (6 running)". Detached shells
+  already run their job per pass; this budget counts them.
+
+A stopped job (§3.4) is not stepped. Pass time is the resource to watch in the board run
+(§7): the main loop's pass is what keeps SSH, Wi-Fi and the SD card responsive.
+
+### 3.3 Output: who owns the terminal
+
+This is the real change. Today every job assumes the line is its own: `at_line_start`,
+prompts, `shell_ask()` (41 callers), output sized by the channel (`shell_write_space()`, 22
+callers). The rules:
+
+1. **Foreground output** goes to the channel as today, through the job's pipeline.
+2. **Background output** goes through the job's pipeline to its sink. If the sink is a file
+   (`>`, `tee`) nothing changes. If the sink is the terminal:
+   - while the shell is *idle at the prompt or editing a line*, each whole line of output is
+     printed above the line being edited and the prompt and line are redrawn (the mechanism the
+     shell has for asynchronous messages); a partial last line waits in the ring for its newline;
+   - while a *foreground job runs or a raw-mode program owns the screen*, the output is held in
+     the job's ring (`SHELL_JOB_RING`, 4 KB from `HEAP_SHELL`, allocated at the first byte,
+     freed when shown or the job ends); the ring keeps the newest bytes and sets `ring_cut`;
+   - when the foreground job ends or the shell returns to the prompt, held rings are printed,
+     oldest job first, each preceded by `[n] output:` and, if cut, `[n] ... (N bytes lost)`.
+3. **`shell_write_space()` for a background job** returns the ring's room when the output is
+   being held, and the channel's room when it is being printed live. Producers already pace
+   themselves by it, so a background `cat big.log` fills its ring and waits rather than flooding.
+4. **Done notices.** When a background job ends, `[n] done: <line>` or `[n] failed: <line>` is
+   printed by rule 2 (above the line, or when the shell is next at the prompt). The entry stays
+   `JOB_DONE` until its notice and ring are shown, then the slot is free.
+
+Alternative considered: hold all background output until `fg` or the done notice (Unix with
+`stty tostop`). Simpler, and the ring never prints into an edited line; but it defeats
+`tail -f &` and a background `ping`, which are exactly what the user wants to see while typing.
+Rule 2 is recommended; §8 (1) asks.
+
+### 3.4 Input, control and questions
+
+- `<line> &`: the last word `&` (a word, as `|` is since shell-quoting.md) starts the line in
+  the background and prints `[n] <line>`. No `&` elsewhere; `&&` stays unsupported.
+- **Ctrl-C** cancels the foreground job as today. With no foreground job it is the line editor's
+  (clears the line).
+- **Ctrl-Z** on a foreground job that is *not* raw-mode stops it: `state = JOB_STOPPED`, `[n]
+  stopped: <line>`, prompt back. A raw-mode program keeps Ctrl-Z as a key, as today: the editor
+  and the pager have their own ways out and cannot run unattended.
+- `bg [%n]` resumes a stopped job in the background; `fg [%n]` makes a job the foreground:
+  its held ring is printed first, then it is stepped as the foreground job and its output goes
+  live. Default `%n`: the most recently stopped or started.
+- `jobs`: one line each, `[n] running|stopped|done  12 s  <line>`, and `(failed)` on done ones.
+- `kill %n` (or `kill n`): cancels the job (its step is called with `cancel = true`, as Ctrl-C
+  does), `[n] killed: <line>`. There is no signal model; this is the one operation.
+- **Questions.** A background job that calls `shell_ask()` is stopped at once with `[n]
+  stopped: asks a question`; the question is kept and posed when `fg` brings it forward. Only
+  the foreground job owns input. A raw-mode request (`shell_run_raw()`) from a background job
+  is refused the same way: stopped, `[n] stopped: needs the screen`; `fg` lets it start. (A
+  line that *starts* a raw-mode program is already refused with `&` in §3.1; this covers a
+  command that turns raw later.)
+- **Typed-ahead** input during a foreground job stays as today. With no foreground job, input
+  is the line editor's at once.
+- **Session end** (`shell_end()`) cancels every job, foreground and background, and frees rings.
+  A detached SSH shell (ssh-detach.md) keeps all its jobs; its 4 KB detach ring holds the
+  foreground output and the job rings hold theirs; `attach` replays the detach ring, then the
+  job rings in order.
+
+### 3.5 Pipelines per job
+
+`pipeline_t pipe` and `chain *` move from `shell_t` into the job entry. `write_out()` routes by
+`sh->cur`: through the current job's chain ring, then its filters, then its sink. `to_ring()`,
+`to_pipe()`, `pipe_drop()`, `pipe_finish()`, `page_now()` take the job. Filters and chains are
+otherwise untouched: `head` still ends its producer (within the job), `tee` and `>` still write
+the card, and the one-big-job rule (§3.6) still spans a line's commands.
+
+`| more` is a raw-mode sink, so a line ending in it cannot be backgrounded (§3.1). A background
+job's capture never happens: `page_now()` only applies to the foreground.
+
+### 3.6 Limits and admission
+
+- `bigjob`'s owner becomes the job (`bigjob_try_begin(name, job)`), so a background `fetch`
+  and a foreground `tar` in the same shell are two big jobs and the second is refused, as two
+  shells are today. The message stays `busy: fetch is running in another shell` with "another
+  shell" becoming "job %n" when it is this shell's.
+- TLS admission (`tls_admit`) already counts connections and heap across everything; unchanged.
+- Heap per background job: its own argument (unchanged) plus one 4 KB ring while output is
+  held. Six background jobs at the cap are 24 KB of rings at worst, under the 64 KB TLS reserve
+  rule only if the reserve check (`HEAP_RESERVE`, #541) counts them: the ring allocation goes
+  through the same reserve check as the pager's capture, and a ring that can't be allocated
+  drops the output with `ring_cut` set, never the job.
+- Memory in `shell_t`: 4 entries × ~ (pipeline_t ≈ 64 B + 80 B) ≈ 0.6 KB per shell, static.
+
+### 3.7 Not in scope
+
+- A scheduler, priorities, or jobs on core 1 (Lua has that).
+- Exit statuses (`$?`), `&&`/`||`, subshells. shell-quoting.md and shell-pipes.md decided those.
+- Job control for the console's login lock: a locked console (login.c) hides output as it
+  hides log messages today; jobs keep running and their rings fill.
+
+## 4. Following: `dmesg -w` and `tail -f`
+
+### 4.1 `dmesg -w [-f <facility>]`
+
+`dmesg` already takes `-f <facility>`, so follow is `-w` (as Linux `dmesg --follow` is `-w`).
+It prints the last 10 lines of the history (filtered by facility), then becomes a job: each
+step drains new entries from `log_history_entry()` from its cursor, formats them as `dmesg`
+does, and writes them sized by `shell_write_space()`. If `lost` is set it prints
+`... (N messages lost)` and continues from the oldest kept. Ctrl-C ends it. It is an ordinary
+job: with `&` it is the live log above the prompt (§3.3 rule 2), and it needs nothing from §3
+to exist, so it is phase 0.
+
+### 4.2 `tail [-f] [<n>] <file>` and the file forms of the filters
+
+The filters are functions over a stream, not commands (shell-pipes.md, "Stage names are
+reserved only after `|`"), which left a file form as a later step: run `cat`'s job as the
+producer with the filter attached. That is what `tail <file>`, `head <file>`, `grep <text>
+<file>` and `wc <file>` become: `run_line()`-free, the command opens the filter and starts
+`cat`'s job with it as the line's first stage. One mechanism, four commands; §8 (3) asks
+whether all four or `tail` alone.
+
+`tail -f [<n>] <file>` is a job of its own: print the last n lines (the tail filter over a read
+of the file's end, 4 KB at most as the filter has), remember the size, then every 500 ms
+`f_stat` the file; grown: read and print the new bytes through the terminal filter; shrunk:
+`tail: <file>: truncated`, start over from the beginning; gone or the card changed
+(`files_card_changed()`, card-gen #446): `tail: <file>: gone`, job ends. Ctrl-C ends it.
+
+**To verify in phase 0:** the log files are written by core/logfile.c. If the writer keeps a
+file open for writing, FatFs with `FF_FS_LOCK` refuses a second open of it and `tail -f
+/sys/log/daemon.log` fails with "busy"; then `dmesg -w` is the follow for the log, and `tail -f`
+serves files written by other means (a Lua script's output, a `>` from another session). If the
+writer opens, appends and closes within its 5 s flush, `tail -f` works on the log too. The
+phase 0 PR says which.
+
+## 5. `watch [-n <seconds>] <line>`
+
+A raw-mode foreground job (it owns the screen, like `more`): every interval it runs `<line>`
+as an inner job, captures its output, and paints the screen.
+
+- The inner line runs through `run_line()` with the job's sink set to a new capture sink
+  (`PIPE_SINK_CAPTURE`: the pager's capture without the pager, capped at the screen's rows ×
+  (cols + 1) bytes, so 16 KB at most, from `HEAP_EDIT`). `watch`'s step steps the inner job
+  as `chain_step()` steps a command's job; when it ends, the capture is the frame.
+- The frame: a header row `Every 2.0 s: <line>   <time or uptime>`, then the capture's lines
+  clipped to the screen (long lines cut, not wrapped), through the terminal filter as the
+  pager does; drawn with screen.c (`screen_init`/`screen_changed`, the editor's and pager's
+  renderer) so resizing and Ctrl-L work as they do there. `(failed)` in the header when the
+  inner command called `shell_job_failed()`.
+- Keys: `q` and Ctrl-C leave; Space runs the line now; `+`/`-` change the interval by 0.5 s
+  (0.5 s to 60 s; default 2 s).
+- Refused inner lines: anything `&` would refuse (raw-mode programs, `| more`), `&` itself, and
+  `watch`. An inner command that asks a question ends `watch` with `watch: <cmd> asks a
+  question`. An inner command that is still running when the interval elapses is left to finish
+  (the frame updates when it does); the header shows `(slow: 3.4 s)`.
+- `watch` is a big consumer of nothing: the capture is freed between frames when the heap is
+  under the reserve, else kept.
+- Not backgroundable (raw mode), so it fits §3 without a special case; it also needs only the
+  capture sink and the inner-job stepping, so it can be built before §3 (phase 3 can precede
+  phase 1 if wanted).
+
+## 6. What changes where
+
+| Area | Change |
+|---|---|
+| shell.h / shell_core.c | job table, `cur`, foreground rules; `shell_poll()` steps the table; `write_out()`/`shell_write_space()` by job; rings; notices; `&`; Ctrl-Z; `jobs`, `fg`, `bg`, `kill`; the 42 tests of the job slot in shell_core.c, mail_send.c and mime_view.c (the two mail ones test "did my job get replaced", which becomes "is my job still this entry") |
+| pipe.c / pipe.h | `pipeline_t` and chain per job; `PIPE_SINK_CAPTURE` |
+| ssh/detach.c, sshd.c | `shell_busy()` semantics (any job), rings on attach |
+| files/bigjob.c | owner is the job |
+| log/dmesg | `dmesg -w` |
+| shell.c (`tail`, `head`, `grep`, `wc` entries) | file forms; `tail -f` |
+| new: shell/watch.c | `watch` |
+| man pages, docs/configuration.md, docs/commands.md, feature-review §2 and §9 | the commands |
+| tests | host tests for the table (start, `&`, stop, fg, kill, done notice, ring cut, refusal with raw mode and at the caps), for `dmesg -w` over a fake history, for `tail -f` over a growing file (the host FS harness), for `watch`'s frame; a board run per phase |
+
+## 7. Phases
+
+0. `dmesg -w`, `tail -f`, the file forms of the filters. Ordinary jobs; no job table. Board:
+   follow the log while a mail sync runs in another session; `tail -f` a file a Lua script
+   appends to; the `FF_FS_LOCK` answer of §4.2.
+1. The job table, `&`, `jobs`, `kill`, output rules, done notices. No Ctrl-Z/`fg`/`bg` yet.
+   Board: `fetch ... &` with the prompt back, `dmesg -w &` above the line while typing, three
+   SSH sessions each with two background jobs (pass time measured, `health` and SSH responsive).
+2. Ctrl-Z, `fg`, `bg`, the question and raw-mode stop rules. Board: stop a `sd test`, `fg` it;
+   `mail sync ... &` that asks (a password prompt) stops and `fg` poses it.
+3. `watch`. Board: `watch -n 1 mem`, `watch net`, resize, a slow inner command.
+4. Detach and `bigjob` integration, man pages, docs, feature-review. Board: detach with two
+   background jobs, `attach`, rings replayed in order.
+
+Each phase is a PR with the design's section as its reference; the Reviewer reviews; a board
+pass in a dev-1 slot; merge by the owner (the standing default).
+
+## 8. Decisions for the user
+
+1. **Background output** (§3.3): printed live above the line when the shell is idle, held in a
+   ring otherwise (recommended); or held until `fg`/done always.
+2. **Follow flag for the log** (§4.1): `dmesg -w` (recommended, since `-f` is the facility
+   filter); or rename the facility flag.
+3. **File forms** (§4.2): all four filters get `<file>` forms (recommended: one mechanism); or
+   `tail` alone.
+4. **Caps** (§3.2): 4 jobs per shell and 6 background jobs board-wide (recommended); or
+   smaller.
+5. **Ctrl-Z on raw-mode programs** (§3.4): stays a key for the program, never stops it
+   (recommended); or stop the editor/pager too (then the screen must be redrawn on `fg`, as
+   detach's phase 3 does, which is real work).
+6. **Order**: phase 0 first for immediate value (recommended), or §3 first.
+
+## 9. Risks
+
+- **Pass time.** Six background jobs plus the foreground ones add steps to every pass. The caps
+  bound it; phase 1's board run measures it with `health` and SSH typing latency.
+- **Redraw correctness.** Printing above an edited line over SSH with a slow client, in three
+  sessions at once, is where visual glitches would appear. The mechanism exists for
+  asynchronous messages; phase 1 exercises it harder.
+- **Hidden terminal assumptions.** 22 `shell_write_space()` callers and 41 `shell_ask()` callers
+  behave correctly under the rules by construction (room from the ring; a question stops the
+  job), but a command that prints a prompt-like partial line and waits for a key without raw
+  mode would hang in the background. Phase 1 lists any such command and either fixes it or
+  marks it foreground-only.
+- **Heap.** Rings go through the reserve check, so TLS and the pager are not starved; the cost
+  is lost background output, reported as such.
