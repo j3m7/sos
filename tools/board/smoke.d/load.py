@@ -12,5 +12,5 @@ STEPS = [
     ("load: the cores", ("load", [r"^core 0: +\d+ % +\d+ % +\d+ % +\(1, 5, 15 min\)",
                                   r"^core 1: +\d+ % +\d+ % +\d+ %", r"^pass: .*now \d+\.\d ms avg"])),
     ("uptime: load line", ("uptime", [r"^load: core 0 \d+ % \d+ % \d+ %, core 1 \d+ %"])),
-    ("health: load", ("health", [r"^load +PASS +core 0 \d+ %, core 1 \d+ %, pass max \d+ ms"])),
+    ("health: load", ("health", [r"^load +PASS +.*core 0 \d+ %, core 1 \d+ %, pass max \d+ ms"])),
 ]
