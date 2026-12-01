@@ -14,7 +14,9 @@
 
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/repo_url.h"
 #include "core/settings.h"
+#include "core/version.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/stage.h"
@@ -27,7 +29,13 @@
 #include "time/tzbundle.h"
 #include "time/tzrule.h"
 
-#define TZZONE_URL      "https://raw.githubusercontent.com/j3m7/sos/main/tz/zones.bundle"
+#define TZZONE_PATH     "tz/zones.bundle"           // in the repository, at the firmware's
+                                                    // commit (core/repo_url.h, #498)
+// How to install the bundle when there's none to download for this firmware (one eprintf: at
+// most 255 bytes).
+#define TZZONE_FROM_HINT                                                                       \
+    "put the bundle on the card (tools/tz-install.sh) and run 'time zone install --from "      \
+    "<file>' on the console\n"
 #define TZZONE_SIZE_MAX (64 * 1024)                 // the bundle is about 17 KB
 #define TZZONE_STEP_US  20000                       // most of a main-loop pass a job takes
 #define TZZONE_LIST_LINE (TZBUNDLE_LINE_MAX + 8)    // a listing line: "  name  rule\r\n"
@@ -382,6 +390,7 @@ static void install_from(shell_t *sh, const char *arg) {
 typedef struct {
     http_req_t *req;
     bool shown;                             // the status line was handled
+    char url[128];                          // the bundle at the firmware's commit
     stage_t st;                             // the download, staged in /sys/tmp
     bool f_open;
     size_t got;
@@ -423,7 +432,14 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
             j->shown = true;
             int status = http_response(j->req)->status;
             if (status != 200) {
-                shell_eprintf(sh, "time zone install: " TZZONE_URL ": HTTP %d\n", status);
+                if (status == 404) {            // this commit isn't on GitHub: nothing else
+                    shell_eprintf(sh, "time zone install: no zone bundle for this firmware (%s) "
+                                      "on GitHub; build from a pushed commit, or:\n",
+                                  sos_version);
+                    shell_eprintf(sh, TZZONE_FROM_HINT);
+                } else {
+                    shell_eprintf(sh, "time zone install: %s: HTTP %d\n", j->url, status);
+                }
                 shell_job_failed(sh);
                 return install_end(j);
             }
@@ -435,7 +451,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
                 return install_end(j);
             }
             j->f_open = true;
-            shell_eprintf(sh, "downloading " TZZONE_URL "\n");
+            shell_eprintf(sh, "downloading %s\n", j->url);
         }
         int n = http_read(j->req, j->buf, sizeof(j->buf));
         if (n < 0) {
@@ -476,7 +492,15 @@ static void install(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
-    http_opts_t o = {.method = "GET", .url = TZZONE_URL};
+    if (!repo_url(sos_version, TZZONE_PATH, j->url, sizeof(j->url))) {
+        shell_eprintf(sh, "time zone install: no zone bundle to download for this firmware (%s, "
+                          "not a commit):\n", sos_version);
+        shell_eprintf(sh, TZZONE_FROM_HINT);
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        return;
+    }
+    http_opts_t o = {.method = "GET", .url = j->url};
     const char *err = "";
     j->req = http_start(&o, &err);
     if (!j->req) {

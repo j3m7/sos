@@ -993,6 +993,18 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
     target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
     add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
+    # src/man/man.c's install on real FatFs, with a scripted HTTP client: the firmware's commit
+    # only (no main fallback), the bundle cap, a --from file that isn't a bundle kept (#498).
+    add_executable(test_man_install test_man_install.c fsck_disk.c ${SOS_ROOT}/src/man/man.c
+        ${SOS_ROOT}/src/man/man_topic.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/shell/termtext.c)
+    target_include_directories(test_man_install BEFORE PRIVATE ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_man_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_man_install PRIVATE fatfs_host)
+    add_test(NAME man_install COMMAND test_man_install)
     # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
     # over real FatFs (which takes the rename and loses the tree), FAT32 and exFAT.
     add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c
