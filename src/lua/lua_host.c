@@ -260,6 +260,7 @@ static void serve_rename(void) {
         return;
     }
     FILINFO fi;
+    bool removed = false;
     if ((lua_req.offset & LR_RENAME_REPLACE) && f_stat(to, &fi) == FR_OK) {
         if (fi.fattrib & AM_DIR) {
             req_error("a directory is in the way");
@@ -270,10 +271,14 @@ static void serve_rename(void) {
             req_error(files_error(fr));
             return;
         }
+        removed = true;
     }
     FRESULT fr = f_rename(from, to);
-    if (fr != FR_OK)
+    if (fr != FR_OK) {
         req_error(files_error(fr));
+        if (removed)
+            lua_req.result = LUA_REQ_RENAME_REMOVED;
+    }
 }
 
 // sos.copy's first question: do `from` and `to` name one entry (another case, an 8.3 alias)?
@@ -807,8 +812,10 @@ static void autorun_check(void);
 
 void lua_host_poll(bool main_loop) {
     autorun_check();
-    if (lua_req.pending && !lua_req.done)
+    if (lua_req.pending && !lua_req.done) {
+        __dmb();                        // the payload after `pending`, as core 1 wrote them (#518)
         serve(main_loop);
+    }
     // At the prompt, the owner's shell is always either answering our question or running one of
     // our jobs. If it's doing neither, its session ended (shell_end() or shell_init() dropped the
     // question): close the prompt.
@@ -864,7 +871,10 @@ static void drain(shell_t *sh) {
 // sos.stdin's request, from the script's own step: the shell then knows the script is the command
 // reading the pipe (shell_read_in()). Nothing there yet: the request waits for the next pass.
 static void serve_stdin(shell_t *sh) {
-    if (!lua_req.pending || lua_req.done || lua_req.type != LR_STDIN || !stdin_piped)
+    if (!lua_req.pending || lua_req.done)
+        return;
+    __dmb();                            // the payload after `pending` (#518)
+    if (lua_req.type != LR_STDIN || !stdin_piped)
         return;
     uint32_t want = lua_req.offset;
     if (want == 0 || want > LUA_REQ_DATA)
@@ -1121,16 +1131,43 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
 
 #define AUTORUN_PATH CARD_AUTORUN
 #define AUTORUN_DELAY_US 3000000
+// A card that answers but isn't ready at 3 s (slow, a passing driver error, `sd check` holding
+// it) is tried again every AUTORUN_RETRY_US until AUTORUN_GIVE_UP_US; then the last try says why
+// (#519). No card at all ends it at once, silently: each try against an empty socket without a
+// detect pin runs the driver's init and its timeouts in the main loop.
+#define AUTORUN_RETRY_US 2000000
+#define AUTORUN_GIVE_UP_US 13000000
 
 static bool autorun_done;
+static uint64_t autorun_next_us = AUTORUN_DELAY_US;
 
 static void autorun_check(void) {
-    if (autorun_done || time_us_64() < AUTORUN_DELAY_US)
+    uint64_t now = time_us_64();
+    if (autorun_done || now < autorun_next_us)
         return;
+    bool last = now >= AUTORUN_GIVE_UP_US;
+    if (!(last ? sdcard_mount(NULL) : sdcard_mount_retry())) {
+        if (sdcard_last_mount_no_card()) {      // no card: nothing to run, nothing to say
+            autorun_done = true;
+            return;
+        }
+        autorun_next_us = now + AUTORUN_RETRY_US;
+        if (!last)
+            return;
+        autorun_done = true;
+        log_msg(SOS_LOG_USER | SOS_LOG_WARNING,
+                "lua: %s not started: the card couldn't be mounted", AUTORUN_PATH);
+        return;
+    }
     autorun_done = true;
     FILINFO fi;
-    if (!sdcard_mount(NULL) || f_stat(AUTORUN_PATH, &fi) != FR_OK)
+    FRESULT fr = f_stat(AUTORUN_PATH, &fi);
+    if (fr != FR_OK) {
+        if (fr != FR_NO_FILE && fr != FR_NO_PATH)   // no autorun.lua: nothing to say
+            log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH,
+                    files_error(fr));
         return;
+    }
     const char *why = fault_last() ? fault_last() : wdog_caused_reset() ? "watchdog timeout" : NULL;
     if (why) {
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING,

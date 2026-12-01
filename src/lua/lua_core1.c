@@ -34,6 +34,7 @@
 #include "lua/lua_core1.h"
 #include "lua/lua_date.h"
 #include "lua/lua_hash.h"
+#include "lua/lua_headers.h"
 #include "lua/lua_json.h"
 #include "lua/lua_stdin.h"
 #include "lua/lua_health.h"
@@ -134,6 +135,11 @@ static void hook(lua_State *L, lua_Debug *ar) {
     lua_beat.beats++;                       // the `core1` health check's heartbeat
     if (lua_job.cancel)
         interrupt(L);
+    else if (lua_gethookcount(L) != HOOK_EVERY)
+        // The stop is over (the prompt's next line): back to the usual rate. The prompt resets
+        // its own thread; this covers a coroutine that interrupt() left at every instruction
+        // and that is resumed later (#518).
+        lua_sethook(L, hook, LUA_MASKCOUNT, HOOK_EVERY);
 }
 
 static int traceback(lua_State *L) {
@@ -651,29 +657,9 @@ static void header_lines(lua_State *L, int h, const char **lines, const char **c
     lines[n] = NULL;
 }
 
-// The headers from the answer ("name:value\n" each) as a table; a repeated header's values are
-// joined with ", ".
+// The headers from the answer as a table (lua_headers.c).
 static void push_headers(lua_State *L) {
-    lua_newtable(L);
-    const char *s = (const char *)lua_req.data, *end = s + lua_req.len;
-    while (s < end) {
-        const char *nl = memchr(s, '\n', (size_t)(end - s));
-        const char *colon = memchr(s, ':', (size_t)(nl - s));
-        if (!nl || !colon)
-            break;
-        lua_pushlstring(L, s, (size_t)(colon - s));
-        lua_pushvalue(L, -1);
-        if (lua_rawget(L, -3) == LUA_TSTRING) {
-            lua_pushliteral(L, ", ");
-            lua_pushlstring(L, colon + 1, (size_t)(nl - colon - 1));
-            lua_concat(L, 3);
-        } else {
-            lua_pop(L, 1);
-            lua_pushlstring(L, colon + 1, (size_t)(nl - colon - 1));
-        }
-        lua_rawset(L, -3);
-        s = nl + 1;
-    }
+    lua_push_headers(L, (const char *)lua_req.data, lua_req.len);
 }
 
 static void set_int(lua_State *L, const char *name, lua_Integer v) {
@@ -920,8 +906,14 @@ static int l_http_download(lua_State *L) {
     if (written && !rename_to(part, file, LR_RENAME_REPLACE | LR_RENAME_FINISH)) {
         char err[sizeof(lua_req.error)];
         memcpy(err, lua_req.error, sizeof(err));
-        remove_quietly(part);
         lua_pushnil(L);
+        if (lua_req.result == LUA_REQ_RENAME_REMOVED) {
+            // The old file is gone and the new one didn't take its place: the .part is all
+            // there is, so it stays (#519).
+            lua_pushfstring(L, "%s: %s was removed; the download is at %s", err, file, part);
+            return 2;
+        }
+        remove_quietly(part);
         lua_pushstring(L, err);
         return 2;
     }

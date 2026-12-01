@@ -147,9 +147,11 @@ other status leaves the file alone and comes back with its `body` as `get` would
 say). With no `max_body`, a download has no size limit (the error page still stops at 32 KB). If
 the transfer fails (the connection, the card, a body over `max_body`), the call returns `nil` and
 the message. The body is written to `<path>.part` and renamed over `path` only once it's all
-there, so a failed download never touches a file already at `path` (except for the instant of the
-replace itself): refreshing a file is safe.
-A failure removes the `.part` file once anything was written to it; Ctrl-C leaves it.
+there, so a failed download never touches a file already at `path`: refreshing a file is safe.
+A failure removes the `.part` file once anything was written to it; Ctrl-C leaves it. The one
+exception is the replace itself: the old file is removed first (FatFs can't rename over a file).
+If the rename then fails (the card went, say), the `.part` is kept, and the message says so:
+`<why>: <path> was removed; the download is at <path>.part`.
 
 ```lua
 local r, err = sos.http.download("https://example.org/firmware-notes.txt", "/notes.txt")

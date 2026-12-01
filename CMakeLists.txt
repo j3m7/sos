@@ -337,6 +337,7 @@ set(SOS_SOURCES
     src/shell/charwidth.c
     src/files/sd_stubs.c
     src/files/sdcard.c
+    src/files/fclose_wrap.c
     src/files/sdstat.c
     src/files/card_check.c
     src/files/bigjob.c
@@ -414,6 +415,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_json.c
     src/lua/lua_sandbox.c
     src/lua/lua_stdin.c
+    src/lua/lua_headers.c
 )
 set(SOS_SOURCES_CHAT
     src/chat/chat.c
@@ -612,6 +614,11 @@ target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
+# FatFs's CTRL_SYNC returns the SD driver's answer (src/files/sdcard.c; the library's glue drops
+# it, #494).
+target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
+# ...and f_close() releases the file's lock slot even when that sync fails (src/files/fclose_wrap.c).
+target_link_options(sos PRIVATE -Wl,--wrap=f_close)
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
     FILES memory_ram.incl sections_stack.incl section_end.incl)
 

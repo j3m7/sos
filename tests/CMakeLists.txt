@@ -740,6 +740,12 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_stdin PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_stdin PRIVATE lua_host)
     add_test(NAME lua_stdin COMMAND test_lua_stdin)
+
+    # src/lua/lua_headers.c: sos.http's response headers as a table, a cut last line included (#518).
+    add_executable(test_lua_headers test_lua_headers.c ${SOS_ROOT}/src/lua/lua_headers.c)
+    target_include_directories(test_lua_headers PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_headers PRIVATE lua_host)
+    add_test(NAME lua_headers COMMAND test_lua_headers)
     add_executable(test_lua_date test_lua_date.c ${SOS_ROOT}/src/lua/lua_date.c
                    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c)
     target_include_directories(test_lua_date PRIVATE ${SOS_ROOT}/src)
@@ -817,6 +823,14 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
+
+    # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
+    # f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
+    add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c)
+    target_include_directories(test_fatfs_sync PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
+    target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close)
+    add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
 
     # src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
     # test_mail_folder_fatfs checks it against real FAT32 and exFAT images.
