@@ -175,6 +175,7 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
     sealer_t sealer = seal_sealer(&owner_seal), old_sealer = seal_sealer(&old_seal);
     uint32_t n = 0;
     bool ok = false;
+    bool left_plain = false;            // a plain key taken over but not sealed (#524)
 
     switch (action) {
     case HOSTKEY_OPEN:
@@ -200,6 +201,17 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
         }
         break;
     case HOSTKEY_TAKE_OVER_OLD:
+        if (owner_seal.have_key && hostrec_kind(stored == copy_a ? copy_b : copy_a) ==
+                                       HOSTREC_SEALED) {
+            // A cut between B's and A's writes of the one-time migration, then A damaged:
+            // B may already hold this owner's copy of the same key (#524, audit F112).
+            const uint8_t *other = stored == copy_a ? copy_b : copy_a;
+            if (hostrec_open(other, &sealer, true, key_der, &n)) {
+                repair_other(other);
+                ok = true;
+                break;
+            }
+        }
         if (owner_seal.have_key && hostrec_open(stored, &old_sealer, true, key_der, &n)) {
             // From firmware before host keys were tied to the owner: keep the key (and its
             // fingerprint) and store it the new way.
@@ -227,10 +239,13 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
                 log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                         "hostkey: sealed the stored host key (same key, same "
                         "fingerprint)");
-            else
+            else {
+                // Still a plaintext key in flash: `health` must say so (#524, audit F113).
+                left_plain = true;
                 log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
                         "hostkey: sealing the stored host key failed; it stays "
                         "unsealed");
+            }
         }
         break;
     case HOSTKEY_MAKE_NEW:
@@ -274,7 +289,7 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
         // The page as it is now, after any store above.
         have_digest = wc_Sha256Hash(keysector_page(KEYSECTOR_HOSTKEY), HOSTREC_PAGE,
                                     page_digest) == 0;
-        in_use_unsealed = action == HOSTKEY_USE_PLAIN_UNSEALED;
+        in_use_unsealed = action == HOSTKEY_USE_PLAIN_UNSEALED || left_plain;
     } else {
         wipe(key_der, sizeof(key_der));
         gave_up = true;                 // a reboot tries again
