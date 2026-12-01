@@ -1236,14 +1236,16 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         }
     }
     // A pipe into a script that runs here (not in the background, not the prompt): sos.stdin.
-    stdin_piped = !bg && (code || file) && shell_input_piped(sh);
+    // The flag is the running job's, so it changes only once this job has started: a rejected
+    // second `lua` must not touch the first script's input (#482).
+    bool piped = !bg && (code || file) && shell_input_piped(sh);
     err = start_job(sh, code, file ? path : NULL, sh->cwd, bg);
     if (err) {
-        stdin_piped = false;
         shell_eprintf(sh, "lua: %s\n", err);
         shell_job_failed(sh);
         return;
     }
+    stdin_piped = piped;
     if (bg) {
         shell_eprintf(sh, "%s runs in the background; output goes to the log ('dmesg'). "
                       "'lua ps', 'lua stop'.\n", job_desc);

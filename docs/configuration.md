@@ -179,6 +179,12 @@ With more than one board on USB, name the board by its serial (`version` on its 
 variable `ninja flash` uses, which `ninja provision` follows too. It is required when the
 machine has a flash key list (see [Flashing, and the flash guard](development.md#flashing-and-the-flash-guard));
 without a list and without a serial, picotool writes to whichever board is attached.
+`just provision` shows what it would write (`ninja provision-check`, the same command with
+`-n`), asks, then writes.
+
+dev-1, named or attached with no board named, gets `tools/flash.sh`'s dev-1 checks: the slot
+must be held under `SOS_BOARD_WHO`, and the tree must contain `tools/board/min-image`'s commit
+(see [Flashing, and the flash guard](development.md#flashing-and-the-flash-guard)).
 
 `provision.conf` (git-ignored; see `provision.conf.example`) lists the console password, the Wi-Fi network, hostname,
 trusted keys and the optional settings. The script builds the saved record on this
@@ -200,6 +206,8 @@ new password the first time its console is used. **Provisioning makes the board 
   record's schema keeps it but doesn't load it (see above), and firmware from before format 3
   can't read it; either way the board starts unconfigured. A board that refuses plain records
   (a board with the console-only marker in OTP: `version` says `console-only setup: yes`)
-  refuses a provisioned record too.
+  refuses a provisioned record too, and this machine can't tell such a board apart: the marker is
+  in the board's OTP, and reading it (`picotool otp get`) would reboot a running board. Know
+  which board you are provisioning before you do.
 - Like the console, this needs physical access, which already allows reflashing. Nothing on
   the network can provision a board.

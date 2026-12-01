@@ -907,6 +907,13 @@ add_custom_target(provision
     USES_TERMINAL
     COMMENT "Writing the board's configuration (tools/provision.sh)"
 )
+# `ninja -C build provision-check` : the same with -n: builds the record and says where it
+# would go (`just provision` shows this, then asks, then runs `provision`).
+add_custom_target(provision-check
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/provision.sh -n -f ${SOS_FLASH_BYTES}
+    USES_TERMINAL
+    COMMENT "Checking the board's configuration record (tools/provision.sh -n)"
+)
 
 # `ninja -C build flash` : reboot into BOOTSEL if needed, load, verify, run. It goes through
 # tools/flash.sh, which first checks the image's signing key against this machine's list of
