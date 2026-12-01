@@ -790,7 +790,7 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    (a WARN only over 80 % on core 0; `health run` is console only, `health` over SSH shows the
    row updated within a minute); after the stop, core 1 falling back toward 0 (#655).
 15b. Right after 15a's `lua stop`: `mem`; then wait 35 s and `mem` again.
-   You should see: first `lua` at 32768 bytes with the line `lua:   N peak of 32768 bytes of core 1
+   You should see: first `lua` at about 32 KB (32772: the stack plus the allocator's tag) with the line `lua:   N peak of 32768 bytes of core 1
    stack (last script)`; after the wait `lua` at 0 and the same line ending `(last script, parked:
    the stack is given back)`: core 1 is parked 30 s after the last script and its stack returns
    to the heap (#657). `lua -e 'print(1)'` then runs as before (the core is launched again).
