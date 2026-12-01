@@ -108,6 +108,13 @@ bool login_gate(shell_t *console, const char *cmd);
 // again, here and in what is kept across reboots (the clear_count hook).
 void login_password_set(void);
 
+// The current password, given at the open console to a command that needs it (`passwd`): checked
+// as a login answer is, with the same count (kept across reboots), the same growing delay before
+// the check and the check in slices as a job. `answer` is wiped. A right one calls `then`; a
+// wrong one says "wrong password" and returns to the prompt; Ctrl-C drops it (a check already
+// started stays counted, as at the login).
+void login_check_password(shell_t *sh, char *answer, void (*then)(shell_t *sh));
+
 // Wrong answers since the last right one, as counted now (for reporting and tests).
 unsigned login_failures(void);
 

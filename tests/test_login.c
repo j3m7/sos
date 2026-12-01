@@ -148,12 +148,29 @@ bool shell_page_growing(shell_t *s, const char *name, char *text, size_t len) {
 }
 
 // The lock was checked by run_line() (shell_core.c) on the raw line before it got here.
+// "passwd": asks for the current password and checks it through login_check_password(), as
+// shell.c's does; a right one gets to "New password" (#544).
+static int passwd_rights;
+static void passwd_right(shell_t *s) {
+    passwd_rights++;
+    shell_printf(s, "New password: ");
+}
+static void on_passwd_current(shell_t *s, char *answer, void *arg) {
+    (void)arg;
+    if (answer)
+        login_check_password(s, answer, passwd_right);
+}
+
 bool shell_execute(shell_t *s, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
     const char *args = words_join(argc, argv);
     snprintf(cmd, sizeof(cmd), args ? "%s %s" : "%s", argv[0], args);
     if (!strcmp(cmd, "job")) {
         shell_run_job(s, endless_job, NULL);
+        return true;
+    }
+    if (!strcmp(cmd, "passwd")) {
+        shell_ask(s, "Current console password: ", true, on_passwd_current, NULL);
         return true;
     }
     if (n_executed < 16)
@@ -906,6 +923,84 @@ TEST(setting_a_password_starts_the_count_again) {
     CHECK_EQ(login_failures(), 0);
 }
 
+// --- passwd's current password (#544) ---------------------------------------------------------
+
+// Log in, then run passwd: the prompt for the current password is up.
+static void open_and_passwd(void) {
+    answer_and_wait("open sesame\r", 5000);
+    CHECK(!login_locked());
+    passwd_rights = 0;
+    clear_out();
+    type("passwd\r");
+    run_ms(10);
+    CHECK(shown("Current console password: "));
+}
+
+// A command's current-password check is a login answer: counted before the check, the same
+// growing delay after wrong ones, checked in slices; the right one clears the count and goes on.
+TEST(passwd_checks_the_current_password_as_a_login) {
+    boot_kept("open sesame");
+    open_and_passwd();
+    CHECK_EQ(answer_and_wait("guess one\r", 5000) < 50, true);    // the first at once
+    CHECK(shown("wrong password"));
+    CHECK_EQ(login_failures(), 1u);
+    CHECK_EQ(kept, 1u);                         // counted durably, as a login answer is
+    CHECK_EQ(failed_last, 1u);
+    CHECK(!login_locked());                     // a command's check doesn't lock the console
+    CHECK(!shown("Password: "));                // nor asks the login question
+    type("passwd\r");
+    run_ms(10);
+    unsigned w = answer_and_wait("guess two\r", 5000);
+    CHECK(w >= 900 && w <= 1000);               // 1 s before the second is checked
+    type("passwd\r");
+    run_ms(10);
+    w = answer_and_wait("guess three\r", 5000);
+    CHECK(w >= 1900 && w <= 2000);              // then 2 s
+    CHECK_EQ(login_failures(), 3u);
+    CHECK_EQ(passwd_rights, 0);
+    CHECK(steps > 0);                           // the check ran as a job, in slices
+    type("passwd\r");
+    run_ms(10);
+    w = answer_and_wait("open sesame\r", 10000);
+    CHECK(w >= 3900 && w <= 4000);              // the right one waits its turn too
+    CHECK_EQ(passwd_rights, 1);
+    CHECK(shown("New password: "));
+    CHECK_EQ(login_failures(), 0u);
+    CHECK_EQ(kept, 0u);
+}
+
+// Ctrl-C while the current password waits for its delay: dropped, back at the prompt; the
+// console stays open.
+TEST(passwd_ctrl_c_during_the_delay) {
+    boot("open sesame");
+    open_and_passwd();
+    answer_and_wait("wrong\r", 5000);
+    type("passwd\r");
+    run_ms(10);
+    type("wrong again\r");
+    run_ms(100);                                // waiting out the 1 s
+    type("\x03");
+    run_ms(50);
+    CHECK(!login_locked());
+    CHECK_EQ(passwd_rights, 0);
+    clear_out();
+    type("job\x03");                           // the prompt takes commands again
+    run_ms(20);
+    CHECK(shown("job"));
+}
+
+// A delay that ends past 2^32 ms (49.7 days of uptime) still ends: the clock is 64 bits (#544).
+TEST(a_delay_across_the_32_bit_ms_wrap_ends) {
+    boot("open sesame");
+    now = (1ull << 32) - 100;
+    for (int i = 0; i < 6; i++)
+        answer_and_wait("nope nope\r", 60000);  // the delay is 30 s from here on
+    CHECK(now > (1ull << 32));
+    unsigned w = answer_and_wait("open sesame\r", 60000);
+    CHECK(w >= 29900 && w <= 30050);
+    CHECK(!login_locked());
+}
+
 TEST_MAIN(
     RUN(locked_console_shows_only_the_prompt);
     RUN(right_password_opens_and_greets);
@@ -941,4 +1036,7 @@ TEST_MAIN(
     RUN(kept_count_ignores_what_never_reached_a_check);
     RUN(kept_count_without_a_password);
     RUN(setting_a_password_starts_the_count_again);
+    RUN(passwd_checks_the_current_password_as_a_login);
+    RUN(passwd_ctrl_c_during_the_delay);
+    RUN(a_delay_across_the_32_bit_ms_wrap_ends);
 )
