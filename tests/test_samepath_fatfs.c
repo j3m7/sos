@@ -195,6 +195,8 @@ static void samepath_cases(BYTE fmt) {
     CHECK_EQ(samepath_move("/docs/n.txt", "/DOCS/n.txt"), SAMEPATH_SAME);
     CHECK_EQ(samepath_move("/a", "/other/a"), SAMEPATH_APART);
     CHECK_EQ(samepath_move("/a", "/ab"), SAMEPATH_APART);           // a prefix, not a parent
+    CHECK_EQ(samepath_move("/docs/n.txt", "/docs/n.txt/x"), SAMEPATH_APART);   // below a file
+    CHECK_EQ(f_rename("/docs/n.txt", "/docs/n.txt/x"), FR_NO_PATH);         // ...FatFs says why
     CHECK_EQ(samepath_move("/nosuch", "/nosuch/x"), SAMEPATH_APART);    // f_rename says why
     char longp[300] = "/a/";
     memset(longp + 3, 'z', sizeof(longp) - 4);
@@ -233,6 +235,8 @@ static void mv_refuses_and_renames_in_place(BYTE fmt) {
     CHECK(!strcmp(run("mv", "/a", "/a", "."), "mv: /a: source and destination are the same\n"));
     CHECK(!strcmp(run("mv", "/a/x", "/a", ".."), "mv: /a: source and destination are the same\n"));
     CHECK_EQ(failed_calls, 7);
+    CHECK(strstr(run("mv", "/", "docs/n.txt", "docs/n.txt/x"), "into itself") == NULL);
+    CHECK_EQ(failed_calls, 8);                                      // FatFs's own error
     CHECK(tree_intact());
     // A case-only rename of a directory: in place, not into itself.
     CHECK(!strcmp(run("mv", "/", "docs", "Docs"), ""));
@@ -244,7 +248,7 @@ static void mv_refuses_and_renames_in_place(BYTE fmt) {
     // Into another directory still works.
     CHECK(!strcmp(run("mv", "/", "a", "other"), ""));
     CHECK(exists("/other/a/x/f") && !exists("/a"));
-    CHECK_EQ(failed_calls, 7);
+    CHECK_EQ(failed_calls, 8);
     // cp onto itself under another spelling is the same file.
     CHECK(!strcmp(run("cp", "/", "/Docs/n.txt", "/DOCS/N.TXT"),
                   "cp: source and destination are the same\n"));

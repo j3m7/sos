@@ -20,7 +20,7 @@ typedef enum {
     SAMEPATH_APART,         // another entry, not below the source (or the source doesn't exist)
     SAMEPATH_RESPELLED,     // the source itself under another spelling: a rename in place
     SAMEPATH_SAME,          // the source itself, its last name spelled as in src
-    SAMEPATH_INSIDE,        // at or below the source directory, under another name
+    SAMEPATH_INSIDE,        // below the source directory (a file source: APART, FatFs refuses)
     SAMEPATH_TOO_LONG,      // a path, as stored, is longer than the buffers
 } samepath_t;
 

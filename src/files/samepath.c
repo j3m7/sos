@@ -83,7 +83,8 @@ samepath_t samepath_move(const char *src, const char *dst) {
         return n == name_len(nd) && !memcmp(ns, nd, n) ? SAMEPATH_SAME : SAMEPATH_RESPELLED;
     }
     size_t n = strlen(s);
-    if (!strncmp(s, d, n) && d[n] == '/')
+    // Below a file isn't a place: f_rename() says so (FR_NO_PATH), not "into itself".
+    if ((fi.fattrib & AM_DIR) && !strncmp(s, d, n) && d[n] == '/')
         return SAMEPATH_INSIDE;
     return SAMEPATH_APART;
 }
