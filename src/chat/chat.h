@@ -24,6 +24,7 @@
 #endif
 #define CHAT_RING 16            // messages kept
 #define CHAT_HISTORY 5          // chat lines shown on joining
+#define CHAT_PER_SEC 10                 // wall and chat lines a peer may send each second (#538)
 #define CHAT_WAIT_US 2000000    // longest a sender waits for a slow reader before overwriting
 #define CHAT_NAME_MAX 47        // display name, including a "/<slot>" suffix
 #define CHAT_FROM_MAX 47        // where a peer is connected from, e.g. "ssh 192.168.1.20"
@@ -32,14 +33,15 @@
 typedef struct {
     uint64_t (*now_us)(void);                   // monotonic time, for `who`
     void (*stamp)(char *buf, size_t len);       // the time to show on a message
+    unsigned per_sec;                           // lines a peer may send a second; 0: CHAT_PER_SEC
 } chat_hooks_t;
 
 #if SOS_HAVE_CHAT
 void chat_init(const chat_hooks_t *hooks);
 
 // A shell has started (after shell_init): `slot` is shown by `who` (0 = console, SSH sessions
-// from 1), `name` is who it is (a key comment; filtered for the terminal, shortened, and given
-// a "/<slot>" suffix if another peer already has that name), `from` where it's connected from.
+// from 1), `name` is who it is (a key comment; filtered for the terminal and shortened; messages
+// show it with the slot, "alice/2", #538), `from` where it's connected from.
 // False if the table is full.
 bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *from);
 // The shell's session has ended (call it next to shell_end), or its SSH connection dropped and

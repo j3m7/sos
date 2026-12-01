@@ -106,7 +106,8 @@ static uint64_t fake_now;
 static unsigned stamps;
 static uint64_t now_us(void) { return fake_now; }
 static void stamp(char *buf, size_t len) { snprintf(buf, len, "t%u", ++stamps); }
-static const chat_hooks_t hooks = { now_us, stamp };
+// per_sec: high, so the ring's own tests can send bursts; the quota's test sets 0 (the default).
+static chat_hooks_t hooks = { now_us, stamp, 1000 };
 
 #define N 4
 static fake_t fk[N];
@@ -182,8 +183,8 @@ TEST(wall_reaches_everyone_else) {
     pass();
     CHECK(has(1, "sent to 2 shells"));
     CHECK(!has(1, "[wall"));
-    CHECK(has(0, "[wall t1 alice@laptop] hello there\n"));
-    CHECK(has(2, "[wall t1 alice@laptop] hello there\n"));
+    CHECK(has(0, "[wall t1 alice@laptop/1] hello there\n"));
+    CHECK(has(2, "[wall t1 alice@laptop/1] hello there\n"));
     CHECK_EQ(fk[3].out_len, 0);                 // not registered
     // Delivered once only.
     clear(0);
@@ -195,7 +196,7 @@ TEST(wall_reaches_everyone_else) {
     pass();
     type(0, "wall again\r");
     pass();
-    CHECK(has(2, "\r\x1b[K[wall t2 console] again\nsos> ls /fo"));
+    CHECK(has(2, "\r\x1b[K[wall t2 console/0] again\nsos> ls /fo"));
 }
 
 TEST(wall_alone_and_usage) {
@@ -262,27 +263,27 @@ TEST(chat_only_reaches_the_room) {
     CHECK(has(1, "chat> "));
     type(2, "chat\r");
     pass();
-    CHECK(has(1, "-- t2 bob joined the chat"));
+    CHECK(has(1, "-- t2 bob/2 joined the chat"));
     CHECK(has(2, "in the chat: alice, bob (you)"));
     for (int i = 0; i < N; i++)
         clear(i);
     type(1, "hi bob\r");
     pass();
-    CHECK(has(2, "[t3] alice: hi bob\n"));
+    CHECK(has(2, "[t3] alice/1: hi bob\n"));
     CHECK(has(2, "\nchat> "));                  // bob's prompt redrawn
     CHECK(!has(1, "[t3]"));                     // not echoed back
     CHECK_EQ(fk[0].out_len, 0);                 // console isn't in the room
     // Walls still reach the room.
     type(0, "wall all\r");
     pass();
-    CHECK(has(1, "[wall t4 console] all"));
-    CHECK(has(2, "[wall t4 console] all"));
+    CHECK(has(1, "[wall t4 console/0] all"));
+    CHECK(has(2, "[wall t4 console/0] all"));
     // Leaving: Ctrl-D, Ctrl-C and /quit.
     clear(1);
     type(2, "\x04");
     pass();
     CHECK(has(2, "(left the chat)"));
-    CHECK(has(1, "-- t5 bob left the chat"));
+    CHECK(has(1, "-- t5 bob/2 left the chat"));
     type(2, "bob again\r");                     // back at the shell prompt
     pass();
     CHECK(has(2, "<bob>"));
@@ -307,8 +308,8 @@ TEST(chat_slash_lines) {
     pass();
     CHECK(has(1, "in the chat: alice (you), bob"));
     CHECK(has(1, "/who lists the room"));
-    CHECK(has(2, "alice: /slash\n"));
-    CHECK_EQ(count(2, "alice:"), 1);            // blank lines aren't sent
+    CHECK(has(2, "alice/1: /slash\n"));
+    CHECK_EQ(count(2, "alice/1:"), 1);            // blank lines aren't sent
 }
 
 TEST(tab_completes_names_and_commands_in_the_room) {
@@ -375,7 +376,7 @@ TEST(join_shows_recent_history) {
     CHECK(!has(2, "line1\n"));
     CHECK(has(2, "line2\n"));
     CHECK(has(2, "line6\n"));
-    CHECK_EQ(count(2, "alice: line"), CHAT_HISTORY);
+    CHECK_EQ(count(2, "alice/1: line"), CHAT_HISTORY);
     CHECK(!has(2, "joined"));                   // alice's join isn't history
     clear(2);
     pass();
@@ -437,7 +438,7 @@ TEST(burst_reaches_readers_that_keep_up) {
     for (int k = 0; k < 10; k++)
         pass();
     CHECK(!has(2, "missed"));
-    CHECK_EQ(count(2, "alice: line"), CHAT_RING * 2);
+    CHECK_EQ(count(2, "alice/1: line"), CHAT_RING * 2);
     CHECK(!shell_job_running(&sh[1]));
     CHECK(has(1, "chat> "));
 }
@@ -513,7 +514,7 @@ TEST(unregister_announces_and_frees) {
     CHECK(chat_name(&sh[2]) == NULL);
     clear(1);
     pass();
-    CHECK(has(1, "bob left the chat"));
+    CHECK(has(1, "bob/2 left the chat"));
     // The slot is reused by a new login.
     shell_init(&sh[2], &io, &fk[2]);
     CHECK(chat_register(&sh[2], 2, "dave", "d"));
@@ -554,7 +555,7 @@ TEST(nothing_delivered_in_raw_mode) {
     pass();
     pass();
     CHECK(!shell_raw_mode(&sh[2]));
-    CHECK(has(2, "[wall t1 alice] in the editor?"));
+    CHECK(has(2, "[wall t1 alice/1] in the editor?"));
 }
 
 TEST(table_full) {
@@ -565,29 +566,102 @@ TEST(table_full) {
     CHECK(!chat_register(&extra, 9, "z", "z"));
 }
 
-TEST(names_unique_and_clean) {
+TEST(names_clean_and_shown_with_the_slot) {
     setup();
     chat_register(&sh[1], 1, "alice", "a");
-    chat_register(&sh[2], 2, "alice", "a");
+    chat_register(&sh[2], 2, "alice", "a");                // the same name: kept as given
     CHECK(!strcmp(chat_name(&sh[1]), "alice"));
-    CHECK(!strcmp(chat_name(&sh[2]), "alice/2"));
+    CHECK(!strcmp(chat_name(&sh[2]), "alice"));
     chat_register(&sh[3], 3, "evil\x1b[2J\x9b" "1m\ttab", "\x1b]0;x\x07");
     CHECK(!strcmp(chat_name(&sh[3]), "evil.[2J.1m tab"));
     chat_register(&sh[0], 0, "", "console");
     CHECK(!strcmp(chat_name(&sh[0]), "?"));
-    // Long names are cut on a character boundary, leaving room for a suffix.
+    // Long names are cut on a character boundary.
     char lng[80];
     memset(lng, 'a', sizeof(lng));
     strcpy(lng + 42, "\xc3\xa9\xc3\xa9\xc3\xa9");    // "ééé" across the cut
     chat_unregister(&sh[3]);
     chat_register(&sh[3], 3, lng, "x");
     const char *n = chat_name(&sh[3]);
-    CHECK(strlen(n) <= CHAT_NAME_MAX - 2);
+    CHECK(strlen(n) <= CHAT_NAME_MAX);
     CHECK(((unsigned char)n[strlen(n) - 1] & 0xc0) != 0xc0);   // no dangling lead byte
-    chat_unregister(&sh[2]);
-    chat_register(&sh[2], 2, lng, "x");
-    CHECK(strlen(chat_name(&sh[2])) <= CHAT_NAME_MAX);
-    CHECK(strstr(chat_name(&sh[2]), "/2") != NULL);
+}
+
+// Messages name the sender with its slot (F168): the same name twice, or names that look
+// alike ("jose", "jos\xc3\xa9"), are told apart.
+TEST(messages_show_the_senders_slot) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "jose", "a");
+    chat_register(&sh[2], 2, "jos\xc3\xa9", "b");
+    chat_register(&sh[3], 3, "jose", "c");
+    for (int i = 0; i < N; i++)
+        clear(i);
+    type(1, "wall one\r");
+    type(2, "wall two\r");
+    type(3, "wall three\r");
+    for (int k = 0; k < 4; k++)
+        pass();
+    CHECK(has(0, "[wall t1 jose/1] one"));
+    CHECK(has(0, "[wall t2 jos\xc3\xa9/2] two"));
+    CHECK(has(0, "[wall t3 jose/3] three"));
+}
+
+// At most CHAT_PER_SEC walls a second from one peer (F166): the rest refused, said so.
+TEST(wall_is_rate_limited) {
+    setup();
+    hooks.per_sec = 0;                                      // the default, CHAT_PER_SEC
+    chat_register(&sh[1], 1, "alice", "a");
+    chat_register(&sh[2], 2, "bob", "b");
+    clear(1);
+    clear(2);
+    for (int k = 0; k < CHAT_PER_SEC + 1; k++)
+        type(1, "wall m\r");
+    for (int k = 0; k < 10; k++)
+        pass();
+    CHECK_EQ(count(1, "sent to"), CHAT_PER_SEC);
+    CHECK_EQ(count(1, "more than 10 messages a second"), 1);
+    CHECK_EQ(count(2, "] m\n"), CHAT_PER_SEC);
+    fake_now += 1000000;                                    // a second later: room again
+    type(1, "wall m\r");
+    for (int k = 0; k < 3; k++)
+        pass();
+    CHECK_EQ(count(1, "sent to"), CHAT_PER_SEC + 1);
+    hooks.per_sec = 1000;
+}
+
+static int cols_40(void *ctx) { (void)ctx; return 40; }
+static const shell_io_t io_40 = {
+    .name = "ssh", .read = fake_read, .write = fake_write, .crlf = false, .write_space = fake_space,
+    .columns = cols_40,
+};
+
+// A long message is broken into the receiver's rows, the rows after the first behind two spaces:
+// a sender padding to the width can't put a fake "[wall ...]" at a row's start (F167).
+TEST(a_long_message_cant_fake_a_header_on_a_row) {
+    setup();
+    shell_init(&sh[2], &io_40, &fk[2]);                     // bob's terminal: 40 columns
+    chat_register(&sh[1], 1, "alice", "a");
+    chat_register(&sh[2], 2, "bob", "b");
+    clear(2);
+    // Padded so that, wrapped by the terminal alone, "[wall" would start the second row.
+    type(1, "wall xxxxxxxxxxxxxxxxxxxxxxx[wall 12:00 owner] reboot now, then "
+            "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+            "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\r");
+    for (int k = 0; k < 3; k++)
+        pass();
+    CHECK(has(2, "[wall t1 alice/1] x"));
+    CHECK_EQ(count(2, "\n["), 0);                         // no row starts with '['
+    CHECK(count(2, "\n  ") >= 4);                         // continued rows, indented
+    // No row is wider than the terminal: every run between line breaks is under 40 columns.
+    const char *msg = strstr(fk[2].out, "[wall");
+    for (const char *p = msg; p && *p && *p != 's';) {     // up to the redrawn prompt ("sos> ")
+        const char *nl = strchr(p, '\n');
+        if (!nl)
+            break;
+        CHECK(nl - p < 40);
+        p = nl + 1;
+    }
 }
 
 TEST(who_lists_shells) {
@@ -631,7 +705,7 @@ TEST(unregister_cancels_the_chat_prompt) {
     CHECK(chat_name(&sh[1]) == NULL);
     clear(2);
     pass();
-    CHECK(has(2, "alice left the chat"));
+    CHECK(has(2, "alice/1 left the chat"));
     // Another question isn't the chat's: it stays.
     type(2, "/quit\r");
     pass();
@@ -665,7 +739,10 @@ TEST_MAIN(
     RUN(unregister_announces_and_frees);
     RUN(nothing_delivered_in_raw_mode);
     RUN(table_full);
-    RUN(names_unique_and_clean);
+    RUN(names_clean_and_shown_with_the_slot);
+    RUN(messages_show_the_senders_slot);
+    RUN(wall_is_rate_limited);
+    RUN(a_long_message_cant_fake_a_header_on_a_row);
     RUN(who_lists_shells);
     RUN(unregister_cancels_the_chat_prompt);
 )
