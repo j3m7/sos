@@ -125,6 +125,8 @@ FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
     int i = card_find(path);
     if (i >= 0 && card[i].dir)
         return FR_DENIED;
+    if (i >= 0 && (mode & FA_CREATE_NEW) == FA_CREATE_NEW)
+        return FR_EXIST;
     if (mode & FA_WRITE) {
         if (i < 0)
             i = card_add(path, false, "", 0);
@@ -500,6 +502,20 @@ TEST(gunzip_does_not_replace_without_f) {
     card_add("/b", true, "", 0);
     run("gunzip -kf b.gz");
     CHECK_HAS("gunzip: b: is a directory");
+    check_released();
+}
+
+// A .part already there is someone's file: gunzip refuses and leaves it as it was (#556).
+TEST(gunzip_never_overwrites_a_part) {
+    setup();
+    card_put("/a.gz", "text.txt.gz");
+    card_add("/a.part", false, "mine", 4);
+    run("gunzip a.gz");
+    CHECK_HAS("gunzip: a.part: exists (move or remove it)\n");
+    CHECK_EQ(card[card_find("/a.part")].len, 4);
+    CHECK(!memcmp(card[card_find("/a.part")].data, "mine", 4));
+    CHECK(card_find("/a") < 0);
+    CHECK(card_find("/a.gz") >= 0);
     check_released();
 }
 
@@ -1023,6 +1039,7 @@ TEST_MAIN(
     RUN(gunzip_stops_when_the_card_changes_and_deletes_nothing);
     RUN(gunzip_k_keeps_the_input_and_tgz_gives_tar);
     RUN(gunzip_does_not_replace_without_f);
+    RUN(gunzip_never_overwrites_a_part);
     RUN(gunzip_goes_on_after_a_bad_file);
     RUN(gunzip_file_mode_failures_fail_the_command);
     RUN(gunzip_errors_delete_the_output);

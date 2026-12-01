@@ -163,7 +163,7 @@ void stage_abort(stage_t *s) {
     f_unlink(p);
 }
 
-FRESULT stage_commit(stage_t *s) {
+static FRESULT commit(stage_t *s, bool may_replace) {
     char pnew[48], pdst[48], pold[48];
     set_path(pnew, sizeof(pnew), s->tmp, s->name, ".new");
     set_path(pdst, sizeof(pdst), s->tmp, s->name, ".dst");
@@ -177,8 +177,8 @@ FRESULT stage_commit(stage_t *s) {
     FILINFO fi;
     fr = f_stat(s->target, &fi);
     bool replace = fr == FR_OK;
-    if (replace && (fi.fattrib & AM_DIR))
-        fr = FR_EXIST;                                                // a directory is in the way
+    if (replace && ((fi.fattrib & AM_DIR) || !may_replace))
+        fr = FR_EXIST;                  // a directory in the way, or a file not to be replaced
     else if (fr == FR_NO_FILE)
         fr = FR_OK;
     // .new is closed: its FIL writes the record (one FIL in this frame, not two).
@@ -217,6 +217,14 @@ FRESULT stage_commit(stage_t *s) {
     if (!replace || unlinked(pold))
         f_unlink(pdst);
     return FR_OK;
+}
+
+FRESULT stage_commit(stage_t *s) {
+    return commit(s, true);
+}
+
+FRESULT stage_commit_new(stage_t *s) {
+    return commit(s, false);
 }
 
 FRESULT stage_make_layout(const char **where) {

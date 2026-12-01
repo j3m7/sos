@@ -32,8 +32,13 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 
 - **Long commands run in steps.** `ls`, `cat`, `cp`, `gunzip`, `zcat`, `gzip` and `tar` do a
   little work per pass of the main loop, so SSH sessions, the console and the watchdog keep
-  going; Ctrl-C stops them (a stopped `cp` removes its partial copy). Commands typed meanwhile
-  run afterwards.
+  going; Ctrl-C stops them. Commands typed meanwhile run afterwards.
+- **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole (an
+  existing `<to>` is moved aside to `<to>.old` for the swap and removed after it), so Ctrl-C, an
+  error or a full card removes the `.part` and leaves an existing `<to>` as it was.
+- **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip`, `tar` and
+  Lua's `sos.http.download` never write over one: they refuse with `x.part: exists (move or
+  remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
@@ -171,7 +176,8 @@ run as jobs (Ctrl-C stops them) and read what GNU gzip writes, including joined 
 
 - **Nothing half-written:** gunzip writes `x.part` and renames it to `x` only when the whole
   file has been read and its CRC-32 and length checked. A corrupt or cut file, a full card
-  (`card full`) or Ctrl-C deletes the `.part` and keeps the input. An existing `x` is replaced
+  (`card full`) or Ctrl-C deletes the `.part` and keeps the input (an `x.part` that was already
+  there is refused, never touched). An existing `x` is replaced
   only with `-f`.
 - **Memory:** about 50 KB while it runs (`zlib` in `mem` is zlib's state and 32 KB window); it
   is refused when that would leave less than 64 KB free. One of gunzip, zcat and gzip runs at a

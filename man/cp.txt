@@ -5,8 +5,12 @@ SYNOPSIS
     cp <from> <to>
 
 DESCRIPTION
-    Copies a file. Copying to a directory keeps the name. A job: Ctrl-C stops
-    it and removes the partial copy, as does the console locking itself. About
+    Copies a file. Copying to a directory keeps the name. The copy goes to
+    <to>.part and takes the name <to> only when it is whole (an existing <to>
+    is moved aside to <to>.old for the swap, then removed). A job: Ctrl-C
+    stops it and removes the .part, as does the console locking itself; an
+    existing <to> stays as it was. A <to>.part already there is someone's
+    file: cp refuses ('exists (move or remove it)') and leaves it. About
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
