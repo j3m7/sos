@@ -31,6 +31,9 @@ ssh_key = ssh-ed25519 AAAA... user@host
 # wifi_country = US              (two letters: the radio rules to follow; default worldwide)
 # wifi_powersave = on            (default off)
 # nts_server = time.example.org  (default: the firmware's SOS_NTS_SERVER)
+# dns_servers = 9.9.9.9 149.112.112.112   (resolvers instead of the DHCP lease's; default auto)
+# ip = 192.168.1.50/24 192.168.1.1        (a static address and gateway, no DHCP; default auto.
+#                                          Not registered with the router's DNS)
 # nts_sync_hours = 24            (periodic clock sync; default 0 = off)
 # glitch_detector = watch 3      (glitch detector: "off"; a sensitivity 0-3, armed: a trigger resets
 #                                 the board; or "watch" and a sensitivity: a trigger is only

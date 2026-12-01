@@ -254,6 +254,10 @@ Keep one SSH session open beside the console.
 4. `ping one.one.one.one 2`
    You should see: the name resolved (`one.one.one.one (1.1.1.1)` or `1.0.0.1`), two replies.
    Not every host answers pings: `ping letsencrypt.org` resolves but times out.
+4a. `net`
+   You should see: `dns:   <address> (dhcp)` and, under it, the lookup counts. **[console]**
+   `net dns 9.9.9.9`, then `net` within a second or two: `9.9.9.9 (static)`, and `ping
+   dns9.quad9.net 2` resolves. `net dns auto`, then `wifi connect`: `(dhcp)` again.
 5. `wifi add`, then at the network name question press Tab twice, then Ctrl-C.
    You should see: the networks around, strongest first, with their signal; Ctrl-C cancels
    without saving anything.

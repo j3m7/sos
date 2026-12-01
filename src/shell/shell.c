@@ -1386,6 +1386,25 @@ static void cmd_config(shell_t *sh, char *args) {
     else
         shell_printf(sh, "periodic sync off\n");
 #endif
+#if SOS_HAVE_NET
+    // Static network settings (#610), as `net dns` / `net ip` set them.
+    if (c->dns_servers[0][0] | c->dns_servers[0][1] | c->dns_servers[0][2] | c->dns_servers[0][3]) {
+        shell_printf(sh, "dns:           %u.%u.%u.%u", c->dns_servers[0][0], c->dns_servers[0][1],
+                     c->dns_servers[0][2], c->dns_servers[0][3]);
+        if (c->dns_servers[1][0])
+            shell_printf(sh, ", %u.%u.%u.%u", c->dns_servers[1][0], c->dns_servers[1][1],
+                         c->dns_servers[1][2], c->dns_servers[1][3]);
+        shell_printf(sh, " (static)\n");
+    } else {
+        shell_printf(sh, "dns:           auto (DHCP)\n");
+    }
+    if (c->ip_prefix)
+        shell_printf(sh, "ip:            %u.%u.%u.%u/%u, gateway %u.%u.%u.%u (static)\n",
+                     c->ip_addr[0], c->ip_addr[1], c->ip_addr[2], c->ip_addr[3], c->ip_prefix,
+                     c->ip_gateway[0], c->ip_gateway[1], c->ip_gateway[2], c->ip_gateway[3]);
+    else
+        shell_printf(sh, "ip:            auto (DHCP)\n");
+#endif
     char cal[40];
     timesync_cal_str(cal, sizeof(cal));
     shell_printf(sh, "rtc cal:       %s\n", cal);

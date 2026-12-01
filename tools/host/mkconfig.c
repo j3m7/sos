@@ -131,6 +131,30 @@ static const char *apply(sos_config_t *cfg, const char *name, const char *value,
     if (!strcmp(name, "ssh_user"))
         return NULL;            // retired (schema 12): accepted so older files still work
 
+    if (!strcmp(name, "dns_servers")) {     // "a.b.c.d [a.b.c.d]" (#610)
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%s", value);
+        char *a = strtok(buf, " \t"), *b = a ? strtok(NULL, " \t") : NULL;
+        memset(cfg->dns_servers, 0, sizeof(cfg->dns_servers));
+        if (!a || strtok(NULL, " \t") || !config_parse_ipv4(a, cfg->dns_servers[0]) ||
+            (b && !config_parse_ipv4(b, cfg->dns_servers[1])))
+            return "dns_servers: one or two IPv4 addresses";
+        return config_check_dns_servers(cfg->dns_servers);
+    }
+    if (!strcmp(name, "ip")) {              // "a.b.c.d/prefix gateway" (#610)
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%s", value);
+        char *a = strtok(buf, " \t"), *g = a ? strtok(NULL, " \t") : NULL;
+        char *slash = a ? strchr(a, '/') : NULL, *end = NULL;
+        long p = slash ? strtol(slash + 1, &end, 10) : -1;
+        if (slash)
+            *slash = '\0';
+        if (!slash || !g || strtok(NULL, " \t") || !end || *end || p < 1 || p > 32 ||
+            !config_parse_ipv4(a, cfg->ip_addr) || !config_parse_ipv4(g, cfg->ip_gateway))
+            return "ip: <address>/<prefix> <gateway>";
+        cfg->ip_prefix = (uint8_t)p;
+        return config_check_static_ip(cfg->ip_addr, cfg->ip_prefix, cfg->ip_gateway);
+    }
     if (!strcmp(name, "nts_server"))
         return set_text(cfg->ntp_server, sizeof(cfg->ntp_server), value, config_check_ntp_server);
     if (!strcmp(name, "ssh_key")) {

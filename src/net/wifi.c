@@ -8,6 +8,7 @@
 
 #include "pico/stdlib.h"
 #include "lwip/dhcp.h"
+#include "lwip/dns.h"
 #include "lwip/etharp.h"
 #include "lwip/netif.h"
 #include "lwip/stats.h"
@@ -148,6 +149,68 @@ static absolute_time_t names_until;
 
 static struct netif *sta(void) {
     return &cyw43_state.netif[CYW43_ITF_STA];
+}
+
+// --- static settings (#610) ----------------------------------------------------------------------
+
+static absolute_time_t next_dns_check;  // W_UP: when apply_dns() runs again
+
+static void ip4_from(ip4_addr_t *out, const uint8_t b[4]) {
+    IP4_ADDR(out, b[0], b[1], b[2], b[3]);
+}
+
+static bool bytes_set(const uint8_t b[4]) {
+    return b[0] | b[1] | b[2] | b[3];
+}
+
+bool wifi_static_ip(void) {
+    return settings()->ip_prefix != 0;
+}
+
+bool wifi_static_dns(void) {
+    return bytes_set(settings()->dns_servers[0]);
+}
+
+// The resolvers lwIP asks: the static ones when set; with a static address and none set, the
+// gateway (a static address has no lease to name any). Otherwise the lease's, left as DHCP put
+// them. DHCP writes its servers at every bind, renewals included, so this runs again while the
+// link is up and changes them only when they differ. Under the lwIP lock.
+static void apply_dns(void) {
+    const sos_config_t *c = settings();
+    const uint8_t *want[CONFIG_DNS_SERVERS] = {NULL, NULL};
+    if (wifi_static_dns()) {
+        for (int i = 0; i < CONFIG_DNS_SERVERS; i++)
+            if (bytes_set(c->dns_servers[i]))
+                want[i] = c->dns_servers[i];
+    } else if (wifi_static_ip()) {
+        want[0] = c->ip_gateway;
+    } else {
+        return;
+    }
+    _Static_assert(CONFIG_DNS_SERVERS <= DNS_MAX_SERVERS, "lwIP keeps fewer resolvers");
+    for (u8_t i = 0; i < CONFIG_DNS_SERVERS; i++) {
+        ip_addr_t a;
+        if (want[i])
+            ip4_from(ip_2_ip4(&a), want[i]);
+        else
+            ip_addr_set_zero(&a);
+        if (!ip_addr_cmp(dns_getserver(i), &a))
+            dns_setserver(i, &a);
+    }
+}
+
+// Joined with no address yet and a static one configured: no DHCP, the stored address instead.
+// The driver starts DHCP when the link comes up; this stops it at once (one DISCOVER may have
+// gone out). Under the lwIP lock.
+static void apply_static_ip(void) {
+    const sos_config_t *c = settings();
+    ip4_addr_t addr, mask, gw;
+    ip4_from(&addr, c->ip_addr);
+    ip4_from(&gw, c->ip_gateway);
+    ip4_addr_set_u32(&mask, lwip_htonl(c->ip_prefix ? ~0u << (32 - c->ip_prefix) : 0));
+    dhcp_stop(sta());
+    netif_set_addr(sta(), &addr, &mask, &gw);
+    apply_dns();
 }
 
 static uint32_t auth_mode(void) {
@@ -393,6 +456,7 @@ static bool move_to_strongest(void) {
 static void connected(void) {
     char ip[16];
     cyw43_arch_lwip_begin();
+    apply_dns();
     ip4addr_ntoa_r(netif_ip4_addr(sta()), ip, sizeof(ip));
     cyw43_arch_lwip_end();
     uint8_t b[6] = {0};
@@ -600,7 +664,11 @@ void wifi_poll(void) {
             badauth_seen = true;
             badauth_until = make_timeout_time_ms(BADAUTH_GRACE_MS);
         }
-        if (link == CYW43_LINK_UP) {
+        if (link == CYW43_LINK_NOIP && wifi_static_ip()) {
+            cyw43_arch_lwip_begin();
+            apply_static_ip();          // the link is up at the next pass
+            cyw43_arch_lwip_end();
+        } else if (link == CYW43_LINK_UP) {
             // A scan that found one access point may have missed another: look once more.
             cyw43_wifi_scan_options_t opts = {0};
             if (cur_aps() < 2 && !verified &&
@@ -634,6 +702,13 @@ void wifi_poll(void) {
         break;
     case W_UP:
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+        if (link == CYW43_LINK_UP && (wifi_static_dns() || wifi_static_ip()) &&
+            time_reached(next_dns_check)) {
+            cyw43_arch_lwip_begin();
+            apply_dns();                // again: a DHCP renewal writes the lease's servers
+            cyw43_arch_lwip_end();
+            next_dns_check = make_timeout_time_ms(1000);
+        }
         if (link != CYW43_LINK_UP) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
                     "wifi: link lost (status %d), reconnecting", link);

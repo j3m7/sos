@@ -104,6 +104,11 @@ typedef struct {
 } wifi_counts_t;
 void wifi_counts(wifi_counts_t *out);
 
+// Static network settings in effect (#610): an address instead of DHCP, resolvers instead of
+// the lease's. Both take effect at the next `wifi connect`.
+bool wifi_static_ip(void);
+bool wifi_static_dns(void);
+
 #ifdef SOS_TEST_COMMANDS
 // `wifi fault drop`: disassociate as cyw43_wifi_leave() does, without telling the state machine,
 // which then sees an ordinary link loss: it counts a drop and reconnects. False (nothing done)
