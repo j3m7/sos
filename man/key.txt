@@ -15,8 +15,9 @@ DESCRIPTION
 
     'key add' trusts one authorized_keys line (ssh-ed25519 or
     ecdsa-sha2-nistp256; up to 8 keys); without a line it asks for one, to
-    paste. 'key del <n>' stops trusting key n. Changes apply at once: a new
-    key works for the next login.
+    paste. 'key del <n>' stops trusting key n and ends that key's open SSH
+    and SFTP sessions at once (a shell of it is ended, not detached).
+    Changes apply at once: a new key works for the next login.
 
     A line given after 'key add' goes through the shell's QUOTING ('man
     intro'): a quote, backslash, '|' or '>' in the key's comment must be
