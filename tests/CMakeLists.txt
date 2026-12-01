@@ -717,7 +717,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
-        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
         ${SOS_ROOT}/src/time/timeconv.c)
