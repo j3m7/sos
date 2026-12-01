@@ -3,23 +3,45 @@ NAME
 
 SYNOPSIS
     net
+    net dns [<address> [<address>] | auto]          (setting: console only)
+    net ip [<address>/<prefix> <gateway> | auto]    (setting: console only)
 
 DESCRIPTION
     The Wi-Fi link state and signal strength (RSSI), the IP address, gateway
-    and hostname, the name lookups since boot, and the ARP packets received
-    and sent with the keepalive state.
+    and hostname, the resolvers and the name lookups since boot, and the ARP
+    packets received and sent with the keepalive state.
 
-    The 'dns:' line counts the lookups of names (not of IP addresses) made by
-    http, fetch, mail, ping, Lua and NTS: hits were answered at once from the
-    resolver's table of 4 recent answers, misses sent a query, and refused
-    ones found the table full of queries in flight ("the resolver's table is
-    full"). A name asked again soon after its last answer is logged at debug
-    level ('dns: <name> asked again <n> s after its last answer').
+    The 'dns:' line names the resolvers in use and where they came from
+    ('(dhcp)': the Wi-Fi network's lease), or '(none)'. The line under it
+    counts the lookups of names (not of IP addresses) made by http, fetch,
+    mail, ping, Lua and NTS: hits were answered at once from the resolver's
+    table of 4 recent answers, misses sent a query, and refused ones found the
+    table full of queries in flight ("the resolver's table is full"). A name
+    asked again soon after its last answer is logged at debug level ('dns:
+    <name> asked again <n> s after its last answer').
 
     While connected the board announces its address once a minute (a
     gratuitous ARP), without which a device that sends nothing stops receiving
     broadcasts and clients get "no route to host" once the router forgets it;
     'wifi keepalive off' turns the announcement off until reboot, for testing.
+
+    'net dns' shows the static resolvers, or auto. 'net dns <address>
+    [<address>]' uses those instead of the ones the DHCP lease names, from a
+    second later while connected and after every lease renewal; 'net dns auto'
+    goes back to the lease's at the next Wi-Fi connect. Addresses must be
+    unicast IPv4 (not 0.x, 127.x or multicast).
+
+    'net ip <address>/<prefix> <gateway>' gives the board a static address:
+    from the next 'wifi connect' it takes no address from DHCP. The prefix is
+    8 to 30, the address not the subnet's network or broadcast address, the
+    gateway another host inside the subnet. Without 'net dns' servers the
+    gateway is asked for names. A static address isn't registered with the
+    router's DNS, so the board's name may stop resolving on the network; and a
+    wrong one leaves SSH unreachable: the console still works, and 'net ip
+    auto' (DHCP at the next connect) or 'config reset' recovers. Both settings
+    are saved with the configuration and shown by 'config'. Until the next
+    connect, 'net' shows the address in use with the change that waits: '(dhcp;
+    static from the next 'wifi connect')', or the reverse.
 
 SEE ALSO
     wifi, hostname, ssh

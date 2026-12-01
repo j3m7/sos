@@ -33,6 +33,7 @@
 #define CONFIG_LOG_ROTATE_DAYS_MAX 365
 #define CONFIG_LOG_ROTATE_MINUTE_MAX 1439   // 23:59
 #define CONFIG_NTP_SERVER_MAX 63
+#define CONFIG_DNS_SERVERS 2                // static resolvers (#610), lwIP's DNS_MAX_SERVERS
 #define CONFIG_TZ_NAME_MAX 39             // tz/zones.bundle's names and rules fit (tools/tz-bundle.sh)
 #define CONFIG_TZ_RULE_MAX 63
 #define CONFIG_CERTS_HASH_LEN 32    // SHA-256
@@ -140,6 +141,14 @@ typedef struct {
     // at 0 isn't stored: GPIO0 would read as "not wired". The firmware can't tell an open SJ1 from
     // a socket with no card, so it's set per board (provisioning, or `sd detect` on the console).
     uint8_t sd_card_detect;
+    // Static network settings (#610), IPv4 addresses as their four bytes in order (192.168.1.5
+    // is {192, 168, 1, 5}); all zero = not set. dns_servers: resolvers used instead of the DHCP
+    // lease's (the second may be unset). ip_prefix 0 = DHCP; otherwise ip_addr/ip_prefix with
+    // ip_gateway, and no DHCP at all (docs/configuration.md).
+    uint8_t dns_servers[CONFIG_DNS_SERVERS][4];
+    uint8_t ip_addr[4];
+    uint8_t ip_prefix;
+    uint8_t ip_gateway[4];
     // Everything above is the configuration. What follows isn't a setting: it is what a
     // record from newer firmware held that this firmware doesn't know (fields with tags it has
     // no entry for), carried through load and save unchanged so that newer firmware finds them
@@ -347,6 +356,16 @@ const char *config_check_console_password(const char *password);
 const char *config_check_country(const char *country);
 // A DNS name or IPv4 address: letters, digits, '-' and '.', no empty labels.
 const char *config_check_ntp_server(const char *server);
+
+// "a.b.c.d" (decimal, 0-255 each, nothing else) into out; false if it isn't one.
+bool config_parse_ipv4(const char *s, uint8_t out[4]);
+// NULL if the static resolvers are usable (#610): each set one a unicast address, not
+// 0.0.0.0, 255.255.255.255, 127.x or a multicast one; the second only with the first.
+const char *config_check_dns_servers(const uint8_t servers[CONFIG_DNS_SERVERS][4]);
+// NULL if a static address is usable (#610): prefix 8-30, the address neither the subnet's
+// network nor its broadcast address and not reserved as above, the gateway inside the subnet
+// and not the address itself. prefix 0 (DHCP) is always fine.
+const char *config_check_static_ip(const uint8_t addr[4], uint8_t prefix, const uint8_t gw[4]);
 
 // --- Wi-Fi networks ------------------------------------------------------------------------------
 // Numbered 0 (wifi[0]) to config_wifi_count() - 1, in the order they are preferred.

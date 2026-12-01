@@ -127,6 +127,9 @@ bool config_contents_valid(const sos_config_t *c) {
         !terminated(c->wifi_country, sizeof(c->wifi_country)) ||
         config_check_country(c->wifi_country) || !terminated(c->hostname, sizeof(c->hostname)))
         return false;
+    if (config_check_dns_servers(c->dns_servers) ||
+        config_check_static_ip(c->ip_addr, c->ip_prefix, c->ip_gateway))
+        return false;
     if (c->console_iterations != 0 && (c->console_iterations < CONFIG_CONSOLE_ITERATIONS_MIN ||
                                        c->console_iterations > CONFIG_CONSOLE_ITERATIONS_MAX))
         return false;
@@ -190,6 +193,16 @@ static unsigned repair_values(sos_config_t *c) {
     }
     if (c->ntp_server[0] && config_check_ntp_server(c->ntp_server)) {
         memset(c->ntp_server, 0, sizeof(c->ntp_server));
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (config_check_dns_servers(c->dns_servers)) {             // back to DHCP's (#610)
+        memset(c->dns_servers, 0, sizeof(c->dns_servers));
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (config_check_static_ip(c->ip_addr, c->ip_prefix, c->ip_gateway)) {
+        memset(c->ip_addr, 0, sizeof(c->ip_addr));
+        memset(c->ip_gateway, 0, sizeof(c->ip_gateway));
+        c->ip_prefix = 0;
         r = CONFIG_REPAIRED_FIELDS;
     }
     if (c->wifi_powersave > 1) {
@@ -852,6 +865,62 @@ const char *config_check_country(const char *country) {
     if (strlen(country) != 2 || country[0] < 'A' || country[0] > 'Z' || country[1] < 'A' ||
         country[1] > 'Z')
         return "country must be two capital letters (e.g. US), or empty for worldwide";
+    return NULL;
+}
+
+bool config_parse_ipv4(const char *s, uint8_t out[4]) {
+    for (int i = 0; i < 4; i++) {
+        if (*s < '0' || *s > '9')
+            return false;
+        unsigned v = 0, digits = 0;
+        while (*s >= '0' && *s <= '9') {
+            v = v * 10 + (unsigned)(*s++ - '0');
+            if (++digits > 3 || v > 255)
+                return false;
+        }
+        out[i] = (uint8_t)v;
+        if (i < 3 && *s++ != '.')
+            return false;
+    }
+    return *s == '\0';
+}
+
+static bool ipv4_zero(const uint8_t a[4]) {
+    return !(a[0] | a[1] | a[2] | a[3]);
+}
+
+static uint32_t ipv4_u32(const uint8_t a[4]) {
+    return (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3];
+}
+
+// Not an address a host can use: 0.0.0.0/8, 127.0.0.0/8, multicast and above.
+static bool ipv4_reserved(const uint8_t a[4]) {
+    return a[0] == 0 || a[0] == 127 || a[0] >= 224;
+}
+
+const char *config_check_dns_servers(const uint8_t servers[CONFIG_DNS_SERVERS][4]) {
+    if (ipv4_zero(servers[0]) && !ipv4_zero(servers[1]))
+        return "the second DNS server is set without the first";
+    for (int i = 0; i < CONFIG_DNS_SERVERS; i++)
+        if (!ipv4_zero(servers[i]) && ipv4_reserved(servers[i]))
+            return "a DNS server must be a unicast address (not 0.x, 127.x or multicast)";
+    return NULL;
+}
+
+const char *config_check_static_ip(const uint8_t addr[4], uint8_t prefix, const uint8_t gw[4]) {
+    if (prefix == 0)
+        return ipv4_zero(addr) && ipv4_zero(gw) ? NULL : "an address without a prefix length";
+    if (prefix < 8 || prefix > 30)
+        return "the prefix length must be 8 to 30";
+    if (ipv4_reserved(addr))
+        return "the address must be a unicast address (not 0.x, 127.x or multicast)";
+    uint32_t mask = ~0u << (32 - prefix), a = ipv4_u32(addr), g = ipv4_u32(gw);
+    if ((a & ~mask) == 0 || (a & ~mask) == ~mask)
+        return "the address is the subnet's network or broadcast address";
+    if ((g & mask) != (a & mask))
+        return "the gateway must be inside the address's subnet";
+    if (g == a || (g & ~mask) == 0 || (g & ~mask) == ~mask)
+        return "the gateway must be another host on the subnet";
     return NULL;
 }
 

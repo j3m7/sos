@@ -43,6 +43,10 @@ const config_tlv_field_t config_tlv_fields[] = {
     {22, CONFIG_TLV_STR, 0, F(tz_name)},
     {23, CONFIG_TLV_STR, 0, F(tz_rule)},
     {24, CONFIG_TLV_U8, 0, F(sd_card_detect)},          // #191
+    {25, CONFIG_TLV_BYTES, CONFIG_TLV_KM_NO, F(dns_servers)},   // #610
+    {26, CONFIG_TLV_BYTES, CONFIG_TLV_KM_NO, F(ip_addr)},
+    {27, CONFIG_TLV_U8, 0, F(ip_prefix)},
+    {28, CONFIG_TLV_BYTES, CONFIG_TLV_KM_NO, F(ip_gateway)},
 };
 const size_t config_tlv_field_count = sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]);
 _Static_assert(sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]) <= 32,
