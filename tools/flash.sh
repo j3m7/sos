@@ -45,13 +45,18 @@
 #
 # It guards this script only. `picotool load` typed by hand goes around it.
 #
-# Flashing dev-1 (SOS_FLASH_SERIAL=F94525FD61D9A1CC), two more checks; other boards skip them:
+# Flashing dev-1, more checks; other boards skip them. dev-1 is the target when
+# SOS_FLASH_SERIAL=F94525FD61D9A1CC, or when no serial is named and dev-1 is attached (its serial
+# in /sys/bus/usb/devices/*/serial): picotool would then take whichever board is there.
 #   - The image must be built from a commit at or after the one in tools/board/min-image
 #     (older images can't read the board's saved configuration). The commit follows
 #     "SOS-COMMIT=" in the image (cmake/version.cmake; in an older image, a bare 12-digit hash
 #     that is a commit here); an image whose commit can't be found here is refused.
+#   - Not a burn image (SOS_BURN_IMAGE) nor a console-only-forced one (SOS_FORCE_CONSOLE_ONLY),
+#     which a reused build directory keeps in its cache; SOS_FLASH_SPECIAL_IMAGE=1 allows them.
 #   - The caller must hold dev-1's slot (tools/board/lock.sh) and say so: SOS_BOARD_WHO=<the
 #     name the slot is held under>. SOS_FLASH_NO_LOCK=1 flashes without it, for emergencies.
+# The checks are in tools/board/dev1.sh, which tools/provision.sh uses too.
 #
 #   -n  check only: say what would happen, send nothing to the board
 #   -w  where to build the helper (default: a temporary directory)
@@ -238,84 +243,13 @@ else
     fi
 fi
 
-# dev-1: a recent enough image, and the board's slot (see the top of this file).
-dev1_serial=F94525FD61D9A1CC
-target=${SOS_FLASH_SERIAL:-}
-if [[ ${target^^} == "$dev1_serial" ]]; then
-    git_dir=${SOS_FLASH_GIT:-$root}               # the test's own repository
-    min_file=${SOS_FLASH_MIN_IMAGE:-$root/tools/board/min-image}
-    floor=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$min_file" 2>/dev/null | head -1)
-    if [[ -z $floor ]] || ! floor=$(git -C "$git_dir" rev-parse --verify -q "$floor^{commit}"); then
-        echo "dev-1: can't read the minimum image commit from $min_file" >&2
-        exit 1
-    fi
-    # The version: after "SOS-COMMIT=" (cmake/version.cmake), whatever bytes surround it. An
-    # image built before the marker has it bare: then every 12-digit hex run in the image is a
-    # candidate, and only those that are commits of this repository count.
-    mapfile -t versions < <(grep -aoE 'SOS-COMMIT=[0-9a-f]{12}(-dirty)?' "$image" |
-        sed 's/^SOS-COMMIT=//' | sort -u)
-    marked=true
-    if [[ ${#versions[@]} -eq 0 ]]; then
-        marked=false
-        mapfile -t versions < <(tr -c '0-9a-z-' '\n' < "$image" |
-            grep -xE '[0-9a-f]{12}(-dirty)?' | sort -u)
-    fi
-    commits=() unknown=()
-    for c in "${versions[@]}"; do
-        if full=$(git -C "$git_dir" rev-parse --verify -q "${c%-dirty}^{commit}" 2>/dev/null); then
-            [[ " ${commits[*]} " == *" $full "* ]] || commits+=("$full")
-        else
-            unknown+=("${c%-dirty}")
-        fi
-    done
-    if [[ ${#commits[@]} -eq 0 ]] && $marked; then
-        echo "dev-1: REFUSED. $image is built from commit ${unknown[*]}, not found in this" >&2
-        echo "  checkout ($git_dir): git fetch? It must contain ${floor:0:12}" >&2
-        echo "  (tools/board/min-image), and that can't be checked without the commit." >&2
-        exit 3
-    fi
-    if [[ ${#commits[@]} -eq 0 ]]; then
-        echo "dev-1: REFUSED. $image has no version (SOS-COMMIT=<commit>, from" >&2
-        echo "  cmake/version.cmake, nor a commit of this checkout), so whether it contains" >&2
-        echo "  ${floor:0:12} (tools/board/min-image) can't be checked. Is it an SOS build?" >&2
-        echo "  An image built from a branch not fetched here: git fetch, then try again." >&2
-        exit 3
-    fi
-    if [[ ${#commits[@]} -ne 1 ]]; then
-        echo "dev-1: REFUSED. $image names ${#commits[@]} commits of this repository" >&2
-        echo "  (${versions[*]}), so which one it's built from is unclear." >&2
-        exit 3
-    fi
-    if ! git -C "$git_dir" merge-base --is-ancestor "$floor" "${commits[0]}"; then
-        echo "dev-1: REFUSED. $image is built from ${commits[0]:0:12}, which doesn't contain" >&2
-        echo "  ${floor:0:12} (tools/board/min-image): older firmware can't read dev-1's saved" >&2
-        echo "  configuration. Merge current main and build again." >&2
-        exit 3
-    fi
-    echo "dev-1: image built from ${commits[0]:0:12}, which contains ${floor:0:12}"
-
-    if [[ -n ${SOS_FLASH_NO_LOCK:-} ]]; then
-        echo "dev-1: ************************************************************" >&2
-        echo "dev-1: SLOT NOT CHECKED (SOS_FLASH_NO_LOCK is set). Someone else may be" >&2
-        echo "dev-1: using the board: \`tools/board/lock.sh status\` says who." >&2
-        echo "dev-1: ************************************************************" >&2
-    else
-        holder=$("$root/tools/board/lock.sh" holder --board dev-1 2>/dev/null) || holder=
-        if [[ -z $holder ]]; then
-            echo "dev-1: REFUSED. Nobody holds dev-1's slot. Take it first:" >&2
-            echo "  tools/board/lock.sh take --who <name> --expect <time> --pr <n>;" >&2
-            echo "  then SOS_BOARD_WHO=<name>" >&2
-            exit 3
-        fi
-        if [[ ${SOS_BOARD_WHO:-} != "$holder" ]]; then
-            echo "dev-1: REFUSED. dev-1's slot is held by \"$holder\"" >&2
-            echo "  (SOS_BOARD_WHO is \"${SOS_BOARD_WHO:-}\"). Wait for it, or set" >&2
-            echo "  SOS_BOARD_WHO to the name you hold it under. SOS_FLASH_NO_LOCK=1 overrides," >&2
-            echo "  for emergencies." >&2
-            exit 3
-        fi
-        echo "dev-1: slot held by $holder"
-    fi
+# dev-1: a recent enough image, not a burn image, and the board's slot (see the top of this
+# file; the checks are in tools/board/dev1.sh, shared with tools/provision.sh).
+# shellcheck source=/dev/null
+. "$root/tools/board/dev1.sh"
+if dev1_is_target "${SOS_FLASH_SERIAL:-}"; then
+    dev1_check_image "$image"
+    dev1_check_slot
 fi
 
 if [[ -n $dry ]]; then

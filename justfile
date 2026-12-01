@@ -129,7 +129,8 @@ provision serial="" file="":
     set -euo pipefail
     [[ -z {{ quote(serial) }} ]] || export SOS_FLASH_SERIAL={{ quote(serial) }}
     [[ -z {{ quote(file) }} ]] || export SOS_PROVISION_FILE={{ quote(file) }}
-    tools/provision.sh -n
+    # The same command for both (the build's flash size): the preview is what is written.
+    cmake --build build --target provision-check
     read -rp "Replace that board's saved configuration? [y/N] " answer
     [[ $answer =~ ^([yY]|[yY][eE][sS])$ ]] || { echo "not provisioned"; exit 1; }
     cmake --build build --target provision
