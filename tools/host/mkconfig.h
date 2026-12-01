@@ -31,4 +31,8 @@ void mkconfig_set_bundle(const char *path);
 // whatever the board had saved before is gone. False if the record doesn't read back.
 bool mkconfig_image(const sos_config_t *cfg, uint8_t image[MKCONFIG_IMAGE_SIZE]);
 
+// Writes the image to path, created or replaced with mode 0600 whatever the umask: it holds the
+// Wi-Fi and console passwords in the clear. False (errno set) if it can't.
+bool mkconfig_write(const char *path, const uint8_t image[MKCONFIG_IMAGE_SIZE]);
+
 #endif
