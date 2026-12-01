@@ -692,6 +692,7 @@ static bool parse_target(const char *s, add_job_t *j) {
 void certadd_command(shell_t *sh, char *args) {
     if (!sh->io->admin) {
         shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
+        shell_job_failed(sh);           // `&&` doesn't go on (#542)
         return;
     }
     char *argv[3] = {NULL};

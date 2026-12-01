@@ -1182,7 +1182,8 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
 
 static void cmd_format(shell_t *sh, const char *type, const char *mode) {
     if (!sh->io->admin) {
-        shell_printf(sh, "the card can only be formatted on the serial console\n");
+        shell_eprintf(sh, "the card can only be formatted on the serial console\n");
+        shell_job_failed(sh);           // `&&` doesn't go on (#542)
         return;
     }
     if (files_in_use(sh))
@@ -1488,6 +1489,10 @@ static bool fix_next(shell_t *sh, check_job_t *j, int r) {
         if (j->ran == FSCK_PHASE_CHECK)     // as sd check's
             return check_end(sh, j, "%s: %s",
                              fsck_repair_result(j->r)->passes ? "failed" : "not checked", why);
+        if (j->ran == FSCK_PHASE_FINAL && fsck_repair_fsinfo_failed(j->r))
+            return check_end(sh, j, "the repair is done and checked (%lu sector%s written), but "
+                             "setting FSInfo's free count failed: %s; it stays unknown, counted "
+                             "at the next mount", w, w == 1 ? "" : "s", why);
         if (j->ran == FSCK_PHASE_FINAL)
             return check_end(sh, j, "the repair is done (%lu sector%s written), but the final "
                              "check failed: %s", w, w == 1 ? "" : "s", why);
@@ -1807,7 +1812,8 @@ static void fault_show(shell_t *sh) {
 // `sd fault [fail <N>|reboot <N>|read <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (!sh->io->admin) {
-        shell_printf(sh, "sd fault works only on the serial console\n");
+        shell_eprintf(sh, "sd fault works only on the serial console\n");
+        shell_job_failed(sh);           // `&&` doesn't go on (#542)
         return;
     }
     uint32_t n = 0;

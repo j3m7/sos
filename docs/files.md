@@ -300,7 +300,7 @@ else reaches the card until it ends), then shows what it would repair and asks f
 - **lost clusters** are freed;
 - **chains longer than their file** are cut to the file's size, and the rest freed;
 - **a second FAT** that differs from the first gets the first's sectors;
-- **FSInfo's free count** is set to unknown, so the next mount counts free space again.
+- **FSInfo's free count** is set to unknown before anything else is written, then, once the repair is checked again, to the free space counted then, so the next mount needn't count it.
 
 It never changes cross-linked files, broken or short chains, damaged entries or names, the boot
 sector or the partition table: each needs a choice of whose data wins, which is for a PC and a
@@ -323,7 +323,7 @@ lost: clusters 9000-9003 (128 KB)
 to repair:
   free 4 lost clusters (128 KB)
   trim 1 chain longer than its file, freeing 1 cluster (32 KB)
-  set FSInfo's free count to unknown (counted again at the next mount)
+  set FSInfo's free count to unknown first, then to the count after the repair
 Cross-links, broken or short chains and damaged entries are only reported.
 Ctrl-C stops the repair: wherever it stops, the card is no worse than before.
 Repair the card? Type 'yes': yes
@@ -333,7 +333,7 @@ pass 2/2
 checking again (2 passes)
 pass 1/2
 pass 2/2
-repaired: freed 5 clusters (160 KB), trimmed 1 chain, FSInfo's free count set to unknown; 4 sectors written
+repaired: freed 5 clusters (160 KB), trimmed 1 chain, FSInfo's free count set; 5 sectors written
 after repair: no problems
 ```
 
