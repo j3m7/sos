@@ -113,4 +113,10 @@ bool rootburn_must_stop(rootburn_result_t result);
 // A sentence for the result (no trailing newline).
 const char *rootburn_result_text(rootburn_result_t result);
 
+// What the console says after a result that must stop (rootburn_must_stop): lines each ending
+// in a newline, each short enough for one shell_printf() (255 bytes), NULL after the last. The
+// first starts with an empty line. Here rather than in the shell, so a host test reads it whole
+// (#650: it was once cut short, losing where to look).
+extern const char *const rootburn_stop_lines[];
+
 #endif

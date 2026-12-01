@@ -695,6 +695,13 @@ stage's usage, refused while the line is parsed and before the pipeline opens. R
 reason of every new entry. An entry that no longer matches anything fails the check too. The
 `lint_messages` ctest runs it.
 
+And `tools/lint-printf.py`: `shell_printf()` and `shell_eprintf()` format into 256 bytes, so a
+longer message is cut (it still ends in a newline, and the first cut from each format is logged
+at debug level: `log history debug`, then `dmesg`). It flags a format over 200 bytes in either
+call (adjacent literals joined, string macros expanded, each branch of a `?:` on its own); split
+such a message into one call per line (#650). The `lint_printf` ctest runs it on planted formats
+and on `src/`.
+
 ## Time zone bundle
 
 `tz/zones.bundle` gives each IANA time zone's current rule, one line per zone, for example

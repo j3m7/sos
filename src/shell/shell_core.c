@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "core/log.h"
 
 // --- pipelines: `<command> | grep x | more` (pipe.h) --------------------------------------------
 
@@ -324,17 +325,38 @@ void shell_term_ctl(shell_t *sh, const char *seq) {
     term_send(sh, seq, strlen(seq));
 }
 
+// shell_printf() and shell_eprintf() format into SHELL_PRINTF_MAX bytes: callers print one line
+// (or a few short ones) per call, and tools/lint-printf.py keeps format literals well under it.
+// Output that doesn't fit is cut so that it still ends in a newline (a prompt never runs on at
+// the end of a cut line), and the first cut from each format is logged at debug level, so the
+// caller is found in `dmesg` (#650).
+#define SHELL_PRINTF_MAX 256
+
+static size_t fit_output(char *buf, int n, const char *fmt) {
+    if ((size_t)n < SHELL_PRINTF_MAX)
+        return (size_t)n;
+    size_t end = SHELL_PRINTF_MAX - 2;      // the last byte kept becomes the newline,
+    while (end > 0 && ((unsigned char)buf[end] & 0xC0) == 0x80)
+        end--;                              // or the lead byte of a character cut in two
+    buf[end] = '\n';
+    static const char *logged;              // the last format logged: once per format
+    if (fmt != logged) {
+        logged = fmt;
+        log_msg(SOS_LOG_KERN | SOS_LOG_DEBUG, "shell: output over %d bytes cut: \"%.40s\"",
+                SHELL_PRINTF_MAX - 1, fmt);
+    }
+    return end + 1;
+}
+
 void shell_printf(shell_t *sh, const char *fmt, ...) {
-    char buf[256];
+    char buf[SHELL_PRINTF_MAX];
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     if (n < 0)
         return;
-    if ((size_t)n >= sizeof(buf))
-        n = sizeof(buf) - 1;    // truncated; callers keep individual lines short
-    write_out(sh, buf, (size_t)n);
+    write_out(sh, buf, fit_output(buf, n, fmt));
 }
 
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
@@ -348,16 +370,14 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
 }
 
 void shell_eprintf(shell_t *sh, const char *fmt, ...) {
-    char buf[256];
+    char buf[SHELL_PRINTF_MAX];
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     if (n < 0)
         return;
-    if ((size_t)n >= sizeof(buf))
-        n = sizeof(buf) - 1;
-    shell_ewrite(sh, buf, (size_t)n);
+    shell_ewrite(sh, buf, fit_output(buf, n, fmt));
 }
 
 // The search prompt (docs/design/line-editing-2.md §4.3): "(reverse-i-search)'<query>': ".
