@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "core/heap.h"
 #include "edit/pager.h"
 #include "shell/keys.h"
 #include "termemu.h"
@@ -15,6 +16,13 @@
 // --- helpers -------------------------------------------------------------------------------------
 
 static pager_t pg;
+
+// The heap's free bytes as core/heap.c would say (heaptag.c's heap_alloc_reserved() asks): plenty,
+// unless a test says otherwise (#541).
+static size_t fake_heap_free = 1024 * 1024;
+size_t heap_free(void) {
+    return fake_heap_free;
+}
 
 // A source over a text in RAM that counts its reads, and can fail from an offset on.
 typedef struct {
@@ -977,6 +985,20 @@ TEST(a_scan_stops_on_ctrl_c_and_q_quits) {
     free(text);
 }
 
+// The pager's window leaves HEAP_RESERVE free for TLS (#541): refused when it wouldn't, opened
+// when it would.
+TEST(the_window_leaves_the_heap_reserve) {
+    static const char text[] = "one\ntwo\n";
+    source = (src_t){ .text = text, .len = strlen(text) };
+    pager_source_t src = { .read = src_read, .ctx = &source, .size = source.len, .growing = true };
+    fake_heap_free = HEAP_RESERVE + PAGER_WINDOW - 1;           // a whole window: one byte short
+    CHECK(!pager_init(&pg, "test.txt", src, 0));
+    fake_heap_free = HEAP_RESERVE + PAGER_WINDOW;
+    CHECK(pager_init(&pg, "test.txt", src, 0));
+    pager_free(&pg);
+    fake_heap_free = 1024 * 1024;
+}
+
 TEST_MAIN(
     RUN(shows_text_and_status);
     RUN(no_newline_at_the_end_and_empty_text);
@@ -1010,4 +1032,5 @@ TEST_MAIN(
     RUN(the_end_key_on_a_big_text_counts_in_steps);
     RUN(a_search_on_a_big_text_runs_in_steps);
     RUN(a_scan_stops_on_ctrl_c_and_q_quits);
+    RUN(the_window_leaves_the_heap_reserve);
 )

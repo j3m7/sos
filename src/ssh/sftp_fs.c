@@ -30,13 +30,25 @@ static FIL *open_files[SFTP_MAX_OPEN];
 // spares open() a branch. A parallel array keeps the heap blocks FatFs-sized.
 static uint64_t synced_at[SFTP_MAX_OPEN];
 static files_hold_t holds[SFTP_MAX_OPEN];     // files_hold()'s, per handle
+static bool appending[SFTP_MAX_OPEN];         // opened with APPEND: every write goes at the end
+
+// A write past the end leaves a gap, which SFTP says reads as zeros. FatFs's extending seek
+// allocates clusters without writing them (and without TRIM), so the gap would read back
+// whatever the card held there before, deleted files included: it is written with zeros
+// instead, up to this much; a larger gap is refused (#521, audit F116). Clients write in
+// order; only a resumed or odd transfer leaves one at all.
+#define SFTP_GAP_MAX (1024 * 1024)
 
 // wolfSSH passes FA_* bits built from the SFTP open flags: READ/WRITE, CREAT = FA_CREATE_NEW |
-// FA_OPEN_ALWAYS, TRUNC = FA_CREATE_ALWAYS, APPEND = FA_OPEN_APPEND. Turn them into one FatFs
-// open mode: FA_CREATE_NEW on its own would fail for a file that exists.
+// FA_OPEN_ALWAYS, TRUNC = FA_CREATE_ALWAYS, APPEND = FA_OPEN_APPEND, and EXCL = SFTP_FS_EXCL
+// (sftp_wolf.c; wolfSSH's port maps it to 0, so it was lost: #521, audit F118). Turn them
+// into one FatFs open mode: FA_CREATE_NEW on its own would fail for a file that exists, which
+// is just what CREAT with EXCL asks for.
 static BYTE fatfs_mode(int flags) {
     BYTE mode = (BYTE)(flags & (FA_READ | FA_WRITE));
-    if ((flags & FA_OPEN_APPEND) == FA_OPEN_APPEND)
+    if (flags & SFTP_FS_EXCL)
+        mode |= FA_CREATE_NEW;      // create; fail if it exists
+    else if ((flags & FA_OPEN_APPEND) == FA_OPEN_APPEND)
         mode |= FA_OPEN_APPEND;
     else if (flags & FA_CREATE_ALWAYS)
         mode |= FA_CREATE_ALWAYS;   // truncate (and create)
@@ -62,6 +74,7 @@ int sftp_fs_open(const char *path, int flags) {
             return -1;
         }
         open_files[fd] = f;
+        appending[fd] = (flags & FA_OPEN_APPEND) == FA_OPEN_APPEND && !(flags & SFTP_FS_EXCL);
         synced_at[fd] = time_us_64();
         holds[fd] = files_hold();
         return fd;
@@ -74,35 +87,79 @@ static FIL *get(int fd) {
 }
 
 // SFTP offsets are 64-bit: ofst[0] is the low word, ofst[1] the high one.
-static bool seek(FIL *f, const unsigned int *ofst) {
-    FSIZE_t pos = (FSIZE_t)ofst[0];
+static bool offset_of(const unsigned int *ofst, FSIZE_t *pos) {
+    *pos = (FSIZE_t)ofst[0];
 #if FF_FS_EXFAT
-    pos |= (FSIZE_t)ofst[1] << 32;
+    *pos |= (FSIZE_t)ofst[1] << 32;
 #else
     if (ofst[1])
         return false;
 #endif
-    return f_tell(f) == pos || f_lseek(f, pos) == FR_OK;
+    return true;
+}
+
+// Positioned exactly there: f_lseek() returns FR_OK short of the request when it clips (4 GiB-1
+// on FAT32) or runs out of clusters on a full card, and the write would land elsewhere (#521,
+// audit F115).
+static bool seek(FIL *f, FSIZE_t pos) {
+    return f_tell(f) == pos || (f_lseek(f, pos) == FR_OK && f_tell(f) == pos);
 }
 
 int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offset) {
     FIL *f = get(fd);
+    FSIZE_t pos;
     UINT n;
-    if (!f || len < 0 || !seek(f, offset) || f_read(f, buf, (UINT)len, &n) != FR_OK)
+    if (!f || len < 0 || !offset_of(offset, &pos))
+        return -1;
+    // At or past the end: nothing, and no seek, which on a handle open for writing as well
+    // would extend the file (#521, audit F114).
+    if (pos >= f_size(f))
+        return 0;
+    if (!seek(f, pos) || f_read(f, buf, (UINT)len, &n) != FR_OK)
         return -1;
     return (int)n;
 }
 
+// Zeros from the end of the file up to pos (a gap a write leaves): true if all were written.
+static bool fill_gap(FIL *f, FSIZE_t pos) {
+    static const uint8_t zeros[512];
+    FSIZE_t size = f_size(f);
+    if (pos - size > SFTP_GAP_MAX || !seek(f, size))
+        return false;
+    while (f_tell(f) < pos) {
+        FSIZE_t left = pos - f_tell(f);
+        UINT want = left < sizeof(zeros) ? (UINT)left : (UINT)sizeof(zeros), n;
+        if (f_write(f, zeros, want, &n) != FR_OK || n != want)
+            return false;
+    }
+    return true;
+}
+
 int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int *offset) {
     FIL *f = get(fd);
+    FSIZE_t pos;
     UINT n;
-    // Seeking past the end extends the file (FatFs, in write mode), as pwrite() does.
+    if (!f || len < 0 || !offset_of(offset, &pos))
+        return -1;
+    // APPEND: at the end, whatever offset the client sends (wolfsftp.c always passes one: the
+    // port has no plain write; #521, audit F117).
+    if (appending[fd])
+        pos = f_size(f);
+    else if (pos > f_size(f) && !fill_gap(f, pos))
+        return -1;
     // Then, if bytes landed, a sync when the last one is a second old; its failure is the
     // write's. wolfsftp.c calls this once per SFTP write request (again only after a short write).
-    if (!f || len < 0 || !seek(f, offset) || f_write(f, buf, (UINT)len, &n) != FR_OK ||
+    if (!seek(f, pos) || f_write(f, buf, (UINT)len, &n) != FR_OK ||
         (n && files_sync_if_due(f, &synced_at[fd]) != FR_OK))
         return -1;
     return (int)n;
+}
+
+// The entry at path is (want_dir) or isn't a directory: REMOVE must not take a directory nor
+// RMDIR a file; FatFs's f_unlink() takes either (#521, audit F119).
+static bool is_kind(const char *path, bool want_dir) {
+    FILINFO fi;
+    return f_stat(path, &fi) == FR_OK && !(fi.fattrib & AM_DIR) == !want_dir;
 }
 
 // The rest return what the callers in wolfsftp.c test for: remove and rename fail on < 0;
@@ -111,7 +168,7 @@ int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int
 // rename was reported as done.)
 
 int sftp_fs_remove(const char *path) {
-    if (!files_write_allowed(NULL, path))
+    if (!files_write_allowed(NULL, path) || !is_kind(path, false))
         return -1;
     return f_unlink(path) == FR_OK ? 0 : -1;
 }
@@ -136,6 +193,8 @@ int sftp_fs_mkdir(const char *path) {
 int sftp_fs_rmdir(const char *path) {
     if (!files_write_allowed(NULL, path))
         return WS_PERMISSIONS;
+    if (!is_kind(path, true))
+        return -1;
     return f_unlink(path) == FR_OK ? 0 : -1;
 }
 

@@ -22,7 +22,6 @@
 
 #include "man/man.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +32,7 @@
 
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
+#include "core/repo_url.h"
 #include "core/version.h"
 #include "edit/edit.h"
 #include "files/files.h"
@@ -54,8 +54,8 @@
 // few bytes), CRLF.
 #define MAN_LIST_LINE   (MAN_TOPIC_MAX + MAN_DESC_MAX + 16)
 #define MAN_PER_PASS    4               // pages opened per job step
-#define MAN_REPO        "j3m7/sos"
-#define MAN_URL_FMT     "https://raw.githubusercontent.com/" MAN_REPO "/%s/man/pages.bundle"
+#define MAN_BUNDLE_PATH "man/pages.bundle"       // in the repository (core/repo_url.h)
+#define MAN_BUNDLE_MAX  (512u * 1024)           // a download larger isn't a page bundle (~143 KB)
 #define MAN_STEP_US     20000           // most of a main-loop pass the install job takes
 
 #define MAN_FROM_INBOX                                                                         \
@@ -94,16 +94,15 @@ static bool have_pages(void) {
 // --- installing ----------------------------------------------------------------------------------
 //
 // The bundle comes from GitHub (`man install`, any shell: a fixed source, the firmware's own
-// commit) or from a file on the card (`man install --from <file>`, console only: the only shell
+// commit and nothing else, #498) or from a file on the card (`man install --from <file>`, console only: the only shell
 // that may name the source of a /sys file; docs/design/fs-layout.md §3.1).
 
 typedef struct {
 #if SOS_HAVE_HTTP
     http_req_t *req;
-    char ref[16];                           // the commit, or "main"
-    bool from_commit;                       // ref is the commit: 404 falls back to main
     bool shown;                             // the status line was handled
     char url[128];
+    uint32_t got;                           // bytes downloaded (MAN_BUNDLE_MAX)
 #endif
     FIL src;                                // --from: the file read
     bool src_open;
@@ -125,16 +124,19 @@ typedef struct {
 } install_job_t;
 
 #if SOS_HAVE_HTTP
-// Where the bundle is fetched from: the commit this firmware was built from, if it is one (12
-// hex digits), else main. True if it is the commit.
-static bool bundle_url(char *ref, size_t ref_cap, char *url, size_t url_cap) {
-    const char *v = sos_version;
-    bool commit = strlen(v) == 12;
-    for (const char *p = v; commit && *p; p++)
-        commit = isxdigit((unsigned char)*p);
-    snprintf(ref, ref_cap, "%.12s", commit ? v : "main");  // a commit is 12 digits
-    snprintf(url, url_cap, MAN_URL_FMT, ref);
-    return commit;
+// Where the bundle is fetched from: the commit this firmware was built from, and only that
+// (#498: no fallback to main, a moving target). False for a build that isn't a commit.
+static bool bundle_url(char *url, size_t url_cap) {
+    return repo_url(sos_version, MAN_BUNDLE_PATH, url, url_cap);
+}
+
+// No pages to download for this firmware: a build from a dirty tree, or a commit not on GitHub.
+// (Two calls: shell_eprintf() formats at most 255 bytes.)
+static void no_pages_for_this_build(shell_t *sh) {
+    shell_eprintf(sh, "man install: no pages for this firmware (%s) on GitHub; build from a "
+                      "pushed commit, or install from a file on the console:\n", sos_version);
+    shell_eprintf(sh, MAN_FROM_INBOX);
+    shell_job_failed(sh);
 }
 
 static bool install_start(shell_t *sh, install_job_t *j) {
@@ -287,7 +289,12 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
                      j->pages == 1 ? "" : "s", j->skipped ? " (some skipped, see above)" : "");
         if (j->pages)
             shell_eprintf(sh, "'man' lists them, 'man <topic>' shows one\n");
-        if (j->src_open && f_unlink(j->src_path) == FR_OK)
+        // The source goes only if it was a bundle: a file with no "@@ <topic>" line gave no page
+        // and is kept (#498, F176).
+        if (j->src_open && !j->pages && !j->skipped)
+            shell_eprintf(sh, "%s: not a page bundle (no \"@@ <topic>\" line): kept\n",
+                          j->src_path);
+        else if (j->src_open && f_unlink(j->src_path) == FR_OK)
             shell_eprintf(sh, "removed %s\n", j->src_path);
     }
     files_release(j->hold);
@@ -381,21 +388,9 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
         if (!j->shown) {
             j->shown = true;
             int status = http_response(j->req)->status;
-            if (status == 404 && j->from_commit) {
-                // The pages of this commit aren't on GitHub (not pushed, or older than the
-                // pages): main's are the next best.
-                shell_eprintf(sh, "no pages for commit %s on GitHub, trying main\n", j->ref);
-                http_close(j->req);
-                j->req = NULL;
-                snprintf(j->ref, sizeof(j->ref), "main");
-                j->from_commit = false;
-                snprintf(j->url, sizeof(j->url), MAN_URL_FMT, j->ref);
-                if (!install_start(sh, j)) {
-                    files_release(j->hold);
-                    heap_release(HEAP_FILES, j);
-                    return false;
-                }
-                return true;
+            if (status == 404) {                // this commit isn't on GitHub: nothing else is
+                no_pages_for_this_build(sh);    // tried (#498)
+                return install_end(sh, j, false);
             }
             if (status != 200) {
                 shell_eprintf(sh, "man install: %s: HTTP %d\n", j->url, status);
@@ -415,6 +410,13 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
         }
         if (n == 0)
             return true;                    // nothing more yet
+        j->got += (uint32_t)n;
+        if (j->got > MAN_BUNDLE_MAX) {      // not a page bundle (#498, F177): the page under
+            shell_eprintf(sh, "man install: %s: over %u KB: not a page bundle\n", j->url,
+                          MAN_BUNDLE_MAX / 1024);       // way is dropped, those before kept
+            shell_job_failed(sh);
+            return install_end(sh, j, false);
+        }
         take(sh, j, j->buf, (size_t)n);
         if (j->failed)
             return install_end(sh, j, false);
@@ -431,7 +433,11 @@ static void install(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
-    j->from_commit = bundle_url(j->ref, sizeof(j->ref), j->url, sizeof(j->url));
+    if (!bundle_url(j->url, sizeof(j->url))) {
+        no_pages_for_this_build(sh);
+        heap_release(HEAP_FILES, j);
+        return;
+    }
     j->at_line_start = true;
     if (!install_start(sh, j)) {
         heap_release(HEAP_FILES, j);
@@ -456,8 +462,12 @@ static void offer_install(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
-    char url[128], ref[16];
-    bundle_url(ref, sizeof(ref), url, sizeof(url));
+    char url[128];
+    if (!bundle_url(url, sizeof(url))) {    // nothing to download for this build
+        shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+        shell_job_failed(sh);
+        return;
+    }
     shell_eprintf(sh, "No manual pages on the card. Download them from GitHub?\n  %s\n", url);
     shell_ask(sh, "Download now? [y/N] ", false, on_install_answer, NULL);
 }

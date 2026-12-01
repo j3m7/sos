@@ -46,6 +46,8 @@ endforeach()
 # Every TEST() in tests/*.c is RUN() by its suite: one that isn't compiles and passes unseen
 # (#340). tools/lint-tests.sh, also part of `just lint`.
 add_test(NAME tests_are_run COMMAND ${SOS_ROOT}/tools/lint-tests.sh ${SOS_ROOT})
+# ... and lint-tests.sh itself: comments and `#if 0` don't count, indented TESTs do (#551).
+add_test(NAME lint_tests_check COMMAND ${SOS_ROOT}/tools/test/lint-tests-test.sh)
 
 # cmake/image-fits.cmake: the build's check that the image ends below the flash stores (#412).
 add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
@@ -58,6 +60,9 @@ if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
     # tools/lint-console-only.py: a SHELL_ADMIN command's page marks it console only (#542).
     add_test(NAME lint_console_only COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-console-only.py ${SOS_ROOT})
+else()
+    # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
+    message(WARNING "python3 not found: the lint_messages and lint_console_only tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
@@ -92,6 +97,11 @@ target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
 
 # src/shell/words.c: the shell's tokenizer (quotes, backslashes, operators) and the join.
+# src/core/decimal.c: command-line decimals without the C library's floats (#512).
+add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
+target_include_directories(test_decimal PRIVATE ${SOS_ROOT}/src)
+add_test(NAME decimal COMMAND test_decimal)
+
 add_executable(test_words test_words.c ${SOS_ROOT}/src/shell/words.c)
 target_include_directories(test_words PRIVATE ${SOS_ROOT}/src)
 add_test(NAME words COMMAND test_words)
@@ -227,6 +237,13 @@ add_test(NAME charwidth COMMAND test_charwidth)
 add_executable(test_editor test_editor.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_editor PRIVATE ${SOS_ROOT}/src)
 add_test(NAME editor COMMAND test_editor)
+# src/edit/edit.c: `edit <file>` on a card in memory (tests/stubs/ff.h): saving through
+# <file>.~edit, what a leftover means, a file changed since it was opened, 64-bit sizes (#539).
+add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/editor.c
+    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME edit_cmd COMMAND test_edit_cmd)
 
 # src/edit/pager.c: the pager's window, keys and screen.
 add_executable(test_pager test_pager.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -388,6 +405,9 @@ if (BASH_EXE)
     # Timed waits (queue order, a stopped waiter leaving): alone, not beside the heavy suites,
     # until the rare failure under full parallel load is understood (#399).
     set_tests_properties(board_lock PROPERTIES RUN_SERIAL TRUE)
+else()
+    message(WARNING "bash not found: the flash_guard, provision_guard, worktree_drop, seal_check, "
+                    "board_lock, board_scripts and features_names tests are skipped")
 endif()
 
 # src/core/heaptag.c: heap use by feature (the `mem` command's breakdown).
@@ -987,6 +1007,18 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
     target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
     add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
+    # src/man/man.c's install on real FatFs, with a scripted HTTP client: the firmware's commit
+    # only (no main fallback), the bundle cap, a --from file that isn't a bundle kept (#498).
+    add_executable(test_man_install test_man_install.c fsck_disk.c ${SOS_ROOT}/src/man/man.c
+        ${SOS_ROOT}/src/man/man_topic.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/shell/termtext.c)
+    target_include_directories(test_man_install BEFORE PRIVATE ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_man_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_man_install PRIVATE fatfs_host)
+    add_test(NAME man_install COMMAND test_man_install)
     # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
     # over real FatFs (which takes the rename and loses the tree), FAT32 and exFAT.
     add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c
@@ -1129,6 +1161,7 @@ sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heapta
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(config)                                    # includes config.c itself
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
+sos_fuzz(bootkey ${SOS_ROOT}/src/core/bootkey.c)    # an image's metadata blocks (F205, #547)
 sos_fuzz(terminal ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 if (TARGET lua_host)                                # sos.json.decode: what HTTPS servers send
     sos_fuzz(json ${SOS_ROOT}/src/lua/lua_json.c)

@@ -29,6 +29,8 @@
 #include <wolfssl/wolfcrypt/random.h>
 
 #include "core/cardpaths.h"
+#include "core/decimal.h"
+#include "shell/pin_cmd.h"
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
@@ -965,8 +967,9 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
                      (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));
         return;
     }
-    float f = strtof(mhz, NULL);
-    if (f < 1 || f > 75) {
+    // No C library float parsing: newlib's is core 1's (Lua), core/decimal.h (#512).
+    uint32_t khz;
+    if (!decimal_milli(mhz, 75000, &khz) || khz < 1000) {
         shell_eprintf(sh, "usage: sd speed [MHz], 1 to 75\n");
         shell_job_failed(sh);
         return;
@@ -983,7 +986,7 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
     crypt_off();
     card.state.m_Status |= STA_NOINIT;      // next mount initializes the card at the new rate
     card.state.sectors = 0;                 // and stores its size again
-    spi.baud_rate = (uint)(f * 1000000);
+    spi.baud_rate = (uint)khz * 1000u;
     if (mount(sh))
         shell_printf(sh, "SPI clock: %lu kHz (asked for %lu)\n",
                      (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000),
@@ -1866,6 +1869,18 @@ static void cmd_detect(shell_t *sh, const char *arg) {
         if (!shell_require_admin(sh))
             return;
         unsigned g = detect_gpio >= 0 ? (unsigned)detect_gpio : 15;
+        // Not a pin someone else is using (#560): `pin` driving it, or another feature's.
+        const char *owner = pins_owner(g);
+        if ((pin_changed_mask() & (1ull << g)) || (owner && strcmp(owner, DETECT_OWNER) != 0)) {
+            shell_eprintf(sh, "not measured: GPIO%u is %s\n", g,
+                          owner ? owner : "set by 'pin' (see 'pin')");
+            shell_job_failed(sh);
+            return;
+        }
+        // Card detect's own pin stays as it sets it up (input, pull-up); a free pin goes back
+        // to its function and pulls.
+        gpio_function_t func = gpio_get_function(g);
+        bool pulled_up = gpio_is_pulled_up(g), pulled_down = gpio_is_pulled_down(g);
         gpio_init(g);
         gpio_set_dir(g, GPIO_IN);
         gpio_pull_down(g);
@@ -1874,8 +1889,10 @@ static void cmd_detect(shell_t *sh, const char *arg) {
         gpio_pull_up(g);
         busy_wait_us(1000);
         int up = gpio_get(g);
-        if (detect_gpio < 0)
-            gpio_disable_pulls(g);
+        if (detect_gpio < 0) {
+            gpio_set_pulls(g, pulled_up, pulled_down);
+            gpio_set_function(g, func);
+        }
         shell_printf(sh, "GPIO%u: %d with the pull-down, %d with the pull-up\n", g, down, up);
         return;
     }
@@ -1899,6 +1916,13 @@ static void cmd_detect(shell_t *sh, const char *arg) {
         const char *owner = off ? NULL : pins_owner((unsigned)g);
         if (owner && strcmp(owner, DETECT_OWNER) != 0) {
             shell_eprintf(sh, "not changed: GPIO%lu is %s's\n", g, owner);
+            shell_job_failed(sh);
+            return;
+        }
+        if (!off && (pin_changed_mask() & (1ull << g))) {
+            // `pin` is driving it, and the console lock would put it back to no pull (#560).
+            shell_eprintf(sh, "not changed: GPIO%lu was set by 'pin' (put it back with "
+                              "'pin %lu in' first)\n", g, g);
             shell_job_failed(sh);
             return;
         }

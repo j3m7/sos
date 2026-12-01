@@ -121,7 +121,7 @@ DESCRIPTION
     Joins the chat room: shows the last few lines and who is there, then each
     line typed at the 'chat> ' prompt goes to everyone else in the room, as
 
-        [14:03 UTC] alice@laptop: hi
+        [14:03 UTC] alice@laptop/2: hi
 
     Lines typed in the room are sent as they are: unlike a command line
     (QUOTING in 'man intro'), quotes, '|' and '>' in them are plain text.
@@ -135,8 +135,9 @@ DESCRIPTION
     the room (a name with a space in it isn't offered).
 
     Messages are kept only in memory (the last 16), never in the log or on the
-    card. See 'wall' for how messages arrive and what happens to a reader who
-    falls behind.
+    card. At most 10 lines a second are sent (with walls); more are refused.
+    See 'wall' for how messages arrive, how names and long lines are shown,
+    and what happens to a reader who falls behind.
 
 SEE ALSO
     wall, who
@@ -1549,8 +1550,10 @@ DESCRIPTION
     none. When there are none, 'man' offers to download them. 'man install'
     downloads them from the SOS repository on GitHub over HTTPS (the board
     needs the network): one file, man/pages.bundle, from the commit this
-    firmware was built from so the pages match it, or from main
-    if that commit's pages aren't on GitHub. Each page is staged in
+    firmware was built from, and from nowhere else, so the pages match it.
+    A firmware built from a commit that isn't on GitHub (or from a changed
+    tree) gets none: install them with --from on the console. Downloads
+    larger than 512 KB aren't a page bundle and stop. Each page is staged in
     /sys/tmp and moved into place when complete, so a download that fails
     midway leaves the earlier pages whole, and a power cut leaves each page
     whole, old or new. It works from
@@ -2679,8 +2682,10 @@ TIME ZONES
     starting with <prefix> if one is given; 'time zone list europe/ | more'
     pages them.
 
-    'time zone install' downloads tz/zones.bundle from the main branch of
-    the SOS repository on GitHub into /sys/tz (the board needs the network),
+    'time zone install' downloads tz/zones.bundle from the SOS repository on
+    GitHub, at the commit this firmware was built from (a newer tzdata comes
+    with a newer firmware, or with --from), into /sys/tz (the board needs
+    the network),
     checks every line of it, and says whether the saved zone's rule changed.
     It works from any shell, SSH included, on purpose: the source is a fixed
     URL in the firmware, so the caller can't choose what is written, and
@@ -2877,14 +2882,18 @@ SYNOPSIS
 DESCRIPTION
     Shows the message in every other shell at once, as
 
-        [wall 14:02 UTC alice@laptop] message
+        [wall 14:02 UTC alice@laptop/2] message
 
-    and says how many shells it was sent to. Times are UTC and say so, or time
-    since boot ('+1h02m') until the clock is set. A message arrives between the
-    reader's keystrokes: their line is cleared, the message printed, and the
-    prompt and their typing redrawn; during a running command it appears on its
-    own line. A full-screen program (edit, more, man) holds messages until it
-    quits.
+    and says how many shells it was sent to. The sender is named with its slot
+    ('who' lists them), so two names that look alike are told apart. A long
+    message is broken into the reader's rows, each row after the first indented
+    by two spaces. A shell sends at most 10 messages (wall and chat lines
+    together) a second; more are refused with a message. Times are UTC and say
+    so, or time since boot ('+1h02m') until the clock is set. A message arrives
+    between the reader's keystrokes: their line is cleared, the message
+    printed, and the prompt and their typing redrawn; during a running command
+    it appears on its own line. A full-screen program (edit, more, man) holds
+    messages until it quits.
 
     Messages are kept only in memory (the last 16), never in the log or on the
     card. A reader whose client has stopped reading doesn't hold the sender up
