@@ -303,10 +303,12 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
     if (j->plain)
         shell_eprintf(sh, "  note: fetched over plain http; the signature checks above are what "
                           "make that safe\n");
-    shell_eprintf(sh, "Compare the fingerprint with a source you trust, for example "
-                      "tools/root-lookup.sh ");
-    print_hex(sh, ci->sha256, 4, false);
-    shell_eprintf(sh, " on your computer.\n");
+    // The whole fingerprint to look up: a short prefix is a brute force away for whoever can
+    // serve the board a fake chain, and they choose the name too (audit F126, #489).
+    shell_eprintf(sh, "Compare the fingerprint with a source you trust, for example on your "
+                      "computer:\n  tools/root-lookup.sh ");
+    print_hex(sh, ci->sha256, sizeof(ci->sha256), false);
+    shell_eprintf(sh, "\n");
     if (j->twin_found) {
         certcheck_info_t ti;
         const char *why;
