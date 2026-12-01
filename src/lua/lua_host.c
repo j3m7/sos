@@ -8,6 +8,7 @@
 // shell's channel takes it.
 
 #include "lua/lua_host.h"
+#include "lua/lua_held.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,18 +126,22 @@ static bool req_may_write(const char *path) {
     return true;
 }
 
+// The file or directory the script is reading, held open from one request to the next
+// (lua_held.h, #517); let go by any other request and by finish().
+static lua_held_t held;
+
 static void serve_read(void) {
     char path[LUA_PATH_MAX];
-    FIL f;
     UINT n = 0;
-    if (!req_path(path))
+    if (!req_path(path)) {
+        lua_held_release(&held);
         return;
-    FRESULT fr = f_open(&f, path, FA_READ);
-    if (fr == FR_OK) {
-        fr = f_lseek(&f, lua_req.offset);
-        if (fr == FR_OK)
-            fr = f_read(&f, lua_req.data, LUA_REQ_DATA, &n);
-        f_close(&f);
+    }
+    FRESULT fr = lua_held_read(&held, path, lua_req.offset, files_card(), time_us_64(),
+                               lua_req.data, LUA_REQ_DATA, &n);
+    if (fr == LUA_HELD_CARD_CHANGED) {
+        req_error(FILES_CARD_CHANGED);
+        return;
     }
     if (fr != FR_OK) {
         req_error(files_error(fr));
@@ -158,6 +163,8 @@ static void serve_write(void) {
     UINT n = 0;
     if (!req_path(path) || !req_may_write(path))
         return;
+    if (held.kind != LUA_HELD_NONE && !strcmp(held.path, path))
+        lua_held_release(&held);                // not locked against its own script
     if (lua_req.offset == LR_WRITE_MORE) {
         if (files_card_changed(write_card)) {
             req_error(FILES_CARD_CHANGED);
@@ -185,33 +192,18 @@ static void serve_write(void) {
 
 static void serve_list(void) {
     char path[LUA_PATH_MAX];
-    DIR dir;
-    FILINFO fi;
-    if (!req_path(path))
-        return;
-    FRESULT fr = f_opendir(&dir, path);
-    if (fr != FR_OK) {
-        req_error(files_error(fr));
+    if (!req_path(path)) {
+        lua_held_release(&held);
         return;
     }
-    uint32_t skip = lua_req.offset, used = 0;
+    uint32_t used = 0;
     int64_t count = 0;
-    while ((fr = f_readdir(&dir, &fi)) == FR_OK && fi.fname[0]) {
-        if (skip) {
-            skip--;
-            continue;
-        }
-        size_t need = 5 + strlen(fi.fname) + 1;
-        if (used + need > LUA_REQ_DATA)
-            break;                              // the rest in the next request
-        uint32_t size = fi.fsize > 0xffffffffu ? 0xffffffffu : (uint32_t)fi.fsize;
-        memcpy(lua_req.data + used, &size, 4);
-        lua_req.data[used + 4] = (fi.fattrib & AM_DIR) ? 1 : 0;
-        memcpy(lua_req.data + used + 5, fi.fname, need - 5);
-        used += (uint32_t)need;
-        count++;
+    FRESULT fr = lua_held_list(&held, path, (uint32_t)lua_req.offset, files_card(),
+                               time_us_64(), lua_req.data, LUA_REQ_DATA, &used, &count);
+    if (fr == LUA_HELD_CARD_CHANGED) {
+        req_error(FILES_CARD_CHANGED);
+        return;
     }
-    f_closedir(&dir);
     if (fr != FR_OK) {
         req_error(files_error(fr));
         return;
@@ -613,6 +605,11 @@ static void serve(bool main_loop) {
 #if !SOS_HAVE_HTTP && !SOS_HAVE_NET
     (void)main_loop;                    // only the network's requests wait for the main loop
 #endif
+    // The script has moved on from what it read. Not a write: sos.copy writes each chunk it
+    // reads, and the file it reads stays held across them (a write to that file itself lets
+    // go of it first, in serve_write()).
+    if (lua_req.type != LR_READ && lua_req.type != LR_LIST && lua_req.type != LR_WRITE)
+        lua_held_release(&held);
     if (lua_req.type == LR_STDIN) {
         // Answered from lua_step(), the script's own step, which can read the pipe; here only
         // when there is nothing to wait for: no pipe (the end), or the script is stopping.
@@ -715,6 +712,7 @@ static void free_buffers(void) {
 }
 
 static void finish(void) {
+    lua_held_release(&held);
     script_log_dropped();
     http_drop();
     http_started = false;
@@ -812,6 +810,7 @@ static void autorun_check(void);
 
 void lua_host_poll(bool main_loop) {
     autorun_check();
+    lua_held_idle(&held, time_us_64());         // not left locked while the script waits
     if (lua_req.pending && !lua_req.done) {
         __dmb();                        // the payload after `pending`, as core 1 wrote them (#518)
         serve(main_loop);

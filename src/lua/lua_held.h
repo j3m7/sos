@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The file or directory a script is reading, held open on core 0 between its requests (#517).
+// sos.read, sos.copy and require read a file in LUA_REQ_DATA chunks, sos.list a directory in
+// pages, one request each. Opening the file (a directory lookup, O(entries) in FatFs) and seeking
+// to the offset for every chunk, or reading a directory past every entry already sent for every
+// page, made big files slow and listings quadratic. And between two chunks another shell could
+// replace the file, or the card could be swapped, splicing two versions into what the script got.
+//
+// Now one FIL (or DIR) stays open while consecutive requests name the same path and continue
+// where the last one stopped; a jump in the offset seeks (a file) or starts the directory again.
+// The card it was opened on is kept: a request on another card fails (FILES_CARD_CHANGED in
+// lua_host.c). The end of the file or directory closes it, as does any other request, an error,
+// and the job's end (lua_held_release()). While a file is held, FatFs's lock (FF_FS_LOCK)
+// refuses to remove or rename it: FR_LOCKED, not a spliced read. So that a script that reads a
+// little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes a handle
+// unused for LUA_HELD_IDLE_US (lua_held_idle()); the place is kept, and the next request opens
+// the file again and goes on from there.
+//
+// FatFs only (no SDK), so the host tests run it on a FatFs image (tests/test_lua_held.c).
+
+#ifndef SOS_LUA_HELD_H
+#define SOS_LUA_HELD_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "ff.h"
+
+#include "lua/lua_bridge.h"
+
+typedef enum { LUA_HELD_NONE, LUA_HELD_FILE, LUA_HELD_DIR } lua_held_kind_t;
+
+#define LUA_HELD_IDLE_US 2000000u       // an open handle unused this long is closed
+
+typedef struct {
+    lua_held_kind_t kind;   // what `path` is held as; NONE: nothing
+    bool open;              // f or d is open
+    bool ended;             // the end was reached (closed, `pos` is the end)
+    uint64_t used_us;       // when a request last used it
+    char path[LUA_PATH_MAX];
+    uint32_t card;          // the card it was opened on (files_card())
+    uint64_t pos;           // FILE: the next byte; DIR: entries handed out so far
+    FIL f;
+    DIR d;
+    FILINFO carry;          // DIR: an entry read that didn't fit in the last page
+    bool has_carry;
+    uint32_t opens;         // f_open/f_opendir calls since boot (for the tests)
+} lua_held_t;
+
+// The card changed under a held path: neither read nor list touches it then. FatFs's own answer
+// for a file or directory of an earlier mount, which a fresh open never gives.
+#define LUA_HELD_CARD_CHANGED FR_INVALID_OBJECT
+
+// Close whatever is held (no-op if nothing).
+void lua_held_release(lua_held_t *h);
+
+// Close an open handle that no request has used since `now_us` - LUA_HELD_IDLE_US, keeping the
+// place (core 0, every pass).
+void lua_held_idle(lua_held_t *h, uint64_t now_us);
+
+// Up to `cap` bytes of `path` from `offset` into buf; *got 0 at the end. `card` is the card
+// mounted now (files_card()), `now_us` the time. Not FR_OK: nothing is held afterwards.
+FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                      uint64_t now_us, void *buf, UINT cap, UINT *got);
+
+// One page of `path`'s entries, from entry `offset` on, packed as sos.list's answer (lua_bridge.h:
+// for each, its size (4 bytes, capped), 1 if a directory, the name and a NUL) into buf: *used
+// bytes, *count entries; *count 0 at the end. Not FR_OK: nothing is held afterwards.
+FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t offset, uint32_t card,
+                      uint64_t now_us, uint8_t *buf, uint32_t cap, uint32_t *used,
+                      int64_t *count);
+
+#endif
