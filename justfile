@@ -77,6 +77,7 @@ lint:
     tools/lint-shell.sh
     tools/lint-tests.sh
     tools/lint-messages.py
+    tools/lint-console-only.py
 
 # clang-tidy on SOS's C sources (checks in .clang-tidy); extra arguments: only those files
 tidy *files:
@@ -88,7 +89,7 @@ fuzz target seconds="60":
     [[ -f build-fuzz/build.ninja ]] || CC=clang cmake -S tests -B build-fuzz -G Ninja -DSOS_FUZZ=ON
     cmake --build build-fuzz --target {{ quote("fuzz_" + target) }}
     mkdir -p {{ quote("build-fuzz/corpus/" + target) }} {{ quote("build-fuzz/crashes/" + target) }}
-    {{ quote("build-fuzz/fuzz_" + target) }} -max_total_time={{ quote(seconds) }} -max_len=8400 \
+    {{ quote("build-fuzz/fuzz_" + target) }} -max_total_time={{ quote(seconds) }} \
         {{ quote("-artifact_prefix=build-fuzz/crashes/" + target + "/") }} \
         {{ quote("build-fuzz/corpus/" + target) }} {{ quote("tests/fuzz/corpus/" + target) }}
 

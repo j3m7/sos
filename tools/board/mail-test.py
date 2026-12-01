@@ -823,8 +823,11 @@ def console_steps(ch, run, a, cfg):
     out = cmd(ch, run, "dmesg", timeout=30)
     run.check("dmesg: the account's addition logged", f"mail: account {ACCOUNT} added" in out)
     run.check("dmesg holds no password", not run.leaks(out))
-    for f in ("auth.log", "daemon.log", "messages"):
-        out = cmd(ch, run, f"cat /sys/log/{f}", timeout=30)
+    # Only the files' mail lines, the last of them: a board's logs grow to hundreds of KB over a
+    # day of runs, and printing them whole over the console outran the timeout (#613's run). The
+    # lines this run wrote are mail lines and recent, which is where a password would show.
+    for f in ("auth.log", "daemon.log", "user.log"):     # the board has no "messages"
+        out = cmd(ch, run, f"cat /sys/log/{f} | grep mail | tail 100", timeout=60)
         run.check(f"/sys/log/{f} holds no password", not run.leaks(out))
 
 

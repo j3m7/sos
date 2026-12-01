@@ -71,5 +71,9 @@ int main(int argc, char **argv) {
         closedir(d);
     }
     printf("%d inputs run\n", files);
+    if (files == 0) {           // an empty corpus checks nothing: not a pass (#547)
+        fprintf(stderr, "no inputs: a corpus with no seeds (dotfiles don't count)\n");
+        return 1;
+    }
     return failed ? 1 : 0;
 }

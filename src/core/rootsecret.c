@@ -189,6 +189,17 @@ bool rootsecret_read(const rootsecret_store_t *store, uint8_t out[ROOTSECRET_LEN
     return true;
 }
 
+// The whole sector must read erased afterwards (#545). Checking the state isn't enough: page A
+// blank with page B still holding a record reads as NONE too (the half-written state that
+// rootsecret_ensure() finishes at the next boot, bringing the old secret back).
 bool rootsecret_forget(const rootsecret_store_t *store) {
-    return store->erase(store->ctx) && rootsecret_state(store) == ROOTSECRET_NONE;
+    if (!store->erase(store->ctx))
+        return false;
+    const uint8_t *s = store->read(store->ctx);
+    if (!s)
+        return false;
+    for (size_t i = 0; i < ROOTSECRET_SECTOR; i++)
+        if (s[i] != 0xff)
+            return false;
+    return true;
 }

@@ -248,6 +248,7 @@ TEST(backend_without_a_lock) {
 static uint8_t flash[ROOTSECRET_SECTOR];
 static int programs, erases;
 static bool erase_fails, random_fails;
+static bool erase_keeps_b;              // the erase "succeeds" but page B keeps its record
 static int program_fails_at;            // this program call (1-based) does nothing; 0 = none
 static int program_tears_at;            // this program call writes only the first 20 bytes
 static uint8_t next_random;
@@ -273,7 +274,11 @@ static bool s_erase(void *ctx) {
     erases++;
     if (erase_fails)
         return false;
+    uint8_t b[ROOTSECRET_PAGE];
+    memcpy(b, PAGE(1), sizeof(b));
     memset(flash, 0xff, sizeof(flash));
+    if (erase_keeps_b)
+        memcpy(PAGE(1), b, sizeof(b));
     return true;
 }
 static bool s_random(void *ctx, uint8_t *out, size_t len) {
@@ -290,7 +295,7 @@ static const rootsecret_store_t fake_store = { s_read, s_program, s_erase, s_ran
 static void blank(void) {
     memset(flash, 0xff, sizeof(flash));
     programs = erases = 0;
-    erase_fails = random_fails = false;
+    erase_fails = random_fails = erase_keeps_b = false;
     program_fails_at = program_tears_at = 0;
     next_random = 0x40;
 }
@@ -643,6 +648,19 @@ TEST(failed_forget_says_so) {
     CHECK_EQ(rootsecret_state(&fake_store), ROOTSECRET_OK);
 }
 
+// An erase that clears page A and leaves page B (#545): the state reads NONE, but the next boot
+// would copy B back. forget must say it failed.
+TEST(forget_that_leaves_page_b_says_so) {
+    made();
+    erase_keeps_b = true;
+    CHECK(!rootsecret_forget(&fake_store));
+    CHECK_EQ(rootsecret_state(&fake_store), ROOTSECRET_NONE);  // what fooled the old check
+    CHECK_EQ(rootsecret_ensure(&fake_store, NULL), ROOTSECRET_OK);
+    check_secret_is(0x40);                                      // the old secret, back
+    erase_keeps_b = false;
+    CHECK(rootsecret_forget(&fake_store));
+}
+
 TEST_MAIN(
     RUN(hkdf_rfc5869_case_1);
     RUN(hkdf_rfc5869_case_2);
@@ -685,4 +703,5 @@ TEST_MAIN(
     RUN(forget_then_a_new_secret);
     RUN(forget_clears_an_invalid_sector);
     RUN(failed_forget_says_so);
+    RUN(forget_that_leaves_page_b_says_so);
 )
