@@ -24,7 +24,21 @@ if (SOS_SIGN_KEY_ON_COMMAND_LINE)
 endif()
 
 # The Pico SDK is located by pico_sdk_import.cmake: PICO_SDK_PATH (local.cmake, -D or the
-# environment, in that order), or PICO_SDK_FETCH_FROM_GIT=ON to download it.
+# environment, in that order), or PICO_SDK_FETCH_FROM_GIT=ON to download it. SOS is built and
+# tested with SOS_PICO_SDK_TESTED (CI pins its commit: .github/actions/setup/action.yml): a
+# download with no tag given fetches that release, not the SDK's own default (master), and
+# another version builds with a warning (#501).
+set(SOS_PICO_SDK_TESTED "2.3.1")
+# The tag is a STRING: pico_sdk_import.cmake caches it as a FILEPATH, and CMake makes a FILEPATH
+# given untyped on the command line (-DPICO_SDK_FETCH_FROM_GIT_TAG=2.3.1) into an absolute path
+# (<build dir>/2.3.1), which no git tag matches. Declared first, the import's FILEPATH is a no-op.
+set(PICO_SDK_FETCH_FROM_GIT_TAG "${PICO_SDK_FETCH_FROM_GIT_TAG}" CACHE STRING
+    "Pico SDK tag to download with PICO_SDK_FETCH_FROM_GIT (default: SOS_PICO_SDK_TESTED)")
+if ((PICO_SDK_FETCH_FROM_GIT OR "$ENV{PICO_SDK_FETCH_FROM_GIT}") AND NOT PICO_SDK_FETCH_FROM_GIT_TAG
+        AND NOT DEFINED ENV{PICO_SDK_FETCH_FROM_GIT_TAG})
+    set(PICO_SDK_FETCH_FROM_GIT_TAG "${SOS_PICO_SDK_TESTED}")
+    message(STATUS "SOS: downloading Pico SDK ${SOS_PICO_SDK_TESTED} (PICO_SDK_FETCH_FROM_GIT_TAG)")
+endif()
 include(pico_sdk_import.cmake)
 
 include(cmake/ccache.cmake)           # before project(): every target compiles through ccache
@@ -33,9 +47,8 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if (PICO_SDK_VERSION_STRING VERSION_LESS "2.1.0")
-    message(FATAL_ERROR "Pico SDK 2.1.0 or later required (found ${PICO_SDK_VERSION_STRING})")
-endif()
+include(cmake/pico-sdk-version.cmake)
+sos_check_pico_sdk_version("${PICO_SDK_VERSION_STRING}" "${SOS_PICO_SDK_TESTED}")
 
 pico_sdk_init()
 

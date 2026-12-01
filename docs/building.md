@@ -34,8 +34,12 @@ is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals 
    ```
 
 3. **Pico SDK:** point `PICO_SDK_PATH` at a Pico SDK 2.3.1 checkout (with its submodules), or
-   let the build download it by configuring with
-   `-DPICO_SDK_FETCH_FROM_GIT=ON -DPICO_SDK_FETCH_FROM_GIT_TAG=2.3.1`.
+   let the build download it by configuring with `-DPICO_SDK_FETCH_FROM_GIT=ON` (2.3.1 unless
+   `PICO_SDK_FETCH_FROM_GIT_TAG` names another). Another version builds with a warning; older
+   than 2.1.0 doesn't build. CI checks out the SDK and picotool 2.3.1 by tag and checks the
+   commit each gives against the pins in
+   [`.github/actions/setup/action.yml`](../.github/actions/setup/action.yml) (SDK `079c6f39`,
+   picotool `20419364`): the source of truth for the exact versions.
 
    ```sh
    git clone -b 2.3.1 --recurse-submodules https://github.com/raspberrypi/pico-sdk.git
