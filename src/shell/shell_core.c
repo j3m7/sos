@@ -972,7 +972,7 @@ static void run_line(shell_t *sh, char *cmd) {
         return;
     history_add(sh, cmd);
     pipeline_t *p = &sh->pipe;
-    snprintf(p->name, sizeof(p->name), "%s", cmd);
+    snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
     // as typed, before it is split: a locked console gets its refusal (or runs a rescue
     // command, which login.c knows by its whole line), never a message about quotes.

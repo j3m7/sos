@@ -308,7 +308,7 @@ TEST(set_cursor_clamps) {
     CHECK(!strcmp(show(&le), "ab|"));
     lineedit_set_cursor(&le, 1);
     CHECK(!strcmp(show(&le), "a|b"));
-    le = at("a\xc3\xa9b");                        // "aéb": 1 is é's start, 2 its middle
+    le = at("a\xc3\xa9" "b");                      // "aéb": 1 is é's start, 2 its middle
     lineedit_set_cursor(&le, 2);
     CHECK_EQ(le.cursor, 1);
     lineedit_set_cursor(&le, 3);
