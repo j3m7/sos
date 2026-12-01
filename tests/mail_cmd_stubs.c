@@ -179,6 +179,8 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
             }
         }
         (*steps)++;
+        if (W.swap_at_step && *steps == W.swap_at_step)
+            W.gen++;                        // the card was pulled and put back
         stub_clock_add_ms(10);
         scribble_the_stack();
         return true;
@@ -208,6 +210,7 @@ static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *co
     unsigned steps = 0;
     while (steps < max_steps && step_once(&steps, cancel_at))
         ;
+    W.steps = steps;
     return !W.sh.job && !W.sh.answer;
 }
 
@@ -234,6 +237,8 @@ void stub_reset(void) {
     W.reads_per_step = 0;
     W.views = 0;
     W.viewed[0] = '\0';
+    W.gen = 1;
+    W.swap_at_step = 0;
     fake_imap_free(&W.imap);
     fake_imap_init(&W.imap);
     fake_smtp_init(&W.smtp);
@@ -260,7 +265,7 @@ bool sdcard_mounted(void) {
 }
 
 uint32_t sdcard_generation(void) {
-    return disk ? 1 : 0;
+    return disk ? W.gen : 0;
 }
 
 files_card_t files_card(void) {
