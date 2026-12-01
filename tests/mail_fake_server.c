@@ -363,8 +363,9 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
     } else if (!strcmp(cmd, "LIST")) {
         say(s, "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n");
         for (unsigned i = 0; i < s->nboxes; i++) {
-            say(s, "* LIST (\\HasNoChildren%s) \"/\" ",
-                s->boxes[i].trash && (caps & FAKE_CAP_SPECIALUSE) ? " \\Trash" : "");
+            bool su = (caps & FAKE_CAP_SPECIALUSE) != 0;
+            say(s, "* LIST (\\HasNoChildren%s%s) \"/\" ",
+                s->boxes[i].trash && su ? " \\Trash" : "", s->boxes[i].sent && su ? " \\Sent" : "");
             say_quoted_name(s, s->boxes[i].name);
             say(s, "\r\n");
         }
