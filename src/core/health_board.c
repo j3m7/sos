@@ -321,9 +321,17 @@ static health_step_t kat_step(const char *name, bool boot_subset, void **state, 
             k->st = selftest_open();
         *state = k;
         if (!k || !k->st) {
+            // Not run, so not a failure: a busy heap at the daily run mustn't close the gates
+            // for a day (#477). SKIP keeps an earlier FAIL and retries in minutes (health.c).
+            // At boot the heap is nearly empty, so no memory there is a real fault: FAIL.
             kat_free(state);
-            out->status = HEALTH_FAIL;
-            snprintf(out->text, sizeof(out->text), "no memory to run the tests");
+            out->status = booting ? HEALTH_FAIL : HEALTH_SKIP;
+            // Only the background check is retried; the boot one runs again on `health run`.
+            if (booting || boot_subset)
+                snprintf(out->text, sizeof(out->text), "no memory to run the tests");
+            else
+                snprintf(out->text, sizeof(out->text), "no memory to run the tests; next run in "
+                         "%u min", (unsigned)(HEALTH_RETRY_S / 60));
             return HEALTH_DONE;
         }
     }
