@@ -344,6 +344,15 @@ void sh_end(void) {
     fake_lwip_reset(false);
 }
 
+void sh_pass(void) {
+    pass();
+}
+
+void sh_destroy(void) {
+    ssh_server_destroy(st);
+    st = NULL;
+}
+
 int sh_reached(void) {
     return reached;
 }

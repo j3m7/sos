@@ -19,7 +19,8 @@
 # deleted (about 60 MB to 400 MB each; ccache makes the next build quick), and its log kept;
 # SOS_FEATURES_KEEP=1 keeps them all.
 #
-# Each configure starts from the debug preset and clears the cached SOS_FEATURE_* choices, so a
+# Each configure starts from the debug preset, or the one a combination names with --preset
+# (release, minsize: the optimised builds, whose warnings and -DNDEBUG differ), and clears the cached SOS_FEATURE_* choices, so a
 # combination gets what its flags and the defaults say, not what an earlier run left. Extra
 # CMake arguments for every build (dependency paths without a local.cmake, say) come from
 # $SOS_CMAKE_ARGS. Exits 1 if any combination fails or warns.
@@ -27,7 +28,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# name : CMake flags (features left unset follow their defaults: off when a need is off)
+# name : CMake flags (features left unset follow their defaults: off when a need is off;
+# "--preset <name>" in place of the debug preset)
 combos=(
     "full:"
     "offline:-DSOS_FEATURE_NET=OFF"
@@ -51,6 +53,9 @@ combos=(
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "offline-test:-DSOS_FEATURE_NET=OFF -DSOS_TEST_COMMANDS=ON"
     "minimal-test:-DSOS_FEATURE_NET=OFF -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_FSCK=OFF -DSOS_FEATURE_ARCHIVE=OFF -DSOS_TEST_COMMANDS=ON"
+    "release:--preset release"
+    "minsize:--preset minsize"
+    "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 
 wait=false
@@ -138,8 +143,12 @@ for entry in "${combos[@]}"; do
     dir=build-features/$name
     log=$dir.log
     mkdir -p build-features
+    preset=debug
+    if [[ $flags =~ ^--preset[[:space:]]+([A-Za-z0-9_-]+)[[:space:]]*(.*)$ ]]; then
+        preset=${BASH_REMATCH[1]} flags=${BASH_REMATCH[2]}
+    fi
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
-    if ! cmake --preset debug -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD ${SOS_CMAKE_ARGS:-} \
+    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
         printf '%-14s configure failed: %s\n' "$name" "$log"
         failed=1

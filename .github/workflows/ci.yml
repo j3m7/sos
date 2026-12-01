@@ -52,6 +52,15 @@ jobs:
             echo "::error::host tests were skipped (see above)"
             exit 1
           fi
+          # A compiler warning fails the job, as in tools/features.sh: counted, not -Werror
+          # (#195: a new compiler mustn't break every build), and this build is from scratch,
+          # so every source's warnings are in the log (#500).
+          warnings=$(grep -c 'warning:' test.log || true)
+          if ((warnings)); then
+            grep -n 'warning:' test.log
+            echo "::error::$warnings compiler warning(s) in the host tests (see above)"
+            exit 1
+          fi
       - name: just lint
         run: just lint
 

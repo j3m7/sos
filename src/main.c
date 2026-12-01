@@ -279,7 +279,12 @@ int main(void) {
     logfile_start();                    // and written to /sys/log on the SD card, when there's one
 
 #if SOS_HAVE_SSH
-    bool sshd_failed = false;
+    // A failed start is tried again, waiting 5 s, then twice as long each time up to a minute:
+    // right after sshd_stop() (`config reset`) the old connections sit in TIME_WAIT for
+    // 2 x TCP_MSL (2 min) and the port can't be bound until they're gone; memory may be short
+    // for a moment (#485, audit F108). Never for good: nothing else would start it again.
+    uint32_t sshd_retry_ms = 0;
+    absolute_time_t sshd_retry_at = nil_time;
 #endif
     bool usb_was = stdio_usb_connected();
     bool locked_was = login_locked();
@@ -292,13 +297,20 @@ int main(void) {
 #endif
 #if SOS_HAVE_SSH
         // Serve SSH once there's a network and someone to let in (keys may be added later).
-        if (!sshd_running() && !sshd_failed && wifi_up() && settings()->key_count) {
+        if (!sshd_running() && wifi_up() && settings()->key_count &&
+            time_reached(sshd_retry_at)) {
             // A board set up since boot gets its host key now: it is tied to the owner, who
             // didn't exist before.
             // Asked every time, not remembered here: `config reset` takes the host key away
             // with the owner it belonged to (hostkey_owner_gone).
-            if (hostkey_get(&hostkey, &hostkey_len))
-                sshd_failed = !sshd_start(hostkey, hostkey_len);
+            if (hostkey_get(&hostkey, &hostkey_len) && !sshd_start(hostkey, hostkey_len)) {
+                sshd_retry_ms = sshd_retry_ms ? sshd_retry_ms * 2 : 5000;
+                if (sshd_retry_ms > 60000)
+                    sshd_retry_ms = 60000;
+                sshd_retry_at = make_timeout_time_ms(sshd_retry_ms);
+            } else if (sshd_running()) {
+                sshd_retry_ms = 0;
+            }
         }
 #endif
 #if SOS_HAVE_NET

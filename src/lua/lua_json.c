@@ -387,10 +387,10 @@ static void put_string(enc_t *e, const char *s, size_t n) {
     put(e, "\"", 1);
 }
 
-// An object's key, for sorting. A string key points at the key in the table being encoded,
-// which keeps it alive: encoding runs no Lua code, so the table can't change meanwhile. An integer
-// key points at its decimal text, kept alive by object()'s anchor table, and is looked up again
-// by reading that text back. 12 bytes on the board.
+// An object's key, for sorting. A string key points at the key in the table being encoded; an
+// integer key at its decimal text, looked up again by reading that text back. object()'s anchor
+// table keeps both alive: encoding runs no Lua code, but the collector does run, and a
+// weak-value table drops entries (and their keys) when it does (#504). 12 bytes on the board.
 typedef struct {
     const char *s;
     size_t n;
@@ -438,24 +438,20 @@ static bool try_array(enc_t *e, int idx, int depth) {
 
 static void object(enc_t *e, int idx, int depth) {
     lua_State *L = e->L;
-    size_t count = 0, ints = 0;
+    size_t count = 0;
     lua_pushnil(L);
     while (lua_next(L, idx)) {
         lua_pop(L, 1);
         count++;
-        if (lua_isinteger(L, -1))
-            ints++;
     }
-    // The keys' order in a userdata, and the integer keys' text in a table that keeps it alive
-    // (only when there are integer keys).
+    // The keys' order in a userdata, and every key's text in a table that keeps it alive: the
+    // integer keys' text is made here, and a string key's only other reference may be the
+    // table, whose entry a weak-value table loses when the collector runs inside this loop
+    // (put() and lua_pushlstring() allocate), freeing the string we point at (#504).
     json_key_t *k = lua_newuserdatauv(L, (count ? count : 1) * sizeof(json_key_t), 0);
-    int helpers = 1, anchors = 0;
-    if (ints) {
-        lua_createtable(L, (int)(ints < 1000000 ? ints : 0), 0);
-        anchors = lua_gettop(L);
-        helpers = 2;
-    }
-    size_t n = 0, a = 0;
+    lua_createtable(L, (int)(count < 1000000 ? count : 0), 0);
+    int anchors = lua_gettop(L);
+    size_t n = 0;
     lua_pushnil(L);
     while (lua_next(L, idx)) {                  // the same `count` keys as above
         lua_pop(L, 1);
@@ -463,14 +459,15 @@ static void object(enc_t *e, int idx, int depth) {
         kk->is_int = false;
         if (lua_type(L, -1) == LUA_TSTRING) {
             kk->s = lua_tolstring(L, -1, &kk->n);   // a string already: not converted in place
+            lua_pushvalue(L, -1);
         } else if (lua_isinteger(L, -1)) {
             kk->is_int = true;
             lua_pushfstring(L, "%I", (LUAI_UACINT)lua_tointeger(L, -1));
             kk->s = lua_tolstring(L, -1, &kk->n);
-            lua_rawseti(L, anchors, (lua_Integer)++a);
         } else {
             luaL_error(L, "can't encode a %s key in JSON", luaL_typename(L, -1));
         }
+        lua_rawseti(L, anchors, (lua_Integer)n);
     }
     qsort(k, n, sizeof(json_key_t), key_cmp);
     for (size_t i = 1; i < n; i++)              // the string "1" and the integer 1, say
@@ -491,7 +488,7 @@ static void object(enc_t *e, int idx, int depth) {
         lua_pop(L, 1);
     }
     put(e, "}", 1);
-    lua_pop(L, helpers);                        // the order, and the anchors if any
+    lua_pop(L, 2);                              // the order and the anchors
 }
 
 static void encode(enc_t *e, int idx, int depth) {

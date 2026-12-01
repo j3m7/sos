@@ -33,5 +33,10 @@ void sh_event(const uint8_t **d, size_t *n);    // one event of a script, consum
 void sh_end(void);                              // the checks, then the server taken down
 int sh_reached(void);                           // SH_NONE..SH_SFTP, since sh_begin()
 fake_conn_t *sh_conn(unsigned i);               // the script's connection i (0..3), or NULL
+// For lifecycle tests (tests/test_sshd_lifecycle.c): one service pass (interrupt point, server,
+// application); and the server taken down as it is, connections open, with no checks, as
+// sshd_stop() does (#485). sh_end() must not follow sh_destroy().
+void sh_pass(void);
+void sh_destroy(void);
 
 #endif

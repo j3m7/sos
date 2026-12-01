@@ -1202,7 +1202,11 @@ if (TARGET wolfssh_host)
     target_compile_definitions(sshd_tcp_record PRIVATE SSHD_TCP_RECORD)
     add_test(NAME sshd_tcp_seeds COMMAND sshd_tcp_record --check
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sshd_tcp)
-    foreach (t ssh_replay_check sshd_tcp_record)
+    # The server taken down with a refused connection pending, then FIN, reset or poll (#485).
+    add_executable(test_sshd_lifecycle test_sshd_lifecycle.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_lifecycle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_lifecycle COMMAND test_sshd_lifecycle)
+    foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})

@@ -33,6 +33,15 @@ void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the s
 // as a C stack overflow.
 #define LUAI_MAXCCALLS                  20
 
+// The pattern matcher's own recursion (lstrlib.c's match/max_expand, one level per pattern item
+// it backtracks over) doesn't count toward LUAI_MAXCCALLS; lstrlib.c limits it with MAXCCALLS,
+// 200 by default. Measured with -fstack-usage (#505): 48 bytes a level at -Og (match 24 +
+// max_expand 24), 40 at -O2, 32 at -Os, so 200 levels take ~9.6 KB, more than the ~9.2 KB left
+// at the deepest path LUAI_MAXCCALLS allows (32 KB - 1.8 KB - 18 x 1168 B): a pattern like
+// ("a*"):rep(199) .. "b" inside nested gsub callbacks reset the board. 40 levels (~1.9 KB)
+// keep every real pattern working; beyond them the matcher raises "pattern too complex".
+#define MAXCCALLS                       40
+
 // require: modules come from the SD card (see src/lua/lua_core1.c, which replaces the file
 // searchers). "./" is the shell's working directory, as for other script paths. No C modules.
 #define LUA_PATH_DEFAULT                CARD_LUA_LIB "/?.lua;" CARD_LUA_LIB "/?/init.lua;./?.lua;./?/init.lua"

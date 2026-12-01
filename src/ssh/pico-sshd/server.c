@@ -145,9 +145,6 @@
 
 #define SSH_PROTO_ID_STR "SSH-2.0-picoSSH wolfSSHv" LIBWOLFSSH_VERSION_STRING "\r\n"
 
-/* Refused ("server busy") connections: at most this many are kept open at once to deliver the
-   disconnect message (beyond that they are reset), each for at most about 2 s. */
-#define SSH_BUSY_MAX_PENDING 2
 #define SSH_BUSY_POLL_TIME SSH_POLL_TICKS(2000)
 /* Refusals are reported in the log at most this often, counted, whatever their rate. */
 #define SSH_BUSY_LOG_INTERVAL_US (10 * 1000000ull)
@@ -554,7 +551,17 @@ static size_t build_disconnect_packet(uint8_t *buf, size_t size, uint32_t reason
 	return (size_t)(p - buf);
 }
 
-static err_t busy_release(ssh_server_t *st, struct tcp_pcb *pcb)
+/* Free a refused connection's slot (its pcb closed, or freed by lwIP). */
+static void busy_slot_free(busy_pcb_t *b)
+{
+	if (!b || !b->pcb)
+		return;
+	b->pcb = NULL;
+	if (b->st->busy_pending)
+		b->st->busy_pending--;
+}
+
+static err_t busy_release(busy_pcb_t *b, struct tcp_pcb *pcb)
 {
 	err_t res = ERR_OK;
 
@@ -566,8 +573,7 @@ static err_t busy_release(ssh_server_t *st, struct tcp_pcb *pcb)
 		tcp_abort(pcb);
 		res = ERR_ABRT;
 	}
-	if (st && st->busy_pending)
-		st->busy_pending--;
+	busy_slot_free(b);
 	return res;
 }
 
@@ -575,7 +581,7 @@ static err_t busy_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err
 {
 	(void)err;
 	if (!p)		/* client hung up after reading the message */
-		return busy_release((ssh_server_t*)arg, pcb);
+		return busy_release((busy_pcb_t*)arg, pcb);
 	/* Discard the client's version string / KEXINIT; closing while data is still arriving
 	   would make lwIP send a reset, which can destroy the unread message at the client. */
 	tcp_recved(pcb, p->tot_len);
@@ -585,16 +591,13 @@ static err_t busy_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err
 
 static err_t busy_poll(void *arg, struct tcp_pcb *pcb)
 {
-	return busy_release((ssh_server_t*)arg, pcb);	/* client didn't hang up in time */
+	return busy_release((busy_pcb_t*)arg, pcb);	/* client didn't hang up in time */
 }
 
 static void busy_err(void *arg, err_t err)
 {
-	ssh_server_t *st = (ssh_server_t*)arg;
-
 	(void)err;
-	if (st && st->busy_pending)		/* pcb already freed by lwIP */
-		st->busy_pending--;
+	busy_slot_free((busy_pcb_t*)arg);	/* pcb already freed by lwIP */
 }
 
 /* The reply to a client when all sessions are in use: our version string and an SSH disconnect
@@ -626,13 +629,20 @@ static void build_busy_msg(ssh_server_t *st)
    reports it). Returns ERR_OK if handled; anything else makes lwIP reset the connection. */
 static err_t ssh_server_reject_busy(ssh_server_t *st, struct tcp_pcb *pcb)
 {
-	if (st->busy_pending >= SSH_BUSY_MAX_PENDING || !st->busy_msg_len)
+	busy_pcb_t *b = NULL;
+
+	for (unsigned i = 0; i < SSH_BUSY_MAX_PENDING && !b; i++)
+		if (!st->busy[i].pcb)
+			b = &st->busy[i];
+	if (!b || !st->busy_msg_len)
 		return ERR_MEM;
 
 	if (tcp_write(pcb, st->busy_msg, st->busy_msg_len, TCP_WRITE_FLAG_COPY) != ERR_OK)
 		return ERR_MEM;
 
-	tcp_arg(pcb, st);
+	b->st = st;
+	b->pcb = pcb;
+	tcp_arg(pcb, b);
 	tcp_recv(pcb, busy_recv);
 	tcp_err(pcb, busy_err);
 	tcp_poll(pcb, busy_poll, SSH_BUSY_POLL_TIME);
@@ -1542,6 +1552,23 @@ static err_t ssh_server_close(ssh_server_t *st) {
 	for (unsigned i = 0; i < st->max_sessions; i++)
 		if (st->sessions[i].cstate != CS_NONE || st->sessions[i].ssh)
 			ssh_close_session(&st->sessions[i]);
+
+	/* Refused connections still delivering their message: their callbacks point into st,
+	   which ssh_server_destroy() frees next (#485). Callbacks off first: tcp_abort() calls
+	   the err callback. */
+	for (unsigned i = 0; i < SSH_BUSY_MAX_PENDING; i++) {
+		struct tcp_pcb *pcb = st->busy[i].pcb;
+
+		if (!pcb)
+			continue;
+		tcp_arg(pcb, NULL);
+		tcp_recv(pcb, NULL);
+		tcp_err(pcb, NULL);
+		tcp_poll(pcb, NULL, 0);
+		tcp_abort(pcb);
+		st->busy[i].pcb = NULL;
+	}
+	st->busy_pending = 0;
 
 	if (st->listen) {
 		tcp_arg(st->listen, NULL);
