@@ -21,6 +21,7 @@
 
 #include "pico-sshd/ringbuffer.h"
 
+#include "core/board.h"
 #include "core/cryptoheap.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
@@ -761,6 +762,10 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         fail(c, "%s", TLS_IP_HOST);
         return c;
     }
+    if (!board_radio_ok()) {            // no lwIP: the Wi-Fi chip didn't start (#546)
+        fail(c, "no network: the Wi-Fi chip didn't start");
+        return c;
+    }
     const char *no_clock = tls_admit_clock(use, plain, timesync_clock_set());
     if (no_clock) {
         fail(c, "%s", no_clock);
@@ -974,7 +979,10 @@ void tls_close(tls_conn_t *c) {
     if (c->ctx)
         wolfSSL_CTX_free(c->ctx);
 
-    cyw43_arch_lwip_begin();
+    // Without the Wi-Fi chip's driver (#546) its lock doesn't exist and no pcb was made.
+    bool radio = board_radio_ok();
+    if (radio)
+        cyw43_arch_lwip_begin();
     for (unsigned i = 0; i < TLS_MAX_CONNS; i++)
         if (conns[i] == c)
             conns[i] = NULL;
@@ -986,7 +994,8 @@ void tls_close(tls_conn_t *c) {
             tcp_abort(c->pcb);
         c->pcb = NULL;
     }
-    cyw43_arch_lwip_end();
+    if (radio)
+        cyw43_arch_lwip_end();
 
     if (c->rx.buf)
         ssh_ringbuffer_destroy(&c->rx);

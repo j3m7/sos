@@ -17,6 +17,7 @@
 #include "pico/stdlib.h"
 #include "lwip/stats.h"
 
+#include "core/board.h"
 #include "core/countcheck.h"
 #include "net/wifi.h"
 #include "net/wifistat.h"
@@ -114,7 +115,10 @@ static void pools_gather(pools_read_t *r, countcheck_window_t *win) {
 
 health_step_t pools_check_step(void **state, bool cancel, health_result_t *out) {
     (void)state;
-    if (!cancel) {
+    if (!cancel && !board_radio_ok()) {     // lwIP never started (#546)
+        snprintf(out->text, sizeof(out->text), "no network: the Wi-Fi chip didn't start");
+        out->status = HEALTH_SKIP;
+    } else if (!cancel) {
         static pools_read_t r;          // off the stack: eight lwIP stats structures
         pools_gather(&r, &pools_window);
         countcheck_judge_pools(&r.in, out);
@@ -186,6 +190,8 @@ void wifi_check_dump(health_print_fn print, void *arg) {
 }
 
 void pools_check_dump(health_print_fn print, void *arg) {
+    if (!board_radio_ok())
+        return;
     static pools_read_t p;
     countcheck_window_t pw = pools_window;
     pools_gather(&p, &pw);
