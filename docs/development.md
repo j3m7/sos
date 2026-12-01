@@ -715,13 +715,16 @@ compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a 
 fails here fails locally too. Its jobs, side by side:
 
 - **host tests and lint:** `just test` and `just lint`. A host suite skipped for a missing
-  dependency (a CMake warning locally) fails the job.
+  dependency (a CMake warning locally) fails the job, and so does any compiler warning
+  (`warning:` in the log, counted as `tools/features.sh` counts them; no `-Werror`, #195).
 - **clang-tidy:** on a pull request, `tools/tidy-changed.sh` checks the C sources the PR changes,
   and all of them if it changes a header, `.clang-tidy`, `tools/tidy.sh` or a CMake file. On
   `main` and in the nightly run, the full `just tidy`. `tools/tidy-changed.sh origin/main` does
   the PR check locally.
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
-  combination and the cache check. They are signed with the public development key
+  combination and the cache check: the debug preset in its feature combinations, plus the
+  `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ)
+  and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
   uploads its build logs.
 
