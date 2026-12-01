@@ -185,7 +185,7 @@ const char *settings_console_set_password(const char *password) {
     live.console_iterations = SOS_CONSOLE_PW_ITERATIONS;
     memcpy(live.console_salt, salt, sizeof(salt));
     memcpy(live.console_verifier, verifier, sizeof(verifier));
-    memset(verifier, 0, sizeof(verifier));
+    keyprov_wipe(verifier, sizeof(verifier));   // not a memset the compiler may drop (F200)
     return NULL;
 }
 
@@ -206,7 +206,7 @@ int settings_console_check_step(void) {
     pw_checking = false;
     bool right = pwv_finish(&pw_job, pw_key, verifier) &&
                  pwv_equal(verifier, live.console_verifier);
-    memset(verifier, 0, sizeof(verifier));
+    keyprov_wipe(verifier, sizeof(verifier));
     return right ? 1 : -1;
 }
 
