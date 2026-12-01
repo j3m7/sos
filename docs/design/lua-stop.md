@@ -1,7 +1,8 @@
 # Stopping a script stuck in one C call: design note (#483)
 
-Status (2026-12-01): proposal for review, not built. Part of #415 (the Lua security model);
-audit F005.
+Status (2026-12-01): final, decided by the Reviewer (the user left this one to them): build A
+(§3A) with a copied, patched `lstrlib.c` (§5); B is parked. Not built yet. Part of #415 (the Lua
+security model); audit F005.
 
 ## 1. The problem
 
@@ -53,28 +54,36 @@ when `lua_job.cancel` is set, `interrupt(L)`. That function raises "interrupted"
 hook to fire on every instruction. The error unwinds out of the matcher by `longjmp`, which is
 safe: `MatchState` lives on the C stack and holds nothing else.
 
-- **The vendored file stays untouched.** `lib/lua` is a submodule, so the build doesn't
-  compile `${LUA_ROOT}/lstrlib.c` directly. It copies it into the build directory and applies
-  `src/lua/patches/lstrlib-tick.patch` (about 10 lines). If the patch doesn't apply (a Lua
-  update), the configure step fails with the file's name, so a Lua update can't silently drop
-  the check.
+- **The vendored file stays untouched.** `lib/lua` is a submodule, so the firmware and the
+  host tests compile `src/lua/lstrlib_sos.c` in its place. That is a copy of `${LUA_ROOT}/lstrlib.c`
+  with the tick added. CMake records the SHA-256 of the upstream file the copy was made from.
+  At configure time it checks `${LUA_ROOT}/lstrlib.c` against that hash and fails on a mismatch
+  (a Lua update), naming the file and giving the diff command to make the copy again. So a Lua
+  update can't silently drop the check. `src/lua/patches/lstrlib-tick.patch` (about 10 lines)
+  documents what differs. It is never applied by the build, so builds need no `patch` tool.
 - **The counter** is a static in the patched file. Only core 1 runs Lua, so no atomics are needed.
 - **Cost:** one decrement and compare per match step. Not measurable next to a step.
 - **What it changes for people:**
   - Ctrl-C and `lua stop` end a stuck pattern within milliseconds.
   - The `core1` health check sees beats during a long match, so it stays PASS instead of the
-    30 s "in one C call" WARN.
+    30 s "in one C call" WARN. The tick's beat is for that check only. It feeds nothing that
+    core 0's watchdog reads: core 1's progress is no proof that core 0 is alive.
   - A long match that nobody stops runs on, as any long loop does.
 - **Tests:**
-  - A host test builds the patched `lstrlib.c` with a test tick that "cancels" after N calls, and
-    checks the 30-item pattern ends with "interrupted" and a normal pattern is unaffected.
+  - A host test builds `lstrlib_sos.c` with a test tick that "cancels" after N calls, and checks
+    that the 30-item pattern ends with "interrupted". It also runs a normal pattern taking more
+    than 1024 steps with no cancel: the tick fires and changes nothing.
   - dev-1: the stuck pattern, `lua stop`, `health` PASS, then a second script runs and `mem`'s
     Lua line is back at idle.
 
 This covers every unbounded call core 1 can reach today (§2). It does nothing for a future C
 call that loops.
 
-### B. Resetting core 1 (complete: L)
+### B. Resetting core 1 (complete: L) — parked
+
+Parked (the Reviewer, 2026-12-01): build B when a new unbounded C path appears, or when a second
+board makes testing the reset safe. If it is built, `PICO_USE_MALLOC_MUTEX=0` is a global
+allocator change. It gets its own PR, with heap tests, before the reset logic.
 
 When a stop isn't honoured within `BGCHECK_CORE1_STOP_US` (10 s), core 0 resets core 1,
 reclaims what the script held, and relaunches it. Nothing then depends on the stuck code
@@ -144,25 +153,32 @@ mistake there turns "Lua is gone until a reboot" into heap corruption on core 0.
 - a dev-1 run with a reset during an allocation-heavy script (loop on `string.rep` while stopping);
 - a run of `health heap-walk` after each reset.
 
-### Recommendation
+### Recommendation (decided)
 
-Build **A** now. It fixes every case that exists, it is small, and it is easy to review. Keep **B**
-designed here and build it when there is a second unbounded C call, or if #415's model asks for a
-hard guarantee. B is about ten times A's size and risk.
+Build **A** now. It fixes every case that exists, it is small, and it is easy to review. **B** is
+designed here and parked (above). It is about ten times A's size and risk.
 
 ## 4. Changes for A
 
 | Where | What |
 |---|---|
-| `src/lua/patches/lstrlib-tick.patch` | in `match()`: `if (l_unlikely(--match_ticks == 0)) { match_ticks = 1024; sos_lua_match_tick(ms->L); }` and the static counter |
-| `CMakeLists.txt`, `tests/CMakeLists.txt` | copy `${LUA_ROOT}/lstrlib.c` into the build dir, apply the patch (fail loudly), compile the copy for the firmware and the host test |
+| `src/lua/lstrlib_sos.c` | `${LUA_ROOT}/lstrlib.c` with, in `match()`: `if (l_unlikely(--match_ticks == 0)) { match_ticks = 1024; sos_lua_match_tick(ms->L); }` and the static counter |
+| `src/lua/patches/lstrlib-tick.patch` | the same difference as a patch, for review and for making the copy again; not applied by the build |
+| `CMakeLists.txt`, `tests/CMakeLists.txt` | `lstrlib_sos.c` instead of `${LUA_ROOT}/lstrlib.c` in the Lua sources; at configure time, the upstream file's SHA-256 against the recorded one: on a mismatch, fail naming the file and the `diff` to re-derive the copy |
 | `src/lua/lua_port.h` | `void sos_lua_match_tick(struct lua_State *L);` |
 | `src/lua/lua_core1.c` | `sos_lua_match_tick()`: `lua_beat.beats++`; on `lua_job.cancel`, `interrupt(L)` |
 | `tests/test_lua_match.c` | the host test of §3A |
 | `docs/lua.md` (Limits: Stopping) | a long pattern match is interrupted like a loop; what can still not be interrupted (none known; B is designed) |
 | `docs/design/health.md` (§9.5 core1) | beats now come from the matcher too; the FAIL row's "needs a reboot" names B as the designed recovery |
 
-## 5. Questions for the Reviewer
+## 5. Decisions (the Reviewer, 2026-12-01)
 
-1. A now and B designed but not built? Or both now?
-2. The patch-at-build approach for `lstrlib.c`, rather than a copied file in `src/lua/`?
+1. A now; B parked: build it when a new unbounded C path appears, or when a second board makes the
+   reset testing safe. `PICO_USE_MALLOC_MUTEX=0` would come first, in its own PR with heap
+   tests.
+2. A copied, patched `src/lua/lstrlib_sos.c` with a configure-time SHA-256 check of the upstream
+   file, not a patch applied at build time. It fails as loudly on a Lua update, needs no `patch`
+   tool in CI containers or host builds, and the patch file stays as documentation.
+3. Implementation notes: the tick's heartbeat counts for `health`'s `core1` check only, never as
+   progress for core 0's watchdog. The host test also covers a normal pattern of more than 1024
+   steps with no cancel, where the tick is inert.
