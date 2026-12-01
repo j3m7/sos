@@ -703,6 +703,8 @@ named files only.
 wrong in one place, prefer a change the analyzer can follow (an explicit terminator, a zeroed
 buffer); failing that, put `// NOLINT(<check>): <why>` on the line.
 
+Reads of uninitialized memory are the MemorySanitizer lane's: nightly in CI (see [CI](#ci)).
+
 The host tests also build with clang (`tools/build-dir.sh build-tests-clang`, then
 `CC=clang cmake -S tests -B build-tests-clang`), which
 warns about a few things GCC doesn't.
@@ -727,6 +729,22 @@ fails here fails locally too. Its jobs, side by side:
   and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
   uploads its build logs.
+
+A second workflow, `.github/workflows/msan.yml`, runs the host tests nightly (and on demand) under
+MemorySanitizer: reads of uninitialized memory, which the ASan/UBSan build above doesn't see.
+It is not a required check. Locally:
+
+```sh
+tools/build-dir.sh build-msan
+CC=clang cmake -S tests -B build-msan -G Ninja -DSOS_TEST_SANITIZE=OFF -DSOS_TEST_MSAN=ON
+cmake --build build-msan && ctest --test-dir build-msan -j8 -E '^(sdcrypt|seal|tls_yield)$'
+```
+
+It leaves out `sdcrypt`, `seal` and `tls_yield`, the tests that link the system's OpenSSL: MSan
+needs every library instrumented, and to it whatever an uninstrumented libcrypto writes looks
+uninitialized. Everything else is built from source and instrumented. Known reports in
+third-party code (two in FatFs, benign) are in `tests/msan.supp`, each with its reason; a new
+report is a bug to fix, not a line to add there.
 
 `.github/actions/setup` installs the tools: Arch packages, the Pico SDK 2.3.1 and picotool 2.3.1
 (built once, then cached), and one ccache per job. The submodules under `lib/` are checked out

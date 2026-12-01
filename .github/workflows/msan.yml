@@ -1,0 +1,56 @@
+# Nightly MemorySanitizer run of the host tests (#553): reads of uninitialized memory, which the
+# ASan/UBSan build CI runs on every PR doesn't see. Clang, -fsanitize=memory with origins
+# (tests/CMakeLists.txt, SOS_TEST_MSAN). Not a required check. docs/development.md, "CI".
+#
+# Left out: the tests that link the system's OpenSSL (sdcrypt, seal, tls_yield). MSan needs
+# every library instrumented, and Arch's libcrypto isn't: whatever it writes looks
+# uninitialized. Everything else (wolfSSL, FatFs, Lua, zlib) is built from source, instrumented.
+# Known reports in third-party code are listed, each with its reason, in tests/msan.supp.
+name: MSan
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+  # A change to the lane tries it.
+  pull_request:
+    paths:
+      - .github/workflows/msan.yml
+      - tests/msan.supp
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msan:
+    name: host tests (MSan)
+    runs-on: ubuntu-latest
+    # MSan maps its shadow memory at fixed addresses and re-runs each test with ASLR off
+    # (personality(ADDR_NO_RANDOMIZE)), which the container's default seccomp profile refuses:
+    # "unable to disable ASLR". The job runs nothing but the repository's own tests.
+    container:
+      image: archlinux:latest
+      options: --security-opt seccomp=unconfined
+    timeout-minutes: 45
+    steps:
+      - name: git (for the checkout's submodules)
+        run: |
+          pacman -Sy --noconfirm git >/dev/null
+          git config --global init.defaultBranch main   # quiets git's hint in the checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          ccache-key: msan
+      - name: build (clang, MemorySanitizer)
+        run: |
+          clang --version | head -1
+          CC=clang cmake -S tests -B build-msan -G Ninja -DSOS_TEST_SANITIZE=OFF -DSOS_TEST_MSAN=ON
+          cmake --build build-msan
+      - name: ctest (without the OpenSSL-linked tests)
+        run: ctest --test-dir build-msan -j"$(nproc)" --output-on-failure -E '^(sdcrypt|seal|tls_yield)$'
