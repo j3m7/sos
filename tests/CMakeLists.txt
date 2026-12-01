@@ -970,6 +970,14 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
     target_link_libraries(test_samepath_fatfs PRIVATE fatfs_host)
     add_test(NAME samepath_fatfs COMMAND test_samepath_fatfs)
+    # src/core/logfile_fat.c under the writer (logfile.c), on real FatFs: a reader, every lock
+    # entry held and a full card pause the log files, and they resume by themselves; the 1 MB
+    # cap (#493).
+    add_executable(test_logfile_fat test_logfile_fat.c fsck_disk.c ${SOS_ROOT}/src/core/logfile.c
+        ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c)
+    target_include_directories(test_logfile_fat PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_logfile_fat PRIVATE fatfs_host)
+    add_test(NAME logfile_fat COMMAND test_logfile_fat)
 else()
     message(WARNING "SDCARD_ROOT (${SDCARD_ROOT}) has no FatFs (src/ff15/source/ff.c): test_fsck, test_fsck_exfat, test_fsck_faults and test_fsck_repair are skipped")
 endif()

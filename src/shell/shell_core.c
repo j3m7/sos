@@ -1030,7 +1030,6 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->keys = (keys_t)KEYS_INIT;
     sh->tt = (termtext_t)TERMTEXT_INIT;     // dropped: nothing of a last session's output
     sh->tab_pressed = false;
-    sh->logger_quota = (log_quota_t){0};    // a reused SSH slot starts with its own count
     sh->answer = NULL;
     sh->secret = false;
     sh->ask_eof = false;

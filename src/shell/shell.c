@@ -48,6 +48,7 @@
 #include "core/memhold.h"
 #endif
 #include "core/logfile.h"
+#include "core/logger.h"
 #include "core/otpread.h"
 #include "core/rootflash.h"
 #include "core/rootsecret.h"
@@ -740,10 +741,7 @@ static void cmd_dmesg(shell_t *sh, char *args) {
 
 // `logger [-p <level>] <message>`: a line in the log from any shell, like Unix logger. Always the
 // user facility, tagged with the shell it came from, so a line can't pass for a system message or
-// land in the auth log. Rate limited like scripts' output, for a loop piped into a session; each
-// shell has its own limit, so one session's loop doesn't silence the others.
-#define LOGGER_PER_SEC 10
-
+// land in the auth log; rate limited across all shells together (core/logger.h).
 static void cmd_logger(shell_t *sh, char *args) {
     int level = SOS_LOG_NOTICE;
     char *msg = args;
@@ -764,22 +762,11 @@ static void cmd_logger(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    if (!log_quota_take(&sh->logger_quota, LOGGER_PER_SEC)) {
+    // "console", or "ssh <name>" (the session's key comment, as `who` shows it).
+    if (!logger_line(level, sh->io->name, chat_name(sh), msg)) {
         shell_eprintf(sh, "logger: more than %d messages a second; not logged\n", LOGGER_PER_SEC);
         shell_job_failed(sh);
-        return;
     }
-    unsigned refused = log_quota_dropped(&sh->logger_quota);
-    if (refused)
-        log_msg(SOS_LOG_USER | SOS_LOG_NOTICE,
-                "logger: %u message%s refused (more than %d a second)", refused,
-                refused == 1 ? "" : "s", LOGGER_PER_SEC);
-    // "console", or "ssh <name>" (the session's key comment, as `who` shows it).
-    const char *name = chat_name(sh);
-    if (name && strcmp(name, sh->io->name))
-        log_msg(SOS_LOG_USER | level, "logger (%s %s): %s", sh->io->name, name, msg);
-    else
-        log_msg(SOS_LOG_USER | level, "logger (%s): %s", sh->io->name, msg);
 }
 
 static void utc_text(char *buf, size_t len, int64_t unix_s) {
@@ -796,6 +783,7 @@ static void show_rotation(shell_t *sh, const logfile_status_t *st) {
     shell_printf(sh, "rotate:  every %u day%s at %02u:%02u UTC (each file to <name>.1)\n",
                  st->rotate_days, st->rotate_days == 1 ? "" : "s", st->rotate_minute / 60,
                  st->rotate_minute % 60);
+    shell_printf(sh, "         and a file at %u MB, clock or not\n", LOGFILE_SIZE_MAX >> 20);
     if (st->rotated_known) {
         char last[32], next[32];
         utc_text(last, sizeof(last), st->rotated);

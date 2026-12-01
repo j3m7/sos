@@ -37,8 +37,10 @@ DESCRIPTION
     (not after 'sd unmount'); once a card is in they are written, with a line
     saying how many were dropped meanwhile. A failed write stops the files
     until the card is mounted again ('sd unmount', then 'sd', if it still
-    is); 'log' shows the state. A write that failed only because memory was
-    short is tried again every 5 s, and the files go on by themselves.
+    is); 'log' shows the state. A write that failed only for a while is
+    tried again every 5 s, and the files go on by themselves: memory short,
+    a log file open in a reader (an SFTP get, 'more'), every file handle in
+    use, or the card full (until space is freed).
 
     Rotation: every 7 days at 00:00 UTC by default, each file becomes
     <name>.1 (replacing the previous one) and a new one starts, so the card
@@ -47,7 +49,8 @@ DESCRIPTION
     when, saved in the configuration. The time of the last rotation is kept
     on the card (/sys/log/.rotated), so a reboot keeps the count and a
     rotation missed while the board was off happens at the first chance;
-    without the clock set nothing rotates.
+    without the clock set nothing rotates by date. A file that reaches 1 MB
+    also becomes <name>.1, clock or not.
 
     Like all of /sys, /sys/log can be read from anywhere (SSH, SFTP, Lua)
     but changed with file commands only on the console, so a session that
