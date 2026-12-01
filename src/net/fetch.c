@@ -305,9 +305,12 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
         return true;
     }
     if (!j->to_out) {
-        FRESULT fr = f_open(&j->f, j->part, FA_WRITE | FA_CREATE_ALWAYS);
+        // A new file only: a .part already there is someone's file, not ours to truncate or
+        // remove (#556).
+        FRESULT fr = f_open(&j->f, j->part, FA_WRITE | FA_CREATE_NEW);
         if (fr != FR_OK) {
-            shell_eprintf(sh, "fetch: %s: %s\n", j->part, files_error(fr));
+            shell_eprintf(sh, "fetch: %s: %s\n", j->part,
+                          fr == FR_EXIST ? "exists (move or remove it)" : files_error(fr));
             return false;
         }
         j->open = j->created = true;

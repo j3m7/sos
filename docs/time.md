@@ -17,11 +17,13 @@ console with `time server <name>`; the default is the build-time `SOS_NTS_SERVER
 Let's Encrypt, which most other NTS servers use) or approved from the SD card (see
 [Trusted root certificates](tls.md#trusted-root-certificates)).
 
-SOS syncs in three cases:
+SOS syncs in four cases:
 
 - **The RTC has no valid time:** no chip, a first power-up, or a coin cell that ran out while
   the board was unpowered. A failed sync is retried after 30 s, then with doubling delays up to
   30 minutes, until one works.
+- **The RTC's time disagrees with the floor at boot** (see [Trusting the clock](#trusting-the-clock)):
+  retried the same way until one works.
 - **`time sync`**, typed in any shell, SSH included.
 - **Periodically, if turned on** with `time auto <hours>` on the console (1 to 720; default off).
   It syncs one interval after the last successful sync, whatever started it, or after boot if
@@ -38,7 +40,8 @@ While the clock isn't set, certificate dates can't be checked, so that first key
 accepts certificates whatever their dates (signatures and the host name are still checked) and
 logs `certificate dates not checked (clock not set)`. The keys from that exchange serve only the
 sync that sets the clock: they're then dropped, and the next sync makes a new exchange with dates
-checked. Once the clock is set, dates are checked as usual.
+checked. Once the clock is set, dates are checked as usual, but for one retry while it isn't
+verified (see [Trusting the clock](#trusting-the-clock)).
 
 That exception is NTS's alone. Everything else that uses TLS (`fetch`, `http`, Lua's
 `sos.http`, mail, `tls roots add`) is refused while the clock isn't set, with `the clock isn't
@@ -48,9 +51,11 @@ There is no automatic fallback to plain, unauthenticated NTP: if the NTS server 
 reached (for example because the network blocks port 4460) and the RTC has no time, the clock
 stays unset until NTS works. `time sync sntp` (console only) does one plain SNTP sync on request,
 from the build-time `SOS_NTP_SERVER` (`pool.ntp.org`); `time` then shows the time as
-unauthenticated.
+unauthenticated. `time set` (console only) sets it by hand, the last resort (see
+[Setting the time by hand](#setting-the-time-by-hand)).
 
-- `time` shows the date and time and where it came from (RTC, NTS, or SNTP), the RTC's reading,
+- `time` shows the date and time and where it came from (RTC, NTS, SNTP or the console) and
+  whether it is verified, the RTC's reading,
   backup-battery state and crystal load (`rtc:    2026-11-28 12:31:02 UTC; crystal load 12.5 pF`),
   the RTC calibration, the drift the last sync measured (below), the
   last sync with its correction and round trip, a failed attempt and when it's retried, and the
@@ -60,6 +65,99 @@ unauthenticated.
 - `nts` shows the NTS state (cookies, last key exchange and query). `nts ke [host]` and
   `nts query` run the two steps by hand, for diagnosis; they don't set the clock. Naming another
   host is console only.
+
+## Trusting the clock
+
+A clock with a time isn't necessarily right: the RTC can hold a wrong but plausible time (drift
+on the coin cell, a bad SNTP answer, a mistake by hand). With dates checked, such a clock would
+refuse the NTS server's certificate, and so lock out the one source that could correct it
+(#488; design: [time-trust.md](design/time-trust.md)).
+
+**Verified or not.** The clock is *verified* once an NTS sync has been accepted in this boot. The
+RTC, SNTP and `time set` give a set clock, but an unverified one, and `time` says so:
+
+```
+time:   2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
+time:   2026-12-01 14:30:00 UTC (from console, not verified since boot)
+time:   2026-12-01 14:31:07 UTC (from nts, authenticated)
+```
+
+**Strict first, then relaxed once.** Every NTS key exchange on a set clock checks certificate
+dates. When one is refused on certificate dates alone (not yet valid, or expired, by the board's
+clock) and the clock isn't verified, the sync tries once more at once with dates unchecked, for
+that one connection: the chain's dates and the roots' own. Signatures and the host name are
+still checked. It happens at most once per sync, and is logged every time:
+
+```
+nts: certificate dates refused with the clock unverified (from rtc, 2031-03-02); retrying with dates unchecked
+nts: key exchange with time.cloudflare.com:4460, certificate dates unchecked
+nts: certificate dates not checked (retry with the clock unverified)
+nts: large correction (-134077265 s); the RTC was off
+```
+
+The keys from that exchange serve that one sync and are then dropped, as after a first sync with
+no time. Only the system's own connection can relax dates: `fetch`, `http`, `sos.http`, mail and
+`tls roots add` always check them once the clock is set.
+
+**The floor.** A sync whose certificate dates weren't checked (the relaxed retry, or the first
+sync of a clock with no time) may not take the clock more than a day before the *floor*: the
+newest time a strict NTS sync, dates checked, verified. It is kept in the history sector of
+flash (`uptime history` shows it as `nts verified (floor)`), written when it moves a day or
+more, and copied back when the sector is erased. A board that has never had a strict sync has
+the firmware's build time as its floor. A time before that is refused, the clock stays
+unverified, and the log says why:
+
+```
+nts: sync with time.cloudflare.com failed: time 2023-05-01 refused: more than a day before the last verified time (2026-11-30); retrying in 30 s
+```
+
+Only a strict sync moves the floor. A relaxed sync that passes it sets the clock and counts as
+verified for the rest of the boot, but doesn't move it. So someone holding an expired certificate
+for the NTS server can set the clock back by a day at most.
+
+**A sync at boot when the RTC disagrees.** At boot, when the network first comes up, an RTC
+time before the floor, or more than the periodic interval after it (`time auto`'s hours, or
+7 days with periodic sync off, plus a day because the floor is written a day at a time), starts
+an NTS sync, retried like a clock with no time until one works:
+
+```
+time: the RTC's 2031-03-02 10:11:12 UTC is more than 8 d after the last verified time (2026-11-30); checking it with NTS
+nts: getting the time from time.cloudflare.com (checking the RTC)
+```
+
+A healthy board that restarts often stays inside that window and asks the server nothing at
+boot, as before. A board that was off for longer asks once.
+
+Older firmware doesn't know the floor's record kind: its history scan counts those records as
+damaged.
+
+### Setting the time by hand
+
+`time set` (console only) is the last resort when no sync works:
+
+```
+time set 2026-12-01 14:30:00      (UTC; seconds optional, a T may stand for the space)
+time set 1796135400               (Unix seconds)
+```
+
+- The time must be from the firmware's build to 2099-12-31. Integers only: no fractions, no
+  time zone.
+- It sets the clock and the RTC, unverified: `time` shows `from console, not verified since
+  boot`, and TLS checks certificate dates against it strictly. The next NTS sync may correct
+  it, through the relaxed retry if the certificate dates disagree with it.
+- It isn't a drift measurement: it ends the RTC's drift baseline (`uptime history` shows `rtc
+  set by hand`), and the next sync starts a new one.
+- The floor never refuses it, and it never moves the floor. Before the floor it warns:
+  `warning: earlier than the last time NTS verified (2026-11-30); a sync will move the clock
+  forward again`.
+- It is refused while a sync is running, since the sync's result is an offset from the clock as
+  it was.
+- It is logged at notice: `time: set by hand to 2026-12-01 14:30:00 UTC (was 2031-03-02
+  10:11:12 UTC)`.
+
+Test images (`SOS_TEST_COMMANDS`) also have `time rtc-set <time>` (console only), which writes
+the RTC alone, for the board run of the design: the next boot reads it. It logs `rtc: set to
+... UTC by test command (the clock is unchanged)`.
 
 ## RTC crystal load
 

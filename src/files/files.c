@@ -567,6 +567,7 @@ void files_cat(shell_t *sh, const char *who, const char *arg) {
 typedef struct {
     FIL src, dst;
     char dst_path[PATH_LEN];
+    char part_path[PATH_LEN + 8];   // <to>.part: written, then installed over <to> (#556)
     uint64_t done, size, t0;
     uint64_t synced_at;             // opened or last synced (files_sync_if_due())
     uint8_t buf[COPY_CHUNK];
@@ -612,13 +613,23 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
                      (unsigned long long)j->done, (unsigned long long)j->size);
         shell_job_failed(sh);
     } else if (cancel || fr != FR_OK) {
-        f_unlink(j->dst_path);                      // don't leave a partial copy
+        f_unlink(j->part_path);                     // ours: the destination is untouched
         if (!cancel)
             shell_eprintf(sh, "cp: %s\n", files_error(fr));
         shell_eprintf(sh, "cp: stopped after %llu of %llu bytes; partial copy removed\n",
                      (unsigned long long)j->done, (unsigned long long)j->size);
         shell_job_failed(sh);
     } else {
+        const char *why;
+        files_install_t r = files_install_part(sh, "cp", "copy", j->part_path, j->dst_path,
+                                               true, &why);
+        if (r != FILES_INSTALLED) {
+            if (r == FILES_NOT_INSTALLED)
+                f_unlink(j->part_path);
+            shell_eprintf(sh, "cp: %s: %s\n", j->dst_path, why);
+            shell_job_failed(sh);
+            return job_done(j, j->hold);
+        }
         uint64_t us = time_us_64() - j->t0;
         shell_eprintf(sh, "copied %llu bytes in %llu ms (%llu KB/s)\n", (unsigned long long)j->done,
                      (unsigned long long)(us / 1000),
@@ -642,6 +653,16 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
         goto fail;
     if (!may_write(sh, "cp", j->dst_path))
         goto fail;
+    // The copy goes to <to>.part and replaces <to> only once whole (files_install_part()): an
+    // abort or a full card leaves the old <to> as it was (#556).
+    if (snprintf(j->part_path, sizeof(j->part_path), "%s.part", j->dst_path) >=
+            (int)sizeof(j->part_path)) {
+        shell_eprintf(sh, "cp: path too long\n");
+        shell_job_failed(sh);
+        goto fail;
+    }
+    if (!may_write(sh, "cp", j->part_path))
+        goto fail;
     samepath_t same = samepath_move(src, j->dst_path);     // also under another spelling
     if (same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED) {
         shell_eprintf(sh, "cp: source and destination are the same\n");
@@ -654,9 +675,20 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         goto fail;
     }
-    fr = f_open(&j->dst, j->dst_path, FA_WRITE | FA_CREATE_ALWAYS);
+    FILINFO dfi;
+    if (f_stat(j->dst_path, &dfi) == FR_OK && (dfi.fattrib & AM_DIR)) {
+        shell_eprintf(sh, "cp: %s: is a directory\n", b);
+        shell_job_failed(sh);
+        f_close(&j->src);
+        goto fail;
+    }
+    // A new file only: a <to>.part already there is someone's, not ours to overwrite.
+    fr = f_open(&j->dst, j->part_path, FA_WRITE | FA_CREATE_NEW);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "cp: %s: %s\n", b, files_error(fr));
+        if (fr == FR_EXIST)
+            shell_eprintf(sh, "cp: %s.part exists (move or remove it)\n", b);
+        else
+            shell_eprintf(sh, "cp: %s: %s\n", b, files_error(fr));
         shell_job_failed(sh);
         f_close(&j->src);
         goto fail;

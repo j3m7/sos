@@ -388,9 +388,12 @@ static bool walk(shell_t *sh, tarc_t *j) {
     l->read++;
     size_t name_len = strlen(fi.fname);
     size_t abs_sep = l->abs_len > 1 ? 1 : 0, rel_sep = l->rel_len ? 1 : 0;
-    // The stored name must fit what tar_parse.c reads back, with a directory's '/'.
+    // The stored name must fit what tar_parse.c reads back, with a directory's '/', and what
+    // tar xf can restore: "/" + the name under PATH_LEN, extracting into the root (#557, F067).
+    // Deeper -C directories leave less.
+    size_t rel_max = TAR_NAME_MAX - 2 < PATH_LEN - 2 ? TAR_NAME_MAX - 2 : PATH_LEN - 2;
     if (l->abs_len + abs_sep + name_len >= ABS_LEN ||
-        l->rel_len + rel_sep + name_len > TAR_NAME_MAX - 2) {
+        l->rel_len + rel_sep + name_len > rel_max) {
         char *rel = j->rel + l->rel_len;
         snprintf(rel, TAR_NAME_MAX - l->rel_len, "%s%s", rel_sep ? "/" : "", fi.fname);
         skip(sh, j, j->rel, "name too long, skipped");
@@ -637,9 +640,10 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     if (to_out && !(j->q = heap_alloc(HEAP_FILES, QUEUE)))
         fr = FR_NOT_ENOUGH_CORE;
     else if (!to_out)
-        fr = f_open(&j->out, part, FA_WRITE | FA_CREATE_ALWAYS);
+        fr = f_open(&j->out, part, FA_WRITE | FA_CREATE_NEW);   // never someone's .part (#556)
     if (fr != FR_OK) {
-        shell_eprintf(sh, "tar: %s: %s\n", path_basename(part), files_error((int)fr));
+        shell_eprintf(sh, "tar: %s: %s\n", path_basename(part),
+                      fr == FR_EXIST ? "exists (move or remove it)" : files_error((int)fr));
         shell_job_failed(sh);
         if (gz)
             gzw_end(&j->gzw);
