@@ -5,6 +5,7 @@
 
 #include "net/dns_stats.h"
 #include "net/wifi_cmd.h"
+#include "core/board.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +25,17 @@
 #include "net/wifi.h"
 #include "net/wifistat.h"
 
+// The Wi-Fi chip's driver didn't start at boot (#546): say so instead of touching it.
+static bool no_radio(shell_t *sh, const char *what) {
+    if (board_radio_ok())
+        return false;
+    shell_printf(sh, "%s: no network: the Wi-Fi chip didn't start at boot (see dmesg)\n", what);
+    return true;
+}
+
 static void cmd_net(shell_t *sh) {
+    if (no_radio(sh, "net"))
+        return;
     int link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
     const char *s = link == CYW43_LINK_UP ? "up" : link == CYW43_LINK_JOIN ? "joined"
                   : link == CYW43_LINK_NOIP ? "no ip" : link == CYW43_LINK_FAIL ? "failed"
@@ -237,6 +248,8 @@ static void stats_row(shell_t *sh, const char *name, const struct stats_proto *p
 
 // Radio state and packet counters, for chasing packet loss.
 static void wifi_stats(shell_t *sh, bool chip) {
+    if (no_radio(sh, "wifi stats"))
+        return;
     wifi_radio_t r;
     if (wifi_radio(&r))
         shell_printf(sh, "radio:  signal %d dBm, channel %u, access point "

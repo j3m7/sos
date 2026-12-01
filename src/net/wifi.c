@@ -13,6 +13,7 @@
 #include "lwip/netif.h"
 #include "lwip/stats.h"
 
+#include "core/board.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -508,6 +509,8 @@ static void retry_later(const char *why, bool wrong_password) {
 }
 
 void wifi_apply_power(void) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return;
     // On: the SDK's default (PM2: the radio sleeps between beacons after 200 ms without traffic).
     // Off: the radio stays awake.
     bool on = settings()->wifi_powersave;
@@ -579,6 +582,8 @@ void wifi_start(void) {
 }
 
 void wifi_reconnect(void) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return;
     if (state == W_UP)
         down_since_s = uptime_s();  // asked for: not a drop
     if (state != W_OFF)
@@ -591,6 +596,8 @@ void wifi_reconnect(void) {
 }
 
 void wifi_names_start(void) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return;
     if (!started)
         return;
     if (!names) {
@@ -611,6 +618,8 @@ void wifi_names_start(void) {
 }
 
 bool wifi_names_each(void (*fn)(const char *ssid, int rssi, void *arg), void *arg) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return false;
     wifi_name_t copy[WIFI_NAMES_MAX];   // 576 bytes: fn may take its time, and print
     unsigned n = 0;
     cyw43_arch_lwip_begin();
@@ -632,6 +641,8 @@ bool wifi_names_active(void) {
 }
 
 void wifi_names_stop(void) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return;
     cyw43_arch_lwip_begin();
     wifi_name_t *n = names;
     names = NULL;
@@ -746,6 +757,10 @@ bool wifi_keepalive(void) {
 }
 
 void wifi_arp_counts(unsigned *received, unsigned *sent) {
+    if (!board_radio_ok()) {        // the chip's driver didn't start (#546)
+        *received = *sent = 0;
+        return;
+    }
     cyw43_arch_lwip_begin();
     *received = lwip_stats.etharp.recv;
     *sent = lwip_stats.etharp.xmit;
@@ -798,6 +813,10 @@ bool wifi_fault_drop(void) {
 #endif
 
 bool wifi_radio(wifi_radio_t *r) {
+    if (!board_radio_ok()) {        // the chip's driver didn't start (#546)
+        memset(r, 0, sizeof(*r));
+        return false;
+    }
     memset(r, 0, sizeof(*r));
     if (state != W_UP)
         return false;
@@ -819,6 +838,8 @@ bool wifi_radio(wifi_radio_t *r) {
 }
 
 unsigned wifi_chip_counters(uint32_t out[WIFI_CHIP_COUNTER_WORDS]) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return 0;
     const size_t bytes = WIFI_CHIP_COUNTER_WORDS * sizeof(uint32_t);
     memset(out, 0, bytes);
     strcpy((char *)out, "counters");            // the request goes in the buffer the answer uses
@@ -828,6 +849,8 @@ unsigned wifi_chip_counters(uint32_t out[WIFI_CHIP_COUNTER_WORDS]) {
 }
 
 int wifi_iovar_get(const char *name, uint32_t *value) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return -1;
     uint8_t buf[64] = {0};
     size_t n = strlen(name);
     if (n + 1 > sizeof(buf) - 4)
@@ -839,6 +862,8 @@ int wifi_iovar_get(const char *name, uint32_t *value) {
 }
 
 int wifi_iovar_set(const char *name, uint32_t value) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return -1;
     uint8_t buf[64] = {0};
     size_t n = strlen(name);
     if (n + 1 > sizeof(buf) - 4)

@@ -38,8 +38,12 @@ static char last[128];
 static bool have_last;
 static bool last_stack;
 
-static void __attribute__((noreturn)) record_and_reset(uint32_t kind, uint32_t a, uint32_t b,
-                                                       uint32_t c) {
+// In RAM, with the two below: a fault while flash is being erased or written (flashop.c, XIP
+// off) would otherwise fetch the handler from flash and hang, and the watchdog's reset would
+// carry no record (#546, audit F212). The record is in the scratch registers before the reboot
+// call; if that call can't run, the watchdog's reset keeps them.
+static void __attribute__((noreturn)) __not_in_flash_func(record_and_reset)(uint32_t kind,
+                                                       uint32_t a, uint32_t b, uint32_t c) {
     watchdog_hw->scratch[0] = MAGIC | kind << 8 | get_core_num();
     watchdog_hw->scratch[1] = a;
     watchdog_hw->scratch[2] = b;
@@ -54,7 +58,7 @@ static void __attribute__((noreturn)) record_and_reset(uint32_t kind, uint32_t a
 // The handler's own stack: after a stack overflow the faulting stack has no room left.
 static uint32_t fault_stack[128];
 
-static void __attribute__((noreturn, used)) hardfault_c(const uint32_t *frame) {
+static void __attribute__((noreturn, used)) __not_in_flash_func(hardfault_c)(const uint32_t *frame) {
     uint32_t cfsr = m33_hw->cfsr;
     uint32_t pc = 0, lr = 0;
     // The exception frame (r0-r3, r12, lr, pc, xpsr), if it's where a stack can be. After a
@@ -68,7 +72,7 @@ static void __attribute__((noreturn, used)) hardfault_c(const uint32_t *frame) {
 }
 
 // All code here runs on the main stack.
-static void __attribute__((naked)) hardfault_entry(void) {
+static void __attribute__((naked)) __not_in_flash_func(hardfault_entry)(void) {
     __asm volatile(
         "mov r0, sp\n"                  // the exception frame
         "movs r1, #0\n"
@@ -80,7 +84,8 @@ static void __attribute__((naked)) hardfault_entry(void) {
         ".ltorg\n");
 }
 
-static uint32_t *const fault_stack_end __attribute__((used)) =
+// Not const: a const pointer would sit in flash, which the handler can't read mid-erase.
+static uint32_t *fault_stack_end __attribute__((used)) =
     fault_stack + sizeof(fault_stack) / sizeof(fault_stack[0]);
 
 // --- panic (PICO_PANIC_FUNCTION, see CMakeLists.txt) -----------------------------------------------

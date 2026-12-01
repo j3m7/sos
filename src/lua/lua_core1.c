@@ -797,7 +797,8 @@ static int http_request(lua_State *L, int t, const char *file) {
     push_headers(L);
     lua_setfield(L, -2, "headers");
 
-    bool to_file = file && status >= 200 && status < 300;
+    // As fetch (http_status_complete(), #514): only a whole representation goes to the file.
+    bool to_file = file && (status == 200 || status == 203);
     lua_Integer limit = max_body >= 0 ? max_body : to_file ? 0x7fffffff : HTTP_LUA_BODY_MAX;
     luaL_Buffer b;
     luaL_buffinit(L, &b);
