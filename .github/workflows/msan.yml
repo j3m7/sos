@@ -29,7 +29,12 @@ jobs:
   msan:
     name: host tests (MSan)
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    # MSan maps its shadow memory at fixed addresses and re-runs each test with ASLR off
+    # (personality(ADDR_NO_RANDOMIZE)), which the container's default seccomp profile refuses:
+    # "unable to disable ASLR". The job runs nothing but the repository's own tests.
+    container:
+      image: archlinux:latest
+      options: --security-opt seccomp=unconfined
     timeout-minutes: 45
     steps:
       - name: git (for the checkout's submodules)
