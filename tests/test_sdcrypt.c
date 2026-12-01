@@ -123,6 +123,18 @@ TEST(card_open_rules) {
     CHECK_EQ(sdcrypt_card_open(junk, good, devkey, &info, &from_backup), SDCRYPT_OK);
     CHECK(from_backup);
 
+    // Sector 0 unreadable (#561): the backup opens the card; with no backup header, plain (FatFs
+    // then says the card can't be read); another device's backup: its reason.
+    CHECK_EQ(sdcrypt_card_open(NULL, good, devkey, &info, &from_backup), SDCRYPT_OK);
+    CHECK(from_backup);
+    CHECK_MEM(info.data_key, data_key, 32);
+    CHECK_EQ(sdcrypt_card_open(NULL, NULL, devkey, &info, &from_backup), SDCRYPT_PLAIN);
+    CHECK(!from_backup);
+    CHECK_EQ(sdcrypt_card_open(NULL, junk, devkey, &info, &from_backup), SDCRYPT_PLAIN);
+    CHECK_EQ(sdcrypt_card_open(NULL, mbr, devkey, &info, &from_backup), SDCRYPT_PLAIN);
+    CHECK_EQ(sdcrypt_card_open(NULL, other, devkey, &info, &from_backup), SDCRYPT_WRONG_KEY);
+    CHECK(!from_backup);
+
     // Sector 0 a boot sector/MBR: plain, whatever the backup says (a PC formatted the card, or a
     // plain card with an old header copy).
     CHECK_EQ(sdcrypt_card_open(mbr, good, devkey, &info, &from_backup), SDCRYPT_PLAIN);

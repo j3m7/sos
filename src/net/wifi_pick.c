@@ -26,3 +26,10 @@ int wifi_pick(const wifi_ap_t *aps, unsigned n, unsigned net_count, uint32_t fai
             return (int)i;
     return -1;
 }
+
+unsigned wifi_pick_round_delay_ms(unsigned rounds) {
+    unsigned ms = WIFI_RETRY_DELAY_MS;
+    for (unsigned i = 1; i < rounds && ms < WIFI_RETRY_DELAY_MAX_MS; i++)
+        ms *= 2;
+    return ms < WIFI_RETRY_DELAY_MAX_MS ? ms : WIFI_RETRY_DELAY_MAX_MS;
+}

@@ -41,6 +41,11 @@ typedef struct {
 // Signature checks other than self_signed's aren't made here.
 bool certcheck_info(const uint8_t *der, size_t len, certcheck_info_t *out, const char **why);
 
+// A certificate's date (UTCTime, 13 bytes, or GeneralizedTime, 15, ending in Z; with or without
+// its tag and length) as Unix time in *t. False, *t 0, for any other form: wolfSSL accepts a
+// few more, and such a date is then shown as unknown rather than as 1970 (#534, audit F141).
+bool certcheck_date(const uint8_t *d, int n, int64_t *t);
+
 // Does `issuer` issue `cert`? True only if `issuer` parses and is a CA, `cert`'s issuer name is
 // `issuer`'s subject name, and wolfSSL verifies `cert` with only `issuer` trusted (as
 // wolfSSL_CertManagerVerifyBuffer() does, but parsing a CA `cert` as a chain CA): its signature,

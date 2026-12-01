@@ -392,6 +392,56 @@ TEST(folders_case_groups_and_a_cut_name) {
     stub_done();
 }
 
+// mail reply's placeholder (#526): an empty draft-N a reset left is shown as empty by mail drafts
+// and taken again by the next mail reply (F031); and a card swapped while the reply is written
+// (its commit fails) doesn't lose the other card's draft-N (F052: the placeholder is removed
+// only on the card it was made on).
+static bool exists_on_card(const char *path) {
+    FILINFO fi;
+    return f_stat(path, &fi) == FR_OK;
+}
+
+TEST(reply_reuses_an_empty_placeholder) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    write_file(DRAFTS "/draft-1", "");                  // what a reset mid-reply leaves
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "drafts", ACCOUNT));
+    CHECK(stub_said("draft-1           0  (empty: the next mail reply reuses it)"));
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
+    CHECK(stub_said("draft draft-1"));
+    CHECK(!exists_on_card(DRAFTS "/draft-2"));
+    FILINFO fi;
+    CHECK(f_stat(DRAFTS "/draft-1", &fi) == FR_OK && fi.fsize > 0);
+    if (!stub_said("draft draft-1"))
+        show_output();
+    stub_done();
+}
+
+TEST(reply_on_a_swapped_card_leaves_its_draft) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(MAIL("mail", "reply", ACCOUNT, "1"));         // how many steps a reply takes
+    unsigned whole = W.steps;
+    CHECK(whole >= 2);
+    CHECK(f_unlink(DRAFTS "/draft-1") == FR_OK);
+    W.swap_at_step = whole - 1;                         // just before the commit
+    W.out_len = 0;
+    W.out[0] = '\0';
+    MAIL("mail", "reply", ACCOUNT, "1");
+    // "Another card" here is the same RAM card under a new generation: the placeholder is now
+    // its file, and must still be there (an empty draft-1, reused next time).
+    CHECK(exists_on_card(DRAFTS "/draft-1"));
+    if (!exists_on_card(DRAFTS "/draft-1"))
+        show_output();
+    stub_done();
+}
+
 // --- mail add ------------------------------------------------------------------------------------
 
 static const char *const add_answers[] = {
@@ -477,6 +527,8 @@ TEST_MAIN(
     RUN(sync_cancelled_then_again);
     RUN(sync_skips_an_oversized_message_and_goes_on);
     RUN(folders_lists_the_server);
+    RUN(reply_reuses_an_empty_placeholder);
+    RUN(reply_on_a_swapped_card_leaves_its_draft);
     RUN(folders_case_groups_and_a_cut_name);
     RUN(add_on_the_console);
     RUN(add_refused_over_ssh);
