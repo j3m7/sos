@@ -50,6 +50,9 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
   $ tools/root-lookup.sh CBB522D7B7F127AD6A0113865BDF1CD4102E7D0759AF635A7CF4720DC963C53B
   GlobalSign  (/etc/ssl/certs/062cdee6.0, expires 2029-03-18)
   ```
+- **Host names only:** `<host>` must be a DNS name. TLS to an IP address (here, or `https://`
+  in `http`, `fetch` and Lua) is refused at once: an address can't be checked against a
+  certificate's names. Plain `http://<address>` still works.
 - **No URL in the certificate:** some sites (github.com, example.com) don't name their
   issuer's URL. The command stops and names the issuer: find that root's certificate (the CA
   publishes it) and give its URL, e.g.

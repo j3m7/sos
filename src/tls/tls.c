@@ -742,6 +742,10 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         fail(c, "host name or ALPN too long");
         return c;
     }
+    if (!plain && tls_host_is_ip(host)) {
+        fail(c, "%s", TLS_IP_HOST);
+        return c;
+    }
     const char *no_clock = tls_admit_clock(use, plain, timesync_clock_set());
     if (no_clock) {
         fail(c, "%s", no_clock);
