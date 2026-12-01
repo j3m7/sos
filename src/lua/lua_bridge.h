@@ -163,6 +163,10 @@ extern lua_req_t lua_req;
 // path; any other failure, such as no SD card, stops the search).
 #define LUA_REQ_NOT_FOUND (-2)
 
+// LR_RENAME result with LR_RENAME_REPLACE: the file at `to` was removed, then the rename failed.
+// Neither is at `to` now: a download keeps its .part (#519).
+#define LUA_REQ_RENAME_REMOVED (-3)
+
 // LR_STAT's answer. time: seconds since 1970 (the card's timestamps are UTC), 0 if unknown.
 typedef struct {
     uint64_t size;
