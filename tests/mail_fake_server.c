@@ -97,6 +97,7 @@ void fake_imap_add(fake_imap_t *s, uint32_t uid, unsigned flags, const char *sub
     if (s->n >= FAKE_IMAP_MSGS_MAX)
         return;
     fake_msg_t *m = &s->msgs[s->n++];
+    m->lie = 0;
     m->uid = uid;
     m->flags = flags;
     snprintf(m->text, sizeof(m->text),
@@ -109,6 +110,7 @@ void fake_imap_add_sized(fake_imap_t *s, uint32_t uid, unsigned flags, uint32_t 
     if (s->n >= FAKE_IMAP_MSGS_MAX)
         return;
     fake_msg_t *m = &s->msgs[s->n++];
+    m->lie = 0;
     m->uid = uid;
     m->flags = flags;
     m->size = size;
@@ -493,7 +495,8 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
         for (unsigned o = 0; o < n_order; o++) {
             unsigned q = (lie & FAKE_REORDER) ? order[n_order - 1 - o] : order[o];
             const fake_msg_t *m = &s->msgs[q - 1];
-            unsigned ml = lie | (s->choose ? s->choose(s->choose_arg, "UID FETCH msg") : 0);
+            unsigned ml = lie | (s->choose ? s->choose(s->choose_arg, "UID FETCH msg") : 0) |
+                          (header ? 0 : m->lie);
             if (ml & FAKE_SKIP_MSG)
                 continue;
             unsigned uid = m->uid;
@@ -511,7 +514,8 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
             size_t n = announced_len(m, header);
             if (ml & FAKE_LIE_BIG) {            // announced small, sent huge
                 size_t big = s->big ? s->big : 40000;
-                say(s, "* %u FETCH (%s%sBODY[] {%zu}\r\n", q, pre, gap, big);
+                say(s, "* %u FETCH (%s%s%s {%zu}\r\n", q, pre, gap,
+                    header ? "BODY[HEADER]" : "BODY[]", big);       // the section asked for
                 begin_answer(s);
                 fill(s, 'x', big);
             } else {

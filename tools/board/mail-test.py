@@ -403,6 +403,73 @@ def clean_run(ch, line, **kw):
     return boardio.clean(ch.run(line, **kw))
 
 
+def mem_numbers(text):
+    """`mem`'s heap line and the mail and ssh/tls tags: in use and peaks, as a dict."""
+    out = {}
+    m = re.search(r"heap:\s+(\d+) in use, (\d+) peak, (\d+) total", text)
+    if m:
+        out.update(in_use=int(m.group(1)), peak=int(m.group(2)), total=int(m.group(3)))
+    for tag in ("mail", "ssh/tls", "editor"):
+        m = re.search(rf"^\s+{re.escape(tag)}\s+(\d+), (\d+) peak", text, re.M)
+        if m:
+            out[tag] = (int(m.group(1)), int(m.group(2)))
+    return out
+
+
+def heap_steps(ch, run, a):
+    """F030 (the user's reserve-policy question, via the Reviewer): the heap while mail commands
+    run with three SSH sessions open and a fetch going. Read-only on the mail: mail list, mail
+    read (the pager, quit with q) and mail reply (the editor, left with Ctrl-Q; its draft is
+    removed). `mem` is sampled from another session while each is open. No code change."""
+    print("== heap (F030)")
+    sessions = []
+    rows = []
+    try:
+        for _ in range(3):
+            s = boardio.Ssh(a.host, a.user)
+            s.login()
+            sessions.append(s)
+        probe, fetcher = sessions[0], sessions[1]
+        rows.append(("3 SSH sessions open, idle", mem_numbers(probe.run("mem"))))
+        steps = [
+            ("mail list", f"mail list {ACCOUNT}", None),
+            ("mail read (pager open)", f"mail read {ACCOUNT} 1", "q"),
+            ("mail reply (editor open, draft)", f"mail reply {ACCOUNT} 1", "\x11"),
+        ]
+        for label, line, key in steps:
+            fetcher.write("fetch https://letsencrypt.org/ /var/tmp/f030.html\r")
+            time.sleep(0.5)                         # its TLS handshake under way
+            ch.drain(quiet=0.3, limit=2.0)
+            ch.write(line + "\r")
+            time.sleep(3.0)
+            during = mem_numbers(probe.run("mem"))
+            if key:
+                ch.write(key)
+            out = boardio.clean(ch.wait_for(PROMPT, 90))
+            fetcher.wait_for(re.escape(boardio.PROMPT) + r"$", 60)
+            after = mem_numbers(probe.run("mem"))
+            rows.append((label + ", fetch running", during))
+            rows.append((label + ": peaks after", after))
+            m = re.search(r"draft (draft-\d+): ", out)
+            if m:
+                reply_drafts.append(m.group(1))
+        probe.run("rm /var/tmp/f030.html")
+    finally:
+        for s in sessions:
+            try:
+                s.close()
+            except Exception:                   # noqa: BLE001
+                pass
+    print("F030 heap numbers (bytes):")
+    for label, n in rows:
+        tags = ", ".join(f"{t} {v[0]} (peak {v[1]})" for t, v in n.items() if isinstance(v, tuple))
+        print(f"  {label}: in use {n.get('in_use')}, peak {n.get('peak')} of {n.get('total')}; {tags}")
+    run.check("heap numbers taken", all("in_use" in n for _, n in rows))
+    for name in list(reply_drafts):
+        cmd(ch, run, f"rm {DRAFTS}/{name}")
+        cmd(ch, run, f"rm {DRAFTS}/{name}.re")
+
+
 def send_steps(ch, run, a, cfg):
     """4b on the board (D-4-2, the user's approval of 2026-11-30): ONE message from the test
     account to its own address, its Subject marked with a run id. The host then removes exactly
@@ -692,6 +759,9 @@ def console_steps(ch, run, a, cfg):
     out = cmd(ch, run, f"mail sent {ACCOUNT} {want_sent}")
     run.check("mail sent: the same value changes nothing", f"already has sent={want_sent}" in out)
 
+    if a.heap:
+        heap_steps(ch, run, a)
+
     if a.send:
         if a.append:
             set_sent(ch, run, "append")
@@ -821,6 +891,9 @@ def main():
                     help="with --append: Ctrl-C as soon as the board starts the copy in Sent "
                          "(#481); the message is sent, the copy reported kept on the card, and "
                          "removed with the rest")
+    ap.add_argument("--heap", action="store_true",
+                    help="F030: the heap while mail list/read/reply run with 3 SSH sessions and a "
+                         "fetch going (read-only; mail reply's draft is removed)")
     ap.add_argument("--reply", action="store_true",
                     help="with --send: mail reply to the run's message and send that reply (a "
                          "second message to the account itself), \\Answered on the original; both "

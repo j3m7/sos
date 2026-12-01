@@ -63,10 +63,94 @@ TEST(stop_then_poll) {
     stop_with_refused_pending(BY_POLL);
 }
 
+// --- #523: login grace and penalties -------------------------------------------------------
+
+#include "pico-sshd.h"
+
+static int cstate(unsigned i) {
+    return ssh_server_session(sh_server(), i)->cstate;
+}
+
+// Seconds of service passes, a pass per 250 ms.
+static void run_for(unsigned seconds) {
+    for (unsigned k = 0; k < seconds * 4; k++) {
+        fake_time(250 * 1000);
+        fake_all_ack();
+        sh_pass();
+    }
+}
+
+// F096: three clients take the three slots and say nothing. With nobody refused, the last one
+// keeps the 30 s login grace; once a fourth is refused, they have 5 s.
+TEST(grace_short_only_when_someone_waits) {
+    sh_begin(SH_FRESH);
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(fake_connect(IP4(10, 0, 1, 1 + i), (uint16_t)(41000 + i)) != NULL);
+        sh_pass();
+    }
+    run_for(10);
+    for (unsigned i = 0; i < 3; i++)
+        CHECK_EQ(cstate(i), CS_ACCEPT);             // 10 s in: still waiting to log in
+    fake_conn_t *late = fake_connect(IP4(10, 0, 1, 9), 41009);
+    sh_pass();
+    CHECK(late != NULL && fake_conn_open(late));    // refused with the busy message
+    run_for(1);
+    for (unsigned i = 0; i < 3; i++)
+        CHECK(cstate(i) != CS_ACCEPT);              // past 5 s with someone waiting: dropped
+    sh_destroy();
+    fake_lwip_reset(true);
+}
+
+TEST(grace_long_lets_a_slow_login_finish) {
+    sh_begin(SH_FRESH);
+    for (unsigned i = 0; i < 3; i++) {
+        fake_connect(IP4(10, 0, 2, 1 + i), (uint16_t)(42000 + i));
+        sh_pass();
+    }
+    run_for(25);
+    CHECK_EQ(cstate(2), CS_ACCEPT);                 // the last slot, 25 s in
+    run_for(6);
+    CHECK(cstate(2) != CS_ACCEPT);                  // the 30 s grace still ends it
+    sh_destroy();
+    fake_lwip_reset(true);
+}
+
+// F097: five addresses each end 30 connections without a login, one after the other: all five
+// are refused afterwards (with 4 entries the fifth evicted the first, which got in again).
+TEST(penalties_survive_rotation) {
+    sh_begin(SH_FRESH);
+    for (unsigned a = 0; a < 5; a++) {
+        for (unsigned k = 0; k < 30; k++) {
+            fake_conn_t *c = fake_connect(IP4(10, 0, 3, 1 + a), (uint16_t)(43000 + k));
+            sh_pass();
+            fake_fin(c);
+            for (int p = 0; p < 4; p++) {
+                fake_all_ack();
+                sh_pass();
+            }
+            CHECK(!fake_conn_open(c));              // ended, without a login
+        }
+        fake_forget_closed();
+    }
+    for (unsigned a = 0; a < 5; a++) {
+        fake_conn_t *c = fake_connect(IP4(10, 0, 3, 1 + a), 43999);
+        sh_pass();
+        CHECK(c != NULL && !fake_conn_open(c));     // reset at once: penalized
+    }
+    fake_conn_t *ok = fake_connect(IP4(10, 0, 3, 77), 43998);
+    sh_pass();
+    CHECK(ok != NULL && fake_conn_open(ok));        // another address still gets in
+    sh_destroy();
+    fake_lwip_reset(true);
+}
+
 int main(void) {
     RUN(stop_then_fin);
     RUN(stop_then_reset);
     RUN(stop_then_poll);
+    RUN(grace_short_only_when_someone_waits);
+    RUN(grace_long_lets_a_slow_login_finish);
+    RUN(penalties_survive_rotation);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
 }

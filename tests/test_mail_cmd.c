@@ -302,6 +302,32 @@ TEST(list_reads_a_long_header_whole) {
     stub_done();
 }
 
+// mail sync where the server sends far more for one INBOX message than it announced (#484): the
+// report names its UID, the other INBOX messages arrive, and Sent (the next folder) is synced too;
+// before, the batch was cut, the session ended and Sent was "not synced this time".
+TEST(sync_skips_an_oversized_message_and_goes_on) {
+    world(false);
+    three_messages();
+    W.imap.msgs[1].lie = FAKE_LIE_BIG;          // UID 12
+    W.imap.big = 40000;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("INBOX: 2 new"));
+    CHECK(stub_said("UID 12: the server sent 40000 bytes for a message it announced as"));
+    CHECK(stub_said("skipped, its header comes at the next sync"));
+    CHECK(stub_said("Sent: 2 new"));               // synced too (the fake's Sent has the same lie)
+    CHECK(!stub_said("not synced this time"));
+    CHECK_EQ(W.failed, 0u);
+    if (!stub_said("Sent: 2 new"))
+        show_output();
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "sync", ACCOUNT));        // its header now
+    CHECK(stub_said("INBOX: 1 new (1 as header only: larger than the server announced)"));
+    CHECK(stub_said("Sent: 1 new (1 as header only: larger than the server announced)"));
+    W.imap.big = 0;
+    stub_done();
+}
+
 // Ctrl-C in the middle of a sync: the job ends, nothing is left held (ASan's leak check), and the
 // next sync runs and completes the folder.
 TEST(sync_cancelled_then_again) {
@@ -449,6 +475,7 @@ TEST_MAIN(
     RUN(sync_two_folders_then_list_and_read);
     RUN(list_reads_a_long_header_whole);
     RUN(sync_cancelled_then_again);
+    RUN(sync_skips_an_oversized_message_and_goes_on);
     RUN(folders_lists_the_server);
     RUN(folders_case_groups_and_a_cut_name);
     RUN(add_on_the_console);

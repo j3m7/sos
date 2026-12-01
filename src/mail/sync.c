@@ -57,8 +57,8 @@ struct mail_sync {
     FIL f;
     bool f_open, write_failed;
     FRESULT write_fr;                   // why write_failed
-    bool too_much;                      // more than a message may be (P5) or the sync (P7)
-    bool over_sync;                     // ...because of the sync's cap
+    bool too_much;                      // more than the sync may be (P7): the batch is cut (a
+                                        // message over its own limit is only skipped, #484)
     struct {
         uint32_t uid, size, limit;      // limit: the most its body may be (P5)
         uint16_t flags;
@@ -72,6 +72,10 @@ struct mail_sync {
     // The answer being read.
     bool part_got, part_done;           // its section began, ended (anything more is extra)
     uint32_t part_seq, part_bytes;      // the sequence number it came with; its bytes so far
+    bool part_over;                     // past the batch's largest limit: no longer written, read
+                                        // to its end to learn whose it is (#484)
+    uint64_t part_seen;                 // its bytes, kept or not
+    int part_over_k;                    // at fetch(): the batch index it was over the limit of
     int part_to;                        // at fetch(): PART_NONE, PART_DISCARD or a batch index
     char dl_tmp[MAIL_SYNC_PATH_MAX];    // tmp/batch.part
     // The download's data on its way to the card, in whole blocks (#433: one small f_write per
@@ -191,16 +195,22 @@ static void on_number(void *ctx, uint32_t n, const char *what) {
 // number: an expunge shifts those). Kept only for a message of the batch not yet taken, complete,
 // and within that message's own limit; else discarded. No card work here: the session is held
 // and the next step renames or unlinks (one per step, §5a).
+// A body over its message's limit is discarded and that message remembered by its UID (its header
+// is fetched at the next sync); the rest of the batch goes on. Cutting the batch for it, as before,
+// lost the newer messages answered after it at every sync (#484).
 static void part_decide(mail_sync_t *y, const imap_fetch_t *f) {
     int to = PART_DISCARD;
+    y->part_over_k = -1;
     if (f->has_uid && y->part_done && !y->too_much && !y->write_failed)
         for (unsigned k = 0; k < y->nbatch; k++) {
             if (y->batch[k].uid != f->uid || y->batch[k].taken)
                 continue;
-            if (y->part_bytes > y->batch[k].limit)
-                y->too_much = true;         // more than this message was announced as
-            else
+            if (y->part_over || y->part_bytes > y->batch[k].limit) {
+                y->batch[k].taken = true;   // more than this message was announced as
+                y->part_over_k = (int)k;
+            } else {
                 to = (int)k;
+            }
             break;
         }
     if (to >= 0)
@@ -247,8 +257,9 @@ static void write_out(mail_sync_t *y) {
 // The data of one answer to the batch's UID FETCH, into tmp/batch.part. Only the section asked
 // for (BODY[] or BODY[HEADER]) is taken, once per answer: another section, or the same one again
 // in that answer, is ignored. Which message it is, fetch() says when the answer ends: until then
-// it may be as large as the batch's largest limit, nor go past the per-sync cap (P7). Past
-// either, nothing more of the batch is kept and the sync stops after it.
+// it may be as large as the batch's largest limit: past that it is read on but not written, and
+// fetch() skips its message (#484). Past the per-sync cap (P7), nothing more of the batch is
+// kept and the sync stops after it.
 static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t *data, size_t n,
                     bool done) {
     mail_sync_t *y = ctx;
@@ -265,13 +276,19 @@ static void on_body(void *ctx, uint32_t seq, const char *section, const uint8_t 
     if (!y->f_open || y->write_failed || y->too_much || n == 0)
         return;
     uint64_t sync_left = y->stats.bytes < y->o.bytes_cap ? y->o.bytes_cap - y->stats.bytes : 0;
-    if (n > y->batch_max - y->part_bytes || n > sync_left) {
+    if (n > sync_left) {                    // the per-sync cap (P7), kept or not: the batch stops
         y->too_much = true;
-        y->over_sync = n > sync_left;
+        return;
+    }
+    y->stats.bytes += n;                    // a body over its limit still uses up the cap
+    y->part_seen += n;
+    if (y->part_over)
+        return;
+    if (n > y->batch_max - y->part_bytes) {
+        y->part_over = true;                // whose it is, fetch() says at its end (#484)
         return;
     }
     y->part_bytes += (uint32_t)n;
-    y->stats.bytes += n;
     while (n && !y->write_failed) {
         size_t k = sizeof(y->wbuf) - y->wlen < n ? sizeof(y->wbuf) - y->wlen : n;
         memcpy(y->wbuf + y->wlen, data, k);
@@ -951,9 +968,12 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
         return;
     }
     y->f_open = true;
-    y->write_failed = y->too_much = y->over_sync = false;
+    y->write_failed = y->too_much = false;
     y->part_got = y->part_done = false;
     y->part_seq = y->part_bytes = 0;
+    y->part_over = false;
+    y->part_seen = 0;
+    y->part_over_k = -1;
     y->part_to = PART_NONE;
     y->batch_max = 0;
     char set[MAIL_SYNC_BATCH * 11 + 1];
@@ -975,6 +995,24 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
         y->phase = PH_DL_WAIT;
 }
 
+// A record over its announced size whose header hasn't been fetched yet (#484): the download
+// asks for that header, as for a message over the size cap.
+static bool header_due(const mail_rec_t *r) {
+    return (r->state & MAIL_REC_OVERSIZED) && !(r->state & (MAIL_REC_STORED | MAIL_REC_HEADER_ONLY));
+}
+
+// A message now in cur/: its record added, or, for one remembered as oversized, updated.
+static bool keep_record(mail_sync_t *y, const mail_rec_t *r) {
+    mail_rec_t *have = mail_fstate_find(&y->st, r->uid);
+    if (!have)
+        return mail_fstate_add(&y->st, r);
+    have->state = (uint8_t)(have->state | r->state);
+    have->size = r->size;
+    have->flags = r->flags;
+    have->name_flags = r->name_flags;
+    return true;
+}
+
 // One message per step: already here (skipped), adopted from cur/ (one f_stat), or added to the
 // batch. The batch goes out when it is full, the next message is of the other kind, or none is
 // left; it is never longer than what keeps the state saved every MAIL_SYNC_SAVE_EVERY messages.
@@ -987,8 +1025,11 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
         stop_now(y, "the per-sync limit of downloads was reached; the next sync goes on");
         return;
     }
-    while (y->i > 0 && mail_fstate_find(&y->st, y->list[y->i - 1].uid))
-        y->i--;                             // already here
+    for (; y->i > 0; y->i--) {              // already here (an oversized one's header is not)
+        const mail_rec_t *have = mail_fstate_find(&y->st, y->list[y->i - 1].uid);
+        if (!have || header_due(have))
+            break;
+    }
     if (y->nbatch && (y->i == 0 || y->nbatch >= MAIL_SYNC_BATCH ||
                       y->since_save + y->nbatch >= MAIL_SYNC_SAVE_EVERY)) {
         send_batch(y, now_ms);
@@ -1007,12 +1048,13 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
         return;
     }
     listed_t *l = &y->list[y->i - 1];
-    bool header = l->size > y->o.size_cap;
+    const mail_rec_t *seen = mail_fstate_find(&y->st, l->uid);
+    bool header = l->size > y->o.size_cap || (seen && header_due(seen));
     if (y->nbatch && header != y->dl_header) {
         send_batch(y, now_ms);              // the other kind starts the next batch
         return;
     }
-    if (y->st.n + y->nbatch >= y->st.cap) {
+    if (!seen && y->st.n + y->nbatch >= y->st.cap) {
         if (y->nbatch)
             send_batch(y, now_ms);
         else
@@ -1048,7 +1090,7 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
             .state = (uint8_t)(MAIL_REC_STORED | (header ? MAIL_REC_HEADER_ONLY : 0)),
             .name_flags = (uint8_t)(l->flags & 0x1f),
         };
-        if (!mail_fstate_add(&y->st, &r)) {
+        if (!keep_record(y, &r)) {
             fail(y, "a message's record can't be added", NULL);
             return;
         }
@@ -1064,6 +1106,34 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
     y->batch[y->nbatch].limit = limit;
     y->batch_limits += limit;
     y->nbatch++;
+}
+
+// Message k of the batch came larger than it was announced (#484): remembered by its UID so the
+// next sync fetches only its header. A header that is itself over its limit (the size cap) is
+// given up: HEADER_ONLY without STORED, never asked for again. False if the record can't be
+// kept (the sync has failed).
+static bool oversized(mail_sync_t *y, int k) {
+    mail_rec_t *have = mail_fstate_find(&y->st, y->batch[k].uid);
+    if (have) {
+        have->state = (uint8_t)(have->state | MAIL_REC_OVERSIZED |
+                                (y->dl_header ? MAIL_REC_HEADER_ONLY : 0));
+    } else {
+        mail_rec_t r = {
+            .uid = y->batch[k].uid, .size = y->batch[k].size, .flags = y->batch[k].flags,
+            .state = (uint8_t)(MAIL_REC_OVERSIZED | (y->dl_header ? MAIL_REC_HEADER_ONLY : 0)),
+        };
+        if (!mail_fstate_add(&y->st, &r)) {
+            fail(y, "a message's record can't be added", NULL);
+            return false;
+        }
+    }
+    y->stats.oversized++;
+    y->stats.oversized_uid = y->batch[k].uid;
+    y->stats.oversized_size = y->batch[k].size;
+    y->stats.oversized_seen = y->part_seen;
+    y->stats.oversized_header = y->dl_header;
+    y->since_save++;
+    return true;
 }
 
 // The step after fetch() decided: tmp/batch.part closed, then renamed into cur/ as its message's
@@ -1103,20 +1173,30 @@ static void finish_part(mail_sync_t *y) {
             .state = (uint8_t)(MAIL_REC_STORED | (y->dl_header ? MAIL_REC_HEADER_ONLY : 0)),
             .name_flags = (uint8_t)(y->batch[to].flags & 0x1f),
         };
-        if (!mail_fstate_add(&y->st, &r)) {
+        if (!keep_record(y, &r)) {
             fail(y, "a message's record can't be added", NULL);
             mail_session_release(y->s);
             return;
         }
         y->stats.downloaded++;
-        if (y->dl_header)
+        const mail_rec_t *kept = mail_fstate_find(&y->st, y->batch[to].uid);
+        if (y->dl_header && kept && (kept->state & MAIL_REC_OVERSIZED))
+            y->stats.oversized_kept++;      // a liar's header (#484), not one over the size cap
+        else if (y->dl_header)
             y->stats.header_only++;
         y->since_save++;
     } else if (had) {
         f_unlink(y->dl_tmp);
     }
+    if (y->part_over_k >= 0 && !oversized(y, y->part_over_k)) {
+        mail_session_release(y->s);
+        return;
+    }
     y->part_got = y->part_done = false;
     y->part_seq = y->part_bytes = 0;
+    y->part_over = false;
+    y->part_seen = 0;
+    y->part_over_k = -1;
     y->part_to = PART_NONE;
     // Ready for the next answer, unless nothing more of this batch can be kept.
     bool more = false;
@@ -1134,9 +1214,9 @@ static void finish_part(mail_sync_t *y) {
     mail_session_release(y->s);
 }
 
-// Nothing more of the batch can be kept (Ctrl-C, a body over its limit, the per-sync cap, a card
-// error): rather than read the rest of its answers (up to 7 whole bodies) only to drop them, the
-// session is ended at once, as a dropped connection would end it, and what was finished is saved.
+// Nothing more of the batch can be kept (Ctrl-C, the per-sync cap, a card error): rather than
+// read the rest of its answers (up to 7 whole bodies) only to drop them, the session is ended at
+// once, as a dropped connection would end it, and what was finished is saved.
 static void cut_batch(mail_sync_t *y) {
     if (y->f_open) {
         y->wlen = 0;
@@ -1149,9 +1229,7 @@ static void cut_batch(mail_sync_t *y) {
     const char *why = y->write_failed
                           ? (y->write_fr == FR_DENIED ? "the card is full" : fr_text(y->write_fr))
                       : y->too_much
-                          ? (y->over_sync
-                                 ? "the per-sync limit of downloads was reached; the next sync goes on"
-                                 : "the server sent more for a message than it announced; stopped")
+                          ? "the per-sync limit of downloads was reached; the next sync goes on"
                           : "stopped";
     y->nbatch = 0;
     y->batch_limits = 0;
@@ -1187,9 +1265,7 @@ static void downloaded(mail_sync_t *y) {
         return;
     }
     if (y->too_much) {
-        stop_now(y, y->over_sync
-                        ? "the per-sync limit of downloads was reached; the next sync goes on"
-                        : "the server sent more for a message than it announced; stopped");
+        stop_now(y, "the per-sync limit of downloads was reached; the next sync goes on");
         return;
     }
     y->phase = PH_DOWNLOAD;

@@ -445,6 +445,77 @@ TEST(neither_copy_opens_makes_a_new_key_in_both) {
     CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));
 }
 
+// --- #524 -----------------------------------------------------------------------------------------
+
+static uint32_t fnv(const uint8_t *p, uint32_t n) {
+    uint32_t h = 2166136261u;
+    while (n--) {
+        h ^= *p++;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+// A plain (version 1) record of `key`, as the oldest firmware stored it.
+static void plain_record(uint8_t page[HOSTREC_PAGE], const uint8_t key[82]) {
+    memset(page, 0xff, HOSTREC_PAGE);
+    memcpy(page, "SOSK", 4);
+    page[4] = 1; page[5] = page[6] = page[7] = 0;
+    page[8] = 82; page[9] = page[10] = page[11] = 0;
+    uint32_t c = fnv(key, 82);
+    page[12] = (uint8_t)c; page[13] = (uint8_t)(c >> 8); page[14] = (uint8_t)(c >> 16);
+    page[15] = (uint8_t)(c >> 24);
+    memcpy(page + 16, key, 82);
+}
+
+// F113: an open board takes over a plain key; sealing it fails (a flash write fails). The key
+// is used, and health must see it unsealed, not "sealed, as loaded".
+TEST(plain_take_over_with_failed_seal_is_reported_unsealed) {
+    uint8_t made[82], k[82];
+    factory();
+    new_owner(1);
+    CHECK(get(made));
+    plain_record(flash_page, made);
+    memset(copy_page, 0xff, sizeof(copy_page));
+    CHECK_EQ(hostrec_kind(flash_page), HOSTREC_PLAIN);
+    copy_write_fails = true;
+    boot();
+    CHECK(get(k));
+    CHECK(!memcmp(k, made, 82));                // the same key goes on being used
+    hostkey_health_t h;
+    hostkey_health(&h);
+    CHECK(h.have_key);
+    CHECK(h.unsealed);                          // and health is told
+    CHECK_EQ(hostrec_kind(flash_page), HOSTREC_PLAIN);
+    copy_write_fails = false;
+    boot();                                     // the next boot seals it
+    CHECK(get(k));
+    hostkey_health(&h);
+    CHECK(!h.unsealed);
+    CHECK_EQ(hostrec_kind(flash_page), HOSTREC_SEALED);
+}
+
+// F112: a version 2 A whose body is damaged, and B already holding this owner's sealed copy
+// of the same key (a cut between the migration's two writes, then A damaged): B opens, the
+// fingerprint stays, nothing new is made, and A is repaired.
+TEST(damaged_old_a_with_owner_sealed_b_keeps_the_key) {
+    uint8_t made[82], k[82];
+    factory();
+    new_owner(1);
+    CHECK(get(made));                           // both copies: owner-sealed
+    // A becomes a version 2 header with a damaged body.
+    flash_page[4] = 2;
+    flash_page[40] ^= 0x5a;
+    CHECK_EQ(hostrec_kind(flash_page), HOSTREC_SEALED_OLD);
+    CHECK_EQ(hostrec_kind(copy_page), HOSTREC_SEALED);
+    int made_before = keys_made;
+    boot();
+    CHECK(get(k));
+    CHECK(!memcmp(k, made, 82));
+    CHECK_EQ(keys_made, made_before);
+    CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));    // A repaired from B
+}
+
 TEST_MAIN(
     RUN(no_host_key_until_the_board_has_an_owner);
     RUN(config_reset_takes_the_host_key_with_the_owner);
@@ -459,4 +530,6 @@ TEST_MAIN(
     RUN(second_copy_torn_first_used_and_second_repaired);
     RUN(cut_mid_owner_change_uses_the_new_key);
     RUN(neither_copy_opens_makes_a_new_key_in_both);
+    RUN(plain_take_over_with_failed_seal_is_reported_unsealed);
+    RUN(damaged_old_a_with_owner_sealed_b_keeps_the_key);
 )

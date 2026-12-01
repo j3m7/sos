@@ -143,6 +143,12 @@
 #define SSH_KEEPALIVE_INTVL_MS 10000
 #define SSH_KEEPALIVE_COUNT    6
 
+/* An address as text, in a buffer of the caller's (a compound literal that lives until the end
+   of the enclosing block), not ip4addr_ntoa()'s one static buffer: that one is shared by
+   interrupt context (accept, FIN) and thread context, so a coincident accept could swap the
+   address in a log line (#522, audit F104). */
+#define IP_STR(ip) ipaddr_ntoa_r((ip), (char[IPADDR_STRLEN_MAX]){0}, IPADDR_STRLEN_MAX)
+
 #define SSH_PROTO_ID_STR "SSH-2.0-picoSSH wolfSSHv" LIBWOLFSSH_VERSION_STRING "\r\n"
 
 #define SSH_BUSY_POLL_TIME SSH_POLL_TICKS(2000)
@@ -293,7 +299,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 	if (!p) {
 		/* Connection closed by client: tear down in ssh_server_service(). */
 		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH client closed connection from %s:%u",
-			ip4addr_ntoa(&pcb->remote_ip), pcb->remote_port);
+			IP_STR(&pcb->remote_ip), pcb->remote_port);
 		ss->peer_closed = true;
 		return ERR_OK;
 	}
@@ -409,17 +415,22 @@ static bool penalty_note_failure(ssh_server_t *st, const ip_addr_t *ip)
 	ssh_penalty_t *p = penalty_find(st, ip);
 
 	if (!p) {
-		/* A free entry, or else the one whose window started first. */
-		p = &st->penalties[0];
+		/* A free entry, or else the one whose window started first among those not yet at
+		   the limit: a blocked address keeps its entry, so rotating through more addresses
+		   than there are entries can't free one (#523, audit F097). All blocked: not
+		   tracked. */
+		p = NULL;
 		for (int i = 0; i < SSH_PENALTY_SLOTS; i++) {
 			ssh_penalty_t *q = &st->penalties[i];
 			if (!q->fails) {
 				p = q;
 				break;
 			}
-			if (q->start_us < p->start_us)
+			if (q->fails < SSH_PENALTY_FAILS && (!p || q->start_us < p->start_us))
 				p = q;
 		}
+		if (!p)
+			return false;
 		ip_addr_set(&p->ip, ip);
 		p->fails = 0;
 		p->start_us = time_us_64();
@@ -665,7 +676,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	if (st->allow_connect_cb) {
 		if (st->allow_connect_cb(&pcb->remote_ip) <= 0) {
 			LOG_MSG(LOG_AUTH | LOG_ERR, "SSH connection rejected from %s",
-				ip4addr_ntoa(&pcb->remote_ip));
+				IP_STR(&pcb->remote_ip));
 			return ERR_MEM;
 		}
 	}
@@ -683,7 +694,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	}
 
 	LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted connection from %s:%u (session %u)",
-		ip4addr_ntoa(&pcb->remote_ip), pcb->remote_port, ss->index + 1);
+		IP_STR(&pcb->remote_ip), pcb->remote_port, ss->index + 1);
 
 	/* The wolfSSH session is created by ssh_session_setup() in thread context: wolfSSH_new()
 	   allocates, and this callback runs in interrupt context. rb_in and rb_out are reset there
@@ -712,6 +723,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	ss->session_id = 0;
 	ss->handshake_us = 0;
 	ss->accept_start_us = time_us_64();
+	ss->busy_at_accept = st->rejected_busy;
 	ss->peer_closed = false;
 	ss->work_pending = true;
 	ss->cstate = CS_ACCEPT;
@@ -810,16 +822,35 @@ static int user_auth_types_cb(WOLFSSH *ssh, void *ctx)
 }
 
 
-/* Called by wolfSSH after it has verified the signature of a public key request (user_auth_cb
-   runs before that, so it can't tell a good signature from a junk one). Records the key the
-   login is made with, so the application can tell which of its keys a session uses. */
+/* Called by wolfSSH after it has checked the signature of a public key request (user_auth_cb
+   runs before that, so it can't tell a good signature from a junk one), with the outcome: the
+   one place a login can be logged as accepted (#522, audit F095). Records the key the login is
+   made with, so the application can tell which of its keys a session uses. */
 static int user_auth_result_cb(byte result, WS_UserAuthData *auth_data, void *ctx)
 {
 	ssh_session_t *ss = ctx;
+	ssh_server_t *st = ss ? ss->server : NULL;	/* LOG_MSG's */
 
 	if (!ss || !auth_data)
 		return WS_SUCCESS;
 	ss->auth_key_len = 0;
+	if (auth_data->type == WOLFSSH_USERAUTH_PUBLICKEY) {
+		char hash[64] = "?";
+		char ip[IPADDR_STRLEN_MAX];
+
+		ssh_server_get_pubkey_hash(auth_data->sf.publicKey.publicKey,
+					auth_data->sf.publicKey.publicKeySz, hash, sizeof(hash));
+		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
+		if (result == WOLFSSH_USERAUTH_SUCCESS) {
+			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted publickey for %s"
+				" (SHA256:%s) from %s (session %u)",
+				auth_data->username, hash, ip, ss->index + 1);
+		} else {
+			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH publickey signature failed for %s"
+				" (SHA256:%s) from %s (session %u)",
+				auth_data->username, hash, ip, ss->index + 1);
+		}
+	}
 	if (result == WOLFSSH_USERAUTH_SUCCESS && auth_data->type == WOLFSSH_USERAUTH_PUBLICKEY) {
 		word32 klen = auth_data->sf.publicKey.publicKeySz;
 		if (klen <= sizeof(ss->auth_key)) {
@@ -844,7 +875,7 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 
 
 	if (auth_type == WOLFSSH_USERAUTH_PUBLICKEY) {
-		char hash[64];
+		char hash[64] = "?";	/* left as is if hashing fails (F103) */
 		ret = st->auth_cb(st->auth_cb_ctx,
 				auth_data->username,
 				auth_data->usernameSz,
@@ -857,15 +888,12 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 		/* Where from, so a line in the auth log stands on its own. */
 		char ip[IPADDR_STRLEN_MAX];
 		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
-		if (ret == WOLFSSH_USERAUTH_SUCCESS) {
-			if (auth_data->sf.publicKey.hasSignature)
-				LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted publickey for %s"
-					" (SHA256:%s) from %s (session %u)",
-					auth_data->username, hash, ip, ss->index + 1);
-		} else if (ret == WOLFSSH_USERAUTH_INVALID_USER) {
+		/* A trusted key isn't logged here: its signature isn't checked yet, and anyone can
+		   offer a public key; user_auth_result_cb() logs the outcome (F095). */
+		if (ret == WOLFSSH_USERAUTH_INVALID_USER) {
 			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for invalid user"
 				" %s (SHA256:%s) from %s", auth_data->username, hash, ip);
-		} else {
+		} else if (ret != WOLFSSH_USERAUTH_SUCCESS) {
 			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for user"
 				" %s (SHA256:%s) from %s", auth_data->username, hash, ip);
 		}
@@ -1216,6 +1244,21 @@ static int term_resize_cb(WOLFSSH *ssh, word32 columns, word32 rows, word32 widt
 
 /* Create the wolfSSH session for a newly accepted connection (deferred from ssh_server_accept,
    which runs in interrupt context). Also frees the session left behind by a reclaimed slot. */
+/* The shell's input and output buffers, at login (thread context; they're used only there).
+   A slot reclaimed from a closing session may still have them. False if out of memory. */
+static bool ssh_session_login_buffers(ssh_session_t *ss)
+{
+	ssh_server_t *st = ss->server;
+
+	if (!ss->rb_in.buf && ssh_ringbuffer_init(&ss->rb_in, NULL, st->rxbuf_size))
+		return false;
+	if (!ss->rb_out.buf && ssh_ringbuffer_init(&ss->rb_out, NULL, st->txbuf_size))
+		return false;
+	ssh_ringbuffer_flush(&ss->rb_in);
+	ssh_ringbuffer_flush(&ss->rb_out);
+	return true;
+}
+
 static bool ssh_session_setup(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
@@ -1226,25 +1269,21 @@ static bool ssh_session_setup(ssh_session_t *ss)
 		ss->ssh = NULL;
 	}
 
-	/* Allocate the session buffers, unless this slot was reclaimed from a closing session
-	   (interrupt context can't free, so it keeps them and they are reused). */
+	/* Allocate the TCP input buffer, unless this slot was reclaimed from a closing session
+	   (interrupt context can't free, so it keeps its buffers and they are reused). rb_in and
+	   rb_out wait for the login (ssh_session_login_buffers()): before it, a connection costs
+	   only this one, plus what wolfSSH allocates (#523, audit F098). */
 	if (!ss->rb_tcp_in.buf) {
-		ssh_ringbuffer_t tcp_in = {0}, in = {0}, out = {0};
-		if (ssh_ringbuffer_init(&tcp_in, NULL, st->tcp_in_size) ||
-		    ssh_ringbuffer_init(&in, NULL, st->rxbuf_size) ||
-		    ssh_ringbuffer_init(&out, NULL, st->txbuf_size)) {
+		ssh_ringbuffer_t tcp_in = {0};
+		if (ssh_ringbuffer_init(&tcp_in, NULL, st->tcp_in_size)) {
 			ssh_ringbuffer_destroy(&tcp_in);
-			ssh_ringbuffer_destroy(&in);
-			ssh_ringbuffer_destroy(&out);
 			LOG_MSG(LOG_ERR, "ssh_session_setup: out of memory for session buffers");
 			return false;
 		}
-		/* Install them and move any input held by ssh_server_recv() under the lock, so the
+		/* Install it and move any input held by ssh_server_recv() under the lock, so the
 		   receive callback sees either no buffer or a complete one. */
 		bool fits = true;
 		cyw43_arch_lwip_begin();
-		ss->rb_in = in;
-		ss->rb_out = out;
 		ss->rb_tcp_in = tcp_in;
 		if (ss->rx_held) {
 			fits = ss->rx_held->tot_len <= ssh_ringbuffer_free(&ss->rb_tcp_in);
@@ -1326,13 +1365,11 @@ static void ssh_session_service(ssh_session_t *ss)
 	cyw43_arch_lwip_end();
 
 	if (ss->cstate == CS_ACCEPT) {
-		/* With every slot in use, others are waiting for this one: less time to log in. */
-		bool full = true;
-		for (unsigned i = 0; i < st->max_sessions; i++) {
-			const ssh_session_t *o = &st->sessions[i];
-			if (o->cstate == CS_NONE || (o->cstate == CS_CLOSING && o->exit_sent))
-				full = false;	/* free, or reclaimable by a new connection */
-		}
+		/* Once a connection has been refused for want of a slot while this one is still
+		   logging in, others are waiting for it: less time to log in. Every slot merely being
+		   in use isn't enough: the last free slot's own login would always get the short
+		   grace, too short for a passphrase or a hardware key (#523, audit F096). */
+		bool full = st->rejected_busy != ss->busy_at_accept;
 		uint64_t grace = full ? SSH_LOGIN_GRACE_BUSY_US : SSH_LOGIN_GRACE_US;
 		if (full && time_us_64() - ss->accept_start_us > grace)
 			st->dropped_stale++;
@@ -1341,7 +1378,7 @@ static void ssh_session_service(ssh_session_t *ss)
 			uint16_t port;
 			if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
 				LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH login timed out for %s:%u (session %u)",
-					ip4addr_ntoa(&ip), port, ss->index + 1);
+					IP_STR(&ip), port, ss->index + 1);
 			ssh_close_session(ss);
 			return;
 		}
@@ -1374,6 +1411,12 @@ static void ssh_session_service(ssh_session_t *ss)
 		res = SSH_TIMED(st, wolfSSH_accept(ss->ssh));
 		if (res == WS_SUCCESS || res == WS_SFTP_COMPLETE) {	/* shell, or sftp subsystem */
 			LOG_MSG(LOG_DEBUG, "wolfSSH_accept(): ok");
+			if (!ssh_session_login_buffers(ss)) {
+				LOG_MSG(LOG_ERR, "SSH session %u: out of memory for session buffers",
+					ss->index + 1);
+				ssh_close_session(ss);
+				return;
+			}
 			ss->cstate = CS_CONNECT;
 			ss->session_id = ++st->logins;
 			ss->handshake_us = (uint32_t)(time_us_64() - ss->accept_start_us);
@@ -1396,7 +1439,7 @@ static void ssh_session_service(ssh_session_t *ss)
 				uint16_t port;
 				if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
 					LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH connection rejected from %s:%u",
-						ip4addr_ntoa(&ip), port);
+						IP_STR(&ip), port);
 			} else {
 				LOG_MSG(LOG_INFO, "wolfSSH_accept(): failed: %d (%d)", err, res);
 			}
@@ -1756,7 +1799,7 @@ err_t ssh_session_disconnect(ssh_session_t *ss)
 
 	if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
 		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH user (%s) disconnected from %s:%u (session %u)",
-			ss->login[0] ? ss->login : "<unknown>", ip4addr_ntoa(&ip), port,
+			ss->login[0] ? ss->login : "<unknown>", IP_STR(&ip), port,
 			ss->index + 1);
 
 	if (ss->cstate == CS_CONNECT && ss->ssh && !ss->peer_closed) {

@@ -20,9 +20,10 @@ ssh <device-ip>
 - Only public-key login is accepted, with one of the trusted keys. The user name doesn't
   matter: any name logs in with a trusted key, and the name is only shown (`ssh`, `who`, the
   log). The keys are what decide who gets in.
-- The Ed25519 host key is generated on the device when it is first set up and stored in the
-  last 4 KB flash sector (the key sector), sealed; it survives reflashing. The private key
-  never leaves the device.
+- The Ed25519 host key is generated on the device when it is first set up and stored sealed,
+  in two copies: in the last 4 KB flash sector (the key sector) and in a sector of its own, so
+  a power cut while it's written leaves one whole copy. It survives reflashing. The private
+  key never leaves the device.
 - **The host key belongs to the board's owner.** It is sealed under a key that depends on the
   board and on the owner secret in its configuration. Erasing the configuration (`config
   reset`, provisioning it again, or erasing it over USB) therefore makes the host key
@@ -34,9 +35,12 @@ ssh <device-ip>
   ("Too many connections: all 3 SSH sessions are in use, try again later"). Each session gets
   its own shell, separate from the others and from the USB console.
 - Connections that don't log in can't hold the server. A connection has 30 s to log in, but
-  only 5 s while every session is in use. An address whose connections end without a login 30
-  times within a minute is refused (its connections are reset) until it has stayed away for a
-  minute; successful logins don't count. `ssh` shows how often either happened.
+  only 5 s once another connection has been refused while it is still logging in (someone is
+  waiting for its slot). An address whose connections end without a login 30 times within a
+  minute is refused (its connections are reset) until it has stayed away for a minute;
+  successful logins don't count. Up to 16 addresses are tracked, and an address that has been
+  refused keeps its place, so rotating through addresses doesn't free one. `ssh` shows how
+  often either happened.
 - Keys and nonces come from wolfCrypt's Hash-DRBG, seeded from the RP2350's hardware random
   number generator through the SDK.
 - `help` lists commands; `ssh` shows the active sessions (yours marked `*`) and `who` who is

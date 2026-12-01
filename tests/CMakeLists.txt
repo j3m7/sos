@@ -841,6 +841,12 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
+    # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
+    add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c)
+    target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_held PRIVATE fatfs_host)
+    add_test(NAME lua_held COMMAND test_lua_held)
+
     # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
     # f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
     add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c)
@@ -1285,6 +1291,15 @@ if (TARGET wolfssh_host)
     add_executable(test_sshd_lifecycle test_sshd_lifecycle.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_lifecycle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_lifecycle COMMAND test_sshd_lifecycle)
+    # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
+    add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
+        ${WOLFSSH_HOST_SFTP_SRC})
+    target_include_directories(test_sshd_authlog BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE}
+        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_sshd_authlog PRIVATE MEMCARD_NO_TIME)
+    target_link_libraries(test_sshd_authlog PRIVATE wolfssh_host)
+    add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
