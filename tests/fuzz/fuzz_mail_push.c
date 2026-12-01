@@ -356,8 +356,10 @@ static void local_changes(void) {
                 const char *name = t % 8 == 7 ? "INBOX" : srv.boxes[t % srv.nboxes].name;
                 const char *twhy = mail_targets_add(TARGETS, name, &index, hook, NULL);
                 if (twhy && strcmp(twhy, "cut") &&
-                    strcmp(twhy, "too many different move targets wait; sync first") &&
-                    strcmp(twhy, "the move targets file is full; sync first")) {
+                    strcmp(twhy, "too many different move targets (255, never compacted): "
+                                 "use a folder already moved to") &&
+                    strcmp(twhy, "the move targets file is full (never compacted): "
+                                 "use a folder already moved to")) {
                     fprintf(stderr, "  targets refused: %s\n", twhy);
                     FAIL("mail_targets_add() failed for a reason change.h doesn't list");
                 }

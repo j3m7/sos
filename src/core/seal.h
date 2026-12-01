@@ -8,8 +8,9 @@
 //
 // Nonces are random, not counted: a counter kept in flash could be rolled back by rewriting the
 // flash. With 96 random bits, the chance that two of the seals a board ever makes share a nonce
-// stays negligible (a board saves its configuration a few thousand times at most; the usual
-// limit for random nonces is 2^32 seals per key).
+// stays negligible (a board makes a few thousand seals at most, counting every kind: configuration
+// saves, the SSH host key record and mail account passwords; the usual limit for random nonces
+// is 2^32 seals per key).
 //
 // Pure C over wolfCrypt, host tested. Randomness comes through a function pointer.
 

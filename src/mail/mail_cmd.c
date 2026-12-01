@@ -196,6 +196,85 @@ static void tls_failed(shell_t *sh, login_job_t *j) {
     shell_job_failed(sh);
 }
 
+// --- the account's sync state belongs to one mailbox (#527, F047) ------------------------------
+//
+// mail remove keeps the mail and its sync state on the card, so that `mail add` of the same
+// mailbox (with another cap, say) goes on from it. But the name may come back for another
+// mailbox: its states would push the old mailbox's queued flags, moves and deletes at the new
+// server. So `mail add` stamps the state directory with the server and the login (`owner`), and a
+// stamp for another mailbox has the old states removed first, their pending changes counted.
+
+// The local changes not yet sent in the state file at path (0 if it can't be read).
+static uint32_t state_pending(const char *path) {
+    static FIL f;
+    uint8_t buf[MAIL_STATE_HEADER];
+    UINT got = 0;
+    if (f_open(&f, path, FA_READ) != FR_OK)
+        return 0;
+    mail_fstate_t st = {0};
+    uint32_t count = 0, pending = 0, last = 0;
+    if (f_read(&f, buf, MAIL_STATE_HEADER, &got) == FR_OK && got == MAIL_STATE_HEADER &&
+        !mail_fstate_header(buf, &st, &count)) {
+        for (uint32_t i = 0; i < count; i++) {
+            mail_rec_t r;
+            if (f_read(&f, buf, MAIL_STATE_RECORD, &got) != FR_OK || got != MAIL_STATE_RECORD ||
+                mail_fstate_record(buf, &st, last, &r))
+                break;
+            last = r.uid;
+            pending += mail_rec_pending(&r);
+        }
+    }
+    f_close(&f);
+    return pending;
+}
+
+static void claim_state(shell_t *sh, const mail_account_t *a) {
+    static char dir[MAIL_SYNC_PATH_MAX], have[MAIL_HOST_MAX + MAIL_USER_MAX + 4];
+    static char path[MAIL_SYNC_PATH_MAX + 264];     // dir, '/' and a long file name
+    static FILINFO fi;
+    static DIR d;
+    char want[MAIL_HOST_MAX + MAIL_USER_MAX + 4];
+    int wn = snprintf(want, sizeof(want), "%s\n%s\n", a->host, a->user);
+    snprintf(dir, sizeof(dir), "%s/%s", MAIL_STATE_DIR, a->name);
+    snprintf(path, sizeof(path), "%s/owner", dir);
+    FIL f;
+    UINT got = 0;
+    bool stamped = f_open(&f, path, FA_READ) == FR_OK;
+    if (stamped) {
+        f_read(&f, have, sizeof(have) - 1, &got);
+        f_close(&f);
+        have[got] = '\0';
+    }
+    if (stamped && strcmp(have, want) != 0 && f_opendir(&d, dir) == FR_OK) {
+        uint32_t states = 0, pending = 0;
+        while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+            size_t n = strlen(fi.fname);
+            bool state = n > 6 && !strcmp(fi.fname + n - 6, ".state");
+            if ((fi.fattrib & AM_DIR) || !(state || !strcmp(fi.fname, "folders")))
+                continue;
+            int pn = snprintf(path, sizeof(path), "%s/%s", dir, fi.fname);
+            if (pn < 0 || (size_t)pn >= sizeof(path))
+                continue;
+            if (state)
+                pending += state_pending(path);
+            if (f_unlink(path) == FR_OK)
+                states += state;
+        }
+        f_closedir(&d);
+        shell_printf(sh, "mail add: '%s' was another mailbox before: its sync state here (%u "
+                         "folder(s), %u local change(s) not sent) was removed\n",
+                     a->name, (unsigned)states, (unsigned)pending);
+        snprintf(path, sizeof(path), "%s/owner", dir);
+    }
+    f_mkdir(MAIL_STATE_DIR);
+    f_mkdir(dir);
+    if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
+        UINT w = 0;
+        f_write(&f, want, (UINT)wn, &w);
+        f_close(&f);
+    }
+}
+
 static void logged_in(shell_t *sh, login_job_t *j) {
     uint32_t ms = now_ms() - j->t0;
     if (j->work)
@@ -213,6 +292,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
     }
     shell_printf(sh, "mail: account '%s' added: logged in to %s and %s as %s (%u ms)\n",
                  j->a.name, j->a.host, j->a.smtp, j->a.user, (unsigned)ms);
+    claim_state(sh, &j->a);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s added (%s, user %s)", j->a.name,
             j->a.host, j->a.user);
 }
@@ -508,7 +588,11 @@ static void got_from(shell_t *sh, char *answer, void *arg) {
         return;
     }
     strcpy(form.from, *v ? v : form.user);
-    const char *err = mail_account_check(&form);
+    // An address mail send can use: a bare login name (the default when none is typed) saved
+    // here made every send fail later (#527, F045).
+    const char *err = mail_account_from_ok(form.from)
+                          ? mail_account_check(&form)
+                          : "the From address isn't one mail can be sent from (name@domain)";
     if (err) {
         shell_eprintf(sh, "mail add: %s\n", err);
         shell_ask(sh, from_prompt, false, got_from, NULL);
@@ -1116,6 +1200,11 @@ static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
                      st->oversized > 1 ? "; others too" : "");
     if (st->removed)
         shell_printf(sh, ", %u removed", (unsigned)st->removed);
+    if (st->trimmed)                        // #527: the cap was lowered
+        shell_printf(sh, " (%u record(s) over the account's cap dropped, the oldest first; "
+                         "local changes kept)", (unsigned)st->trimmed);
+    if (st->state_broken)
+        shell_printf(sh, " (the folder's state here wasn't valid: started again)");
     if (st->refetched)                      // #531
         shell_printf(sh, " (%u downloaded again: their files had gone)",
                      (unsigned)st->refetched);
@@ -1144,7 +1233,8 @@ static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
     if (st->left_pending)
         shell_printf(sh, " (%u change(s) not sent this time)", (unsigned)st->left_pending);
     if (st->dropped_pending)
-        shell_printf(sh, " (%u local change(s) dropped: gone on the server, or reset)",
+        shell_printf(sh, " (%u local change(s) dropped: gone on the server, reset, or over the "
+                         "account's cap)",
                      (unsigned)st->dropped_pending);
     if (st->short_listing)
         shell_printf(sh, " (the server listed fewer messages than it has: nothing removed this "

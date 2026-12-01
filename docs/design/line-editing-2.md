@@ -310,7 +310,7 @@ With the pyte driver from #355's run: `term.py` on `ssh -tt`, and on the console
    - Ctrl-L redraws only the prompt.
    - Ctrl-R and Ctrl-T do nothing.
    - The wipes (§5) are checked by the host tests only: no board command shows these buffers.
-5. `just smoke` passes, and dev-1 goes back to main.
+5. `tools/board/smoke.py` passes, and dev-1 goes back to main.
 
 ## 9. Decisions (the user's, 2026-11-29: each as recommended)
 

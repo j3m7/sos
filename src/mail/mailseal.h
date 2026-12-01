@@ -11,7 +11,7 @@
 // One account key per board and owner, the same for all its accounts (the info is constant):
 // what ties a password to its account is the associated data. The password is sealed with
 // AES-256-GCM (core/seal.h) under that key, with a random nonce and the account's bound lines
-// (mail_account_aad(): v, name, host, port, user) as associated data. So:
+// (mail_account_aad(): v, name, host, port, smtp, smtp_port, user, from) as associated data. So:
 // - a card read elsewhere doesn't give the password: the key needs this board's root secret;
 // - `config reset` erases the owner secret, and with it the account key: the passwords on
 //   the card can't be opened any more (crypto-erasure, as for encrypted cards);
