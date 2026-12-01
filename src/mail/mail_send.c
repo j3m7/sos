@@ -56,6 +56,8 @@
 #include "tls/tls.h"
 #include "tls/tls_admit.h"
 
+_Static_assert(DRAFT_RCPT_MAX <= SMTP_RCPT_MAX, "every recipient a draft holds fits the engine");
+
 #if SOS_HAVE_EDITOR
 #include "edit/edit.h"
 #endif
@@ -703,7 +705,9 @@ static bool append_begin(shell_t *sh, send_job_t *j) {
     heap_release(HEAP_MAIL, j->m);
     j->m = NULL;
     j->imap = heap_zalloc(HEAP_MAIL, sizeof(*j->imap));
-    j->src = heap_alloc(HEAP_MAIL, outbox_source_size());
+    // Zeroed: a failure before outbox_source_open() (in append_step) ends in job_free(), whose
+    // outbox_source_close() reads the open flags (#481).
+    j->src = heap_zalloc(HEAP_MAIL, outbox_source_size());
     if (j->imap && j->src)
         j->tls = tls_open(j->p->a.host, j->p->a.port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
     if (!j->imap || !j->src || !j->tls)
@@ -841,7 +845,8 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
     smtp_state_t st = smtp_step(j->m, now_ms());
     if (st == SMTP_S_READY && !j->sending) {
         j->sending = true;
-        j->src = heap_alloc(HEAP_MAIL, outbox_source_size());
+        j->src = heap_zalloc(HEAP_MAIL, outbox_source_size());     // as in append_begin()
+        // On this frame: smtp_send() copies the pointers (the addresses stay in j->p).
         const char *rcpt[DRAFT_RCPT_MAX];
         for (unsigned i = 0; i < j->p->env.nrcpt; i++)
             rcpt[i] = j->p->env.rcpt[i];

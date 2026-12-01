@@ -481,6 +481,8 @@ bool smtp_send(smtp_t *s, const smtp_envelope_t *env, const smtp_body_t *body, u
         return false;
     }
     s->env = *env;
+    memcpy(s->rcpt, env->rcpt, env->nrcpt * sizeof(s->rcpt[0]));   // the caller's may be gone
+    s->env.rcpt = s->rcpt;
     s->body = *body;
     s->rcpt_i = 0;
     s->refused = -1;

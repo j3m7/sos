@@ -84,6 +84,8 @@ smtp_body_t outbox_source_body(outbox_source_t *s);
 // The same for IMAP APPEND (mail_session_append()): the same reading, hashing and check. Open a
 // fresh source for each use: the hash covers one pass over the file.
 mail_source_t outbox_source_literal(outbox_source_t *s);
+// Closes what is open. Safe on a zeroed source never opened (allocate with heap_zalloc: a
+// failure before outbox_source_open() still ends in this close, #481) and on one already closed.
 void outbox_source_close(outbox_source_t *s);
 
 // The files after the outcome. keep_copy: sent=append, the .eml stays for APPEND. NULL, or what

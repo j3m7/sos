@@ -87,8 +87,9 @@ typedef struct {
 } smtp_body_t;
 
 // The envelope: addresses as the draft parser checked them (no '<', '>', space or control: the
-// engine refuses any that has one, whatever the caller checked). The pointers must stay valid
-// until the message's outcome is known.
+// engine refuses any that has one, whatever the caller checked). The address strings must stay
+// valid until the message's outcome is known; the array of rcpt pointers and the struct itself
+// are copied by smtp_send(), so they may be on the caller's stack (#481).
 typedef struct {
     const char *from;
     const char *const *rcpt;
@@ -114,7 +115,8 @@ typedef struct {
     uint8_t out[SMTP_OUT_MAX];
     size_t out_len, out_pos;
     // The message under way.
-    smtp_envelope_t env;
+    smtp_envelope_t env;                // env.rcpt points at rcpt below
+    const char *rcpt[SMTP_RCPT_MAX];    // the caller's rcpt pointers, copied
     smtp_body_t body;
     unsigned rcpt_i;
     int refused;                        // the recipient refused (index), -1: none (or MAIL FROM)
