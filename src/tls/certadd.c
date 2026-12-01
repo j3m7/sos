@@ -689,28 +689,29 @@ static bool parse_target(const char *s, add_job_t *j) {
     return true;
 }
 
-void certadd_command(shell_t *sh, char *args) {
+// The command up to its job: false, after saying why, when it doesn't start.
+static bool certadd_start(shell_t *sh, char *args) {
     if (!sh->io->admin) {
         shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
-        return;
+        return false;
     }
     char *argv[3] = {NULL};
     int argc = 0;
     for (char *t = strtok(args, " "); t; t = strtok(NULL, " ")) {
         if (argc == 2) {
             usage(sh);
-            return;
+            return false;
         }
         argv[argc++] = t;
     }
     if (argc < 1) {
         usage(sh);
-        return;
+        return false;
     }
     // The checks compare dates: without the time, an expired certificate would pass (§4.3).
     if (!timesync_clock_set()) {
         shell_eprintf(sh, CMD ": the clock isn't set: run 'time sync' first\n");
-        return;
+        return false;
     }
     // The same check as before writing (add_root(), which makes it again): said now, it saves
     // the connections and the question when the answer could only be a refusal.
@@ -721,23 +722,23 @@ void certadd_command(shell_t *sh, char *args) {
     heap_release(HEAP_NET, base_buf);
     if (base == CERTSTORE_BASE_REFUSED) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, base_why ? base_why : "can't be used");
-        return;
+        return false;
     }
     drop_pending();                             // a question left unanswered by an earlier run
     add_job_t *j = heap_zalloc(HEAP_NET, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, CMD ": out of memory\n");
-        return;
+        return false;
     }
     if (!parse_target(argv[0], j)) {
         shell_eprintf(sh, CMD ": %s: not a host name, with an optional :port\n", argv[0]);
         heap_release(HEAP_NET, j);
-        return;
+        return false;
     }
     if (tls_host_is_ip(j->host)) {
         shell_eprintf(sh, CMD ": %s: " TLS_IP_HOST "; use its name\n", j->host);
         heap_release(HEAP_NET, j);
-        return;
+        return false;
     }
     if (argv[1]) {
         http_url_t u;
@@ -745,15 +746,23 @@ void certadd_command(shell_t *sh, char *args) {
         if (err || strlen(argv[1]) > CERTCHECK_URL_MAX) {
             shell_eprintf(sh, CMD ": %s: %s\n", argv[1], err ? err : "URL too long");
             heap_release(HEAP_NET, j);
-            return;
+            return false;
         }
         snprintf(j->root_url, sizeof(j->root_url), "%s", argv[1]);
     }
     shell_eprintf(sh, "connecting to %s:%u\n", j->host, j->port);
     if (!open_conn(sh, j, NULL, 0)) {
         heap_release(HEAP_NET, j);
-        return;
+        return false;
     }
     j->phase = P_CAPTURE;
     shell_run_job(sh, add_step, j);
+    return true;
+}
+
+// Every refusal before the job fails the command (#554): a scripted console session, or a line
+// with a pipe, can tell it from a success.
+void certadd_command(shell_t *sh, char *args) {
+    if (!certadd_start(sh, args))
+        shell_job_failed(sh);
 }

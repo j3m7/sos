@@ -550,13 +550,15 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         if (ignore_missing && !check)
             shell_eprintf(sh, "%s: --ignore-missing is for -c\n", alg->cmd);
         usage(sh, alg);
+        shell_job_failed(sh);               // #554: every refusal fails the command
         return;
     }
     if (!sdcard_mount(sh))
-        return;
+        return;                             // said why and failed it
     sums_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j) + bytes);
     if (!j) {
         shell_eprintf(sh, "%s: out of memory\n", alg->cmd);
+        shell_job_failed(sh);
         return;
     }
     j->alg = alg;
@@ -579,12 +581,14 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         j->list_name = j->names;
         if (!path_resolve(sh->cwd, j->list_name, path, sizeof(path))) {
             shell_eprintf(sh, "path too long\n");
+            shell_job_failed(sh);
             heap_release(HEAP_FILES, j);
             return;
         }
         FRESULT fr = f_open(&j->list, path, FA_READ);
         if (fr != FR_OK) {
             say(sh, alg->cmd, j->list_name, files_error(fr));
+            shell_job_failed(sh);
             heap_release(HEAP_FILES, j);
             return;
         }
