@@ -33,31 +33,58 @@ runs:
         fi
         echo "::endgroup::"
 
-    # picotool and the SDK: the versions the development machine uses (docs/building.md).
+    # picotool and the SDK: the versions the development machine uses (docs/building.md), by
+    # tag and by commit (#501). The clone is by tag; the commit it gives must be the one pinned
+    # here, or the step fails: a moved tag can't change a build unseen. A new release: change
+    # both lines of the one you update (the cache key follows the commits).
+    - name: Pico SDK and picotool pins
+      shell: bash
+      run: |
+        {
+          echo "PICO_SDK_TAG=2.3.1"
+          echo "PICO_SDK_COMMIT=079c6f39023649b154152db30f1d781e884879bc"
+          echo "PICOTOOL_TAG=2.3.1"
+          echo "PICOTOOL_COMMIT=2041936441b48a3cc53ae3da9e805229fe8f4e18"
+        } >> "$GITHUB_ENV"
+
     - name: Pico SDK and picotool cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           /opt/pico-sdk
           /opt/picotool
-        key: pico-sdk-2.3.1-picotool-2.3.1-${{ runner.os }}-v1
+        key: pico-sdk-${{ env.PICO_SDK_COMMIT }}-picotool-${{ env.PICOTOOL_COMMIT }}-${{ runner.os }}-v2
 
     - name: Pico SDK and picotool
       shell: bash
       run: |
+        # pinned <what> <commit wanted> <commit found>: fail the step unless they are the same.
+        pinned() {
+          if [[ $2 != "$3" ]]; then
+            echo "::error::$1 is at commit ${3:-(none)}, not the pinned $2 (.github/actions/setup/action.yml)"
+            exit 1
+          fi
+          echo "$1: $3 (pinned)"
+        }
         if [[ ! -d /opt/pico-sdk/src ]]; then
-          git clone -q --depth 1 --branch 2.3.1 --recurse-submodules --shallow-submodules \
+          git clone -q --depth 1 --branch "$PICO_SDK_TAG" --recurse-submodules --shallow-submodules \
             https://github.com/raspberrypi/pico-sdk.git /opt/pico-sdk
         fi
+        pinned "Pico SDK $PICO_SDK_TAG" "$PICO_SDK_COMMIT" "$(git -C /opt/pico-sdk rev-parse HEAD)"
+        # picotool is cached built, without its source: the commit it was built from is kept
+        # beside it and checked on every run.
         if [[ ! -x /opt/picotool/bin/picotool ]]; then
-          git clone -q --depth 1 --branch 2.3.1 https://github.com/raspberrypi/picotool.git /tmp/picotool-src
+          git clone -q --depth 1 --branch "$PICOTOOL_TAG" https://github.com/raspberrypi/picotool.git /tmp/picotool-src
+          pinned "picotool $PICOTOOL_TAG" "$PICOTOOL_COMMIT" "$(git -C /tmp/picotool-src rev-parse HEAD)"
           # -Wno-dev: picotool's own ExternalProject calls warn about CMake policy CMP0225
           # (author warnings in third-party code, nothing to fix here).
           cmake -S /tmp/picotool-src -B /tmp/picotool-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPICO_SDK_PATH=/opt/pico-sdk -DCMAKE_INSTALL_PREFIX=/opt/picotool -Wno-dev >/dev/null
           cmake --build /tmp/picotool-build >/dev/null
           cmake --install /tmp/picotool-build >/dev/null
+          git -C /tmp/picotool-src rev-parse HEAD > /opt/picotool/COMMIT
         fi
+        pinned "picotool $PICOTOOL_TAG (built)" "$PICOTOOL_COMMIT" "$(cat /opt/picotool/COMMIT 2>/dev/null)"
         echo "PICO_SDK_PATH=/opt/pico-sdk" >> "$GITHUB_ENV"
         echo "picotool_DIR=/opt/picotool/lib/cmake/picotool" >> "$GITHUB_ENV"
         echo "/opt/picotool/bin" >> "$GITHUB_PATH"

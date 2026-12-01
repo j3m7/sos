@@ -748,17 +748,20 @@ static bool holds_mail(const folder_t *f) {
     return !(f->attrs & (IMAP_LIST_NOSELECT | IMAP_LIST_NONEXISTENT));
 }
 
-// Map every name; mark both of any pair FAT would take for one.
+// Map every name; mark every one of a group FAT would take for one name (#564: all of them,
+// whatever the server's order, as man mail says).
 static void folders_map(folders_t *fs) {
     for (unsigned i = 0; i < fs->n; i++) {
         folder_t *f = &fs->f[i];
         char out[MAIL_FOLDER_MAX + 1];
         f->why = f->cut ? "the server's name is too long"
                         : mail_folder_map(fs->names + f->off, f->len, f->delim, out, sizeof(out));
+        if (f->why)
+            continue;                   // out wasn't written (#564)
         size_t n = strlen(out) + 1;
-        if (!f->why && n - 1 + sizeof(".state") - 1 > 255)
+        if (n - 1 + sizeof(".state") - 1 > 255)
             f->why = "the name is too long for the card";  // its state file's name would be
-        if (!f->why && n > sizeof(fs->mapped) - fs->mapped_used)
+        else if (n > sizeof(fs->mapped) - fs->mapped_used)
             f->why = "too many long names to list";
         if (f->why)
             continue;
@@ -766,11 +769,17 @@ static void folders_map(folders_t *fs) {
         memcpy(fs->mapped + fs->mapped_used, out, n);
         fs->mapped_used += n;
     }
+    // Two passes: marking inside the comparison loop would leave the third of Work, work, WORK
+    // eligible (the first pair marked, then skipped in every later pair).
+    bool clash[FOLDERS_MAX] = {false};
     for (unsigned i = 0; i < fs->n; i++)
         for (unsigned k = i + 1; k < fs->n; k++)
             if (!fs->f[i].why && !fs->f[k].why &&
                 mail_folder_same(mapped_name(fs, &fs->f[i]), mapped_name(fs, &fs->f[k])))
-                fs->f[i].why = fs->f[k].why = same_case;
+                clash[i] = clash[k] = true;
+    for (unsigned i = 0; i < fs->n; i++)
+        if (clash[i])
+            fs->f[i].why = same_case;
 }
 
 static const char *special(unsigned attrs) {
