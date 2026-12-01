@@ -26,7 +26,8 @@ Root: GlobalSign
   SHA-256 CB:B5:22:D7:B7:F1:27:AD:6A:01:13:86:5B:DF:1C:D4:10:2E:7D:07:59:AF:63:5A:7C:F4:72:0D:C9:63:C5:3B
   www.python.org verifies with it (checked by a second connection)
   note: fetched over plain http; the signature checks above are what make that safe
-Compare the fingerprint with a source you trust, for example tools/root-lookup.sh CBB522D7 on your computer.
+Compare the fingerprint with a source you trust, for example on your computer:
+  tools/root-lookup.sh CBB522D7B7F127AD6A0113865BDF1CD4102E7D0759AF635A7CF4720DC963C53B
 Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
 ```
 
@@ -37,10 +38,11 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
   second connection, with that root trusted for it alone, must verify the site fully.
 - **You decide whether to trust it.** The board proves that this is the root the site chains
   to; anyone on the network path could have served a whole fake chain, so compare the
-  fingerprint with a source of your own. `tools/root-lookup.sh <fingerprint prefix>` on a
-  computer looks it up in that computer's trusted roots:
+  fingerprint with a source of your own. `tools/root-lookup.sh <fingerprint>` on a computer
+  looks it up in that computer's trusted roots (at least the first 16 hex digits; paste the
+  whole one the board prints):
   ```
-  $ tools/root-lookup.sh CBB522D7
+  $ tools/root-lookup.sh CBB522D7B7F127AD6A0113865BDF1CD4102E7D0759AF635A7CF4720DC963C53B
   GlobalSign  (/etc/ssl/certs/062cdee6.0, expires 2029-03-18)
   ```
 - **No URL in the certificate:** some sites (github.com, example.com) don't name their
@@ -70,7 +72,10 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
    `mkdir /var/conf/tls`, those that are missing.)
 3. On the console: `tls roots approve`. It lists each certificate (common name, key type, whether
    it's a CA, expiry, SHA-256 fingerprint) and checks TLS can use it; type `yes` to trust them.
-   The file's SHA-256 is saved with the configuration.
+   The file's SHA-256 is saved with the configuration. Only CA certificates can be roots: a
+   file holding a server's or device's own certificate (CA:FALSE, or a key usage without
+   certificate signing) is refused, because as a root it would vouch for any host name, not
+   just its own. SOS can't pin one server's certificate; add the CA that issued it instead.
 
 - **Only the console can change `/var/conf`**, which holds the settings kept on the card (the
   roots file, mail accounts). SSH shells, SFTP and Lua can read it but not write, delete or

@@ -29,7 +29,8 @@ Root: USERTrust ECC Certification Authority
   ECC P-384, CA, self-signed, expires 2038-01-18
   SHA-256 4F:F4:60:D5:4B:9C:86:DA:BF:BC:FC:57:12:E0:40:0D:2B:ED:3F:BC:4D:4F:BD:AA:86:E0:6A:DC:D2:A9:AD:7A
   github.com verifies with it (checked by a second handshake)
-Compare the fingerprint with a source you trust (tools/root-lookup.sh 4FF460D5 on your computer).
+Compare the fingerprint with a source you trust, for example on your computer:
+  tools/root-lookup.sh 4FF460D54B9C86DABFBCFC5712E0400D2BED3FBC4D4FBDAA86E06ADCD2A9AD7A
 Add it to /certs/roots.pem and trust the file? Type 'yes':
 ```
 
@@ -41,7 +42,14 @@ For servers whose chain names a URL for its issuer (most do), `<root-url>` isn't
   `approve` reads `/certs/roots.pem` (PEM bundle or back-to-back DER, ≤ 64 KB, ≤ 32
   certificates; [certbundle.c](../../src/tls/certbundle.c)), lists each certificate (CN, key
   type, CA, expiry, SHA-256), checks that wolfSSL can load it, prints the file's SHA-256, asks
-  `yes`, and stores the hash in the config (`certs_hash`). TLS uses the file only while its hash
+  `yes`, and stores the hash in the config (`certs_hash`). Only CA certificates can be anchors
+  (#489, audit F124): wolfSSL adds a loaded root as `WOLFSSL_USER_CA` without checking CA:TRUE
+  or keyCertSign, and never looks at a signer's basicConstraints when it builds a path, so a
+  device's own CA:FALSE certificate would vouch for any host name. `tls_load_root()` (trust.c)
+  refuses a certificate that isn't CA:TRUE, or whose key usage lacks keyCertSign; `approve`
+  then refuses the file, and TLS skips such a certificate in a file approved before (logged
+  once). Trusting one server's own certificate would need pinning to that host, which SOS
+  doesn't offer. TLS uses the file only while its hash
   matches. Approving and forgetting need `sh->io->admin` (the console).
 - **Writes to `/certs`** are console-only through `files_write_allowed()` and
   `path_is_protected()`. #299, a backslash `..` that reached `/certs` on exFAT cards from SSH, was
@@ -203,7 +211,7 @@ Print the path from the server's certificate up to the candidate, one line per c
 `approve` does:
 
 - subject, key type and size, CA, self-signed, expiry;
-- full SHA-256 fingerprint, plus the first 8 hex digits as the short form to look up;
+- full SHA-256 fingerprint, and the command to look it up with the whole fingerprint (§8);
 - "`<host>` verifies with it".
 
 Add a warning line when:
@@ -340,15 +348,22 @@ NTS keeps its reserved connection. It's refused below the usual ~64 KB heap floo
 ## 8. Host tool: `tools/root-lookup.sh`
 
 ```
-host$ tools/root-lookup.sh 4FF460D5
+host$ tools/root-lookup.sh 4FF460D54B9C86DABFBCFC5712E0400D2BED3FBC4D4FBDAA86E06ADCD2A9AD7A
 USERTrust ECC Certification Authority  (/etc/ssl/certs/04f60c28.0, expires 2038-01-18)
 ```
 
-It matches a fingerprint prefix (≥ 8 hex digits, colons optional) against the certificates in
+It matches a fingerprint prefix (≥ 16 hex digits, colons optional) against the certificates in
 the workstation's trust store (`/etc/ssl/certs`, or a directory given with `-d`). It prints the
 match or `not in your trust store`. It runs on your computer and reads your OS's CA package, so
 it's a source independent of the board's network path. It's a convenience only: crt.sh or the
 CA's own site work too. It's checked by `just lint` (shellcheck).
+
+The prefix was 8 hex digits at first, and the board printed 8. That is 32 bits: someone who can
+serve the board a fake chain also picks its name, and finding a key whose root fingerprint
+starts with the 8 digits of a real root's takes about 2^32 SHA-256 tries, minutes on a PC. So
+a person who stops at "the name matches, the prefix matches" could be fooled (audit F126,
+#489). The board now prints the whole fingerprint in the command, and the tool refuses fewer
+than 16 digits (2^64 tries).
 
 ## 9. Why not Lua
 

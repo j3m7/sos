@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/tls/certstore.c (`tls roots approve` and the approved /certs/roots.pem),
+// with wolfSSL built with the firmware's settings (tests/wolfssh_host), over the fixtures in
+// tests/data/certs (tools/make-cert-fixtures.sh). The card holds one file, in memory.
+// #489: a certificate that isn't a CA is refused by approve, skipped by certstore_load(), and
+// never vouches for a leaf it signed.
+
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/ssl.h>
+#include <wolfssl/error-ssl.h>
+#include <wolfssl/wolfcrypt/hash.h>
+
+#include "ff.h"
+#include "core/config.h"
+#include "core/settings.h"
+#include "files/sdcard.h"
+#include "shell/shell.h"
+#include "time/timesync.h"
+#include "tls/certadd.h"
+#include "tls/certbundle.h"
+#include "tls/certstore.h"
+#include "tls/trust.h"
+#include "test.h"
+
+// --- the card: CERTSTORE_FILE, or nothing ----------------------------------------------------
+
+static uint8_t card_file[65536];
+static size_t card_len;
+static bool card_has_file;
+
+bool sdcard_mount(shell_t *sh) {
+    (void)sh;
+    return true;
+}
+
+bool sdcard_mounted(void) {
+    return true;
+}
+
+FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
+    (void)mode;
+    if (!card_has_file || strcmp(path, CERTSTORE_FILE))
+        return FR_NO_FILE;
+    memset(fp, 0, sizeof(*fp));
+    return FR_OK;
+}
+
+FSIZE_t test_f_size(const FIL *fp) {
+    (void)fp;
+    return card_len;
+}
+
+FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
+    (void)fp;
+    UINT n = btr < card_len ? btr : (UINT)card_len;
+    memcpy(buf, card_file, n);
+    *br = n;
+    return FR_OK;
+}
+
+FRESULT f_close(FIL *fp) {
+    (void)fp;
+    return FR_OK;
+}
+
+FRESULT f_stat(const char *path, FILINFO *fno) {
+    (void)fno;
+    return card_has_file && !strcmp(path, CERTSTORE_FILE) ? FR_OK : FR_NO_FILE;
+}
+
+// The card file: these fixtures' PEM, one after the other.
+static void card_put(const char *const *names) {
+    card_len = 0;
+    for (; *names; names++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s.pem", CERTS_DIR, *names);
+        FILE *f = fopen(path, "rb");
+        if (!f) {
+            fprintf(stderr, "can't open %s\n", path);
+            exit(1);
+        }
+        card_len += fread(card_file + card_len, 1, sizeof(card_file) - card_len, f);
+        fclose(f);
+    }
+    card_has_file = true;
+}
+
+// --- firmware neighbours -----------------------------------------------------------------------
+
+static sos_config_t config;
+sos_config_t *settings(void) {
+    return &config;
+}
+
+bool settings_save(void) {
+    return true;
+}
+
+const char *settings_save_refused(void) {
+    return NULL;
+}
+
+bool timesync_clock_set(void) {
+    return true;
+}
+
+static char logged[1024];
+void log_msg(int priority, const char *fmt, ...) {
+    (void)priority;
+    size_t n = strlen(logged);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged + n, sizeof(logged) - n, fmt, ap);
+    va_end(ap);
+    n = strlen(logged);
+    if (n < sizeof(logged) - 1)
+        strcat(logged, "\n");
+}
+
+#if SOS_HAVE_HTTP
+void certadd_command(shell_t *sh, char *args) {
+    (void)sh;
+    (void)args;
+}
+#endif
+
+// --- the shell: output collected, one pending question -----------------------------------------
+
+static char out[16384];
+static bool job_failed;
+static shell_answer_fn asked;
+
+static void out_add(const char *fmt, va_list ap) {
+    size_t n = strlen(out);
+    vsnprintf(out + n, sizeof(out) - n, fmt, ap);
+}
+
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    out_add(fmt, ap);
+    va_end(ap);
+}
+
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    out_add(fmt, ap);
+    va_end(ap);
+}
+
+void shell_job_failed(shell_t *sh) {
+    (void)sh;
+    job_failed = true;
+}
+
+void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
+    (void)sh;
+    (void)prompt;
+    (void)secret;
+    (void)arg;
+    asked = answer;
+}
+
+static const shell_io_t io_console = {.name = "console", .admin = true};
+static shell_t sh;
+
+// `tls roots approve`, answered "yes" if it asks.
+static void approve(void) {
+    out[0] = '\0';
+    job_failed = false;
+    asked = NULL;
+    char args[] = "approve";
+    certstore_command(&sh, args);
+    if (asked) {
+        char yes[] = "yes";
+        asked(&sh, yes, NULL);
+    }
+}
+
+static bool approved(void) {
+    static const uint8_t zero[CONFIG_CERTS_HASH_LEN];
+    return memcmp(config.certs_hash, zero, sizeof(zero)) != 0;
+}
+
+// Pin the card file as it is, the way an approval before #489 would have.
+static void pin_as_is(void) {
+    uint8_t h[32];
+    wc_Sha256Hash(card_file, (word32)card_len, h);
+    memcpy(config.certs_hash, h, CONFIG_CERTS_HASH_LEN);
+}
+
+// --- certificates ------------------------------------------------------------------------------
+
+typedef struct {
+    uint8_t der[4096];
+    size_t len;
+} cert_t;
+
+static cert_t load(const char *name) {
+    const char *names[] = {name, NULL};
+    card_put(names);
+    card_has_file = false;
+    static uint8_t der[16384];
+    certbundle_cert_t certs[1];
+    const char *why = NULL;
+    cert_t c = {.len = 0};
+    if (certbundle_parse(card_file, card_len, der, sizeof(der), certs, 1, &why) != 1 ||
+        certs[0].len > sizeof(c.der)) {
+        fprintf(stderr, "%s: %s\n", name, why ? why : "too big");
+        exit(1);
+    }
+    memcpy(c.der, der + certs[0].off, certs[0].len);
+    c.len = certs[0].len;
+    return c;
+}
+
+static cert_t root_a, inter_a, dev_n, evil_n, ku_n;
+
+// wolfSSL's verdict on `cert` with the CAs certstore_load() put in a new context.
+static int verify_with_card(const cert_t *cert, unsigned *loaded) {
+    WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    if (!ctx)
+        return -1;
+    *loaded = certstore_load(ctx);
+    WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
+    int r = wolfSSL_CertManagerVerifyBuffer(cm, cert->der, (long)cert->len, WOLFSSL_FILETYPE_ASN1);
+    wolfSSL_CTX_free(ctx);
+    return r;
+}
+
+// --- tests -------------------------------------------------------------------------------------
+
+TEST(is_ca) {
+    CHECK(tls_root_is_ca(root_a.der, root_a.len));
+    CHECK(tls_root_is_ca(inter_a.der, inter_a.len));
+    CHECK(!tls_root_is_ca(dev_n.der, dev_n.len));       // CA:FALSE
+    CHECK(!tls_root_is_ca(evil_n.der, evil_n.len));
+    CHECK(!tls_root_is_ca(ku_n.der, ku_n.len));         // CA:TRUE, key usage without keyCertSign
+    static const uint8_t junk[] = {0x30, 0x03, 0x02, 0x01, 0x05};
+    CHECK(!tls_root_is_ca(junk, sizeof(junk)));
+}
+
+TEST(load_root_refuses_non_ca) {
+    WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+    CHECK(ctx != NULL);
+    CHECK_EQ(tls_load_root(ctx, dev_n.der, dev_n.len), NOT_CA_ERROR);
+    CHECK_EQ(tls_load_root(ctx, ku_n.der, ku_n.len), NOT_CA_ERROR);
+    static const uint8_t junk[] = {0x30, 0x03, 0x02, 0x01, 0x05};
+    int r = tls_load_root(ctx, junk, sizeof(junk));
+    CHECK(r != WOLFSSL_SUCCESS && r != NOT_CA_ERROR);   // unparsable isn't "not a CA"
+    WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
+    CHECK(wolfSSL_CertManagerVerifyBuffer(cm, evil_n.der, (long)evil_n.len,
+                                          WOLFSSL_FILETYPE_ASN1) != WOLFSSL_SUCCESS);
+    CHECK_EQ(tls_load_root(ctx, root_a.der, root_a.len), WOLFSSL_SUCCESS);
+    CHECK_EQ(wolfSSL_CertManagerVerifyBuffer(cm, inter_a.der, (long)inter_a.len,
+                                             WOLFSSL_FILETYPE_ASN1), WOLFSSL_SUCCESS);
+    wolfSSL_CTX_free(ctx);
+}
+
+TEST(approve_ca_file) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    const char *names[] = {"root_a", "root_b", NULL};
+    card_put(names);
+    approve();
+    CHECK(!job_failed);
+    CHECK(strstr(out, "approved: TLS uses these roots") != NULL);
+    CHECK(approved());
+    unsigned loaded = 0;
+    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 2);
+}
+
+TEST(approve_refuses_device_cert) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    const char *names[] = {"root_a", "dev_n", NULL};
+    card_put(names);
+    approve();
+    CHECK(job_failed);
+    CHECK(asked == NULL);                               // never asked
+    CHECK(!approved());
+    CHECK(strstr(out, "NOT A CA") != NULL);
+    CHECK(strstr(out, "not a CA certificate: it can't be a root") != NULL);
+    CHECK(strstr(out, "1 certificate(s) are not CAs: not approved") != NULL);
+}
+
+TEST(approve_refuses_no_keycertsign) {
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    const char *names[] = {"ku_n", NULL};
+    card_put(names);
+    approve();
+    CHECK(job_failed);
+    CHECK(!approved());
+    CHECK(strstr(out, "not CAs: not approved") != NULL);
+}
+
+// A file approved before #489, holding a device's certificate: the CA in it still loads, the
+// device's certificate doesn't, and a leaf it signed for another name doesn't verify.
+TEST(load_skips_device_cert_approved_before) {
+    const char *names[] = {"root_a", "dev_n", NULL};
+    card_put(names);
+    pin_as_is();
+    logged[0] = '\0';
+    unsigned loaded = 0;
+    CHECK(verify_with_card(&evil_n, &loaded) != WOLFSSL_SUCCESS);
+    CHECK_EQ(loaded, 1);
+    CHECK(strstr(logged, "1 certificate(s) in " CERTSTORE_FILE " are not CAs: skipped") != NULL);
+    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);  // root A still works
+
+    // Logged once, not per connection.
+    logged[0] = '\0';
+    CHECK(verify_with_card(&evil_n, &loaded) != WOLFSSL_SUCCESS);
+    CHECK(strstr(logged, "not CAs") == NULL);
+}
+
+int main(void) {
+    wolfSSL_Init();
+    sh.io = &io_console;
+    root_a = load("root_a");
+    inter_a = load("inter_a");
+    dev_n = load("dev_n");
+    evil_n = load("evil_n");
+    ku_n = load("ku_n");
+    RUN(is_ca);
+    RUN(load_root_refuses_non_ca);
+    RUN(approve_ca_file);
+    RUN(approve_refuses_device_cert);
+    RUN(approve_refuses_no_keycertsign);
+    RUN(load_skips_device_cert_approved_before);
+    wolfSSL_Cleanup();
+    printf("%d checks, %d failed\n", test_checks, test_failures);
+    return test_failures != 0;
+}

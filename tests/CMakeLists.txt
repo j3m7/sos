@@ -658,6 +658,20 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_link_libraries(test_certchain PRIVATE wolfssl_host)
     add_test(NAME certchain COMMAND test_certchain)
 
+    # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
+    # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489).
+    add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
+        ${SOS_ROOT}/src/time/timeconv.c)
+    target_include_directories(test_certstore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_certstore PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
+    target_link_libraries(test_certstore PRIVATE wolfssl_host)
+    add_test(NAME certstore COMMAND test_certstore)
+
     # src/core/selftest.c: the crypto known-answer tests of the `crypto` and `crypto-ssh` health
     # checks, run against wolfSSL with the firmware's own settings (RSA through SP math and
     # asn.c's key decoding, as on the board), with a fault made in each test in turn to see it
