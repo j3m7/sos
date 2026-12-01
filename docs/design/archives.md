@@ -2,8 +2,9 @@
 
 Decision (the user's, 2026-11-27): **SOS gets enough file tooling to download a file, verify it
 and unpack it on the board, and to make archives:** `fetch`, `sha1sum`/`sha256sum`/`sha512sum`,
-`gzip`/`gunzip`/`zcat`, and `tar`. The commands use the Unix names. They work on files on the
-card, not on pipes. Compression comes from zlib, added as a submodule.
+`gzip`/`gunzip`/`zcat`, and `tar`. The commands use the Unix names. They were first built for
+files on the card only; since #320 pipes carry binary data and the tools read and write them too
+(§2 is the reasoning of the time). Compression comes from zlib, added as a submodule.
 
 Further decisions (the user's, 2026-11-27):
 - `fetch` supports both `http://` and `https://` (§3.3).
@@ -325,7 +326,10 @@ tar czf <archive> [-C <dir>] <path>...
   `path`, `size`, `linkpath` used, other keys ignored. pax `g` (global) headers: `path` and `size`
   ignored there as GNU does, others ignored. The ustar `prefix` field is joined to the name.
 - Two zero blocks end the archive. End of file without them: `archive ends early` (what was
-  extracted stays, §6.4). Data after them is ignored.
+  extracted stays, §6.4). Data after them is ignored; in a gzipped archive it is still
+  decompressed to the gzip trailer, whose CRC-32 and size are checked (§5), so damage inflate
+  can't see in the data stops with `CRC error` (#557; before, the trailer went unread once the
+  end marker was found).
 - The parser is pure C over 512-byte blocks fed in any split (`tar_parse.c`), host-tested and
   fuzzed. It allocates nothing; long names and pax records go into a fixed buffer of
   `FF_MAX_LFN` × 3 + 1 bytes (UTF-8): longer is refused, not truncated. A pax record set larger
@@ -362,7 +366,10 @@ continues.
   (`path_resolve()` and a prefix compare).
 - **FAT names:** components with `"*:<>?\|`, control characters, or ending in a space or `.` are
   refused (`<name>: not a valid FAT name`). Too long (over 255 UTF-16 units per component, or
-  over the path limit): refused.
+  over the path limit): refused (`<name>: name too long`). The path limit is SOS's `PATH_LEN`,
+  256 bytes with the NUL: the joined path, `-C` directory included, is at most 255 bytes of
+  UTF-8, shorter than the 765 bytes a FatFs name can take. `tar cf` stores nothing longer
+  (§6.7).
 - **Case:** FAT is case-insensitive. A second entry differing only in case from one written in
   this run: refused (`<name>: same name as <other> on FAT`), not written over it. Entries named
   the same exactly (a tar can hold a file twice): the later one wins, as Unix tar. (Phase 5: the
@@ -371,8 +378,8 @@ continues.
   up there, so FatFs's own case folding decides, non-ASCII letters included. Past the limit, or
   short of heap, it says so once and existing files are then only replaced with `-f`. Only the
   entry's own path is checked: `a/x` then `A/y` puts `y` in `a/`.)
-- **Protected paths:** every create goes through `files_write_allowed()`, so `/certs` needs the
-  console as for every file command, and `tar` can't do what `cp` couldn't.
+- **Protected paths:** every create goes through `files_write_allowed()`, so `/var/conf` (the
+  extra TLS roots in `/var/conf/tls/roots.pem`, say) needs the console as for every file command, and `tar` can't do what `cp` couldn't.
 - **The archive itself** is never written over (same path as an entry: refused).
 
 ### 6.4 Writing files
@@ -392,8 +399,8 @@ continues.
 
 ### 6.5 Dates and modes
 
-- `FF_USE_CHMOD` is 0, so there is no `f_utime()`: extracted files get the time of extraction.
-  The design wants archive dates. `ff.h` includes `"ffconf.h"` with quotes, and the library's
+- The SD library's `ffconf.h` has `FF_USE_CHMOD` 0, so no `f_utime()`: extracted files would
+  get the time of extraction. The design wants archive dates. `ff.h` includes `"ffconf.h"` with quotes, and the library's
   copy is in `src/include`, not beside `ff.c`, so the include order decides which one is found.
   Phase 5 tries first: a SOS directory holding its own `ffconf.h` (a copy with `FF_USE_CHMOD 1`),
   placed before `${SDCARD_ROOT}/src/include`, which overrides it without patching the submodule.
@@ -408,11 +415,15 @@ continues.
   `build/compile_commands.json` all 523 compile commands that have the library's include
   directory have `config/fatfs` before it, and the dependency output (`-M`) of `ff.c` and of
   SOS's `files.c` both list `config/fatfs/ffconf.h` then the library's. `f_utime` links (164 bytes
-  of flash; `f_chmod`, unused, is dropped by the linker). The host tests use their own
-  `ff.h` stub and are unaffected.
+  of flash; `f_chmod`, unused, is dropped by the linker). Most host tests use their own `ff.h`
+  stub; the host-compiled FatFs (`fatfs_host` in `tests/CMakeLists.txt`) has `config/fatfs`
+  first as the firmware does, and `test_tar_fatfs` checks there that `tar xf` dates files and
+  directories through the real `f_utime()` on FAT32 and exFAT (#557).
 - The header's mtime is UTC and SOS keeps file dates in UTC (`get_fattime()` reads the UTC
   clock; `ls` shows them as UTC), so the date is stored as it is, rounded down to FAT's 2 s.
-  Dates FAT can't hold (before 1980, after 2107) leave the extraction time. Directories made from
+  Dates FAT can't hold (before 1980, after 2107) leave the extraction time. They are checked on
+  the seconds before the calendar conversion, whose `int` year would wrap a GNU base-256 mtime
+  in the billions of years back into FAT's range (#557). Directories made from
   a directory entry get its date; directories made because a file's path needed them get the
   extraction time.
 - Modes, owners and groups are ignored. The FAT read-only attribute isn't set from the mode.
@@ -453,7 +464,10 @@ continues.
   names. (Phase 7: `tar_write.c`, pure C. The FAT date is UTC already: the SD library's
   `get_fattime()` calls `localtime_r()`, and SOS sets no zone (zones are display-only, #240), so
   no conversion. Sizes from 8 GB in GNU base-256, which GNU tar, bsdtar and `tar_parse.c` read.
-  Names longer than `TAR_NAME_MAX` - 2 bytes, what `x` reads back, are skipped with a note.
+  Names longer than what `x` restores are skipped with a note (`<name>: name too long,
+  skipped`): `PATH_LEN` - 2, 254 bytes, so `/` and the name fit extracting into the root (§6.3;
+  #557, was `TAR_NAME_MAX` - 2, what the parser reads, so an archive made on the board might
+  not restore on it). Extracting with a deeper `-C` leaves less room.
   The pax header itself is named `PaxHeaders/<last component>`.)
 - The end: two zero blocks, then zeros up to GNU tar's 10240-byte record, so a plain archive is
   a whole number of records as GNU writes them (at most 10 KB more; gzip shrinks it to a few

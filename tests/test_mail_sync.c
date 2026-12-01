@@ -941,6 +941,45 @@ TEST(a_broken_state_is_reported) {
     CHECK(mail_sync_stats(y)->state_broken);
 }
 
+// #528 (F049): an OK listing with a row missing can't say what's gone: nothing is removed, and
+// the report says why.
+TEST(a_short_listing_removes_nothing) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 3; u++)
+        add(u, 0, "m");
+    cap = 8;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    unsigned shorted = FAKE_LIST_SHORT;
+    srv.choose = only_list_fetch;
+    srv.choose_arg = &shorted;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    srv.choose = NULL;
+    CHECK(mail_sync_stats(y)->unreliable && mail_sync_stats(y)->short_listing);
+    CHECK_EQ(mail_sync_stats(y)->removed, 0);
+    CHECK_EQ(mail_sync_stats(y)->cleaned, 0);
+    CHECK_EQ(files_in_sub("/cur"), 3);
+    CHECK(load() && loaded.n == 3);
+}
+
+// #528 (F028): an unreliable listing (an expunge in it) still brings the flags of the messages it
+// named: read elsewhere since the last sync, shown read here.
+TEST(an_unreliable_listing_still_refreshes_flags) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 3; u++)
+        add(u, 0, "m");
+    cap = 8;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    srv.msgs[2].flags |= IMAP_FLAG_SEEN;                // UID 3 read on another device
+    unsigned expunge = FAKE_EXPUNGE;
+    srv.choose = only_list_fetch;
+    srv.choose_arg = &expunge;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    srv.choose = NULL;
+    CHECK(mail_sync_stats(y)->unreliable && !mail_sync_stats(y)->short_listing);
+    CHECK(load() && mail_fstate_find(&loaded, 3) &&
+          (mail_fstate_find(&loaded, 3)->flags & IMAP_FLAG_SEEN));
+}
+
 // A file renamed to other flags (a Maildir client, 2d, SFTP) before its state was saved is the
 // only copy: adopted, not deleted. A second copy next to the record's own file is deleted.
 TEST(a_renamed_file_is_adopted_and_a_duplicate_deleted) {
@@ -1134,6 +1173,8 @@ int main(void) {
     RUN(a_broken_state_is_reported);
     RUN(pending_changes_over_a_lowered_cap);
     RUN(a_broken_state_over_the_cap);
+    RUN(a_short_listing_removes_nothing);
+    RUN(an_unreliable_listing_still_refreshes_flags);
     RUN(a_renamed_file_is_adopted_and_a_duplicate_deleted);
     RUN(large_messages_through_the_write_buffer);
     RUN(a_lost_state_keeps_what_is_there);

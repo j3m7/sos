@@ -72,6 +72,8 @@ typedef struct {
     bool waiting;                   // from a pipe: nothing came this time, end the step
     bool gz;                        // the archive is gzipped
     bool eof;                       // the archive has been read to its end
+    bool draining;                  // gzipped: past the tar end marker, decoding to the gzip
+                                    // trailer, whose CRC and size must check (#557)
     bool out_open;                  // the current entry's .part is open
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
@@ -210,6 +212,10 @@ static void stored_name(const tarjob_t *j, const char *path, char *out) {
 // The entry's date on `path` (UTC, as the card keeps it). Dates FAT can't hold are left as the
 // extraction time.
 static void set_date(const char *path, int64_t t) {
+    // FAT's dates (1980 to 2107) before the conversion: a huge GNU base-256 mtime would wrap in
+    // it and land in range (#557, F070).
+    if (t < 315532800 || t > 4354819199)
+        return;
     timeconv_cal_t c;
     timeconv_to_cal(t, &c);
     if (c.year < 1980 || c.year > 2107)
@@ -543,7 +549,7 @@ static bool refill(shell_t *sh, tarjob_t *j) {
     if (j->eof) {
         if (j->gz && !gz_finish(&j->gzs))
             return finish(sh, j, j->gzs.error);
-        if (!tar_finish(&j->tar))
+        if (!j->draining && !tar_finish(&j->tar))
             return bad_header(sh, j);
         return finish(sh, j, NULL);         // one zero block and the end (GNU accepts it)
     }
@@ -577,6 +583,8 @@ static bool refill(shell_t *sh, tarjob_t *j) {
 
 // One piece of work. Returns false when the job is over (and ended).
 static bool advance(shell_t *sh, tarjob_t *j) {
+    if (j->draining)
+        j->cur_len = 0;                     // what follows the end marker isn't read as tar
     if (!j->cur_len) {
         if (j->gz && j->gzs.state == GZ_FAILED)
             return finish(sh, j, j->gzs.error);
@@ -608,7 +616,13 @@ static bool advance(shell_t *sh, tarjob_t *j) {
         }
         return true;
     case TAR_END:
-        return finish(sh, j, NULL);         // what follows the end is ignored
+        // What follows the end is ignored, but a gzipped archive is decoded to its trailer
+        // first: corruption inflate can't see shows only in the CRC (#557, F061).
+        if (!j->gz)
+            return finish(sh, j, NULL);
+        j->draining = true;
+        j->cur_len = 0;
+        return true;
     case TAR_ERROR:
         break;
     }

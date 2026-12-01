@@ -1081,11 +1081,14 @@ static __attribute__((noinline)) int read_targets(const char *account, char *tex
     char path[MAIL_SYNC_PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
     FIL f;
-    if (f_open(&f, path, FA_READ) != FR_OK)
-        return 0;
+    FRESULT fr = f_open(&f, path, FA_READ);
+    if (fr == FR_NO_FILE || fr == FR_NO_PATH)
+        return 0;                           // no map yet
+    if (fr != FR_OK)
+        return -1;                          // there but unreadable: not "none" (#528, F044)
     FSIZE_t size = f_size(&f);
     UINT got = 0;
-    FRESULT fr = size <= MAIL_TARGETS_FILE_MAX ? f_read(&f, text, (UINT)size, &got) : FR_DENIED;
+    fr = size <= MAIL_TARGETS_FILE_MAX ? f_read(&f, text, (UINT)size, &got) : FR_DENIED;
     f_close(&f);
     if (fr != FR_OK)
         return -1;
@@ -1230,7 +1233,10 @@ static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
         shell_printf(sh, " (%u local change(s) dropped: gone on the server, reset, or over the "
                          "account's cap)",
                      (unsigned)st->dropped_pending);
-    if (st->unreliable)
+    if (st->short_listing)
+        shell_printf(sh, " (the server listed fewer messages than it has: nothing removed this "
+                         "time)");
+    else if (st->unreliable)
         shell_printf(sh, " (the server changed the folder while it was listed: nothing removed "
                          "this time)");
     if (st->stopped)

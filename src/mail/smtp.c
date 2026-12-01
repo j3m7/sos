@@ -100,8 +100,10 @@ static void flush(smtp_t *s, uint32_t now_ms) {
         if (w == 0)
             return;
         s->out_pos += (size_t)w;
-        if (s->st == SMTP_S_BODY || s->st == SMTP_S_DOT)
+        if (s->st == SMTP_S_BODY || s->st == SMTP_S_DOT) {
             s->last_ms = now_ms;            // the message moving is not the server's silence
+            s->wait_ms = now_ms;
+        }
         if (s->dot_at != SIZE_MAX && s->out_pos > s->dot_at)
             s->dot_out = true;
     }
@@ -373,6 +375,7 @@ bool smtp_start(smtp_t *s, const mail_io_t *io, const char *user, const char *pa
     s->io = *io;
     s->st = SMTP_S_GREETING;
     s->last_ms = s->start_ms = now_ms;
+    s->wait_ms = now_ms;
     s->refused = -1;
     s->dot_at = SIZE_MAX;
     size_t u = strlen(user);
@@ -442,8 +445,10 @@ smtp_state_t smtp_step(smtp_t *s, uint32_t now_ms) {
                 break;
             }
             unsigned code = smtp_reply_take(&s->r);
-            if (code)
+            if (code) {
+                s->wait_ms = now_ms;        // a reply in: the next one's wait starts
                 on_reply(s, code);
+            }
         }
         flush(s, now_ms);
     }
@@ -453,6 +458,10 @@ smtp_state_t smtp_step(smtp_t *s, uint32_t now_ms) {
         if (now_ms - s->last_ms > limit)
             fail(s, s->st == SMTP_S_DOT ? "no answer after the message was sent"
                                         : "the server didn't answer in time", NULL);
+        // A reply is a line or a few: one trickling in a byte at a time never goes silent, so
+        // the same limit holds for the whole reply too (#532, audit F139).
+        else if (now_ms - s->wait_ms > limit)
+            fail(s, "the server's reply came too slowly", NULL);
         else if (s->st < SMTP_S_READY && now_ms - s->start_ms > SMTP_LOGIN_MS)
             fail(s, "the login took too long", NULL);
     }
@@ -501,6 +510,7 @@ bool smtp_send(smtp_t *s, const smtp_envelope_t *env, const smtp_body_t *body, u
         return false;
     s->st = SMTP_S_MAIL;
     s->last_ms = now_ms;
+    s->wait_ms = now_ms;
     flush(s, now_ms);
     return true;
 }
@@ -511,6 +521,7 @@ void smtp_quit(smtp_t *s, uint32_t now_ms) {
     if (queue(s, "QUIT", NULL, NULL, NULL)) {
         s->st = SMTP_S_QUIT;
         s->last_ms = now_ms;
+        s->wait_ms = now_ms;
         flush(s, now_ms);
     }
 }

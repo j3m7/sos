@@ -49,6 +49,11 @@ typedef struct {
     unsigned bigjobs;               // bigjob slots held now
     void (*before_answer)(void);    // called before a question is answered (another shell
                                     // acting meanwhile, #527)
+    // The card's generation (sdcard_generation()): mounted again after `swap_at_step` job steps
+    // (0: never), as a card pulled and put back mid-command (#526).
+    uint32_t gen;
+    unsigned swap_at_step;
+    unsigned steps;                 // job steps the last command took
 } stub_world_t;
 
 extern stub_world_t W;

@@ -387,10 +387,10 @@ TEST(append_refusals) {
     CHECK_EQ(certchain_append((const uint8_t *)bad, strlen(bad), root_a.der, root_a.len, "A",
                               file_out, sizeof(file_out), &why), 0);
     CHECK(why != NULL);
-    // No room.
+    // No room in a buffer the caller sized too small: not blamed on 64 KB (#534).
     why = NULL;
     CHECK_EQ(certchain_append(NULL, 0, root_a.der, root_a.len, "A", file_out, 100, &why), 0);
-    CHECK(why && strstr(why, "64 KB"));
+    CHECK(why && strstr(why, "no room") && !strstr(why, "64 KB"));
     // Nothing to add.
     why = NULL;
     CHECK_EQ(certchain_append(NULL, 0, root_a.der, 0, "A", file_out, sizeof(file_out), &why), 0);
@@ -582,6 +582,55 @@ TEST(weak_keys_refused) {
     wolfSSL_CTX_free(ctx);
 }
 
+// #534 (F136): appending to a DER file of two roots, with the buffer certchain_append_cap()
+// sizes: DER is written again as PEM, about 1.37 times. The old sizing (old file + new PEM)
+// fell short and blamed 64 KB.
+TEST(append_to_der_with_the_computed_cap) {
+    static uint8_t old[8192];
+    size_t old_len = 0;
+    memcpy(old, root_a.der, root_a.len);
+    old_len += root_a.len;
+    memcpy(old + old_len, root_b.der, root_b.len);
+    old_len += root_b.len;
+    size_t cap = certchain_append_cap(old, old_len, root_p.len);
+    size_t old_cap = old_len + certchain_pem_len(root_p.len) + CERTCHAIN_COMMENT_MAX + 8;
+    CHECK(cap > old_cap);                       // what certadd.c used to allocate was too small
+    uint8_t *out = malloc(cap);
+    CHECK(out != NULL);
+    const char *why = NULL;
+    size_t n = certchain_append(old, old_len, root_p.der, root_p.len, "root P", out, cap, &why);
+    CHECK(n > 0 && n <= cap);
+    const cert_t *want[] = {&root_a, &root_b, &root_p};
+    CHECK(holds(out, n, want, 3));
+    // The old sizing: refused, and no longer blamed on 64 KB.
+    n = certchain_append(old, old_len, root_p.der, root_p.len, "root P", out, old_cap, &why);
+    CHECK_EQ(n, 0);
+    CHECK(why && !strstr(why, "64 KB"));
+    free(out);
+    // A PEM file is copied as it is: the cap covers it too.
+    char pem[4096];
+    size_t pl = certchain_pem(root_a.der, root_a.len, pem, sizeof(pem));
+    cap = certchain_append_cap((const uint8_t *)pem, pl, root_p.len);
+    out = malloc(cap);
+    n = certchain_append((const uint8_t *)pem, pl, root_p.der, root_p.len, "root P", out, cap,
+                         &why);
+    CHECK(n > 0 && n <= cap);
+    free(out);
+}
+
+// #534 (F141): only the two forms RFC 5280 uses are read; any other is no date (not 1970).
+TEST(cert_dates) {
+    int64_t t;
+    CHECK(certcheck_date((const uint8_t *)"250601120000Z", 13, &t));
+    CHECK_EQ(t, 1748779200);
+    CHECK(certcheck_date((const uint8_t *)"20250601120000Z", 15, &t));
+    CHECK_EQ(t, 1748779200);
+    CHECK(!certcheck_date((const uint8_t *)"2506011200000Z", 14, &t));    // 14 bytes
+    CHECK_EQ(t, 0);
+    CHECK(!certcheck_date((const uint8_t *)"250601120000+", 13, &t));     // no Z
+    CHECK(!certcheck_date(NULL, 13, &t));
+}
+
 int main(void) {
     wolfSSL_Init();
     load_all();
@@ -613,6 +662,8 @@ int main(void) {
     RUN(builtin_roots_all_expired);
     RUN(root_error_text);
     RUN(weak_keys_refused);
+    RUN(append_to_der_with_the_computed_cap);
+    RUN(cert_dates);
     wolfSSL_Cleanup();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

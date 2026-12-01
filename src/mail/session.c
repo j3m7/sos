@@ -328,6 +328,7 @@ bool mail_session_start(mail_session_t *s, const mail_io_t *io, const char *user
     s->io = *io;
     s->st = MAIL_S_GREETING;
     s->last_ms = s->start_ms = now_ms;
+    progress_restart(&s->floor, now_ms);
     size_t u = strlen(user);
     if (u == 0 || u > MAIL_USER_MAX || n == 0 || n > MAIL_PASSWORD_MAX ||
         memchr(password, '\0', n)) {
@@ -465,6 +466,7 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
     }
     if (s->p.hold || s->rest_len) {
         s->last_ms = now_ms;                // our pause, not the server's silence
+        progress_restart(&s->floor, now_ms);
         return s->st;
     }
     uint8_t buf[sizeof(s->rest)];
@@ -481,6 +483,7 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
         if (r == 0)
             break;
         s->last_ms = now_ms;
+        progress_add(&s->floor, (size_t)r);
         got += (size_t)r;
         size_t used = imap_feed_some(&s->p, buf, (size_t)r);
         if (imap_failed(&s->p)) {
@@ -494,6 +497,7 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
             s->rest_len = (size_t)r - used;
             s->rest_pos = 0;
             s->last_ms = now_ms;
+            progress_restart(&s->floor, now_ms);
             break;
         }
     }
@@ -505,6 +509,12 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
     // A server that drips a byte at a time never goes silent: the login has a deadline of its own.
     else if (waiting && !s->logged_in && (uint32_t)(now_ms - s->start_ms) > MAIL_SESSION_LOGIN_MS)
         fail(s, "the login took too long", "timed out");
+    // ...and after it, an answer that trickles in too slowly to be one (#532, audit F138).
+    else if (waiting && s->logged_in &&
+             !progress_ok(&s->floor, now_ms, MAIL_SESSION_FLOOR_MS, MAIL_SESSION_FLOOR_BYTES))
+        fail(s, "the server's answer came too slowly", "under 1 KB in 2 minutes");
+    else if (!waiting)
+        progress_restart(&s->floor, now_ms);    // between commands: nothing is awaited
     return s->st;
 }
 
@@ -538,6 +548,7 @@ void mail_session_logout(mail_session_t *s, uint32_t now_ms) {
     if (s->st != MAIL_S_READY)
         return;
     s->last_ms = now_ms;
+    progress_restart(&s->floor, now_ms);
     if (send_cmd(s, "LOGOUT", NULL))
         s->st = MAIL_S_LOGOUT;
 }
@@ -574,6 +585,7 @@ bool mail_session_send(mail_session_t *s, uint32_t now_ms) {
     s->next_tag[0] = '\0';
     s->done = s->cont = false;
     s->last_ms = now_ms;
+    progress_restart(&s->floor, now_ms);
     s->st = MAIL_S_BUSY;
     flush(s);
     return s->st != MAIL_S_FAILED;
@@ -644,6 +656,7 @@ static void literal_pump(mail_session_t *s, uint32_t now_ms) {
         }
         flush(s);
         s->last_ms = now_ms;                // the literal moving isn't the server's silence
+        progress_restart(&s->floor, now_ms);
     }
 }
 

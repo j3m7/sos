@@ -154,6 +154,8 @@ static bool mark_of(const char *draft_path, char *out, size_t cap) {
 // The first free "draft-<k>" (k 1-99) of the account, into name; false after saying so. With
 // `reserve`, the name is taken at once with an empty file (FA_CREATE_NEW): a draft written over
 // several steps (mail reply) can't meet another shell's `mail compose` picking the same name.
+// An empty draft-<k> already there is such a placeholder that a reset left (#526, F031), and is
+// taken again: mail reply holds the mail lock, so no other reply is filling it.
 static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
                            char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
     static FILINFO fi;
@@ -169,6 +171,8 @@ static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
             f_close(&f);
             return true;
         }
+        if (reserve && f_stat(path, &fi) == FR_OK && fi.fsize == 0 && !(fi.fattrib & AM_DIR))
+            return true;
     }
     name[0] = '\0';
     fail(sh, cmd, account, "99 drafts already: send or remove some");
@@ -268,7 +272,9 @@ static void draft_line(shell_t *sh, drafts_work_t *w, const char *account, const
         }
     }
     shell_printf(sh, "%-12s %6lu  ", fi->fname, (unsigned long)fi->fsize);
-    if (!ok) {
+    if (fi->fsize == 0) {                   // a reply's placeholder a reset left (#526)
+        shell_printf(sh, "(empty: the next mail reply reuses it)");
+    } else if (!ok) {
         shell_printf(sh, "(not sendable: ");
         if (w->d.error_line)
             shell_printf(sh, "line %u: ", w->d.error_line);
@@ -854,8 +860,14 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         bool ok = j->src && outbox_source_open(j->src, &j->p->env);
         if (ok)
             body = outbox_source_body(j->src);
-        if (!ok || !smtp_send(j->m, &e, &body, now_ms())) {
-            j->why = !ok ? "the message can't be read from the card" : smtp_error(j->m);
+        // The "maybe sent" mark before anything goes out (#526): a reset while the server's
+        // answer is awaited (it can take minutes) leaves the warning on the draft. Settled
+        // with the outcome. Not sent without it.
+        bool marked = ok && outbox_mark_inflight(&j->p->env, j->p->draft_path);
+        if (!marked || !smtp_send(j->m, &e, &body, now_ms())) {
+            j->why = !ok       ? "the message can't be read from the card"
+                     : !marked ? "the draft can't be marked while it is sent"
+                               : smtp_error(j->m);
             report(sh, j);
             smtp_quit(j->m, now_ms());
         }
@@ -987,6 +999,7 @@ typedef struct {
     mail_reply_mark_t mark;
     bool header_only, no_text;
     bool reserved;                          // j->path is our empty placeholder until committed
+    uint32_t gen;                           // sdcard_generation() when it was made (#526, F052)
     // The draft being written (the quote step's state).
     char name[MAIL_DRAFT_NAME_MAX + 1];
     char path[OUTBOX_PATH_MAX], markp[OUTBOX_PATH_MAX + 4];
@@ -1108,8 +1121,10 @@ static void reply_free(reply_job_t *j) {
         f_close(&j->view);
     if (j->st_open)
         stage_abort(&j->st);                // not committed: the draft never appears
-    if (j->reserved)
-        f_unlink(j->path);                  // the placeholder new_draft_name() made
+    // The placeholder new_draft_name() made, on the card it was made on: after a card swap the
+    // name is another card's file (F052).
+    if (j->reserved && sdcard_mounted() && sdcard_generation() == j->gen)
+        f_unlink(j->path);
     heap_release(HEAP_MAIL, j);
 }
 
@@ -1221,6 +1236,7 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
         return;
     }
     j->reserved = true;
+    j->gen = sdcard_generation();
     if (!draft_file(j->account, j->name, j->path, sizeof(j->path)) ||
         !mark_of(j->path, j->markp, sizeof(j->markp))) {
         fail(sh, "mail reply", NULL, "the path is too long");
