@@ -13,10 +13,16 @@
 #                                 ignore (`just lint`, CI)
 #   tools/lint-keys.sh --cached   what is staged (the pre-commit hook)
 #
-# Exits 0 when clean, 1 naming each file and the fix.
+# Exits 0 when clean, 1 naming each file and the fix, 2 if git can't read the repository.
 
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
+cd "$(dirname "$0")/.."
+# A git that can't read this repository (no repository, or one git refuses as not the user's)
+# would make every check below find nothing: say so instead.
+if ! git rev-parse --git-dir >/dev/null; then
+    echo "lint-keys: git can't read the repository at $PWD" >&2
+    exit 2
+fi
 
 # Private keys published on purpose: anyone may use them, so they guard nothing
 # (keys/README.md, tests/fuzz/keys/README.md). Add one only for the same reason.

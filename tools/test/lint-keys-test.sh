@@ -51,7 +51,8 @@ cp "$root/keys/dev-INSECURE-1.pem" "$root/keys/README.md" "$r/keys/"
 printf '%s\n' 'const char *s = "-----BEGIN PRIVATE KEY-----";' > "$r/src/quoted.c"  # not a key
 q git -C "$r" add -A
 q git -C "$r" commit -m base
-check "a clean tree passes" 0 bash "$r/tools/lint-keys.sh"
+check "a clean tree passes" 0 bash -c "cd '$r' && tools/lint-keys.sh"
+check "run from elsewhere, it checks its own repository" 0 bash "$r/tools/lint-keys.sh"
 check "a clean index passes" 0 bash -c "cd '$r' && tools/lint-keys.sh --cached"
 
 # The hook from here on; commits touch only non-script files, so shellcheck stays out of it.
@@ -61,6 +62,7 @@ q git -C "$r" config core.hooksPath .githooks
 openssl genpkey -algorithm ed25519 -out "$r/src/stray" 2>/dev/null
 check "an untracked key fails the tree check" 1 bash -c "cd '$r' && tools/lint-keys.sh"
 says "the tree check" "src/stray: holds a private key"
+check "run from elsewhere, it still finds it" 1 bash -c "cd '$tmp' && bash '$r/tools/lint-keys.sh'"
 check "an unstaged key leaves the index clean" 0 bash -c "cd '$r' && tools/lint-keys.sh --cached"
 
 # Staged: the hook refuses the commit, with the path and the fix.
@@ -107,6 +109,12 @@ echo "# a comment line" >> "$r/keys/dev-INSECURE-1.pem"
 q git -C "$r" add keys/dev-INSECURE-1.pem
 check "a listed dev key commits" 0 git -C "$r" commit -m dev1
 check "and the tree passes" 0 bash -c "cd '$r' && tools/lint-keys.sh"
+
+# A copy of the script outside any repository fails loudly rather than finding nothing.
+mkdir -p "$tmp/norepo/tools"
+cp "$root/tools/lint-keys.sh" "$tmp/norepo/tools/"
+check "no repository: exit 2" 2 env GIT_CEILING_DIRECTORIES="$tmp" bash "$tmp/norepo/tools/lint-keys.sh"
+says "no repository" "git can't read the repository"
 
 [[ $failed -eq 0 ]] && echo "lint-keys: all checks passed"
 exit "$failed"
