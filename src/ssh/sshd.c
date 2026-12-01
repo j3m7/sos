@@ -480,6 +480,21 @@ void sshd_poll(void) {
             session_ids[i] = 0;
             continue;
         }
+        if (ss->auth_key_len && !key_trusted(ss->auth_key, ss->auth_key_len)) {
+            // Its key was removed (`key del`): the session ends now, shell or SFTP, and the
+            // shell is freed, not detached: a key that's gone has nothing to come back to, as
+            // detach_poll() rules for detached ones (#497, audit F120; the user's decision).
+            char name[CONFIG_KEY_COMMENT_MAX + 16];
+            snprintf(name, sizeof(name), "%s", slot_shell[i] ? slot_shell[i]->who : "");
+            if (!name[0])
+                snprintf(name, sizeof(name), "%s session %u", ss->sftp ? "SFTP" : "SSH", i + 1);
+            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: key removed, ending %s (session %u)",
+                    name, i + 1);
+            session_end(i);
+            ssh_session_disconnect(ss);
+            ss->busy = false;
+            continue;
+        }
         if (ss->sftp) {                     // served by the SSH server itself (no shell)
             if (session_ids[i] != ss->session_id) {
                 session_end(i);             // the slot's earlier login, if it had a shell

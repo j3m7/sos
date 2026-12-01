@@ -86,6 +86,9 @@ Rules:
 - A detached shell is freed when it has been idle (nothing running) for 30 minutes, when it runs
   `exit` or `logout` that you typed ahead before the drop, when its key is removed with `key
   del`, when the SSH server stops, and at reboot. Nothing survives a reboot.
+- `key del` also ends that key's live sessions, shells and SFTP, at once: their clients are
+  disconnected and their shells ended, not detached (`sshd: key removed, ending <name>` in the
+  log).
 - `ssh` lists detached shells under the sessions (`  d1 laptop  detached  12m  running  fetch
   https://...`), and `who` shows them as `  d1 <name>  (detached 12m)`. In Lua,
   `sos.ssh.status()` has a `detached` field with their number.

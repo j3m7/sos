@@ -44,7 +44,20 @@ static uint64_t now;
 sos_config_t *settings(void) { return &cfg; }
 uint64_t time_us_64(void) { return now; }
 
-void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
+// tests/test_sshd_keydel.c includes this file and reads these: the last line logged, the
+// sessions disconnected, and whether a shell is worth keeping (detaching).
+static char stub_log[256];
+static unsigned stub_disconnects;
+static bool stub_disconnected[SOS_SSH_MAX_SESSIONS];
+static bool stub_worth_keeping;
+
+void log_msg(int priority, const char *fmt, ...) {
+    (void)priority;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(stub_log, sizeof(stub_log), fmt, ap);
+    va_end(ap);
+}
 void log_vmsg_prefixed(int priority, const char *prefix, const char *fmt, va_list ap) {
     (void)priority; (void)prefix; (void)fmt; (void)ap;
 }
@@ -87,7 +100,12 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length) {
 }
 int ssh_session_write_space(ssh_session_t *ss) { (void)ss; return 1024; }
 void ssh_session_send_output(ssh_session_t *ss) { (void)ss; }
-err_t ssh_session_disconnect(ssh_session_t *ss) { (void)ss; return ERR_OK; }
+err_t ssh_session_disconnect(ssh_session_t *ss) {
+    stub_disconnects++;
+    if (ss->index < SOS_SSH_MAX_SESSIONS)
+        stub_disconnected[ss->index] = true;
+    return ERR_OK;
+}
 err_t ssh_session_get_client_ip(const ssh_session_t *ss, ip_addr_t *ip, uint16_t *port) {
     *ip = ss->remote_ip;
     *port = 50000;
@@ -139,7 +157,7 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->io = io;
     sh->ctx = ctx;
 }
-bool shell_worth_keeping(const shell_t *sh) { (void)sh; return false; }  // no detaching here
+bool shell_worth_keeping(const shell_t *sh) { (void)sh; return stub_worth_keeping; }
 const char *shell_last_command(const shell_t *sh) { (void)sh; return ""; }
 void shell_hide_input(shell_t *sh) { (void)sh; }
 void shell_show_input(shell_t *sh) { (void)sh; }
