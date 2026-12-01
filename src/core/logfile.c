@@ -154,7 +154,7 @@ static void put_line(int f, uint64_t uptime_ms, const char *level, const char *t
     char line[LOGFILE_LINE_MAX];
     char when[32];
     if (!bufs[f].started) {
-        char boot[96];
+        char boot[136];                 // "SOS <release> (<commit>), last reset: <why>"
         hooks->boot_text(boot, sizeof(boot));
         // The boot's own time; a mount's or rotation's marker, the time of the line it comes
         // before (lines logged while no card was in come after a mount, earlier than it).
