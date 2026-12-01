@@ -1116,6 +1116,9 @@ static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
                      st->oversized > 1 ? "; others too" : "");
     if (st->removed)
         shell_printf(sh, ", %u removed", (unsigned)st->removed);
+    if (st->refetched)                      // #531
+        shell_printf(sh, " (%u downloaded again: their files had gone)",
+                     (unsigned)st->refetched);
     shell_printf(sh, "; %u kept of %u on the server", (unsigned)st->listed, (unsigned)st->exists);
     if (st->reset)
         shell_printf(sh, " (the server reset the folder: its copy here started again)");
