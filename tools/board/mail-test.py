@@ -433,9 +433,20 @@ def send_steps(ch, run, a, cfg):
                   and re.search(r"Size: +\d+ bytes, via \S+:465", out) is not None)
         run.check("mail send shows the body's first lines", ".a line with a dot" in out)
         run.check("mail send shows no password", not run.leaks(out))
-        out = answer(ch, run, "yes", PROMPT, timeout=180)
+        if a.cut_append:
+            # Ctrl-C as soon as the Sent copy starts (#481): the copy's IMAP session fails before
+            # LIST, and its cleanup closes a source never opened.
+            out = answer(ch, run, "yes", r"adding the copy to Sent", timeout=180)
+            ch.write("\x03")
+            out += ch.wait_for(PROMPT, 60)
+            run.show(out)
+        else:
+            out = answer(ch, run, "yes", PROMPT, timeout=180)
         run.check("mail send: sent", "mail send: sent to 1 recipient" in out)
-        if a.append:
+        if a.cut_append:
+            run.check("mail send: the cut copy is reported, not in Sent",
+                      "no copy is in Sent: stopped" in out and "the copy is kept in" in out)
+        elif a.append:
             run.check("mail send: the copy went to Sent (sent append)",
                       re.search(r"^mail send: a copy is in \S", out, re.M) is not None)
         run.check("mail send shows no password (after)", not run.leaks(out))
@@ -480,8 +491,11 @@ def send_steps(ch, run, a, cfg):
             run.note(f"host: {len(ours)} copies with the run's Message-ID in Sent, "
                      f"{sum(seen)} marked read")
         out = cmd(ch, run, f"ls {OUTS}")
-        run.check("the .eml is removed after the send" + (" and the copy" if a.append else ""),
-                  msgid[1:33] not in out)
+        if a.cut_append:
+            run.check("the .eml is kept after the cut copy", msgid[1:33] in out)
+        else:
+            run.check("the .eml is removed after the send" + (" and the copy" if a.append else ""),
+                      msgid[1:33] not in out)
         if a.reply and found:
             reply_msgid = reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user)
     finally:
@@ -803,6 +817,10 @@ def main():
                     help="with --send: set the account to sent=append first (mail sent), so the "
                          "board also APPENDs the message to Sent; the copy goes with the rest "
                          "(4c, the user's approval of 2026-11-30); set back afterwards")
+    ap.add_argument("--cut-append", action="store_true",
+                    help="with --append: Ctrl-C as soon as the board starts the copy in Sent "
+                         "(#481); the message is sent, the copy reported kept on the card, and "
+                         "removed with the rest")
     ap.add_argument("--reply", action="store_true",
                     help="with --send: mail reply to the run's message and send that reply (a "
                          "second message to the account itself), \\Answered on the original; both "
@@ -814,6 +832,8 @@ def main():
     a = ap.parse_args()
     if (a.append or a.reply) and not a.send:
         ap.error("--append and --reply go with --send")
+    if a.cut_append and not a.append:
+        ap.error("--cut-append goes with --append")
 
     env = os.environ.get("MAIL_TEST_ENV", os.path.expanduser("~/.config/sos/mail-test.env"))
     if not os.path.exists(env):
