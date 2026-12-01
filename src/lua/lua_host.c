@@ -137,8 +137,8 @@ static void serve_read(void) {
         lua_held_release(&held);
         return;
     }
-    FRESULT fr = lua_held_read(&held, path, lua_req.offset, files_card(), lua_req.data,
-                               LUA_REQ_DATA, &n);
+    FRESULT fr = lua_held_read(&held, path, lua_req.offset, files_card(), time_us_64(),
+                               lua_req.data, LUA_REQ_DATA, &n);
     if (fr == LUA_HELD_CARD_CHANGED) {
         req_error(FILES_CARD_CHANGED);
         return;
@@ -196,8 +196,8 @@ static void serve_list(void) {
     }
     uint32_t used = 0;
     int64_t count = 0;
-    FRESULT fr = lua_held_list(&held, path, (uint32_t)lua_req.offset, files_card(), lua_req.data,
-                               LUA_REQ_DATA, &used, &count);
+    FRESULT fr = lua_held_list(&held, path, (uint32_t)lua_req.offset, files_card(),
+                               time_us_64(), lua_req.data, LUA_REQ_DATA, &used, &count);
     if (fr == LUA_HELD_CARD_CHANGED) {
         req_error(FILES_CARD_CHANGED);
         return;
@@ -805,6 +805,7 @@ static void autorun_check(void);
 
 void lua_host_poll(bool main_loop) {
     autorun_check();
+    lua_held_idle(&held, time_us_64());         // not left locked while the script waits
     if (lua_req.pending && !lua_req.done) {
         __dmb();                        // the payload after `pending`, as core 1 wrote them (#518)
         serve(main_loop);

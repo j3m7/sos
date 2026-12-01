@@ -15,10 +15,22 @@ void lua_held_release(lua_held_t *h) {
             f_closedir(&h->d);
     }
     h->open = false;
+    h->ended = false;
     h->has_carry = false;
     h->kind = LUA_HELD_NONE;
     h->path[0] = '\0';
     h->pos = 0;
+}
+
+void lua_held_idle(lua_held_t *h, uint64_t now_us) {
+    if (!h->open || now_us - h->used_us < LUA_HELD_IDLE_US)
+        return;
+    if (h->kind == LUA_HELD_FILE)
+        f_close(&h->f);
+    else
+        f_closedir(&h->d);
+    h->open = false;
+    h->has_carry = false;               // a directory reopened skips to `pos`, this entry next
 }
 
 // Is `path` held as `kind`, on `card`? A held path on another card is let go: LUA_HELD_CARD_CHANGED.
@@ -38,6 +50,7 @@ static FRESULT same(lua_held_t *h, lua_held_kind_t kind, const char *path, uint3
 static void take(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t card) {
     h->kind = kind;
     h->card = card;
+    h->ended = false;
     h->pos = 0;
     h->has_carry = false;
     strncpy(h->path, path, sizeof(h->path) - 1);
@@ -45,17 +58,19 @@ static void take(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t
 }
 
 FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                      void *buf, UINT cap, UINT *got) {
+                      uint64_t now_us, void *buf, UINT cap, UINT *got) {
     *got = 0;
     bool held;
     FRESULT fr = same(h, LUA_HELD_FILE, path, card, &held);
     if (fr != FR_OK)
         return fr;
-    if (held && !h->open && offset == h->pos)
+    h->used_us = now_us;
+    if (held && h->ended && offset == h->pos)
         return FR_OK;                           // the end, already reached: nothing more
-    if (!held || !h->open) {
+    if (!held || !h->open) {                    // new, or closed (its end, or idle): open
         lua_held_release(h);
         take(h, LUA_HELD_FILE, path, card);
+        h->used_us = now_us;
         h->opens++;
         fr = f_open(&h->f, path, FA_READ);
         if (fr != FR_OK) {
@@ -79,6 +94,7 @@ FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t
     if (*got < cap) {                           // the end: let go of the file, keep the place
         f_close(&h->f);
         h->open = false;
+        h->ended = true;
     }
     return FR_OK;
 }
@@ -97,19 +113,23 @@ static bool pack(const FILINFO *fi, uint8_t *buf, uint32_t cap, uint32_t *used) 
 }
 
 FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t offset, uint32_t card,
-                      uint8_t *buf, uint32_t cap, uint32_t *used, int64_t *count) {
+                      uint64_t now_us, uint8_t *buf, uint32_t cap, uint32_t *used,
+                      int64_t *count) {
     *used = 0;
     *count = 0;
     bool held;
     FRESULT fr = same(h, LUA_HELD_DIR, path, card, &held);
     if (fr != FR_OK)
         return fr;
+    h->used_us = now_us;
     if (held && offset != h->pos)
         lua_held_release(h), held = false;      // a jump: start the directory again
-    if (held && !h->open)
+    if (held && h->ended)
         return FR_OK;                           // the end, already reached
-    if (!held) {
+    if (!held || !h->open) {                    // new, or closed while idle: open, skip to offset
+        lua_held_release(h);
         take(h, LUA_HELD_DIR, path, card);
+        h->used_us = now_us;
         h->opens++;
         fr = f_opendir(&h->d, path);
         if (fr != FR_OK) {
@@ -140,6 +160,7 @@ FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t offset, uint32_t
         if (!h->carry.fname[0]) {               // the end: let go of the directory
             f_closedir(&h->d);
             h->open = false;
+            h->ended = true;
             break;
         }
         if (!pack(&h->carry, buf, cap, used)) {
