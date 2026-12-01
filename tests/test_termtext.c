@@ -9,6 +9,15 @@
 #include "shell/termtext.h"
 #include "test.h"
 
+// DEMO ONLY (#553): an uninitialized heap read for the MSan lane to find; never merged.
+TEST(planted_uninitialized_read) {
+    int *p = malloc(4 * sizeof(int));
+    CHECK(p != NULL);
+    if (p && p[1] > 0)
+        printf("planted: positive\n");
+    free(p);
+}
+
 static char out[4096];
 
 // Filter s in pieces of `step` bytes (0: all at once), then flush. Returns the result.
@@ -205,6 +214,7 @@ TEST(fuzz) {
 }
 
 TEST_MAIN(
+    RUN(planted_uninitialized_read);
     RUN(ascii);
     RUN(c0_and_del);
     RUN(c1_raw);
