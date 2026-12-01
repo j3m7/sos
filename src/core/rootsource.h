@@ -38,13 +38,9 @@ const char *rootsource_describe(void);
 roototp_find_t rootsource_otp_found(void);
 unsigned rootsource_otp_index(void);
 
-// Was the OTP page locked for this boot (true only with the secret in OTP, after
-// keyprov_lock())?
-bool rootsource_otp_locked(void);
-
 // For the `rootsecret` health check: what rootsource_init() saw of a secret it FOUND in OTP
-// (it passed its check; the list's pages are locked against the bootloader, else the first
-// that isn't). Recorded at boot; nothing is read again.
+// (it passed its check; the list's pages are locked against the bootloader (the secret's against
+// its reads too), else the first that isn't). Recorded at boot; nothing is read again.
 void rootsource_otp_detail(bool *secret_ok, bool *locks_ok, unsigned *open_page);
 
 // With the secret in OTP: does the chip's soft-lock register for its page say inaccessible to

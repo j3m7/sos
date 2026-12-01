@@ -169,7 +169,6 @@ bool rootsource_ok(void) {
 const char *rootsource_describe(void) { return why; }
 roototp_find_t rootsource_otp_found(void) { return found; }
 unsigned rootsource_otp_index(void) { return otp_index; }
-bool rootsource_otp_locked(void) { return otp_locked; }
 
 void rootsource_otp_detail(bool *secret_ok, bool *locks_ok, unsigned *open_page) {
     *secret_ok = otp_secret_ok;
