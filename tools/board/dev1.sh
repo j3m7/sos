@@ -122,9 +122,9 @@ dev1_check_image() {
             echo "dev-1: $image is $kind; allowed (SOS_FLASH_SPECIAL_IMAGE is set)" >&2
         else
             echo "dev-1: REFUSED. $image is $kind." >&2
-            echo "  Not for everyday use on dev-1; a reused build directory keeps the option in" >&2
-            echo "  its cache (cmake -U 'SOS_BURN_IMAGE' -U 'SOS_FORCE_CONSOLE_ONLY', or a fresh" >&2
-            echo "  build directory). SOS_FLASH_SPECIAL_IMAGE=1 when you mean it (the OTP runbook)." >&2
+            echo "  Not for everyday use on dev-1. A reused build directory keeps the option in" >&2
+            echo "  its cache: configure with -DSOS_BURN_IMAGE=OFF -DSOS_FORCE_CONSOLE_ONLY=OFF, or" >&2
+            echo "  use a fresh one. SOS_FLASH_SPECIAL_IMAGE=1 when you mean it (the OTP runbook)." >&2
             exit 3
         fi
     fi
