@@ -8,6 +8,8 @@
 
 #include "core/heaptag.h"
 
+#include "core/heap.h"
+
 #include <malloc.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -105,6 +107,28 @@ void *heap_realloc(heap_tag_t tag, void *p, size_t n) {
     else
         shrank(tag, old - now);
     return q;
+}
+
+// heap_free() is core/heap.c's on the board; the host tests link no heap.c (weak: NULL there).
+#pragma weak heap_free
+
+// n more bytes leave HEAP_RESERVE free.
+static bool room_for(size_t n) {
+    if (!heap_free)
+        return true;
+    size_t free_now = heap_free();
+    return free_now >= n && free_now - n >= HEAP_RESERVE;
+}
+
+void *heap_alloc_reserved(heap_tag_t tag, size_t n) {
+    return room_for(n) ? heap_alloc(tag, n) : NULL;
+}
+
+void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n) {
+    size_t old = p ? malloc_usable_size(p) : 0;
+    if (n > old && !room_for(n - old))
+        return NULL;
+    return heap_realloc(tag, p, n);
 }
 
 char *heap_strdup(heap_tag_t tag, const char *s) {

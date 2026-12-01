@@ -29,7 +29,9 @@ static struct {
     char path[64];              // "" for a free slot
     char data[256];
     size_t len;
+    bool dir;
 } card[CARD_FILES];
+static FSIZE_t lseek_limit;     // f_lseek() stops here and still says FR_OK (0: no limit)
 
 static int nsyncs;              // f_sync() calls
 static FRESULT sync_result;     // what f_sync() returns
@@ -64,6 +66,8 @@ FSIZE_t test_f_size(const FIL *fp) {
 
 FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
     int i = card_find(path);
+    if (i >= 0 && (mode & (FA_CREATE_NEW | FA_OPEN_ALWAYS | FA_CREATE_ALWAYS)) == FA_CREATE_NEW)
+        return FR_EXIST;
     if (i < 0) {
         if (!(mode & (FA_CREATE_ALWAYS | FA_OPEN_ALWAYS | FA_CREATE_NEW)))
             return FR_NO_FILE;
@@ -83,9 +87,22 @@ FRESULT f_close(FIL *fp) {
     return FR_OK;
 }
 
+// As FatFs: in write mode a seek past the end extends the file, with clusters it doesn't write
+// (here 'G', the card's old contents); without FA_WRITE it stops at the end. A limit (a full
+// card, FAT32's 4 GiB-1) stops it short with FR_OK.
 FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
     if (ofs > sizeof(card[0].data))
         return FR_DENIED;
+    if (lseek_limit && ofs > lseek_limit)
+        ofs = lseek_limit;
+    if (ofs > card[fp->slot].len) {
+        if (!(fp->mode & FA_WRITE)) {
+            ofs = card[fp->slot].len;
+        } else {
+            memset(card[fp->slot].data + card[fp->slot].len, 'G', ofs - card[fp->slot].len);
+            card[fp->slot].len = ofs;
+        }
+    }
     fp->pos = ofs;
     return FR_OK;
 }
@@ -121,12 +138,26 @@ FRESULT f_sync(FIL *fp) {
 }
 
 // What files.c uses besides; SFTP never gets there.
-FRESULT f_stat(const char *path, FILINFO *fno) { (void)path; (void)fno; return FR_NO_FILE; }
+FRESULT f_stat(const char *path, FILINFO *fno) {
+    int i = card_find(path);
+    if (i < 0)
+        return FR_NO_FILE;
+    memset(fno, 0, sizeof(*fno));
+    fno->fattrib = card[i].dir ? AM_DIR : 0;
+    fno->fsize = card[i].len;
+    return FR_OK;
+}
 FRESULT f_opendir(DIR *dp, const char *path) { (void)dp; (void)path; return FR_NO_PATH; }
 FRESULT f_readdir(DIR *dp, FILINFO *fno) { (void)dp; fno->fname[0] = '\0'; return FR_OK; }
 FRESULT f_closedir(DIR *dp) { (void)dp; return FR_OK; }
 FRESULT f_mkdir(const char *path) { (void)path; return FR_DENIED; }
-FRESULT f_unlink(const char *path) { (void)path; return FR_DENIED; }
+FRESULT f_unlink(const char *path) {     // FatFs removes a file or an empty directory alike
+    int i = card_find(path);
+    if (i < 0)
+        return FR_NO_FILE;
+    card[i].path[0] = '\0';
+    return FR_OK;
+}
 FRESULT f_rename(const char *path_old, const char *path_new) {
     (void)path_old;
     (void)path_new;
@@ -150,6 +181,7 @@ static void setup(void) {
     memset(card, 0, sizeof(card));
     nsyncs = 0;
     sync_result = write_result = FR_OK;
+    lseek_limit = 0;
     now = 5 * SECOND;
     card_add("/old", "hello");
 }
@@ -310,6 +342,87 @@ TEST(bad_handles_are_refused) {
     CHECK_EQ(nsyncs, 0);
 }
 
+// --- #521 ---------------------------------------------------------------------------------------
+
+static int get_at(int fd, char *buf, int len, unsigned int at) {
+    const unsigned int ofst[2] = {at, 0};
+    return sftp_fs_pread(fd, (unsigned char *)buf, len, ofst);
+}
+
+// F114: reading past the end of a file open for writing too doesn't extend it.
+TEST(read_past_eof_leaves_the_size) {
+    setup();
+    int fd = sftp_fs_open("/old", FA_READ | FA_WRITE);
+    char buf[16];
+    CHECK_EQ(get_at(fd, buf, 4, 100), 0);
+    CHECK_EQ(card[card_find("/old")].len, 5);
+    CHECK_EQ(get_at(fd, buf, 4, 5), 0);         // at the end: nothing either
+    CHECK_EQ(get_at(fd, buf, 3, 1), 3);
+    CHECK_MEM(buf, "ell", 3);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
+// F115: a seek that stops short (a full card) fails the write instead of landing elsewhere.
+TEST(a_short_seek_fails_the_write) {
+    setup();
+    int fd = sftp_fs_open("/old", FA_READ | FA_WRITE);
+    lseek_limit = 3;
+    CHECK_EQ(put(fd, "X", 4), -1);
+    CHECK_MEM(card[card_find("/old")].data, "hello", 5);
+    lseek_limit = 0;
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
+// F116: a write past the end leaves a gap of zeros, not the card's old contents.
+TEST(a_gap_reads_as_zeros) {
+    setup();
+    int fd = sftp_fs_open("/old", FA_READ | FA_WRITE);
+    CHECK_EQ(put(fd, "!", 10), 1);
+    CHECK_EQ(card[card_find("/old")].len, 11);
+    CHECK_MEM(card[card_find("/old")].data, "hello\0\0\0\0\0!", 11);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
+// F117: with APPEND every write goes at the end, whatever offset the client sends.
+TEST(append_writes_at_the_end) {
+    setup();
+    int fd = sftp_fs_open("/old", FA_WRITE | FA_OPEN_APPEND);
+    CHECK_EQ(put(fd, "!", 0), 1);
+    CHECK_EQ(put(fd, "?", 2), 1);
+    CHECK_EQ(card[card_find("/old")].len, 7);
+    CHECK_MEM(card[card_find("/old")].data, "hello!?", 7);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
+// F118: EXCL with CREAT fails on a file that exists, and creates one that doesn't.
+TEST(exclusive_create) {
+    setup();
+    int creat = FA_CREATE_NEW | FA_OPEN_ALWAYS;      // wolfSSH's CREAT
+    CHECK_EQ(sftp_fs_open("/old", FA_WRITE | creat | SFTP_FS_EXCL), -1);
+    CHECK_MEM(card[card_find("/old")].data, "hello", 5);
+    int fd = sftp_fs_open("/new", FA_WRITE | creat | SFTP_FS_EXCL);
+    CHECK(fd >= 0);
+    CHECK(card_find("/new") >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    fd = sftp_fs_open("/old", FA_WRITE | creat);     // without EXCL: opens it
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
+// F119: REMOVE takes files only, RMDIR directories only.
+TEST(remove_and_rmdir_check_the_type) {
+    setup();
+    int d = card_add("/dir", "");
+    card[d].dir = true;
+    CHECK(sftp_fs_remove("/dir") != 0);
+    CHECK(card_find("/dir") >= 0);
+    CHECK(sftp_fs_rmdir("/old") != 0);
+    CHECK(card_find("/old") >= 0);
+    CHECK_EQ(sftp_fs_remove("/old"), 0);
+    CHECK_EQ(sftp_fs_rmdir("/dir"), 0);
+    CHECK(card_find("/old") < 0 && card_find("/dir") < 0);
+}
+
 TEST_MAIN(
     RUN(an_upload_is_synced_once_a_second_has_passed_and_not_before);
     RUN(a_handle_from_an_older_card_no_longer_holds);
@@ -321,4 +434,10 @@ TEST_MAIN(
     RUN(a_read_only_handle_never_syncs);
     RUN(a_write_at_an_offset_lands_there);
     RUN(bad_handles_are_refused);
+    RUN(read_past_eof_leaves_the_size);
+    RUN(a_short_seek_fails_the_write);
+    RUN(a_gap_reads_as_zeros);
+    RUN(append_writes_at_the_end);
+    RUN(exclusive_create);
+    RUN(remove_and_rmdir_check_the_type);
 )

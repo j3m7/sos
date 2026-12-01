@@ -134,6 +134,10 @@ int fsck_repair_step(fsck_repair_t *r, uint32_t budget);
 // once and the final check is the first one.
 void fsck_repair_confirm(fsck_repair_t *r);
 
+// FSCK_FAILED in FSCK_PHASE_FINAL because setting FSInfo's free count after the final check
+// failed (the final check itself finished): FSInfo is left unknown.
+bool fsck_repair_fsinfo_failed(const fsck_repair_t *r);
+
 fsck_phase_t fsck_repair_phase(const fsck_repair_t *r);
 // The plan: valid from FSCK_PLAN on.
 const fsck_plan_t *fsck_repair_plan(const fsck_repair_t *r);
@@ -171,7 +175,7 @@ typedef struct fsck_fix fsck_fix_t;
 // plain check links without this file.
 typedef struct {
     void (*volume)(fsck_fix_t *x, fsck_kind_t kind, uint64_t fat_lba, uint32_t fsize,
-                   uint8_t nfats, uint16_t nrsv, uint32_t *passes);
+                   uint8_t nfats, uint16_t nrsv, uint64_t vol_end, uint32_t *passes);
     int (*fsinfo)(fsck_fix_t *x, uint64_t lba, uint8_t *sector);
     int (*fat_copy)(fsck_fix_t *x, uint32_t i, const uint8_t *copy0, const uint8_t *copy1);
     int (*trim)(fsck_fix_t *x, uint32_t need, uint32_t n);
@@ -194,6 +198,7 @@ struct fsck_fix {
     // Set by the volume hook.
     fsck_kind_t kind;           // FSCK_KIND_NONE until it is called: nothing is written
     uint64_t fat_lba;
+    uint64_t vol_end;           // the volume's end (exclusive): no write at or past it (#558)
     uint32_t fsize;
     uint16_t nrsv;
     uint8_t nfats;
@@ -202,6 +207,7 @@ struct fsck_fix {
     bool fsi_valid;
     bool fsi_done;
     uint32_t fsi_free;
+    uint64_t fsi_lba;           // where FSInfo is (fsi_valid)
     uint32_t lost, trims_n, trim_clusters, empty_chains, fat_sectors;
     uint32_t reached_free;      // exFAT: bits of clusters reached but free (set)
     uint32_t pending;           // the clusters past the end of the chain being trimmed
@@ -213,13 +219,13 @@ struct fsck_fix {
 // fsck.c: attach `fix` to a run made by fsck_new() (before its first step).
 void fsck_set_fix(fsck_t *f, fsck_fix_t *fix);
 
-// The volume, once its boot sector is read (exFAT: nfats 1, nrsv 0); caps *passes at 1 for a
-// one-pass run.
+// The volume, once its boot sector is read (exFAT: nfats 1, nrsv 0), and its end (exclusive),
+// which the checker has already found within its partition; caps *passes at 1 for a one-pass run.
 static inline void fsck_fix_volume(fsck_fix_t *x, fsck_kind_t kind, uint64_t fat_lba,
                                    uint32_t fsize, uint8_t nfats, uint16_t nrsv,
-                                   uint32_t *passes) {
+                                   uint64_t vol_end, uint32_t *passes) {
     if (x)
-        x->ops->volume(x, kind, fat_lba, fsize, nfats, nrsv, passes);
+        x->ops->volume(x, kind, fat_lba, fsize, nfats, nrsv, vol_end, passes);
 }
 
 // FSInfo with valid signatures was read into `sector` (lba): may set its free count unknown.

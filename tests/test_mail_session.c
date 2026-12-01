@@ -377,6 +377,34 @@ TEST(a_dripping_server_meets_the_login_deadline) {
     CHECK(now - 1000 <= MAIL_SESSION_LOGIN_MS + 20000);
 }
 
+// #532 (F138): after the login, an answer that drips in a byte every few seconds never goes
+// silent; the floor (1 KB in 2 minutes) ends it. A quick answer is untouched.
+TEST(a_dripping_answer_after_login_meets_the_floor) {
+    reset();
+    start();
+    say(GREETING_CAPS);
+    run();
+    say("a1 OK [CAPABILITY IMAP4rev1] in\r\n");
+    CHECK_EQ(run(), MAIL_S_READY);
+    now += 10 * MAIL_SESSION_FLOOR_MS;              // a long idle while ready doesn't count
+    imap_cmd_t *c = mail_session_command(&s, "NOOP");
+    CHECK(c != NULL);
+    CHECK(mail_session_send(&s, now));
+    CHECK_EQ(run(), MAIL_S_BUSY);
+    mail_state_t st = MAIL_S_BUSY;
+    unsigned secs = 0;
+    while (st == MAIL_S_BUSY && secs < 400) {
+        now += 5000;                                // a byte every 5 s: never silent
+        secs += 5;
+        say("*");
+        st = mail_session_step(&s, now);
+    }
+    CHECK_EQ(st, MAIL_S_FAILED);
+    CHECK(!strcmp(mail_session_error(&s),
+                  "the server's answer came too slowly: under 1 KB in 2 minutes"));
+    CHECK(secs <= MAIL_SESSION_FLOOR_MS / 1000 + 5);
+}
+
 // --- the work after login ---
 
 static struct {
@@ -659,6 +687,7 @@ TEST(a_bad_command_fails_the_session) {
 }
 
 int main(void) {
+    RUN(a_dripping_answer_after_login_meets_the_floor);
     RUN(a_login_with_sasl_ir_is_one_line);
     RUN(any_split_gives_the_same_session);
     RUN(without_caps_or_sasl_ir);

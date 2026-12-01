@@ -519,10 +519,12 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 ## Limits and internals
 
 - **Stopping:** Ctrl-C ends the script even if it catches errors with `pcall` or `xpcall`: from
-  then on, any code it runs outside a `pcall` raises "interrupted" again. The exception is a
-  single long call into C, such as a pattern match that backtracks for minutes, which can't be
-  interrupted until it returns. Core 0, SSH and the watchdog keep running meanwhile, but no
-  other script can start.
+  then on, any code it runs outside a `pcall` raises "interrupted" again. A pattern match that
+  backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483).
+  No other C call a script can make runs long: the rest of the libraries are bounded by the
+  script's 128 KB, and every `sos` call that does work runs on core 0 with its own limits.
+  Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
+  can start until it does (docs/design/lua-stop.md has the core 1 reset designed for that).
 
 - **Reading files:** `sos.read`, `sos.copy`, `require` and `sos.list` read a file or directory in
   4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file

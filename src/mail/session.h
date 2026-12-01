@@ -28,9 +28,15 @@
 
 #include "mail/account.h"
 #include "mail/imap.h"
+#include "net/progress.h"
 
 #define MAIL_SESSION_TIMEOUT_MS 30000   // silence while waiting for an answer
 #define MAIL_SESSION_LOGIN_MS   60000   // from the start to logged in, however the server paces it
+// After the login, while an answer is awaited, a progress floor (net/progress.h, #532): under
+// this many bytes in a window fails, however often a byte comes. Generous: a slow command's
+// occasional untagged lines stay above it; a drip of a byte every few seconds doesn't.
+#define MAIL_SESSION_FLOOR_MS    120000
+#define MAIL_SESSION_FLOOR_BYTES 1024
 #define MAIL_SESSION_TEXT_MAX   159
 #define MAIL_SESSION_READ_MAX   2048    // bytes read per step at most
 #define MAIL_SESSION_OUT_MAX    1600    // the longest command: a UID MOVE/COPY with its UID set
@@ -87,6 +93,7 @@ typedef struct {
     mail_state_t st;
     uint32_t last_ms;                   // when the server last said something (or we started)
     uint32_t start_ms;
+    progress_t floor;                   // the answer's progress floor after the login (#532)
     unsigned tagn;                      // the last tag used: "a<tagn>"
     char tag[IMAP_TAG_MAX + 1];         // the command waiting for its completion ("" if none)
     // Events from the parser, handled after each feed.

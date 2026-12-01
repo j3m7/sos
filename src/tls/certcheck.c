@@ -26,21 +26,21 @@ static void copy_printable(char *out, size_t cap, const char *s, size_t n) {
     out[n] = '\0';
 }
 
-// A certificate date (UTCTime or GeneralizedTime, with or without its tag and length) as Unix
-// time; 0 if it can't be read.
-static int64_t cert_date(const uint8_t *d, int n) {
+// One parser for a certificate's date, shared with certstore.c (#534, audit F141).
+bool certcheck_date(const uint8_t *d, int n, int64_t *t) {
+    *t = 0;
     if (!d)
-        return 0;
+        return false;
     if (n > 2 && (d[0] == 0x17 || d[0] == 0x18) && d[1] == n - 2) {
         d += 2;
         n -= 2;
     }
     int digits = n == 13 ? 12 : n == 15 ? 14 : 0;
     if (!digits || d[n - 1] != 'Z')
-        return 0;
+        return false;
     for (int i = 0; i < digits; i++)
         if (d[i] < '0' || d[i] > '9')
-            return 0;
+            return false;
     int v[6], k;
     if (digits == 12) {
         int yy = (d[0] - '0') * 10 + (d[1] - '0');
@@ -54,8 +54,13 @@ static int64_t cert_date(const uint8_t *d, int n) {
         v[i] = (d[k] - '0') * 10 + (d[k + 1] - '0');
     timeconv_cal_t cal = {.year = v[0], .month = v[1], .day = v[2], .hour = v[3], .min = v[4],
                           .sec = v[5]};
+    return timeconv_from_cal(&cal, t);
+}
+
+// A date as Unix time; 0 if it can't be read.
+static int64_t cert_date(const uint8_t *d, int n) {
     int64_t t;
-    return timeconv_from_cal(&cal, &t) ? t : 0;
+    return certcheck_date(d, n, &t) ? t : 0;
 }
 
 // The CN in a name as wolfSSL writes it ("/C=US/O=Org/CN=Name"): the last "/CN=" component.

@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "shell/charwidth.h"
 #include "shell/termtext.h"
 #if SOS_HAVE_SSH
 #include "ssh/sshd.h"
@@ -23,6 +24,7 @@ typedef struct {
     uint64_t posted_us;
     char stamp[CHAT_STAMP_MAX + 1];
     char name[CHAT_NAME_MAX + 1];       // copied: the sender may be gone when it's delivered
+    int slot;                           // the sender's slot (-1: a script), always shown (#538)
     char text[SHELL_LINE_MAX + 1];
 } msg_t;
 
@@ -40,6 +42,9 @@ typedef struct {
     // A wall or chat line waiting for room in the ring (see wait_for_room()).
     uint8_t wait_kind;
     char wait_text[SHELL_LINE_MAX + 1];
+    // At most CHAT_PER_SEC lines a second (#538): this second's start and count.
+    uint64_t quota_since_us;
+    unsigned quota_count;
 } peer_t;
 
 static const chat_hooks_t *hooks;
@@ -124,6 +129,7 @@ static void post(peer_t *from, int kind, const char *text) {
     if (hooks && hooks->stamp)
         hooks->stamp(m->stamp, sizeof(m->stamp));
     strcpy(m->name, from->name);
+    m->slot = from->id ? (int)from->slot : -1;
     clean(m->text, SHELL_LINE_MAX, text ? text : "");
 }
 
@@ -145,17 +151,72 @@ static bool ring_full(void) {
     return false;
 }
 
+// The sender as shown: its name and slot ("alice/2"), so two names that look alike (or the same
+// name twice) are told apart; a script's wall has no slot (#538).
+static void who_of(const msg_t *m, char *out, size_t len) {
+    if (m->slot >= 0)
+        snprintf(out, len, "%s/%d", m->name, m->slot);
+    else
+        snprintf(out, len, "%s", m->name);
+}
+
 static int format(const msg_t *m, char *buf, size_t len) {
+    char who[CHAT_NAME_MAX + 8];
+    who_of(m, who, sizeof(who));
     switch (m->kind) {
     case MSG_WALL:
-        return snprintf(buf, len, "[wall %s %s] %s\n", m->stamp, m->name, m->text);
+        return snprintf(buf, len, "[wall %s %s] %s\n", m->stamp, who, m->text);
     case MSG_CHAT:
-        return snprintf(buf, len, "[%s] %s: %s\n", m->stamp, m->name, m->text);
+        return snprintf(buf, len, "[%s] %s: %s\n", m->stamp, who, m->text);
     case MSG_JOIN:
-        return snprintf(buf, len, "-- %s %s joined the chat\n", m->stamp, m->name);
+        return snprintf(buf, len, "-- %s %s joined the chat\n", m->stamp, who);
     default:
-        return snprintf(buf, len, "-- %s %s left the chat\n", m->stamp, m->name);
+        return snprintf(buf, len, "-- %s %s left the chat\n", m->stamp, who);
     }
+}
+
+// A message's rows as the receiver's terminal will show them: broken before the last column,
+// each row after the first starting with two spaces, so no row the sender filled can look like a
+// message of its own ("[wall ...") (#538). n bytes of `in` (one line, ending in '\n') into out;
+// its length. Widths are the shell's (charwidth()); a byte that isn't UTF-8 counts one column.
+static size_t wrap(const char *in, size_t n, char *out, size_t cap, unsigned width) {
+    unsigned cols = width > 4 ? width - 1 : 79;    // one column spare: no wrap at the edge
+    size_t o = 0;
+    unsigned col = 0;
+    for (size_t i = 0; i < n && o + 8 < cap;) {
+        unsigned char c = (unsigned char)in[i];
+        if (c == '\n') {
+            out[o++] = '\n';
+            i++;
+            col = 0;
+            continue;
+        }
+        size_t len = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+        if (i + len > n)
+            len = n - i;
+        uint32_t cp = c;
+        if (len == 2)
+            cp = (uint32_t)(c & 0x1f) << 6 | ((unsigned char)in[i + 1] & 0x3f);
+        else if (len == 3)
+            cp = (uint32_t)(c & 0x0f) << 12 | (uint32_t)((unsigned char)in[i + 1] & 0x3f) << 6 |
+                 ((unsigned char)in[i + 2] & 0x3f);
+        else if (len == 4)
+            cp = (uint32_t)(c & 0x07) << 18 | (uint32_t)((unsigned char)in[i + 1] & 0x3f) << 12 |
+                 (uint32_t)((unsigned char)in[i + 2] & 0x3f) << 6 | ((unsigned char)in[i + 3] & 0x3f);
+        int w = charwidth(cp);
+        unsigned cw = w > 0 ? (unsigned)w : 0;
+        if (col + cw > cols && col > 2) {           // the next row, behind two spaces
+            out[o++] = '\n';
+            out[o++] = ' ';
+            out[o++] = ' ';
+            col = 2;
+        }
+        memcpy(out + o, in + i, len);
+        o += len;
+        i += len;
+        col += cw;
+    }
+    return o;
 }
 
 // Output room needed besides the message: clearing the line, then redrawing the prompt and
@@ -171,7 +232,9 @@ void chat_deliver(shell_t *sh) {
         return;
     if (shell_screen_held(sh))  // a full-screen program owns the screen, or `| more` is
         return;                 // capturing a command's output: messages wait
-    char buf[CHAT_STAMP_MAX + CHAT_NAME_MAX + SHELL_LINE_MAX + 32];
+    char buf[CHAT_STAMP_MAX + CHAT_NAME_MAX + SHELL_LINE_MAX + 40];
+    char rows[2 * sizeof(buf)];                 // buf, wrapped (3 bytes more a row)
+    unsigned width = shell_width(sh);
     int space = shell_write_space(sh) - redraw_cost(sh);
     bool hidden = false;
 
@@ -192,18 +255,19 @@ void chat_deliver(shell_t *sh) {
             p->next++;
             continue;
         }
-        int n = format(m, buf, sizeof(buf));
-        if (n < 0)
-            n = 0;
-        if ((size_t)n >= sizeof(buf))
-            n = sizeof(buf) - 1;
+        int f = format(m, buf, sizeof(buf));
+        if (f < 0)
+            f = 0;
+        if ((size_t)f >= sizeof(buf))
+            f = sizeof(buf) - 1;
+        int n = (int)wrap(buf, (size_t)f, rows, sizeof(rows), width);
         if (n + 1 > space)
             break;              // the rest on a later pass
         if (!hidden) {
             shell_hide_input(sh);
             hidden = true;
         }
-        shell_write(sh, buf, (size_t)n);
+        shell_write(sh, rows, (size_t)n);
         space -= n + 1;
         p->next++;
     }
@@ -212,13 +276,6 @@ void chat_deliver(shell_t *sh) {
 }
 
 // --- peers ---------------------------------------------------------------------------------
-
-static bool name_taken(const char *name, const peer_t *except) {
-    for (unsigned i = 0; i < CHAT_MAX_PEERS; i++)
-        if (peers[i].sh && &peers[i] != except && !strcmp(peers[i].name, name))
-            return true;
-    return false;
-}
 
 bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *from) {
     peer_t *p = find(sh);
@@ -232,11 +289,8 @@ bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *fro
     memset(p, 0, sizeof(*p));
     p->id = next_id++;
     p->slot = slot;
-    char suffix[16];
-    int slen = snprintf(suffix, sizeof(suffix), "/%u", slot);
-    clean(p->name, CHAT_NAME_MAX - (size_t)slen, name && *name ? name : "?");
-    if (name_taken(p->name, NULL))
-        strcat(p->name, suffix);
+    // Messages show the slot with the name (who_of()), so names may be alike (#538).
+    clean(p->name, CHAT_NAME_MAX, name && *name ? name : "?");
     clean(p->from, CHAT_FROM_MAX, from ? from : "");
     p->since_us = now_us();
     p->next = head;
@@ -359,7 +413,30 @@ static bool wait_for_room(shell_t *sh, void *arg, bool cancel) {
     return false;
 }
 
+// One more line from this peer within its CHAT_PER_SEC (#538).
+static bool quota_take(peer_t *p) {
+    uint64_t now = now_us();
+    if (now - p->quota_since_us >= 1000000) {
+        p->quota_since_us = now;
+        p->quota_count = 0;
+    }
+    if (p->quota_count >= (hooks && hooks->per_sec ? hooks->per_sec : CHAT_PER_SEC))
+        return false;
+    p->quota_count++;
+    return true;
+}
+
 static void send(shell_t *sh, peer_t *self, int kind, const char *text) {
+    if (!quota_take(self)) {
+        if (kind == MSG_WALL) {
+            shell_eprintf(sh, "wall: more than %d messages a second; not sent\n", CHAT_PER_SEC);
+            shell_job_failed(sh);
+        } else {
+            shell_eprintf(sh, "chat: more than %d lines a second; not sent\n", CHAT_PER_SEC);
+            ask_again(sh);
+        }
+        return;
+    }
     if (!ring_full()) {
         sent(sh, self, kind, text);
         return;
