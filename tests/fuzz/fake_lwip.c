@@ -502,6 +502,17 @@ void fake_irq(void) {
 
 // --- the client side --------------------------------------------------------------------------------
 
+void fake_forget_closed(void) {
+    for (int i = 0; i < MAX_CONNS; i++) {
+        struct fake_conn *c = &conns[i];
+        if (c->used && !c->listener && !c->pcb) {
+            RAW_FREE(c->rx);
+            RAW_FREE(c->out);
+            memset(c, 0, sizeof(*c));
+        }
+    }
+}
+
 fake_conn_t *fake_connect(uint32_t ip, uint16_t port) {
     if (!listener || !listener->accept || !listener->pcb)
         return NULL;                    // nothing listens: a reset
