@@ -81,7 +81,8 @@ void bgcheck_judge_heap(const bgcheck_heap_t *h, health_result_t *out);
 #define BGCHECK_CORE1_WARN_US (30u * 1000000)   // no beat while not waiting: a long C call
 #define BGCHECK_CORE1_STOP_US (10u * 1000000)   // no beat since a stop was asked: stuck
 
-typedef enum { BGCHECK_WAIT_NONE, BGCHECK_WAIT_CORE0, BGCHECK_WAIT_OUTPUT, BGCHECK_WAIT_LINE }
+typedef enum { BGCHECK_WAIT_NONE, BGCHECK_WAIT_CORE0, BGCHECK_WAIT_OUTPUT, BGCHECK_WAIT_LINE,
+               BGCHECK_WAIT_SLEEP }
     bgcheck_wait_t;
 
 typedef struct {

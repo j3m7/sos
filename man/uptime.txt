@@ -6,7 +6,9 @@ SYNOPSIS
     uptime history
 
 DESCRIPTION
-    The time since the board started, and why it last reset:
+    The time since the board started, and why it last reset, then a 'load:'
+    line with the two cores' busy fractions over the last 1, 5 and 15
+    minutes (see 'load'):
 
         (last reset: power-on)          power applied
         (last reset: reboot)            asked for: 'reboot', picotool, flashing

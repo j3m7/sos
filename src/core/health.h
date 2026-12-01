@@ -183,6 +183,12 @@ void health_judge_stack(size_t c0_peak, size_t c0_size, size_t c1_peak, size_t c
 #define HEALTH_HEAP_CLEAR (96u * 1024)
 void health_judge_heap(size_t free_bytes, health_status_t was, health_result_t *out);
 
+// load: core 0's 1-minute busy fraction (percent) WARNs over HEALTH_LOAD_WARN_PCT; the longest
+// pass of the last minute is in the text only (its threshold waits for board numbers, #655).
+#define HEALTH_LOAD_WARN_PCT 80
+void health_judge_load(unsigned core0_pct, unsigned core1_pct, uint32_t max_pass_us,
+                       health_result_t *out);
+
 // chip-temp: tenths of a degree (SENSORS_NONE: SKIP). WARN over HEALTH_TEMP_WARN, FAIL over
 // HEALTH_TEMP_FAIL. The sensor reads the die, a few degrees off when uncalibrated.
 #define HEALTH_TEMP_WARN 700            // 70.0 C

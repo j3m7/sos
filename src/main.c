@@ -37,6 +37,7 @@
 #include "core/stackguard.h"
 #include "core/stackmon.h"
 #include "core/wdog.h"
+#include "core/load.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #endif
@@ -46,6 +47,7 @@
 #include "mail/mailkey.h"
 #endif
 #if SOS_HAVE_LUA
+#include "lua/lua_bridge.h"
 #include "lua/lua_host.h"
 #endif
 #if SOS_HAVE_NET
@@ -300,8 +302,10 @@ int main(void) {
     bool locked_was = login_locked();
     absolute_time_t next_blink = get_absolute_time();
     bool led = false;
+    load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
+        load_pass_begin(&sos_load, time_us_64());
 #if SOS_HAVE_NET
         wifi_poll();
 #endif
@@ -370,6 +374,13 @@ int main(void) {
             board_led_set(led);
             next_blink = make_timeout_time_ms(led ? 50 : 1950);   // brief blink every 2 s
         }
+        // The pass's work ends here; the sleep is core 0's idle time (core/load.h). Core 1 is
+        // sampled: a script that runs and isn't waiting for anything is busy.
+        bool core1_busy = false;
+#if SOS_HAVE_LUA
+        core1_busy = lua_job.state == LJ_RUNNING && lua_beat.waiting == LUA_WAIT_NONE;
+#endif
+        load_pass_end(&sos_load, time_us_64(), core1_busy);
         sleep_ms(5);
     }
 }

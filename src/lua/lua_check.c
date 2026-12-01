@@ -19,7 +19,8 @@
 
 _Static_assert((int)BGCHECK_WAIT_CORE0 == (int)LUA_WAIT_CORE0 &&
                (int)BGCHECK_WAIT_OUTPUT == (int)LUA_WAIT_OUTPUT &&
-               (int)BGCHECK_WAIT_LINE == (int)LUA_WAIT_LINE, "the heartbeat's waits");
+               (int)BGCHECK_WAIT_LINE == (int)LUA_WAIT_LINE &&
+               (int)BGCHECK_WAIT_SLEEP == (int)LUA_WAIT_SLEEP, "the heartbeat's waits");
 
 // --- core1 -------------------------------------------------------------------------------------------
 

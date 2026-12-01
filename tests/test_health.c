@@ -633,7 +633,20 @@ TEST(judge_supply) {
     CHECK(!strcmp(r.text, "VSYS min 5.00 V since the last check, USB power"));
 }
 
+TEST(judge_load) {
+    health_result_t r;
+    health_judge_load(12, 0, 48000, &r);
+    CHECK(r.status == HEALTH_PASS);
+    CHECK(strcmp(r.text, "core 0 12 %, core 1 0 %, pass max 48 ms") == 0);
+    health_judge_load(80, 100, 0, &r);
+    CHECK(r.status == HEALTH_PASS);                 // at the line, not over it; core 1 never warns
+    health_judge_load(81, 0, 2500000, &r);
+    CHECK(r.status == HEALTH_WARN);
+    CHECK(strcmp(r.text, "core 0 81 %, core 1 0 %, pass max 2500 ms") == 0);
+}
+
 TEST_MAIN(
+    RUN(judge_load);
     RUN(steady_board_logs_only_the_summary);
     RUN(changes_are_logged);
     RUN(boot_summary_names_warnings_and_both_gates);
