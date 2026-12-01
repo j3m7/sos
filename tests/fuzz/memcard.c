@@ -192,7 +192,15 @@ FRESULT f_open(FIL *fp, const char *path, BYTE mode) {
     return FR_OK;
 }
 
+// With the fake lwIP linked (the sshd harness): closing a file, which on the board writes the
+// card, must not happen under the lwIP lock, which stops all networking meanwhile (#525).
+bool fake_lwip_locked(void) __attribute__((weak));
+
 FRESULT f_close(FIL *fp) {
+    if (fake_lwip_locked && fake_lwip_locked()) {
+        fprintf(stderr, "memcard: f_close() under the lwIP lock\n");
+        abort();
+    }
     entry_t *e = open_file(fp);
     if (!e)
         return FR_INVALID_OBJECT;
