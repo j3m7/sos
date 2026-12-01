@@ -261,6 +261,37 @@ TEST(redirect_target) {
     CHECK(http_redirect_target(&u, loc, false, false, text, sizeof(text)) != NULL);
 }
 
+// #514 (F130): a refused redirect leaves the request's URL and its text as they were (it's logged
+// after the refusal); before, the parse had already cleared or half-filled them.
+TEST(a_refused_redirect_changes_nothing) {
+    static const char *const refused[] = {
+        "ftp://a/f", "https://user:pw@a/f", "https://[::1]/f", "https://a:0/f", "https://a_b/f",
+        "http://b/f", "https:", "/\x01",
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        http_url_t u, before;
+        char text[HTTP_URL_MAX + 1], text_before[HTTP_URL_MAX + 1];
+        memset(&u, 0x5a, sizeof(u));                    // every byte, padding included
+        CHECK(http_url_parse("https://keep.example/orig?q=1", &u) == NULL);
+        memset(text, 0x5a, sizeof(text));
+        strcpy(text, "https://keep.example/orig?q=1");
+        memcpy(&before, &u, sizeof(u));
+        memcpy(text_before, text, sizeof(text));
+        CHECK(http_redirect_target(&u, refused[i], false, false, text, sizeof(text)) != NULL);
+        CHECK(!memcmp(&u, &before, sizeof(u)));
+        CHECK(!memcmp(text, text_before, sizeof(text)));
+    }
+}
+
+// #514 (F151): only a whole representation is a download.
+TEST(complete_statuses) {
+    CHECK(http_status_complete(200));
+    CHECK(http_status_complete(203));
+    static const int not_complete[] = {201, 202, 204, 205, 206, 226, 301, 404, 500};
+    for (size_t i = 0; i < sizeof(not_complete) / sizeof(not_complete[0]); i++)
+        CHECK(!http_status_complete(not_complete[i]));
+}
+
 TEST(redirect_from_plain) {
     http_url_t u;
     char text[HTTP_URL_MAX + 1];
@@ -851,6 +882,8 @@ TEST_MAIN(
     RUN(resolve_refused);
     RUN(redirect_target);
     RUN(redirect_from_plain);
+    RUN(a_refused_redirect_changes_nothing);
+    RUN(complete_statuses);
     RUN(url_plain);
     RUN(url_name);
     RUN(resp_has_header);
