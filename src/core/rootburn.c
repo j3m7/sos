@@ -43,15 +43,19 @@ static bool lock_page(const rootburn_ops_t *ops, unsigned page) {
 }
 
 // Lock every page of the list from the first up to and including `last` that holds something
-// and that the bootloader can still write. A page that reads blank is NEVER locked: a locked
-// blank page can be neither written nor passed over. Returns false, with *failed the page, if
-// a lock didn't take; *did says whether any lock was written.
-static bool lock_written_pages(const rootburn_ops_t *ops, unsigned last, bool *did,
-                               unsigned *failed) {
+// and that the bootloader can still write; with `last_is_secret`, page `last` also when the
+// bootloader can still read it (a read-only secret page, #515). A page that reads blank is
+// NEVER locked: a locked blank page can be neither written nor passed over. Returns false, with
+// *failed the page, if a lock didn't take; *did says whether any lock was written.
+static bool lock_written_pages(const rootburn_ops_t *ops, unsigned last, bool last_is_secret,
+                               bool *did, unsigned *failed) {
     const roototp_reader_t *r = &ops->reader;
     for (unsigned i = 0; i <= last && i < ROOTOTP_PAGES; i++) {
         unsigned page = ROOTOTP_FIRST_PAGE + i;
-        if (!roototp_bootloader_can_write(r->lock1(r->ctx, page)) || reads_blank(ops, i))
+        uint32_t lock1 = r->lock1(r->ctx, page);
+        bool open = i == last && last_is_secret ? roototp_bootloader_can_read(lock1)
+                                                : roototp_bootloader_can_write(lock1);
+        if (!open || reads_blank(ops, i))
             continue;
         *did = true;
         if (!lock_page(ops, page)) {
@@ -89,7 +93,7 @@ void rootburn_run(const rootburn_ops_t *ops, bool rehearse, rootburn_report_t *r
         // The board has its secret. The one thing left to do, if an earlier run couldn't, is
         // to lock its page and the spent ones before it.
         rep->page = ROOTOTP_FIRST_PAGE + index;
-        if (lock_written_pages(ops, index, &rep->wrote, &failed)) {
+        if (lock_written_pages(ops, index, true, &rep->wrote, &failed)) {
             rep->result = rep->wrote ? ROOTBURN_RELOCKED : ROOTBURN_HAS_SECRET;
             rep->page_locked = true;
         } else {
@@ -105,7 +109,7 @@ void rootburn_run(const rootburn_ops_t *ops, bool rehearse, rootburn_report_t *r
     rep->page = page;
 
     // 0. The spent pages before this one.
-    if (index > 0 && !lock_written_pages(ops, index - 1, &rep->wrote, &failed)) {
+    if (index > 0 && !lock_written_pages(ops, index - 1, false, &rep->wrote, &failed)) {
         rep->result = ROOTBURN_EARLIER_LOCK;
         rep->page = failed;
         return;

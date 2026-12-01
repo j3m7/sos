@@ -45,6 +45,7 @@ typedef struct {
     unsigned page;                      // the OTP page it concerns (ROOTOTP_FIRST_PAGE + index)
     bool secret_ok;                     // FOUND: the secret passed its check
     bool locks_ok;                      // FOUND: the list's pages are locked against the bootloader
+                                        // (the secret's inaccessible to it)
     unsigned open_page;                 // !locks_ok: the first that isn't
     bool soft_locked;                   // OTP source: its page's soft lock reads as set
     bool console_only;                  // consoleonly()

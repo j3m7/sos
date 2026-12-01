@@ -45,7 +45,10 @@ signing keys are public. See [the dev-1 record](../otp/dev-1/RECORD.md).
 
 Every key a board seals with (its configuration, its SSH host key, its SD card keys) is derived
 from a 32-byte root secret. Until a root secret has been written to OTP it is kept in flash. On a
-secured board (and on dev-1) it is in OTP, where it can't be read over USB once its page is locked.
+secured board (and on dev-1) it is in OTP, where it can't be read over USB once its page is locked
+inaccessible to the bootloader (the burn's lock). Bootloader read-only isn't enough: the boot ROM
+still serves reads of the page (`picotool otp get`), and the board's `rootsecret` check counts such
+a page as open.
 
 **Moving the root secret from flash to OTP changes every derived key.** The board's sealed
 configuration and SSH host key become unreadable and its encrypted cards locked. So a board is

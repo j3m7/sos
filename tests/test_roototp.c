@@ -301,6 +301,15 @@ TEST(lock_word) {
     CHECK(!roototp_bootloader_can_write(0x001010));
     CHECK(!roototp_bootloader_can_write(0x3d3d00));
     CHECK(!roototp_bootloader_can_write(0x3d003d));
+    // Reads (the secret's page, #515): only "inaccessible" keeps the bootloader out.
+    CHECK(roototp_bootloader_can_read(LOCK(BL_READ_WRITE)));
+    CHECK(roototp_bootloader_can_read(LOCK(BL_READ_ONLY)));         // `picotool otp get` works
+    CHECK(roototp_bootloader_can_read(LOCK(0x20)));                 // reserved: not counted on
+    CHECK(!roototp_bootloader_can_read(LOCK(BL_NO_ACCESS)));
+    CHECK(!roototp_bootloader_can_read(LOCK(AS_BURNED)));
+    CHECK(roototp_bootloader_can_read(0xffffffffu));                // can't be read: not trusted
+    CHECK(roototp_bootloader_can_read(0x300000));                   // one copy of three doesn't
+    CHECK(!roototp_bootloader_can_read(0x003030));                  // two do
 }
 
 // Every page of the list up to the secret's must be locked against the bootloader's writes,
@@ -324,7 +333,14 @@ TEST(pages_up_to_the_secret_must_be_locked) {
     CHECK(!roototp_locks_ok(&reader, 1, &open_page));
     CHECK_EQ(open_page, ROOTOTP_FIRST_PAGE);
     lock1[ROOTOTP_FIRST_PAGE] = LOCK(BL_READ_ONLY);                 // read-only is enough
+    CHECK(roototp_locks_ok(&reader, 1, NULL));                      // for a spent page
+    // The secret's own page read-only: the bootloader still serves it over USB (#515).
+    lock1[ROOTOTP_FIRST_PAGE + 1] = LOCK(BL_READ_ONLY);
+    CHECK(!roototp_locks_ok(&reader, 1, &open_page));
+    CHECK_EQ(open_page, ROOTOTP_FIRST_PAGE + 1);
+    lock1[ROOTOTP_FIRST_PAGE + 1] = LOCK(BL_NO_ACCESS);             // inaccessible passes
     CHECK(roototp_locks_ok(&reader, 1, NULL));
+    lock1[ROOTOTP_FIRST_PAGE + 1] = LOCK(AS_BURNED);
     // Pages after the secret's don't matter: the search never reaches them.
     CHECK_EQ(lock1[ROOTOTP_FIRST_PAGE + 2], 0);
     CHECK(roototp_locks_ok(&reader, 1, NULL));

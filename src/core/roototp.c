@@ -124,6 +124,12 @@ bool roototp_bootloader_can_write(uint32_t lock1_raw) {
     return (lock_byte(lock1_raw) >> 4 & 3u) == 0;   // LOCK_BL: 0 = reads and writes permitted
 }
 
+bool roototp_bootloader_can_read(uint32_t lock1_raw) {
+    if (lock1_raw == UNREADABLE)
+        return true;                    // can't tell: treated as readable
+    return (lock_byte(lock1_raw) >> 4 & 3u) != 3u;  // LOCK_BL: 3 = inaccessible (the burn's)
+}
+
 bool roototp_secure_can_write(uint32_t lock1_raw) {
     if (lock1_raw == UNREADABLE)
         return false;                   // can't tell: don't count on writing it
@@ -133,7 +139,10 @@ bool roototp_secure_can_write(uint32_t lock1_raw) {
 bool roototp_locks_ok(const roototp_reader_t *r, unsigned index, unsigned *open_page) {
     for (unsigned i = 0; i <= index && i < ROOTOTP_PAGES; i++) {
         unsigned page = ROOTOTP_FIRST_PAGE + i;
-        if (roototp_bootloader_can_write(r->lock1(r->ctx, page))) {
+        uint32_t lock1 = r->lock1(r->ctx, page);
+        // A spent page only needs to be safe from writes; the secret's page from reads too
+        // (read-only still lets `picotool otp get` read the secret over USB, #515).
+        if (i == index ? roototp_bootloader_can_read(lock1) : roototp_bootloader_can_write(lock1)) {
             if (open_page)
                 *open_page = page;
             return false;

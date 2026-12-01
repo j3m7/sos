@@ -234,6 +234,38 @@ TEST(nothing_is_written_twice) {
     CHECK_EQ(writes, w);
 }
 
+// A secret whose page lock stopped at bootloader read-only (#515): `picotool otp get` could
+// still read it, so a run that FOUND it locks it inaccessible. A spent page before it at
+// read-only is left as it is: only writes matter there.
+TEST(a_read_only_secret_page_is_locked_again) {
+    rootburn_report_t rep;
+    const uint32_t ro = 0x101010;                       // LOCK_BL read-only, nothing else
+    fresh();
+    for (unsigned k = 0; k < 5; k++)                    // page 0 spent
+        otp[ROOTOTP_ROW(0, k)] = ecc_bits(0x1111) | 0x1111;
+    rootburn_run(&ops, false, &rep);
+    CHECK_EQ(rep.result, ROOTBURN_OK);
+    CHECK_EQ(rep.page, P(1));
+    lock1[P(0)] = ro;                                   // as if the locks had landed read-only
+    lock1[P(1)] = ro;
+    unsigned open_page = 0;
+    CHECK(!roototp_locks_ok(rd, 1, &open_page));
+    CHECK_EQ(open_page, P(1));
+    int w = writes;
+    rootburn_run(&ops, false, &rep);
+    CHECK_EQ(rep.result, ROOTBURN_RELOCKED);
+    CHECK_EQ(rep.page, P(1));
+    CHECK(rep.wrote && rep.page_locked);
+    CHECK_EQ(writes, w + 1);                            // the secret's lock word only
+    CHECK_EQ(lock1[P(1)], ro | ROOTBURN_LOCK_WORD);
+    CHECK(!roototp_bootloader_can_read(lock1[P(1)]));
+    CHECK_EQ(lock1[P(0)], ro);
+    CHECK(roototp_locks_ok(rd, 1, NULL));
+    rootburn_run(&ops, false, &rep);                    // and then nothing more
+    CHECK_EQ(rep.result, ROOTBURN_HAS_SECRET);
+    CHECK_EQ(writes, w + 1);
+}
+
 // The rehearsal, as planned for dev-1: stop on purpose, then the real run uses the next page.
 TEST(rehearsal_then_the_real_run) {
     rootburn_report_t rep;
@@ -575,6 +607,7 @@ TEST_MAIN(
     RUN(the_model_refuses_what_the_chip_refuses);
     RUN(a_clean_burn);
     RUN(nothing_is_written_twice);
+    RUN(a_read_only_secret_page_is_locked_again);
     RUN(rehearsal_then_the_real_run);
     RUN(a_first_write_that_fails_leaves_the_page_blank_and_unlocked);
     RUN(a_locked_blank_page_is_passed_over);
