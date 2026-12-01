@@ -199,14 +199,6 @@ static bool rtc_baseline(history_rec_t *rec) {
 // A sync to apply: NTS, or SNTP on request (none in an image without either).
 // The RTC's drift since its baseline, read at the second `next` (Unix s) that the RTC is about to
 // be set to; the XOSC's since the sync before, if that was in this uptime.
-// The RTC is off by more than any crystal drifts (RTC_DRIFT_MAX_PPM over the interval): it was
-// set wrong (`time rtc-set`, a bad backup cell, a time from elsewhere), not measured drift.
-#define RTC_DRIFT_MAX_PPM 1000
-static bool rtc_way_off(int64_t err_s, int64_t interval_s) {
-    int64_t e = err_s < 0 ? -err_s : err_s;
-    return e > 2 && e * 1000000 > interval_s * RTC_DRIFT_MAX_PPM;
-}
-
 static void measure(int64_t next, int64_t step, uint64_t prev_sync_us, bool prev_set,
                     uint32_t delay_ms) {
     timeconv_drift_t d = {0};
@@ -229,7 +221,7 @@ static void measure(int64_t next, int64_t step, uint64_t prev_sync_us, bool prev
     d.rtc = TIMECONV_DRIFT_NO_BASELINE;
     history_rec_t base;
     if (st == RTC_OK && rtc_baseline(&base) && base.wall != HISTORY_NONE && next > base.wall &&
-        !rtc_way_off(rtc_t - next, next - (int64_t)base.wall)) {
+        !timetrust_rtc_way_off(rtc_t - next, next - (int64_t)base.wall)) {
         d.rtc = timeconv_baseline(base.cal_steps, base.rtc_load, d.cal_steps, d.load);
         if (d.rtc == TIMECONV_DRIFT_BASELINE) {
             d.rtc = TIMECONV_DRIFT_MEASURED;

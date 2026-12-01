@@ -89,3 +89,8 @@ bool timetrust_parse(const char *s, int64_t *t) {
         return false;
     return !*p && timeconv_from_cal(&cal, t);
 }
+
+bool timetrust_rtc_way_off(int64_t err_s, int64_t interval_s) {
+    int64_t e = err_s < 0 ? -err_s : err_s;
+    return e > 2 && e * 1000000 > interval_s * TIMETRUST_DRIFT_MAX_PPM;
+}

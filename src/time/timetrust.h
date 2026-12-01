@@ -67,4 +67,10 @@ bool timetrust_set_warns(int64_t t, int64_t floor);
 // The range is checked separately (timetrust_plausible()).
 bool timetrust_parse(const char *s, int64_t *t);
 
+// The RTC is off by more than any crystal drifts (TIMETRUST_DRIFT_MAX_PPM over `interval_s`,
+// with 2 s of reading slack): it was set wrong (`time rtc-set`, a bad backup cell), and isn't
+// measured as drift.
+#define TIMETRUST_DRIFT_MAX_PPM 1000
+bool timetrust_rtc_way_off(int64_t err_s, int64_t interval_s);
+
 #endif

@@ -133,7 +133,19 @@ TEST(set_range_and_floor_warning) {
     CHECK(!timetrust_set_warns(BUILD, BUILD));                     // no NTS floor: never warns
 }
 
+// A wrong RTC isn't drift (#488 board run: 2031 measured as +1.6e12 ppm).
+TEST(rtc_way_off) {
+    CHECK(!timetrust_rtc_way_off(0, 60));
+    CHECK(!timetrust_rtc_way_off(2, 60));               // reading slack
+    CHECK(!timetrust_rtc_way_off(8, 86400));            // 93 ppm: a crystal's drift
+    CHECK(!timetrust_rtc_way_off(-300, 35 * 86400));    // 300 s over 35 days: 99 ppm
+    CHECK(timetrust_rtc_way_off(87, 86400));            // 1007 ppm
+    CHECK(timetrust_rtc_way_off(134022788, 60));        // 2031 against 2026
+    CHECK(timetrust_rtc_way_off(-134022788, 60));
+}
+
 TEST_MAIN(
+    RUN(rtc_way_off);
     RUN(plausible_range);
     RUN(floor_from_record);
     RUN(floor_accepts_with_a_day_of_slack);
