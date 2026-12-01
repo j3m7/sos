@@ -102,6 +102,7 @@ typedef struct {
     mail_io_t io;
     smtp_state_t st;
     uint32_t last_ms, start_ms;
+    uint32_t wait_ms;                   // when the reply now awaited began to be awaited (#532)
     char domain[SMTP_ADDR_MAX + 1];     // EHLO's fallback name: the From address's domain
     bool ehlo_again;                    // the literal was refused: EHLO <domain> sent
     unsigned ehlo_lines;
