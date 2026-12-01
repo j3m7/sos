@@ -74,9 +74,11 @@ DESCRIPTION
     a certificate, makes the file invalid. 'tls roots' shows the built-in
     roots and the file's state; 'tls roots forget' stops trusting it.
 
-    While the clock isn't set, certificate dates can't be checked: the first
-    key exchange accepts certificates whatever their dates (signatures and the
-    host name are still checked) and logs it.
+    While the clock isn't set, certificate dates can't be checked: NTS's
+    first key exchange accepts certificates whatever their dates (signatures
+    and the host name are still checked) and logs it. Everything else that
+    uses TLS (fetch, http, Lua, mail) is refused until 'time sync' has set
+    the clock.
 
 SEE ALSO
     time, http, fetch, config

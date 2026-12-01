@@ -342,15 +342,8 @@ static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
         }
         if (st != TLS_READY)
             return true;
-        // With the clock unset, tls/ accepts a certificate without checking its dates (an
-        // expired one too). Good enough for a page, not for sending an app password.
-        const tls_stats_t *ts = tls_stats(j->tls);
-        if (ts && ts->dates_unchecked) {
-            fail(sh, "mail", j->a.name, "the clock isn't set yet, so the server's certificate "
-                 "can't be checked; try again once the time is synced (time)");
-            job_free(j);
-            return false;
-        }
+        // With the clock unset, tls/ doesn't start this connection at all (TLS_USER,
+        // tls_admit_clock()): the certificate's dates were checked.
         mail_io_t io = {io_read, io_write, j->tls};
         bool ok = mail_session_start(&j->s, &io, j->a.user, j->pw, j->pw_len, now_ms());
         keyprov_wipe(j->pw, sizeof(j->pw));
