@@ -1491,6 +1491,10 @@ static bool fix_next(shell_t *sh, check_job_t *j, int r) {
         if (j->ran == FSCK_PHASE_CHECK)     // as sd check's
             return check_end(sh, j, "%s: %s",
                              fsck_repair_result(j->r)->passes ? "failed" : "not checked", why);
+        if (j->ran == FSCK_PHASE_FINAL && fsck_repair_fsinfo_failed(j->r))
+            return check_end(sh, j, "the repair is done and checked (%lu sector%s written), but "
+                             "setting FSInfo's free count failed: %s; it stays unknown, counted "
+                             "at the next mount", w, w == 1 ? "" : "s", why);
         if (j->ran == FSCK_PHASE_FINAL)
             return check_end(sh, j, "the repair is done (%lu sector%s written), but the final "
                              "check failed: %s", w, w == 1 ? "" : "s", why);
