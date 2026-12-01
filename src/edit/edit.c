@@ -85,7 +85,8 @@ static void remember(edit_t *e) {
 }
 
 // Changed since it was opened or saved: another size or time, or there now and not then (a
-// file removed since doesn't count: saving puts it back).
+// file removed since doesn't count: saving puts it back). FAT keeps times to 2 s, so a rewrite of
+// the same size within the same 2 s isn't seen.
 static bool changed_since(const edit_t *e) {
     FSIZE_t size;
     uint16_t date, time;
