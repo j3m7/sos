@@ -72,7 +72,7 @@ target_include_directories(test_ringbuffer PRIVATE ${SOS_ROOT}/src/ssh/pico-sshd
 add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test).
-add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
@@ -115,7 +115,7 @@ add_test(NAME pipe COMMAND test_pipe)
 # src/shell/login.c: the console's lock (password prompt, delays, the gate), with the real
 # shell_core.c.
 add_executable(test_login test_login.c stub_version.c ${SOS_ROOT}/src/shell/login.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_login PRIVATE ${SOS_ROOT}/src)
 add_test(NAME login COMMAND test_login)
@@ -410,6 +410,8 @@ if (BASH_EXE)
     add_test(NAME flash_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/flash-guard-test.sh)
     # tools/provision.sh: dev-1's slot and minimum-commit checks, dry runs only (#478).
     add_test(NAME provision_guard COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/provision-guard-test.sh)
+    # tools/lint-printf.py: shell_printf()/shell_eprintf() formats short enough not to be cut (#650).
+    add_test(NAME lint_printf COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-printf-test.sh)
     # tools/lint-keys.sh and the pre-commit hook: no private key committed (#502).
     add_test(NAME lint_keys COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-keys-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
@@ -524,7 +526,7 @@ add_test(NAME http_msg COMMAND test_http_msg)
 
 # src/chat/chat.c: wall, chat and who between shells (with the real shell_core.c and termtext.c).
 add_executable(test_chat test_chat.c stub_version.c ${SOS_ROOT}/src/chat/chat.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_chat PRIVATE ${SOS_ROOT}/src)
 add_test(NAME chat COMMAND test_chat)
@@ -532,7 +534,7 @@ add_test(NAME chat COMMAND test_chat)
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
 add_executable(test_ssh_detach test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/ssh/detach.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_ssh_detach PRIVATE ${SOS_ROOT}/src)

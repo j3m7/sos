@@ -76,6 +76,7 @@ pr-ready *opts:
 lint:
     tools/lint-shell.sh
     tools/lint-keys.sh
+    tools/lint-printf.py
     tools/lint-tests.sh
     tools/lint-messages.py
     tools/lint-console-only.py

@@ -656,12 +656,13 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
 
 static void usage(shell_t *sh) {
     shell_job_failed(sh);                   // nothing comes: a pipe after it isn't fed
-    shell_eprintf(sh, "usage: tar tf <archive>\n"
-                     "       tar xf <archive> [-C <dir>] [-f]\n"
-                     "       tar cf <archive> [-C <dir>] [-f] <path>...\n"
-                     "       tar czf <archive> [-C <dir>] [-f] <path>...\n"
-                     "       <command> | tar t|x [-C <dir>] [-f]\n"
-                     "       tar c|cz [-C <dir>] <path>... | <command>\n");
+    // One line a call: shell_eprintf() formats at most 255 bytes (#650).
+    shell_eprintf(sh, "usage: tar tf <archive>\n");
+    shell_eprintf(sh, "       tar xf <archive> [-C <dir>] [-f]\n");
+    shell_eprintf(sh, "       tar cf <archive> [-C <dir>] [-f] <path>...\n");
+    shell_eprintf(sh, "       tar czf <archive> [-C <dir>] [-f] <path>...\n");
+    shell_eprintf(sh, "       <command> | tar t|x [-C <dir>] [-f]\n");
+    shell_eprintf(sh, "       tar c|cz [-C <dir>] <path>... | <command>\n");
 }
 
 // The mode word: one of t, x and c; f, z and v; in any order, with or without a leading '-'.

@@ -227,7 +227,9 @@ const char *shell_last_command(const shell_t *sh);
 // regularly from the main loop.
 void shell_poll(shell_t *sh);
 
-// printf-style output to the shell's channel.
+// printf-style output to the shell's channel. At most 255 bytes a call (shell_eprintf() too):
+// longer output is cut, still ending in a newline, and logged at debug level once per format.
+// Print one line a call; tools/lint-printf.py flags format literals over 200 bytes (#650).
 void shell_printf(shell_t *sh, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 // Raw output (any bytes, any length). Into a pipeline or a file it goes as it is; on the
 // terminal it shows as text, with the channel's newline translation: controls, escape
