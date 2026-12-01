@@ -68,6 +68,10 @@ void stage_new_path(const stage_t *s, char *out, size_t cap);
 // card allows: the sweep removes the rest).
 FRESULT stage_commit(stage_t *s);
 
+// stage_commit() for a new file only: FR_EXIST if the target exists by now (it is kept and the
+// staged file removed), so a file made since the caller chose the name is never replaced (#556).
+FRESULT stage_commit_new(stage_t *s);
+
 // Give up: close and delete .new. The target is untouched.
 void stage_abort(stage_t *s);
 

@@ -229,9 +229,10 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, files_error((int)fr));
         return false;
     }
-    if (!j->to_out && (fr = f_open(&j->out, j->part_path, FA_WRITE | FA_CREATE_ALWAYS)) != FR_OK) {
+    // A new .part only: one already there is someone's file (#556).
+    if (!j->to_out && (fr = f_open(&j->out, j->part_path, FA_WRITE | FA_CREATE_NEW)) != FR_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
-                     files_error((int)fr));
+                     fr == FR_EXIST ? "exists (move or remove it)" : files_error((int)fr));
         f_close(&j->in);
         return false;
     }

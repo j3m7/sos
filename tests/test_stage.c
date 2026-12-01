@@ -262,6 +262,32 @@ TEST(abort_leaves_the_target) {
     fsck_disk_free(d);
 }
 
+// stage_commit_new() (#556): a new file is put in place; an existing one is kept, FR_EXIST, and
+// the stage left empty.
+TEST(commit_new_never_replaces) {
+    fsck_disk_t *d = base_disk(FM_FAT32, false);
+    CHECK(fsck_disk_mount(d));
+    stage_t st;
+    UINT w;
+    CHECK(stage_open(&st, TARGET) == FR_OK);
+    CHECK(f_write(&st.f, "x", 1, &w) == FR_OK && w == 1);
+    CHECK(write_file(TARGET, OLD_SIZE, 1));     // made after the stage opened
+    CHECK_EQ(stage_commit_new(&st), FR_EXIST);
+    CHECK_EQ(which(TARGET), 1);
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    CHECK(f_unlink(TARGET) == FR_OK);
+    CHECK(stage_open(&st, TARGET) == FR_OK);
+    for (uint32_t i = 0; i < NEW_SIZE; i++) {
+        uint8_t b = byte_of(2, i);
+        CHECK(f_write(&st.f, &b, 1, &w) == FR_OK && w == 1);
+    }
+    CHECK_EQ(stage_commit_new(&st), FR_OK);
+    CHECK_EQ(which(TARGET), 2);
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
 // A stage opened, then the card pulled and a copy of it put back (#446): neither the commit, the
 // close nor the abort touches a name on the card in now; the old card's staged file is the
 // sweep's when it comes back.
@@ -411,6 +437,7 @@ TEST_MAIN(
     RUN(tree_mapping);
     RUN(layout_made_on_a_new_card);
     RUN(abort_leaves_the_target);
+    RUN(commit_new_never_replaces);
     RUN(a_card_change_leaves_the_staged_names_alone);
     RUN(cut_while_staging_leaves_the_old_file);
     RUN(sweep_checks_the_record);

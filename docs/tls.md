@@ -150,7 +150,8 @@ sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   `<file>` keeps that name inside it. An existing file isn't replaced without `-f`.
 - **Never half a file:** the body goes to `<file>.part` and is renamed only when complete (the
   announced length, the last chunk, or a clean TLS close; on plain http, the TCP close). A
-  failure or Ctrl-C deletes it.
+  failure or Ctrl-C deletes it. A `<file>.part` already there is refused (`exists (move or
+  remove it)`) and left as it was.
 - **Only `2xx` is saved;** another status prints its line and the first 256 bytes of the body
   (filtered), and saves nothing.
 - **Redirects** are followed (at most 5, each hop printed as `-> <url>`, each with its own

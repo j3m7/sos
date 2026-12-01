@@ -112,7 +112,9 @@ DESCRIPTION
     no hidden names; a part without a usable name is saved as
     part-<part>.<ext>. A forwarded message is saved whole, as .eml. When a
     file of that name exists, the new one is numbered (report-2.pdf, ...);
-    -f replaces it instead. It says where it wrote and the size. Ctrl-C
+    -f replaces it instead. A file made at the chosen name while the save
+    runs (by another shell) is kept and the save refused ('<path> appeared
+    while saving: kept'). It says where it wrote and the size. Ctrl-C
     stops it and leaves nothing behind. Any shell may run it; the saved
     files can be fetched over SFTP.
 

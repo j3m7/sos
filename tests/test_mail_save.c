@@ -72,12 +72,17 @@ bool files_card_changed(files_card_t card) {
 }
 
 static int steps, cancel_at;
+static int make_at;                     // make make_path at this step (0: never)
+static const char *make_path;
+static void put_file(const char *path, const void *data, size_t n);
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
     while (true) {
         steps++;
         if (change_card_at && steps == change_card_at)
             card_gen++;
+        if (make_at && steps == make_at)
+            put_file(make_path, "theirs", 6);   // another shell, between steps
         bool cancel = cancel_at && steps == cancel_at;
         if (!step(sh, arg, cancel) || cancel)
             return;
@@ -349,6 +354,30 @@ TEST(ctrl_c_leaves_nothing) {
     free(m);
 }
 
+// A file made at the chosen name during the copy (another shell): without -f it is kept and the
+// save refused; with -f it is replaced (#556).
+TEST(a_name_taken_during_the_save_is_kept) {
+    size_t len;
+    char *m = big_message(200 * 1024, &len);
+    clear_dir("/var/mail/_saved/a");
+    int open_at = (int)((len + MAIL_SAVE_STEP_BYTES - 1) / MAIL_SAVE_STEP_BYTES) + 1;
+    make_path = SAVED "big.bin";
+    make_at = open_at + 2;
+    CHECK(!save(m, "1", false));
+    CHECK(strstr(said, SAVED "big.bin appeared while saving: kept") != NULL);
+    char *b = slurp(SAVED "big.bin", NULL);
+    CHECK(b && !strcmp(b, "theirs"));
+    free(b);
+    CHECK_EQ(count_dir("/var/mail/_saved/a"), 1u);
+    CHECK(save(m, "1", true));              // -f replaces it
+    make_at = 0;
+    FILINFO fi;
+    CHECK(f_stat(SAVED "big.bin", &fi) == FR_OK && fi.fsize == 200 * 1024);
+    CHECK_EQ(count_dir("/var/mail/_saved/a"), 1u);
+    clear_dir("/var/mail/_saved/a");
+    free(m);
+}
+
 // A full card: refused with a reason, nothing left in _saved or the stage.
 TEST(card_full) {
     size_t len;
@@ -419,6 +448,7 @@ TEST_MAIN(
     RUN(existing_names_are_numbered_and_f_replaces);
     RUN(refusals);
     RUN(ctrl_c_leaves_nothing);
+    RUN(a_name_taken_during_the_save_is_kept);
     RUN(card_full);
     RUN(card_changed);
     RUN(opaque_and_unknown_encoding);
