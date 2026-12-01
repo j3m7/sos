@@ -289,6 +289,24 @@ TEST(release_at_lock_puts_changed_pins_back) {
     CHECK_EQ(sets, 2);
 }
 
+// A pin `pin` changed and a feature claimed since (card detect, say) is the feature's: the lock's
+// release leaves it as the feature set it up (#560).
+TEST(release_at_lock_leaves_a_claimed_pin) {
+    start(&hw30);
+    run("15 out 1");
+    run("20 out 1");
+    CHECK(pins_claim(15, "SD card detect"));
+    fake[15].out = false;                               // the feature set it up as an input
+    fake[15].pull_up = true;
+    sets = 0;
+    pin_release_all();
+    CHECK_EQ(sets, 1);                                  // GP20 only
+    CHECK(fake[15].pull_up && !fake[15].out);
+    CHECK(!fake[20].out);
+    CHECK_EQ(pin_changed_mask(), 0);
+    pins_release(15);
+}
+
 TEST(pull_down_reading_1_gets_the_e9_note) {
     start(&hw30);
     run("15 in down");
@@ -364,6 +382,7 @@ TEST_MAIN(
     RUN(owned_pins_are_read_but_never_changed);
     RUN(usage_errors);
     RUN(release_at_lock_puts_changed_pins_back);
+    RUN(release_at_lock_leaves_a_claimed_pin);
     RUN(pull_down_reading_1_gets_the_e9_note);
     RUN(watch_reports_debounced_changes);
     RUN(no_hardware);
