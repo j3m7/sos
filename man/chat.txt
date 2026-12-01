@@ -8,7 +8,7 @@ DESCRIPTION
     Joins the chat room: shows the last few lines and who is there, then each
     line typed at the 'chat> ' prompt goes to everyone else in the room, as
 
-        [14:03 UTC] alice@laptop: hi
+        [14:03 UTC] alice@laptop/2: hi
 
     Lines typed in the room are sent as they are: unlike a command line
     (QUOTING in 'man intro'), quotes, '|' and '>' in them are plain text.
@@ -22,8 +22,9 @@ DESCRIPTION
     the room (a name with a space in it isn't offered).
 
     Messages are kept only in memory (the last 16), never in the log or on the
-    card. See 'wall' for how messages arrive and what happens to a reader who
-    falls behind.
+    card. At most 10 lines a second are sent (with walls); more are refused.
+    See 'wall' for how messages arrive, how names and long lines are shown,
+    and what happens to a reader who falls behind.
 
 SEE ALSO
     wall, who

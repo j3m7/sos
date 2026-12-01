@@ -64,7 +64,7 @@ TEST(everything_repaired) {
               "  free 16 lost clusters (512 KB)\n"
               "  trim 2 chains longer than their files, freeing 5 clusters (160 KB)\n"
               "  copy 3 sectors of the first FAT over the second\n"
-              "  set FSInfo's free count to unknown (counted again at the next mount)\n"
+              "  set FSInfo's free count to unknown first, then to the count after the repair\n"
               "Cross-links, broken or short chains and damaged entries are only reported.\n");
     CHECK_STR(brief(&p), "free 16 lost clusters, trim 2 chains (5 clusters), copy 3 FAT "
                          "sectors, FSInfo");
@@ -109,7 +109,7 @@ TEST(unread_tree_skips_frees_and_trims) {
     CHECK(fsck_plan_writes(&p));
     CHECK_STR(show(&p, true),
               "to repair:\n"
-              "  set FSInfo's free count to unknown (counted again at the next mount)\n"
+              "  set FSInfo's free count to unknown first, then to the count after the repair\n"
               "left alone:\n"
               "  frees and trims skipped: part of the tree wasn't read, so what it holds\n"
               "  looks lost (9 clusters, 1 chain to trim): fix the directories above on a PC "
@@ -156,10 +156,10 @@ TEST(done_lines) {
                      .fsinfo = true};
     fsck_done_line(&d, 32768, 9, out, sizeof(out));
     CHECK_STR(out, "freed 21 clusters (672 KB), trimmed 2 chains, copied 3 FAT sectors, "
-                   "FSInfo's free count set to unknown; 9 sectors written");
+                   "FSInfo's free count set; 9 sectors written");
     fsck_plan_t f = {.fsinfo = true};
     fsck_done_line(&f, 32768, 1, out, sizeof(out));
-    CHECK_STR(out, "FSInfo's free count set to unknown; 1 sector written");
+    CHECK_STR(out, "FSInfo's free count set; 1 sector written");
     fsck_plan_t none = {0};
     fsck_done_line(&none, 32768, 0, out, sizeof(out));
     CHECK_STR(out, "nothing written");

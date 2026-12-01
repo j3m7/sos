@@ -130,8 +130,11 @@ int keys_feed(keys_t *k, unsigned char c) {
         } else if (c >= 0x40 && c <= 0x7e) {   // final byte
             k->state = ST_NONE;
             return csi_key(k, c);
+        } else if (c >= 0x7f) {                 // DEL or a UTF-8 byte: no sequence has one;
+            k->state = ST_NONE;                 // abandon it, as a control byte does (#536)
+            return c;
         }
-        return KEYS_NONE;                       // ':' (sub-parameters) and DEL: skipped
+        return KEYS_NONE;                       // ':' (sub-parameters): skipped
     default:                                    // SS3: one byte
         k->state = ST_NONE;
         return ss3_key(c);

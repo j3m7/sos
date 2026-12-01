@@ -22,8 +22,8 @@ width comes from the client and follows window resizes; the console asks its ter
 session, when a line first nears 80 columns (80 if it doesn't answer), so after resizing the
 console's window a long line can show wrongly until the next session (the line itself is still
 right). Password prompts take only typing and Backspace. Without a terminal (`ssh -T`, scripts)
-the line takes typing, Backspace and Tab only. Ctrl-L, Ctrl-T and Ctrl-R are not built
-([#371](https://github.com/j3m7/sos/issues/371)).
+the line takes typing, Backspace and Tab only (no history keys, no Ctrl-R). Ctrl-L redraws the
+screen, Ctrl-T swaps two characters and Ctrl-R searches the history (`man intro`).
 
 `help` lists the commands. [docs/commands.md](commands.md) is the full reference, and marks
 which commands work only on the console. The greeting above the first prompt (and after each SSH
