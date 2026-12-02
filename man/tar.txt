@@ -66,7 +66,7 @@ WRITING
     the new one has its name. An existing directory is merged into.
 
     To tell its own files from ones already there (for the case and
-    same-name rules above), tar remembers each path it creates: up to 8192,
+    same-name rules above), tar remembers each path it creates: up to 4096,
     fewer when memory is short, 512 at a time. When it can't remember more
     it says so once ('too many names to remember (<n>)'). From then on a
     file it made earlier looks like any existing file: a name repeated

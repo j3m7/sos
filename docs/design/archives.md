@@ -373,9 +373,10 @@ continues.
 - **Case:** FAT is case-insensitive. A second entry differing only in case from one written in
   this run: refused (`<name>: same name as <other> on FAT`), not written over it. Entries named
   the same exactly (a tar can hold a file twice): the later one wins, as Unix tar. (Phase 5: the
-  run keeps a 64-bit hash of each path it created, 8 bytes each, up to 8192 of them, in sorted
-  4 KB blocks of 512 taken as needed, each only while HEAP_KEEP stays free (#687: a doubling
-  realloc left holes and stopped at ~4,096 on a busy heap); when
+  run keeps a 64-bit hash of each path it created, 8 bytes each, up to 4096 of them (32 KB), in
+  sorted 4 KB blocks of 512 taken as needed, each only while HEAP_KEEP stays free, fewer on a
+  busy heap (#687: a doubling realloc left holes and pushed the heap's top up; the cap keeps the
+  heap for TLS and mail during a long run); when
   an entry's path exists, the name FatFs stored for it, read with a stat per component, is looked
   up there, so FatFs's own case folding decides, non-ASCII letters included. Past the limit, or
   short of heap, it says so once and existing files are then only replaced with `-f`. Only the

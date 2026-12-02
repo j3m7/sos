@@ -40,7 +40,7 @@
 
 // --- a card in memory -------------------------------------------------------------------------
 
-#define CARD_FILES 1400      // room for an archive past two blocks of path hashes (#687)
+#define CARD_FILES 4200      // room for an archive past the 4096 paths tar remembers (#687)
 #define CARD_PATH  1100
 
 static struct {
@@ -2048,6 +2048,38 @@ TEST(xf_remembers_paths_across_blocks) {
     check_released();
 }
 
+// With room on the heap, tar remembers 4096 paths (8 blocks) and no more: the heap is kept for
+// TLS and mail during a long run. Past the cap it says so once, with the count.
+TEST(xf_remembers_at_most_4096_paths) {
+    setup();
+    static uint8_t a[4300 * 1024];
+    // Paths 1 to 4096 (d, f0000 ... f4094) are remembered, f4095 on not.
+    static const char *const more[] = {"d/f0010.txt", "d/F4000.TXT", "d/f4098.txt"};
+    size_t n = many_files(a, sizeof(a), 4100, more, 3);
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    CHECK_HAS("tar: too many names to remember (4096): from here an existing file is replaced "
+              "only with -f, and case clashes aren't caught\n");
+    CHECK_NOT("tar: d/f0010.txt");                                          // remembered: replaced
+    CHECK_HAS("tar: d/F4000.TXT: same name as d/f4000.txt on FAT\n");     // block 7, the last
+    CHECK_HAS("tar: d/f4098.txt: exists (-f replaces it)\n");             // past the cap
+    CHECK_HAS("4101 files, 1 directories, 2 skipped: ");
+    size_t most = files_most;
+    CHECK(!card_has_part());
+    check_released();
+
+    setup();                                    // the job's own size, with one block of hashes
+    n = many_files(a, sizeof(a), 1, NULL, 0);
+    card_add("/one.tar", false, a, n);
+    card_mk("/o1", true, "", 0);
+    tick = 20000;                               // a piece of work a step: the job is seen whole
+    run("tar xf /one.tar -C /o1");
+    tick = 1000;
+    CHECK(most == files_most - 4096 + 8 * 4096);                            // 8 blocks, not 9
+    check_released();
+}
+
 // On a busy heap a block that would leave less than HEAP_KEEP free isn't taken: the run says how
 // many paths it remembers, and goes on. Past that, an existing file is skipped without -f.
 TEST(xf_remembers_what_the_heap_allows) {
@@ -2139,6 +2171,7 @@ TEST_MAIN(
     RUN(cf_draws_a_progress_line_and_says_its_rate);
     RUN(one_log_line_at_the_end);
     RUN(xf_remembers_paths_across_blocks);
+    RUN(xf_remembers_at_most_4096_paths);
     RUN(xf_remembers_what_the_heap_allows);
     card_clear();
     free(out);

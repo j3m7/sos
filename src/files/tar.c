@@ -41,9 +41,9 @@
 // Memory: the job (two FatFs files, the parser with its name and pax buffers, two 4 KB buffers,
 // paths: ~22 KB) and, for a gzipped archive, zlib's ~40 KB, refused at the start when that would
 // leave less than HEAP_KEEP free; one at a time across the shells (files/bigjob.h). Then the
-// hashes of the paths created: 8 bytes each, in 4 KB blocks as needed, up to 8192 (64 KB). A
+// hashes of the paths created: 8 bytes each, in 4 KB blocks as needed, up to 4096 (32 KB). A
 // block that would leave less than HEAP_KEEP free isn't taken, and the run says it can't remember
-// more paths: on a busy heap that comes well before 8192 (#687).
+// more paths: on a busy heap that can come before 4096 (#687).
 
 #include "files/tar.h"
 
@@ -80,7 +80,8 @@ _Static_assert(FF_USE_CHMOD == 1,
 #define HEAP_KEEP   (64u * 1024u)   // heap left free while a job runs (a TLS handshake)
 #define SEEN_BLOCK  512             // hashes of created paths per block (4 KB), each block
                                     // allocated when needed and never moved (#687)
-#define SEEN_BLOCKS 16              // and the most blocks: 8192 hashes, 64 KB
+#define SEEN_BLOCKS 8               // and the most blocks: 4096 hashes, 32 KB: the heap is
+                                    // kept for TLS and mail during a long run (#687)
 #define FAT32_MAX   0xffffffffull   // the largest file FAT32 holds
 #define LINE_MAX    (2 * TAR_NAME_MAX + 96)
 #define PART        ".part"
@@ -159,8 +160,8 @@ static void skip(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
 
 // --- paths created in this run ---------------------------------------------------------------
 // 64-bit FNV-1a hashes. Two different paths with the same hash would make an existing file look
-// like one this run created, so it would be replaced without -f; with at most 8192 paths the
-// chance is about 2^-38 (1e-12), accepted.
+// like one this run created, so it would be replaced without -f; with at most 4096 paths the
+// chance is about 2^-41 (5e-13), accepted.
 
 static uint64_t path_hash(const char *s) {
     uint64_t h = 0xcbf29ce484222325ull;
