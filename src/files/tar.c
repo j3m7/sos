@@ -810,7 +810,7 @@ static void draw(shell_t *sh, tarjob_t *j) {
 static bool tar_step(shell_t *sh, void *arg, bool cancel) {
     tarjob_t *j = arg;
     if (cancel)
-        return finish(sh, j, "Ctrl-C");
+        return finish(sh, j, shell_stop_reason(sh));
     // A card pulled and put back since the start: its paths are another card's (#446). A listing
     // of a pipe never touches the card.
     if (!(j->list && j->from_pipe) && files_card_changed(j->hold))

@@ -163,6 +163,7 @@ struct shell {
     void *job_arg;
     shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
     bool ending;                // shell_end() is cancelling the job (shell_ending())
+    const char *end_why;        // and why, if not the session's end (shell_end_because())
     bool at_line_start;         // last output ended with a newline
     termtext_t tt;              // the terminal filter's state: half a UTF-8 character held
     char ahead[SHELL_LINE_MAX]; // input typed while a job ran, processed when it ends
@@ -443,10 +444,19 @@ void shell_save_settings(shell_t *sh);
 // when it locks itself, and keeps its working directory): shell_forget() takes it out.
 void shell_end(shell_t *sh);
 
+// shell_end(), with the reason the job is told (shell_stop_reason()): "the console locked", say.
+void shell_end_because(shell_t *sh, const char *why);
+
 // In a job's step called with `cancel`: true when the cancel is shell_end()'s (the session ended
 // or its detached shell was freed), false for a Ctrl-C.
 static inline bool shell_ending(const shell_t *sh) {
     return sh->ending;
+}
+
+// For a job's step called with cancel: why it is ending, for its "stopped: <why>" line. "Ctrl-C"
+// when it was pressed, else "the session ended", or the reason given to shell_end_because().
+static inline const char *shell_stop_reason(const shell_t *sh) {
+    return !sh->ending ? "Ctrl-C" : sh->end_why ? sh->end_why : "the session ended";
 }
 
 // The shells in use, attached or detached (the console, SSH sessions): from shell_bind() to

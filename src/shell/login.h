@@ -30,8 +30,12 @@
 //   USB connection to the terminal drops (and stays down for LOGIN_DISCONNECT_MS, so a glitch
 //   around a port being reopened doesn't lock a fresh login), and after a time with nothing
 //   typed. Whoever plugs in
-//   next, or walks up later, finds a locked console. A command that was still running (a long
-//   listing, the editor) is ended, and text typed but not entered is thrown away.
+//   next, or walks up later, finds a locked console, and text typed but not entered is thrown
+//   away. A command that was still running (a long extraction, the editor) or asking a question
+//   goes on behind the lock, its output held, and shows again after the next login (the hold
+//   hooks, #701). It is ended instead (telling the command "the console locked") when it is
+//   asking for a password, when it is a password check itself, or when there's no memory to
+//   hold it. `logout` ends nothing: it runs only when no command does.
 //
 // Depends only on shell.h and its hooks, so it's unit tested on the host with the real shell
 // line editor. SSH sessions are not involved: they log in with their keys.
@@ -81,6 +85,13 @@ typedef struct {
     void (*count_attempt)(void);
     // - The answer was right: the count is zero again.
     void (*clear_count)(void);
+    // Optional (#701): when the console locks itself while a command runs or asks a question,
+    // `hold` moves the console's shell aside with its command (shell/console_hold.h) and returns
+    // another shell on the console's channel to ask for the password; NULL if it can't, and the
+    // command is ended. After the right password, given on that shell, `resume` brings the
+    // console's shell back, with what its command printed meanwhile.
+    shell_t *(*hold)(shell_t *console);
+    void (*resume)(shell_t *console);
 } login_hooks_t;
 
 // At boot, on the console's shell, bound but with nothing printed yet (shell_bind): lock it
