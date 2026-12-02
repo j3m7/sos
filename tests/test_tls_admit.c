@@ -128,26 +128,30 @@ TEST(ip_literal_hosts) {
     CHECK(strstr(TLS_IP_HOST, "host name") != NULL);
 }
 
-// #687: 101 KB free in all, but in holes. The total passes; the largest block decides.
+// #687: 101 KB free in all, but in holes. The total passes; the largest block decides: the
+// ring and wolfSSL's record buffer must fit in it together.
 TEST(holes_refuse_what_the_total_admits) {
-    const size_t free_total = 101 * 1024;
-    // wolfSSL's largest block is more than the small window's ring: it's the one that must fit.
-    CHECK(TLS_BLOCK_NEEDED > 8 * 1460);
-    const char *why = tls_admit(0, 0, 0, TLS_USER, false, free_total, TLS_BLOCK_NEEDED - 1,
-                                8 * 1460);
+    const size_t free_total = 101 * 1024, ring = 8 * 1460;
+    const char *why = tls_admit(0, 0, 0, TLS_USER, false, free_total,
+                                ring + TLS_BLOCK_NEEDED - 1, ring);
     CHECK(why && !strcmp(why, TLS_NO_BLOCK));
-    CHECK(tls_admit(0, 0, 0, TLS_USER, false, free_total, TLS_BLOCK_NEEDED, 8 * 1460) == NULL);
+    CHECK(tls_admit(0, 0, 0, TLS_USER, false, free_total, ring + TLS_BLOCK_NEEDED, ring) == NULL);
     // The system's own (NTS) too: a handshake that would fail halfway is no better for it.
-    CHECK(tls_admit(0, 0, 0, TLS_SYSTEM, false, free_total, 4096, 8 * 1460) != NULL);
+    CHECK(tls_admit(0, 0, 0, TLS_SYSTEM, false, free_total, 4096, ring) != NULL);
 }
 
-TEST(a_large_window_needs_its_ring_in_one_block) {
-    // fetch's 16-segment ring is more than wolfSSL's largest block.
-    const size_t ring = 16 * 1460;
-    CHECK(ring > TLS_BLOCK_NEEDED);
-    CHECK(tls_admit(0, 0, 0, TLS_USER, false, PLENTY, ring - 1, ring) != NULL);
-    CHECK(tls_admit(0, 0, 0, TLS_USER, false, PLENTY, ring, ring) == NULL);
-    // Plain http: no wolfSSL, so the ring alone.
+TEST(a_piece_that_fits_either_block_but_not_both_is_refused) {
+    const size_t ring = 8 * 1460;
+    size_t piece = (ring > TLS_BLOCK_NEEDED ? ring : TLS_BLOCK_NEEDED) + 1024;
+    CHECK(piece < ring + TLS_BLOCK_NEEDED);
+    CHECK(tls_admit(0, 0, 0, TLS_USER, false, PLENTY, piece, ring) != NULL);
+    // fetch's 16-segment ring: 23,360 + 18 KB in one piece.
+    const size_t big = 16 * 1460;
+    CHECK(tls_admit(0, 0, 0, TLS_USER, false, PLENTY, big + TLS_BLOCK_NEEDED - 1, big) != NULL);
+    CHECK(tls_admit(0, 0, 0, TLS_USER, false, PLENTY, big + TLS_BLOCK_NEEDED, big) == NULL);
+}
+
+TEST(plain_connections_need_their_ring_only) {
     CHECK(tls_admit(0, 0, 0, TLS_USER, true, PLENTY, 8 * 1460, 8 * 1460) == NULL);
     const char *why = tls_admit(0, 0, 0, TLS_USER, true, PLENTY, 8 * 1460 - 1, 8 * 1460);
     CHECK(why && !strcmp(why, TLS_NO_BLOCK_PLAIN));
@@ -161,7 +165,8 @@ TEST(the_total_is_still_checked_first) {
 
 TEST_MAIN(
     RUN(holes_refuse_what_the_total_admits);
-    RUN(a_large_window_needs_its_ring_in_one_block);
+    RUN(a_piece_that_fits_either_block_but_not_both_is_refused);
+    RUN(plain_connections_need_their_ring_only);
     RUN(the_total_is_still_checked_first);
     RUN(limits_are_consistent);
     RUN(user_requests_leave_a_slot_for_the_system);

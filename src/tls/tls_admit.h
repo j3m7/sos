@@ -45,9 +45,11 @@ typedef enum {
 // why not. Connections still opening haven't reached their peak, so the free heap must cover
 // TLS_HEAP_NEEDED for each of them as well as what the new one needs (TLS_HEAP_NEEDED, or
 // TLS_PLAIN_HEAP_NEEDED if `plain`): two requests started in the same second don't both count on
-// the same free memory. And the new connection's largest single block must fit in the largest
-// free one (#687): its `ring` bytes of receive buffer (its TCP window) or, for TLS, wolfSSL's
-// TLS_BLOCK_NEEDED, whichever is more. The two are separate blocks; the total covers the other.
+// the same free memory. And the new connection's large blocks must fit in the largest free one
+// (#687): its `ring` bytes of receive buffer (its TCP window) and, for TLS, wolfSSL's
+// TLS_BLOCK_NEEDED as well. They are two allocations; asking for both in the one largest piece
+// is conservative (they fit even if nothing else does), so the connection is refused up front
+// rather than failing halfway.
 #define TLS_NO_BLOCK "not enough free memory in one piece for a TLS connection (free memory " \
                      "is in pieces: 'mem' shows the largest)"
 #define TLS_NO_BLOCK_PLAIN "not enough free memory in one piece for a connection (free " \
