@@ -55,7 +55,9 @@ struct pipe_stage {
     pipeline_t *pipe;           // the line it belongs to
 };
 
-typedef enum { PIPE_SINK_TERMINAL, PIPE_SINK_PAGER } pipe_sink_t;
+// PIPE_SINK_CAPTURE: `watch`'s inner line (shell_capture_start(), #718): kept in a fixed block,
+// never shown by the shell; the caller, a full-screen job, draws it.
+typedef enum { PIPE_SINK_TERMINAL, PIPE_SINK_PAGER, PIPE_SINK_CAPTURE } pipe_sink_t;
 
 // Where the last stage's bytes go (shell_core.c: the terminal, or the pager's capture).
 typedef void (*pipe_out_fn)(shell_t *sh, const char *buf, size_t len);

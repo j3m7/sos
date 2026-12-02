@@ -219,6 +219,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
+| `watch [-n <seconds>] <command line>` | any | run a command line every few seconds, full screen ([page](../man/watch.txt)) |
 | `<command> \| grep [-v] [-i] [-n] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
 | `<command> \| head [<n>]` | any | the first lines of a command's output, then stop it ([page](../man/head.txt)) |
 | `<command> \| tail [<n>]` | any | the last lines of a command's output ([page](../man/tail.txt)) |

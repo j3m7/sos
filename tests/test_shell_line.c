@@ -2380,6 +2380,93 @@ TEST(pipe_ctrl_c_drops_what_tail_holds) {
     CHECK_OUT("step 2\nstep 3\nsos> ");
 }
 
+// #718: watch's inner line, captured while a full-screen job (here "raw") holds the screen.
+static shell_capture_t capture(const char *line, size_t cap, char **text, size_t *len,
+                               bool *failed, const char **why) {
+    static char buf[SHELL_LINE_MAX + 1];
+    snprintf(buf, sizeof(buf), "%s", line);
+    *why = shell_capture_start(&sh, buf, cap);
+    if (*why)
+        return SHELL_CAPTURE_GONE;
+    shell_capture_t r;
+    for (int i = 0; i < 100; i++)
+        if ((r = shell_capture_feed(&sh, false, text, len, failed, why)) != SHELL_CAPTURE_MORE)
+            return r;
+    return SHELL_CAPTURE_MORE;
+}
+
+TEST(capture_runs_a_line_under_a_full_screen_job) {
+    start(&io_plain);
+    type("raw\r");
+    CHECK(shell_raw_mode(&sh));
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    // A command that prints and returns, through a filter: the text, nothing on the terminal.
+    CHECK_EQ(capture("cmd x | grep cm", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 8 && !memcmp(text, "<cmd x>\n", 8) && !failed);
+    heap_release(HEAP_EDIT, text);
+    CHECK_OUT("");
+    CHECK(shell_raw_mode(&sh) && sh.key == fake_raw_key);   // the full-screen job is untouched
+    // A job: stepped by the feed, never the shell's; piped, with the capture's room.
+    job_steps = 3;
+    job_partial = false;
+    CHECK_EQ(capture("job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 21 && !memcmp(text, "step 1\nstep 2\nstep 3\n", 21));
+    CHECK(piped_seen == 1 && job_space == 1024 && job_cancels == 0);
+    heap_release(HEAP_EDIT, text);
+    CHECK(sh.job == fake_raw_step);
+    // A screen's worth: the rest isn't kept, and a job is ended once it's full.
+    CHECK_EQ(capture("big", 100, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 100);
+    heap_release(HEAP_EDIT, text);
+    job_steps = 100;
+    CHECK_EQ(capture("job", 20, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 20 && job_cancels == 1);
+    heap_release(HEAP_EDIT, text);
+    // Unknown: said in the text, as on the terminal.
+    CHECK_EQ(capture("nosuch", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(strstr(text, "nosuch: unknown command") != NULL);
+    heap_release(HEAP_EDIT, text);
+    CHECK_OUT("");
+    CHECK(!piped_now());
+}
+
+TEST(capture_refuses_what_cant_be_watched) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    // A question: refused, nothing left asking, the outer job still there.
+    CHECK_EQ(capture("ask", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "it asks a question") && !sh.answer);
+    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+    // A job that asks halfway: ended, the question dropped.
+    job_steps = 5;
+    job_ask_step = 2;
+    CHECK_EQ(capture("job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "it asks a question") && !sh.answer && job_cancels == 1);
+    job_ask_step = 0;
+    // `| more`: refused before anything runs.
+    int before = n_executed;
+    CHECK_EQ(capture("cmd | more", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "more") && n_executed == before);
+    // Cancelled mid-run (q in watch): the job ended silently, nothing kept.
+    job_steps = 100;
+    char line[] = "job";
+    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    CHECK_EQ(shell_capture_feed(&sh, false, &text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(job_cancels == 1 && !piped_now());
+    CHECK_OUT("");
+    CHECK(sh.job == fake_raw_step);
+}
+
 TEST(pipe_with_a_filter_lets_a_question_and_raw_mode_through) {
     start(&io_plain);
     type("ask | grep nothing\r");              // released: the question and its prompt show
@@ -4842,6 +4929,8 @@ TEST_MAIN(
     RUN(lines_against_the_grammar_run_nothing);
     RUN(pipe_stage_that_does_not_parse_runs_nothing);
     RUN(pipe_ctrl_c_drops_what_tail_holds);
+    RUN(capture_runs_a_line_under_a_full_screen_job);
+    RUN(capture_refuses_what_cant_be_watched);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);
     RUN(pipe_with_a_filter_ends_with_the_session);
