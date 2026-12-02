@@ -1039,7 +1039,36 @@ static void run_line(shell_t *sh, char *cmd) {
 
 // --- input ---------------------------------------------------------------------
 
+// shell_nth(): the shells from shell_bind() to shell_forget().
+static shell_t *shells[SHELL_MAX_SHELLS];
+
+static void shells_add(shell_t *sh) {
+    int free_at = -1;
+    for (int i = 0; i < SHELL_MAX_SHELLS; i++) {
+        if (shells[i] == sh)
+            return;
+        if (!shells[i] && free_at < 0)
+            free_at = i;
+    }
+    if (free_at >= 0)
+        shells[free_at] = sh;
+}
+
+void shell_forget(shell_t *sh) {
+    for (int i = 0; i < SHELL_MAX_SHELLS; i++)
+        if (shells[i] == sh)
+            shells[i] = NULL;
+}
+
+shell_t *shell_nth(unsigned i) {
+    for (int k = 0; k < SHELL_MAX_SHELLS; k++)
+        if (shells[k] && i-- == 0)
+            return shells[k];
+    return NULL;
+}
+
 void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
+    shells_add(sh);
     sh->io = io;
     sh->ctx = ctx;
     lineedit_wipe(&sh->le);
@@ -1185,6 +1214,7 @@ int shell_write_space(shell_t *sh) {
 }
 
 void shell_end(shell_t *sh) {
+    sh->ending = true;
     if (sh->job) {
         shell_job_fn step = sh->job;
         sh->job = NULL;
@@ -1192,6 +1222,7 @@ void shell_end(shell_t *sh) {
         step(sh, sh->job_arg, true);
     }
     pipe_drop(sh);
+    sh->ending = false;
     sh->answer = NULL;
     sh->secret = false;
     sh->ask_eof = false;
