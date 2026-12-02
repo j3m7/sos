@@ -84,8 +84,8 @@ it completes names of globals and table fields ('string.fo'). Tab does nothing a
 other question.
 
 The console asks for its password before taking any command, once one is set, and locks itself
-again on logout, when the USB terminal disconnects and after 10 minutes with nothing typed;
-whatever it was running is ended.
+again on logout, when the USB terminal disconnects and after 10 minutes with nothing typed; a
+command still running goes on, and what it prints is shown after the next login (see logout).
 
 Paths given to the file commands are relative to the shell's working directory ('cd', 'pwd') unless
 they start with '/'. A name with spaces is given quoted or escaped ('cat "my file"', 'cp my\ file

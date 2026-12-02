@@ -396,7 +396,8 @@ NOTES
 
     Ctrl-C doesn't stop the editor; Ctrl-Q does. If the SSH connection drops,
     the editor is kept with its unsaved changes until you 'attach' to it (see
-    attach); if the console locks itself, they are lost. Log messages aren't
+    attach); if the console locks itself, the editor waits behind the lock
+    and redraws after the next login. Log messages aren't
     printed on the console while the editor runs there: the status bar counts
     them and they appear when you quit. Files under /sys and /var/conf can be
     opened from SSH but only saved from the console.
@@ -435,14 +436,25 @@ DESCRIPTION
     line and the first 256 bytes of what came with it, filtered as 'http
     get' filters text, and saves nothing.
 
-    On the console a progress line (bytes, percent of the announced size,
-    rate) is redrawn twice a second; over SSH, into a pipe or with '-' only
-    the summary is printed. The summary gives the size, time and rate, and
-    the SHA-256 of what was written, computed as it was written, to compare
-    with a published hash:
+    When the response arrives, a line gives its status, its size and its
+    type, before the body ('200 OK: 51892456 bytes (49.5 MB),
+    application/x-gzip', or '200 OK: size not announced'), wherever fetch
+    runs. If nothing has come 2 seconds after the start, fetch says once what
+    it waits for ('connecting to <host> ...' or 'waiting for the response
+    ...'), on a terminal only.
+
+    On a terminal (the console, or SSH with a pty) a progress line is
+    redrawn twice a second: what has come, of how much and the percent, the
+    rate over the last few seconds, the time so far and, with a size, about
+    how long is left ('24.1 MB of 49.5 MB (48%), 205 KB/s, 2:01 elapsed,
+    about 2:07 left'). Not with '-', into a pipe or a '>' file, over 'ssh
+    -T' or while the session is detached (it comes back after 'attach').
+    The summary gives the size, time and rate, and the SHA-256 of what was
+    written, computed as it was written, to compare with a published hash:
 
       sos> fetch https://example.org/pkg-1.2.tar.gz /apps
       -> https://cdn.example.org/pkg-1.2.tar.gz
+      200 OK: 183204 bytes (178.9 KB), application/gzip
       saved /apps/pkg-1.2.tar.gz: 183204 bytes in 2.4 s (74 KB/s)
       sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 
@@ -467,6 +479,7 @@ DESCRIPTION
 
       sos> fetch http://192.168.1.20:8000/fw.bin
       http: not encrypted; check its hash
+      200 OK: 5242880 bytes (5.0 MB), application/octet-stream
       saved /fw.bin: 5242880 bytes in 21.3 s (240 KB/s)
       sha256: 6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b
 
@@ -487,7 +500,8 @@ TO A PIPE
 
     fetch takes from the network only what the next command takes, so a
     slow one (a card write) holds the server back rather than filling
-    memory. Everything fetch says, the redirects, the summary ('fetched
+    memory. Everything fetch says, the redirects, the status line, the
+    summary ('fetched
     <n> bytes ...' and its SHA-256) and errors, goes to the terminal, never
     into the pipe. A failed or stopped download tells the next command so:
     sha256sum then prints no hash. When the next command ends first (tar at
@@ -1071,7 +1085,8 @@ DESCRIPTION
 
     The console asks for its password before taking any command, once one is
     set, and locks itself again on logout, when the USB terminal disconnects
-    and after 10 minutes with nothing typed; whatever it was running is ended.
+    and after 10 minutes with nothing typed; a command still running goes on,
+    and what it prints is shown after the next login (see logout).
 
     Paths given to the file commands are relative to the shell's working
     directory ('cd', 'pwd') unless they start with '/'. A name with spaces
@@ -1294,10 +1309,21 @@ DESCRIPTION
     password is set). The console also locks itself when the USB terminal
     stays disconnected for a second (the terminal program drops DTR or the
     cable is unplugged; a shorter drop, as around a port being reopened,
-    doesn't lock) and after 10 minutes with nothing typed. Either lock ends
-    whatever the console was running: a copy, 'sd test', a Lua script, the
-    chat, the editor (unsaved text is lost). The command history of the
-    session is wiped.
+    doesn't lock) and after 10 minutes with nothing typed. The command
+    history of the session is wiped.
+
+    A command still running when the console locks itself goes on behind
+    the lock: a copy, tar, 'sd test', a Lua script, the chat, the editor, or
+    a question left open. Nothing typed at the password prompt reaches it,
+    Ctrl-C included. What it prints is held (4 KB) and shown after the next
+    login; a command that waits for its output to be taken pauses once that
+    is full. Output that doesn't wait can push the oldest out, and the login
+    then says '[... <n> bytes not shown ...]'. A full-screen program redraws
+    after the login.
+
+    Ended instead, told 'the console locked': a question for a password
+    ('passwd'), or any command when there isn't the memory (7 KB) to hold
+    it; the console says so.
 
 SEE ALSO
     passwd, intro
@@ -1394,6 +1420,10 @@ DESCRIPTION
     'require' (modules from /var/lua/lib and the working directory, Lua
     source only), and the 'sos' library:
     sos.read/write/append/list/remove/mkdir, rename/copy/stat/exists and
+    sos.lines (a file's lines, any size, in constant memory; sos.read(path,
+    offset [, n]) reads up to 32 KB from an offset; both detect a file
+    replaced, or cut below the place reached, while they read, but an
+    in-place rewrite may go unnoticed) and
     sos.sd.info for files; sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'time zone'), sos.clock,
@@ -2660,6 +2690,15 @@ WRITING
     the mode). With -f the old file is moved aside to '<name>.old' until
     the new one has its name. An existing directory is merged into.
 
+    To tell its own files from ones already there (for the case and
+    same-name rules above), tar remembers each path it creates: up to 4096,
+    fewer when memory is short, 512 at a time. When it can't remember more
+    it says so once ('too many names to remember (<n>)'). From then on a
+    file it made earlier looks like any existing file: a name repeated
+    later in the archive keeps its first copy, and a case clash is skipped
+    as 'exists', both unless -f, which replaces them. Nothing is written
+    over without -f either way.
+
     At the end, the counts, the size written, the time and the rate:
       28258 files, 0 directories, 0 skipped: 305 MB from 49.5 MB in 41:12
       (126 KB/s, 11 files/s)
@@ -2709,10 +2748,20 @@ PIPES
 MEMORY
     Reading: about 21 KB of heap while it runs, and 40 KB more for a
     gzipped archive (zlib, shown as 'zlib' in 'mem'); 8 bytes more per file
-    written, to catch case clashes. Making: about 15 KB, and 56 KB more
-    with z. It is refused when that would leave less than 64 KB free. One
-    of tar, gunzip, zcat, gzip and fetch runs at a time across all shells;
-    another is refused with 'busy: <command> is running in another shell'.
+    written, to catch case clashes, taken 4 KB at a time while 64 KB stays
+    free. Making: about 15 KB, and 56 KB more with z. It is refused when
+    that would leave less than 64 KB free. One of tar, gunzip, zcat, gzip
+    and fetch runs at a time across all shells; another is refused with
+    'busy: <command> is running in another shell'.
+
+    A big extraction (thousands of files) holds most of the free heap for
+    its whole run, so run it alone. Started at the console, it goes on when
+    the console locks itself (see logout), with its summary shown after the
+    next login. While it runs,
+    a TLS connection from Lua or 'mail sync' can be refused ('not enough
+    free memory'), and every other SSH session (about 48 KB each) leaves
+    tar fewer paths to remember. Log out of the sessions you don't need
+    first.
 
 CREATING
     'tar cf <archive> <path>...' puts each path in, a directory with all

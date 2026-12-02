@@ -357,6 +357,8 @@ set(SOS_SOURCES
     src/shell/words.c
     src/shell/cmdcheck.c
     src/shell/complete.c
+    src/shell/console_hold.c
+    src/shell/holdbuf.c
     src/shell/login.c
     src/shell/termtext.c
     src/shell/charwidth.c
@@ -417,6 +419,7 @@ set(SOS_SOURCES_TLS
 )
 set(SOS_SOURCES_HTTP
     src/net/fetch.c
+    src/net/fetchline.c
     src/net/http.c
     src/net/http_msg.c
     src/tls/certadd.c

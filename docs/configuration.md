@@ -95,9 +95,18 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 - **It locks itself** when the USB terminal goes away (the cable is unplugged or the terminal
   program closes the port) and after 10 minutes with nothing typed
   (the CMake setting `SOS_CONSOLE_IDLE_LOCK_MIN`; 0 turns the idle lock off).
-  - **Whatever the console was running is ended** by either lock: a copy (its partial file is
-    removed), `sd test`, a Lua script started there, the chat, the editor. **Unsaved text in
-    the editor is lost**, so save before leaving the console, and mind a loose cable.
+  - **A command still running goes on behind either lock** (#701): a copy, `tar`, `sd test`, a
+    Lua script, the chat, the editor with its unsaved text, or a question left open. Nothing
+    typed at the password prompt reaches it, Ctrl-C included. What it prints is held (4 KB) and
+    shown after the next login, after the greeting. A command that waits for its output to be
+    taken (most do) pauses once the 4 KB are full, and goes on after the login; output that
+    doesn't wait (a prompt, a status line) can push the oldest out, and then the login says
+    `[... <n> bytes not shown ...]`. A full-screen program draws nothing meanwhile and redraws
+    after the login. Messages (wall, chat) and log lines wait, as on any locked console.
+  - **Ended instead**, and told "the console locked" (tar says `stopped: the console locked`):
+    a command asking for a password (`passwd`), and any command when the board hasn't the
+    7 KB that holding takes (the console says so: `no memory to keep the command running, so
+    it was stopped`).
   - **"Goes away" means the terminal program drops the DTR line** when it exits (a hang-up on
     close) or the cable is unplugged. A program that closes the port without hanging up leaves
     the console open until the idle lock. Check what yours does: log in, quit the program,

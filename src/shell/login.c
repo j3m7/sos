@@ -20,6 +20,9 @@ static uint64_t last_activity;          // when something was last typed (ms)
 static bool was_connected;
 static bool dropping;                   // the terminal went away and hasn't come back yet ...
 static uint64_t drop_since;             // ... since this time (ms)
+static shell_t *console_sh;             // the console's shell
+static shell_t *asker;                  // the shell that asks for the password: the console's,
+                                        // or while a command is held, the hook's (#701)
 
 static void wipe(void *p, size_t len) {
     volatile char *v = p;
@@ -170,6 +173,9 @@ static bool login_job(shell_t *sh, void *arg, bool cancel) {
     last_activity = hooks->now_ms();
     shell_clear_history(sh);            // nothing typed while locked is offered by Up
     hooks->opened(sh);
+    if (sh != console_sh && hooks->resume)  // the console's shell was held: back, with its output
+        hooks->resume(console_sh);
+    asker = console_sh;
     return false;
 }
 
@@ -213,6 +219,7 @@ static void on_password(shell_t *sh, char *answer, void *arg) {
 
 void login_start(shell_t *console, const login_hooks_t *h) {
     hooks = h;
+    console_sh = asker = console;
     // What was counted before this boot still counts, and so does the wait it earned: the first
     // prompt waits for it.
     failures = hooks->kept_failures ? hooks->kept_failures() : 0;
@@ -278,6 +285,10 @@ unsigned login_failures(void) {
 }
 
 void login_lock(shell_t *console) {
+    // Locked, with the console's command held: nothing to do. Not reached on the board (the held
+    // channel's own logout does nothing, shell/console_hold.c); kept for a caller that isn't.
+    if (locked && asker != console)
+        return;
     if (hooks->no_keys()) {
         locked = true;
         return;
@@ -299,17 +310,36 @@ void login_activity(void) {
         last_activity = hooks->now_ms();
 }
 
-// The console locks itself: end whatever is running, throw away what was typed, ask again.
+// A command running or asking at the console when it locks itself goes on behind the lock,
+// unless it is about a password: a secret question (`passwd`'s), or the check of one.
+static bool holdable(const shell_t *console) {
+    if (!hooks->hold || then_fn || (console->answer && console->secret))
+        return false;
+    return console->job || console->answer;
+}
+
+// The console locks itself: hold what is running (or end it), throw away what was typed, ask.
 static void auto_lock(shell_t *console, const char *why) {
-    shell_end(console);                 // a running job is cancelled (it frees what it holds)
+    bool tried = holdable(console);
+    shell_t *held = tried ? hooks->hold(console) : NULL;
+    if (!held)
+        shell_end_because(console, "the console locked");  // it frees what it holds
     shell_discard_input(console);
     locked = true;
+    asker = held ? held : console;
     if (hooks->auto_locked)
         hooks->auto_locked(why);
-    shell_hide_input(console);
-    shell_printf(console, "console locked (%s)\n", why);
-    ask(console);
-    shell_show_input(console);
+    if (held) {
+        shell_printf(held, "console locked (%s): the command goes on, and what it prints is "
+                           "shown after the next login\n", why);
+    } else {
+        shell_hide_input(console);
+        shell_printf(console, tried ? "console locked (%s): no memory to keep the command "
+                                      "running, so it was stopped\n"
+                                    : "console locked (%s)\n", why);
+    }
+    ask(asker);
+    shell_show_input(asker);
 }
 
 // A drop locks the console only once it has lasted LOGIN_DISCONNECT_MS: the USB line state can
@@ -319,10 +349,10 @@ static void auto_lock(shell_t *console, const char *why) {
 void login_poll(shell_t *console, bool connected, uint32_t idle_limit_ms) {
     bool dropped = was_connected && !connected;
     was_connected = connected;
-    if (ask_due && hooks && locked && !shell_job_running(console) && !console->answer) {
-        shell_hide_input(console);      // a prompt the shell drew meanwhile: not on a locked console
-        ask(console);
-        shell_show_input(console);
+    if (ask_due && hooks && locked && !shell_job_running(asker) && !asker->answer) {
+        shell_hide_input(asker);        // a prompt the shell drew meanwhile: not on a locked console
+        ask(asker);
+        shell_show_input(asker);
     }
     if (!hooks || locked || !hooks->has_password() || hooks->no_keys()) {
         dropping = false;

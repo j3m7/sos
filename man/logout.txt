@@ -12,10 +12,21 @@ DESCRIPTION
     password is set). The console also locks itself when the USB terminal
     stays disconnected for a second (the terminal program drops DTR or the
     cable is unplugged; a shorter drop, as around a port being reopened,
-    doesn't lock) and after 10 minutes with nothing typed. Either lock ends
-    whatever the console was running: a copy, 'sd test', a Lua script, the
-    chat, the editor (unsaved text is lost). The command history of the
-    session is wiped.
+    doesn't lock) and after 10 minutes with nothing typed. The command
+    history of the session is wiped.
+
+    A command still running when the console locks itself goes on behind
+    the lock: a copy, tar, 'sd test', a Lua script, the chat, the editor, or
+    a question left open. Nothing typed at the password prompt reaches it,
+    Ctrl-C included. What it prints is held (4 KB) and shown after the next
+    login; a command that waits for its output to be taken pauses once that
+    is full. Output that doesn't wait can push the oldest out, and the login
+    then says '[... <n> bytes not shown ...]'. A full-screen program redraws
+    after the login.
+
+    Ended instead, told 'the console locked': a question for a password
+    ('passwd'), or any command when there isn't the memory (7 KB) to hold
+    it; the console says so.
 
 SEE ALSO
     passwd, intro

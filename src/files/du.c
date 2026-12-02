@@ -219,7 +219,7 @@ static void arg_done(shell_t *sh, du_job_t *j) {
 static bool du_step(shell_t *sh, void *arg, bool cancel) {
     du_job_t *j = arg;
     if (cancel)
-        return du_end(sh, j, "Ctrl-C");
+        return du_end(sh, j, shell_stop_reason(sh));
     if (files_card_changed(j->hold))
         return du_end(sh, j, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();

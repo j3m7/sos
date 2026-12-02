@@ -131,9 +131,14 @@ add_executable(test_pipe test_pipe.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/sr
 target_include_directories(test_pipe PRIVATE ${SOS_ROOT}/src)
 add_test(NAME pipe COMMAND test_pipe)
 
+# src/shell/holdbuf.c: output held for a terminal that isn't there (#701).
+add_executable(test_holdbuf test_holdbuf.c ${SOS_ROOT}/src/shell/holdbuf.c)
+target_include_directories(test_holdbuf PRIVATE ${SOS_ROOT}/src)
+add_test(NAME holdbuf COMMAND test_holdbuf)
+
 # src/shell/login.c: the console's lock (password prompt, delays, the gate), with the real
 # shell_core.c.
-add_executable(test_login test_login.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/login.c
+add_executable(test_login test_login.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/login.c ${SOS_ROOT}/src/shell/console_hold.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_login PRIVATE ${SOS_ROOT}/src)
@@ -274,6 +279,12 @@ add_executable(test_progline test_progline.c ${SOS_ROOT}/src/shell/progline.c
     ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_progline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME progline COMMAND test_progline)
+
+# src/net/fetchline.c: fetch's status-line size, progress line and recent rate (#677).
+add_executable(test_fetchline test_fetchline.c ${SOS_ROOT}/src/net/fetchline.c
+    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_fetchline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME fetchline COMMAND test_fetchline)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)

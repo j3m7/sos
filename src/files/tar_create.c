@@ -576,7 +576,7 @@ static void draw(shell_t *sh, tarc_t *j) {
 static bool create_step(shell_t *sh, void *arg, bool cancel) {
     tarc_t *j = arg;
     if (cancel)
-        return stopped(sh, j, "Ctrl-C");
+        return stopped(sh, j, shell_stop_reason(sh));
     // A card pulled and put back since the start: the directories it would open again by path,
     // and the .part, are another card's (#446).
     if (files_card_changed(j->hold))

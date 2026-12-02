@@ -243,9 +243,26 @@ The console asks for the console password before it takes any command (issue #64
 - **`logout`** on the console locks it again (`console_io.logout` in `main.c`).
 - **It locks itself** (`login_poll()`, called from the main loop): when `stdio_usb_connected()`
   goes from true to false, and when nothing was typed (`login_activity()`, from the console's
-  read) for the idle limit. It ends a running job (`shell_end()`), discards the line being
-  typed and any typed-ahead input (`shell_discard_input()`), drops a pending question, and asks
-  for the password. Not while no password is set.
+  read) for the idle limit. It discards the line being typed and any typed-ahead input
+  (`shell_discard_input()`) and asks for the password. Not while no password is set. A running
+  job or an open question (not a password's) is held, not ended (#701): see `console_hold.c`.
+  A password question, the login's own check, or a lock without the memory to hold ends the job
+  with `shell_end_because(sh, "the console locked")`, which the job reads with
+  `shell_stop_reason()`.
+
+## `console_hold.c`, `holdbuf.c`: a console command behind the lock (host tested in test_login)
+
+When the console locks itself while a command runs or asks, `login.c` calls the `hold` hook.
+`console_hold()` allocates (HEAP_SHELL, `heap_alloc_reserved`, ~7 KB) a password shell and a
+4 KB buffer, rebinds the console's shell to a holding channel (no input; output into the buffer,
+`holdbuf.c`; write space = the room left less 256 B, 0 for a full-screen program; no terminal,
+so no progress line), and binds the password shell to the real channel. A full-screen program's
+alternate screen is left first, so its page doesn't stay on the locked screen. `console_shell`
+keeps the job, its cwd and every pointer to it (chat, Lua, rm). After the right password and the
+greeting, `console_resume()` replays the buffer (with `[... <n> bytes not shown ...]` and from a
+whole line if output that doesn't wait overflowed it), wipes it, rebinds the console's shell and
+sends KEY_ATTACHED or redraws its line; `console_hold_poll()` frees the password shell on the
+next pass. Messages and log lines wait while locked as always, never in the buffer.
 
 ## `keys.c`: terminal keys (pure C, host tested)
 

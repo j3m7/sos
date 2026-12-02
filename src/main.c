@@ -53,6 +53,7 @@
 #if SOS_HAVE_NET
 #include "net/wifi.h"
 #endif
+#include "shell/console_hold.h"
 #include "shell/login.h"
 #include "shell/pin_cmd.h"
 #include "shell/shell.h"
@@ -292,6 +293,7 @@ int main(void) {
 
     // The console: locked until its password is typed, or open straight away if none is set.
     shell_bind(&console_shell, &console_io, NULL);
+    console_hold_init(&console_shell, &console_io, NULL);
     shell_console_start(&console_shell);
     chat_init(&chat_hooks);
     chat_register(&console_shell, 0, "console", "console");
@@ -348,6 +350,7 @@ int main(void) {
         nts_poll();
 #endif
         shell_poll(&console_shell);
+        console_hold_poll();            // the password shell, while a command is held (#701)
         // The console locks itself when the USB terminal goes away (for a second: shorter drops
         // happen around a port being reopened, #153), and when nothing was typed for
         // SOS_CONSOLE_IDLE_LOCK_MIN minutes. (The UART has no connection signal: for it there is
