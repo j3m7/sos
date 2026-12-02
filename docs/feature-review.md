@@ -422,8 +422,10 @@ Keep one SSH session open beside the console.
    (`scp -O`, the old protocol, fails with `exec request failed on channel 0`: SOS refuses exec
    requests.)
 7. **[host]** `touch -d '2020-02-03 04:05:06 UTC' r.bin && scp -p r.bin $B:/review/r.bin`, then
-   **[console]** `ls -l /review/r.bin`
-   You should see: `2020-02-03 04:05 UTC`: `scp -p` kept the file's time (#676).
+   **[console]** `ls /review`
+   You should see: `r.bin` dated `2020-02-03 04:05 UTC`, or the same moment in the board's zone
+   if one is set (`time zone`; `2020-02-02 20:05 PST` in Los Angeles): `scp -p` kept the file's
+   time (#676).
 
 ## 12. Checksums, gzip and tar
 
@@ -588,7 +590,7 @@ Keep one SSH session open beside the console.
    You should see: every time in Madrid time and naming its zone (`14:03 CET`, or `CEST` in
    summer), in columns that line up; `time` still has its UTC line with `local:` under it, and
    its `rtc:` line and `log`'s rotation line still say `UTC`; the log files' lines still start
-   with a UTC time ending in `Z` (`tail 2 /sys/log/syslog`). Over SFTP from a computer (`ls -l` in `sftp`) file
+   with a UTC time ending in `Z` (`cat /sys/log/syslog | tail 2`). Over SFTP from a computer (`ls -l` in `sftp`) file
    times are unchanged. Then `time zone utc` (or the old zone back): the same commands at once
    say `UTC`.
 13. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
