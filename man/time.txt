@@ -15,14 +15,14 @@ SYNOPSIS
     time zone install --from <file>     (console only)
 
 DESCRIPTION
-    All times are UTC: the clock, the RTC, file times, logs. A time zone only
-    adds a line of local time to 'time' (see TIME ZONES). The RTC (a PCF8523
-    on the Adalogger, with its coin cell) is the source of truth: at boot the
-    clock is set from it. Network time comes from NTS (Network Time Security,
-    authenticated NTP): a TLS key exchange with the NTS server on port 4460,
-    then NTP queries that only accept replies that check out under the
-    server's key. There is no fallback to plain NTP: without NTS and without
-    an RTC time, the clock stays unset.
+    Everything kept is UTC: the clock, the RTC, file times, logs. With a time
+    zone set, times shown are local and name it (see TIME ZONES). The RTC (a
+    PCF8523 on the Adalogger, with its coin cell) is the source of truth: at
+    boot the clock is set from it. Network time comes from NTS (Network Time
+    Security, authenticated NTP): a TLS key exchange with the NTS server on
+    port 4460, then NTP queries that only accept replies that check out under
+    the server's key. There is no fallback to plain NTP: without NTS and
+    without an RTC time, the clock stays unset.
 
     'time' shows the date and time and where it came from (RTC, NTS, SNTP or
     the console) and whether it is verified, the RTC's reading,
@@ -103,7 +103,7 @@ DESCRIPTION
     doesn't have it.
 
 TIME ZONES
-    'time zone <name>' sets the zone 'time' shows local time in, by its IANA
+    'time zone <name>' sets the zone times are shown in, by its IANA
     name (Europe/Madrid, America/New_York; case doesn't matter, and a space
     may stand for '_'). The name is looked up in /sys/tz/zones.bundle on
     the card, and the name and the zone's rule (a POSIX TZ string such as
@@ -141,8 +141,14 @@ TIME ZONES
 
         time zone install --from /var/inbox/zones.bundle
 
-    Only what is shown changes. Log files, file times (ls, SFTP), chat and
-    wall stamps and log rotation stay UTC and say so.
+    Only what is shown changes, and each time shown names its zone: chat and
+    wall stamps, ls, tar tf, mail list, certificate dates, 'sd test' and
+    'uptime history' are local ('14:03 CET'), and mail sent has a Date: with
+    the zone's offset. Stored times stay UTC: the clock, the RTC, file times
+    on the card and over SFTP, log files and messages. 'time' keeps its UTC
+    line, 'rtc' shows what the chip holds (UTC), and log rotation takes and
+    shows a UTC time ('log rotate at 00:00' is midnight UTC), so it doesn't
+    move with daylight saving time.
 
 SEE ALSO
     nts, tls, config

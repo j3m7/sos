@@ -3,8 +3,8 @@
 The Adalogger's PCF8523 RTC (I2C0: SDA GP4, SCL GP5), kept running by its CR1220 coin cell,
 is the source of truth for wall-clock time. At boot SOS sets the system clock (`time()`,
 `gettimeofday()`) from it and turns on the chip's battery switch-over, which is off by default.
-All times are UTC. A time zone only adds local time to what `time` shows (see
-[Time zones](#time-zones)).
+Everything kept is UTC. With a time zone set, times shown to a person are local and name the
+zone (see [Time zones](#time-zones)).
 
 Network time comes from **NTS** (Network Time Security, RFC 8915): NTP whose replies are
 authenticated. SOS does a TLS key exchange with the NTS server (TCP port 4460), then sends
@@ -148,7 +148,7 @@ time set 1796135400               (Unix seconds)
 - It isn't a drift measurement: it ends the RTC's drift baseline (`uptime history` shows `rtc
   set by hand`), and the next sync starts a new one.
 - The floor never refuses it, and it never moves the floor. Before the floor it warns:
-  `warning: earlier than the last time NTS verified (2026-11-30); a sync will move the clock
+  `warning: earlier than the last time NTS verified (2026-11-30 UTC); a sync will move the clock
   forward again`.
 - It is refused while a sync is running, since the sync's result is an offset from the clock as
   it was.
@@ -235,14 +235,49 @@ sync back is a new baseline.
 
 ## Time zones
 
-Everything the board keeps is UTC: the clock, the RTC, file times, log files and log rotation.
-Chat and wall stamps and `ls` say `UTC`. A time zone only changes what `time` shows: one more
-line, after the UTC one.
+The board stores UTC and converts only for display (#672). With a zone set, a time printed for
+a person is local, with the zone's abbreviation: `14:03 CET` in winter, `15:03 CEST` in summer.
+With none set it is UTC and says `UTC`, as before. Every time shown names its zone.
 
-```
-time:   2026-11-27 13:03:05 UTC (from nts, authenticated)
-local:  2026-11-27 14:03:05 CET (UTC+01:00, Europe/Madrid)
-```
+Shown in the zone:
+
+| Where | Example |
+|---|---|
+| `chat` and `wall` stamps | `[14:03 CET] ana/1: hello` |
+| `ls` | `           6  2026-11-27 18:42 CET     notes.txt` |
+| `tar tf` | `-        10000  2026-03-04 06:06 CET     dir/lines.txt` |
+| `mail list` | `   1 N    Nov 30 11:01 CET     Ana Example           Lunch` |
+| `fetch`/`http` certificate line, `tls roots`, `certadd` | `valid until 2027-03-01 CET` |
+| `sd test` | `test file dated 2026-11-27 18:42 CET` |
+| `uptime history` | `   41  2026-11-27 18:42:05 CET     power-on  …` |
+| the `Date:` of mail SOS sends | `Mon, 30 Nov 2026 14:03:00 +0100` (the same instant, as Linux mail programs write it) |
+
+The columns of `ls`, `tar tf`, `mail list` and `uptime history` leave room for a 6-character
+abbreviation (`CET`, `ChST`, `+0530`); a longer one moves the rest of its line along.
+
+Old times are shown with the zone's rule of today: the board keeps a zone's current rule, not
+its history (below), so a file from before a country changed its rules shows with today's offset.
+The abbreviation always matches the offset shown, so the time named is the right instant. A date
+whose local year would leave 0-9999 (a certificate's "no expiry", 9999-12-31 23:59:59 UTC, seen
+east of UTC) is shown in UTC, labelled.
+
+Still UTC, and saying so:
+
+- `time` shows UTC first, with the local time on a line of its own:
+
+  ```
+  time:   2026-11-27 13:03:05 UTC (from nts, authenticated)
+  local:  2026-11-27 14:03:05 CET (UTC+01:00, Europe/Madrid)
+  ```
+- `rtc`, which shows what the chip holds.
+- **Log rotation** (decided 2026-12-01): `log rotate at HH:MM` takes and stores a UTC time, so
+  rotation doesn't move with daylight saving time, and `log`, `config` and the command itself
+  say `UTC` (`every 1 day at 00:00 UTC`).
+- What is stored: the clock, the RTC, file times on the card and over SFTP, log files (`…Z`)
+  and log messages, certificate checks, the configuration, and the date in a root's comment
+  that `certadd` writes into `/certs/roots.pem`.
+- Durations stay durations: `dmesg` (seconds since boot), `uptime`, `who` and the ages of
+  detached sessions.
 
 - **`time zone <name>`** (console only) sets it by IANA name (`Europe/Madrid`,
   `America/New_York`). Case doesn't matter, and a space can stand for `_`. The name is looked up

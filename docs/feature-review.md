@@ -579,16 +579,27 @@ Keep one SSH session open beside the console.
    RTC runs within about 20 ppm, #275, and the user decided that needs no calibration). Don't
    change them here.
 
-12. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
+12. **Local time on screen (#672).** Note the zone first (`time zone`). On the console
+   `time zone Europe/Madrid`, then: `ls /`, `tar tf` of any archive on the card, `wall hi` (seen
+   in an SSH session), `uptime history`, `mail list <account>` if an account is set up, and
+   `http get https://letsencrypt.org/ | head 1` (the `--- certificate: ... valid until` line
+   comes after the body).
+   You should see: every time in Madrid time and naming its zone (`14:03 CET`, or `CEST` in
+   summer), in columns that line up; `time` still has its UTC line with `local:` under it, and
+   its `rtc:` line and `log`'s rotation line still say `UTC`; the log files' lines still start
+   with a UTC time ending in `Z` (`tail 2 /sys/log/syslog`). Over SFTP from a computer (`ls -l` in `sftp`) file
+   times are unchanged. Then `time zone utc` (or the old zone back): the same commands at once
+   say `UTC`.
+13. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
    You should see: `(from rtc, not verified since boot)`; after an NTS sync, `(from nts,
    authenticated)`. `uptime history` lists `nts verified (floor)` lines for NTS syncs.
-13. **[console]** `time set 25x`, `time set 2101-01-01`, then `time set` over SSH.
+14. **[console]** `time set 25x`, `time set 2101-01-01`, then `time set` over SSH.
    You should see: the first two refused (`not set: give the time as ...`, `not set: the time
    must be from this firmware's build to 2099-12-31`), the third refused as console only. Don't
    set a real time here: `time set` makes the clock unverified until the next sync, and a
    value before the last verified time gives a warning. (With a time set, `time sync` puts it
    right.)
-14. Boot check and relaxed retry: there is nothing to do on a healthy board (its RTC is
+15. Boot check and relaxed retry: there is nothing to do on a healthy board (its RTC is
    right). After a boot whose RTC is before the last verified time, or long after it, the log
    has `time: the RTC's ... checking it with NTS` and `nts: getting the time from ... (checking
    the RTC)`; if the certificate dates are refused by such a clock, `nts: certificate dates

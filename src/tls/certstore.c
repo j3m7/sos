@@ -22,8 +22,8 @@
 #include "core/log.h"
 #include "core/settings.h"
 #include "files/sdcard.h"
-#include "time/timeconv.h"
 #include "time/timesync.h"
+#include "time/tzshow.h"
 #include "tls/certadd.h"
 #include "tls/certbundle.h"
 #include "tls/certcheck.h"
@@ -246,9 +246,8 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
                      : "other key type", dc->isCA ? ", CA" : ", NOT A CA");
         int64_t t;
         if (certcheck_date(dc->afterDate, dc->afterDateLen, &t)) {
-            char buf[24];
-            timeconv_format(t, buf, sizeof(buf));
-            buf[10] = '\0';                     // date only
+            char buf[TZSHOW_LEN];
+            tzshow(t, TZSHOW_DATE, buf, sizeof(buf));   // date only, in the saved zone (#672)
             struct timeval tv;
             gettimeofday(&tv, NULL);
             bool expired = timesync_clock_set() && t < tv.tv_sec;

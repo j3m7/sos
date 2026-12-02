@@ -20,14 +20,18 @@ static void putn(mail_msg_t *m, const char *s, size_t n) {
     m->w(m->ctx, s, n);
 }
 
-void mail_msg_date(int64_t t, char *out, size_t cap) {
+void mail_msg_date(int64_t t, int32_t utc_offset, char *out, size_t cap) {
     static const char days[7][4] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     static const char months[12][4] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    if (utc_offset % 60 || utc_offset <= -86400 || utc_offset >= 86400)
+        utc_offset = 0;
+    int32_t m = utc_offset < 0 ? -utc_offset / 60 : utc_offset / 60;
     timeconv_cal_t c;
-    timeconv_to_cal(t, &c);
-    snprintf(out, cap, "%s, %02d %s %04d %02d:%02d:%02d +0000", days[c.wday % 7], c.day,
-             months[(c.month - 1) % 12], c.year, c.hour, c.min, c.sec);
+    timeconv_to_cal(t + utc_offset, &c);
+    snprintf(out, cap, "%s, %02d %s %04d %02d:%02d:%02d %c%02d%02d", days[c.wday % 7], c.day,
+             months[(c.month - 1) % 12], c.year, c.hour, c.min, c.sec,
+             utc_offset < 0 ? '-' : '+', (int)(m / 60), (int)(m % 60));
 }
 
 // "To: " or "Cc: " and the draft's addresses of that kind, one per line after the first.
@@ -102,7 +106,7 @@ bool mail_msg_begin(mail_msg_t *m, const mail_msg_opts_t *o, const draft_t *d,
     m->qp = !d->body_ascii || d->longest_line > LINE_7BIT_MAX;
 
     char date[40];
-    mail_msg_date(o->date, date, sizeof(date));
+    mail_msg_date(o->date, o->utc_offset, date, sizeof(date));
     put(m, "Date: ");
     put(m, date);
     put(m, "\r\nFrom: ");

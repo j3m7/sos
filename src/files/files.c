@@ -25,11 +25,12 @@
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "shell/complete.h"
+#include "time/tzshow.h"
 
 #define PATH_LEN     256        // FatFs long names are up to 255 characters
 #define STEP_US      20000      // work per job step before letting the main loop run
 #define COPY_CHUNK   4096
-#define LS_LINE_MAX  (PATH_LEN + 48)
+#define LS_LINE_MAX  (PATH_LEN + TZSHOW_LEN + 24)  // size, date, name, "/"
 #define TAB_DIR_MAX  256        // directory entries Tab reads at most (it blocks the main loop)
 #define SYNC_US      1000000    // a file being written is synced at most this often (files.h)
 
@@ -331,13 +332,12 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
             finished = true;
             break;
         }
-        char date[24];
+        char date[TZSHOW_LEN];
         if (!fi.fdate)      // month 0: an entry not yet written out (files_sync_if_due())
-            snprintf(date, sizeof(date), "%-20s", files_being_written(&fi) ? "being written" : "");
-        else
-            snprintf(date, sizeof(date), "%04u-%02u-%02u %02u:%02u UTC", (fi.fdate >> 9) + 1980,
-                     (fi.fdate >> 5) & 15, fi.fdate & 31, fi.ftime >> 11,
-                     (fi.ftime >> 5) & 63);
+            snprintf(date, sizeof(date), "%-*s", TZSHOW_DATE_TIME_WIDTH,
+                     files_being_written(&fi) ? "being written" : "");
+        else                // the card keeps UTC; shown in the saved zone (#672)
+            tzshow_fat(fi.fdate, fi.ftime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
         if (fi.fattrib & AM_DIR) {
             shell_printf(sh, "%12s  %s  %s/\n", "<dir>", date, printable(fi.fname));
             j->dirs++;

@@ -6,8 +6,8 @@ sync:   NTS-KE over TLS ──► cookies + keys ──► 4 NTS-protected NTP q
         ──► system clock + AON timer + RTC
 ```
 
-All times are UTC: the clock, the RTC, file times and logs. A time zone only changes what is
-shown (below). Times before the firmware's configure time (`SOS_BUILD_EPOCH`), or after 2099
+Everything kept is UTC: the clock, the RTC, file times and logs. A time zone only changes what
+is shown, where each time names its zone (below). Times before the firmware's configure time (`SOS_BUILD_EPOCH`), or after 2099
 (the RTC's limit), are rejected as implausible.
 
 `utc_libc.c` replaces the C library's `localtime_r()` and `mktime()` (`-Wl,--wrap`) with UTC
@@ -82,7 +82,7 @@ in its TZ parsing and `sscanf()`, about 10 KB (#123).
   - An NTS NAK is not authenticated, so it only counts if no valid reply follows before the
     query times out; then the keys are dropped and the sync does one new key exchange.
 
-## Time zones: display only (`tzrule.c`, `tzbundle.c`, `tzzone.c`)
+## Time zones: display only (`tzrule.c`, `tzbundle.c`, `tzzone.c`, `tzshow.c`)
 
 The zone is a name and a POSIX TZ rule (`CET-1CEST,M3.5.0,M10.5.0/3`), saved in the
 configuration (`tz_name`, `tz_rule`) so local time shows with the card out. Nothing stored
@@ -106,6 +106,14 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   `<name> <rule>` is skipped, and a rule is used only once `tzrule_parse()` takes it.
   `tzbundle_find()` matches a name case aside, with a space taken as `_`, and when there is no
   match offers the closest names (`tzbundle_distance()`, `madrid` is 0 from `Europe/Madrid`).
+- **`tzshow.c`** (pure C, host tested) is every time shown to a person (#672): chat and wall
+  stamps, `ls`, `tar tf`, certificate dates, `sd test`, `uptime history`. `tzshow_format()`
+  turns a UTC time into local text with the zone's abbreviation, in four forms (date and time,
+  with seconds, time, date) and padded to a 6-character column on request. The saved rule comes
+  from a getter `main.c` registers (`tzshow_source()`), parsed again only when its text changes,
+  so `time zone`, `config reset` and provisioning show at once; with no getter (the host tests)
+  or no zone it is UTC, named `UTC`. Core 0 only. `mail list` and `mail send` (the `Date:`
+  header's offset) parse the saved rule themselves; Lua keeps the zone its script started with.
 - **`tzzone.c`** is `time zone` (`tzzone_command()`) and the `local:` line of `time`
   (`tzzone_print_local()`):
   - `time zone <name>` (console only) looks the name up in the card's bundle and saves its
