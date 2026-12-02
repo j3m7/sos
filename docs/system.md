@@ -177,3 +177,32 @@ The core 0 stack is moved out of SCRATCH_Y by the linker script overrides in `co
 Interrupt handlers, including lwIP/CYW43 network processing, share it. The `mem` shell command
 reports the stack high-water mark; an SSH login peaks at about 3.2 KB. It also shows how deep the
 last Lua script went into core 1's stack.
+
+## What runs together in the heap
+
+The heap is 336,228 bytes (328 KB) on main 9ab9c74e, as `mem` shows (its last figure; it
+moves a little with each build's static data), shared by everything on both cores. These are the
+figures measured on dev-1 for #687 and #707 (KB = 1024 bytes):
+
+| What | Heap it takes |
+|---|---|
+| A fresh boot with one SSH session | 62 KB in use |
+| Each SSH session | about 48 KB idle, up to about 100 KB while it transfers (SFTP) |
+| A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); see [`man tar`](../man/tar.txt), MEMORY |
+| A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
+| `mail sync` | its own check, about 146 KB free (the sync's state and its TLS connection) |
+| A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. For now its allocations don't keep the 64 KB reserve (#710): a script near its limit with 3 SSH sessions open can empty the heap |
+
+During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
+259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`
+were refused up front ("not enough free memory for a TLS connection"), and so was `mail sync`
+("146 KB needed, 142 KB free"). Nothing failed halfway, and tar finished undisturbed. With only
+tar's session and the one running it, `mail sync` worked during the extraction. In another run
+(#687 part 2: tar, a monitor, each probe in a third session) `http head`, `time sync` and an SFTP
+upload worked while Lua `sos.http` and `mail sync` were refused: what fits depends on what the
+other sessions hold at that moment. A second `tar`, `gunzip` or `fetch` is refused as busy
+whatever the memory: one runs at a time.
+
+So run a big extraction alone, or log out of the SSH sessions you don't need first. `mem` shows
+what is left: its first line has the heap's top (how far up it reaches now, holes included), and
+the second the largest free block, which is what one big request can get.
