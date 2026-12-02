@@ -454,7 +454,15 @@ TEST(settime_sets_the_modification_time) {
     CHECK_EQ(card[card_find("/old")].fdate, FDATE_2025);
     CHECK_EQ(card[card_find("/old")].ftime, FTIME_2025);
     CHECK_EQ(sftp_fs_settime("/missing", T_2025), -1);
-    CHECK_EQ(sftp_fs_settime("/old", 100), -1);             // 1970: before FAT's 1980
+    // A time FAT can't hold: accepted, the date left (as tar does; scp -p would say "Failure").
+    CHECK_EQ(sftp_fs_settime("/old", 100), 0);
+    CHECK_EQ(card[card_find("/old")].fdate, FDATE_2025);
+    int fd = sftp_fs_open("/old", FA_WRITE);
+    int syncs = nsyncs;
+    CHECK_EQ(sftp_fs_fsettime(fd, 1), 0);
+    CHECK_EQ(nsyncs, syncs);                                // nothing to do: not even a sync
+    CHECK_EQ(card[card_find("/old")].fdate, FDATE_2025);
+    CHECK_EQ(sftp_fs_close(fd), 0);
 }
 
 // A handle's file is synced first, so the close (which stamps a modified file) leaves the time.
@@ -484,6 +492,10 @@ TEST(truncate_cuts_or_extends_with_zeros) {
     CHECK_EQ(sftp_fs_truncate("/missing", 0), -1);
     CHECK(card_find("/missing") < 0);                       // not created
     CHECK_EQ(sftp_fs_truncate("/old", 1ull << 32), -1);     // past FAT32's offsets
+    // The gap a write may leave, and no more (the card's model stops at 256 bytes, so the
+    // refusal must come before any seek or write).
+    CHECK_EQ(sftp_fs_truncate("/old", 4 + SFTP_FS_GAP_MAX + 1), -1);
+    CHECK_EQ(card[card_find("/old")].len, 4);
     CHECK(files_busy() == false);                           // its handle is closed
 }
 
@@ -491,6 +503,7 @@ TEST(ftruncate_needs_a_handle_open_for_writing) {
     setup();
     int fd = sftp_fs_open("/old", FA_READ);
     CHECK_EQ(sftp_fs_ftruncate(fd, 1), -1);
+    CHECK_EQ(sftp_fs_ftruncate(fd, 9), -1);                 // nor extended
     CHECK_EQ(card[card_find("/old")].len, 5);
     CHECK_EQ(sftp_fs_close(fd), 0);
     fd = sftp_fs_open("/old", FA_READ | FA_WRITE);
@@ -513,7 +526,11 @@ TEST(setstat_checks_the_path) {
     CHECK(fd >= 0);
     CHECK_EQ(sftp_fs_fsetstat_check(fd), -1);
     CHECK_EQ(sftp_fs_fsettime(fd, T_2025), -1);
+    CHECK_EQ(sftp_fs_fsettime(fd, 1), -1);                  // refused before the date's check
+    CHECK_EQ(sftp_fs_ftruncate(fd, 0), -1);
+    CHECK_EQ(sftp_fs_ftruncate(fd, 9), -1);
     CHECK_EQ(card[card_find("/sys/x")].fdate, 0);
+    CHECK_EQ(card[card_find("/sys/x")].len, 1);
     CHECK_EQ(sftp_fs_close(fd), 0);
     fd = sftp_fs_open("/old", FA_READ);
     CHECK_EQ(sftp_fs_fsetstat_check(fd), 0);

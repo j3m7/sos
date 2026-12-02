@@ -22,7 +22,11 @@ function(sos_wolfsftp_patched root)
             "and record the new SHA-256 (sha256sum ${in}) in SOS_WOLFSFTP_UPSTREAM_SHA256 in "
             "cmake/wolfsftp_patch.cmake.")
     endif()
-    find_program(SOS_PATCH_PROGRAM patch REQUIRED)
+    find_program(SOS_PATCH_PROGRAM patch)
+    if (NOT SOS_PATCH_PROGRAM)
+        message(FATAL_ERROR "patch not found: it applies ${SOS_WOLFSFTP_PATCH} (install patch, "
+            "in Arch's base-devel)")
+    endif()
     set(out_dir ${CMAKE_BINARY_DIR}/wolfssh_patched)
     set(out ${out_dir}/wolfsftp.c)
     file(MAKE_DIRECTORY ${out_dir})

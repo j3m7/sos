@@ -36,12 +36,6 @@ static bool appending[SFTP_MAX_OPEN];         // opened with APPEND: every write
 // The path each handle was opened with: FSETSTAT's checks and f_utime() take a path (#676).
 static char *paths[SFTP_MAX_OPEN];
 
-// A write past the end leaves a gap, which SFTP says reads as zeros. FatFs's extending seek
-// allocates clusters without writing them (and without TRIM), so the gap would read back
-// whatever the card held there before, deleted files included: it is written with zeros
-// instead, up to this much; a larger gap is refused (#521, audit F116). Clients write in
-// order; only a resumed or odd transfer leaves one at all.
-#define SFTP_GAP_MAX (1024 * 1024)
 
 // wolfSSH passes FA_* bits built from the SFTP open flags: READ/WRITE, CREAT = FA_CREATE_NEW |
 // FA_OPEN_ALWAYS, TRUNC = FA_CREATE_ALWAYS, APPEND = FA_OPEN_APPEND, and EXCL = SFTP_FS_EXCL
@@ -130,7 +124,7 @@ int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offse
 static bool fill_gap(FIL *f, FSIZE_t pos) {
     static const uint8_t zeros[512];
     FSIZE_t size = f_size(f);
-    if (pos - size > SFTP_GAP_MAX || !seek(f, size))
+    if (pos - size > SFTP_FS_GAP_MAX || !seek(f, size))
         return false;
     while (f_tell(f) < pos) {
         FSIZE_t left = pos - f_tell(f);
@@ -255,18 +249,28 @@ int sftp_fs_truncate(const char *path, uint64_t size) {
     return sftp_fs_close(fd) == 0 ? r : -1;
 }
 
+// A time FAT can't hold (before 1980; 0 or 1 from reproducible-build trees) is accepted and the
+// date left as it is, as tar does: failing it would fail the whole request, after the size and
+// mode were applied, and scp -p would say so.
 int sftp_fs_settime(const char *path, uint32_t mtime) {
     FILINFO fi;
     memset(&fi, 0, sizeof(fi));
-    if (!changeable(path) || !timeconv_to_fat(mtime, &fi.fdate, &fi.ftime))
+    if (!changeable(path))
         return -1;
+    if (!timeconv_to_fat(mtime, &fi.fdate, &fi.ftime))
+        return 0;
     return f_utime(path, &fi) == FR_OK ? 0 : -1;
 }
 
 int sftp_fs_fsettime(int fd, uint32_t mtime) {
     FIL *f = get(fd);
+    if (!f || !changeable(paths[fd]))
+        return -1;
+    uint16_t fdate, ftime;
+    if (!timeconv_to_fat(mtime, &fdate, &ftime))
+        return 0;
     // Written data's own stamp first, or the close would put the current time over this one.
-    if (!f || f_sync(f) != FR_OK)
+    if (f_sync(f) != FR_OK)
         return -1;
     return sftp_fs_settime(paths[fd], mtime);
 }

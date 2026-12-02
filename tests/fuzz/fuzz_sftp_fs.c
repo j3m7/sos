@@ -6,8 +6,9 @@
 // may change /sys or /var/conf (files_write_allowed(): SSH sessions aren't admin), so those
 // checks face the client.
 //
-// Input: a list of operations (open, pread, pwrite, close, remove, rename, mkdir, rmdir), each a
-// byte and its arguments from the input, run against a card in memory behind FatFs's functions
+// Input: a list of operations (open, pread, pwrite, close, remove, rename, rmdir, and under one
+// op byte mkdir and SETSTAT/FSETSTAT's: setstat_check, settime, truncate by path; ftruncate,
+// fsettime, fsetstat_check by handle, #676), each a byte and its arguments from the input, run against a card in memory behind FatFs's functions
 // (tests/stubs/ff.h), with the real src/files/files.c and path.c behind sftp_fs.c. Checked:
 //   - nothing that changes the card reaches FatFs with a protected path, on a FAT32 card or an
 //     exFAT one. The check (tests/fuzz/fat_model.h) is written apart from src/files/path.c,
@@ -19,6 +20,7 @@
 //   - every handle the input leaves open closes, and then nothing holds the card (files_busy()).
 
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -160,7 +162,10 @@ FRESULT f_truncate(FIL *fp) {
 FRESULT f_utime(const char *path, const FILINFO *fno) {
     (void)fno;
     check_unprotected(path, false);
-    return FR_NO_FILE;
+    char p[CARD_PATH];
+    if (!card_path(path, false, p))
+        return FR_INVALID_NAME;
+    return card_find(p) >= 0 ? FR_OK : FR_NO_FILE;
 }
 
 FRESULT f_unlink(const char *path) {
@@ -195,9 +200,21 @@ FRESULT f_mkdir(const char *path) {
     return FR_DENIED;                   // (directories aren't modelled)
 }
 
-// What files.c uses besides. sftp_fs_rename()'s samepath_move() calls f_stat(): with nothing
-// found it says APART, so the check is inert here (tests/fuzz/memcard.c models it for fuzz_sftp).
-FRESULT f_stat(const char *path, FILINFO *fno) { (void)path; (void)fno; return FR_NO_FILE; }
+// The card's files (SETSTAT's functions need the path to exist; sftp_fs_rename()'s
+// samepath_move() sees them too). Directories aren't modelled.
+FRESULT f_stat(const char *path, FILINFO *fno) {
+    char p[CARD_PATH];
+    if (!card_path(path, false, p))
+        return FR_INVALID_NAME;
+    int i = card_find(p);
+    if (i < 0)
+        return FR_NO_FILE;
+    memset(fno, 0, sizeof(*fno));
+    fno->fsize = card[i].len;
+    const char *name = strrchr(p, '/');
+    snprintf(fno->fname, sizeof(fno->fname), "%s", name ? name + 1 : p);
+    return FR_OK;
+}
 FRESULT f_opendir(DIR *dp, const char *path) { (void)dp; (void)path; return FR_NO_PATH; }
 FRESULT f_readdir(DIR *dp, FILINFO *fno) { (void)dp; fno->fname[0] = '\0'; return FR_OK; }
 FRESULT f_closedir(DIR *dp) { (void)dp; return FR_OK; }
@@ -367,15 +384,38 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             break;
         }
         case 4:
-        case 6:
         case 7: {
             char *p = take_path(&data, &size);
             if (p) {
-                int r = (op & 7) == 4 ? sftp_fs_remove(p) : (op & 7) == 6 ? sftp_fs_mkdir(p)
-                                                                        : sftp_fs_rmdir(p);
+                int r = (op & 7) == 4 ? sftp_fs_remove(p) : sftp_fs_rmdir(p);
                 (void)r;
             }
             free(p);
+            break;
+        }
+        case 6: {                                       // mkdir, and SETSTAT's (#676)
+            uint8_t sub = fuzz_byte(&data, &size) % 7;
+            int r;
+            if (sub < 4) {
+                char *p = take_path(&data, &size);
+                uint32_t v = sub >= 2 ? take_u32(&data, &size) : 0;
+                r = !p              ? -1
+                    : sub == 0      ? sftp_fs_mkdir(p)
+                    : sub == 1      ? sftp_fs_setstat_check(p)
+                    : sub == 2      ? sftp_fs_settime(p, v)
+                                    : sftp_fs_truncate(p, v);
+                free(p);
+                if (sub && r != 0 && r != -1)
+                    abort();
+            } else {
+                int fd = take_fd(&data, &size);
+                uint32_t v = sub < 6 ? take_u32(&data, &size) : 0;
+                r = sub == 4 ? sftp_fs_ftruncate(fd, v)
+                    : sub == 5 ? sftp_fs_fsettime(fd, v)
+                               : sftp_fs_fsetstat_check(fd);
+                if ((r != 0 && r != -1) || (r == 0 && (fd < 0 || fd > 7 || !opened[fd])))
+                    abort();
+            }
             break;
         }
         case 5: {
