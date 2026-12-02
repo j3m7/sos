@@ -729,8 +729,9 @@ static void handshake_step(tls_conn_t *c) {
         }
         c->stats.handshake_us = time_us_64() - c->connected_us;
         const char *group = wolfSSL_get_curve_name(c->ssl);
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls: handshake done, key exchange group %s",
-                group ? group : "?");
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls: handshake done, key exchange group %s, "
+                "wolfSSL heap peak %u, largest block %u", group ? group : "?",
+                (unsigned)c->stats.heap_peak, (unsigned)c->stats.largest_block);
         c->state = TLS_READY;
 #ifdef SOS_TLS_PROFILE
         prof_report(c, "done");
@@ -989,6 +990,9 @@ void tls_close(tls_conn_t *c) {
     if (c->ssl)
         prof_report(c, "unfinished");       // timed out, or closed during the handshake
 #endif
+    if (c->ssl)                                 // what the whole connection took (#687)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls: %s closed, wolfSSL heap peak %u, largest "
+                "block %u", c->host, (unsigned)c->stats.heap_peak, (unsigned)c->stats.largest_block);
     if (c->ssl && c->state == TLS_READY)
         wolfSSL_shutdown(c->ssl);               // one attempt at close_notify; don't wait
     if (c->ssl)
