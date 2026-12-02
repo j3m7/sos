@@ -26,7 +26,7 @@ def quick_job(ssh):
                       r"^no background jobs$"])
 
 
-LOOP = "lua -e 'for i = 1, 300 do print(\"tick \" .. i) sos.sleep(0.1) end' &"
+LOOP = "lua -e 'for i = 1, 300 do print(\"tick \" .. i) sos.sleep(100) end' &"
 
 
 def held_then_killed(ssh):

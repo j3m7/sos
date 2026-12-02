@@ -123,7 +123,7 @@ Background jobs (#716, docs/design/jobs.md; `tools/board/smoke.py --only jobs` r
 
 17. **[ssh]** `echo hi &`
    You should see: `[1] echo hi`, the prompt, and at once `[1] done: echo hi` and `hi`.
-18. **[ssh]** `lua -e 'for i = 1, 300 do print("tick " .. i) sos.sleep(0.1) end' &`, then
+18. **[ssh]** `lua -e 'for i = 1, 300 do print("tick " .. i) sos.sleep(100) end' &`, then
    `version`, then `jobs`.
    You should see: the prompt back at once; no `tick` line on the screen while you type;
    `jobs` lists `[1] running  <n> s  lua -e ...` and how many bytes of output it holds.
