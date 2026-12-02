@@ -183,7 +183,7 @@ reported upstream unless an item says so.
 | TinyUSB (via Pico SDK) | `pico-sdk/lib/tinyusb` | MIT |
 | cyw43-driver (via Pico SDK) | `pico-sdk/lib/cyw43-driver` | Restricted, see below |
 
-### Open question: cyw43-driver license
+### cyw43-driver license: not in releases
 
 The CYW43439 Wi-Fi driver and the firmware blob it loads are offered under two licenses, neither
 of them a free software license:
@@ -192,9 +192,15 @@ of them a free software license:
 - `LICENSE`: redistribution and use only for personal, non-commercial purposes.
 
 Both add restrictions beyond those GPLv3 permits, which may conflict with distributing SOS
-firmware binaries under GPL-3.0-or-later. Building and running SOS for yourself is not affected.
-Before distributing firmware images, get this reviewed; other GPL projects on the Pico W face the
-same question.
+firmware binaries under GPL-3.0-or-later; wolfSSL and wolfSSH, also in those images, are
+GPL-3.0 from their own authors. Building and running SOS for yourself is not affected.
+
+Decision (the user, 2026-12-02): releases publish only the images built without the driver,
+`offline` and `pico2`. `.github/workflows/release.yml` builds only those, and
+`tools/release/no-wifi-check.py` refuses any file holding the driver or its blob, when packaging
+and again right before publishing. Build an image with Wi-Fi yourself
+([docs/building.md](docs/building.md#release-images-and-wi-fi)). v0.1.0-rc.1 was published with
+Wi-Fi images before this decision; they were removed from it.
 
 ## Data
 

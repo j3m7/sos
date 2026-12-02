@@ -107,6 +107,28 @@ or the card, the same at every level. `-Os` costs 10-15 % where the processor is
 card's software decryption, zlib); between `-O3` and `-O2` no difference over 5 % repeated. The
 archive is made by a seeded script, kept outside the repository with the measurements.
 
+### Release images and Wi-Fi
+
+A release publishes only the images built without the Wi-Fi driver: `offline` (a Pico 2 W
+without networking) and `pico2` (the plain Pico 2). The CYW43439 driver and the firmware blob
+it loads are licensed for redistribution only with Raspberry Pi chips, or only for
+non-commercial use, which may conflict with the GPL (THIRD_PARTY.md). Building one for your own
+board is not affected. `.github/workflows/release.yml` builds only those two presets, and
+`tools/release/no-wifi-check.py` refuses any file with the driver, both when packaging and
+right before publishing.
+
+For an image with Wi-Fi, build it yourself from the release's tag, the same way CI builds the
+published ones:
+
+```sh
+git checkout --detach v0.1.0          # the release
+tools/release/build.sh release v0.1.0 dist --describe v0.1.0
+```
+
+`dist/sos-v0.1.0-release.unsealed.elf` is then the image to seal with your key
+([releasing.md](releasing.md#seal-a-release-for-your-board)); `minsize` and `headless` build the
+same way. Without secure boot, flash `dist/sos-v0.1.0-release.uf2` as it is.
+
 ### Versions
 
 A release is an annotated, signed tag `vMAJOR.MINOR.PATCH` on main, such as `v0.3.0`, and

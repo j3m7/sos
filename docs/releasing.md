@@ -102,9 +102,11 @@ tools/release/build.sh release-dev "$V" dist
 ```
 
 You should see `build: release-dev: SOS-COMMIT=<first 12 digits of $C>`, then three files,
-`dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2}`. This is the image the release workflow will
-build, signed with the public development key that dev-1 trusts. `SOS-VERSION` is still the
-bare commit or the previous tag: the tag doesn't exist yet.
+`dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2}`. This is the release preset, with Wi-Fi, signed
+with the public development key that dev-1 trusts: the image you test, not one that is published
+(a release publishes only `offline` and `pico2`, without the Wi-Fi driver:
+[building.md](building.md#release-images-and-wi-fi)). Keep `dist/` local: never upload it
+anywhere. `SOS-VERSION` is still the bare commit or the previous tag: the tag doesn't exist yet.
 
 **Stop** if it says `FAILED` or `warning`: the commit isn't releasable as it is.
 
@@ -263,9 +265,11 @@ signing"` lets GitHub mark the tags it signs as verified. A new key means a new
 gh run watch "$(gh run list --workflow release.yml --event push --limit 1 --json databaseId -q '.[0].databaseId')"
 ```
 
-You should see the gate, six builds, the package and publish jobs finish green, in about 20
-minutes. The gate's log lists what it checked (`gate: ok: ...`). Until a release has gone
-through, the publish job (attestation and `gh release create`) has never run: read its log.
+You should see the gate, two builds (offline and pico2), the package and publish jobs finish
+green, in about 15 minutes. The package and publish logs each end with
+`no-wifi-check: ok: N files, none with the Wi-Fi driver`. The gate's log lists what it checked
+(`gate: ok: ...`). Until a release has gone through, the publish job (attestation and
+`gh release create`) has never run: read its log.
 
 **Stop** if a job fails. Nothing is published unless every job before publish passed. A tag
 that failed the gate stays on GitHub until the user deletes it: ask the user. Don't delete
@@ -276,8 +280,9 @@ or move a pushed tag yourself.
 ```sh
 gh release download "$V" -D rel
 (cd rel && sha256sum -c SHA256SUMS)
-gh attestation verify "rel/sos-$V-release.uf2" --repo j3m7/sos
-grep -aoE 'SOS-(COMMIT|VERSION)=[[:alnum:].+-]+' "rel/sos-$V-release.bin"
+gh attestation verify "rel/sos-$V-offline.uf2" --repo j3m7/sos
+grep -aoE 'SOS-(COMMIT|VERSION)=[[:alnum:].+-]+' "rel/sos-$V-offline.bin"
+tools/release/no-wifi-check.py rel
 ```
 
 You should see:
@@ -287,20 +292,25 @@ You should see:
   at the tag. Without a terminal (a script, an agent), `gh` prints nothing when it succeeds:
   check its exit status is 0, or add `--format json` and read `buildSignerURI`;
 - `SOS-COMMIT=<first 12 digits of $C>` and `SOS-VERSION=$V`.
+- `no-wifi-check: ok`: only `offline` and `pico2` images, none with the Wi-Fi driver.
 
-Then put the published image itself on dev-1. It is built from the same commit as the one you
+Then put a published image itself on dev-1. It is built from the same commit as the one you
 tested in steps 2 to 4, but by CI's toolchain and with the tag in it, so it is not the same
-bytes. Fetch the tag, so that `tools/flash.sh` can check the image is the release it says it is,
-and flash it in a slot of your own (step 2's commands):
+bytes. dev-1 runs only signed images, so seal the published `offline` image with the public
+development key it trusts, then flash it in a slot of your own (step 2's commands). Fetch the
+tag first, so that `tools/flash.sh` can check the image is the release it says it is:
 
 ```sh
 git fetch -q origin --tags
-SOS_BOARD_WHO="<your name>" tools/flash.sh rel/sos-$V-release-dev-INSECURE.bin
+tools/release/seal.sh "rel/sos-$V-offline.unsealed.elf" keys/dev-INSECURE-1.pem rel/sealed
+SOS_BOARD_WHO="<your name>" tools/flash.sh "rel/sealed/sos-$V-offline.bin"
 ```
 
-You should see `image: rel/sos-$V-release-dev-INSECURE.bin, release $V` and
-`dev-1: ... is release $V, on main`. On the board, `version` says `SOS $V (<commit>)`. Run smoke
-again (step 4's first command), then give the board back (step 5).
+You should see `seal: ... hash verified, signature verified`, then
+`image: rel/sealed/sos-$V-offline.bin, release $V` and `dev-1: ... is release $V, on main`. The
+offline image has no networking, so check it on the console: `version` says
+`SOS $V (<commit>)` and `health` shows no FAIL. Then flash current `main` back (step 5): smoke
+needs SSH, which the offline image doesn't have.
 
 **Stop** if a hash or the attestation doesn't verify: tell the user, and don't announce the
 release.
@@ -319,8 +329,9 @@ It is a pre-release for any `v0.x` and every candidate. Fix wording with
 
 ## Seal a release for your board
 
-The published images are unsigned, plus `release-dev-INSECURE`, which is signed with the
-public development key. A board with secure boot runs only images signed with a key whose
+The published images (`offline` and `pico2`) are unsigned. For an image with Wi-Fi, build it
+yourself from the tag ([building.md](building.md#release-images-and-wi-fi)) and seal its
+`.unsealed.elf` the same way. A board with secure boot runs only images signed with a key whose
 hash is in its OTP, so you seal a release for it yourself, with your own key. Nothing about
 that key ever goes to CI.
 

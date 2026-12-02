@@ -59,15 +59,16 @@ fi
 echo
 echo "### Images"
 echo
-echo "- Every image is an optimised build: Release (\`-O2\`), minsize MinSizeRel (\`-Os\`)."
-echo "- \`sos-$tag-<preset>.uf2\`, \`.bin\`, \`.elf\` for release, minsize, offline, pico2 and headless:"
-echo "  **unsigned**. A board with secure boot runs only an image signed with its key: seal one"
-echo "  for your board from its \`.unsealed.elf\` with \`tools/release/seal.sh\` in the tools"
-echo "  tarball, which needs picotool 2.3.1 and the arm-none-eabi binutils on your machine"
-echo "  (docs/releasing.md, \"Seal a release for your board\")."
-echo "  The \`.elf\` keeps the symbols for addr2line against a fault record."
-echo "- \`sos-$tag-release-dev-INSECURE.*\`: the release preset signed with the **public**"
-echo "  development key (keys/dev-INSECURE-1.pem), for development boards that trust it only."
+echo "- \`sos-$tag-offline.*\` (Pico 2 W without networking) and \`sos-$tag-pico2.*\` (plain Pico 2):"
+echo "  \`.uf2\`, \`.bin\`, \`.elf\`, optimised (Release, \`-O2\`) and **unsigned**. A board with secure"
+echo "  boot runs only an image signed with its key: seal one for your board from its"
+echo "  \`.unsealed.elf\` with \`tools/release/seal.sh\` in the tools tarball, which needs picotool"
+echo "  2.3.1 and the arm-none-eabi binutils on your machine (docs/releasing.md, \"Seal a release for"
+echo "  your board\"). The \`.elf\` keeps the symbols for addr2line against a fault record."
+echo "- **No image with Wi-Fi is published.** The Wi-Fi driver's licenses allow redistribution only"
+echo "  with Raspberry Pi chips, or only for non-commercial use, which may conflict with the GPL"
+echo "  (THIRD_PARTY.md). Build one yourself from this tag: \`tools/release/build.sh release $tag dist\`"
+echo "  (docs/building.md)."
 echo "- \`sos-$tag-man.bundle\`, \`sos-$tag-tz.bundle\`: \`man install --from\`, \`time zone install --from\`."
 echo "- \`sos-$tag-tools.tar.gz\`: flash.sh, provision.sh, seal.sh, tools/board/ and tools/host/."
 echo
@@ -75,9 +76,11 @@ echo "Check what you downloaded:"
 echo
 echo '```sh'
 echo "sha256sum -c --ignore-missing SHA256SUMS"
-echo "gh attestation verify sos-$tag-release.uf2 --repo $repo"
+echo "gh attestation verify sos-$tag-offline.uf2 --repo $repo"
 echo '```'
 echo
 echo "### Dependencies"
+echo
+echo "The libraries the release was built from; each image links the ones its features use."
 echo
 cat "$deps"

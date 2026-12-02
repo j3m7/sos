@@ -9,7 +9,8 @@
 #   tools/release/package.sh TAG IMAGES OUT
 #
 # IMAGES: a directory holding the build jobs' sos-TAG-*.{uf2,bin,elf}, at any depth. OUT gets:
-#   sos-TAG-<preset>.uf2/.bin/.elf     every supported preset, unsigned, and release-dev-INSECURE
+#   sos-TAG-<preset>.uf2/.bin/.elf     the published presets, offline and pico2, unsigned: no
+#                                      image with the Wi-Fi driver is published (THIRD_PARTY.md)
 #   sos-TAG-<preset>.unsealed.elf      the same ELF before any seal, for tools/release/seal.sh
 #   sos-TAG-man.bundle                 man/pages.bundle (`man install --from`)
 #   sos-TAG-tz.bundle                  tz/zones.bundle (`time zone install --from`)
@@ -19,7 +20,9 @@
 #                                      SOS sources those compile on the host, from git
 #   SHA256SUMS                         every file above
 # The tools tarball is unpacked and its two host programs compiled before it is kept, so it
-# can't miss a source. Exits 1 when an image is missing or a step fails; OUT is then incomplete.
+# can't miss a source. Last, tools/release/no-wifi-check.py checks every file in OUT: no Wi-Fi
+# driver, no image of another preset. Exits 1 when an image is missing or a step fails; OUT is
+# then incomplete.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -29,7 +32,7 @@ if [[ $# -ne 3 ]]; then
     exit 2
 fi
 tag=$1 images=$2 out=$3
-PRESETS=(release minsize offline pico2 headless release-dev-INSECURE)
+PRESETS=(offline pico2)      # without the Wi-Fi driver: the only images a release publishes
 
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
     echo "package: the checkout has changes: a release is packaged from its commit as is" >&2
@@ -86,5 +89,6 @@ tar -xzf "$out/$prefix.tar.gz" -C "$check"
 echo "package: $prefix.tar.gz: ${#files[@]} files, builds imgkey and mkconfig on its own"
 
 (cd "$out" && rm -f SHA256SUMS && sha256sum -- sos-"$tag"-* > SHA256SUMS)
+tools/release/no-wifi-check.py "$out" || { echo "package: $out holds what a release never publishes" >&2; exit 1; }
 echo "package: $out:"
 (cd "$out" && ls -l)
