@@ -410,13 +410,13 @@ static void job_free(send_job_t *j) {
 
 // The big-job slot (email-sync.md §4: a send and a fetch or tar don't starve the heap together).
 static bool big_take(shell_t *sh, send_job_t *j) {
-    const char *other = bigjob_try_begin("mail send", sh);
+    const char *other = bigjob_try_begin("mail send", shell_job_owner(sh));
     if (other) {
         shell_eprintf(sh, "mail send: " BIGJOB_BUSY_FMT, other);
         shell_job_failed(sh);
         return false;
     }
-    j->big = sh;
+    j->big = shell_job_owner(sh);
     return true;
 }
 
@@ -462,8 +462,10 @@ static void show_and_ask(shell_t *sh, send_job_t *j) {
     pending->seq = ++pending_seq;
     pending->sh = sh;
     // What was typed while the build ran must not answer: the envelope hasn't been read yet.
-    memset(sh->ahead, 0, sizeof(sh->ahead));
-    sh->ahead_len = 0;
+    if (!shell_in_background(sh)) {    // a background job's input is the foreground's (jobs.md)
+        memset(sh->ahead, 0, sizeof(sh->ahead));
+        sh->ahead_len = 0;
+    }
     // Bound by its number, not its address: a freed block can come back as another question's.
     shell_ask(sh, "Send? Type yes: ", false, on_answer, (void *)(uintptr_t)pending->seq);
 }

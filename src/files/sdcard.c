@@ -497,6 +497,28 @@ static const char *card_type(void) {
     }
 }
 
+// The card as its initialization read it: the CID, and the size from the CSD (state.sectors,
+// the whole card, encryption header included). Neither needs the volume or the header, so a card
+// that can't be opened has them too: the questions and `sd info` name the card by them (#663).
+// Nothing if the card isn't initialized now. `how`: CARD_SAY_INFO for `sd info`'s lines,
+// CARD_SAY_ASK for the one line before a question.
+enum { CARD_SAY_INFO, CARD_SAY_ASK };
+
+static void say_card(shell_t *sh, int how, bool opened) {
+    if (!card.state.sectors)
+        return;
+    char id[CARDID_TEXT_MAX], size[CARDID_TEXT_MAX];
+    cardid_text((const uint8_t *)&card.state.CID, id, sizeof(id));
+    cardid_size_text(card.state.sectors, size, sizeof(size));
+    if (how == CARD_SAY_ASK) {
+        shell_printf(sh, "The card: %s, %s.\n", id, size);
+        return;
+    }
+    if (!opened)                            // cmd_info's own card: line isn't shown then
+        shell_printf(sh, "card:   %s, %s (not opened)\n", card_type(), size);
+    shell_printf(sh, "id:     %s\n", id);
+}
+
 static const char *fs_type(BYTE t) {
     switch (t) {
     case FS_FAT12: return "FAT12";
@@ -628,14 +650,17 @@ static bool mount(shell_t *sh) {
 }
 
 static void cmd_info(shell_t *sh) {
-    if (!mount(sh))
+    if (!mount(sh)) {
+        say_card(sh, CARD_SAY_INFO, false);     // a card that can't be opened, named (#663)
         return;
+    }
     FATFS *fs;
     DWORD free_clusters;
     FRESULT fr = f_getfree(sd_get_drive_prefix(&card), &free_clusters, &fs);
     uint64_t card_mb = (uint64_t)card.state.sectors * 512 / (1024 * 1024);
     shell_printf(sh, "card:   %s, %llu MB, SPI clock %lu kHz\n", card_type(),
                  (unsigned long long)card_mb, (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));
+    say_card(sh, CARD_SAY_INFO, true);
     const sdcard_ctr_t *i = &sdstat.since_init, *b = &sdstat.since_boot;
     unsigned long i_failed = (unsigned long)i->failed_reads + i->failed_writes;
     unsigned long i_retried = (unsigned long)i->crc + i->cmd + i->write;
@@ -1277,6 +1302,7 @@ static void cmd_format(shell_t *sh, const char *type, const char *mode) {
         shell_printf(sh, "unencrypted, use a new card instead.\n");
     }
     shell_printf(sh, "SSH sessions pause until it's done.\n");
+    say_card(sh, CARD_SAY_ASK, false);          // which card, even one that can't be opened (#663)
     shell_ask(sh, "Erase the card? Type 'yes': ", false, on_format_confirm, NULL);
 }
 
@@ -1501,10 +1527,13 @@ static bool fix_plan(shell_t *sh, check_job_t *j) {
         return check_done(sh, j, "nothing to repair");
     shell_printf(sh, "Ctrl-C stops the repair: wherever it stops, the card is no worse than "
                      "before.\n");
+    say_card(sh, CARD_SAY_ASK, true);           // the card the answer repairs (#663)
     // Input typed during the check would answer the question before the plan was read: drop it,
     // as the pager drops what was typed before it.
-    sdcrypt_wipe(sh->ahead, sh->ahead_len);
-    sh->ahead_len = 0;
+    if (!shell_in_background(sh)) {    // a background job's input is the foreground's (jobs.md)
+        sdcrypt_wipe(sh->ahead, sh->ahead_len);
+        sh->ahead_len = 0;
+    }
     fix_asking = j;
     shell_ask(sh, "Repair the card? Type 'yes': ", false, on_fix_confirm, j);
     return false;
@@ -1653,9 +1682,12 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
     card_open_t open = card_open(NULL);
     if (open == CARD_NONE)
         return check_refused(sh, NULL, why, why_len, "no card");
-    if (open == CARD_REFUSED)
+    if (open == CARD_REFUSED) {
+        if (sh)
+            say_card(sh, CARD_SAY_ASK, false);  // which card was refused (#663)
         return check_refused(sh, NULL, why, why_len,
                              kind_why ? kind_why : "the card can't be read");
+    }
     uint64_t sectors = get_num_sectors_layer(&card);
     if (!sectors)
         return check_refused(sh, NULL, why, why_len, "the card's size can't be read");

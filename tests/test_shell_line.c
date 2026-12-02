@@ -451,10 +451,96 @@ static int chain_command(shell_t *s, const char *cmd) {
     return 0;
 }
 
+// Background jobs (docs/design/jobs.md). "gen <n>": like src, but each run has its own state,
+// so that several run at once; it writes as its output takes it and records the owner it saw.
+// "msgjob": a job whose first step gets a message from outside (as a log line arrives, between
+// shell_hide_input() and shell_show_input()), then prints "own" and ends.
+typedef struct {
+    size_t left, made;
+} gen_t;
+static int gen_cancels, gen_ends;
+static const void *gen_owner;
+
+static bool fake_gen(shell_t *s, void *arg, bool cancel) {
+    gen_t *g = arg;
+    gen_owner = shell_job_owner(s);
+    if (cancel) {
+        gen_cancels++;
+        shell_eprintf(s, "gen: stopped: %s\n", shell_stop_reason(s));
+        free(g);
+        return false;
+    }
+    int space = shell_write_space(s);
+    size_t n = g->left < 700 ? g->left : 700;
+    if ((size_t)space < n)
+        n = space > 0 ? (size_t)space : 0;
+    char buf[700];
+    for (size_t i = 0; i < n; i++)
+        buf[i] = (char)('a' + (g->made + i) % 26);
+    shell_write(s, buf, n);
+    g->made += n;
+    g->left -= n;
+    if (g->left)
+        return true;
+    gen_ends++;
+    free(g);
+    return false;
+}
+
+// "askend": as `sd check fix` and `cert add`: its last step asks, returns false, and the answer's
+// callback frees the job's state. Once it has returned false the job must never be stepped
+// again (ASan sees the freed state otherwise).
+typedef struct {
+    int magic;
+} askend_t;
+static int askend_steps;
+
+static void askend_answer(shell_t *s, char *answer, void *arg) {
+    askend_t *x = arg;
+    CHECK_EQ(x->magic, 42);
+    shell_printf(s, "askend: %s\n", answer ? answer : "(cancelled)");
+    free(x);
+}
+
+static bool askend_step(shell_t *s, void *arg, bool cancel) {
+    askend_t *x = arg;
+    CHECK_EQ(x->magic, 42);
+    askend_steps++;
+    if (cancel) {
+        free(x);
+        return false;
+    }
+    shell_ask(s, "Fix? ", false, askend_answer, x);
+    return false;
+}
+
+static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    shell_hide_input(s);
+    shell_printf(s, "MSG from outside\n");
+    shell_show_input(s);
+    shell_printf(s, "own\n");
+    return false;
+}
+
 // The command as the fake sees it: its name, then words_join()'s text (as shell.c's handlers
 // get it), e.g. "echo a   b" for `echo "a   b"`.
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
+    if (!strcmp(argv[0], "jobs")) {         // the real commands (shell_core.c), before words_join()
+        shell_jobs_command(sh, argc, argv);
+        return true;
+    }
+    if (!strcmp(argv[0], "kill")) {
+        shell_kill_command(sh, argc, argv);
+        return true;
+    }
+    if (!strcmp(argv[0], "logout")) {       // as shell.c's
+        shell_logout(sh);
+        return true;
+    }
     const char *args = words_join(argc, argv);
     snprintf(cmd, sizeof(cmd), args ? "%s %s" : "%s", argv[0], args);
     if (!strcmp(argv[0], "nosuch"))        // no such command: shell.c's returns false
@@ -473,6 +559,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (chain_command(sh, cmd))
         return true;
+    if (!strcmp(argv[0], "cat") && argc == 2) {     // a file of four lines (#715's file forms)
+        shell_write(sh, "one\ntwo\nthree\nfour\n", 19);
+        return true;
+    }
     if (!strcmp(cmd, "hostile")) {          // a file's bytes, as cat writes them
         shell_write(sh, HOSTILE, sizeof(HOSTILE) - 1);
         return true;
@@ -548,6 +638,29 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, fake_job, &job_arg_token);
         return true;
     }
+    if (!strncmp(cmd, "gen ", 4)) {
+        gen_t *g = calloc(1, sizeof(*g));
+        g->left = (size_t)atoi(cmd + 4);
+        gen_owner = shell_job_owner(sh);
+        shell_run_job(sh, fake_gen, g);
+        return true;
+    }
+    if (!strcmp(cmd, "askend")) {
+        askend_t *x = calloc(1, sizeof(*x));
+        x->magic = 42;
+        askend_steps = 0;
+        shell_run_job(sh, askend_step, x);
+        return true;
+    }
+    if (!strcmp(cmd, "msgjob")) {
+        shell_run_job(sh, fake_msgjob, NULL);
+        return true;
+    }
+    if (!strcmp(cmd, "fails")) {            // says why and fails, not a job
+        shell_eprintf(sh, "fails: no\n");
+        shell_job_failed(sh);
+        return true;
+    }
     if (!strcmp(cmd, "raw")) {
         n_raw_keys = raw_steps = raw_cancels = 0;
         raw_quit = false;
@@ -596,7 +709,7 @@ static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
 static const shell_cmd_t t_files[] = {
     C("ls"), {"lua", NULL, NULL, t_lua, SHELL_PATH}, {"log", NULL, NULL, t_log, 0},
     {"cat", NULL, NULL, NULL, SHELL_PATH}, {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
-    {"echo", NULL, NULL, NULL, 0}, {0}};
+    {"echo", NULL, NULL, NULL, 0}, {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHELL_STDIN)
     {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
@@ -2469,6 +2582,61 @@ TEST(capture_refuses_what_cant_be_watched) {
     CHECK(job_cancels == 1 && !piped_now());
     CHECK_OUT("");
     CHECK(sh.job == fake_raw_step);
+}
+
+// #718 with #722: background steps (bg_enter/bg_leave swap the whole context, pipe_move()) run
+// at the start of a pass, between watch's steps, never inside one: a capture parked in the
+// foreground's pipeline comes back whole, and the background job's output stays its own.
+TEST(capture_survives_background_steps) {
+    start(&io_plain);
+    job_steps = 4;
+    job_partial = false;
+    type("job &\r");                            // a background job: its lines are held
+    type("raw\r");                              // the foreground: a full-screen job
+    clear_out();
+    char line[] = "big | head 3";
+    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    for (int i = 0; i < 3; i++)
+        type("");                               // passes: the background job steps
+    CHECK(job_calls >= 2);
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK_EQ(shell_capture_feed(&sh, false, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(text && len > 0 && !memmem(text, len, "step", 4));    // only the captured line's
+    CHECK(len > 6 && !memcmp(text, "line   0", 8));
+    int lines = 0;
+    for (size_t i = 0; i < len; i++)
+        lines += text[i] == '\n';
+    CHECK_EQ(lines, 3);
+    heap_release(HEAP_EDIT, text);
+    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+    CHECK(!strstr(fake.out, "step"));           // held, not on the full-screen job's terminal
+    type("\x11");                               // leave the full-screen job
+    for (int i = 0; i < 8 && sh.bg[0].state; i++)
+        type("\r");                             // the background job ends; its notice is shown
+    CHECK(!sh.bg[0].state);                      // nothing left for the next test
+}
+
+// #715: head, grep and wc with a file are `cat <file> | ...`, stages after them kept; without a
+// file they are what they were (only after a pipe), reaching the command table.
+TEST(filters_with_a_file_run_cat_through_them) {
+    start(&io_plain);
+    type("head 2 /f\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "cat /f"));
+    CHECK_OUT("head 2 /f\none\ntwo\nsos> ");
+    clear_out();
+    type("grep -v t '/my file' | wc\r");
+    CHECK(!strcmp(executed[1], "cat /my file"));
+    CHECK_OUT("grep -v t '/my file' | wc\n2 2 9\nsos> ");
+    clear_out();
+    type("wc /f > /out\r");                    // a redirect after it: the count goes to the file
+    CHECK(!strcmp(executed[2], "cat /f"));
+    clear_out();
+    type("head 5\r");                         // a count, no file: the command, as before
+    CHECK(!strcmp(executed[3], "head 5"));
 }
 
 TEST(pipe_with_a_filter_lets_a_question_and_raw_mode_through) {
@@ -4811,6 +4979,422 @@ TEST(the_end_of_a_session_wipes_what_was_typed) {
     CHECK(all_zero(sh.le.text, sizeof(sh.le.text)));
 }
 
+
+// --- background jobs (docs/design/jobs.md, phase 1) -----------------------------------------
+
+#define CHECK_HAS(text) do {                                                                \
+        test_checks++;                                                                      \
+        if (!strstr(fake.out, (text))) {                                                    \
+            test_failures++;                                                                \
+            fprintf(stderr, "%s:%d: %s: output lacks \"%s\"\n  got: \"%s\"\n", __FILE__,     \
+                    __LINE__, test_current, (text), fake.out);                              \
+        }                                                                                   \
+    } while (0)
+#define CHECK_LACKS(text) do {                                                              \
+        test_checks++;                                                                      \
+        if (strstr(fake.out, (text))) {                                                     \
+            test_failures++;                                                                \
+            fprintf(stderr, "%s:%d: %s: output has \"%s\"\n  got: \"%s\"\n", __FILE__,       \
+                    __LINE__, test_current, (text), fake.out);                              \
+        }                                                                                   \
+    } while (0)
+
+static void idle(int passes) {
+    for (int i = 0; i < passes; i++)
+        feed("");
+}
+
+static int bg_used(const shell_t *s) {
+    int n = 0;
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        n += s->bg[i].state != SHELL_BG_FREE;
+    return n;
+}
+
+static size_t held_now(const shell_t *s) {
+    size_t n = 0;
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        n += s->bg[i].held.cap;
+    return n;
+}
+
+// `job &`: the prompt comes back at once; the job's output is held, never on screen while it
+// runs; when it ends, its notice and output are shown at the prompt and the entry is free.
+TEST(a_background_job_is_held_until_its_notice) {
+    start(&io_plain);
+    job_steps = 6;
+    job_partial = false;
+    type("job &\r");
+    CHECK_HAS("[1] job\n");
+    CHECK(fake.out_len >= 5 && !strcmp(fake.out + fake.out_len - 5, "sos> "));
+    CHECK(!shell_job_running(&sh));
+    CHECK(shell_busy(&sh));                     // a job runs: an SSH client's EOF waits
+    clear_out();
+    type("help\r");                             // the foreground is free meanwhile
+    CHECK_HAS("<help>");
+    idle(2);
+    CHECK_LACKS("step");                        // held
+    CHECK_EQ(bg_used(&sh), 1);
+    idle(10);
+    CHECK_HAS("[1] done: job\n");
+    CHECK_HAS("step 1\nstep 2\nstep 3\nstep 4\nstep 5\nstep 6\n");
+    CHECK(strstr(fake.out, "[1] done") < strstr(fake.out, "step 1"));
+    CHECK_EQ(bg_used(&sh), 0);
+    CHECK(!shell_worth_keeping(&sh));
+    CHECK_EQ(held_now(&sh), 0u);
+    shell_end(&sh);
+}
+
+// `&` is a word of its own at the end, unquoted; anything else is the command's.
+TEST(only_a_last_unquoted_word_and_sends_to_the_background) {
+    start(&io_plain);
+    type("echo a& \r");                         // trailing spaces are trimmed: "echo a&"
+    CHECK_HAS("<echo a&>");
+    clear_out();
+    type("echo '&'\r");
+    CHECK_HAS("<echo &>");
+    clear_out();
+    type("echo \\ &\r");                        // the word " &"
+    CHECK_HAS("<echo  &>");
+    clear_out();
+    type("&\r");
+    CHECK_HAS("usage: <command>");
+    CHECK_HAS("then & to run it in the background");
+    CHECK_EQ(bg_used(&sh), 0);
+    clear_out();
+    type("echo hi   &\r");                      // spaces before it: the line kept without them
+    CHECK_HAS("[1] echo hi\n");
+    idle(3);
+    CHECK_HAS("[1] done: echo hi\n<echo hi>\n");
+    shell_end(&sh);
+}
+
+// A full-screen program can't run in the background: by its flag, or the sink `more`.
+TEST(full_screen_programs_are_refused_with_and) {
+    start(&io_plain);
+    type("edit x &\r");
+    CHECK_HAS("&: edit runs only in the foreground");
+    clear_out();
+    type("big | more &\r");
+    CHECK_HAS("&: more runs only in the foreground");
+    CHECK_EQ(n_executed, 0);
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+// Until phase 2, a background job that asks a question or turns raw ends as failed: the question
+// is cancelled (its callback hears NULL) and never becomes the foreground's prompt.
+TEST(a_background_question_or_screen_ends_the_job) {
+    start(&io_plain);
+    type("ask &\r");
+    CHECK(sh.answer == NULL);
+    idle(3);
+    CHECK_HAS("[1] failed: ask (asks a question)\n");
+    CHECK_HAS("before the question\nanswered <(cancelled)>\n");
+    CHECK_LACKS("Really?");
+    clear_out();
+    type("raw &\r");
+    CHECK_EQ(raw_cancels, 1);
+    CHECK(!shell_raw_mode(&sh));
+    idle(3);
+    CHECK_HAS("[1] failed: raw (needs the screen)\n");
+    clear_out();
+    job_steps = 5;
+    job_ask_step = 2;                           // a job that asks in its second step
+    type("job &\r");
+    idle(6);
+    CHECK_HAS("[1] failed: job (asks a question)\n");
+    CHECK_EQ(job_cancels, 1);
+    CHECK(sh.answer == NULL);
+    job_ask_step = 0;
+    shell_end(&sh);
+}
+
+// A job whose last step asks (and returns false) isn't stepped again: the question alone is
+// cancelled, and its callback frees the state.
+TEST(a_question_asked_on_the_way_out_ends_cleanly) {
+    start(&io_plain);
+    type("askend &\r");
+    idle(4);
+    CHECK_EQ(askend_steps, 1);
+    CHECK_HAS("[1] failed: askend (asks a question)\naskend: (cancelled)\n");
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+// Ctrl-C is the foreground's: at the prompt it clears the line and leaves background jobs alone.
+TEST(ctrl_c_at_the_prompt_leaves_background_jobs) {
+    start(&io_plain);
+    gen_cancels = 0;
+    type("gen 100000 &\r");
+    type("abc\x03");
+    idle(2);
+    CHECK_EQ(gen_cancels, 0);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    shell_end(&sh);
+}
+
+// `> file &` writes the file, holding nothing; a line of several commands runs whole.
+TEST(a_background_redirect_and_chain) {
+    start(&io_plain);
+    type("big > /out.txt &\r");
+    idle(4);
+    CHECK(tee_len > 30000);
+    CHECK(strstr(tee_card, "line 399") != NULL);
+    CHECK_HAS("[1] done: big > /out.txt\n");
+    CHECK_LACKS("line 399");
+    clear_out();
+    type("src 3000 | rd &\r");
+    idle(20);
+    CHECK_HAS("[1] done: src 3000 | rd\nrd: 3000 bytes\n");
+    CHECK_EQ(rd_len, 3000u);
+    CHECK(pattern_ok(rd_got, rd_len));
+    shell_end(&sh);
+}
+
+// With background jobs, logout says so; a second one in a row ends them and the session.
+TEST(logout_with_background_jobs_asks_twice) {
+    start(&io_plain);
+    gen_cancels = 0;
+    type("gen 100000 &\r");
+    clear_out();
+    type("logout\r");
+    CHECK_HAS("logout: 1 background job ('jobs'): logout again to end it, or drop the connection");
+    CHECK_EQ(fake.logouts, 0);
+    type("help\r");                         // not in a row
+    clear_out();
+    type("logout\r");
+    CHECK_HAS("logout: 1 background job");
+    CHECK_EQ(fake.logouts, 0);
+    type("\x04");                           // Ctrl-D on an empty line: the second in a row
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(gen_cancels, 1);
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+// The caps (§3.2): 3 background jobs in a shell (4 with the foreground), 6 on the board, and a
+// finished job counts until its notice has been shown.
+static shell_t sh2, sh3;
+static fake_t fake2, fake3;
+
+static void type_in(shell_t *s, fake_t *f, const char *text) {
+    f->in = text;
+    f->in_len = strlen(text);
+    f->in_pos = 0;
+    shell_poll(s);
+}
+
+TEST(the_caps_count_running_and_unshown_jobs) {
+    start(&io_plain);
+    memset(&fake2, 0, sizeof(fake2));
+    memset(&fake3, 0, sizeof(fake3));
+    shell_init(&sh2, &io_plain, &fake2);
+    shell_init(&sh3, &io_plain, &fake3);
+    type("gen 100000 &\r");
+    type("gen 100000 &\r");
+    type("gen 100000 &\r");
+    CHECK_EQ(bg_used(&sh), 3);
+    clear_out();
+    type("gen 1 &\r");
+    CHECK_HAS("&: this shell has 3 background jobs already");
+    type_in(&sh2, &fake2, "gen 100000 &\r");
+    // `fails` ends at once; in the same pass the foreground asks, so its notice waits.
+    type_in(&sh2, &fake2, "fails &\rask\r");
+    for (int i = 0; i < 4; i++)
+        type_in(&sh2, &fake2, "");
+    CHECK_EQ(bg_used(&sh2), 2);                 // gen running, fails done but unshown
+    CHECK(sh2.answer != NULL);
+    type_in(&sh3, &fake3, "gen 100000 &\r");
+    CHECK_EQ(bg_used(&sh3), 1);                 // the sixth
+    fake3.out_len = 0;
+    type_in(&sh3, &fake3, "gen 1 &\r");
+    CHECK(strstr(fake3.out, "&: too many background jobs (6 on the board)") != NULL);
+    type_in(&sh2, &fake2, "y\r");               // answered: the notice shows, the entry is free
+    for (int i = 0; i < 4; i++)
+        type_in(&sh2, &fake2, "");
+    CHECK(strstr(fake2.out, "[2] failed: fails\nfails: no\n") != NULL);
+    CHECK_EQ(bg_used(&sh2), 1);
+    fake3.out_len = 0;
+    type_in(&sh3, &fake3, "gen 1 &\r");
+    CHECK(strstr(fake3.out, "[2] gen 1") != NULL);
+    shell_end(&sh2);
+    shell_end(&sh3);
+    shell_forget(&sh2);
+    shell_forget(&sh3);
+    shell_end(&sh);
+}
+
+// Held output (§3.2, §3.3): a ring grows to 4 KB; a job that paces itself pauses at a full
+// ring instead of losing output, `jobs` says so, and `jobs -o` shows it all, after which it goes on.
+TEST(a_full_ring_pauses_its_job_until_shown) {
+    start(&io_plain);
+    gen_ends = 0;
+    type("gen 6000 &\r");
+    idle(20);
+    CHECK_EQ(sh.bg[0].held.len, (size_t)SHELL_JOB_RING);
+    CHECK_EQ(sh.bg[0].held.dropped, 0u);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    clear_out();
+    type("jobs\r");
+    CHECK_HAS("[1] running");
+    CHECK(sh.bg[0].paused);
+    CHECK(!shell_busy(&sh));
+    CHECK_HAS("gen 6000  (paused: 'jobs -o' shows its output)");
+    CHECK_HAS("4096 bytes of output held");
+    clear_out();
+    type("jobs -o %1\r");
+    idle(30);
+    CHECK_EQ(gen_ends, 1);
+    CHECK_HAS("abcdefghijklmnopqrstuvwxyzabc");
+    CHECK_HAS("[1] done: gen 6000\n");
+    // Everything, in order: what -o showed, then the rest with the notice.
+    size_t letters = 0;
+    for (size_t i = 0; i < fake.out_len; i++)
+        letters += fake.out[i] >= 'a' && fake.out[i] <= 'z';
+    CHECK(letters >= 6000);
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+// A job that prints whatever the room isn't paused by a full ring: it runs on, keeping its newest
+// output, and is busy (a detached shell with it doesn't count as idle); `jobs` doesn't say paused.
+TEST(a_job_that_ignores_the_room_is_not_paused) {
+    start(&io_plain);
+    job_steps = 3000;
+    job_partial = false;
+    type("job &\r");
+    idle(700);
+    CHECK_EQ(sh.bg[0].held.len, (size_t)SHELL_JOB_RING);
+    CHECK(sh.bg[0].held.dropped > 0);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK(!sh.bg[0].paused);
+    CHECK(shell_busy(&sh));
+    clear_out();
+    type("jobs\r");
+    CHECK_LACKS("paused");
+    shell_end(&sh);
+}
+
+// The board-wide 16 KB (§3.2): five rings that each want 4 KB stop at 16 KB in all; nothing is
+// dropped, and the jobs past the limit pause until output is shown.
+TEST(held_output_stops_at_16_kb_on_the_board) {
+    start(&io_plain);
+    memset(&fake2, 0, sizeof(fake2));
+    shell_init(&sh2, &io_plain, &fake2);
+    for (int i = 0; i < 3; i++)
+        type("gen 5000 &\r");
+    type_in(&sh2, &fake2, "gen 5000 &\r");
+    type_in(&sh2, &fake2, "gen 5000 &\r");
+    for (int i = 0; i < 40; i++) {
+        idle(1);
+        type_in(&sh2, &fake2, "");
+    }
+    CHECK_EQ(held_now(&sh) + held_now(&sh2), (size_t)SHELL_HELD_MAX);
+    for (int i = 0; i < SHELL_BG_MAX; i++) {
+        CHECK_EQ(sh.bg[i].held.dropped, 0u);
+        CHECK_EQ(sh2.bg[i].held.dropped, 0u);
+    }
+    CHECK_EQ(sh2.bg[1].state, SHELL_BG_RUNNING);
+    CHECK(sh2.bg[1].held.cap < SHELL_JOB_RING);  // the last could not grow to 4 KB
+    clear_out();
+    type("jobs -o 1\r");                        // shown: its ring is freed, others grow
+    idle(20);
+    for (int i = 0; i < 20; i++)
+        type_in(&sh2, &fake2, "");
+    // Job 1 of sh takes 1 KB back for the rest of its output; the paused one gets the other 3.
+    CHECK_EQ(sh2.bg[1].held.cap, (size_t)3 * 1024);
+    CHECK(held_now(&sh) + held_now(&sh2) <= (size_t)SHELL_HELD_MAX);
+    shell_end(&sh2);
+    shell_forget(&sh2);
+    shell_end(&sh);
+    CHECK_EQ(held_now(&sh), 0u);
+}
+
+// `kill %n` cancels the job (its step hears cancel, with "killed" as the reason) and shows its
+// notice and held output at once; a bad or finished job is said so.
+TEST(kill_stops_a_background_job) {
+    start(&io_plain);
+    gen_cancels = 0;
+    type("gen 100000 &\r");
+    idle(3);
+    clear_out();
+    type("kill %1\r");
+    idle(20);
+    CHECK_EQ(gen_cancels, 1);
+    CHECK_HAS("[1] killed: gen 100000\n");
+    CHECK_HAS("gen: stopped: killed\n");
+    CHECK_EQ(bg_used(&sh), 0);
+    clear_out();
+    type("kill %2\r");
+    CHECK_HAS("kill: no job %2 in this shell ('jobs')");
+    clear_out();
+    type("kill\r");
+    CHECK_HAS("usage: kill %<n>");
+    clear_out();
+    type("jobs\r");
+    CHECK_HAS("no background jobs");
+    shell_end(&sh);
+}
+
+// The session's end cancels every background job and frees its ring; the console's own lock
+// (shell_end_foreground_because) leaves them running.
+TEST(the_session_end_cancels_background_jobs_the_lock_does_not) {
+    start(&io_plain);
+    gen_cancels = 0;
+    type("gen 100000 &\r");
+    type("gen 100000 &\r");
+    idle(4);
+    shell_end_foreground_because(&sh, "the console locked");
+    CHECK_EQ(gen_cancels, 0);
+    CHECK_EQ(bg_used(&sh), 2);
+    shell_end(&sh);
+    CHECK_EQ(gen_cancels, 2);
+    CHECK_EQ(bg_used(&sh), 0);
+    CHECK_EQ(held_now(&sh), 0u);
+    CHECK(!shell_busy(&sh));
+}
+
+// Inside a background step: the owner for bigjob is the entry, the job has no terminal, and a
+// message from outside (a log line) still reaches the screen, not the ring.
+TEST(a_background_step_has_its_own_owner_and_no_terminal) {
+    start(&io_plain);
+    type("gen 10\r");                           // the foreground: the shell
+    CHECK(gen_owner == &sh);
+    idle(3);
+    type("gen 10 &\r");
+    CHECK(gen_owner == &sh.bg[0]);
+    idle(6);
+    clear_out();
+    type("msgjob &\r");                        // steps, prints and ends in this pass
+    idle(4);
+    CHECK_HAS("MSG from outside\n");
+    CHECK_HAS("[1] done: msgjob\nown\n");
+    CHECK(strstr(fake.out, "MSG from outside") < strstr(fake.out, "[1] done: msgjob"));
+    CHECK(strstr(strstr(fake.out, "MSG from outside"), "own") > strstr(fake.out, "[1] done"));
+    shell_end(&sh);
+}
+
+// A line with stages runs whole in the background: its filters, and head ending the producer.
+TEST(a_background_line_keeps_its_stages) {
+    start(&io_plain);
+    type("big | grep fox &\r");
+    idle(12);
+    CHECK_HAS("[1] done: big | grep fox\n");
+    CHECK_HAS("line   0: the quick brown fox");
+    CHECK_LACKS("lazy dog");
+    clear_out();
+    job_steps = 50;
+    job_partial = false;
+    type("job | head 1 &\r");
+    idle(10);
+    CHECK_HAS("[1] done: job | head 1\nstep 1\n");
+    CHECK_LACKS("step 2");
+    CHECK_EQ(job_cancels, 1);                  // head ended it, quietly
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
 TEST_MAIN(
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
     RUN(editing_moves_and_inserts);
@@ -4935,6 +5519,8 @@ TEST_MAIN(
     RUN(pipe_ctrl_c_drops_what_tail_holds);
     RUN(capture_runs_a_line_under_a_full_screen_job);
     RUN(capture_refuses_what_cant_be_watched);
+    RUN(capture_survives_background_steps);
+    RUN(filters_with_a_file_run_cat_through_them);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);
     RUN(pipe_with_a_filter_ends_with_the_session);
@@ -5063,4 +5649,20 @@ TEST_MAIN(
     RUN(a_secret_question_refused_in_a_chain_leaves_echo_on);
     RUN(shells_are_listed_until_forgotten);
     RUN(the_end_of_a_session_wipes_what_was_typed);
+    RUN(a_background_job_is_held_until_its_notice);
+    RUN(only_a_last_unquoted_word_and_sends_to_the_background);
+    RUN(full_screen_programs_are_refused_with_and);
+    RUN(a_background_question_or_screen_ends_the_job);
+    RUN(the_caps_count_running_and_unshown_jobs);
+    RUN(a_full_ring_pauses_its_job_until_shown);
+    RUN(a_job_that_ignores_the_room_is_not_paused);
+    RUN(held_output_stops_at_16_kb_on_the_board);
+    RUN(kill_stops_a_background_job);
+    RUN(the_session_end_cancels_background_jobs_the_lock_does_not);
+    RUN(a_background_step_has_its_own_owner_and_no_terminal);
+    RUN(a_background_line_keeps_its_stages);
+    RUN(a_question_asked_on_the_way_out_ends_cleanly);
+    RUN(ctrl_c_at_the_prompt_leaves_background_jobs);
+    RUN(a_background_redirect_and_chain);
+    RUN(logout_with_background_jobs_asks_twice);
 )

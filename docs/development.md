@@ -470,6 +470,10 @@ repository. Without the file the run is skipped. Only this script reads it. The 
 the board only as console input typed at the hidden prompt: never printed, logged, put on a
 command line or given to CI. The leak checks say only whether a piece of it was found. A
 `login refused` may mean the app password was revoked; the script reports it and doesn't retry.
+A command the board refuses up front for want of memory (`not enough free memory for a sync (146
+KB needed, 142 KB free)`, as under a big `tar x` with 3 SSH sessions) is neither a pass nor a fail:
+the script prints `REFUSED  mail sync: <reason>`, skips the steps that need it, runs the rest, and
+exits 3 when nothing failed (0 all passed, 1 a step failed, 2 it couldn't run) (#712).
 With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
 goes on from it.
 ## Glitch detector resets
@@ -795,8 +799,10 @@ fails here fails locally too. Its jobs, side by side:
   the PR check locally.
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
   combination and the cache check: the debug preset in its feature combinations, plus the
-  `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ)
-  and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
+  `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ),
+  the other release images as Release (`offline-release`, `pico2-release`, `headless-release`:
+  the features of the `offline`, `pico2` and `headless` presets at `-O2`, as the release workflow
+  builds them, #662) and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
   uploads its build logs.
 
@@ -824,8 +830,10 @@ docs/releasing.md has the whole process). It runs in four jobs:
    commit's 8 checks above must be green.
 2. **build:** `tools/release/build.sh` builds each supported preset (release, minsize, offline,
    pico2, headless) from scratch, unsigned, without ccache and without a warning. Every one is
-   an optimised build: Release, or MinSizeRel for minsize, though `just features` builds
-   offline, pico2 and headless with the debug preset's `-Og`. It also builds
+   an optimised build: Release, or MinSizeRel for minsize. `just features` (and CI's feature
+   shards) builds offline, pico2 and headless both ways, with the debug preset's `-Og` and as
+   Release (`*-release`, #662), so a warning only `-O2` shows fails the PR that causes it,
+   not the release. It also builds
    `release-dev`, the release preset signed with the public development key. Each image's
    `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the tag.
 3. **package:** `tools/release/package.sh` adds the man and time zone bundles,

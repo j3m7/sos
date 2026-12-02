@@ -31,9 +31,9 @@ if [[ $# -ne 3 && ! ($# -eq 5 && $4 == --describe) ]]; then
 fi
 preset=$1 tag=$2 out=$3 want=${5:-}
 
-# Every release image is optimised: Release (-O3), or MinSizeRel for minsize. offline, pico2
-# and headless inherit the debug preset's build type (`just features` builds them so); the -D
-# below, given with --preset, overrides it.
+# Every release image is optimised: Release (-O2, set in CMakeLists.txt), or MinSizeRel (-Os)
+# for minsize. offline, pico2 and headless inherit the debug preset's build type (`just
+# features` builds them so); the -D below, given with --preset, overrides it.
 build_type=Release
 case $preset in
     minsize)

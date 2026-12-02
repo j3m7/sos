@@ -154,6 +154,19 @@ its own working directory (`shell_t.cwd`).
   `path` itself when `self`), as the installs and `tls roots add` need on a card that lacks
   `/sys` or `/var`.
 
+## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on real FatFs)
+
+`tail <file>` reads only the file's last 4 KB (as much as `| tail` keeps), drops the part line at
+its front, and prints the last n lines; it's a job, sized by `shell_write_space()`. `tail -f`
+then polls every 500 ms (#715, docs/design/jobs.md §4.2). It never holds a `FIL` between polls:
+each poll `f_stat`s the file, and only if it grew opens, seeks, reads at most 4 KB and closes in
+the same step (more is read at the next step without waiting). The log writer opens its files
+with `FA_OPEN_APPEND` at every flush and FatFs's `FF_FS_LOCK` refuses that while any `FIL` has
+the file open (#493), so keeping it would stop card logging. Shrunk: `truncated`, from the
+start. Gone, or the card changed (`files_card_changed()`): ends. `FR_LOCKED` (a Lua script's
+held file, a writer mid-write): tried at the next poll. No files hold is taken: nothing stays
+open.
+
 ## `sums.c`: `sha1sum`, `sha256sum`, `sha512sum`
 
 [Design](../../docs/design/archives.md) §4. Its own command table (`sums_commands`, after

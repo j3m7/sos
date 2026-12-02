@@ -74,12 +74,35 @@ The three presets differ in how the compiler optimises (`build/`, `build-release
 |---|---|---|---|---|
 | `debug` (the default) | `-Og` | 1,168 KB | 260 to 285 ms | 284 ms |
 | `minsize` | `-Os` | 1,050 KB | 158 to 215 ms | 278 to 281 ms |
-| `release` | `-O3` | 1,386 KB | not run on a board | not run on a board |
+| `release` | `-O2` (`-O3` until v0.1.0-rc.1) | 1,386 KB at `-O3` | not run on a board | not run on a board |
 
 `minsize` is 118 KB smaller than `debug` and no slower on the handshakes measured; the SSH and
 SFTP hardware tests pass with it. One 2 MB SFTP download took longer (10.8 s against 8.6 s, a
 single reading over Wi-Fi each). Its main-loop stack peak was a little higher (3,720 against
 about 3,550 of 8,192 bytes). `debug` remains the default.
+
+### Release: `-O2` (since v0.1.0-rc.2)
+
+Release builds are `-O2` instead of CMake's default `-O3`, set in `CMakeLists.txt` for every
+Release build. The user chose it after this comparison on 2026-12-02: commit 3880b2fc, the
+release preset signed with the development key, on dev-1 over the console. Times are in
+seconds, two runs where there are two figures.
+
+| | `-O3` | `-O2` | `-Os` (MinSizeRel) |
+|---|---|---|---|
+| code (text) | 1,994,272 B | 1,711,208 B (−14 %) | 1,496,424 B (−25 %) |
+| reboot to the password prompt | 4.65 / 4.75 | 4.55 / 4.44 | 4.23 / 4.23 |
+| `sha256sum` of a 10.9 MB file on the card | 13.2 | 13.4 | 14.6 (+11 %) |
+| `fetch` of 10.9 MB to a pipe (29 ms away) | 23.5 / 23.0 | 23.8 / 22.5 | 23.6 / 24.4 |
+| `gunzip -c` of a 2.8 MB tar.gz to a pipe | 5.8 | 6.1 | 6.6 (+15 %) |
+| `tar x` of 362 files, 5.6 MB | 59.4 | 55.1 | 55.5 |
+| `rm -r` of those files | 12.2 | 11.5 | 11.5 |
+| Lua, a 3-million-step loop | 11.4 | 11.4 | 10.9 |
+
+What a user waits on (`fetch`, `tar x`, `rm -r`, the longest main-loop pass) is the network
+or the card, the same at every level. `-Os` costs 10-15 % where the processor is the limit (the
+card's software decryption, zlib); between `-O3` and `-O2` no difference over 5 % repeated. The
+archive is made by a seeded script, kept outside the repository with the measurements.
 
 ### Versions
 

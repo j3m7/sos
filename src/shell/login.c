@@ -305,6 +305,10 @@ void login_lock(shell_t *console) {
     ask(console);
 }
 
+bool shell_locked(const shell_t *sh) {
+    return locked && sh == console_sh;
+}
+
 void login_activity(void) {
     if (hooks)
         last_activity = hooks->now_ms();
@@ -323,7 +327,7 @@ static void auto_lock(shell_t *console, const char *why) {
     bool tried = holdable(console);
     shell_t *held = tried ? hooks->hold(console) : NULL;
     if (!held)
-        shell_end_because(console, "the console locked");  // it frees what it holds
+        shell_end_foreground_because(console, "the console locked");  // background jobs go on
     shell_discard_input(console);
     locked = true;
     asker = held ? held : console;

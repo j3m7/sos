@@ -261,8 +261,8 @@ NAME
     dmesg - the system log kept in memory
 
 SYNOPSIS
-    dmesg
-    dmesg -f <facility>
+    dmesg [-f <facility>]
+    dmesg -w [-f <facility>]
 
 DESCRIPTION
     Prints the last 4 KB of log messages, from any shell. With -f, only one
@@ -282,8 +282,16 @@ DESCRIPTION
     appear afterwards, and are in dmesg meanwhile. Only printable ASCII is
     logged: other bytes in quoted text become spaces or '?'.
 
+    -w follows the log: the last 10 messages (of the facility, with -f),
+    then each new one as it is logged, until Ctrl-C ('dmesg -w -f auth'
+    while someone logs in). If messages come faster than the terminal takes
+    them and the 4 KB fill up, it says '[dmesg: some messages were
+    overwritten before they were shown]' and goes on from the oldest kept.
+    For a log file on the card, 'tail -f /sys/log/<facility>.log' does the
+    same.
+
 SEE ALSO
-    log, logger, uptime
+    log, logger, uptime, tail
 @@ du
 NAME
     du - the size of directory trees on the card
@@ -570,6 +578,7 @@ NAME
     grep - only the lines of a command's output that hold a text
 
 SYNOPSIS
+    grep [-v] [-i] [-n] <text> <file>
     <command> | grep [-v] [-i] [-n] <text>
 
 DESCRIPTION
@@ -592,8 +601,11 @@ DESCRIPTION
     512 bytes, each one on its own (and shown as a line of its own); with -n
     the pieces share the line's number.
 
+    With a file, 'grep error <file>' is 'cat <file> | grep error', stages
+    after it as usual ('grep -i ssh /sys/log/auth.log | tail 5').
+
 NOTES
-    grep works only after a '|': typed on its own it says so. A text that
+    A text that
     holds a '|' or '>' is quoted too ('grep "a|b"'). Error messages of the
     command go through grep like its other output. More about pipes in
     'man more'.
@@ -744,9 +756,10 @@ SEE ALSO
     gunzip, zcat, mem
 @@ head
 NAME
-    head - the first lines of a command's output, then stop it
+    head - the first lines of a file or a command's output, then stop it
 
 SYNOPSIS
+    head [<n>] <file>
     <command> | head [<n>]
 
 DESCRIPTION
@@ -759,9 +772,12 @@ DESCRIPTION
     Stages after it still get their turn: 'dmesg | head 5 | wc' counts the
     five lines.
 
+    With a file, 'head 5 <file>' is 'cat <file> | head 5': the file is read
+    until the lines are there. A word of digits alone is the count, not a
+    file ('head 5' without a file says how to use it).
+
 NOTES
-    head works only after a '|': typed on its own it says so. More about
-    pipes in 'man more'.
+    More about pipes in 'man more'.
 
 SEE ALSO
     tail, grep, wc, more
@@ -1032,7 +1048,9 @@ DESCRIPTION
     passwords; Down past the newest gives back what you were typing). Ctrl-C
     discards the line, cancels a question (setup, wifi set, ...) or stops a
     running job (ls, cat, cp, a Lua script). Ctrl-D on an empty line logs out.
-    Commands typed while a job runs are kept and run after it.
+    Commands typed while a job runs are kept and run after it. A line
+    ending in '&' runs in the background instead, its output held until it
+    ends ('jobs', 'kill').
 
     Editing the line (as in bash), on the console and over SSH with a terminal:
       Left/Right, Ctrl-B/Ctrl-F      a character back or forward
@@ -1121,9 +1139,11 @@ DESCRIPTION
 
     Pipes: a command's output can go through grep, head, tail and wc on its
     way, each after a '|' ('dmesg | grep wifi', 'ls | tail 3', 'cat x | grep
-    error | more'). They work only after a '|'; 'man more' says how. A '>'
-    and a path at the end of a line write the command's output to that file
-    instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
+    error | more'). They take a file too ('grep error <file>', 'tail 3
+    <file>'), and 'tail -f <file>' and 'dmesg -w' follow a log as it grows.
+    'man more' says how pipes work. A '>' and a path at the end of a line
+    write the command's output to that file instead of the screen ('dmesg >
+    /d.txt'); '>>' appends to it.
 
     Some commands also read a pipe: after a '|' they take what the command
     before writes, bytes and all ('cat f.bin | sha256sum', 'fetch <url> - |
@@ -1165,6 +1185,82 @@ QUOTING
 
 SEE ALSO
     help, man, logout, passwd, setup, edit, more, grep
+@@ jobs
+NAME
+    jobs - commands running in the background, and their held output
+
+SYNOPSIS
+    <command line> &
+    jobs
+    jobs -o %<n>
+
+DESCRIPTION
+    A line ending in '&' runs in the background: the prompt comes back at
+    once and the line runs on by itself, while you type other commands.
+    It is numbered in this shell:
+
+        sos> fetch https://example.org/big.tgz /tmp/big.tgz &
+        [1] fetch https://example.org/big.tgz /tmp/big.tgz
+        sos>
+
+    The '&' is the last word of the line, on its own and unquoted ('echo
+    a&' prints "a&"). The whole line goes to the background, with its
+    pipes and its '>' file: 'dmesg | grep wifi > /w.txt &'.
+
+    What a background job prints is held, not shown: the screen stays
+    yours. When the job ends, its notice and everything it printed are
+    shown at the prompt, the next time nothing else is running there:
+
+        [1] done: fetch https://example.org/big.tgz /tmp/big.tgz
+        saved /tmp/big.tgz: 1887436 bytes in 41.2 s (44 KB/s)
+
+    "failed" instead of "done" when the command failed, "killed" after
+    'kill'. Output written to a file ('> path', tee) isn't held: it goes to
+    the file as it would in the foreground.
+
+    'jobs' lists this shell's background jobs, with how long they have run
+    and how much output each holds:
+
+        [1] running    41 s  fetch https://example.org/big.tgz /tmp/big.tgz
+        [2] running     3 s  dmesg | grep wifi
+              812 bytes of output held
+
+    'jobs -o %<n>' shows a running job's held output now, without waiting
+    for its end, and empties it (the job goes on). For a finished job it
+    shows its notice.
+
+LIMITS
+    A shell runs at most 3 background jobs (4 jobs with the one in the
+    foreground), and the board 6 in all shells. A job that has finished
+    still counts until its notice has been shown.
+
+    Each job holds at most 4 KB of output, and all jobs together 16 KB. A
+    job that has filled its share pauses, as it would on a slow terminal,
+    until its output is shown ('jobs -o'): nothing is lost. A command that
+    prints without waiting for room keeps only its newest output, and the
+    notice says how much was not shown ("[... 120 bytes not shown ...]").
+
+    Not in the background: full-screen programs (edit, more, man, and a
+    line ending in '| more'), logout and exit, attach. 'man install' is
+    refused with '&' too, as all of 'man' is. A background job has
+    no terminal: no progress lines, as with 'ssh -T'. A command that asks a
+    question in the background (a confirmation, a password) ends as failed
+    with "asks a question"; run it in the foreground. Lua scripts have
+    their own way to run in the background: 'lua -b'.
+
+    'logout' (or exit, or Ctrl-D) with background jobs says how many and
+    doesn't end the session; a second logout in a row ends them and the
+    session. When the input of 'ssh -T' ends (a script piped in), they end
+    with the session, so a script never waits for them. A dropped
+    connection detaches instead (see 'attach'): the jobs go on, and their
+    notices wait for 'attach'. A detached shell whose only jobs are paused
+    at their output limit counts as idle: after 30 minutes it is ended,
+    jobs and all. On the console, logout locks it, and its background jobs
+    go on behind the lock, as when it locks itself; their notices are
+    shown after the next login.
+
+SEE ALSO
+    kill, intro, attach, lua
 @@ key
 NAME
     key - the SSH public keys the board trusts
@@ -1194,6 +1290,30 @@ DESCRIPTION
 
 SEE ALSO
     ssh, setup, who, config
+@@ kill
+NAME
+    kill - stop a background job
+
+SYNOPSIS
+    kill %<n>
+
+DESCRIPTION
+    Stops background job <n> of this shell ('jobs' lists them), as Ctrl-C
+    stops a command in the foreground: it is told it was killed, cleans up
+    and ends. Then its notice and the output it held are shown:
+
+        sos> kill %2
+        [2] killed: fetch https://example.org/big.tgz /tmp/big.tgz
+        fetch: stopped after 734003 bytes; nothing saved
+
+    The '%' is optional. Only this shell's jobs: a job started in another
+    session is that session's to stop. A job that has finished already
+    isn't killed; its notice is shown at the prompt as usual.
+
+    For a Lua script started with 'lua -b', use 'lua stop'.
+
+SEE ALSO
+    jobs, lua
 @@ led
 NAME
     led - what the board's LED patterns mean
@@ -1482,8 +1602,10 @@ DESCRIPTION
     sos.hashfile (a file's digest, read on core 0, any size), sos.base64 and
     sos.json; and sos.reboot([why]), refused until the board has been up 10
     minutes. There is no io, os or debug. Failures return nil and a message.
-    Each script may allocate up to 128 KB. Full details: docs/lua.md in the
-    repository.
+    Each script may allocate up to 128 KB, and never the heap's last 64 KB,
+    which SSH and TLS need: beyond either it gets "not enough memory". A
+    script starts only with room for its stack and state above those 64 KB.
+    Full details: docs/lua.md in the repository.
 
 SEE ALSO
     dmesg, logger, http, mem, health
@@ -2288,7 +2410,9 @@ SYNOPSIS
 
 DESCRIPTION
     'sd' (or 'sd info') shows the card and volume information, the SPI clock,
-    and whether the card is encrypted, with its card id, then the bus's errors
+    the card's own identity (product name, maker, serial number and date
+    made, from its CID register), whether the card is encrypted, with its
+    card id, then the bus's errors
     since the card was last started and since boot: reads and writes that
     failed after the driver's retries, errors it retried, and timeouts (what
     the sd-bus health check judges; see 'health'). 'sd speed' shows the SPI
@@ -2401,7 +2525,11 @@ DESCRIPTION
     so the card unlocks at boot with nobody logged in and survives
     reflashing. Erasing the configuration ('config reset', provisioning,
     erasing over USB) locks the board's cards: that is deliberate. A card made
-    by another board is refused; 'sd format' erases it for use here.
+    by another board is refused; 'sd format' erases it for use here. A card
+    that can't be opened (another board's, a locked or damaged one) is still
+    named: 'sd info', and the questions of 'sd format' and 'sd check fix',
+    show its identity and its size as the card reports them (31.9 GB for a
+    "32 GB" card), so you can tell which card is about to be erased.
     Encryption is software AES: about 1.1 MB/s write and 1.0 MB/s read,
     against 2.0 / 1.7 MB/s unencrypted.
 
@@ -2647,27 +2775,44 @@ SEE ALSO
     attach, key, who, config, net
 @@ tail
 NAME
-    tail - the last lines of a command's output
+    tail - the last lines of a file or a command's output; follow a file
 
 SYNOPSIS
+    tail [<n>] <file>
+    tail -f [<n>] <file>
     <command> | tail [<n>]
 
 DESCRIPTION
-    Shows the last n lines of the command's output (10 without a number; 1 to
-    999999) once the command has finished ('ls | tail 3', 'dmesg | tail').
-    It keeps at most 4 KB: when the lines asked for are longer than that, it
-    shows the last whole lines that fit, and says nothing about it. A single
-    line longer than 4 KB shows its end. A last line without a newline is
-    counted as a line, as it came.
+    Shows the last n lines (10 without a number; 1 to 999999): of the file,
+    or of the command's output once it has finished ('ls | tail 3', 'dmesg
+    | tail'). It keeps at most 4 KB: when the lines asked for are longer
+    than that, it shows the last whole lines that fit, and says nothing
+    about it. A single line longer than 4 KB shows its end. A last line
+    without a newline is counted as a line, as it came. A file is read from
+    its last 4 KB only, so 'tail /sys/log/daemon.log' is quick whatever the
+    file's size.
 
-    Ctrl-C while the command runs drops what tail holds: nothing is shown.
+    -f follows the file: after the last lines it looks at the file every
+    half second and prints what was added, until Ctrl-C ('tail -f
+    /sys/log/daemon.log'). It never keeps the file open between looks, so
+    the log files go on being written, and the file can be renamed or
+    deleted meanwhile. A file that got shorter was truncated or rotated:
+    'tail: <file>: truncated', and it goes on from the file's beginning. A
+    file that is gone, or a card that was pulled, ends it ('tail: <file>:
+    gone'). While another program holds the file open to write it (a Lua
+    script's file for 2 s after its last write), the new lines wait for the
+    next look.
+
+    Ctrl-C while a command runs drops what tail holds: nothing is shown.
+    Stages after it take tail's lines: 'tail -f /sys/log/auth.log | grep
+    ssh'.
 
 NOTES
-    tail works only after a '|': typed on its own it says so. More about
-    pipes in 'man more'.
+    For the log kept in memory, 'dmesg -w' follows it the same way. More
+    about pipes in 'man more'.
 
 SEE ALSO
-    head, grep, wc, more
+    head, grep, wc, more, dmesg, log
 @@ tar
 NAME
     tar - list, extract and make tar archives on the card
@@ -3349,6 +3494,7 @@ NAME
     wc - count the lines, words and bytes of a command's output
 
 SYNOPSIS
+    wc <file>
     <command> | wc
 
 DESCRIPTION
@@ -3359,8 +3505,7 @@ DESCRIPTION
     runs drops the count.
 
 NOTES
-    wc works only after a '|': typed on its own it says so. More about pipes
-    in 'man more'.
+    'wc <file>' is 'cat <file> | wc'. More about pipes in 'man more'.
 
 SEE ALSO
     grep, head, tail, more

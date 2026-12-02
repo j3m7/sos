@@ -43,6 +43,18 @@ include(pico_sdk_import.cmake)
 
 include(cmake/ccache.cmake)           # before project(): every target compiles through ccache
 project(sos C CXX ASM)
+# Release builds are -O2, not CMake's default -O3. On dev-1 -O2 measured 14 % smaller with
+# nothing a user waits on any slower (fetch, tar x, rm -r, the longest pass; gunzip at most
+# ~5 %). The user chose it for v0.1.0-rc.2. Set here, after project() has filled in the
+# defaults, so every Release build gets it: the release preset, features.sh's *-release
+# combinations and tools/release/build.sh's offline, pico2 and headless images, which come
+# from presets of their own. FORCE also replaces a stale -O3 in an existing build directory,
+# and overrides a -DCMAKE_C_FLAGS_RELEASE given on the command line (edit here to change it).
+# MinSizeRel stays -Os.
+foreach(lang C CXX)
+    set(CMAKE_${lang}_FLAGS_RELEASE "-g -O2 -DNDEBUG" CACHE STRING
+        "Release flags: -O2 (CMakeLists.txt says why)" FORCE)
+endforeach()
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -354,6 +366,7 @@ set(SOS_SOURCES
     src/shell/keys.c
     src/shell/lineedit.c
     src/shell/shell_core.c
+    src/shell/fileform.c
     src/shell/pipe.c
     src/shell/words.c
     src/shell/cmdcheck.c
@@ -374,6 +387,7 @@ set(SOS_SOURCES
     src/files/files.c
     src/files/rm.c
     src/files/du.c
+    src/files/tail.c
     src/files/walk.c
     src/files/stage.c
     src/files/path.c
@@ -383,6 +397,7 @@ set(SOS_SOURCES
     src/files/sums_parse.c
     src/files/sdcrypt.c
     src/files/cardkey.c
+    src/files/cardid.c
     src/time/rtc.c
     src/time/timeconv.c
     src/time/timetrust.c
@@ -455,6 +470,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_stdin.c
     src/lua/lua_headers.c
     src/lua/lua_held.c
+    src/lua/lua_mem.c
 )
 set(SOS_SOURCES_CHAT
     src/chat/chat.c

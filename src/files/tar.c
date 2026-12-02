@@ -590,7 +590,7 @@ static bool job_end(shell_t *sh, tarjob_t *j) {
         gz_end(&j->gzs);
     if (!j->from_pipe)
         f_close(&j->in);
-    bigjob_end(sh);
+    bigjob_end(shell_job_owner(sh));
     files_release(j->hold);
     for (size_t b = 0; b < SEEN_BLOCKS; b++)
         heap_release(HEAP_FILES, j->seen[b]);
@@ -616,8 +616,9 @@ static void summary(shell_t *sh, tarjob_t *j, const char *why) {
                       size, from, took, rate);
         return;
     }
-    unsigned per_s = us ? (unsigned)((uint64_t)j->files * 1000000 / us) : 0;
-    shell_eprintf(sh, "%u files, %u directories, %u skipped: %s%s in %s (%u KB/s, %u files/s)\n",
+    char per_s[PROGLINE_FMT];
+    progline_per_s(per_s, j->files, us);
+    shell_eprintf(sh, "%u files, %u directories, %u skipped: %s%s in %s (%u KB/s, %s files/s)\n",
                   j->files, j->dirs, j->skipped, size, from, took, rate, per_s);
     // The counts first: LOG_LINE_MAX cuts the paths, which come last, not them.
     log_msg(SOS_LOG_USER | SOS_LOG_INFO, "tar: %u files, %u directories, %u skipped, %s in %s%s%s: "
@@ -940,7 +941,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    const char *other = bigjob_try_begin("tar", sh);
+    const char *other = bigjob_try_begin("tar", shell_job_owner(sh));
     if (other) {
         shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
         shell_job_failed(sh);
@@ -948,7 +949,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     }
     tarjob_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        bigjob_end(sh);
+        bigjob_end(shell_job_owner(sh));
         shell_eprintf(sh, "tar: out of memory\n");
         shell_job_failed(sh);
         return;
@@ -973,7 +974,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         shell_eprintf(sh, "tar: %s: %s\n", argv[2], files_error((int)fr));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
-        bigjob_end(sh);
+        bigjob_end(shell_job_owner(sh));
         return;
     }
     j->gz = br >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
@@ -986,7 +987,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         gz_end(&j->gzs);
         f_close(&j->in);
         heap_release(HEAP_FILES, j);
-        bigjob_end(sh);
+        bigjob_end(shell_job_owner(sh));
         return;
     }
     if (j->gz) {

@@ -2,8 +2,8 @@ NAME
     dmesg - the system log kept in memory
 
 SYNOPSIS
-    dmesg
-    dmesg -f <facility>
+    dmesg [-f <facility>]
+    dmesg -w [-f <facility>]
 
 DESCRIPTION
     Prints the last 4 KB of log messages, from any shell. With -f, only one
@@ -23,5 +23,13 @@ DESCRIPTION
     appear afterwards, and are in dmesg meanwhile. Only printable ASCII is
     logged: other bytes in quoted text become spaces or '?'.
 
+    -w follows the log: the last 10 messages (of the facility, with -f),
+    then each new one as it is logged, until Ctrl-C ('dmesg -w -f auth'
+    while someone logs in). If messages come faster than the terminal takes
+    them and the 4 KB fill up, it says '[dmesg: some messages were
+    overwritten before they were shown]' and goes on from the oldest kept.
+    For a log file on the card, 'tail -f /sys/log/<facility>.log' does the
+    same.
+
 SEE ALSO
-    log, logger, uptime
+    log, logger, uptime, tail

@@ -139,6 +139,10 @@ translation (`crlf`), and `admin` (true for the console only).
   the capture) and keeps a command that became a job in `pipe.prod`, stepped by the feed; the
   full-screen job's own `job`/`key` are put back around the command's start. Not in `piped()`
   (`to_pipe()` checks the sink), so `line_started()` never releases it.
+- **File forms** (`fileform.c`, pure C, host tested, #715): `head [<n>] <file>`, `grep ... <text>
+  <file>` and `wc <file>` are rewritten on the line's words, right after `words_split()`, into
+  `cat <file> | <filter>` with any later stages kept, so they run as any pipeline. `tail <file>`
+  and `tail -f` are a command of their own (`files/tail.c`: it reads only the file's end).
 - **Pipes:** `<command> | grep x | head 5 | more` and `<command> > file` (`pipe.c`, pure C, host
   tested; design in `docs/design/shell-pipes.md`). `|` is always a pipe and the word after it
   must be a stage name or a command flagged `SHELL_STDIN` (below); `> file` / `>> file` at the

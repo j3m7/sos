@@ -432,7 +432,7 @@ static bool job_end(shell_t *sh, tarc_t *j) {
         f_close(&j->in);
     if (j->gz)
         gzw_end(&j->gzw);
-    bigjob_end(sh);
+    bigjob_end(shell_job_owner(sh));
     files_release(j->hold);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
@@ -447,15 +447,16 @@ static void summary(shell_t *sh, tarc_t *j, uint64_t made, const char *why) {
     char size[PROGLINE_FMT], took[PROGLINE_FMT];
     progline_size(size, j->read);
     progline_time(took, us);
-    unsigned per_s = us ? (unsigned)((uint64_t)j->files * 1000000 / us) : 0;
+    char per_s[PROGLINE_FMT];
+    progline_per_s(per_s, j->files, us);
     const char *arc = j->to_out ? "-" : j->arg;
     if (made)
         shell_eprintf(sh, "%s: %u files, %u directories, %u skipped: %s read in %s (%u KB/s, "
-                      "%u files/s), %llu bytes made\n", arc, j->files, j->dirs, j->skipped, size,
+                      "%s files/s), %llu bytes made\n", arc, j->files, j->dirs, j->skipped, size,
                       took, progline_rate_kbs(j->read, us), per_s, (unsigned long long)made);
     else
         shell_eprintf(sh, "%s: %u files, %u directories, %u skipped: %s read in %s (%u KB/s, "
-                      "%u files/s)\n", arc, j->files, j->dirs, j->skipped, size, took,
+                      "%s files/s)\n", arc, j->files, j->dirs, j->skipped, size, took,
                       progline_rate_kbs(j->read, us), per_s);
     // The counts first: LOG_LINE_MAX cuts the paths, which come last, not them.
     log_msg(SOS_LOG_USER | SOS_LOG_INFO, "tar: %u files, %u directories, %u skipped, %s in %s%s%s: "
@@ -672,7 +673,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         shell_job_failed(sh);
         return;
     }
-    const char *other = bigjob_try_begin("tar", sh);
+    const char *other = bigjob_try_begin("tar", shell_job_owner(sh));
     if (other) {
         shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
         shell_job_failed(sh);
@@ -685,7 +686,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
             gzw_end(&j->gzw);
         heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
-        bigjob_end(sh);
+        bigjob_end(shell_job_owner(sh));
         shell_eprintf(sh, "tar: out of memory\n");
         shell_job_failed(sh);
         return;
@@ -705,7 +706,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         heap_release(HEAP_FILES, j->q);
         heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
-        bigjob_end(sh);
+        bigjob_end(shell_job_owner(sh));
         return;
     }
     j->to_out = to_out;

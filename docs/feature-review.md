@@ -118,6 +118,29 @@ want to see it).
 16. **[host]** `printf 'clear\nversion\n' | ssh -T $B | od -c | grep -c 033`
    You should see: `0`: without a terminal `clear` sends nothing, so no escape byte comes back.
 
+Background jobs (#716, docs/design/jobs.md; `tools/board/smoke.py --only jobs` runs 17-19 and
+21's refusals over SSH):
+
+17. **[ssh]** `echo hi &`
+   You should see: `[1] echo hi`, the prompt, and at once `[1] done: echo hi` and `hi`.
+18. **[ssh]** `lua -e 'for i = 1, 300 do print("tick " .. i) sos.sleep(100) end' &`, then
+   `version`, then `jobs`.
+   You should see: the prompt back at once; no `tick` line on the screen while you type;
+   `jobs` lists `[1] running  <n> s  lua -e ...` and how many bytes of output it holds.
+19. **[ssh]** `jobs -o %1`, then `kill %1`.
+   You should see: the ticks so far; then `[1] killed: lua -e ...` and the ticks printed since.
+   `jobs` says `no background jobs`.
+20. **[ssh]** `lua -e 'for i = 1, 2000 do print(string.rep("x", 60)) end' &`, wait 5 s, then
+   `jobs`.
+   You should see: `(paused: 'jobs -o' shows its output)` with `4096 bytes of output held`: a
+   job that fills its 4 KB waits instead of losing output. `jobs -o %1` until it ends shows
+   all 2000 lines, without a `not shown` note.
+21. **[ssh]** `more /x &`, `edit /x &`, `kill %3`; then `ping <router> 60 &` four times (the
+   router's address is in `net`), and `kill` the three that started.
+   You should see: `&: more runs only in the foreground`, the same for edit,
+   `kill: no job %3 in this shell ('jobs')`, and the fourth ping refused:
+   `&: this shell has 3 background jobs already`.
+
 ## 3. System information
 
 All in **[console]**; each also works over SSH, except `pin` (rows 11-14: console only).
@@ -158,11 +181,20 @@ Write down any WARN or FAIL with its reason.
 5. `ls /sys/log`
    You should see: `kern.log`, `auth.log`, `daemon.log`, `user.log` (and maybe `syslog`,
    `.1` files from an earlier rotation).
-6. `tail` works only after a pipe, so: `cat /sys/log/user.log | tail 3`
-   You should see: your `logger` line among the last three, with a UTC timestamp.
+6. `tail 3 /sys/log/user.log`
+   You should see: your `logger` line among the last three, with a UTC timestamp. `cat
+   /sys/log/user.log | tail 3` shows the same; `grep review /sys/log/user.log` and `wc
+   /sys/log/user.log` take the file too (#715).
 7. **[ssh]** `rm /sys/log/user.log`
    You should see: `rm: /sys/log/user.log: not allowed to change this path` (only the console
    changes `/sys`).
+8. **[console]** `dmesg -w -f user`; then, **[ssh]**, `logger review step 4.8`
+   You should see: on the console, the last user messages, then the new `logger` line appears
+   on its own within a second (#715). Ctrl-C on the console ends it and the prompt comes back.
+9. **[console]** `tail -f /sys/log/user.log`; then, **[ssh]**, `logger review step 4.9` (the
+   line reaches the file at the next log flush, within a few seconds)
+   You should see: the new line on the console. `dmesg` shows no `FR_LOCKED` or "log file"
+   warning: tail -f doesn't keep the file open. Ctrl-C ends it.
 
 ## 5. SSH
 
@@ -422,8 +454,10 @@ Keep one SSH session open beside the console.
    (`scp -O`, the old protocol, fails with `exec request failed on channel 0`: SOS refuses exec
    requests.)
 7. **[host]** `touch -d '2020-02-03 04:05:06 UTC' r.bin && scp -p r.bin $B:/review/r.bin`, then
-   **[console]** `ls -l /review/r.bin`
-   You should see: `2020-02-03 04:05 UTC`: `scp -p` kept the file's time (#676).
+   **[console]** `ls /review`
+   You should see: `r.bin` dated `2020-02-03 04:05 UTC`, or the same moment in the board's zone
+   if one is set (`time zone`; `2020-02-02 20:05 PST` in Los Angeles): `scp -p` kept the file's
+   time (#676).
 
 ## 12. Checksums, gzip and tar
 
@@ -588,7 +622,7 @@ Keep one SSH session open beside the console.
    You should see: every time in Madrid time and naming its zone (`14:03 CET`, or `CEST` in
    summer), in columns that line up; `time` still has its UTC line with `local:` under it, and
    its `rtc:` line and `log`'s rotation line still say `UTC`; the log files' lines still start
-   with a UTC time ending in `Z` (`tail 2 /sys/log/syslog`). Over SFTP from a computer (`ls -l` in `sftp`) file
+   with a UTC time ending in `Z` (`cat /sys/log/daemon.log | tail 2`). Over SFTP from a computer (`ls -l` in `sftp`) file
    times are unchanged. Then `time zone utc` (or the old zone back): the same commands at once
    say `UTC`.
 13. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
