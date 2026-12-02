@@ -50,7 +50,8 @@ DESCRIPTION
 
     Ctrl-L on the console also asks the terminal its width again, so after
     resizing the window long lines are drawn right. At a password prompt it
-    draws only the prompt.
+    draws only the prompt. The 'clear' command clears the screen and the
+    terminal's scrollback too.
 
     Tab completes the command name and the subcommand words after it ('time s'
     Tab Tab lists 'sync server'; 'wifi st' Tab gives 'wifi stats '). When the
