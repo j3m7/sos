@@ -766,7 +766,12 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	tcp_nagle_disable(pcb);
 	/* The session's window (PICO_SSHD_TCP_WND): nothing has been received yet (lwIP calls
 	   accept before it takes any data the handshake's last ACK carries), so rb_tcp_in, which
-	   is that size, holds whatever the window lets in. */
+	   is that size, holds whatever the window lets in. The SYN-ACK already went out offering
+	   TCP_WND, and the edge only comes down with our next segment, so a client may send more
+	   than this before then. That is harmless: an SSH client's first flight (banner, KEXINIT)
+	   is ~2 KB and then waits for ours. Once rb_tcp_in exists, data that doesn't fit gets
+	   ERR_MEM and lwIP redelivers it; before that, held input larger than rb_tcp_in fails
+	   ssh_session_setup() and only that session is closed. */
 #if PICO_SSHD_TCP_WND < TCP_WND
 	pcb->rcv_wnd = pcb->rcv_ann_wnd = PICO_SSHD_TCP_WND;
 #endif
@@ -1332,7 +1337,8 @@ static bool ssh_session_setup(ssh_session_t *ss)
 			ss->rx_held = NULL;
 		}
 		cyw43_arch_lwip_end();
-		if (!fits) {	/* can't happen while the window is bounded by PICO_SSHD_TCP_WND */
+		if (!fits) {	/* only a client that sends more than PICO_SSHD_TCP_WND before our
+				   first segment after the SYN-ACK (see ssh_server_accept) */
 			LOG_MSG(LOG_ERR, "ssh_session_setup: early input larger than the input buffer");
 			return false;
 		}
