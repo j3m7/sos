@@ -10,7 +10,6 @@
 enum { ST_IDLE, ST_START, ST_WALK, ST_DONE };
 
 bool walk_start(walk_t *w, const char *path) {
-    walk_stop(w);
     memset(w, 0, sizeof(*w));
     size_t len = strlen(path);
     if (len >= WALK_PATH_LEN)

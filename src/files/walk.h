@@ -18,11 +18,19 @@
 // Changing the tree while walking it: the caller may delete the entry it was just given (a file
 // at WALK_FILE, a directory at its WALK_LEAVE) and must then call walk_removed(), so that a level
 // opened again doesn't read past an entry that is gone. FatFs marks a deleted entry's slots free
-// in place, so the open DIR's position stays valid (tests/test_walk_fatfs.c checks it, FAT32 and
+// in place, so the open DIR's position stays valid (tests/test_rm_fatfs.c checks it, FAT32 and
 // exFAT). Anything else that changes a directory during the walk (another shell, SFTP) may make a
 // reopened level miss or repeat an entry, as with `tar c`.
 //
-//     walk_t *w = &job->walk;          // in the job's allocation
+// FatFs doesn't lock an open directory against removal: FF_FS_LOCK registers a DIR under its own
+// first cluster, and f_unlink() checks the entry's place in its parent, so they never match. A
+// walk that deletes can free a directory another reader has open (ls, `tar c`, an SFTP listing,
+// another walk); that reader then gets FR_INT_ERR or reads freed clusters, until it closes it.
+// Nothing outside the tree being deleted is touched. `rm -r` refuses to start on a tree that
+// overlaps another `rm -r`'s, and on one holding a shell's working directory; other readers
+// aren't tracked.
+//
+//     walk_t *w = &job->walk;          // in the job's allocation, zeroed (heap_zalloc)
 //     walk_start(w, "/review");
 //     for (;;) {                       // a few per pass
 //         FILINFO fi;
@@ -77,10 +85,10 @@ typedef struct {
     walk_level_t level[WALK_LEVELS];
     int depth;              // levels being walked
     uint8_t state;          // (walk.c)
-    uint16_t name_len;      // the last entry given: where its name starts and ends in `path`
 } walk_t;
 
-// Start at `path` (absolute, normalized: path_resolve()). False if it doesn't fit.
+// Start at `path` (absolute, normalized: path_resolve()). False if it doesn't fit. `w` is zeroed
+// or stopped (walk_stop()): starting again over a walk with directories open would leak them.
 bool walk_start(walk_t *w, const char *path);
 
 // The next event (see above). `fi` gets the entry's FILINFO where the event has one, `err` the
