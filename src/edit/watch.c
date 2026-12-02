@@ -238,6 +238,8 @@ static const char *check_line(shell_t *sh, const char *line) {
         return "nothing to run";
     if (!strcmp(w.v[0], "watch"))
         return "watch can't watch itself";
+    if (w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))
+        return "a line ending in '&' can't be watched: it runs in the foreground";
     if (argc == w.n)
         return NULL;
     pipeline_t p = {0};
@@ -262,7 +264,8 @@ void watch_command(shell_t *sh, int argc, char **argv) {
         i += 2;
     }
     if (i >= argc) {
-        shell_eprintf(sh, "usage: watch [-n <seconds>] <command line>  (quote a line with | or >)\n");
+        shell_eprintf(sh, "usage: watch [-n <seconds>] <command line>  "
+                          "(quote a line with | or >)\n");
         shell_job_failed(sh);
         return;
     }

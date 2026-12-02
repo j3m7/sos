@@ -814,6 +814,8 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         argc++;
     if (!argc)
         return "nothing to run";
+    if (w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))  // run_line() isn't asked: no background
+        return "a line ending in '&' can't be watched: it runs in the foreground";
     if (argc < w.n) {                       // its stages; a message goes to the terminal
         if (!pipe_open(sh, p, &w, argc))
             return "its stages don't parse";

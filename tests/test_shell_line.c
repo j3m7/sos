@@ -2456,6 +2456,10 @@ TEST(capture_refuses_what_cant_be_watched) {
     int before = n_executed;
     CHECK_EQ(capture("cmd | more", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(why && strstr(why, "more") && n_executed == before);
+    // A trailing `&`: refused before anything runs (no background under watch).
+    before = n_executed;
+    CHECK_EQ(capture("job &", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "'&'") && n_executed == before);
     // Cancelled mid-run (q in watch): the job ended silently, nothing kept.
     job_steps = 100;
     char line[] = "job";

@@ -3322,6 +3322,8 @@ DESCRIPTION
     '(slow: 3.4 s)' while a run takes longer than the interval: the next
     one starts when it ends. Output past a screen's worth (16 KB at most)
     is not kept, and a command still running then is stopped, as head does.
+    While a run fills its screen's worth, the last one stays on screen: watch
+    holds up to twice that (32 KB at most), and about 9 KB besides.
 
 KEYS
     q, Ctrl-C   leave
@@ -3335,7 +3337,8 @@ NOTES
     Some lines can't be watched, and watch says why: a full-screen program
     (edit, more <file>, another watch), a command that asks a question, a
     line ending in '| more', or a line of several commands joined by '|'
-    (gunzip, tar). The output of watch itself can't be piped.
+    (gunzip, tar), a line ending in '&'. The output of watch itself can't be
+    piped.
 
 SEE ALSO
     more, mem, net, dmesg

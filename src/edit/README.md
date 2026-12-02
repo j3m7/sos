@@ -119,5 +119,5 @@ starts a full-screen program or asks a question is ended at once and watch leave
 throwaway `pipe_open()`). A run still going at the interval is left to finish (`slow` in the
 header). The frame (`watch_frame.c`, pure, host tested) is the header row, then the output's
 lines, cut at the edge, laid out by screen.c. Memory: the job's state (about 9 KB: the screen's
-row scratch and the terminal buffer) plus the frame shown and the run under way, two captures at
-most.
+row scratch and the terminal buffer) plus the frame shown and the run under way: two captures,
+so up to 2 × rows × (cols + 1), 32 KB at most.

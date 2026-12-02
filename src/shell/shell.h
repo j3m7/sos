@@ -281,7 +281,8 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 // own output and messages all going to the capture; nothing reaches the terminal. If the command
 // becomes a job it is kept aside and stepped by shell_capture_feed(). Refused, with nothing left
 // running: a full-screen program (it is ended at once), a command that asks a question, a stage
-// that doesn't parse, no memory for the capture. NULL when it runs, else why not. `line` is
+// that doesn't parse, a line ending in a word `&` (no background here), no memory for the
+// capture. NULL when it runs, else why not. `line` is
 // split in place.
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
 
