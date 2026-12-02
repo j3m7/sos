@@ -432,6 +432,15 @@ static vol_t copy_base(void) {
 // --- running the checker --------------------------------------------------------------------
 
 #define NO_FAIL UINT64_MAX
+#define CHECK_STR(actual, expected) do {                                                    \
+        const char *a_ = (actual), *e_ = (expected);                                        \
+        test_checks++;                                                                      \
+        if (strcmp(a_, e_)) {                                                               \
+            test_failures++;                                                                \
+            fprintf(stderr, "%s:%d: %s: %s == \"%s\", expected \"%s\"\n", __FILE__,       \
+                    __LINE__, test_current, #actual, a_, e_);                               \
+        }                                                                                   \
+    } while (0)
 #define LINES   64
 
 typedef struct {
@@ -442,6 +451,7 @@ typedef struct {
     fsck_result_t res;
     unsigned n;
     char lines[LINES][FSCK_LINE_MAX];
+    char frag_line[FSCK_LINE_MAX + 64];     // fsck_fragments_line() once done (#694)
 } run_t;
 
 static uint8_t mem[65536];
@@ -499,6 +509,8 @@ static void run_check(run_t *r, disk_t *d, uint64_t sectors, size_t window, uint
         }
     }
     r->res = *fsck_result(f);
+    if (r->status == FSCK_DONE)
+        fsck_fragments_line(f, r->frag_line, sizeof(r->frag_line));
     CHECK_EQ(fsck_step(f, 1), r->status);       // finished stays finished
     qsort(r->lines, r->n, sizeof(r->lines[0]), cmp_line);
 }
@@ -567,6 +579,10 @@ static void expect_full(disk_t *d, uint64_t sectors, size_t tiny_window, uint64_
     CHECK_EQ(tiny.res.bad_clusters, big.res.bad_clusters);
     CHECK_EQ(tiny.res.files, big.res.files);
     CHECK_EQ(tiny.res.dirs, big.res.dirs);
+    CHECK_EQ(tiny.res.fragmented, big.res.fragmented);   // the same whatever the window
+    CHECK_EQ(tiny.res.max_fragments, big.res.max_fragments);
+    CHECK_EQ(tiny.res.fat_chained, big.res.fat_chained);
+    CHECK_STR(tiny.frag_line, big.frag_line);
     if (status == FSCK_DONE)
         CHECK(tiny.res.passes > big.res.passes);
 }
@@ -596,8 +612,43 @@ TEST(clean_mbr) {
     CHECK_EQ(big.res.long_chains, 0);
     CHECK_EQ(big.res.files, 159);                 // 9 + 150 in /many
     CHECK_EQ(big.res.dirs, 7);                    // the root, dir, sub, emptydir, var, log, many
+    CHECK_EQ(big.res.fragmented, 0);              // written one after another: one piece each
+    CHECK_EQ(big.res.max_fragments, 1);
+    CHECK_EQ(big.res.fat_chained, 0);
+    CHECK_STR(big.frag_line, "fragments: none");
     CHECK_EQ(big.res.passes, (base.count - 1) / (16384 * 8) + 1);
     CHECK_EQ(tiny.res.passes, (base.count - 1) / (64 * 8) + 1);
+    disk_free(v.d);
+}
+
+// Fragments (#694): /var/log/messages's 18 clusters chained 0, 2, 1, 3..17 are four runs, with
+// no problem (the same clusters); /notes.txt's two swapped are two. The most is named.
+TEST(fragments_counted) {
+    vol_t v = copy_base();
+    uint32_t m[18], n[2];
+    CHECK_EQ(chain_of(&v, at.messages.clust, m, 18), 18);
+    CHECK_EQ(chain_of(&v, at.notes.clust, n, 2), 2);
+    CHECK(m[1] == m[0] + 1 && m[2] == m[1] + 1 && n[1] == n[0] + 1);
+    fat_wr(&v, m[0], m[2]);
+    fat_wr(&v, m[2], m[1]);
+    fat_wr(&v, m[1], m[3]);
+    uint8_t s[512];                             // notes.txt: start at its second cluster
+    uint64_t lba;
+    uint32_t byte;
+    dir_pos(&v, at.notes.dir, at.notes.index, &lba, &byte);
+    disk_get(v.d, lba, s);
+    s[byte + 26] = (uint8_t)n[1];
+    s[byte + 27] = (uint8_t)(n[1] >> 8);
+    s[byte + 20] = (uint8_t)(n[1] >> 16);
+    s[byte + 21] = (uint8_t)(n[1] >> 24);
+    disk_put(v.d, lba, s);
+    fat_wr(&v, n[1], n[0]);
+    fat_wr(&v, n[0], 0x0FFFFFFF);
+    EXPECT(v.d, "no problems", NULL);
+    CHECK_EQ(big.res.fragmented, 2);
+    CHECK_EQ(big.res.max_fragments, 4);
+    CHECK_STR(big.frag_line,
+              "fragments: 2 files in more than one piece; the most pieces, 4: /var/log/messages");
     disk_free(v.d);
 }
 
@@ -1315,6 +1366,34 @@ static const char *x_run(const char *what, uint32_t first, uint32_t n, uint32_t 
     return fmt("%s: clusters %u-%u (%s)", what, first, first + n - 1, size);
 }
 
+// A path of about 240 characters comes whole at the end of the fragments line (#694).
+TEST(fragments_line_keeps_a_long_path) {
+    vol_t v = make_volume(1u << 20, FM_FAT32, 1, 4096);
+    char p[300] = "";
+    for (int i = 0; i < 3; i++) {
+        size_t len = strlen(p);
+        snprintf(p + len, sizeof(p) - len, "/%c", 'a' + i);
+        len = strlen(p);
+        memset(p + len, 'a' + i, 50);
+        p[len + 50] = '\0';
+        mkdir_ok(p);
+    }
+    size_t len = strlen(p);
+    snprintf(p + len, sizeof(p) - len, "/%s.bin",
+             "a file whose name is long enough to make a path of about 240 characters");
+    CHECK(strlen(p) >= 230 && strlen(p) < 256);
+    append_file(p, 5000);
+    append_file("/between", 5000);
+    append_file(p, 5000);                       // its second piece after /between's
+    unmount();
+    EXPECT(v.d, "no problems", NULL);
+    const char *line = big.frag_line;
+    CHECK(strlen(line) > 256);                  // past what shell_printf takes
+    CHECK(strlen(line) >= strlen(p) && !strcmp(line + strlen(line) - strlen(p), p));
+    CHECK_EQ(big.res.max_fragments, 2);
+    disk_free(v.d);
+}
+
 TEST(exfat_clean) {
     disk_t *d = disk_copy(xbase.d);
     EXPECT(d, "no problems", NULL);
@@ -1325,6 +1404,11 @@ TEST(exfat_clean) {
     CHECK_EQ(big.res.files, 70);
     CHECK_EQ(big.res.dirs, 5);                     // the root, dir, sub, deeper, many
     CHECK(big.res.free_clusters > 0 && big.res.free_clusters < big.res.clusters);
+    CHECK_EQ(big.res.fragmented, 1);               // dir/frag.bin, appended to after other.bin
+    CHECK_EQ(big.res.max_fragments, 2);
+    CHECK_EQ(big.res.fat_chained, 1);              // the only file FatFs reads through the FAT
+    CHECK_STR(big.frag_line, "fragments: 1 file in more than one piece; 1 file not marked "
+              "contiguous; the most pieces, 2: /dir/frag.bin");
     disk_free(d);
 }
 
@@ -1778,6 +1862,8 @@ TEST_MAIN(
     fill_exfat();
     unmount();
     RUN(clean_mbr);
+    RUN(fragments_counted);
+    RUN(fragments_line_keeps_a_long_path);
     RUN(clean_no_partition_table);
     RUN(clean_two_fats);
     RUN(clean_one_sector_clusters);
