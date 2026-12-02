@@ -432,7 +432,7 @@ static bool job_end(shell_t *sh, tarc_t *j) {
         f_close(&j->in);
     if (j->gz)
         gzw_end(&j->gzw);
-    bigjob_end(sh);
+    bigjob_end(shell_job_owner(sh));
     files_release(j->hold);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
@@ -672,7 +672,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         shell_job_failed(sh);
         return;
     }
-    const char *other = bigjob_try_begin("tar", sh);
+    const char *other = bigjob_try_begin("tar", shell_job_owner(sh));
     if (other) {
         shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
         shell_job_failed(sh);
@@ -685,7 +685,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
             gzw_end(&j->gzw);
         heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
-        bigjob_end(sh);
+        bigjob_end(shell_job_owner(sh));
         shell_eprintf(sh, "tar: out of memory\n");
         shell_job_failed(sh);
         return;
@@ -705,7 +705,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         heap_release(HEAP_FILES, j->q);
         heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
-        bigjob_end(sh);
+        bigjob_end(shell_job_owner(sh));
         return;
     }
     j->to_out = to_out;

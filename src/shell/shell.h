@@ -8,6 +8,7 @@
 #include <stddef.h>
 
 #include "core/log.h"
+#include "shell/holdbuf.h"
 #include "shell/keys.h"
 #include "shell/lineedit.h"
 #include "shell/pipe.h"
@@ -53,6 +54,8 @@ typedef struct shell shell_t;
                                // (shell_read_in(), docs/design/binary-pipes.md)
 #define SHELL_NOSPACE  0x20    // a word Tab ends with nothing, not a space ("https://")
 #define SHELL_VALUES   0x40    // marks a shell_values_t (below); not for other entries
+#define SHELL_SCREEN   0x80    // a full-screen program (edit, more, man): never in the background
+                               // (`<line> &`, docs/design/jobs.md §3.1)
 
 // A word that may follow a command or another word, e.g. "sync" after "time". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
@@ -121,6 +124,48 @@ typedef bool (*shell_job_fn)(shell_t *sh, void *arg, bool cancel);
 // sh->keys.param[0] and [1]. It must not end the job itself (shell_end): let its step return
 // false instead.
 typedef void (*shell_key_fn)(shell_t *sh, int key, void *arg);
+
+// --- jobs (docs/design/jobs.md) ------------------------------------------------------------------
+// One job at most is in the foreground: it owns the input and the terminal, as every job did
+// before. `<line> &` starts a line in the background: it is stepped once every few passes (one
+// background step per shell per pass), and what it would print on the terminal is held in a ring
+// until it is shown (the done notice, `jobs -o`). Caps (§3.2): SHELL_JOBS_MAX per shell, the
+// foreground included, and SOS_JOBS_BG_MAX on the board; a job counts until it is free again
+// (running, or finished with its notice not yet shown). Held output: SHELL_JOB_RING per job and
+// SHELL_HELD_MAX on the board, past which a job pauses (no write space) until output is shown.
+#define SHELL_JOBS_MAX 4
+#define SHELL_BG_MAX (SHELL_JOBS_MAX - 1)  // background entries in a shell
+#define SOS_JOBS_BG_MAX 6
+#define SHELL_JOB_RING 4096
+#define SHELL_HELD_MAX (16 * 1024)
+#define SHELL_JOB_LINE 48                   // the command line kept for `jobs` and notices
+
+// What a job owns while it runs. The running job's is shell_t's own (job, job_arg, key, pipe,
+// chain below); a background job's is parked in its entry and swapped in around its steps, so
+// that inside a step every shell call means what it always did (§3.1).
+typedef struct {
+    shell_job_fn job;
+    void *job_arg;
+    shell_key_fn key;
+    pipeline_t pipe;
+    struct chain *chain;
+} shell_ctx_t;
+
+typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_DONE } shell_bg_state_t;
+
+typedef struct {
+    unsigned char id;           // %n: 1, 2, 3 (the smallest free); 0 while the entry is free
+    unsigned char state;        // shell_bg_state_t
+    unsigned char showing;      // its held output is on the screen now: SHOW_* (shell_core.c)
+    bool failed;                // it called shell_job_failed(), or was ended (why)
+    const char *why;            // ended from outside: "killed", "asks a question", ...; NULL
+    shell_ctx_t ctx;            // parked while another job is stepped
+    shell_answer_fn ask;        // a question it asked: until phase 2 (#717) the job ends instead
+    void *ask_arg;
+    holdbuf_t held;             // its terminal output not yet shown; buf NULL until the first byte
+    uint64_t started_us;
+    char line[SHELL_JOB_LINE];  // its command line, cut to fit
+} shell_bg_t;
 
 struct shell {
     const shell_io_t *io;
@@ -201,6 +246,14 @@ struct shell {
     // A line with more than one command (`fetch <url> - | tar x`): the commands, the filters
     // between them and the rings that join them (shell_core.c). NULL otherwise.
     struct chain *chain;
+    // Background jobs (docs/design/jobs.md). While one is stepped, `cur` is its entry and `fg`
+    // points at the foreground's context, set aside (job ... chain above are the entry's then).
+    shell_bg_t bg[SHELL_BG_MAX];
+    shell_bg_t *cur;
+    shell_ctx_t *fg;
+    unsigned char bg_turn;      // the entry the next background step starts looking at
+    bool msg_aside;             // shell_hide_input() during a background step: to the terminal
+    const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
 };
 
 #define SHELL_PIPE_MAX (32 * 1024)  // the capture for `| more` takes this much at most
@@ -456,8 +509,33 @@ static inline bool shell_ending(const shell_t *sh) {
 // For a job's step called with cancel: why it is ending, for its "stopped: <why>" line. "Ctrl-C"
 // when it was pressed, else "the session ended", or the reason given to shell_end_because().
 static inline const char *shell_stop_reason(const shell_t *sh) {
-    return !sh->ending ? "Ctrl-C" : sh->end_why ? sh->end_why : "the session ended";
+    return sh->stop_why ? sh->stop_why
+           : !sh->ending ? "Ctrl-C" : sh->end_why ? sh->end_why : "the session ended";
 }
+
+// `jobs [-o [%]<n>]` and `kill [%]<n>` (docs/design/jobs.md §3.4): the commands, for shell.c's
+// table.
+void shell_jobs_command(shell_t *sh, int argc, char **argv);
+void shell_kill_command(shell_t *sh, int argc, char **argv);
+
+// Is the command running now a background job (`<line> &`)?
+static inline bool shell_in_background(const shell_t *sh) {
+    return sh->cur != NULL;
+}
+
+// The owner of what the running command holds board-wide (files/bigjob.h): its background
+// job's entry, else the shell. A background job and the foreground of one shell are two owners.
+static inline const void *shell_job_owner(const shell_t *sh) {
+    return sh->cur ? (const void *)sh->cur : (const void *)sh;
+}
+
+// The console locks itself with nothing to hold (shell/login.h): end the foreground as
+// shell_end_because() does, but leave the background jobs running behind the lock (§3.7).
+void shell_end_foreground_because(shell_t *sh, const char *why);
+
+// Microseconds since boot, for how long a job has run (`jobs`). The board's clock (shell.c); a
+// weak default returning 0 in shell_core.c for host tests that don't care.
+uint64_t shell_now_us(void);
 
 // The shells in use, attached or detached (the console, SSH sessions): from shell_bind() to
 // shell_forget(). i from 0; NULL past the last. For commands that must not pull a directory from

@@ -111,6 +111,46 @@ TEST(no_newline_left_is_shown_as_it_is) {
     CHECK_STR(out, "[... 4 bytes not shown ...]\naaaaaabbbbbbbbbb");
 }
 
+// holdbuf_get(): the oldest bytes, a few at a time, across the wrap; the count of lost ones stays.
+TEST(get_takes_the_oldest_across_the_wrap) {
+    start();
+    put("0123456789ab");                        // 12
+    char b[16];
+    CHECK_EQ(holdbuf_get(&h, b, 8), 8u);        // "01234567"
+    CHECK(!memcmp(b, "01234567", 8));
+    put("cdefghij");                            // wraps: start 8, len 12
+    CHECK_EQ(holdbuf_get(&h, b, 5), 5u);
+    CHECK(!memcmp(b, "89abc", 5));
+    CHECK_EQ(holdbuf_get(&h, b, 16), 7u);       // only what is held
+    CHECK(!memcmp(b, "defghij", 7));
+    CHECK_EQ(holdbuf_get(&h, b, 16), 0u);
+    CHECK_EQ(holdbuf_room(&h), 16u);
+    put("0123456789abcdefXY");                  // 2 lost
+    CHECK_EQ(holdbuf_get(&h, b, 4), 4u);
+    CHECK(!memcmp(b, "2345", 4));
+    CHECK_EQ(h.dropped, 2u);                    // for the caller to say
+}
+
+// holdbuf_move(): a wrapped buffer moves into a bigger one in order, and goes on from there.
+TEST(move_into_a_bigger_buffer_keeps_the_order) {
+    start();
+    put("0123456789ab");
+    char b[16];
+    holdbuf_get(&h, b, 10);                     // start 10, "ab"
+    put("cdefgh");                              // wraps: "abcdefgh" across the end
+    static char big[32];
+    holdbuf_move(&h, big, sizeof(big));
+    CHECK_EQ(h.len, 8u);
+    CHECK_EQ(holdbuf_room(&h), 24u);
+    put("XYZ");
+    replay();
+    CHECK_STR(out, "abcdefghXYZ");
+    static char none[8];
+    start();
+    holdbuf_move(&h, none, sizeof(none));       // empty: nothing to copy
+    CHECK_EQ(holdbuf_room(&h), 8u);
+}
+
 TEST_MAIN(
     RUN(what_fits_comes_back_whole);
     RUN(overflow_keeps_the_newest_from_a_whole_line);
@@ -118,4 +158,6 @@ TEST_MAIN(
     RUN(wrapping_keeps_the_order);
     RUN(a_write_as_big_as_the_buffer);
     RUN(no_newline_left_is_shown_as_it_is);
+    RUN(get_takes_the_oldest_across_the_wrap);
+    RUN(move_into_a_bigger_buffer_keeps_the_order);
 )
