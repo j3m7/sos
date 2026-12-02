@@ -435,14 +435,25 @@ DESCRIPTION
     line and the first 256 bytes of what came with it, filtered as 'http
     get' filters text, and saves nothing.
 
-    On the console a progress line (bytes, percent of the announced size,
-    rate) is redrawn twice a second; over SSH, into a pipe or with '-' only
-    the summary is printed. The summary gives the size, time and rate, and
-    the SHA-256 of what was written, computed as it was written, to compare
-    with a published hash:
+    When the response arrives, a line gives its status, its size and its
+    type, before the body ('200 OK: 51892456 bytes (49.5 MB),
+    application/x-gzip', or '200 OK: size not announced'), wherever fetch
+    runs. If nothing has come 2 seconds after the start, fetch says once what
+    it waits for ('connecting to <host> ...' or 'waiting for the response
+    ...'), on a terminal only.
+
+    On a terminal (the console, or SSH with a pty) a progress line is
+    redrawn twice a second: what has come, of how much and the percent, the
+    rate over the last few seconds, the time so far and, with a size, about
+    how long is left ('24.1 MB of 49.5 MB (48%), 205 KB/s, 2:01 elapsed,
+    about 2:07 left'). Not with '-', into a pipe or a '>' file, over 'ssh
+    -T' or while the session is detached (it comes back after 'attach').
+    The summary gives the size, time and rate, and the SHA-256 of what was
+    written, computed as it was written, to compare with a published hash:
 
       sos> fetch https://example.org/pkg-1.2.tar.gz /apps
       -> https://cdn.example.org/pkg-1.2.tar.gz
+      200 OK: 183204 bytes (178.9 KB), application/gzip
       saved /apps/pkg-1.2.tar.gz: 183204 bytes in 2.4 s (74 KB/s)
       sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 
@@ -467,6 +478,7 @@ DESCRIPTION
 
       sos> fetch http://192.168.1.20:8000/fw.bin
       http: not encrypted; check its hash
+      200 OK: 5242880 bytes (5.0 MB), application/octet-stream
       saved /fw.bin: 5242880 bytes in 21.3 s (240 KB/s)
       sha256: 6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b
 
@@ -487,7 +499,8 @@ TO A PIPE
 
     fetch takes from the network only what the next command takes, so a
     slow one (a card write) holds the server back rather than filling
-    memory. Everything fetch says, the redirects, the summary ('fetched
+    memory. Everything fetch says, the redirects, the status line, the
+    summary ('fetched
     <n> bytes ...' and its SHA-256) and errors, goes to the terminal, never
     into the pipe. A failed or stopped download tells the next command so:
     sha256sum then prints no hash. When the next command ends first (tar at

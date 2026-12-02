@@ -268,6 +268,12 @@ add_executable(test_progline test_progline.c ${SOS_ROOT}/src/shell/progline.c
 target_include_directories(test_progline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME progline COMMAND test_progline)
 
+# src/net/fetchline.c: fetch's status-line size, progress line and recent rate (#677).
+add_executable(test_fetchline test_fetchline.c ${SOS_ROOT}/src/net/fetchline.c
+    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_fetchline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME fetchline COMMAND test_fetchline)
+
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_charwidth PRIVATE ${SOS_ROOT}/src)

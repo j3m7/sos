@@ -417,6 +417,7 @@ set(SOS_SOURCES_TLS
 )
 set(SOS_SOURCES_HTTP
     src/net/fetch.c
+    src/net/fetchline.c
     src/net/http.c
     src/net/http_msg.c
     src/tls/certadd.c

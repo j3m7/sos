@@ -167,8 +167,10 @@ sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   a length ends at the TCP close, which a cut connection also gives: the file is kept and the
   summary adds `size not known: check its hash`. A reset connection fails as usual.
 - **The SHA-256** of what was written is printed at the end, to compare with a published hash
-  without reading the file again. On the console a progress line shows the bytes, percent and
-  rate; over SSH or into a pipe only the summary.
+  without reading the file again. A status line (status, size, type) comes before the body on
+  any shell (#677). On a terminal (the console, or an SSH session with a pty) a progress line
+  shows the bytes, percent, recent rate, elapsed time and time left; with `-`, into a pipe or a
+  file, over `ssh -T` and while detached only the summary.
 - **Roots:** many download hosts chain to roots other than the 2 built-in ones. The request then
   fails at the handshake and `fetch` names the issuer it couldn't verify: `tls roots add <host>`
   on the console adds that root ([above](#adding-a-sites-root-tls-roots-add)).
