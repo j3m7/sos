@@ -68,14 +68,14 @@ def ctrl_z_then_bg(ssh):
     if not ok:
         return ok, why
     out = ssh.run("kill %1", timeout=20)
-    return _all(out, [r"^\[1\] killed: lua -e"])
+    return _all(out, [NOTICE + r"\[1\] killed: lua -e"])
 
 
 def question_stops(ssh):
     """A job that asks in the background stops; `bg` refuses it; `kill` cancels its question."""
     out = ssh.run("lua &")
     out += "\n" + ssh.run("jobs")
-    ok, why = _all(out, [r"^\[1\] stopped: lua \(asks a question; 'fg %1'\)$",
+    ok, why = _all(out, [NOTICE + r"\[1\] stopped: lua \(asks a question; 'fg %1'\)$",
                          r"^\[1\] stopped +\d+ s +lua +\(asks a question\)$"])
     if not ok:
         return ok, why
@@ -84,7 +84,7 @@ def question_stops(ssh):
         return ok, why
     out = ssh.run("kill %1", timeout=20)
     out += "\n" + ssh.run("jobs")
-    return _all(out, [r"^\[1\] killed: lua$", r"^no background jobs$"])
+    return _all(out, [NOTICE + r"\[1\] killed: lua$", r"^no background jobs$"])
 
 
 STEPS = [
