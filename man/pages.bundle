@@ -2664,6 +2664,15 @@ WRITING
     the mode). With -f the old file is moved aside to '<name>.old' until
     the new one has its name. An existing directory is merged into.
 
+    To tell its own files from ones already there (for the case and
+    same-name rules above), tar remembers each path it creates: up to 4096,
+    fewer when memory is short, 512 at a time. When it can't remember more
+    it says so once ('too many names to remember (<n>)'). From then on a
+    file it made earlier looks like any existing file: a name repeated
+    later in the archive keeps its first copy, and a case clash is skipped
+    as 'exists', both unless -f, which replaces them. Nothing is written
+    over without -f either way.
+
     At the end, the counts, the size written, the time and the rate:
       28258 files, 0 directories, 0 skipped: 305 MB from 49.5 MB in 41:12
       (126 KB/s, 11 files/s)
@@ -2713,10 +2722,19 @@ PIPES
 MEMORY
     Reading: about 21 KB of heap while it runs, and 40 KB more for a
     gzipped archive (zlib, shown as 'zlib' in 'mem'); 8 bytes more per file
-    written, to catch case clashes. Making: about 15 KB, and 56 KB more
-    with z. It is refused when that would leave less than 64 KB free. One
-    of tar, gunzip, zcat, gzip and fetch runs at a time across all shells;
-    another is refused with 'busy: <command> is running in another shell'.
+    written, to catch case clashes, taken 4 KB at a time while 64 KB stays
+    free. Making: about 15 KB, and 56 KB more with z. It is refused when
+    that would leave less than 64 KB free. One of tar, gunzip, zcat, gzip
+    and fetch runs at a time across all shells; another is refused with
+    'busy: <command> is running in another shell'.
+
+    A big extraction (thousands of files) holds most of the free heap for
+    its whole run, so run it alone and over SSH: the console locks after
+    10 idle minutes, and that ends a command started there. While it runs,
+    a TLS connection from Lua or 'mail sync' can be refused ('not enough
+    free memory'), and every other SSH session (about 48 KB each) leaves
+    tar fewer paths to remember. Log out of the sessions you don't need
+    first.
 
 CREATING
     'tar cf <archive> <path>...' puts each path in, a directory with all
