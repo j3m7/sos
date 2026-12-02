@@ -8,7 +8,10 @@
 # Not the Wi-Fi driver's: no published image holds it (THIRD_PARTY.md).
 # Run where the images were built (.github/workflows/release.yml, the offline job), like
 # tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
-# WOLFSSL_ROOT, WOLFSSH_ROOT, SDCARD_ROOT or LUA_ROOT name other trees.
+# WOLFSSL_ROOT, WOLFSSH_ROOT, SDCARD_ROOT or LUA_ROOT name other trees, and the C library's
+# license at $NEWLIB_LICENSE (default: the Arch package's, as in the release container).
+# The list follows what the offline and pico2 images link (their link maps): the SDK is BSD-3
+# but for three files under other terms, whose own notices are taken from their headers.
 #
 #   tools/release/licenses.sh TAG OUTDIR
 #
@@ -30,6 +33,7 @@ wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
 wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
 sdcard=${SDCARD_ROOT:-$root/lib/sdcard}
 lua=${LUA_ROOT:-$root/lib/lua}
+newlib=${NEWLIB_LICENSE:-/usr/share/licenses/arm-none-eabi-newlib/COPYING.NEWLIB}
 
 name=sos-$tag-licenses
 work=$(mktemp -d)
@@ -46,6 +50,17 @@ cp LICENSE THIRD_PARTY.md "$dir/"
 take "$sdk/LICENSE.TXT" pico-sdk                    # also covers the copied pico-examples files
 take "$sdk/lib/lwip/COPYING" lwip
 take "$sdk/lib/tinyusb/LICENSE" tinyusb
+# header <file> <name>: a source file's leading comment (its notice), up to its first code line.
+header() {
+    [[ -s $1 ]] || { echo "licenses: no $1" >&2; exit 1; }
+    sed '/^[[:space:]]*#\|^[A-Za-z_]/,$d' "$1" > "$dir/licenses/$2.txt"
+    grep -qi 'copyright\|license' "$dir/licenses/$2.txt" ||
+        { echo "licenses: no notice at the top of $1" >&2; exit 1; }
+}
+header "$sdk/src/rp2_common/pico_printf/printf.c" pico-sdk-printf-mit
+header "$sdk/src/rp2_common/pico_stdio_usb/stdio_usb_descriptors.c" pico-sdk-usb-descriptors-mit
+header "$sdk/src/rp2_common/cmsis/stub/CMSIS/Device/RP2350/Source/system_RP2350.c" cmsis-apache-2.0
+take "$newlib" newlib
 take "$wolfssl/COPYING" wolfssl-gpl-3.0
 take "$wolfssl/LICENSING" wolfssl
 take "$wolfssh/LICENSING" wolfssh
