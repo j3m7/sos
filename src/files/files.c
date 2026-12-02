@@ -112,8 +112,12 @@ const char *files_error(int fr) {
     case FR_DISK_ERR:     return "the card failed a read or write (sd shows the counts)";
     case FR_INT_ERR:      return "the file system is damaged (sd check looks)";
     case FR_TOO_MANY_OPEN_FILES: return "too many files open at once";
-    default:              return FRESULT_str(fr);
+    default:              return files_fr_str(fr);
     }
+}
+
+const char *files_fr_str(int fr) {
+    return fr == FILES_FULL ? "the card is full" : FRESULT_str((FRESULT)fr);
 }
 
 // FatFs gives FR_DENIED for several causes in one call (#674, #357): a look tells them apart.

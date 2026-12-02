@@ -99,6 +99,11 @@ int files_make_dirs(const char *path, bool self);
 // FR_DENIED, which has several causes, files_error_at() tells them apart where it can.
 const char *files_error(int fr);
 
+// FatFs's own text for a result (FRESULT_str()), or SOS's for FILES_FULL: for the messages that
+// show FatFs's wording (`sd`). Only `sd format` calls FRESULT_str() itself, on f_mkfs()'s result,
+// the one place FR_MKFS_ABORTED means what FatFs says.
+const char *files_fr_str(int fr);
+
 // What the FatFs call that gave a result was doing to `path`, for files_error_at().
 typedef enum {
     FILES_DELETE,       // f_unlink(path)
