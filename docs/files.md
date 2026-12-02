@@ -12,6 +12,7 @@ working directory:
 | `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; to the same name in another case, as `mv docs Docs`: renames in place). A directory can't be moved into itself (`mv /a /a/b` is refused) |
 | `rm <path>`, `mkdir <dir>` | delete a file or an empty directory, create a directory |
 | `rm -r [-v] <path>` | delete a directory and everything in it, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
+| `du [-s] [-b] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole clusters, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo <text>` | print the text; `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
 | `sha256sum <file>...`, `sha256sum -c <list>` | print files' SHA-256, or check files against a checksum list (also `sha1sum`, `sha512sum`; [below](#checksums)) |
@@ -214,6 +215,11 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) �
   overwrite, not "archive file" as on Unix).
 - **Dates are kept:** files and directories get the archive's dates (UTC, like every file
   date on the card). Modes and owners are ignored.
+- **Progress and summary:** on a terminal (the console, SSH with a pty) `tar x` and `tar c`
+  keep a progress line up to date: files, size, rate, how much of the archive is read and the
+  directory being written. It ends with the counts, size, time and rate (`28258 files, 0
+  directories, 0 skipped: 305 MB from 49.5 MB in 41:12 (126 KB/s, 11 files/s)`), and one log
+  line says the same for `dmesg` later.
 - **Memory:** about 21 KB, plus 40 KB for a gzipped archive; one of `tar`, `gunzip`, `zcat`,
   `gzip` and `fetch` runs at a time.
 
@@ -266,6 +272,7 @@ pass 2/8
 ...
 lost: clusters 81920-81935 (512 KB)
 pass 8/8
+fragments: 12 files in more than one piece; 40 files not marked contiguous; the most pieces, 5: /review/big.tar
 2 problems; 512 KB lost, 0 cross-linked
 ```
 
@@ -291,6 +298,12 @@ or camera; `volume flagged dirty` is added to the summary), FAT entry 0 not matc
 byte, and an exFAT up-case table that maps characters unlike FatFs. A card that can't be checked
 at all ends with `not checked: <why>`: no card, no FAT32 or exFAT volume, or a boot sector FatFs
 would refuse.
+
+The `fragments:` line, just before the summary, isn't a problem either. A file's clusters are in
+one piece when they are consecutive. Pieces cost speed, not data: FatFs reads and writes several
+sectors in one card command only within a piece. On exFAT a file written in one go is marked
+contiguous, and FatFs then doesn't read the FAT for it; `not marked contiguous` counts the files
+it reads through the FAT, in one piece or not. Only files whose chains end properly are counted.
 
 A card has about a million clusters, too many to track at once beside Wi-Fi, TLS and SSH, so
 the clusters are checked a window at a time, one pass over the directory tree per window: 16 KB
@@ -409,11 +422,14 @@ sftp> get notes.txt
 ```
 
 - Upload, download (resumable: `reput`, `reget`), `ls`, `mkdir`, `rmdir`, `rm`, `rename`. The root
-  is the card's root. Changing attributes (`chmod`, times) isn't supported: FAT has no Unix
-  permissions.
-- `scp` (OpenSSH 9.0 and later) copies over SFTP and works; an upload prints `scp: remote
-  fsetstat: Failure`, which is harmless (#676). `scp -O` doesn't: the old protocol needs an exec
-  request, which SOS refuses (see [Remote access](remote-access.md#running-commands-without-logging-in)).
+  is the card's root.
+- Attribute changes: a file's or directory's modification time can be set (`scp -p`, sftp's
+  `put -p`), and a file's size (cut, or extended with zeros up to 1 MB). FAT keeps no
+  access time, owner or Unix permissions: `chmod`, `chown` and access times are accepted and
+  ignored. All pass the same write check as any change (below), and the card keeps times in UTC
+  to the even second.
+- `scp` (OpenSSH 9.0 and later) copies over SFTP and works. `scp -O` doesn't: the old protocol
+  needs an exec request, which SOS refuses (see [Remote access](remote-access.md#running-commands-without-logging-in)).
 - About 250–300 KB/s up and 170–200 KB/s down (2 MB files, over Wi-Fi that loses a few percent of
   packets). It depends on the network: lost packets and round trips are what it waits for (see
   `config/lwipopts.h` and the SSH window in `config/user_settings.h`). Each request is handled in

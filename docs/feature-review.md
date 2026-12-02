@@ -51,7 +51,9 @@ section 16 removes it.
 1. **[console]** Press Enter.
    You should see: a password question and nothing else: no greeting, no log lines.
 2. Type a wrong password.
-   You should see: a refusal after about 0.3 s. The next answer waits 1 s first.
+   You should see: `wrong password` after about 0.5 s, then `next try in 1 s`, and `Password:`
+   only a second later; the next answer is checked at once. Anything typed before `Password:`
+   shows nothing and is thrown away.
 3. Type the right password.
    You should see: the greeting naming the firmware commit (`SOS <commit>`), any log lines held
    while locked, then the `sos>` prompt.
@@ -109,6 +111,12 @@ want to see it).
    You should see: `version`'s output: without a terminal the editing keys do nothing (the
    line takes only typing, Backspace and Tab; Ctrl-L, Ctrl-T and Ctrl-R neither), so Left didn't
    move into the word. The session ends by itself.
+15. Run `dmesg` so the screen and the scrollback fill, then `clear` (#671). Scroll the terminal
+   back. Do it over SSH (`ssh $B`) too.
+   You should see: an empty screen with the prompt at the top, and nothing to scroll back to (a
+   terminal that doesn't know ESC[3J keeps its scrollback). `clear now` says `usage: clear`.
+16. **[host]** `printf 'clear\nversion\n' | ssh -T $B | od -c | grep -c 033`
+   You should see: `0`: without a terminal `clear` sends nothing, so no escape byte comes back.
 
 ## 3. System information
 
@@ -317,11 +325,16 @@ Keep one SSH session open beside the console.
 15. **[console]** `cd /`, then make a small tree: `mkdir /review/rmt`, `mkdir /review/rmt/sub`,
     `echo a > /review/rmt/a`, `echo b > /review/rmt/sub/b`, then `rm /review/rmt`.
     You should see: `rm: /review/rmt: directory not empty (rm -r deletes it and what's in it)`.
-16. `rm -rv /review/rmt`
+16. `du /review/rmt`, then `du -s -b /review/rmt`
+    You should see: a line for `/review/rmt/sub`, then `/review/rmt (2 files, 2 directories)`;
+    each line has the bytes in the files (`4 bytes` here: `a` and `b`, two bytes each) and the
+    space they take on the card, much more: a cluster for each file and directory (`sd` names the
+    cluster size). With `-b` one line, in bytes.
+17. `rm -rv /review/rmt`
     You should see: each entry as it goes (`deleted /review/rmt/sub/b`, `deleted
     /review/rmt/sub/`, ...), then `rm: /review/rmt: 2 directories, 2 files deleted`, and `ls
     /review` without `rmt`.
-17. **[ssh]** `rm -r /var`, then `rm -r /`
+18. **[ssh]** `rm -r /var`, then `rm -r /`
     You should see: `rm: /var: not allowed to change this path` and `rm: /: is the current
     directory or above it`; nothing deleted (`ls /var` as before).
 
@@ -384,7 +397,10 @@ Keep one SSH session open beside the console.
    You should see: what you saved, not what you typed after.
 5. **[ssh]** `wall during edit`, while **[console]** `edit /review/notes.txt` is open.
    You should see: nothing in the editor; the message appears when you quit.
-6. **[ssh]** `edit /review/notes.txt` works the same over SSH; quit it.
+6. **[ssh]** `edit /review/notes.txt` works the same over SSH. Resize the SSH window (drag its
+   edge, then make it narrower), without pressing anything.
+   You should see: the editor redraws at the new size once you stop dragging, with the status
+   bar as wide as the window. Quit it.
 
 ## 11. File transfer (SFTP, scp)
 
@@ -401,9 +417,12 @@ Keep one SSH session open beside the console.
 5. **[host]** `sftp $B`, then `put r.bin /var/conf/x.bin` and `put r.bin /sys/x.bin`, `bye`
    You should see: both refused: only the console changes `/var/conf` and `/sys`.
 6. **[host]** `scp r.bin $B:/review/r.bin`, then `scp $B:/review/r.bin r3.bin && sha256sum r3.bin`
-   You should see: both copies complete and the hash from step 1. The upload also prints
-   `scp: remote fsetstat: Failure`, which is harmless (#676). `scp -O` (the old protocol) fails
-   with `exec request failed on channel 0`: SOS refuses exec requests.
+   You should see: both copies complete with nothing else printed, and the hash from step 1.
+   (`scp -O`, the old protocol, fails with `exec request failed on channel 0`: SOS refuses exec
+   requests.)
+7. **[host]** `touch -d '2020-02-03 04:05:06 UTC' r.bin && scp -p r.bin $B:/review/r.bin`, then
+   **[console]** `ls -l /review/r.bin`
+   You should see: `2020-02-03 04:05 UTC`: `scp -p` kept the file's time (#676).
 
 ## 12. Checksums, gzip and tar
 
@@ -451,7 +470,9 @@ Keep one SSH session open beside the console.
 13. `mkdir /review/out`, then `tar xvf /review/pkg.tgz -C /review/out`
     You should see: each name as it is extracted; skips as `tar: <name>: <why>`: the link, and
     one of `README`/`readme` as `same name as pkg/README on FAT` (or the other way round); then
-    `<n> files, <n> directories, <n> skipped`.
+    `<n> files, <n> directories, <n> skipped: <size> from <size> in <time> (<n> KB/s, <n>
+    files/s)` (#679). `dmesg | tail 1` shows the same counts as one log line, with the archive and
+    the directory.
 14. `cat /review/out/pkg/docs/a.txt`
     You should see: `hello`.
 14a. `ls /review/out/pkg/docs`
@@ -463,15 +484,16 @@ Keep one SSH session open beside the console.
     pair, which is again `same name as ...` (on this board `-f` means overwrite; the archive is always
     the word after the mode).
 16. `tar xf /review/bad.tar -C /review/out`
-    You should see: the entry skipped as `unsafe path`, then `0 files, 0 directories, 1 skipped`.
+    You should see: the entry skipped as `unsafe path`, then `0 files, 0 directories, 1 skipped:
+    0 bytes in ...` with its time and rate.
 16a. `mkdir /review/dmg`, then `tar xvf /review/dmg.tgz -C /review/dmg`
     You should see: every entry extracted (the damage is in the trailer, after the data), then
     `stopped: CRC error: the data is corrupt`: a gzipped archive is read to its trailer and the
     CRC checked even after tar's end marker (#557). What was extracted stays (`ls /review/dmg/pkg`).
 17. `tar czvf /review/back.tgz -C /review/out pkg`
     You should see: each name as it is added, one per line, stored as `pkg/...` (relative to
-    `-C`; directories end in `/`), then `/review/back.tgz: <n> files, <n> directories, <bytes>
-    bytes (0 skipped)`.
+    `-C`; directories end in `/`), then `/review/back.tgz: <n> files, <n> directories, 0 skipped:
+    <size> read in <time> (<n> KB/s, <n> files/s), <bytes> bytes made`.
 18. `tar tf /review/back.tgz`
     You should see: the same tree, `pkg/` first.
 19. The same `tar czf` again.
@@ -753,6 +775,10 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: `2`.
 2. `lua`, then type `2^10`, `x = 5`, `x * 2`, `string.fo` and Tab, then `exit`.
    You should see: `1024.0`, `10`, Tab completing `string.format`, and the shell prompt.
+   Then `lua` again, `y = 7`, `y + 1`, then Up twice and Enter; then Ctrl-R, type `+ 1`, Enter;
+   then `exit` and Up.
+   You should see: Up recalls `y + 1` and then `y = 7` (Enter prints nothing new); Ctrl-R finds
+   `y + 1` and prints `8`; after `exit`, Up at `sos>` offers `lua`, never a Lua line.
 3. Make a module and a script:
    ```
    mkdir /var
@@ -836,16 +862,22 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 3. `sd test 1024`
    You should see: write and read rates (about 1 MB/s on an encrypted card); everything else
    waits meanwhile. The test file is removed.
-4. Clean up: `rm -r /review` (§8 step 16), timed; meanwhile, in an **[ssh]** shell, `load` and
+4. `sd`, then `du -s -b /review`, timed; meanwhile, in an **[ssh]** shell, `load`.
+   You should see: one line, `/review (<m> files, <n> directories)`, with the files' bytes and
+   the space used on the card; the space used is far more than the bytes when the files are
+   small (a cluster each). `load`'s longest pass well under the watchdog's 8 s. Note `sd`'s free
+   space and du's second figure for the next step.
+5. Clean up: `rm -r /review` (§8 step 17), timed; meanwhile, in an **[ssh]** shell, `load` and
    a few typed lines.
    You should see: `rm: /review: <n> directories, <m> files deleted` (a few thousand files take
    minutes: each delete looks its name up from the start of its directory), `load`'s longest
    pass well under the watchdog's 8 s, and the SSH shell echoing throughout. Ctrl-C stops it
-   with the count so far; run it again to finish.
-5. `sd unmount`, then `sd check`
+   with the count so far; run it again to finish. Then `sd`: the free space has grown by du's
+   second figure from step 4 (to within a cluster or two of /review's own entry).
+6. `sd unmount`, then `sd check`
    You should see: one line per pass, any problems or `note:` lines, then a summary
    (`no problems`, or the counts). It only reads.
-6. `ls /`
+7. `ls /`
    You should see: the card mounts again and lists.
 
 ## 17. Setup on a configured board

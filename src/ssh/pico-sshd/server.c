@@ -1261,18 +1261,23 @@ static void ssh_session_sftp(ssh_session_t *ss)
 
 /* A pty-req and every window-change carry the client's terminal size (wolfSSH stores it with
    WOLFSSH_TERM and hands it here): the shell's line editing needs the width
-   (docs/design/line-editing.md §3). A session that never sends a pty-req (ssh -T) isn't a
-   terminal. Called from wolfSSH_worker(), in thread context. */
+   (docs/design/line-editing.md §3), and a full-screen program redraws when it changes (sshd.c
+   delivers KEY_RESIZED; #670). A session that never sends a pty-req (ssh -T) isn't a terminal.
+   Called from wolfSSH_worker(), in thread context: it only records the size and flags it. */
 static int term_resize_cb(WOLFSSH *ssh, word32 columns, word32 rows, word32 width_px,
 		word32 height_px, void *ctx)
 {
 	(void)ssh;
-	(void)rows;
 	(void)width_px;
 	(void)height_px;
 	ssh_session_t *ss = ctx;
+	uint16_t cols = columns > 999 ? 999 : (uint16_t)columns;
+	uint16_t lines = rows > 999 ? 999 : (uint16_t)rows;
+	if (ss->pty && (cols != ss->term_cols || lines != ss->term_rows))
+		ss->resized = true;        /* not the pty-req: nothing full-screen runs yet */
 	ss->pty = true;
-	ss->term_cols = columns > 999 ? 999 : (uint16_t)columns;
+	ss->term_cols = cols;
+	ss->term_rows = lines;
 	return WS_SUCCESS;
 }
 
@@ -1350,6 +1355,8 @@ static bool ssh_session_setup(ssh_session_t *ss)
 	wolfSSH_SetTerminalResizeCtx(ssh, ss);
 	ss->pty = false;
 	ss->term_cols = 0;
+	ss->term_rows = 0;
+	ss->resized = false;
 	ss->ssh = ssh;
 	ss->setup_pending = false;
 	return true;

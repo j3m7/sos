@@ -14,7 +14,8 @@ DESCRIPTION
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
-    about once a second, so 'ls' shows how far it has got.
+    about once a second, so 'ls' shows how far it has got. If the card
+    fills, cp says 'the card is full' and removes the .part.
 
 SEE ALSO
     mv, rm, ls

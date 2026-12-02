@@ -12,9 +12,10 @@ DESCRIPTION
 
     It needs a VT100/xterm-compatible terminal and uses its alternate screen,
     so the shell's output is back as it was afterwards. The screen size is
-    asked from the terminal at the start and on Ctrl-L (so resize the window,
-    then press Ctrl-L); without an answer it is 80x24. Up to 400 columns and
-    200 rows of a bigger window are used.
+    asked from the terminal at the start, on Ctrl-L, and over SSH whenever
+    the window changes size (the screen follows the window by itself). On
+    the console, resize the window, then press Ctrl-L. Without an answer it
+    is 80x24. Up to 400 columns and 200 rows of a bigger window are used.
 
 KEYS
     typing, Enter, Tab          insert (UTF-8 text is fine)

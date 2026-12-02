@@ -262,6 +262,19 @@ FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
     return FR_OK;
 }
 
+// SETSTAT's size (src/ssh/sftp_fs.c, #676): the file ends at the position. The open for writing
+// was guarded.
+FRESULT f_truncate(FIL *fp) {
+    entry_t *e = open_file(fp);
+    if (!e)
+        return FR_INVALID_OBJECT;
+    if (!(fp->mode & FA_WRITE))
+        return FR_DENIED;
+    if (fp->pos < e->len)
+        e->len = (size_t)fp->pos;
+    return FR_OK;
+}
+
 FRESULT f_sync(FIL *fp) {
     return open_file(fp) ? FR_OK : FR_INVALID_OBJECT;
 }

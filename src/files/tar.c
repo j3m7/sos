@@ -29,6 +29,11 @@
 // elsewhere it is, so that an existing file is skipped before its data is written. Directories
 // this run made aren't asked about again (make_parents()).
 //
+// Progress (#679): the summary has the size, time and rate, and xf writes one log line at its
+// end. On a terminal, without v, xf redraws a progress line (shell/progline.h) at the end of a
+// step when it's due: the counts, the archive's read position as a percentage (none from a
+// pipe), the rate and the current entry's directory. Every message clears it first.
+//
 // Dates: the card keeps UTC (time/README.md), as the header does, so the date is stored as it
 // is. A file gets it as its .part closes (fattime.h: no lookup), a directory through f_utime()
 // (FatFs built with FF_USE_CHMOD 1, config/fatfs/ffconf.h).
@@ -51,6 +56,7 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/log.h"
 #include "files/bigjob.h"
 #include "files/fattime.h"
 #include "files/files.h"
@@ -58,6 +64,7 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
+#include "shell/progline.h"
 #include "time/timeconv.h"
 
 // f_utime() and FILINFO's layout depend on FF_USE_CHMOD: a target built without config/fatfs ahead
@@ -98,6 +105,10 @@ typedef struct {
     char work[PATH_LEN];            // start_entry(): j->dest resolved, then as the card spells it
     int64_t mtime;                  // the current entry's date
     unsigned files, dirs, skipped;
+    uint64_t start_us;              // when the job started, for the summary's time and rate
+    uint64_t bytes;                 // xf: file data written; tf: the sizes listed
+    uint64_t arc_read, arc_size;    // archive bytes read, and its size (0 from a pipe)
+    progline_t prog;                // xf on a terminal, without v (#679)
     uint64_t *seen;                 // hashes of the paths created, sorted
     size_t seen_n, seen_cap;
     uint64_t synced_at;
@@ -132,6 +143,7 @@ static void say(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
     add(j, &len, ": ", false);
     add(j, &len, why, false);
     add(j, &len, "\n", false);
+    progline_clear(&j->prog, sh);
     shell_ewrite(sh, j->line, len);         // a message: never into a pipe or a > file
 }
 
@@ -184,9 +196,11 @@ static void seen_add(shell_t *sh, tarjob_t *j, const char *path) {
         if (cap <= SEEN_MAX && heap_free() >= cap * sizeof(*p) + HEAP_KEEP)
             p = heap_realloc(HEAP_FILES, j->seen, cap * sizeof(*p));
         if (!p) {
-            if (!j->said_seen)
+            if (!j->said_seen) {
+                progline_clear(&j->prog, sh);
                 shell_eprintf(sh, "tar: too many names to remember: from here an existing file "
                                  "is replaced only with -f, and case clashes aren't caught\n");
+            }
             j->said_seen = true;
             return;
         }
@@ -222,14 +236,10 @@ static void stored_name(const tarjob_t *j, const char *path, char *out) {
 // The entry's date on `path` (UTC, as the card keeps it). Dates FAT can't hold are left as the
 // extraction time. Directories only: a file gets its date as its .part is closed (end_file()).
 static void set_date(const char *path, int64_t t) {
-    uint32_t packed;
-    if (!fattime_from_unix(t, &packed))
-        return;
     FILINFO fi;
     memset(&fi, 0, sizeof(fi));
-    fi.fdate = (uint16_t)(packed >> 16);
-    fi.ftime = (uint16_t)packed;
-    f_utime(path, &fi);
+    if (timeconv_to_fat(t, &fi.fdate, &fi.ftime))
+        f_utime(path, &fi);
 }
 
 // --- extracting --------------------------------------------------------------------------------
@@ -267,7 +277,7 @@ static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
             }
             fr = f_mkdir(dir);
             if (fr != FR_OK) {
-                skip(sh, j, name, files_error((int)fr));
+                skip(sh, j, name, files_error_at((int)fr, FILES_CREATE, dir));
                 return false;
             }
             seen_add(sh, j, dir);
@@ -352,6 +362,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     if (!why)
         why = tar_name_clean(name, j->rel, sizeof(j->rel), &stripped);
     if (stripped && !j->said_strip) {
+        progline_clear(&j->prog, sh);
         shell_eprintf(sh, "tar: removing leading / from names\n");
         j->said_strip = true;
     }
@@ -407,7 +418,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
         if (fr == FR_EXIST && in_the_way(sh, j) != WAY_CLEAR)
             return;                         // merged, or skipped
         if (fr != FR_OK) {
-            skip(sh, j, name, files_error((int)fr));
+            skip(sh, j, name, files_error_at((int)fr, FILES_CREATE, j->dest));
             return;
         }
         seen_add(sh, j, j->dest);
@@ -423,7 +434,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     FRESULT fr = f_open(&j->out, j->part, FA_WRITE | FA_CREATE_NEW);
     if (fr != FR_OK) {
         skip(sh, j, name, fr == FR_EXIST ? "its .part exists (move or remove it)"
-                                         : files_error((int)fr));
+                                         : files_error_at((int)fr, FILES_CREATE, j->part));
         return;
     }
     j->out_open = true;
@@ -433,15 +444,15 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
 
 // The .part has all its data: close it with the entry's date, then rename it to its name.
 static FRESULT close_dated(tarjob_t *j) {
-    uint32_t packed;
-    if (!fattime_from_unix(j->mtime, &packed))
+    uint16_t fdate, ftime;
+    if (!timeconv_to_fat(j->mtime, &fdate, &ftime))
         return f_close(&j->out);            // a date FAT can't hold: the extraction's
     // f_close() writes the directory entry, and the date with it, only for a file changed
     // since its last sync (files_sync_if_due() may have just synced it): a write of nothing
     // marks it changed.
     UINT bw;
     f_write(&j->out, "", 0, &bw);
-    fattime_pin(packed);
+    fattime_pin((uint32_t)fdate << 16 | ftime);
     FRESULT fr = f_close(&j->out);
     fattime_pin(0);
     return fr;
@@ -527,6 +538,11 @@ static void list_entry(tarjob_t *j) {
     }
     add(j, &len, "\n", false);
     j->line_len = len;
+    if (e->kind == TAR_FILE)
+        j->files++;
+    else if (e->kind == TAR_DIR)
+        j->dirs++;
+    j->bytes += e->size;
 }
 
 // Print the waiting line when the channel has room for it. False while it waits.
@@ -553,6 +569,33 @@ static bool job_end(shell_t *sh, tarjob_t *j) {
     return false;
 }
 
+// The summary (#679): the counts, then the size, the time and the rate, with the archive's size
+// when it was gzipped; and for xf one log line, so that a long run can be checked afterwards.
+static void summary(shell_t *sh, tarjob_t *j, const char *why) {
+    progline_clear(&j->prog, sh);
+    uint64_t us = time_us_64() - j->start_us;
+    char size[PROGLINE_FMT], from[PROGLINE_FMT + 8] = "", took[PROGLINE_FMT];
+    progline_size(size, j->bytes);
+    progline_time(took, us);
+    if (j->gz) {
+        char arc[PROGLINE_FMT];
+        snprintf(from, sizeof(from), " from %s", progline_size(arc, j->arc_read));
+    }
+    unsigned rate = progline_rate_kbs(j->bytes, us);
+    if (j->list) {
+        shell_eprintf(sh, "%u files, %u directories: %s%s in %s (%u KB/s)\n", j->files, j->dirs,
+                      size, from, took, rate);
+        return;
+    }
+    unsigned per_s = us ? (unsigned)((uint64_t)j->files * 1000000 / us) : 0;
+    shell_eprintf(sh, "%u files, %u directories, %u skipped: %s%s in %s (%u KB/s, %u files/s)\n",
+                  j->files, j->dirs, j->skipped, size, from, took, rate, per_s);
+    // The counts first: LOG_LINE_MAX cuts the paths, which come last, not them.
+    log_msg(SOS_LOG_USER | SOS_LOG_INFO, "tar: %u files, %u directories, %u skipped, %s in %s%s%s: "
+            "%s into %s", j->files, j->dirs, j->skipped, size, took, why ? ", stopped: " : "",
+            why ? why : "", j->from_pipe ? "a pipe" : j->arc, j->target);
+}
+
 // The end, cleanly or not (`why`): the .part deleted, the summary.
 static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
     if (j->out_open) {
@@ -561,8 +604,7 @@ static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
             f_unlink(j->part);
         j->out_open = false;
     }
-    if (!j->list)
-        shell_eprintf(sh, "%u files, %u directories, %u skipped\n", j->files, j->dirs, j->skipped);
+    summary(sh, j, why);
     if (why) {
         shell_eprintf(sh, "stopped: %s\n", why);
         shell_job_failed(sh);               // a listing or extraction cut short
@@ -596,6 +638,7 @@ static bool sniff(shell_t *sh, tarjob_t *j) {
         if (n < 0)
             return finish(sh, j, "input failed");
         j->in_len += (size_t)n;
+        j->arc_read += (size_t)n;
     }
     j->sniffed = true;
     j->gz = j->in_len >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
@@ -648,10 +691,12 @@ static bool refill(shell_t *sh, tarjob_t *j) {
         if (n < 0 && n != SHELL_IN_END)     // SHELL_IN_FAILED
             return finish(sh, j, "input failed");
         br = n > 0 ? (UINT)n : 0;
+        j->arc_read += br;
     } else {
         FRESULT fr = f_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
         if (fr != FR_OK)
             return finish(sh, j, files_error((int)fr));
+        j->arc_read += br;
     }
     j->eof = br == 0;
     if (j->gz) {
@@ -688,6 +733,7 @@ static bool advance(shell_t *sh, tarjob_t *j) {
         if (j->out_open) {
             UINT bw;
             FRESULT fr = f_write(&j->out, j->tar.data, (UINT)j->tar.data_len, &bw);
+            j->bytes += bw;
             if (fr == FR_OK && bw != j->tar.data_len)
                 return finish(sh, j, "card full");
             if (fr == FR_OK)
@@ -712,6 +758,26 @@ static bool advance(shell_t *sh, tarjob_t *j) {
     return bad_header(sh, j);
 }
 
+// xf's progress line (#679): "9120 files, 98.0 MB, 31% of the archive, 118 KB/s: <directory>",
+// the directory of the entry being written; no percentage from a pipe (no size).
+static void draw(shell_t *sh, tarjob_t *j) {
+    if (!progline_due(&j->prog, sh))
+        return;
+    char head[96], size[PROGLINE_FMT], pct[32] = "";
+    if (j->arc_size)
+        snprintf(pct, sizeof(pct), ", %u%% of the archive",
+                 (unsigned)(j->arc_read * 100 / j->arc_size));
+    char *slash = strrchr(j->rel, '/');     // the last entry's name, cleaned: its directory
+    snprintf(head, sizeof(head), "%u files, %s%s, %u KB/s%s", j->files,
+             progline_size(size, j->bytes), pct,
+             progline_rate_kbs(j->bytes, time_us_64() - j->start_us), slash ? ": " : "");
+    if (slash)
+        *slash = '\0';                      // put back below: j->rel is the entry's name
+    progline_draw(&j->prog, sh, head, slash ? j->rel : NULL);
+    if (slash)
+        *slash = '/';
+}
+
 static bool tar_step(shell_t *sh, void *arg, bool cancel) {
     tarjob_t *j = arg;
     if (cancel)
@@ -728,9 +794,11 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
             return false;
         if (j->waiting) {                   // a pipe with nothing in it yet
             j->waiting = false;
+            draw(sh, j);
             return true;
         }
     } while (time_us_64() - t0 < STEP_US);
+    draw(sh, j);
     return true;
 }
 
@@ -772,6 +840,12 @@ static bool parse_mode(const char *w, char *mode, bool *f, bool *gz, bool *verbo
         }
     }
     return modes == 1;
+}
+
+static void start(shell_t *sh, tarjob_t *j) {
+    j->start_us = time_us_64();
+    progline_start(&j->prog, sh, !j->list && !j->verbose);
+    shell_run_job(sh, tar_step, j);
 }
 
 static void run_tar(shell_t *sh, int argc, char **argv) {
@@ -859,7 +933,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         strcpy(j->target, target);
         tar_init(&j->tar);
         j->hold = files_hold();
-        shell_run_job(sh, tar_step, j);
+        start(sh, j);
         return;
     }
     FRESULT fr = f_open(&j->in, arc, FA_READ);
@@ -897,11 +971,13 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     j->force = force;
     j->verbose = verbose;
     j->arg = argv[2];
+    j->arc_read = br;
+    j->arc_size = f_size(&j->in);
     strcpy(j->arc, arc);
     strcpy(j->target, target);
     tar_init(&j->tar);
     j->hold = files_hold();
-    shell_run_job(sh, tar_step, j);
+    start(sh, j);
 }
 
 const shell_cmd_t tar_commands[] = {

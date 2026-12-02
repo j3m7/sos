@@ -21,7 +21,7 @@ firmware, with its origin and license.
 | `src/ssh/pico-sshd/include/pico-sshd/ringbuffer.h` | `include/pico-sshd/ringbuffer.h` | none |
 | `src/ssh/pico-sshd/include/pico-sshd/log.h` | `include/pico-sshd/log.h` | `LOG_PRIMASK` and `LOG_AUTH` (syslog's facility) added |
 | `cmake/wolfssl_pico.cmake` | `cmake/wolfssl_pico.cmake` | SP assembly selection scoped to the `wolfssl` target |
-| `cmake/wolfssh_pico.cmake` | `cmake/wolfssh_pico.cmake` | `src/wolfsftp.c` left out of the glob (SOS compiles it through `src/ssh/sftp_wolf.c`) |
+| `cmake/wolfssh_pico.cmake` | `cmake/wolfssh_pico.cmake` | `src/wolfsftp.c` left out of the glob (SOS compiles it, patched, through `src/ssh/sftp_wolf.c`) |
 | `config/user_settings.h` | `wolfssl/user_settings.h` (a wolfSSL example, Copyright wolfSSL Inc., GPL-2.0-or-later) | See the header comment in the file |
 
 ### Raspberry Pi Pico SDK / pico-examples
@@ -100,8 +100,8 @@ same code path; it uses 4096, which avoids it).
 ### wolfSSH: issues found adding SFTP (FatFs)
 
 Found with wolfSSH 1.6.0 (`WOLFSSH_SFTP` + `WOLFSSH_FATFS`); SOS works around them in
-`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c` without patching wolfSSH. Not reported upstream
-unless an item says so.
+`src/ssh/sftp_wolf.c` / `src/ssh/sftp_fs.c`, and patch `wolfsftp.c` for item 10 only. Not
+reported upstream unless an item says so.
 
 1. `wolfssh/port.h`, FatFs port: `WPREAD`/`WPWRITE` drop the offset argument
    (`ff_pread(fd,b,s)`), so reads and writes happen wherever the file position is: resumed or
@@ -157,6 +157,17 @@ unless an item says so.
    FatFs won't unlink the root. RMDIR `""` and REMOVE `""` change nothing on the card, FAT32 or
    exFAT (`tests/test_sftp_empty_path.c`; `test_wolfssh_host` checks that `""` resolves to `/`).
    Reported upstream as wolfSSL/wolfssh#1400.
+10. `wolfsftp.c`: SETSTAT and FSETSTAT are compiled out under `WOLFSSH_FATFS` (the dispatch in
+    `wolfSSH_SFTP_read()` and `SFTP_SetFileAttributes*()`), so the server answers every attribute change
+    with a failure, and every `scp` upload prints `scp: remote fsetstat: Failure` (OpenSSH sets
+    the permissions after an upload, and the time too with `-p`). The port has no truncate,
+    chown or time macros to give them, and its `ff_chmod()` would turn a mode of exactly 0444
+    into FAT's read-only flag. SOS applies `src/ssh/patches/wolfsftp-fatfs-setstat.patch` when
+    CMake runs (`cmake/wolfsftp_patch.cmake`, checked against the file's SHA-256): a
+    `WOLFSSH_FATFS_SETSTAT` define brings both back, and `src/ssh/sftp_wolf.c` supplies the
+    functions (times with `f_utime()`, sizes with `f_lseek()` + `f_truncate()`, owner and
+    permissions accepted and ignored; #676). Not reported yet: it waits on the upstream-reports
+    queue.
 
 ## Linked into the firmware (not copied)
 

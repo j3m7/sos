@@ -596,7 +596,7 @@ static FRESULT write_file(const uint8_t *data, size_t len) {
         UINT bw = 0;
         fr = f_write(&st->f, data, (UINT)len, &bw);
         if (fr == FR_OK && bw != len)
-            fr = FR_DENIED;                     // card full
+            fr = FILES_FULL;                    // card full
         if (fr == FR_OK)
             fr = stage_commit(st);
         else

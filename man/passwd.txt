@@ -13,10 +13,17 @@ DESCRIPTION
 
     The console asks for the password before taking any command, and until it
     is typed shows nothing: no greeting, no log lines, no messages. Each check
-    takes about 0.3 s by design, and after a wrong answer the next one waits
-    1 s, 2 s, 4 s ... up to 30 s; the count is kept in flash, so unplugging the
-    board between guesses skips no wait. An answer interrupted with Ctrl-C
-    counts as wrong. Wrong attempts are logged.
+    takes about 0.5 s by design. After a wrong answer the console says 'next
+    try in <n> s' and asks again only when that has passed: 1 s, 2 s, 4 s ...
+    up to 30 s. What is typed meanwhile is thrown away, and the next answer is
+    checked at once. The count is kept in flash, so unplugging the board
+    between guesses skips no wait: after a reboot the first question waits
+    too. An answer interrupted with Ctrl-C counts as wrong. Wrong attempts are
+    logged.
+
+    'passwd' checks the current password the same way. Given before the wait
+    after a wrong one has passed, it is refused at once, neither checked nor
+    counted: 'too soon after a wrong password: try again in <n> s'.
 
     What is stored is not the password but a verifier in the sealed
     configuration (PBKDF2, keyed under the root secret). If the password is

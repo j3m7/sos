@@ -391,8 +391,12 @@ continues.
   directory is needed, or the other way round: refused for that entry.
 - Directories are created as needed, also those implied by a file's path.
 - Ctrl-C, a read error or a bad header stops; the current `.part` is deleted, files already
-  extracted stay. The summary counts them: `<n> files, <n> directories, <n> skipped`, then
-  `stopped: <why>` when it stopped.
+  extracted stay. The summary counts them, with the size written, the time and the rate (#679):
+  `<n> files, <n> directories, <n> skipped: <size> [from <archive size>] in <time> (<n> KB/s,
+  <n> files/s)`, then `stopped: <why>` when it stopped. On a terminal (not into a pipe, not
+  with `v`, not while detached) a progress line is redrawn at most twice a second, with the
+  archive's read position as a percentage (shell/progline.h, shared with `fetch`); one log line
+  (user facility, info) records the end.
 - Holds files and syncs the open one once a second, like `cp`.
 - Heap: 512-byte block buffer, 4 KB write buffer, the name buffer; plus §5.2's ~40 KB when
   gzipped. Same heap rule.
@@ -486,7 +490,8 @@ continues.
   nothing installed.
 - Output to `<archive>.part`, renamed at the end (`files_install_part()`). Not replaced without
   `-f`. Ctrl-C or an error deletes the `.part`. Summary: `<archive>: <n> files, <n>
-  directories, <size> bytes (<n> skipped)`, the size the archive's on the card.
+  directories, <n> skipped: <size> read in <time> (<n> KB/s, <n> files/s), <bytes> bytes made`,
+  the bytes the archive's on the card (#679; the progress line and log line as for `xf`).
 - `cz`: through `gzw.c` (§5.4 settings); heap: the job (~14 KB) + `GZW_HEAP` + 64 KB free.
 - Host tests: archives made here are listed and extracted by GNU tar and bsdtar, and theirs by
   ours (§7); ours extract ours with the same contents and dates.

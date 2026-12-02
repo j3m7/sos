@@ -62,6 +62,7 @@ FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br);
 FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw);
 FRESULT f_sync(FIL *fp);
 FRESULT f_lseek(FIL *fp, FSIZE_t ofs);
+FRESULT f_truncate(FIL *fp);
 FRESULT f_stat(const char *path, FILINFO *fno);
 FRESULT f_opendir(DIR *dp, const char *path);
 FRESULT f_readdir(DIR *dp, FILINFO *fno);
@@ -69,6 +70,16 @@ FRESULT f_closedir(DIR *dp);
 FRESULT f_mkdir(const char *path);
 FRESULT f_unlink(const char *path);
 FRESULT f_rename(const char *path_old, const char *path_new);
+// files_error_at() (files.c, #674) asks for the free clusters after FR_DENIED: the doubles don't
+// model a full card, so the count is unknown here. Real FatFs (tests/fsck_disk.c) tests that.
+typedef uint32_t DWORD;
+typedef struct FATFS FATFS;
+static inline FRESULT f_getfree(const char *path, DWORD *nclst, FATFS **fatfs) {
+    (void)path;
+    (void)nclst;
+    (void)fatfs;
+    return FR_NOT_READY;
+}
 // Declared for wolfSSH's FatFs port (wolfssh/port.h, tests/wolfssh_host): its inline helpers
 // name them; a test that reaches them defines them.
 FRESULT f_chmod(const char *path, BYTE attr, BYTE mask);

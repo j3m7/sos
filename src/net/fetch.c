@@ -187,7 +187,7 @@ static FRESULT flush(fetch_job_t *j) {
     UINT bw;
     FRESULT fr = f_write(&j->f, j->u.buf, (UINT)j->buf_len, &bw);
     if (fr == FR_OK && bw != j->buf_len)
-        fr = FR_DENIED;                         // card full
+        fr = FILES_FULL;                        // card full
     if (fr != FR_OK)
         return fr;
     hash(j, j->u.buf, j->buf_len);
@@ -312,7 +312,8 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
         FRESULT fr = f_open(&j->f, j->part, FA_WRITE | FA_CREATE_NEW);
         if (fr != FR_OK) {
             shell_eprintf(sh, "fetch: %s: %s\n", j->part,
-                          fr == FR_EXIST ? "exists (move or remove it)" : files_error(fr));
+                          fr == FR_EXIST ? "exists (move or remove it)"
+                                         : files_error_at(fr, FILES_CREATE, j->part));
             return false;
         }
         j->open = j->created = true;

@@ -71,11 +71,12 @@ add_executable(test_ringbuffer test_ringbuffer.c ${SOS_ROOT}/src/ssh/pico-sshd/r
 target_include_directories(test_ringbuffer PRIVATE ${SOS_ROOT}/src/ssh/pico-sshd/include ${SOS_ROOT}/src)
 add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
-# src/shell/shell_core.c: shell line editing and output (commands are faked by the test).
+# src/shell/shell_core.c: shell line editing and output (commands are faked by the test), and
+# src/shell/clear_cmd.c, `clear`.
 add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 add_test(NAME shell_line COMMAND test_shell_line)
 
@@ -103,7 +104,7 @@ add_test(NAME files COMMAND test_files)
 
 # src/ssh/sftp_fs.c: the SFTP server's file functions (when an upload's file is synced, #224),
 # with the real src/files/files.c behind them, over the same stand-ins as test_files.
-add_executable(test_sftp_fs test_sftp_fs.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
+add_executable(test_sftp_fs test_sftp_fs.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
@@ -267,6 +268,12 @@ target_include_directories(test_mime_parse PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mime_parse PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
 add_test(NAME mime_parse COMMAND test_mime_parse)
 
+# src/shell/progline.c: the progress line of tar and fetch (#679, #677).
+add_executable(test_progline test_progline.c ${SOS_ROOT}/src/shell/progline.c
+    ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_progline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME progline COMMAND test_progline)
+
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_charwidth PRIVATE ${SOS_ROOT}/src)
@@ -276,6 +283,10 @@ add_test(NAME charwidth COMMAND test_charwidth)
 add_executable(test_editor test_editor.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_editor PRIVATE ${SOS_ROOT}/src)
 add_test(NAME editor COMMAND test_editor)
+# src/edit/fsterm.c: when the editor and the pager ask the terminal its size (KEY_RESIZED, #670).
+add_executable(test_fsterm test_fsterm.c ${SOS_ROOT}/src/edit/fsterm.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_fsterm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME fsterm COMMAND test_fsterm)
 # src/edit/edit.c: `edit <file>` on a card in memory (tests/stubs/ff.h): saving through
 # <file>.~edit, what a leftover means, a file changed since it was opened, 64-bit sizes (#539).
 add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/editor.c
@@ -736,7 +747,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # wolfSSH's SFTP server as the firmware builds it: wolfsftp.c through src/ssh/sftp_wolf.c,
     # with SOS's file functions. Its users add these, the include directories, and either a card
     # (FatFs over memory, the shell output) of their own or wolfssh_host/nocard.c.
-    set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c
+    set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
         ${SOS_ROOT}/src/core/heaptag.c)
     # wolfSSH 1.6.0's GetAndCleanPath() copies an empty path with memcpy(r, NULL, 0) (fuzz_sftp,
@@ -744,6 +755,11 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # check is off for wolfsftp.c alone; a copy of more than nothing from NULL still faults (ASan).
     set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS
         "-w;-fno-sanitize=nonnull-attribute")
+    # The patched wolfsftp.c (cmake/wolfsftp_patch.cmake), as the firmware's.
+    include(${SOS_ROOT}/cmake/wolfsftp_patch.cmake)
+    sos_wolfsftp_patched(${WOLFSSH_ROOT})
+    set_property(SOURCE ${SOS_ROOT}/src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
+        SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
 
     # The build itself: a wolfSSH client and server log in over memory (tests/test_wolfssh_host.c).
     add_executable(test_wolfssh_host test_wolfssh_host.c ${WOLFSSH_HOST_SFTP_SRC}
@@ -967,6 +983,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
         ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+        ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
         ${SOS_ROOT}/src/core/heaptag.c)
     # fatfs_host's ff.h and ffconf.h ahead of tests/stubs, whose ff.h is the in-memory card's;
     # the stubs give pico/stdlib.h.
@@ -1101,7 +1118,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # resolves it to "/") changes nothing, on FAT32 or exFAT (#296). FatFs's own headers come
     # before tests/stubs, whose ff.h is test_sftp_fs's stand-in.
     add_executable(test_sftp_empty_path test_sftp_empty_path.c fsck_disk.c
-        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_sftp_empty_path BEFORE PRIVATE ${FATFS_DIR}
         ${SDCARD_ROOT}/src/include)
@@ -1109,6 +1126,17 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
     target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
     add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
+    # src/ssh/sftp_fs.c's SETSTAT and FSETSTAT over real FatFs: the time scp sets survives the
+    # close, sizes cut and extend, FAT32 and exFAT (#676).
+    add_executable(test_sftp_setstat_fatfs test_sftp_setstat_fatfs.c fsck_disk.c
+        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_sftp_setstat_fatfs BEFORE PRIVATE ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_sftp_setstat_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+    target_link_libraries(test_sftp_setstat_fatfs PRIVATE fatfs_host)
+    add_test(NAME sftp_setstat_fatfs COMMAND test_sftp_setstat_fatfs)
     # src/man/man.c's install on real FatFs, with a scripted HTTP client: the firmware's commit
     # only (no main fallback), the bundle cap, a --from file that isn't a bundle kept (#498).
     add_executable(test_man_install test_man_install.c fsck_disk.c ${SOS_ROOT}/src/man/man.c
@@ -1135,10 +1163,23 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_rm_fatfs PRIVATE fatfs_host)
     add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
+    # src/files/du.c on the walker, on real FatFs (#680): the space used is what the card lost
+    # making the tree (files rounded to clusters, directories' own clusters); per directory and
+    # -s lines, -b, arguments, an unreadable name, a directory bigger than a step, a slow client,
+    # Ctrl-C and a card change. FAT32 and exFAT.
+    add_executable(test_du_fatfs test_du_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/du.c
+        ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_du_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_du_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_du_fatfs PRIVATE fatfs_host)
+    add_test(NAME du_fatfs COMMAND test_du_fatfs)
     # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
     # over real FatFs (which takes the rename and loses the tree), FAT32 and exFAT.
     add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c
-        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
+        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_samepath_fatfs BEFORE PRIVATE ${FATFS_DIR}
         ${SDCARD_ROOT}/src/include)
@@ -1218,6 +1259,7 @@ add_executable(test_tar test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/f
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_tar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
@@ -1366,7 +1408,7 @@ sos_fuzz(tar ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/tar_write.c
     ${SOS_ROOT}/src/files/path.c)
 # SSH and SFTP (#296). sftp_fs: what a logged-in client asks of the card, over the same
 # stand-ins as test_sftp_fs (the card in memory is the target's own).
-sos_fuzz(sftp_fs ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
+sos_fuzz(sftp_fs ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
 # The shell's paths: path_resolve() and path_is_protected() against how FatFs reads the result
@@ -1434,6 +1476,10 @@ if (TARGET wolfssh_host)
     add_executable(test_sshd_lifecycle test_sshd_lifecycle.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_lifecycle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_lifecycle COMMAND test_sshd_lifecycle)
+    # SETSTAT and FSETSTAT through the patched wolfsftp.c's dispatch, answered OK (#676).
+    add_executable(test_sftp_setstat_wolfssh test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sftp_setstat_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sftp_setstat_wolfssh COMMAND test_sftp_setstat_wolfssh)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
@@ -1443,7 +1489,7 @@ if (TARGET wolfssh_host)
     target_compile_definitions(test_sshd_authlog PRIVATE MEMCARD_NO_TIME)
     target_link_libraries(test_sshd_authlog PRIVATE wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
-    foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle)
+    foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})

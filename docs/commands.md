@@ -53,7 +53,8 @@ command in the line to change it. Ctrl-R with nothing typed repeats the last sea
 questions or password prompts.
 
 Ctrl-L on the console also asks the terminal its width again, so after resizing the window long
-lines are drawn right. At a password prompt it draws only the prompt.
+lines are drawn right. At a password prompt it draws only the prompt. The 'clear' command clears
+the screen and the terminal's scrollback too.
 
 Tab completes the command name and the subcommand words after it ('time s' Tab Tab lists 'sync
 server'; 'wifi st' Tab gives 'wifi stats '). When the matches agree no further the terminal beeps,
@@ -115,6 +116,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `help`<br>`?` | any | list the commands this channel may use ([page](../man/help.txt)) |
+| `clear` | any | clear the screen and the terminal's scrollback ([page](../man/clear.txt)) |
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
 | `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(console only to change)* | any (marked forms: console only) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
@@ -194,6 +196,7 @@ pasted are left out.
 | `mv <from> <to>` | any | move or rename a file or directory ([page](../man/mv.txt)) |
 | `rm <path>`<br>`rm -r [-v] <path>` | any | delete a file, an empty directory, or with -r a directory tree ([page](../man/rm.txt)) |
 | `mkdir <dir>` | any | create a directory ([page](../man/mkdir.txt)) |
+| `du [-s] [-b] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
 | `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
 | `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]`<br>`<command> \| sha1sum -c [--ignore-missing] [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |

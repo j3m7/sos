@@ -182,6 +182,14 @@ bool fsterm_attached(shell_t *sh, fsterm_t *t, screen_t *scr, int key) {
     (void)sh; (void)t; (void)scr; (void)key;
     return false;
 }
+static int nresized;                        // KEY_RESIZED handed to fsterm (#670)
+bool fsterm_resized(fsterm_t *t, int key) {
+    (void)t;
+    if (key != KEY_RESIZED)
+        return false;
+    nresized++;
+    return true;
+}
 bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols) {
     (void)sh; (void)t; (void)key; (void)rows; (void)cols;
     return false;
@@ -199,6 +207,11 @@ files_hold_t files_hold(void) { return 1; }
 void files_release(files_hold_t hold) { (void)hold; }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
 const char *files_error(int fr) { return fr == FR_DENIED ? "denied" : "error"; }
+const char *files_error_at(int fr, files_op_t op, const char *path) {
+    (void)op;
+    (void)path;
+    return files_error(fr);
+}
 size_t heap_free(void) { return 512 * 1024; }
 
 // --- helpers ----------------------------------------------------------------------------------
@@ -349,6 +362,21 @@ static const char *message(void) {
     return ed->msg;
 }
 
+// An SSH window change (#670) goes to fsterm, which asks the size again; it is not a key for the
+// text.
+TEST(a_window_change_goes_to_the_terminal_side) {
+    reset();
+    put("/x", "old\n", 0x5a00, 0x1000);
+    CHECK(edit("/x"));
+    nresized = 0;
+    key(KEY_RESIZED);
+    CHECK_EQ(nresized, 1);
+    key('N');
+    key(CTRL_S);
+    CHECK(!strcmp(text_of("/x"), "Nold\n"));
+    quit();
+}
+
 TEST_MAIN(
     RUN(someone_elses_tilde_edit_survives_a_save);
     RUN(a_newer_tilde_edit_is_a_finished_save);
@@ -356,4 +384,5 @@ TEST_MAIN(
     RUN(a_file_changed_since_open_is_not_overwritten_unasked);
     RUN(our_own_leftover_is_replaced);
     RUN(a_size_past_four_gigabytes_is_too_big);
+    RUN(a_window_change_goes_to_the_terminal_side);
 )
