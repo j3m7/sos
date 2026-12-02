@@ -261,8 +261,8 @@ NAME
     dmesg - the system log kept in memory
 
 SYNOPSIS
-    dmesg
-    dmesg -f <facility>
+    dmesg [-f <facility>]
+    dmesg -w [-f <facility>]
 
 DESCRIPTION
     Prints the last 4 KB of log messages, from any shell. With -f, only one
@@ -282,8 +282,16 @@ DESCRIPTION
     appear afterwards, and are in dmesg meanwhile. Only printable ASCII is
     logged: other bytes in quoted text become spaces or '?'.
 
+    -w follows the log: the last 10 messages (of the facility, with -f),
+    then each new one as it is logged, until Ctrl-C ('dmesg -w -f auth'
+    while someone logs in). If messages come faster than the terminal takes
+    them and the 4 KB fill up, it says '[dmesg: some messages were
+    overwritten before they were shown]' and goes on from the oldest kept.
+    For a log file on the card, 'tail -f /sys/log/<facility>.log' does the
+    same.
+
 SEE ALSO
-    log, logger, uptime
+    log, logger, uptime, tail
 @@ du
 NAME
     du - the size of directory trees on the card
@@ -570,6 +578,7 @@ NAME
     grep - only the lines of a command's output that hold a text
 
 SYNOPSIS
+    grep [-v] [-i] [-n] <text> <file>
     <command> | grep [-v] [-i] [-n] <text>
 
 DESCRIPTION
@@ -592,8 +601,11 @@ DESCRIPTION
     512 bytes, each one on its own (and shown as a line of its own); with -n
     the pieces share the line's number.
 
+    With a file, 'grep error <file>' is 'cat <file> | grep error', stages
+    after it as usual ('grep -i ssh /sys/log/auth.log | tail 5').
+
 NOTES
-    grep works only after a '|': typed on its own it says so. A text that
+    A text that
     holds a '|' or '>' is quoted too ('grep "a|b"'). Error messages of the
     command go through grep like its other output. More about pipes in
     'man more'.
@@ -744,9 +756,10 @@ SEE ALSO
     gunzip, zcat, mem
 @@ head
 NAME
-    head - the first lines of a command's output, then stop it
+    head - the first lines of a file or a command's output, then stop it
 
 SYNOPSIS
+    head [<n>] <file>
     <command> | head [<n>]
 
 DESCRIPTION
@@ -759,9 +772,12 @@ DESCRIPTION
     Stages after it still get their turn: 'dmesg | head 5 | wc' counts the
     five lines.
 
+    With a file, 'head 5 <file>' is 'cat <file> | head 5': the file is read
+    until the lines are there. A word of digits alone is the count, not a
+    file ('head 5' without a file says how to use it).
+
 NOTES
-    head works only after a '|': typed on its own it says so. More about
-    pipes in 'man more'.
+    More about pipes in 'man more'.
 
 SEE ALSO
     tail, grep, wc, more
@@ -1100,9 +1116,11 @@ DESCRIPTION
 
     Pipes: a command's output can go through grep, head, tail and wc on its
     way, each after a '|' ('dmesg | grep wifi', 'ls | tail 3', 'cat x | grep
-    error | more'). They work only after a '|'; 'man more' says how. A '>'
-    and a path at the end of a line write the command's output to that file
-    instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
+    error | more'). They take a file too ('grep error <file>', 'tail 3
+    <file>'), and 'tail -f <file>' and 'dmesg -w' follow a log as it grows.
+    'man more' says how pipes work. A '>' and a path at the end of a line
+    write the command's output to that file instead of the screen ('dmesg >
+    /d.txt'); '>>' appends to it.
 
     Some commands also read a pipe: after a '|' they take what the command
     before writes, bytes and all ('cat f.bin | sha256sum', 'fetch <url> - |
@@ -2606,27 +2624,44 @@ SEE ALSO
     attach, key, who, config, net
 @@ tail
 NAME
-    tail - the last lines of a command's output
+    tail - the last lines of a file or a command's output; follow a file
 
 SYNOPSIS
+    tail [<n>] <file>
+    tail -f [<n>] <file>
     <command> | tail [<n>]
 
 DESCRIPTION
-    Shows the last n lines of the command's output (10 without a number; 1 to
-    999999) once the command has finished ('ls | tail 3', 'dmesg | tail').
-    It keeps at most 4 KB: when the lines asked for are longer than that, it
-    shows the last whole lines that fit, and says nothing about it. A single
-    line longer than 4 KB shows its end. A last line without a newline is
-    counted as a line, as it came.
+    Shows the last n lines (10 without a number; 1 to 999999): of the file,
+    or of the command's output once it has finished ('ls | tail 3', 'dmesg
+    | tail'). It keeps at most 4 KB: when the lines asked for are longer
+    than that, it shows the last whole lines that fit, and says nothing
+    about it. A single line longer than 4 KB shows its end. A last line
+    without a newline is counted as a line, as it came. A file is read from
+    its last 4 KB only, so 'tail /sys/log/daemon.log' is quick whatever the
+    file's size.
 
-    Ctrl-C while the command runs drops what tail holds: nothing is shown.
+    -f follows the file: after the last lines it looks at the file every
+    half second and prints what was added, until Ctrl-C ('tail -f
+    /sys/log/daemon.log'). It never keeps the file open between looks, so
+    the log files go on being written, and the file can be renamed or
+    deleted meanwhile. A file that got shorter was truncated or rotated:
+    'tail: <file>: truncated', and it goes on from the file's beginning. A
+    file that is gone, or a card that was pulled, ends it ('tail: <file>:
+    gone'). While another program holds the file open to write it (a Lua
+    script's file for 2 s after its last write), the new lines wait for the
+    next look.
+
+    Ctrl-C while a command runs drops what tail holds: nothing is shown.
+    Stages after it take tail's lines: 'tail -f /sys/log/auth.log | grep
+    ssh'.
 
 NOTES
-    tail works only after a '|': typed on its own it says so. More about
-    pipes in 'man more'.
+    For the log kept in memory, 'dmesg -w' follows it the same way. More
+    about pipes in 'man more'.
 
 SEE ALSO
-    head, grep, wc, more
+    head, grep, wc, more, dmesg, log
 @@ tar
 NAME
     tar - list, extract and make tar archives on the card
@@ -3261,6 +3296,7 @@ NAME
     wc - count the lines, words and bytes of a command's output
 
 SYNOPSIS
+    wc <file>
     <command> | wc
 
 DESCRIPTION
@@ -3271,8 +3307,7 @@ DESCRIPTION
     runs drops the count.
 
 NOTES
-    wc works only after a '|': typed on its own it says so. More about pipes
-    in 'man more'.
+    'wc <file>' is 'cat <file> | wc'. More about pipes in 'man more'.
 
 SEE ALSO
     grep, head, tail, more
