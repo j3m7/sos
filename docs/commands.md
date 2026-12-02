@@ -194,7 +194,7 @@ pasted are left out.
 | `cat <file>` | any | print a file ([page](../man/cat.txt)) |
 | `cp <from> <to>` | any | copy a file ([page](../man/cp.txt)) |
 | `mv <from> <to>` | any | move or rename a file or directory ([page](../man/mv.txt)) |
-| `rm <path>` | any | delete a file or an empty directory ([page](../man/rm.txt)) |
+| `rm <path>`<br>`rm -r [-v] <path>` | any | delete a file, an empty directory, or with -r a directory tree ([page](../man/rm.txt)) |
 | `mkdir <dir>` | any | create a directory ([page](../man/mkdir.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
 | `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |

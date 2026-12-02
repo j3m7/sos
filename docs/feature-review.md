@@ -288,7 +288,7 @@ Keep one SSH session open beside the console.
 6. `rm "my file.txt"`, `ls`
    You should see: only `a.txt`.
 7. `cd ..`, `rm /review`
-   You should see: refused: the directory isn't empty.
+   You should see: `rm: /review: directory not empty (rm -r deletes it and what's in it)`.
 8. `cd /review`, `echo keep > big.txt`, then `cp /sys/log/daemon.log big.txt` and press Ctrl-C
    while it copies (if it finishes first, run it again and press Ctrl-C quicker; a small log
    finishes in a blink: then `cp /sys/log/auth.log big.txt`).
@@ -320,6 +320,16 @@ Keep one SSH session open beside the console.
     If the first says `no such directory` (a card formatted before the layout's skeleton), make
     it on the console first: `mkdir /var` (if missing), then `mkdir /var/inbox`.
     You should see: `x`, and no error: `/var/inbox` is writable from any shell.
+15. **[console]** `cd /`, then make a small tree: `mkdir /review/rmt`, `mkdir /review/rmt/sub`,
+    `echo a > /review/rmt/a`, `echo b > /review/rmt/sub/b`, then `rm /review/rmt`.
+    You should see: `rm: /review/rmt: directory not empty (rm -r deletes it and what's in it)`.
+16. `rm -rv /review/rmt`
+    You should see: each entry as it goes (`deleted /review/rmt/sub/b`, `deleted
+    /review/rmt/sub/`, ...), then `rm: /review/rmt: 2 directories, 2 files deleted`, and `ls
+    /review` without `rmt`.
+17. **[ssh]** `rm -r /var`, then `rm -r /`
+    You should see: `rm: /var: not allowed to change this path` and `rm: /: is the current
+    directory or above it`; nothing deleted (`ls /var` as before).
 
 ## 9. Pipes, pager and manual pages
 
@@ -832,10 +842,12 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 3. `sd test 1024`
    You should see: write and read rates (about 1 MB/s on an encrypted card); everything else
    waits meanwhile. The test file is removed.
-4. Clean up: `rm` removes one file or empty directory at a time, so empty `/review/out` from
-   the inside out (`ls` each level; `pkg/docs/a.txt`, then `pkg/docs`, and so on), then `rm` each
-   file in `/review`, then `rm /review`. Or, quicker, from **[host]**: `sftp $B` and `rm`/`rmdir`
-   there.
+4. Clean up: `rm -r /review` (§8 step 16), timed; meanwhile, in an **[ssh]** shell, `load` and
+   a few typed lines.
+   You should see: `rm: /review: <n> directories, <m> files deleted` (a few thousand files take
+   minutes: each delete looks its name up from the start of its directory), `load`'s longest
+   pass well under the watchdog's 8 s, and the SSH shell echoing throughout. Ctrl-C stops it
+   with the count so far; run it again to finish.
 5. `sd unmount`, then `sd check`
    You should see: one line per pass, any problems or `note:` lines, then a summary
    (`no problems`, or the counts). It only reads.
