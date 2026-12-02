@@ -13,6 +13,43 @@ process is this way is in issue #658. How versions are numbered and stamped into
   the main checkout.
 - Expect half a day: most of it is the feature review in step 3.
 
+## 0. Bring the documented sizes up to date (before choosing the commit)
+
+The docs quote image sizes, flash use, and heap, stack and RAM figures. Bring the sizes up to
+date on `main` before you choose the commit, so the release carries them and step 6 has only
+the memory figures left. List the lines that quote one:
+
+```sh
+git grep -nE '[0-9][0-9,.]* ?(KB|MB|kB|bytes)\b' -- README.md ':(glob)docs/*.md' \
+    ':(glob)man/*.txt' ':(glob)src/*/README.md' |
+  grep -iE 'image|flash|heap|\bRAM\b|free|stack|bss|\btext\b'
+```
+
+You should see about 90 lines. Most are limits set in the code (the 64 KB reserve, a 32 KB
+stack, a 4 KB ring) and stay as they are. The ones that are measurements, and drift:
+
+- README.md, "Small": the image's size range and the heap's size.
+- docs/building.md: the preset table (image, handshakes, stack peak) and the `-O2` section.
+- docs/system.md: the `image:` line of the build's size check, the stack peak after SSH logins,
+  and "What runs together in the heap" (the heap's size, a fresh boot, each SSH session).
+- man/mem.txt: the heap's size and the shell's share per login; docs/remote-access.md and
+  man/tar.txt: the heap per login and per SSH session.
+- docs/feature-review.md, section 1: the sizes `just features` prints.
+
+The sizes, from current `main` (a scratch directory, not your release `dist/`):
+
+```sh
+tools/release/build.sh release-dev size-check /tmp/size-check
+arm-none-eabi-size /tmp/size-check/sos-size-check-release-dev-INSECURE.elf
+grep 'image: .* KB of' /tmp/size-check/build-release-dev.log
+just features
+```
+
+with `just build` and `just build minsize` for the debug and minsize rows (their `image:` line
+is in the build output). Update each size, or mark it with its date if it isn't re-measured,
+in a docs-only pull request, and choose `$C` after it merges. The board figures (handshakes,
+stack, heap) wait for the candidate: step 4 takes them.
+
 ## Before you start
 
 - [ ] Your worktree is at the commit you mean to release, and that commit is on `main`. Set
@@ -133,42 +170,30 @@ tools/board/lock.sh release --who "<your name>"
 
 ## 6. Write the tag message
 
-### First: bring the documented sizes and memory figures up to date
+### First: the memory figures
 
-The docs quote image sizes, flash use, and heap, stack and RAM figures. Check them against this
-candidate before the notes say anything about it. List the lines that quote one:
+Step 0 brought the sizes up to date; the heap figures need the candidate on the board, so they
+come from the two `mem` outputs of step 4 (idle, and with three SSH sessions). Compare them with
+the memory spots step 0 lists: the heap's total, a fresh boot (`in use`), each SSH session
+(`ssh/tls` for three, divided by three), the shell per login (`shell`) and the stack peak.
+Update each figure, or mark it with its date if it isn't re-measured.
 
-```sh
-git grep -nE '[0-9][0-9,.]* ?(KB|MB|kB|bytes)\b' -- README.md ':(glob)docs/*.md' \
-    ':(glob)man/*.txt' ':(glob)src/*/README.md' |
-  grep -iE 'image|flash|heap|\bRAM\b|free|stack|bss|\btext\b'
-```
+If nothing changed, go on to the message. If a figure changed, it goes to `main` in a
+docs-only pull request (the man pages ship in the release's `man.bundle`, so the tag must
+contain them), and its merge is the new `$C`:
 
-You should see about 90 lines. Most are limits set in the code (the 64 KB reserve, a 32 KB
-stack, a 4 KB ring) and stay as they are. The ones that are measurements, and drift:
+1. Set `C` to the merge and check its 8 CI checks ("Before you start").
+2. Build step 1 again from it. The image differs from the one you tested only in its embedded
+   commit. Check that with `arm-none-eabi-size` on the old and the new `.elf`:
 
-- README.md, "Small": the image's size range and the heap's size.
-- docs/building.md: the preset table (image, handshakes, stack peak) and the `-O2` section.
-- docs/system.md: the `image:` line of the build's size check, the stack peak after SSH logins,
-  and "What runs together in the heap" (the heap's size, a fresh boot, each SSH session).
-- man/mem.txt: the heap's size and the shell's share per login; docs/remote-access.md and
-  man/tar.txt: the heap per login and per SSH session.
-- docs/feature-review.md, section 1: the sizes `just features` prints.
+   ```sh
+   e=sos-$V-release-dev-INSECURE.elf
+   arm-none-eabi-size <old dist>/$e dist/$e
+   ```
 
-Take the figures from this candidate:
-
-```sh
-for f in dist/sos-$V-*.elf; do arm-none-eabi-size "$f" | tail -1; done
-grep 'image: .* KB of' dist/build-*.log
-```
-
-the sizes `just features` printed in step 4, and the two `mem` outputs from step 4 (idle, and
-with three SSH sessions: the heap's total, `in use`, `ssh/tls`, `shell` and `stack`).
-
-Update each figure, or mark it with its date if it isn't re-measured. If anything changed, it
-goes to `main` in a docs-only pull request, and its merge is the new `$C`: build step 1 again
-from it and check its 8 CI checks ("Before you start"); a docs-only change needs no new board
-run (steps 2 to 4).
+   You should see the same `text` and `data` on both lines; then the results of steps 2 to 4
+   carry over, since the firmware is the same. **If `text` or `data` differ,** run steps 2 to
+   5 again on the new image.
 
 ### Then: the message
 
