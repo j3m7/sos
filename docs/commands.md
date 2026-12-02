@@ -194,6 +194,7 @@ pasted are left out.
 | `mv <from> <to>` | any | move or rename a file or directory ([page](../man/mv.txt)) |
 | `rm <path>`<br>`rm -r [-v] <path>` | any | delete a file, an empty directory, or with -r a directory tree ([page](../man/rm.txt)) |
 | `mkdir <dir>` | any | create a directory ([page](../man/mkdir.txt)) |
+| `du [-s] [-b] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
 | `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
 | `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]`<br>`<command> \| sha1sum -c [--ignore-missing] [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
