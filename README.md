@@ -16,8 +16,8 @@ runs SOS day to day, with secure boot on.
 
 ## What it does
 
-- **SSH shell:** up to 3 sessions at once, Ed25519 public-key login, and SFTP and `scp` on the
-  same port. The shell has:
+- **SSH shell:** up to 3 sessions at once, public-key login (Ed25519 or ECDSA P-256 keys), and
+  SFTP and `scp` on the same port. The shell has:
   - line editing, history and Ctrl-R search, and tab completion;
   - pipes, and a pager (`more`) and editor (`edit`) that work over SSH and on the console.
 
@@ -71,7 +71,7 @@ runs SOS day to day, with secure boot on.
   - Secrets leave the board in the clear only on the USB serial console.
   - Changes to configuration and system files are allowed only from the console, not over SSH.
 - **Small:**
-  - The firmware image is about 1.6 MB of the 4 MB flash.
+  - The firmware image takes 1.6 to 2.0 MB of the 4 MB flash, depending on the build.
   - The shared heap is about 330 KB. Each subsystem's share is shown by `mem` and documented in
     [system.md](docs/system.md).
   - Large data lives on the card.
@@ -96,7 +96,8 @@ runs SOS day to day, with secure boot on.
 - **Not offered:**
   - running programs over SSH (`ssh host cmd`): pipe commands into `ssh -T` instead;
   - STARTTLS (SMTP on port 587);
-  - plain HTTP, except in `fetch`;
+  - plain HTTP, except for `fetch` and for the certificate downloads of `tls roots add`
+    (certificate URLs are often plain HTTP);
   - a graphical interface;
   - running Linux or POSIX software;
   - serving more than a few users.
