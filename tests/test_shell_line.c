@@ -465,7 +465,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strcmp(cmd, "quiet"))
         return true;
     if (!strcmp(argv[0], "clear")) {        // the real command (src/shell/clear_cmd.c)
-        clear_command(sh, (char *)args);
+        char text[SHELL_LINE_MAX + 1];      // its arguments as shell.c hands them: writable
+        if (args)
+            snprintf(text, sizeof(text), "%s", args);
+        clear_command(sh, args ? text : NULL);
         return true;
     }
     if (chain_command(sh, cmd))
