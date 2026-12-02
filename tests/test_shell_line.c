@@ -593,6 +593,12 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_ask(sh, "Password: ", true, fake_answer, NULL);
         return true;
     }
+    if (!strcmp(cmd, "asksecretjob")) {     // a password question while a job runs
+        shell_ask(sh, "Password: ", true, fake_answer, NULL);
+        job_calls = job_cancels = 0;
+        shell_run_job(sh, fake_job, &job_arg_token);
+        return true;
+    }
     if (!strcmp(cmd, "askjob")) {           // a job with a question pending (as chat's can be)
         shell_printf(sh, "hold on\n");
         shell_ask(sh, "Really? ", false, fake_answer, NULL);
@@ -5025,6 +5031,41 @@ TEST(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it) {
     shell_end(&sh);
 }
 
+// Ctrl-Z with a password half typed (typed ahead while the job runs): the stop wipes it, it never
+// runs as a command, and `fg` asks again from an empty line.
+TEST(ctrl_z_at_a_secret_question_wipes_what_was_typed) {
+    start(&io_plain);
+    job_steps = 40;
+    job_silent = 40;
+    type("asksecretjob\r");
+    type("hunt");                           // typed ahead: the start of the password
+    CHECK_EQ(sh.ahead_len, 4u);
+    clear_out();
+    type("er\x1a");
+    CHECK_HAS("[1] stopped: asksecretjob\n");
+    CHECK_EQ(sh.ahead_len, 0u);
+    for (size_t i = 0; i < sizeof(sh.ahead); i++)
+        CHECK(sh.ahead[i] == 0);
+    CHECK_EQ(sh.le.len, 0u);
+    CHECK(sh.answer == NULL);
+    int ran = n_executed;
+    idle(3);
+    CHECK_EQ(n_executed, ran);              // nothing typed ran as a command
+    CHECK_LACKS("hunt");
+    clear_out();
+    type("fg\r");
+    idle(2);
+    CHECK(sh.answer != NULL && sh.secret);
+    CHECK_EQ(sh.le.len, 0u);
+    type("\x03");                           // Ctrl-C: the job; then the question
+    idle(2);
+    type("\x03");
+    CHECK_HAS("answered <(cancelled)>");
+    CHECK_LACKS("hunt");
+    job_silent = 0;
+    shell_end(&sh);
+}
+
 // For Lua's prompt and chat (shell.h): a question or job is found in the foreground or in a
 // stopped background job, and dropping a stopped job's question ends a job left with nothing.
 TEST(questions_and_jobs_are_found_in_background_entries) {
@@ -5527,6 +5568,7 @@ TEST_MAIN(
     RUN(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it);
     RUN(ctrl_z_at_the_cap_leaves_the_job_running);
     RUN(questions_and_jobs_are_found_in_background_entries);
+    RUN(ctrl_z_at_a_secret_question_wipes_what_was_typed);
     RUN(the_caps_count_running_and_unshown_jobs);
     RUN(a_full_ring_pauses_its_job_until_shown);
     RUN(held_output_stops_at_16_kb_on_the_board);

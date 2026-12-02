@@ -1942,7 +1942,9 @@ static bool fg_install(shell_t *sh, shell_bg_t *e) {
     ctx_give(sh, &e->ctx);
     memset(&e->ctx, 0, sizeof(e->ctx));     // the shell's now
     bg_free(e);
-    if (q.fn) {
+    if (q.fn) {                             // asked afresh: from an empty line
+        lineedit_clear(&sh->le);
+        pend_drop(sh);
         sh->answer = q.fn;
         sh->answer_arg = q.arg;
         sh->ask_prompt = q.prompt;
@@ -1986,6 +1988,15 @@ static bool fg_stop(shell_t *sh) {
         q->chars = sh->ask_chars;
         q->hist = sh->ask_hist;
         q->hist_size = sh->ask_hist_size;
+        // What was typed meanwhile was its answer (typed ahead while the job ran, or in the
+        // line): not commands now, and never kept for `fg` (a password half typed). Wiped.
+        if (sh->secret)
+            lineedit_wipe_kill(&sh->le);
+        lineedit_clear(&sh->le);
+        pend_drop(sh);
+        shown_forget(sh);
+        wipe(sh->ahead, sizeof(sh->ahead));
+        sh->ahead_len = 0;
         sh->answer = NULL;
         sh->secret = sh->ask_eof = false;
         sh->ask_complete = NULL;
