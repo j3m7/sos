@@ -691,7 +691,14 @@ def s_close(fd):
 
 
 def s_path_op(op, path):
-    return bytes([{"remove": 4, "mkdir": 6, "rmdir": 7}[op]]) + sp(path)
+    return {"remove": b"\x04", "mkdir": b"\x06\x00", "rmdir": b"\x07"}[op] + sp(path)
+
+
+def s_setstat(sub, path=None, fd=None, v=None):
+    """op 6's SETSTAT functions (#676): 1 check, 2 settime, 3 truncate by path; 4 ftruncate,
+    5 fsettime, 6 check by handle."""
+    arg = sp(path) if fd is None else bytes([fd + 2])
+    return bytes([6, sub]) + arg + (b"" if v is None else struct.pack(">I", v))
 
 
 def s_rename(a, b):
@@ -723,6 +730,12 @@ def sftp_fs():
           s_write(3, b"gone") + s_open(b"/again", FA_READ | FA_WRITE | FA_CREAT))
     write("sftp_fs", "no-mode", s_open(b"/x", 0) + s_open(b"/x", FA_CREAT) +
           s_open(b"/missing", FA_READ))
+    write("sftp_fs", "setstat", s_open(b"/s.txt", FA_WRITE | FA_CREAT) + s_write(0, b"hello") +
+          s_setstat(5, fd=0, v=1700000000) + s_setstat(4, fd=0, v=2) + s_setstat(6, fd=0) +
+          s_close(0) + s_setstat(1, b"/s.txt") + s_setstat(2, b"/s.txt", v=0) +
+          s_setstat(3, b"/s.txt", v=4) + s_setstat(3, b"/s.txt", v=0x80000000) +
+          s_open(b"/s.txt", FA_READ) + s_setstat(4, fd=0, v=9) + s_close(0) +
+          b"".join(s_setstat(2, p, v=1700000000) + s_setstat(3, p, v=0) for p in protected))
 
 
 # --- sshd_auth: the trusted keys, then steps (fuzz_sshd_auth.c LLVMFuzzerTestOneInput) --------

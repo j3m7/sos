@@ -110,6 +110,12 @@ extern "C"
 #define WOLFSSH_SFTP
 #define WOLFSSH_FATFS
 #define WOLFSSH_FATFS_MAX_FILES 1
+/* The largest file offset wolfSSH accepts. Its default is 2 GiB - 1 without SIZEOF_OFF_T 8, which
+ * would refuse a SETSTAT size of 2 GiB or more (#676). SOS's file functions take the full 64-bit
+ * offset and refuse what the card can't hold themselves (src/ssh/sftp_fs.c: 4 GiB - 1 on FAT32).
+ * In wolfsftp.c only SETSTAT/FSETSTAT's sizes use it; reads and writes go to sftp_fs.c with the
+ * request's two offset words, never through wResolveOffset(). */
+#define WOLFSSH_MAX_FILE_OFFSET 0x7FFFFFFFFFFFFFFFULL
 /* WOLFSSH_MAX_SFTP_RW stays at wolfSSH's default, 32 KB: wolfSSH refuses (fatally) a READ for
  * more than it, and OpenSSH's sftp asks for 32 KB. Each request is handled in one main-loop pass,
  * so a 32 KB reply holds the loop while it's encrypted (see docs/files.md,
