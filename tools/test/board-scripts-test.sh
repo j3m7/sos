@@ -80,6 +80,65 @@ SOS_BOARDS_CONF=$tmp/absent "$lock" status >/dev/null 2>&1
 [[ $("$lock" holder --board two --times) == $'Bo\t0\t7' ]] ||
     fail "holder --times: $("$lock" holder --board two --times | od -c | head -2)"
 
+# mail-test.py and a mail command the board refuses up front for want of memory (#712): its
+# refusal() reads the reason, a refused sync is REFUSED (not a timeout or a FAIL) with the steps
+# that need it skipped, and the exit code is 3 when nothing failed but something was refused.
+# No board and no account file: the steps run against a fake console.
+out=$(python3 -I - "$root/tools/board/mail-test.py" <<'PY' 2>&1
+import importlib.util, sys, types
+spec = importlib.util.spec_from_file_location("mailtest", sys.argv[1])
+mt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mt)
+bad = []
+def want(name, got, expected):
+    if got != expected:
+        bad.append(f"{name}: got {got!r}, expected {expected!r}")
+
+seen_707 = ("mail sync t1 INBOX\nmail sync: t1: not enough free memory for a sync "
+            "(146 KB needed, 142 KB free)\nsos> ")
+want("the sync's refusal", mt.refusal(seen_707),
+     "not enough free memory for a sync (146 KB needed, 142 KB free)")
+want("send's refusal", mt.refusal("mail send: not enough free memory for a connection (not sent)\n"),
+     "not enough free memory for a connection (not sent)")
+want("TLS's refusal", mt.refusal("http: not enough free memory for a TLS connection\nsos> "),
+     "not enough free memory for a TLS connection")
+want("a sync that runs", mt.refusal("mail sync t1 INBOX\nlogging in to imap.example.com...\n"), None)
+
+class FakeConsole:
+    """Answers wait_for() from a script of outputs; records what was typed."""
+    def __init__(self, outputs):
+        self.outputs, self.typed = list(outputs), []
+    def drain(self, **kw):
+        pass
+    def write(self, text):
+        self.typed.append(text)
+    def wait_for(self, pattern, timeout):
+        return self.outputs.pop(0)
+    def run(self, line, timeout=30):
+        raise AssertionError(f"ran {line!r} after a refused sync")
+
+run = mt.Run(["pw"], set())
+# The refusal arrives in two reads: the reason's figures come with the prompt.
+ch = FakeConsole(["mail sync t1 INBOX\nmail sync: t1: not enough free memory for a sync ",
+                  "(146 KB needed, 142 KB free)\nsos> "])
+mt.sync_steps(ch, run, types.SimpleNamespace(sync_timeout=60, refetch=False, changes=False), {})
+want("typed", ch.typed, ["mail sync t1 INBOX\r"])
+want("refused", run.refused,
+     [("mail sync", "not enough free memory for a sync (146 KB needed, 142 KB free)")])
+want("no pass or fail", run.results, [])
+want("exit: refused only", run.exit_code(), mt.EXIT_REFUSED)
+if "refused: mail sync: not enough free memory for a sync (146 KB needed" not in run.summary():
+    bad.append(f"summary: {run.summary()!r}")
+run.check("a step", True)
+want("exit: passed and refused", run.exit_code(), 3)
+run.check("another", False)
+want("exit: a failure wins", run.exit_code(), 1)
+want("exit: all passed", mt.Run([], set()).exit_code(), 0)
+print("\n".join(bad) if bad else "ok")
+PY
+)
+[[ $out == *ok ]] || fail "mail-test.py refusals: $out"
+
 if [[ $failed -eq 0 ]]; then
     echo "board scripts: all passed"
 fi
