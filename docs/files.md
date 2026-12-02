@@ -214,6 +214,11 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
   overwrite, not "archive file" as on Unix).
 - **Dates are kept:** files and directories get the archive's dates (UTC, like every file
   date on the card). Modes and owners are ignored.
+- **Progress and summary:** on a terminal (the console, SSH with a pty) `tar x` and `tar c`
+  keep a progress line up to date: files, size, rate, how much of the archive is read and the
+  directory being written. It ends with the counts, size, time and rate (`28258 files, 0
+  directories, 0 skipped: 305 MB from 49.5 MB in 41:12 (126 KB/s, 11 files/s)`), and one log
+  line says the same for `dmesg` later.
 - **Memory:** about 21 KB, plus 40 KB for a gzipped archive; one of `tar`, `gunzip`, `zcat`,
   `gzip` and `fetch` runs at a time.
 
