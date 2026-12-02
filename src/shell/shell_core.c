@@ -51,6 +51,8 @@ static void write_out(shell_t *sh, const char *buf, size_t len);
 static bool bg_holds(const shell_t *sh);
 static bool bg_any(const shell_t *sh, bool running_only);
 static void bg_put(shell_t *sh, const char *buf, size_t len);
+
+#define RING_STEP 1024                  // a ring grows by this much (§3.2)
 static size_t bg_room(const shell_bg_t *e);
 
 // A line of more than one command (docs/design/binary-pipes.md §2): `fetch <url> - | tar x`.
@@ -301,6 +303,8 @@ static bool to_pipe(const shell_t *sh) {
 // Everything the shell and its commands print: through the line's pipeline when there is one
 // (nothing on screen with `| more`), else to the terminal.
 static void write_out(shell_t *sh, const char *buf, size_t len) {
+    if (sh->cur && len)
+        sh->cur->wrote = true;              // not waiting for room (bg_step())
     if (sh->chain && sh->chain->muted && chain_cur(sh))
         return;
     if (to_ring(sh))
@@ -376,6 +380,8 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 }
 
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
+    if (sh->cur && len)
+        sh->cur->wrote = true;
     if (sh->chain && sh->chain->muted && chain_cur(sh))
         return;
     pipeline_t *p = &sh->pipe;
@@ -1285,6 +1291,13 @@ void shell_raw_key(shell_t *sh, int key) {
         sh->key(sh, key, sh->job_arg);
 }
 
+void shell_attached(shell_t *sh) {
+    for (int i = 0; i < SHELL_BG_MAX; i++) {
+        shell_bg_t *e = &sh->bg[i];
+        e->replay = e->state == SHELL_BG_RUNNING && (e->held.len || e->held.dropped);
+    }
+}
+
 bool shell_worth_keeping(const shell_t *sh) {
     // A finished background job whose output hasn't been shown yet counts too.
     return shell_busy(sh) || sh->answer != NULL || bg_any(sh, false);
@@ -1409,6 +1422,8 @@ int shell_write_space(shell_t *sh) {
         size_t room = bg_room(sh->cur);
         if (!room)
             sh->cur->paused = true;     // until it writes after all (bg_put())
+        if (room < RING_STEP)
+            sh->cur->low_room = true;   // and if it then writes nothing: paused (bg_step())
         return room < SHELL_JOB_RING ? (int)room : SHELL_JOB_RING;
     }
     if (!sh->io->write_space)
@@ -1470,7 +1485,6 @@ void shell_end_foreground_because(shell_t *sh, const char *why) {
 // own pipeline and chain. What it prints for the terminal goes into its ring (bg_put()), shown
 // later by a foreground job of the shell's own (show_step()): the done notice, or `jobs -o`.
 
-#define RING_STEP 1024                  // a ring grows by this much (§3.2)
 #define SHOW_PASS 1024                  // held output shown in one step at most
 enum { SHOW_NONE, SHOW_OUT, SHOW_NOTICE, SHOW_FG };  // shell_bg_t.showing
 
@@ -1708,6 +1722,7 @@ static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
     shell_ctx_t fg;
     bg_enter(sh, e, &fg);
     e->paused = false;                  // set again if this step finds no room and waits
+    e->low_room = e->wrote = false;
     if (!cancel) {                      // tee and `>` sync a stalled stream
         if (sh->pipe.first)
             pipe_tick(&sh->pipe);
@@ -1717,6 +1732,12 @@ static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
     bool more = false;
     if (sh->job) {
         more = sh->job(sh, sh->job_arg, cancel);
+        // Offered less than a ring step and wrote nothing: a paced producer (cat, tar's
+        // listing) wanting more room than is left, as good as paused (the 0 case above). A job
+        // waiting on the network with a nearly full ring counts too: its next write would pause
+        // it anyway, and its own timeouts are far shorter than a detached shell's 30 minutes.
+        if (more && !cancel && e->low_room && !e->wrote)
+            e->paused = true;
         if (more && !cancel && sh->pipe.pending && sh->pipe.done) {
             end_job_quietly(sh);        // head has its lines
             more = false;
@@ -1882,15 +1903,26 @@ static void bg_notice(shell_t *sh) {
     shell_bg_t *e = NULL;
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         shell_bg_t *b = &sh->bg[i];
+        // After `attach` (shell_attached()): a running job's held output, once. A job that
+        // has ended or stopped since says so in its own notice (its output with it, or kept
+        // for `fg`), and one already shown (`jobs -o`) has nothing left: neither replays.
+        if (b->replay && (b->state != SHELL_BG_RUNNING || b->showing ||
+                          (!b->held.len && !b->held.dropped)))
+            b->replay = false;
         bool due = (b->state == SHELL_BG_DONE && !b->showing) ||
-                   (b->state == SHELL_BG_STOPPED && !b->told);
+                   (b->state == SHELL_BG_STOPPED && !b->told) || b->replay;
         if (due && (!e || b->id < e->id))
             e = b;
     }
     if (!e)
         return;
     shell_hide_input(sh);
-    if (e->state == SHELL_BG_STOPPED) {     // one line; its output stays held for `fg`
+    if (e->replay) {                        // "[n] running: <line>", then what it held
+        e->replay = false;
+        shell_printf(sh, "[%u] running: %s\n", e->id, e->line);
+        e->showing = SHOW_OUT;
+        shell_run_job(sh, show_step, e);
+    } else if (e->state == SHELL_BG_STOPPED) {  // one line; its output stays held for `fg`
         e->told = true;
         shell_printf(sh, "[%u] stopped: %s (%s; 'fg %%%u')\n", e->id, e->line, e->why, e->id);
     } else {

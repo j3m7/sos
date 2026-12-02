@@ -79,8 +79,9 @@ on channel 0`, `lost connection`). `scp -p` keeps the modification time. See
 ## Detached sessions
 
 When an SSH connection drops (you kill the client, Wi-Fi is lost, you type ssh's `~.`) while its
-shell has a running command, commands typed ahead, or an open question (`cp`'s overwrite
-question, the `lua` prompt), the shell is not ended. It is **detached**: the command keeps
+shell has a running command (in the foreground or in the background, `&`), commands typed ahead,
+an open question (`cp`'s overwrite question, the `lua` prompt), or a background job's notice
+not yet shown, the shell is not ended. It is **detached**: the command keeps
 running and the newest 4 KB of its output is kept. A shell at an idle prompt is ended as before.
 Being in the chat room alone doesn't keep a shell; a detached shell leaves the room.
 
@@ -103,7 +104,10 @@ gets one back:
 - `attach d1` ends your current shell and puts you in the detached one. It prints `attached to
   d1 (detached 12m ago)`, then `[... <n> bytes not shown ...]` if output was dropped, then the
   kept output, then the prompt or the open question again. The history, the running command and
-  an open question all carry over.
+  an open question all carry over. Background jobs carry over too: they ran on while detached,
+  holding their output as always ([man jobs](../man/jobs.txt)), and at the prompt each is shown
+  in job order, a finished one's notice with its output (`[1] done: ...`) and a running one's
+  output so far (`[2] running: ...`). A stopped job keeps its output for `fg`.
 - `attach 2` takes over live session 2 when it is yours and worth keeping. Use it after Wi-Fi
   drops: the board notices a vanished client only after about 2 minutes (TCP keepalive). The old
   connection gets `[taken over by a new login from <ip>]` and is closed. You aren't asked to
@@ -117,7 +121,8 @@ Rules:
   keys see nothing at login, and their `attach` lists nothing of yours.
 - At most 2 detached shells. If both hold shells that are still running, a third drop ends its
   shell as before and the log says so. An idle detached shell is freed to make room.
-- A detached shell is freed when it has been idle (nothing running) for 30 minutes, when it runs
+- A detached shell is freed when it has been idle (nothing running; a background job paused
+  for room to hold its output counts as idle) for 30 minutes, when it runs
   `exit` or `logout` that you typed ahead before the drop, when its key is removed with `key
   del`, when the SSH server stops, and at reboot. Nothing survives a reboot.
 - `key del` also ends that key's live sessions, shells and SFTP, at once: their clients are
