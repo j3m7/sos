@@ -39,9 +39,11 @@
 // (FatFs built with FF_USE_CHMOD 1, config/fatfs/ffconf.h).
 //
 // Memory: the job (two FatFs files, the parser with its name and pax buffers, two 4 KB buffers,
-// paths: ~22 KB) and, for a gzipped archive, zlib's ~40 KB; the hashes of the paths created
-// (8 bytes each, grown as needed, up to SEEN_MAX). Refused when that would leave less than
-// HEAP_KEEP free; and one at a time across the shells (files/bigjob.h).
+// paths: ~22 KB) and, for a gzipped archive, zlib's ~40 KB, refused at the start when that would
+// leave less than HEAP_KEEP free; one at a time across the shells (files/bigjob.h). Then the
+// hashes of the paths created: 8 bytes each, in 4 KB blocks as needed, up to 8192 (64 KB). A
+// block that would leave less than HEAP_KEEP free isn't taken, and the run says it can't remember
+// more paths: on a busy heap that comes well before 8192 (#687).
 
 #include "files/tar.h"
 
@@ -76,8 +78,9 @@ _Static_assert(FF_USE_CHMOD == 1,
 #define STEP_US     20000           // work per job step before letting the main loop run
 #define BUF         4096            // the read buffer, and gzip's output buffer
 #define HEAP_KEEP   (64u * 1024u)   // heap left free while a job runs (a TLS handshake)
-#define SEEN_MIN    256             // hashes of created paths: the first allocation
-#define SEEN_MAX    8192            // and the most kept (64 KB)
+#define SEEN_BLOCK  512             // hashes of created paths per block (4 KB), each block
+                                    // allocated when needed and never moved (#687)
+#define SEEN_BLOCKS 16              // and the most blocks: 8192 hashes, 64 KB
 #define FAT32_MAX   0xffffffffull   // the largest file FAT32 holds
 #define LINE_MAX    (2 * TAR_NAME_MAX + 96)
 #define PART        ".part"
@@ -109,8 +112,8 @@ typedef struct {
     uint64_t bytes;                 // xf: file data written; tf: the sizes listed
     uint64_t arc_read, arc_size;    // archive bytes read, and its size (0 from a pipe)
     progline_t prog;                // xf on a terminal, without v (#679)
-    uint64_t *seen;                 // hashes of the paths created, sorted
-    size_t seen_n, seen_cap;
+    uint64_t *seen[SEEN_BLOCKS];    // hashes of the paths created: blocks, each one sorted
+    size_t seen_n;                  // hashes kept, the last block's filling first
     uint64_t synced_at;
     const uint8_t *cur;             // tar bytes not yet given to the parser
     size_t cur_len;
@@ -166,12 +169,26 @@ static uint64_t path_hash(const char *s) {
     return h;
 }
 
-// Where `h` is in the sorted j->seen, or would go.
-static size_t seen_at(const tarjob_t *j, uint64_t h) {
-    size_t lo = 0, hi = j->seen_n;
+// The hashes are kept in 4 KB blocks of SEEN_BLOCK, allocated as the run creates paths. A block
+// is never moved or grown, so the heap gets no holes from copies (a doubling realloc left the old
+// array behind as a hole each time, and pushed the heap's top up, #687), and each block is asked
+// for on its own against HEAP_KEEP: on a busy heap the run remembers what fits, 512 at a time.
+// Each block is sorted, so a lookup is a binary search per block (at most 16 of 9 steps).
+
+// How many hashes block `b` holds.
+static size_t seen_in(const tarjob_t *j, size_t b) {
+    size_t before = b * SEEN_BLOCK;
+    if (j->seen_n <= before)
+        return 0;
+    return j->seen_n - before < SEEN_BLOCK ? j->seen_n - before : SEEN_BLOCK;
+}
+
+// Where `h` is in the sorted block `p` of `n` hashes, or would go.
+static size_t seen_at(const uint64_t *p, size_t n, uint64_t h) {
+    size_t lo = 0, hi = n;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
-        if (j->seen[mid] < h)
+        if (p[mid] < h)
             lo = mid + 1;
         else
             hi = mid;
@@ -179,36 +196,44 @@ static size_t seen_at(const tarjob_t *j, uint64_t h) {
     return lo;
 }
 
+static bool seen_hash(const tarjob_t *j, uint64_t h) {
+    for (size_t b = 0; b < SEEN_BLOCKS && seen_in(j, b); b++) {
+        size_t n = seen_in(j, b), i = seen_at(j->seen[b], n, h);
+        if (i < n && j->seen[b][i] == h)
+            return true;
+    }
+    return false;
+}
+
 static bool seen_has(const tarjob_t *j, const char *path) {
-    uint64_t h = path_hash(path);
-    size_t i = seen_at(j, h);
-    return i < j->seen_n && j->seen[i] == h;
+    return seen_hash(j, path_hash(path));
 }
 
 static void seen_add(shell_t *sh, tarjob_t *j, const char *path) {
     uint64_t h = path_hash(path);
-    size_t i = seen_at(j, h);
-    if (i < j->seen_n && j->seen[i] == h)
+    if (seen_hash(j, h))
         return;
-    if (j->seen_n == j->seen_cap) {
-        size_t cap = j->seen_cap ? 2 * j->seen_cap : SEEN_MIN;
+    size_t b = j->seen_n / SEEN_BLOCK;
+    if (j->seen_n % SEEN_BLOCK == 0) {      // the last block is full: a new one
         uint64_t *p = NULL;
-        if (cap <= SEEN_MAX && heap_free() >= cap * sizeof(*p) + HEAP_KEEP)
-            p = heap_realloc(HEAP_FILES, j->seen, cap * sizeof(*p));
+        if (b < SEEN_BLOCKS && heap_free() >= SEEN_BLOCK * sizeof(*p) + HEAP_KEEP)
+            p = heap_alloc(HEAP_FILES, SEEN_BLOCK * sizeof(*p));
         if (!p) {
             if (!j->said_seen) {
                 progline_clear(&j->prog, sh);
-                shell_eprintf(sh, "tar: too many names to remember: from here an existing file "
-                                 "is replaced only with -f, and case clashes aren't caught\n");
+                shell_eprintf(sh, "tar: too many names to remember (%u): from here an existing "
+                                  "file is replaced only with -f, and case clashes aren't caught\n",
+                              (unsigned)j->seen_n);
             }
             j->said_seen = true;
             return;
         }
-        j->seen = p;
-        j->seen_cap = cap;
+        j->seen[b] = p;
     }
-    memmove(j->seen + i + 1, j->seen + i, (j->seen_n - i) * sizeof(*j->seen));
-    j->seen[i] = h;
+    uint64_t *p = j->seen[b];
+    size_t n = j->seen_n % SEEN_BLOCK, i = seen_at(p, n, h);
+    memmove(p + i + 1, p + i, (n - i) * sizeof(*p));
+    p[i] = h;
     j->seen_n++;
 }
 
@@ -564,7 +589,8 @@ static bool job_end(shell_t *sh, tarjob_t *j) {
         f_close(&j->in);
     bigjob_end(sh);
     files_release(j->hold);
-    heap_release(HEAP_FILES, j->seen);
+    for (size_t b = 0; b < SEEN_BLOCKS; b++)
+        heap_release(HEAP_FILES, j->seen[b]);
     heap_release(HEAP_FILES, j);
     return false;
 }

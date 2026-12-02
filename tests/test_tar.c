@@ -40,7 +40,7 @@
 
 // --- a card in memory -------------------------------------------------------------------------
 
-#define CARD_FILES 256
+#define CARD_FILES 1400      // room for an archive past two blocks of path hashes (#687)
 #define CARD_PATH  1100
 
 static struct {
@@ -395,9 +395,11 @@ bool sdcard_exfat(void) {
 }
 
 static size_t heap_free_now;
+static bool heap_counts;        // free shrinks with what the files tag holds (#687)
 
 size_t heap_free(void) {
-    return heap_free_now;
+    size_t used = heap_counts ? heap_tag_used(HEAP_FILES) : 0;
+    return heap_free_now > used ? heap_free_now - used : 0;
 }
 
 // --- a shell ------------------------------------------------------------------------------------
@@ -545,8 +547,11 @@ void log_msg(int priority, const char *fmt, ...) {
 }
 
 
+static size_t files_most;        // the most the files tag held while the last job ran
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
+    files_most = 0;
     while (true) {
         if (cancel_after && steps == cancel_after) {
             CHECK(!step(sh, arg, true));
@@ -555,6 +560,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         if (swap_after && steps == swap_after)
             card_gen++;
         steps++;
+        if (heap_tag_used(HEAP_FILES) > files_most)
+            files_most = heap_tag_used(HEAP_FILES);
         if (!step(sh, arg, false))
             return;
         if (steps >= 100000) {      // a job that never ends: one failure, not one a step
@@ -591,6 +598,7 @@ static void run(const char *line) {
 static void setup(void) {
     card_clear();
     heap_free_now = 300 * 1024;
+    heap_counts = false;
     write_space = 4096;
     paced = false;
     cancel_after = 0;
@@ -1990,6 +1998,81 @@ TEST(one_log_line_at_the_end) {
     check_released();
 }
 
+// --- the hashes of the paths created, in 4 KB blocks (#687) -------------------------------------
+
+// A plain archive: directory d, then `files` files d/f0000.txt ..., then the extra `more` entries.
+static size_t many_files(uint8_t *a, size_t cap, unsigned files, const char *const *more,
+                         size_t n_more) {
+    size_t n = tarw_header(a, "d", true, 0, 1700000000);
+    for (unsigned k = 0; k < files + n_more; k++) {
+        char name[32];
+        if (k < files)
+            snprintf(name, sizeof(name), "d/f%04u.txt", k);
+        else
+            snprintf(name, sizeof(name), "%s", more[k - files]);
+        CHECK(n + 1024 + 10240 < cap);
+        n += tarw_header(a + n, name, false, 1, 1700000000);
+        a[n] = 'x';
+        memset(a + n + 1, 0, 511);
+        n += 512;
+    }
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    return n + end;
+}
+
+// Past one block (512 hashes) and the next, a case clash and a repeated name are still known,
+// whichever block remembers the first one.
+TEST(xf_remembers_paths_across_blocks) {
+    setup();
+    static uint8_t a[1300 * 1024];
+    static const char *const more[] = {"d/F0007.TXT", "d/f0600.txt", "d/F1090.txt"};
+    size_t n = many_files(a, sizeof(a), 1100, more, 3);
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    CHECK_HAS("tar: d/F0007.TXT: same name as d/f0007.txt on FAT\n");     // block 0
+    CHECK_HAS("tar: d/F1090.txt: same name as d/f1090.txt on FAT\n");     // block 2
+    CHECK_HAS("1101 files, 1 directories, 2 skipped: ");                    // f0600 twice: replaced
+    CHECK_NOT("too many names");
+    CHECK(files_most > 3 * 4096);                                           // three blocks held
+    CHECK(!card_has_part());
+    check_released();
+}
+
+// On a busy heap a block that would leave less than HEAP_KEEP free isn't taken: the run says how
+// many paths it remembers, and goes on. Past that, an existing file is skipped without -f.
+TEST(xf_remembers_what_the_heap_allows) {
+    setup();                                    // the job's own size, with one block of hashes
+    static uint8_t a[1300 * 1024];
+    size_t n = many_files(a, sizeof(a), 1, NULL, 0);
+    card_add("/one.tar", false, a, n);
+    card_mk("/o1", true, "", 0);
+    tick = 20000;                               // a piece of work a step: the job is seen whole
+    run("tar xf /one.tar -C /o1");
+    tick = 1000;
+    size_t job = files_most - 4096;
+    check_released();
+
+    setup();                                    // room for the job and two blocks, not three
+    heap_counts = true;
+    heap_free_now = job + 64 * 1024 + 4096 + 4096 + 2048;
+    // Paths 1 to 1024 (d, f0000 ... f1022) are remembered, the rest not.
+    static const char *const more[] = {"d/f0005.txt", "d/f1060.txt", "d/F1050.TXT"};
+    n = many_files(a, sizeof(a), 1100, more, 3);
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    CHECK_HAS("tar: too many names to remember (1024): from here an existing file is replaced "
+              "only with -f, and case clashes aren't caught\n");
+    CHECK_NOT("tar: d/f0005.txt");              // remembered: the later one wins, as before
+    CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");   // not remembered: the first wins
+    CHECK_HAS("tar: d/F1050.TXT: exists (-f replaces it)\n");   // a clash, not caught as one
+    CHECK_HAS("1101 files, 1 directories, 2 skipped: ");
+    CHECK(files_most <= job + 2 * 4096 + 512);  // two blocks, never a third
+    check_released();
+}
+
 TEST_MAIN(
     names();
     RUN(the_table_follows_the_rule);
@@ -2030,6 +2113,8 @@ TEST_MAIN(
     RUN(no_progress_line_without_a_terminal_with_v_into_a_pipe_or_listing);
     RUN(cf_draws_a_progress_line_and_says_its_rate);
     RUN(one_log_line_at_the_end);
+    RUN(xf_remembers_paths_across_blocks);
+    RUN(xf_remembers_what_the_heap_allows);
     card_clear();
     free(out);
 )
