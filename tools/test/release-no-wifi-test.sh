@@ -66,6 +66,10 @@ expect 1 "an unsealed release-dev ELF is refused by name" "$tmp/sos-$T-release-d
 
 { head -c 1000 /dev/zero; printf 'cyw43_arch_init'; head -c 1000 /dev/zero; } > "$tmp/sos-$T-offline.elf"
 expect 1 "an image holding the driver's symbols is refused" "$tmp/sos-$T-offline.elf"
+{ head -c 1000 /dev/zero; printf 'CYW43 wifi up'; } > "$tmp/sos-$T-pico2.elf"
+expect 1 "an image holding \"CYW43\" in capitals is refused (any case)" "$tmp/sos-$T-pico2.elf"
+{ head -c 1000 /dev/zero; printf '43439A0-ROML'; } > "$tmp/sos-$T-offline.bin"
+expect 1 "the blob's version line in capitals is refused (any case)" "$tmp/sos-$T-offline.bin"
 { head -c 1000 /dev/zero; printf '43439a0-roml/sdio Version: 7.95.49'; } > "$tmp/sos-$T-pico2.bin"
 expect 1 "an image holding the blob's version line is refused" "$tmp/sos-$T-pico2.bin"
 

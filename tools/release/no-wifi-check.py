@@ -15,6 +15,7 @@
 #     for a published preset: release, release-dev-INSECURE, minsize and headless have Wi-Fi;
 #   - an image (.uf2, .bin, .elf) holds the driver: its symbol and log names ("cyw43");
 #   - any file holds the blob: its version line ("43439a0-roml") or its NVRAM ("wl0id=").
+#     Every marker matches in any case ("CYW43" log lines and macros as well).
 #     A .uf2 is checked on the image it carries (its payloads joined), so a marker split across
 #     two blocks is still found; a .tar.gz is checked on its unpacked members. (The tools
 #     tarball's sources may name cyw43 in a comment: only images are checked for the name.)
