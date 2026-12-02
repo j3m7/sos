@@ -148,7 +148,7 @@ time set 1796135400               (Unix seconds)
 - It isn't a drift measurement: it ends the RTC's drift baseline (`uptime history` shows `rtc
   set by hand`), and the next sync starts a new one.
 - The floor never refuses it, and it never moves the floor. Before the floor it warns:
-  `warning: earlier than the last time NTS verified (2026-11-30); a sync will move the clock
+  `warning: earlier than the last time NTS verified (2026-11-30 UTC); a sync will move the clock
   forward again`.
 - It is refused while a sync is running, since the sync's result is an offset from the clock as
   it was.
@@ -254,6 +254,12 @@ Shown in the zone:
 
 The columns of `ls`, `tar tf`, `mail list` and `uptime history` leave room for a 6-character
 abbreviation (`CET`, `ChST`, `+0530`); a longer one moves the rest of its line along.
+
+Old times are shown with the zone's rule of today: the board keeps a zone's current rule, not
+its history (below), so a file from before a country changed its rules shows with today's offset.
+The abbreviation always matches the offset shown, so the time named is the right instant. A date
+whose local year would leave 0-9999 (a certificate's "no expiry", 9999-12-31 23:59:59 UTC, seen
+east of UTC) is shown in UTC, labelled.
 
 Still UTC, and saying so:
 

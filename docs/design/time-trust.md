@@ -154,7 +154,7 @@ time set 1764599400               (Unix seconds)
   boot`). TLS_USER connections then check dates against it strictly. The next NTS sync may
   correct it, through §3.2 if the certificate dates disagree with it.
 - **The floor never refuses it**, since it's the owner at the console. It does warn when the
-  value is before the floor: `earlier than the last time NTS verified (2026-11-30); a sync
+  value is before the floor: `earlier than the last time NTS verified (2026-11-30 UTC); a sync
   will move the clock forward again`.
 - **A manual set never moves the floor.**
 - It is logged at notice (`time: set by hand to ... (was ...)`), like a sync's step.

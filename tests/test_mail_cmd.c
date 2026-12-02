@@ -22,7 +22,7 @@
 #include "mail_cmd_stubs.h"
 
 #include "test.h"
-#include "core/settings.h"
+#include "time/tzshow.h"
 
 #define ACCOUNT "t1"
 #define DRAFTS  CARD_MAIL_DRAFTS "/" ACCOUNT
@@ -168,6 +168,26 @@ TEST(send_question_cancelled) {
     stub_done();
 }
 
+// The Date: sent is in the saved zone, with its offset (#672): the same instant.
+static const char *kolkata(void) { return "<+0530>-5:30"; }
+
+TEST(send_dates_in_the_saved_zone) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    tzshow_source(kolkata);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    tzshow_source(NULL);
+    CHECK_EQ(W.smtp.messages, 1u);
+    const char *date = strstr(W.smtp.data, "Date: ");
+    const char *eol = date ? strstr(date, "\r\n") : NULL;
+    CHECK(date && eol && eol - date > 6 && !strncmp(eol - 6, " +0530", 6));
+    if (!date || !eol || strncmp(eol - 6, " +0530", 6))
+        fprintf(stderr, "  sent: %.80s\n", date ? date : W.smtp.data);
+    stub_done();
+}
+
 // #481 (b): sent=append, and the IMAP connection fails before LIST: the message went out, no
 // copy is in Sent, the record is kept, and the job ends cleanly (its Sent-copy source was never
 // opened).
@@ -273,6 +293,8 @@ static void gmail_shaped(const char *path, unsigned k) {
     write_file(path, msg);
 }
 
+static const char *madrid(void) { return "CET-1CEST,M3.5.0,M10.5.0/3"; }
+
 TEST(list_reads_a_long_header_whole) {
     world(false);
     three_messages();
@@ -302,13 +324,12 @@ TEST(list_reads_a_long_header_whole) {
     if (!stub_said("Gmail-shaped 3"))
         show_output();
     // With a zone set, the saved zone's time and its name (#672).
-    snprintf(settings()->tz_name, sizeof(settings()->tz_name), "Europe/Madrid");
-    snprintf(settings()->tz_rule, sizeof(settings()->tz_rule), "CET-1CEST,M3.5.0,M10.5.0/3");
+    tzshow_source(madrid);
     W.out_len = 0;
     W.out[0] = '\0';
     CHECK(MAIL("mail", "list", ACCOUNT));
     CHECK(stub_said("Nov 30 11:01 CET     Ana Example"));
-    settings()->tz_name[0] = settings()->tz_rule[0] = '\0';
+    tzshow_source(NULL);
     stub_done();
 }
 
@@ -635,6 +656,7 @@ TEST_MAIN(
     RUN(send_envelope_outlives_its_setup_step);
     RUN(send_not_confirmed);
     RUN(send_question_cancelled);
+    RUN(send_dates_in_the_saved_zone);
     RUN(send_append_fails_before_list);
     RUN(send_append_login_refused);
     RUN(sync_two_folders_then_list_and_read);

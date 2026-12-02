@@ -31,7 +31,6 @@
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/random.h"
-#include "core/settings.h"
 #include "ff.h"
 #include "files/bigjob.h"
 #include "files/files.h"
@@ -54,7 +53,7 @@
 #include "mail/sync.h"
 #include "shell/termtext.h"
 #include "time/timesync.h"
-#include "time/tzrule.h"
+#include "time/tzshow.h"
 #include "tls/tls.h"
 #include "tls/tls_admit.h"
 
@@ -538,9 +537,7 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
         return;
     }
     mail_msg_opts_t o = {.from = j->p->a.from, .date = (int64_t)time(NULL)};
-    tzrule_t tz;
-    tzrule_parse(settings()->tz_rule, &tz, NULL);       // UTC if none (#672)
-    o.utc_offset = tzrule_at(&tz, o.date).offset;
+    o.utc_offset = tzrule_at(tzshow_rule(), o.date).offset;     // the saved zone (#672)
     if (!random_bytes(NULL, o.random, sizeof(o.random))) {
         fail(sh, "mail send", NULL, "no random numbers for the Message-ID");
         job_free(j);

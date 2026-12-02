@@ -40,10 +40,19 @@ typedef enum {
 #define TZSHOW_DATE_TIME_SEC_WIDTH (20 + TZSHOW_ABBR_COLUMN)
 
 // t (seconds since 1970, UTC) as local time under r, in a form (or'ed with TZSHOW_PAD), into buf.
+// A local year outside 0-9999 is shown in UTC instead, labelled; a t beyond even that, as the
+// first or last second four digits of year hold, labelled UTC.
 void tzshow_format(const tzrule_t *r, int64_t t, int form, char *buf, unsigned len);
 
 // Where the saved rule comes from: a function giving its text, "" for none (UTC). NULL: UTC.
+// The one definition of the saved zone: everything shown, mail's Date: included, goes by it.
 void tzshow_source(const char *(*rule)(void));
+
+// The longest rule text kept for comparing (main.c asserts CONFIG_TZ_RULE_MAX fits).
+#define TZSHOW_RULE_MAX 63
+
+// How many times the rule has been parsed (tests: an unchanged rule isn't parsed again).
+unsigned tzshow_parses(void);
 
 // The saved rule, parsed (UTC when none is saved or it doesn't parse); valid until the next call.
 const tzrule_t *tzshow_rule(void);

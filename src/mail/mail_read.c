@@ -11,7 +11,6 @@
 #include <strings.h>
 
 #include "core/heaptag.h"
-#include "core/settings.h"
 #include "ff.h"
 #include "files/files.h"
 #include "files/sdcard.h"
@@ -31,7 +30,7 @@
 #include "mail/sync.h"
 #include "shell/termtext.h"
 #include "time/timeconv.h"
-#include "time/tzrule.h"
+#include "time/tzshow.h"
 #if SOS_HAVE_PAGER
 #include "edit/edit.h"
 #endif
@@ -160,7 +159,7 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     j->raw_cap = (size_t)size;
     snprintf(j->maildir, sizeof(j->maildir), "%s/%s%s%s", MAIL_DIR, account,
              mapped[0] ? "/" : "", mapped);
-    tzrule_parse(settings()->tz_rule, &j->tz, NULL);    // UTC if none
+    j->tz = *tzshow_rule();     // the saved zone as the listing starts (UTC if none, #672)
     j->i = j->st.n;
     return j;
 }

@@ -171,8 +171,8 @@ static void cmd_time_set(shell_t *sh, const char *value) {
     int64_t floor = timesync_floor();
     if (timetrust_set_warns(t, floor)) {
         timeconv_format(floor, date, sizeof(date));
-        shell_eprintf(sh, "warning: earlier than the last time NTS verified (%.10s); a sync will "
-                          "move the clock forward again\n", date);
+        shell_eprintf(sh, "warning: earlier than the last time NTS verified (%.10s UTC); a sync "
+                          "will move the clock forward again\n", date);
     }
 }
 

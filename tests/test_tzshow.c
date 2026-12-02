@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "chat/chat.h"
 #include "test.h"
 #include "time/timeconv.h"
 #include "time/tzshow.h"
@@ -135,6 +136,67 @@ TEST(dst_edges_for_file_stamps) {
 #undef FAT
 }
 
+// The rule is parsed when its text changes, not on every time shown (ls calls this per entry).
+TEST(an_unchanged_rule_is_parsed_once) {
+    static char text[64] = "CET-1CEST,M3.5.0,M10.5.0/3";
+    zone = text;
+    tzshow_source(zone_rule);
+    unsigned before = tzshow_parses();
+    for (int i = 0; i < 100; i++)
+        (void)show(1796013492 + i, TZSHOW_DATE_TIME);
+    CHECK_EQ(tzshow_parses() - before, 1);
+    snprintf(text, sizeof(text), "EST5EDT,M3.2.0,M11.1.0");
+    (void)show(1796013492, TZSHOW_TIME);
+    (void)show(1796013492, TZSHOW_TIME);
+    CHECK_EQ(tzshow_parses() - before, 2);
+}
+
+// The longest abbreviation a rule can give (TZRULE_ABBR_MAX, 15) fits every buffer it goes in,
+// a chat stamp's included; one of exactly the column's 6 gets no padding and no cut.
+TEST(longest_and_column_wide_abbreviations) {
+    char buf[TZSHOW_LEN];
+    zone = "<ABCDEFGHIJKLMNO>-1";
+    tzshow_source(zone_rule);
+    int64_t t = 1796013492;                                 // 2026-11-30 04:38:12 UTC
+    tzshow(t, TZSHOW_DATE_TIME_SEC | TZSHOW_PAD, buf, sizeof(buf));
+    CHECK_STR(buf, "2026-11-30 05:38:12 ABCDEFGHIJKLMNO");
+    CHECK(strlen(buf) < TZSHOW_LEN);
+    char stamp[CHAT_STAMP_MAX + 1];
+    tzshow(t, TZSHOW_TIME, stamp, sizeof(stamp));
+    CHECK_STR(stamp, "05:38 ABCDEFGHIJKLMNO");
+    zone = "<ABCDEF>-1";
+    tzshow(t, TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
+    CHECK_STR(buf, "2026-11-30 05:38 ABCDEF");
+    CHECK_EQ(strlen(buf), TZSHOW_DATE_TIME_WIDTH);
+}
+
+// Years four digits can't hold: local time only when it has four, else UTC, labelled; and no
+// overflow adding the offset to a crafted tar mtime (base-256, any int64_t).
+TEST(years_beyond_four_digits) {
+    char buf[TZSHOW_LEN];
+    zone = "<+14>-14";                                      // Kiritimati: furthest east
+    tzshow_source(zone_rule);
+    int64_t no_expiry = utc(9999, 12, 31, 23, 59, 59);      // RFC 5280's 99991231235959Z
+    tzshow(no_expiry, TZSHOW_DATE, buf, sizeof(buf));
+    CHECK_STR(buf, "9999-12-31 UTC");
+    tzshow(no_expiry - 86400, TZSHOW_DATE, buf, sizeof(buf));
+    CHECK_STR(buf, "9999-12-31 +14");                       // a day earlier is local
+    zone = "<-12>12";                                       // furthest west, before year 0
+    int64_t year0 = utc(0, 1, 1, 6, 0, 0);
+    tzshow(year0, TZSHOW_DATE_TIME, buf, sizeof(buf));
+    CHECK_STR(buf, "0000-01-01 06:00 UTC");
+    tzshow(INT64_MAX, TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    CHECK_STR(buf, "9999-12-31 23:59:59 UTC");
+    tzshow(INT64_MIN, TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    CHECK_STR(buf, "0000-01-01 00:00:00 UTC");
+    tzshow((int64_t)1 << 40, TZSHOW_DATE, buf, sizeof(buf));
+    CHECK_STR(buf, "9999-12-31 UTC");
+    tzshow(-((int64_t)1 << 40), TZSHOW_DATE, buf, sizeof(buf));
+    CHECK_STR(buf, "0000-01-01 UTC");
+    tzshow(utc(12000, 1, 1, 0, 0, 0), TZSHOW_DATE, buf, sizeof(buf));
+    CHECK_STR(buf, "9999-12-31 UTC");
+}
+
 TEST(fat_dates) {
     zone = "CET-1CEST,M3.5.0,M10.5.0/3";
     tzshow_source(zone_rule);
@@ -155,5 +217,8 @@ TEST_MAIN(
     RUN(padding_keeps_columns);
     RUN(rule_parsed_only_when_it_changes);
     RUN(dst_edges_for_file_stamps);
+    RUN(an_unchanged_rule_is_parsed_once);
+    RUN(longest_and_column_wide_abbreviations);
+    RUN(years_beyond_four_digits);
     RUN(fat_dates);
 )

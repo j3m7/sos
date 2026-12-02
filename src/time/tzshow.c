@@ -12,9 +12,10 @@
 #include "time/timeconv.h"
 
 static const char *(*source)(void);
-static char parsed_text[64];        // the rule text last parsed (CONFIG_TZ_RULE_MAX is 63)
+static char parsed_text[TZSHOW_RULE_MAX + 1];   // the rule text last parsed
 static bool parsed;
 static tzrule_t saved;
+static unsigned parses;
 
 // Calendar fields as text, then the abbreviation (padded on request).
 static void put(const timeconv_cal_t *c, const char *abbr, int form, char *buf, unsigned len) {
@@ -45,11 +46,34 @@ static void put(const timeconv_cal_t *c, const char *abbr, int form, char *buf, 
     }
 }
 
+static bool four_digit_year(const timeconv_cal_t *c) {
+    return c->year >= 0 && c->year <= 9999;
+}
+
+// Local time when it has a year of four digits; else UTC, labelled (a certificate's "no expiry"
+// 9999-12-31 23:59:59Z east of UTC); else, beyond four digits either way (only a crafted tar
+// header gets there), the first or last second they hold, labelled UTC. t + offset is added only
+// within tzrule_at()'s own range (|t| < 2^40 s, about 35,000 years), so it can't overflow.
 void tzshow_format(const tzrule_t *r, int64_t t, int form, char *buf, unsigned len) {
-    tzrule_local_t l = tzrule_at(r, t);
+    const int64_t far = (int64_t)1 << 40;
     timeconv_cal_t c;
-    timeconv_to_cal(t + l.offset, &c);
-    put(&c, l.abbr, form, buf, len);
+    if (t > -far && t < far) {
+        tzrule_local_t l = tzrule_at(r, t);
+        timeconv_to_cal(t + l.offset, &c);
+        if (four_digit_year(&c)) {
+            put(&c, l.abbr, form, buf, len);
+            return;
+        }
+        timeconv_to_cal(t, &c);
+        if (four_digit_year(&c)) {
+            put(&c, "UTC", form, buf, len);
+            return;
+        }
+    }
+    c = t < 0 ? (timeconv_cal_t){.year = 0, .month = 1, .day = 1}
+              : (timeconv_cal_t){.year = 9999, .month = 12, .day = 31, .hour = 23, .min = 59,
+                                 .sec = 59};
+    put(&c, "UTC", form, buf, len);
 }
 
 void tzshow_source(const char *(*rule)(void)) {
@@ -63,10 +87,17 @@ const tzrule_t *tzshow_rule(void) {
         text = "";
     if (!parsed || strcmp(text, parsed_text)) {
         snprintf(parsed_text, sizeof(parsed_text), "%s", text);
+        // A text longer than parsed_text is parsed whole each time (it never compares equal):
+        // right, only slower; main.c asserts the saved rule fits.
         tzrule_parse(text, &saved, NULL);           // "" or a bad rule: UTC, named "UTC"
         parsed = true;
+        parses++;
     }
     return &saved;
+}
+
+unsigned tzshow_parses(void) {
+    return parses;
 }
 
 void tzshow(int64_t t, int form, char *buf, unsigned len) {
