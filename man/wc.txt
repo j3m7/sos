@@ -2,6 +2,7 @@ NAME
     wc - count the lines, words and bytes of a command's output
 
 SYNOPSIS
+    wc <file>
     <command> | wc
 
 DESCRIPTION
@@ -12,8 +13,7 @@ DESCRIPTION
     runs drops the count.
 
 NOTES
-    wc works only after a '|': typed on its own it says so. More about pipes
-    in 'man more'.
+    'wc <file>' is 'cat <file> | wc'. More about pipes in 'man more'.
 
 SEE ALSO
     grep, head, tail, more

@@ -473,6 +473,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (chain_command(sh, cmd))
         return true;
+    if (!strcmp(argv[0], "cat") && argc == 2) {     // a file of four lines (#715's file forms)
+        shell_write(sh, "one\ntwo\nthree\nfour\n", 19);
+        return true;
+    }
     if (!strcmp(cmd, "hostile")) {          // a file's bytes, as cat writes them
         shell_write(sh, HOSTILE, sizeof(HOSTILE) - 1);
         return true;
@@ -2378,6 +2382,26 @@ TEST(pipe_ctrl_c_drops_what_tail_holds) {
     clear_out();
     type("");
     CHECK_OUT("step 2\nstep 3\nsos> ");
+}
+
+// #715: head, grep and wc with a file are `cat <file> | ...`, stages after them kept; without a
+// file they are what they were (only after a pipe), reaching the command table.
+TEST(filters_with_a_file_run_cat_through_them) {
+    start(&io_plain);
+    type("head 2 /f\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "cat /f"));
+    CHECK_OUT("head 2 /f\none\ntwo\nsos> ");
+    clear_out();
+    type("grep -v t '/my file' | wc\r");
+    CHECK(!strcmp(executed[1], "cat /my file"));
+    CHECK_OUT("grep -v t '/my file' | wc\n2 2 9\nsos> ");
+    clear_out();
+    type("wc /f > /out\r");                    // a redirect after it: the count goes to the file
+    CHECK(!strcmp(executed[2], "cat /f"));
+    clear_out();
+    type("head 5\r");                         // a count, no file: the command, as before
+    CHECK(!strcmp(executed[3], "head 5"));
 }
 
 TEST(pipe_with_a_filter_lets_a_question_and_raw_mode_through) {
@@ -4842,6 +4866,7 @@ TEST_MAIN(
     RUN(lines_against_the_grammar_run_nothing);
     RUN(pipe_stage_that_does_not_parse_runs_nothing);
     RUN(pipe_ctrl_c_drops_what_tail_holds);
+    RUN(filters_with_a_file_run_cat_through_them);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);
     RUN(pipe_with_a_filter_ends_with_the_session);

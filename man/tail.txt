@@ -1,22 +1,39 @@
 NAME
-    tail - the last lines of a command's output
+    tail - the last lines of a file or a command's output; follow a file
 
 SYNOPSIS
+    tail [<n>] <file>
+    tail -f [<n>] <file>
     <command> | tail [<n>]
 
 DESCRIPTION
-    Shows the last n lines of the command's output (10 without a number; 1 to
-    999999) once the command has finished ('ls | tail 3', 'dmesg | tail').
-    It keeps at most 4 KB: when the lines asked for are longer than that, it
-    shows the last whole lines that fit, and says nothing about it. A single
-    line longer than 4 KB shows its end. A last line without a newline is
-    counted as a line, as it came.
+    Shows the last n lines (10 without a number; 1 to 999999): of the file,
+    or of the command's output once it has finished ('ls | tail 3', 'dmesg
+    | tail'). It keeps at most 4 KB: when the lines asked for are longer
+    than that, it shows the last whole lines that fit, and says nothing
+    about it. A single line longer than 4 KB shows its end. A last line
+    without a newline is counted as a line, as it came. A file is read from
+    its last 4 KB only, so 'tail /sys/log/daemon.log' is quick whatever the
+    file's size.
 
-    Ctrl-C while the command runs drops what tail holds: nothing is shown.
+    -f follows the file: after the last lines it looks at the file every
+    half second and prints what was added, until Ctrl-C ('tail -f
+    /sys/log/daemon.log'). It never keeps the file open between looks, so
+    the log files go on being written, and the file can be renamed or
+    deleted meanwhile. A file that got shorter was truncated or rotated:
+    'tail: <file>: truncated', and it goes on from the file's beginning. A
+    file that is gone, or a card that was pulled, ends it ('tail: <file>:
+    gone'). While another program holds the file open to write it (a Lua
+    script's file for 2 s after its last write), the new lines wait for the
+    next look.
+
+    Ctrl-C while a command runs drops what tail holds: nothing is shown.
+    Stages after it take tail's lines: 'tail -f /sys/log/auth.log | grep
+    ssh'.
 
 NOTES
-    tail works only after a '|': typed on its own it says so. More about
-    pipes in 'man more'.
+    For the log kept in memory, 'dmesg -w' follows it the same way. More
+    about pipes in 'man more'.
 
 SEE ALSO
-    head, grep, wc, more
+    head, grep, wc, more, dmesg, log
