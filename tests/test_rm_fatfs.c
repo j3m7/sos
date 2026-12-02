@@ -874,6 +874,17 @@ static void denied_causes(BYTE fmt) {
     run("mv /d/f /into");                   // into /into, where an f is
     CHECK_OUT("mv: /d/f to /into/f: already exists\n");
     CHECK(!strstr(out, "card"));
+    char src[200] = "/", into[200] = "/", taken[400], line[400], want[1024];
+    memset(src + 1, 's', 120);              // two long paths: past shell_eprintf()'s 256 bytes
+    memset(into + 1, 'm', 120);
+    put(src);
+    dir(into);
+    snprintf(taken, sizeof(taken), "%s%s", into, src);
+    put(taken);
+    snprintf(line, sizeof(line), "mv %s %s", src, into);
+    run(line);
+    snprintf(want, sizeof(want), "mv: %s to %s: already exists\n", src, taken);
+    CHECK_OUT(want);                        // the why survives
     card_end();
 }
 

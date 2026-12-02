@@ -433,8 +433,12 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     FRESULT fr = f_rename(src, dst);
     if (fr != FR_OK) {
         // Both sides: a missing source and a taken destination fail here alike; dst is
-        // resolved, so a move into a directory shows the name it would have taken.
-        shell_eprintf(sh, "mv: %s to %s: %s\n", a, dst, files_error_at(fr, FILES_CREATE, dst));
+        // resolved, so a move into a directory shows the name it would have taken. Written in
+        // pieces: shell_eprintf() cuts at 256 bytes, and two long paths would cut off the why.
+        const char *why = files_error_at(fr, FILES_CREATE, dst);
+        const char *part[] = {"mv: ", a, " to ", dst, ": ", why, "\n"};
+        for (size_t i = 0; i < sizeof part / sizeof part[0]; i++)
+            shell_ewrite(sh, part[i], strlen(part[i]));
         shell_job_failed(sh);
     }
 }
