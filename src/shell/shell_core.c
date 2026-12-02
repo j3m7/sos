@@ -10,6 +10,7 @@
 #include "core/version.h"
 #include "shell/charwidth.h"
 #include "shell/complete.h"
+#include "shell/fileform.h"
 #include "shell/login.h"
 #include "shell/termtext.h"
 
@@ -1141,6 +1142,7 @@ static void run_line(shell_t *sh, char *cmd) {
         shell_printf(sh, "%s\n", why);
         return;
     }
+    fileform_rewrite(&w, &argc);            // `head 5 <file>`: `cat <file> | head 5` (#715)
     if (!argc) {
         shell_printf(sh, "usage: <command> | more, or <command> | grep|head|tail|wc|tee ..., "
                          "or <command> > <path>%s\n", background ? ", then & to run it in the "

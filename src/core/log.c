@@ -270,6 +270,25 @@ bool log_history_next(uint32_t *cursor, char *buf, size_t buflen, int *priority)
     return ok;
 }
 
+bool log_history_follow(uint32_t *cursor, char *buf, size_t buflen, int *priority, bool *lost) {
+    *lost = false;
+    if (!hooks)
+        return false;
+    uint32_t saved = hooks->lock();
+    if (*cursor != 0 && before(*cursor, start))
+        *lost = true;
+    if (*cursor == 0 || before(*cursor, start))
+        *cursor = start;
+    bool ok = before(*cursor, end);
+    if (ok) {
+        int p = copy_entry(cursor, buf, buflen);
+        if (priority)
+            *priority = p;
+    }
+    hooks->unlock(saved);
+    return ok;
+}
+
 bool log_quota_take(log_quota_t *q, unsigned per_sec) {
     uint64_t now = hooks ? hooks->now_us() : 0;
     if (now - q->window_us >= 1000000) {
