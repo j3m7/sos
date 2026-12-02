@@ -56,7 +56,8 @@ LIMITS
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 
     Not in the background: full-screen programs (edit, more, man, and a
-    line ending in '| more'), logout and exit, attach. 'man install' is
+    line ending in '| more'), chat, logout and exit, attach, and jobs,
+    kill, fg and bg themselves. 'man install' is
     refused with '&' too, as all of 'man' is. A background job has
     no terminal: no progress lines, as with 'ssh -T'. A command that asks a
     question in the background (a confirmation, a password) stops, with

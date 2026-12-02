@@ -1752,6 +1752,14 @@ void shell_end_background(shell_t *sh, const char *why) {
 static void show_end(shell_t *sh, shell_bg_t *e, bool cancelled) {
     unsigned char how = e->showing;
     e->showing = SHOW_NONE;
+    // Ctrl-C while `fg` shows what a job held: the job was being brought to the foreground, so
+    // Ctrl-C is for it, as on any foreground job (the Reviewer's decision, 2026-12-02). Its end
+    // and what it says are shown as its notice.
+    if (how == SHOW_FG && cancelled && !shell_ending(sh) && e->state != SHELL_BG_DONE) {
+        bg_step(sh, e, true);
+        e->failed = true;
+        return;
+    }
     // A notice cut by the session's end (the console locking) stays, to be shown again.
     if (how == SHOW_NOTICE && !(cancelled && shell_ending(sh))) {
         bg_free(e);
@@ -2018,6 +2026,11 @@ static bool fg_install(shell_t *sh, shell_bg_t *e) {
     ctx_give(sh, &e->ctx);
     memset(&e->ctx, 0, sizeof(e->ctx));     // the shell's now
     bg_free(e);
+    // It asked as it ended: no job is left to end its line, which mustn't stay open (a `>` file,
+    // filters, `| grep` swallowing the terminal's output). As poll_job() does when a job ends
+    // with a question: the filters close, and what they hold is shown.
+    if (!sh->job && sh->pipe.pending)
+        pipe_release(sh);
     if (q.fn) {                             // asked afresh: from an empty line
         lineedit_clear(&sh->le);
         pend_drop(sh);
@@ -2043,11 +2056,21 @@ static bool fg_install(shell_t *sh, shell_bg_t *e) {
 static bool fg_stop(shell_t *sh) {
     if (sh->key || sh->job == show_step)
         return false;
+    // A command that runs only in the foreground (SHELL_SCREEN: chat's room, the job commands)
+    // isn't stopped either: its name is the line's first word.
+    char name[24];
+    size_t n = strcspn(sh->pipe.name, " ");
+    snprintf(name, sizeof(name), "%.*s", (int)(n < sizeof(name) - 1 ? n : sizeof(name) - 1),
+             sh->pipe.name);
+    if (cmd_flags(sh, name) & SHELL_SCREEN) {
+        shell_eprintf(sh, "%s^Z: %s can't be stopped\n", sh->at_line_start ? "" : "\n", name);
+        return false;
+    }
     shell_bg_t *e = bg_admit(sh, "Ctrl-Z");
     if (!e)
         return false;
     e->state = SHELL_BG_STOPPED;
-    e->why = NULL;
+    e->why = sh->answer ? "asks a question" : NULL;  // `bg` refuses it then: `fg` answers it
     e->told = true;                         // said below
     e->started_us = shell_now_us();
     e->touched = ++touch_count;
@@ -2150,6 +2173,11 @@ void shell_bg_command(shell_t *sh, int argc, char **argv) {
         shell_eprintf(sh, "bg: [%u] %s\n", e->id,
                       e->state == SHELL_BG_RUNNING ? "runs in the background already"
                                                     : "has ended already");
+        return;
+    }
+    if (e->ctx.pipe.sink == PIPE_SINK_PAGER) {  // `| more` would start the pager behind
+        shell_eprintf(sh, "bg: [%u] ends in | more: 'fg %%%u'\n", e->id, e->id);
+        shell_job_failed(sh);
         return;
     }
     if (e->why) {                           // it waits for an answer, or for the screen
@@ -3174,9 +3202,15 @@ static void poll_job(shell_t *sh) {
         }
     }
     wipe(buf, sizeof(buf));                 // it may have held a password's bytes
-    if (stop && !cancel && fg_stop(sh)) {   // the prompt is back; typed-ahead input waits
-        prompt(sh);
-        return;
+    if (stop && !cancel) {
+        if (fg_stop(sh)) {                  // the prompt is back; typed-ahead input waits
+            prompt(sh);
+            return;
+        }
+        // Not stopped (said why): what was typed around the ^Z is dropped, so its two sides
+        // never join into one line or one answer.
+        wipe(sh->ahead, sizeof(sh->ahead));
+        sh->ahead_len = 0;
     }
     if (cancel) {
         sh->ahead_len = 0;

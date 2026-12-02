@@ -90,6 +90,8 @@ typedef struct {
         } setup;
     } u;
     files_hold_t hold;              // the files hold (files.h), given back at the end
+    const void *big;                // its bigjob owner, from its start (shell_job_owner() then:
+                                    // Ctrl-Z, `bg` and `fg` move it between shell and entry)
 } fetch_job_t;
 
 _Static_assert(sizeof(((fetch_job_t *)0)->u.buf) >= ERROR_BODY * 2 + 3, "error body text");
@@ -307,8 +309,9 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
         wc_Sha256Free(&j->sha);
     http_close(j->req);
     files_release(j->hold);
+    const void *big = j->big;
     heap_release(HEAP_FILES, j);
-    bigjob_end(shell_job_owner(sh));
+    bigjob_end(big);
     return false;
 }
 
@@ -525,6 +528,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
+    j->big = shell_job_owner(sh);
     j->force = force;
     j->to_out = to_out;
     const char *err = http_url_parse_any(url, &j->u.setup.url, true);

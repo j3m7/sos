@@ -20,6 +20,9 @@ DESCRIPTION
     full-screen program that stopped because it needed the screen starts
     drawing now. A job that has ended shows its notice instead.
 
+    Ctrl-C while 'fg' shows what the job held stops the job, as Ctrl-C on
+    any foreground job does; its notice shows how it ended.
+
     'fg' must be alone on its line: no pipes or '>' after it.
 
 SEE ALSO

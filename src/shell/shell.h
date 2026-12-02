@@ -57,8 +57,9 @@ typedef struct shell shell_t;
                                // (shell_read_in(), docs/design/binary-pipes.md)
 #define SHELL_NOSPACE  0x20    // a word Tab ends with nothing, not a space ("https://")
 #define SHELL_VALUES   0x40    // marks a shell_values_t (below); not for other entries
-#define SHELL_SCREEN   0x80    // a full-screen program (edit, more, man): never in the background
-                               // (`<line> &`, docs/design/jobs.md §3.1)
+#define SHELL_SCREEN   0x80    // runs only in the foreground: a full-screen program (edit, more,
+                               // man), chat, logout, attach, the job commands. Refused with `&`,
+                               // and not stopped by Ctrl-Z (docs/design/jobs.md §3.1, §3.4)
 
 // A word that may follow a command or another word, e.g. "sync" after "time". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
