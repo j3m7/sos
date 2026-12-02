@@ -99,7 +99,7 @@ static bool may_write(shell_t *sh, const char *cmd, const char *path) {
 // --- helpers ---------------------------------------------------------------------------------
 
 const char *files_error(int fr) {
-    if (fr == (int)FILES_FULL)
+    if (fr == FILES_FULL)
         return "the card is full";
     switch ((FRESULT)fr) {
     case FR_NO_FILE:      return "no such file";

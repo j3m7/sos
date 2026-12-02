@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// SOS's own results beside FatFs's FRESULT (#674), for code that keeps a FatFs result and words
-// it later (files_error(), mail's fr_text()). FatFs's own values are 0 to 19.
+// SOS's own results carried in FatFs's FRESULT (#674), for code that keeps a FatFs result and
+// words it later (files_error(), mail's fr_text()).
 //
 // FatFs's f_write() returns FR_OK with fewer bytes written when the card is full; SOS used to turn
 // that into FR_DENIED, which FatFs also gives for a read-only entry, a directory that isn't empty
@@ -15,6 +15,10 @@
 
 #include "ff.h"
 
-#define FILES_FULL ((FRESULT)120)   // a write came up short: the card is full
+// A value of FRESULT's own, so every variable and function that carries a result keeps its type
+// (a value outside the enum would be a cast the static analyzer rightly refuses): FatFs gives
+// FR_MKFS_ABORTED only from f_mkfs(), which `sd format` alone calls and words itself
+// (FRESULT_str()), never through files_error().
+#define FILES_FULL FR_MKFS_ABORTED  // a write came up short: the card is full
 
 #endif
