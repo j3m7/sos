@@ -385,6 +385,7 @@ set(SOS_SOURCES
     src/files/sums_parse.c
     src/files/sdcrypt.c
     src/files/cardkey.c
+    src/files/cardid.c
     src/time/rtc.c
     src/time/timeconv.c
     src/time/timetrust.c
