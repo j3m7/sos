@@ -39,8 +39,8 @@
 #include "lua/lua_core1.h"
 #include "lua/lua_hash.h"
 #include "lua/lua_health.h"
-#if SOS_HAVE_NET
 #include "lua/lua_mem.h"
+#if SOS_HAVE_NET
 #include "lua/lua_net.h"
 #endif
 #if SOS_HAVE_HTTP
