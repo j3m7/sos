@@ -77,6 +77,44 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   RP2350 maximum is 16777 ms and `0` disables the watchdog. It pauses while a debugger halts
   the core.
 
+## The LED
+
+The board's LED (`src/core/ledpat.c`, #709) is on steadily from early boot until the main loop
+starts. From then on it repeats a pattern every 2 s, the first that applies:
+
+| Priority | Pattern | Means | From |
+|---|---|---|---|
+| 1 | 3 short blinks | no SD card, or it isn't mounted | `sdcard_mounted()` |
+| 2 | 2 short blinks | no Wi-Fi, or no address (not in a build without NET) | `wifi_up()` |
+| 3 | 1 long blink (1 s on, 1 s off) | the clock isn't set, or the boot check asked NTS to check the RTC and no sync has been accepted yet | `timesync_clock_checked()` |
+| 4 | on, with a short dark gap | a Lua script is running | `lua_job` |
+| — | 1 brief blink (50 ms) | all well: the heartbeat | |
+
+- **When a pulled card shows.** The card pattern follows `sdcard_mounted()`. With card detect
+  set (`sd detect <gpio>`), a card taken out is dropped within 50 ms (the switch's debounce)
+  and shows in the next period. Without it, SOS notices only when the card is next used and
+  fails to answer: a command, a script, or the log writer, which writes a logged line within
+  5 s (`LOGFILE_FLUSH_MS`). A quiet board with no card detect may go on showing the heartbeat
+  until something touches the card. `sd unmount` shows at once.
+- **No Wi-Fi configured.** A board with no network set up (`wifi` says not configured) shows
+  2 short blinks for as long as that lasts: on a fresh board, a reminder that it has no
+  network yet. An image built without NET never shows it.
+- A new pattern starts only at the start of a period: a change shows within 2 s, and a
+  pattern is never cut short.
+- The pattern is driven from core 0's main loop, after the pass's work, as the heartbeat always
+  was. If the loop stops, the LED stops changing, and the watchdog then resets the board.
+- A healthy board's RTC time counts as checked once the boot check finds it inside its window
+  ([`docs/time.md`](time.md)). NTS verification by the periodic sync isn't waited for.
+- Only what anyone near the board could find out shows: nothing about logins, the console's
+  lock or keys.
+- On a Pico 2 W the LED is the Wi-Fi chip's: each change is a bus transaction to it, so a
+  pattern changes the LED at most 6 times in 2 s (the heartbeat 2). A board whose Wi-Fi chip
+  didn't start, or an image built without NET, has no LED. A board with a plain LED pin
+  (`PICO_DEFAULT_LED_PIN`) shows the same patterns.
+- Each change of pattern is logged (`kern`, info): `led: card`, `led: net`, `led: clock`,
+  `led: lua`, `led: heartbeat`, so `dmesg` says what the LED showed and when.
+- `man health` has the table too.
+
 ## Health checks
 
 SOS checks itself at boot and every minute while it runs. At boot, before anything can make a

@@ -22,6 +22,7 @@
 #include "core/fault.h"
 #include "core/glitchdet.h"
 #include "core/keysector.h"
+#include "core/ledpat.h"
 #include "core/history.h"
 #include "core/resetwhy.h"
 #include "core/health.h"
@@ -286,6 +287,7 @@ int main(void) {
                 "console works");
 #endif
     board_led_init();
+    board_led_set(true);                // steady while booting, until the loop's first pattern
     pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)
 
     // Every key has been derived by now: no more until reset (core/keyprov.h).
@@ -312,7 +314,9 @@ int main(void) {
     bool usb_was = stdio_usb_connected();
     bool locked_was = login_locked();
     absolute_time_t next_blink = get_absolute_time();
-    bool led = false;
+    bool led = true;                    // on since board_led_init()
+    ledpat_player_t led_player;
+    ledpat_start(&led_player);
     load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
@@ -381,10 +385,31 @@ int main(void) {
 #ifdef SOS_TEST_COMMANDS
         memhold_poll();                 // a delayed `mem release first <s>`
 #endif
+        // The LED: the heartbeat, or the most important thing wrong (core/ledpat.h, #709). Here,
+        // after the pass's work, as the heartbeat always was: one change per step at most.
         if (time_reached(next_blink)) {
-            led = !led;
-            board_led_set(led);
-            next_blink = make_timeout_time_ms(led ? 50 : 1950);   // brief blink every 2 s
+            bool on;
+            ledpat_state_t st = {
+                .card_ok = sdcard_mounted(),
+                .net_ok = true,                 // a build without NET expects no network
+                .clock_ok = timesync_clock_checked(),
+            };
+#if SOS_HAVE_NET
+            st.net_ok = wifi_up();
+#endif
+#if SOS_HAVE_LUA
+            st.lua_running = lua_job.state == LJ_START || lua_job.state == LJ_RUNNING;
+#endif
+            ledpat_t was = led_player.pat;
+            uint32_t ms = ledpat_step(&led_player, &st, &on);
+            if (led_player.pat != was)          // one line per change of what it shows
+                log_msg(SOS_LOG_KERN | SOS_LOG_INFO, "led: %s",
+                        ledpat_def(led_player.pat)->name);
+            if (on != led) {
+                led = on;
+                board_led_set(led);
+            }
+            next_blink = make_timeout_time_ms(ms);
         }
         // The pass's work ends here; the sleep is core 0's idle time (core/load.h). Core 1 is
         // sampled: a script that runs and isn't waiting for anything is busy.

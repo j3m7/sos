@@ -531,6 +531,14 @@ the Pico 2 W's Wi-Fi chip, or the plain Pico 2's regulator mode, USB sense, LED 
 access, #40): a reserved pin or another owner's is refused. Pure C with no SDK, so host tools
 (mkconfig) can use it; host tested (`tests/test_pin_cmd.c`).
 
+## The LED (`ledpat.c`, `board.c`)
+
+`ledpat.c` picks the LED's pattern from the board's state (card, network, clock, Lua), in
+priority order from one table, and steps through it. It is pure C, tested on the host
+(`tests/test_ledpat.c`). `main.c` gathers the state and calls `ledpat_step()` when a step is
+due. `board.c`'s `board_led_set()` drives the LED: the Wi-Fi chip's pin on a Pico 2 W, else
+`PICO_DEFAULT_LED_PIN`. The patterns are in `docs/system.md`, "The LED" (#709).
+
 ## Watchdog (`wdog.c`)
 
 `wdog_start()` runs early in `main()`: it records whether the last reset was a watchdog
