@@ -3,8 +3,9 @@
 //
 // tar xf on real FatFs (#557, F077): the host-compiled ff.c, built with config/fatfs/ffconf.h as
 // the firmware is (FF_USE_CHMOD 1), over a RAM disk (tests/fsck_disk.c), FAT32 and exFAT. The
-// extracted files and directories carry the archive's dates through f_utime(), and the
-// gzipped archive's trailer is checked on the way. tests/test_tar.c covers the rest of tar on
+// extracted directories carry the archive's dates through f_utime(), the files through the date
+// pinned as their .part closes (src/files/fattime.c, #681), and the gzipped archive's trailer is
+// checked on the way. tests/test_tar.c covers the rest of tar on
 // the in-memory card of tests/stubs; here only what a stub can't show: FatFs's own dates.
 
 #include <stdarg.h>
@@ -31,10 +32,10 @@
 
 // --- what tar needs around it ---------------------------------------------------------------
 
-static uint64_t now;
+static uint64_t now, tick = 1000;
 
 uint64_t time_us_64(void) {
-    return now += 1000;
+    return now += tick;
 }
 
 const char *FRESULT_str(FRESULT i) {
@@ -237,8 +238,18 @@ TEST(xf_of_a_gzipped_archive_dates_them_too) {
     extract_dated(FM_FAT32, "tar/gnu.tar.gz", "/g.tgz");
 }
 
+// Every write followed by a sync (files_sync_if_due(), once a second: the clock here jumps 2 s a
+// call), so the close has nothing new to write: the file is dated all the same (#681).
+TEST(xf_dates_a_file_synced_just_before_its_close) {
+    tick = 2000000;
+    extract_dated(FM_FAT32, "tar/gnu.tar", "/g.tar");
+    extract_dated(FM_EXFAT, "tar/gnu.tar", "/g.tar");
+    tick = 1000;
+}
+
 TEST_MAIN(
     RUN(xf_dates_files_and_directories_on_fat32);
     RUN(xf_dates_files_and_directories_on_exfat);
     RUN(xf_of_a_gzipped_archive_dates_them_too);
+    RUN(xf_dates_a_file_synced_just_before_its_close);
 )

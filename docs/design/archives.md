@@ -419,6 +419,12 @@ continues.
   stub; the host-compiled FatFs (`fatfs_host` in `tests/CMakeLists.txt`) has `config/fatfs`
   first as the firmware does, and `test_tar_fatfs` checks there that `tar xf` dates files and
   directories through the real `f_utime()` on FAT32 and exFAT (#557).
+- **Since #681 a file is dated as its `.part` closes, not with `f_utime()`**, which looked the
+  name up again: a full scan of the directory, FatFs having no index. FatFs writes a file's
+  directory entry, with the date from `get_fattime()`, when it closes it; `src/files/fattime.c`
+  wraps `get_fattime()` (`-Wl,--wrap`) so that tar can pin the entry's date around that one
+  `f_close()`. A write of nothing first marks the file changed, so that the close writes the
+  entry even right after a periodic sync. Directories still get theirs through `f_utime()`.
 - The header's mtime is UTC and SOS keeps file dates in UTC (`get_fattime()` reads the UTC
   clock; `ls` shows them as UTC), so the date is stored as it is, rounded down to FAT's 2 s.
   Dates FAT can't hold (before 1980, after 2107) leave the extraction time. They are checked on
