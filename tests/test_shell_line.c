@@ -8,6 +8,7 @@
 
 #include "core/heaptag.h"
 #include "files/path.h"
+#include "shell/clear_cmd.h"
 #include "shell/complete.h"
 #include "shell/login.h"
 #include "core/log.h"
@@ -463,6 +464,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     n_executed++;
     if (!strcmp(cmd, "quiet"))
         return true;
+    if (!strcmp(argv[0], "clear")) {        // the real command (src/shell/clear_cmd.c)
+        clear_command(sh, (char *)args);
+        return true;
+    }
     if (chain_command(sh, cmd))
         return true;
     if (!strcmp(cmd, "hostile")) {          // a file's bytes, as cat writes them
@@ -3782,6 +3787,42 @@ TEST(term_ctl_passes_unfiltered_and_not_into_a_pipe) {
     CHECK(!strcmp(tee_card, "x\n"));
 }
 
+// `clear` (#671): the screen and the scrollback, on any terminal; nothing without one, nothing
+// into a file or a pipe, and arguments are refused.
+TEST(clear_sends_home_clear_and_scrollback_on_a_terminal) {
+    start(&io_crlf);                                // SSH with a pty
+    type("clear\r");
+    CHECK_OUT("clear\r\n" CLEAR_SEQ "sos> ");
+    start(&io_console);                             // the console, its width not asked yet
+    type("clear\r");
+    CHECK_OUT("clear\n" CLEAR_SEQ "sos> ");
+}
+
+TEST(clear_sends_nothing_without_a_terminal) {
+    start(&io_noterm);                              // ssh -T (a detached shell: columns -1 too)
+    type("clear\r");
+    CHECK(!strstr(fake.out, "\x1b"));
+    CHECK(strstr(fake.out, "sos> ") != NULL);
+}
+
+TEST(clear_sends_nothing_into_a_file_or_a_pipe) {
+    start(&io_crlf);
+    type("clear > /f\r");
+    CHECK_OUT("clear > /f\r\nsos> ");
+    CHECK(!strcmp(tee_card, ""));
+    clear_out();
+    type("clear | rd\r");
+    run_out(10);
+    CHECK_EQ(rd_len, 0);
+    CHECK_OUT("clear | rd\r\nrd: 0 bytes\r\nsos> ");
+}
+
+TEST(clear_refuses_arguments) {
+    start(&io_crlf);
+    type("clear all\r");
+    CHECK_OUT("clear all\r\nusage: clear\r\nsos> ");
+}
+
 TEST(rebind_drops_half_a_character_held_for_the_old_terminal) {
     start(&io_crlf);
     shell_write(&sh, "\xe2\x82", 2);               // held, waiting for its last byte
@@ -4790,6 +4831,10 @@ TEST_MAIN(
     RUN(redirect_and_tee_keep_the_bytes);
     RUN(terminal_joins_a_character_split_between_writes);
     RUN(term_ctl_passes_unfiltered_and_not_into_a_pipe);
+    RUN(clear_sends_home_clear_and_scrollback_on_a_terminal);
+    RUN(clear_sends_nothing_without_a_terminal);
+    RUN(clear_sends_nothing_into_a_file_or_a_pipe);
+    RUN(clear_refuses_arguments);
     RUN(rebind_drops_half_a_character_held_for_the_old_terminal);
     RUN(line_refuses_characters_the_terminal_would_not_show);
     RUN(ctrl_c_after_a_full_typeahead_cancels_the_job);
