@@ -747,11 +747,20 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         return;
     }
     if (!strcmp(w1, "largest") && !w2) {      // heap_largest_free() against a search (#687)
-        uint64_t t0 = time_us_64();
-        size_t lists = heap_largest_free();
-        unsigned us = (unsigned)(time_us_64() - t0);
-        shell_printf(sh, "largest block: %u from the lists in %u us; %u by trying malloc\n",
-                     (unsigned)lists, us, (unsigned)memhold_largest());
+        size_t lists = 0;
+        unsigned lo = ~0u, hi = 0, sum = 0;
+        for (int i = 0; i < 100; i++) {     // its cost: interrupts land in some calls
+            uint64_t t0 = time_us_64();
+            lists = heap_largest_free();
+            unsigned us = (unsigned)(time_us_64() - t0);
+            lo = us < lo ? us : lo;
+            hi = us > hi ? us : hi;
+            sum += us;
+        }
+        size_t tried = memhold_largest();
+        shell_printf(sh, "largest block: %u from the lists (%u us at least, %u on average, %u at "
+                     "most of 100 calls); %u by trying malloc%s\n", (unsigned)lists, lo, sum / 100,
+                     hi, (unsigned)tried, lists > tried ? ": MORE THAN MALLOC GIVES" : "");
         return;
     }
     if (!strcmp(w1, "hold") && w2 && !strcmp(w2, "leave") && kb_arg(w3, &n) && !w4) {

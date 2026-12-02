@@ -42,7 +42,7 @@ bool memhold_block(size_t n) {
 // The largest block up to `limit` that malloc gives now.
 static size_t largest_upto(size_t limit) {
     size_t lo = 0, hi = limit + 1;          // lo fits, hi doesn't
-    while (hi - lo > 16) {
+    while (hi - lo > 1) {                   // to the byte: `mem largest` compares with it
         size_t mid = lo + (hi - lo) / 2;
         // volatile: GCC drops a malloc whose block is only freed, and takes it as a success.
         void *volatile p = malloc(mid);
