@@ -58,10 +58,11 @@ lic=sos-$tag-licenses.tar.gz
 src=$(find "$images" -name "$lic" -type f | head -1)
 [[ -n $src ]] || { echo "package: no $lic under $images" >&2; exit 1; }
 cp "$src" "$out/$lic"
+listing=$(tar -tzf "$out/$lic")     # whole, then searched: grep -q on a pipe would cut tar off
 for want in LICENSE THIRD_PARTY.md licenses/pico-sdk.txt licenses/lwip.txt licenses/tinyusb.txt \
             licenses/wolfssl-gpl-3.0.txt licenses/wolfssl.txt licenses/wolfssh.txt \
             licenses/sd-card-library.txt licenses/fatfs.txt licenses/zlib.txt licenses/lua.txt; do
-    tar -tzf "$out/$lic" | grep -qx "sos-$tag-licenses/$want" ||
+    grep -qx "sos-$tag-licenses/$want" <<<"$listing" ||
         { echo "package: $lic has no $want" >&2; exit 1; }
 done
 
