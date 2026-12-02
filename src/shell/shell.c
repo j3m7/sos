@@ -5,6 +5,7 @@
 #include "core/board.h"
 #include "shell/words.h"
 #include "shell/login.h"
+#include "shell/clear_cmd.h"
 #include "shell/pin_cmd.h"
 
 #include <stdio.h>
@@ -464,6 +465,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
     }
+    shell_printf(sh, "clear             clear the screen and its scrollback (Ctrl-L: the screen)\n");
     shell_printf(sh, "logout            end this session (also Ctrl-D)\n");
     shell_printf(sh, "reboot            restart the device\n");
 }
@@ -2340,6 +2342,7 @@ static const shell_cmd_t commands[] = {
     {"pin", pin_command, NULL, NULL, SHELL_ADMIN},
     {"setup", run_setup, NULL, NULL, SHELL_ADMIN},
     {"logout", run_logout, NULL, NULL, 0},
+    {"clear", clear_command, NULL, NULL, 0},
     {"exit", run_logout, NULL, NULL, 0},
     {"crash", run_crash, NULL, crash_words, SHELL_ADMIN | SHELL_HIDDEN},
     {"grep", run_grep, NULL, NULL, SHELL_HIDDEN},     // pipeline stages: Tab offers them after "| "
