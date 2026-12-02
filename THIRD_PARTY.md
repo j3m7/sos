@@ -181,7 +181,11 @@ reported upstream unless an item says so.
 | Raspberry Pi Pico SDK 2.3.1 | `PICO_SDK_PATH` | BSD-3-Clause |
 | lwIP (via Pico SDK) | `pico-sdk/lib/lwip` | BSD-3-Clause |
 | TinyUSB (via Pico SDK) | `pico-sdk/lib/tinyusb` | MIT |
+| Pico SDK files under their own terms: `pico_printf/printf.c` (Marco Paland), `pico_stdio_usb/stdio_usb_descriptors.c` (Damien P. George, Raspberry Pi), `cmsis/.../system_RP2350.c` (Arm, Raspberry Pi) | `pico-sdk/src/rp2_common` | MIT; MIT; Apache-2.0 |
+| newlib (the toolchain's C library, `arm-none-eabi-newlib`) | the compiler's | BSD-style, several (`COPYING.NEWLIB`) |
 | cyw43-driver (via Pico SDK) | `pico-sdk/lib/cyw43-driver` | Restricted, see below |
+
+A release ships these texts with its images as `sos-<tag>-licenses.tar.gz` (`tools/release/licenses.sh`): this file, SOS's `LICENSE`, and the license of each component above but the cyw43-driver's. The list follows what the published images link (their link maps); lwIP and wolfSSH are in it although `offline` and `pico2` don't link them.
 
 ### cyw43-driver license: not in releases
 

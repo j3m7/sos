@@ -475,6 +475,8 @@ if (BASH_EXE)
     add_test(NAME release_gate COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-gate-test.sh)
     # tools/release/no-wifi-check.py: a release carries no Wi-Fi driver (THIRD_PARTY.md).
     add_test(NAME release_no_wifi COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-no-wifi-test.sh)
+    # tools/release/licenses.sh: the license bundle is written whole or not at all.
+    add_test(NAME release_licenses COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-licenses-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
