@@ -20,7 +20,7 @@ At the prompt (`>`), each line runs as you enter it, in one Lua state for the wh
 variables and loaded modules stay. An expression's value is printed (`> 2^10` prints `1024.0`),
 and a statement that isn't finished continues on the next line (`>>`). Ctrl-C interrupts the
 running line, or drops an unfinished statement; Ctrl-D on an empty line, or `exit`, leaves. Lines
-typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\nexit\n' | ssh sos`
+typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\nexit\n' | ssh -T sos`
 works too.
 
 The script's output goes to the shell that started it; Ctrl-C stops it, as does ending the SSH
