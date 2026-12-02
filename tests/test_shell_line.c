@@ -4554,6 +4554,99 @@ TEST(history_keys_need_a_terminal) {
     CHECK(!strcmp(executed[n_executed - 1], "xy"));
 }
 
+// --- a question's own history (shell_ask_history, #669) ----------------------------------------
+
+static char qhist[64];                          // the Lua prompt's buffer, small here
+static int n_qanswers;
+
+// Like the Lua prompt: every answer but SHELL_EOF or a Ctrl-C asks again, with the history.
+static void on_repl(shell_t *s, char *answer, void *arg) {
+    (void)arg;
+    if (!answer || answer == SHELL_EOF)
+        return;
+    n_qanswers++;
+    shell_ask_eof(s, "> ", on_repl, NULL);
+    shell_ask_history(s, qhist, sizeof(qhist));
+}
+
+static void start_repl(const shell_io_t *io) {
+    start(io);
+    memset(qhist, 0, sizeof(qhist));
+    n_qanswers = 0;
+    type("before\r");                           // a command, in the command history
+    shell_ask_eof(&sh, "> ", on_repl, NULL);
+    shell_ask_history(&sh, qhist, sizeof(qhist));
+}
+
+TEST(question_history_recalls_its_answers) {
+    start_repl(&io_crlf);
+    type("x = 1\r\rprint(x)\rprint(x)\r");      // the empty answer and the repeat aren't stored
+    CHECK_EQ(n_qanswers, 4);
+    CHECK(!strcmp(shell_last_command(&sh), "before"));  // listings show the command
+    type(UP);
+    CHECK(line_is("print(x)"));
+    type(UP);
+    CHECK(line_is("x = 1"));
+    type(UP);                                   // never the command history's "before"
+    CHECK(line_is("x = 1"));
+    type(DOWN DOWN);
+    CHECK_EQ(sh.le.len, 0);
+    type("dr" UP DOWN);                         // the draft comes back
+    CHECK(line_is("dr"));
+    type("\x15" "\x12" "x =");                  // Ctrl-U, then Ctrl-R
+    CHECK(sh.search.on);
+    CHECK(line_is("x = 1"));
+    type("\r");
+    CHECK_EQ(n_qanswers, 5);
+    CHECK(history_has("before"));               // the command history holds no answer
+    CHECK(!history_has("x = 1"));
+}
+
+TEST(question_history_drops_the_oldest_and_skips_eof_and_ctrl_c) {
+    start_repl(&io_crlf);
+    type("aaaaaaaaaaaaaaaaaaaa\rbbbbbbbbbbbbbbbbbbbb\rcccccccccccccccccccc\rdddd\r");
+    CHECK(memchr(qhist, 'a', sizeof(qhist)) == NULL);     // 64 bytes: "aaa..." made room
+    type("typed\x03");                          // Ctrl-C: cancelled, not stored
+    CHECK(sh.answer == NULL);
+    CHECK(sh.ask_hist == NULL);                 // ends with the question
+    CHECK(memmem(qhist, sizeof(qhist), "typed", 5) == NULL);
+    shell_ask_eof(&sh, "> ", on_repl, NULL);
+    shell_ask_history(&sh, qhist, sizeof(qhist));
+    type(UP);
+    CHECK(line_is("dddd"));
+    type("\x15" "\x04");                        // Ctrl-D on an empty line: SHELL_EOF
+    CHECK(sh.answer == NULL);
+    type(UP);                                   // back at sos>: the commands only
+    CHECK(line_is("before"));
+}
+
+TEST(question_without_history_and_secret_question_get_none) {
+    start_repl(&io_crlf);
+    type("one\r");
+    shell_cancel_question(&sh);
+    CHECK(sh.ask_hist == NULL);
+    CHECK_EQ(sh.history_pos, -1);
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);    // no history: Up and Ctrl-R do nothing
+    clear_out();
+    type(UP "\x12");
+    CHECK_OUT("");
+    CHECK(!sh.search.on);
+    type("\r");
+    shell_ask(&sh, "Password: ", true, on_answer, NULL);
+    shell_ask_history(&sh, qhist, sizeof(qhist));        // refused
+    CHECK(sh.ask_hist == NULL);
+    type(UP "pw\r");
+    CHECK(memmem(qhist, sizeof(qhist), "pw", 2) == NULL);
+}
+
+TEST(question_history_needs_a_terminal) {
+    start_repl(&io_noterm);
+    type("one\r");
+    type("xy\x1b[A\r");
+    CHECK_EQ(n_qanswers, 2);
+    CHECK(memmem(qhist, sizeof(qhist), "xy", 3) != NULL); // answers still stored, never recalled
+}
+
 // --- abort paths reset what they started (#537) ------------------------------------------------
 
 // A question in a chain is refused ("not in a pipeline"), and all of it goes: a secret question
@@ -4870,6 +4963,10 @@ TEST_MAIN(
     RUN(ctrl_c_after_a_full_typeahead_cancels_the_job);
     RUN(a_paste_of_lines_runs_a_few_a_pass);
     RUN(history_keys_need_a_terminal);
+    RUN(question_history_recalls_its_answers);
+    RUN(question_history_drops_the_oldest_and_skips_eof_and_ctrl_c);
+    RUN(question_without_history_and_secret_question_get_none);
+    RUN(question_history_needs_a_terminal);
     RUN(a_secret_question_refused_in_a_chain_leaves_echo_on);
     RUN(shells_are_listed_until_forgotten);
     RUN(the_end_of_a_session_wipes_what_was_typed);
