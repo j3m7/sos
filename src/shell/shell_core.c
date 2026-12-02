@@ -410,6 +410,7 @@ void shell_ask(shell_t *sh, const char *ask_prompt, bool secret, shell_answer_fn
     sh->secret = secret;
     sh->ask_eof = false;
     sh->ask_complete = NULL;
+    sh->ask_hist = NULL;
     sh->answer = answer;
     sh->answer_arg = arg;
 }
@@ -434,6 +435,13 @@ void shell_ask_complete_words(shell_t *sh, shell_ask_complete_fn complete) {
 
 void shell_ask_complete_chars(shell_t *sh, shell_ask_complete_fn complete, const char *chars) {
     ask_complete(sh, complete, true, chars);
+}
+
+void shell_ask_history(shell_t *sh, char *buf, size_t size) {
+    if (sh->answer && !sh->secret && buf && size) {
+        sh->ask_hist = buf;
+        sh->ask_hist_size = size;
+    }
 }
 
 char shell_eof[] = "";
@@ -474,7 +482,15 @@ void shell_discard_input(shell_t *sh) {
     sh->redraw = sh->redraw_held = false;
 }
 
+static void history_edited(shell_t *sh);
+static void search_end(shell_t *sh, bool redraw);
+
 void shell_cancel_question(shell_t *sh) {
+    if (sh->ask_hist) {                 // nothing may point into its history after
+        if (sh->search.on)
+            search_end(sh, false);
+        history_edited(sh);
+    }
     if (sh->secret) {                   // a half-typed secret must not become a command
         lineedit_clear(&sh->le);
         pend_drop(sh);
@@ -483,6 +499,7 @@ void shell_cancel_question(shell_t *sh) {
     sh->secret = false;
     sh->ask_eof = false;
     sh->ask_complete = NULL;
+    sh->ask_hist = NULL;
 }
 
 // Take the pending question, if any, and hand it the answer (NULL = cancelled).
@@ -495,6 +512,7 @@ static bool answer_question(shell_t *sh, char *answer) {
     sh->secret = false;
     sh->ask_eof = false;
     sh->ask_complete = NULL;
+    sh->ask_hist = NULL;
     fn(sh, answer, arg);
     return true;
 }
@@ -533,46 +551,89 @@ void shell_logout(shell_t *sh) {
     }
 }
 
-// --- command history (Up/Down) ----------------------------------------------------------------
+// --- history (Up/Down): the command history, or a question's own (shell_ask_history) ---------
 
-// Remember a command, unless it repeats the newest one. The oldest entries make room.
-static void history_add(shell_t *sh, const char *cmd) {
-    size_t n = strlen(cmd) + 1;
-    if (n > sizeof(sh->history))
-        return;                         // can't happen: a line is shorter than the history
-    if (sh->history_len) {              // the newest entry starts after the '\0' before its own
-        size_t start = sh->history_len - 1;
-        while (start > 0 && sh->history[start - 1] != '\0')
+// A history's storage: entries oldest first, each non-empty and ending in '\0'; `len` bytes used.
+typedef struct {
+    char *buf;
+    size_t size;
+    size_t len;
+} hist_t;
+
+static hist_t hist_commands(shell_t *sh) {
+    hist_t h = {sh->history, sizeof(sh->history), sh->history_len};
+    return h;
+}
+
+// The history Up/Down and Ctrl-R work on now: at a question, its own (none if it has none). A
+// question's buffer keeps no length: entries are never empty, so the used part ends at the
+// first '\0' an entry would start with (the rest is zero, or wiped when dropped).
+static hist_t hist_now(shell_t *sh) {
+    if (!sh->answer)
+        return hist_commands(sh);
+    hist_t h = {sh->ask_hist, sh->ask_hist ? sh->ask_hist_size : 0, 0};
+    while (h.len < h.size && h.buf[h.len])
+        h.len += strnlen(h.buf + h.len, h.size - h.len) + 1;
+    if (h.len > h.size)
+        h.len = h.size;                 // a last entry without its '\0': not counted below
+    return h;
+}
+
+// Remember a line, unless it repeats the newest one. The oldest entries make room.
+static void hist_add(hist_t *h, const char *line) {
+    size_t n = strlen(line) + 1;
+    if (n == 1 || n > h->size)
+        return;                         // empty, or longer than the whole history
+    if (h->len) {                       // the newest entry starts after the '\0' before its own
+        size_t start = h->len - 1;
+        while (start > 0 && h->buf[start - 1] != '\0')
             start--;
-        if (!strcmp(sh->history + start, cmd))
+        if (!strcmp(h->buf + start, line))
             return;
     }
     size_t drop = 0;
-    while (sh->history_len - drop + n > sizeof(sh->history))
-        drop += strlen(sh->history + drop) + 1;
+    while (h->len - drop + n > h->size)
+        drop += strlen(h->buf + drop) + 1;
     if (drop) {
-        memmove(sh->history, sh->history + drop, sh->history_len - drop);
-        sh->history_len -= drop;
-        wipe(sh->history + sh->history_len, drop);
+        memmove(h->buf, h->buf + drop, h->len - drop);
+        h->len -= drop;
+        wipe(h->buf + h->len, drop);
     }
-    memcpy(sh->history + sh->history_len, cmd, n);
-    sh->history_len += n;
+    memcpy(h->buf + h->len, line, n);
+    h->len += n;
 }
 
-static int history_count(const shell_t *sh) {
+static void history_add(shell_t *sh, const char *cmd) {
+    hist_t h = hist_commands(sh);
+    hist_add(&h, cmd);
+    sh->history_len = h.len;
+}
+
+static int hist_count(const char *buf, size_t len) {
     int count = 0;
-    for (size_t i = 0; i < sh->history_len; i++)
-        count += sh->history[i] == '\0';
+    for (size_t i = 0; i < len; i++)
+        count += buf[i] == '\0';
     return count;
 }
 
 // The entry `back` places before the newest (0 = the newest).
-static const char *history_entry(const shell_t *sh, int back) {
-    int index = history_count(sh) - 1 - back;
-    const char *p = sh->history;
+static const char *hist_entry(const char *buf, size_t len, int back) {
+    int index = hist_count(buf, len) - 1 - back;
+    const char *p = buf;
     while (index-- > 0)
         p += strlen(p) + 1;
     return p;
+}
+
+// The same in the history Up/Down and Ctrl-R work on now (hist_now()).
+static int history_count(shell_t *sh) {
+    hist_t h = hist_now(sh);
+    return hist_count(h.buf, h.len);
+}
+
+static const char *history_entry(shell_t *sh, int back) {
+    hist_t h = hist_now(sh);
+    return hist_entry(h.buf, h.len, back);
 }
 
 // The line is being changed by hand (or entered): a recalled line becomes ordinary input, and
@@ -595,7 +656,7 @@ static void line_replace(shell_t *sh, const char *text, size_t len) {
 // Up: the previous command (the line being typed is kept for Down). Down: the next one, and
 // after the newest, the line that was being typed.
 static void history_key(shell_t *sh, int key) {
-    if (sh->answer)                     // a question: its answers aren't commands
+    if (sh->answer && !sh->ask_hist)    // a question without its own: answers aren't commands
         return;
     if (key == KEY_UP) {
         if (sh->history_pos + 1 >= history_count(sh))
@@ -1085,6 +1146,7 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->secret = false;
     sh->ask_eof = false;
     sh->ask_complete = NULL;
+    sh->ask_hist = NULL;
     sh->job = NULL;             // a job of an earlier session was cancelled by shell_end()
     sh->job_arg = NULL;
     sh->key = NULL;
@@ -1116,7 +1178,8 @@ bool shell_worth_keeping(const shell_t *sh) {
 }
 
 const char *shell_last_command(const shell_t *sh) {
-    return sh->history_len ? history_entry(sh, 0) : "";
+    // The commands', even while a question with its own history waits.
+    return sh->history_len ? hist_entry(sh->history, sh->history_len, 0) : "";
 }
 
 void shell_greet(shell_t *sh) {
@@ -1227,6 +1290,7 @@ void shell_end(shell_t *sh) {
     sh->secret = false;
     sh->ask_eof = false;
     sh->ask_complete = NULL;
+    sh->ask_hist = NULL;
     shell_clear_history(sh);    // the session's commands don't wait in RAM for the next one
     // Nor what was typed: the line being edited, the last line entered (an answer, a password
     // the question refused) and input typed ahead (#537).
@@ -2032,8 +2096,8 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
         }
         if (sh->search.on && search_key(sh, k))
             continue;
-        if (k == 0x12) {                        // Ctrl-R: only at the command prompt
-            if (editing(sh) && !sh->answer)
+        if (k == 0x12) {                        // Ctrl-R: the command prompt, or a question
+            if (editing(sh) && (!sh->answer || sh->ask_hist))   // with its own history
                 search_start(sh);
             continue;
         }
@@ -2073,6 +2137,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             sh->line[sh->le.len] = '\0';
             lineedit_clear(&sh->le);
             shown_forget(sh);
+            if (sh->answer && sh->ask_hist) {   // a question's own history: the answer as typed
+                hist_t h = hist_now(sh);
+                hist_add(&h, sh->line);
+            }
             if (!answer_question(sh, sh->line))
                 run_line(sh, sh->line);
             if (sh->job) {  // the command started a job: keep the rest for afterwards, unless
@@ -2097,6 +2165,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             pend_drop(sh);
             shown_forget(sh);
             answer_question(sh, NULL);
+            if (sh->job) {                      // the answer started a job (the console's
+                stash(sh, buf + i + 1, n - (i + 1));    // login holding its question back,
+                return;                         // #667): the rest is the job's, no prompt
+            }
             prompt(sh);
         } else if (c == 0x04) {                  // Ctrl-D on an empty line: logout
             if (sh->le.len == 0) {
@@ -2110,6 +2182,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                     }
                 } else {
                     shell_logout(sh);
+                    if (sh->job) {              // the console locked and holds its question
+                        stash(sh, buf + i + 1, n - (i + 1));    // back (#667): no prompt
+                        return;
+                    }
                 }
                 prompt(sh);
             }
@@ -2144,6 +2220,7 @@ static void poll_raw(shell_t *sh) {
         size_t len = sh->ahead_len;
         sh->ahead_len = 0;
         raw_keys(sh, sh->ahead, len);
+        wipe(sh->ahead, len);   // it may have held a password's bytes (the login's job, #667)
     }
     char buf[32];
     int n;
@@ -2152,6 +2229,7 @@ static void poll_raw(shell_t *sh) {
         raw_keys(sh, buf, (size_t)n);
         total += (size_t)n;
     }
+    wipe(buf, sizeof(buf));     // as above
     if (!sh->job)               // key() must not end the job, but don't call NULL if it did
         return;
     if (!sh->job(sh, sh->job_arg, false)) {

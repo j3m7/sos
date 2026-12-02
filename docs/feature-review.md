@@ -51,7 +51,9 @@ section 16 removes it.
 1. **[console]** Press Enter.
    You should see: a password question and nothing else: no greeting, no log lines.
 2. Type a wrong password.
-   You should see: a refusal after about 0.3 s. The next answer waits 1 s first.
+   You should see: `wrong password` after about 0.5 s, then `next try in 1 s`, and `Password:`
+   only a second later; the next answer is checked at once. Anything typed before `Password:`
+   shows nothing and is thrown away.
 3. Type the right password.
    You should see: the greeting naming the firmware commit (`SOS <commit>`), any log lines held
    while locked, then the `sos>` prompt.
@@ -109,6 +111,12 @@ want to see it).
    You should see: `version`'s output: without a terminal the editing keys do nothing (the
    line takes only typing, Backspace and Tab; Ctrl-L, Ctrl-T and Ctrl-R neither), so Left didn't
    move into the word. The session ends by itself.
+15. Run `dmesg` so the screen and the scrollback fill, then `clear` (#671). Scroll the terminal
+   back. Do it over SSH (`ssh $B`) too.
+   You should see: an empty screen with the prompt at the top, and nothing to scroll back to (a
+   terminal that doesn't know ESC[3J keeps its scrollback). `clear now` says `usage: clear`.
+16. **[host]** `printf 'clear\nversion\n' | ssh -T $B | od -c | grep -c 033`
+   You should see: `0`: without a terminal `clear` sends nothing, so no escape byte comes back.
 
 ## 3. System information
 
@@ -384,7 +392,10 @@ Keep one SSH session open beside the console.
    You should see: what you saved, not what you typed after.
 5. **[ssh]** `wall during edit`, while **[console]** `edit /review/notes.txt` is open.
    You should see: nothing in the editor; the message appears when you quit.
-6. **[ssh]** `edit /review/notes.txt` works the same over SSH; quit it.
+6. **[ssh]** `edit /review/notes.txt` works the same over SSH. Resize the SSH window (drag its
+   edge, then make it narrower), without pressing anything.
+   You should see: the editor redraws at the new size once you stop dragging, with the status
+   bar as wide as the window. Quit it.
 
 ## 11. File transfer (SFTP, scp)
 
@@ -759,6 +770,10 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: `2`.
 2. `lua`, then type `2^10`, `x = 5`, `x * 2`, `string.fo` and Tab, then `exit`.
    You should see: `1024.0`, `10`, Tab completing `string.format`, and the shell prompt.
+   Then `lua` again, `y = 7`, `y + 1`, then Up twice and Enter; then Ctrl-R, type `+ 1`, Enter;
+   then `exit` and Up.
+   You should see: Up recalls `y + 1` and then `y = 7` (Enter prints nothing new); Ctrl-R finds
+   `y + 1` and prints `8`; after `exit`, Up at `sos>` offers `lua`, never a Lua line.
 3. Make a module and a script:
    ```
    mkdir /var

@@ -6,7 +6,9 @@
 on the console or over SSH
 (a VT100/xterm-compatible terminal; it uses the alternate screen, so the shell's output is back
 afterwards). Ctrl-S saves, Ctrl-Q quits (twice with unsaved changes), Ctrl-F finds, Ctrl-L
-redraws and asks the terminal for its size again. UTF-8 is fine, wide characters take two
+redraws and asks the terminal for its size again. Over SSH the screen follows the window when it
+is resized (`edit` and `more` ask the size again once a burst of window changes stops); the
+console has no such signal, so there resize and press Ctrl-L. UTF-8 is fine, wide characters take two
 columns, and CRLF line ends are kept.
 
 - **Saving** writes `<file>.~edit` and then replaces the file, so an interrupted save never

@@ -5,6 +5,7 @@
 #include "core/board.h"
 #include "shell/words.h"
 #include "shell/login.h"
+#include "shell/clear_cmd.h"
 #include "shell/pin_cmd.h"
 
 #include <stdio.h>
@@ -464,6 +465,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
     }
+    shell_printf(sh, "clear             clear the screen and its scrollback (Ctrl-L: the screen)\n");
     shell_printf(sh, "logout            end this session (also Ctrl-D)\n");
     shell_printf(sh, "reboot            restart the device\n");
 }
@@ -1563,12 +1565,12 @@ void shell_console_start(shell_t *console) {
         log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                 "console: no console password is set: the console is open to "
                 "anyone at the port (`passwd` sets one)");
-    // Wrong answers from before this boot still count: say so, since the first check will wait.
+    // Wrong answers from before this boot still count: say so, since the first question waits.
     unsigned kept = failflash_count();
     if (kept && settings_console_has_password())
         log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                 "console: %u wrong password%s since the last right one, "
-                "counted across reboots; the next check waits for it",
+                "counted across reboots; the first password question waits for it",
                 kept, kept == 1 ? "" : "s");
     login_start(console, &console_login);
 }
@@ -1758,8 +1760,8 @@ static void current_password_right(shell_t *sh) {
 }
 
 // The current password, before changing it: an unlocked console left alone shouldn't be enough to
-// change the password. Checked as a login answer (login_check_password()): counted, the delay
-// after wrong ones, in slices (#544).
+// change the password. Checked as a login answer (login_check_password()): counted, in slices
+// (#544); within the delay after a wrong one, refused at once (#667).
 static void on_current_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer)
@@ -2340,6 +2342,7 @@ static const shell_cmd_t commands[] = {
     {"pin", pin_command, NULL, NULL, SHELL_ADMIN},
     {"setup", run_setup, NULL, NULL, SHELL_ADMIN},
     {"logout", run_logout, NULL, NULL, 0},
+    {"clear", clear_command, NULL, NULL, 0},
     {"exit", run_logout, NULL, NULL, 0},
     {"crash", run_crash, NULL, crash_words, SHELL_ADMIN | SHELL_HIDDEN},
     {"grep", run_grep, NULL, NULL, SHELL_HIDDEN},     // pipeline stages: Tab offers them after "| "

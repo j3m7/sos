@@ -1575,9 +1575,13 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
     if (j->r)
         return fix_next(sh, j, r);
     const fsck_result_t *res = fsck_result(j->f);
-    char line[FSCK_SUMMARY_MAX + 64];
-    if (r == FSCK_DONE)
+    char line[FSCK_LINE_MAX + 64];      // the fragments line holds a path
+    if (r == FSCK_DONE) {
+        fsck_fragments_line(j->f, line, sizeof(line));   // before the result line (#694)
+        shell_write(sh, line, strlen(line));        // whole: may pass SHELL_PRINTF_MAX
+        shell_write(sh, "\n", 1);
         return check_done(sh, j, "%s", res->summary);
+    }
     // before the passes began (no volume, a boot sector refused): nothing checked
     snprintf(line, sizeof(line), "%s: %s", res->passes ? "failed" : "not checked",
              res->why ? res->why : "?");
