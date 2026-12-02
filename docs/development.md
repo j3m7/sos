@@ -508,6 +508,7 @@ adds a `held:` line.
 | `mem hold leave <KB>` | Everything but about `<KB>` of the heap, so any request larger than that fails. |
 | `mem hold holes <count> <KB>` | Everything but `<count>` holes of `<KB>` each, each between two held blocks: `<count> × <KB>` is free, but no single request larger than `<KB>` fits (fragmentation). |
 | `mem release` | Frees all of it. |
+| `mem largest` | The largest free block as `mem` reads it from malloc's lists (`heap_largest_free()`, #687) and how long that took, beside the largest block a search with real `malloc` calls finds. The first must never be more than the second. |
 | `mem release first [<seconds>]` | Frees the block held first, now or that many seconds later: memory comes back while a command waits for an answer (the console can't take `mem release` then). |
 
 Each prints what it holds, the bytes left unallocated and the largest block that still fits

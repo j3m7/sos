@@ -18,8 +18,16 @@ typedef struct {
 heap_info_t heap_info(void);
 
 // Bytes not allocated (total - used), inside malloc's arena or beyond it. Fragmentation can
-// make the largest single block smaller.
+// make the largest single block smaller: heap_largest_free().
 size_t heap_free(void);
+
+// The largest single malloc() that would succeed now (#687): the biggest free chunk, or what the
+// top and the room above it give, whichever is more (core/heapwalk.h's
+// heap_largest_request()). Not a walk: about 130 reads of newlib's lists under the allocator's
+// lock, a few microseconds. Never more than the truth; with a C library other than the newlib 4
+// layout it's built for, heap_free(). For something that needs one block of n bytes later on
+// (a TLS handshake's largest buffer), where malloc() itself would only say so then.
+size_t heap_largest_free(void);
 
 // What a TLS handshake needs free (docs/tls.md): buffers a shell keeps for as long as it likes
 // (the editor's text, the pager's window, `| more`'s capture, the rings of a chain) leave this

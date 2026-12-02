@@ -131,7 +131,11 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   is refused ("too many HTTP requests at once") until one finishes. One more TLS connection is
   always kept free for time sync (NTS).
 - Only `fetch` takes plain `http://` URLs; `http` and `sos.http` refuse them.
-- A request is refused while the heap is too low for a TLS handshake (about 64 KB free).
+- A request is refused while the heap is too low for a TLS handshake (about 64 KB free), and
+  when that much is free but in pieces: the connection's receive buffer (11.7 KB, 22.8 KB for
+  `fetch`) and wolfSSL's 18 KB for a whole record must fit together in the largest free block
+  (#687; `mem` shows it), 29.7 KB for most connections, 40.8 KB for an https `fetch`, the
+  buffer alone for plain http. The message then says "in one piece".
 - A response has 30 s to start and then 30 s of silence at most between pieces of its body;
   a body that trickles in at under 4 KB a minute is given up as well, so a server (or whoever
   sits on a plain-http path) can't hold a request with a byte every few seconds. Mail sessions
