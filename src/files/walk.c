@@ -65,8 +65,8 @@ static FRESULT open_level(walk_t *w, walk_level_t *l, const walk_level_t *keep) 
     return FR_OK;
 }
 
-// The directory w->path, of `fi`, as a new level. FR_OK: entered.
-static FRESULT push(walk_t *w) {
+// The directory w->path as a new level. FR_OK: entered; else an FRESULT or WALK_TOO_LONG.
+static int push(walk_t *w) {
     if (w->depth == WALK_LEVELS)
         return WALK_TOO_LONG;               // can't happen: the path is full first
     walk_level_t *l = &w->level[w->depth];
@@ -99,9 +99,9 @@ static walk_event_t start(walk_t *w, FILINFO *fi, int *err) {
     }
     if (!(fi->fattrib & AM_DIR))
         return WALK_FILE;
-    FRESULT fr = push(w);
-    if (fr != FR_OK) {
-        *err = fr;
+    int r = push(w);
+    if (r != FR_OK) {
+        *err = r;
         return WALK_ERROR;
     }
     w->state = ST_WALK;
@@ -155,9 +155,9 @@ walk_event_t walk_next(walk_t *w, FILINFO *fi, int *err) {
     memcpy(w->path + l->len + sep, fi->fname, name + 1);
     if (!(fi->fattrib & AM_DIR))
         return WALK_FILE;
-    fr = push(w);
-    if (fr != FR_OK) {
-        *err = fr;
+    int r = push(w);
+    if (r != FR_OK) {
+        *err = r;
         return WALK_ERROR;
     }
     return WALK_ENTER;
