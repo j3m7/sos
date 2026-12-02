@@ -111,8 +111,8 @@ target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
 
 # src/shell/words.c: the shell's tokenizer (quotes, backslashes, operators) and the join.
-# src/files/cardid.h: the card at an answer is the card asked about (#559).
-add_executable(test_cardid test_cardid.c)
+# src/files/cardid.{c,h}: the card at an answer is the card asked about (#559), and named (#663).
+add_executable(test_cardid test_cardid.c ${SOS_ROOT}/src/files/cardid.c)
 target_include_directories(test_cardid PRIVATE ${SOS_ROOT}/src)
 add_test(NAME cardid COMMAND test_cardid)
 
