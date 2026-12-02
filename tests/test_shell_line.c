@@ -4531,6 +4531,33 @@ TEST(a_secret_question_refused_in_a_chain_leaves_echo_on) {
 
 // shell_end() leaves nothing that was typed in RAM: the line being edited, the last line
 // entered (an answer the question refused included) and input typed ahead (F169).
+// shell_nth(): a shell is listed from shell_bind() to shell_forget(), through shell_end() (the
+// console's auto-lock ends its session and keeps its working directory: rm -r must still see it).
+static bool in_shell_list(const shell_t *s) {
+    for (unsigned i = 0; shell_nth(i); i++)
+        if (shell_nth(i) == s)
+            return true;
+    return false;
+}
+
+TEST(shells_are_listed_until_forgotten) {
+    start(&io_plain);
+    CHECK(in_shell_list(&sh));
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    shell_bind(&other, &io_plain, &fake);
+    shell_bind(&other, &io_plain, &fake);   // bound again: listed once
+    unsigned n = 0;
+    for (unsigned i = 0; shell_nth(i); i++)
+        n += shell_nth(i) == &other;
+    CHECK_EQ(n, 1);
+    shell_end(&sh);
+    CHECK(in_shell_list(&sh));
+    shell_forget(&other);
+    CHECK(!in_shell_list(&other) && in_shell_list(&sh));
+    shell_end(&other);
+}
+
 TEST(the_end_of_a_session_wipes_what_was_typed) {
     start(&io_plain);
     type("hello\r");
@@ -4796,5 +4823,6 @@ TEST_MAIN(
     RUN(a_paste_of_lines_runs_a_few_a_pass);
     RUN(history_keys_need_a_terminal);
     RUN(a_secret_question_refused_in_a_chain_leaves_echo_on);
+    RUN(shells_are_listed_until_forgotten);
     RUN(the_end_of_a_session_wipes_what_was_typed);
 )

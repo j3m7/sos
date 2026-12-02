@@ -160,6 +160,7 @@ struct shell {
     shell_job_fn job;
     void *job_arg;
     shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
+    bool ending;                // shell_end() is cancelling the job (shell_ending())
     bool at_line_start;         // last output ended with a newline
     termtext_t tt;              // the terminal filter's state: half a UTF-8 character held
     char ahead[SHELL_LINE_MAX]; // input typed while a job ran, processed when it ends
@@ -428,7 +429,24 @@ bool shell_require_admin(shell_t *sh);
 void shell_save_settings(shell_t *sh);
 
 // The channel is gone (session ended): cancel a running job so it frees its resources, and
-// wipe the command history.
+// wipe the command history. The shell stays in shell_nth()'s list (the console ends its session
+// when it locks itself, and keeps its working directory): shell_forget() takes it out.
 void shell_end(shell_t *sh);
+
+// In a job's step called with `cancel`: true when the cancel is shell_end()'s (the session ended
+// or its detached shell was freed), false for a Ctrl-C.
+static inline bool shell_ending(const shell_t *sh) {
+    return sh->ending;
+}
+
+// The shells in use, attached or detached (the console, SSH sessions): from shell_bind() to
+// shell_forget(). i from 0; NULL past the last. For commands that must not pull a directory from
+// under another session (`rm -r`, #675). Main loop only. SHELL_MAX_SHELLS holds the console and
+// every SSH shell, live or detached (sshd.c checks it at compile time).
+#define SHELL_MAX_SHELLS 8
+shell_t *shell_nth(unsigned i);
+
+// The shell's memory is about to be freed (after shell_end()): it leaves shell_nth()'s list.
+void shell_forget(shell_t *sh);
 
 #endif

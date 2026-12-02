@@ -84,11 +84,12 @@ add_executable(test_version test_version.c ${SOS_ROOT}/src/core/version_text.c)
 target_include_directories(test_version PRIVATE ${SOS_ROOT}/src)
 add_test(NAME version COMMAND test_version)
 
-# src/files/files.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
+# src/files/files.c and rm.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
 # of tee and `>` under the real src/shell/pipe.c (when a file being written is synced), with FatFs
 # and the SD card stood in for (tests/stubs, a card in memory); and src/shell/cmdcheck.c, the
 # command tables' rule.
-add_executable(test_files test_files.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+add_executable(test_files test_files.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm.c
+    ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME files COMMAND test_files)
@@ -1120,6 +1121,20 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_man_install PRIVATE fatfs_host)
     add_test(NAME man_install COMMAND test_man_install)
+    # src/files/rm.c and walk.c on real FatFs (#675): rm -r deletes a tree while reading it,
+    # deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
+    # directory however spelled, another shell's, another rm -r's tree); what can't go stays with
+    # its parents (a full lock table too); a card change, a slow client, Ctrl-C and a session
+    # ending close everything. FAT32 and exFAT.
+    add_executable(test_rm_fatfs test_rm_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/rm.c
+        ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_rm_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_rm_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_rm_fatfs PRIVATE fatfs_host)
+    add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
     # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
     # over real FatFs (which takes the rename and loses the tree), FAT32 and exFAT.
     add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c

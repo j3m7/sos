@@ -17,7 +17,9 @@
 #include "f_util.h"
 #include "pico/stdlib.h"
 
+#include "core/log.h"
 #include "files/files.h"
+#include "files/rm.h"
 #include "files/sdcard.h"
 #include "shell/complete.h"
 #include "shell/shell.h"
@@ -321,6 +323,17 @@ int shell_write_space(shell_t *sh) {
     return 1024;
 }
 
+// rm -r's one line per run (rm.c); the tree itself is test_rm_fatfs's, on real FatFs.
+static char logged[512];
+
+void log_msg(int priority, const char *fmt, ...) {
+    (void)priority;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged, sizeof(logged), fmt, ap);
+    va_end(ap);
+}
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (int steps = 1; step(sh, arg, false); steps++) {
         if (steps >= 100000) {      // a job that never ends: one failure, not a loop forever
@@ -333,6 +346,11 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 static const shell_io_t io_console = {.name = "console", .admin = true};
 static const shell_io_t io_ssh_files = {.name = "ssh", .admin = false};
 static shell_t sh;
+
+// rm -r's check of other shells' working directories (rm.c): this one alone.
+shell_t *shell_nth(unsigned i) {
+    return i == 0 ? &sh : NULL;
+}
 
 static void out_clear(void) {
     out_len = 0;
@@ -357,6 +375,16 @@ static bool open_stages(const char *rest) {
 // shell.c's shell_execute() over files_commands (runv gets the words, run their join), and the
 // stages ended (the jobs here run to the end at once). Stages opened with open_stages() stay as
 // they are: what the line's command prints goes to the terminal.
+static const shell_cmd_t *const tables_run[] = {files_commands, rm_commands, NULL};
+
+static const shell_cmd_t *find_cmd(const char *name) {
+    for (const shell_cmd_t *const *t = tables_run; *t; t++)
+        for (const shell_cmd_t *c = *t; c->name; c++)
+            if (!strcmp(name, c->name))
+                return c;
+    return NULL;
+}
+
 static void run(const char *line) {
     char buf[SHELL_LINE_MAX + 1];
     words_t w;
@@ -372,19 +400,19 @@ static void run(const char *line) {
             return;
         sh.pipe.out = term_out;
     }
-    for (const shell_cmd_t *c = files_commands; c->name; c++)
-        if (!strcmp(w.v[0], c->name)) {
-            producing = staged;
-            if (c->runv)
-                c->runv(&sh, argc, w.v);
-            else
-                c->run(&sh, words_join(argc, w.v));
-            producing = false;
-            if (staged)
-                pipe_end(&sh.pipe);
-            return;
-        }
-    CHECK(!"no such command");
+    const shell_cmd_t *c = find_cmd(w.v[0]);
+    if (!c) {
+        CHECK(!"no such command");
+        return;
+    }
+    producing = staged;
+    if (c->runv)
+        c->runv(&sh, argc, w.v);
+    else
+        c->run(&sh, words_join(argc, w.v));
+    producing = false;
+    if (staged)
+        pipe_end(&sh.pipe);
 }
 
 static void setup(void) {
@@ -417,18 +445,20 @@ static void t_run(shell_t *s, char *args) { (void)s; (void)args; }
 static void t_runv(shell_t *s, int argc, char **argv) { (void)s; (void)argc; (void)argv; }
 
 TEST(files_commands_follow_the_table_rule) {
-    const shell_cmd_t *const tables[] = {files_commands, NULL};
-    CHECK(shell_tables_check(tables) == NULL);
-    // The path commands of files.c, by name (docs/design/shell-quoting.md §4): each takes words.
+    CHECK(shell_tables_check(tables_run) == NULL);
+    // The path commands of files.c and rm.c, by name (docs/design/shell-quoting.md §4): each
+    // takes words.
     static const char *const paths[] = {"ls", "cd", "cat", "cp", "mv", "rm", "mkdir"};
     int found = 0;
-    for (const shell_cmd_t *c = files_commands; c->name; c++) {
-        bool path = false;
-        for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
-            path |= !strcmp(c->name, paths[i]);
-        CHECK_EQ(!!(c->flags & SHELL_PATH), path);
-        CHECK(!path || c->runv);
-        found += path;
+    for (const shell_cmd_t *const *t = tables_run; *t; t++) {
+        for (const shell_cmd_t *c = *t; c->name; c++) {
+            bool path = false;
+            for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
+                path |= !strcmp(c->name, paths[i]);
+            CHECK_EQ(!!(c->flags & SHELL_PATH), path);
+            CHECK(!path || c->runv);
+            found += path;
+        }
     }
     CHECK_EQ(found, 7);
 }
@@ -525,9 +555,9 @@ TEST(mkdir_cd_and_rm_take_one_word) {
     CHECK_OUT("");
     CHECK(card_find("/my file") < 0);
     run("rm a b");
-    CHECK_OUT("usage: rm <file or empty directory>\n");
+    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
     run("rm");
-    CHECK_OUT("usage: rm <file or empty directory>\n");
+    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
     run("mkdir");
     CHECK_OUT("usage: mkdir <dir>\n");
     run("mkdir a b");
