@@ -201,7 +201,8 @@ DESCRIPTION
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
-    about once a second, so 'ls' shows how far it has got.
+    about once a second, so 'ls' shows how far it has got. If the card
+    fills, cp says 'the card is full' and removes the .part.
 
 SEE ALSO
     mv, rm, ls
@@ -1676,6 +1677,10 @@ DESCRIPTION
     (system data: logs, manual pages, zones) or under /var/conf (settings:
     the extra TLS root certificates, mail accounts), or /var itself.
 
+    A refusal says why: 'already exists', 'the card is full', or 'its
+    directory can't take another entry' (a FAT12 or FAT16 card's root
+    directory holds a fixed number of names).
+
 SEE ALSO
     rm, ls, tls
 @@ more
@@ -1805,7 +1810,8 @@ DESCRIPTION
     Names ignore case, so mv docs Docs renames docs in place to Docs; mv d d
     is refused. A file a running command has open can't be moved. Only the
     console may move anything into or out of /sys or /var/conf, or move /var
-    itself.
+    itself. A name already taken is refused ('already exists'): mv doesn't
+    replace anything.
 
 SEE ALSO
     cp, rm, ls
@@ -2052,6 +2058,9 @@ DESCRIPTION
     something in it is refused ("directory not empty"); 'rm -r' deletes it
     and everything in it, depth first, without asking (as on Unix). On a
     file, 'rm -r' is plain rm. -v prints each entry as it is deleted.
+    Plain rm says why it can't: 'directory not empty', 'read-only' (a file
+    or directory with the read-only attribute, set elsewhere), or 'in use
+    by another command'.
 
     'rm -r' ends with a summary:
         rm: /review: 3 directories, 120 files deleted

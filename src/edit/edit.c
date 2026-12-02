@@ -139,7 +139,7 @@ static void save(shell_t *sh, edit_t *e) {
             UINT wrote;
             fr = f_write(&e->file, e->term.out, (UINT)n, &wrote);
             if (fr == FR_OK && wrote != n)
-                fr = FR_DENIED;             // card full
+                fr = FILES_FULL;            // card full
         }
         FRESULT cr = f_close(&e->file);
         if (fr == FR_OK)
@@ -158,7 +158,7 @@ static void save(shell_t *sh, edit_t *e) {
                 e->tmp_ours = true;
                 files_release(hold);
                 snprintf(msg, sizeof(msg), "only saved as %s: %s", path_basename(tmp),
-                         files_error(fr));
+                         files_error_at(fr, FILES_CREATE, e->path));
                 editor_saved(&e->ed, false, msg);
                 return;
             }

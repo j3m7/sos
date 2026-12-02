@@ -9,6 +9,10 @@
 // another shell's, another rm -r's tree), entries that can't go (open, read-only, a path too long,
 // a full lock table) keeping their parents, a card change, a slow client, Ctrl-C and a session
 // that ends. Output is cut at 256 bytes per printf and log lines at LOG_LINE_MAX, as on the board.
+//
+// And FR_DENIED's causes told apart (#674, files_error_at()) where real FatFs gives them: rm of a
+// non-empty directory, a read-only file or directory; `>` onto a directory or a read-only file;
+// mkdir and cp on a full card; a new name in a full FAT16 root directory; mv onto a name taken.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -24,6 +28,7 @@
 #include "files/rm.h"
 #include "files/sdcard.h"
 #include "files/walk.h"
+#include "shell/pipe.h"
 #include "core/log.h"
 #include "fsck_disk.h"
 #include "shell/shell.h"
@@ -183,7 +188,15 @@ static void run(const char *line) {
     logged[0] = '\0';
     asks = 0;
     blocked = false;
-    rm_commands[0].runv(&sh, argc, argv);
+    static const shell_cmd_t *const tables[] = {rm_commands, files_commands};
+    const shell_cmd_t *c = NULL;
+    for (size_t t = 0; t < sizeof(tables) / sizeof(tables[0]) && !c; t++)
+        for (const shell_cmd_t *k = tables[t]; k->name && !c; k++)
+            if (!strcmp(k->name, argv[0]))
+                c = k;
+    CHECK(c != NULL && c->runv != NULL);    // the path commands take words
+    if (c && c->runv)
+        c->runv(&sh, argc, argv);
 }
 
 // `rm -r <path>` from another shell, while sh's job runs (from a hook): its output is added.
@@ -659,12 +672,12 @@ static void table_full(BYTE fmt) {
     deep(6);
     hold_all();                             // before the start
     run("rm -r /t");
-    CHECK_OUT("rm: /t: FatFs error 18\nrm: /t: 0 directories, 0 files deleted, 1 left\n");
+    CHECK_OUT("rm: /t: too many files open at once\nrm: /t: 0 directories, 0 files deleted, 1 left\n");
     CHECK_EQ(failed_calls, 1);
     release_all();
     hook = fill_table;                      // and during the walk
     run("rm -r /t");
-    CHECK_HAS("FatFs error 18\n");
+    CHECK_HAS("too many files open at once\n");
     CHECK_HAS(" left\n");
     CHECK_EQ(failed_calls, 1);
     CHECK(exists("/t"));
@@ -832,6 +845,111 @@ TEST(rm_r_long_lines_are_whole) {
     long_argument(FM_EXFAT);
 }
 
+// --- FR_DENIED's causes (#674) --------------------------------------------------------------
+
+static void denied_causes(BYTE fmt) {
+    card(fmt);
+    dir("/d");
+    put("/d/f");
+    run("rm /d");
+    CHECK_OUT("rm: /d: directory not empty (rm -r deletes it and what's in it)\n");
+    put("/ro");
+    CHECK(f_chmod("/ro", AM_RDO, AM_RDO) == FR_OK);
+    run("rm /ro");
+    CHECK_OUT("rm: /ro: read-only\n");
+    dir("/rodir");
+    CHECK(f_chmod("/rodir", AM_RDO, AM_RDO) == FR_OK);
+    run("rm /rodir");
+    CHECK_OUT("rm: /rodir: read-only\n");
+    const char *why = NULL;                 // `> path`
+    CHECK(pipe_file_open("/d", false, 1, &why) == NULL);
+    CHECK(why && !strcmp(why, "is a directory"));
+    why = NULL;
+    CHECK(pipe_file_open("/ro", true, 1, &why) == NULL);
+    CHECK(why && !strcmp(why, "read-only"));
+    run("mkdir /d");
+    CHECK_OUT("mkdir: /d: already exists\n");
+    dir("/into");
+    put("/into/f");
+    run("mv /d/f /into");                   // into /into, where an f is
+    CHECK_OUT("mv: already exists\n");
+    CHECK(!strstr(out, "card"));
+    card_end();
+}
+
+TEST(fr_denied_says_which_cause) {
+    denied_causes(FM_FAT32);
+    denied_causes(FM_EXFAT);
+}
+
+// Fill the card: a file grows until a write comes up short.
+static void fill_card(void) {
+    FIL f;
+    CHECK(f_open(&f, "/big", FA_WRITE | FA_CREATE_NEW) == FR_OK);
+    static char chunk[1 << 16];
+    for (;;) {
+        UINT bw = 0;
+        CHECK(f_write(&f, chunk, sizeof(chunk), &bw) == FR_OK);
+        if (bw < sizeof(chunk))
+            break;
+    }
+    CHECK(f_close(&f) == FR_OK);
+}
+
+static void card_full(BYTE fmt) {
+    card(fmt);
+    put("/small");                          // a cluster's worth, made before the card fills
+    fill_card();
+    run("mkdir /newdir");
+    CHECK_OUT("mkdir: /newdir: the card is full\n");
+    run("cp /small /copy");
+    CHECK_HAS("cp: the card is full\n");
+    CHECK(!exists("/copy") && !exists("/copy.part"));
+    const char *why = NULL;
+    pipe_file_t *pf = pipe_file_open("/small", true, 1, &why);
+    CHECK(pf != NULL);
+    static char lots[1 << 16];
+    why = pf ? pipe_file_write(pf, lots, sizeof(lots)) : NULL;
+    CHECK(why && !strcmp(why, "the card is full"));
+    if (pf)
+        pipe_file_close(pf);
+    card_end();
+}
+
+TEST(a_full_card_says_so) {
+    card_full(FM_FAT32);
+    card_full(FM_EXFAT);
+}
+
+// FAT16's root directory has a fixed number of entries: one more name doesn't fit, with room on
+// the card. Not "the card is full".
+TEST(a_full_directory_says_so) {
+    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_FAT, 1, 0);
+    CHECK(disk != NULL);
+    if (!disk)
+        return;
+    CHECK(fsck_disk_mount(disk));
+    memset(&sh, 0, sizeof(sh));
+    sh.io = &io_console;
+    strcpy(sh.cwd, "/");
+    int made = 0;
+    for (; made < 2000; made++) {           // 8.3 names: one entry each
+        char p[16];
+        snprintf(p, sizeof(p), "/F%d", made);
+        FIL f;
+        FRESULT fr = f_open(&f, p, FA_WRITE | FA_CREATE_NEW);
+        if (fr != FR_OK) {
+            CHECK_EQ(fr, FR_DENIED);
+            break;
+        }
+        f_close(&f);
+    }
+    CHECK(made > 100 && made < 2000);
+    run("mkdir /one-more");
+    CHECK_OUT("mkdir: /one-more: its directory can't take another entry\n");
+    card_end();
+}
+
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
     RUN(rm_r_deletes_a_tree);
@@ -849,4 +967,7 @@ TEST_MAIN(
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);
+    RUN(fr_denied_says_which_cause);
+    RUN(a_full_card_says_so);
+    RUN(a_full_directory_says_so);
 )

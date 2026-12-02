@@ -697,7 +697,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         if (time_us_64() - b0 > worst)
             worst = time_us_64() - b0;
         if (fr == FR_OK && bw != TEST_BLOCK)
-            fr = FR_DENIED;                 // volume full
+            fr = FILES_FULL;                // volume full
         wdog_feed();
     }
     FRESULT cr = f_close(&f);

@@ -193,7 +193,7 @@ static FRESULT commit(stage_t *s, bool may_replace) {
             fr = f_write(&s->f, "\n", 1, &w3);
         FRESULT cr = f_close(&s->f);
         if (fr == FR_OK && (w1 != strlen(kind) || w2 != tl || w3 != 1))
-            fr = FR_DENIED;                                           // card full
+            fr = FILES_FULL;                                          // card full
         if (fr == FR_OK)
             fr = cr;
     }
