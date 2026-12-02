@@ -254,7 +254,7 @@ static __attribute__((noinline)) size_t read_head(list_job_t *j, const mail_rec_
 static __attribute__((noinline)) void list_line(shell_t *sh, const list_job_t *j,
                                                 const mail_rec_t *r, unsigned long num,
                                                 size_t got) {
-    char date[16] = "-", from[64] = "", subject[96] = "";
+    char date[16 + TZRULE_ABBR_MAX] = "-", from[64] = "", subject[96] = "";
     char field[200];
     if (mail_header_field(j->buf, got, "Date", field, sizeof(field))) {
         int64_t t;
@@ -262,9 +262,10 @@ static __attribute__((noinline)) void list_line(shell_t *sh, const list_job_t *j
             static const char *const mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
             timeconv_cal_t c;
-            timeconv_to_cal(t + tzrule_at(&j->tz, t).offset, &c);
-            snprintf(date, sizeof(date), "%s %2d %02d:%02d", mon[(c.month - 1) % 12], c.day,
-                     c.hour, c.min);
+            tzrule_local_t l = tzrule_at(&j->tz, t);
+            timeconv_to_cal(t + l.offset, &c);
+            snprintf(date, sizeof(date), "%s %2d %02d:%02d %s", mon[(c.month - 1) % 12],
+                     c.day % 100, c.hour % 100, c.min % 100, l.abbr);   // named zone (#672)
         }
     }
     if (mail_header_field(j->buf, got, "From", field, sizeof(field))) {
@@ -277,7 +278,7 @@ static __attribute__((noinline)) void list_line(shell_t *sh, const list_job_t *j
         cut(subject, 60);
     }
     unsigned fl = seen_flags(r);
-    shell_printf(sh, "%4lu %c%c%c  %-12s  ", num, fl & IMAP_FLAG_SEEN ? ' ' : 'N',
+    shell_printf(sh, "%4lu %c%c%c  %-19s  ", num, fl & IMAP_FLAG_SEEN ? ' ' : 'N',
                  fl & IMAP_FLAG_FLAGGED ? 'F' : ' ', fl & IMAP_FLAG_ANSWERED ? 'A' : ' ', date);
     put_out(sh, got ? from : "(not on the card)");
     size_t cols = 0;                    // characters, not bytes: a decoded name is UTF-8

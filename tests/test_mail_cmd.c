@@ -22,6 +22,7 @@
 #include "mail_cmd_stubs.h"
 
 #include "test.h"
+#include "core/settings.h"
 
 #define ACCOUNT "t1"
 #define DRAFTS  CARD_MAIL_DRAFTS "/" ACCOUNT
@@ -292,7 +293,7 @@ TEST(list_reads_a_long_header_whole) {
     CHECK(MAIL("mail", "list", ACCOUNT));
     for (unsigned i = 1; i <= 3; i++) {
         char want[64];
-        snprintf(want, sizeof(want), "Nov 30 10:%02u  Ana Example", i);
+        snprintf(want, sizeof(want), "Nov 30 10:%02u UTC     Ana Example", i);  // no zone (#672)
         CHECK(stub_said(want));
         snprintf(want, sizeof(want), "Gmail-shaped %u", i);
         CHECK(stub_said(want));
@@ -300,6 +301,14 @@ TEST(list_reads_a_long_header_whole) {
     CHECK_EQ(W.failed, 0u);
     if (!stub_said("Gmail-shaped 3"))
         show_output();
+    // With a zone set, the saved zone's time and its name (#672).
+    snprintf(settings()->tz_name, sizeof(settings()->tz_name), "Europe/Madrid");
+    snprintf(settings()->tz_rule, sizeof(settings()->tz_rule), "CET-1CEST,M3.5.0,M10.5.0/3");
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("Nov 30 11:01 CET     Ana Example"));
+    settings()->tz_name[0] = settings()->tz_rule[0] = '\0';
     stub_done();
 }
 

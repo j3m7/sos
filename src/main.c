@@ -64,6 +64,7 @@
 #include "time/nts.h"
 #endif
 #include "time/timesync.h"
+#include "time/tzshow.h"
 #if SOS_HAVE_TLS
 #include "tls/tls.h"
 #endif
@@ -152,18 +153,22 @@ static const log_hooks_t log_hooks = {
 
 static uint64_t chat_now(void) { return time_us_64(); }
 
-// Message times: UTC hours and minutes, marked as UTC ("14:03 UTC"), or time since boot before
-// the clock is set.
+// Message times: hours and minutes in the saved zone, marked with its abbreviation ("14:03 CET",
+// "14:03 UTC" with none set), or time since boot before the clock is set.
 static void chat_stamp(char *buf, size_t len) {
     if (timesync_clock_set()) {
-        time_t t = time(NULL);
-        struct tm tm;
-        gmtime_r(&t, &tm);
-        snprintf(buf, len, "%02d:%02d UTC", tm.tm_hour, tm.tm_min);
+        tzshow((int64_t)time(NULL), TZSHOW_TIME, buf, (unsigned)len);
     } else {
         uint64_t m = time_us_64() / 60000000;
         snprintf(buf, len, "+%lluh%02llum", m / 60, m % 60);
     }
+}
+_Static_assert(CHAT_STAMP_MAX >= 6 + TZRULE_ABBR_MAX, "a chat stamp holds any zone's time");
+
+// The saved zone's rule for times shown on screen (time/tzshow.h): "" with none set.
+static const char *saved_tz_rule(void) {
+    const sos_config_t *c = settings();
+    return c->tz_name[0] ? c->tz_rule : "";
 }
 
 static const chat_hooks_t chat_hooks = { chat_now, chat_stamp, 0 };  // 0: CHAT_PER_SEC
@@ -241,6 +246,7 @@ int main(void) {
     rootsource_init();                  // OTP, the flash record, or nothing: starts the key provider
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
+    tzshow_source(saved_tz_rule);       // times on screen in the saved zone (#672)
     keysector_scrub_retired();          // an old firmware's SD device key, in the clear (#409)
     sensors_init();                     // a temperature, kept from before the detector is armed
     glitchdet_start(config_glitch_mode(settings()->glitch_detector));   // armed unless set otherwise

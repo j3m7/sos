@@ -498,6 +498,12 @@ target_include_directories(test_tzrule PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_tzrule PRIVATE TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle")
 add_test(NAME tzrule COMMAND test_tzrule)
 
+# src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
+add_executable(test_tzshow test_tzshow.c ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
+               ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_tzshow PRIVATE ${SOS_ROOT}/src)
+add_test(NAME tzshow COMMAND test_tzshow)
+
 # src/time/tzbundle.c: looking zones up in tz/zones.bundle, and the names offered for a typo
 add_executable(test_tzbundle test_tzbundle.c ${SOS_ROOT}/src/time/tzbundle.c
                ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
@@ -1498,3 +1504,24 @@ if (TARGET wolfssl_host)
     sos_fuzz(certchain ${SOS_CERTCHAIN_SRC})
     sos_fuzz_use(certchain LINK wolfssl_host)
 endif()
+
+# Times shown to a person (src/time/tzshow.c, #672): every target built from a source that shows
+# one gets the formatter and what it needs, as a library so targets already listing timeconv.c
+# or tzrule.c take only what's missing.
+add_library(tzshow_host STATIC ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
+            ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(tzshow_host PRIVATE ${SOS_ROOT}/src)
+get_property(sos_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(t ${sos_test_targets})
+    get_target_property(type ${t} TYPE)
+    if(NOT type STREQUAL "EXECUTABLE")
+        continue()
+    endif()
+    get_target_property(srcs ${t} SOURCES)
+    foreach(s ${srcs})
+        if(s MATCHES "/src/(files/files|files/tar|tls/certstore|tls/certadd|net/http|files/sdcard|shell/shell)\\.c$")
+            target_link_libraries(${t} PRIVATE tzshow_host)
+            break()
+        endif()
+    endforeach()
+endforeach()

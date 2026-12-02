@@ -28,6 +28,8 @@ static void collect(void *ctx, const char *s, size_t n) {
 static draft_t first, second;
 static mail_msg_t m;
 
+static int32_t build_offset;        // the sender's zone (#672)
+
 // Build the message for `text` the way mail send does: parse, begin, parse again into the body.
 static bool build(const char *text) {
     out_len = 0;
@@ -35,7 +37,8 @@ static bool build(const char *text) {
     draft_init(&first, NULL, NULL);
     if (!draft_feed(&first, text, strlen(text)) || !draft_end(&first))
         return false;
-    mail_msg_opts_t o = {.from = "me@example.com", .date = 1796013492};  // 2026-11-30 04:38:12
+    mail_msg_opts_t o = {.from = "me@example.com", .date = 1796013492,  // 2026-11-30 04:38:12
+                         .utc_offset = build_offset};
     for (int i = 0; i < 16; i++)
         o.random[i] = (uint8_t)(0x10 * i + i);
     if (!mail_msg_begin(&m, &o, &first, collect, NULL))
@@ -172,16 +175,40 @@ TEST(a_draft_changed_between_parses) {
     CHECK(mail_draft_same(&first, &second));
 }
 
+TEST(date_header_in_the_senders_zone) {
+    build_offset = 3600;
+    CHECK(build("To: ana@example.com\nSubject: hi\n\nhi"));
+    build_offset = 0;
+    CHECK(!strncmp(out, "Date: Mon, 30 Nov 2026 05:38:12 +0100\r\n", 39));
+}
+
 TEST(dates) {
     char d[40];
-    mail_msg_date(0, d, sizeof(d));
+    mail_msg_date(0, 0, d, sizeof(d));
     CHECK(!strcmp(d, "Thu, 01 Jan 1970 00:00:00 +0000"));
-    mail_msg_date(1709210096, d, sizeof(d));                          // a leap day
+    mail_msg_date(1709210096, 0, d, sizeof(d));                       // a leap day
+    CHECK(!strcmp(d, "Thu, 29 Feb 2024 12:34:56 +0000"));
+    // Local time with the zone's offset (#672): the same instant, so a reader's mail program
+    // shows the same time whatever zone it is in.
+    mail_msg_date(1709210096, 3600, d, sizeof(d));                    // CET
+    CHECK(!strcmp(d, "Thu, 29 Feb 2024 13:34:56 +0100"));
+    mail_msg_date(1709210096, -(3 * 3600 + 1800), d, sizeof(d));      // Newfoundland
+    CHECK(!strcmp(d, "Thu, 29 Feb 2024 09:04:56 -0330"));
+    mail_msg_date(1709210096, 13 * 3600 + 2700, d, sizeof(d));        // Chatham, DST: next day
+    CHECK(!strcmp(d, "Fri, 01 Mar 2024 02:19:56 +1345"));
+    mail_msg_date(1709210096, -5 * 3600, d, sizeof(d));               // back over midnight
+    CHECK(!strcmp(d, "Thu, 29 Feb 2024 07:34:56 -0500"));
+    mail_msg_date(0, -3600, d, sizeof(d));                            // before 1970 locally
+    CHECK(!strcmp(d, "Wed, 31 Dec 1969 23:00:00 -0100"));
+    mail_msg_date(1709210096, 3601, d, sizeof(d));                    // not whole minutes: UTC
+    CHECK(!strcmp(d, "Thu, 29 Feb 2024 12:34:56 +0000"));
+    mail_msg_date(1709210096, 86400, d, sizeof(d));                   // a day or more: UTC
     CHECK(!strcmp(d, "Thu, 29 Feb 2024 12:34:56 +0000"));
 }
 
 TEST_MAIN(
     RUN(a_plain_draft);
+    RUN(date_header_in_the_senders_zone);
     RUN(utf8_goes_quoted_printable);
     RUN(a_long_ascii_line_goes_quoted_printable);
     RUN(reply_ids_one_per_line);

@@ -31,6 +31,7 @@
 #include "core/cardpaths.h"
 #include "core/decimal.h"
 #include "shell/pin_cmd.h"
+#include "time/tzshow.h"
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
@@ -725,9 +726,11 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
     uint64_t rus = time_us_64() - t0;
     f_close(&f);
     FILINFO fi;
-    if (f_stat(name, &fi) == FR_OK)
-        shell_printf(sh, "test file dated %04u-%02u-%02u %02u:%02u (UTC)\n", (fi.fdate >> 9) + 1980,
-                     (fi.fdate >> 5) & 15, fi.fdate & 31, fi.ftime >> 11, (fi.ftime >> 5) & 63);
+    if (f_stat(name, &fi) == FR_OK) {
+        char date[TZSHOW_LEN];
+        tzshow_fat(fi.fdate, fi.ftime, TZSHOW_DATE_TIME, date, sizeof(date));
+        shell_printf(sh, "test file dated %s\n", date);
+    }
     if (keep)
         shell_printf(sh, "kept %s\n", name);
     else

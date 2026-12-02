@@ -386,6 +386,7 @@ set(SOS_SOURCES
     src/time/timesync.c
     src/time/time_cmd.c
     src/time/tzrule.c
+    src/time/tzshow.c
     src/time/tzbundle.c
     src/time/tzzone.c
 )
