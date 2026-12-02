@@ -33,6 +33,7 @@
 #include "shell/shell.h"
 #include "tar_tools.h"
 #include "test.h"
+#include "time/tzshow.h"
 
 #ifndef ARCHIVES_DIR
 #error "ARCHIVES_DIR: tests/data/archives"
@@ -40,7 +41,7 @@
 
 // --- a card in memory -------------------------------------------------------------------------
 
-#define CARD_FILES 256
+#define CARD_FILES 4200      // room for an archive past the 4096 paths tar remembers (#687)
 #define CARD_PATH  1100
 
 static struct {
@@ -395,9 +396,11 @@ bool sdcard_exfat(void) {
 }
 
 static size_t heap_free_now;
+static bool heap_counts;        // free shrinks with what the files tag holds (#687)
 
 size_t heap_free(void) {
-    return heap_free_now;
+    size_t used = heap_counts ? heap_tag_used(HEAP_FILES) : 0;
+    return heap_free_now > used ? heap_free_now - used : 0;
 }
 
 // --- a shell ------------------------------------------------------------------------------------
@@ -545,8 +548,15 @@ void log_msg(int priority, const char *fmt, ...) {
 }
 
 
+static size_t files_most;        // the most the files tag held while the last job ran
+static int heap_more_at;         // at this step the heap frees up to heap_more (0: never)
+static size_t heap_more;
+static int said_at;              // the step at which "too many names" was first printed
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
+    files_most = 0;
+    said_at = 0;
     while (true) {
         if (cancel_after && steps == cancel_after) {
             CHECK(!step(sh, arg, true));
@@ -555,6 +565,12 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         if (swap_after && steps == swap_after)
             card_gen++;
         steps++;
+        if (heap_more_at && steps == heap_more_at)
+            heap_free_now = heap_more;
+        if (!said_at && out && strstr(out, "too many names"))
+            said_at = steps;
+        if (heap_tag_used(HEAP_FILES) > files_most)
+            files_most = heap_tag_used(HEAP_FILES);
         if (!step(sh, arg, false))
             return;
         if (steps >= 100000) {      // a job that never ends: one failure, not one a step
@@ -591,6 +607,7 @@ static void run(const char *line) {
 static void setup(void) {
     card_clear();
     heap_free_now = 300 * 1024;
+    heap_counts = false;
     write_space = 4096;
     paced = false;
     cancel_after = 0;
@@ -788,6 +805,8 @@ TEST(xf_v7_b256_signed_global) {
     check_released();
 }
 
+static const char *tokyo(void) { return "JST-9"; }
+
 TEST(tf_lists_and_says_what_xf_would_skip) {
     setup();
     card_put("/u.tar", "tar/ustar.tar");
@@ -795,9 +814,9 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     card_put("/l.tar", "tar/links.tar");
     card_put("/e.tar", "tar/evil.tar");
     run("tar tf u.tar");
-    CHECK_HAS("d            0  2026-03-04 05:06 UTC  dir/\n");
-    CHECK_HAS("-        10000  2026-03-04 05:06 UTC  dir/lines.txt\n");
-    CHECK_HAS("-            0  2026-03-04 05:06 UTC  dir/sub/empty\n");
+    CHECK_HAS("d            0  2026-03-04 05:06 UTC     dir/\n");
+    CHECK_HAS("-        10000  2026-03-04 05:06 UTC     dir/lines.txt\n");
+    CHECK_HAS("-            0  2026-03-04 05:06 UTC     dir/sub/empty\n");
     CHECK_HAS("\n4 files, 3 directories: 12.7 KB in ");    // a message, after the listing
     CHECK_NOT(" from ");
     char *plain = listing();
@@ -808,10 +827,14 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     free(gz);
     free(plain);
     run("tar tf l.tar");
-    CHECK_HAS("p            0  2026-03-04 05:06 UTC  dir/fifo  (FIFO skipped)\n");
-    CHECK_HAS("l            0  2026-03-04 05:06 UTC  dir/sym -> lines.txt  "
+    CHECK_HAS("p            0  2026-03-04 05:06 UTC     dir/fifo  (FIFO skipped)\n");
+    CHECK_HAS("l            0  2026-03-04 05:06 UTC     dir/sym -> lines.txt  "
               "(link skipped (FAT has no links))\n");
-    CHECK_HAS("h            0  2026-03-04 05:06 UTC  dir/lines.txt -> dir/hard  (link skipped");
+    CHECK_HAS("h            0  2026-03-04 05:06 UTC     dir/lines.txt -> dir/hard  (link skipped");
+    tzshow_source(tokyo);                   // the saved zone, named (#672)
+    run("tar tf u.tar");
+    CHECK_HAS("d            0  2026-03-04 14:06 JST     dir/\n");
+    tzshow_source(NULL);
     run("tar tf e.tar");
     CHECK_HAS("  ../evil.txt  (unsafe path)\n");
     CHECK_HAS("  /abs.txt\n");
@@ -829,7 +852,7 @@ TEST(tf_is_paced_by_the_terminal) {
     write_space = 2048;
     run("tar tf g.tar");
     char *whole = listing();
-    write_space = 200;                      // a line at a time; long names wait for more room
+    write_space = 220;                      // a line at a time (the longest is 202 bytes)
     tick = 20000;                           // a piece of work a step
     paced = true;
     run("tar tf g.tar");
@@ -1313,7 +1336,7 @@ TEST(cf_skips) {
     readdir_fail_at = card_find("/t/rnd.bin");
     run("tar cf x.tar t");
     readdir_fail_at = -1;
-    CHECK_HAS("tar: t: error\n");
+    CHECK_HAS("tar: t: the card failed a read or write (sd shows the counts)\n");
     CHECK_HAS("x.tar: 2 files, 2 directories, 1 skipped: ");
     CHECK_HAS("), 10240 bytes made\n");
     check_released();
@@ -1990,6 +2013,130 @@ TEST(one_log_line_at_the_end) {
     check_released();
 }
 
+// --- the hashes of the paths created, in 4 KB blocks (#687) -------------------------------------
+
+// A plain archive: directory d, then `files` files d/f0000.txt ..., then the extra `more` entries.
+static size_t many_files(uint8_t *a, size_t cap, unsigned files, const char *const *more,
+                         size_t n_more) {
+    size_t n = tarw_header(a, "d", true, 0, 1700000000);
+    for (unsigned k = 0; k < files + n_more; k++) {
+        char name[32];
+        if (k < files)
+            snprintf(name, sizeof(name), "d/f%04u.txt", k);
+        else
+            snprintf(name, sizeof(name), "%s", more[k - files]);
+        CHECK(n + 1024 + 10240 < cap);
+        n += tarw_header(a + n, name, false, 1, 1700000000);
+        a[n] = 'x';
+        memset(a + n + 1, 0, 511);
+        n += 512;
+    }
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    return n + end;
+}
+
+// Past one block (512 hashes) and the next, a case clash and a repeated name are still known,
+// whichever block remembers the first one.
+TEST(xf_remembers_paths_across_blocks) {
+    setup();
+    static uint8_t a[1300 * 1024];
+    static const char *const more[] = {"d/F0007.TXT", "d/f0600.txt", "d/F1090.txt"};
+    size_t n = many_files(a, sizeof(a), 1100, more, 3);
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    CHECK_HAS("tar: d/F0007.TXT: same name as d/f0007.txt on FAT\n");     // block 0
+    CHECK_HAS("tar: d/F1090.txt: same name as d/f1090.txt on FAT\n");     // block 2
+    CHECK_HAS("1101 files, 1 directories, 2 skipped: ");                    // f0600 twice: replaced
+    CHECK_NOT("too many names");
+    CHECK(files_most > 3 * 4096);                                           // three blocks held
+    CHECK(!card_has_part());
+    check_released();
+}
+
+// With room on the heap, tar remembers 4096 paths (8 blocks) and no more: the heap is kept for
+// TLS and mail during a long run. Past the cap it says so once, with the count.
+TEST(xf_remembers_at_most_4096_paths) {
+    setup();
+    static uint8_t a[4300 * 1024];
+    // Paths 1 to 4096 (d, f0000 ... f4094) are remembered, f4095 on not.
+    static const char *const more[] = {"d/f0010.txt", "d/F4000.TXT", "d/f4098.txt"};
+    size_t n = many_files(a, sizeof(a), 4100, more, 3);
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    CHECK_HAS("tar: too many names to remember (4096): from here an existing file is replaced "
+              "only with -f, and case clashes aren't caught\n");
+    CHECK_NOT("tar: d/f0010.txt");                                          // remembered: replaced
+    CHECK_HAS("tar: d/F4000.TXT: same name as d/f4000.txt on FAT\n");     // block 7, the last
+    CHECK_HAS("tar: d/f4098.txt: exists (-f replaces it)\n");             // past the cap
+    CHECK_HAS("4101 files, 1 directories, 2 skipped: ");
+    size_t most = files_most;
+    CHECK(!card_has_part());
+    check_released();
+
+    setup();                                    // the job's own size, with one block of hashes
+    n = many_files(a, sizeof(a), 1, NULL, 0);
+    card_add("/one.tar", false, a, n);
+    card_mk("/o1", true, "", 0);
+    tick = 20000;                               // a piece of work a step: the job is seen whole
+    run("tar xf /one.tar -C /o1");
+    tick = 1000;
+    CHECK(most == files_most - 4096 + 8 * 4096);                            // 8 blocks, not 9
+    check_released();
+}
+
+// On a busy heap a block that would leave less than HEAP_KEEP free isn't taken: the run says how
+// many paths it remembers, and goes on. Past that, an existing file is skipped without -f.
+TEST(xf_remembers_what_the_heap_allows) {
+    setup();                                    // the job's own size, with one block of hashes
+    static uint8_t a[1300 * 1024];
+    size_t n = many_files(a, sizeof(a), 1, NULL, 0);
+    card_add("/one.tar", false, a, n);
+    card_mk("/o1", true, "", 0);
+    tick = 20000;                               // a piece of work a step: the job is seen whole
+    run("tar xf /one.tar -C /o1");
+    tick = 1000;
+    size_t job = files_most - 4096;
+    check_released();
+
+    setup();                                    // room for the job and two blocks, not three
+    heap_counts = true;
+    heap_free_now = job + 64 * 1024 + 4096 + 4096 + 2048;
+    // Paths 1 to 1024 (d, f0000 ... f1022) are remembered, the rest not.
+    static const char *const more[] = {"d/f0005.txt", "d/f1060.txt", "d/F1050.TXT"};
+    n = many_files(a, sizeof(a), 1100, more, 3);
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    CHECK_HAS("tar: too many names to remember (1024): from here an existing file is replaced "
+              "only with -f, and case clashes aren't caught\n");
+    CHECK_NOT("tar: d/f0005.txt");              // remembered: the later one wins, as before
+    CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");   // not remembered: the first wins
+    CHECK_HAS("tar: d/F1050.TXT: exists (-f replaces it)\n");   // a clash, not caught as one
+    CHECK_HAS("1101 files, 1 directories, 2 skipped: ");
+    CHECK(files_most <= job + 2 * 4096 + 512);  // two blocks, never a third
+    int said = said_at;
+    CHECK(said > 0);
+    check_released();
+
+    // Once said, tar doesn't start remembering again when the heap frees up: "from here" holds.
+    setup();
+    heap_counts = true;
+    heap_free_now = job + 64 * 1024 + 4096 + 4096 + 2048;
+    heap_more = 300 * 1024;
+    heap_more_at = said + 10;
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    heap_more_at = 0;
+    CHECK_HAS("too many names to remember (1024)");
+    CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");
+    CHECK(files_most <= job + 2 * 4096 + 512);
+    check_released();
+}
+
 TEST_MAIN(
     names();
     RUN(the_table_follows_the_rule);
@@ -2030,6 +2177,9 @@ TEST_MAIN(
     RUN(no_progress_line_without_a_terminal_with_v_into_a_pipe_or_listing);
     RUN(cf_draws_a_progress_line_and_says_its_rate);
     RUN(one_log_line_at_the_end);
+    RUN(xf_remembers_paths_across_blocks);
+    RUN(xf_remembers_at_most_4096_paths);
+    RUN(xf_remembers_what_the_heap_allows);
     card_clear();
     free(out);
 )

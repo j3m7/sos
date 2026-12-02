@@ -23,6 +23,12 @@ running line, or drops an unfinished statement; Ctrl-D on an empty line, or `exi
 typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\nexit\n' | ssh -T sos`
 works too.
 
+With a terminal, a line at the prompt is edited as at `sos>`: the cursor keys and the shell's
+editing keys work, and Tab completes Lua names. Up/Down and Ctrl-R recall the prompt's own
+earlier lines (each `>>` line is its own entry), never the shell's commands, and the shell's
+history never offers a Lua line. The prompt's history holds about 1 KB of recent lines. It lasts
+as long as the prompt does, a detach and attach included, and is wiped when the prompt ends.
+
 The script's output goes to the shell that started it; Ctrl-C stops it, as does ending the SSH
 session. One script runs at a time.
 
@@ -58,7 +64,8 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 
 | Function | |
 |---|---|
-| `sos.read(path)` | file contents as a string |
+| `sos.read(path [, offset [, n]])` | the file's contents as a string; with `offset` (from 0; below 4 GiB), up to `n` bytes from there (0 to 32768, 32768 by default: a range takes twice `n` of the script's 128 KB at most while it's read): `""` at or past the end, and all from one version of the file (#698) |
+| `sos.lines(path)` | an iterator over a file's lines, by `sos.stdin.lines()`'s rules, read 4 KB at a time, so a file of any size goes through in constant memory. It raises an error for a missing file, a line over 16384 bytes, and a file replaced or cut while the loop runs (it never mixes two versions); a file appended to meanwhile is read on |
 | `sos.write(path, s)`, `sos.append(path, s)` | write / append (through `files_write_allowed()`) |
 | `sos.list([path])` | `{ {name=, size=, dir=}, ... }` |
 | `sos.remove(path)`, `sos.mkdir(path)` | delete a file or empty directory, create a directory |
@@ -99,7 +106,9 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)) |
 
 Failures return `nil` and a message. There's no `io`, `os` or `debug`: scripts reach the system
-only through `sos`. `__gc` metamethods aren't supported (`setmetatable` refuses them; use a
+only through `sos`. For files that means `sos.read` with an offset and `sos.lines` instead of
+`io.open`: no handle stays open from one call to the next, and nothing is written in place
+([#698](https://github.com/j3m7/sos/issues/698) has the reasons). `__gc` metamethods aren't supported (`setmetatable` refuses them; use a
 `<close>` variable). Code loads as Lua source only, never as precompiled bytecode (Lua doesn't
 check bytecode, so a crafted chunk could reach memory outside the script): `load` takes text
 only (a mode other than `"t"` gets `nil` and a message, and so does a binary chunk), and
@@ -532,13 +541,18 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
   can start until it does (docs/design/lua-stop.md has the core 1 reset designed for that).
 
-- **Reading files:** `sos.read`, `sos.copy`, `require` and `sos.list` read a file or directory in
+- **Reading files:** `sos.read`, `sos.lines`, `sos.copy`, `require` and `sos.list` read a file or directory in
   4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file
   is opened once and read in order, a listing visits each entry once, and what the script gets
   is one version of the file. While a file is open so, removing or renaming it (another shell's
   `rm`, an SFTP upload over it, a download's replace) is refused (`locked`): while the script is
   reading it, and for about two seconds after the last piece. A script that then reads on gets
   the file opened again at its place, or an error if it's gone. A card changed mid-read fails the read with "the card changed".
+  `sos.lines` and `sos.read` with an offset also check, each time the file is opened again, that
+  it's the same file (its first cluster) and not shorter than the place reached: otherwise "the
+  file was replaced or cut while being read". That catches a replacement (a `.part` renamed
+  over it, as SOS's commands replace files) and a cut below the place reached; a rewrite in
+  place (`>` on the same name) that gets the same first cluster back may go unnoticed.
 - **How it works:** core 1 never touches the card, network or shells. Each `sos` call is a
   request that core 0's main loop answers (one per pass; an HTTPS request is answered once its
   headers or the next piece of its body are in, with the main loop going on meanwhile); output goes through a buffer that the

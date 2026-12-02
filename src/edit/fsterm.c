@@ -43,6 +43,18 @@ void fsterm_ask_size(fsterm_t *t) {
     t->want_size = true;
 }
 
+bool fsterm_resized(fsterm_t *t, int key) {
+    if (key != KEY_RESIZED)
+        return false;
+    uint64_t now = time_us_64();
+    if (!t->resize_at)
+        t->resize_by = now + FSTERM_RESIZE_MAX_US;
+    t->resize_at = now + FSTERM_RESIZE_SETTLE_US;
+    if (t->resize_at > t->resize_by)
+        t->resize_at = t->resize_by;
+    return true;
+}
+
 bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols) {
     if (key != KEY_CURSOR_POS)
         return false;
@@ -65,7 +77,11 @@ bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
         *log_waiting = log_pending();
         t->next_log_check = now + LOG_CHECK_US;
     }
-    if (t->want_size && shell_write_space(sh) >= 32) {
+    if (t->resize_at && now >= t->resize_at) {
+        t->resize_at = 0;
+        t->want_size = true;
+    }
+    if (t->want_size && !t->size_asked && shell_write_space(sh) >= 32) {
         put(sh, "\x1b[999;999H\x1b[6n");
         t->want_size = false;
         t->size_asked = true;

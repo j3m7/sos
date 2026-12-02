@@ -5,6 +5,7 @@
 #include "core/board.h"
 #include "shell/words.h"
 #include "shell/login.h"
+#include "shell/clear_cmd.h"
 #include "shell/pin_cmd.h"
 
 #include <stdio.h>
@@ -72,6 +73,7 @@
 #if SOS_HAVE_ARCHIVE
 #include "files/gzip.h"
 #endif
+#include "files/du.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
 #include "files/sums.h"
@@ -115,6 +117,7 @@
 #endif
 #include "time/time_cmd.h"
 #include "time/timeconv.h"
+#include "time/tzshow.h"
 #include "time/timesync.h"
 #include "time/tzzone.h"
 #if SOS_HAVE_TLS
@@ -464,6 +467,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
     }
+    shell_printf(sh, "clear             clear the screen and its scrollback (Ctrl-L: the screen)\n");
     shell_printf(sh, "logout            end this session (also Ctrl-D)\n");
     shell_printf(sh, "reboot            restart the device\n");
 }
@@ -1563,12 +1567,12 @@ void shell_console_start(shell_t *console) {
         log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                 "console: no console password is set: the console is open to "
                 "anyone at the port (`passwd` sets one)");
-    // Wrong answers from before this boot still count: say so, since the first check will wait.
+    // Wrong answers from before this boot still count: say so, since the first question waits.
     unsigned kept = failflash_count();
     if (kept && settings_console_has_password())
         log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                 "console: %u wrong password%s since the last right one, "
-                "counted across reboots; the next check waits for it",
+                "counted across reboots; the first password question waits for it",
                 kept, kept == 1 ? "" : "s");
     login_start(console, &console_login);
 }
@@ -1758,8 +1762,8 @@ static void current_password_right(shell_t *sh) {
 }
 
 // The current password, before changing it: an unlocked console left alone shouldn't be enough to
-// change the password. Checked as a login answer (login_check_password()): counted, the delay
-// after wrong ones, in slices (#544).
+// change the password. Checked as a login answer (login_check_password()): counted, in slices
+// (#544); within the delay after a wrong one, refused at once (#667).
 static void on_current_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer)
@@ -1851,27 +1855,30 @@ static void cmd_uptime_history(shell_t *sh) {
                                                             : "nothing recorded yet");
         return;
     }
-    shell_printf(sh, " boot  when (UTC)           reason            up before\n");
+    shell_printf(sh, " boot  %-*s  reason            up before\n", TZSHOW_DATE_TIME_SEC_WIDTH,
+                 "when");
     for (unsigned i = s.next; i-- > 0;) {
         history_rec_t r;
         if (!history_slot(sector, i, &r)) {
             shell_printf(sh, "    -  (damaged record)\n");
             continue;
         }
-        char when[24] = "(clock not set)", up[16], cal[40];
-        if (r.wall != HISTORY_NONE)
-            timeconv_format(r.wall, when, sizeof(when));
+        char when[TZSHOW_LEN], up[16], cal[40];
+        if (r.wall != HISTORY_NONE)     // in the saved zone, named (#672)
+            tzshow(r.wall, TZSHOW_DATE_TIME_SEC | TZSHOW_PAD, when, sizeof(when));
+        else
+            snprintf(when, sizeof(when), "%-*s", TZSHOW_DATE_TIME_SEC_WIDTH, "(clock not set)");
         if (r.kind == HISTORY_KIND_RTC && r.uptime_s == HISTORY_RTC_BY_HAND) {
-            shell_printf(sh, "    -  %-19s  rtc set by hand\n", when);
+            shell_printf(sh, "    -  %s  rtc set by hand\n", when);
         } else if (r.kind == HISTORY_KIND_RTC) {
             timeconv_format_setup(cal, sizeof(cal), r.cal_steps, r.rtc_load);
-            shell_printf(sh, "    -  %-19s  rtc set (%s)%s\n", when, cal,
+            shell_printf(sh, "    -  %s  rtc set (%s)%s\n", when, cal,
                          r.confirmed ? "" : ", not taken");
         } else if (r.kind == HISTORY_KIND_NTS) {
-            shell_printf(sh, "    -  %-19s  nts verified (floor)\n", when);
+            shell_printf(sh, "    -  %s  nts verified (floor)\n", when);
         } else if (r.kind == HISTORY_KIND_BOOT) {
             format_up(up, sizeof(up), r.uptime_s);
-            shell_printf(sh, "%5u  %-19s  %-16s  %s\n", r.boot_no, when,
+            shell_printf(sh, "%5u  %s  %-16s  %s\n", r.boot_no, when,
                          resetwhy_name((resetwhy_t)r.reason), up);
         } else {
             shell_printf(sh, "    -  (test record)\n");
@@ -2340,6 +2347,7 @@ static const shell_cmd_t commands[] = {
     {"pin", pin_command, NULL, NULL, SHELL_ADMIN},
     {"setup", run_setup, NULL, NULL, SHELL_ADMIN},
     {"logout", run_logout, NULL, NULL, 0},
+    {"clear", clear_command, NULL, NULL, 0},
     {"exit", run_logout, NULL, NULL, 0},
     {"crash", run_crash, NULL, crash_words, SHELL_ADMIN | SHELL_HIDDEN},
     {"grep", run_grep, NULL, NULL, SHELL_HIDDEN},     // pipeline stages: Tab offers them after "| "
@@ -2353,7 +2361,7 @@ static const shell_cmd_t commands[] = {
 #undef END
 
 static const shell_cmd_t *const command_tables[] = {commands, files_commands, rm_commands,
-                                                      sums_commands,
+                                                      du_commands, sums_commands,
 #if SOS_HAVE_ARCHIVE
                                                       gzip_commands, tar_commands,
 #endif

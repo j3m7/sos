@@ -71,11 +71,12 @@ add_executable(test_ringbuffer test_ringbuffer.c ${SOS_ROOT}/src/ssh/pico-sshd/r
 target_include_directories(test_ringbuffer PRIVATE ${SOS_ROOT}/src/ssh/pico-sshd/include ${SOS_ROOT}/src)
 add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
-# src/shell/shell_core.c: shell line editing and output (commands are faked by the test).
+# src/shell/shell_core.c: shell line editing and output (commands are faked by the test), and
+# src/shell/clear_cmd.c, `clear`.
 add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 add_test(NAME shell_line COMMAND test_shell_line)
 
@@ -223,7 +224,8 @@ target_include_directories(test_mail_reply PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_reply COMMAND test_mail_reply)
 # src/mail/message.c: the message mail send builds from a draft (email-send.md §4).
 add_executable(test_mail_message test_mail_message.c ${SOS_ROOT}/src/mail/message.c
-    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
+    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/mail/header.c)
 target_include_directories(test_mail_message PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_message COMMAND test_mail_message)
 add_executable(test_smtp_reply test_smtp_reply.c ${SOS_ROOT}/src/mail/smtp_reply.c)
@@ -281,6 +283,10 @@ add_test(NAME charwidth COMMAND test_charwidth)
 add_executable(test_editor test_editor.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_editor PRIVATE ${SOS_ROOT}/src)
 add_test(NAME editor COMMAND test_editor)
+# src/edit/fsterm.c: when the editor and the pager ask the terminal its size (KEY_RESIZED, #670).
+add_executable(test_fsterm test_fsterm.c ${SOS_ROOT}/src/edit/fsterm.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_fsterm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME fsterm COMMAND test_fsterm)
 # src/edit/edit.c: `edit <file>` on a card in memory (tests/stubs/ff.h): saving through
 # <file>.~edit, what a leftover means, a file changed since it was opened, 64-bit sizes (#539).
 add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/editor.c
@@ -498,6 +504,12 @@ add_executable(test_tzrule test_tzrule.c ${SOS_ROOT}/src/time/tzrule.c
 target_include_directories(test_tzrule PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_tzrule PRIVATE TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle")
 add_test(NAME tzrule COMMAND test_tzrule)
+
+# src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
+add_executable(test_tzshow test_tzshow.c ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
+               ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_tzshow PRIVATE ${SOS_ROOT}/src)
+add_test(NAME tzshow COMMAND test_tzshow)
 
 # src/time/tzbundle.c: looking zones up in tz/zones.bundle, and the names offered for a typo
 add_executable(test_tzbundle test_tzbundle.c ${SOS_ROOT}/src/time/tzbundle.c
@@ -1157,6 +1169,19 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_rm_fatfs PRIVATE fatfs_host)
     add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
+    # src/files/du.c on the walker, on real FatFs (#680): the space used is what the card lost
+    # making the tree (files rounded to clusters, directories' own clusters); per directory and
+    # -s lines, -b, arguments, an unreadable name, a directory bigger than a step, a slow client,
+    # Ctrl-C and a card change. FAT32 and exFAT.
+    add_executable(test_du_fatfs test_du_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/du.c
+        ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_du_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_du_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_du_fatfs PRIVATE fatfs_host)
+    add_test(NAME du_fatfs COMMAND test_du_fatfs)
     # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
     # over real FatFs (which takes the rename and loses the tree), FAT32 and exFAT.
     add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c
@@ -1499,3 +1524,24 @@ if (TARGET wolfssl_host)
     sos_fuzz(certchain ${SOS_CERTCHAIN_SRC})
     sos_fuzz_use(certchain LINK wolfssl_host)
 endif()
+
+# Times shown to a person (src/time/tzshow.c, #672): every target built from a source that shows
+# one gets the formatter and what it needs, as a library so targets already listing timeconv.c
+# or tzrule.c take only what's missing.
+add_library(tzshow_host STATIC ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
+            ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(tzshow_host PRIVATE ${SOS_ROOT}/src)
+get_property(sos_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(t ${sos_test_targets})
+    get_target_property(type ${t} TYPE)
+    if(NOT type STREQUAL "EXECUTABLE")
+        continue()
+    endif()
+    get_target_property(srcs ${t} SOURCES)
+    foreach(s ${srcs})
+        if(s MATCHES "/src/(files/files|files/tar|tls/certstore|tls/certadd|net/http|files/sdcard|shell/shell|mail/mail_read|mail/mail_send)\\.c$")
+            target_link_libraries(${t} PRIVATE tzshow_host)
+            break()
+        endif()
+    endforeach()
+endforeach()

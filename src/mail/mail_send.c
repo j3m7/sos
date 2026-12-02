@@ -53,6 +53,7 @@
 #include "mail/sync.h"
 #include "shell/termtext.h"
 #include "time/timesync.h"
+#include "time/tzshow.h"
 #include "tls/tls.h"
 #include "tls/tls_admit.h"
 
@@ -222,7 +223,7 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
             UINT w = 0;
             fr = f_write(&st.f, draft_template, sizeof(draft_template) - 1, &w);
             if (fr == FR_OK && w != sizeof(draft_template) - 1)
-                fr = FR_DENIED;
+                fr = FILES_FULL;
             if (fr == FR_OK)
                 fr = stage_commit(&st);
             else
@@ -536,6 +537,7 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
         return;
     }
     mail_msg_opts_t o = {.from = j->p->a.from, .date = (int64_t)time(NULL)};
+    o.utc_offset = tzrule_at(tzshow_rule(), o.date).offset;     // the saved zone (#672)
     if (!random_bytes(NULL, o.random, sizeof(o.random))) {
         fail(sh, "mail send", NULL, "no random numbers for the Message-ID");
         job_free(j);
@@ -1080,7 +1082,7 @@ static void reply_flush(reply_job_t *j) {
         UINT w = 0;
         j->fr = f_write(&j->st.f, j->out, (UINT)j->out_len, &w);
         if (j->fr == FR_OK && w != j->out_len)
-            j->fr = FR_DENIED;              // card full
+            j->fr = FILES_FULL;             // card full
     }
     j->out_len = 0;
 }
@@ -1109,7 +1111,7 @@ static FRESULT write_mark(const reply_job_t *j) {
     if (fr == FR_OK)
         fr = f_write(&st.f, text, (UINT)n, &w);
     if (fr == FR_OK && w != n)
-        fr = FR_DENIED;
+        fr = FILES_FULL;
     if (fr == FR_OK)
         return stage_commit(&st);
     stage_abort(&st);
@@ -1205,7 +1207,7 @@ static bool reply_step(shell_t *sh, void *arg, bool cancel) {
         j->reserved = false;                // the draft now: not ours to remove
     if (j->fr != FR_OK) {
         fail(sh, "mail reply", j->name,
-             j->fr == FR_DENIED ? "the card is full" : files_error(j->fr));
+             files_error(j->fr));
         reply_free(j);
         return false;
     }

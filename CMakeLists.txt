@@ -347,6 +347,7 @@ set(SOS_SOURCES
     src/core/consoleonly_board.c
     src/shell/shell.c
     src/shell/pin_cmd.c
+    src/shell/clear_cmd.c
     src/shell/pin_board.c
     src/core/pins.c
     src/shell/keys.c
@@ -369,6 +370,7 @@ set(SOS_SOURCES
     src/files/bigjob.c
     src/files/files.c
     src/files/rm.c
+    src/files/du.c
     src/files/walk.c
     src/files/stage.c
     src/files/path.c
@@ -385,6 +387,7 @@ set(SOS_SOURCES
     src/time/timesync.c
     src/time/time_cmd.c
     src/time/tzrule.c
+    src/time/tzshow.c
     src/time/tzbundle.c
     src/time/tzzone.c
 )

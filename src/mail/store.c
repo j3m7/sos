@@ -81,14 +81,14 @@ const char *mail_store_add(const mail_account_t *a) {
             if (fr == FR_OK)
                 fr = fc;
             if (fr == FR_OK && wrote != n)
-                fr = FR_DENIED;                 // card full
+                fr = FILES_FULL;                // card full
             if (fr == FR_OK)
                 fr = f_rename(tmp, path);
             if (fr != FR_OK)
                 f_unlink(tmp);
         }
         if (fr != FR_OK)
-            err = wrote != n && fr == FR_DENIED ? "the card is full" : files_error(fr);
+            err = files_error(fr);
     }
     memset(text, 0, sizeof(text));
     return err;
@@ -109,7 +109,7 @@ const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
         if (fr == FR_OK) {
             fr = f_write(&st.f, text, (UINT)n, &wrote);
             if (fr == FR_OK && wrote != n)
-                fr = FR_DENIED;             // card full
+                fr = FILES_FULL;            // card full
             if (fr == FR_OK)
                 fr = stage_commit(&st);
             else
@@ -118,7 +118,7 @@ const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
         if (n == 0)
             err = "the account isn't complete";
         else if (fr != FR_OK)
-            err = wrote != n && fr == FR_DENIED ? "the card is full" : files_error(fr);
+            err = files_error(fr);
         else
             *changed = true;
         memset(text, 0, sizeof(text));

@@ -156,6 +156,8 @@ struct shell {
     shell_ask_complete_fn ask_complete;     // Tab's answers to it (shell_ask_complete); NULL: none
     bool ask_words;             // ...for its last word only (shell_ask_complete_words)
     const char *ask_chars;      // ...a word of these characters (shell_ask_complete_chars)
+    char *ask_hist;             // its own Up/Down/Ctrl-R history (shell_ask_history); NULL: none
+    size_t ask_hist_size;
     // Running job (shell_run_job): stepped by shell_poll; no prompt or command input meanwhile.
     shell_job_fn job;
     void *job_arg;
@@ -333,6 +335,14 @@ void shell_ask_complete_words(shell_t *sh, shell_ask_complete_fn complete);
 // run of `chars` (kept, not copied) just before the cursor, and nothing is added after one.
 void shell_ask_complete_chars(shell_t *sh, shell_ask_complete_fn complete, const char *chars);
 
+// Give the question just asked its own history (#669): Up/Down and Ctrl-R recall from `buf`
+// (`size` bytes, all zero when first given) and each non-empty answer is added to it, not
+// SHELL_EOF or a Ctrl-C; the oldest entries make room, as in the command history. `buf` is the
+// caller's, kept and not copied, and never mixes with the command history. Refused for a secret
+// question; with no terminal there's no Up/Down or Ctrl-R anyway. Ends with the question
+// (answered, cancelled, or another asked): the caller frees `buf` only after that.
+void shell_ask_history(shell_t *sh, char *buf, size_t size);
+
 // Like shell_ask (echoed), for questions that take a stream of lines, such as an interactive
 // prompt: Ctrl-D on an empty line answers SHELL_EOF ("end of input") instead of logging out.
 // Compare the answer's pointer with SHELL_EOF; it reads as "".
@@ -409,7 +419,7 @@ void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg);
 // A job is running or typed-ahead input is waiting to run.
 bool shell_busy(const shell_t *sh);
 // Give a full-screen program (shell_run_raw) a key that didn't come from the channel, such as
-// KEY_ATTACHED. Nothing happens if no full-screen program runs.
+// KEY_ATTACHED or KEY_RESIZED. Nothing happens if no full-screen program runs.
 void shell_raw_key(shell_t *sh, int key);
 
 // Bytes of output the channel takes now without waiting (jobs size their output by it); a fixed

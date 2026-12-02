@@ -139,12 +139,18 @@ static void serve_read(void) {
         lua_held_release(&held);
         return;
     }
-    FRESULT fr = lua_held_read(&held, path, lua_req.offset, files_card(), time_us_64(),
-                               lua_req.data, LUA_REQ_DATA, &n);
+    uint32_t id;
+    FRESULT fr = lua_held_read_id(&held, path, lua_req.offset, files_card(), time_us_64(),
+                                  lua_req.arg, lua_req.data, LUA_REQ_DATA, &n, &id);
     if (fr == LUA_HELD_CARD_CHANGED) {
         req_error(FILES_CARD_CHANGED);
         return;
     }
+    if (fr == LUA_HELD_FILE_CHANGED) {
+        req_error("the file was replaced or cut while being read");
+        return;
+    }
+    lua_req.arg = id;
     if (fr != FR_OK) {
         req_error(files_error(fr));
         if (fr == FR_NO_FILE || fr == FR_NO_PATH || fr == FR_INVALID_NAME)
@@ -188,7 +194,7 @@ static void serve_write(void) {
         if (fr == FR_OK)
             fr = cr;
         if (fr == FR_OK && n != lua_req.len)
-            fr = FR_DENIED;                     // card full
+            fr = FILES_FULL;                    // card full
     }
     if (fr != FR_OK) {
         req_error(files_error(fr));
@@ -699,6 +705,19 @@ static void serve(bool main_loop) {
 
 static bool repl;                       // the owner is at the Lua prompt (`lua` alone)
 static void repl_answer(shell_t *sh, char *answer, void *arg);
+// The prompt's own Up/Down and Ctrl-R history (shell_ask_history, #669): there while the prompt
+// is, wiped and freed with it in finish(); NULL if it couldn't be had (no history then).
+static char *repl_hist;
+
+static void repl_hist_free(void) {
+    if (!repl_hist)
+        return;
+    volatile char *v = repl_hist;
+    for (size_t i = 0; i < SHELL_HISTORY_BYTES; i++)
+        v[i] = 0;
+    heap_release(HEAP_LUA, repl_hist);
+    repl_hist = NULL;
+}
 
 // The request payload and the output ring: one block, there from start_job() until finish().
 // Core 1 uses them only between LJ_START and LJ_DONE.
@@ -729,6 +748,9 @@ static void finish(void) {
     owner_code = NULL;
     lua_job.code = NULL;
     free_buffers();                     // core 1 is done with them: the job is LJ_DONE
+    if (repl_hist && owner && owner->ask_hist == repl_hist)
+        shell_cancel_question(owner);   // (every path ends the question first: a guard)
+    repl_hist_free();
     owner = NULL;
     repl = false;
     background = false;
@@ -991,6 +1013,7 @@ static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
 static void repl_ask(shell_t *sh) {
     shell_ask_eof(sh, repl_more ? ">> " : "> ", repl_answer, NULL);
     shell_ask_complete_chars(sh, repl_tab, LUA_COMPLETE_CHARS);
+    shell_ask_history(sh, repl_hist, repl_hist ? SHELL_HISTORY_BYTES : 0);
 }
 
 // Core 1 has ended the session (it couldn't start, or after exit): report and finish.
@@ -1308,6 +1331,9 @@ void lua_command(shell_t *sh, int argc, char **argv) {
     if (lua_job.repl) {
         repl = true;
         repl_more = repl_reset_next = false;
+        repl_hist = heap_alloc(HEAP_LUA, SHELL_HISTORY_BYTES);
+        if (repl_hist)
+            memset(repl_hist, 0, SHELL_HISTORY_BYTES);
         shell_printf(sh, "%s on core 1. Ctrl-C interrupts; Ctrl-D or 'exit' leaves.\n", LUA_RELEASE);
         repl_ask(sh);
         return;

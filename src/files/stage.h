@@ -31,6 +31,8 @@
 
 #include "ff.h"
 
+#include "files/fresult.h"
+
 #define STAGE_PATH_MAX 256
 
 typedef struct {

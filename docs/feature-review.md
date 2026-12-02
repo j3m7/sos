@@ -51,7 +51,9 @@ section 16 removes it.
 1. **[console]** Press Enter.
    You should see: a password question and nothing else: no greeting, no log lines.
 2. Type a wrong password.
-   You should see: a refusal after about 0.3 s. The next answer waits 1 s first.
+   You should see: `wrong password` after about 0.5 s, then `next try in 1 s`, and `Password:`
+   only a second later; the next answer is checked at once. Anything typed before `Password:`
+   shows nothing and is thrown away.
 3. Type the right password.
    You should see: the greeting naming the firmware commit (`SOS <commit>`), any log lines held
    while locked, then the `sos>` prompt.
@@ -109,6 +111,12 @@ want to see it).
    You should see: `version`'s output: without a terminal the editing keys do nothing (the
    line takes only typing, Backspace and Tab; Ctrl-L, Ctrl-T and Ctrl-R neither), so Left didn't
    move into the word. The session ends by itself.
+15. Run `dmesg` so the screen and the scrollback fill, then `clear` (#671). Scroll the terminal
+   back. Do it over SSH (`ssh $B`) too.
+   You should see: an empty screen with the prompt at the top, and nothing to scroll back to (a
+   terminal that doesn't know ESC[3J keeps its scrollback). `clear now` says `usage: clear`.
+16. **[host]** `printf 'clear\nversion\n' | ssh -T $B | od -c | grep -c 033`
+   You should see: `0`: without a terminal `clear` sends nothing, so no escape byte comes back.
 
 ## 3. System information
 
@@ -317,11 +325,16 @@ Keep one SSH session open beside the console.
 15. **[console]** `cd /`, then make a small tree: `mkdir /review/rmt`, `mkdir /review/rmt/sub`,
     `echo a > /review/rmt/a`, `echo b > /review/rmt/sub/b`, then `rm /review/rmt`.
     You should see: `rm: /review/rmt: directory not empty (rm -r deletes it and what's in it)`.
-16. `rm -rv /review/rmt`
+16. `du /review/rmt`, then `du -s -b /review/rmt`
+    You should see: a line for `/review/rmt/sub`, then `/review/rmt (2 files, 2 directories)`;
+    each line has the bytes in the files (`4 bytes` here: `a` and `b`, two bytes each) and the
+    space they take on the card, much more: a cluster for each file and directory (`sd` names the
+    cluster size). With `-b` one line, in bytes.
+17. `rm -rv /review/rmt`
     You should see: each entry as it goes (`deleted /review/rmt/sub/b`, `deleted
     /review/rmt/sub/`, ...), then `rm: /review/rmt: 2 directories, 2 files deleted`, and `ls
     /review` without `rmt`.
-17. **[ssh]** `rm -r /var`, then `rm -r /`
+18. **[ssh]** `rm -r /var`, then `rm -r /`
     You should see: `rm: /var: not allowed to change this path` and `rm: /: is the current
     directory or above it`; nothing deleted (`ls /var` as before).
 
@@ -384,7 +397,10 @@ Keep one SSH session open beside the console.
    You should see: what you saved, not what you typed after.
 5. **[ssh]** `wall during edit`, while **[console]** `edit /review/notes.txt` is open.
    You should see: nothing in the editor; the message appears when you quit.
-6. **[ssh]** `edit /review/notes.txt` works the same over SSH; quit it.
+6. **[ssh]** `edit /review/notes.txt` works the same over SSH. Resize the SSH window (drag its
+   edge, then make it narrower), without pressing anything.
+   You should see: the editor redraws at the new size once you stop dragging, with the status
+   bar as wide as the window. Quit it.
 
 ## 11. File transfer (SFTP, scp)
 
@@ -563,16 +579,27 @@ Keep one SSH session open beside the console.
    RTC runs within about 20 ppm, #275, and the user decided that needs no calibration). Don't
    change them here.
 
-12. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
+12. **Local time on screen (#672).** Note the zone first (`time zone`). On the console
+   `time zone Europe/Madrid`, then: `ls /`, `tar tf` of any archive on the card, `wall hi` (seen
+   in an SSH session), `uptime history`, `mail list <account>` if an account is set up, and
+   `http get https://letsencrypt.org/ | head 1` (the `--- certificate: ... valid until` line
+   comes after the body).
+   You should see: every time in Madrid time and naming its zone (`14:03 CET`, or `CEST` in
+   summer), in columns that line up; `time` still has its UTC line with `local:` under it, and
+   its `rtc:` line and `log`'s rotation line still say `UTC`; the log files' lines still start
+   with a UTC time ending in `Z` (`tail 2 /sys/log/syslog`). Over SFTP from a computer (`ls -l` in `sftp`) file
+   times are unchanged. Then `time zone utc` (or the old zone back): the same commands at once
+   say `UTC`.
+13. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
    You should see: `(from rtc, not verified since boot)`; after an NTS sync, `(from nts,
    authenticated)`. `uptime history` lists `nts verified (floor)` lines for NTS syncs.
-13. **[console]** `time set 25x`, `time set 2101-01-01`, then `time set` over SSH.
+14. **[console]** `time set 25x`, `time set 2101-01-01`, then `time set` over SSH.
    You should see: the first two refused (`not set: give the time as ...`, `not set: the time
    must be from this firmware's build to 2099-12-31`), the third refused as console only. Don't
    set a real time here: `time set` makes the clock unverified until the next sync, and a
    value before the last verified time gives a warning. (With a time set, `time sync` puts it
    right.)
-14. Boot check and relaxed retry: there is nothing to do on a healthy board (its RTC is
+15. Boot check and relaxed retry: there is nothing to do on a healthy board (its RTC is
    right). After a boot whose RTC is before the last verified time, or long after it, the log
    has `time: the RTC's ... checking it with NTS` and `nts: getting the time from ... (checking
    the RTC)`; if the certificate dates are refused by such a clock, `nts: certificate dates
@@ -769,6 +796,10 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: `2`.
 2. `lua`, then type `2^10`, `x = 5`, `x * 2`, `string.fo` and Tab, then `exit`.
    You should see: `1024.0`, `10`, Tab completing `string.format`, and the shell prompt.
+   Then `lua` again, `y = 7`, `y + 1`, then Up twice and Enter; then Ctrl-R, type `+ 1`, Enter;
+   then `exit` and Up.
+   You should see: Up recalls `y + 1` and then `y = 7` (Enter prints nothing new); Ctrl-R finds
+   `y + 1` and prints `8`; after `exit`, Up at `sos>` offers `lua`, never a Lua line.
 3. Make a module and a script:
    ```
    mkdir /var
@@ -852,16 +883,22 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 3. `sd test 1024`
    You should see: write and read rates (about 1 MB/s on an encrypted card); everything else
    waits meanwhile. The test file is removed.
-4. Clean up: `rm -r /review` (§8 step 16), timed; meanwhile, in an **[ssh]** shell, `load` and
+4. `sd`, then `du -s -b /review`, timed; meanwhile, in an **[ssh]** shell, `load`.
+   You should see: one line, `/review (<m> files, <n> directories)`, with the files' bytes and
+   the space used on the card; the space used is far more than the bytes when the files are
+   small (a cluster each). `load`'s longest pass well under the watchdog's 8 s. Note `sd`'s free
+   space and du's second figure for the next step.
+5. Clean up: `rm -r /review` (§8 step 17), timed; meanwhile, in an **[ssh]** shell, `load` and
    a few typed lines.
    You should see: `rm: /review: <n> directories, <m> files deleted` (a few thousand files take
    minutes: each delete looks its name up from the start of its directory), `load`'s longest
    pass well under the watchdog's 8 s, and the SSH shell echoing throughout. Ctrl-C stops it
-   with the count so far; run it again to finish.
-5. `sd unmount`, then `sd check`
+   with the count so far; run it again to finish. Then `sd`: the free space has grown by du's
+   second figure from step 4 (to within a cluster or two of /review's own entry).
+6. `sd unmount`, then `sd check`
    You should see: one line per pass, any problems or `note:` lines, then a summary
    (`no problems`, or the counts). It only reads.
-6. `ls /`
+7. `ls /`
    You should see: the card mounts again and lists.
 
 ## 17. Setup on a configured board

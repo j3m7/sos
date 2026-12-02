@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// du: how much a directory tree holds (#680), as a shell job over the tree walker (walk.h), as
+// `rm -r` is: a bounded amount of work per main-loop pass, read-only, Ctrl-C stops it with the
+// total so far.
+//
+// Two figures per line: the bytes in the files, and the space they take on the card (each file
+// rounded up to whole clusters, plus each directory's own clusters). The second is what `sd`'s
+// free space goes by: with 32 KB clusters, thousands of small files take far more than their
+// bytes. A directory's own space is its recorded size on exFAT; FAT32 records none, so there it is
+// counted from the entries it holds (32 bytes each, long names taking more), rounded up to
+// clusters: deleted entries still take room, so it can be more. The root directory's own space
+// isn't counted.
+
+#include "files/du.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "pico/stdlib.h"
+
+#include "ff.h"
+
+#include "core/heaptag.h"
+#include "files/files.h"
+#include "files/path.h"
+#include "files/sdcard.h"
+#include "files/walk.h"
+#include "shell/progline.h"
+
+#define PATH_LEN  WALK_PATH_LEN
+#define ARGS_MAX  8             // paths per command
+#define STEP_US   20000         // work per job step before letting the main loop run
+#define STEP_MAX  64            // and at most this many walk steps
+#define LINE_MAX  (PATH_LEN + 128)
+#define USAGE     "du [-s] [-b] [<path>...]"
+
+typedef struct {
+    uint64_t bytes, used;       // the files below it, and what they and the directories below
+                                // it take on the card
+    uint32_t slots;             // its own entries, in 32-byte slots (FAT32)
+    uint64_t own;               // its own size as recorded (exFAT), 0 if none
+} du_level_t;
+
+typedef struct {
+    walk_t walk;
+    du_level_t level[WALK_LEVELS];
+    char path[ARGS_MAX][PATH_LEN];  // resolved
+    char arg[ARGS_MAX][PATH_LEN];   // as typed, for messages
+    int nargs, cur;
+    bool summary, exact, exfat, failed;
+    bool shown;                 // this argument's own line is out
+    uint32_t cluster;
+    unsigned files, dirs, unread;   // this argument's
+    files_hold_t hold;
+} du_job_t;
+
+static uint64_t round_up(uint64_t n, uint32_t cluster) {
+    return cluster ? (n + cluster - 1) / cluster * cluster : n;
+}
+
+// The 32-byte slots an entry takes in its directory: on exFAT a file and a stream entry and one
+// per 15 UTF-16 characters of the name; on FAT one, and one per 13 characters of a long name.
+static uint32_t entry_slots(const du_job_t *j, const FILINFO *fi) {
+    uint32_t units = 0;                     // UTF-16 code units of the name
+    for (const unsigned char *p = (const unsigned char *)fi->fname; *p; p++)
+        if ((*p & 0xC0) != 0x80)
+            units += *p >= 0xF0 ? 2 : 1;
+    if (j->exfat)
+        return 2 + (units + 14) / 15;
+    bool lfn = fi->altname[0] && strcasecmp(fi->fname, fi->altname) != 0;
+    return 1 + (lfn ? (units + 12) / 13 : 0);
+}
+
+// A directory's own space: as recorded (exFAT), or from its entries ("." and ".." too, but for
+// the root), at least one cluster; none for the root.
+static uint64_t dir_own(const du_job_t *j, const du_level_t *l, bool root) {
+    if (root)
+        return 0;
+    if (l->own)
+        return round_up(l->own, j->cluster);
+    uint64_t n = round_up((uint64_t)(l->slots + 2) * 32, j->cluster);
+    return n ? n : j->cluster;
+}
+
+static void size_text(const du_job_t *j, char *buf, uint64_t n) {
+    if (j->exact) {
+        snprintf(buf, PROGLINE_FMT, "%llu", (unsigned long long)n);
+        return;
+    }
+    progline_size(buf, n);
+}
+
+// "  305 MB   3.9 GB  <path><tail>": written in pieces, so a long path isn't cut at 256 bytes.
+static void line(shell_t *sh, const du_job_t *j, uint64_t bytes, uint64_t used, const char *path,
+                 const char *tail) {
+    char b[PROGLINE_FMT], u[PROGLINE_FMT], head[2 * PROGLINE_FMT + 8];
+    size_text(j, b, bytes);
+    size_text(j, u, used);
+    int n = snprintf(head, sizeof(head), j->exact ? "%12s %12s  " : "%9s %9s  ", b, u);
+    if (n > 0)
+        shell_write(sh, head, (size_t)n < sizeof(head) ? (size_t)n : sizeof(head) - 1);
+    shell_write(sh, path, strlen(path));
+    if (tail)
+        shell_write(sh, tail, strlen(tail));
+    shell_write(sh, "\n", 1);
+}
+
+static void say_error(shell_t *sh, const char *path, const char *name, const char *why) {
+    shell_ewrite(sh, "du: ", 4);
+    shell_ewrite(sh, path, strlen(path));
+    if (name) {
+        shell_ewrite(sh, "/", 1);
+        shell_ewrite(sh, name, strlen(name));
+    }
+    shell_ewrite(sh, ": ", 2);
+    shell_ewrite(sh, why, strlen(why));
+    shell_ewrite(sh, "\n", 1);
+}
+
+// " (12 files, 3 directories, 1 unreadable; stopped: Ctrl-C)" for an argument's top line.
+static void counts(const du_job_t *j, char *buf, size_t n, const char *stopped) {
+    int len = snprintf(buf, n, " (%u %s, %u %s", j->files, j->files == 1 ? "file" : "files",
+                       j->dirs, j->dirs == 1 ? "directory" : "directories");
+    if (j->unread && len > 0 && (size_t)len < n)
+        len += snprintf(buf + len, n - (size_t)len, ", %u unreadable", j->unread);
+    if (stopped && len > 0 && (size_t)len < n)
+        len += snprintf(buf + len, n - (size_t)len, " so far; stopped: %s", stopped);
+    if (len > 0 && (size_t)len < n)
+        snprintf(buf + len, n - (size_t)len, ")");
+}
+
+// Start the next argument's walk; false when there is none.
+static bool next_arg(du_job_t *j) {
+    walk_stop(&j->walk);
+    if (++j->cur >= j->nargs)
+        return false;
+    memset(&j->walk, 0, sizeof(j->walk));
+    walk_start(&j->walk, j->path[j->cur]);  // fits: path_resolve() kept it under PATH_LEN
+    j->files = j->dirs = j->unread = 0;
+    j->shown = false;
+    return true;
+}
+
+static bool du_end(shell_t *sh, du_job_t *j, const char *stopped) {
+    if (stopped) {                          // the total so far: every level still open
+        uint64_t bytes = 0, used = 0;
+        for (int d = 0; d < walk_depth(&j->walk); d++) {
+            bytes += j->level[d].bytes;
+            used += j->level[d].used;
+        }
+        char c[128];
+        counts(j, c, sizeof(c), stopped);
+        line(sh, j, bytes, used, j->arg[j->cur], c);
+        j->failed = true;
+    }
+    walk_stop(&j->walk);
+    if (j->failed)
+        shell_job_failed(sh);
+    files_release(j->hold);
+    heap_release(HEAP_FILES, j);
+    return false;
+}
+
+static void on_file(du_job_t *j, const FILINFO *fi) {
+    int d = walk_depth(&j->walk);
+    j->files++;
+    if (d == 0)                             // the argument is a file
+        return;
+    du_level_t *l = &j->level[d - 1];
+    l->bytes += fi->fsize;
+    l->used += round_up(fi->fsize, j->cluster);
+    l->slots += entry_slots(j, fi);
+}
+
+static void on_enter(du_job_t *j, const FILINFO *fi) {
+    int d = walk_depth(&j->walk);           // the new level is d - 1
+    j->dirs++;
+    du_level_t *l = &j->level[d - 1];
+    memset(l, 0, sizeof(*l));
+    l->own = j->exfat ? fi->fsize : 0;
+    if (d >= 2)
+        j->level[d - 2].slots += entry_slots(j, fi);
+}
+
+// The directory just left (level d, now off the walk): its line, and its sums into its parent's.
+static void on_leave(shell_t *sh, du_job_t *j) {
+    int d = walk_depth(&j->walk);
+    du_level_t *l = &j->level[d];
+    const char *path = walk_path(&j->walk);
+    l->used += dir_own(j, l, !strcmp(path, "/"));
+    if (d > 0) {
+        j->level[d - 1].bytes += l->bytes;
+        j->level[d - 1].used += l->used;
+        if (!j->summary)
+            line(sh, j, l->bytes, l->used, path, NULL);
+        return;
+    }
+    char c[128];                            // the argument's own line, with its counts
+    counts(j, c, sizeof(c), NULL);
+    line(sh, j, l->bytes, l->used, j->arg[j->cur], c);
+    j->shown = true;
+    if (j->unread)
+        j->failed = true;
+}
+
+// The walk ended this argument: if its top directory failed (no WALK_LEAVE), its line now, with
+// what was counted.
+static void arg_done(shell_t *sh, du_job_t *j) {
+    if (j->shown || (!j->files && !j->dirs))
+        return;
+    char c[128];
+    counts(j, c, sizeof(c), NULL);
+    line(sh, j, j->level[0].bytes, j->level[0].used, j->arg[j->cur], c);
+    j->failed = true;
+}
+
+static bool du_step(shell_t *sh, void *arg, bool cancel) {
+    du_job_t *j = arg;
+    if (cancel)
+        return du_end(sh, j, "Ctrl-C");
+    if (files_card_changed(j->hold))
+        return du_end(sh, j, FILES_CARD_CHANGED);
+    uint64_t t0 = time_us_64();
+    for (int n = 0; n < STEP_MAX && time_us_64() - t0 < STEP_US; n++) {
+        if (shell_write_space(sh) < LINE_MAX)
+            return true;                    // wait for the client to read
+        FILINFO fi;
+        int err;
+        int before = walk_depth(&j->walk);
+        walk_event_t e = walk_next(&j->walk, &fi, &err);
+        switch (e) {
+        case WALK_FILE:
+            on_file(j, &fi);
+            if (walk_depth(&j->walk) == 0) {
+                char c[128];
+                counts(j, c, sizeof(c), NULL);
+                line(sh, j, fi.fsize, round_up(fi.fsize, j->cluster), j->arg[j->cur], c);
+                j->shown = true;
+            }
+            break;
+        case WALK_ENTER:
+            on_enter(j, &fi);
+            break;
+        case WALK_LEAVE:
+            on_leave(sh, j);
+            break;
+        case WALK_ERROR:
+            if (walk_depth(&j->walk) == 0 && !j->dirs && !j->files) {
+                say_error(sh, j->arg[j->cur], NULL, files_error(err));     // the argument
+                j->failed = true;
+                break;
+            }
+            say_error(sh, walk_path(&j->walk), err == WALK_TOO_LONG ? fi.fname : NULL,
+                      err == WALK_TOO_LONG ? "path too long" : files_error(err));
+            j->unread++;
+            if (walk_depth(&j->walk) < before && walk_depth(&j->walk) > 0) {
+                // A directory that failed part way is off the walk without a WALK_LEAVE: what
+                // was counted in it still counts in its parent.
+                du_level_t *gone = &j->level[walk_depth(&j->walk)];
+                j->level[walk_depth(&j->walk) - 1].bytes += gone->bytes;
+                j->level[walk_depth(&j->walk) - 1].used += gone->used;
+            }
+            break;
+        case WALK_MORE:
+            break;
+        case WALK_END:
+            arg_done(sh, j);
+            if (!next_arg(j))
+                return du_end(sh, j, NULL);
+            break;
+        }
+    }
+    return true;
+}
+
+static void run_du(shell_t *sh, int argc, char **argv) {
+    bool summary = false, exact = false;
+    int i = 1;
+    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
+        if (!strcmp(argv[i], "--")) {
+            i++;
+            break;
+        }
+        for (const char *o = argv[i] + 1; *o; o++) {
+            if (*o == 's') {
+                summary = true;
+            } else if (*o == 'b') {
+                exact = true;
+            } else {
+                shell_eprintf(sh, "usage: " USAGE "\n");
+                shell_job_failed(sh);
+                return;
+            }
+        }
+    }
+    int nargs = argc - i;
+    if (nargs > ARGS_MAX) {
+        shell_eprintf(sh, "du: at most %d paths\n", ARGS_MAX);
+        shell_job_failed(sh);
+        return;
+    }
+    du_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    if (!j) {
+        shell_eprintf(sh, "du: out of memory\n");
+        shell_job_failed(sh);
+        return;
+    }
+    j->nargs = nargs ? nargs : 1;
+    for (int k = 0; k < j->nargs; k++) {
+        const char *a = nargs ? argv[i + k] : ".";
+        if (!*a || !path_resolve(sh->cwd, a, j->path[k], PATH_LEN)) {
+            shell_eprintf(sh, *a ? "du: path too long\n" : "usage: " USAGE "\n");
+            shell_job_failed(sh);
+            heap_release(HEAP_FILES, j);
+            return;
+        }
+        snprintf(j->arg[k], PATH_LEN, "%s", nargs ? a : j->path[k]);
+    }
+    if (!sdcard_mount(sh)) {
+        heap_release(HEAP_FILES, j);
+        return;                             // (it said why, and failed the command)
+    }
+    j->summary = summary;
+    j->exact = exact;
+    j->exfat = sdcard_exfat();
+    j->cluster = sdcard_cluster_bytes();
+    j->cur = 0;
+    walk_start(&j->walk, j->path[0]);
+    j->hold = files_hold();
+    shell_run_job(sh, du_step, j);
+}
+
+const shell_cmd_t du_commands[] = {
+    {"du", NULL, run_du, NULL, SHELL_PATH},
+    {0},
+};

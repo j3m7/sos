@@ -118,6 +118,9 @@ typedef struct ssh_session_t {
 	uint32_t handshake_us;             /* accept to logged-in */
 	bool pty;                          /* the client asked for a pty (pty-req): a terminal */
 	uint16_t term_cols;                /* its width from pty-req / window-change; 0 = unknown */
+	uint16_t term_rows;                /* ... and its height */
+	volatile bool resized;             /* a window-change changed the size: sshd.c tells a
+	                                      running full-screen program (KEY_RESIZED) */
 } ssh_session_t;
 
 /* Room for the "all sessions are in use" reply: version string plus disconnect packet. */

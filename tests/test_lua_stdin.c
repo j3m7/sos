@@ -7,6 +7,7 @@
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "lauxlib.h"
@@ -36,6 +37,113 @@ static int fake_read(lua_State *L) {
     return 1;
 }
 
+// sos.lines's chunk reader (#698) over a fake file: `file` (or, with gen_size, a generated one:
+// 64-byte lines), `file_id` its identity. After `replace_after` chunks the file is another one
+// (a new identity), as if renamed over it; `missing`: no such file.
+static const char *file;
+static size_t gen_size;
+static uint32_t file_id;
+static int chunk_calls, replace_after;
+static bool missing;
+
+static char gen_byte(size_t off) {
+    return off % 64 == 63 ? '\n' : (char)('a' + off / 64 % 26);
+}
+
+// The fake file's bytes at `off`, checked against `expect`: 0 and up to 4096 bytes in buf, or
+// -1 and why in *err.
+static int fake_bytes(lua_Integer off, lua_Integer expect, char *buf, size_t *n, const char **err) {
+    chunk_calls++;
+    if (missing) {
+        *err = "no such file";
+        return -1;
+    }
+    if (replace_after && chunk_calls > replace_after)
+        file_id = 99;
+    if (expect && expect != (lua_Integer)file_id) {
+        *err = "the file was replaced or cut while being read";
+        return -1;
+    }
+    size_t size = gen_size ? gen_size : strlen(file);
+    *n = (size_t)off >= size ? 0 : size - (size_t)off < 4096 ? size - (size_t)off : 4096;
+    for (size_t i = 0; i < *n; i++)
+        buf[i] = gen_size ? gen_byte((size_t)off + i) : file[off + (lua_Integer)i];
+    return 0;
+}
+
+static int fake_chunk(lua_State *L) {
+    const char *path = luaL_checkstring(L, 1);
+    lua_Integer off = luaL_checkinteger(L, 2), expect = luaL_checkinteger(L, 3);
+    CHECK(!strcmp(path, "/f.txt"));
+    char buf[4096];
+    size_t n;
+    const char *err;
+    if (fake_bytes(off, expect, buf, &n, &err) < 0) {
+        lua_pushnil(L);
+        lua_pushstring(L, err);
+        return 2;
+    }
+    lua_pushlstring(L, buf, n);
+    lua_pushinteger(L, file_id);
+    return 2;
+}
+
+// sos.read's raw chunk (lua_read_chunk_fn): the path at 1, the bytes in a static buffer.
+static int fake_range_chunk(lua_State *L, uint32_t off, uint32_t expect, const char **data,
+                            size_t *len, uint32_t *id) {
+    CHECK(!strcmp(luaL_checkstring(L, 1), "/f.txt"));
+    static char buf[4096];
+    const char *err;
+    if (fake_bytes(off, expect, buf, len, &err) < 0) {
+        lua_pushnil(L);
+        lua_pushstring(L, err);
+        return -1;
+    }
+    *data = buf;
+    *id = file_id;
+    return 0;
+}
+
+static int fake_whole(lua_State *L) {
+    lua_pushstring(L, "WHOLE");
+    return 1;
+}
+
+// An allocator that keeps the peak: mem_mark() starts a measurement, mem_peak() is how far
+// above the mark the heap went since.
+static size_t heap_now, heap_peak;
+
+static void *count_alloc(void *ud, void *p, size_t osize, size_t nsize) {
+    (void)ud;
+    if (p)
+        heap_now -= osize;
+    if (!nsize) {
+        free(p);
+        return NULL;
+    }
+    void *q = realloc(p, nsize);
+    if (q)
+        heap_now += nsize;
+    else if (p)
+        heap_now += osize;
+    if (heap_now > heap_peak)
+        heap_peak = heap_now;
+    return q;
+}
+
+static size_t heap_mark;
+
+static int mem_mark(lua_State *L) {
+    (void)L;
+    heap_mark = heap_peak = heap_now;
+    return 0;
+}
+
+static int mem_peak(lua_State *L) {
+    lua_pushinteger(L, (lua_Integer)(heap_peak - heap_mark));
+    return 1;
+}
+
 // Run `code` with sos.stdin set up over `in`; the result is the global `out` as a string (or the
 // error message when it raised one, with *raised set).
 static char result[512];
@@ -43,7 +151,10 @@ static const char *run(const char *code, const char *const *in, bool fails, bool
     chunks = in;
     next_chunk = 0;
     fail_at_end = fails;
-    lua_State *L = luaL_newstate();
+    heap_now = heap_peak = 0;
+    lua_State *L = lua_newstate(count_alloc, NULL);
+    lua_register(L, "mem_mark", mem_mark);
+    lua_register(L, "mem_peak", mem_peak);
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
     luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
     luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
@@ -51,6 +162,10 @@ static const char *run(const char *code, const char *const *in, bool fails, bool
     lua_newtable(L);
     lua_stdin_push(L, fake_read);
     lua_setfield(L, -2, "stdin");
+    lua_lines_push(L, fake_chunk);
+    lua_setfield(L, -2, "lines");
+    lua_read_push(L, fake_whole, fake_range_chunk);
+    lua_setfield(L, -2, "read");
     lua_setglobal(L, "sos");
     int r = luaL_dostring(L, code);
     *raised = r != LUA_OK;
@@ -96,7 +211,172 @@ TEST(lines_raise_when_the_input_failed) {
     CHECK(strstr(r, "input failed") != NULL);
 }
 
+static const char *run_file(const char *code, const char *content, bool *raised) {
+    static const char *const none[] = {NULL};
+    file = content;
+    gen_size = 0;
+    file_id = 7;
+    chunk_calls = replace_after = 0;
+    missing = false;
+    return run(code, none, false, raised);
+}
+
+static const char *const flines_code =
+    "local t = {} for l in sos.lines('/f.txt') do t[#t + 1] = '[' .. l .. ']' end "
+    "out = table.concat(t)";
+
+// sos.lines (#698): stdin's line rules, over chunks; an empty file has none.
+TEST(file_lines_follow_the_line_rules) {
+    bool raised;
+    CHECK(!strcmp(run_file(flines_code, "abc\ndef\n\ng\r\nlast", &raised), "[abc][def][][g\r][last]"));
+    CHECK(!raised);
+    CHECK(!strcmp(run_file(flines_code, "", &raised), ""));
+    CHECK(!raised);
+    CHECK(!strcmp(run_file(flines_code, "one\n", &raised), "[one]"));
+    // Lines across chunk boundaries: 4095 x's, then "\n", then a line that starts a chunk.
+    static char big[4096 + 8];
+    memset(big, 'x', 4095);
+    strcpy(big + 4095, "\nyz");
+    CHECK(!strcmp(run_file("local t = {} for l in sos.lines('/f.txt') do t[#t + 1] = #l end "
+                           "out = table.concat(t, ',')", big, &raised), "4095,2"));
+}
+
+TEST(file_lines_raise_on_a_missing_file_a_long_line_and_a_bad_path) {
+    bool raised;
+    missing = true;
+    file = "";
+    static const char *const none[] = {NULL};
+    const char *r = run(flines_code, none, false, &raised);
+    CHECK(raised && strstr(r, "/f.txt: no such file"));
+    missing = false;
+    static char longline[LUA_LINE_CAP + 5000];
+    memset(longline, 'y', sizeof(longline) - 1);
+    longline[sizeof(longline) - 1] = '\0';
+    char tail[LUA_LINE_CAP + 5100];
+    snprintf(tail, sizeof(tail), "%s\nafter\n", longline);
+    r = run_file(flines_code, tail, &raised);
+    CHECK(raised && strstr(r, "a line longer than 16384 bytes"));
+    r = run_file("sos.lines(3)", "", &raised);
+    CHECK(raised && strstr(r, "string expected"));
+}
+
+// Replaced between chunks: an error, and no line holds bytes of both files.
+TEST(file_lines_refuse_a_file_replaced_midway) {
+    bool raised;
+    file = NULL;
+    run_file("", "", &raised);                  // reset the counters
+    gen_size = 3 * 4096;
+    file_id = 7;
+    replace_after = 2;
+    static const char *const none[] = {NULL};
+    const char *r = run("n = 0 for l in sos.lines('/f.txt') do assert(#l == 63) n = n + 1 end",
+                        none, false, &raised);
+    CHECK(raised && strstr(r, "replaced or cut"));
+}
+
+// A file far larger than a script's memory, in constant memory: 1 MB of 64-byte lines.
+TEST(file_lines_read_a_big_file_in_constant_memory) {
+    bool raised;
+    run_file("", "", &raised);
+    gen_size = 1 << 20;
+    file_id = 7;
+    static const char *const none[] = {NULL};
+    const char *r = run("local n, most = 0, 0 "
+                        "for l in sos.lines('/f.txt') do n = n + 1 "
+                        "  if #l ~= 63 then error('bad line') end "
+                        "  local kb = collectgarbage('count') if kb > most then most = kb end end "
+                        "out = n .. (most < 256 and ' flat' or (' grew to ' .. most .. ' KB'))",
+                        none, false, &raised);
+    CHECK(!raised);
+    CHECK(!strcmp(r, "16384 flat"));
+    CHECK_EQ(chunk_calls, (1 << 20) / 4096 + 1);
+}
+
+// sos.read(path, offset [, n]) (#698), over a generated 10000-byte file.
+static const char *run_gen(const char *code, size_t size, int replace, bool *raised) {
+    run_file("", "", raised);
+    gen_size = size;
+    file_id = 7;
+    chunk_calls = 0;
+    replace_after = replace;
+    static const char *const none[] = {NULL};
+    return run(code, none, false, raised);
+}
+
+TEST(read_ranges) {
+    bool raised;
+    CHECK(!strcmp(run_gen("out = sos.read('/f.txt')", 10000, 0, &raised), "WHOLE"));
+    // 10 bytes from 60: "aaa\nbbbbbb" (line 0 is a's, its "\n" at 63).
+    CHECK(!strcmp(run_gen("out = sos.read('/f.txt', 60, 10)", 10000, 0, &raised),
+                  "aaa\nbbbbbb"));
+    // A chunk starts at the offset: 20 bytes from 4090 is one request (line 63's "\n", then
+    // line 64's m's).
+    CHECK(!strcmp(run_gen("local s = sos.read('/f.txt', 4090, 20) out = #s .. ':' .. "
+                          "s:sub(6, 7)", 10000, 0, &raised), "20:\nm"));
+    CHECK_EQ(chunk_calls, 1);
+    // 5000 bytes from 100: two requests, joined at the right place (byte 4196 is line 65's).
+    CHECK(!strcmp(run_gen("local s = sos.read('/f.txt', 100, 5000) out = #s .. ':' .. "
+                          "s:sub(4097, 4097)", 10000, 0, &raised), "5000:n"));
+    CHECK_EQ(chunk_calls, 2);
+    // The default n: the rest of the file (under 32 KB); at and past the end: "".
+    CHECK(!strcmp(run_gen("out = #sos.read('/f.txt', 1000)", 10000, 0, &raised), "9000"));
+    CHECK(!strcmp(run_gen("out = '[' .. sos.read('/f.txt', 10000) .. ']'", 10000, 0, &raised),
+                  "[]"));
+    CHECK(!strcmp(run_gen("out = '[' .. sos.read('/f.txt', 50000, 5) .. ']'", 10000, 0,
+                          &raised), "[]"));
+    // n 0: "" after one request (which would say "no such file").
+    CHECK(!strcmp(run_gen("out = '[' .. sos.read('/f.txt', 5, 0) .. ']'", 10000, 0, &raised),
+                  "[]"));
+    CHECK_EQ(chunk_calls, 1);
+    // At most 32 KB however much is asked for or there is.
+    CHECK(!strcmp(run_gen("out = #sos.read('/f.txt', 0)", 200000, 0, &raised), "32768"));
+    CHECK_EQ(chunk_calls, 8);
+    const char *r = run_gen("sos.read('/f.txt', 0, 32769)", 10000, 0, &raised);
+    CHECK(raised && strstr(r, "bad argument #3"));
+    r = run_gen("sos.read('/f.txt', -1)", 10000, 0, &raised);
+    CHECK(raised && strstr(r, "bad argument #2"));
+    r = run_gen("sos.read('/f.txt', 1.5)", 10000, 0, &raised);
+    CHECK(raised && strstr(r, "bad argument #2"));
+    r = run_gen("sos.read({}, 0)", 10000, 0, &raised);
+    CHECK(raised && strstr(r, ":1: bad argument #1 to 'read' (string expected, got table)"));
+    r = run_gen("sos.read('/f.txt', 0, 32769)", 10000, 0, &raised);
+    CHECK(raised && strstr(r, ":1: bad argument #3 to 'read' (from 0 to 32768 bytes)"));
+}
+
+// A whole 32 KB range costs twice its size at most (the buffer, then the string): no pieces
+// waiting for the collector, so it fits the script's 128 KB with room to spare.
+TEST(read_range_memory_is_twice_n_at_most) {
+    bool raised;
+    const char *r = run_gen("collectgarbage() collectgarbage('stop') mem_mark() "
+                            "local s = sos.read('/f.txt', 0) local p = mem_peak() "
+                            "out = #s .. (p <= 2 * 32768 + 512 and ' ok' or (' peak ' .. p))",
+                            200000, 0, &raised);
+    CHECK(!raised);
+    CHECK(!strcmp(r, "32768 ok"));
+}
+
+TEST(read_range_failures_return_nil_and_why) {
+    bool raised;
+    // Replaced between two chunks of one range: nil and why, not a spliced string.
+    CHECK(!strcmp(run_gen("local s, e = sos.read('/f.txt', 0, 12000) "
+                          "out = tostring(s) .. ',' .. e", 20000, 1, &raised),
+                  "nil,the file was replaced or cut while being read"));
+    run_file("", "", &raised);
+    missing = true;
+    static const char *const none[] = {NULL};
+    CHECK(!strcmp(run("local s, e = sos.read('/f.txt', 0) out = tostring(s) .. ',' .. e", none,
+                      false, &raised), "nil,no such file"));
+    missing = false;
+}
+
 TEST_MAIN(
+    RUN(read_ranges);
+    RUN(read_range_memory_is_twice_n_at_most);
+    RUN(read_range_failures_return_nil_and_why);
+    RUN(file_lines_follow_the_line_rules);
+    RUN(file_lines_raise_on_a_missing_file_a_long_line_and_a_bad_path);
+    RUN(file_lines_refuse_a_file_replaced_midway);
+    RUN(file_lines_read_a_big_file_in_constant_memory);
     RUN(lines_join_chunks_and_keep_the_last_line);
     RUN(read_passes_through_and_ends_with_nil);
     RUN(lines_raise_when_the_input_failed);

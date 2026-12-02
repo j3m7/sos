@@ -12,6 +12,7 @@ working directory:
 | `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; to the same name in another case, as `mv docs Docs`: renames in place). A directory can't be moved into itself (`mv /a /a/b` is refused) |
 | `rm <path>`, `mkdir <dir>` | delete a file or an empty directory, create a directory |
 | `rm -r [-v] <path>` | delete a directory and everything in it, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
+| `du [-s] [-b] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole clusters, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo <text>` | print the text; `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
 | `sha256sum <file>...`, `sha256sum -c <list>` | print files' SHA-256, or check files against a checksum list (also `sha1sum`, `sha512sum`; [below](#checksums)) |
@@ -271,6 +272,7 @@ pass 2/8
 ...
 lost: clusters 81920-81935 (512 KB)
 pass 8/8
+fragments: 12 files in more than one piece; 40 files not marked contiguous; the most pieces, 5: /review/big.tar
 2 problems; 512 KB lost, 0 cross-linked
 ```
 
@@ -296,6 +298,12 @@ or camera; `volume flagged dirty` is added to the summary), FAT entry 0 not matc
 byte, and an exFAT up-case table that maps characters unlike FatFs. A card that can't be checked
 at all ends with `not checked: <why>`: no card, no FAT32 or exFAT volume, or a boot sector FatFs
 would refuse.
+
+The `fragments:` line, just before the summary, isn't a problem either. A file's clusters are in
+one piece when they are consecutive. Pieces cost speed, not data: FatFs reads and writes several
+sectors in one card command only within a piece. On exFAT a file written in one go is marked
+contiguous, and FatFs then doesn't read the FAT for it; `not marked contiguous` counts the files
+it reads through the FAT, in one piece or not. Only files whose chains end properly are counted.
 
 A card has about a million clusters, too many to track at once beside Wi-Fi, TLS and SSH, so
 the clusters are checked a window at a time, one pass over the directory tree per window: 16 KB

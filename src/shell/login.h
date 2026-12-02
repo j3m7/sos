@@ -8,7 +8,11 @@
 // - Locked: the shell has a pending question, "Password: ", not echoed. A right answer opens
 //   the console; a wrong one asks again, after a delay that grows with each wrong answer since
 //   the last right one (the slow password check is the real limit; the delay only adds to it).
-//   Checking runs as a shell job in slices, so the main loop keeps turning.
+//   The delay comes before the question, as Linux's FAIL_DELAY (#667): "next try in <n> s",
+//   then "Password: " once it has passed, and the answer is checked at once. The wait and the
+//   check run as one shell job in raw input mode, in slices, so the main loop keeps turning and
+//   whatever is typed meanwhile is thrown away, never echoed or taken as the next answer; Ctrl-C
+//   doesn't end the wait.
 // - The count of wrong answers can be kept across reboots (the three hooks at the end of
 //   login_hooks_t; core/failcount.h on the board). An answer is counted BEFORE its check starts
 //   and the count is cleared after a right one, so a check cut short by a reset, or by Ctrl-C,
@@ -109,10 +113,12 @@ bool login_gate(shell_t *console, const char *cmd);
 void login_password_set(void);
 
 // The current password, given at the open console to a command that needs it (`passwd`): checked
-// as a login answer is, with the same count (kept across reboots), the same growing delay before
-// the check and the check in slices as a job. `answer` is wiped. A right one calls `then`; a
-// wrong one says "wrong password" and returns to the prompt; Ctrl-C drops it (a check already
-// started stays counted, as at the login).
+// as a login answer is, with the same count (kept across reboots) and the check in slices as a
+// job. `answer` is wiped. A right one calls `then`; a wrong one says "wrong password" and returns
+// to the prompt; Ctrl-C during the check drops it (counted, with its delay, as at the login).
+// There is no prompt to hold back here, so an answer given before the delay a wrong one earned
+// has passed is refused at once, neither checked nor counted: "too soon after a wrong password:
+// try again in <n> s" (#667).
 void login_check_password(shell_t *sh, char *answer, void (*then)(shell_t *sh));
 
 // Wrong answers since the last right one, as counted now (for reporting and tests).

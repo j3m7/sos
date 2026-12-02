@@ -121,7 +121,7 @@ DESCRIPTION
     Joins the chat room: shows the last few lines and who is there, then each
     line typed at the 'chat> ' prompt goes to everyone else in the room, as
 
-        [14:03 UTC] alice@laptop/2: hi
+        [14:03 CET] alice@laptop/2: hi
 
     Lines typed in the room are sent as they are: unlike a command line
     (QUOTING in 'man intro'), quotes, '|' and '>' in them are plain text.
@@ -141,6 +141,27 @@ DESCRIPTION
 
 SEE ALSO
     wall, who
+@@ clear
+NAME
+    clear - clear the screen and the terminal's scrollback
+
+SYNOPSIS
+    clear
+
+DESCRIPTION
+    Clears the screen and the terminal's scrollback, and puts the prompt at
+    the top, as 'clear' does on Linux (it sends ESC[H ESC[2J ESC[3J). Ctrl-L
+    clears only the screen; 'clear' also removes what scrolled off, so
+    something sensitive shown earlier is really gone. A terminal that doesn't
+    know the scrollback sequence ignores it and clears the screen only.
+
+    It works on the console and over SSH with a terminal. Without one (ssh -T,
+    or a session that is detached) it sends nothing, and in a pipe or into a
+    file ('clear | more', 'clear > f') nothing goes into the data. It takes no
+    arguments and changes nothing on the board.
+
+SEE ALSO
+    intro
 @@ config
 NAME
     config - show the saved configuration, or erase it
@@ -201,7 +222,8 @@ DESCRIPTION
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
-    about once a second, so 'ls' shows how far it has got.
+    about once a second, so 'ls' shows how far it has got. If the card
+    fills, cp says 'the card is full' and removes the .part.
 
 SEE ALSO
     mv, rm, ls
@@ -262,6 +284,45 @@ DESCRIPTION
 
 SEE ALSO
     log, logger, uptime
+@@ du
+NAME
+    du - the size of directory trees on the card
+
+SYNOPSIS
+    du [-s] [-b] [<path>...]
+
+DESCRIPTION
+    Adds up a directory tree, depth first: a line for each directory, its
+    subdirectories before it, and last a line for each path with its
+    counts:
+          103 KB    224 KB  /dut/dir01/inner
+          104 KB    3.2 MB  /dut/dir01 (100 files, 2 directories)
+    Without a path, the working directory. -s prints only each path's own
+    line; -b gives exact byte counts instead of KB, MB and GB (for
+    scripts). A file as the path gets its one line.
+
+    The first figure is the bytes in the files. The second is the space
+    they take on the card, which is what 'sd' counts free: each file
+    rounded up to whole clusters, and each directory's own clusters. With
+    32 KB clusters a 100-byte file takes 32 KB, so a tree of small files
+    takes far more than its bytes ('sd' names the cluster size): 3000
+    small files holding 3.0 MB took 96.6 MB, and freed that much when
+    deleted. du -s adds up such a tree in a couple of seconds. On exFAT
+    a directory's own size is the one recorded for it; FAT32 records none,
+    so there it is counted from the entries it holds (32 bytes each, a
+    long name more), which can be less than it takes: a directory doesn't
+    shrink when entries are deleted. The root directory's own clusters
+    aren't counted.
+
+    du only reads, and runs a step at a time: the console, SSH sessions
+    and the watchdog keep going while a big tree is added up, and Ctrl-C
+    stops it with the total so far ("so far; stopped: Ctrl-C"), as does a
+    card change. An entry it can't read (a path longer than 255
+    characters, a directory that fails) is reported and skipped; the line
+    says how many ("1 unreadable") and the command fails.
+
+SEE ALSO
+    sd, ls, rm
 @@ echo
 NAME
     echo - print text
@@ -300,9 +361,10 @@ DESCRIPTION
 
     It needs a VT100/xterm-compatible terminal and uses its alternate screen,
     so the shell's output is back as it was afterwards. The screen size is
-    asked from the terminal at the start and on Ctrl-L (so resize the window,
-    then press Ctrl-L); without an answer it is 80x24. Up to 400 columns and
-    200 rows of a bigger window are used.
+    asked from the terminal at the start, on Ctrl-L, and over SSH whenever
+    the window changes size (the screen follows the window by itself). On
+    the console, resize the window, then press Ctrl-L. Without an answer it
+    is 80x24. Up to 400 columns and 200 rows of a bigger window are used.
 
 KEYS
     typing, Enter, Tab          insert (UTF-8 text is fine)
@@ -982,7 +1044,8 @@ DESCRIPTION
 
     Ctrl-L on the console also asks the terminal its width again, so after
     resizing the window long lines are drawn right. At a password prompt it
-    draws only the prompt.
+    draws only the prompt. The 'clear' command clears the screen and the
+    terminal's scrollback too.
 
     Tab completes the command name and the subcommand words after it ('time s'
     Tab Tab lists 'sync server'; 'wifi st' Tab gives 'wifi stats '). When the
@@ -1261,12 +1324,13 @@ SYNOPSIS
 DESCRIPTION
     Lists the directory (the working directory without a path): each entry
     with its size and date. A job: it does a little work per pass of the main
-    loop, so the console, SSH and the watchdog keep going, and Ctrl-C stops it.
-    Files are dated with the system clock (UTC). A file that is still being
-    written ('tee', '>', 'cp', an SFTP upload) and hasn't been synced yet
-    shows size 0, with 'being written' in place of the date (on an exFAT card)
-    or the time it was opened (FAT32 stores that at once); after a sync, the
-    size and date as of that sync.
+    loop, so the console, SSH and the watchdog keep going, and Ctrl-C stops
+    it. The card keeps dates in UTC; they are shown in the board's time zone
+    with its name ('14:03 CET'; 'UTC' with no zone set, see 'time zone'). A
+    file that is still being written ('tee', '>', 'cp', an SFTP upload) and
+    hasn't been synced yet shows size 0, with 'being written' in place of the
+    date (on an exFAT card) or the time it was opened (FAT32 stores that at
+    once); after a sync, the size and date as of that sync.
 
     Cards over 2 GB with exFAT or FAT32 work; the card is mounted when first
     used. Paths are relative to the shell's working directory unless they
@@ -1343,6 +1407,10 @@ DESCRIPTION
     'require' (modules from /var/lua/lib and the working directory, Lua
     source only), and the 'sos' library:
     sos.read/write/append/list/remove/mkdir, rename/copy/stat/exists and
+    sos.lines (a file's lines, any size, in constant memory; sos.read(path,
+    offset [, n]) reads up to 32 KB from an offset; both detect a file
+    replaced, or cut below the place reached, while they read, but an
+    in-place rewrite may go unnoticed) and
     sos.sd.info for files; sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'time zone'), sos.clock,
@@ -1458,7 +1526,9 @@ DESCRIPTION
 
     'mail list <name> [<folder>]' shows the mail on the card, newest first,
     numbered 1, 2, ...: N for new (unread when last synced), F flagged, A
-    answered, the date in the board's time zone, the sender and the subject.
+    answered, the date in the board's time zone with its name ('Nov 30 11:01
+    CET'), the sender and the subject. Mail sent has a Date: in that zone too,
+    with its offset ('+0100'): the same instant, as mail programs write it.
     It reads only the card, so it works offline. Encoded words in names
     and subjects (=?UTF-8?...?=) are decoded. 'mail read <name> <n>
     [<folder>]' shows message n of that list in the pager: its Date, From,
@@ -1689,6 +1759,10 @@ DESCRIPTION
     (system data: logs, manual pages, zones) or under /var/conf (settings:
     the extra TLS root certificates, mail accounts), or /var itself.
 
+    A refusal says why: 'already exists', 'the card is full', or 'its
+    directory can't take another entry' (a FAT12 or FAT16 card's root
+    directory holds a fixed number of names).
+
 SEE ALSO
     rm, ls, tls
 @@ more
@@ -1701,7 +1775,8 @@ SYNOPSIS
 
 DESCRIPTION
     Shows the file a screen at a time, on the same kind of terminal as 'edit'
-    and with the same screen size handling (Ctrl-L after resizing). The file
+    and with the same screen size handling (over SSH it follows the window;
+    on the console, press Ctrl-L after resizing). The file
     can be of any size: only a 16 KB window of it is in memory, read from the
     card as you move. Nothing in a file can send the terminal a sequence:
     controls, invalid UTF-8 and invisible or bidi characters show as '?', and
@@ -1818,7 +1893,8 @@ DESCRIPTION
     Names ignore case, so mv docs Docs renames docs in place to Docs; mv d d
     is refused. A file a running command has open can't be moved. Only the
     console may move anything into or out of /sys or /var/conf, or move /var
-    itself.
+    itself. A name already taken is refused ('already exists'): mv doesn't
+    replace anything.
 
 SEE ALSO
     cp, rm, ls
@@ -1906,10 +1982,17 @@ DESCRIPTION
 
     The console asks for the password before taking any command, and until it
     is typed shows nothing: no greeting, no log lines, no messages. Each check
-    takes about 0.3 s by design, and after a wrong answer the next one waits
-    1 s, 2 s, 4 s ... up to 30 s; the count is kept in flash, so unplugging the
-    board between guesses skips no wait. An answer interrupted with Ctrl-C
-    counts as wrong. Wrong attempts are logged.
+    takes about 0.5 s by design. After a wrong answer the console says 'next
+    try in <n> s' and asks again only when that has passed: 1 s, 2 s, 4 s ...
+    up to 30 s. What is typed meanwhile is thrown away, and the next answer is
+    checked at once. The count is kept in flash, so unplugging the board
+    between guesses skips no wait: after a reboot the first question waits
+    too. An answer interrupted with Ctrl-C counts as wrong. Wrong attempts are
+    logged.
+
+    'passwd' checks the current password the same way. Given before the wait
+    after a wrong one has passed, it is refused at once, neither checked nor
+    counted: 'too soon after a wrong password: try again in <n> s'.
 
     What is stored is not the password but a verifier in the sealed
     configuration (PBKDF2, keyed under the root secret). If the password is
@@ -2065,6 +2148,9 @@ DESCRIPTION
     something in it is refused ("directory not empty"); 'rm -r' deletes it
     and everything in it, depth first, without asking (as on Unix). On a
     file, 'rm -r' is plain rm. -v prints each entry as it is deleted.
+    Plain rm says why it can't: 'directory not empty', 'read-only' (a file
+    or directory with the read-only attribute, set elsewhere), or 'in use
+    by another command'.
 
     'rm -r' ends with a summary:
         rm: /review: 3 directories, 120 files deleted
@@ -2187,6 +2273,11 @@ DESCRIPTION
     summary), FAT entry 0 not matching the media byte, an up-case table
     unlike FatFs's. A card that can't be checked at all ends with 'not
     checked: <why>' (no card, no volume, a boot sector FatFs would refuse).
+    Before the summary, 'fragments: <n> files in more than one piece' (or
+    'fragments: none') says how many files' clusters aren't consecutive; on
+    exFAT '; <m> files not marked contiguous' how many FatFs reads through
+    the FAT; then '; the most pieces, <k>: <path>'. Not a problem: pieces
+    cost speed only.
 
     'sd check fix' checks the same way, then repairs what can be repaired
     without losing data a file still reaches: lost clusters are freed,
@@ -2549,7 +2640,8 @@ DESCRIPTION
 
     'tar tf' prints a line per entry: its type (- file, d directory, l
     symlink, h hard link, c b p devices and FIFOs, ? other), size, date
-    (UTC, as 'ls' shows dates) and name, and a link's target. An entry
+    (in the board's time zone, named, as 'ls' shows dates) and name, and a
+    link's target. An entry
     that 'tar xf' would skip has the reason after it in brackets. It goes
     through pipes: 'tar tf pkg.tgz | grep README', 'tar tf x.tar | more'.
 
@@ -2584,6 +2676,15 @@ WRITING
     where -f names the archive (here the archive is always the word after
     the mode). With -f the old file is moved aside to '<name>.old' until
     the new one has its name. An existing directory is merged into.
+
+    To tell its own files from ones already there (for the case and
+    same-name rules above), tar remembers each path it creates: up to 4096,
+    fewer when memory is short, 512 at a time. When it can't remember more
+    it says so once ('too many names to remember (<n>)'). From then on a
+    file it made earlier looks like any existing file: a name repeated
+    later in the archive keeps its first copy, and a case clash is skipped
+    as 'exists', both unless -f, which replaces them. Nothing is written
+    over without -f either way.
 
     At the end, the counts, the size written, the time and the rate:
       28258 files, 0 directories, 0 skipped: 305 MB from 49.5 MB in 41:12
@@ -2634,10 +2735,19 @@ PIPES
 MEMORY
     Reading: about 21 KB of heap while it runs, and 40 KB more for a
     gzipped archive (zlib, shown as 'zlib' in 'mem'); 8 bytes more per file
-    written, to catch case clashes. Making: about 15 KB, and 56 KB more
-    with z. It is refused when that would leave less than 64 KB free. One
-    of tar, gunzip, zcat, gzip and fetch runs at a time across all shells;
-    another is refused with 'busy: <command> is running in another shell'.
+    written, to catch case clashes, taken 4 KB at a time while 64 KB stays
+    free. Making: about 15 KB, and 56 KB more with z. It is refused when
+    that would leave less than 64 KB free. One of tar, gunzip, zcat, gzip
+    and fetch runs at a time across all shells; another is refused with
+    'busy: <command> is running in another shell'.
+
+    A big extraction (thousands of files) holds most of the free heap for
+    its whole run, so run it alone and over SSH: the console locks after
+    10 idle minutes, and that ends a command started there. While it runs,
+    a TLS connection from Lua or 'mail sync' can be refused ('not enough
+    free memory'), and every other SSH session (about 48 KB each) leaves
+    tar fewer paths to remember. Log out of the sessions you don't need
+    first.
 
 CREATING
     'tar cf <archive> <path>...' puts each path in, a directory with all
@@ -2778,14 +2888,14 @@ SYNOPSIS
     time zone install --from <file>     (console only)
 
 DESCRIPTION
-    All times are UTC: the clock, the RTC, file times, logs. A time zone only
-    adds a line of local time to 'time' (see TIME ZONES). The RTC (a PCF8523
-    on the Adalogger, with its coin cell) is the source of truth: at boot the
-    clock is set from it. Network time comes from NTS (Network Time Security,
-    authenticated NTP): a TLS key exchange with the NTS server on port 4460,
-    then NTP queries that only accept replies that check out under the
-    server's key. There is no fallback to plain NTP: without NTS and without
-    an RTC time, the clock stays unset.
+    Everything kept is UTC: the clock, the RTC, file times, logs. With a time
+    zone set, times shown are local and name it (see TIME ZONES). The RTC (a
+    PCF8523 on the Adalogger, with its coin cell) is the source of truth: at
+    boot the clock is set from it. Network time comes from NTS (Network Time
+    Security, authenticated NTP): a TLS key exchange with the NTS server on
+    port 4460, then NTP queries that only accept replies that check out under
+    the server's key. There is no fallback to plain NTP: without NTS and
+    without an RTC time, the clock stays unset.
 
     'time' shows the date and time and where it came from (RTC, NTS, SNTP or
     the console) and whether it is verified, the RTC's reading,
@@ -2866,7 +2976,7 @@ DESCRIPTION
     doesn't have it.
 
 TIME ZONES
-    'time zone <name>' sets the zone 'time' shows local time in, by its IANA
+    'time zone <name>' sets the zone times are shown in, by its IANA
     name (Europe/Madrid, America/New_York; case doesn't matter, and a space
     may stand for '_'). The name is looked up in /sys/tz/zones.bundle on
     the card, and the name and the zone's rule (a POSIX TZ string such as
@@ -2904,8 +3014,14 @@ TIME ZONES
 
         time zone install --from /var/inbox/zones.bundle
 
-    Only what is shown changes. Log files, file times (ls, SFTP), chat and
-    wall stamps and log rotation stay UTC and say so.
+    Only what is shown changes, and each time shown names its zone: chat and
+    wall stamps, ls, tar tf, mail list, certificate dates, 'sd test' and
+    'uptime history' are local ('14:03 CET'), and mail sent has a Date: with
+    the zone's offset. Stored times stay UTC: the clock, the RTC, file times
+    on the card and over SFTP, log files and messages. 'time' keeps its UTC
+    line, 'rtc' shows what the chip holds (UTC), and log rotation takes and
+    shows a UTC time ('log rotate at 00:00' is midnight UTC), so it doesn't
+    move with daylight saving time.
 
 SEE ALSO
     nts, tls, config
@@ -3097,14 +3213,15 @@ SYNOPSIS
 DESCRIPTION
     Shows the message in every other shell at once, as
 
-        [wall 14:02 UTC alice@laptop/2] message
+        [wall 14:02 CET alice@laptop/2] message
 
     and says how many shells it was sent to. The sender is named with its slot
     ('who' lists them), so two names that look alike are told apart. A long
     message is broken into the reader's rows, each row after the first indented
     by two spaces. A shell sends at most 10 messages (wall and chat lines
-    together) a second; more are refused with a message. Times are UTC and say
-    so, or time since boot ('+1h02m') until the clock is set. A message arrives
+    together) a second; more are refused with a message. Times are in the
+    board's time zone and name it ('time zone'; UTC with none set), or time
+    since boot ('+1h02m') until the clock is set. A message arrives
     between the reader's keystrokes: their line is cleared, the message
     printed, and the prompt and their typing redrawn; during a running command
     it appears on its own line. A full-screen program (edit, more, man) holds
