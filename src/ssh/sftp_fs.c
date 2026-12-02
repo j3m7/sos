@@ -41,10 +41,11 @@ static char *paths[SFTP_MAX_OPEN];
 // FA_OPEN_ALWAYS, TRUNC = FA_CREATE_ALWAYS, APPEND = FA_OPEN_APPEND, and EXCL = SFTP_FS_EXCL
 // (sftp_wolf.c; wolfSSH's port maps it to 0, so it was lost: #521, audit F118). Turn them
 // into one FatFs open mode: FA_CREATE_NEW on its own would fail for a file that exists, which
-// is just what CREAT with EXCL asks for.
+// is just what CREAT with EXCL asks for. EXCL without CREAT (FA_CREATE_NEW) means nothing, as
+// with O_EXCL: it would otherwise create a file on a read-only open, past the write check.
 static BYTE fatfs_mode(int flags) {
     BYTE mode = (BYTE)(flags & (FA_READ | FA_WRITE));
-    if (flags & SFTP_FS_EXCL)
+    if ((flags & SFTP_FS_EXCL) && (flags & FA_CREATE_NEW))
         mode |= FA_CREATE_NEW;      // create; fail if it exists
     else if ((flags & FA_OPEN_APPEND) == FA_OPEN_APPEND)
         mode |= FA_OPEN_APPEND;
@@ -58,7 +59,9 @@ static BYTE fatfs_mode(int flags) {
 int sftp_fs_open(const char *path, int flags) {
     if (!(flags & (FA_READ | FA_WRITE)))
         return -1;
-    if ((flags & (FA_WRITE | FA_CREATE_ALWAYS | FA_OPEN_ALWAYS | FA_CREATE_NEW)) &&
+    // Checked on the mode FatFs gets: any bit that may change the card needs the right.
+    BYTE mode = fatfs_mode(flags);
+    if ((mode & (FA_WRITE | FA_CREATE_ALWAYS | FA_OPEN_ALWAYS | FA_CREATE_NEW)) &&
         !files_write_allowed(NULL, path))
         return -1;
     for (int fd = 0; fd < SFTP_MAX_OPEN; fd++) {
@@ -66,7 +69,7 @@ int sftp_fs_open(const char *path, int flags) {
             continue;
         FIL *f = heap_alloc(HEAP_NET, sizeof(FIL));
         char *p = heap_alloc(HEAP_NET, strlen(path) + 1);
-        if (!f || !p || f_open(f, path, fatfs_mode(flags)) != FR_OK) {
+        if (!f || !p || f_open(f, path, mode) != FR_OK) {
             heap_release(HEAP_NET, f);
             heap_release(HEAP_NET, p);
             return -1;
@@ -74,7 +77,7 @@ int sftp_fs_open(const char *path, int flags) {
         strcpy(p, path);
         open_files[fd] = f;
         paths[fd] = p;
-        appending[fd] = (flags & FA_OPEN_APPEND) == FA_OPEN_APPEND && !(flags & SFTP_FS_EXCL);
+        appending[fd] = (mode & FA_OPEN_APPEND) == FA_OPEN_APPEND;
         synced_at[fd] = time_us_64();
         holds[fd] = files_hold();
         return fd;

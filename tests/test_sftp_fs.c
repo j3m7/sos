@@ -428,6 +428,19 @@ TEST(exclusive_create) {
     CHECK_EQ(sftp_fs_close(fd), 0);
 }
 
+// EXCL without CREAT creates nothing, so a read-only open can't make a file anywhere, a
+// protected path included (fuzz_sftp_fs, found on #683).
+TEST(exclusive_without_create_creates_nothing) {
+    setup();
+    CHECK_EQ(sftp_fs_open("/var/conf/x", FA_READ | SFTP_FS_EXCL), -1);
+    CHECK_EQ(card_find("/var/conf/x"), -1);
+    CHECK_EQ(sftp_fs_open("/new", FA_READ | SFTP_FS_EXCL), -1);
+    CHECK_EQ(card_find("/new"), -1);
+    int fd = sftp_fs_open("/old", FA_READ | SFTP_FS_EXCL);  // an existing file opens as READ
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
 // F119: REMOVE takes files only, RMDIR directories only.
 TEST(remove_and_rmdir_check_the_type) {
     setup();
@@ -555,6 +568,7 @@ TEST_MAIN(
     RUN(a_gap_reads_as_zeros);
     RUN(append_writes_at_the_end);
     RUN(exclusive_create);
+    RUN(exclusive_without_create_creates_nothing);
     RUN(remove_and_rmdir_check_the_type);
     RUN(settime_sets_the_modification_time);
     RUN(fsettime_syncs_then_sets_the_time);
