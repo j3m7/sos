@@ -320,6 +320,7 @@ set(SOS_SOURCES
     src/core/history.c
     src/core/history_board.c
     src/core/board.c
+    src/core/ledpat.c
     src/core/chipinfo.c
     src/core/sensors.c
     src/core/sensors_board.c

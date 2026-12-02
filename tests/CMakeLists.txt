@@ -219,6 +219,10 @@ add_executable(test_load test_load.c ${SOS_ROOT}/src/core/load.c)
 target_include_directories(test_load PRIVATE ${SOS_ROOT}/src)
 add_test(NAME load COMMAND test_load)
 
+add_executable(test_ledpat test_ledpat.c ${SOS_ROOT}/src/core/ledpat.c)
+target_include_directories(test_ledpat PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ledpat COMMAND test_ledpat)
+
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)

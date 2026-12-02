@@ -935,6 +935,27 @@ DESCRIPTION
 
     Lua scripts read the same results with sos.health() (see 'lua').
 
+THE LED
+    The board's LED shows at a glance how the board is, without a console.
+    It is on steadily while the board boots. Then it repeats one pattern
+    every 2 s: the first that applies, in this order.
+
+        3 short blinks      no SD card, or the card isn't mounted
+        2 short blinks      no Wi-Fi, or no address
+        1 long blink (1 s)  the clock isn't set, or the RTC's time is
+                            waiting to be checked with NTS ('time')
+        on, short dark gap  a Lua script is running
+        1 brief blink       all is well (the heartbeat)
+
+    A change shows from the next 2 s period. A board with no Wi-Fi set up
+    shows 2 short blinks until it has one. A card taken out shows at once
+    with 'sd detect' set; without it, only when the card is next used (a
+    command, or the log writer within 5 s of a logged line). The pattern
+    comes from the main loop: when it stops changing, the loop has stopped
+    (the watchdog then resets the board). Each change is logged ('dmesg':
+    "led: card", "led: heartbeat", ...). A Pico 2 W built without NET has
+    no LED.
+
 CONSOLE ONLY
     'health run' runs the boot and background checks now, one after the
     other, and prints each result as it comes; 'health run <name>' runs one
