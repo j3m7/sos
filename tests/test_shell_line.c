@@ -2674,6 +2674,37 @@ TEST(capture_survives_background_steps) {
     CHECK(!sh.bg[0].state);                      // nothing left for the next test
 }
 
+// #718 with #724: Ctrl-Z while watch (a full-screen job) runs a captured job is watch's key:
+// nothing is stopped into the background, and the captured run goes on to its end.
+TEST(capture_ctrl_z_is_the_full_screen_jobs_key) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    job_steps = 3;
+    job_partial = false;
+    char line[] = "job";
+    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    type("\x1a");                               // Ctrl-Z
+    CHECK(n_raw_keys >= 1 && raw_keys_got[n_raw_keys - 1] == 0x1a);
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        CHECK(!sh.bg[i].state);                 // nothing stopped
+    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+    char *text = NULL;
+    size_t len = 0;
+    bool failed;
+    const char *why;
+    shell_capture_t r;
+    int n = 0;
+    while ((r = shell_capture_feed(&sh, false, &text, &len, &failed, &why)) == SHELL_CAPTURE_MORE &&
+           n++ < 10)
+        ;
+    CHECK_EQ(r, SHELL_CAPTURE_DONE);
+    CHECK(len == 21 && !memcmp(text, "step 1\nstep 2\nstep 3\n", 21));
+    heap_release(HEAP_EDIT, text);
+    CHECK(!strstr(fake.out, "stopped"));
+    type("\x11");
+}
+
 // #715: head, grep and wc with a file are `cat <file> | ...`, stages after them kept; without a
 // file they are what they were (only after a pipe), reaching the command table.
 TEST(filters_with_a_file_run_cat_through_them) {
@@ -5884,6 +5915,7 @@ TEST_MAIN(
     RUN(capture_runs_a_line_under_a_full_screen_job);
     RUN(capture_refuses_what_cant_be_watched);
     RUN(capture_survives_background_steps);
+    RUN(capture_ctrl_z_is_the_full_screen_jobs_key);
     RUN(filters_with_a_file_run_cat_through_them);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);
