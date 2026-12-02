@@ -10,6 +10,7 @@
 // starts, which moves with it between foreground and background, docs/design/jobs.md §3.6): the
 // commands of one pipeline (`fetch <url> - | tar x`, docs/design/binary-pipes.md §2) share it, and
 // it is freed when the last of them ends.
+// The owner is an opaque token (a count cast to a pointer): compared, never dereferenced.
 //
 //     const char *other = bigjob_try_begin("fetch", shell_job_owner(sh));
 //     if (other) {
