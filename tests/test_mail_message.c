@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "mail/header.h"
 #include "mail/message.h"
 
 #include "test.h"
@@ -204,11 +205,33 @@ TEST(dates) {
     CHECK(!strcmp(d, "Thu, 29 Feb 2024 12:34:56 +0000"));
     mail_msg_date(1709210096, 86400, d, sizeof(d));                   // a day or more: UTC
     CHECK(!strcmp(d, "Thu, 29 Feb 2024 12:34:56 +0000"));
+    mail_msg_date(1709210096, 5 * 3600 + 1800, d, sizeof(d));         // India
+    CHECK(!strcmp(d, "Thu, 29 Feb 2024 18:04:56 +0530"));
+}
+
+// Whatever the zone, the header is RFC 5322 and names the same instant: it reads back, through
+// the parser mail list uses, as the time it was written for.
+TEST(dates_read_back_as_the_same_instant) {
+    static const int32_t offsets[] = {0, 3600, 7200, -5 * 3600, -4 * 3600, 5 * 3600 + 1800,
+                                      -(3 * 3600 + 1800), 13 * 3600 + 2700, 14 * 3600,
+                                      -12 * 3600, 5 * 3600 + 2700, -(9 * 3600 + 1800)};
+    static const int64_t times[] = {0, 1709210096, 1796013492, 1793502000, 4102444799};
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++)
+        for (size_t k = 0; k < sizeof(times) / sizeof(times[0]); k++) {
+            char d[40];
+            int64_t back = -1;
+            mail_msg_date(times[k], offsets[i], d, sizeof(d));
+            CHECK(mail_date_parse(d, &back));
+            CHECK_EQ(back, times[k]);
+            if (back != times[k])
+                fprintf(stderr, "  %s\n", d);
+        }
 }
 
 TEST_MAIN(
     RUN(a_plain_draft);
     RUN(date_header_in_the_senders_zone);
+    RUN(dates_read_back_as_the_same_instant);
     RUN(utf8_goes_quoted_printable);
     RUN(a_long_ascii_line_goes_quoted_printable);
     RUN(reply_ids_one_per_line);

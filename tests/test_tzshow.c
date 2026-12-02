@@ -109,6 +109,32 @@ TEST(rule_parsed_only_when_it_changes) {
     CHECK_STR(show(t, TZSHOW_TIME), "12:00 UTC");
 }
 
+// File stamps (UTC on the card) at a US zone's changes, 2026: 8 March 02:00 EST skips to 03:00
+// EDT; 1 November 02:00 EDT goes back to 01:00 EST, so 01:00-01:59 happens twice and only the
+// abbreviation tells the two apart. The padded form (ls) names the zone too.
+TEST(dst_edges_for_file_stamps) {
+    zone = "EST5EDT,M3.2.0,M11.1.0";
+    tzshow_source(zone_rule);
+    char buf[TZSHOW_LEN];
+#define FAT(mo, d, h, mi, s) (uint16_t)(((2026 - 1980) << 9) | ((mo) << 5) | (d)), \
+                             (uint16_t)(((h) << 11) | ((mi) << 5) | ((s) / 2))
+    tzshow_fat(FAT(3, 8, 6, 59, 58), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    CHECK_STR(buf, "2026-03-08 01:59:58 EST");
+    tzshow_fat(FAT(3, 8, 7, 0, 0), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    CHECK_STR(buf, "2026-03-08 03:00:00 EDT");             // 02:xx never shows
+    tzshow_fat(FAT(3, 8, 7, 30, 0), TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
+    CHECK_STR(buf, "2026-03-08 03:30 EDT   ");
+    tzshow_fat(FAT(11, 1, 5, 30, 0), TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
+    CHECK_STR(buf, "2026-11-01 01:30 EDT   ");             // the first 01:30
+    tzshow_fat(FAT(11, 1, 6, 30, 0), TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
+    CHECK_STR(buf, "2026-11-01 01:30 EST   ");             // an hour later, the second
+    tzshow_fat(FAT(11, 1, 5, 59, 58), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    CHECK_STR(buf, "2026-11-01 01:59:58 EDT");
+    tzshow_fat(FAT(11, 1, 6, 0, 0), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    CHECK_STR(buf, "2026-11-01 01:00:00 EST");
+#undef FAT
+}
+
 TEST(fat_dates) {
     zone = "CET-1CEST,M3.5.0,M10.5.0/3";
     tzshow_source(zone_rule);
@@ -128,5 +154,6 @@ TEST_MAIN(
     RUN(dst_changeover);
     RUN(padding_keeps_columns);
     RUN(rule_parsed_only_when_it_changes);
+    RUN(dst_edges_for_file_stamps);
     RUN(fat_dates);
 )

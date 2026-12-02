@@ -224,7 +224,8 @@ target_include_directories(test_mail_reply PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_reply COMMAND test_mail_reply)
 # src/mail/message.c: the message mail send builds from a draft (email-send.md §4).
 add_executable(test_mail_message test_mail_message.c ${SOS_ROOT}/src/mail/message.c
-    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
+    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/mail/header.c)
 target_include_directories(test_mail_message PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_message COMMAND test_mail_message)
 add_executable(test_smtp_reply test_smtp_reply.c ${SOS_ROOT}/src/mail/smtp_reply.c)
