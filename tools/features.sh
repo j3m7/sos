@@ -61,11 +61,13 @@ combos=(
     "release:--preset release"
     "minsize:--preset minsize"
     # The other release images as release.yml builds them (tools/release/build.sh: Release, with
-    # the features their CMakePresets.json preset sets, spelt out: the -U above drops a preset's
-    # own), so a warning only -O3 shows fails the PR that causes it, not the release (#662).
-    "offline-release:--preset release -DSOS_FEATURE_NET=OFF -DSOS_FEATURE_TLS=OFF -DSOS_FEATURE_HTTP=OFF -DSOS_FEATURE_NTS=OFF -DSOS_FEATURE_SSH=OFF"
-    "pico2-release:--preset release -DPICO_BOARD=pico2 -DSOS_FEATURE_NET=OFF -DSOS_FEATURE_TLS=OFF -DSOS_FEATURE_HTTP=OFF -DSOS_FEATURE_NTS=OFF -DSOS_FEATURE_SSH=OFF"
-    "headless-release:--preset release -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_EDITOR=OFF -DSOS_FEATURE_MAN=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_ARCHIVE=OFF"
+    # the features their CMakePresets.json preset sets), so a warning only -O3 shows fails the PR
+    # that causes it, not the release (#662). "--features-of <preset>" stands for that preset's
+    # SOS_FEATURE_* and PICO_BOARD values, read from CMakePresets.json at each run (the -U below
+    # would drop them if the preset itself were used), so they can't drift from the preset.
+    "offline-release:--preset release --features-of offline"
+    "pico2-release:--preset release --features-of pico2"
+    "headless-release:--preset release --features-of headless"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 
@@ -132,6 +134,27 @@ if [[ ${1:-} == --shard ]]; then
     done
     ((${#want[@]})) || { echo "shard $shard/$shards: nothing to build"; exit 0; }
 fi
+# A CMakePresets.json preset's SOS_FEATURE_* and PICO_BOARD cache values as -D flags, its
+# inherited presets' first (#662). Fails if there's no such preset.
+preset_features() {
+    python3 - "$1" <<'PY'
+import json, sys
+presets = {p["name"]: p for p in json.load(open("CMakePresets.json"))["configurePresets"]}
+def values(name, seen=()):
+    if name not in presets or name in seen:
+        sys.exit(1)
+    p, out = presets[name], {}
+    inherits = p.get("inherits", [])
+    for parent in [inherits] if isinstance(inherits, str) else inherits:
+        out.update(values(parent, seen + (name,)))
+    out.update({k: v for k, v in p.get("cacheVariables", {}).items()
+                if k.startswith("SOS_FEATURE_") or k == "PICO_BOARD"})
+    return out
+print(" ".join(f"-D{k}={v['value'] if isinstance(v, dict) else v}"
+               for k, v in values(sys.argv[1]).items()))
+PY
+}
+
 failed=0
 tools/build-dir.sh build-features
 
@@ -184,6 +207,14 @@ for entry in "${combos[@]}"; do
     preset=debug
     if [[ $flags =~ ^--preset[[:space:]]+([A-Za-z0-9_-]+)[[:space:]]*(.*)$ ]]; then
         preset=${BASH_REMATCH[1]} flags=${BASH_REMATCH[2]}
+    fi
+    if [[ $flags =~ ^--features-of[[:space:]]+([A-Za-z0-9_-]+)[[:space:]]*(.*)$ ]]; then
+        if ! of=$(preset_features "${BASH_REMATCH[1]}"); then
+            printf '%-14s no preset %s in CMakePresets.json\n' "$name" "${BASH_REMATCH[1]}"
+            failed=1
+            continue
+        fi
+        flags="$of ${BASH_REMATCH[2]}"
     fi
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
     if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD ${SOS_CMAKE_ARGS:-} \
