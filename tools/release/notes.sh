@@ -59,7 +59,7 @@ fi
 echo
 echo "### Images"
 echo
-echo "- Every image is an optimised build: Release (\`-O3\`), minsize MinSizeRel (\`-Os\`)."
+echo "- Every image is an optimised build: Release (\`-O2\`), minsize MinSizeRel (\`-Os\`)."
 echo "- \`sos-$tag-<preset>.uf2\`, \`.bin\`, \`.elf\` for release, minsize, offline, pico2 and headless:"
 echo "  **unsigned**. A board with secure boot runs only an image signed with its key: seal one"
 echo "  for your board from its \`.unsealed.elf\` with \`tools/release/seal.sh\` in the tools"

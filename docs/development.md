@@ -801,7 +801,7 @@ fails here fails locally too. Its jobs, side by side:
   combination and the cache check: the debug preset in its feature combinations, plus the
   `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ),
   the other release images as Release (`offline-release`, `pico2-release`, `headless-release`:
-  the features of the `offline`, `pico2` and `headless` presets at `-O3`, as the release workflow
+  the features of the `offline`, `pico2` and `headless` presets at `-O2`, as the release workflow
   builds them, #662) and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
   uploads its build logs.
@@ -832,7 +832,7 @@ docs/releasing.md has the whole process). It runs in four jobs:
    pico2, headless) from scratch, unsigned, without ccache and without a warning. Every one is
    an optimised build: Release, or MinSizeRel for minsize. `just features` (and CI's feature
    shards) builds offline, pico2 and headless both ways, with the debug preset's `-Og` and as
-   Release (`*-release`, #662), so a warning only `-O3` shows fails the PR that causes it,
+   Release (`*-release`, #662), so a warning only `-O2` shows fails the PR that causes it,
    not the release. It also builds
    `release-dev`, the release preset signed with the public development key. Each image's
    `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the tag.
