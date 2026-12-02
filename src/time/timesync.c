@@ -588,6 +588,10 @@ bool timesync_clock_verified(void) {
     return source == SRC_NTS;
 }
 
+bool timesync_clock_checked(void) {
+    return source != SRC_NONE && !rtc_check;
+}
+
 // The boot check (§3.4), once, when the network first comes up (the setting it needs is loaded
 // after timesync_boot()): an RTC time before the floor, or more than the window after it, asks
 // for an NTS sync, retried until one is accepted. A healthy board's RTC is inside the window.
