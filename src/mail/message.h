@@ -39,6 +39,8 @@ typedef struct {
     const char *from;                   // the account's From address (an address draft_addr_ok
                                         // takes, or the build refuses)
     int64_t date;                       // seconds since 1970, UTC
+    int32_t utc_offset;                 // the sender's zone at `date`, seconds east of UTC: the
+                                        // Date: header is local time with it (#672)
     uint8_t random[16];                 // for the Message-ID
 } mail_msg_opts_t;
 
@@ -67,7 +69,9 @@ void mail_msg_end(mail_msg_t *m);
 // recipients, subject, ids, and the body's length, longest line and whether it's ASCII.
 bool mail_draft_same(const draft_t *a, const draft_t *b);
 
-// The date header's value for t ("Mon, 30 Nov 2026 04:48:12 +0000") into out (at least 32 bytes).
-void mail_msg_date(int64_t t, char *out, size_t cap);
+// The date header's value for t in a zone utc_offset seconds east of UTC ("Mon, 30 Nov 2026
+// 05:48:12 +0100", RFC 5322 3.3) into out (at least 32 bytes). An offset that isn't whole minutes,
+// or is a day or more, can't be written there: UTC and +0000 then, the same instant.
+void mail_msg_date(int64_t t, int32_t utc_offset, char *out, size_t cap);
 
 #endif

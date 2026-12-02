@@ -66,6 +66,7 @@
 #include "files/tar_parse.h"
 #include "shell/progline.h"
 #include "time/timeconv.h"
+#include "time/tzshow.h"
 
 // f_utime() and FILINFO's layout depend on FF_USE_CHMOD: a target built without config/fatfs ahead
 // of the SD library's include directory would see 0 here and a different FILINFO than ff.c.
@@ -504,17 +505,15 @@ static void end_file(shell_t *sh, tarjob_t *j) {
 
 // --- listing -----------------------------------------------------------------------------------
 
-// tf: the entry's line into j->line: type, size, date (UTC, as `ls`), name, a link's target,
-// and why `xf` would skip it.
+// tf: the entry's line into j->line: type, size, date (in the saved zone, as `ls`), name, a
+// link's target, and why `xf` would skip it.
 static void list_entry(tarjob_t *j) {
     const tar_entry_t *e = &j->tar.entry;
     static const char kinds[] = {'-', 'd', 'h', 'l', 'c', 'b', 'p', '?'};
-    timeconv_cal_t c;
-    timeconv_to_cal(e->mtime, &c);
-    size_t len = (size_t)snprintf(j->line, sizeof(j->line),
-                                  "%c %12llu  %04d-%02d-%02d %02d:%02d UTC  ", kinds[e->kind],
-                                  (unsigned long long)e->size, c.year, c.month, c.day, c.hour,
-                                  c.min);
+    char date[TZSHOW_LEN];
+    tzshow(e->mtime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
+    size_t len = (size_t)snprintf(j->line, sizeof(j->line), "%c %12llu  %s  ", kinds[e->kind],
+                                  (unsigned long long)e->size, date);
     if (len >= sizeof(j->line))
         len = sizeof(j->line) - 1;
     add(j, &len, e->name, true);

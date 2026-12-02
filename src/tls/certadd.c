@@ -43,6 +43,7 @@
 #include "net/http.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
+#include "time/tzshow.h"
 #include "tls/certbundle.h"
 #include "tls/certchain.h"
 #include "tls/certcheck.h"
@@ -126,9 +127,8 @@ static void print_hex(shell_t *sh, const uint8_t *b, size_t n, bool colons) {
 }
 
 static void print_date(shell_t *sh, int64_t t) {
-    char buf[24];
-    timeconv_format(t, buf, sizeof(buf));
-    buf[10] = '\0';                             // the date only
+    char buf[TZSHOW_LEN];
+    tzshow(t, TZSHOW_DATE, buf, sizeof(buf));   // the date only, in the saved zone (#672)
     shell_eprintf(sh, "%s", buf);
 }
 
@@ -616,7 +616,7 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         goto out;
     }
     char text[CERTCHAIN_COMMENT_MAX + 1], date[24];
-    timeconv_format(now_s(), date, sizeof(date));
+    timeconv_format(now_s(), date, sizeof(date));   // kept in the file: UTC, as everything stored
     date[10] = '\0';
     // Cut to fit, on purpose; the length is looked at so GCC -O2 knows the cut is meant.
     if (snprintf(text, sizeof(text), "%s, added for %s on %s", cn_or(p->cn), p->host, date) < 0)

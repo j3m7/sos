@@ -90,7 +90,9 @@ DESCRIPTION
 
     'mail list <name> [<folder>]' shows the mail on the card, newest first,
     numbered 1, 2, ...: N for new (unread when last synced), F flagged, A
-    answered, the date in the board's time zone, the sender and the subject.
+    answered, the date in the board's time zone with its name ('Nov 30 11:01
+    CET'), the sender and the subject. Mail sent has a Date: in that zone too,
+    with its offset ('+0100'): the same instant, as mail programs write it.
     It reads only the card, so it works offline. Encoded words in names
     and subjects (=?UTF-8?...?=) are decoded. 'mail read <name> <n>
     [<folder>]' shows message n of that list in the pager: its Date, From,
