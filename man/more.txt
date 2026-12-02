@@ -7,7 +7,8 @@ SYNOPSIS
 
 DESCRIPTION
     Shows the file a screen at a time, on the same kind of terminal as 'edit'
-    and with the same screen size handling (Ctrl-L after resizing). The file
+    and with the same screen size handling (over SSH it follows the window;
+    on the console, press Ctrl-L after resizing). The file
     can be of any size: only a 16 KB window of it is in memory, read from the
     card as you move. Nothing in a file can send the terminal a sequence:
     controls, invalid UTF-8 and invisible or bidi characters show as '?', and

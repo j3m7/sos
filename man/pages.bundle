@@ -300,9 +300,10 @@ DESCRIPTION
 
     It needs a VT100/xterm-compatible terminal and uses its alternate screen,
     so the shell's output is back as it was afterwards. The screen size is
-    asked from the terminal at the start and on Ctrl-L (so resize the window,
-    then press Ctrl-L); without an answer it is 80x24. Up to 400 columns and
-    200 rows of a bigger window are used.
+    asked from the terminal at the start, on Ctrl-L, and over SSH whenever
+    the window changes size (the screen follows the window by itself). On
+    the console, resize the window, then press Ctrl-L. Without an answer it
+    is 80x24. Up to 400 columns and 200 rows of a bigger window are used.
 
 KEYS
     typing, Enter, Tab          insert (UTF-8 text is fine)
@@ -1688,7 +1689,8 @@ SYNOPSIS
 
 DESCRIPTION
     Shows the file a screen at a time, on the same kind of terminal as 'edit'
-    and with the same screen size handling (Ctrl-L after resizing). The file
+    and with the same screen size handling (over SSH it follows the window;
+    on the console, press Ctrl-L after resizing). The file
     can be of any size: only a 16 KB window of it is in memory, read from the
     card as you move. Nothing in a file can send the terminal a sequence:
     controls, invalid UTF-8 and invisible or bidi characters show as '?', and
