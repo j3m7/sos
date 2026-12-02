@@ -109,6 +109,12 @@ want to see it).
    You should see: `version`'s output: without a terminal the editing keys do nothing (the
    line takes only typing, Backspace and Tab; Ctrl-L, Ctrl-T and Ctrl-R neither), so Left didn't
    move into the word. The session ends by itself.
+15. Run `dmesg` so the screen and the scrollback fill, then `clear` (#671). Scroll the terminal
+   back. Do it over SSH (`ssh $B`) too.
+   You should see: an empty screen with the prompt at the top, and nothing to scroll back to (a
+   terminal that doesn't know ESC[3J keeps its scrollback). `clear now` says `usage: clear`.
+16. **[host]** `printf 'clear\nversion\n' | ssh -T $B | od -c | grep -c 033`
+   You should see: `0`: without a terminal `clear` sends nothing, so no escape byte comes back.
 
 ## 3. System information
 
