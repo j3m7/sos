@@ -487,6 +487,33 @@ static bool fake_gen(shell_t *s, void *arg, bool cancel) {
     return false;
 }
 
+// "askend": as `sd check fix` and `cert add`: its last step asks, returns false, and the answer's
+// callback frees the job's state. Once it has returned false the job must never be stepped
+// again (ASan sees the freed state otherwise).
+typedef struct {
+    int magic;
+} askend_t;
+static int askend_steps;
+
+static void askend_answer(shell_t *s, char *answer, void *arg) {
+    askend_t *x = arg;
+    CHECK_EQ(x->magic, 42);
+    shell_printf(s, "askend: %s\n", answer ? answer : "(cancelled)");
+    free(x);
+}
+
+static bool askend_step(shell_t *s, void *arg, bool cancel) {
+    askend_t *x = arg;
+    CHECK_EQ(x->magic, 42);
+    askend_steps++;
+    if (cancel) {
+        free(x);
+        return false;
+    }
+    shell_ask(s, "Fix? ", false, askend_answer, x);
+    return false;
+}
+
 static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
     (void)arg;
     if (cancel)
@@ -508,6 +535,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (!strcmp(argv[0], "kill")) {
         shell_kill_command(sh, argc, argv);
+        return true;
+    }
+    if (!strcmp(argv[0], "logout")) {       // as shell.c's
+        shell_logout(sh);
         return true;
     }
     const char *args = words_join(argc, argv);
@@ -608,6 +639,13 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         g->left = (size_t)atoi(cmd + 4);
         gen_owner = shell_job_owner(sh);
         shell_run_job(sh, fake_gen, g);
+        return true;
+    }
+    if (!strcmp(cmd, "askend")) {
+        askend_t *x = calloc(1, sizeof(*x));
+        x->magic = 42;
+        askend_steps = 0;
+        shell_run_job(sh, askend_step, x);
         return true;
     }
     if (!strcmp(cmd, "msgjob")) {
@@ -4922,6 +4960,69 @@ TEST(a_background_question_or_screen_ends_the_job) {
     shell_end(&sh);
 }
 
+// A job whose last step asks (and returns false) isn't stepped again: the question alone is
+// cancelled, and its callback frees the state.
+TEST(a_question_asked_on_the_way_out_ends_cleanly) {
+    start(&io_plain);
+    type("askend &\r");
+    idle(4);
+    CHECK_EQ(askend_steps, 1);
+    CHECK_HAS("[1] failed: askend (asks a question)\naskend: (cancelled)\n");
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+// Ctrl-C is the foreground's: at the prompt it clears the line and leaves background jobs alone.
+TEST(ctrl_c_at_the_prompt_leaves_background_jobs) {
+    start(&io_plain);
+    gen_cancels = 0;
+    type("gen 100000 &\r");
+    type("abc\x03");
+    idle(2);
+    CHECK_EQ(gen_cancels, 0);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    shell_end(&sh);
+}
+
+// `> file &` writes the file, holding nothing; a line of several commands runs whole.
+TEST(a_background_redirect_and_chain) {
+    start(&io_plain);
+    type("big > /out.txt &\r");
+    idle(4);
+    CHECK(tee_len > 30000);
+    CHECK(strstr(tee_card, "line 399") != NULL);
+    CHECK_HAS("[1] done: big > /out.txt\n");
+    CHECK_LACKS("line 399");
+    clear_out();
+    type("src 3000 | rd &\r");
+    idle(20);
+    CHECK_HAS("[1] done: src 3000 | rd\nrd: 3000 bytes\n");
+    CHECK_EQ(rd_len, 3000u);
+    CHECK(pattern_ok(rd_got, rd_len));
+    shell_end(&sh);
+}
+
+// With background jobs, logout says so; a second one in a row ends them and the session.
+TEST(logout_with_background_jobs_asks_twice) {
+    start(&io_plain);
+    gen_cancels = 0;
+    type("gen 100000 &\r");
+    clear_out();
+    type("logout\r");
+    CHECK_HAS("logout: 1 background job ('jobs'): logout again to end it, or drop the connection");
+    CHECK_EQ(fake.logouts, 0);
+    type("help\r");                         // not in a row
+    clear_out();
+    type("logout\r");
+    CHECK_HAS("logout: 1 background job");
+    CHECK_EQ(fake.logouts, 0);
+    type("\x04");                           // Ctrl-D on an empty line: the second in a row
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(gen_cancels, 1);
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
 // The caps (§3.2): 3 background jobs in a shell (4 with the foreground), 6 on the board, and a
 // finished job counts until its notice has been shown.
 static shell_t sh2, sh3;
@@ -5384,4 +5485,8 @@ TEST_MAIN(
     RUN(the_session_end_cancels_background_jobs_the_lock_does_not);
     RUN(a_background_step_has_its_own_owner_and_no_terminal);
     RUN(a_background_line_keeps_its_stages);
+    RUN(a_question_asked_on_the_way_out_ends_cleanly);
+    RUN(ctrl_c_at_the_prompt_leaves_background_jobs);
+    RUN(a_background_redirect_and_chain);
+    RUN(logout_with_background_jobs_asks_twice);
 )

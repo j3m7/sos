@@ -38,6 +38,9 @@ typedef struct {
     // session without a pty: no cursor editing). NULL: the console, whose width the shell asks
     // the terminal for itself, once, when a line nears 80 columns.
     int (*columns)(void *ctx);
+    // A detached SSH shell's channel (ssh/detach.c): nobody sees it. Finished background jobs'
+    // notices wait for `attach` instead of going into its ring (docs/design/jobs.md §3.4).
+    bool detached;
 } shell_io_t;
 
 typedef struct shell shell_t;
@@ -253,6 +256,8 @@ struct shell {
     shell_ctx_t *fg;
     unsigned char bg_turn;      // the entry the next background step starts looking at
     bool msg_aside;             // shell_hide_input() during a background step: to the terminal
+    unsigned lines;             // lines run (and Ctrl-Ds), for logout's "again, in a row"
+    unsigned logout_warned;     // `lines` when logout last refused for background jobs; 0 none
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
 };
 
@@ -470,7 +475,8 @@ bool shell_screen_held(const shell_t *sh);
 // with the command), so the program's state must be ready when shell_run_raw() returns. Keys that
 // arrive in the same pass after the program decided to finish still go to `key`: ignore them.
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg);
-// A job is running or typed-ahead input is waiting to run.
+// A job is running or typed-ahead input is waiting to run: the foreground's, or a background job
+// that can go on (not one paused at its held-output limit). What keeps a detached shell alive.
 bool shell_busy(const shell_t *sh);
 // Give a full-screen program (shell_run_raw) a key that didn't come from the channel, such as
 // KEY_ATTACHED or KEY_RESIZED. Nothing happens if no full-screen program runs.
@@ -532,6 +538,19 @@ static inline const void *shell_job_owner(const shell_t *sh) {
 // The console locks itself with nothing to hold (shell/login.h): end the foreground as
 // shell_end_because() does, but leave the background jobs running behind the lock (§3.7).
 void shell_end_foreground_because(shell_t *sh, const char *why);
+
+// shell_busy() without the background: a foreground job runs, or input typed ahead waits. What
+// an SSH client's EOF waits for (sshd.c): background jobs are ended then, not waited for.
+bool shell_fg_busy(const shell_t *sh);
+
+// End this shell's background jobs (cancelled, their held output dropped), logged with `why`:
+// the second logout in a row, an SSH client's EOF. Not from inside a background step.
+void shell_end_background(shell_t *sh, const char *why);
+
+// Is this shell the console, locked (shell/login.h)? Nothing of it is shown then, background
+// jobs' notices included. login.c's; a weak default returning false in shell_core.c for builds
+// without it.
+bool shell_locked(const shell_t *sh);
 
 // Microseconds since boot, for how long a job has run (`jobs`). The board's clock (shell.c); a
 // weak default returning 0 in shell_core.c for host tests that don't care.

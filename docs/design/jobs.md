@@ -194,7 +194,16 @@ leave), and over SSH a second session is the way to watch and type at once.
 - **Session end** (`shell_end()`) cancels every job, foreground and background, and frees rings.
   A detached SSH shell (ssh-detach.md) keeps all its jobs; its 4 KB detach ring holds the
   foreground output and the job rings hold theirs; `attach` replays the detach ring, then the
-  job rings in order.
+  job rings in order. Settled in phase 1's review (the Reviewer, 2026-12-02): notices aren't
+  shown into a detached shell's ring (where newer output could push them out) but wait for
+  `attach` (`shell_io_t.detached`), nor behind the console's lock (`shell_locked()`).
+  `logout`, `exit` or Ctrl-D with background jobs refuses once, saying how many; a second one in
+  a row ends them and the session, as Linux shells do. An SSH client's EOF (`ssh -T` input
+  ending) is a logout too: the jobs end with the session (`shell_end_background()`), and the EOF
+  waits only for the foreground (`shell_fg_busy()`), so a script never hangs on a paused job.
+  Only a dropped connection detaches. A job paused at its held-output limit doesn't count as
+  busy, so a detached shell holding only such jobs expires after 30 minutes and ends them
+  (logged). The console's `logout` locks it and ends nothing.
 
 ### 3.5 Pipelines per job
 

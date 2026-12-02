@@ -305,6 +305,10 @@ void login_lock(shell_t *console) {
     ask(console);
 }
 
+bool shell_locked(const shell_t *sh) {
+    return locked && sh == console_sh;
+}
+
 void login_activity(void) {
     if (hooks)
         last_activity = hooks->now_ms();

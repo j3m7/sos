@@ -103,12 +103,50 @@ bool login_gate(shell_t *s, const char *cmd) {
 
 static int n_executed;
 
+// "count <n>": n steps, a line each; n over 1000 writes 600 bytes a step as its room allows.
+typedef struct {
+    int left;
+    bool big;
+} count_t;
+static int count_cancels;
+
+static bool count_step(shell_t *sh, void *arg, bool cancel) {
+    count_t *c = arg;
+    if (cancel) {
+        count_cancels++;
+        free(c);
+        return false;
+    }
+    if (c->big) {
+        static char fill[600];
+        memset(fill, 'x', sizeof(fill));
+        int room = shell_write_space(sh);
+        size_t n = room < (int)sizeof(fill) ? (size_t)(room > 0 ? room : 0) : sizeof(fill);
+        shell_write(sh, fill, n);
+    } else {
+        shell_printf(sh, "count %d\n", c->left);
+    }
+    if (--c->left > 0)
+        return true;
+    free(c);
+    return false;
+}
+
+static void start_count(shell_t *sh, int n) {
+    count_t *c = calloc(1, sizeof(*c));
+    c->left = n;
+    c->big = n > 1000;
+    shell_run_job(sh, count_step, c);
+}
+
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     const char *cmd = argv[0];
     char *args = words_join(argc, argv);
     n_executed++;
     if (!strcmp(cmd, "logout") || !strcmp(cmd, "exit"))
         shell_logout(sh);                   // as shell.c's
+    else if (!strcmp(cmd, "count"))         // a job printing a line a step: `count <n>`
+        start_count(sh, args ? atoi(args) : 1);
     else if (!strcmp(cmd, "echo"))
         shell_printf(sh, "%s\n", args ? args : "");
     else
@@ -178,6 +216,7 @@ static void free_hook(ssh_shell_t *s, const char *reason) {
     n_freed++;
     CHECK(s->ring == NULL);                 // released by detach.c before the hook
     shell_end(&s->sh);
+    shell_forget(&s->sh);                   // as sshd's free_shell(): out of shell_nth()'s list
     heap_release(HEAP_SHELL, s);
 }
 
@@ -207,6 +246,7 @@ static ssh_shell_t *new_shell(const char *who, fake_t *f, uint8_t key) {
 // End a shell that was never detached (or failed to detach), as sshd does.
 static void drop(ssh_shell_t *s) {
     shell_end(&s->sh);
+    shell_forget(&s->sh);                   // `&` walks shell_nth(): no freed shell left in it
     heap_release(HEAP_SHELL, s);
 }
 
@@ -900,6 +940,57 @@ TEST(rebind_keeps_the_session) {
     finish();
 }
 
+// --- background jobs (docs/design/jobs.md) ----------------------------------------------------
+
+// A finished background job's notice isn't put into a detached shell's ring (it could be pushed
+// out before anyone reads it): it waits, and shows after attach.
+TEST(background_notices_wait_for_attach) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    type(&fk[0], "count 3 &\r");
+    shell_poll(&s->sh);
+    CHECK(strstr(fk[0].out, "[1] count 3") != NULL);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 1000, &why));
+    for (int i = 0; i < 8; i++)
+        detach_poll(2000 + (uint64_t)i, NULL);
+    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_DONE);
+    CHECK(strstr(ring_text(s), "[1] done") == NULL);
+    CHECK(detach_wanted(s));                        // the unshown notice keeps it
+    clear(&fk[1]);
+    detach_attach(s, &io, &fk[1], 0, 3000);
+    for (int i = 0; i < 3; i++)
+        shell_poll(&s->sh);
+    CHECK(strstr(fk[1].out, "[1] done: count 3\r\ncount 3\r\ncount 2\r\ncount 1\r\n") != NULL);
+    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_FREE);
+    drop(s);
+    finish();
+}
+
+// A job paused at its held-output limit isn't "busy": a detached shell holding only that is idle,
+// and its expiry ends the job.
+TEST(a_paused_background_job_lets_a_detached_shell_expire) {
+    setup();
+    count_cancels = 0;
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    type(&fk[0], "count 5000 &\r");
+    shell_poll(&s->sh);
+    for (int i = 0; i < 20; i++)
+        shell_poll(&s->sh);
+    CHECK_EQ(s->sh.bg[0].held.len, (size_t)SHELL_JOB_RING);
+    CHECK(!shell_busy(&s->sh));
+    CHECK(shell_worth_keeping(&s->sh));
+    const char *why = NULL;
+    CHECK(detach_shell(s, 1000, &why));
+    detach_poll(2000, NULL);
+    CHECK_EQ(detach_count(), 1);
+    detach_poll(2000 + SSH_DETACH_KEEP_US + 1, NULL);
+    CHECK_EQ(detach_count(), 0);
+    CHECK(was_freed("alice", "idle for 30 minutes"));
+    CHECK_EQ(count_cancels, 1);
+    finish();
+}
+
 TEST_MAIN(
     RUN(wanted_only_with_something_to_keep);
     RUN(detach_keeps_question_and_history);
@@ -922,4 +1013,6 @@ TEST_MAIN(
     RUN(key_matches);
     RUN(free_all_frees_everything);
     RUN(rebind_keeps_the_session);
+    RUN(background_notices_wait_for_attach);
+    RUN(a_paused_background_job_lets_a_detached_shell_expire);
 )
