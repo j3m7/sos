@@ -6,8 +6,8 @@
 # committed once is published for good. Two checks:
 #   - no file holds a private key (a PEM "-----BEGIN ... PRIVATE KEY-----" line, which covers
 #     OpenSSH's too, or a PuTTY key), except the published test keys in ALLOWED below;
-#   - keys/ holds only those keys and its README.md, so a production key can't sit beside them
-#     looking like one of them.
+#   - keys/ holds only those keys, its README.md and the release key's public half (PUBLIC
+#     below), so a production key can't sit beside them looking like one of them.
 #
 #   tools/lint-keys.sh            the working tree: tracked files and untracked ones git doesn't
 #                                 ignore (`just lint`, CI)
@@ -32,6 +32,13 @@ ALLOWED=(
     tests/fuzz/keys/user-INSECURE-ecdsa
     tests/fuzz/keys/user-INSECURE-ed25519
 )
+# Public files in keys/: the release tag signing key and the allowed_signers file that verifies
+# tags with it (docs/releasing.md, step 7). The private-key check above still covers them.
+PUBLIC=(
+    keys/README.md
+    keys/release-signing.pub
+    keys/allowed_signers
+)
 PATTERN='^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----|^PuTTY-User-Key-File-'
 
 case "${1:-}" in
@@ -48,12 +55,20 @@ allowed() {
     return 1
 }
 
+public() {
+    local a
+    for a in "${PUBLIC[@]}"; do
+        [[ $1 == "$a" ]] && return 0
+    done
+    return 1
+}
+
 bad=()
 while IFS= read -r -d '' f; do
     allowed "$f" || bad+=("$f: holds a private key")
 done < <(git grep -z -l -I -E "${where[@]}" -e "$PATTERN" || true)
 while IFS= read -r -d '' f; do
-    [[ $f == keys/README.md ]] || allowed "$f" || bad+=("$f: keys/ is for the published dev keys only")
+    public "$f" || allowed "$f" || bad+=("$f: keys/ is for the published dev keys only")
 done < <("${files[@]}" -- keys/)
 
 [[ ${#bad[@]} -eq 0 ]] && exit 0
