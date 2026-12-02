@@ -150,7 +150,9 @@ typedef struct {
     lua_req_type_t type;
     char path[LUA_PATH_MAX];
     uint32_t offset;
-    uint32_t arg;                   // LR_INFO: the table's argument
+    uint32_t arg;                   // LR_INFO: the table's argument. LR_READ: the identity an
+                                    // earlier chunk gave (0: none), answered with this one's
+                                    // (lua_held_read_id(), #698)
     uint32_t len;
     const void *opts;               // LR_HTTP_REQUEST: core 1's http_opts_t, and the strings it
                                     // points at, which core 0 reads while core 1 waits

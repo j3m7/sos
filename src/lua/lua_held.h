@@ -42,6 +42,7 @@ typedef struct {
     char path[LUA_PATH_MAX];
     uint32_t card;          // the card it was opened on (files_card())
     uint64_t pos;           // FILE: the next byte; DIR: entries handed out so far
+    uint32_t id;            // FILE: its first cluster when opened (lua_held_read_id())
     FIL f;
     DIR d;
     FILINFO carry;          // DIR: an entry read that didn't fit in the last page
@@ -52,6 +53,10 @@ typedef struct {
 // The card changed under a held path: neither read nor list touches it then. FatFs's own answer
 // for a file or directory of an earlier mount, which a fresh open never gives.
 #define LUA_HELD_CARD_CHANGED FR_INVALID_OBJECT
+
+// The file isn't the one an earlier chunk came from (lua_held_read_id()): replaced, or cut
+// below the place reached. FatFs's FR_INVALID_PARAMETER, which a read never gives otherwise.
+#define LUA_HELD_FILE_CHANGED FR_INVALID_PARAMETER
 
 // Close whatever is held (no-op if nothing).
 void lua_held_release(lua_held_t *h);
@@ -64,6 +69,15 @@ void lua_held_idle(lua_held_t *h, uint64_t now_us);
 // mounted now (files_card()), `now_us` the time. Not FR_OK: nothing is held afterwards.
 FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
                       uint64_t now_us, void *buf, UINT cap, UINT *got);
+
+// The same, for a read in several requests with script code between them (sos.lines, #698),
+// where the file may be closed (idle, or another request) and opened again by name: *id is the
+// file's identity, its first cluster (0: empty). With `expect` not 0 (the *id an earlier chunk
+// gave), a file whose first cluster differs (replaced) or that is now shorter than `offset`
+// (cut) gives LUA_HELD_FILE_CHANGED and nothing; one appended to is read on.
+FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                         uint64_t now_us, uint32_t expect, void *buf, UINT cap, UINT *got,
+                         uint32_t *id);
 
 // One page of `path`'s entries, from entry `offset` on, packed as sos.list's answer (lua_bridge.h:
 // for each, its size (4 bytes, capped), 1 if a directory, the name and a NUL) into buf: *used
