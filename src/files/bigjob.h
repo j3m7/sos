@@ -11,11 +11,13 @@
 // docs/design/binary-pipes.md §2) share it, and it is freed when the last of them ends.
 //
 //     const char *other = bigjob_try_begin("fetch", shell_job_owner(sh));
+//     ...                       // keep that owner in the job (j->big = shell_job_owner(sh)):
+//                               // Ctrl-Z, `bg` and `fg` move the job between shell and entry
 //     if (other) {
 //         shell_printf(sh, BIGJOB_BUSY_FMT, other);
 //         return;
 //     }
-//     ...                       // bigjob_end(shell_job_owner(sh)) when it ends, however it ends
+//     ...                       // bigjob_end(j->big) when it ends, however it ends
 
 #ifndef SOS_BIGJOB_H
 #define SOS_BIGJOB_H

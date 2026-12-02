@@ -5,9 +5,10 @@ SYNOPSIS
     kill %<n>
 
 DESCRIPTION
-    Stops background job <n> of this shell ('jobs' lists them), as Ctrl-C
-    stops a command in the foreground: it is told it was killed, cleans up
-    and ends. Then its notice and the output it held are shown:
+    Stops background job <n> of this shell ('jobs' lists them), running or
+    stopped, as Ctrl-C stops a command in the foreground: it is told it was
+    killed, cleans up and ends (a question it was waiting on is cancelled
+    first). Then its notice and the output it held are shown:
 
         sos> kill %2
         [2] killed: fetch https://example.org/big.tgz /tmp/big.tgz
@@ -20,4 +21,4 @@ DESCRIPTION
     For a Lua script started with 'lua -b', use 'lua stop'.
 
 SEE ALSO
-    jobs, lua
+    jobs, fg, bg, lua

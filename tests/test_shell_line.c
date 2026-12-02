@@ -7,6 +7,7 @@
 #include <stdlib.h>
 
 #include "core/heaptag.h"
+#include "files/bigjob.h"
 #include "files/path.h"
 #include "shell/clear_cmd.h"
 #include "shell/complete.h"
@@ -514,6 +515,24 @@ static bool askend_step(shell_t *s, void *arg, bool cancel) {
     return false;
 }
 
+// "bigj <n>": a job holding the big-job slot for n steps, as tar or fetch do: the owner taken at
+// its start (shell_job_owner() then) is the one it ends with.
+typedef struct {
+    int left;
+    const void *big;
+} bigj_t;
+
+static bool bigj_step(shell_t *s, void *arg, bool cancel) {
+    bigj_t *b = arg;
+    if (!cancel && --b->left > 0) {
+        shell_printf(s, "bigj %d\n", b->left);
+        return true;
+    }
+    bigjob_end(b->big);
+    free(b);
+    return false;
+}
+
 static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
     (void)arg;
     if (cancel)
@@ -535,6 +554,14 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (!strcmp(argv[0], "kill")) {
         shell_kill_command(sh, argc, argv);
+        return true;
+    }
+    if (!strcmp(argv[0], "fg")) {
+        shell_fg_command(sh, argc, argv);
+        return true;
+    }
+    if (!strcmp(argv[0], "bg")) {
+        shell_bg_command(sh, argc, argv);
         return true;
     }
     if (!strcmp(argv[0], "logout")) {       // as shell.c's
@@ -620,6 +647,12 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_ask(sh, "Password: ", true, fake_answer, NULL);
         return true;
     }
+    if (!strcmp(cmd, "asksecretjob")) {     // a password question while a job runs
+        shell_ask(sh, "Password: ", true, fake_answer, NULL);
+        job_calls = job_cancels = 0;
+        shell_run_job(sh, fake_job, &job_arg_token);
+        return true;
+    }
     if (!strcmp(cmd, "askjob")) {           // a job with a question pending (as chat's can be)
         shell_printf(sh, "hold on\n");
         shell_ask(sh, "Really? ", false, fake_answer, NULL);
@@ -650,6 +683,24 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         x->magic = 42;
         askend_steps = 0;
         shell_run_job(sh, askend_step, x);
+        return true;
+    }
+    if (!strncmp(cmd, "bigj ", 5)) {
+        const char *other = bigjob_try_begin("bigj", shell_job_owner(sh));
+        if (other) {
+            shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+            shell_job_failed(sh);
+            return true;
+        }
+        bigj_t *b = calloc(1, sizeof(*b));
+        b->left = atoi(cmd + 5);
+        b->big = shell_job_owner(sh);
+        shell_run_job(sh, bigj_step, b);
+        return true;
+    }
+    if (!strcmp(cmd, "chat")) {             // stands for chat's room: a job with a prompt
+        job_calls = job_cancels = 0;
+        shell_run_job(sh, fake_job, &job_arg_token);
         return true;
     }
     if (!strcmp(cmd, "msgjob")) {
@@ -709,7 +760,11 @@ static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
 static const shell_cmd_t t_files[] = {
     C("ls"), {"lua", NULL, NULL, t_lua, SHELL_PATH}, {"log", NULL, NULL, t_log, 0},
     {"cat", NULL, NULL, NULL, SHELL_PATH}, {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
-    {"echo", NULL, NULL, NULL, 0}, {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN}, {0}};
+    {"echo", NULL, NULL, NULL, 0}, {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN},
+    {"chat", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
+    {"jobs", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
+    {"fg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
+    {"bg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHELL_STDIN)
     {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
@@ -4958,40 +5013,349 @@ TEST(full_screen_programs_are_refused_with_and) {
 
 // Until phase 2, a background job that asks a question or turns raw ends as failed: the question
 // is cancelled (its callback hears NULL) and never becomes the foreground's prompt.
-TEST(a_background_question_or_screen_ends_the_job) {
+// A background job that asks a question or needs the screen stops (§3.4): its question waits in
+// its entry, never the foreground's prompt; `fg` poses it, or gives the program the screen.
+TEST(a_background_question_stops_and_fg_poses_it) {
     start(&io_plain);
     type("ask &\r");
     CHECK(sh.answer == NULL);
     idle(3);
-    CHECK_HAS("[1] failed: ask (asks a question)\n");
-    CHECK_HAS("before the question\nanswered <(cancelled)>\n");
+    CHECK_HAS("[1] stopped: ask (asks a question; 'fg %1')\n");
     CHECK_LACKS("Really?");
+    CHECK_LACKS("before the question");     // held for fg
     clear_out();
-    type("raw &\r");
-    CHECK_EQ(raw_cancels, 1);
-    CHECK(!shell_raw_mode(&sh));
+    type("jobs\r");
+    CHECK_HAS("[1] stopped");
+    CHECK_HAS("ask  (asks a question)");
+    clear_out();
+    type("bg %1\r");
+    CHECK_HAS("bg: [1] asks a question: 'fg %1' answers it");
+    clear_out();
+    type("fg\r");
     idle(3);
-    CHECK_HAS("[1] failed: raw (needs the screen)\n");
+    CHECK_HAS("fg\nask\nbefore the question\n");
+    CHECK(sh.answer != NULL);
+    CHECK(fake.out_len >= 8 && !strcmp(fake.out + fake.out_len - 8, "Really? "));
     clear_out();
+    type("yes\r");
+    CHECK_HAS("answered <yes>");
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+TEST(a_background_full_screen_program_stops_until_fg) {
+    start(&io_plain);
+    type("raw &\r");
+    idle(3);
+    CHECK_EQ(raw_cancels, 0);
+    CHECK(!shell_raw_mode(&sh));
+    CHECK_HAS("[1] stopped: raw (needs the screen; 'fg %1')\n");
+    int steps = raw_steps;
+    idle(3);
+    CHECK_EQ(raw_steps, steps);             // a stopped job isn't stepped
+    clear_out();
+    type("fg %1\r");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(n_raw_keys >= 1 && raw_keys_got[n_raw_keys - 1] == KEY_ATTACHED);   // redraws whole
+    type("\x11");                           // Ctrl-Q: it quits
+    idle(2);
+    CHECK(!shell_raw_mode(&sh));
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+// A stopped job with a question, killed: the question's callback hears NULL, then the job ends.
+TEST(killing_a_stopped_job_cancels_its_question) {
+    start(&io_plain);
     job_steps = 5;
-    job_ask_step = 2;                           // a job that asks in its second step
+    job_ask_step = 2;
     type("job &\r");
-    idle(6);
-    CHECK_HAS("[1] failed: job (asks a question)\n");
+    idle(4);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_STOPPED);
+    CHECK_EQ(job_cancels, 0);
+    clear_out();
+    type("kill %1\r");
+    idle(4);
     CHECK_EQ(job_cancels, 1);
-    CHECK(sh.answer == NULL);
+    CHECK_HAS("[1] killed: job\n");
+    CHECK_HAS("answered <(cancelled)>");
+    CHECK_EQ(bg_used(&sh), 0);
     job_ask_step = 0;
     shell_end(&sh);
 }
 
-// A job whose last step asks (and returns false) isn't stepped again: the question alone is
-// cancelled, and its callback frees the state.
+// Ctrl-Z stops the foreground job (not a full-screen program's: its key); `bg` runs it on in the
+// background, `fg` brings it back with what it printed meanwhile.
+TEST(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it) {
+    start(&io_plain);
+    job_steps = 60;
+    job_partial = false;
+    type("job\r");
+    idle(2);
+    clear_out();
+    type("\x1a");
+    CHECK_HAS("^Z\n[1] stopped: job\n");
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_STOPPED);
+    int calls = job_calls;
+    idle(4);
+    CHECK_EQ(job_calls, calls);
+    clear_out();
+    type("bg\r");
+    CHECK_HAS("[1] job &\n");
+    idle(4);
+    CHECK(job_calls > calls);
+    CHECK_LACKS("step");                    // held
+    clear_out();
+    type("fg\r");
+    idle(3);
+    CHECK_HAS("fg\njob\nstep ");          // the held steps first
+    CHECK(shell_job_running(&sh));
+    clear_out();
+    idle(2);
+    CHECK_HAS("step ");                     // then live
+    type("\x03");
+    CHECK_EQ(job_cancels, 1);
+    CHECK_EQ(bg_used(&sh), 0);
+    clear_out();
+    type("raw\r");
+    type("\x1a");                           // the program's key
+    CHECK(shell_raw_mode(&sh));
+    CHECK(n_raw_keys >= 1 && raw_keys_got[n_raw_keys - 1] == 0x1a);
+    CHECK_EQ(bg_used(&sh), 0);
+    type("\x11");
+    idle(2);
+    clear_out();
+    type("fg\r");
+    CHECK_HAS("fg: no background job ('jobs')");
+    clear_out();
+    type("bg\r");
+    CHECK_HAS("bg: no stopped job ('jobs')");
+    shell_end(&sh);
+}
+
+// Ctrl-Z with a password half typed (typed ahead while the job runs): the stop wipes it, it never
+// runs as a command, and `fg` asks again from an empty line.
+TEST(ctrl_z_at_a_secret_question_wipes_what_was_typed) {
+    start(&io_plain);
+    job_steps = 40;
+    job_silent = 40;
+    type("asksecretjob\r");
+    type("hunt");                           // typed ahead: the start of the password
+    CHECK_EQ(sh.ahead_len, 4u);
+    clear_out();
+    type("er\x1a");
+    CHECK_HAS("[1] stopped: asksecretjob\n");
+    CHECK_EQ(sh.ahead_len, 0u);
+    for (size_t i = 0; i < sizeof(sh.ahead); i++)
+        CHECK(sh.ahead[i] == 0);
+    CHECK_EQ(sh.le.len, 0u);
+    CHECK(sh.answer == NULL);
+    int ran = n_executed;
+    idle(3);
+    CHECK_EQ(n_executed, ran);              // nothing typed ran as a command
+    CHECK_LACKS("hunt");
+    clear_out();
+    type("fg\r");
+    idle(2);
+    CHECK(sh.answer != NULL && sh.secret);
+    CHECK_EQ(sh.le.len, 0u);
+    type("\x03");                           // Ctrl-C: the job; then the question
+    idle(2);
+    type("\x03");
+    CHECK_HAS("answered <(cancelled)>");
+    CHECK_LACKS("hunt");
+    job_silent = 0;
+    shell_end(&sh);
+}
+
+// For Lua's prompt and chat (shell.h): a question or job is found in the foreground or in a
+// stopped background job, and dropping a stopped job's question ends a job left with nothing.
+TEST(questions_and_jobs_are_found_in_background_entries) {
+    start(&io_plain);
+    type("ask &\r");
+    idle(2);
+    CHECK(shell_question_pending(&sh, fake_answer));
+    CHECK(sh.answer == NULL);
+    shell_question_drop(&sh, fake_answer);
+    CHECK(!shell_question_pending(&sh, fake_answer));
+    idle(3);
+    CHECK_HAS("[1] failed: ask\n");
+    CHECK_EQ(bg_used(&sh), 0);
+    type("ask\r");                          // the foreground's
+    CHECK(shell_question_pending(&sh, fake_answer));
+    shell_question_drop(&sh, fake_answer);
+    CHECK(sh.answer == NULL);
+    job_steps = 30;
+    type("job &\r");
+    CHECK(shell_job_is(&sh, fake_job));
+    CHECK(!shell_job_is(&sh, fake_raw_step));
+    type("kill %1\r");
+    idle(3);
+    CHECK(!shell_job_is(&sh, fake_job));
+    shell_end(&sh);
+}
+
+// Ctrl-Z counts against the caps: with 3 background jobs the job runs on and Ctrl-Z says why.
+TEST(ctrl_z_at_the_cap_leaves_the_job_running) {
+    start(&io_plain);
+    for (int i = 0; i < 3; i++)
+        type("gen 100000 &\r");
+    job_steps = 30;
+    type("job\r");
+    clear_out();
+    int ran = n_executed;
+    type("abc\x1a" "def");                   // refused: neither side is kept, nor joined
+    CHECK_HAS("Ctrl-Z: this shell has 3 background jobs already");
+    CHECK(shell_job_running(&sh));
+    CHECK_EQ(sh.ahead_len, 0u);
+    type("\x03");
+    idle(2);
+    CHECK_EQ(n_executed, ran);
+    shell_end(&sh);
+}
+
+// The Reviewer's #724 probes, as tests.
+// A job that asked as it ended: `fg` closes its line (a `>` file, filters) before posing the
+// question, which then goes to the terminal, as everything after it does.
+TEST(fg_of_a_job_that_asked_as_it_ended_closes_its_line) {
+    start(&io_plain);
+    type("askend > /out.txt &\r");
+    idle(3);
+    clear_out();
+    type("fg\r");
+    idle(2);
+    CHECK_HAS("Fix? ");
+    CHECK(!tee_open_now);
+    CHECK(strstr(tee_card, "Fix?") == NULL);
+    type("no\r");
+    type("help\r");
+    CHECK_HAS("askend: no\n");
+    CHECK_HAS("<help>");
+    CHECK(strstr(tee_card, "help") == NULL);
+    clear_out();
+    type("askend | grep zzz &\r");
+    idle(3);
+    type("fg\r");
+    idle(2);
+    CHECK_HAS("Fix? ");
+    type("\x03");
+    CHECK_HAS("askend: (cancelled)");
+    CHECK(!piped_now());
+    shell_end(&sh);
+}
+
+// The big-job slot follows its job through Ctrl-Z, bg, fg and kill: always freed at the end.
+TEST(the_big_job_slot_follows_its_job_through_stop_and_resume) {
+    start(&io_plain);
+    type("bigj 5\r");
+    type("\x1a");                           // stopped: the slot is the entry's job's
+    CHECK(bigjob_running() != NULL);
+    type("bg\r");
+    idle(8);
+    CHECK(bigjob_running() == NULL);
+    type("bigj 5 &\r");
+    type("fg\r");
+    idle(8);
+    CHECK(bigjob_running() == NULL);
+    type("bigj 50\r");
+    type("\x1a");
+    type("kill %1\r");
+    idle(4);
+    CHECK(bigjob_running() == NULL);
+    clear_out();
+    type("bigj 3\r");                       // free again for anyone
+    idle(4);
+    CHECK_LACKS("busy");
+    shell_end(&sh);
+}
+
+// `cmd | more` stopped before its first output: `bg` would start the pager behind; refused.
+TEST(bg_refuses_a_line_ending_in_more) {
+    start(&io_plain);
+    job_steps = 40;
+    job_silent = 40;
+    type("job | more\r");
+    type("\x1a");
+    CHECK_HAS("[1] stopped: job | more");
+    clear_out();
+    type("bg\r");
+    CHECK_HAS("bg: [1] ends in | more: 'fg %1'");
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_STOPPED);
+    type("kill %1\r");
+    idle(3);
+    CHECK_EQ(bg_used(&sh), 0);
+    job_silent = 0;
+    shell_end(&sh);
+}
+
+// Ctrl-C while `fg` shows what a job held: the job is cancelled too (it was being brought to the
+// foreground); its end is shown as its notice.
+TEST(ctrl_c_during_fg_replay_cancels_the_job) {
+    start(&io_plain);
+    gen_cancels = 0;
+    type("gen 100000 &\r");
+    idle(12);                                   // 4 KB held, paused
+    type("fg\r");
+    type("\x03");
+    idle(10);
+    CHECK_EQ(gen_cancels, 1);
+    CHECK_HAS("[1] failed: gen 100000\n");
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+// Ctrl-Z on a job with a question: stopped as asking, so `bg` refuses it up front.
+TEST(ctrl_z_with_a_question_marks_it_asking) {
+    start(&io_plain);
+    job_steps = 40;
+    type("askjob\r");
+    type("\x1a");
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_STOPPED);
+    clear_out();
+    type("bg\r");
+    CHECK_HAS("bg: [1] asks a question: 'fg %1' answers it");
+    type("kill %1\r");
+    idle(3);
+    shell_end(&sh);
+}
+
+// Foreground-only commands: chat (its room), the job commands: refused with &, never stopped.
+TEST(foreground_only_commands_refuse_and_and_ctrl_z) {
+    start(&io_plain);
+    type("chat &\r");
+    CHECK_HAS("&: chat runs only in the foreground");
+    type("fg &\r");
+    CHECK_HAS("&: fg runs only in the foreground");
+    type("jobs &\r");
+    CHECK_HAS("&: jobs runs only in the foreground");
+    CHECK_EQ(bg_used(&sh), 0);
+    job_steps = 40;
+    type("chat\r");
+    clear_out();
+    type("\x1a");
+    CHECK_HAS("^Z: chat can't be stopped");
+    CHECK(shell_job_running(&sh));
+    CHECK_EQ(bg_used(&sh), 0);
+    type("\x03");
+    shell_end(&sh);
+}
+
+// A job whose last step asks (and returns false) isn't stepped again: it stops with only its
+// question left; `kill` cancels the question, whose callback frees the state (ASan watches).
 TEST(a_question_asked_on_the_way_out_ends_cleanly) {
     start(&io_plain);
     type("askend &\r");
     idle(4);
     CHECK_EQ(askend_steps, 1);
-    CHECK_HAS("[1] failed: askend (asks a question)\naskend: (cancelled)\n");
+    CHECK_HAS("[1] stopped: askend (asks a question; 'fg %1')\n");
+    CHECK(sh.bg[0].ctx.job == NULL);
+    clear_out();
+    type("kill %1\r");
+    idle(4);
+    CHECK_EQ(askend_steps, 1);
+    CHECK_HAS("[1] killed: askend\naskend: (cancelled)\n");
     CHECK_EQ(bg_used(&sh), 0);
     shell_end(&sh);
 }
@@ -5523,7 +5887,19 @@ TEST_MAIN(
     RUN(a_background_job_is_held_until_its_notice);
     RUN(only_a_last_unquoted_word_and_sends_to_the_background);
     RUN(full_screen_programs_are_refused_with_and);
-    RUN(a_background_question_or_screen_ends_the_job);
+    RUN(a_background_question_stops_and_fg_poses_it);
+    RUN(a_background_full_screen_program_stops_until_fg);
+    RUN(killing_a_stopped_job_cancels_its_question);
+    RUN(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it);
+    RUN(ctrl_z_at_the_cap_leaves_the_job_running);
+    RUN(fg_of_a_job_that_asked_as_it_ended_closes_its_line);
+    RUN(the_big_job_slot_follows_its_job_through_stop_and_resume);
+    RUN(bg_refuses_a_line_ending_in_more);
+    RUN(ctrl_c_during_fg_replay_cancels_the_job);
+    RUN(ctrl_z_with_a_question_marks_it_asking);
+    RUN(foreground_only_commands_refuse_and_and_ctrl_z);
+    RUN(questions_and_jobs_are_found_in_background_entries);
+    RUN(ctrl_z_at_a_secret_question_wipes_what_was_typed);
     RUN(the_caps_count_running_and_unshown_jobs);
     RUN(a_full_ring_pauses_its_job_until_shown);
     RUN(a_job_that_ignores_the_room_is_not_paused);

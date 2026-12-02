@@ -113,6 +113,8 @@ typedef struct {
     uint8_t buf[BUF];
     uint8_t zbuf[BUF];
     files_hold_t hold;              // the files hold (files.h), given back at the end
+    const void *big;                // its bigjob owner, from its start (shell_job_owner() then:
+                                    // Ctrl-Z, `bg` and `fg` move it between shell and entry)
 } tarc_t;
 
 static const uint8_t zero_block[TAR_BLOCK];
@@ -432,7 +434,8 @@ static bool job_end(shell_t *sh, tarc_t *j) {
         f_close(&j->in);
     if (j->gz)
         gzw_end(&j->gzw);
-    bigjob_end(shell_job_owner(sh));
+    bigjob_end(j->big);             // the owner from its start, not now's
+    (void)sh;
     files_release(j->hold);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
@@ -691,6 +694,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         shell_job_failed(sh);
         return;
     }
+    j->big = shell_job_owner(sh);
     FRESULT fr = FR_OK;
     if (to_out && !(j->q = heap_alloc(HEAP_FILES, QUEUE)))
         fr = FR_NOT_ENOUGH_CORE;

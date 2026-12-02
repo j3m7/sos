@@ -20,7 +20,7 @@ session (kept in RAM only, never answers such as passwords; Down past the newest
 you were typing). Ctrl-C discards the line, cancels a question (setup, wifi set, ...) or stops a
 running job (ls, cat, cp, a Lua script). Ctrl-D on an empty line logs out. Commands typed while a
 job runs are kept and run after it. A line ending in '&' runs in the background instead, its output
-held until it ends ('jobs', 'kill').
+held until it ends ('jobs', 'kill'); Ctrl-Z stops a running job ('bg', 'fg').
 
 Editing the line (as in bash), on the console and over SSH with a terminal:
 
@@ -123,6 +123,8 @@ pasted are left out.
 | `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
 | `<command line> &`<br>`jobs`<br>`jobs -o %<n>` | any | commands running in the background, and their held output ([page](../man/jobs.txt)) |
 | `kill %<n>` | any | stop a background job ([page](../man/kill.txt)) |
+| `fg`<br>`fg %<n>` | any | bring a background or stopped job to the foreground ([page](../man/fg.txt)) |
+| `bg`<br>`bg %<n>` | any | let a stopped job run on in the background ([page](../man/bg.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(console only to change)* | any (marked forms: console only) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
 | `pin` *(console only)*<br>`pin <n>` *(console only)*<br>`pin <n> in [up \| down \| none]` *(console only)*<br>`pin <n> out 0 \| 1` *(console only)*<br>`pin <n> toggle` *(console only)*<br>`pin <n> watch` *(console only)* | console only | read and set the board's GPIO pins ([page](../man/pin.txt)) |
