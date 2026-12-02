@@ -271,7 +271,7 @@ pass 2/8
 ...
 lost: clusters 81920-81935 (512 KB)
 pass 8/8
-fragments: 12 files in more than one piece, the most 5 pieces: /review/big.tar; 40 files not marked contiguous
+fragments: 12 files in more than one piece; 40 files not marked contiguous; the most pieces, 5: /review/big.tar
 2 problems; 512 KB lost, 0 cross-linked
 ```
 

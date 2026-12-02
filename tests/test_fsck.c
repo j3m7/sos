@@ -648,7 +648,7 @@ TEST(fragments_counted) {
     CHECK_EQ(big.res.fragmented, 2);
     CHECK_EQ(big.res.max_fragments, 4);
     CHECK_STR(big.frag_line,
-              "fragments: 2 files in more than one piece, the most 4 pieces: /var/log/messages");
+              "fragments: 2 files in more than one piece; the most pieces, 4: /var/log/messages");
     disk_free(v.d);
 }
 
@@ -1366,6 +1366,34 @@ static const char *x_run(const char *what, uint32_t first, uint32_t n, uint32_t 
     return fmt("%s: clusters %u-%u (%s)", what, first, first + n - 1, size);
 }
 
+// A path of about 240 characters comes whole at the end of the fragments line (#694).
+TEST(fragments_line_keeps_a_long_path) {
+    vol_t v = make_volume(1u << 20, FM_FAT32, 1, 4096);
+    char p[300] = "";
+    for (int i = 0; i < 3; i++) {
+        size_t len = strlen(p);
+        snprintf(p + len, sizeof(p) - len, "/%c", 'a' + i);
+        len = strlen(p);
+        memset(p + len, 'a' + i, 50);
+        p[len + 50] = '\0';
+        mkdir_ok(p);
+    }
+    size_t len = strlen(p);
+    snprintf(p + len, sizeof(p) - len, "/%s.bin",
+             "a file whose name is long enough to make a path of about 240 characters");
+    CHECK(strlen(p) >= 230 && strlen(p) < 256);
+    append_file(p, 5000);
+    append_file("/between", 5000);
+    append_file(p, 5000);                       // its second piece after /between's
+    unmount();
+    EXPECT(v.d, "no problems", NULL);
+    const char *line = big.frag_line;
+    CHECK(strlen(line) > 256);                  // past what shell_printf takes
+    CHECK(strlen(line) >= strlen(p) && !strcmp(line + strlen(line) - strlen(p), p));
+    CHECK_EQ(big.res.max_fragments, 2);
+    disk_free(v.d);
+}
+
 TEST(exfat_clean) {
     disk_t *d = disk_copy(xbase.d);
     EXPECT(d, "no problems", NULL);
@@ -1379,8 +1407,8 @@ TEST(exfat_clean) {
     CHECK_EQ(big.res.fragmented, 1);               // dir/frag.bin, appended to after other.bin
     CHECK_EQ(big.res.max_fragments, 2);
     CHECK_EQ(big.res.fat_chained, 1);              // the only file FatFs reads through the FAT
-    CHECK_STR(big.frag_line, "fragments: 1 file in more than one piece, the most 2 pieces: "
-              "/dir/frag.bin; 1 file not marked contiguous");
+    CHECK_STR(big.frag_line, "fragments: 1 file in more than one piece; 1 file not marked "
+              "contiguous; the most pieces, 2: /dir/frag.bin");
     disk_free(d);
 }
 
@@ -1835,6 +1863,7 @@ TEST_MAIN(
     unmount();
     RUN(clean_mbr);
     RUN(fragments_counted);
+    RUN(fragments_line_keeps_a_long_path);
     RUN(clean_no_partition_table);
     RUN(clean_two_fats);
     RUN(clean_one_sector_clusters);

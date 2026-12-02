@@ -181,8 +181,9 @@ const fsck_result_t *fsck_result(const fsck_t *f);
 const char *fsck_most_fragmented(const fsck_t *f);
 
 // Once FSCK_DONE: the fragmentation line `sd check` prints (#694), without a newline:
-// "fragments: none" or "fragments: N files in more than one piece, the most K pieces: <path>",
-// and on exFAT "; M files not marked contiguous" (FatFs reads their FAT).
+// "fragments: none" or "fragments: N files in more than one piece", on exFAT then "; M files
+// not marked contiguous" (FatFs reads their FAT), then "; the most pieces, K: <path>". The path
+// comes last and whole: `n` of FSCK_LINE_MAX + 64 holds any.
 void fsck_fragments_line(const fsck_t *f, char *out, size_t n);
 
 // FatFs's up-case mapping (ff_wtoupper()) for U+0000-U+017F (ASCII, Latin-1, Latin

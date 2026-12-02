@@ -2442,16 +2442,26 @@ const char *fsck_most_fragmented(const fsck_t *f) {
 
 void fsck_fragments_line(const fsck_t *f, char *out, size_t n) {
     const fsck_result_t *r = &f->res;
-    int len;
+    size_t len = 0;
+    // The path last, so a long one is never what gets cut.
+#define ADD(...) do {                                                                       \
+        int k_ = snprintf(out + len, n - len, __VA_ARGS__);                                 \
+        if (k_ > 0)                                                                         \
+            len = len + (size_t)k_ < n ? len + (size_t)k_ : n - 1;                          \
+    } while (0)
+    if (!n)
+        return;
     if (!r->fragmented)
-        len = snprintf(out, n, "fragments: none");
+        ADD("fragments: none");
     else
-        len = snprintf(out, n, "fragments: %lu file%s in more than one piece, the most %lu "
-                       "pieces: %s", (unsigned long)r->fragmented, r->fragmented == 1 ? "" : "s",
-                       (unsigned long)r->max_fragments, f->frag_path);
-    if (r->kind == FSCK_KIND_EXFAT && len >= 0 && (size_t)len < n)
-        snprintf(out + len, n - (size_t)len, "; %lu file%s not marked contiguous",
-                 (unsigned long)r->fat_chained, r->fat_chained == 1 ? "" : "s");
+        ADD("fragments: %lu file%s in more than one piece", (unsigned long)r->fragmented,
+            r->fragmented == 1 ? "" : "s");
+    if (r->kind == FSCK_KIND_EXFAT)
+        ADD("; %lu file%s not marked contiguous", (unsigned long)r->fat_chained,
+            r->fat_chained == 1 ? "" : "s");
+    if (r->fragmented)
+        ADD("; the most pieces, %lu: %s", (unsigned long)r->max_fragments, f->frag_path);
+#undef ADD
 }
 
 const fsck_result_t *fsck_result(const fsck_t *f) {
