@@ -417,6 +417,10 @@ void shell_raw_key(shell_t *sh, int key);
 // The terminal's width in columns as the line editor uses it (80 when not known, or with no
 // terminal): for text that must lay out by rows (chat messages, #538).
 unsigned shell_width(shell_t *sh);
+// Is someone at a terminal: the console, or an SSH session with a pty? False for `ssh -T` and
+// while the shell is detached (its io says -1). For output drawn in place (shell/progline.h) or
+// said only to a person watching; it says nothing about pipes (shell_output_piped()).
+bool shell_has_terminal(shell_t *sh);
 int shell_write_space(shell_t *sh);
 
 // For commands outside shell.c that change the configuration: true on an admin channel (the

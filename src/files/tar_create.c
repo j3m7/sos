@@ -24,6 +24,9 @@
 // existing one only with -f. Ctrl-C, a write error or a full card deletes the .part; so does an
 // archive with nothing in it.
 //
+// Progress (#679): as tar.c's: the summary's size (file data read), time and rate, a progress
+// line on a terminal without v, and one log line at the end, also when stopped.
+//
 // Dates: FAT dates on the card are UTC (the SD library's get_fattime() runs localtime_r() with
 // no zone set, and SOS keeps zones display-only), so a file's date goes into its header as it is.
 //
@@ -43,6 +46,7 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/log.h"
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/gzw.h"
@@ -50,6 +54,7 @@
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
 #include "files/tar_write.h"
+#include "shell/progline.h"
 #include "time/timeconv.h"
 
 #define PATH_LEN    256             // FatFs long names are up to 255 characters
@@ -97,8 +102,11 @@ typedef struct {
     uint64_t size, left;            // in_open: the header's size, and how much is still to write
     uint64_t written;               // archive bytes made (before gzip)
     uint64_t out_bytes;             // bytes written to the .part
+    uint64_t read;                  // file data read (#679: the summary's size and rate)
+    uint64_t start_us;              // when the job started
     uint64_t synced_at;
     unsigned files, dirs, skipped;
+    progline_t prog;                // on a terminal, without v (#679)
     level_t level[LEVELS];
     gzw_t gzw;
     char line[LINE_MAX];
@@ -123,6 +131,7 @@ static void say(shell_t *sh, tarc_t *j, const char *name, const char *why) {
                      why ? why : "");
     if (w > 0)
         len += (size_t)w < sizeof(j->line) - len ? (size_t)w : sizeof(j->line) - len - 1;
+    progline_clear(&j->prog, sh);
     if (why || j->to_out)                   // a message, or -v's names when the output is the
         shell_ewrite(sh, j->line, len);     // archive (as GNU tar): never into the stream
     else
@@ -305,6 +314,8 @@ static bool copy_data(shell_t *sh, tarc_t *j) {
     if (j->shrank) {
         memset(j->buf, 0, n);
         br = (UINT)n;
+    } else {
+        j->read += br;
     }
     j->left -= br;
     return emit(j, j->buf, br, false);
@@ -316,6 +327,7 @@ static bool start_path(shell_t *sh, tarc_t *j) {
     bool stripped = false;
     const char *why = tar_name_clean(arg, j->rel, TAR_NAME_MAX - 1, &stripped);
     if (stripped && !j->said_strip) {
+        progline_clear(&j->prog, sh);
         shell_eprintf(sh, "tar: removing leading / from names\n");
         j->said_strip = true;
     }
@@ -427,9 +439,34 @@ static bool job_end(shell_t *sh, tarc_t *j) {
     return false;
 }
 
+// The counts so far, the size read, the time and the rate (#679); and one log line. `made`: the
+// archive's size once it is complete, else 0.
+static void summary(shell_t *sh, tarc_t *j, uint64_t made, const char *why) {
+    progline_clear(&j->prog, sh);
+    uint64_t us = time_us_64() - j->start_us;
+    char size[PROGLINE_FMT], took[PROGLINE_FMT];
+    progline_size(size, j->read);
+    progline_time(took, us);
+    unsigned per_s = us ? (unsigned)((uint64_t)j->files * 1000000 / us) : 0;
+    const char *arc = j->to_out ? "-" : j->arg;
+    if (made)
+        shell_eprintf(sh, "%s: %u files, %u directories, %u skipped: %s read in %s (%u KB/s, "
+                      "%u files/s), %llu bytes made\n", arc, j->files, j->dirs, j->skipped, size,
+                      took, progline_rate_kbs(j->read, us), per_s, (unsigned long long)made);
+    else
+        shell_eprintf(sh, "%s: %u files, %u directories, %u skipped: %s read in %s (%u KB/s, "
+                      "%u files/s)\n", arc, j->files, j->dirs, j->skipped, size, took,
+                      progline_rate_kbs(j->read, us), per_s);
+    // The counts first: LOG_LINE_MAX cuts the paths, which come last, not them.
+    log_msg(SOS_LOG_USER | SOS_LOG_INFO, "tar: %u files, %u directories, %u skipped, %s in %s%s%s: "
+            "%s from %s", j->files, j->dirs, j->skipped, size, took, why ? ", stopped: " : "",
+            why ? why : "", j->to_out ? "an archive to the output" : j->arc, j->target);
+}
+
 // Stopped (`why`): the .part deleted (to the output: the archive left incomplete), what was done
 // said.
 static bool stopped(shell_t *sh, tarc_t *j, const char *why) {
+    summary(sh, j, 0, why);
     if (j->to_out) {
         shell_eprintf(sh, "stopped: %s; the archive is incomplete\n", why);
     } else {
@@ -466,13 +503,13 @@ static bool finish(shell_t *sh, tarc_t *j) {
     if (j->to_out) {
         if (j->q_len)
             return true;                    // create_step() sends it, then comes back here
-        shell_eprintf(sh, "%s: %u files, %u directories, %llu bytes (%u skipped)\n", "-",
-                      j->files, j->dirs, (unsigned long long)j->out_bytes, j->skipped);
+        summary(sh, j, j->out_bytes, NULL);
         return job_end(sh, j);
     }
     FRESULT fr = f_close(&j->out);
     if (fr != FR_OK) {
         f_unlink(j->part);
+        summary(sh, j, 0, files_error((int)fr));
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, files_error((int)fr));
         shell_job_failed(sh);
         return job_end(sh, j);
@@ -482,12 +519,12 @@ static bool finish(shell_t *sh, tarc_t *j) {
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
             f_unlink(j->part);
+        summary(sh, j, 0, why);
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, why);
         shell_job_failed(sh);
         return job_end(sh, j);
     }
-    shell_eprintf(sh, "%s: %u files, %u directories, %llu bytes (%u skipped)\n", j->arg, j->files,
-                  j->dirs, (unsigned long long)j->out_bytes, j->skipped);
+    summary(sh, j, j->out_bytes, NULL);
     return job_end(sh, j);
 }
 
@@ -520,6 +557,22 @@ static bool advance(shell_t *sh, tarc_t *j) {
     return ok || stopped(sh, j, j->stop);
 }
 
+// The progress line (#679): "1200 files, 98.0 MB, 118 KB/s: <directory>", the directory of the
+// entry being read. No percentage: the walk doesn't know the total.
+static void draw(shell_t *sh, tarc_t *j) {
+    if (!progline_due(&j->prog, sh))
+        return;
+    char head[80], size[PROGLINE_FMT];
+    char *slash = strrchr(j->rel, '/');
+    snprintf(head, sizeof(head), "%u files, %s, %u KB/s%s", j->files, progline_size(size, j->read),
+             progline_rate_kbs(j->read, time_us_64() - j->start_us), slash ? ": " : "");
+    if (slash)
+        *slash = '\0';                      // put back below: j->rel is the entry's name
+    progline_draw(&j->prog, sh, head, slash ? j->rel : NULL);
+    if (slash)
+        *slash = '/';
+}
+
 static bool create_step(shell_t *sh, void *arg, bool cancel) {
     tarc_t *j = arg;
     if (cancel)
@@ -535,6 +588,7 @@ static bool create_step(shell_t *sh, void *arg, bool cancel) {
         if (!advance(sh, j))
             return false;
     } while (time_us_64() - t0 < STEP_US);
+    draw(sh, j);
     return true;
 }
 
@@ -664,7 +718,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     strcpy(j->arc, arc);
     strcpy(j->part, part);
     strcpy(j->target, target);
-    j->synced_at = time_us_64();
+    j->synced_at = j->start_us = time_us_64();
     j->hold = files_hold();
+    progline_start(&j->prog, sh, !verbose);
     shell_run_job(sh, create_step, j);
 }
