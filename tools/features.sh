@@ -32,6 +32,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
+root=$PWD                       # the checkout's top, whatever the caller's directory was
 
 # name : CMake flags (features left unset follow their defaults: off when a need is off;
 # "--preset <name>" in place of the debug preset)
@@ -137,9 +138,9 @@ fi
 # A CMakePresets.json preset's SOS_FEATURE_* and PICO_BOARD cache values as -D flags, its
 # inherited presets' first (#662). Fails if there's no such preset.
 preset_features() {
-    python3 - "$1" <<'PY'
+    python3 - "$1" "$root/CMakePresets.json" <<'PY'
 import json, sys
-presets = {p["name"]: p for p in json.load(open("CMakePresets.json"))["configurePresets"]}
+presets = {p["name"]: p for p in json.load(open(sys.argv[2]))["configurePresets"]}
 def values(name, seen=()):
     if name not in presets or name in seen:
         sys.exit(1)
