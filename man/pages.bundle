@@ -121,7 +121,7 @@ DESCRIPTION
     Joins the chat room: shows the last few lines and who is there, then each
     line typed at the 'chat> ' prompt goes to everyone else in the room, as
 
-        [14:03 UTC] alice@laptop/2: hi
+        [14:03 CET] alice@laptop/2: hi
 
     Lines typed in the room are sent as they are: unlike a command line
     (QUOTING in 'man intro'), quotes, '|' and '>' in them are plain text.
@@ -1311,12 +1311,13 @@ SYNOPSIS
 DESCRIPTION
     Lists the directory (the working directory without a path): each entry
     with its size and date. A job: it does a little work per pass of the main
-    loop, so the console, SSH and the watchdog keep going, and Ctrl-C stops it.
-    Files are dated with the system clock (UTC). A file that is still being
-    written ('tee', '>', 'cp', an SFTP upload) and hasn't been synced yet
-    shows size 0, with 'being written' in place of the date (on an exFAT card)
-    or the time it was opened (FAT32 stores that at once); after a sync, the
-    size and date as of that sync.
+    loop, so the console, SSH and the watchdog keep going, and Ctrl-C stops
+    it. The card keeps dates in UTC; they are shown in the board's time zone
+    with its name ('14:03 CET'; 'UTC' with no zone set, see 'time zone'). A
+    file that is still being written ('tee', '>', 'cp', an SFTP upload) and
+    hasn't been synced yet shows size 0, with 'being written' in place of the
+    date (on an exFAT card) or the time it was opened (FAT32 stores that at
+    once); after a sync, the size and date as of that sync.
 
     Cards over 2 GB with exFAT or FAT32 work; the card is mounted when first
     used. Paths are relative to the shell's working directory unless they
@@ -1508,7 +1509,9 @@ DESCRIPTION
 
     'mail list <name> [<folder>]' shows the mail on the card, newest first,
     numbered 1, 2, ...: N for new (unread when last synced), F flagged, A
-    answered, the date in the board's time zone, the sender and the subject.
+    answered, the date in the board's time zone with its name ('Nov 30 11:01
+    CET'), the sender and the subject. Mail sent has a Date: in that zone too,
+    with its offset ('+0100'): the same instant, as mail programs write it.
     It reads only the card, so it works offline. Encoded words in names
     and subjects (=?UTF-8?...?=) are decoded. 'mail read <name> <n>
     [<folder>]' shows message n of that list in the pager: its Date, From,
@@ -2620,7 +2623,8 @@ DESCRIPTION
 
     'tar tf' prints a line per entry: its type (- file, d directory, l
     symlink, h hard link, c b p devices and FIFOs, ? other), size, date
-    (UTC, as 'ls' shows dates) and name, and a link's target. An entry
+    (in the board's time zone, named, as 'ls' shows dates) and name, and a
+    link's target. An entry
     that 'tar xf' would skip has the reason after it in brackets. It goes
     through pipes: 'tar tf pkg.tgz | grep README', 'tar tf x.tar | more'.
 
@@ -2867,14 +2871,14 @@ SYNOPSIS
     time zone install --from <file>     (console only)
 
 DESCRIPTION
-    All times are UTC: the clock, the RTC, file times, logs. A time zone only
-    adds a line of local time to 'time' (see TIME ZONES). The RTC (a PCF8523
-    on the Adalogger, with its coin cell) is the source of truth: at boot the
-    clock is set from it. Network time comes from NTS (Network Time Security,
-    authenticated NTP): a TLS key exchange with the NTS server on port 4460,
-    then NTP queries that only accept replies that check out under the
-    server's key. There is no fallback to plain NTP: without NTS and without
-    an RTC time, the clock stays unset.
+    Everything kept is UTC: the clock, the RTC, file times, logs. With a time
+    zone set, times shown are local and name it (see TIME ZONES). The RTC (a
+    PCF8523 on the Adalogger, with its coin cell) is the source of truth: at
+    boot the clock is set from it. Network time comes from NTS (Network Time
+    Security, authenticated NTP): a TLS key exchange with the NTS server on
+    port 4460, then NTP queries that only accept replies that check out under
+    the server's key. There is no fallback to plain NTP: without NTS and
+    without an RTC time, the clock stays unset.
 
     'time' shows the date and time and where it came from (RTC, NTS, SNTP or
     the console) and whether it is verified, the RTC's reading,
@@ -2955,7 +2959,7 @@ DESCRIPTION
     doesn't have it.
 
 TIME ZONES
-    'time zone <name>' sets the zone 'time' shows local time in, by its IANA
+    'time zone <name>' sets the zone times are shown in, by its IANA
     name (Europe/Madrid, America/New_York; case doesn't matter, and a space
     may stand for '_'). The name is looked up in /sys/tz/zones.bundle on
     the card, and the name and the zone's rule (a POSIX TZ string such as
@@ -2993,8 +2997,14 @@ TIME ZONES
 
         time zone install --from /var/inbox/zones.bundle
 
-    Only what is shown changes. Log files, file times (ls, SFTP), chat and
-    wall stamps and log rotation stay UTC and say so.
+    Only what is shown changes, and each time shown names its zone: chat and
+    wall stamps, ls, tar tf, mail list, certificate dates, 'sd test' and
+    'uptime history' are local ('14:03 CET'), and mail sent has a Date: with
+    the zone's offset. Stored times stay UTC: the clock, the RTC, file times
+    on the card and over SFTP, log files and messages. 'time' keeps its UTC
+    line, 'rtc' shows what the chip holds (UTC), and log rotation takes and
+    shows a UTC time ('log rotate at 00:00' is midnight UTC), so it doesn't
+    move with daylight saving time.
 
 SEE ALSO
     nts, tls, config
@@ -3186,14 +3196,15 @@ SYNOPSIS
 DESCRIPTION
     Shows the message in every other shell at once, as
 
-        [wall 14:02 UTC alice@laptop/2] message
+        [wall 14:02 CET alice@laptop/2] message
 
     and says how many shells it was sent to. The sender is named with its slot
     ('who' lists them), so two names that look alike are told apart. A long
     message is broken into the reader's rows, each row after the first indented
     by two spaces. A shell sends at most 10 messages (wall and chat lines
-    together) a second; more are refused with a message. Times are UTC and say
-    so, or time since boot ('+1h02m') until the clock is set. A message arrives
+    together) a second; more are refused with a message. Times are in the
+    board's time zone and name it ('time zone'; UTC with none set), or time
+    since boot ('+1h02m') until the clock is set. A message arrives
     between the reader's keystrokes: their line is cleared, the message
     printed, and the prompt and their typing redrawn; during a running command
     it appears on its own line. A full-screen program (edit, more, man) holds

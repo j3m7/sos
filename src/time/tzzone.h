@@ -3,9 +3,9 @@
 //
 // The time zone shown on screen (#240): `time zone` and its subcommands, and the `local:` line
 // of `time`. The board keeps UTC everywhere (the RTC, file times, logs); the zone only changes
-// what `time` shows. Its name and POSIX rule are saved in the configuration (tz_name, tz_rule),
-// taken from the bundle on the card, /tz/zones.bundle (time/tzbundle.h), so a board shows local
-// time with the card out too.
+// what is shown (time/tzshow.h). Its name and POSIX rule are saved in the configuration
+// (tz_name, tz_rule), taken from the bundle on the card, /tz/zones.bundle (time/tzbundle.h),
+// so a board shows local time with the card out too.
 //
 //   time zone                    the zone, its rule, and whether the card's bundle has another
 //   time zone <name>             look the name up on the card and save it (console only)

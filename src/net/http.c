@@ -14,7 +14,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "shell/termtext.h"
-#include "time/timeconv.h"
+#include "time/tzshow.h"
 
 #define RX_SIZE 1024            // decrypted bytes waiting for the parser
 
@@ -460,10 +460,10 @@ static bool http_job_end(shell_t *sh, http_job_t *j) {
                      ts ? (unsigned)(ts->handshake_us / 1000) : 0,
                      ts ? (unsigned)((ts->heap_peak + 1023) / 1024) : 0);
         if (ts && ts->cert_known) {
-            char until[24] = "?";
+            char until[TZSHOW_LEN] = "?";
             if (ts->cert_not_after)
-                timeconv_format(ts->cert_not_after, until, sizeof(until));
-            shell_eprintf(sh, "--- certificate: %s, from %s, valid until %s UTC\n",
+                tzshow(ts->cert_not_after, TZSHOW_DATE_TIME, until, sizeof(until));
+            shell_eprintf(sh, "--- certificate: %s, from %s, valid until %s\n",
                          ts->cert_subject, ts->cert_issuer, until);
         }
     }

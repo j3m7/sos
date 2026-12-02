@@ -7,14 +7,15 @@ SYNOPSIS
 DESCRIPTION
     Shows the message in every other shell at once, as
 
-        [wall 14:02 UTC alice@laptop/2] message
+        [wall 14:02 CET alice@laptop/2] message
 
     and says how many shells it was sent to. The sender is named with its slot
     ('who' lists them), so two names that look alike are told apart. A long
     message is broken into the reader's rows, each row after the first indented
     by two spaces. A shell sends at most 10 messages (wall and chat lines
-    together) a second; more are refused with a message. Times are UTC and say
-    so, or time since boot ('+1h02m') until the clock is set. A message arrives
+    together) a second; more are refused with a message. Times are in the
+    board's time zone and name it ('time zone'; UTC with none set), or time
+    since boot ('+1h02m') until the clock is set. A message arrives
     between the reader's keystrokes: their line is cleared, the message
     printed, and the prompt and their typing redrawn; during a running command
     it appears on its own line. A full-screen program (edit, more, man) holds
