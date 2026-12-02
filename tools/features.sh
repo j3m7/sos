@@ -25,7 +25,7 @@
 # SOS_FEATURES_KEEP=1 keeps them all.
 #
 # Each configure starts from the debug preset, or the one a combination names with --preset
-# (release, minsize: the optimised builds, whose warnings and -DNDEBUG differ), and clears the cached SOS_FEATURE_* choices, so a
+# (release, minsize and the *-release ones: the optimised builds, whose warnings and -DNDEBUG differ), and clears the cached SOS_FEATURE_* choices, so a
 # combination gets what its flags and the defaults say, not what an earlier run left. Extra
 # CMake arguments for every build (dependency paths without a local.cmake, say) come from
 # $SOS_CMAKE_ARGS. Exits 1 if any combination fails or warns.
@@ -60,6 +60,12 @@ combos=(
     "minimal-test:-DSOS_FEATURE_NET=OFF -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_FSCK=OFF -DSOS_FEATURE_ARCHIVE=OFF -DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
     "minsize:--preset minsize"
+    # The other release images as release.yml builds them (tools/release/build.sh: Release, with
+    # the features their CMakePresets.json preset sets, spelt out: the -U above drops a preset's
+    # own), so a warning only -O3 shows fails the PR that causes it, not the release (#662).
+    "offline-release:--preset release -DSOS_FEATURE_NET=OFF -DSOS_FEATURE_TLS=OFF -DSOS_FEATURE_HTTP=OFF -DSOS_FEATURE_NTS=OFF -DSOS_FEATURE_SSH=OFF"
+    "pico2-release:--preset release -DPICO_BOARD=pico2 -DSOS_FEATURE_NET=OFF -DSOS_FEATURE_TLS=OFF -DSOS_FEATURE_HTTP=OFF -DSOS_FEATURE_NTS=OFF -DSOS_FEATURE_SSH=OFF"
+    "headless-release:--preset release -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_EDITOR=OFF -DSOS_FEATURE_MAN=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_ARCHIVE=OFF"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 
