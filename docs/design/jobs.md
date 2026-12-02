@@ -1,18 +1,17 @@
 # Jobs in the shell: design note (#652)
 
-Status (2026-12-01): reviewed (the Reviewer's six additions are folded in: §3.1 question state and
-the `SHELL_SCREEN` flag, §3.2 one background step per shell per pass, §3.3 the hide/show-input
-change, §3.5 what stays the terminal's, §3.6 heap tag and bigjob, §4.2 settled from the code);
-nothing built. The user's intent: `tail -f` and `watch`
-on the board, and proper job management (`&`, `jobs`, `fg`, `bg`, Ctrl-Z, `kill`) for the long
-commands. The user decided §8 on 2026-12-01: background output is **held** until `fg` or the
-done notice (decision 1, against the recommendation: §3.3 is written for that); caps 4/6 with
-one background step per shell per pass; Ctrl-Z never stops a full-screen program; `dmesg -w`;
-file forms for all four filters; phase 0 first.
-
-**Implementation on hold (the user, 2026-12-01):** the design is final, but no phase starts and
-no phase issue is opened until the user has run through the board's current functionality
-(docs/feature-review.md) and says so.
+Status (2026-12-02): **building.** The user lifted the hold on 2026-12-02; the phases are
+issues #715 (phase 0), #716 (phase 1) and #717 (phase 2). Reviewed on 2026-12-01 (the Reviewer's
+six additions are folded in: §3.1 question state and the `SHELL_SCREEN` flag, §3.2 one background
+step per shell per pass, §3.3 the hide/show-input change, §3.5 what stays the terminal's, §3.6 heap
+tag and bigjob, §4.2 settled from the code). The user's intent: `tail -f` and `watch` on the
+board, and proper job management (`&`, `jobs`, `fg`, `bg`, Ctrl-Z, `kill`) for the long commands.
+The user decided §8 on 2026-12-01: background output is **held** until `fg` or the done notice
+(decision 1, against the recommendation: §3.3 is written for that); caps 4/6 with one background
+step per shell per pass; Ctrl-Z never stops a full-screen program; `dmesg -w`; file forms for all
+four filters; phase 0 first. After the memory costing (#652, 2026-12-02) the user added two more
+(§8, 7 and 8): stopped jobs and finished jobs with output not yet shown count toward the caps,
+and held output has a board-wide limit of 16 KB, at which jobs pause and nothing is dropped.
 
 ## 1. The problem
 
@@ -81,10 +80,19 @@ typedef struct {
 } shell_job_t;
 ```
 
-`shell_t` keeps `jobs[SHELL_JOBS_MAX]` and `cur`, the job being stepped now (so `write_out()`
-and `shell_write_space()` know whose output this is). Today's `job`, `job_arg`, `key`, `pipe`
-and `chain` fields move into the entries. `shell_job_running()` means "a foreground job runs";
-`shell_busy()` means "any job runs or input waits", which is what the SSH server and detach ask.
+How the table is held (settled when building phase 1, 2026-12-02): today's `job`, `job_arg`,
+`key`, the question fields, `pipe` and `chain` **stay in `shell_t` as the context of the job that
+runs now**. `shell_t` keeps `bg[SHELL_JOBS_MAX - 1]`, the background entries (the struct above
+without `foreground`: the foreground is `shell_t`'s own fields), and `cur`, the entry being
+stepped now. Around a background job's step its context is swapped in and the foreground's set
+aside, then swapped back (a pipeline's stages point at their pipeline, so `pipe_move()` moves one
+and re-points them). Inside a step every existing call (`shell_run_job()`, `shell_ask()`,
+`shell_job_failed()`, `shell_write_space()`, `pipe_*`) keeps its meaning, and the 42 tests of the
+job slot in shell_core.c, mail_send.c and mime_view.c don't change. Outside a step the predicates
+other modules ask answer for the foreground: `shell_job_running()`, `shell_raw_mode()` (the log's
+hold) and `shell_screen_held()` (chat); `shell_busy()` means "a foreground job runs, input waits,
+or a background job runs", which is what the SSH server and detach ask, and
+`shell_worth_keeping()` also counts finished jobs whose output hasn't been shown.
 
 A command that starts without `&` takes the foreground slot: behaviour as today. With `&`
 (§3.4) it starts in the background. A line is refused with `&` when it would run a raw-mode
@@ -106,8 +114,19 @@ The caps are the admission bound, not the pass bound:
 
 - `SHELL_JOBS_MAX` 4 per shell, foreground included.
 - `SOS_JOBS_BG_MAX` 6 background jobs across all shells (console and SSH, detached included):
-  the seventh `&` is refused with "too many background jobs (6 running)". A detached shell's
+  the seventh `&` is refused with "too many background jobs (6 on the board)". A detached shell's
   job is a background job for this count.
+- **What counts** (the user, 2026-12-02): every entry that isn't free. A running job, a
+  **stopped** job (§3.4) and a **finished job whose notice and output haven't been shown** all
+  count toward both caps, with their held output, until they are resumed, killed, or shown.
+  Without this a stopped `fetch` would keep its TLS connection and a detached shell's finished
+  jobs their rings outside the count (the costing on #652: up to 32 KB more).
+- **Held output, board-wide** (the user, 2026-12-02): at most `SHELL_HELD_MAX`, 16 KB, of rings
+  across all shells, on top of the 4 KB per job. A ring grows in 1 KB steps as output arrives;
+  when the next step would pass 16 KB, the job's `shell_write_space()` is what is left of its
+  ring, then 0, and the job **pauses** as it would behind a slow terminal until its output is
+  shown (the done notice, `jobs -o`, later `fg`) or another ring is freed. Nothing is dropped
+  for this limit. The worst case for held output is 16 KB instead of 6 × 4 KB.
 
 A stopped job (§3.4) is not stepped. Pass time is still the resource to watch in the board run
 (§7): the main loop's pass is what keeps SSH, Wi-Fi and the SD card responsive.
@@ -121,13 +140,17 @@ callers). The rules:
 1. **Foreground output** goes to the channel as today, through the job's pipeline.
 2. **Background output** goes through the job's pipeline to its sink. If the sink is a file
    (`>`, `tee`) nothing changes. If the sink is the terminal, the output is **held** in the
-   job's ring (`SHELL_JOB_RING`, 4 KB from `HEAP_EDIT` as the pipe rings are, allocated at the
-   first byte, freed when shown or the job ends). The ring keeps the newest bytes and sets
-   `ring_cut` when older output was lost. Nothing a background job prints reaches the screen
+   job's ring (`SHELL_JOB_RING`, 4 KB at most, from `HEAP_EDIT` as the pipe rings are, through
+   the reserve check; it is #705's `holdbuf_t`, grown 1 KB at a time from the first byte under
+   §3.2's board-wide 16 KB, and freed once shown). The ring keeps the newest bytes and counts
+   what older output was lost. Nothing a background job prints reaches the screen
    while it is in the background: the terminal is the foreground's (Unix with `stty tostop`).
-3. **`shell_write_space()` for a background job** returns the ring's room. Producers already
-   pace themselves by it, so a background `cat big.log` fills its ring and waits rather than
-   losing output; a command that keeps printing (`ping`, `dmesg -w`) keeps only its newest 4 KB.
+3. **`shell_write_space()` for a background job** returns the ring's room, including what it may
+   still grow under the 16 KB limit. Producers already pace themselves by it, so a background
+   `cat big.log` fills its ring and waits rather than losing output; a command that keeps
+   printing whatever the room (`ping`, `dmesg -w`) keeps only its newest bytes, and the replay
+   says how many were not shown. A background job has no terminal: `shell_has_terminal()` is
+   false for it (no progress lines) and `shell_term_ctl()` sends nothing.
 4. **Showing a ring.** `fg %n` prints the job's ring first, then the job runs live. When a
    background job ends, the done notice `[n] done: <line>` or `[n] failed: <line>` is printed
    when the shell is next at the prompt (or at once if it is idle there), followed by the ring's
@@ -175,11 +198,12 @@ leave), and over SSH a second session is the way to watch and type at once.
 
 ### 3.5 Pipelines per job
 
-`pipeline_t pipe` and `chain *` move from `shell_t` into the job entry, with two exceptions
-that are the terminal's, not the job's, and stay in `shell_t`: `pipe.aside` (set by
-`shell_hide_input()` so a message bypasses the filters) and `at_line_start`. `write_out()`
-routes by `sh->cur`: through the current job's chain ring, then its filters, then its sink. `to_ring()`,
-`to_pipe()`, `pipe_drop()`, `pipe_finish()`, `page_now()` take the job. Filters and chains are
+`pipeline_t pipe` and `chain *` are per job: a background entry keeps its own, swapped into
+`shell_t` around its step (§3.1). Two things are the terminal's, not the job's: `at_line_start`
+(not touched by held output) and a message from outside the line (`shell_hide_input()`: a log
+line, chat, a Lua print), which goes straight to the terminal even when it arrives during a
+background step. `write_out()` routes as today, and its last stage, the terminal, becomes the
+current entry's ring while a background job is stepped. Filters and chains are
 otherwise untouched: `head` still ends its producer (within the job), `tee` and `>` still write
 the card, and the one-big-job rule (§3.6) still spans a line's commands.
 
@@ -194,14 +218,17 @@ job's capture never happens: `page_now()` only applies to the foreground.
   the job ends, before its slot can be reused. The message stays `busy: fetch is running in another shell` with "another
   shell" becoming "job %n" when it is this shell's.
 - TLS admission (`tls_admit`) already counts connections and heap across everything; unchanged.
-- Heap per background job: its own argument (unchanged) plus one 4 KB ring while output is
-  held. Six background jobs at the cap are 24 KB of rings at worst, under the 64 KB TLS reserve
-  rule only if the reserve check (`HEAP_RESERVE`, #541) counts them: the ring allocation goes
-  through the same reserve check as the pager's capture, and a ring that can't be allocated
-  drops the output with `ring_cut` set, never the job.
-- Memory in `shell_t`: 4 entries × (the question state, the pipeline, ~80 B of the rest).
-  `pipeline_t` is an opaque `struct pipeline` (pipe.h:32), so its size is measured in phase 1,
-  not guessed here; the order of magnitude is under 1 KB per shell, static.
+- Heap per background job: its own argument (unchanged) plus its ring while output is held, up
+  to 4 KB, all rings together at most 16 KB (§3.2). The ring allocation goes through the
+  reserve check (`HEAP_RESERVE`, #541) as the pager's capture does; a ring that can't grow
+  keeps the newest output it has room for and the replay says how much was lost, never the job.
+- Memory in `shell_t`: 3 background entries (the question state, the pipeline of 116 bytes,
+  ~100 B of the rest); the costing on #652 measured ~800 B per shell, static for the console,
+  heap for SSH shells. No background job gets a `shell_t` of its own.
+- Phase 1 takes the `bigjob` owner change early: a background `tar` and a foreground `fetch` in
+  the same shell would otherwise share the shell as owner and both run. Callers pass
+  `shell_job_owner(sh)` (the entry being stepped, else the shell); the message wording ("job %n")
+  stays phase 4's.
 
 ### 3.7 Not in scope
 
@@ -293,9 +320,15 @@ as an inner job, captures its output, and paints the screen.
    follow the log while a mail sync runs in another session; `tail -f /sys/log/daemon.log`
    while the logger flushes (no `FR_LOCKED` in the log); `tail -f` a file a Lua script appends
    to.
-1. The job table, `&`, `jobs`, `kill`, output rules, done notices. No Ctrl-Z/`fg`/`bg` yet.
-   Board: `fetch ... &` with the prompt back, `dmesg -w &` above the line while typing, three
-   SSH sessions each with two background jobs (pass time measured, `health` and SSH responsive).
+1. The job table, `&`, `jobs` (with `jobs -o %n`, which shows a running job's held output now),
+   `kill`, output rules, done notices, the 16 KB limit. No Ctrl-Z/`fg`/`bg` yet: until phase 2 a
+   background job that asks a question or needs the screen ends as failed ("asks a question",
+   "needs the screen") instead of stopping. Board (#716): `fetch ... &` with the prompt back;
+   `dmesg -w &`, then `jobs` and `jobs -o` showing the held output (not shown live: decision
+   1); three SSH sessions each with two background jobs (pass time measured, `health` and SSH
+   responsive); the 16 KB limit reached (a job pauses, and goes on once output is shown).
+   Notices in a detached shell go to its detach ring and are replayed by `attach` (phase 4
+   refines this).
 2. Ctrl-Z, `fg`, `bg`, the question and raw-mode stop rules. Board: stop a `sd test`, `fg` it;
    `mail sync ... &` that asks (a password prompt) stops and `fg` poses it.
 3. `watch`. Board: `watch -n 1 mem`, `watch net`, resize, a slow inner command.
@@ -303,8 +336,8 @@ as an inner job, captures its output, and paints the screen.
    background jobs, `attach`, rings replayed in order.
 
 Each phase is a PR with the design's section as its reference; the Reviewer reviews; a board
-pass in a dev-1 slot; merge by the owner (the standing default). None of it starts before the
-user lifts the hold in the status line.
+pass in a dev-1 slot; merge by the owner (the standing default). The user lifted the hold on
+2026-12-02.
 
 ## 8. Decisions for the user
 
@@ -322,6 +355,11 @@ user lifts the hold in the status line.
    (recommended); or stop the editor/pager too (then the screen must be redrawn on `fg`, as
    detach's phase 3 does, which is real work).
 6. **Order** (decided as recommended): phase 0 first for immediate value (recommended), or §3 first.
+7. **What counts toward the caps** (§3.2, the user, 2026-12-02, after the costing on #652):
+   stopped jobs and finished jobs whose output hasn't been shown count, with their held output,
+   until resumed, killed or shown.
+8. **Held output board-wide** (§3.2, the user, 2026-12-02): 16 KB across all rings, on top of
+   the 4 KB per job; at the limit a job pauses (zero write space) and nothing is dropped.
 
 ## 9. Risks
 
