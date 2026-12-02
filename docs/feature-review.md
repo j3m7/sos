@@ -392,7 +392,10 @@ Keep one SSH session open beside the console.
    You should see: what you saved, not what you typed after.
 5. **[ssh]** `wall during edit`, while **[console]** `edit /review/notes.txt` is open.
    You should see: nothing in the editor; the message appears when you quit.
-6. **[ssh]** `edit /review/notes.txt` works the same over SSH; quit it.
+6. **[ssh]** `edit /review/notes.txt` works the same over SSH. Resize the SSH window (drag its
+   edge, then make it narrower), without pressing anything.
+   You should see: the editor redraws at the new size once you stop dragging, with the status
+   bar as wide as the window. Quit it.
 
 ## 11. File transfer (SFTP, scp)
 
