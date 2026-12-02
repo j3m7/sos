@@ -177,10 +177,11 @@ static bool line_result(shell_t *sh, script_t *j, shell_sub_result_t r) {
     return script_end(sh, j, true);
 }
 
-// The next command line: read, checked again and started.
+// The next command line: read, checked again and started. Blank lines and comments are passed
+// SCRIPT_CHECK_STEP a pass at most, as the check reads them.
 static bool start_next(shell_t *sh, script_t *j) {
     char buf[READ_LEN + 1], why[96];
-    for (;;) {
+    for (int i = 0; i < SCRIPT_CHECK_STEP; i++) {
         const char *bad = NULL;
         unsigned no = j->next;
         line_read_t r = read_line(j, buf, &bad);
@@ -205,13 +206,15 @@ static bool start_next(shell_t *sh, script_t *j) {
         j->at = no;
         j->may_fail = may_fail;
         size_t n = strcspn(cmd, " |>");
-        snprintf(j->cmd, sizeof(j->cmd), "%.*s", (int)(n < sizeof(j->cmd) ? n : sizeof(j->cmd) - 1),
-                 cmd);
+        if (n >= sizeof(j->cmd))
+            n = sizeof(j->cmd) - 1;
+        snprintf(j->cmd, sizeof(j->cmd), "%.*s", (int)n, cmd);
         cwd_swap(sh, j);
         shell_sub_result_t res = shell_sub_start(sh, &j->sub, cmd);
         cwd_swap(sh, j);
         return line_result(sh, j, res);
     }
+    return true;                        // on from the next line in the next pass
 }
 
 static bool script_step(shell_t *sh, void *arg, bool cancel) {
