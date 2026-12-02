@@ -113,6 +113,7 @@ const shell_io_t detach_io = {
     .admin = false,
     .write_space = detached_write_space,
     .columns = detached_columns,
+    .detached = true,
 };
 
 // --- detaching and attaching -------------------------------------------------------------------

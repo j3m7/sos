@@ -152,6 +152,8 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
 }
 void shell_poll(shell_t *sh) { (void)sh; }
 bool shell_busy(const shell_t *sh) { (void)sh; return false; }
+bool shell_fg_busy(const shell_t *sh) { (void)sh; return false; }
+void shell_end_background(shell_t *sh, const char *why) { (void)sh; (void)why; }
 void shell_end(shell_t *sh) { (void)sh; }
 void shell_forget(shell_t *sh) { (void)sh; }
 void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {

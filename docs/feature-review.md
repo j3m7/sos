@@ -118,6 +118,29 @@ want to see it).
 16. **[host]** `printf 'clear\nversion\n' | ssh -T $B | od -c | grep -c 033`
    You should see: `0`: without a terminal `clear` sends nothing, so no escape byte comes back.
 
+Background jobs (#716, docs/design/jobs.md; `tools/board/smoke.py --only jobs` runs 17-19 and
+21's refusals over SSH):
+
+17. **[ssh]** `echo hi &`
+   You should see: `[1] echo hi`, the prompt, and at once `[1] done: echo hi` and `hi`.
+18. **[ssh]** `lua -e 'for i = 1, 300 do print("tick " .. i) sos.sleep(100) end' &`, then
+   `version`, then `jobs`.
+   You should see: the prompt back at once; no `tick` line on the screen while you type;
+   `jobs` lists `[1] running  <n> s  lua -e ...` and how many bytes of output it holds.
+19. **[ssh]** `jobs -o %1`, then `kill %1`.
+   You should see: the ticks so far; then `[1] killed: lua -e ...` and the ticks printed since.
+   `jobs` says `no background jobs`.
+20. **[ssh]** `lua -e 'for i = 1, 2000 do print(string.rep("x", 60)) end' &`, wait 5 s, then
+   `jobs`.
+   You should see: `(paused: 'jobs -o' shows its output)` with `4096 bytes of output held`: a
+   job that fills its 4 KB waits instead of losing output. `jobs -o %1` until it ends shows
+   all 2000 lines, without a `not shown` note.
+21. **[ssh]** `more /x &`, `edit /x &`, `kill %3`; then `ping <router> 60 &` four times (the
+   router's address is in `net`), and `kill` the three that started.
+   You should see: `&: more runs only in the foreground`, the same for edit,
+   `kill: no job %3 in this shell ('jobs')`, and the fourth ping refused:
+   `&: this shell has 3 background jobs already`.
+
 ## 3. System information
 
 All in **[console]**; each also works over SSH, except `pin` (rows 11-14: console only).

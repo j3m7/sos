@@ -366,6 +366,13 @@ bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char
 
 void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
                    bool raw) {
+    // It shows the message in the pager, and its view file is the shell's (mime_view.c): not
+    // two at once in one shell (docs/design/jobs.md).
+    if (shell_in_background(sh)) {
+        shell_eprintf(sh, "mail read: runs only in the foreground\n");
+        shell_job_failed(sh);
+        return;
+    }
     if (!take_lock(sh, "mail read"))
         return;
     list_job_t *j = load(sh, "mail read", account, folder);

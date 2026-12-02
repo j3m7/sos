@@ -1,0 +1,75 @@
+NAME
+    jobs - commands running in the background, and their held output
+
+SYNOPSIS
+    <command line> &
+    jobs
+    jobs -o %<n>
+
+DESCRIPTION
+    A line ending in '&' runs in the background: the prompt comes back at
+    once and the line runs on by itself, while you type other commands.
+    It is numbered in this shell:
+
+        sos> fetch https://example.org/big.tgz /tmp/big.tgz &
+        [1] fetch https://example.org/big.tgz /tmp/big.tgz
+        sos>
+
+    The '&' is the last word of the line, on its own and unquoted ('echo
+    a&' prints "a&"). The whole line goes to the background, with its
+    pipes and its '>' file: 'dmesg | grep wifi > /w.txt &'.
+
+    What a background job prints is held, not shown: the screen stays
+    yours. When the job ends, its notice and everything it printed are
+    shown at the prompt, the next time nothing else is running there:
+
+        [1] done: fetch https://example.org/big.tgz /tmp/big.tgz
+        saved /tmp/big.tgz: 1887436 bytes in 41.2 s (44 KB/s)
+
+    "failed" instead of "done" when the command failed, "killed" after
+    'kill'. Output written to a file ('> path', tee) isn't held: it goes to
+    the file as it would in the foreground.
+
+    'jobs' lists this shell's background jobs, with how long they have run
+    and how much output each holds:
+
+        [1] running    41 s  fetch https://example.org/big.tgz /tmp/big.tgz
+        [2] running     3 s  dmesg | grep wifi
+              812 bytes of output held
+
+    'jobs -o %<n>' shows a running job's held output now, without waiting
+    for its end, and empties it (the job goes on). For a finished job it
+    shows its notice.
+
+LIMITS
+    A shell runs at most 3 background jobs (4 jobs with the one in the
+    foreground), and the board 6 in all shells. A job that has finished
+    still counts until its notice has been shown.
+
+    Each job holds at most 4 KB of output, and all jobs together 16 KB. A
+    job that has filled its share pauses, as it would on a slow terminal,
+    until its output is shown ('jobs -o'): nothing is lost. A command that
+    prints without waiting for room keeps only its newest output, and the
+    notice says how much was not shown ("[... 120 bytes not shown ...]").
+
+    Not in the background: full-screen programs (edit, more, man, and a
+    line ending in '| more'), logout and exit, attach. 'man install' is
+    refused with '&' too, as all of 'man' is. A background job has
+    no terminal: no progress lines, as with 'ssh -T'. A command that asks a
+    question in the background (a confirmation, a password) ends as failed
+    with "asks a question"; run it in the foreground. Lua scripts have
+    their own way to run in the background: 'lua -b'.
+
+    'logout' (or exit, or Ctrl-D) with background jobs says how many and
+    doesn't end the session; a second logout in a row ends them and the
+    session. When the input of 'ssh -T' ends (a script piped in), they end
+    with the session, so a script never waits for them. A dropped
+    connection detaches instead (see 'attach'): the jobs go on, and their
+    notices wait for 'attach'. A detached shell whose only jobs are paused
+    at their output limit counts as idle: after 30 minutes it is ended,
+    jobs and all. On the console, logout locks it, and its background jobs
+    go on behind the lock, as when it locks itself; their notices are
+    shown after the next login.
+
+SEE ALSO
+    kill, intro, attach, lua

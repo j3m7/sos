@@ -160,6 +160,11 @@ void pipe_end(pipeline_t *p);
 // The line is cancelled: close() each filter without end(). As pipe_end() afterwards.
 void pipe_close(pipeline_t *p);
 
+// Move a line's pipeline from `src` to `dst` (a background job's, parked while another job is
+// stepped: docs/design/jobs.md §3.1): copied whole, and its stages pointed at `dst`. `src` is left
+// as it was, for the caller to reset or overwrite.
+void pipe_move(pipeline_t *dst, const pipeline_t *src);
+
 // Once a main-loop pass while the line runs (shell_poll()): each stage's tick().
 void pipe_tick(pipeline_t *p);
 

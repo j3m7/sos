@@ -6,15 +6,16 @@
 // runs the others are refused rather than two of them starving the heap together. Pure C (no
 // SDK), host tested; main loop only.
 //
-// The slot has an owner, the shell: the commands of one pipeline (`fetch <url> - | tar x`,
+// The slot has an owner, the shell's job (shell_job_owner(): a background job's entry, else the
+// shell, docs/design/jobs.md §3.6): the commands of one pipeline (`fetch <url> - | tar x`,
 // docs/design/binary-pipes.md §2) share it, and it is freed when the last of them ends.
 //
-//     const char *other = bigjob_try_begin("fetch", sh);
+//     const char *other = bigjob_try_begin("fetch", shell_job_owner(sh));
 //     if (other) {
 //         shell_printf(sh, BIGJOB_BUSY_FMT, other);
 //         return;
 //     }
-//     ...                                  // and bigjob_end(sh) when the job ends, however it ends
+//     ...                       // bigjob_end(shell_job_owner(sh)) when it ends, however it ends
 
 #ifndef SOS_BIGJOB_H
 #define SOS_BIGJOB_H

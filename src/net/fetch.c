@@ -308,7 +308,7 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     http_close(j->req);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
-    bigjob_end(sh);
+    bigjob_end(shell_job_owner(sh));
     return false;
 }
 
@@ -512,7 +512,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
     const char *url = argv[i], *file = argv[i + 1];
     bool to_out = file && !strcmp(file, "-");
 
-    const char *other = bigjob_try_begin("fetch", sh);
+    const char *other = bigjob_try_begin("fetch", shell_job_owner(sh));
     if (other) {
         shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
         shell_job_failed(sh);
@@ -521,7 +521,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
     fetch_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "fetch: out of memory\n");
-        bigjob_end(sh);
+        bigjob_end(shell_job_owner(sh));
         shell_job_failed(sh);
         return;
     }
@@ -559,6 +559,6 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
     return;
 fail:
     heap_release(HEAP_FILES, j);
-    bigjob_end(sh);
+    bigjob_end(shell_job_owner(sh));
     shell_job_failed(sh);
 }
