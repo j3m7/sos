@@ -133,6 +133,10 @@ translation (`crlf`), and `admin` (true for the console only).
   args)` gets them joined with single spaces (`words_join()`) as one flat string (free text such
   as `echo`, `wall`, and the commands not moved yet). `shell_tables_check()` (`cmdcheck.c`)
   checks the rule: in debug builds at startup, and in `tests/test_files.c`.
+- **File forms** (`fileform.c`, pure C, host tested, #715): `head [<n>] <file>`, `grep ... <text>
+  <file>` and `wc <file>` are rewritten on the line's words, right after `words_split()`, into
+  `cat <file> | <filter>` with any later stages kept, so they run as any pipeline. `tail <file>`
+  and `tail -f` are a command of their own (`files/tail.c`: it reads only the file's end).
 - **Pipes:** `<command> | grep x | head 5 | more` and `<command> > file` (`pipe.c`, pure C, host
   tested; design in `docs/design/shell-pipes.md`). `|` is always a pipe and the word after it
   must be a stage name or a command flagged `SHELL_STDIN` (below); `> file` / `>> file` at the

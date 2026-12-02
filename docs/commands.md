@@ -96,9 +96,10 @@ Full-screen programs: 'edit <file>' edits a file, 'more <file>' reads one a scre
 the line with '| more' ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
 
 Pipes: a command's output can go through grep, head, tail and wc on its way, each after a '|'
-('dmesg | grep wifi', 'ls | tail 3', 'cat x | grep error | more'). They work only after a '|'; 'man
-more' says how. A '>' and a path at the end of a line write the command's output to that file
-instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
+('dmesg | grep wifi', 'ls | tail 3', 'cat x | grep error | more'). They take a file too ('grep
+error <file>', 'tail 3 <file>'), and 'tail -f <file>' and 'dmesg -w' follow a log as it grows. 'man
+more' says how pipes work. A '>' and a path at the end of a line write the command's output to that
+file instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 
 Some commands also read a pipe: after a '|' they take what the command before writes, bytes and all
 ('cat f.bin | sha256sum', 'fetch <url> - | sha256sum'); up to three commands in a line. Their
@@ -129,7 +130,7 @@ pasted are left out.
 | `net`<br>`net dns [<address> [<address>] \| auto]          (setting: console only)`<br>`net ip [<address>/<prefix> <gateway> \| auto]    (setting: console only)` | any | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
 | `ssh` | any | the SSH server: host key, sessions and refused connections ([page](../man/ssh.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
-| `dmesg`<br>`dmesg -f <facility>` | any | the system log kept in memory ([page](../man/dmesg.txt)) |
+| `dmesg [-f <facility>]`<br>`dmesg -w [-f <facility>]` | any | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
 | `log`<br>`log console <level>` *(console only)*<br>`log history <level>` *(console only)*<br>`log file <level>` *(console only)*<br>`log rotate` *(console only)*<br>`log rotate every <N>d` *(console only)*<br>`log rotate at <HH:MM>` *(console only)* | any (marked forms: console only) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |
 | `logout`<br>`exit`<br>`Ctrl-D (on an empty line)` | any | end this session, or lock the console ([page](../man/logout.txt)) |
@@ -219,11 +220,11 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
-| `<command> \| grep [-v] [-i] [-n] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
-| `<command> \| head [<n>]` | any | the first lines of a command's output, then stop it ([page](../man/head.txt)) |
-| `<command> \| tail [<n>]` | any | the last lines of a command's output ([page](../man/tail.txt)) |
+| `grep [-v] [-i] [-n] <text> <file>`<br>`<command> \| grep [-v] [-i] [-n] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
+| `head [<n>] <file>`<br>`<command> \| head [<n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
+| `tail [<n>] <file>`<br>`tail -f [<n>] <file>`<br>`<command> \| tail [<n>]` | any | the last lines of a file or a command's output; follow a file ([page](../man/tail.txt)) |
 | `<command> \| tee [-a] <path>` | any | write a command's output to a file and pass it on ([page](../man/tee.txt)) |
-| `<command> \| wc` | any | count the lines, words and bytes of a command's output ([page](../man/wc.txt)) |
+| `wc <file>`<br>`<command> \| wc` | any | count the lines, words and bytes of a command's output ([page](../man/wc.txt)) |
 
 ## Manual pages
 

@@ -101,6 +101,11 @@ int log_facility_parse(const char *name);
 // since the previous call are skipped.
 bool log_history_next(uint32_t *cursor, char *buf, size_t buflen, int *priority);
 
+// As log_history_next(), for following the history (`dmesg -w`, #715): *lost is set when the
+// entries after *cursor were overwritten before this call (the cursor then jumps to the oldest
+// kept). *cursor = 0 starts at the oldest without counting as lost.
+bool log_history_follow(uint32_t *cursor, char *buf, size_t buflen, int *priority, bool *lost);
+
 // For the log files (core/logfile.c): the entries they haven't taken yet, oldest first. Each call
 // takes the next one into *e: its priority, its time since boot (ms), and its text without the
 // time and the level's tag. False when there are none. Entries are kept in the history for

@@ -2,6 +2,7 @@ NAME
     grep - only the lines of a command's output that hold a text
 
 SYNOPSIS
+    grep [-v] [-i] [-n] <text> <file>
     <command> | grep [-v] [-i] [-n] <text>
 
 DESCRIPTION
@@ -24,8 +25,11 @@ DESCRIPTION
     512 bytes, each one on its own (and shown as a line of its own); with -n
     the pieces share the line's number.
 
+    With a file, 'grep error <file>' is 'cat <file> | grep error', stages
+    after it as usual ('grep -i ssh /sys/log/auth.log | tail 5').
+
 NOTES
-    grep works only after a '|': typed on its own it says so. A text that
+    A text that
     holds a '|' or '>' is quoted too ('grep "a|b"'). Error messages of the
     command go through grep like its other output. More about pipes in
     'man more'.

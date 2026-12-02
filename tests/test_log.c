@@ -256,6 +256,30 @@ TEST(history_entries_report_lost_and_bad_cursors) {
     CHECK(log_history_entry(&ahead, &e, &lost) && !lost);
 }
 
+// dmesg -w's reader (#715): the formatted line, the priority, and a cursor that was overrun
+// said once; at the newest, nothing until a new entry, which then comes.
+TEST(history_follow_says_when_entries_were_lost) {
+    char buf[LOG_LINE_MAX + 1];
+    uint32_t cur = 0;
+    int prio;
+    bool lost;
+    reset();
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "first");
+    CHECK(log_history_follow(&cur, buf, sizeof(buf), &prio, &lost) && !lost);
+    CHECK(strstr(buf, "first") && prio == (SOS_LOG_AUTH | SOS_LOG_NOTICE));
+    CHECK(!log_history_follow(&cur, buf, sizeof(buf), &prio, &lost) && !lost);
+    log_msg(SOS_LOG_INFO, "second");
+    CHECK(log_history_follow(&cur, buf, sizeof(buf), &prio, &lost) && !lost);
+    CHECK(strstr(buf, "second") != NULL);
+    for (int i = 0; i < 400; i++)               // far more than the history holds
+        log_msg(SOS_LOG_INFO, "msg %03d", i);
+    CHECK(log_history_follow(&cur, buf, sizeof(buf), &prio, &lost) && lost);
+    CHECK(strstr(buf, "msg ") != NULL);
+    CHECK(log_history_follow(&cur, buf, sizeof(buf), &prio, &lost) && !lost);
+    uint32_t zero = 0;
+    CHECK(log_history_follow(&zero, buf, sizeof(buf), &prio, &lost) && !lost);
+}
+
 TEST(overflow_before_printing_is_reported) {
     reset();
     irq = true;                                 // nothing printed while these pile up
@@ -521,6 +545,7 @@ TEST_MAIN(
     RUN(history_drops_oldest_when_full);
     RUN(history_entries_split_and_follow);
     RUN(history_entries_report_lost_and_bad_cursors);
+    RUN(history_follow_says_when_entries_were_lost);
     RUN(overflow_before_printing_is_reported);
     RUN(held_console_keeps_messages_for_later);
     RUN(held_console_overflow_is_reported);
