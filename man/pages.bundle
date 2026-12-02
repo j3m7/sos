@@ -2290,7 +2290,9 @@ SYNOPSIS
 
 DESCRIPTION
     'sd' (or 'sd info') shows the card and volume information, the SPI clock,
-    and whether the card is encrypted, with its card id, then the bus's errors
+    the card's own identity (product name, maker, serial number and date
+    made, from its CID register), whether the card is encrypted, with its
+    card id, then the bus's errors
     since the card was last started and since boot: reads and writes that
     failed after the driver's retries, errors it retried, and timeouts (what
     the sd-bus health check judges; see 'health'). 'sd speed' shows the SPI
@@ -2403,7 +2405,11 @@ DESCRIPTION
     so the card unlocks at boot with nobody logged in and survives
     reflashing. Erasing the configuration ('config reset', provisioning,
     erasing over USB) locks the board's cards: that is deliberate. A card made
-    by another board is refused; 'sd format' erases it for use here.
+    by another board is refused; 'sd format' erases it for use here. A card
+    that can't be opened (another board's, a locked or damaged one) is still
+    named: 'sd info', and the questions of 'sd format' and 'sd check fix',
+    show its identity and its size as the card reports them (31.9 GB for a
+    "32 GB" card), so you can tell which card is about to be erased.
     Encryption is software AES: about 1.1 MB/s write and 1.0 MB/s read,
     against 2.0 / 1.7 MB/s unencrypted.
 
