@@ -550,7 +550,9 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   the file opened again at its place, or an error if it's gone. A card changed mid-read fails the read with "the card changed".
   `sos.lines` and `sos.read` with an offset also check, each time the file is opened again, that
   it's the same file (its first cluster) and not shorter than the place reached: otherwise "the
-  file was replaced or cut while being read".
+  file was replaced or cut while being read". That catches a replacement (a `.part` renamed
+  over it, as SOS's commands replace files) and a cut below the place reached; a rewrite in
+  place (`>` on the same name) that gets the same first cluster back may go unnoticed.
 - **How it works:** core 1 never touches the card, network or shells. Each `sos` call is a
   request that core 0's main loop answers (one per pass; an HTTPS request is answered once its
   headers or the next piece of its body are in, with the main loop going on meanwhile); output goes through a buffer that the

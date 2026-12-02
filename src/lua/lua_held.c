@@ -88,6 +88,10 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
             return fr;
         }
         h->open = true;
+        // The identity: the first cluster. An empty file has none (0), which reads as "no
+        // check" next time; harmless, as a loop over it ends at the end with its first chunk.
+        // A rewrite in place (`>` on the same name) that gets the same first cluster back goes
+        // unnoticed: FatFs's next-free hint makes that unlikely, not impossible.
         h->id = h->f.obj.sclust;
     }
     if (expect && (h->id != expect || offset > f_size(&h->f))) {
