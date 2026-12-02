@@ -999,7 +999,7 @@ TEST(file_command_errors_are_messages) {
     CHECK(strstr(out, "rm: /nosuch: ") != NULL && failed_calls == 1);
     failed_calls = 0;
     run("mv /nosuch /x");
-    CHECK(strstr(out, "mv: ") != NULL && failed_calls == 1);
+    CHECK(strstr(out, "mv: /nosuch to /x: ") != NULL && failed_calls == 1);
     failed_calls = 0;
     run("cd /nosuch");
     CHECK(strstr(out, "cd: /nosuch: no such directory\n") != NULL && failed_calls == 1);

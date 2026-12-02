@@ -432,7 +432,9 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     }
     FRESULT fr = f_rename(src, dst);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "mv: %s\n", files_error_at(fr, FILES_CREATE, dst));
+        // Both sides: a missing source and a taken destination fail here alike; dst is
+        // resolved, so a move into a directory shows the name it would have taken.
+        shell_eprintf(sh, "mv: %s to %s: %s\n", a, dst, files_error_at(fr, FILES_CREATE, dst));
         shell_job_failed(sh);
     }
 }

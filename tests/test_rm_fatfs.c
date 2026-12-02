@@ -872,7 +872,7 @@ static void denied_causes(BYTE fmt) {
     dir("/into");
     put("/into/f");
     run("mv /d/f /into");                   // into /into, where an f is
-    CHECK_OUT("mv: already exists\n");
+    CHECK_OUT("mv: /d/f to /into/f: already exists\n");
     CHECK(!strstr(out, "card"));
     card_end();
 }
