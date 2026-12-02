@@ -42,21 +42,6 @@
 #define LINE_MAX  (2 * PATH_LEN + 64)   // one entry's line at most: a directory, a name, why
 #define USAGE     "rm [-r [-v]] <path>"
 
-// Why f_unlink() refused `path`. FatFs gives FR_DENIED for a read-only entry and for a directory
-// that isn't empty alike (#674): a look at the entry tells them apart.
-static const char *unlink_why(const char *path, FRESULT fr) {
-    if (fr == FR_DENIED) {
-        FILINFO fi;
-        if (f_stat(path, &fi) == FR_OK) {
-            if (fi.fattrib & AM_RDO)
-                return "read-only";
-            if (fi.fattrib & AM_DIR)
-                return "directory not empty";
-        }
-    }
-    return files_error(fr);
-}
-
 // A line of pieces (NULL-terminated), written as they are: shell_printf() cuts its lines at 256
 // bytes, and a path and a name can be longer together than that.
 static void say(shell_t *sh, bool err, ...) {
@@ -150,7 +135,7 @@ static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
     }
     FRESULT fr = f_unlink(path);
     if (fr != FR_OK) {
-        left(sh, j, path, NULL, unlink_why(path, fr));
+        left(sh, j, path, NULL, files_error_at(fr, FILES_DELETE, path));
         return;
     }
     walk_removed(&j->walk);
@@ -277,7 +262,7 @@ static void rm_path(shell_t *sh, const char *arg, bool recursive, bool verbose) 
             say(sh, false, "deleted ", path, fi.fattrib & AM_DIR ? "/" : "", NULL);
         return;
     }
-    why = unlink_why(path, fr);
+    why = files_error_at(fr, FILES_DELETE, path);
     bool full = !strcmp(why, "directory not empty");
     say(sh, true, "rm: ", arg, ": ", why, full ? " (rm -r deletes it and what's in it)" : "",
         NULL);

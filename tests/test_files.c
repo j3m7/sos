@@ -684,7 +684,7 @@ TEST(tee_ends_once_when_the_ticks_sync_fails) {
     pipe_tick(&sh.pipe);
     pipe_end(&sh.pipe);
     CHECK_EQ(nsyncs, 1);
-    CHECK_OUT("a\ntee: /log: error\n");
+    CHECK_OUT("a\ntee: /log: the card failed a read or write (sd shows the counts)\n");
 }
 
 TEST(tee_ends_once_when_the_sync_fails) {
@@ -698,7 +698,7 @@ TEST(tee_ends_once_when_the_sync_fails) {
     pipe_write(&sh.pipe, "c\n", 2);
     pipe_end(&sh.pipe);
     CHECK_EQ(nsyncs, 1);
-    CHECK_OUT("a\nb\ntee: /log: error\n");
+    CHECK_OUT("a\nb\ntee: /log: the card failed a read or write (sd shows the counts)\n");
 }
 
 TEST(a_typed_redirect_writes_the_file_and_dates_it) {
@@ -743,7 +743,8 @@ TEST(cp_fails_when_the_sync_fails) {
     tick = 5000;
     sync_result = FR_DISK_ERR;
     run("cp big copy");
-    CHECK(!strncmp(out, "cp: error\ncp: stopped after ", 28));
+    CHECK(!strncmp(out, "cp: the card failed a read or write (sd shows the counts)\ncp: stopped after ",
+                   strlen("cp: the card failed a read or write (sd shows the counts)\ncp: stopped after ")));
     CHECK(strstr(out, " of 200 bytes; partial copy removed\n") != NULL);
     CHECK(card_find("/copy") < 0);
 }
@@ -946,7 +947,7 @@ TEST(install_says_when_the_old_file_cant_be_removed) {
     unlink_fail = true;
     CHECK_EQ(install(true, &why), FILES_INSTALLED);
     CHECK(!strcmp(card_data("/f"), "new") && !strcmp(card_data("/f.old"), "old"));
-    CHECK_OUT("cmd: /f.old: denied (directory not empty, read-only, or the card is full) "
+    CHECK_OUT("cmd: /f.old: denied (read-only, or a directory that isn't empty) "
               "(the old file; remove it by hand)\n");
 }
 
@@ -998,7 +999,7 @@ TEST(file_command_errors_are_messages) {
     CHECK(strstr(out, "rm: /nosuch: ") != NULL && failed_calls == 1);
     failed_calls = 0;
     run("mv /nosuch /x");
-    CHECK(strstr(out, "mv: ") != NULL && failed_calls == 1);
+    CHECK(strstr(out, "mv: /nosuch to /x: ") != NULL && failed_calls == 1);
     failed_calls = 0;
     run("cd /nosuch");
     CHECK(strstr(out, "cd: /nosuch: no such directory\n") != NULL && failed_calls == 1);

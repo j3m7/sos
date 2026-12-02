@@ -1329,7 +1329,7 @@ TEST(cf_skips) {
     readdir_fail_at = card_find("/t/rnd.bin");
     run("tar cf x.tar t");
     readdir_fail_at = -1;
-    CHECK_HAS("tar: t: error\n");
+    CHECK_HAS("tar: t: the card failed a read or write (sd shows the counts)\n");
     CHECK_HAS("x.tar: 2 files, 2 directories, 1 skipped: ");
     CHECK_HAS("), 10240 bytes made\n");
     check_released();

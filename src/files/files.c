@@ -99,16 +99,49 @@ static bool may_write(shell_t *sh, const char *cmd, const char *path) {
 // --- helpers ---------------------------------------------------------------------------------
 
 const char *files_error(int fr) {
+    if (fr == FILES_FULL)
+        return "the card is full";
     switch ((FRESULT)fr) {
     case FR_NO_FILE:      return "no such file";
     case FR_NO_PATH:      return "no such directory";
     case FR_EXIST:        return "already exists";
-    case FR_DENIED:       return "denied (directory not empty, read-only, or the card is full)";
+    case FR_DENIED:       return "denied (read-only, a directory, or no room for it)";
     case FR_LOCKED:       return "in use by another command";
     case FR_INVALID_NAME: return "invalid name";
     case FR_NOT_READY:    return "card not ready";
-    default:              return FRESULT_str(fr);
+    case FR_DISK_ERR:     return "the card failed a read or write (sd shows the counts)";
+    case FR_INT_ERR:      return "the file system is damaged (sd check looks)";
+    case FR_TOO_MANY_OPEN_FILES: return "too many files open at once";
+    default:              return files_fr_str(fr);
     }
+}
+
+const char *files_fr_str(int fr) {
+    return fr == FILES_FULL ? "the card is full" : FRESULT_str((FRESULT)fr);
+}
+
+// FatFs gives FR_DENIED for several causes in one call (#674, #357): a look tells them apart.
+const char *files_error_at(int fr, files_op_t op, const char *path) {
+    if (fr != FR_DENIED || !path)
+        return files_error(fr);
+    FILINFO fi;
+    bool there = strcmp(path, "/") && f_stat(path, &fi) == FR_OK;
+    if (op == FILES_DELETE) {               // f_unlink(): read-only first, as FatFs checks
+        if (there && (fi.fattrib & AM_RDO))
+            return "read-only";
+        if (there && (fi.fattrib & AM_DIR))
+            return "directory not empty";
+        return "denied (read-only, or a directory that isn't empty)";
+    }
+    if (there && (fi.fattrib & AM_DIR))
+        return "is a directory";
+    if (there && (fi.fattrib & AM_RDO))
+        return "read-only";
+    DWORD free_clusters;
+    FATFS *fs;
+    if (f_getfree("", &free_clusters, &fs) == FR_OK && free_clusters == 0)
+        return "the card is full";
+    return "its directory can't take another entry";
 }
 
 // Resolve an argument against the shell's working directory and make sure the card is mounted.
@@ -242,7 +275,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
         fr = f_rename(dest, old);
         if (fr != FR_OK) {
             shell_eprintf(sh, "%s: %s: can't move it aside to %s: %s\n", cmd, dest, old,
-                         files_error((int)fr));
+                         files_error_at((int)fr, FILES_CREATE, old));
             shell_eprintf(sh, "%s: the %s is in %s\n", cmd, what, part);
             *why = "not replaced";
             return FILES_KEPT;
@@ -251,7 +284,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     }
     fr = f_rename(part, dest);
     if (fr != FR_OK) {
-        *why = files_error((int)fr);
+        *why = files_error_at((int)fr, FILES_CREATE, dest);
         if (aside && f_rename(old, dest) != FR_OK) {
             shell_eprintf(sh, "%s: the old file is in %s\n", cmd, old);
             shell_eprintf(sh, "%s: the %s is in %s\n", cmd, what, part);
@@ -261,7 +294,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     }
     if (aside && (fr = f_unlink(old)) != FR_OK)
         shell_eprintf(sh, "%s: %s: %s (the old file; remove it by hand)\n", cmd, old,
-                     files_error((int)fr));
+                     files_error_at((int)fr, FILES_DELETE, old));
     *why = NULL;
     return FILES_INSTALLED;
 }
@@ -377,7 +410,7 @@ static void cmd_mkdir(shell_t *sh, const char *arg) {
         return;
     FRESULT fr = f_mkdir(path);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "mkdir: %s: %s\n", arg, files_error(fr));
+        shell_eprintf(sh, "mkdir: %s: %s\n", arg, files_error_at(fr, FILES_CREATE, path));
         shell_job_failed(sh);
     }
 }
@@ -399,7 +432,13 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     }
     FRESULT fr = f_rename(src, dst);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "mv: %s\n", files_error(fr));
+        // Both sides: a missing source and a taken destination fail here alike; dst is
+        // resolved, so a move into a directory shows the name it would have taken. Written in
+        // pieces: shell_eprintf() cuts at 256 bytes, and two long paths would cut off the why.
+        const char *why = files_error_at(fr, FILES_CREATE, dst);
+        const char *part[] = {"mv: ", a, " to ", dst, ": ", why, "\n"};
+        for (size_t i = 0; i < sizeof part / sizeof part[0]; i++)
+            shell_ewrite(sh, part[i], strlen(part[i]));
         shell_job_failed(sh);
     }
 }
@@ -447,7 +486,7 @@ pipe_file_t *pipe_file_open(const char *path, bool append, uint32_t card, const 
     }
     FRESULT fr = f_open(&pf->f, path, FA_WRITE | (append ? FA_OPEN_APPEND : FA_CREATE_ALWAYS));
     if (fr != FR_OK) {
-        *why = files_error(fr);
+        *why = files_error_at(fr, FILES_CREATE, path);
         heap_release(HEAP_FILES, pf);
         return NULL;
     }
@@ -460,7 +499,7 @@ const char *pipe_file_write(pipe_file_t *pf, const char *buf, size_t len) {
     UINT bw;
     FRESULT fr = f_write(&pf->f, buf, (UINT)len, &bw);
     if (fr == FR_OK && bw != len)
-        fr = FR_DENIED;                 // card full
+        fr = FILES_FULL;                // card full
     if (fr == FR_OK && len) {
         uint64_t before = pf->synced_at;
         fr = files_sync_if_due(&pf->f, &pf->synced_at);
@@ -574,7 +613,7 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
         }
         fr = f_write(&j->dst, j->buf, br, &bw);
         if (fr == FR_OK && bw != br)
-            fr = FR_DENIED;                         // card full
+            fr = FILES_FULL;                        // card full
         if (fr != FR_OK)
             break;
         j->done += br;
@@ -668,7 +707,7 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
         if (fr == FR_EXIST)
             shell_eprintf(sh, "cp: %s.part exists (move or remove it)\n", b);
         else
-            shell_eprintf(sh, "cp: %s: %s\n", b, files_error(fr));
+            shell_eprintf(sh, "cp: %s: %s\n", b, files_error_at(fr, FILES_CREATE, j->part_path));
         shell_job_failed(sh);
         f_close(&j->src);
         goto fail;
@@ -756,6 +795,7 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "mv <from> <to>    move or rename\n");
     shell_printf(sh, "rm [-r] <path>    delete a file or an empty directory; -r a whole tree\n");
     shell_printf(sh, "mkdir <dir>       create a directory\n");
+    shell_printf(sh, "du [-s] [path]    sizes of directory trees: bytes, space on the card\n");
     shell_printf(sh, "echo <text>       print the text (> file, >> file: into a file)\n");
     shell_printf(sh, "sha256sum <file>  print a file's SHA-256 (also sha1sum, sha512sum)\n");
     shell_printf(sh, "sha256sum -c <list> check files against a list of checksums\n");

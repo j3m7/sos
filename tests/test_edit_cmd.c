@@ -207,6 +207,11 @@ files_hold_t files_hold(void) { return 1; }
 void files_release(files_hold_t hold) { (void)hold; }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
 const char *files_error(int fr) { return fr == FR_DENIED ? "denied" : "error"; }
+const char *files_error_at(int fr, files_op_t op, const char *path) {
+    (void)op;
+    (void)path;
+    return files_error(fr);
+}
 size_t heap_free(void) { return 512 * 1024; }
 
 // --- helpers ----------------------------------------------------------------------------------
