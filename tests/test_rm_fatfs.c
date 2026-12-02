@@ -5,8 +5,10 @@
 // host-compiled ff.c with the firmware's ffconf.h, over a RAM disk (tests/fsck_disk.c), FAT32 and
 // exFAT. Deleting entries of a directory while it is being read (FatFs frees the slots in place,
 // so the open DIR's position stays good), trees deeper than the walk keeps open, a directory
-// bigger than one step, the refusals that delete nothing, entries that can't go (open, read-only,
-// a path too long) keeping their parents, and Ctrl-C.
+// bigger than one step, the refusals that delete nothing (another spelling of a working directory,
+// another shell's, another rm -r's tree), entries that can't go (open, read-only, a path too long,
+// a full lock table) keeping their parents, a card change, a slow client, Ctrl-C and a session
+// that ends. Output is cut at 256 bytes per printf and log lines at LOG_LINE_MAX, as on the board.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -41,15 +43,20 @@ const char *FRESULT_str(FRESULT i) {
     return buf;
 }
 
+static uint32_t gen = 1;        // the card's mount generation: changed by a test mid-walk
+
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
-uint32_t sdcard_generation(void) { return 1; }
+uint32_t sdcard_generation(void) { return gen; }
+
+static bool blocked;            // shell_write_space() said 0 and wasn't asked since
 
 static char out[1 << 16];
 static size_t out_len;
 
 void shell_write(shell_t *s, const char *buf, size_t len) {
     (void)s;
+    CHECK(!blocked);                        // written with no room said
     if (len > sizeof(out) - 1 - out_len)
         len = sizeof(out) - 1 - out_len;
     memcpy(out + out_len, buf, len);
@@ -60,11 +67,18 @@ void shell_ewrite(shell_t *s, const char *buf, size_t len) {
     shell_write(s, buf, len);
 }
 
+// As shell_core.c's shell_printf(): SHELL_PRINTF_MAX (256) bytes, a longer line cut to end in a
+// newline.
 static void vout(shell_t *sh, const char *fmt, va_list ap) {
-    char buf[1024];
+    char buf[256];
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
-    if (n > 0)
-        shell_write(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+    if (n < 0)
+        return;
+    if ((size_t)n >= sizeof(buf)) {
+        n = (int)sizeof(buf) - 1;
+        buf[n - 1] = '\n';
+    }
+    shell_write(sh, buf, (size_t)n);
 }
 
 void shell_eprintf(shell_t *sh, const char *fmt, ...) {
@@ -91,12 +105,22 @@ void shell_job_failed(shell_t *s) {
 #define SHELL_PIPE_STUB_OWN_MESSAGES
 #include "shell_pipe_stub.h"
 
+// rm -r asks before each walk step: the test's hook runs there, mid-walk (`asks` counts them).
+static int asks;
+static void (*hook)(int ask);
+static int no_room_every;       // every n-th ask says no room (0: never)
+
 int shell_write_space(shell_t *sh) {
     (void)sh;
-    return 4096;
+    asks++;
+    blocked = false;
+    if (hook)
+        hook(asks);
+    blocked = no_room_every && asks % no_room_every == 0;
+    return blocked ? 0 : 4096;
 }
 
-static char logged[512];
+static char logged[LOG_LINE_MAX];   // cut there, as log.c does
 static int log_lines;
 
 void log_msg(int priority, const char *fmt, ...) {
@@ -110,13 +134,25 @@ void log_msg(int priority, const char *fmt, ...) {
 
 static int steps;               // the last job's steps
 static int cancel_at;           // the step that gets Ctrl-C (0: none)
+static bool cancel_ends;        // and it's shell_end()'s, not a Ctrl-C
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
-    for (steps = 1; step(sh, arg, cancel_at && steps == cancel_at); steps++)
+    for (steps = 1;; steps++) {
+        bool cancel = cancel_at && steps == cancel_at;
+        sh->ending = cancel && cancel_ends;
+        bool more = step(sh, arg, cancel);
+        sh->ending = false;
+        if (!more)
+            return;
+        if (cancel) {
+            CHECK(!"a cancelled job went on");
+            return;
+        }
         if (steps >= 1000000) {
             CHECK(!"the job never ended");
             return;
         }
+    }
 }
 
 // --- the shell ------------------------------------------------------------------------------
@@ -124,6 +160,13 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 static const shell_io_t io_console = {.name = "console", .admin = true};
 static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
 static shell_t sh;
+static shell_t *others[2];      // other shells in use (shell_nth()), besides sh
+
+shell_t *shell_nth(unsigned i) {
+    if (i == 0)
+        return &sh;
+    return i - 1 < sizeof(others) / sizeof(others[0]) ? others[i - 1] : NULL;
+}
 
 static void run(const char *line) {
     char buf[512];
@@ -138,7 +181,18 @@ static void run(const char *line) {
     failed_calls = 0;
     log_lines = 0;
     logged[0] = '\0';
+    asks = 0;
+    blocked = false;
     rm_commands[0].runv(&sh, argc, argv);
+}
+
+// `rm -r <path>` from another shell, while sh's job runs (from a hook): its output is added.
+static void run_from(shell_t *other, const char *path) {
+    char word[2][256] = {"rm", "-r"};
+    char p[256];
+    snprintf(p, sizeof(p), "%s", path);
+    char *argv[] = {word[0], word[1], p, NULL};
+    rm_commands[0].runv(other, 3, argv);
 }
 
 #define CHECK_OUT(expected) do {                                                            \
@@ -165,6 +219,11 @@ static void card(BYTE fmt) {
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
     cancel_at = 0;
+    cancel_ends = false;
+    hook = NULL;
+    no_room_every = 0;
+    gen = 1;
+    others[0] = others[1] = NULL;
 }
 
 static void card_end(void) {
@@ -268,7 +327,7 @@ static void tree_deleted(BYTE fmt) {
     CHECK(!exists("/t"));
     CHECK(exists("/keep/f"));
     CHECK_EQ(log_lines, 1);
-    CHECK(strstr(logged, "rm -r: /t: 14 directories, 60 files deleted (from console)") != NULL);
+    CHECK(!strcmp(logged, "rm -r: 14 directories, 60 files deleted: /t (from console)"));
     // Relative, with -v, a directory of one file.
     dir("/keep/one");
     put("/keep/one/x");
@@ -471,6 +530,308 @@ TEST(rm_r_stops_on_ctrl_c) {
     ctrl_c(FM_EXFAT);
 }
 
+// --- the lock table -------------------------------------------------------------------------
+
+// FF_FS_LOCK files in /locks, to fill FatFs's lock table with.
+static FIL held[FF_FS_LOCK];
+static int n_held;
+
+static void lock_files(void) {
+    dir("/locks");
+    for (int i = 0; i < FF_FS_LOCK; i++) {
+        char p[32];
+        snprintf(p, sizeof(p), "/locks/%d", i);
+        put(p);
+    }
+}
+
+// Open lock files until the table is full: how many it took.
+static int hold_all(void) {
+    while (n_held < FF_FS_LOCK) {
+        char p[32];
+        snprintf(p, sizeof(p), "/locks/%d", n_held);
+        if (f_open(&held[n_held], p, FA_READ) != FR_OK)
+            break;
+        n_held++;
+    }
+    return n_held;
+}
+
+static void release_all(void) {
+    while (n_held)
+        f_close(&held[--n_held]);
+}
+
+// Nothing left open: every slot of the lock table can be taken.
+static void table_free(void) {
+    CHECK_EQ(hold_all(), FF_FS_LOCK);
+    release_all();
+}
+
+// --- more tests ------------------------------------------------------------------------------
+
+static void change_card(int ask) {
+    if (ask == 20)
+        gen = 2;                            // unmounted and mounted again
+}
+
+static void card_changed(BYTE fmt) {
+    card(fmt);
+    lock_files();
+    deep(12);                               // more than one step's 64 entries
+    hook = change_card;
+    run("rm -r /t");
+    CHECK_HAS("rm: /t: stopped (the card changed): ");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(strstr(logged, "stopped: the card changed: /t") != NULL);
+    CHECK(exists("/t"));
+    table_free();                           // the walk's directories closed
+    card_end();
+}
+
+TEST(rm_r_stops_when_the_card_changes) {
+    card_changed(FM_FAT32);
+    card_changed(FM_EXFAT);
+}
+
+// Every third ask finds no room: nothing is written then (the stub checks), the job waits.
+static void slow_client(BYTE fmt) {
+    card(fmt);
+    deep(6);
+    no_room_every = 3;
+    run("rm -rv /t");
+    CHECK_HAS("deleted /t/d0/d1/d2/d3/d4/d5/\n");
+    CHECK_HAS("rm: /t: 7 directories, 30 files deleted\n");
+    CHECK(!exists("/t"));
+    CHECK(steps > asks / 3);                // each ask with no room ended a step
+    card_end();
+}
+
+TEST(rm_r_waits_for_a_slow_client) {
+    slow_client(FM_FAT32);
+    slow_client(FM_EXFAT);
+}
+
+// Stopped with more levels than WALK_OPEN being walked: every directory closed.
+static void stopped_deep(BYTE fmt) {
+    card(fmt);
+    lock_files();
+    deep(12);
+    char deepest[256] = "/t";
+    for (int d = 0; d < 11; d++) {
+        size_t len = strlen(deepest);
+        snprintf(deepest + len, sizeof(deepest) - len, "/d%d", d);
+    }
+    cancel_at = 2;
+    run("rm -r /t");
+    CHECK_HAS("rm: /t: stopped (Ctrl-C): ");
+    CHECK(strstr(logged, "stopped: Ctrl-C: /t (from console)") != NULL);
+    CHECK(!exists(deepest));                // it was down there,
+    CHECK(exists("/t/zafter0"));            // with the top still to finish
+    table_free();
+    cancel_ends = true;                     // the session ends: said as such
+    cancel_at = 1;
+    run("rm -r /t");
+    CHECK_HAS("rm: /t: stopped (the session ended): ");
+    CHECK(strstr(logged, "stopped: the session ended: /t") != NULL);
+    CHECK_EQ(failed_calls, 1);
+    table_free();
+    card_end();
+}
+
+TEST(rm_r_stopped_deep_closes_every_directory) {
+    stopped_deep(FM_FAT32);
+    stopped_deep(FM_EXFAT);
+}
+
+// At the 6th entry three levels are open (/t, d0, d1: f_readdir() gives no "." or ".."), and
+// the next directory needs a fourth. (A walk with WALK_OPEN open only trades its own entries.)
+static void fill_table(int ask) {
+    if (ask == 6)
+        hold_all();
+}
+
+// FatFs's lock table full (other commands, SFTP): the directories it can't open stay, with
+// their parents; nothing leaks, and a second run finishes.
+static void table_full(BYTE fmt) {
+    card(fmt);
+    lock_files();
+    deep(6);
+    hold_all();                             // before the start
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: FatFs error 18\nrm: /t: 0 directories, 0 files deleted, 1 left\n");
+    CHECK_EQ(failed_calls, 1);
+    release_all();
+    hook = fill_table;                      // and during the walk
+    run("rm -r /t");
+    CHECK_HAS("FatFs error 18\n");
+    CHECK_HAS(" left\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/t"));
+    release_all();
+    hook = NULL;
+    table_free();
+    run("rm -r /t");
+    CHECK_HAS("rm: /t: ");
+    CHECK(!strstr(out, "left"));
+    CHECK(!exists("/t"));
+    card_end();
+}
+
+TEST(rm_r_with_the_lock_table_full) {
+    table_full(FM_FAT32);
+    table_full(FM_EXFAT);
+}
+
+// A working directory spelled another way (case, an 8.3 alias), and another shell's.
+static void cwd_spellings(BYTE fmt) {
+    card(fmt);
+    deep(2);
+    dir("/long_directory_name");
+    dir("/long_directory_name/sub");
+    strcpy(sh.cwd, "/T/D0");
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: is the current directory or above it\n");
+    strcpy(sh.cwd, "/t");
+    run("rm -r /T");
+    CHECK_OUT("rm: /T: is the current directory or above it\n");
+    FILINFO fi;
+    CHECK(f_stat("/long_directory_name", &fi) == FR_OK);
+    if (fi.altname[0] && strcmp(fi.altname, fi.fname)) {    // FAT32: the 8.3 alias
+        snprintf(sh.cwd, sizeof(sh.cwd), "/%s/sub", fi.altname);
+        run("rm -r /long_directory_name");
+        CHECK_OUT("rm: /long_directory_name: is the current directory or above it\n");
+    }
+    strcpy(sh.cwd, "/");
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    other.io = &io_ssh;
+    strcpy(other.cwd, "/T/d0/D1");
+    others[0] = &other;
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: another shell's working directory is in it (ssh)\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/t/d0/before"));
+    CHECK_EQ(log_lines, 0);
+    run("rm -r /long_directory_name");      // not where the other shell is
+    CHECK_OUT("rm: /long_directory_name: 2 directories, 0 files deleted\n");
+    card_end();
+}
+
+TEST(rm_r_refuses_a_working_directory_however_spelled) {
+    cwd_spellings(FM_FAT32);
+    cwd_spellings(FM_EXFAT);
+}
+
+static shell_t second;
+
+static void overlapping(int ask) {
+    if (ask != 3)
+        return;
+    run_from(&second, "/t");                // around the tree being deleted
+    run_from(&second, "/t/d0/d1");          // in it
+    run_from(&second, "/T/D0");             // it, spelled another way
+}
+
+static void overlap(BYTE fmt) {
+    card(fmt);
+    deep(4);
+    memset(&second, 0, sizeof(second));
+    second.io = &io_ssh;
+    strcpy(second.cwd, "/");
+    hook = overlapping;
+    run("rm -r /t/d0");
+    CHECK_HAS("rm: /t: another rm -r is deleting it, or a tree around it\n");
+    CHECK_HAS("rm: /t/d0/d1: another rm -r is deleting it, or a tree around it\n");
+    CHECK_HAS("rm: /T/D0: another rm -r is deleting it, or a tree around it\n");
+    CHECK_HAS("rm: /t/d0: 4 directories, 15 files deleted\n");
+    CHECK_EQ(failed_calls, 3);              // the refused three
+    CHECK_EQ(log_lines, 1);
+    CHECK(!exists("/t/d0") && exists("/t/before"));
+    hook = NULL;
+    run("rm -r /t");                        // the first one ended: no longer in the way
+    CHECK_OUT("rm: /t: 1 directory, 5 files deleted\n");
+    card_end();
+}
+
+TEST(rm_r_refuses_a_tree_another_rm_r_is_deleting) {
+    overlap(FM_FAT32);
+    overlap(FM_EXFAT);
+}
+
+// Several entries kept in each of 8 levels, before and after its subdirectory, so levels closed
+// for deeper ones are opened again past entries that are still there.
+static void kept_in_reopened(BYTE fmt) {
+    card(fmt);
+    char p[256] = "/t";
+    dir(p);
+    static const char *const before[] = {"k0", "k1", "k2", "f0"};
+    static const char *const after[] = {"f1", "k3", "w0", "w1"};
+    for (int d = 0; d < 8; d++) {
+        char f[300];
+        for (int i = 0; i < 4; i++) {
+            snprintf(f, sizeof(f), "%s/%s", p, before[i]);
+            put(f);
+        }
+        if (d < 7) {
+            snprintf(f, sizeof(f), "%s/sub", p);
+            dir(f);
+        }
+        for (int i = 0; i < 4; i++) {
+            snprintf(f, sizeof(f), "%s/%s", p, after[i]);
+            put(f);
+        }
+        for (int i = 0; i < 4; i++) {
+            snprintf(f, sizeof(f), "%s/k%d", p, i);
+            CHECK(f_chmod(f, AM_RDO, AM_RDO) == FR_OK);
+        }
+        strcat(p, "/sub");
+    }
+    run("rm -r /t");
+    CHECK_HAS("rm: /t/sub/sub/sub/sub/sub/k1: read-only\n");
+    CHECK_HAS("rm: /t: 0 directories, 32 files deleted, 40 left\n");
+    int said = 0;
+    for (const char *o = out; (o = strstr(o, ": read-only\n")); o++)
+        said++;
+    CHECK_EQ(said, 32);                     // each once: none read twice, none skipped
+    int files, dirs;
+    count("/t", &files, &dirs);
+    CHECK_EQ(files, 32);
+    CHECK_EQ(dirs, 8);
+    card_end();
+}
+
+TEST(rm_r_reopened_levels_keep_their_place) {
+    kept_in_reopened(FM_FAT32);
+    kept_in_reopened(FM_EXFAT);
+}
+
+// An argument near the path limit: lines past SHELL_PRINTF_MAX whole, the log line's counts first.
+static void long_argument(BYTE fmt) {
+    card(fmt);
+    char p[256] = "/";
+    memset(p + 1, 'n', 239);
+    p[240] = '\0';
+    dir(p);
+    char f[300];
+    snprintf(f, sizeof(f), "%s/f", p);
+    put(f);
+    char line[300], want[1024];
+    snprintf(line, sizeof(line), "rm -rv %s", p);
+    run(line);
+    snprintf(want, sizeof(want), "deleted %s/f\ndeleted %s/\nrm: %s: 1 directory, 1 file deleted\n",
+             p, p, p);
+    CHECK_OUT(want);
+    CHECK(!strncmp(logged, "rm -r: 1 directory, 1 file deleted: /nnn", 40));
+    CHECK(!exists(p));
+    card_end();
+}
+
+TEST(rm_r_long_lines_are_whole) {
+    long_argument(FM_FAT32);
+    long_argument(FM_EXFAT);
+}
+
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
     RUN(rm_r_deletes_a_tree);
@@ -480,4 +841,12 @@ TEST_MAIN(
     RUN(rm_r_keeps_what_cannot_go_and_its_parents);
     RUN(rm_r_a_path_too_long_is_kept);
     RUN(rm_r_stops_on_ctrl_c);
+    RUN(rm_r_stops_when_the_card_changes);
+    RUN(rm_r_waits_for_a_slow_client);
+    RUN(rm_r_stopped_deep_closes_every_directory);
+    RUN(rm_r_with_the_lock_table_full);
+    RUN(rm_r_refuses_a_working_directory_however_spelled);
+    RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
+    RUN(rm_r_reopened_levels_keep_their_place);
+    RUN(rm_r_long_lines_are_whole);
 )

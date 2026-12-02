@@ -347,6 +347,11 @@ static const shell_io_t io_console = {.name = "console", .admin = true};
 static const shell_io_t io_ssh_files = {.name = "ssh", .admin = false};
 static shell_t sh;
 
+// rm -r's check of other shells' working directories (rm.c): this one alone.
+shell_t *shell_nth(unsigned i) {
+    return i == 0 ? &sh : NULL;
+}
+
 static void out_clear(void) {
     out_len = 0;
     out[0] = '\0';

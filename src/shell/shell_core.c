@@ -1039,7 +1039,7 @@ static void run_line(shell_t *sh, char *cmd) {
 
 // --- input ---------------------------------------------------------------------
 
-// shell_nth(): the shells from shell_bind() to shell_end().
+// shell_nth(): the shells from shell_bind() to shell_forget().
 static shell_t *shells[SHELL_MAX_SHELLS];
 
 static void shells_add(shell_t *sh) {
@@ -1054,7 +1054,7 @@ static void shells_add(shell_t *sh) {
         shells[free_at] = sh;
 }
 
-static void shells_remove(shell_t *sh) {
+void shell_forget(shell_t *sh) {
     for (int i = 0; i < SHELL_MAX_SHELLS; i++)
         if (shells[i] == sh)
             shells[i] = NULL;
@@ -1223,7 +1223,6 @@ void shell_end(shell_t *sh) {
     }
     pipe_drop(sh);
     sh->ending = false;
-    shells_remove(sh);
     sh->answer = NULL;
     sh->secret = false;
     sh->ask_eof = false;

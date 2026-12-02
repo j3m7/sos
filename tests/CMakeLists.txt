@@ -1111,8 +1111,10 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_man_install PRIVATE fatfs_host)
     add_test(NAME man_install COMMAND test_man_install)
     # src/files/rm.c and walk.c on real FatFs (#675): rm -r deletes a tree while reading it,
-    # deeper than the walk keeps open and wider than a step; refusals delete nothing; what can't
-    # go stays with its parents; Ctrl-C. FAT32 and exFAT.
+    # deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
+    # directory however spelled, another shell's, another rm -r's tree); what can't go stays with
+    # its parents (a full lock table too); a card change, a slow client, Ctrl-C and a session
+    # ending close everything. FAT32 and exFAT.
     add_executable(test_rm_fatfs test_rm_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/rm.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
