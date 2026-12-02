@@ -241,7 +241,7 @@ ssh_server_t* ssh_server_new(unsigned max_sessions, size_t rxbuf_size, size_t tx
 	/* rb_tcp_in must hold a full TCP window: lwIP may deliver everything the window allows in
 	   one pbuf chain (e.g. after reassembling out-of-order segments), and a chain that can
 	   never fit would stall the connection. */
-	st->tcp_in_size = rxbuf_size > TCP_WND ? rxbuf_size : TCP_WND;
+	st->tcp_in_size = rxbuf_size > PICO_SSHD_TCP_WND ? rxbuf_size : PICO_SSHD_TCP_WND;
 	st->rxbuf_size = rxbuf_size;
 	st->txbuf_size = txbuf_size;
 
@@ -314,8 +314,8 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 
 	/* The buffers are allocated by ssh_session_setup() in thread context (this callback runs in
 	   interrupt context, where the heap must not be used). Hold input that arrives before then;
-	   the window isn't reopened until wolfSSH consumes data, so it can't exceed TCP_WND, which
-	   is the size of rb_tcp_in. */
+	   the window isn't reopened until wolfSSH consumes data, so it can't exceed the session's
+	   window (PICO_SSHD_TCP_WND), which is the size of rb_tcp_in. */
 	if (!ss->rb_tcp_in.buf) {
 		if (ss->rx_held)
 			pbuf_cat(ss->rx_held, p);
@@ -326,7 +326,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 	}
 
 	/* The window is only reopened (tcp_recved) as receive_cb() hands bytes to wolfSSH, and
-	   rb_tcp_in holds at least TCP_WND, so the data always fits. Should it not, ERR_MEM makes
+	   rb_tcp_in holds at least the session's window, so the data always fits. Should it not, ERR_MEM makes
 	   lwIP keep the pbuf chain and redeliver it later. */
 	len = p->tot_len;
 	if (len > ssh_ringbuffer_free(&ss->rb_tcp_in)) {
@@ -384,6 +384,12 @@ static err_t close_client_connection(struct tcp_pcb *pcb)
 	tcp_err(pcb, NULL);
 	tcp_poll(pcb, NULL, 0);
 
+	/* Give back the window taken at accept: lwIP resets a connection closed with less than
+	   TCP_WND open, as it would one whose data the application never took. Data not taken
+	   still leaves it short, and that still resets. */
+#if PICO_SSHD_TCP_WND < TCP_WND
+	pcb->rcv_wnd += TCP_WND - PICO_SSHD_TCP_WND;
+#endif
 	if ((err = tcp_close(pcb)) != ERR_OK) {
 		tcp_abort(pcb);
 		err = ERR_ABRT;
@@ -758,6 +764,17 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	   for the previous one to be ACKed, and clients delay ACKs (~40 ms): output written in
 	   small pieces (a shell job printing a file) then crawled at ~1 KB per round trip. */
 	tcp_nagle_disable(pcb);
+	/* The session's window (PICO_SSHD_TCP_WND): nothing has been received yet (lwIP calls
+	   accept before it takes any data the handshake's last ACK carries), so rb_tcp_in, which
+	   is that size, holds whatever the window lets in. The SYN-ACK already went out offering
+	   TCP_WND, and the edge only comes down with our next segment, so a client may send more
+	   than this before then. That is harmless: an SSH client's first flight (banner, KEXINIT)
+	   is ~2 KB and then waits for ours. Once rb_tcp_in exists, data that doesn't fit gets
+	   ERR_MEM and lwIP redelivers it; before that, held input larger than rb_tcp_in fails
+	   ssh_session_setup() and only that session is closed. */
+#if PICO_SSHD_TCP_WND < TCP_WND
+	pcb->rcv_wnd = pcb->rcv_ann_wnd = PICO_SSHD_TCP_WND;
+#endif
 
 	return ERR_OK;
 }
@@ -1320,7 +1337,8 @@ static bool ssh_session_setup(ssh_session_t *ss)
 			ss->rx_held = NULL;
 		}
 		cyw43_arch_lwip_end();
-		if (!fits) {	/* can't happen while the window is bounded by TCP_WND */
+		if (!fits) {	/* only a client that sends more than PICO_SSHD_TCP_WND before our
+				   first segment after the SYN-ACK (see ssh_server_accept) */
 			LOG_MSG(LOG_ERR, "ssh_session_setup: early input larger than the input buffer");
 			return false;
 		}

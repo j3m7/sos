@@ -41,6 +41,7 @@
 #include "net/fetchline.h"
 #include "net/http.h"
 #include "shell/progline.h"
+#include "lwip/opt.h"           // TCP_WND
 #include "shell/termtext.h"
 
 #define PATH_LEN      256           // as the file commands (FatFs long names: 255 characters)
@@ -539,6 +540,10 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         .max_redirects = HTTP_REDIRECTS_MAX,
         .allow_plain = true,
         .allow_downgrade = downgrade,
+        // The largest window (#678): one connection's rate is window / round-trip time, and a
+        // download is what it's for. Its receive buffer is TCP_WND too, freed when it closes;
+        // every other connection keeps 8 segments.
+        .rx_window = TCP_WND,
     };
     j->req = http_start(&o, &err);
     if (!j->req) {

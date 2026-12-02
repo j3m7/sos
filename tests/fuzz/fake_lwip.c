@@ -93,7 +93,9 @@ struct fake_conn {
     struct pbuf *held;                  // refused with ERR_MEM: lwIP's, delivered again
     bool fin_pending;
     bool rst_pending;
-    size_t wnd;                         // receive window open
+    size_t wnd;                         // receive window open (mirrored in pcb->rcv_wnd)
+    size_t wnd_max;                     // the most it may be: TCP_WND, or what accept held it to
+    bool closed_with_rst;               // tcp_close() with less than TCP_WND open: lwIP resets
     size_t unacked, ack_pending;
     size_t seg[TCP_SND_QUEUELEN + 1];   // the send queue's writes, oldest first
     unsigned nseg, segs;                // writes queued; segments they take
@@ -192,7 +194,7 @@ static struct fake_conn *new_conn(void) {
         if (!conns[i].used) {
             memset(&conns[i], 0, sizeof(conns[i]));
             conns[i].used = true;
-            conns[i].wnd = TCP_WND;
+            conns[i].wnd = conns[i].wnd_max = TCP_WND;
             return &conns[i];
         }
     }
@@ -205,6 +207,7 @@ static struct tcp_pcb *new_pcb(struct fake_conn *c) {
         abort();
     memset(pcb, 0, sizeof(*pcb));
     pcb->fake = c;
+    pcb->rcv_wnd = pcb->rcv_ann_wnd = (tcpwnd_size_t)c->wnd;
     c->pcb = pcb;
     live_pcbs++;
     return pcb;
@@ -319,8 +322,9 @@ void tcp_recved(struct tcp_pcb *pcb, u16_t len) {
     need_lock();
     struct fake_conn *c = conn_of(pcb);
     c->wnd += len;
-    if (c->wnd > TCP_WND)
+    if (c->wnd > c->wnd_max)
         die("tcp_recved() reopened more than was delivered");
+    pcb->rcv_wnd = (tcpwnd_size_t)c->wnd;
 }
 
 u16_t tcp_sndbuf(const struct tcp_pcb *pcb) {
@@ -343,6 +347,11 @@ err_t tcp_close(struct tcp_pcb *pcb) {
         c->fail[FAKE_FAIL_CLOSE]--;
         return ERR_MEM;
     }
+    // lwIP tcp_close_shutdown(): an open connection whose window isn't all open (TCP_WND) is
+    // reset, as one with data the application never took. pcb->rcv_wnd is the fake's count
+    // plus whatever the caller gave back before closing.
+    if (!c->listener)
+        c->closed_with_rst = pcb->rcv_wnd != TCP_WND;
     if (c->listener || !c->close_later) {
         if (c->listener)
             listener = NULL;
@@ -407,10 +416,13 @@ void fake_pass_begin(void) {
 // the window as it arrives, before the callback (which may reopen it from inside); data held
 // from an earlier refusal was counted then.
 static void deliver(struct fake_conn *c, struct pbuf *p, size_t n, bool fresh) {
-    if (fresh)
+    if (fresh) {
         c->wnd -= n;
+        c->pcb->rcv_wnd = (tcpwnd_size_t)c->wnd;
+    }
     if (!c->recv) {                     // lwIP tcp_recv_null(): taken, the window reopened
         c->wnd += n;
+        c->pcb->rcv_wnd = (tcpwnd_size_t)c->wnd;
         pbuf_free(p);
         return;
     }
@@ -528,6 +540,10 @@ fake_conn_t *fake_connect(uint32_t ip, uint16_t port) {
     pcb->remote_port = port;
     in_irq = true;
     err_t r = listener->accept(listener->arg, pcb, ERR_OK);
+    // A window the accept callback held lower, before any data (lwIP takes the handshake's
+    // data only after accept): from now on the most it may reopen to.
+    if (c->pcb && pcb->rcv_wnd < c->wnd)
+        c->wnd = c->wnd_max = pcb->rcv_wnd;
     // lwIP tcp_process(): an accept that fails (not ERR_ABRT) aborts the new pcb.
     if (r != ERR_OK && r != ERR_ABRT && c->pcb) {
         tcp_err_fn errf = c->err;
@@ -590,6 +606,14 @@ void fake_close_later(fake_conn_t *c, bool later) {
 
 void fake_time(uint64_t us) {
     now_us += us;
+}
+
+bool fake_conn_closed_with_rst(const fake_conn_t *c) {
+    return c->closed_with_rst;
+}
+
+size_t fake_conn_window_max(const fake_conn_t *c) {
+    return c->wnd_max;
 }
 
 bool fake_conn_open(const fake_conn_t *c) {

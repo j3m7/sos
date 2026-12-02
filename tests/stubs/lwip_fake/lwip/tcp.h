@@ -33,7 +33,10 @@ typedef int8_t err_t;
 
 // config/lwipopts.h
 #define TCP_MSS          1460
-#define TCP_WND          (8 * TCP_MSS)
+#define TCP_WND          (16 * TCP_MSS)        // SOS_TCP_WND_FETCH_SEGS
+#define SOS_TCP_WND_SMALL (8 * TCP_MSS)
+#define PICO_SSHD_TCP_WND SOS_TCP_WND_SMALL
+typedef u16_t tcpwnd_size_t;
 #define TCP_SND_BUF      (8 * TCP_MSS)
 #define TCP_SND_QUEUELEN ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define TCP_TMR_INTERVAL 50
@@ -63,6 +66,9 @@ struct tcp_pcb {
     u32_t keep_idle, keep_intvl, keep_cnt;
     u8_t so_options;
     u8_t prio;                  // tcp_setprio()
+    // The receive window as lwIP keeps it: the fake mirrors its own count here, takes what the
+    // accept callback sets, and checks it at tcp_close() (less than TCP_WND open: a reset).
+    tcpwnd_size_t rcv_wnd, rcv_ann_wnd;
     // The fake's own (fake_lwip.c).
     struct fake_conn *fake;
 };

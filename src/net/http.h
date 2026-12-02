@@ -66,6 +66,10 @@ typedef struct {
     bool allow_plain;
     bool allow_downgrade;           // with allow_plain: a redirect from https to plain http may be
                                     // followed (otherwise it's refused; http to https always is)
+    // The TCP receive window, and receive buffer, of each connection (tls_opts_t.rx_window):
+    // 0 for the usual 8 segments; TCP_WND for a bulk download such as fetch's (#678), which
+    // goes as fast as window / round-trip time allows.
+    uint32_t rx_window;
 } http_opts_t;
 
 typedef struct http_req http_req_t;

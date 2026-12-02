@@ -144,6 +144,35 @@ TEST(penalties_survive_rotation) {
     fake_lwip_reset(true);
 }
 
+// --- #678: a session's receive window ------------------------------------------------------
+
+// TCP_WND is fetch's window; a session is held to PICO_SSHD_TCP_WND at accept, the size of its
+// TCP input buffer, and gives the rest back before tcp_close(), so a client that hangs up after
+// everything was read gets a FIN, not a reset. A refused connection never reads: TCP_WND.
+TEST(session_window_held_and_given_back) {
+    CHECK(PICO_SSHD_TCP_WND < TCP_WND);             // the case this test is about
+    sh_begin(SH_FRESH);
+    fake_conn_t *c = fake_connect(IP4(10, 0, 4, 1), 44000);
+    sh_pass();
+    CHECK(c != NULL && fake_conn_open(c));
+    CHECK_EQ(fake_conn_window_max(c), (size_t)PICO_SSHD_TCP_WND);
+    static const uint8_t hello[] = "SSH-2.0-OpenSSH_9.9\r\n";
+    fake_data(c, hello, sizeof(hello) - 1, 1);
+    for (int p = 0; p < 4; p++) {
+        fake_all_ack();
+        sh_pass();
+    }
+    fake_fin(c);
+    for (int p = 0; p < 4; p++) {
+        fake_all_ack();
+        sh_pass();
+    }
+    CHECK(!fake_conn_open(c));
+    CHECK(!fake_conn_closed_with_rst(c));
+    sh_destroy();
+    fake_lwip_reset(true);
+}
+
 int main(void) {
     RUN(stop_then_fin);
     RUN(stop_then_reset);
@@ -151,6 +180,7 @@ int main(void) {
     RUN(grace_short_only_when_someone_waits);
     RUN(grace_long_lets_a_slow_login_finish);
     RUN(penalties_survive_rotation);
+    RUN(session_window_held_and_given_back);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
 }

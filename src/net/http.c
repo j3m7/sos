@@ -26,6 +26,7 @@ struct http_req {
     uint8_t max_redirects, redirects;
     bool allow_plain, allow_downgrade;
     uint32_t timeout_ms;
+    uint32_t rx_window;                 // http_opts_t's: each connection's (redirects too)
     tls_conn_t *tls;
 
     char *out;                  // request headers and body; freed once sent
@@ -97,8 +98,9 @@ static const char *begin(http_req_t *r, const char *content_type, const char *co
     r->state = HTTP_CONNECTING;
     // No ALPN: HTTP/1.1 is the default without it, and tls/ would refuse a server that
     // doesn't do ALPN at all.
-    r->tls = r->url.plain ? tls_open_plain(r->url.host, r->url.port, r->timeout_ms, TLS_USER)
-                          : tls_open(r->url.host, r->url.port, NULL, r->timeout_ms, TLS_USER);
+    tls_opts_t to = {.rx_window = r->rx_window};
+    r->tls = r->url.plain ? tls_open_plain(r->url.host, r->url.port, &to, r->timeout_ms, TLS_USER)
+                          : tls_open_ex(r->url.host, r->url.port, &to, r->timeout_ms, TLS_USER);
     if (!r->tls) {
         heap_release(HEAP_HTTP, r->out);
         r->out = NULL;
@@ -142,6 +144,7 @@ http_req_t *http_start(const http_opts_t *o, const char **err) {
     }
     http_url_format(&r->url, r->url_text, sizeof(r->url_text));
     r->timeout_ms = o->timeout_ms ? o->timeout_ms : HTTP_DEFAULT_TIMEOUT;
+    r->rx_window = o->rx_window;
     r->start_us = time_us_64();
     *err = begin(r, o->content_type, o->headers, o->body, o->body_len);
     if (*err) {

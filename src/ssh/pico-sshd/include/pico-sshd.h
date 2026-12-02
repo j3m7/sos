@@ -44,6 +44,14 @@
 
 #include "pico-sshd/ringbuffer.h"
 
+/* A session's TCP receive window, in bytes (at most TCP_WND). An application whose TCP_WND is
+   larger for other connections keeps SSH sessions, and the TCP input buffer each one allocates,
+   at this size: the window is lowered when a connection is accepted and given back before it
+   is closed (lwIP resets a connection closed with less than TCP_WND of window open). */
+#ifndef PICO_SSHD_TCP_WND
+#define PICO_SSHD_TCP_WND TCP_WND
+#endif
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -144,7 +152,7 @@ struct ssh_server_t {
 	WOLFSSH_CTX *ssh_ctx;              /* SSH server context */
 	ssh_session_t *sessions;           /* session slots */
 	size_t rxbuf_size, txbuf_size;     /* per-session buffer sizes (rb_in, rb_out) */
-	size_t tcp_in_size;                /* rb_tcp_in size: at least TCP_WND */
+	size_t tcp_in_size;                /* rb_tcp_in size: at least PICO_SSHD_TCP_WND */
 	unsigned max_sessions;             /* number of slots */
 
 	/* Statistics */

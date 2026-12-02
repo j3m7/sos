@@ -29,8 +29,9 @@ stubbing lwIP". Phase 3 showed it is:
     `err`, `poll`, `write`, `output`, `sndbuf`, `sndqueuelen`, `recved`, `close`, `abort`,
     `nagle_disable`, `pbuf_free`, `pbuf_cat`, `ip_set_option`;
   - helpers: `ip_addr_set`, `ip_addr_cmp`, `ip4addr_ntoa`, `ipaddr_ntoa_r`;
-  - fields: `pcb->remote_ip`, `remote_port`, `keep_idle`, `keep_intvl`, `keep_cnt`;
-  - constants: `TCP_WND`, `TCP_SND_QUEUELEN`, `TCP_TMR_INTERVAL`, `ERR_*`.
+  - fields: `pcb->remote_ip`, `remote_port`, `keep_idle`, `keep_intvl`, `keep_cnt`,
+    `rcv_wnd`, `rcv_ann_wnd`;
+  - constants: `TCP_WND`, `PICO_SSHD_TCP_WND`, `TCP_SND_QUEUELEN`, `TCP_TMR_INTERVAL`, `ERR_*`.
 - **From the Pico SDK:** `time_us_64`, `get_absolute_time`, `sleep_us` (the bounded wait in
   `ssh_session_write()`), and the lwIP lock pair.
 - **What the application gives it:** `auth_cb`, `log_cb` and `allow_connect_cb`. The
@@ -68,9 +69,12 @@ not of TCP: there are no segments, no retransmission and no real windows on the 
   - `recv` returns `ERR_MEM`: lwIP keeps the chain and delivers it again later. The fake checks
     the server didn't free it, and redelivers it on the next tick.
   - Each delivery splits the data into a chain of 1 to 4 pbufs, chosen by the script.
-- **Receive window:** `TCP_WND` bytes are open at the start. Delivered bytes close it and
-  `tcp_recved()` reopens it. The fake delivers no more than is open; the rest waits. It aborts
-  if `tcp_recved()` reopens more than was delivered.
+- **Receive window:** `TCP_WND` bytes are open at the start; a window the accept callback set
+  lower in `pcb->rcv_wnd` (a session's `PICO_SSHD_TCP_WND`, #678) is the most it opens to from
+  then on. Delivered bytes close it and `tcp_recved()` reopens it, and the fake keeps
+  `pcb->rcv_wnd` equal to it. The fake delivers no more than is open; the rest waits. It aborts
+  if `tcp_recved()` reopens more than was delivered. `tcp_close()` with `pcb->rcv_wnd` short of
+  `TCP_WND` is recorded as a reset, as lwIP sends one (`fake_conn_closed_with_rst()`).
 - **Send side:** `tcp_write` copies into a per-pcb send queue bounded like lwIP's: `TCP_SND_BUF`
   bytes and `TCP_SND_QUEUELEN` segments. `tcp_sndbuf` and `tcp_sndqueuelen` report what's left.
   An ACK event takes bytes off the queue and calls the sent callback. What the server wrote is
