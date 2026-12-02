@@ -27,6 +27,12 @@
 // A plain connection: its 11.7 KB receive buffer and the caller's (an http request ~7 KB, fetch's
 // 4 KB write buffer), with some headroom.
 #define TLS_PLAIN_HEAP_NEEDED (32 * 1024)
+// The largest single block wolfSSL takes on a connection (#687), which must fit in one free block
+// (heap_largest_free()), not just in the free total: free memory can lie in holes too small for
+// it. Measured on dev-1: 4.1-5.0 KB during handshakes (http, fetch, NTS, IMAP, SMTP), and the
+// input buffer for a whole record once data comes, 14.3 KB for a near-full 16 KB record; a full
+// one (16 KB plus the record's header and MAC/padding) is about 16.6 KB. With some margin:
+#define TLS_BLOCK_NEEDED      (18 * 1024)
 
 typedef enum {
     TLS_SYSTEM,         // the firmware's own (NTS)
@@ -35,12 +41,19 @@ typedef enum {
 
 // NULL if a connection for `use` may open, with `open` connections open (TLS and plain), of which
 // `open_user` are TLS_USER and `opening` are TLS connections that haven't finished their
-// handshake, and `heap_free` bytes of heap free; otherwise why not. Connections still opening
-// haven't reached their peak, so the free heap must cover TLS_HEAP_NEEDED for each of them as
-// well as what the new one needs (TLS_HEAP_NEEDED, or TLS_PLAIN_HEAP_NEEDED if `plain`): two
-// requests started in the same second don't both count on the same free memory.
+// handshake, `heap_free` bytes of heap free and `heap_largest` in its largest block; otherwise
+// why not. Connections still opening haven't reached their peak, so the free heap must cover
+// TLS_HEAP_NEEDED for each of them as well as what the new one needs (TLS_HEAP_NEEDED, or
+// TLS_PLAIN_HEAP_NEEDED if `plain`): two requests started in the same second don't both count on
+// the same free memory. And the new connection's largest single block must fit in the largest
+// free one (#687): its `ring` bytes of receive buffer (its TCP window) or, for TLS, wolfSSL's
+// TLS_BLOCK_NEEDED, whichever is more. The two are separate blocks; the total covers the other.
+#define TLS_NO_BLOCK "not enough free memory in one piece for a TLS connection (free memory " \
+                     "is in pieces: 'mem' shows the largest)"
+#define TLS_NO_BLOCK_PLAIN "not enough free memory in one piece for a connection (free " \
+                           "memory is in pieces: 'mem' shows the largest)"
 const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
-                      bool plain, size_t heap_free);
+                      bool plain, size_t heap_free, size_t heap_largest, size_t ring);
 
 // While the clock isn't set, a certificate's dates can't be checked. The system's own connection
 // (NTS-KE, the one that sets the clock) goes ahead with dates waived (tls_dates_waived()); a

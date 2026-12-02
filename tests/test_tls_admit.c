@@ -15,72 +15,75 @@ TEST(limits_are_consistent) {
 
 TEST(user_requests_leave_a_slot_for_the_system) {
     for (unsigned u = 0; u < TLS_MAX_USER_CONNS; u++)
-        CHECK(tls_admit(u, u, 0, TLS_USER, false, PLENTY) == NULL);
+        CHECK(tls_admit(u, u, 0, TLS_USER, false, PLENTY, PLENTY, 0) == NULL);
     const unsigned max = TLS_MAX_USER_CONNS;
-    const char *why = tls_admit(max, max, 0, TLS_USER, false, PLENTY);
+    const char *why = tls_admit(max, max, 0, TLS_USER, false, PLENTY, PLENTY, 0);
     CHECK(why != NULL && strstr(why, "HTTP requests") != NULL);
     // ...but the system still gets in.
-    CHECK(tls_admit(max, max, 0, TLS_SYSTEM, false, PLENTY) == NULL);
+    CHECK(tls_admit(max, max, 0, TLS_SYSTEM, false, PLENTY, PLENTY, 0) == NULL);
 }
 
 TEST(system_connection_doesnt_count_against_users) {
     // NTS running: users still get their full share.
-    CHECK(tls_admit(1, 0, 0, TLS_USER, false, PLENTY) == NULL);
-    CHECK(tls_admit(2, 1, 0, TLS_USER, false, PLENTY) == NULL);
-    CHECK(tls_admit(3, 2, 0, TLS_USER, false, PLENTY) != NULL);
+    CHECK(tls_admit(1, 0, 0, TLS_USER, false, PLENTY, PLENTY, 0) == NULL);
+    CHECK(tls_admit(2, 1, 0, TLS_USER, false, PLENTY, PLENTY, 0) == NULL);
+    CHECK(tls_admit(3, 2, 0, TLS_USER, false, PLENTY, PLENTY, 0) != NULL);
 }
 
 TEST(total_limit) {
-    const char *why = tls_admit(TLS_MAX_CONNS, 0, 0, TLS_SYSTEM, false, PLENTY);
+    const char *why = tls_admit(TLS_MAX_CONNS, 0, 0, TLS_SYSTEM, false, PLENTY, PLENTY, 0);
     CHECK(why != NULL && strstr(why, "too many TLS connections") != NULL);
-    CHECK(tls_admit(TLS_MAX_CONNS, 1, 0, TLS_USER, false, PLENTY) != NULL);
-    CHECK(tls_admit(TLS_MAX_CONNS - 1, 0, 0, TLS_SYSTEM, false, PLENTY) == NULL);
+    CHECK(tls_admit(TLS_MAX_CONNS, 1, 0, TLS_USER, false, PLENTY, PLENTY, 0) != NULL);
+    CHECK(tls_admit(TLS_MAX_CONNS - 1, 0, 0, TLS_SYSTEM, false, PLENTY, PLENTY, 0) == NULL);
 }
 
 TEST(low_heap_is_refused) {
-    const char *why = tls_admit(0, 0, 0, TLS_USER, false, TLS_HEAP_NEEDED - 1);
+    const char *why = tls_admit(0, 0, 0, TLS_USER, false, TLS_HEAP_NEEDED - 1, PLENTY, 0);
     CHECK(why != NULL && strstr(why, "memory") != NULL);
-    CHECK(tls_admit(0, 0, 0, TLS_SYSTEM, false, TLS_HEAP_NEEDED - 1) != NULL);  // the system too
-    CHECK(tls_admit(0, 0, 0, TLS_USER, false, TLS_HEAP_NEEDED) == NULL);
-    CHECK(tls_admit(0, 0, 0, TLS_SYSTEM, false, 0) != NULL);
+    // The system too.
+    CHECK(tls_admit(0, 0, 0, TLS_SYSTEM, false, TLS_HEAP_NEEDED - 1, PLENTY, 0) != NULL);
+    CHECK(tls_admit(0, 0, 0, TLS_USER, false, TLS_HEAP_NEEDED, PLENTY, 0) == NULL);
+    CHECK(tls_admit(0, 0, 0, TLS_SYSTEM, false, 0, PLENTY, 0) != NULL);
 }
 
 TEST(connections_still_opening_count_against_the_heap) {
     // One handshake under way: room for it and the new one is needed.
-    CHECK(tls_admit(1, 1, 1, TLS_USER, false, TLS_HEAP_NEEDED * 2) == NULL);
-    CHECK(tls_admit(1, 1, 1, TLS_USER, false, TLS_HEAP_NEEDED * 2 - 1) != NULL);
-    CHECK(tls_admit(2, 1, 2, TLS_SYSTEM, false, TLS_HEAP_NEEDED * 3 - 1) != NULL);
-    CHECK(tls_admit(2, 1, 2, TLS_SYSTEM, false, TLS_HEAP_NEEDED * 3) == NULL);
+    CHECK(tls_admit(1, 1, 1, TLS_USER, false, TLS_HEAP_NEEDED * 2, PLENTY, 0) == NULL);
+    CHECK(tls_admit(1, 1, 1, TLS_USER, false, TLS_HEAP_NEEDED * 2 - 1, PLENTY, 0) != NULL);
+    CHECK(tls_admit(2, 1, 2, TLS_SYSTEM, false, TLS_HEAP_NEEDED * 3 - 1, PLENTY, 0) != NULL);
+    CHECK(tls_admit(2, 1, 2, TLS_SYSTEM, false, TLS_HEAP_NEEDED * 3, PLENTY, 0) == NULL);
     // Finished handshakes have already taken their memory: only the new one counts.
-    CHECK(tls_admit(2, 2, 0, TLS_SYSTEM, false, TLS_HEAP_NEEDED) == NULL);
+    CHECK(tls_admit(2, 2, 0, TLS_SYSTEM, false, TLS_HEAP_NEEDED, PLENTY, 0) == NULL);
 }
 
 TEST(refusal_names_the_limit) {
     char expect[16];
     snprintf(expect, sizeof(expect), "(%d at most", TLS_MAX_USER_CONNS);
     const unsigned max = TLS_MAX_USER_CONNS;
-    const char *why = tls_admit(max, max, 0, TLS_USER, false, PLENTY);
+    const char *why = tls_admit(max, max, 0, TLS_USER, false, PLENTY, PLENTY, 0);
     CHECK(why && strstr(why, expect) != NULL);
 }
 
 TEST(plain_connections_share_the_slots) {
     // Plain http (fetch) counts as a user request: two of any kind, then refused, and the
     // system's slot is still kept.
-    CHECK(tls_admit(1, 1, 0, TLS_USER, true, PLENTY) == NULL);
-    CHECK(tls_admit(2, 2, 0, TLS_USER, true, PLENTY) != NULL);
-    CHECK(tls_admit(2, 2, 0, TLS_USER, false, PLENTY) != NULL);
-    CHECK(tls_admit(2, 2, 0, TLS_SYSTEM, false, PLENTY) == NULL);
-    CHECK(tls_admit(TLS_MAX_CONNS, 1, 0, TLS_USER, true, PLENTY) != NULL);
+    CHECK(tls_admit(1, 1, 0, TLS_USER, true, PLENTY, PLENTY, 0) == NULL);
+    CHECK(tls_admit(2, 2, 0, TLS_USER, true, PLENTY, PLENTY, 0) != NULL);
+    CHECK(tls_admit(2, 2, 0, TLS_USER, false, PLENTY, PLENTY, 0) != NULL);
+    CHECK(tls_admit(2, 2, 0, TLS_SYSTEM, false, PLENTY, PLENTY, 0) == NULL);
+    CHECK(tls_admit(TLS_MAX_CONNS, 1, 0, TLS_USER, true, PLENTY, PLENTY, 0) != NULL);
 }
 
 TEST(plain_connections_need_less_heap) {
     CHECK(TLS_PLAIN_HEAP_NEEDED < TLS_HEAP_NEEDED);
-    CHECK(tls_admit(0, 0, 0, TLS_USER, true, TLS_PLAIN_HEAP_NEEDED) == NULL);
-    const char *why = tls_admit(0, 0, 0, TLS_USER, true, TLS_PLAIN_HEAP_NEEDED - 1);
+    CHECK(tls_admit(0, 0, 0, TLS_USER, true, TLS_PLAIN_HEAP_NEEDED, PLENTY, 0) == NULL);
+    const char *why = tls_admit(0, 0, 0, TLS_USER, true, TLS_PLAIN_HEAP_NEEDED - 1, PLENTY, 0);
     CHECK(why && strstr(why, "memory") != NULL);
     // A TLS handshake under way still needs its share.
-    CHECK(tls_admit(1, 0, 1, TLS_USER, true, TLS_HEAP_NEEDED + TLS_PLAIN_HEAP_NEEDED) == NULL);
-    CHECK(tls_admit(1, 0, 1, TLS_USER, true, TLS_HEAP_NEEDED + TLS_PLAIN_HEAP_NEEDED - 1) !=
+    CHECK(tls_admit(1, 0, 1, TLS_USER, true, TLS_HEAP_NEEDED + TLS_PLAIN_HEAP_NEEDED, PLENTY,
+                    0) == NULL);
+    CHECK(tls_admit(1, 0, 1, TLS_USER, true, TLS_HEAP_NEEDED + TLS_PLAIN_HEAP_NEEDED - 1, PLENTY,
+                    0) !=
           NULL);
 }
 
@@ -125,7 +128,41 @@ TEST(ip_literal_hosts) {
     CHECK(strstr(TLS_IP_HOST, "host name") != NULL);
 }
 
+// #687: 101 KB free in all, but in holes. The total passes; the largest block decides.
+TEST(holes_refuse_what_the_total_admits) {
+    const size_t free_total = 101 * 1024;
+    // wolfSSL's largest block is more than the small window's ring: it's the one that must fit.
+    CHECK(TLS_BLOCK_NEEDED > 8 * 1460);
+    const char *why = tls_admit(0, 0, 0, TLS_USER, false, free_total, TLS_BLOCK_NEEDED - 1,
+                                8 * 1460);
+    CHECK(why && !strcmp(why, TLS_NO_BLOCK));
+    CHECK(tls_admit(0, 0, 0, TLS_USER, false, free_total, TLS_BLOCK_NEEDED, 8 * 1460) == NULL);
+    // The system's own (NTS) too: a handshake that would fail halfway is no better for it.
+    CHECK(tls_admit(0, 0, 0, TLS_SYSTEM, false, free_total, 4096, 8 * 1460) != NULL);
+}
+
+TEST(a_large_window_needs_its_ring_in_one_block) {
+    // fetch's 16-segment ring is more than wolfSSL's largest block.
+    const size_t ring = 16 * 1460;
+    CHECK(ring > TLS_BLOCK_NEEDED);
+    CHECK(tls_admit(0, 0, 0, TLS_USER, false, PLENTY, ring - 1, ring) != NULL);
+    CHECK(tls_admit(0, 0, 0, TLS_USER, false, PLENTY, ring, ring) == NULL);
+    // Plain http: no wolfSSL, so the ring alone.
+    CHECK(tls_admit(0, 0, 0, TLS_USER, true, PLENTY, 8 * 1460, 8 * 1460) == NULL);
+    const char *why = tls_admit(0, 0, 0, TLS_USER, true, PLENTY, 8 * 1460 - 1, 8 * 1460);
+    CHECK(why && !strcmp(why, TLS_NO_BLOCK_PLAIN));
+}
+
+TEST(the_total_is_still_checked_first) {
+    // Short in all: the old message, whatever the largest block.
+    const char *why = tls_admit(0, 0, 0, TLS_USER, false, TLS_HEAP_NEEDED - 1, PLENTY, 0);
+    CHECK(why && !strcmp(why, "not enough free memory for a TLS connection"));
+}
+
 TEST_MAIN(
+    RUN(holes_refuse_what_the_total_admits);
+    RUN(a_large_window_needs_its_ring_in_one_block);
+    RUN(the_total_is_still_checked_first);
     RUN(limits_are_consistent);
     RUN(user_requests_leave_a_slot_for_the_system);
     RUN(relax_dates_system_only);
