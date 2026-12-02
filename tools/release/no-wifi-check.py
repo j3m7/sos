@@ -86,7 +86,8 @@ def check(path):
         markers = BLOB_MARKERS + ((DRIVER_MARKER,) if path.endswith(IMAGE_EXT) else ())
         for marker in markers:
             if marker in low:
-                why.append(f"{where} holds {marker.decode()!r}: the Wi-Fi driver or its blob")
+                inside = "" if where == path else where[len(path):].lstrip(":") + ": "
+                why.append(f"{inside}holds {marker.decode()!r}: the Wi-Fi driver or its blob")
     return why
 
 
