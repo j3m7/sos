@@ -47,6 +47,12 @@ bool timesync_clock_set(void);
 // time that gives may not be more than a day before the floor (§3.3).
 bool timesync_clock_verified(void);
 
+// True when the clock is set and nothing asks for it to be checked: the boot check found the
+// RTC inside its window (§3.4), or an NTS sync was accepted. False while unset, and while a
+// boot check's NTS sync is still owed. The board LED's "clock" pattern (core/ledpat.h, #709).
+// A healthy board's RTC time counts as checked, though NTS hasn't verified it yet this boot.
+bool timesync_clock_checked(void);
+
 // The floor: the newest time a strict NTS sync verified (kept in the history sector), or this
 // firmware's build time if there is none.
 int64_t timesync_floor(void);
