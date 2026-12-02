@@ -91,6 +91,10 @@ typedef struct {
     // NTS-KE's one retry after a refusal on dates with the clock unverified
     // (docs/design/time-trust.md §3.2). Signatures and the host name are still checked.
     bool relax_dates;
+    // The TCP receive window in bytes, and so this connection's receive buffer: 0 for
+    // SOS_TCP_WND_SMALL (8 segments), as most connections have; at most TCP_WND (bulk
+    // downloads: fetch, #678). The buffer is allocated with the connection.
+    uint32_t rx_window;
 } tls_opts_t;
 
 // Start a connection. alpn may be NULL. `use` says whose it is: TLS_USER connections (requests
@@ -107,7 +111,9 @@ tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
 
 // The same, without TLS: plain TCP to host:port. Never TLS_HANDSHAKE; TLS_READY once connected.
 // tls_stats() gives nothing of interest (no handshake, no certificate) and tls_session() NULL.
-tls_conn_t *tls_open_plain(const char *host, uint16_t port, uint32_t timeout_ms, tls_use_t use);
+// Of the options (o may be NULL) only rx_window applies.
+tls_conn_t *tls_open_plain(const char *host, uint16_t port, const tls_opts_t *o,
+                           uint32_t timeout_ms, tls_use_t use);
 
 // True if c was opened by tls_open_plain().
 bool tls_is_plain(const tls_conn_t *c);

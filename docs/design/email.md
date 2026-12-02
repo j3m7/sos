@@ -128,7 +128,7 @@ Microsoft is in (§5).
 
 | Resource | Estimate | Basis |
 |---|---|---|
-| Heap, while connected | 64 KB free needed to start a handshake; less once connected (11.7 KB receive ring + wolfSSL session + ~8 KB client state) | `tls_admit.h`, `http.c` (~6 KB per request) |
+| Heap, while connected | 64 KB free needed to start a handshake; less once connected (11.7 KB receive ring, 8 segments as on every connection but fetch's + wolfSSL session + ~8 KB client state) | `tls_admit.h`, `http.c` (~6 KB per request) |
 | Heap, idle | 0: connect for each `sync`/`send`, close after | |
 | Message bodies in RAM | none beyond a few KB of buffers: bodies stream to the pager's buffer (capped, like `more`'s 32 KB) or to the card | |
 | Static RAM | under 1 KB | |

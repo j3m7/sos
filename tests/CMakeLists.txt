@@ -79,6 +79,13 @@ add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 add_test(NAME shell_line COMMAND test_shell_line)
 
+# src/net/tcpwnd.h: a connection's receive window held below TCP_WND and given back (#678),
+# on the fake lwIP's pcb.
+add_executable(test_tcpwnd test_tcpwnd.c)
+target_include_directories(test_tcpwnd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake
+    ${SOS_ROOT}/src)
+add_test(NAME tcpwnd COMMAND test_tcpwnd)
+
 # src/core/version_text.c: the release tag in `git describe`, and the name `version` prints.
 add_executable(test_version test_version.c ${SOS_ROOT}/src/core/version_text.c)
 target_include_directories(test_version PRIVATE ${SOS_ROOT}/src)

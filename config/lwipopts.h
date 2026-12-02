@@ -31,10 +31,12 @@
 // Buffers for received frames, about 1.5 KB each. A frame is copied out of its buffer and the
 // buffer freed as soon as it is delivered, so few are in use at once: under the SSH and SFTP
 // hardware tests on dev-1 the most was 3 (`wifi stats` shows it). They pile up only when lwIP
-// must hold segments: ones that arrived out of order after a loss, up to one window (TCP_WND,
-// 8 segments) on a connection. 12 covers one connection in that state and the rest in passing.
-// When the pool is empty a received frame is dropped and TCP sends it again.
-#define PBUF_POOL_SIZE              12
+// must hold segments: ones that arrived out of order after a loss, up to one window (8 segments
+// on most connections, SOS_TCP_WND_FETCH_SEGS on fetch's) on a connection. 12 covers an
+// 8-segment connection in that state and the rest in passing. When the pool is empty a received
+// frame is dropped and TCP sends it again. lwIP's sanity check also wants a buffer per segment
+// of TCP_WND, so a fetch window past 12 segments grows the pool to match (about 1.5 KB each).
+#define PBUF_POOL_SIZE              (SOS_TCP_WND_FETCH_SEGS > 12 ? SOS_TCP_WND_FETCH_SEGS : 12)
 // Two things that could otherwise pin most of the pool:
 // - Segments queued out of order are capped per connection, so several connections losing
 //   packets at once can't take every buffer between them. Past the cap a segment is dropped
@@ -59,7 +61,22 @@
 #define LWIP_DHCP_DOES_ACD_CHECK    0
 
 #define TCP_MSS                     1460
-#define TCP_WND                     (8 * TCP_MSS)
+// Receive windows (#678). One connection takes at most window / round-trip time: with 8 segments
+// about 119 KB/s at 96 ms, which is what held fetch back. TCP_WND, lwIP's ceiling, is fetch's
+// window. Every other connection (SSH sessions, http, mail, NTS-KE, Lua) is held to
+// SOS_TCP_WND_SMALL by net/tcpwnd.h right after it is set up, so its receive buffer (each SSH
+// session preallocates one) stays 8 segments. Only fetch's TLS receive buffer grows, while a
+// fetch runs.
+#ifndef SOS_TCP_WND_FETCH_SEGS
+#define SOS_TCP_WND_FETCH_SEGS      16
+#endif
+#define SOS_TCP_WND_SMALL           (8 * TCP_MSS)
+#define TCP_WND                     (SOS_TCP_WND_FETCH_SEGS * TCP_MSS)
+// When a window update is sent as the application takes data: 2 segments, lwIP's default for an
+// 8-segment TCP_WND (TCP_WND / 4), kept for the small windows now that TCP_WND is larger.
+#define TCP_WND_UPDATE_THRESHOLD    (2 * TCP_MSS)
+// The SSH server's sessions (src/ssh/pico-sshd): the small window and its TCP input buffer.
+#define PICO_SSHD_TCP_WND           SOS_TCP_WND_SMALL
 #define TCP_SND_BUF                 (8 * TCP_MSS)
 #define TCP_SND_QUEUELEN            ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define LWIP_TCP_KEEPALIVE          1

@@ -3,6 +3,7 @@
 
 #include "tls/tls.h"
 #include "net/resolve.h"
+#include "net/tcpwnd.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -79,7 +80,8 @@ struct tls_conn {
     uint64_t tcp_connected_us;      // when the server accepted (its timeouts count from here)
     uint64_t tcp_closed_us;         // when the server closed or the connection failed
     struct tcp_pcb *pcb;
-    ssh_ringbuffer_t rx;            // TCP payload not yet taken by wolfSSL; TCP_WND bytes
+    ssh_ringbuffer_t rx;            // TCP payload not yet taken by wolfSSL; rx_window bytes
+    uint32_t rx_window;             // the TCP receive window (net/tcpwnd.h)
 
     // tls_open_ex()'s options: one extra trust anchor for this connection's context only (a
     // copy, freed with it), and who gets the server's chain.
@@ -245,7 +247,8 @@ static err_t tcp_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t e
         return ERR_OK;
     }
     // The window only reopens as wolfSSL takes data (tcp_recved in io_recv), and rx holds
-    // TCP_WND, so this fits; if not, ERR_MEM makes lwIP keep the data and offer it again.
+    // the whole window (rx_window), so this fits; if not, ERR_MEM makes lwIP keep the data and
+    // offer it again.
     if (p->tot_len > ssh_ringbuffer_free(&c->rx))
         return ERR_MEM;
     for (struct pbuf *q = p; q; q = q->next)
@@ -607,7 +610,7 @@ static void start_connect(tls_conn_t *c) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG,
                 "tls: session setup %lu ms", (unsigned long)((time_us_64() - t0) / 1000));
     }
-    if (ssh_ringbuffer_init(&c->rx, NULL, TCP_WND) != 0) {
+    if (ssh_ringbuffer_init(&c->rx, NULL, c->rx_window) != 0) {
         fail(c, "out of memory");
         return;
     }
@@ -624,6 +627,8 @@ static void start_connect(tls_conn_t *c) {
         if (tcp_connect(pcb, &c->addr, c->port, tcp_connected_cb) != ERR_OK) {
             tcp_abort(pcb);
             pcb = NULL;
+        } else {
+            tcpwnd_hold(pcb, c->rx_window);     // nothing received yet: the SYN just went
         }
     }
     c->pcb = pcb;
@@ -786,6 +791,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         memcpy(c->extra_root, o->extra_root, o->extra_root_len);
         c->extra_root_len = o->extra_root_len;
     }
+    c->rx_window = tcpwnd_pick(o ? o->rx_window : 0);
     if (o) {
         c->chain_fn = o->chain_fn;
         c->chain_arg = o->chain_arg;
@@ -835,8 +841,10 @@ tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
     return conn_open(host, port, o, timeout_ms, use, false);
 }
 
-tls_conn_t *tls_open_plain(const char *host, uint16_t port, uint32_t timeout_ms, tls_use_t use) {
-    return conn_open(host, port, NULL, timeout_ms, use, true);
+tls_conn_t *tls_open_plain(const char *host, uint16_t port, const tls_opts_t *o,
+                           uint32_t timeout_ms, tls_use_t use) {
+    tls_opts_t only = {.rx_window = o ? o->rx_window : 0};
+    return conn_open(host, port, &only, timeout_ms, use, true);
 }
 
 bool tls_is_plain(const tls_conn_t *c) {
@@ -994,6 +1002,7 @@ void tls_close(tls_conn_t *c) {
         tcp_arg(c->pcb, NULL);
         tcp_recv(c->pcb, NULL);
         tcp_err(c->pcb, NULL);
+        tcpwnd_give_back(c->pcb, c->rx_window);  // a FIN when everything was taken
         if (tcp_close(c->pcb) != ERR_OK)
             tcp_abort(c->pcb);
         c->pcb = NULL;
