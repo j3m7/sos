@@ -95,6 +95,54 @@ static bool walk_bins(const heapwalk_view_t *v, heapwalk_result_t *r) {
     return true;
 }
 
+// The size of the chunk at a list's head, or 0 if the list is empty or its head isn't a chunk
+// that could be free (outside the chunks, misaligned, a size that doesn't fit below the top).
+static uint32_t head_size(const heapwalk_view_t *v, unsigned i) {
+    uint32_t bin = v->av + 8u * i, node = rd(v, bin + 2 * SIZE_SZ);
+    if (node == bin || node < v->first || node >= v->top || node & ALIGN_MASK)
+        return 0;
+    uint32_t size = chunksize(v, node);
+    if (size % 8 || size < MINSIZE || size > v->top - node)
+        return 0;
+    return size;
+}
+
+// The request a chunk of `size` bytes serves: request2size(n) <= size.
+static uint32_t request_for(uint32_t size) {
+    size &= ~ALIGN_MASK;
+    return size >= MINSIZE ? size - SIZE_SZ : 0;
+}
+
+uint32_t heapwalk_largest_request(const heapwalk_view_t *v, uint32_t limit, uint32_t page) {
+    uint32_t best = request_for(head_size(v, 1));
+    for (unsigned i = HEAPWALK_BINS - 1; i >= 2; i--) {
+        uint32_t size = head_size(v, i);
+        if (size) {
+            uint32_t n = request_for(size);
+            if (n > best)
+                best = n;
+            break;                              // every lower bin holds smaller chunks
+        }
+    }
+    if (v->top >= v->first && v->top < v->end && !(v->top & ALIGN_MASK)) {
+        uint32_t size = chunksize(v, v->top);
+        if (size == v->end - v->top && size >= 2 * MINSIZE) {
+            uint32_t n = request_for(size - MINSIZE);
+            if (n > best)
+                best = n;
+        }
+    }
+    if (page && !(page & (page - 1)) && limit > v->end) {
+        uint32_t room = (limit - v->end) & ~(page - 1);
+        if (room >= MINSIZE + 8 + MINSIZE) {
+            uint32_t n = request_for(room - MINSIZE - 8);
+            if (n > best)
+                best = n;
+        }
+    }
+    return best;
+}
+
 void heapwalk_run(const heapwalk_view_t *v, uint32_t known_size, heapwalk_result_t *r) {
     memset(r, 0, sizeof(*r));
     // Each size is checked to end at or before the top, so the walk lands on it exactly unless

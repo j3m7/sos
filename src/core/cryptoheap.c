@@ -19,16 +19,17 @@
 static int64_t heap_now;
 static cryptoheap_watch_fn watcher;
 
-static void note_peak(void) {
+static void note_peak(size_t block) {
     if (watcher)
-        watcher(heap_now);
+        watcher(heap_now, block);
 }
 
 static void *count_malloc(size_t n) {
     void *p = heap_alloc(HEAP_NET, n);
     if (p) {
-        heap_now += (int64_t)malloc_usable_size(p);
-        note_peak();
+        size_t got = malloc_usable_size(p);
+        heap_now += (int64_t)got;
+        note_peak(got);
     }
     return p;
 }
@@ -43,8 +44,9 @@ static void *count_realloc(void *p, size_t n) {
     size_t old = p ? malloc_usable_size(p) : 0;
     void *q = heap_realloc(HEAP_NET, p, n);
     if (q || n == 0) {
-        heap_now += (int64_t)(q ? malloc_usable_size(q) : 0) - (int64_t)old;
-        note_peak();
+        size_t got = q ? malloc_usable_size(q) : 0;
+        heap_now += (int64_t)got - (int64_t)old;
+        note_peak(got);
     }
     return q;
 }

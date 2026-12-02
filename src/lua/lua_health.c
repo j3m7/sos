@@ -92,19 +92,17 @@ static void sensors_table(lua_info_t *w) {
         lua_info_bool(w, "usb", usb > 0);
 }
 
-static void used_peak_total(lua_info_t *w, const char *name, size_t used, size_t peak,
-                            size_t total) {
-    lua_info_open(w, name);
-    lua_info_int(w, "used", (int64_t)used);
-    lua_info_int(w, "peak", (int64_t)peak);
-    lua_info_int(w, "total", (int64_t)total);
-    lua_info_close(w);
-}
-
 // The script's own allocation is added by core 1, which keeps it.
 static void mem_table(lua_info_t *w) {
     heap_info_t h = heap_info();
-    used_peak_total(w, "heap", h.used, h.arena, h.total);
+    // As `mem`'s first two lines: the top (mallinfo's arena, holes included; not a high-water
+    // mark) and the largest single block free (#687).
+    lua_info_open(w, "heap");
+    lua_info_int(w, "used", (int64_t)h.used);
+    lua_info_int(w, "top", (int64_t)h.arena);
+    lua_info_int(w, "total", (int64_t)h.total);
+    lua_info_int(w, "largest", (int64_t)heap_largest_free());
+    lua_info_close(w);
     lua_info_open(w, "tags");
     for (int t = 0; t < HEAP_TAGS; t++) {
         if (!heap_tag_built((heap_tag_t)t))

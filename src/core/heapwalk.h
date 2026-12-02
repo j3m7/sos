@@ -73,4 +73,18 @@ const char *heapwalk_error_text(heapwalk_error_t e);
 // newlib's chunk size for a request of n bytes (request2size): n + 4 rounded up to 8, at least 16.
 uint32_t heapwalk_chunk_size(uint32_t n);
 
+// The largest malloc(n) that succeeds now (#687), from the lists' heads and the top, without
+// walking the chunks: about 130 word reads, in every build (core/heap.h's heap_largest_free()).
+// - The bins: newlib keeps a large bin in decreasing size order (mallocr.c's frontlink) and a
+//   small bin holds one size, so the first chunk of the highest bin that isn't empty is the
+//   largest in bins 2 to 127. Bin 1 (the last split's remainder) holds one chunk, read on its own.
+// - The top: malloc splits it only if MINSIZE is left over.
+// - Growing the heap: malloc asks sbrk for the request plus MINSIZE in whole pages (`page`), on
+//   its own, not counting what the top already has, so the room from v->end to `limit` counts
+//   rounded down to a page, less 8 for the alignment newlib may correct.
+// v->first is the lowest address a chunk may have, v->av the bins, v->top and v->end as above;
+// read and over as for heapwalk_run() (over isn't asked: the work is bounded). A list pointer or
+// size that makes no sense is skipped, so the answer may be lower than the truth, never higher.
+uint32_t heapwalk_largest_request(const heapwalk_view_t *v, uint32_t limit, uint32_t page);
+
 #endif

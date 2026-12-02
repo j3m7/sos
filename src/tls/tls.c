@@ -113,13 +113,18 @@ static tls_conn_t *verifying;
 
 // --- heap accounting (core/cryptoheap.h counts all wolfSSL/wolfSSH allocations) -------------
 
-// Raise each open connection's peak to what's in use now, counted from its tls_open(). Each
-// connection keeps its own, so two at once (NTS and HTTPS) don't reset each other's.
-static void note_peak(int64_t heap_now) {
+// Raise each open connection's peak to what's in use now, counted from its tls_open(), and its
+// largest block to `block`. Each connection keeps its own, so two at once (NTS and HTTPS) don't
+// reset each other's; a block made while two are open counts for both.
+static void note_peak(int64_t heap_now, size_t block) {
     for (unsigned i = 0; i < TLS_MAX_CONNS; i++) {
         tls_conn_t *c = conns[i];
-        if (c && heap_now - c->heap_base > (int64_t)c->stats.heap_peak)
+        if (!c)
+            continue;
+        if (heap_now - c->heap_base > (int64_t)c->stats.heap_peak)
             c->stats.heap_peak = (size_t)(heap_now - c->heap_base);
+        if (block > c->stats.largest_block)
+            c->stats.largest_block = block;
     }
 }
 

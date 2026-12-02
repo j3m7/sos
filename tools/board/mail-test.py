@@ -405,9 +405,9 @@ def clean_run(ch, line, **kw):
 def mem_numbers(text):
     """`mem`'s heap line and the mail and ssh/tls tags: in use and peaks, as a dict."""
     out = {}
-    m = re.search(r"heap:\s+(\d+) in use, (\d+) peak, (\d+) total", text)
+    m = re.search(r"heap:\s+(\d+) in use, (\d+) top, (\d+) total", text)
     if m:
-        out.update(in_use=int(m.group(1)), peak=int(m.group(2)), total=int(m.group(3)))
+        out.update(in_use=int(m.group(1)), top=int(m.group(2)), total=int(m.group(3)))
     for tag in ("mail", "ssh/tls", "editor"):
         m = re.search(rf"^\s+{re.escape(tag)}\s+(\d+), (\d+) peak", text, re.M)
         if m:
@@ -481,7 +481,7 @@ def heap_steps(ch, run, a):
     print("F030 heap numbers (bytes):")
     for label, n in rows:
         tags = ", ".join(f"{t} {v[0]} (peak {v[1]})" for t, v in n.items() if isinstance(v, tuple))
-        print(f"  {label}: in use {n.get('in_use')}, peak {n.get('peak')} of {n.get('total')}; {tags}")
+        print(f"  {label}: in use {n.get('in_use')}, top {n.get('top')} of {n.get('total')}; {tags}")
     run.check("heap numbers taken", all("in_use" in n for _, n in rows))
     for name in list(reply_drafts):
         cmd(ch, run, f"rm {DRAFTS}/{name}")

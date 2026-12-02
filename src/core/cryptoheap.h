@@ -9,6 +9,7 @@
 #ifndef SOS_CRYPTOHEAP_H
 #define SOS_CRYPTOHEAP_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 // Install the counting allocators. Call once in main(), before wolfCrypt_Init() and any other
@@ -18,9 +19,10 @@ void cryptoheap_init(void);
 // Bytes the libraries hold now (malloc_usable_size of each block).
 int64_t cryptoheap_in_use(void);
 
-// One watcher, told the new total after each allocation or reallocation: TLS keeps each open
-// connection's peak with it (tls/tls.c). NULL: none.
-typedef void (*cryptoheap_watch_fn)(int64_t in_use);
+// One watcher, told the new total after each allocation or reallocation, and the usable size of
+// the block it made: TLS keeps each open connection's peak and largest block with it
+// (tls/tls.c). NULL: none.
+typedef void (*cryptoheap_watch_fn)(int64_t in_use, size_t block);
 void cryptoheap_watch(cryptoheap_watch_fn fn);
 
 #endif

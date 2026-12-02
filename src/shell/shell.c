@@ -651,8 +651,13 @@ static void cmd_power(shell_t *sh) {
 
 static void cmd_mem(shell_t *sh) {
     heap_info_t h = heap_info();
-    shell_printf(sh, "heap:  %u in use, %u peak, %u total\n",
+    // "top": how far up the heap reaches now (mallinfo's arena), holes included; it falls again
+    // when the top is freed, so it isn't a high-water mark (#687).
+    shell_printf(sh, "heap:  %u in use, %u top, %u total\n",
                  (unsigned)h.used, (unsigned)h.arena, (unsigned)h.total);
+    // Free memory can lie in holes below the top: one request gets at most the largest block.
+    shell_printf(sh, "       largest free block %u (%u above the top)\n",
+                 (unsigned)heap_largest_free(), (unsigned)(h.total > h.arena ? h.total - h.arena : 0));
     // What each feature holds. "other" is the rest of what's in use: the SDK, the SD card and
     // Wi-Fi drivers, and malloc's own bookkeeping per block (the tags count usable bytes only).
     size_t tagged = 0;
@@ -741,6 +746,14 @@ static void cmd_mem_test(shell_t *sh, char *args) {
             mem_held_summary(sh);
         return;
     }
+    if (!strcmp(w1, "largest") && !w2) {      // heap_largest_free() against a search (#687)
+        uint64_t t0 = time_us_64();
+        size_t lists = heap_largest_free();
+        unsigned us = (unsigned)(time_us_64() - t0);
+        shell_printf(sh, "largest block: %u from the lists in %u us; %u by trying malloc\n",
+                     (unsigned)lists, us, (unsigned)memhold_largest());
+        return;
+    }
     if (!strcmp(w1, "hold") && w2 && !strcmp(w2, "leave") && kb_arg(w3, &n) && !w4) {
         memhold_leave(n);
         mem_held_summary(sh);
@@ -765,7 +778,7 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         return;
     }
     shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
-                      "| mem release [first [<seconds>]]\n");
+                      "| mem release [first [<seconds>]] | mem largest\n");
     shell_job_failed(sh);
 }
 #endif
@@ -2261,7 +2274,8 @@ static const shell_word_t http_words[] = {
 static const shell_word_t mem_hold_words[] = {W("leave"), W("holes"), END};
 static const shell_word_t mem_release_words[] = {W("first"), END};
 static const shell_word_t mem_words[] = {
-    {"hold", mem_hold_words, SHELL_ADMIN}, {"release", mem_release_words, SHELL_ADMIN}, END};
+    {"hold", mem_hold_words, SHELL_ADMIN}, {"release", mem_release_words, SHELL_ADMIN},
+    {"largest", NULL, SHELL_ADMIN}, END};
 #endif
 static const shell_word_t health_words[] = {
     {"run", SHELL_VALUES_OF(health_names), SHELL_ADMIN},
