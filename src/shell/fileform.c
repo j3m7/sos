@@ -51,10 +51,14 @@ bool fileform_rewrite(words_t *w, int *argc) {
     // empty or starts with an operator.
     char *path = w->v[n - 1];
     int rest = w->n - n;
-    memmove(&w->v[n + 2], &w->v[n], (size_t)rest * sizeof(w->v[0]));
-    memmove(&w->kind[n + 2], &w->kind[n], (size_t)rest);
-    memmove(&w->v[3], &w->v[0], (size_t)(n - 1) * sizeof(w->v[0]));
-    memmove(&w->kind[3], &w->kind[0], (size_t)(n - 1));
+    for (int i = rest - 1; i >= 0; i--) {   // the rest: up two, from its end
+        w->v[n + 2 + i] = w->v[n + i];
+        w->kind[n + 2 + i] = w->kind[n + i];
+    }
+    for (int i = n - 2; i >= 0; i--) {      // the filter's words: up three, from their end
+        w->v[3 + i] = w->v[i];
+        w->kind[3 + i] = w->kind[i];
+    }
     w->v[0] = cat_word;
     w->kind[0] = WORD_PLAIN;
     w->v[1] = path;
