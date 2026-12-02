@@ -1403,6 +1403,10 @@ unsigned shell_width(shell_t *sh) {
     return edit_width(sh);
 }
 
+bool shell_has_terminal(shell_t *sh) {
+    return io_columns(sh) >= 0;
+}
+
 // Cursor editing: a terminal, and not a secret prompt (the user's D2: append and Backspace only
 // there, so nothing on screen shows the length or position).
 static bool editing(shell_t *sh) {
