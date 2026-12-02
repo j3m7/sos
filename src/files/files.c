@@ -797,6 +797,7 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "mkdir <dir>       create a directory\n");
     shell_printf(sh, "du [-s] [path]    sizes of directory trees: bytes, space on the card\n");
     shell_printf(sh, "echo <text>       print the text (> file, >> file: into a file)\n");
+    shell_printf(sh, "sh <file>         run a file of command lines (stops at a failed one)\n");
     shell_printf(sh, "sha256sum <file>  print a file's SHA-256 (also sha1sum, sha512sum)\n");
     shell_printf(sh, "sha256sum -c <list> check files against a list of checksums\n");
 }

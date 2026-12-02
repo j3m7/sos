@@ -28,7 +28,8 @@ typedef enum {
     HEAP_ZLIB,      // zlib's state and window: gunzip, zcat (files/gz.h), gzip (files/gzw.h)
     HEAP_SHELL,     // the SSH sessions' shells, allocated at login (docs/design/ssh-detach.md),
                     // and the console's password shell and held output while a command is held
-                    // behind its lock (shell/console_hold.h)
+                    // behind its lock (shell/console_hold.h), and a running script's state
+                    // (shell/script.h)
     HEAP_MAIL,      // a mail command's session: the IMAP parser and buffers (src/mail/)
     HEAP_TAGS
 } heap_tag_t;

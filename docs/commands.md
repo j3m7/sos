@@ -205,6 +205,7 @@ pasted are left out.
 | `mkdir <dir>` | any | create a directory ([page](../man/mkdir.txt)) |
 | `du [-s] [-b] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
+| `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |
 | `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
 | `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]`<br>`<command> \| sha1sum -c [--ignore-missing] [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
 | `sha512sum <file>...`<br>`sha512sum -c [--ignore-missing] <list>`<br>`<command> \| sha512sum [-]`<br>`<command> \| sha512sum -c [--ignore-missing] [-]` | any | print or check SHA-512 checksums of files ([page](../man/sha512sum.txt)) |

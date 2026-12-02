@@ -1,0 +1,86 @@
+NAME
+    sh - run a file of command lines (a shell script)
+
+SYNOPSIS
+    sh <file>
+
+DESCRIPTION
+    Runs the command lines in the file, one after another, as if typed at
+    the prompt: the same commands, quotes, pipes ('|') and '>' files. A
+    script is a plain list of lines; it has no variables, conditions,
+    loops or arguments (Lua is for logic, and Lua doesn't run commands).
+
+        # /var/conf/refresh.sh: refresh the manual and the time zones
+        man install
+        time zone install
+        -rm /tmp/old.log
+        ls /sys/man | wc
+
+    The whole file is checked before its first line runs, and an error
+    names the line and runs nothing:
+
+        sh: refresh.sh:3: unmatched quote; nothing ran
+
+    The check covers: the file's size (16 KB at most); each line's length
+    (256 bytes, as typed lines); control characters; quotes; a line that
+    ends in '&'; unknown commands; commands that need the screen (edit,
+    more, man, chat, the job commands, logout); and, on a shell that isn't
+    the serial console, commands and words that only the console may run.
+
+    Blank lines are skipped, and so are lines whose first character other
+    than spaces is '#' (a first line '#!...' too). Tabs count as spaces,
+    and lines may end in CR LF.
+
+    The script stops at the first line that fails, and says which:
+
+        sh: refresh.sh:2: time failed; stopped
+
+    'sh' itself then fails, which a pipe or a background job's notice
+    shows ('[1] failed: sh refresh.sh'). A line that starts with '-' may
+    fail without stopping the script (as in make): '-rm /tmp/old.log'.
+
+    A command that asks a question (a confirmation, a password, 'lua'
+    without a file) stops the script: "asks a question; stopped". Nothing
+    typed while the script runs answers it. Where a command asks for a
+    confirmation, use its flag that skips it, if it has one. A command that
+    takes the screen stops it the same way ("needs the screen").
+
+    Ctrl-C stops the running line and the script, with the line's number:
+    'sh: refresh.sh:2: stopped (Ctrl-C)'. 'sh <file> &' runs the script in
+    the background (man jobs); 'kill' stops it the same way. A line of the
+    script can't end in '&'.
+
+    A script can run another with 'sh', four deep at most: a script that
+    runs itself stops there.
+
+OUTPUT
+    The lines' output goes where the script's goes: the terminal, or
+    'sh x.sh > /tmp/out.txt', 'sh x.sh | grep error', 'sh x.sh | more'.
+    Messages (errors, "stopped") stay on the terminal, out of a '>' file.
+    The lines run with no terminal, as over 'ssh -T': no progress lines,
+    no screen drawing.
+
+WORKING DIRECTORY
+    The script starts in the shell's working directory and has its own
+    from then on: a 'cd' in it doesn't move the shell, nor, for a script in
+    the background, the prompt. Relative paths in the script are taken
+    from where it was started.
+
+RIGHTS
+    A script runs with the rights of the shell that runs it: each line is
+    checked as if typed there. Console-only commands work only when the
+    script is run from the console. So a script on the card that an SSH
+    session can write, run later on the console, runs with the console's
+    rights: whoever wrote it gets them. Keep scripts the console runs
+    where only the console can write: /var/conf.
+
+NOTES
+    The file is read a line at a time, opened and closed for each, so no
+    file is held open while a line runs (the log keeps being written, the
+    script can be edited). A script changed while it runs stops at the
+    next line: 'the script changed while running'. Behind the console's
+    lock a running script goes on, its output held for the next login, as
+    any running command.
+
+SEE ALSO
+    jobs, kill, lua, more
