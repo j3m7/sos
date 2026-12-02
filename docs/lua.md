@@ -559,6 +559,14 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   shell drains as its channel takes it. The heap is shared (malloc is mutex-protected), and each
   script may allocate up to 128 KB ("not enough memory" beyond). Core 1 gets a 32 KB stack from
   the heap when the first script runs, and pauses while core 0 writes flash.
+- **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
+  SSH logins and TLS connections need. It starts only if core 1's stack (when core 1 is parked,
+  as one free block), the 6 KB request and output buffers and 24 KB for its state (a Lua state
+  with the libraries takes about 23 KB) fit above the reserve; otherwise `lua` says "not enough
+  free memory to start a script (mem shows it)". While it runs, an allocation that would eat into
+  the reserve fails like one past the 128 KB limit: "not enough memory", and the script stops
+  (or its `pcall` catches it). The heap is looked at every 4 KB the script grows, so what core 0
+  takes meanwhile can cost the reserve up to that much.
 - **Nesting:** plain Lua recursion is limited only by memory, but nesting through `pcall`,
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack

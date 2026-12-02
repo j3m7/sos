@@ -191,7 +191,7 @@ figures measured on dev-1 for #687 and #707 (KB = 1024 bytes):
 | A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | `mail sync` | its own check, about 146 KB free (the sync's state and its TLS connection) |
-| A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. For now its allocations don't keep the 64 KB reserve (#710): a script near its limit with 3 SSH sessions open can empty the heap |
+| A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. It starts only if core 1's stack (when parked, in one block), 6 KB of buffers and 24 KB for its state fit above the 64 KB reserve ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710) |
 
 During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
 259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`
