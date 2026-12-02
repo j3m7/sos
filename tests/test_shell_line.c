@@ -5088,6 +5088,8 @@ TEST(a_full_ring_pauses_its_job_until_shown) {
     clear_out();
     type("jobs\r");
     CHECK_HAS("[1] running");
+    CHECK(sh.bg[0].paused);
+    CHECK(!shell_busy(&sh));
     CHECK_HAS("gen 6000  (paused: 'jobs -o' shows its output)");
     CHECK_HAS("4096 bytes of output held");
     clear_out();
@@ -5102,6 +5104,25 @@ TEST(a_full_ring_pauses_its_job_until_shown) {
         letters += fake.out[i] >= 'a' && fake.out[i] <= 'z';
     CHECK(letters >= 6000);
     CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+// A job that prints whatever the room isn't paused by a full ring: it runs on, keeping its newest
+// output, and is busy (a detached shell with it doesn't count as idle); `jobs` doesn't say paused.
+TEST(a_job_that_ignores_the_room_is_not_paused) {
+    start(&io_plain);
+    job_steps = 3000;
+    job_partial = false;
+    type("job &\r");
+    idle(700);
+    CHECK_EQ(sh.bg[0].held.len, (size_t)SHELL_JOB_RING);
+    CHECK(sh.bg[0].held.dropped > 0);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK(!sh.bg[0].paused);
+    CHECK(shell_busy(&sh));
+    clear_out();
+    type("jobs\r");
+    CHECK_LACKS("paused");
     shell_end(&sh);
 }
 
@@ -5480,6 +5501,7 @@ TEST_MAIN(
     RUN(a_background_question_or_screen_ends_the_job);
     RUN(the_caps_count_running_and_unshown_jobs);
     RUN(a_full_ring_pauses_its_job_until_shown);
+    RUN(a_job_that_ignores_the_room_is_not_paused);
     RUN(held_output_stops_at_16_kb_on_the_board);
     RUN(kill_stops_a_background_job);
     RUN(the_session_end_cancels_background_jobs_the_lock_does_not);

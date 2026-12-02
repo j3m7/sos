@@ -161,6 +161,8 @@ typedef struct {
     unsigned char state;        // shell_bg_state_t
     unsigned char showing;      // its held output is on the screen now: SHOW_* (shell_core.c)
     bool failed;                // it called shell_job_failed(), or was ended (why)
+    bool paused;                // its last step saw no room for its output and wrote none: it
+                                // waits for its held output to be shown (not "busy")
     const char *why;            // ended from outside: "killed", "asks a question", ...; NULL
     shell_ctx_t ctx;            // parked while another job is stepped
     shell_answer_fn ask;        // a question it asked: until phase 2 (#717) the job ends instead
