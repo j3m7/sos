@@ -357,6 +357,8 @@ set(SOS_SOURCES
     src/shell/words.c
     src/shell/cmdcheck.c
     src/shell/complete.c
+    src/shell/console_hold.c
+    src/shell/holdbuf.c
     src/shell/login.c
     src/shell/termtext.c
     src/shell/charwidth.c

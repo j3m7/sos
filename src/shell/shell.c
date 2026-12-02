@@ -4,6 +4,7 @@
 #include "shell/shell.h"
 #include "core/board.h"
 #include "shell/words.h"
+#include "shell/console_hold.h"
 #include "shell/login.h"
 #include "shell/clear_cmd.h"
 #include "shell/pin_cmd.h"
@@ -1557,6 +1558,7 @@ static const login_hooks_t console_login = {
     console_check_step, settings_console_check_abort, console_no_keys, console_rescue_allowed,
     console_opened, console_first_use, console_failed, console_auto_locked,
     failflash_count, failflash_attempt, failflash_clear,    // the count is kept across reboots
+    console_hold, console_resume,       // a command goes on behind the lock (#701)
 };
 
 static void check_tables(void);

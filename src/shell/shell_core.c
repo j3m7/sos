@@ -1277,7 +1277,12 @@ int shell_write_space(shell_t *sh) {
 }
 
 void shell_end(shell_t *sh) {
+    shell_end_because(sh, NULL);
+}
+
+void shell_end_because(shell_t *sh, const char *why) {
     sh->ending = true;
+    sh->end_why = why;
     if (sh->job) {
         shell_job_fn step = sh->job;
         sh->job = NULL;
@@ -1286,6 +1291,7 @@ void shell_end(shell_t *sh) {
     }
     pipe_drop(sh);
     sh->ending = false;
+    sh->end_why = NULL;
     sh->answer = NULL;
     sh->secret = false;
     sh->ask_eof = false;

@@ -150,7 +150,7 @@ static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
 static bool rmr_step(shell_t *sh, void *arg, bool cancel) {
     rmr_job_t *j = arg;
     if (cancel)
-        return rmr_end(sh, j, shell_ending(sh) ? "the session ended" : "Ctrl-C");
+        return rmr_end(sh, j, shell_stop_reason(sh));
     if (files_card_changed(j->hold))
         return rmr_end(sh, j, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();

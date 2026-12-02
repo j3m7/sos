@@ -131,8 +131,9 @@ MEMORY
     'busy: <command> is running in another shell'.
 
     A big extraction (thousands of files) holds most of the free heap for
-    its whole run, so run it alone and over SSH: the console locks after
-    10 idle minutes, and that ends a command started there. While it runs,
+    its whole run, so run it alone. Started at the console, it goes on when
+    the console locks itself (see logout), with its summary shown after the
+    next login. While it runs,
     a TLS connection from Lua or 'mail sync' can be refused ('not enough
     free memory'), and every other SSH session (about 48 KB each) leaves
     tar fewer paths to remember. Log out of the sessions you don't need
