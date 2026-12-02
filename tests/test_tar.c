@@ -28,6 +28,7 @@
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/tar.h"
+#include "files/tar_write.h"
 #include "shell/shell.h"
 #include "tar_tools.h"
 #include "test.h"
@@ -1415,8 +1416,6 @@ TEST(xf_checks_the_gzip_trailer_after_the_end_marker) {
     check_released();
 }
 
-// #557 (F070): a huge GNU base-256 mtime wrapped in the calendar conversion and could land in
-// FAT's range; it's out of range, so the file keeps its extraction date.
 // tar xf looks each new file's name up as few times as the .part rules allow (#681): FatFs has
 // no directory index, so every lookup is a scan of the directory, and 6 or 7 of them per file
 // made a large directory's extraction quadratic. In a directory the run made: the .part's create
@@ -1446,6 +1445,44 @@ TEST(xf_looks_names_up_few_times) {
     check_released();
 }
 
+// In a directory the run made, a new name isn't looked up before its file is written (#681): a
+// name differing only in case from one written before is caught when the rename finds the name
+// taken, and skipped. The same name twice is known from the paths this run made, so it's checked
+// before writing as before, and the later one wins. No .part is left either way.
+TEST(xf_decides_at_the_rename_in_a_new_directory) {
+    setup();
+    static uint8_t a[16 << 10];
+    size_t n = 0;
+    static const struct {
+        const char *name, *data;
+    } e[] = {{"d/Readme.txt", "first\n"}, {"d/README.TXT", "second\n"},
+             {"d/same.txt", "one\n"}, {"d/same.txt", "two\n"}};
+    n += tarw_header(a + n, "d", true, 0, 1700000000);
+    for (size_t k = 0; k < sizeof(e) / sizeof(e[0]); k++) {
+        size_t len = strlen(e[k].data);
+        n += tarw_header(a + n, e[k].name, false, len, 1700000000);
+        memcpy(a + n, e[k].data, len);
+        n += len;
+        memset(a + n, 0, tarw_pad(len));
+        n += tarw_pad(len);
+    }
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    n += end;
+    card_add("/c.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /c.tar -C /out");
+    CHECK_HAS("tar: d/README.TXT: same name as d/Readme.txt on FAT\n");
+    CHECK_HAS("3 files, 1 directories, 1 skipped\n");
+    CHECK(card_text("/out/d/Readme.txt", "first\n"));
+    CHECK(card_text("/out/d/same.txt", "two\n"));
+    CHECK(card_find("/out/d/same.txt.old") < 0);
+    CHECK(!card_has_part());
+    check_released();
+}
+
+// #557 (F070): a huge GNU base-256 mtime wrapped in the calendar conversion and could land in
+// FAT's range; it's out of range, so the file keeps its extraction date.
 TEST(xf_ignores_an_mtime_past_fats_range) {
     setup();
     card_mk("/m.txt", false, "m", 1);
@@ -1775,6 +1812,7 @@ TEST_MAIN(
     RUN(cf_names_xf_can_restore);
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
     RUN(xf_looks_names_up_few_times);
+    RUN(xf_decides_at_the_rename_in_a_new_directory);
     RUN(xf_ignores_an_mtime_past_fats_range);
     RUN(cf_stops);
     card_clear();

@@ -8,8 +8,9 @@
 // Each step does a bounded amount of work for STEP_US: a 4 KB read from the card, inflate into a
 // 4 KB buffer, a header, or a piece of an entry's data written to its file. `tf` prints a line per
 // entry through shell_write(), as fast as shell_write_space() lets it, so `| grep` and `| more`
-// work. `xf` writes each file to <name>.part and renames it into place at its end; Ctrl-C, a read or write error, or a bad header stops the job and
-// deletes the .part, and what was extracted stays.
+// work. `xf` writes each file to <name>.part and renames it into place at its end; Ctrl-C, a
+// read or write error, or a bad header stops the job and deletes the .part, and what was
+// extracted stays.
 //
 // The archive comes from elsewhere, so every name passes §6.3's rules before anything is created:
 // tar_name_clean() (leading '/' removed and said once; "..", FAT's forbidden names and lengths
@@ -61,7 +62,8 @@
 
 // f_utime() and FILINFO's layout depend on FF_USE_CHMOD: a target built without config/fatfs ahead
 // of the SD library's include directory would see 0 here and a different FILINFO than ff.c.
-_Static_assert(FF_USE_CHMOD == 1, "FatFs must be built with config/fatfs/ffconf.h (FF_USE_CHMOD 1)");
+_Static_assert(FF_USE_CHMOD == 1,
+               "FatFs must be built with config/fatfs/ffconf.h (FF_USE_CHMOD 1)");
 
 #define PATH_LEN    256             // FatFs long names are up to 255 characters
 #define STEP_US     20000           // work per job step before letting the main loop run
@@ -417,7 +419,8 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     }
     if ((seen_has(j, j->dest) || !parent_made(j)) && in_the_way(sh, j) == WAY_SKIP)
         return;
-    FRESULT fr = f_open(&j->out, j->part, FA_WRITE | FA_CREATE_NEW);   // never someone's .part (#556)
+    // FA_CREATE_NEW: never someone's .part (#556).
+    FRESULT fr = f_open(&j->out, j->part, FA_WRITE | FA_CREATE_NEW);
     if (fr != FR_OK) {
         skip(sh, j, name, fr == FR_EXIST ? "its .part exists (move or remove it)"
                                          : files_error((int)fr));
