@@ -1,44 +1,113 @@
 # Small/Secure OS
 
-## Objective
+SOS is firmware that turns a Raspberry Pi Pico 2 W into a small headless computer you use over
+Wi-Fi. You log in with SSH, and from the shell you can:
+- work with files on an encrypted microSD card;
+- download over HTTPS;
+- read and send e-mail;
+- talk to the other people logged in;
+- run Lua scripts.
 
-SOS turns a Raspberry Pi Pico 2 W into a small, headless, low-power general purpose computer
-that you use remotely over Wi-Fi. There is no screen or keyboard: the device sits on the
-network, mostly asleep, and you connect to it to get basic tasks done.
+It needs no operating system underneath and has no screen or keyboard. Everything runs on the
+RP2350's 520 KB of RAM and 4 MB of flash.
 
-### Core capabilities
+The first release candidate, `v0.1.0-rc.1`, was tagged on 2026-12-02. One development board
+runs SOS day to day, with secure boot on.
 
-- **Remote shell**: log in over the network to a command shell to run commands, inspect the
-  system and manage files.
-- **Communication**: tools for sending and receiving messages with people and other systems
-  over standard messaging protocols, encrypted and authenticated like every other connection.
-- **File transfer**: upload files to and download files from the device's storage (microSD
-  card on the Adalogger).
-- **Timekeeping**: keep accurate wall-clock time across power loss using the Adalogger's
-  battery-backed RTC, synchronised over the network with authenticated NTP (NTS).
+## What it does
 
-### Design principles
+- **SSH shell:** up to 3 sessions at once, public-key login (Ed25519 or ECDSA P-256 keys), and
+  SFTP and `scp` on the same port. The shell has:
+  - line editing, history and Ctrl-R search, and tab completion;
+  - pipes, and a pager (`more`) and editor (`edit`) that work over SSH and on the console.
 
-- **Secure by default**: every network connection is encrypted and authenticated; no
-  plaintext logins or protocols. Credentials and keys leave the device unencrypted only on the
-  serial console (an encrypted SD card's recovery key, shown once when the card is formatted).
-- **Low power**: idle in low-power sleep, wake on network activity or timers, use Wi-Fi power
-  saving, and do as little work as possible while nobody is connected.
-- **Headless**: fully usable and recoverable without a screen; the USB serial console is for
-  development and recovery only.
-- **Small**: fit comfortably in the RP2350's 520 KB of RAM and 4 MB of flash, with bulk data
-  on the microSD card. Prefer a few well-chosen features over many partial ones.
+  A shell whose connection drops is kept with its command still running, and `attach` picks it
+  up again. `who`, `wall` and `chat` let the people logged in talk to each other.
+- **Files on the SD card:**
+  - `ls`, `cp`, `mv`, `rm -r`, `mkdir` and `du`;
+  - `cat`, `grep`, `head`, `tail`, `tee` and `wc`;
+  - SHA-256 (in hardware), SHA-1 and SHA-512 checksums;
+  - `gzip`, `gunzip`, `zcat` and `tar`, extracting into the card.
 
-### Non-goals
+  The card is encrypted with XTS-AES-128 under a key derived from the board's root secret.
+  Both exFAT and FAT32 work. The board formats the card itself (`sd format`, encrypted or
+  plain), and `sd check` checks the file system and repairs it, with no computer needed.
+- **HTTPS:** a TLS 1.3 client that checks certificates against a small list of trusted roots,
+  to which you can add your own. `fetch` downloads to the card or into a pipe, and `http`
+  makes single requests.
+- **E-mail:** IMAP and SMTP accounts over TLS. You can:
+  - copy mail to the card, then read, flag, move and delete it;
+  - write, reply to and send plain-text mail.
 
-- Graphical interfaces, displays or local input devices.
-- Running unmodified Linux/POSIX software.
-- Serving many users or many simultaneous connections.
+  Account passwords are stored sealed under the board's key.
+- **Time:** a battery-backed RTC (on the Adalogger) keeps the time across power loss, and NTS
+  (authenticated network time) checks it. Every stored time is UTC: file dates on the card,
+  the logs, and what SFTP reports. Only what the shell prints is converted to your time zone.
+- **Lua 5.4 on the second core:** scripts run on core 1 with their own memory limit, and can
+  autorun at boot. The `sos` library lets a script:
+  - read files in chunks, and write them;
+  - make HTTPS requests;
+  - log, and read the clock and memory use.
+
+  Scripts can't run shell commands.
+- **Looking after itself:**
+  - a system log, kept in memory and rotated to files on the card;
+  - a watchdog and crash reports;
+  - health checks at boot and in the background;
+  - `load` and `mem` for CPU and heap use;
+  - a voltage-glitch detector;
+  - chip temperature and supply voltage readings;
+  - LED blink patterns that show a missing card, no Wi-Fi or an unchecked clock without
+    logging in.
+- **Manual pages:** `help` lists the commands, and `man <command>` explains one. `man install`
+  downloads the pages to the card.
+
+## How it's built
+
+- **Secure by default:** every network protocol is encrypted and authenticated, with no plain
+  logins.
+  - The board's root secret can be burned into OTP memory, and with secure boot on, only
+    firmware signed with your key starts.
+  - Secrets leave the board in the clear only on the USB serial console.
+  - Changes to configuration and system files are allowed only from the console, not over SSH.
+- **Small:**
+  - The firmware image takes 1.6 to 2.0 MB of the 4 MB flash, depending on the build.
+  - The shared heap is about 330 KB. Each subsystem's share is shown by `mem` and documented in
+    [system.md](docs/system.md).
+  - Large data lives on the card.
+  - Optional parts (networking, TLS, SSH, Lua, archives) are build options, so smaller images
+    can leave them out.
+- **Headless:** set up and recovered from the USB serial console. Everything else happens over
+  the network.
+- **Tested:**
+  - host unit tests, and fuzzers for the parsers that face the network;
+  - every build combination compiled without warnings in CI;
+  - a scripted smoke test on the board;
+  - a hands-on [feature review](docs/feature-review.md) before each release.
+
+## Limits
+
+- **Speed:**
+  - Downloads run at about 200 KB/s from a distant server, and SFTP at about 180 KB/s.
+  - Creating or deleting files gets slower as a directory grows, because FatFs scans the whole
+    directory for each name. Unpacking a source tree with thousands of files per directory
+    takes hours.
+- **Power:** Wi-Fi power saving is on, but the chip doesn't sleep between tasks yet.
+- **Not offered:**
+  - running programs over SSH (`ssh host cmd`): pipe commands into `ssh -T` instead;
+  - STARTTLS (SMTP on port 587);
+  - plain HTTP, except for `fetch` and for the certificate downloads of `tls roots add`
+    (certificate URLs are often plain HTTP);
+  - a graphical interface;
+  - running Linux or POSIX software;
+  - serving more than a few users.
 
 ## Hardware
 
 - Raspberry Pi Pico 2 W
 - Adafruit [PiCowbell Adalogger](https://www.adafruit.com/product/5703) (RTC and microSD slot)
+
+A plain Pico 2, without Wi-Fi, gets an offline build (no networking).
 
 ## Quick start
 
@@ -52,10 +121,12 @@ just flash                                   # build, check, ask, and load it ov
 picocom -b 115200 /dev/ttyACM0               # the serial console
 ```
 
-`just flash` needs nothing else on a fresh clone: it builds `build/sos.bin`, says what it is
-about to load, and asks first. Sharing a board with a team, or boards with secure boot? List
-them in `~/.config/sos/boards.conf`: `just flash` then checks the image's key and takes the
-shared board's slot for you ([Boards and board slots](docs/development.md#boards-and-board-slots)).
+`just flash` needs nothing else on a fresh clone. It builds `build/sos.bin`, says what it is
+about to load, and asks first.
+
+If you share a board with a team, or use boards with secure boot, list them in
+`~/.config/sos/boards.conf`. `just flash` then checks the image's key and takes the shared
+board's slot for you ([Boards and board slots](docs/development.md#boards-and-board-slots)).
 
 On the console of a new board, `setup` asks for a console password, the Wi-Fi network and your
 SSH public key ([Configuration](docs/configuration.md#configuration)). Once the board is on the
@@ -66,9 +137,9 @@ ssh <device-ip>
 ```
 
 `help` lists the commands. `man <command>` explains one once the manual pages are on the SD
-card: `man install` fetches them ([manual pages](docs/editor.md#manual-pages)). `just` lists
-the shortcuts for building, flashing, provisioning and testing; plain CMake works too
-(`cmake --preset debug`, `cmake --build --preset debug --target flash`).
+card; `man install` fetches them ([manual pages](docs/editor.md#manual-pages)). `just` lists
+the shortcuts for building, flashing, provisioning and testing. Plain CMake works too:
+`cmake --preset debug`, then `cmake --build --preset debug --target flash`.
 
 ## Documentation
 
@@ -76,27 +147,29 @@ the shortcuts for building, flashing, provisioning and testing; plain CMake work
 |---|---|
 | [Building, flashing and testing](docs/building.md) | software stack, setup, build presets, flashing, unit and hardware tests |
 | [Console and configuration](docs/configuration.md) | the serial console, `setup`, Wi-Fi and keys, the console password, provisioning a board from a file |
-| [Command reference](docs/commands.md) | every shell command, and which work only on the console |
-| [Remote access](docs/remote-access.md) | the SSH server, messages and chat between sessions |
-| [Files (SD card)](docs/files.md) | file commands, checksums, gzip and tar, pipes of bytes, checking the card, encrypted cards, SFTP |
-| [Timekeeping](docs/time.md) | the RTC, authenticated network time (NTS), RTC calibration |
+| [Command reference](docs/commands.md) | every shell command (mail included), and which work only on the console |
+| [Remote access](docs/remote-access.md) | the SSH server, detached shells, messages and chat between sessions |
+| [Files (SD card)](docs/files.md) | file commands, checksums, gzip and tar, pipes of bytes, checking the card, encrypted cards, SFTP and scp |
+| [Timekeeping](docs/time.md) | the RTC, authenticated network time (NTS), time zones, RTC calibration |
 | [TLS and HTTPS](docs/tls.md) | trusted root certificates and adding one (`tls roots add`), the HTTPS client, downloading files (`fetch`) |
 | [Editor, pager and manual pages](docs/editor.md) | `edit`, `more` and `\| more`, `man` and installing the pages |
 | [Lua scripts](docs/lua.md) | running scripts, autorun, the `sos` library, modules, HTTPS from Lua |
-| [Logging, watchdog, temperature and memory](docs/system.md) | the system log and log files, the watchdog and crash reports, chip temperature calibration, memory layout |
+| [Logging, watchdog, temperature and memory](docs/system.md) | the system log and log files, the watchdog and crash reports, health checks, chip temperature, memory layout and what runs together in the heap |
 | [Feature review runbook](docs/feature-review.md) | a hands-on walk through every feature on a board, for a human review |
 | [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's images and notes; sealing a release for your board |
 | [Securing a board](docs/security/README.md) | the root secret in OTP and secure boot: design, decisions, runbooks |
 | [Development environment](docs/development.md) | dependencies outside the repository, VMs, SWD debugging, signed builds, the flash guard |
 | [Reference documentation](docs/README.md) | datasheets and manuals for the hardware and SDK |
 
-The source code is grouped by subsystem under `src/`; [`src/README.md`](src/README.md) gives
-the overview (main loop, interrupt context, core 1) and each directory's README explains how
+The source code is grouped by subsystem under `src/`. [`src/README.md`](src/README.md) gives
+the overview (main loop, interrupt context, core 1), and each directory's README explains how
 its subsystem works. The manual pages are written in [`man/`](man/README.md).
 
 ## License
 
 SOS is licensed under the GNU General Public License v3.0 or later; see [`LICENSE`](LICENSE).
 Code copied from other projects, the libraries linked into the firmware and their licenses are
-listed in [`THIRD_PARTY.md`](THIRD_PARTY.md), including an open question about the Wi-Fi
-driver's license that matters before distributing firmware images.
+listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The Wi-Fi driver's licenses allow redistribution
+only with Raspberry Pi chips, or only for non-commercial use, which may conflict with the GPL; so
+releases publish only images built without it (offline, pico2). Build an image with Wi-Fi
+yourself ([docs/building.md](docs/building.md)).
