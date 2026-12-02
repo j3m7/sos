@@ -10,6 +10,7 @@
 #include "ssh/sftp_fs.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "pico/stdlib.h"
 
@@ -18,6 +19,7 @@
 #include "core/heaptag.h"
 #include "files/files.h"
 #include "files/samepath.h"
+#include "time/timeconv.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssh/error.h>              // WS_PERMISSIONS
@@ -31,6 +33,8 @@ static FIL *open_files[SFTP_MAX_OPEN];
 static uint64_t synced_at[SFTP_MAX_OPEN];
 static files_hold_t holds[SFTP_MAX_OPEN];     // files_hold()'s, per handle
 static bool appending[SFTP_MAX_OPEN];         // opened with APPEND: every write goes at the end
+// The path each handle was opened with: FSETSTAT's checks and f_utime() take a path (#676).
+static char *paths[SFTP_MAX_OPEN];
 
 // A write past the end leaves a gap, which SFTP says reads as zeros. FatFs's extending seek
 // allocates clusters without writing them (and without TRIM), so the gap would read back
@@ -67,13 +71,15 @@ int sftp_fs_open(const char *path, int flags) {
         if (open_files[fd])
             continue;
         FIL *f = heap_alloc(HEAP_NET, sizeof(FIL));
-        if (!f)
-            return -1;
-        if (f_open(f, path, fatfs_mode(flags)) != FR_OK) {
+        char *p = heap_alloc(HEAP_NET, strlen(path) + 1);
+        if (!f || !p || f_open(f, path, fatfs_mode(flags)) != FR_OK) {
             heap_release(HEAP_NET, f);
+            heap_release(HEAP_NET, p);
             return -1;
         }
+        strcpy(p, path);
         open_files[fd] = f;
+        paths[fd] = p;
         appending[fd] = (flags & FA_OPEN_APPEND) == FA_OPEN_APPEND && !(flags & SFTP_FS_EXCL);
         synced_at[fd] = time_us_64();
         holds[fd] = files_hold();
@@ -204,7 +210,63 @@ int sftp_fs_close(int fd) {
         return -1;
     FRESULT fr = f_close(f);
     heap_release(HEAP_NET, f);
+    heap_release(HEAP_NET, paths[fd]);
     open_files[fd] = NULL;
+    paths[fd] = NULL;
     files_release(holds[fd]);
     return fr == FR_OK ? 0 : -1;
+}
+
+// --- SETSTAT and FSETSTAT (#676) ---------------------------------------------------------------
+
+// The path may be changed and exists (FatFs's f_stat() can't stat the root: refused too).
+static bool changeable(const char *path) {
+    FILINFO fi;
+    return path && files_write_allowed(NULL, path) && f_stat(path, &fi) == FR_OK;
+}
+
+int sftp_fs_setstat_check(const char *path) {
+    return changeable(path) ? 0 : -1;
+}
+
+int sftp_fs_fsetstat_check(int fd) {
+    return get(fd) && changeable(paths[fd]) ? 0 : -1;
+}
+
+int sftp_fs_ftruncate(int fd, uint64_t size) {
+    FIL *f = get(fd);
+    if (!f || !changeable(paths[fd]))
+        return -1;
+    unsigned int ofst[2] = {(unsigned int)size, (unsigned int)(size >> 32)};
+    FSIZE_t pos;
+    if (!offset_of(ofst, &pos))
+        return -1;
+    // A handle opened for reading only fails here: f_write() and f_truncate() refuse it.
+    if (pos > f_size(f))
+        return fill_gap(f, pos) ? 0 : -1;
+    return seek(f, pos) && f_truncate(f) == FR_OK ? 0 : -1;
+}
+
+int sftp_fs_truncate(const char *path, uint64_t size) {
+    int fd = sftp_fs_open(path, FA_WRITE);      // an existing file only
+    if (fd < 0)
+        return -1;
+    int r = sftp_fs_ftruncate(fd, size);
+    return sftp_fs_close(fd) == 0 ? r : -1;
+}
+
+int sftp_fs_settime(const char *path, uint32_t mtime) {
+    FILINFO fi;
+    memset(&fi, 0, sizeof(fi));
+    if (!changeable(path) || !timeconv_to_fat(mtime, &fi.fdate, &fi.ftime))
+        return -1;
+    return f_utime(path, &fi) == FR_OK ? 0 : -1;
+}
+
+int sftp_fs_fsettime(int fd, uint32_t mtime) {
+    FIL *f = get(fd);
+    // Written data's own stamp first, or the close would put the current time over this one.
+    if (!f || f_sync(f) != FR_OK)
+        return -1;
+    return sftp_fs_settime(paths[fd], mtime);
 }

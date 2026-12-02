@@ -149,6 +149,20 @@ FRESULT f_sync(FIL *fp) {
     return fail_with;
 }
 
+FRESULT f_truncate(FIL *fp) {
+    if (!(fp->mode & FA_WRITE))
+        return FR_DENIED;
+    if (fp->pos < card[fp->slot].len)
+        card[fp->slot].len = (size_t)fp->pos;
+    return FR_OK;
+}
+
+FRESULT f_utime(const char *path, const FILINFO *fno) {
+    (void)fno;
+    check_unprotected(path, false);
+    return FR_NO_FILE;
+}
+
 FRESULT f_unlink(const char *path) {
     check_unprotected(path, false);
     char p[CARD_PATH];

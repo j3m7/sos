@@ -212,19 +212,10 @@ static void stored_name(const tarjob_t *j, const char *path, char *out) {
 // The entry's date on `path` (UTC, as the card keeps it). Dates FAT can't hold are left as the
 // extraction time.
 static void set_date(const char *path, int64_t t) {
-    // FAT's dates (1980 to 2107) before the conversion: a huge GNU base-256 mtime would wrap in
-    // it and land in range (#557, F070).
-    if (t < 315532800 || t > 4354819199)
-        return;
-    timeconv_cal_t c;
-    timeconv_to_cal(t, &c);
-    if (c.year < 1980 || c.year > 2107)
-        return;
     FILINFO fi;
     memset(&fi, 0, sizeof(fi));
-    fi.fdate = (uint16_t)((c.year - 1980) << 9 | c.month << 5 | c.day);
-    fi.ftime = (uint16_t)(c.hour << 11 | c.min << 5 | c.sec / 2);
-    f_utime(path, &fi);
+    if (timeconv_to_fat(t, &fi.fdate, &fi.ftime))
+        f_utime(path, &fi);
 }
 
 // --- extracting --------------------------------------------------------------------------------

@@ -25,4 +25,19 @@ int sftp_fs_rename(const char *from, const char *to);
 int sftp_fs_mkdir(const char *path);
 int sftp_fs_rmdir(const char *path);
 
+// SETSTAT and FSETSTAT (sftp_wolf.c, #676). FAT keeps one time per entry, the modification time,
+// and has no owner or Unix permissions: sizes and modification times are set; owner and
+// permission changes, and access times, are accepted and ignored. Every one passes
+// files_write_allowed() for the path (a handle's: the one it was opened with), and the path must
+// exist. Each returns 0, or -1 on failure.
+int sftp_fs_setstat_check(const char *path);    // for an owner or permission change
+int sftp_fs_fsetstat_check(int fd);
+// To `size` bytes: shorter cuts the file; longer adds zeros, up to the 1 MB a write may skip.
+int sftp_fs_truncate(const char *path, uint64_t size);
+int sftp_fs_ftruncate(int fd, uint64_t size);
+// The modification time (Unix time). A handle's file is synced first, so its close doesn't stamp
+// it again; a later write does, as on Unix.
+int sftp_fs_settime(const char *path, uint32_t mtime);
+int sftp_fs_fsettime(int fd, uint32_t mtime);
+
 #endif
