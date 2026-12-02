@@ -29,7 +29,8 @@ DESCRIPTION
 
     'tar tf' prints a line per entry: its type (- file, d directory, l
     symlink, h hard link, c b p devices and FIFOs, ? other), size, date
-    (UTC, as 'ls' shows dates) and name, and a link's target. An entry
+    (in the board's time zone, named, as 'ls' shows dates) and name, and a
+    link's target. An entry
     that 'tar xf' would skip has the reason after it in brackets. It goes
     through pipes: 'tar tf pkg.tgz | grep README', 'tar tf x.tar | more'.
 

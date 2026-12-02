@@ -117,6 +117,7 @@
 #endif
 #include "time/time_cmd.h"
 #include "time/timeconv.h"
+#include "time/tzshow.h"
 #include "time/timesync.h"
 #include "time/tzzone.h"
 #if SOS_HAVE_TLS
@@ -1854,27 +1855,30 @@ static void cmd_uptime_history(shell_t *sh) {
                                                             : "nothing recorded yet");
         return;
     }
-    shell_printf(sh, " boot  when (UTC)           reason            up before\n");
+    shell_printf(sh, " boot  %-*s  reason            up before\n", TZSHOW_DATE_TIME_SEC_WIDTH,
+                 "when");
     for (unsigned i = s.next; i-- > 0;) {
         history_rec_t r;
         if (!history_slot(sector, i, &r)) {
             shell_printf(sh, "    -  (damaged record)\n");
             continue;
         }
-        char when[24] = "(clock not set)", up[16], cal[40];
-        if (r.wall != HISTORY_NONE)
-            timeconv_format(r.wall, when, sizeof(when));
+        char when[TZSHOW_LEN], up[16], cal[40];
+        if (r.wall != HISTORY_NONE)     // in the saved zone, named (#672)
+            tzshow(r.wall, TZSHOW_DATE_TIME_SEC | TZSHOW_PAD, when, sizeof(when));
+        else
+            snprintf(when, sizeof(when), "%-*s", TZSHOW_DATE_TIME_SEC_WIDTH, "(clock not set)");
         if (r.kind == HISTORY_KIND_RTC && r.uptime_s == HISTORY_RTC_BY_HAND) {
-            shell_printf(sh, "    -  %-19s  rtc set by hand\n", when);
+            shell_printf(sh, "    -  %s  rtc set by hand\n", when);
         } else if (r.kind == HISTORY_KIND_RTC) {
             timeconv_format_setup(cal, sizeof(cal), r.cal_steps, r.rtc_load);
-            shell_printf(sh, "    -  %-19s  rtc set (%s)%s\n", when, cal,
+            shell_printf(sh, "    -  %s  rtc set (%s)%s\n", when, cal,
                          r.confirmed ? "" : ", not taken");
         } else if (r.kind == HISTORY_KIND_NTS) {
-            shell_printf(sh, "    -  %-19s  nts verified (floor)\n", when);
+            shell_printf(sh, "    -  %s  nts verified (floor)\n", when);
         } else if (r.kind == HISTORY_KIND_BOOT) {
             format_up(up, sizeof(up), r.uptime_s);
-            shell_printf(sh, "%5u  %-19s  %-16s  %s\n", r.boot_no, when,
+            shell_printf(sh, "%5u  %s  %-16s  %s\n", r.boot_no, when,
                          resetwhy_name((resetwhy_t)r.reason), up);
         } else {
             shell_printf(sh, "    -  (test record)\n");

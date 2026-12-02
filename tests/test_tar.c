@@ -33,6 +33,7 @@
 #include "shell/shell.h"
 #include "tar_tools.h"
 #include "test.h"
+#include "time/tzshow.h"
 
 #ifndef ARCHIVES_DIR
 #error "ARCHIVES_DIR: tests/data/archives"
@@ -788,6 +789,8 @@ TEST(xf_v7_b256_signed_global) {
     check_released();
 }
 
+static const char *tokyo(void) { return "JST-9"; }
+
 TEST(tf_lists_and_says_what_xf_would_skip) {
     setup();
     card_put("/u.tar", "tar/ustar.tar");
@@ -795,9 +798,9 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     card_put("/l.tar", "tar/links.tar");
     card_put("/e.tar", "tar/evil.tar");
     run("tar tf u.tar");
-    CHECK_HAS("d            0  2026-03-04 05:06 UTC  dir/\n");
-    CHECK_HAS("-        10000  2026-03-04 05:06 UTC  dir/lines.txt\n");
-    CHECK_HAS("-            0  2026-03-04 05:06 UTC  dir/sub/empty\n");
+    CHECK_HAS("d            0  2026-03-04 05:06 UTC     dir/\n");
+    CHECK_HAS("-        10000  2026-03-04 05:06 UTC     dir/lines.txt\n");
+    CHECK_HAS("-            0  2026-03-04 05:06 UTC     dir/sub/empty\n");
     CHECK_HAS("\n4 files, 3 directories: 12.7 KB in ");    // a message, after the listing
     CHECK_NOT(" from ");
     char *plain = listing();
@@ -808,10 +811,14 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     free(gz);
     free(plain);
     run("tar tf l.tar");
-    CHECK_HAS("p            0  2026-03-04 05:06 UTC  dir/fifo  (FIFO skipped)\n");
-    CHECK_HAS("l            0  2026-03-04 05:06 UTC  dir/sym -> lines.txt  "
+    CHECK_HAS("p            0  2026-03-04 05:06 UTC     dir/fifo  (FIFO skipped)\n");
+    CHECK_HAS("l            0  2026-03-04 05:06 UTC     dir/sym -> lines.txt  "
               "(link skipped (FAT has no links))\n");
-    CHECK_HAS("h            0  2026-03-04 05:06 UTC  dir/lines.txt -> dir/hard  (link skipped");
+    CHECK_HAS("h            0  2026-03-04 05:06 UTC     dir/lines.txt -> dir/hard  (link skipped");
+    tzshow_source(tokyo);                   // the saved zone, named (#672)
+    run("tar tf u.tar");
+    CHECK_HAS("d            0  2026-03-04 14:06 JST     dir/\n");
+    tzshow_source(NULL);
     run("tar tf e.tar");
     CHECK_HAS("  ../evil.txt  (unsafe path)\n");
     CHECK_HAS("  /abs.txt\n");
@@ -829,7 +836,7 @@ TEST(tf_is_paced_by_the_terminal) {
     write_space = 2048;
     run("tar tf g.tar");
     char *whole = listing();
-    write_space = 200;                      // a line at a time; long names wait for more room
+    write_space = 220;                      // a line at a time (the longest is 202 bytes)
     tick = 20000;                           // a piece of work a step
     paced = true;
     run("tar tf g.tar");

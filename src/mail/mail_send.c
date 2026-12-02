@@ -53,6 +53,7 @@
 #include "mail/sync.h"
 #include "shell/termtext.h"
 #include "time/timesync.h"
+#include "time/tzshow.h"
 #include "tls/tls.h"
 #include "tls/tls_admit.h"
 
@@ -536,6 +537,7 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
         return;
     }
     mail_msg_opts_t o = {.from = j->p->a.from, .date = (int64_t)time(NULL)};
+    o.utc_offset = tzrule_at(tzshow_rule(), o.date).offset;     // the saved zone (#672)
     if (!random_bytes(NULL, o.random, sizeof(o.random))) {
         fail(sh, "mail send", NULL, "no random numbers for the Message-ID");
         job_free(j);
