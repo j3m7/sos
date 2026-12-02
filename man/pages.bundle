@@ -1813,14 +1813,14 @@ DESCRIPTION
     feature holds and its peak (ssh/tls, lua, editor, files, http, time,
     ping, wifi, health, zlib, shell, and 'other' for the rest), lwIP's own
     pool, and core 0's peak stack use. 'shell' is the SSH sessions' shells,
-    about 2.3 KB for each login. A build without a feature leaves its tags
+    about 3.4 KB for each login. A build without a feature leaves its tags
     out ('version' shows the features line); without editor and pager,
     'editor' is named 'pipes'.
     After a Lua script has run, also how deep the last script went into core
     1's 32 KB stack. That stack is heap, counted under 'lua' while a script
     runs and for 30 s after; then core 1 is parked and the 32 KB come back.
 
-    The heap is about 345 KB and is shared: an SSH session uses up to ~100 KB
+    The heap is about 330 KB and is shared: an SSH session uses up to ~100 KB
     while transferring, a TLS handshake needs about 64 KB free, a Lua script
     may take 128 KB, the editor takes the file plus 32 KB of room, gunzip
     or zcat about 50 KB, and gzip about 65 KB.
@@ -2849,7 +2849,7 @@ MEMORY
     the console locks itself (see logout), with its summary shown after the
     next login. While it runs,
     a TLS connection from Lua or 'mail sync' can be refused ('not enough
-    free memory'), and every other SSH session (about 48 KB each) leaves
+    free memory'), and every other SSH session (about 51 KB each) leaves
     tar fewer paths to remember. Log out of the sessions you don't need
     first.
 

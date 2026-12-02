@@ -103,7 +103,10 @@ Still on the board:
 SOS_CONSOLE_PASSWORD=<dev-1's console password> tools/board/smoke.py --who "<your name>"
 ```
 
-You should see every check pass (`smoke: N/N passed`). Then on this machine:
+You should see every check pass (`smoke: N/N passed`). While you still hold the board, take
+the memory figures step 6 needs: on the console, `mem`; then open three SSH sessions
+(`ssh sos` in three terminals) and `mem` on the console again. Keep both outputs. Then on this
+machine:
 
 ```sh
 just features && just test
@@ -129,6 +132,45 @@ tools/board/lock.sh release --who "<your name>"
 ```
 
 ## 6. Write the tag message
+
+### First: bring the documented sizes and memory figures up to date
+
+The docs quote image sizes, flash use, and heap, stack and RAM figures. Check them against this
+candidate before the notes say anything about it. List the lines that quote one:
+
+```sh
+git grep -nE '[0-9][0-9,.]* ?(KB|MB|kB|bytes)\b' -- README.md ':(glob)docs/*.md' \
+    ':(glob)man/*.txt' ':(glob)src/*/README.md' |
+  grep -iE 'image|flash|heap|\bRAM\b|free|stack|bss|\btext\b'
+```
+
+You should see about 90 lines. Most are limits set in the code (the 64 KB reserve, a 32 KB
+stack, a 4 KB ring) and stay as they are. The ones that are measurements, and drift:
+
+- README.md, "Small": the image's size range and the heap's size.
+- docs/building.md: the preset table (image, handshakes, stack peak) and the `-O2` section.
+- docs/system.md: the `image:` line of the build's size check, the stack peak after SSH logins,
+  and "What runs together in the heap" (the heap's size, a fresh boot, each SSH session).
+- man/mem.txt: the heap's size and the shell's share per login; docs/remote-access.md and
+  man/tar.txt: the heap per login and per SSH session.
+- docs/feature-review.md, section 1: the sizes `just features` prints.
+
+Take the figures from this candidate:
+
+```sh
+for f in dist/sos-$V-*.elf; do arm-none-eabi-size "$f" | tail -1; done
+grep 'image: .* KB of' dist/build-*.log
+```
+
+the sizes `just features` printed in step 4, and the two `mem` outputs from step 4 (idle, and
+with three SSH sessions: the heap's total, `in use`, `ssh/tls`, `shell` and `stack`).
+
+Update each figure, or mark it with its date if it isn't re-measured. If anything changed, it
+goes to `main` in a docs-only pull request, and its merge is the new `$C`: build step 1 again
+from it and check its 8 CI checks ("Before you start"); a docs-only change needs no new board
+run (steps 2 to 4).
+
+### Then: the message
 
 The tag's message is the release notes' first section: the upgrade notes and known issues. CI
 adds the rest (the schema facts, the images, the dependency table and the list of pull

@@ -207,25 +207,28 @@ it, never reads or writes it.
 The build checks it too (#412): after every link, `cmake/image-fits.cmake` compares the final
 `sos.bin` (sealed, as `flash` writes it) with the lowest store, the highest
 `FLASHLAYOUT_SECTOR_FROM_END(n)` in `flashlayout.h`, so a new store moves the limit. It prints
-the headroom (`image: 1424 KB of 4068 KB before the flash stores at 0x3f9000`). An image that
+the headroom (`image: 1617 KB of 4068 KB before the flash stores at 0x3f9000 (2450 KB free)`
+for the debug build on 2026-12-02). An image that
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
 The core 0 stack is moved out of SCRATCH_Y by the linker script overrides in `config/ld/`.
 Interrupt handlers, including lwIP/CYW43 network processing, share it. The `mem` shell command
-reports the stack high-water mark; an SSH login peaks at about 3.2 KB. It also shows how deep the
+reports the stack high-water mark; after SSH logins it peaks at about 3.3 KB in the debug build
+and 3.8 KB in the release and minsize builds (2026-12-02). It also shows how deep the
 last Lua script went into core 1's stack.
 
 ## What runs together in the heap
 
-The heap is 336,228 bytes (328 KB) on main 9ab9c74e, as `mem` shows (its last figure; it
-moves a little with each build's static data), shared by everything on both cores. These are the
-figures measured on dev-1 for #687 and #707 (KB = 1024 bytes):
+The heap is 336,216 bytes (328 KB) in the debug build of main 5a1879e1 (336,576 release,
+337,436 minsize), as `mem` shows (its last figure; it moves a little with each build's static
+data), shared by everything on both cores. These are the figures measured on dev-1 for #687 and
+#707, the SSH lines again on 2026-12-02 (KB = 1024 bytes):
 
 | What | Heap it takes |
 |---|---|
-| A fresh boot with one SSH session | 62 KB in use |
-| Each SSH session | about 48 KB idle, up to about 100 KB while it transfers (SFTP) |
+| A fresh boot | 11 KB in use with no SSH session, about 62 KB with one |
+| Each SSH session | about 51 KB idle (153 KB for three), up to about 100 KB while it transfers (SFTP) |
 | A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | `mail sync` | its own check, about 146 KB free (the sync's state and its TLS connection) |
