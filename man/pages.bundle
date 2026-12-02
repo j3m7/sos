@@ -1354,7 +1354,7 @@ DESCRIPTION
     source only), and the 'sos' library:
     sos.read/write/append/list/remove/mkdir, rename/copy/stat/exists and
     sos.lines (a file's lines, any size, in constant memory; sos.read(path,
-    offset [, n]) reads up to 64 KB from an offset; both detect a file
+    offset [, n]) reads up to 32 KB from an offset; both detect a file
     replaced, or cut below the place reached, while they read, but an
     in-place rewrite may go unnoticed) and
     sos.sd.info for files; sos.time, sos.uptime,

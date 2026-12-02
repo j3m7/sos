@@ -64,7 +64,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 
 | Function | |
 |---|---|
-| `sos.read(path [, offset [, n]])` | the file's contents as a string; with `offset` (from 0; below 4 GiB), up to `n` bytes from there (0 to 65536, 65536 by default): `""` at or past the end, and all from one version of the file (#698) |
+| `sos.read(path [, offset [, n]])` | the file's contents as a string; with `offset` (from 0; below 4 GiB), up to `n` bytes from there (0 to 32768, 32768 by default: a range takes twice `n` of the script's 128 KB at most while it's read): `""` at or past the end, and all from one version of the file (#698) |
 | `sos.lines(path)` | an iterator over a file's lines, by `sos.stdin.lines()`'s rules, read 4 KB at a time, so a file of any size goes through in constant memory. It raises an error for a missing file, a line over 16384 bytes, and a file replaced or cut while the loop runs (it never mixes two versions); a file appended to meanwhile is read on |
 | `sos.write(path, s)`, `sos.append(path, s)` | write / append (through `files_write_allowed()`) |
 | `sos.list([path])` | `{ {name=, size=, dir=}, ... }` |

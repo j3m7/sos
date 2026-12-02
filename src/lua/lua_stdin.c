@@ -5,6 +5,9 @@
 
 #include "lua/lua_stdin.h"
 
+#include <stdbool.h>
+#include <string.h>
+
 #include "lauxlib.h"
 
 static const char lines_src[] =
@@ -62,46 +65,58 @@ void lua_lines_push(lua_State *L, lua_CFunction chunk) {
     lua_pushnil(L);
 }
 
-// sos.read (#698): whole(path) without an offset; else up to n bytes from it, in chunks that
-// carry the first one's identity, so the range is one file's.
-static const char read_src[] =
-    "local whole, chunk, max = ...\n"
-    "local function int(v) return type(v) == 'number' and v % 1 == 0 end\n"
-    "return function(path, off, n)\n"
-    "  if off == nil then return whole(path) end\n"
-    "  if type(path) ~= 'string' then\n"
-    "    error(\"bad argument #1 to 'read' (string expected, got \" .. type(path) .. ')', 2)\n"
-    "  end\n"
-    "  if not int(off) or off < 0 or off > 0xffffffff then\n"
-    "    error(\"bad argument #2 to 'read' (from 0 to 4294967295)\", 2)\n"
-    "  end\n"
-    "  if n == nil then n = max end\n"
-    "  if not int(n) or n < 0 or n > max then\n"
-    "    error(\"bad argument #3 to 'read' (from 0 to \" .. max .. ' bytes)', 2)\n"
-    "  end\n"
-    "  local t, got, id = {}, 0, 0\n"
-    "  repeat\n"
-    "    local s, nid = chunk(path, off + got, id)\n"
-    "    if not s then return nil, nid end\n"
-    "    id = nid\n"
-    "    local full = #s\n"
-    "    if full > n - got then s = s:sub(1, n - got) end\n"
-    "    t[#t + 1] = s\n"
-    "    got = got + #s\n"
-    "  until got >= n or full < 4096 or off + got > 0xffffffff\n"
-    "  return table.concat(t)\n"
-    "end\n";
+// sos.read (#698): whole(path) without an offset (the closure's upvalue); else up to n bytes
+// from it, in chunks that carry the first one's identity, so the range is one file's.
+static lua_read_chunk_fn read_chunk;
 
-void lua_read_push(lua_State *L, lua_CFunction whole, lua_CFunction chunk) {
-    if (luaL_loadbuffer(L, read_src, sizeof(read_src) - 1, "=sos.read") == LUA_OK) {
-        lua_pushcfunction(L, whole);
-        lua_pushcfunction(L, chunk);
-        lua_pushinteger(L, LUA_READ_RANGE_MAX);
-        if (lua_pcall(L, 3, 1, 0) == LUA_OK)
-            return;
+static bool int_arg(lua_State *L, int arg, lua_Integer lo, lua_Integer hi, lua_Integer *v) {
+    int ok = 0;
+    if (lua_type(L, arg) == LUA_TNUMBER)
+        *v = lua_tointegerx(L, arg, &ok);       // a float with no fraction counts
+    return ok && *v >= lo && *v <= hi;
+}
+
+static int read_range(lua_State *L) {
+    if (lua_isnoneornil(L, 2)) {                // the whole file
+        lua_settop(L, 1);
+        lua_pushvalue(L, lua_upvalueindex(1));
+        lua_insert(L, 1);
+        lua_call(L, 1, LUA_MULTRET);
+        return lua_gettop(L);
     }
-    lua_pop(L, 1);                              // the message (can't happen): the whole-file read
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return luaL_error(L, "bad argument #1 to 'read' (string expected, got %s)",
+                          luaL_typename(L, 1));
+    lua_Integer off, n = LUA_READ_RANGE_MAX;
+    if (!int_arg(L, 2, 0, 0xffffffff, &off))
+        return luaL_error(L, "bad argument #2 to 'read' (from 0 to 4294967295)");
+    if (!lua_isnoneornil(L, 3) && !int_arg(L, 3, 0, LUA_READ_RANGE_MAX, &n))
+        return luaL_error(L, "bad argument #3 to 'read' (from 0 to %d bytes)",
+                          LUA_READ_RANGE_MAX);
+    lua_settop(L, 1);                           // the path stays at 1 for chunk()
+    luaL_Buffer b;
+    char *dst = luaL_buffinitsize(L, &b, (size_t)n);
+    size_t got = 0;
+    uint32_t id = 0;
+    for (;;) {                                  // one request even for n 0 (its failure shows)
+        const char *data;
+        size_t len;
+        if (read_chunk(L, (uint32_t)(off + (lua_Integer)got), id, &data, &len, &id) < 0)
+            return 2;                           // chunk() pushed nil and why
+        size_t take = len < (size_t)n - got ? len : (size_t)n - got;
+        memcpy(dst + got, data, take);
+        got += take;
+        if (got >= (size_t)n || len < LUA_READ_CHUNK || off + (lua_Integer)got > 0xffffffff)
+            break;
+    }
+    luaL_pushresultsize(&b, got);
+    return 1;
+}
+
+void lua_read_push(lua_State *L, lua_CFunction whole, lua_read_chunk_fn chunk) {
+    read_chunk = chunk;
     lua_pushcfunction(L, whole);
+    lua_pushcclosure(L, read_range, 1);
 }
 
 void lua_stdin_push(lua_State *L, lua_CFunction read) {

@@ -380,7 +380,7 @@ static int64_t read_chunk(uint32_t offset, uint32_t expect) {
     return lua_req.result;
 }
 
-// sos.read(path): the whole file. With an offset, lua_read_push()'s Lua over l_read_chunk.
+// sos.read(path): the whole file. With an offset, lua_read_push()'s range over range_chunk().
 static int l_read(lua_State *L) {
     set_path(L, 1);
     if (read_file(L) < 0)
@@ -388,7 +388,7 @@ static int l_read(lua_State *L) {
     return 1;
 }
 
-// sos.lines's and sos.read(path, offset)'s chunk reader (lua_stdin.h): chunk(path, offset, id) -> the bytes there ("" at
+// sos.lines's chunk reader (lua_stdin.h): chunk(path, offset, id) -> the bytes there ("" at
 // the end) and the file's identity, or nil and why. Not in the sos table.
 static int l_read_chunk(lua_State *L) {
     set_path(L, 1);
@@ -403,6 +403,25 @@ static int l_read_chunk(lua_State *L) {
     lua_pushlstring(L, (const char *)lua_req.data, lua_req.len);
     lua_pushinteger(L, (lua_Integer)lua_req.arg);
     return 2;
+}
+
+_Static_assert(LUA_READ_CHUNK == LUA_REQ_DATA, "a short chunk means the file's end");
+
+// sos.read(path, offset)'s chunk reader (lua_read_chunk_fn, lua_stdin.h): the path is the
+// argument at 1. The bytes stay in lua_req.data until the next request.
+static int range_chunk(lua_State *L, uint32_t offset, uint32_t expect, const char **data,
+                       size_t *len, uint32_t *id) {
+    set_path(L, 1);
+    if (lua_job.cancel)
+        interrupt(L);                           // raises
+    if (read_chunk(offset, expect) < 0) {
+        fail(L);
+        return -1;
+    }
+    *data = (const char *)lua_req.data;
+    *len = lua_req.len;
+    *id = lua_req.arg;
+    return 0;
 }
 
 static int write_file(lua_State *L, bool append) {
@@ -1655,7 +1674,7 @@ static int open_sos(lua_State *L) {
     lua_setfield(L, -2, "stdin");
     lua_lines_push(L, l_read_chunk);
     lua_setfield(L, -2, "lines");
-    lua_read_push(L, l_read, l_read_chunk);     // sos.read: the whole file, or a range (#698)
+    lua_read_push(L, l_read, range_chunk);     // sos.read: the whole file, or a range (#698)
     lua_setfield(L, -2, "read");
 #if SOS_HAVE_HTTP
     luaL_newlib(L, http_lib);

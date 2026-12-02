@@ -9,6 +9,9 @@
 #ifndef SOS_LUA_STDIN_H
 #define SOS_LUA_STDIN_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "lua.h"
 
 // Push the sos.stdin table: {read = read, lines = <an iterator factory over read>}.
@@ -29,8 +32,15 @@ void lua_lines_push(lua_State *L, lua_CFunction chunk);
 
 // sos.read (#698): push read(path [, offset [, n]]): whole(path) without an offset; else up to
 // n bytes (at most and by default LUA_READ_RANGE_MAX) from `offset`, "" at or past the end, nil
-// and why on failure, read through chunk() (above), all from one file. Offsets stop at 4 GiB - 1.
-#define LUA_READ_RANGE_MAX 65536
-void lua_read_push(lua_State *L, lua_CFunction whole, lua_CFunction chunk);
+// and why on failure, all from one file. Offsets stop at 4 GiB - 1. The range is read through
+// chunk(): the bytes at `offset` (*len 0 at the end; LUA_READ_CHUNK unless at the end) checked
+// against `expect` (0: none) and the file's identity in *id, returning 0; or, failed, it pushes
+// nil and why and returns -1 (it may raise, as Ctrl-C does). The bytes go straight into one
+// n-byte buffer, so a range takes at most twice n of the script's memory (128 KB): no pieces.
+#define LUA_READ_RANGE_MAX 32768
+#define LUA_READ_CHUNK 4096
+typedef int (*lua_read_chunk_fn)(lua_State *L, uint32_t offset, uint32_t expect,
+                                 const char **data, size_t *len, uint32_t *id);
+void lua_read_push(lua_State *L, lua_CFunction whole, lua_read_chunk_fn chunk);
 
 #endif
