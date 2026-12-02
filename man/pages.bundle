@@ -3338,7 +3338,9 @@ NOTES
     (edit, more <file>, another watch), a command that asks a question, a
     line ending in '| more', or a line of several commands joined by '|'
     (gunzip, tar), a line ending in '&'. The output of watch itself can't be
-    piped.
+    piped. 'watch more <file>' isn't refused: under watch, more's output
+    goes to watch's screen and not the terminal, so it prints the file, as
+    'more <file> | tail' does.
 
 SEE ALSO
     more, mem, net, dmesg
