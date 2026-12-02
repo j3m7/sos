@@ -84,6 +84,14 @@ static void close_all(pipeline_t *p) {
     }
 }
 
+void pipe_move(pipeline_t *dst, const pipeline_t *src) {
+    if (dst == src)
+        return;
+    *dst = *src;
+    for (pipe_stage_t *st = dst->first; st; st = st->next)
+        st->pipe = dst;
+}
+
 void pipe_tick(pipeline_t *p) {
     for (pipe_stage_t *st = p->first; st && !p->done; st = st->next)
         if (st->f->tick)

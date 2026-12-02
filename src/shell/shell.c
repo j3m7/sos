@@ -334,10 +334,18 @@ static void cmd_bootkey(shell_t *sh) {
     }
 }
 
+// The clock for `jobs` (shell.h; shell_core.c has a weak default for host tests).
+uint64_t shell_now_us(void) {
+    return time_us_64();
+}
+
 static void cmd_help(shell_t *sh) {
     shell_printf(sh, "help              this list\n");
     shell_printf(sh, "uptime [history]  time since boot, and why it last reset; recorded boots\n");
     shell_printf(sh, "load              how busy the two cores are, and the main loop's pass time\n");
+    shell_printf(sh, "<command> &       run a command in the background (its output held)\n");
+    shell_printf(sh, "jobs [-o %%<n>]    background jobs [show one's held output now]\n");
+    shell_printf(sh, "kill %%<n>         stop a background job\n");
     shell_printf(sh, "temp              chip temperature, lowest and highest since boot\n");
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
@@ -2391,6 +2399,8 @@ static const shell_cmd_t commands[] = {
     {"?", run_help, NULL, NULL, SHELL_HIDDEN},
     {"uptime", run_uptime, NULL, uptime_words, 0},
     {"load", run_load, NULL, NULL, 0},
+    {"jobs", NULL, shell_jobs_command, NULL, 0},
+    {"kill", NULL, shell_kill_command, NULL, 0},
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
@@ -2412,7 +2422,7 @@ static const shell_cmd_t commands[] = {
 #endif
 #if SOS_HAVE_SSH
     {"ssh", ssh_command, NULL, NULL, 0},
-    {"attach", NULL, attach_command, SHELL_VALUES_OF(attach_labels), 0},
+    {"attach", NULL, attach_command, SHELL_VALUES_OF(attach_labels), SHELL_SCREEN},
 #endif
 #if SOS_HAVE_CHAT
     {"who", chat_cmd_who, NULL, NULL, 0},
@@ -2439,13 +2449,13 @@ static const shell_cmd_t commands[] = {
     {"lua", NULL, lua_command, lua_words, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_EDITOR
-    {"edit", NULL, edit_command, NULL, SHELL_PATH},
+    {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_SCREEN},
 #endif
 #if SOS_HAVE_PAGER
-    {"more", NULL, view_command, NULL, SHELL_PATH},
+    {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_SCREEN},
 #endif
 #if SOS_HAVE_MAN
-    {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), 0},
+    {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},
 #endif
 #if SOS_HAVE_HTTP
     {"http", http_command, NULL, http_words, 0},
@@ -2454,9 +2464,9 @@ static const shell_cmd_t commands[] = {
     {"passwd", run_passwd, NULL, NULL, SHELL_ADMIN},
     {"pin", pin_command, NULL, NULL, SHELL_ADMIN},
     {"setup", run_setup, NULL, NULL, SHELL_ADMIN},
-    {"logout", run_logout, NULL, NULL, 0},
+    {"logout", run_logout, NULL, NULL, SHELL_SCREEN},     // ends the session: the foreground's
     {"clear", clear_command, NULL, NULL, 0},
-    {"exit", run_logout, NULL, NULL, 0},
+    {"exit", run_logout, NULL, NULL, SHELL_SCREEN},
     {"crash", run_crash, NULL, crash_words, SHELL_ADMIN | SHELL_HIDDEN},
     {"grep", NULL, run_grep, NULL, SHELL_PATH},       // also stages: Tab offers them after "| "
     {"head", NULL, run_head, NULL, SHELL_PATH},

@@ -18,8 +18,16 @@
 #define SIZE_ANSWER_US  3000000     // a cursor position report later than this isn't the answer
 #define LOG_CHECK_US    1000000     // how often to count held log messages (console)
 
+// A full-screen program that is a background job (`<line> &` with a command that turns into one,
+// docs/design/jobs.md §3.4) has no screen: nothing of it reaches the channel, which is the
+// foreground's. It is stopped (or ended) before it draws; on `fg` KEY_ATTACHED draws it whole.
+static void out(shell_t *sh, const char *s, size_t n) {
+    if (!shell_in_background(sh))
+        sh->io->write(sh->ctx, s, (int)n);
+}
+
 static void put(shell_t *sh, const char *s) {
-    sh->io->write(sh->ctx, s, (int)strlen(s));     // raw: no newline translation needed
+    out(sh, s, strlen(s));                          // raw: no newline translation needed
 }
 
 void fsterm_enter(shell_t *sh, fsterm_t *t) {
@@ -98,7 +106,7 @@ void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
                                                                            : sizeof(t->out));
         if (!n)
             break;                          // too little room to make progress: next pass
-        sh->io->write(sh->ctx, t->out, (int)n);
+        out(sh, t->out, n);
     }
 }
 
@@ -106,7 +114,7 @@ void fsterm_leave(shell_t *sh, const screen_t *scr, bool cancel) {
     if (cancel && !sh->io->admin)
         return;
     if (scr->row_sent < scr->row_len)
-        sh->io->write(sh->ctx, scr->row + scr->row_sent, (int)(scr->row_len - scr->row_sent));
+        out(sh, scr->row + scr->row_sent, scr->row_len - scr->row_sent);
     char bye[48];
     // Bottom row, erased; the cursor shown again (hidden while a frame draws, and the pager keeps
     // it hidden); autowrap on; back to the shell's screen.

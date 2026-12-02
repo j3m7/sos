@@ -1,0 +1,23 @@
+NAME
+    kill - stop a background job
+
+SYNOPSIS
+    kill %<n>
+
+DESCRIPTION
+    Stops background job <n> of this shell ('jobs' lists them), as Ctrl-C
+    stops a command in the foreground: it is told it was killed, cleans up
+    and ends. Then its notice and the output it held are shown:
+
+        sos> kill %2
+        [2] killed: fetch https://example.org/big.tgz /tmp/big.tgz
+        fetch: stopped after 734003 bytes; nothing saved
+
+    The '%' is optional. Only this shell's jobs: a job started in another
+    session is that session's to stop. A job that has finished already
+    isn't killed; its notice is shown at the prompt as usual.
+
+    For a Lua script started with 'lua -b', use 'lua stop'.
+
+SEE ALSO
+    jobs, lua

@@ -355,7 +355,7 @@ static bool advance(shell_t *sh, gzjob_t *j) {
 // --- the job -------------------------------------------------------------------------------------
 
 static bool job_end(shell_t *sh, gzjob_t *j) {
-    bigjob_end(sh);
+    bigjob_end(shell_job_owner(sh));
     files_release(j->hold);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
@@ -439,7 +439,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
         shell_job_failed(sh);
         return;
     }
-    const char *other = bigjob_try_begin(cmd, sh);
+    const char *other = bigjob_try_begin(cmd, shell_job_owner(sh));
     if (other) {
         shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
         shell_job_failed(sh);
@@ -451,7 +451,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     char **names = j ? copy_names(from_pipe ? 1 : n, from_pipe ? pipe_name : files) : NULL;
     if (!names) {
         heap_release(HEAP_FILES, j);
-        bigjob_end(sh);
+        bigjob_end(shell_job_owner(sh));
         shell_eprintf(sh, "%s: out of memory\n", cmd);
         shell_job_failed(sh);
         return;

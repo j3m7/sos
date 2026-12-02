@@ -71,3 +71,31 @@ void holdbuf_replay(holdbuf_t *h, void (*write)(void *ctx, const char *s, int n)
     h->start = h->len = h->dropped = 0;
     h->dropped_last = '\n';
 }
+
+size_t holdbuf_get(holdbuf_t *h, char *out, size_t n) {
+    if (n > h->len)
+        n = h->len;
+    if (!n)
+        return 0;
+    size_t first = n < h->cap - h->start ? n : h->cap - h->start;
+    memcpy(out, h->buf + h->start, first);
+    memcpy(out + first, h->buf, n - first);
+    h->len -= n;
+    h->start = h->len ? (h->start + n) % h->cap : 0;
+    return n;
+}
+
+void holdbuf_move(holdbuf_t *h, char *buf, size_t cap) {
+    size_t len = h->len;
+    if (len > cap)                      // can't happen: the caller sized it
+        len = cap;
+    if (len) {
+        size_t first = len < h->cap - h->start ? len : h->cap - h->start;
+        memcpy(buf, h->buf + h->start, first);
+        memcpy(buf + first, h->buf, len - first);
+    }
+    h->buf = buf;
+    h->cap = cap;
+    h->start = 0;
+    h->len = len;
+}
