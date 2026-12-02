@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// `tail [-f] [<n>] <file>` (#715, docs/design/jobs.md §4.2): a file's last n lines (10 by
+// default), read from its last TAIL_FILE_READ bytes only, as `| tail` keeps (pipe.h's TAIL_MAX);
+// with -f, then what is added to it, polled every TAIL_POLL_US until Ctrl-C.
+//
+// -f never holds the file open between polls: each poll stats it, and opens, reads the new bytes
+// and closes it within one step. The log writer opens its files to append on every flush, and
+// FatFs (FF_FS_LOCK) refuses that while any FIL has the file open (#493), so following a log
+// file must not keep it. A file that shrinks was truncated or rotated: `tail: <file>: truncated`
+// and it starts again from the beginning. A file that's gone, or a card that changed, ends it. A
+// file another writer holds open (FR_LOCKED: a Lua script's held file) is tried at the next poll.
+
+#ifndef SOS_TAIL_H
+#define SOS_TAIL_H
+
+#include "shell/shell.h"
+
+#define TAIL_FILE_READ  4096        // the most of the file's end `tail <file>` reads
+#define TAIL_POLL_US    500000      // -f: how often the file is looked at
+#define TAIL_CHUNK      4096        // -f: the most read at a poll (more comes at the next step)
+
+extern const shell_cmd_t tail_commands[];
+
+#endif

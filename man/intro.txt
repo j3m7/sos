@@ -107,9 +107,11 @@ DESCRIPTION
 
     Pipes: a command's output can go through grep, head, tail and wc on its
     way, each after a '|' ('dmesg | grep wifi', 'ls | tail 3', 'cat x | grep
-    error | more'). They work only after a '|'; 'man more' says how. A '>'
-    and a path at the end of a line write the command's output to that file
-    instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
+    error | more'). They take a file too ('grep error <file>', 'tail 3
+    <file>'), and 'tail -f <file>' and 'dmesg -w' follow a log as it grows.
+    'man more' says how pipes work. A '>' and a path at the end of a line
+    write the command's output to that file instead of the screen ('dmesg >
+    /d.txt'); '>>' appends to it.
 
     Some commands also read a pipe: after a '|' they take what the command
     before writes, bytes and all ('cat f.bin | sha256sum', 'fetch <url> - |

@@ -354,6 +354,7 @@ set(SOS_SOURCES
     src/shell/keys.c
     src/shell/lineedit.c
     src/shell/shell_core.c
+    src/shell/fileform.c
     src/shell/pipe.c
     src/shell/words.c
     src/shell/cmdcheck.c
@@ -374,6 +375,7 @@ set(SOS_SOURCES
     src/files/files.c
     src/files/rm.c
     src/files/du.c
+    src/files/tail.c
     src/files/walk.c
     src/files/stage.c
     src/files/path.c

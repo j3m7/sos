@@ -10,6 +10,7 @@
 #include "core/version.h"
 #include "shell/charwidth.h"
 #include "shell/complete.h"
+#include "shell/fileform.h"
 #include "shell/login.h"
 #include "shell/termtext.h"
 
@@ -1164,6 +1165,7 @@ static void run_line(shell_t *sh, char *cmd) {
         shell_printf(sh, "%s\n", why);
         return;
     }
+    fileform_rewrite(&w, &argc);            // `head 5 <file>`: `cat <file> | head 5` (#715)
     if (!argc) {
         shell_printf(sh, "usage: <command> | more, or <command> | grep|head|tail|wc|tee ..., "
                          "or <command> > <path>%s\n", background ? ", then & to run it in the "
@@ -1367,12 +1369,14 @@ bool shell_screen_held(const shell_t *sh) {
     return shell_raw_mode(sh) || p->sink == PIPE_SINK_PAGER;
 }
 
-// running_only: a job that runs and can go on (not paused at a full ring, which only showing its
-// output resumes: a detached shell holding nothing else is idle, and expires, ending it).
+// running_only: a job that runs and isn't paused (its last step waited for room for its output,
+// which only showing its output gives: a detached shell holding nothing else is idle, and
+// expires, ending it). A job that prints whatever the room runs on, overwriting its oldest held
+// output: it is busy.
 static bool bg_any(const shell_t *sh, bool running_only) {
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         const shell_bg_t *e = &sh->bg[i];
-        if (running_only ? e->state == SHELL_BG_RUNNING && bg_room(e) > 0
+        if (running_only ? e->state == SHELL_BG_RUNNING && !e->paused
                          : e->state != SHELL_BG_FREE)
             return true;
     }
@@ -1400,6 +1404,8 @@ int shell_write_space(shell_t *sh) {
     // (jobs.md §3.2); 0 pauses the job. A `> path` line is sized as in the foreground.
     if (bg_holds(sh) && !(sh->pipe.to_file && to_pipe(sh))) {
         size_t room = bg_room(sh->cur);
+        if (!room)
+            sh->cur->paused = true;     // until it writes after all (bg_put())
         return room < SHELL_JOB_RING ? (int)room : SHELL_JOB_RING;
     }
     if (!sh->io->write_space)
@@ -1503,6 +1509,8 @@ static void ring_free(shell_bg_t *e) {
 // #541); what still doesn't fit pushes out the oldest, counted for the replay's note.
 static void bg_put(shell_t *sh, const char *buf, size_t len) {
     holdbuf_t *h = &sh->cur->held;
+    if (len)
+        sh->cur->paused = false;        // it prints whatever the room: it isn't waiting
     while (h->len + len > h->cap && h->cap < SHELL_JOB_RING &&
            held_total + RING_STEP <= SHELL_HELD_MAX) {
         size_t cap = h->cap + RING_STEP;
@@ -1659,6 +1667,7 @@ bool shell_job_is(const shell_t *sh, shell_job_fn fn) {
 static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
     shell_ctx_t fg;
     bg_enter(sh, e, &fg);
+    e->paused = false;                  // set again if this step finds no room and waits
     if (!cancel) {                      // tee and `>` sync a stalled stream
         if (sh->pipe.first)
             pipe_tick(&sh->pipe);
@@ -1958,7 +1967,7 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
             const char *state = e->state == SHELL_BG_RUNNING ? "running"
                                 : e->state == SHELL_BG_STOPPED ? "stopped" : "done";
             const char *note = "";
-            if (e->state == SHELL_BG_RUNNING && !bg_room(e) && e != sh->cur)
+            if (e->state == SHELL_BG_RUNNING && e->paused)
                 note = "  (paused: 'jobs -o' shows its output)";
             else if (e->state == SHELL_BG_STOPPED && e->why)
                 note = !strcmp(e->why, "asks a question") ? "  (asks a question)"

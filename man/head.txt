@@ -1,7 +1,8 @@
 NAME
-    head - the first lines of a command's output, then stop it
+    head - the first lines of a file or a command's output, then stop it
 
 SYNOPSIS
+    head [<n>] <file>
     <command> | head [<n>]
 
 DESCRIPTION
@@ -14,9 +15,12 @@ DESCRIPTION
     Stages after it still get their turn: 'dmesg | head 5 | wc' counts the
     five lines.
 
+    With a file, 'head 5 <file>' is 'cat <file> | head 5': the file is read
+    until the lines are there. A word of digits alone is the count, not a
+    file ('head 5' without a file says how to use it).
+
 NOTES
-    head works only after a '|': typed on its own it says so. More about
-    pipes in 'man more'.
+    More about pipes in 'man more'.
 
 SEE ALSO
     tail, grep, wc, more

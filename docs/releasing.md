@@ -151,17 +151,44 @@ nothing.
 
 ## 7. Sign and push the tag (the user)
 
-The user does this step, with the release signing key:
+The user does this step, with the release signing key: an SSH key, whose public half is
+`keys/release-signing.pub` (`SHA256:EHVkGGD/31Th3OcwVrBW7Lhruz0weBjreUdwXBWCd58`).
 
 ```sh
 git tag -s "$V" -F tag-message.txt "$C"
-git tag -v "$V"
+git -c gpg.ssh.allowedSignersFile=keys/allowed_signers tag -v "$V"
 git push origin "$V"
 ```
 
-You should see `Good signature` from `git tag -v`, with the user's key, and the push create
-the tag on GitHub. **Stop** if the signature isn't good: delete the local tag
-(`git tag -d "$V"`) and find out why before signing again.
+You should see `Good "git" signature for sos-release with ED25519 key SHA256:EHVkGGD...` from
+`git tag -v`, and the push create the tag on GitHub. **Stop** if the signature isn't good, or is
+by another key: delete the local tag (`git tag -d "$V"`) and find out why before signing again.
+
+The release gate checks that the tag is annotated and signed, not by whom: the `tag -v` above
+(and anyone's, with `keys/allowed_signers`) is the check of the key.
+
+### Setting up the signing key (once)
+
+On the machine that signs, never in this repository:
+
+```sh
+ssh-keygen -t ed25519 -C "SOS release signing" -f ~/.ssh/sos_release
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/sos_release.pub
+```
+
+`ssh-keygen` asks for a passphrase: give one. Then, in a pull request, put the public half in
+`keys/release-signing.pub` and its line in `keys/allowed_signers` with the principal
+`sos-release` (no email in the repository):
+
+```text
+sos-release namespaces="git" ssh-ed25519 AAAA... SOS release signing
+```
+
+and the fingerprint (`ssh-keygen -lf ~/.ssh/sos_release.pub`) in `keys/README.md` and above.
+Optionally, `gh ssh-key add ~/.ssh/sos_release.pub --type signing --title "SOS release
+signing"` lets GitHub mark the tags it signs as verified. A new key means a new
+`keys/allowed_signers` line: keep the old one, so older tags still verify.
 
 ## 8. Watch the release workflow
 
@@ -190,7 +217,8 @@ You should see:
 
 - every file `OK` from `sha256sum`;
 - `Verification succeeded!` from `gh attestation verify`, naming `.github/workflows/release.yml`
-  at the tag;
+  at the tag. Without a terminal (a script, an agent), `gh` prints nothing when it succeeds:
+  check its exit status is 0, or add `--format json` and read `buildSignerURI`;
 - `SOS-COMMIT=<first 12 digits of $C>` and `SOS-VERSION=$V`.
 
 Then put the published image itself on dev-1. It is built from the same commit as the one you

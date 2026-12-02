@@ -567,6 +567,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (chain_command(sh, cmd))
         return true;
+    if (!strcmp(argv[0], "cat") && argc == 2) {     // a file of four lines (#715's file forms)
+        shell_write(sh, "one\ntwo\nthree\nfour\n", 19);
+        return true;
+    }
     if (!strcmp(cmd, "hostile")) {          // a file's bytes, as cat writes them
         shell_write(sh, HOSTILE, sizeof(HOSTILE) - 1);
         return true;
@@ -2501,6 +2505,26 @@ TEST(pipe_ctrl_c_drops_what_tail_holds) {
     clear_out();
     type("");
     CHECK_OUT("step 2\nstep 3\nsos> ");
+}
+
+// #715: head, grep and wc with a file are `cat <file> | ...`, stages after them kept; without a
+// file they are what they were (only after a pipe), reaching the command table.
+TEST(filters_with_a_file_run_cat_through_them) {
+    start(&io_plain);
+    type("head 2 /f\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "cat /f"));
+    CHECK_OUT("head 2 /f\none\ntwo\nsos> ");
+    clear_out();
+    type("grep -v t '/my file' | wc\r");
+    CHECK(!strcmp(executed[1], "cat /my file"));
+    CHECK_OUT("grep -v t '/my file' | wc\n2 2 9\nsos> ");
+    clear_out();
+    type("wc /f > /out\r");                    // a redirect after it: the count goes to the file
+    CHECK(!strcmp(executed[2], "cat /f"));
+    clear_out();
+    type("head 5\r");                         // a count, no file: the command, as before
+    CHECK(!strcmp(executed[3], "head 5"));
 }
 
 TEST(pipe_with_a_filter_lets_a_question_and_raw_mode_through) {
@@ -5280,6 +5304,8 @@ TEST(a_full_ring_pauses_its_job_until_shown) {
     clear_out();
     type("jobs\r");
     CHECK_HAS("[1] running");
+    CHECK(sh.bg[0].paused);
+    CHECK(!shell_busy(&sh));
     CHECK_HAS("gen 6000  (paused: 'jobs -o' shows its output)");
     CHECK_HAS("4096 bytes of output held");
     clear_out();
@@ -5294,6 +5320,25 @@ TEST(a_full_ring_pauses_its_job_until_shown) {
         letters += fake.out[i] >= 'a' && fake.out[i] <= 'z';
     CHECK(letters >= 6000);
     CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
+// A job that prints whatever the room isn't paused by a full ring: it runs on, keeping its newest
+// output, and is busy (a detached shell with it doesn't count as idle); `jobs` doesn't say paused.
+TEST(a_job_that_ignores_the_room_is_not_paused) {
+    start(&io_plain);
+    job_steps = 3000;
+    job_partial = false;
+    type("job &\r");
+    idle(700);
+    CHECK_EQ(sh.bg[0].held.len, (size_t)SHELL_JOB_RING);
+    CHECK(sh.bg[0].held.dropped > 0);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK(!sh.bg[0].paused);
+    CHECK(shell_busy(&sh));
+    clear_out();
+    type("jobs\r");
+    CHECK_LACKS("paused");
     shell_end(&sh);
 }
 
@@ -5538,6 +5583,7 @@ TEST_MAIN(
     RUN(lines_against_the_grammar_run_nothing);
     RUN(pipe_stage_that_does_not_parse_runs_nothing);
     RUN(pipe_ctrl_c_drops_what_tail_holds);
+    RUN(filters_with_a_file_run_cat_through_them);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);
     RUN(pipe_with_a_filter_ends_with_the_session);
@@ -5678,6 +5724,7 @@ TEST_MAIN(
     RUN(ctrl_z_at_a_secret_question_wipes_what_was_typed);
     RUN(the_caps_count_running_and_unshown_jobs);
     RUN(a_full_ring_pauses_its_job_until_shown);
+    RUN(a_job_that_ignores_the_room_is_not_paused);
     RUN(held_output_stops_at_16_kb_on_the_board);
     RUN(kill_stops_a_background_job);
     RUN(the_session_end_cancels_background_jobs_the_lock_does_not);

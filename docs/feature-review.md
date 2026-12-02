@@ -192,11 +192,20 @@ Write down any WARN or FAIL with its reason.
 5. `ls /sys/log`
    You should see: `kern.log`, `auth.log`, `daemon.log`, `user.log` (and maybe `syslog`,
    `.1` files from an earlier rotation).
-6. `tail` works only after a pipe, so: `cat /sys/log/user.log | tail 3`
-   You should see: your `logger` line among the last three, with a UTC timestamp.
+6. `tail 3 /sys/log/user.log`
+   You should see: your `logger` line among the last three, with a UTC timestamp. `cat
+   /sys/log/user.log | tail 3` shows the same; `grep review /sys/log/user.log` and `wc
+   /sys/log/user.log` take the file too (#715).
 7. **[ssh]** `rm /sys/log/user.log`
    You should see: `rm: /sys/log/user.log: not allowed to change this path` (only the console
    changes `/sys`).
+8. **[console]** `dmesg -w -f user`; then, **[ssh]**, `logger review step 4.8`
+   You should see: on the console, the last user messages, then the new `logger` line appears
+   on its own within a second (#715). Ctrl-C on the console ends it and the prompt comes back.
+9. **[console]** `tail -f /sys/log/user.log`; then, **[ssh]**, `logger review step 4.9` (the
+   line reaches the file at the next log flush, within a few seconds)
+   You should see: the new line on the console. `dmesg` shows no `FR_LOCKED` or "log file"
+   warning: tail -f doesn't keep the file open. Ctrl-C ends it.
 
 ## 5. SSH
 

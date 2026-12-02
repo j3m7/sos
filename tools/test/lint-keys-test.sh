@@ -110,6 +110,17 @@ q git -C "$r" add keys/dev-INSECURE-1.pem
 check "a listed dev key commits" 0 git -C "$r" commit -m dev1
 check "and the tree passes" 0 bash -c "cd '$r' && tools/lint-keys.sh"
 
+# The release key's public half and allowed_signers belong in keys/; a private key put there
+# under that name is still refused.
+cp "$root/keys/release-signing.pub" "$root/keys/allowed_signers" "$r/keys/"
+q git -C "$r" add keys/release-signing.pub keys/allowed_signers
+check "the release key's public files commit" 0 git -C "$r" commit -m release-pub
+cp "$root/tests/fuzz/keys/user-INSECURE-ed25519" "$r/keys/release-signing.pub"
+q git -C "$r" add keys/release-signing.pub
+check "a private key named release-signing.pub is refused" 1 git -C "$r" commit -m swap
+says "private key in keys/" "keys/release-signing.pub: holds a private key"
+q git -C "$r" checkout -q HEAD -- keys/release-signing.pub
+
 # A copy of the script outside any repository fails loudly rather than finding nothing.
 mkdir -p "$tmp/norepo/tools"
 cp "$root/tools/lint-keys.sh" "$tmp/norepo/tools/"

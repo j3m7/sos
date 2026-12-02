@@ -175,6 +175,8 @@ typedef struct {
     unsigned char showing;      // its held output is on the screen now: SHOW_* (shell_core.c)
     bool failed;                // it called shell_job_failed(), or was ended (why)
     bool told;                  // STOPPED: its "[n] stopped" line has been shown
+    bool paused;                // its last step saw no room for its output and wrote none: it
+                                // waits for its held output to be shown (not "busy")
     const char *why;            // "killed"; while STOPPED, why: "asks a question", "needs the
                                 // screen", NULL for Ctrl-Z
     shell_ctx_t ctx;            // parked while another job is stepped
