@@ -13,6 +13,11 @@ DIR = "/smoke-jobs"
 FILES = []
 
 
+# A notice comes at the prompt: over `ssh -T` (no terminal) the prompt can't be erased, so it
+# follows "sos> " on the same line.
+NOTICE = r"^(?:sos> )?"
+
+
 def _all(out, patterns):
     missing = [p for p in patterns if not re.search(p, out, re.M)]
     return (not missing), "" if not missing else f"no match for {missing[0]!r}: {out[-300:]!r}"
@@ -22,7 +27,7 @@ def quick_job(ssh):
     """A job that ends at once: its notice and output follow the prompt."""
     out = ssh.run("echo smoke-bg &")
     out += "\n" + ssh.run("jobs")
-    return _all(out, [r"^\[1\] echo smoke-bg$", r"^\[1\] done: echo smoke-bg$", r"^smoke-bg$",
+    return _all(out, [r"^\[1\] echo smoke-bg$", NOTICE + r"\[1\] done: echo smoke-bg$", r"^smoke-bg$",
                       r"^no background jobs$"])
 
 
@@ -47,7 +52,7 @@ def held_then_killed(ssh):
         return ok, why
     out = ssh.run("kill %1", timeout=20)
     out += "\n" + ssh.run("jobs")
-    return _all(out, [r"^\[1\] killed: lua -e", r"^no background jobs$"])
+    return _all(out, [NOTICE + r"\[1\] killed: lua -e", r"^no background jobs$"])
 
 
 STEPS = [
