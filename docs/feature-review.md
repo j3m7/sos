@@ -51,7 +51,9 @@ section 16 removes it.
 1. **[console]** Press Enter.
    You should see: a password question and nothing else: no greeting, no log lines.
 2. Type a wrong password.
-   You should see: a refusal after about 0.3 s. The next answer waits 1 s first.
+   You should see: `wrong password` after about 0.5 s, then `next try in 1 s`, and `Password:`
+   only a second later; the next answer is checked at once. Anything typed before `Password:`
+   shows nothing and is thrown away.
 3. Type the right password.
    You should see: the greeting naming the firmware commit (`SOS <commit>`), any log lines held
    while locked, then the `sos>` prompt.

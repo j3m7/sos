@@ -36,7 +36,7 @@ static uint32_t delay_ms(unsigned n) {
     return n > 5 ? 30000 : 1000u << (n - 1);
 }
 
-static void ask(shell_t *sh);
+static void on_password(shell_t *sh, char *answer, void *arg);
 
 // An answer is counted when its check starts, not when it turns out wrong: if the board is
 // reset in between, the count already has it.
@@ -46,47 +46,100 @@ static void count_attempt(void) {
         hooks->count_attempt();
 }
 
-static void wrong(shell_t *sh) {
+// The wait and the check run as one job in raw input mode (shell_run_raw), so that nothing typed
+// meanwhile is echoed or kept: keys go to on_key(), which drops them, and Ctrl-C is a key there,
+// not the end of the job (#667). Its phases:
+// - waiting: a wrong answer earned a delay; "Password: " is held back until not_before, then
+//   what was typed is discarded and the question asked. The next answer is checked at once.
+// - an answer in `pending`: counted, then its check started;
+// - checking: the check in slices, until it's decided.
+static bool waiting;
+static bool done;                       // a command's check that Ctrl-C dropped: end the job
+
+// Whole seconds left of the wait, rounded up.
+static unsigned secs_left(void) {
+    uint64_t now = hooks->now_ms();
+    return now < not_before ? (unsigned)((not_before - now + 999) / 1000) : 0;
+}
+
+static void ask_now(shell_t *sh) {
+    shell_ask(sh, "Password: ", true, on_password, NULL);
+}
+
+// In the job: hold the prompt back until not_before (said, so a long wait doesn't look hung).
+static void start_wait(shell_t *sh) {
+    waiting = true;
+    shell_printf(sh, "next try in %u s\n", secs_left());
+}
+
+// A wrong answer, in the job. False when the job ends (a command's check goes back to the
+// prompt), true when it goes on to wait before asking again.
+static bool wrong(shell_t *sh) {
     not_before = hooks->now_ms() + delay_ms(failures);
     if (hooks->failed)
         hooks->failed(failures);
     shell_printf(sh, "wrong password\n");
-    if (then_fn)
-        then_fn = NULL;                 // a command's check: back to the prompt
-    else
-        ask(sh);
+    if (then_fn) {
+        then_fn = NULL;
+        return false;
+    }
+    start_wait(sh);
+    return true;
 }
 
-// The job that checks an answer: wait out the delay, then the check in slices.
-static bool check_job(shell_t *sh, void *arg, bool cancel) {
+// Keys while the job runs: all dropped. Ctrl-C during a check drops the check, and the answer
+// stays counted and earns its delay, like a wrong one: interrupting every check would otherwise
+// be a way round the count. Ctrl-C during the wait doesn't shorten it.
+static void on_key(shell_t *sh, int key, void *arg) {
     (void)arg;
-    if (cancel) {
+    if (key != 0x03 || !checking)
+        return;
+    hooks->check_abort();
+    checking = false;
+    not_before = hooks->now_ms() + delay_ms(failures);
+    shell_printf(sh, "^C\n");
+    if (then_fn) {                      // a command's check: back to the prompt
+        then_fn = NULL;
+        done = true;
+    } else {
+        start_wait(sh);
+    }
+}
+
+static bool login_job(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel) {                       // the session ended, or the console locked itself
         if (checking) {
-            // Ctrl-C during the check: the answer stays counted and earns its delay, like a
-            // wrong one. Otherwise interrupting every check would be a way round the count.
-            hooks->check_abort();
+            hooks->check_abort();       // counted, and its delay earned, as for Ctrl-C
             not_before = hooks->now_ms() + delay_ms(failures);
         }
-        checking = false;
-        have_pending = false;
+        checking = waiting = done = have_pending = false;
         wipe(pending, sizeof(pending));
         if (then_fn)
             then_fn = NULL;
         else
-            ask(sh);
+            ask_now(sh);
+        return false;
+    }
+    if (done) {
+        done = false;
+        return false;
+    }
+    if (waiting) {
+        if (hooks->now_ms() < not_before)
+            return true;
+        waiting = false;
+        shell_discard_input(sh);        // typed during the wait: never an answer
+        ask_now(sh);
         return false;
     }
     if (!checking) {
-        if (hooks->now_ms() < not_before)
-            return true;
         count_attempt();
         bool started = have_pending && hooks->check_begin(pending);
         have_pending = false;
         wipe(pending, sizeof(pending));
-        if (!started) {
-            wrong(sh);
-            return false;
-        }
+        if (!started)
+            return wrong(sh);
         checking = true;
         return true;
     }
@@ -94,10 +147,8 @@ static bool check_job(shell_t *sh, void *arg, bool cancel) {
     if (r == LOGIN_MORE)
         return true;
     checking = false;
-    if (r != LOGIN_RIGHT) {
-        wrong(sh);
-        return false;
-    }
+    if (r != LOGIN_RIGHT)
+        return wrong(sh);
     failures = 0;
     not_before = 0;
     if (hooks->clear_count)
@@ -115,6 +166,22 @@ static bool check_job(shell_t *sh, void *arg, bool cancel) {
     return false;
 }
 
+static void run_job(shell_t *sh) {
+    done = false;
+    shell_run_raw(sh, login_job, on_key, NULL);
+}
+
+// Ask for the password, or (outside the job: at boot, `logout`, the gate) hold the question back
+// in the job until the delay a wrong answer earned has passed.
+static void ask(shell_t *sh) {
+    if (hooks->now_ms() >= not_before) {
+        ask_now(sh);
+        return;
+    }
+    start_wait(sh);
+    run_job(sh);
+}
+
 static void on_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!locked)
@@ -124,23 +191,25 @@ static void on_password(shell_t *sh, char *answer, void *arg) {
         return;
     }
     size_t n = strlen(answer);
+    if (hooks->now_ms() < not_before) { // never asked before then; if it was: not an answer
+        wipe(answer, n);
+        ask(sh);
+        return;
+    }
     have_pending = n <= LOGIN_PASSWORD_MAX;     // too long to be a password: wrong, unchecked
     if (have_pending)
         memcpy(pending, answer, n + 1);
     wipe(answer, n);
-    shell_run_job(sh, check_job, NULL);
-}
-
-static void ask(shell_t *sh) {
-    shell_ask(sh, "Password: ", true, on_password, NULL);
+    run_job(sh);
 }
 
 void login_start(shell_t *console, const login_hooks_t *h) {
     hooks = h;
-    // What was counted before this boot still counts, and so does the wait it earned.
+    // What was counted before this boot still counts, and so does the wait it earned: the first
+    // prompt waits for it.
     failures = hooks->kept_failures ? hooks->kept_failures() : 0;
     not_before = hooks->now_ms() + delay_ms(failures);
-    have_pending = checking = false;
+    have_pending = checking = waiting = done = false;
     last_activity = hooks->now_ms();
     was_connected = false;
     dropping = false;
@@ -163,11 +232,18 @@ void login_start(shell_t *console, const login_hooks_t *h) {
     shell_show_input(console);
 }
 
+// A command's check (`passwd`): there is no prompt to hold back, so an answer within the delay
+// is refused at once, neither checked nor counted, with the time left.
 void login_check_password(shell_t *sh, char *answer, void (*then)(shell_t *sh)) {
     size_t n = strlen(answer);
-    if (!hooks || locked || checking || then_fn || !then) {
+    if (!hooks || locked || checking || waiting || then_fn || !then) {
         wipe(answer, n);
         shell_printf(sh, "wrong password\n");
+        return;
+    }
+    if (hooks->now_ms() < not_before) {
+        wipe(answer, n);
+        shell_printf(sh, "too soon after a wrong password: try again in %u s\n", secs_left());
         return;
     }
     have_pending = n > 0 && n <= LOGIN_PASSWORD_MAX;    // empty or too long: wrong, unchecked
@@ -175,7 +251,7 @@ void login_check_password(shell_t *sh, char *answer, void (*then)(shell_t *sh)) 
         memcpy(pending, answer, n + 1);
     wipe(answer, n);
     then_fn = then;
-    shell_run_job(sh, check_job, NULL);
+    run_job(sh);
 }
 
 bool login_locked(void) {

@@ -1757,8 +1757,8 @@ static void current_password_right(shell_t *sh) {
 }
 
 // The current password, before changing it: an unlocked console left alone shouldn't be enough to
-// change the password. Checked as a login answer (login_check_password()): counted, the delay
-// after wrong ones, in slices (#544).
+// change the password. Checked as a login answer (login_check_password()): counted, in slices
+// (#544); within the delay after a wrong one, refused at once (#667).
 static void on_current_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer)

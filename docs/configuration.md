@@ -75,8 +75,13 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   board: the whole of `setup`, which starts with it). `passwd` changes it, after asking for
   the current one. `logout` (or Ctrl-D) locks the console again. SSH sessions aren't
   affected: they log in with their keys.
-- **Wrong passwords:** each check takes about 0.3 s by design, and after a wrong answer the
-  next one waits 1 s, then 2 s, 4 s ... up to 30 s. The count of wrong answers is kept in
+- **Wrong passwords:** each check takes about 0.5 s by design. After a wrong answer the console
+  says `next try in <n> s` and asks again only once that has passed (1 s, then 2 s, 4 s ... up
+  to 30 s), as Linux's `login` does: what is typed meanwhile is thrown away, and the next
+  answer is checked at once (#667). After a reboot with a count kept, the first question waits
+  the same way. `passwd` checks the current password with the same count; within the wait it
+  refuses at once, unchecked and uncounted (`too soon after a wrong password: try again in
+  <n> s`). The count of wrong answers is kept in
   flash and survives a reboot: it is written before each check starts and cleared by the right
   password, so unplugging the board between guesses, or in the middle of one, skips no wait.
   An answer interrupted with Ctrl-C counts as wrong. Someone with a USB cable can still erase
