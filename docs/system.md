@@ -90,6 +90,15 @@ starts. From then on it repeats a pattern every 2 s, the first that applies:
 | 4 | on, with a short dark gap | a Lua script is running | `lua_job` |
 | — | 1 brief blink (50 ms) | all well: the heartbeat | |
 
+- **When a pulled card shows.** The card pattern follows `sdcard_mounted()`. With card detect
+  set (`sd detect <gpio>`), a card taken out is dropped within 50 ms (the switch's debounce)
+  and shows in the next period. Without it, SOS notices only when the card is next used and
+  fails to answer: a command, a script, or the log writer, which writes a logged line within
+  5 s (`LOGFILE_FLUSH_MS`). A quiet board with no card detect may go on showing the heartbeat
+  until something touches the card. `sd unmount` shows at once.
+- **No Wi-Fi configured.** A board with no network set up (`wifi` says not configured) shows
+  2 short blinks for as long as that lasts: on a fresh board, a reminder that it has no
+  network yet. An image built without NET never shows it.
 - A new pattern starts only at the start of a period: a change shows within 2 s, and a
   pattern is never cut short.
 - The pattern is driven from core 0's main loop, after the pass's work, as the heartbeat always

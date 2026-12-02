@@ -163,10 +163,14 @@ THE LED
         on, short dark gap  a Lua script is running
         1 brief blink       all is well (the heartbeat)
 
-    A change shows from the next 2 s period. The pattern comes from the
-    main loop: when it stops changing, the loop has stopped (the watchdog
-    then resets the board). Each change is logged ('dmesg': "led: card",
-    "led: heartbeat", ...). A Pico 2 W built without NET has no LED.
+    A change shows from the next 2 s period. A board with no Wi-Fi set up
+    shows 2 short blinks until it has one. A card taken out shows at once
+    with 'sd detect' set; without it, only when the card is next used (a
+    command, or the log writer within 5 s of a logged line). The pattern
+    comes from the main loop: when it stops changing, the loop has stopped
+    (the watchdog then resets the board). Each change is logged ('dmesg':
+    "led: card", "led: heartbeat", ...). A Pico 2 W built without NET has
+    no LED.
 
 CONSOLE ONLY
     'health run' runs the boot and background checks now, one after the
