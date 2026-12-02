@@ -801,7 +801,7 @@ fails here fails locally too. Its jobs, side by side:
   combination and the cache check: the debug preset in its feature combinations, plus the
   `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ),
   the other release images as Release (`offline-release`, `pico2-release`, `headless-release`:
-  the features of the `offline`, `pico2` and `headless` presets at `-O2`, as the release workflow
+  the features of the `offline`, `pico2` and `headless` presets at `-O2`, as `tools/release/build.sh`
   builds them, #662) and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
   uploads its build logs.
@@ -828,20 +828,23 @@ docs/releasing.md has the whole process). It runs in four jobs:
 1. **gate:** `tools/release/gate.sh`. The tag must be a release name (`vMAJOR.MINOR.PATCH` or
    `-rc.N`), annotated, signed and with a message. It must name a commit on `main`, and that
    commit's 8 checks above must be green.
-2. **build:** `tools/release/build.sh` builds each supported preset (release, minsize, offline,
-   pico2, headless) from scratch, unsigned, without ccache and without a warning. Every one is
-   an optimised build: Release, or MinSizeRel for minsize. `just features` (and CI's feature
+2. **build:** `tools/release/build.sh` builds the published presets, `offline` and `pico2`, from
+   scratch, unsigned, without ccache and without a warning, as Release. Only images without the
+   Wi-Fi driver are built or published: its licenses may conflict with the GPL (THIRD_PARTY.md,
+   [building.md](building.md#release-images-and-wi-fi)). `just features` (and CI's feature
    shards) builds offline, pico2 and headless both ways, with the debug preset's `-Og` and as
-   Release (`*-release`, #662), so a warning only `-O2` shows fails the PR that causes it,
-   not the release. It also builds
-   `release-dev`, the release preset signed with the public development key. Each image's
-   `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the tag.
+   Release (`*-release`, #662), so a warning only `-O2` shows fails the PR that causes it, not
+   the release. Each image's `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the
+   tag.
 3. **package:** `tools/release/package.sh` adds the man and time zone bundles,
-   `provision.conf.example`, a tools tarball and `SHA256SUMS`. `tools/release/notes.sh` writes
+   `provision.conf.example`, a tools tarball and `SHA256SUMS`, then refuses the lot if
+   `tools/release/no-wifi-check.py` finds the Wi-Fi driver or its blob in any file, or an image of
+   another preset. `tools/release/notes.sh` writes
    the curated notes: the tag's message, the config schema against the previous release's,
    dev-1's minimum image, and the dependency table from `tools/release/deps.sh`.
-4. **publish:** attests the files' build provenance and creates the GitHub Release, a
-   pre-release for `v0.x` and candidates.
+4. **publish:** runs `tools/release/no-wifi-check.py` again on exactly the files it uploads,
+   attests their build provenance and creates the GitHub Release, a pre-release for `v0.x` and
+   candidates.
 
 The release container is pinned by digest, and its packages come from the Arch Linux Archive of
 the same day (the setup action's `archive-date`), so a release can be rebuilt with the same
@@ -855,7 +858,7 @@ workflow artifact for 7 days. A dry run makes no tag, attestation or Release.
 To see locally what a release would hold, from a clean checkout:
 
 ```sh
-for p in release minsize offline pico2 headless release-dev; do
+for p in offline pico2; do
     tools/release/build.sh $p v0.0.1-rc.1 dist || break
 done && tools/release/package.sh v0.0.1-rc.1 dist dist/release
 ```

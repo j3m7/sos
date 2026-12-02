@@ -5,6 +5,9 @@
 # One release image (issue #658), as .github/workflows/release.yml builds it: a CMake preset from
 # scratch in a build directory of its own, then sos.uf2, sos.bin and sos.elf copied out under
 # release names. The ELF keeps its symbols, for addr2line against a fault record's addresses.
+# release.yml builds and publishes only offline and pico2, the presets without the Wi-Fi driver
+# (THIRD_PARTY.md); the others are for building yourself, as docs/building.md shows, and
+# release-dev for testing a candidate on a development board (docs/releasing.md).
 #
 #   tools/release/build.sh PRESET TAG OUTDIR [--describe WANT]
 #
