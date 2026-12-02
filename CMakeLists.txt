@@ -359,6 +359,7 @@ set(SOS_SOURCES
     src/shell/login.c
     src/shell/termtext.c
     src/shell/charwidth.c
+    src/shell/progline.c
     src/files/sd_stubs.c
     src/files/sdcard.c
     src/files/fclose_wrap.c

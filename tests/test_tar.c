@@ -22,6 +22,7 @@
 #include "pico/stdlib.h"
 
 #include "core/heap.h"
+#include "core/log.h"
 #include "core/heaptag.h"
 #include "files/bigjob.h"
 #include "files/fattime.h"
@@ -509,6 +510,40 @@ int shell_write_space(shell_t *sh) {
     return write_space;
 }
 
+// The terminal (#679): `term_cols` < 0, none (ssh -T, detached: the default), else its width. The
+// progress line's "\r ESC[K" shows in `out` as "<CL>", and not into a pipe (shell.h).
+static int term_cols = -1;
+
+bool shell_has_terminal(shell_t *s) {
+    (void)s;
+    return term_cols >= 0;
+}
+
+unsigned shell_width(shell_t *s) {
+    (void)s;
+    return term_cols > 0 ? (unsigned)term_cols : 80;
+}
+
+void shell_term_ctl(shell_t *s, const char *seq) {
+    CHECK(!strcmp(seq, "\r\x1b[K"));
+    if (out_piped)
+        return;
+    shell_ewrite(s, "<CL>", 4);
+}
+
+// The log: each line tar writes (user facility, info), the last one kept.
+static unsigned log_lines;
+static char log_last[LOG_LINE_MAX + 1];
+
+void log_msg(int priority, const char *fmt, ...) {
+    CHECK_EQ(priority, SOS_LOG_USER | SOS_LOG_INFO);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(log_last, sizeof(log_last), fmt, ap);
+    va_end(ap);
+    log_lines++;
+}
+
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
@@ -562,6 +597,9 @@ static void setup(void) {
     swap_after = unlinks_after_swap = 0;
     card_gen = 1;
     tick = 1000;
+    term_cols = -1;
+    log_lines = 0;
+    log_last[0] = '\0';
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -578,6 +616,19 @@ static void setup(void) {
         if (out && strstr(out, (text)))                                                     \
             fprintf(stderr, "  output: \"%s\"\n  not wanted in it: \"%s\"\n", out, (text)); \
     } while (0)
+
+// The output without its last line: tf's listing without the summary, whose time differs between
+// runs (#679).
+static char *listing(void) {
+    char *copy = strdup(out ? out : "");
+    size_t len = strlen(copy);
+    if (len && copy[len - 1] == '\n')
+        copy[--len] = '\0';
+    char *nl = strrchr(copy, '\n');
+    if (nl)
+        nl[1] = '\0';
+    return copy;
+}
 
 static void check_released(void) {
     CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
@@ -643,13 +694,13 @@ TEST(xf_each_format) {
         bool with_long;
         const char *summary;
     } cases[] = {
-        {"ustar.tar", false, "4 files, 3 directories, 0 skipped\n"},
-        {"ustar.tgz", false, "4 files, 3 directories, 0 skipped\n"},
-        {"gnu.tar", true, "5 files, 4 directories, 0 skipped\n"},
-        {"gnu.tar.gz", true, "5 files, 4 directories, 0 skipped\n"},
-        {"pax.tar", true, "5 files, 4 directories, 0 skipped\n"},
-        {"bsd-pax.tar", true, "5 files, 4 directories, 0 skipped\n"},
-        {"bsd-ustar.tar", false, "4 files, 3 directories, 0 skipped\n"},
+        {"ustar.tar", false, "4 files, 3 directories, 0 skipped: "},
+        {"ustar.tgz", false, "4 files, 3 directories, 0 skipped: "},
+        {"gnu.tar", true, "5 files, 4 directories, 0 skipped: "},
+        {"gnu.tar.gz", true, "5 files, 4 directories, 0 skipped: "},
+        {"pax.tar", true, "5 files, 4 directories, 0 skipped: "},
+        {"bsd-pax.tar", true, "5 files, 4 directories, 0 skipped: "},
+        {"bsd-ustar.tar", false, "4 files, 3 directories, 0 skipped: "},
     };
     for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
         char a[64], line[128];
@@ -705,7 +756,7 @@ TEST(xf_never_overwrites_a_part) {
     card_add("/out/dir/random.bin.part", false, "mine", 4);
     run("tar xf /a.tar -C /out");
     CHECK_HAS("dir/random.bin: its .part exists (move or remove it)\n");
-    CHECK_HAS("3 files, 2 directories, 1 skipped\n");  // dir/ was already there
+    CHECK_HAS("3 files, 2 directories, 1 skipped: ");  // dir/ was already there
     CHECK(card_text("/out/dir/random.bin.part", "mine"));
     CHECK(card_exact("/out/dir/random.bin") < 0);
     CHECK(card_exact("/out/dir/lines.txt") >= 0);
@@ -720,11 +771,11 @@ TEST(xf_v7_b256_signed_global) {
     card_put("/g.tar", "tar/global.tar");
     card_put("/o.tar", "tar/old.tar");
     run("tar xf v7.tar");
-    CHECK_HAS("3 files, 2 directories, 0 skipped\n");    // dir/ made for dir/lines.txt
+    CHECK_HAS("3 files, 2 directories, 0 skipped: ");    // dir/ made for dir/lines.txt
     CHECK(card_dir("/dir/sub"));
     CHECK(card_holds("/dir/sub/empty", "", 0));
     run("tar -xvf b.tar");
-    CHECK_HAS("b256.txt\n1 files, 0 directories, 0 skipped\n");
+    CHECK_HAS("b256.txt\n1 files, 0 directories, 0 skipped: ");
     CHECK(card_text("/b256.txt", "base-256 size\n"));
     run("tar xzf s.tar");
     CHECK(card_text("/caf\xc3\xa9.txt", "signed\n"));
@@ -747,10 +798,14 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     CHECK_HAS("d            0  2026-03-04 05:06 UTC  dir/\n");
     CHECK_HAS("-        10000  2026-03-04 05:06 UTC  dir/lines.txt\n");
     CHECK_HAS("-            0  2026-03-04 05:06 UTC  dir/sub/empty\n");
-    CHECK_NOT("files");
-    char *plain = strdup(out);
+    CHECK_HAS("\n4 files, 3 directories: 12.7 KB in ");    // a message, after the listing
+    CHECK_NOT(" from ");
+    char *plain = listing();
     run("tar tf u.tgz");
-    CHECK(!strcmp(out, plain));
+    CHECK_HAS("\n4 files, 3 directories: 12.7 KB from ");  // gzipped: the archive's size too
+    char *gz = listing();
+    CHECK(!strcmp(gz, plain));
+    free(gz);
     free(plain);
     run("tar tf l.tar");
     CHECK_HAS("p            0  2026-03-04 05:06 UTC  dir/fifo  (FIFO skipped)\n");
@@ -773,7 +828,7 @@ TEST(tf_is_paced_by_the_terminal) {
     card_put("/g.tar", "tar/gnu.tar");
     write_space = 2048;
     run("tar tf g.tar");
-    char *whole = strdup(out);
+    char *whole = listing();
     write_space = 200;                      // a line at a time; long names wait for more room
     tick = 20000;                           // a piece of work a step
     paced = true;
@@ -784,7 +839,9 @@ TEST(tf_is_paced_by_the_terminal) {
     paced = true;
     run("tar tf g.tar");
     paced = false;
-    CHECK(!strcmp(out, whole));
+    char *paced_out = listing();
+    CHECK(!strcmp(paced_out, whole));
+    free(paced_out);
     free(whole);
     check_released();
 }
@@ -808,7 +865,7 @@ TEST(xf_safety_rules) {
     CHECK_HAS("tar: bdev: block device skipped\n");
     CHECK_HAS("tar: fifo: FIFO skipped\n");
     CHECK_HAS("/../../long-up.txt: unsafe path\n");
-    CHECK_HAS("6 files, 3 directories, 13 skipped\n");    // same.txt twice
+    CHECK_HAS("6 files, 3 directories, 13 skipped: ");    // same.txt twice
     CHECK(card_text("/t/abs.txt", "abs\n"));
     CHECK(card_text("/t/ok/x/y.txt", "y\n"));
     CHECK(card_text("/t/Readme.txt", "first\n"));
@@ -845,11 +902,11 @@ TEST(xf_pax_and_long_names) {
     CHECK_HAS("tar: ../pax-up.txt: unsafe path\n");
     CHECK_HAS("tar: removing leading / from names\n");
     CHECK_HAS("tar: sl: link skipped");
-    CHECK_HAS("2 files, 1 directories, 2 skipped\n");
+    CHECK_HAS("2 files, 1 directories, 2 skipped: ");
     CHECK(card_text("/pax-ok.txt", "ok\n"));
     run("tar xf t.tar");
     CHECK_HAS(".txt: name too long\n");
-    CHECK_HAS("1 files, 0 directories, 2 skipped\n");
+    CHECK_HAS("1 files, 0 directories, 2 skipped: ");
     CHECK(card_text("/ok.txt", "ok\n"));
     run("tar xf b.tar -f");
     CHECK_HAS("tar: big-pax.txt: pax header too large\n");
@@ -866,10 +923,10 @@ TEST(existing_files_need_f) {
     run("tar xf u.tar");
     CHECK_HAS("tar: dir/lines.txt: exists (-f replaces it)\n");
     CHECK_HAS("tar: dir/random.bin: is a directory\n");
-    CHECK_HAS("2 files, 2 directories, 2 skipped\n");
+    CHECK_HAS("2 files, 2 directories, 2 skipped: ");
     CHECK(card_text("/dir/lines.txt", "old"));
     run("tar xf u.tar -f");
-    CHECK_HAS("3 files, 0 directories, 1 skipped\n");
+    CHECK_HAS("3 files, 0 directories, 1 skipped: ");
     size_t n;
     uint8_t *text = fixture("text.txt", &n);
     CHECK(card_holds("/dir/lines.txt", text, 10000));
@@ -881,7 +938,7 @@ TEST(existing_files_need_f) {
     run("tar xf u.tar -f");
     CHECK_HAS("tar: dir/: a file is in the way\n");
     CHECK_HAS("tar: dir/lines.txt: a file is in the way of its directory\n");
-    CHECK_HAS("0 files, 0 directories, 7 skipped\n");
+    CHECK_HAS("0 files, 0 directories, 7 skipped: ");
     CHECK(card_text("/dir", "file"));
     // The archive itself, among the entries.
     setup();
@@ -908,7 +965,8 @@ TEST(stops_leave_no_part) {
     setup();
     card_put("/b.tar", "tar/badsum.tar");
     run("tar xf b.tar");
-    CHECK_HAS("0 files, 2 directories, 0 skipped\nstopped: bad header at 1024\n");
+    CHECK_HAS("0 files, 2 directories, 0 skipped: ");
+    CHECK_HAS(")\nstopped: bad header at 1024\n");
     check_released();
 
     setup();
@@ -922,14 +980,15 @@ TEST(stops_leave_no_part) {
     setup();
     card_put("/n.tar", "tar/noend.tar");
     run("tar xf n.tar");
-    CHECK_HAS("4 files, 3 directories, 0 skipped\nstopped: archive ends early\n");
+    CHECK_HAS("4 files, 3 directories, 0 skipped: ");
+    CHECK_HAS(")\nstopped: archive ends early\n");
     check_released();
 
     setup();
     card_put("/c.tgz", "tar/cut.tgz");
     run("tar tf c.tgz");
-    CHECK_HAS("stopped: ");
-    CHECK_NOT("files,");
+    CHECK_HAS("\n2 files, 2 directories: ");                 // the counts so far
+    CHECK_HAS("\nstopped: ");
     check_released();
 
     setup();                                // a full card
@@ -1105,13 +1164,13 @@ TEST(cf_round_trip) {
     size_t n = c_tree(e);
     run("tar cf a.tar t");
     char want[96];
-    snprintf(want, sizeof(want), "a.tar: %zu files, %zu directories, ", (size_t)6, n - 6);
+    snprintf(want, sizeof(want), "a.tar: %zu files, %zu directories, 0 skipped: ", (size_t)6,
+             n - 6);
     CHECK_HAS(want);
-    CHECK_HAS(" bytes (0 skipped)\n");
     size_t len;
     const uint8_t *a = card_data("/a.tar", &len);
     CHECK(a && len % 10240 == 0 && len >= 10240);
-    snprintf(want, sizeof(want), ", %zu bytes (", len);
+    snprintf(want, sizeof(want), "), %zu bytes made\n", len);
     CHECK_HAS(want);
     CHECK(!card_has_part());
     check_released();
@@ -1120,7 +1179,7 @@ TEST(cf_round_trip) {
     // Ours, back: the same files with the same dates.
     card_mk("/out", true, "", 0);
     run("tar xf a.tar -C /out");
-    CHECK_HAS("6 files, 16 directories, 0 skipped\n");
+    CHECK_HAS("6 files, 16 directories, 0 skipped: ");
     CHECK(same_tree("/t", "/out/t"));
     check_released();
 }
@@ -1175,7 +1234,7 @@ TEST(czf_round_trip) {
     CHECK(tt_check("bsdtar", a, len, e, n));
     card_mk("/out", true, "", 0);
     run("tar xzf a.tgz -C /out");
-    CHECK_HAS("6 files, 16 directories, 0 skipped\n");
+    CHECK_HAS("6 files, 16 directories, 0 skipped: ");
     CHECK(same_tree("/t", "/out/t"));
     // Not enough memory for gzip's encoder, enough for plain.
     heap_free_now = 100 * 1024;
@@ -1216,8 +1275,7 @@ TEST(cf_names_as_given) {
     run("tar cf /e.tar ../t/a.txt nope a.txt");
     CHECK_HAS("tar: ../t/a.txt: unsafe path\n");
     CHECK_HAS("tar: nope: no such file or directory\n");
-    CHECK_HAS("e.tar: 1 files, 0 directories, ");
-    CHECK_HAS(" (2 skipped)\n");
+    CHECK_HAS("e.tar: 1 files, 0 directories, 2 skipped: ");
     // The whole card from the root.
     strcpy(sh.cwd, "/");
     run("tar cf /t/emptydir/all.tar /");
@@ -1244,7 +1302,7 @@ TEST(cf_skips) {
     CHECK_HAS("tar: t/self.tar: the archive itself, skipped\n");
     CHECK_HAS("tar: t/self.tar.part: the archive itself, skipped\n");
     CHECK_HAS("self.tar: 6 files, ");
-    CHECK_HAS(" (4 skipped)\n");
+    CHECK_HAS(", 4 skipped: ");
     size_t len;
     const uint8_t *a = card_data("/t/self.tar", &len);
     CHECK(len > 3);
@@ -1256,7 +1314,8 @@ TEST(cf_skips) {
     run("tar cf x.tar t");
     readdir_fail_at = -1;
     CHECK_HAS("tar: t: the card failed a read or write (sd shows the counts)\n");
-    CHECK_HAS("x.tar: 2 files, 2 directories, 10240 bytes (1 skipped)\n");
+    CHECK_HAS("x.tar: 2 files, 2 directories, 1 skipped: ");
+    CHECK_HAS("), 10240 bytes made\n");
     check_released();
     // Nothing to archive: nothing made.
     run("tar cf y.tar nope t/new.log");
@@ -1434,7 +1493,7 @@ TEST(xf_looks_names_up_few_times) {
     card_mk("/out", true, "", 0);
     lookups = 0;
     run("tar xf /a.tar -C /out");
-    CHECK_HAS("40 files, 1 directories, 0 skipped\n");
+    CHECK_HAS("40 files, 1 directories, 0 skipped: ");
     // The directory: its mkdir; each file: its .part's create and the rename; the archive's
     // own opening and the target's checks are a handful more.
     CHECK(lookups <= 40 * 3 + 12);
@@ -1473,7 +1532,7 @@ TEST(xf_decides_at_the_rename_in_a_new_directory) {
     card_mk("/out", true, "", 0);
     run("tar xf /c.tar -C /out");
     CHECK_HAS("tar: d/README.TXT: same name as d/Readme.txt on FAT\n");
-    CHECK_HAS("3 files, 1 directories, 1 skipped\n");
+    CHECK_HAS("3 files, 1 directories, 1 skipped: ");
     CHECK(card_text("/out/d/Readme.txt", "first\n"));
     CHECK(card_text("/out/d/same.txt", "two\n"));
     CHECK(card_find("/out/d/same.txt.old") < 0);
@@ -1584,10 +1643,10 @@ TEST(x_and_t_from_a_pipe) {
         bool with_long;
         const char *summary;
     } cases[] = {
-        {"tar/ustar.tar", false, "4 files, 3 directories, 0 skipped\n"},
-        {"tar/ustar.tgz", false, "4 files, 3 directories, 0 skipped\n"},
-        {"tar/gnu.tar.gz", true, "5 files, 4 directories, 0 skipped\n"},
-        {"tar/pax.tar", true, "5 files, 4 directories, 0 skipped\n"},
+        {"tar/ustar.tar", false, "4 files, 3 directories, 0 skipped: "},
+        {"tar/ustar.tgz", false, "4 files, 3 directories, 0 skipped: "},
+        {"tar/gnu.tar.gz", true, "5 files, 4 directories, 0 skipped: "},
+        {"tar/pax.tar", true, "5 files, 4 directories, 0 skipped: "},
     };
     for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
         setup();
@@ -1605,10 +1664,12 @@ TEST(x_and_t_from_a_pipe) {
     setup();                                // the listing is the one a file gives
     card_put("/u.tgz", "tar/ustar.tgz");
     run("tar tf u.tgz");
-    char *want = strdup(out);
+    char *want = listing();
     pipe_fixture("tar/ustar.tgz", 0, false);
     run("tar t");
-    CHECK(!strcmp(out, want));
+    char *got = listing();
+    CHECK(!strcmp(got, want));
+    free(got);
     free(want);
     in_piped = false;
     check_released();
@@ -1749,7 +1810,7 @@ TEST(c_to_the_output_reads_back) {
     out_piped = msgs_apart = false;
     card_mk("/back", true, "", 0);
     run("tar x -C /back");
-    CHECK_HAS("6 files, 16 directories, 0 skipped\n");
+    CHECK_HAS("6 files, 16 directories, 0 skipped: ");
     CHECK(same_tree("/t", "/back/t"));
     in_piped = false;
     check_released();
@@ -1776,6 +1837,156 @@ TEST(c_to_the_output_stopped) {
     CHECK(strstr(err, "nothing to archive") != NULL);
     CHECK_EQ(failed_calls, 1);
     out_piped = msgs_apart = false;
+    check_released();
+}
+
+// --- progress, summary and log (#679) ----------------------------------------------------------
+
+// Each progress line drawn ("<CL>", its text, and the next "<CL>": a summary after the last one
+// ends in a newline instead) fits in `cols` - 1 columns (the fixtures' names are ASCII). Returns
+// how many were drawn.
+static unsigned lines_fit(unsigned cols) {
+    unsigned drawn = 0;
+    for (const char *p = out ? strstr(out, "<CL>") : NULL; p; p = strstr(p, "<CL>")) {
+        p += 4;
+        size_t len = strcspn(p, "<\n");
+        if (len && p[len] == '<') {
+            drawn++;
+            CHECK(len <= cols - 1);
+            if (len > cols - 1)
+                fprintf(stderr, "  too wide (%zu): \"%.*s\"\n", len, (int)len, p);
+        }
+    }
+    return drawn;
+}
+
+TEST(xf_draws_a_progress_line_on_a_terminal) {
+    setup();
+    card_put("/g.tar", "tar/gnu.tar");
+    card_add("/out", true, "", 0);
+    term_cols = 80;
+    tick = 100000;                          // 0.1 s a clock read: lines are due
+    run("tar xf g.tar -C /out");
+    CHECK(lines_fit(80) > 0);
+    CHECK_HAS("% of the archive, ");
+    CHECK_HAS(" KB/s: dir");                // the directory being written
+    CHECK_HAS("<CL>5 files, 4 directories, 0 skipped: ");  // cleared before the summary
+    CHECK_HAS(" KB/s, ");
+    CHECK_HAS(" files/s)\n");
+    CHECK_NOT("stopped");
+    check_released();
+
+    setup();                                // narrow: the directory is cut from its start
+    card_put("/u.tar", "tar/ustar.tar");
+    card_add("/out", true, "", 0);
+    term_cols = 60;
+    tick = 100000;
+    run("tar xf u.tar -C /out");
+    CHECK(lines_fit(60) > 0);
+    CHECK_HAS(": ...xxxx");
+    term_cols = 30;                         // narrower than the counts: they are cut instead
+    run("tar xf u.tar -C /out -f");
+    CHECK(lines_fit(30) > 0);
+    check_released();
+
+    setup();                                // from a pipe: no size, so no percentage
+    card_add("/out", true, "", 0);
+    pipe_fixture("tar/gnu.tar", 0, false);
+    term_cols = 80;
+    tick = 100000;
+    run("tar x -C /out");
+    CHECK(lines_fit(80) > 0);
+    CHECK_NOT("% of the archive");
+    CHECK_HAS("<CL>5 files, 4 directories, 0 skipped: ");
+    in_piped = false;
+    check_released();
+}
+
+TEST(no_progress_line_without_a_terminal_with_v_into_a_pipe_or_listing) {
+    static const struct {
+        const char *line;
+        int cols;
+        bool piped;
+    } cases[] = {
+        {"tar xf g.tar -C /out", -1, false},    // ssh -T, or detached
+        {"tar xvf g.tar -C /out", 80, false},   // v shows each name
+        {"tar xf g.tar -C /out", 80, true},     // into a pipe
+        {"tar tf g.tar", 80, false},            // the listing is the output
+        {"tar cvf a.tar out", 80, false},
+    };
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        setup();
+        card_put("/g.tar", "tar/gnu.tar");
+        card_add("/out", true, "", 0);
+        if (!strncmp(cases[k].line, "tar c", 5))
+            run("tar xf g.tar -C /out");        // something to archive
+        term_cols = cases[k].cols;
+        out_piped = cases[k].piped;
+        tick = 100000;
+        run(cases[k].line);
+        out_piped = false;
+        CHECK_NOT("<CL>");
+        CHECK_NOT("% of the archive");
+        // The summary still comes.
+        CHECK_HAS(strstr(cases[k].line, " tf ") ? " KB/s)\n" : " files/s)");
+        check_released();
+    }
+}
+
+TEST(cf_draws_a_progress_line_and_says_its_rate) {
+    setup();
+    card_put("/g.tar", "tar/gnu.tar");
+    card_add("/out", true, "", 0);
+    run("tar xf g.tar -C /out");
+    term_cols = 80;
+    tick = 100000;
+    run("tar cf a.tar out");
+    CHECK(lines_fit(80) > 0);
+    CHECK_HAS("<CL>a.tar: 5 files, 5 directories, 0 skipped: ");
+    CHECK_HAS(" read in ");
+    CHECK_HAS(" bytes made\n");
+    check_released();
+}
+
+TEST(one_log_line_at_the_end) {
+    setup();
+    card_put("/g.tar", "tar/gnu.tar");
+    card_add("/out", true, "", 0);
+    run("tar xf g.tar -C /out");
+    CHECK_EQ(log_lines, 1);
+    CHECK(log_last == strstr(log_last, "tar: 5 files, 4 directories, 0 skipped, "));
+    CHECK(strstr(log_last, ": /g.tar into /out") != NULL);
+    CHECK(strstr(log_last, "stopped") == NULL);
+
+    log_lines = 0;
+    run("tar tf g.tar");                    // a listing changes nothing: no log line
+    CHECK_EQ(log_lines, 0);
+
+    setup();                                // stopped: said how
+    card_put("/g.tar", "tar/gnu.tar");
+    card_add("/out", true, "", 0);
+    cancel_after = 3;
+    tick = 20000;                           // a piece of work a step
+    run("tar xf g.tar -C /out");
+    CHECK_EQ(log_lines, 1);
+    CHECK(strstr(log_last, ", stopped: Ctrl-C: /g.tar into /out") != NULL);
+    CHECK_HAS(")\nstopped: Ctrl-C\n");
+    check_released();
+
+    setup();                                // cf: what was made, from where
+    card_put("/g.tar", "tar/gnu.tar");
+    card_add("/out", true, "", 0);
+    run("tar xf g.tar -C /out");
+    log_lines = 0;
+    run("tar cf a.tar out");
+    CHECK_EQ(log_lines, 1);
+    CHECK(strstr(log_last, ": /a.tar from /") != NULL);
+    log_lines = 0;
+    cancel_after = 2;
+    tick = 20000;
+    run("tar cf b.tar out");
+    CHECK_EQ(log_lines, 1);
+    CHECK(strstr(log_last, ", stopped: Ctrl-C: /b.tar from /") != NULL);
     check_released();
 }
 
@@ -1815,6 +2026,10 @@ TEST_MAIN(
     RUN(xf_decides_at_the_rename_in_a_new_directory);
     RUN(xf_ignores_an_mtime_past_fats_range);
     RUN(cf_stops);
+    RUN(xf_draws_a_progress_line_on_a_terminal);
+    RUN(no_progress_line_without_a_terminal_with_v_into_a_pipe_or_listing);
+    RUN(cf_draws_a_progress_line_and_says_its_rate);
+    RUN(one_log_line_at_the_end);
     card_clear();
     free(out);
 )
