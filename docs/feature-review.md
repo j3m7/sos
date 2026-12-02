@@ -131,6 +131,7 @@ All in **[console]**; each also works over SSH, except `pin` (rows 11-14: consol
 | 4 | `temp` | chip temperature, lowest and highest since boot, then either `Calibrated ...` or `Uncalibrated:` |
 | 5 | `power` | supply voltage, and USB power present |
 | 6 | `mem` | heap and stack use, by feature; core 0 stack high-water mark |
+| 6a | `mem` (its first two lines) | `heap:  N in use, N top, N total`, then `largest free block N (N above the top)` (#687). The largest block is at most the free total (total - in use); on an idle board it's close to "above the top", and lower than the free total when there are holes below the top |
 | 7 | `net` | Wi-Fi link state, address, the resolvers (`dns:`, with their source) and DNS lookups (hits, misses, refused), ARP counters |
 | 8 | `health` | one line per check (resets, clocks, flash, trng, crypto, crypto-ssh, glitch, stack, heap, chip-temp, supply, rtc-drift, load ...), each PASS, WARN, FAIL or SKIP with a reason, and the boot checks' time |
 | 9 | `health run heap` | that check run now, with its result |

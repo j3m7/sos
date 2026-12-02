@@ -1764,12 +1764,18 @@ SYNOPSIS
     mem
 
 DESCRIPTION
-    The heap: in use, peak and total, then what each feature holds and its
-    peak (ssh/tls, lua, editor, files, http, time, ping, wifi, health, zlib,
-    shell, and 'other' for the rest), lwIP's own pool, and core 0's peak stack
-    use. 'shell' is the SSH sessions' shells, about 2.3 KB for each login.
-    A build without a feature leaves its tags out ('version' shows the
-    features line); without editor and pager, 'editor' is named 'pipes'.
+    The heap: in use, top and total. 'top' is how far up the heap reaches
+    now, holes included; it falls again when the top is freed, so it isn't
+    the most ever used. Then the largest free block, and how much of the
+    heap lies above the top: free memory can lie in holes below the top, so
+    one big request (a TLS handshake's largest buffer) may not fit even when
+    the total free would. Then what each
+    feature holds and its peak (ssh/tls, lua, editor, files, http, time,
+    ping, wifi, health, zlib, shell, and 'other' for the rest), lwIP's own
+    pool, and core 0's peak stack use. 'shell' is the SSH sessions' shells,
+    about 2.3 KB for each login. A build without a feature leaves its tags
+    out ('version' shows the features line); without editor and pager,
+    'editor' is named 'pipes'.
     After a Lua script has run, also how deep the last script went into core
     1's 32 KB stack. That stack is heap, counted under 'lua' while a script
     runs and for 30 s after; then core 1 is parked and the 32 KB come back.

@@ -313,7 +313,7 @@ field the board doesn't know (no reading yet, Wi-Fi not connected) is `nil`.
 
 | Field | |
 |---|---|
-| `heap.used`, `heap.peak`, `heap.total` | the heap, as the first line of `mem` |
+| `heap.used`, `heap.top`, `heap.total`, `heap.largest` | the heap, as the first two lines of `mem`: in use, how far up it reaches now (holes included), its size, and the largest single block free (#687) |
 | `tags[name].used`, `tags[name].peak` | what each feature holds: `tags["ssh/tls"]`, `tags.lua`, `tags.http`, ...; only the tags of features in this build |
 | `lwip.used`, `lwip.peak`, `lwip.total` | lwIP's own heap |
 | `lwip.failures.packets`, `.segments`, `.heap` | lwIP's packet pool, segment pool and heap failing since boot, which the `net-pools` health check judges (lwIP's counters: they wrap at 65536) |

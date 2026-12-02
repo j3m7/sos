@@ -262,6 +262,81 @@ TEST(time_runs_out) {
     CHECK(!strcmp(heapwalk_error_text(HEAPWALK_OK), "every rule holds"));
 }
 
+// --- heapwalk_largest_request() (#687) --------------------------------------------------------
+
+// The same chunks with a small top (32 bytes) ending the heap: free memory only in holes.
+#define SMALL_END (TOP + 32)
+
+static void build_holes(void) {
+    build();
+    chunk(TOP, 32, true);
+    view.end = SMALL_END;
+}
+
+TEST(largest_is_the_biggest_hole_not_the_total) {
+    build_holes();
+    reads = 0;
+    // Free: B 48 + D 64 + the top's 32 = 144 bytes, but one malloc gets at most D: 64 - 4.
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END, 4096), 60);
+    CHECK(reads <= 2 * HEAPWALK_BINS + 8);              // the lists' heads, not a walk
+    heapwalk_run(&view, 0, &r);                         // the full walk agrees
+    CHECK_EQ(r.error, HEAPWALK_OK);
+    CHECK_EQ(r.largest_free, 64);
+}
+
+TEST(largest_takes_a_bins_first_chunk) {
+    build_holes();
+    // B and D both in bin 9, largest first as newlib keeps a large bin: D <-> B.
+    link_one(5, B);
+    wr(bin(5) + 8, bin(5));
+    wr(bin(5) + 12, bin(5));
+    wr(bin(9) + 8, D);
+    wr(D + 8, B);
+    wr(B + 12, D);
+    wr(B + 8, bin(9));
+    wr(bin(9) + 12, B);
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END, 4096), 60);
+    // Only the highest bin that isn't empty is read: a lower one holds smaller chunks.
+    link_one(9, B);
+    link_one(3, D);                                     // (not newlib's order: shows what's read)
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END, 4096), 44);
+}
+
+TEST(largest_counts_the_last_remainder) {
+    build_holes();
+    link_one(9, B);
+    wr(bin(5) + 8, bin(5));
+    wr(bin(5) + 12, bin(5));
+    link_one(1, D);                                     // bin 1: the last split's remainder
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END, 4096), 60);
+}
+
+TEST(largest_counts_the_top_and_the_room_above) {
+    build();
+    // The clean arena's top runs to the end: 8008 bytes, of which MINSIZE stays.
+    CHECK_EQ(heapwalk_largest_request(&view, END, 4096), END - TOP - 16 - 4);
+    build_holes();
+    // Room up to the limit counts in whole pages, less MINSIZE and 8: 10000 -> 8192 - 24.
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END + 10000, 4096), 8192 - 24 - 4);
+    // Under a page plus the slack: the room adds nothing.
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END + 4000, 4096), 60);
+    // No room, or a limit below the end: the holes.
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END - 8, 4096), 60);
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END + 10000, 0), 60);
+}
+
+TEST(largest_skips_what_makes_no_sense) {
+    build_holes();
+    wr(bin(9) + 8, 0x30000000u);                        // bin 9's head outside the chunks
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END, 4096), 44);    // B, in bin 5
+    build_holes();
+    chunk(D, 4000, true);                               // D's size past the top
+    CHECK_EQ(heapwalk_largest_request(&view, SMALL_END, 4096), 44);
+    build();
+    chunk(TOP, 64, true);                               // a top that doesn't end at sbrk(0)
+    CHECK_EQ(heapwalk_largest_request(&view, END, 4096), 60);
+}
+
 TEST_MAIN(
     RUN(clean_arena);
     RUN(two_in_one_bin);
@@ -276,4 +351,9 @@ TEST_MAIN(
     RUN(views_differ);
     RUN(known_block);
     RUN(time_runs_out);
+    RUN(largest_is_the_biggest_hole_not_the_total);
+    RUN(largest_takes_a_bins_first_chunk);
+    RUN(largest_counts_the_last_remainder);
+    RUN(largest_counts_the_top_and_the_room_above);
+    RUN(largest_skips_what_makes_no_sense);
 )

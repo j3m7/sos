@@ -42,6 +42,7 @@ typedef struct {
     uint64_t handshake_us;      // TCP connected -> handshake done
     uint32_t longest_step_us;   // longest single wolfSSL call (main loop blocked that long)
     size_t heap_peak;           // most wolfSSL heap in use at once since tls_open()
+    size_t largest_block;       // the largest single wolfSSL/wolfSSH block made meanwhile (#687)
     bool dates_unchecked;       // certificate dates skipped (clock not set, or relax_dates)
     // The handshake was refused on certificate dates alone (ASN_BEFORE_DATE_E or
     // ASN_AFTER_DATE_E, and no other certificate error): what NTS retries with dates relaxed.

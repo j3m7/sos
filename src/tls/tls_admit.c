@@ -10,7 +10,7 @@
 #define STR(x) STR_(x)
 
 const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
-                      bool plain, size_t heap_free) {
+                      bool plain, size_t heap_free, size_t heap_largest, size_t ring) {
     if (open >= TLS_MAX_CONNS)
         return plain ? "too many connections open" : "too many TLS connections open";
     if (use == TLS_USER && open_user >= TLS_MAX_USER_CONNS)
@@ -20,6 +20,9 @@ const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_u
     if (heap_free < need || (heap_free - need) / TLS_HEAP_NEEDED < (size_t)opening)
         return plain ? "not enough free memory for a connection"
                      : "not enough free memory for a TLS connection";
+    size_t block = plain ? ring : ring + TLS_BLOCK_NEEDED;     // both in the one largest piece
+    if (heap_largest < block)
+        return plain ? TLS_NO_BLOCK_PLAIN : TLS_NO_BLOCK;
     return 0;
 }
 

@@ -180,9 +180,10 @@ static void succeed(void) {
             ke.host, result.cookie_count, total, result.server[0] ? result.server : ke.host,
             result.port ? result.port : NTS_NTP_PORT);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
-            "nts: handshake %lu ms, longest step %lu ms, wolfSSL heap peak %u bytes",
-            (unsigned long)(ke.stats.handshake_us / 1000),
-            (unsigned long)(ke.stats.longest_step_us / 1000), (unsigned)ke.stats.heap_peak);
+            "nts: handshake %lu ms, longest step %lu ms, wolfSSL heap peak %u bytes, largest "
+            "block %u", (unsigned long)(ke.stats.handshake_us / 1000),
+            (unsigned long)(ke.stats.longest_step_us / 1000), (unsigned)ke.stats.heap_peak,
+            (unsigned)ke.stats.largest_block);
     if (ke.stats.dates_unchecked)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "nts: certificate dates not checked (%s)",
                 ke.relax_dates ? "retry with the clock unverified" : "clock not set");
@@ -729,10 +730,10 @@ void nts_status(shell_t *sh) {
         shell_printf(sh, "keys:      discarded (server sent NTS NAK)\n");
     }
     if (ke.stats.handshake_us)
-        shell_printf(sh, "handshake: %lu ms, longest step %lu ms, wolfSSL heap peak %u bytes\n",
-                     (unsigned long)(ke.stats.handshake_us / 1000),
+        shell_printf(sh, "handshake: %lu ms, longest step %lu ms, wolfSSL heap peak %u bytes, "
+                     "largest block %u\n", (unsigned long)(ke.stats.handshake_us / 1000),
                      (unsigned long)(ke.stats.longest_step_us / 1000),
-                     (unsigned)ke.stats.heap_peak);
+                     (unsigned)ke.stats.heap_peak, (unsigned)ke.stats.largest_block);
     if (ke.stats.dates_unchecked)
         shell_printf(sh, "note:      certificate dates not checked (clock was not set)\n");
     query_status(sh);

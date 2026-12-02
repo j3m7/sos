@@ -113,13 +113,18 @@ static tls_conn_t *verifying;
 
 // --- heap accounting (core/cryptoheap.h counts all wolfSSL/wolfSSH allocations) -------------
 
-// Raise each open connection's peak to what's in use now, counted from its tls_open(). Each
-// connection keeps its own, so two at once (NTS and HTTPS) don't reset each other's.
-static void note_peak(int64_t heap_now) {
+// Raise each open connection's peak to what's in use now, counted from its tls_open(), and its
+// largest block to `block`. Each connection keeps its own, so two at once (NTS and HTTPS) don't
+// reset each other's; a block made while two are open counts for both.
+static void note_peak(int64_t heap_now, size_t block) {
     for (unsigned i = 0; i < TLS_MAX_CONNS; i++) {
         tls_conn_t *c = conns[i];
-        if (c && heap_now - c->heap_base > (int64_t)c->stats.heap_peak)
+        if (!c)
+            continue;
+        if (heap_now - c->heap_base > (int64_t)c->stats.heap_peak)
             c->stats.heap_peak = (size_t)(heap_now - c->heap_base);
+        if (block > c->stats.largest_block)
+            c->stats.largest_block = block;
     }
 }
 
@@ -724,8 +729,9 @@ static void handshake_step(tls_conn_t *c) {
         }
         c->stats.handshake_us = time_us_64() - c->connected_us;
         const char *group = wolfSSL_get_curve_name(c->ssl);
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls: handshake done, key exchange group %s",
-                group ? group : "?");
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls: handshake done, key exchange group %s, "
+                "wolfSSL heap peak %u, largest block %u", group ? group : "?",
+                (unsigned)c->stats.heap_peak, (unsigned)c->stats.largest_block);
         c->state = TLS_READY;
 #ifdef SOS_TLS_PROFILE
         prof_report(c, "done");
@@ -750,6 +756,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
                              uint32_t timeout_ms, tls_use_t use, bool plain) {
     const char *alpn = o ? o->alpn : NULL;
     size_t free_heap = heap_free();         // before this connection's own allocation
+    size_t largest = heap_largest_free();   // ...and in one block (#687)
     tls_conn_t *c = heap_zalloc(HEAP_NET, sizeof(*c));
     if (!c)
         return NULL;
@@ -812,7 +819,8 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
                        (st == TLS_RESOLVING || st == TLS_CONNECTING || st == TLS_HANDSHAKE);
         }
     }
-    const char *refused = tls_admit(open, open_user, opening, use, plain, free_heap);
+    const char *refused = tls_admit(open, open_user, opening, use, plain, free_heap, largest,
+                                    c->rx_window);
     if (refused)
         slot = TLS_MAX_CONNS;
     if (slot < TLS_MAX_CONNS) {
@@ -984,6 +992,10 @@ void tls_close(tls_conn_t *c) {
     if (c->ssl)
         prof_report(c, "unfinished");       // timed out, or closed during the handshake
 #endif
+    if (c->ssl)                                 // what the whole connection took (#687)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "tls: %s closed, wolfSSL heap peak %u, largest "
+                "block %u", c->host, (unsigned)c->stats.heap_peak,
+                (unsigned)c->stats.largest_block);
     if (c->ssl && c->state == TLS_READY)
         wolfSSL_shutdown(c->ssl);               // one attempt at close_notify; don't wait
     if (c->ssl)
