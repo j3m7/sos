@@ -97,6 +97,15 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     va_end(ap);
 }
 
+// The shell's line identity (shell_core.c): the shell itself here, as one line per shell.
+const void *shell_job_owner(shell_t *sh) {
+    return sh;
+}
+
+void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other) {
+    shell_eprintf(sh, "%sbusy: %s is running in another shell\n", prefix, other);
+}
+
 void shell_printf(shell_t *sh, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
