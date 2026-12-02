@@ -948,7 +948,7 @@ CONSOLE ONLY
     its earlier result, those already done keep their new ones.
 
 SEE ALSO
-    uptime, glitch, mem, temp, power, dmesg, lua, config, rootsecret,
+    led, uptime, glitch, mem, temp, power, dmesg, lua, config, rootsecret,
     bootkey, tls, time, wifi, sd
 @@ help
 NAME
@@ -1194,6 +1194,26 @@ DESCRIPTION
 
 SEE ALSO
     ssh, setup, who, config
+@@ led
+NAME
+    led - what the board's LED patterns mean
+
+DESCRIPTION
+    The LED is on steadily while the board boots. Then it repeats one pattern
+    every 2 s, the first of these that applies:
+
+        3 short blinks      no SD card, or the card isn't mounted
+        2 short blinks      no Wi-Fi, or no address
+        1 long blink (1 s)  the clock isn't set, or not yet checked with NTS
+        on, short dark gap  a Lua script is running
+        1 brief blink       all is well (the heartbeat)
+
+    There is no 'led' command: the board picks the pattern itself. See
+    'health', THE LED, for when a change shows, what a stopped pattern means,
+    and the log lines ("led: ...") each change writes.
+
+SEE ALSO
+    health, sd, wifi, time, lua, dmesg
 @@ load
 NAME
     load - how busy the two cores are, and the main loop's pass time

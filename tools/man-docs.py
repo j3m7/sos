@@ -138,8 +138,9 @@ def main():
             desc, forms, _ = pages[t]
             if t == "intro":
                 continue
-            cell = form_cell(forms) or "`%s`" % t
-            out.append("| %s | %s | %s ([page](../man/%s.txt)) |" % (cell, where(forms), desc.replace("|", "\\|"), t))
+            # A page with no SYNOPSIS is a topic, not a command (led): it is read with man.
+            cell, at = (form_cell(forms), where(forms)) if forms else ("`man %s`" % t, "—")
+            out.append("| %s | %s | %s ([page](../man/%s.txt)) |" % (cell, at, desc.replace("|", "\\|"), t))
         out.append("")
     text = "\n".join(out)
     if check:
