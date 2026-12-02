@@ -214,6 +214,11 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) �
   overwrite, not "archive file" as on Unix).
 - **Dates are kept:** files and directories get the archive's dates (UTC, like every file
   date on the card). Modes and owners are ignored.
+- **Progress and summary:** on a terminal (the console, SSH with a pty) `tar x` and `tar c`
+  keep a progress line up to date: files, size, rate, how much of the archive is read and the
+  directory being written. It ends with the counts, size, time and rate (`28258 files, 0
+  directories, 0 skipped: 305 MB from 49.5 MB in 41:12 (126 KB/s, 11 files/s)`), and one log
+  line says the same for `dmesg` later.
 - **Memory:** about 21 KB, plus 40 KB for a gzipped archive; one of `tar`, `gunzip`, `zcat`,
   `gzip` and `fetch` runs at a time.
 
@@ -409,11 +414,14 @@ sftp> get notes.txt
 ```
 
 - Upload, download (resumable: `reput`, `reget`), `ls`, `mkdir`, `rmdir`, `rm`, `rename`. The root
-  is the card's root. Changing attributes (`chmod`, times) isn't supported: FAT has no Unix
-  permissions.
-- `scp` (OpenSSH 9.0 and later) copies over SFTP and works; an upload prints `scp: remote
-  fsetstat: Failure`, which is harmless (#676). `scp -O` doesn't: the old protocol needs an exec
-  request, which SOS refuses (see [Remote access](remote-access.md#running-commands-without-logging-in)).
+  is the card's root.
+- Attribute changes: a file's or directory's modification time can be set (`scp -p`, sftp's
+  `put -p`), and a file's size (cut, or extended with zeros up to 1 MB). FAT keeps no
+  access time, owner or Unix permissions: `chmod`, `chown` and access times are accepted and
+  ignored. All pass the same write check as any change (below), and the card keeps times in UTC
+  to the even second.
+- `scp` (OpenSSH 9.0 and later) copies over SFTP and works. `scp -O` doesn't: the old protocol
+  needs an exec request, which SOS refuses (see [Remote access](remote-access.md#running-commands-without-logging-in)).
 - About 250–300 KB/s up and 170–200 KB/s down (2 MB files, over Wi-Fi that loses a few percent of
   packets). It depends on the network: lost packets and round trips are what it waits for (see
   `config/lwipopts.h` and the SSH window in `config/user_settings.h`). Each request is handled in

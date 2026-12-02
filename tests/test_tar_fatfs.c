@@ -19,6 +19,7 @@
 #include "pico/stdlib.h"
 
 #include "core/heap.h"
+#include "core/log.h"
 #include "files/bigjob.h"
 #include "files/sdcard.h"
 #include "files/tar.h"
@@ -106,6 +107,27 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 bool shell_input_piped(const shell_t *s) {
     (void)s;
     return false;
+}
+
+// No terminal: tar's progress line (#679) is test_tar's; its log line isn't kept here.
+bool shell_has_terminal(shell_t *s) {
+    (void)s;
+    return false;
+}
+
+unsigned shell_width(shell_t *s) {
+    (void)s;
+    return 80;
+}
+
+void shell_term_ctl(shell_t *s, const char *seq) {
+    (void)s;
+    (void)seq;
+}
+
+void log_msg(int priority, const char *fmt, ...) {
+    (void)priority;
+    (void)fmt;
 }
 
 bool shell_output_piped(const shell_t *s) {
@@ -209,8 +231,8 @@ static void extract_dated(BYTE fmt, const char *fixture, const char *archive) {
     char line[128];
     snprintf(line, sizeof(line), "tar xf %s", archive);
     run(line);
-    CHECK(strstr(out, "5 files, 4 directories, 0 skipped\n") != NULL);
-    if (!strstr(out, "5 files, 4 directories, 0 skipped\n"))
+    CHECK(strstr(out, "5 files, 4 directories, 0 skipped: ") != NULL);
+    if (!strstr(out, "5 files, 4 directories, 0 skipped: "))
         fprintf(stderr, "  output: \"%s\"\n", out);
     CHECK_EQ(failed_calls, 0);
 

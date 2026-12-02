@@ -267,6 +267,24 @@ TEST(baseline_restarts_on_a_change) {
     CHECK_EQ(timeconv_baseline(0, 0, 0, 70), TIMECONV_DRIFT_LOAD_CHANGED);
 }
 
+// FAT's range, 1980-01-01 00:00:00 to 2107-12-31 23:59:58 (even seconds), UTC (#676).
+TEST(to_fat) {
+    uint16_t d = 0xffff, t = 0xffff;
+    CHECK(!timeconv_to_fat(315532799, &d, &t));             // 1979-12-31 23:59:59
+    CHECK(!timeconv_to_fat(4354819200, &d, &t));            // 2108-01-01 00:00:00
+    CHECK(!timeconv_to_fat(-1, &d, &t));
+    CHECK_EQ(d, 0xffff);                                    // untouched
+    CHECK(timeconv_to_fat(315532800, &d, &t));
+    CHECK_EQ(d, 0 << 9 | 1 << 5 | 1);
+    CHECK_EQ(t, 0);
+    CHECK(timeconv_to_fat(4354819199, &d, &t));
+    CHECK_EQ(d, 127 << 9 | 12 << 5 | 31);
+    CHECK_EQ(t, 23 << 11 | 59 << 5 | 29);
+    CHECK(timeconv_to_fat(1700000001, &d, &t));             // 2023-11-14 22:13:21
+    CHECK_EQ(d, 43 << 9 | 11 << 5 | 14);
+    CHECK_EQ(t, 22 << 11 | 13 << 5 | 10);
+}
+
 TEST_MAIN(
     RUN(known_dates);
     RUN(invalid_calendar);
@@ -281,4 +299,5 @@ TEST_MAIN(
     RUN(cal_steps);
     RUN(crystal_load);
     RUN(baseline_restarts_on_a_change);
+    RUN(to_fat);
 )

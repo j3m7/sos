@@ -417,9 +417,9 @@ void shell_raw_key(shell_t *sh, int key);
 // The terminal's width in columns as the line editor uses it (80 when not known, or with no
 // terminal): for text that must lay out by rows (chat messages, #538).
 unsigned shell_width(shell_t *sh);
-// A terminal is on the other end: the console, or an SSH session with a pty. False for `ssh -T`
-// and while an SSH shell is detached (its io's columns() is -1). Output that only makes sense on
-// a screen (clearing it, a progress line) is sent only then.
+// Is someone at a terminal: the console, or an SSH session with a pty? False for `ssh -T` and
+// while the shell is detached (its io says -1). For output drawn in place (shell/progline.h) or
+// said only to a person watching; it says nothing about pipes (shell_output_piped()).
 bool shell_has_terminal(shell_t *sh);
 int shell_write_space(shell_t *sh);
 
