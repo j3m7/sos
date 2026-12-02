@@ -65,11 +65,16 @@ LIMITS
     the screen"). Lua scripts have their own way to run in the background:
     'lua -b'.
 
-    Ending the session (logout, an SSH connection closing without
-    detaching) stops this shell's background jobs. When the console locks
-    itself they go on behind the lock, and their notices are shown after
-    the next login. A detached SSH shell keeps its jobs; their notices go
-    to the output 'attach' shows.
+    'logout' (or exit, or Ctrl-D) with background jobs says how many and
+    doesn't end the session; a second logout in a row ends them and the
+    session. When the input of 'ssh -T' ends (a script piped in), they end
+    with the session, so a script never waits for them. A dropped
+    connection detaches instead (see 'attach'): the jobs go on, and their
+    notices wait for 'attach'. A detached shell whose only jobs are paused
+    at their output limit counts as idle: after 30 minutes it is ended,
+    jobs and all. On the console, logout locks it, and its background jobs
+    go on behind the lock, as when it locks itself; their notices are
+    shown after the next login.
 
 SEE ALSO
     fg, bg, kill, intro, attach, lua

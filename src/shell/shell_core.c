@@ -598,7 +598,24 @@ void shell_show_input(shell_t *sh) {
     sh->msg_aside = false;
 }
 
+static unsigned bg_count(const shell_t *sh);
+
+// With background jobs (§3.4, the Reviewer's decision of 2026-12-02, as Linux shells do): the
+// first logout says so and doesn't end the session; a second one in a row ends the jobs and the
+// session. A dropped connection detaches instead (ssh-detach.md). The console's logout locks it
+// and ends nothing: its jobs go on behind the lock (§3.7).
 void shell_logout(shell_t *sh) {
+    unsigned n = sh->io->logout && !sh->io->admin ? bg_count(sh) : 0;
+    if (n && !(sh->logout_warned && sh->lines == sh->logout_warned + 1)) {
+        sh->logout_warned = sh->lines;
+        shell_eprintf(sh, "logout: %u background job%s ('jobs'): logout again to end %s, or "
+                          "drop the connection to detach\n", n, n == 1 ? "" : "s",
+                      n == 1 ? "it" : "them");
+        shell_job_failed(sh);
+        return;
+    }
+    if (n)
+        shell_end_background(sh, "the session ended");
     if (sh->io->logout)
         sh->io->logout(sh->ctx);
     else {
@@ -1112,6 +1129,7 @@ static void run_line(shell_t *sh, char *cmd) {
         *--end = '\0';
     if (!*cmd)
         return;
+    sh->lines++;                            // for logout's "again, in a row"
     history_add(sh, cmd);
     pipeline_t *p = &sh->pipe;
     snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
@@ -1349,16 +1367,24 @@ bool shell_screen_held(const shell_t *sh) {
     return shell_raw_mode(sh) || p->sink == PIPE_SINK_PAGER;
 }
 
+// running_only: a job that runs and can go on (not paused at a full ring, which only showing its
+// output resumes: a detached shell holding nothing else is idle, and expires, ending it).
 static bool bg_any(const shell_t *sh, bool running_only) {
-    for (int i = 0; i < SHELL_BG_MAX; i++)
-        if (sh->bg[i].state == SHELL_BG_RUNNING ||
-            (!running_only && sh->bg[i].state != SHELL_BG_FREE))
+    for (int i = 0; i < SHELL_BG_MAX; i++) {
+        const shell_bg_t *e = &sh->bg[i];
+        if (running_only ? e->state == SHELL_BG_RUNNING && bg_room(e) > 0
+                         : e->state != SHELL_BG_FREE)
             return true;
+    }
     return false;
 }
 
 bool shell_busy(const shell_t *sh) {
-    return fg_job(sh) != NULL || sh->ahead_len > 0 || bg_any(sh, true);
+    return shell_fg_busy(sh) || bg_any(sh, true);
+}
+
+bool shell_fg_busy(const shell_t *sh) {
+    return fg_job(sh) != NULL || sh->ahead_len > 0;
 }
 
 int shell_write_space(shell_t *sh) {
@@ -1443,6 +1469,11 @@ static size_t held_total;               // bytes of rings allocated, all shells 
 
 __attribute__((weak)) uint64_t shell_now_us(void) {
     return 0;
+}
+
+__attribute__((weak)) bool shell_locked(const shell_t *sh) {
+    (void)sh;
+    return false;
 }
 
 static bool bg_holds(const shell_t *sh) {
@@ -1634,14 +1665,28 @@ static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
         for (int k = 0; sh->chain && k < sh->chain->n - 1; k++)
             pipe_tick(&sh->chain->seg[k]);
     }
-    if (cancel)
-        bg_unask(sh, e);                // a stopped job's question first, then the job
     bool more = false;
     if (sh->job) {
         more = sh->job(sh, sh->job_arg, cancel);
         if (more && !cancel && sh->pipe.pending && sh->pipe.done) {
             end_job_quietly(sh);        // head has its lines
             more = false;
+        }
+        if (!more || cancel) {          // it has ended: never stepped again (a question it asked
+            sh->job = NULL;             // on its way out stops it with only that question
+            sh->job_arg = NULL;         // left, bg_settle())
+            sh->key = NULL;
+        }
+    }
+    if (cancel) {                       // as in the foreground: the job first, then its question
+        bg_unask(sh, e);
+        if (sh->job) {                  // the callback started one: not this job's to run
+            shell_job_fn step = sh->job;
+            void *arg = sh->job_arg;
+            sh->job = NULL;
+            sh->job_arg = NULL;
+            sh->key = NULL;
+            step(sh, arg, true);
         }
     }
     bg_settle(sh, e, more && !cancel, cancel);
@@ -1663,6 +1708,10 @@ static void bg_poll(shell_t *sh) {
 
 // The session ends: every background job is cancelled and its entry freed, output and all.
 static void bg_end_all(shell_t *sh) {
+    unsigned n = bg_count(sh);
+    if (n)                              // a detached shell's expiry ends them too: say so
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "shell: %u background job%s ended (%s)", n,
+                n == 1 ? "" : "s", sh->end_why ? sh->end_why : "the session ended");
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         shell_bg_t *e = &sh->bg[i];
         if (e->state == SHELL_BG_RUNNING || e->state == SHELL_BG_STOPPED)
@@ -1670,6 +1719,23 @@ static void bg_end_all(shell_t *sh) {
         if (e->state != SHELL_BG_FREE)
             bg_free(e);
     }
+}
+
+static unsigned bg_count(const shell_t *sh) {
+    unsigned n = 0;
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        n += sh->bg[i].state != SHELL_BG_FREE;
+    return n;
+}
+
+void shell_end_background(shell_t *sh, const char *why) {
+    if (!bg_count(sh) || sh->cur)
+        return;
+    sh->ending = true;
+    sh->end_why = why;
+    bg_end_all(sh);
+    sh->ending = false;
+    sh->end_why = NULL;
 }
 
 // Showing a ring: a foreground job of the shell's own, sized by the channel like any output, so
@@ -1749,11 +1815,12 @@ static void notice_start(shell_t *sh, shell_bg_t *e) {
     shell_run_job(sh, show_step, e);
 }
 
-// At the prompt, nothing typed ahead or asked: the oldest finished job's notice (§3.3, 4). A
-// locked console has its password question open, so nothing is shown behind the lock.
+// At the prompt, nothing typed ahead or asked: the notice of the finished job with the lowest
+// number (§3.3, 4). Not behind the console's lock, and not into a detached shell's ring, where it
+// could be overwritten before anyone sees it: those wait for the login, or for `attach`.
 static void bg_notice(shell_t *sh) {
-    if (!sh->io || sh->job || sh->answer || sh->ahead_len || sh->search.on || sh->redraw ||
-        sh->redraw_held)
+    if (!sh->io || sh->io->detached || shell_locked(sh) || sh->job || sh->answer ||
+        sh->ahead_len || sh->search.on || sh->redraw || sh->redraw_held)
         return;
     shell_bg_t *e = NULL;
     for (int i = 0; i < SHELL_BG_MAX; i++) {
@@ -2997,6 +3064,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                         return;
                     }
                 } else {
+                    sh->lines++;                // a line of its own, for logout's "in a row"
                     shell_logout(sh);
                     if (sh->job) {              // the console locked and holds its question
                         stash(sh, buf + i + 1, n - (i + 1));    // back (#667): no prompt

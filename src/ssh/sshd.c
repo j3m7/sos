@@ -336,6 +336,11 @@ static void session_dropped(unsigned i) {
     slot_shell[i] = NULL;
     attach_request[i] = 0;
     chat_unregister(&s->sh);                // leaves the room (and its prompt) either way
+    // The client's input ended (`ssh -T` with a script): a logout, not a dropped connection.
+    // Background jobs end with it (docs/design/jobs.md §3.4), so a script never hangs on them.
+    const ssh_session_t *ss = ssh_server_session(server, i);
+    if (ss && ss->eof_received)
+        shell_end_background(&s->sh, "the input ended");
     if (detach_wanted(s)) {
         const char *why;
         if (detach_shell(s, time_us_64(), &why)) {
@@ -538,7 +543,7 @@ void sshd_poll(void) {
             continue;
         }
         chat_deliver(&s->sh);               // messages from the others, as far as they fit
-        ss->busy = shell_busy(&s->sh);      // a client's EOF waits for running commands
+        ss->busy = shell_fg_busy(&s->sh);   // a client's EOF waits for the foreground command
         ssh_session_send_output(ss);        // everything the shell wrote, in as few packets as fit
     }
     detach_poll(time_us_64(), key_trusted);

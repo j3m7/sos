@@ -462,8 +462,10 @@ static void show_and_ask(shell_t *sh, send_job_t *j) {
     pending->seq = ++pending_seq;
     pending->sh = sh;
     // What was typed while the build ran must not answer: the envelope hasn't been read yet.
-    memset(sh->ahead, 0, sizeof(sh->ahead));
-    sh->ahead_len = 0;
+    if (!shell_in_background(sh)) {    // a background job's input is the foreground's (jobs.md)
+        memset(sh->ahead, 0, sizeof(sh->ahead));
+        sh->ahead_len = 0;
+    }
     // Bound by its number, not its address: a freed block can come back as another question's.
     shell_ask(sh, "Send? Type yes: ", false, on_answer, (void *)(uintptr_t)pending->seq);
 }

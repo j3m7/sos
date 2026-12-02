@@ -1292,11 +1292,16 @@ LIMITS
     the screen"). Lua scripts have their own way to run in the background:
     'lua -b'.
 
-    Ending the session (logout, an SSH connection closing without
-    detaching) stops this shell's background jobs. When the console locks
-    itself they go on behind the lock, and their notices are shown after
-    the next login. A detached SSH shell keeps its jobs; their notices go
-    to the output 'attach' shows.
+    'logout' (or exit, or Ctrl-D) with background jobs says how many and
+    doesn't end the session; a second logout in a row ends them and the
+    session. When the input of 'ssh -T' ends (a script piped in), they end
+    with the session, so a script never waits for them. A dropped
+    connection detaches instead (see 'attach'): the jobs go on, and their
+    notices wait for 'attach'. A detached shell whose only jobs are paused
+    at their output limit counts as idle: after 30 minutes it is ended,
+    jobs and all. On the console, logout locks it, and its background jobs
+    go on behind the lock, as when it locks itself; their notices are
+    shown after the next login.
 
 SEE ALSO
     fg, bg, kill, intro, attach, lua
@@ -1642,8 +1647,10 @@ DESCRIPTION
     sos.hashfile (a file's digest, read on core 0, any size), sos.base64 and
     sos.json; and sos.reboot([why]), refused until the board has been up 10
     minutes. There is no io, os or debug. Failures return nil and a message.
-    Each script may allocate up to 128 KB. Full details: docs/lua.md in the
-    repository.
+    Each script may allocate up to 128 KB, and never the heap's last 64 KB,
+    which SSH and TLS need: beyond either it gets "not enough memory". A
+    script starts only with room for its stack and state above those 64 KB.
+    Full details: docs/lua.md in the repository.
 
 SEE ALSO
     dmesg, logger, http, mem, health

@@ -1217,6 +1217,40 @@ TEST(auto_lock_discards_input_and_ends_a_job) {
     CHECK(!login_locked());
 }
 
+// Background jobs (docs/design/jobs.md §3.7) go on behind the lock: the auto-lock ends only the
+// foreground; a job that finishes meanwhile shows its notice after the login, never before.
+TEST(background_jobs_go_on_behind_the_lock) {
+    open_console();
+    type("job &\r");                            // endless
+    run_ms(20);
+    connected = false;                          // the auto-lock: only the foreground ends
+    run_ms(LOGIN_DISCONNECT_MS + 10);
+    CHECK(login_locked());
+    CHECK_EQ(job_cancels, 0);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    connected = true;
+    type("open sesame\r");
+    run_ms(300);
+    CHECK(!login_locked());
+    type("short &\rlogout\r");                 // ends after 400 ms; logout locks at once
+    run_ms(20);
+    CHECK_EQ(sh.bg[1].state, SHELL_BG_RUNNING);
+    CHECK(shell_locked(&sh));
+    clear_out();
+    run_ms(600);
+    CHECK_EQ(job_cancels, 0);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(sh.bg[1].state, SHELL_BG_DONE);
+    CHECK(!shown("[2]"));                       // nothing shown behind the lock
+    connected = true;
+    type("open sesame\r");
+    run_ms(300);
+    CHECK(!login_locked());
+    CHECK(shown("[2] done: short"));
+    shell_end(&sh);
+    CHECK_EQ(job_cancels, 1);                   // the session's end ends the endless one
+}
+
 // A pending question (say, the middle of `setup`) is dropped too: its answer would otherwise be
 // taken from the next person.
 static int answers;
@@ -1657,6 +1691,7 @@ TEST_MAIN(
     RUN(idle_console_locks);
     RUN(typing_restarts_the_idle_time);
     RUN(auto_lock_discards_input_and_ends_a_job);
+    RUN(background_jobs_go_on_behind_the_lock);
     RUN(auto_lock_drops_a_pending_question);
     RUN(no_auto_lock_without_a_password_or_when_locked);
     RUN(kept_count_is_written_before_the_check);
