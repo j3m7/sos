@@ -13,6 +13,43 @@ process is this way is in issue #658. How versions are numbered and stamped into
   the main checkout.
 - Expect half a day: most of it is the feature review in step 3.
 
+## 0. Bring the documented sizes up to date (before choosing the commit)
+
+The docs quote image sizes, flash use, and heap, stack and RAM figures. Bring the sizes up to
+date on `main` before you choose the commit, so the release carries them and step 6 has only
+the memory figures left. List the lines that quote one:
+
+```sh
+git grep -nE '[0-9][0-9,.]* ?(KB|MB|kB|bytes)\b' -- README.md ':(glob)docs/*.md' \
+    ':(glob)man/*.txt' ':(glob)src/*/README.md' |
+  grep -iE 'image|flash|heap|\bRAM\b|free|stack|bss|\btext\b'
+```
+
+You should see about 90 lines. Most are limits set in the code (the 64 KB reserve, a 32 KB
+stack, a 4 KB ring) and stay as they are. The ones that are measurements, and drift:
+
+- README.md, "Small": the image's size range and the heap's size.
+- docs/building.md: the preset table (image, handshakes, stack peak) and the `-O2` section.
+- docs/system.md: the `image:` line of the build's size check, the stack peak after SSH logins,
+  and "What runs together in the heap" (the heap's size, a fresh boot, each SSH session).
+- man/mem.txt: the heap's size and the shell's share per login; docs/remote-access.md and
+  man/tar.txt: the heap per login and per SSH session.
+- docs/feature-review.md, section 1: the sizes `just features` prints.
+
+The sizes, from current `main` (a scratch directory, not your release `dist/`):
+
+```sh
+tools/release/build.sh release-dev size-check /tmp/size-check
+arm-none-eabi-size /tmp/size-check/sos-size-check-release-dev-INSECURE.elf
+grep 'image: .* KB of' /tmp/size-check/build-release-dev.log
+just features
+```
+
+with `just build` and `just build minsize` for the debug and minsize rows (their `image:` line
+is in the build output). Update each size, or mark it with its date if it isn't re-measured,
+in a docs-only pull request, and choose `$C` after it merges. The board figures (handshakes,
+stack, heap) wait for the candidate: step 4 takes them.
+
 ## Before you start
 
 - [ ] Your worktree is at the commit you mean to release, and that commit is on `main`. Set
@@ -65,9 +102,11 @@ tools/release/build.sh release-dev "$V" dist
 ```
 
 You should see `build: release-dev: SOS-COMMIT=<first 12 digits of $C>`, then three files,
-`dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2}`. This is the image the release workflow will
-build, signed with the public development key that dev-1 trusts. `SOS-VERSION` is still the
-bare commit or the previous tag: the tag doesn't exist yet.
+`dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2}`. This is the release preset, with Wi-Fi, signed
+with the public development key that dev-1 trusts: the image you test, not one that is published
+(a release publishes only `offline` and `pico2`, without the Wi-Fi driver:
+[building.md](building.md#release-images-and-wi-fi)). Keep `dist/` local: never upload it
+anywhere. `SOS-VERSION` is still the bare commit or the previous tag: the tag doesn't exist yet.
 
 **Stop** if it says `FAILED` or `warning`: the commit isn't releasable as it is.
 
@@ -103,7 +142,10 @@ Still on the board:
 SOS_CONSOLE_PASSWORD=<dev-1's console password> tools/board/smoke.py --who "<your name>"
 ```
 
-You should see every check pass (`smoke: N/N passed`). Then on this machine:
+You should see every check pass (`smoke: N/N passed`). While you still hold the board, take
+the memory figures step 6 needs: on the console, `mem`; then open three SSH sessions
+(`ssh sos` in three terminals) and `mem` on the console again. Keep both outputs. Then on this
+machine:
 
 ```sh
 just features && just test
@@ -129,6 +171,33 @@ tools/board/lock.sh release --who "<your name>"
 ```
 
 ## 6. Write the tag message
+
+### First: the memory figures
+
+Step 0 brought the sizes up to date; the heap figures need the candidate on the board, so they
+come from the two `mem` outputs of step 4 (idle, and with three SSH sessions). Compare them with
+the memory spots step 0 lists: the heap's total, a fresh boot (`in use`), each SSH session
+(`ssh/tls` for three, divided by three), the shell per login (`shell`) and the stack peak.
+Update each figure, or mark it with its date if it isn't re-measured.
+
+If nothing changed, go on to the message. If a figure changed, it goes to `main` in a
+docs-only pull request (the man pages ship in the release's `man.bundle`, so the tag must
+contain them), and its merge is the new `$C`:
+
+1. Set `C` to the merge and check its 8 CI checks ("Before you start").
+2. Build step 1 again from it. The image differs from the one you tested only in its embedded
+   commit. Check that with `arm-none-eabi-size` on the old and the new `.elf`:
+
+   ```sh
+   e=sos-$V-release-dev-INSECURE.elf
+   arm-none-eabi-size <old dist>/$e dist/$e
+   ```
+
+   You should see the same `text` and `data` on both lines; then the results of steps 2 to 4
+   carry over, since the firmware is the same. **If `text` or `data` differ,** run steps 2 to
+   5 again on the new image.
+
+### Then: the message
 
 The tag's message is the release notes' first section: the upgrade notes and known issues. CI
 adds the rest (the schema facts, the images, the dependency table and the list of pull
@@ -196,9 +265,11 @@ signing"` lets GitHub mark the tags it signs as verified. A new key means a new
 gh run watch "$(gh run list --workflow release.yml --event push --limit 1 --json databaseId -q '.[0].databaseId')"
 ```
 
-You should see the gate, six builds, the package and publish jobs finish green, in about 20
-minutes. The gate's log lists what it checked (`gate: ok: ...`). Until a release has gone
-through, the publish job (attestation and `gh release create`) has never run: read its log.
+You should see the gate, two builds (offline and pico2), the package and publish jobs finish
+green, in about 15 minutes. The package and publish logs each end with
+`no-wifi-check: ok: N files, none with the Wi-Fi driver`. The gate's log lists what it checked
+(`gate: ok: ...`). Until a release has gone through, the publish job (attestation and
+`gh release create`) has never run: read its log.
 
 **Stop** if a job fails. Nothing is published unless every job before publish passed. A tag
 that failed the gate stays on GitHub until the user deletes it: ask the user. Don't delete
@@ -209,8 +280,9 @@ or move a pushed tag yourself.
 ```sh
 gh release download "$V" -D rel
 (cd rel && sha256sum -c SHA256SUMS)
-gh attestation verify "rel/sos-$V-release.uf2" --repo j3m7/sos
-grep -aoE 'SOS-(COMMIT|VERSION)=[[:alnum:].+-]+' "rel/sos-$V-release.bin"
+gh attestation verify "rel/sos-$V-offline.uf2" --repo j3m7/sos
+grep -aoE 'SOS-(COMMIT|VERSION)=[[:alnum:].+-]+' "rel/sos-$V-offline.bin"
+tools/release/no-wifi-check.py rel
 ```
 
 You should see:
@@ -220,20 +292,25 @@ You should see:
   at the tag. Without a terminal (a script, an agent), `gh` prints nothing when it succeeds:
   check its exit status is 0, or add `--format json` and read `buildSignerURI`;
 - `SOS-COMMIT=<first 12 digits of $C>` and `SOS-VERSION=$V`.
+- `no-wifi-check: ok`: only `offline` and `pico2` images, none with the Wi-Fi driver.
 
-Then put the published image itself on dev-1. It is built from the same commit as the one you
+Then put a published image itself on dev-1. It is built from the same commit as the one you
 tested in steps 2 to 4, but by CI's toolchain and with the tag in it, so it is not the same
-bytes. Fetch the tag, so that `tools/flash.sh` can check the image is the release it says it is,
-and flash it in a slot of your own (step 2's commands):
+bytes. dev-1 runs only signed images, so seal the published `offline` image with the public
+development key it trusts, then flash it in a slot of your own (step 2's commands). Fetch the
+tag first, so that `tools/flash.sh` can check the image is the release it says it is:
 
 ```sh
 git fetch -q origin --tags
-SOS_BOARD_WHO="<your name>" tools/flash.sh rel/sos-$V-release-dev-INSECURE.bin
+tools/release/seal.sh "rel/sos-$V-offline.unsealed.elf" keys/dev-INSECURE-1.pem rel/sealed
+SOS_BOARD_WHO="<your name>" tools/flash.sh "rel/sealed/sos-$V-offline.bin"
 ```
 
-You should see `image: rel/sos-$V-release-dev-INSECURE.bin, release $V` and
-`dev-1: ... is release $V, on main`. On the board, `version` says `SOS $V (<commit>)`. Run smoke
-again (step 4's first command), then give the board back (step 5).
+You should see `seal: ... hash verified, signature verified`, then
+`image: rel/sealed/sos-$V-offline.bin, release $V` and `dev-1: ... is release $V, on main`. The
+offline image has no networking, so check it on the console: `version` says
+`SOS $V (<commit>)` and `health` shows no FAIL. Then flash current `main` back (step 5): smoke
+needs SSH, which the offline image doesn't have.
 
 **Stop** if a hash or the attestation doesn't verify: tell the user, and don't announce the
 release.
@@ -252,8 +329,9 @@ It is a pre-release for any `v0.x` and every candidate. Fix wording with
 
 ## Seal a release for your board
 
-The published images are unsigned, plus `release-dev-INSECURE`, which is signed with the
-public development key. A board with secure boot runs only images signed with a key whose
+The published images (`offline` and `pico2`) are unsigned. For an image with Wi-Fi, build it
+yourself from the tag ([building.md](building.md#release-images-and-wi-fi)) and seal its
+`.unsealed.elf` the same way. A board with secure boot runs only images signed with a key whose
 hash is in its OTP, so you seal a release for it yourself, with your own key. Nothing about
 that key ever goes to CI.
 

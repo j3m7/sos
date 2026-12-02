@@ -68,18 +68,21 @@ cmake --build --preset debug  # produces build/sos.uf2 and build/sos.elf
 ```
 
 The three presets differ in how the compiler optimises (`build/`, `build-release/` and
-`build-minsize/`). Measured on 2026-11-26, on dev-1 where a board was involved:
+`build-minsize/`). Measured on 2026-12-02 on main 5a1879e1, each image signed with the
+development key and run on dev-1:
 
-| Preset | Compiler | Image | SSH login handshake | TLS handshake |
-|---|---|---|---|---|
-| `debug` (the default) | `-Og` | 1,168 KB | 260 to 285 ms | 284 ms |
-| `minsize` | `-Os` | 1,050 KB | 158 to 215 ms | 278 to 281 ms |
-| `release` | `-O2` (`-O3` until v0.1.0-rc.1) | 1,386 KB at `-O3` | not run on a board | not run on a board |
+| Preset | Compiler | Image | SSH login handshake | TLS handshake | Stack peak |
+|---|---|---|---|---|---|
+| `debug` (the default) | `-Og` | 1,617 KB | 155 to 181 ms (one 360) | 283 to 293 ms | 3,368 B |
+| `minsize` | `-Os` | 1,452 KB | 145 to 177 ms | 286 to 295 ms | 3,784 B |
+| `release` | `-O2` (`-O3` until v0.1.0-rc.1) | 1,661 KB | 145 to 164 ms (one 350) | 282 to 296 ms | 3,824 B |
 
-`minsize` is 118 KB smaller than `debug` and no slower on the handshakes measured; the SSH and
-SFTP hardware tests pass with it. One 2 MB SFTP download took longer (10.8 s against 8.6 s, a
-single reading over Wi-Fi each). Its main-loop stack peak was a little higher (3,720 against
-about 3,550 of 8,192 bytes). `debug` remains the default.
+The image is `sos.bin` as the build's size check prints it. The SSH figure is the board's `ssh`
+command ("last handshake") after each of five logins, the TLS one is `nts` after each of three
+`nts ke`, and the stack peak is core 0's of 8,192 bytes after those logins (`mem`). The
+handshakes are the same for all three within the spread. `minsize` is 165 KB smaller than
+`debug`; the optimised builds go a little deeper into the stack. `debug` remains the default.
+The release preset's speed on longer jobs is below.
 
 ### Release: `-O2` (since v0.1.0-rc.2)
 
@@ -103,6 +106,28 @@ What a user waits on (`fetch`, `tar x`, `rm -r`, the longest main-loop pass) is 
 or the card, the same at every level. `-Os` costs 10-15 % where the processor is the limit (the
 card's software decryption, zlib); between `-O3` and `-O2` no difference over 5 % repeated. The
 archive is made by a seeded script, kept outside the repository with the measurements.
+
+### Release images and Wi-Fi
+
+A release publishes only the images built without the Wi-Fi driver: `offline` (a Pico 2 W
+without networking) and `pico2` (the plain Pico 2). The CYW43439 driver and the firmware blob
+it loads are licensed for redistribution only with Raspberry Pi chips, or only for
+non-commercial use, which may conflict with the GPL (THIRD_PARTY.md). Building one for your own
+board is not affected. `.github/workflows/release.yml` builds only those two presets, and
+`tools/release/no-wifi-check.py` refuses any file with the driver, both when packaging and
+right before publishing.
+
+For an image with Wi-Fi, build it yourself from the release's tag, the same way CI builds the
+published ones:
+
+```sh
+git checkout --detach v0.1.0          # the release
+tools/release/build.sh release v0.1.0 dist --describe v0.1.0
+```
+
+`dist/sos-v0.1.0-release.unsealed.elf` is then the image to seal with your key
+([releasing.md](releasing.md#seal-a-release-for-your-board)); `minsize` and `headless` build the
+same way. Without secure boot, flash `dist/sos-v0.1.0-release.uf2` as it is.
 
 ### Versions
 

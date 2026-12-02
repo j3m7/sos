@@ -71,6 +71,8 @@ typedef struct {
     uint8_t in_buf[GZ_BUF];
     uint8_t out_buf[GZ_BUF];
     files_hold_t hold;              // the files hold (files.h), given back at the end
+    const void *big;                // its bigjob owner, from its start (shell_job_owner() then:
+                                    // Ctrl-Z, `bg` and `fg` move it between shell and entry)
 } gzjob_t;
 
 // --- one file ------------------------------------------------------------------------------------
@@ -355,7 +357,8 @@ static bool advance(shell_t *sh, gzjob_t *j) {
 // --- the job -------------------------------------------------------------------------------------
 
 static bool job_end(shell_t *sh, gzjob_t *j) {
-    bigjob_end(shell_job_owner(sh));
+    bigjob_end(j->big);             // the owner from its start, not now's
+    (void)sh;
     files_release(j->hold);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
@@ -456,6 +459,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
         shell_job_failed(sh);
         return;
     }
+    j->big = shell_job_owner(sh);
     j->cmd = cmd;
     j->to_out = to_out || from_pipe;
     j->from_pipe = from_pipe;

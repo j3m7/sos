@@ -73,7 +73,7 @@ add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test), and
 # src/shell/clear_cmd.c, `clear`.
-add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
@@ -478,6 +478,10 @@ if (BASH_EXE)
     add_test(NAME version_cmake COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/version-cmake-test.sh)
     # tools/release/gate.sh: a release is a tag on main whose CI passed (#658).
     add_test(NAME release_gate COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-gate-test.sh)
+    # tools/release/no-wifi-check.py: a release carries no Wi-Fi driver (THIRD_PARTY.md).
+    add_test(NAME release_no_wifi COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-no-wifi-test.sh)
+    # tools/release/licenses.sh: the license bundle is written whole or not at all.
+    add_test(NAME release_licenses COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-licenses-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.

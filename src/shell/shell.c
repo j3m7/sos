@@ -347,6 +347,8 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "<command> &       run a command in the background (its output held)\n");
     shell_printf(sh, "jobs [-o %%<n>]    background jobs [show one's held output now]\n");
     shell_printf(sh, "kill %%<n>         stop a background job\n");
+    shell_printf(sh, "fg [%%<n>]         bring a job to the foreground (Ctrl-Z stops one)\n");
+    shell_printf(sh, "bg [%%<n>]         let a stopped job run on in the background\n");
     shell_printf(sh, "temp              chip temperature, lowest and highest since boot\n");
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
@@ -2401,8 +2403,10 @@ static const shell_cmd_t commands[] = {
     {"?", run_help, NULL, NULL, SHELL_HIDDEN},
     {"uptime", run_uptime, NULL, uptime_words, 0},
     {"load", run_load, NULL, NULL, 0},
-    {"jobs", NULL, shell_jobs_command, NULL, 0},
-    {"kill", NULL, shell_kill_command, NULL, 0},
+    {"jobs", NULL, shell_jobs_command, NULL, SHELL_SCREEN},     // job control: the foreground's
+    {"kill", NULL, shell_kill_command, NULL, SHELL_SCREEN},
+    {"fg", NULL, shell_fg_command, NULL, SHELL_SCREEN},
+    {"bg", NULL, shell_bg_command, NULL, SHELL_SCREEN},
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
@@ -2429,7 +2433,7 @@ static const shell_cmd_t commands[] = {
 #if SOS_HAVE_CHAT
     {"who", chat_cmd_who, NULL, NULL, 0},
     {"wall", chat_cmd_wall, NULL, NULL, 0},
-    {"chat", chat_cmd_chat, NULL, NULL, 0},
+    {"chat", chat_cmd_chat, NULL, NULL, SHELL_SCREEN},          // its room is the screen's
 #endif
     {"dmesg", cmd_dmesg, NULL, dmesg_words, 0},
     {"logger", cmd_logger, NULL, logger_words, 0},

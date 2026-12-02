@@ -127,6 +127,8 @@ typedef struct {
     uint8_t in_buf[BUF];
     uint8_t gz_buf[BUF];
     files_hold_t hold;              // the files hold (files.h), given back at the end
+    const void *big;                // its bigjob owner, from its start (shell_job_owner() then:
+                                    // Ctrl-Z, `bg` and `fg` move it between shell and entry)
 } tarjob_t;
 
 // --- output ------------------------------------------------------------------------------------
@@ -590,7 +592,8 @@ static bool job_end(shell_t *sh, tarjob_t *j) {
         gz_end(&j->gzs);
     if (!j->from_pipe)
         f_close(&j->in);
-    bigjob_end(shell_job_owner(sh));
+    bigjob_end(j->big);             // the owner from its start, not now's
+    (void)sh;
     files_release(j->hold);
     for (size_t b = 0; b < SEEN_BLOCKS; b++)
         heap_release(HEAP_FILES, j->seen[b]);
@@ -954,6 +957,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
+    j->big = shell_job_owner(sh);
     if (from_pipe) {
         j->from_pipe = true;
         j->list = list;

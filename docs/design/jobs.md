@@ -189,6 +189,15 @@ leave), and over SSH a second session is the way to watch and type at once.
   is refused the same way: stopped, `[n] stopped: needs the screen`; `fg` lets it start. (A
   line that *starts* a raw-mode program is already refused with `&` in §3.1; this covers a
   command that turns raw later.)
+- **Settled when building phase 2 (#717, 2026-12-02).** A background question is kept whole in
+  the entry (prompt, secret, Ctrl-D, Tab completion, its own history) and posed by `fg` as it was
+  asked. `fg` first shows what the job held (as a notice is shown), with the job not stepped
+  meanwhile so the catching up ends, then makes it the foreground; a full-screen program gets
+  `KEY_ATTACHED` and draws itself whole (as on `attach`). `kill` of a stopped job cancels its
+  question first (the callback hears NULL, as with Ctrl-C), then the job. Modules that keep state
+  behind a shell's question or job (Lua's prompt, chat) ask `shell_question_pending()`,
+  `shell_job_is()` and drop with `shell_question_drop()`, which look in the foreground and in the
+  stopped entries alike.
 - **Typed-ahead** input during a foreground job stays as today. With no foreground job, input
   is the line editor's at once.
 - **Session end** (`shell_end()`) cancels every job, foreground and background, and frees rings.

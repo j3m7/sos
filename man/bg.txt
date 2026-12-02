@@ -1,0 +1,32 @@
+NAME
+    bg - let a stopped job run on in the background
+
+SYNOPSIS
+    bg
+    bg %<n>
+
+DESCRIPTION
+    Ctrl-Z stops the foreground job: it keeps everything it has (an open
+    connection, a file half written) but is no longer run, and the prompt
+    comes back:
+
+        sos> tar xf /big.tar /x
+        ^Z
+        [1] stopped: tar xf /big.tar /x
+        sos> bg
+        [1] tar xf /big.tar /x &
+
+    'bg' runs it on in the background, as if it had been started with '&':
+    what it prints is held until it ends or until 'fg'. Without <n>, the
+    job stopped last.
+
+    A job that stopped because it asks a question or needs the screen can't
+    run on in the background, nor can a line ending in '| more': 'fg' it.
+    Ctrl-Z doesn't stop a full-screen program (edit, more, man): there it is
+    a key like any other; nor chat or the job commands. When Ctrl-Z can't
+    stop a job (those, or the limits of 'jobs'), it says why and the job
+    runs on; what was typed around the Ctrl-Z is dropped. A stopped
+    job counts toward the limits of 'jobs' until it is resumed or killed.
+
+SEE ALSO
+    fg, jobs, kill

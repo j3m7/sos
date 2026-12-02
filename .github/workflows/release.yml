@@ -1,9 +1,11 @@
 # A release (issue #658, docs/releasing.md): a signed tag vMAJOR.MINOR.PATCH (or -rc.N) pushed
-# by the user. The gate checks the tag names a commit on main whose CI passed; then every
-# supported preset is built from scratch, unsigned, plus the release preset signed with the public
-# development key; the files are packaged with SHA256SUMS, attested (build provenance) and
-# published as a GitHub Release with curated notes. Nothing here holds a key: signing for a
-# board stays with its owner.
+# by the user. The gate checks the tag names a commit on main whose CI passed; then the published
+# presets are built from scratch, unsigned: offline and pico2, the images without the Wi-Fi driver,
+# whose licenses may conflict with the GPL (THIRD_PARTY.md). No image with Wi-Fi is built here or
+# published: people build those themselves. The files are packaged with SHA256SUMS, checked for
+# the driver (tools/release/no-wifi-check.py, in package.sh and again right before publishing),
+# attested (build provenance) and published as a GitHub Release with curated notes. Nothing here
+# holds a key: signing for a board stays with its owner.
 #
 # A pull request changing the release tooling, or a workflow_dispatch, runs it all as a dry run
 # under a stand-in tag: the gate against the newest main commit in the branch, every build, the
@@ -96,7 +98,8 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        preset: [release, minsize, offline, pico2, headless, release-dev]
+        # Only the presets without the Wi-Fi driver (THIRD_PARTY.md): never add one with NET.
+        preset: [offline, pico2]
     env:
       ARCHIVE_DATE: 2026/11/29
       CCACHE_DISABLE: "1"     # a release is compiled from scratch, never from a cache
@@ -133,9 +136,10 @@ jobs:
           else
             tools/release/build.sh "$PRESET" "$TAG" dist --describe "$TAG"
           fi
-          if [[ $PRESET == release ]]; then
+          if [[ $PRESET == offline ]]; then
             tools/release/deps.sh > dist/deps.md
             cat dist/deps.md
+            tools/release/licenses.sh "$TAG" dist
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -169,7 +173,7 @@ jobs:
           TAG: ${{ needs.gate.outputs.tag }}
         run: |
           tools/release/package.sh "$TAG" images release
-          tools/release/notes.sh "$TAG" HEAD images/image-release/deps.md > notes.md
+          tools/release/notes.sh "$TAG" HEAD images/image-offline/deps.md > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -198,6 +202,9 @@ jobs:
           path: out
       - name: the checksums still hold
         run: cd out/release && sha256sum -c SHA256SUMS
+      # The same files gh release create uploads below (out/release/*): none with the Wi-Fi driver.
+      - name: tools/release/no-wifi-check.py
+        run: tools/release/no-wifi-check.py out/release/*
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: out/release/SHA256SUMS

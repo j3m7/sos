@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# smoke.py module: background jobs (#652 phase 1, #716; docs/design/jobs.md), docs/feature-review.md
-# section 2 steps 17-21: `<line> &`, held output and its notice, `jobs`, `jobs -o`, `kill`, and the
-# refusals. Over SSH; the job that runs a while is a Lua loop (one script at a time: no other
+# smoke.py module: background jobs (#652 phases 1-2, #716, #717; docs/design/jobs.md),
+# docs/feature-review.md section 2 steps 17-23: `<line> &`, held output and its notice, `jobs`,
+# `jobs -o`, `kill`, the refusals, Ctrl-Z and `bg`, a question that stops a job. Over SSH; the job that runs a while is a Lua loop (one script at a time: no other
 # script may run meanwhile). What it doesn't do: the 16 KB limit and the console lock (by hand).
 
 import re
@@ -55,10 +55,44 @@ def held_then_killed(ssh):
     return _all(out, [NOTICE + r"\[1\] killed: lua -e", r"^no background jobs$"])
 
 
+def ctrl_z_then_bg(ssh):
+    """Ctrl-Z stops a foreground job; `bg` runs it on; `kill` ends it."""
+    out = ssh.run(LOOP[:-2], keys="\x1a", keys_after=1.0)
+    ok, why = _all(out, [r"^\[1\] stopped: lua -e"])
+    if not ok:
+        return ok, why
+    ok, why = _all(ssh.run("jobs"), [r"^\[1\] stopped +\d+ s +lua -e"])
+    if not ok:
+        return ok, why
+    ok, why = _all(ssh.run("bg"), [r"^\[1\] lua -e .* &$"])
+    if not ok:
+        return ok, why
+    out = ssh.run("kill %1", timeout=20)
+    return _all(out, [NOTICE + r"\[1\] killed: lua -e"])
+
+
+def question_stops(ssh):
+    """A job that asks in the background stops; `bg` refuses it; `kill` cancels its question."""
+    out = ssh.run("lua &")
+    out += "\n" + ssh.run("jobs")
+    ok, why = _all(out, [NOTICE + r"\[1\] stopped: lua \(asks a question; 'fg %1'\)$",
+                         r"^\[1\] stopped +\d+ s +lua +\(asks a question\)$"])
+    if not ok:
+        return ok, why
+    ok, why = _all(ssh.run("bg"), [r"^bg: \[1\] asks a question: 'fg %1' answers it$"])
+    if not ok:
+        return ok, why
+    out = ssh.run("kill %1", timeout=20)
+    out += "\n" + ssh.run("jobs")
+    return _all(out, [NOTICE + r"\[1\] killed: lua$", r"^no background jobs$"])
+
+
 STEPS = [
     ("&: a quick job's notice", quick_job),
     ("&: held output, jobs, jobs -o, kill", held_then_killed),
     ("&: the pager refused", ("more /x &", [r"^&: more runs only in the foreground$"])),
     ("&: the editor refused", ("edit /x &", [r"^&: edit runs only in the foreground$"])),
     ("kill: no such job", ("kill %3", [r"^kill: no job %3 in this shell \('jobs'\)$"])),
+    ("Ctrl-Z, bg, kill", ctrl_z_then_bg),
+    ("&: a question stops the job", question_stops),
 ]

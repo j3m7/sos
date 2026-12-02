@@ -118,8 +118,8 @@ want to see it).
 16. **[host]** `printf 'clear\nversion\n' | ssh -T $B | od -c | grep -c 033`
    You should see: `0`: without a terminal `clear` sends nothing, so no escape byte comes back.
 
-Background jobs (#716, docs/design/jobs.md; `tools/board/smoke.py --only jobs` runs 17-19 and
-21's refusals over SSH):
+Background jobs (#716, #717, docs/design/jobs.md; `tools/board/smoke.py --only jobs` runs 17-19,
+21's refusals, and Ctrl-Z, `bg` and a stopped question over SSH):
 
 17. **[ssh]** `echo hi &`
    You should see: `[1] echo hi`, the prompt, and at once `[1] done: echo hi` and `hi`.
@@ -140,6 +140,17 @@ Background jobs (#716, docs/design/jobs.md; `tools/board/smoke.py --only jobs` r
    You should see: `&: more runs only in the foreground`, the same for edit,
    `kill: no job %3 in this shell ('jobs')`, and the fourth ping refused:
    `&: this shell has 3 background jobs already`.
+22. **[console]** `sd test 16384`, and while it runs press Ctrl-Z; then `jobs`, `bg`, wait
+   10 s, `fg`, and let it finish.
+   You should see: `^Z` and `[1] stopped: sd test 16384`, the prompt back; `jobs` lists it as
+   `stopped`; `bg` prints `[1] sd test 16384 &`; `fg` prints the line, what it printed in the
+   background, then its progress live until its result.
+23. **[ssh]** `lua &`, then `bg`, then `fg`; at the Lua prompt `1+1`, then `exit`.
+   You should see: `[1] stopped: lua (asks a question; 'fg %1')`; `bg` refuses (`asks a
+   question: 'fg %1' answers it`); `fg` prints `lua` and the Lua prompt, `2`, and the prompt
+   back after `exit`. (#717's board text: the same with a `mail sync` that asks for a password.)
+24. **[ssh]** `edit /review/jobs.txt`, press Ctrl-Z, then leave the editor (Ctrl-Q).
+   You should see: nothing stops: in a full-screen program Ctrl-Z is a key (the editor's).
 
 ## 3. System information
 
@@ -1010,9 +1021,9 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 ```
 
 1. **[host]** `just features`
-   You should see: 21 combinations built into `build-features/<name>`, with no warnings, and
-   their sizes: about 1.34 MB of code for the full image, 1.10 MB headless, 590 KB offline,
-   308 KB minimal (29 KB of static RAM). It takes a while.
+   You should see: 29 combinations built into `build-features/<name>`, with no warnings, and
+   their sizes (main on 2026-12-02): about 1.59 MB of code for the full image, 1.20 MB
+   headless, 675 KB offline, 358 KB minimal (36 KB of static RAM). It takes a while.
 2. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_NET=OFF -DSOS_FEATURE_SSH=ON`
    You should see: the configure stops with `SOS_FEATURE_SSH needs SOS_FEATURE_NET: turn it off
    too (-DSOS_FEATURE_SSH=OFF), or turn SOS_FEATURE_NET on`.

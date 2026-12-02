@@ -50,6 +50,39 @@ EXAMPLES
 
 SEE ALSO
     ssh, who, key, mem
+@@ bg
+NAME
+    bg - let a stopped job run on in the background
+
+SYNOPSIS
+    bg
+    bg %<n>
+
+DESCRIPTION
+    Ctrl-Z stops the foreground job: it keeps everything it has (an open
+    connection, a file half written) but is no longer run, and the prompt
+    comes back:
+
+        sos> tar xf /big.tar /x
+        ^Z
+        [1] stopped: tar xf /big.tar /x
+        sos> bg
+        [1] tar xf /big.tar /x &
+
+    'bg' runs it on in the background, as if it had been started with '&':
+    what it prints is held until it ends or until 'fg'. Without <n>, the
+    job stopped last.
+
+    A job that stopped because it asks a question or needs the screen can't
+    run on in the background, nor can a line ending in '| more': 'fg' it.
+    Ctrl-Z doesn't stop a full-screen program (edit, more, man): there it is
+    a key like any other; nor chat or the job commands. When Ctrl-Z can't
+    stop a job (those, or the limits of 'jobs'), it says why and the job
+    runs on; what was typed around the Ctrl-Z is dropped. A stopped
+    job counts toward the limits of 'jobs' until it is resumed or killed.
+
+SEE ALSO
+    fg, jobs, kill
 @@ bootkey
 NAME
     bootkey - would this firmware still start with secure boot on?
@@ -530,6 +563,36 @@ TO A PIPE
 
 SEE ALSO
     http, tls, cp
+@@ fg
+NAME
+    fg - bring a background or stopped job to the foreground
+
+SYNOPSIS
+    fg
+    fg %<n>
+
+DESCRIPTION
+    Makes job <n> of this shell ('jobs' lists them) the foreground job
+    again: first what it printed while in the background is shown, then it
+    runs on the screen as if typed there, taking Ctrl-C and Ctrl-Z. Without
+    <n>, the job started or stopped last.
+
+        sos> fg %1
+        tar xf /big.tar /x
+        [... what tar printed meanwhile ...]
+
+    A job that stopped because it asked a question gets its question posed
+    now ("Really? (y/n) ", a password prompt): answer it as usual. A
+    full-screen program that stopped because it needed the screen starts
+    drawing now. A job that has ended shows its notice instead.
+
+    Ctrl-C while 'fg' shows what the job held stops the job, as Ctrl-C on
+    any foreground job does; its notice shows how it ended.
+
+    'fg' must be alone on its line: no pipes or '>' after it.
+
+SEE ALSO
+    bg, jobs, kill
 @@ glitch
 NAME
     glitch - the RP2350 glitch detector: setting, state and resets
@@ -1050,7 +1113,7 @@ DESCRIPTION
     running job (ls, cat, cp, a Lua script). Ctrl-D on an empty line logs out.
     Commands typed while a job runs are kept and run after it. A line
     ending in '&' runs in the background instead, its output held until it
-    ends ('jobs', 'kill').
+    ends ('jobs', 'kill'); Ctrl-Z stops a running job ('bg', 'fg').
 
     Editing the line (as in bash), on the console and over SSH with a terminal:
       Left/Right, Ctrl-B/Ctrl-F      a character back or forward
@@ -1215,8 +1278,10 @@ DESCRIPTION
         saved /tmp/big.tgz: 1887436 bytes in 41.2 s (44 KB/s)
 
     "failed" instead of "done" when the command failed, "killed" after
-    'kill'. Output written to a file ('> path', tee) isn't held: it goes to
-    the file as it would in the foreground.
+    'kill'. Ctrl-Z stops the foreground job into the background, stopped
+    ('bg' runs it on there, 'fg' brings it back). Output written to a file
+    ('> path', tee) isn't held: it goes to the file as it would in the
+    foreground.
 
     'jobs' lists this shell's background jobs, with how long they have run
     and how much output each holds:
@@ -1224,6 +1289,7 @@ DESCRIPTION
         [1] running    41 s  fetch https://example.org/big.tgz /tmp/big.tgz
         [2] running     3 s  dmesg | grep wifi
               812 bytes of output held
+        [3] stopped     9 s  mail sync  (asks a question)
 
     'jobs -o %<n>' shows a running job's held output now, without waiting
     for its end, and empties it (the job goes on). For a finished job it
@@ -1231,8 +1297,8 @@ DESCRIPTION
 
 LIMITS
     A shell runs at most 3 background jobs (4 jobs with the one in the
-    foreground), and the board 6 in all shells. A job that has finished
-    still counts until its notice has been shown.
+    foreground), and the board 6 in all shells. A stopped job counts, and
+    a job that has finished still counts until its notice has been shown.
 
     Each job holds at most 4 KB of output, and all jobs together 16 KB. A
     job that has filled its share pauses, as it would on a slow terminal,
@@ -1241,12 +1307,15 @@ LIMITS
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 
     Not in the background: full-screen programs (edit, more, man, and a
-    line ending in '| more'), logout and exit, attach. 'man install' is
+    line ending in '| more'), chat, logout and exit, attach, and jobs,
+    kill, fg and bg themselves. 'man install' is
     refused with '&' too, as all of 'man' is. A background job has
     no terminal: no progress lines, as with 'ssh -T'. A command that asks a
-    question in the background (a confirmation, a password) ends as failed
-    with "asks a question"; run it in the foreground. Lua scripts have
-    their own way to run in the background: 'lua -b'.
+    question in the background (a confirmation, a password) stops, with
+    "[n] stopped: ... (asks a question)", until 'fg %n' poses the question;
+    one that turns into a full-screen program stops the same way ("needs
+    the screen"). Lua scripts have their own way to run in the background:
+    'lua -b'.
 
     'logout' (or exit, or Ctrl-D) with background jobs says how many and
     doesn't end the session; a second logout in a row ends them and the
@@ -1260,7 +1329,7 @@ LIMITS
     shown after the next login.
 
 SEE ALSO
-    kill, intro, attach, lua
+    fg, bg, kill, intro, attach, lua
 @@ key
 NAME
     key - the SSH public keys the board trusts
@@ -1298,9 +1367,10 @@ SYNOPSIS
     kill %<n>
 
 DESCRIPTION
-    Stops background job <n> of this shell ('jobs' lists them), as Ctrl-C
-    stops a command in the foreground: it is told it was killed, cleans up
-    and ends. Then its notice and the output it held are shown:
+    Stops background job <n> of this shell ('jobs' lists them), running or
+    stopped, as Ctrl-C stops a command in the foreground: it is told it was
+    killed, cleans up and ends (a question it was waiting on is cancelled
+    first). Then its notice and the output it held are shown:
 
         sos> kill %2
         [2] killed: fetch https://example.org/big.tgz /tmp/big.tgz
@@ -1313,7 +1383,7 @@ DESCRIPTION
     For a Lua script started with 'lua -b', use 'lua stop'.
 
 SEE ALSO
-    jobs, lua
+    jobs, fg, bg, lua
 @@ led
 NAME
     led - what the board's LED patterns mean
@@ -1915,14 +1985,14 @@ DESCRIPTION
     feature holds and its peak (ssh/tls, lua, editor, files, http, time,
     ping, wifi, health, zlib, shell, and 'other' for the rest), lwIP's own
     pool, and core 0's peak stack use. 'shell' is the SSH sessions' shells,
-    about 2.3 KB for each login. A build without a feature leaves its tags
+    about 3.4 KB for each login. A build without a feature leaves its tags
     out ('version' shows the features line); without editor and pager,
     'editor' is named 'pipes'.
     After a Lua script has run, also how deep the last script went into core
     1's 32 KB stack. That stack is heap, counted under 'lua' while a script
     runs and for 30 s after; then core 1 is parked and the 32 KB come back.
 
-    The heap is about 345 KB and is shared: an SSH session uses up to ~100 KB
+    The heap is about 330 KB and is shared: an SSH session uses up to ~100 KB
     while transferring, a TLS handshake needs about 64 KB free, a Lua script
     may take 128 KB, the editor takes the file plus 32 KB of room, gunzip
     or zcat about 50 KB, and gzip about 65 KB.
@@ -2951,7 +3021,7 @@ MEMORY
     the console locks itself (see logout), with its summary shown after the
     next login. While it runs,
     a TLS connection from Lua or 'mail sync' can be refused ('not enough
-    free memory'), and every other SSH session (about 48 KB each) leaves
+    free memory'), and every other SSH session (about 51 KB each) leaves
     tar fewer paths to remember. Log out of the sessions you don't need
     first.
 

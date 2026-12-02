@@ -9,17 +9,22 @@
 #   tools/release/package.sh TAG IMAGES OUT
 #
 # IMAGES: a directory holding the build jobs' sos-TAG-*.{uf2,bin,elf}, at any depth. OUT gets:
-#   sos-TAG-<preset>.uf2/.bin/.elf     every supported preset, unsigned, and release-dev-INSECURE
+#   sos-TAG-<preset>.uf2/.bin/.elf     the published presets, offline and pico2, unsigned: no
+#                                      image with the Wi-Fi driver is published (THIRD_PARTY.md)
 #   sos-TAG-<preset>.unsealed.elf      the same ELF before any seal, for tools/release/seal.sh
 #   sos-TAG-man.bundle                 man/pages.bundle (`man install --from`)
 #   sos-TAG-tz.bundle                  tz/zones.bundle (`time zone install --from`)
 #   sos-TAG-provision.conf.example     provision.conf.example
+#   sos-TAG-licenses.tar.gz            the license texts the images ship with (from the build job:
+#                                      tools/release/licenses.sh); refused without every one
 #   sos-TAG-tools.tar.gz               flash.sh, provision.sh, tools/board/, tools/host/,
 #                                      tools/release/seal.sh with tools/seal-check.sh, and the
 #                                      SOS sources those compile on the host, from git
 #   SHA256SUMS                         every file above
 # The tools tarball is unpacked and its two host programs compiled before it is kept, so it
-# can't miss a source. Exits 1 when an image is missing or a step fails; OUT is then incomplete.
+# can't miss a source. Last, tools/release/no-wifi-check.py checks every file in OUT: no Wi-Fi
+# driver, no image of another preset. Exits 1 when an image is missing or a step fails; OUT is
+# then incomplete.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -29,7 +34,7 @@ if [[ $# -ne 3 ]]; then
     exit 2
 fi
 tag=$1 images=$2 out=$3
-PRESETS=(release minsize offline pico2 headless release-dev-INSECURE)
+PRESETS=(offline pico2)      # without the Wi-Fi driver: the only images a release publishes
 
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
     echo "package: the checkout has changes: a release is packaged from its commit as is" >&2
@@ -45,6 +50,22 @@ for p in "${PRESETS[@]}"; do
         [[ -n $src ]] || { echo "package: no $f under $images" >&2; exit 1; }
         cp "$src" "$out/$f"
     done
+done
+
+# The license texts (tools/release/licenses.sh, run where the images were built): required,
+# and with every text the images need, or the images can't be published.
+lic=sos-$tag-licenses.tar.gz
+src=$(find "$images" -name "$lic" -type f | head -1)
+[[ -n $src ]] || { echo "package: no $lic under $images" >&2; exit 1; }
+cp "$src" "$out/$lic"
+listing=$(tar -tzf "$out/$lic")     # whole, then searched: grep -q on a pipe would cut tar off
+for want in LICENSE THIRD_PARTY.md licenses/pico-sdk.txt licenses/lwip.txt licenses/tinyusb.txt \
+            licenses/wolfssl-gpl-3.0.txt licenses/wolfssl.txt licenses/wolfssh.txt \
+            licenses/sd-card-library.txt licenses/fatfs.txt licenses/zlib.txt licenses/lua.txt \
+            licenses/pico-sdk-printf-mit.txt licenses/pico-sdk-usb-descriptors-mit.txt \
+            licenses/cmsis-apache-2.0.txt licenses/newlib.txt; do
+    grep -qx "sos-$tag-licenses/$want" <<<"$listing" ||
+        { echo "package: $lic has no $want" >&2; exit 1; }
 done
 
 # The bundles and the example configuration, as committed.
@@ -86,5 +107,6 @@ tar -xzf "$out/$prefix.tar.gz" -C "$check"
 echo "package: $prefix.tar.gz: ${#files[@]} files, builds imgkey and mkconfig on its own"
 
 (cd "$out" && rm -f SHA256SUMS && sha256sum -- sos-"$tag"-* > SHA256SUMS)
+tools/release/no-wifi-check.py "$out" || { echo "package: $out holds what a release never publishes" >&2; exit 1; }
 echo "package: $out:"
 (cd "$out" && ls -l)
