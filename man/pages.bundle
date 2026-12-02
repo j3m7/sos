@@ -2174,6 +2174,11 @@ DESCRIPTION
     summary), FAT entry 0 not matching the media byte, an up-case table
     unlike FatFs's. A card that can't be checked at all ends with 'not
     checked: <why>' (no card, no volume, a boot sector FatFs would refuse).
+    Before the summary, 'fragments: <n> files in more than one piece, the
+    most <k> pieces: <path>' (or 'fragments: none') says how many files'
+    clusters aren't consecutive, and on exFAT '<m> files not marked
+    contiguous' how many FatFs reads through the FAT. Not a problem: pieces
+    cost speed only.
 
     'sd check fix' checks the same way, then repairs what can be repaired
     without losing data a file still reaches: lost clusters are freed,

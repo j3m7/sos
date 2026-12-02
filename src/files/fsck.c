@@ -135,6 +135,7 @@ typedef struct {
     uint32_t keep;              // the `expected`th cluster: where repair puts a trim's end mark
     uint32_t hits;              // clusters this chain found already marked in the window
     uint32_t bad;               // the value that broke the chain
+    uint32_t frags;             // runs of consecutive clusters counted (#694)
     uint8_t status;
     bool brent;
     bool last_in;               // `last` is in this pass's window...
@@ -223,6 +224,7 @@ struct fsck {
     bool seen_dot, seen_dotdot;
     uint32_t orph_start, orph_len;
     char path[PATH_LEN];
+    char frag_path[PATH_LEN];   // the most fragmented file (#694)
     uint16_t path_len;
     char line[FSCK_LINE_MAX];
 
@@ -793,6 +795,8 @@ static int chain_run(fsck_t *f) {
             break;
         }
         ch->n++;
+        if (ch->n == 1)
+            ch->frags = 1;
         ch->last = c;
         if (ch->n == ch->expected)
             ch->keep = c;
@@ -834,6 +838,8 @@ static int chain_run(fsck_t *f) {
                 ch->lam = 0;
             }
         }
+        if (v != c + 1)
+            ch->frags++;                // the next cluster starts a new run
         ch->cur = v;
     }
     if (ch->status == CH_LOOP) {
@@ -1513,6 +1519,20 @@ static int fix_trim(fsck_t *f, uint64_t size) {
     return fixed(f, fsck_fix_end_mark(f->fix, f->fatbuf, f->fat_buf_lba, f->ch.keep));
 }
 
+// Pass 1, a file's chain followed to its end: count its fragments (#694).
+static void count_fragments(fsck_t *f) {
+    const chain_t *ch = &f->ch;
+    if (f->pass != 1 || ch->status != CH_EOC || !ch->n)
+        return;
+    if (ch->frags > 1)
+        f->res.fragmented++;
+    if (ch->frags > f->res.max_fragments) {
+        f->res.max_fragments = ch->frags;
+        if (ch->frags > 1)
+            snprintf(f->frag_path, sizeof(f->frag_path), "%s", path(f));
+    }
+}
+
 static int wk_filechain(fsck_t *f) {
     int r = chain_run(f);
     if (r != R_OK)
@@ -1528,6 +1548,8 @@ static int wk_filechain(fsck_t *f) {
         report_chain(f);
         if (f->ent_kind == ENT_FILE && f->ch.status == CH_EOC)
             report_size(f, f->ent_size, f->ch.n);
+        if (f->ent_kind == ENT_FILE)
+            count_fragments(f);
     }
     report_cross_link(f);
     entry_done(f);
@@ -1869,6 +1891,8 @@ static bool xentry_set(fsck_t *f) {
     if (s->kind == FSCK_EXFAT_FILE && s->dir)
         return xenter_dir(f, s);
     if (s->no_fat_chain) {
+        if (f->pass == 1 && !f->res.max_fragments && s->run_clusters)
+            f->res.max_fragments = 1;           // one run: a single fragment (#694)
         if (!xmark_run(f, s->first_cluster, s->run_clusters))
             return true;
         path_cut(f, top(f)->path_len);
@@ -1930,6 +1954,10 @@ static int wk_xchain(fsck_t *f) {
         report_chain(f);
         if (ch->status == CH_EOC && f->depth && f->x_sized)
             xreport_size(f, f->x_len, ch->n);
+        if (f->depth && f->xd.set.kind == FSCK_EXFAT_FILE && !f->xd.set.dir) {
+            f->res.fat_chained++;
+            count_fragments(f);
+        }
     }
     report_cross_link(f);
     if (f->x_enter && ch->status != CH_LOOP && ch->status != CH_START_RANGE && ch->n) {
@@ -2406,6 +2434,24 @@ void fsck_set_fix(fsck_t *f, fsck_fix_t *fix) {
     f->fix = fix;
     if (fix)
         fix->budget = &f->budget;
+}
+
+const char *fsck_most_fragmented(const fsck_t *f) {
+    return f->frag_path;
+}
+
+void fsck_fragments_line(const fsck_t *f, char *out, size_t n) {
+    const fsck_result_t *r = &f->res;
+    int len;
+    if (!r->fragmented)
+        len = snprintf(out, n, "fragments: none");
+    else
+        len = snprintf(out, n, "fragments: %lu file%s in more than one piece, the most %lu "
+                       "pieces: %s", (unsigned long)r->fragmented, r->fragmented == 1 ? "" : "s",
+                       (unsigned long)r->max_fragments, f->frag_path);
+    if (r->kind == FSCK_KIND_EXFAT && len >= 0 && (size_t)len < n)
+        snprintf(out + len, n - (size_t)len, "; %lu file%s not marked contiguous",
+                 (unsigned long)r->fat_chained, r->fat_chained == 1 ? "" : "s");
 }
 
 const fsck_result_t *fsck_result(const fsck_t *f) {
