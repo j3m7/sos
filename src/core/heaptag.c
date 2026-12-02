@@ -56,7 +56,7 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_WIFI] = SOS_HAVE_NET,
     [HEAP_HEALTH] = true,
     [HEAP_ZLIB] = SOS_HAVE_ARCHIVE,
-    [HEAP_SHELL] = SOS_HAVE_SSH,
+    [HEAP_SHELL] = true,                // the console's held command too (shell/console_hold.h)
     [HEAP_MAIL] = SOS_HAVE_MAIL,
 };
 

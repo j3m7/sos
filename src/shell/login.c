@@ -285,7 +285,9 @@ unsigned login_failures(void) {
 }
 
 void login_lock(shell_t *console) {
-    if (locked && asker != console)     // `logout` typed ahead of a held command: locked already
+    // Locked, with the console's command held: nothing to do. Not reached on the board (the held
+    // channel's own logout does nothing, shell/console_hold.c); kept for a caller that isn't.
+    if (locked && asker != console)
         return;
     if (hooks->no_keys()) {
         locked = true;

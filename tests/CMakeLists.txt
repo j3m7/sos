@@ -124,6 +124,11 @@ add_executable(test_pipe test_pipe.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/sr
 target_include_directories(test_pipe PRIVATE ${SOS_ROOT}/src)
 add_test(NAME pipe COMMAND test_pipe)
 
+# src/shell/holdbuf.c: output held for a terminal that isn't there (#701).
+add_executable(test_holdbuf test_holdbuf.c ${SOS_ROOT}/src/shell/holdbuf.c)
+target_include_directories(test_holdbuf PRIVATE ${SOS_ROOT}/src)
+add_test(NAME holdbuf COMMAND test_holdbuf)
+
 # src/shell/login.c: the console's lock (password prompt, delays, the gate), with the real
 # shell_core.c.
 add_executable(test_login test_login.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/login.c ${SOS_ROOT}/src/shell/console_hold.c ${SOS_ROOT}/src/shell/holdbuf.c

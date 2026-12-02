@@ -114,7 +114,9 @@ static unsigned rate_kbs(uint64_t bytes, uint64_t us) {
 
 static void draw_progress(shell_t *sh, fetch_job_t *j) {
     uint64_t now = time_us_64();
-    if (!j->progress || now - j->drawn_us < DRAW_US)
+    // No terminal (the console's command held behind its lock, #701): nothing drawn into what is
+    // held for later.
+    if (!j->progress || !shell_has_terminal(sh) || now - j->drawn_us < DRAW_US)
         return;
     j->drawn_us = now;
     const http_resp_t *p = http_response(j->req);

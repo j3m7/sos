@@ -107,8 +107,15 @@ shell_t *console_hold(shell_t *console) {
         return NULL;
     memset(mem, 0, sizeof(*mem));
     holdbuf_init(&held, mem->buf, sizeof(mem->buf));
-    if (!console->at_line_start)    // a progress line, say: the lock's note starts a new line
+    if (console->key) {
+        // A full-screen program: its page (a file, a mail) must not stay on the locked screen, nor
+        // the note and the question be drawn inside it. Leave the alternate screen, with the
+        // cursor shown and autowrap back on; KEY_ATTACHED enters it again on resume.
+        static const char leave[] = "\x1b[?25h\x1b[?7h\x1b[?1049l";
+        real_io->write(real_ctx, leave, (int)sizeof(leave) - 1);
+    } else if (!console->at_line_start) {   // a progress line, say: the note starts a new line
         real_io->write(real_ctx, "\n", 1);
+    }
     shell_rebind(console, &held_io, NULL);
     holding = true;
     muted = false;

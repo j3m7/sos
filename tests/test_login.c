@@ -161,6 +161,20 @@ static bool talk_job(shell_t *s, void *arg, bool cancel) {
     return true;
 }
 
+// "short": ends by itself 400 ms after it starts, saying so.
+static uint64_t short_until;
+static bool short_job(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel) {
+        job_cancels++;
+        return false;
+    }
+    if (now < short_until)
+        return true;
+    shell_printf(s, "short done\n");
+    return false;
+}
+
 // "chatter": 100 bytes a pass whatever the room, until cancelled.
 static int chatter_n;
 static bool chatter_job(shell_t *s, void *arg, bool cancel) {
@@ -205,7 +219,7 @@ static void on_ask(shell_t *s, char *answer, void *arg) {
 
 static const shell_cmd_t commands[] = {
     {"job", NULL, NULL, NULL, 0}, {"logout", NULL, NULL, NULL, 0}, {"talk", NULL, NULL, NULL, 0},
-    {"chatter", NULL, NULL, NULL, 0}, {"fs", NULL, NULL, NULL, 0}, {"ask", NULL, NULL, NULL, 0},
+    {"chatter", NULL, NULL, NULL, 0}, {"short", NULL, NULL, NULL, 0}, {"fs", NULL, NULL, NULL, 0}, {"ask", NULL, NULL, NULL, 0},
     {"sink", NULL, NULL, NULL, SHELL_STDIN}, {0}};      // sink: reads a pipe until cancelled
 static const shell_cmd_t *const tables[] = {commands, NULL};
 
@@ -253,6 +267,11 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
     if (!strcmp(cmd, "talk")) {
         talk_next = 0;
         shell_run_job(s, talk_job, NULL);
+        return true;
+    }
+    if (!strcmp(cmd, "short")) {
+        short_until = now + 400;
+        shell_run_job(s, short_job, NULL);
         return true;
     }
     if (!strcmp(cmd, "chatter")) {
@@ -842,7 +861,9 @@ TEST(output_that_does_not_wait_is_cut_and_said) {
     run_ms(150);
     CHECK(login_locked());
     idle_limit = 0;
+    clear_out();
     run_ms(1000);                               // 200 passes of 100 bytes: 20 KB into 4 KB
+    CHECK(!shown("chatter"));                   // nothing of it while locked
     clear_out();
     type("open sesame\r");
     run_ms(100);
@@ -868,6 +889,7 @@ TEST(an_open_question_waits_behind_the_lock) {
     run_ms(100);
     CHECK_EQ(ask_answers, 0);
     run_ms(1100);                               // the delay the wrong one earned
+    CHECK(!strstr(strstr(out, "console locked"), "Continue? "));    // not asked while locked
     clear_out();
     type("open sesame\r");
     run_ms(100);
@@ -926,9 +948,14 @@ TEST(a_full_screen_program_waits_and_redraws) {
     open_console_hold();
     type("fs\r");
     run_ms(20);
+    clear_out();
     idle_limit = 100;
     run_ms(150);
     CHECK(login_locked());
+    // The alternate screen is left before anything else, so the page doesn't stay on the locked
+    // screen, nor the note and the question get drawn inside it.
+    CHECK(!strncmp(out, "\x1b[?25h\x1b[?7h\x1b[?1049l", 19));
+    CHECK(strstr(out, "\x1b[?1049l") < strstr(out, "console locked"));
     idle_limit = 0;
     fs_room_min = 1 << 30;
     run_ms(100);
@@ -966,6 +993,107 @@ TEST(a_disconnect_holds_the_command_too) {
     run_ms(20);
     CHECK_EQ(job_cancels, 1);
     CHECK(!strcmp(stop_reason, "Ctrl-C"));
+}
+
+// A command that ends while held: its last words and the prompt were held, and show after the
+// login, with the prompt drawn as the last line; the next command runs.
+TEST(a_command_that_ends_while_held) {
+    open_console_hold();
+    type("short\r");
+    idle_limit = 100;
+    run_ms(150);
+    CHECK(login_locked());
+    idle_limit = 0;
+    run_ms(500);                                // it ends behind the lock
+    CHECK(!shell_job_running(&sh));
+    CHECK(!shown("short done"));
+    clear_out();
+    type("open sesame\r");
+    run_ms(100);
+    CHECK(!login_locked());
+    CHECK(shown("short done\n"));
+    CHECK(strstr(out, "SOS") < strstr(out, "short done"));
+    size_t n = strlen(out);
+    CHECK(n >= 5 && !strcmp(out + n - 5, "sos> "));    // the prompt, last
+    clear_out();
+    type("echo hi\r");
+    run_ms(20);
+    CHECK(shown("ran echo hi"));
+}
+
+// A line typed ahead while the command ran never runs: thrown away at the lock.
+TEST(typed_ahead_lines_never_run) {
+    open_console_hold();
+    type("job\r");
+    run_ms(20);
+    type("echo typed ahead\r");                // waits for the job to end
+    run_ms(20);
+    idle_limit = 100;
+    run_ms(150);
+    CHECK(login_locked());
+    idle_limit = 0;
+    type("open sesame\r");
+    run_ms(100);
+    CHECK(!login_locked());
+    type("\x03");
+    run_ms(50);
+    CHECK_EQ(job_cancels, 1);
+    CHECK(!shown("ran echo typed ahead"));
+    CHECK_EQ(n_executed, 0);
+}
+
+// Held, back, held again: each time with a fresh password shell, freed after.
+TEST(a_second_hold) {
+    open_console_hold();
+    type("job\r");
+    run_ms(20);
+    for (int round = 0; round < 2; round++) {
+        idle_limit = 100;
+        run_ms(150);
+        CHECK(login_locked());
+        CHECK(console_held());
+        CHECK_EQ(shells_now(), 2u);
+        idle_limit = 0;
+        type("open sesame\r");
+        run_ms(100);
+        CHECK(!login_locked());
+        CHECK(!console_held());
+        CHECK_EQ(shells_now(), 1u);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    }
+    CHECK_EQ(job_cancels, 0);
+    type("\x03");
+    run_ms(20);
+    CHECK_EQ(job_cancels, 1);
+}
+
+// The password shell is the login's: a wrong answer earns its delay, and an answer typed
+// within it is thrown away, as on a console with nothing held; the command goes on.
+TEST(wrong_and_early_answers_on_the_password_shell) {
+    open_console_hold();
+    type("job\r");
+    run_ms(20);
+    idle_limit = 100;
+    run_ms(150);
+    CHECK(login_locked());
+    idle_limit = 0;
+    clear_out();
+    type("guess\r");
+    run_ms(100);
+    CHECK(shown("wrong password\n"));
+    CHECK(shown("next try in 1 s\n"));
+    CHECK_EQ(login_failures(), 1u);
+    type("open sesame\r");                     // within the delay: thrown away
+    run_ms(1100);
+    CHECK(login_locked());
+    CHECK_EQ(begins, 2);                        // open_console_hold's login, and the guess
+    type("open sesame\r");
+    run_ms(100);
+    CHECK(!login_locked());
+    CHECK_EQ(job_cancels, 0);
+    CHECK(shell_job_running(&sh));
+    type("\x03");
+    run_ms(20);
 }
 
 TEST(disconnecting_the_terminal_locks) {
@@ -1550,4 +1678,8 @@ TEST_MAIN(
     RUN(no_memory_to_hold_ends_the_command_and_says_so);
     RUN(a_full_screen_program_waits_and_redraws);
     RUN(a_disconnect_holds_the_command_too);
+    RUN(a_command_that_ends_while_held);
+    RUN(typed_ahead_lines_never_run);
+    RUN(a_second_hold);
+    RUN(wrong_and_early_answers_on_the_password_shell);
 )
