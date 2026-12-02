@@ -635,8 +635,18 @@ redirects) and the minimum key sizes are recorded in
 5. `http get http://letsencrypt.org/`
    You should see: refused: `http` takes only https.
 6. `fetch https://letsencrypt.org/ /review/le.html`
-   You should see: a progress line, then `saved /review/le.html: ... bytes`, the rate, and its
-   `sha256:`.
+   You should see: `200 OK: ... bytes (... KB), text/html; charset=utf-8` (the status line,
+   #677), then `saved /review/le.html: ... bytes`, the rate, and its `sha256:`. The page is too
+   small for a progress line; step 6a has one.
+6a. **[host]** Over SSH with a pty (`ssh $B`): `fetch https://ftp.gnu.org/gnu/bash/bash-5.2.tar.gz
+   /review/b.tgz`. Then the same over `ssh -T $B` (type the line, then `exit`).
+   You should see: with the pty, `200 OK: 10950833 bytes (10.4 MB), application/x-gzip`, then a
+   progress line redrawn in place: `... of 10.4 MB (N%), N KB/s, N elapsed, about N left`,
+   then the summary. With `-T`: the status line and the summary only, no progress line. During
+   the pty run, type ssh's `~.` to drop the connection, log in again and run `attach d1`.
+   You should see: the saved output has no progress text in it, and the progress line comes
+   back after `attach` until the download ends.
+   `rm /review/b.tgz` afterwards.
 7. `fetch https://letsencrypt.org/ /review/le.html` again.
    You should see: refused because the file exists; `-f` replaces it.
 7a. `fetch https://letsencrypt.org/ - | sha256sum`, then `sha256sum /review/le.html`

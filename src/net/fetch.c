@@ -38,14 +38,17 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/sha256hw.h"
+#include "net/fetchline.h"
 #include "net/http.h"
+#include "shell/progline.h"
 #include "shell/termtext.h"
 
 #define PATH_LEN      256           // as the file commands (FatFs long names: 255 characters)
 #define PART_SUFFIX   ".part"
 #define BUF_SIZE      4096          // body bytes gathered before each write
 #define STEP_US       20000         // work per job step, as the file commands
-#define DRAW_US       500000        // the progress line is redrawn at most this often
+#define WAIT_SAY_US   2000000       // nothing yet after this long: say what it waits for
+#define TYPE_MAX      64            // a longer Content-Type isn't shown in the status line
 #define ERROR_BODY    256           // body bytes shown after a status that isn't 2xx
 #define NAME_MAX_UTF8 (FF_MAX_LFN * 3 + 1)
 #define PLAIN_WARNING "http: not encrypted; check its hash\n"
@@ -60,9 +63,8 @@ typedef struct {
     http_req_t *req;
     fetch_phase_t phase;
     bool force;
-    bool progress;                  // draw the progress line (the console, not piped)
     bool to_out;                    // `-`: the body is the command's output, not a file
-    bool drawn;                     // a progress line is on screen
+    bool waited;                    // the "connecting"/"waiting" line has been said
     bool open;                      // f is open
     bool created;                   // this job created the .part (and still owns it)
     bool kept;                      // install() kept the .part and said where it is
@@ -73,7 +75,9 @@ typedef struct {
     bool sha_hw;                    // hashing on the SHA-256 block instead (held until the end)
     char path[PATH_LEN];
     char part[PATH_LEN];
-    uint64_t body_us, drawn_us, synced_at;
+    uint64_t start_us, body_us, synced_at;
+    progline_t line;                // the progress line (shell/progline.h)
+    fetchline_rate_t rate;          // its recent rate
     uint64_t received;              // body bytes taken from the request
     uint64_t written;               // ... and written to the card
     size_t buf_len;
@@ -102,35 +106,47 @@ static void write_text(shell_t *sh, const char *s, size_t len) {
     shell_ewrite(sh, out, termtext_flush(&t, out));
 }
 
-static void clear_progress(shell_t *sh, fetch_job_t *j) {
-    if (j->drawn)
-        shell_term_ctl(sh, "\r\x1b[K");
-    j->drawn = false;
-}
-
-static unsigned rate_kbs(uint64_t bytes, uint64_t us) {
-    return us ? (unsigned)(bytes * 1000000 / 1024 / us) : 0;
-}
-
+// The progress line (#677): on any terminal, not with `-` nor into a pipe or file, not while
+// detached (progline.h decides). The recent rate is kept up whether or not a line is drawn.
 static void draw_progress(shell_t *sh, fetch_job_t *j) {
     uint64_t now = time_us_64();
-    // No terminal (the console's command held behind its lock, #701): nothing drawn into what is
-    // held for later.
-    if (!j->progress || !shell_has_terminal(sh) || now - j->drawn_us < DRAW_US)
+    uint64_t bps = fetchline_rate_bps(&j->rate, now, j->received);
+    if (!progline_due(&j->line, sh))
         return;
-    j->drawn_us = now;
     const http_resp_t *p = http_response(j->req);
-    unsigned rate = rate_kbs(j->received, now - j->body_us);
-    shell_term_ctl(sh, "\r\x1b[K");
-    if (p->has_length && p->length)
-        shell_eprintf(sh, "%llu of %llu KB (%u%%), %u KB/s",
-                     (unsigned long long)(j->received / 1024),
-                     (unsigned long long)(p->length / 1024),
-                     (unsigned)(j->received * 100 / p->length), rate);
+    char text[96];
+    fetchline_text(text, sizeof(text), j->received, p->has_length, p->length, now - j->body_us,
+                   bps);
+    progline_draw(&j->line, sh, text, NULL);
+}
+
+// Nothing has come WAIT_SAY_US after the start (#677): say once what fetch waits for, so a slow
+// handshake doesn't look like a hang. Only to someone at a terminal; a script waits anyway.
+static void say_waiting(shell_t *sh, fetch_job_t *j, http_state_t s) {
+    if (j->waited || time_us_64() - j->start_us < WAIT_SAY_US || !shell_has_terminal(sh))
+        return;
+    j->waited = true;
+    http_url_t u;
+    if (s == HTTP_CONNECTING && !http_url_parse_any(http_url(j->req), &u, true))
+        shell_eprintf(sh, "connecting to %s ...\n", u.host);
     else
-        shell_eprintf(sh, "%llu KB, %u KB/s", (unsigned long long)(j->received / 1024),
-                     rate);
-    j->drawn = true;
+        shell_eprintf(sh, "waiting for the response ...\n");
+}
+
+// The response is in and its body follows (#677): its status, its size and its type, on any
+// shell, before the body, e.g. "200 OK: 51892456 bytes (49.5 MB), application/x-gzip". The
+// reason and the type are the server's text: filtered.
+static void say_status(shell_t *sh, fetch_job_t *j) {
+    const http_resp_t *p = http_response(j->req);
+    char size[64], type[TYPE_MAX + 1];
+    shell_eprintf(sh, "%d ", p->status);
+    write_text(sh, p->reason, strlen(p->reason));
+    shell_eprintf(sh, ": %s", fetchline_size_text(size, sizeof(size), p->has_length, p->length));
+    if (http_resp_header(p, "content-type", type, sizeof(type))) {
+        shell_ewrite(sh, ", ", 2);
+        write_text(sh, type, strlen(type));
+    }
+    shell_ewrite(sh, "\n", 1);
 }
 
 // Each redirect followed: `-> <url>` (printable ASCII: http_url_parse() takes nothing else).
@@ -227,11 +243,11 @@ static void print_summary(shell_t *sh, fetch_job_t *j) {
     if (j->to_out)
         shell_eprintf(sh, "fetched %llu bytes in %llu.%01llu s (%u KB/s)\n",
                       (unsigned long long)j->written, (unsigned long long)(us / 1000000),
-                      (unsigned long long)(us / 100000 % 10), rate_kbs(j->written, us));
+                      (unsigned long long)(us / 100000 % 10), progline_rate_kbs(j->written, us));
     else
         shell_eprintf(sh, "saved %s: %llu bytes in %llu.%01llu s (%u KB/s)\n", j->path,
                       (unsigned long long)j->written, (unsigned long long)(us / 1000000),
-                      (unsigned long long)(us / 100000 % 10), rate_kbs(j->written, us));
+                      (unsigned long long)(us / 100000 % 10), progline_rate_kbs(j->written, us));
     shell_eprintf(sh, "sha256: %s\n", hex);
     // Plain http without a length ended at the TCP close: a cut connection looks the same.
     if (http_plain(j->req) && http_response(j->req)->ended_by_close)
@@ -247,7 +263,7 @@ typedef enum {
 
 // The job ends. Frees everything. Returns false (for the step).
 static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why) {
-    clear_progress(sh, j);
+    progline_clear(&j->line, sh);
     if (how == END_DONE && j->to_out) {
         print_summary(sh, j);
     } else if (how == END_DONE) {
@@ -327,9 +343,11 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
         }
         j->sha_ok = true;
     }
+    say_status(sh, j);
     j->phase = F_BODY;
     j->body_us = j->synced_at = time_us_64();
-    j->drawn_us = j->body_us;                   // the first line after DRAW_US
+    fetchline_rate_start(&j->rate, j->body_us);
+    progline_start(&j->line, sh, !j->to_out);   // the first line PROGLINE_EVERY_US from now
     return true;
 }
 
@@ -371,8 +389,10 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
             report_hops(sh, j);
             if (s == HTTP_FAILED)
                 return finish(sh, j, END_FAILED, http_error(j->req));
-            if (s < HTTP_BODY)
+            if (s < HTTP_BODY) {
+                say_waiting(sh, j, s);
                 return true;
+            }
             if (!headers_in(sh, j))
                 return finish(sh, j, END_SAID, NULL);
         }
@@ -527,7 +547,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
     }
     if (http_plain(j->req))
         shell_eprintf(sh, PLAIN_WARNING);
-    j->progress = sh->io->admin && !shell_output_piped(sh) && !to_out;
+    j->start_us = time_us_64();
     j->buf_len = 0;                             // the setup data is done with
     j->hold = files_hold();
     shell_run_job(sh, fetch_step, j);
