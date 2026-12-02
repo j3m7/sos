@@ -259,6 +259,12 @@ target_include_directories(test_mime_parse PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mime_parse PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
 add_test(NAME mime_parse COMMAND test_mime_parse)
 
+# src/shell/progline.c: the progress line of tar and fetch (#679, #677).
+add_executable(test_progline test_progline.c ${SOS_ROOT}/src/shell/progline.c
+    ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_progline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME progline COMMAND test_progline)
+
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_charwidth PRIVATE ${SOS_ROOT}/src)
@@ -959,6 +965,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
         ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+        ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
         ${SOS_ROOT}/src/core/heaptag.c)
     # fatfs_host's ff.h and ffconf.h ahead of tests/stubs, whose ff.h is the in-memory card's;
     # the stubs give pico/stdlib.h.
@@ -1196,6 +1203,7 @@ add_executable(test_tar test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/f
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
+    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_tar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")

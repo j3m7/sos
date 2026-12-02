@@ -441,7 +441,9 @@ Keep one SSH session open beside the console.
 13. `mkdir /review/out`, then `tar xvf /review/pkg.tgz -C /review/out`
     You should see: each name as it is extracted; skips as `tar: <name>: <why>`: the link, and
     one of `README`/`readme` as `same name as pkg/README on FAT` (or the other way round); then
-    `<n> files, <n> directories, <n> skipped`.
+    `<n> files, <n> directories, <n> skipped: <size> from <size> in <time> (<n> KB/s, <n>
+    files/s)` (#679). `dmesg | tail 1` shows the same counts as one log line, with the archive and
+    the directory.
 14. `cat /review/out/pkg/docs/a.txt`
     You should see: `hello`.
 14a. `ls /review/out/pkg/docs`
@@ -453,15 +455,16 @@ Keep one SSH session open beside the console.
     pair, which is again `same name as ...` (on this board `-f` means overwrite; the archive is always
     the word after the mode).
 16. `tar xf /review/bad.tar -C /review/out`
-    You should see: the entry skipped as `unsafe path`, then `0 files, 0 directories, 1 skipped`.
+    You should see: the entry skipped as `unsafe path`, then `0 files, 0 directories, 1 skipped:
+    0 bytes in ...` with its time and rate.
 16a. `mkdir /review/dmg`, then `tar xvf /review/dmg.tgz -C /review/dmg`
     You should see: every entry extracted (the damage is in the trailer, after the data), then
     `stopped: CRC error: the data is corrupt`: a gzipped archive is read to its trailer and the
     CRC checked even after tar's end marker (#557). What was extracted stays (`ls /review/dmg/pkg`).
 17. `tar czvf /review/back.tgz -C /review/out pkg`
     You should see: each name as it is added, one per line, stored as `pkg/...` (relative to
-    `-C`; directories end in `/`), then `/review/back.tgz: <n> files, <n> directories, <bytes>
-    bytes (0 skipped)`.
+    `-C`; directories end in `/`), then `/review/back.tgz: <n> files, <n> directories, 0 skipped:
+    <size> read in <time> (<n> KB/s, <n> files/s), <bytes> bytes made`.
 18. `tar tf /review/back.tgz`
     You should see: the same tree, `pkg/` first.
 19. The same `tar czf` again.

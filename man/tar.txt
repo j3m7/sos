@@ -65,9 +65,13 @@ WRITING
     the mode). With -f the old file is moved aside to '<name>.old' until
     the new one has its name. An existing directory is merged into.
 
-    At the end: '<n> files, <n> directories, <n> skipped'. Ctrl-C, a read
-    error, a full card or a damaged archive stops it with 'stopped:
-    <why>': the current .part is removed and what was extracted stays.
+    At the end, the counts, the size written, the time and the rate:
+      28258 files, 0 directories, 0 skipped: 305 MB from 49.5 MB in 41:12
+      (126 KB/s, 11 files/s)
+    ('from' gives a gzipped archive's own size; 'tar t' ends the same way,
+    with the sizes listed). Ctrl-C, a read error, a full card or a damaged
+    archive stops it with the counts so far, then 'stopped: <why>': the
+    current .part is removed and what was extracted stays.
     An archive that ends without its two end blocks stops with 'archive
     ends early'. A file over 4 GB minus 1 byte is skipped on a FAT32 card
     ('too large for FAT32'); exFAT takes it.
@@ -137,8 +141,24 @@ CREATING
     it)'). Ctrl-C, a write error or a
     full card stops it ('stopped: <why>; <archive> not made') and removes
     the .part; so does an archive with nothing in it ('nothing to
-    archive'). At the end: '<archive>: <n> files, <n> directories, <size>
-    bytes (<n> skipped)'.
+    archive'). At the end: '<archive>: <n> files, <n> directories, <n>
+    skipped: <size> read in <time> (<rate> KB/s, <n> files/s), <bytes>
+    bytes made'. Stopped, the same without the bytes made, then 'stopped:'.
+
+PROGRESS
+    On a terminal (the console, or SSH with a pty), 'tar x' and 'tar c'
+    keep one line up to date, at most twice a second:
+      9120 files, 98.1 MB, 31% of the archive, 118 KB/s: gas/testsuite
+    The percentage is how far the archive has been read, so it holds for
+    .tar.gz too; from a pipe there is no size and no percentage, and 'tar
+    c' has none either. The directory is shortened from its start to keep
+    the line within the terminal's width. No line with v (the names show
+    progress), for 'tar t', into a pipe or '>', over 'ssh -T', or while
+    the session is detached ('attach' brings it back). A KB is 1024 bytes.
+
+    When 'tar x' or 'tar c' ends, one line goes to the log (user facility,
+    info): the counts, size and time, how it ended, and the archive and
+    directory, so 'dmesg' shows afterwards how a long run went.
 
 SEE ALSO
-    gunzip, gzip, fetch, sha256sum, ls, mkdir
+    gunzip, gzip, fetch, sha256sum, ls, mkdir, dmesg
