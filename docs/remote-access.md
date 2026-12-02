@@ -46,6 +46,37 @@ ssh <device-ip>
 - `help` lists commands; `ssh` shows the active sessions (yours marked `*`) and `who` who is
   logged in; `logout` or Ctrl-D ends the session.
 
+### Running commands without logging in
+
+SOS doesn't run a command given on the `ssh` command line: it refuses exec requests, so
+`ssh <device-ip> version` fails with `exec request failed on channel 0`. Pipe the lines in
+instead:
+
+```sh
+echo version | ssh -T <device-ip>
+printf 'version\nuptime\n' | ssh -T <device-ip>
+```
+
+Each line runs as if typed at the prompt, in order. The session ends when the input does, so
+no `logout` is needed. Without a terminal (`-T`) the line editor takes only typing, Backspace and
+Tab: arrow keys, Ctrl-L, Ctrl-T and Ctrl-R do nothing.
+
+### File transfer
+
+SFTP is served on the same port with the same login, rooted at the card:
+
+```sh
+sftp <device-ip>
+scp r.bin <device-ip>:/review/
+scp <device-ip>:/review/r.bin .
+```
+
+`scp` works because OpenSSH 9.0 and later copy over SFTP. `scp -O` (the old protocol) doesn't:
+it runs `scp -t` on the device through an exec request, which SOS refuses (`exec request failed
+on channel 0`, `lost connection`). An upload also prints `scp: remote fsetstat: Failure`, which
+is harmless: the file arrives intact, only its time and permissions aren't set (#676). See
+[Files: file transfer](files.md#file-transfer-sftp) for speeds and what can be written.
+
 ## Detached sessions
 
 When an SSH connection drops (you kill the client, Wi-Fi is lost, you type ssh's `~.`) while its

@@ -2461,6 +2461,12 @@ DESCRIPTION
     intended: a wiped board set up again is a new identity.
 
     SFTP is served on the same port with the same login, rooted at the card.
+    'scp' works through it (OpenSSH 9.0 and later); 'scp -O' doesn't.
+
+    A command given on the ssh command line is refused ('exec request failed
+    on channel 0'). Pipe the lines in instead: 'echo version | ssh -T
+    <device-ip>' runs each line as if typed, and the session ends with the
+    input.
 
     A connection that drops while its shell is running something leaves the
     shell behind, detached, and 'attach' gets it back (at most 2 shells, 30

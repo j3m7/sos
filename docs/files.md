@@ -403,7 +403,7 @@ kind is in.
 The SSH server also serves SFTP on the card, with the same login:
 
 ```sh
-sftp <user>@<device-ip>            # or scp -s, FileZilla, WinSCP ...
+sftp <user>@<device-ip>            # or scp, FileZilla, WinSCP ...
 sftp> put photo.jpg
 sftp> get notes.txt
 ```
@@ -411,6 +411,9 @@ sftp> get notes.txt
 - Upload, download (resumable: `reput`, `reget`), `ls`, `mkdir`, `rmdir`, `rm`, `rename`. The root
   is the card's root. Changing attributes (`chmod`, times) isn't supported: FAT has no Unix
   permissions.
+- `scp` (OpenSSH 9.0 and later) copies over SFTP and works; an upload prints `scp: remote
+  fsetstat: Failure`, which is harmless (#676). `scp -O` doesn't: the old protocol needs an exec
+  request, which SOS refuses (see [Remote access](remote-access.md#running-commands-without-logging-in)).
 - About 250–300 KB/s up and 170–200 KB/s down (2 MB files, over Wi-Fi that loses a few percent of
   packets). It depends on the network: lost packets and round trips are what it waits for (see
   `config/lwipopts.h` and the SSH window in `config/user_settings.h`). Each request is handled in

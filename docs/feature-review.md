@@ -105,10 +105,10 @@ want to see it).
    appears: step 1's `version` first, then nothing older holds `ver`, and the line keeps the
    last match. Press Ctrl-G: the empty line and the normal prompt come back.
    Press Ctrl-R, type `up`, then Enter: `uptime` runs.
-14. **[ssh]** `ssh -T $B` and type `version`, Left, Enter.
+14. **[host]** `printf 'version\033[D\n' | ssh -T $B` (`\033[D` is the Left key).
    You should see: `version`'s output: without a terminal the editing keys do nothing (the
    line takes only typing, Backspace and Tab; Ctrl-L, Ctrl-T and Ctrl-R neither), so Left didn't
-   move into the word. Exit with `logout`.
+   move into the word. The session ends by itself.
 
 ## 3. System information
 
@@ -386,7 +386,7 @@ Keep one SSH session open beside the console.
    You should see: nothing in the editor; the message appears when you quit.
 6. **[ssh]** `edit /review/notes.txt` works the same over SSH; quit it.
 
-## 11. File transfer (SFTP)
+## 11. File transfer (SFTP, scp)
 
 1. **[host]** Make a test file: `mkdir -p ~/sos-review && cd ~/sos-review && head -c 2000000 /dev/urandom > r.bin && sha256sum r.bin`
 2. **[host]** `sftp $B`, then `cd /review`, `put r.bin`, `ls -l`, `get r.bin r2.bin`,
@@ -400,6 +400,10 @@ Keep one SSH session open beside the console.
    falls back to software: slower, same result. `sha1sum` and `sha512sum` stay in software.)
 5. **[host]** `sftp $B`, then `put r.bin /var/conf/x.bin` and `put r.bin /sys/x.bin`, `bye`
    You should see: both refused: only the console changes `/var/conf` and `/sys`.
+6. **[host]** `scp r.bin $B:/review/r.bin`, then `scp $B:/review/r.bin r3.bin && sha256sum r3.bin`
+   You should see: both copies complete and the hash from step 1. The upload also prints
+   `scp: remote fsetstat: Failure`, which is harmless (#676). `scp -O` (the old protocol) fails
+   with `exec request failed on channel 0`: SOS refuses exec requests.
 
 ## 12. Checksums, gzip and tar
 
