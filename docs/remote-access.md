@@ -126,7 +126,7 @@ Rules:
 - `ssh` lists detached shells under the sessions (`  d1 laptop  detached  12m  running  fetch
   https://...`), and `who` shows them as `  d1 <name>  (detached 12m)`. In Lua,
   `sos.ssh.status()` has a `detached` field with their number.
-- Each login's shell takes about 2.3 KB of heap, shown as the `shell` line of `mem`. A detached
+- Each login's shell takes about 3.4 KB of heap, shown as the `shell` line of `mem`. A detached
   shell adds its 4 KB of kept output there.
 
 Example: start a download, close the laptop, and pick it up again later.
