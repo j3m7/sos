@@ -180,5 +180,5 @@ CONSOLE ONLY
     its earlier result, those already done keep their new ones.
 
 SEE ALSO
-    uptime, glitch, mem, temp, power, dmesg, lua, config, rootsecret,
+    led, uptime, glitch, mem, temp, power, dmesg, lua, config, rootsecret,
     bootkey, tls, time, wifi, sd
