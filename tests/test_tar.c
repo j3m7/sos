@@ -24,9 +24,11 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "files/bigjob.h"
+#include "files/fattime.h"
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "files/tar.h"
+#include "files/tar_write.h"
 #include "shell/shell.h"
 #include "tar_tools.h"
 #include "test.h"
@@ -164,7 +166,11 @@ FSIZE_t test_f_size(const FIL *fp) {
     return card[fp->slot].len;
 }
 
+// Name lookups by the FatFs calls below: each is a scan of a directory on a card (#681).
+static unsigned lookups;
+
 FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
+    lookups++;
     int i = card_find(path);
     if (i >= 0 && card[i].dir)
         return FR_DENIED;
@@ -191,10 +197,18 @@ FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
 
 #define NOW_DATE ((2026 - 1980) << 9 | 11 << 5 | 27)    // what FatFs dates a file it closes
 
+// fattime.c's wrapper reaches this as the SD library's get_fattime().
+uint32_t __real_get_fattime(void);
+uint32_t __real_get_fattime(void) {
+    return (uint32_t)NOW_DATE << 16;
+}
+
+// FatFs dates a file it closes with get_fattime(): a date pinned for the close (#681) or now.
 FRESULT f_close(FIL *fp) {
     if ((fp->mode & FA_WRITE) && card[fp->slot].path[0]) {
-        card[fp->slot].fdate = NOW_DATE;
-        card[fp->slot].ftime = 0;
+        uint32_t t = fattime_pinned() ? fattime_pinned() : __real_get_fattime();
+        card[fp->slot].fdate = (uint16_t)(t >> 16);
+        card[fp->slot].ftime = (uint16_t)t;
     }
     return FR_OK;
 }
@@ -232,6 +246,7 @@ FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw) {
 }
 
 FRESULT f_stat(const char *path, FILINFO *fno) {
+    lookups++;
     int i = card_find(path);
     if (i < 0)
         return FR_NO_FILE;
@@ -313,6 +328,7 @@ static int swap_after, unlinks_after_swap;
 FRESULT f_unlink(const char *path) {
     if (swap_after && steps > swap_after)
         unlinks_after_swap++;
+    lookups++;
     int i = card_find(path);
     if (i < 0)
         return FR_NO_FILE;
@@ -321,6 +337,7 @@ FRESULT f_unlink(const char *path) {
 }
 
 FRESULT f_rename(const char *path_old, const char *path_new) {
+    lookups += 2;
     int i = card_find(path_old);
     if (i < 0)
         return FR_NO_FILE;
@@ -331,6 +348,7 @@ FRESULT f_rename(const char *path_old, const char *path_new) {
 }
 
 FRESULT f_mkdir(const char *path) {
+    lookups++;
     if (card_find(path) >= 0)
         return FR_EXIST;
     if (!parent_ok(path))
@@ -339,6 +357,7 @@ FRESULT f_mkdir(const char *path) {
 }
 
 FRESULT f_utime(const char *path, const FILINFO *fno) {
+    lookups++;
     int i = card_find(path);
     if (i < 0)
         return FR_NO_FILE;
@@ -1397,6 +1416,71 @@ TEST(xf_checks_the_gzip_trailer_after_the_end_marker) {
     check_released();
 }
 
+// tar xf looks each new file's name up as few times as the .part rules allow (#681): FatFs has
+// no directory index, so every lookup is a scan of the directory, and 6 or 7 of them per file
+// made a large directory's extraction quadratic. In a directory the run made: the .part's create
+// (1) and the rename (2: the .part, then the free name). Dated as the archive says, all the same.
+TEST(xf_looks_names_up_few_times) {
+    setup();
+    card_mk("/src", true, "", 0);
+    card_mk("/src/d", true, "", 0);
+    char path[64];
+    for (int k = 0; k < 40; k++) {
+        snprintf(path, sizeof(path), "/src/d/f%02d.txt", k);
+        card_mk(path, false, "x", 1);
+    }
+    run("tar cf /a.tar -C /src d");
+    CHECK_HAS("40 files, 1 directories, ");
+    card_mk("/out", true, "", 0);
+    lookups = 0;
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("40 files, 1 directories, 0 skipped\n");
+    // The directory: its mkdir; each file: its .part's create and the rename; the archive's
+    // own opening and the target's checks are a handful more.
+    CHECK(lookups <= 40 * 3 + 12);
+    if (lookups > 40 * 3 + 12)
+        fprintf(stderr, "  %u lookups for 40 files\n", lookups);
+    CHECK(same_tree("/src/d", "/out/d"));
+    CHECK(!card_has_part());
+    check_released();
+}
+
+// In a directory the run made, a new name isn't looked up before its file is written (#681): a
+// name differing only in case from one written before is caught when the rename finds the name
+// taken, and skipped. The same name twice is known from the paths this run made, so it's checked
+// before writing as before, and the later one wins. No .part is left either way.
+TEST(xf_decides_at_the_rename_in_a_new_directory) {
+    setup();
+    static uint8_t a[16 << 10];
+    size_t n = 0;
+    static const struct {
+        const char *name, *data;
+    } e[] = {{"d/Readme.txt", "first\n"}, {"d/README.TXT", "second\n"},
+             {"d/same.txt", "one\n"}, {"d/same.txt", "two\n"}};
+    n += tarw_header(a + n, "d", true, 0, 1700000000);
+    for (size_t k = 0; k < sizeof(e) / sizeof(e[0]); k++) {
+        size_t len = strlen(e[k].data);
+        n += tarw_header(a + n, e[k].name, false, len, 1700000000);
+        memcpy(a + n, e[k].data, len);
+        n += len;
+        memset(a + n, 0, tarw_pad(len));
+        n += tarw_pad(len);
+    }
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    n += end;
+    card_add("/c.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /c.tar -C /out");
+    CHECK_HAS("tar: d/README.TXT: same name as d/Readme.txt on FAT\n");
+    CHECK_HAS("3 files, 1 directories, 1 skipped\n");
+    CHECK(card_text("/out/d/Readme.txt", "first\n"));
+    CHECK(card_text("/out/d/same.txt", "two\n"));
+    CHECK(card_find("/out/d/same.txt.old") < 0);
+    CHECK(!card_has_part());
+    check_released();
+}
+
 // #557 (F070): a huge GNU base-256 mtime wrapped in the calendar conversion and could land in
 // FAT's range; it's out of range, so the file keeps its extraction date.
 TEST(xf_ignores_an_mtime_past_fats_range) {
@@ -1727,6 +1811,8 @@ TEST_MAIN(
     RUN(cf_depth_and_name_limits);
     RUN(cf_names_xf_can_restore);
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
+    RUN(xf_looks_names_up_few_times);
+    RUN(xf_decides_at_the_rename_in_a_new_directory);
     RUN(xf_ignores_an_mtime_past_fats_range);
     RUN(cf_stops);
     card_clear();

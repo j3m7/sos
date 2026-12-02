@@ -445,8 +445,8 @@ Keep one SSH session open beside the console.
 14. `cat /review/out/pkg/docs/a.txt`
     You should see: `hello`.
 14a. `ls /review/out/pkg/docs`
-    You should see: `a.txt` with the date it has on your computer (the archive's time, kept
-    through FatFs's `f_utime()`, #557), not the time of the extraction.
+    You should see: `a.txt` with the date it has on your computer (the archive's time,
+    set as each file is closed, #557 and #681), not the time of the extraction.
 15. The same `tar xvf` again.
     You should see: each file, `README` and `readme` both, skipped with `exists (-f replaces
     it)`. With `-f` added after the archive they are replaced, except the second of the case
