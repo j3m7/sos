@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// File commands on the SD card: ls, cd, pwd, cat, cp, mv, rm, mkdir, echo.
+// File commands on the SD card: ls, cd, pwd, cat, cp, mv, mkdir, echo (rm: rm.c).
 //
 // Anything that can take long (listing a big directory, printing or copying a file) runs as a
 // shell job: a bounded amount of work per main-loop pass, so SSH sessions, the console and the
@@ -351,7 +351,7 @@ static void cmd_ls(shell_t *sh, const char *arg) {
     job_start(sh, ls_step, j, &j->hold);
 }
 
-// --- cd / pwd / mkdir / rm / mv / echo ---------------------------------------------------------
+// --- cd / pwd / mkdir / mv / echo ---------------------------------------------------------
 
 static void cmd_cd(shell_t *sh, const char *arg) {
     char path[PATH_LEN];
@@ -378,26 +378,6 @@ static void cmd_mkdir(shell_t *sh, const char *arg) {
     FRESULT fr = f_mkdir(path);
     if (fr != FR_OK) {
         shell_eprintf(sh, "mkdir: %s: %s\n", arg, files_error(fr));
-        shell_job_failed(sh);
-    }
-}
-
-static void cmd_rm(shell_t *sh, const char *arg) {
-    char path[PATH_LEN];
-    if (!resolve(sh, arg, path))
-        return;
-    size_t len = strlen(path);
-    if (!strcmp(path, "/") ||
-        (!strncmp(sh->cwd, path, len) && (sh->cwd[len] == '\0' || sh->cwd[len] == '/'))) {
-        shell_eprintf(sh, "rm: %s: is the current directory or above it\n", arg);
-        shell_job_failed(sh);
-        return;
-    }
-    if (!may_write(sh, "rm", path))
-        return;
-    FRESULT fr = f_unlink(path);
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "rm: %s: %s\n", arg, files_error(fr));
         shell_job_failed(sh);
     }
 }
@@ -749,11 +729,6 @@ static void run_cat(shell_t *sh, int argc, char **argv) {
         files_cat(sh, "cat", argv[1]);
 }
 
-static void run_rm(shell_t *sh, int argc, char **argv) {
-    if (path_args(sh, argc, argv, 1, 1, "rm <file or empty directory>"))
-        cmd_rm(sh, argv[1]);
-}
-
 static void run_mkdir(shell_t *sh, int argc, char **argv) {
     if (path_args(sh, argc, argv, 1, 1, "mkdir <dir>"))
         cmd_mkdir(sh, argv[1]);
@@ -768,7 +743,6 @@ const shell_cmd_t files_commands[] = {
     {"cat", NULL, run_cat, NULL, SHELL_PATH},
     {"cp", NULL, cmd_cp, NULL, SHELL_PATH},
     {"mv", NULL, cmd_mv, NULL, SHELL_PATH},
-    {"rm", NULL, run_rm, NULL, SHELL_PATH},
     {"mkdir", NULL, run_mkdir, NULL, SHELL_PATH | SHELL_DIR},
     {"echo", cmd_echo, NULL, NULL, 0},
     {0},
@@ -780,7 +754,7 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "cat <file>        print a file (Ctrl-C stops)\n");
     shell_printf(sh, "cp <from> <to>    copy a file (Ctrl-C stops)\n");
     shell_printf(sh, "mv <from> <to>    move or rename\n");
-    shell_printf(sh, "rm <path>         delete a file or an empty directory\n");
+    shell_printf(sh, "rm [-r] <path>    delete a file or an empty directory; -r a whole tree\n");
     shell_printf(sh, "mkdir <dir>       create a directory\n");
     shell_printf(sh, "echo <text>       print the text (> file, >> file: into a file)\n");
     shell_printf(sh, "sha256sum <file>  print a file's SHA-256 (also sha1sum, sha512sum)\n");

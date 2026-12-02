@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// rm: delete a file or an empty directory; `rm -r` a whole tree (#675), as a shell job over the
+// tree walker (walk.h): a bounded amount of work per main-loop pass, so a tree of thousands of
+// files keeps SSH, the console and the watchdog going, and Ctrl-C stops it between entries.
+//
+// Refusals, checked before anything is deleted: "/", the shell's working directory and anything
+// above it, and paths only the console may change (files_write_allowed(): /sys, /var itself,
+// /var/conf). Protection is by path prefix, so a tree whose top may be changed holds nothing
+// protected; each entry is checked again anyway on its way out.
+//
+// An entry that can't go (open by another command: FR_LOCKED; read-only) is reported with its
+// path and the reason, the rest is still deleted, the directories above it stay (not empty),
+// and the command fails with the count left. One log line per `rm -r`, not one per file.
+//
+// FatFs doesn't lock an open directory against removal (walk.h), so `rm -r` also refuses a tree
+// holding another shell's working directory, and one overlapping another `rm -r`'s. Other
+// readers of a directory in the tree (ls, `tar c`, SFTP) may see it go from under them.
+
+#include "files/rm.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "pico/stdlib.h"
+
+#include "ff.h"
+
+#include "core/heaptag.h"
+#include "core/log.h"
+#include "files/files.h"
+#include "files/path.h"
+#include "files/samepath.h"
+#include "files/sdcard.h"
+#include "files/walk.h"
+
+#define PATH_LEN  WALK_PATH_LEN
+#define STEP_US   20000         // work per job step before letting the main loop run
+#define STEP_MAX  64            // and at most this many walk steps
+#define LINE_MAX  (2 * PATH_LEN + 64)   // one entry's line at most: a directory, a name, why
+#define USAGE     "rm [-r [-v]] <path>"
+
+// Why f_unlink() refused `path`. FatFs gives FR_DENIED for a read-only entry and for a directory
+// that isn't empty alike (#674): a look at the entry tells them apart.
+static const char *unlink_why(const char *path, FRESULT fr) {
+    if (fr == FR_DENIED) {
+        FILINFO fi;
+        if (f_stat(path, &fi) == FR_OK) {
+            if (fi.fattrib & AM_RDO)
+                return "read-only";
+            if (fi.fattrib & AM_DIR)
+                return "directory not empty";
+        }
+    }
+    return files_error(fr);
+}
+
+// A line of pieces (NULL-terminated), written as they are: shell_printf() cuts its lines at 256
+// bytes, and a path and a name can be longer together than that.
+static void say(shell_t *sh, bool err, ...) {
+    va_list ap;
+    va_start(ap, err);
+    for (const char *p; (p = va_arg(ap, const char *));)
+        (err ? shell_ewrite : shell_write)(sh, p, strlen(p));
+    va_end(ap);
+    (err ? shell_ewrite : shell_write)(sh, "\n", 1);
+}
+
+// Is `path` `top` itself or below it, as the card names them (another case, an 8.3 alias, a
+// trailing dot: samepath.h)? A path too long to compare counts as inside.
+static bool within(const char *top, const char *path) {
+    samepath_t r = samepath_move(top, path);
+    return r != SAMEPATH_APART;
+}
+
+// --- rm -r: the job ----------------------------------------------------------------------------
+
+typedef struct {
+    walk_t walk;
+    char top[PATH_LEN];         // the tree, resolved: for the log, and other rm -r's
+    char arg[PATH_LEN];         // the path as typed, for the summary
+    bool verbose;
+    bool kept[WALK_LEVELS];     // per level being walked: something in it stays
+    unsigned files, dirs, left;
+    files_hold_t hold;          // the files hold (files.h), given back at the end
+} rmr_job_t;
+
+// The rm -r jobs running, one per shell at most: two on overlapping trees would delete
+// directories the other has open (walk.h: FatFs doesn't lock an open directory).
+static rmr_job_t *running[SHELL_MAX_SHELLS];
+
+static void plural(char *buf, size_t n, unsigned count, const char *one, const char *many) {
+    snprintf(buf, n, "%u %s", count, count == 1 ? one : many);
+}
+
+// "1 directory, 12 files deleted" (", 2 left").
+static void counts(const rmr_job_t *j, char *buf, size_t n) {
+    char d[32], f[32];
+    plural(d, sizeof(d), j->dirs, "directory", "directories");
+    plural(f, sizeof(f), j->files, "file", "files");
+    int len = snprintf(buf, n, "%s, %s deleted", d, f);
+    if (j->left && len > 0 && (size_t)len < n)
+        snprintf(buf + len, n - (size_t)len, ", %u left", j->left);
+}
+
+static bool rmr_end(shell_t *sh, rmr_job_t *j, const char *stopped) {
+    walk_stop(&j->walk);
+    for (int i = 0; i < SHELL_MAX_SHELLS; i++)
+        if (running[i] == j)
+            running[i] = NULL;
+    char c[96];
+    counts(j, c, sizeof(c));
+    if (stopped)
+        say(sh, true, "rm: ", j->arg, ": stopped (", stopped, "): ", c, NULL);
+    else
+        say(sh, false, "rm: ", j->arg, ": ", c, NULL);
+    if (stopped || j->left)
+        shell_job_failed(sh);
+    // The counts first: a log line is cut at LOG_LINE_MAX.
+    log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "rm -r: %s%s%s: %s (from %s)", c,
+            stopped ? ", stopped: " : "", stopped ? stopped : "", j->top,
+            sh->io ? sh->io->name : "?");
+    files_release(j->hold);
+    heap_release(HEAP_FILES, j);
+    return false;
+}
+
+// Something in level `depth` - 1 (the directory being walked) stays: it, and so every directory
+// above it, can't be deleted.
+static void keep_parent(rmr_job_t *j) {
+    int d = walk_depth(&j->walk);
+    if (d > 0)
+        j->kept[d - 1] = true;
+}
+
+static void left(shell_t *sh, rmr_job_t *j, const char *path, const char *name, const char *why) {
+    say(sh, true, "rm: ", path, name ? "/" : "", name ? name : "", ": ", why, NULL);
+    j->left++;
+    keep_parent(j);
+}
+
+// Delete the walk's current entry (a file, or a directory just left).
+static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
+    const char *path = walk_path(&j->walk);
+    if (!files_write_allowed(sh, path)) {
+        left(sh, j, path, NULL, "not allowed to change this path");
+        return;
+    }
+    FRESULT fr = f_unlink(path);
+    if (fr != FR_OK) {
+        left(sh, j, path, NULL, unlink_why(path, fr));
+        return;
+    }
+    walk_removed(&j->walk);
+    if (dir)
+        j->dirs++;
+    else
+        j->files++;
+    if (j->verbose)
+        say(sh, false, "deleted ", path, dir ? "/" : "", NULL);
+}
+
+static bool rmr_step(shell_t *sh, void *arg, bool cancel) {
+    rmr_job_t *j = arg;
+    if (cancel)
+        return rmr_end(sh, j, shell_ending(sh) ? "the session ended" : "Ctrl-C");
+    if (files_card_changed(j->hold))
+        return rmr_end(sh, j, FILES_CARD_CHANGED);
+    uint64_t t0 = time_us_64();
+    for (int n = 0; n < STEP_MAX && time_us_64() - t0 < STEP_US; n++) {
+        if (shell_write_space(sh) < LINE_MAX)
+            return true;                    // wait for the client to read
+        FILINFO fi;
+        int err;
+        walk_event_t e = walk_next(&j->walk, &fi, &err);
+        switch (e) {
+        case WALK_FILE:
+            delete_entry(sh, j, false);
+            break;
+        case WALK_ENTER:
+            j->kept[walk_depth(&j->walk) - 1] = false;
+            break;
+        case WALK_LEAVE: {
+            int d = walk_depth(&j->walk);   // the level just left was d
+            if (j->kept[d]) {
+                j->left++;                  // said already, for what's in it
+                keep_parent(j);
+            } else {
+                delete_entry(sh, j, true);
+            }
+            break;
+        }
+        case WALK_ERROR:
+            left(sh, j, walk_path(&j->walk), err == WALK_TOO_LONG ? fi.fname : NULL,
+                 err == WALK_TOO_LONG ? "path too long" : files_error(err));
+            break;
+        case WALK_MORE:
+            break;
+        case WALK_END:
+            return rmr_end(sh, j, NULL);
+        }
+    }
+    return true;
+}
+
+// --- the command ---------------------------------------------------------------------------------
+
+// Why `path` (resolved) may not be deleted, or NULL. Checked before anything is.
+static const char *refusal(shell_t *sh, const char *path, bool recursive, const char **who) {
+    *who = NULL;
+    if (!strcmp(path, "/") || within(path, sh->cwd))
+        return "is the current directory or above it";
+    if (!files_write_allowed(sh, path))
+        return "not allowed to change this path";
+    if (!recursive)
+        return NULL;                        // FatFs refuses a directory with anything in it
+    for (unsigned i = 0;; i++) {            // a directory another session is in
+        const shell_t *other = shell_nth(i);
+        if (!other)
+            break;
+        if (other != sh && within(path, other->cwd)) {
+            *who = other->io ? other->io->name : "?";
+            return "another shell's working directory is in it";
+        }
+    }
+    for (int i = 0; i < SHELL_MAX_SHELLS; i++)
+        if (running[i] && (within(path, running[i]->top) || within(running[i]->top, path)))
+            return "another rm -r is deleting it, or a tree around it";
+    return NULL;
+}
+
+static void rm_path(shell_t *sh, const char *arg, bool recursive, bool verbose) {
+    char path[PATH_LEN];
+    if (!path_resolve(sh->cwd, arg, path, sizeof(path))) {
+        shell_eprintf(sh, "path too long\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!sdcard_mount(sh))
+        return;                             // (it said why, and failed the command)
+    const char *who;
+    const char *why = refusal(sh, path, recursive, &who);
+    if (why) {
+        say(sh, true, "rm: ", arg, ": ", why, who ? " (" : "", who ? who : "", who ? ")" : "",
+            NULL);
+        shell_job_failed(sh);
+        return;
+    }
+    FILINFO fi;
+    FRESULT fr = f_stat(path, &fi);
+    if (fr == FR_OK && (fi.fattrib & AM_DIR) && recursive) {
+        int slot = -1;
+        for (int i = 0; i < SHELL_MAX_SHELLS && slot < 0; i++)
+            if (!running[i])
+                slot = i;
+        rmr_job_t *j = slot < 0 ? NULL : heap_zalloc(HEAP_FILES, sizeof(*j));
+        if (!j) {
+            shell_eprintf(sh, "rm: out of memory\n");
+            shell_job_failed(sh);
+            return;
+        }
+        walk_start(&j->walk, path);         // fits: path_resolve() kept it under PATH_LEN
+        strcpy(j->top, path);
+        snprintf(j->arg, sizeof(j->arg), "%s", arg);
+        j->verbose = verbose;
+        j->hold = files_hold();
+        running[slot] = j;
+        shell_run_job(sh, rmr_step, j);
+        return;
+    }
+    if (fr == FR_OK)
+        fr = f_unlink(path);
+    if (fr == FR_OK) {
+        if (verbose)
+            say(sh, false, "deleted ", path, fi.fattrib & AM_DIR ? "/" : "", NULL);
+        return;
+    }
+    why = unlink_why(path, fr);
+    bool full = !strcmp(why, "directory not empty");
+    say(sh, true, "rm: ", arg, ": ", why, full ? " (rm -r deletes it and what's in it)" : "",
+        NULL);
+    shell_job_failed(sh);
+}
+static void run_rm(shell_t *sh, int argc, char **argv) {
+    bool recursive = false, verbose = false;
+    int i = 1;
+    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
+        if (!strcmp(argv[i], "--")) {
+            i++;
+            break;
+        }
+        for (const char *o = argv[i] + 1; *o; o++) {
+            if (*o == 'r' || *o == 'R') {
+                recursive = true;
+            } else if (*o == 'v') {
+                verbose = true;
+            } else {
+                shell_eprintf(sh, "usage: " USAGE "\n");
+                shell_job_failed(sh);
+                return;
+            }
+        }
+    }
+    if (argc - i != 1 || !*argv[i]) {
+        shell_eprintf(sh, "usage: " USAGE "\n");
+        shell_job_failed(sh);
+        return;
+    }
+    rm_path(sh, argv[i], recursive, verbose);
+}
+
+const shell_cmd_t rm_commands[] = {
+    {"rm", NULL, run_rm, NULL, SHELL_PATH},
+    {0},
+};
