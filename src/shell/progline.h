@@ -57,5 +57,8 @@ unsigned progline_rate_kbs(uint64_t bytes, uint64_t us);
 const char *progline_size(char buf[PROGLINE_FMT], uint64_t bytes);
 // "0.4 s", "42.1 s"; from a minute "41:12", from an hour "1:02:03".
 const char *progline_time(char buf[PROGLINE_FMT], uint64_t us);
+// Items a second, for "files/s": "0.4", "1.7", "9.9" below 10 (a whole number there would read
+// "1 files/s" for anything from 1 to 2), then "12", "1830"; "0.0" for no time.
+const char *progline_per_s(char buf[PROGLINE_FMT], uint64_t count, uint64_t us);
 
 #endif

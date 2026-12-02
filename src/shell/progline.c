@@ -124,6 +124,15 @@ unsigned progline_rate_kbs(uint64_t bytes, uint64_t us) {
     return us ? (unsigned)(bytes * 1000000 / 1024 / us) : 0;
 }
 
+const char *progline_per_s(char buf[PROGLINE_FMT], uint64_t count, uint64_t us) {
+    uint64_t tenths = us ? count * 10000000 / us : 0;
+    if (tenths < 100)
+        snprintf(buf, PROGLINE_FMT, "%u.%u", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+    else
+        snprintf(buf, PROGLINE_FMT, "%llu", (unsigned long long)(tenths / 10));
+    return buf;
+}
+
 const char *progline_size(char buf[PROGLINE_FMT], uint64_t bytes) {
     static const char *const unit[] = {"KB", "MB", "GB", "TB"};
     if (bytes < 1024) {
