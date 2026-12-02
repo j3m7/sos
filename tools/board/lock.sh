@@ -11,7 +11,7 @@
 #   tools/board/lock.sh queue [--board B]
 #   tools/board/lock.sh history [--board B] [-n N]
 #   tools/board/lock.sh take --who NAME --expect TIME [--pr N] [--note TEXT] [--board B]
-#                           [--wait] [--force]
+#                           [--wait] [--force] [--refresh]
 #   tools/board/lock.sh release --who NAME [--board B] [--force]
 #   tools/board/lock.sh extend --who NAME --expect TIME [--note TEXT] [--board B]
 #   tools/board/lock.sh run --who NAME --expect TIME [--pr N] [--note TEXT] [--board B]
@@ -23,14 +23,17 @@
 # to the first in the queue: a take without --wait while others wait is refused, unless
 # --force (which never takes a slot someone holds). --wait joins the queue and waits for your
 # turn, checking every 30 s ($SOS_BOARD_LOCK_POLL); first come, first served, and a waiter
-# whose process is gone leaves the queue. Taking a slot you already hold keeps its start time
-# and changes its note and expected time.
+# whose process is gone leaves the queue. A take by the slot's holder is refused (5): a second
+# job under the same name must not share the board (#706); `extend` changes the time and note.
+# --refresh: only rewrite a slot you hold (its PR, note and expected time; the start is kept),
+# 3 when it isn't yours. --wait doesn't queue behind your own slot: the lock can't tell a
+# second job from the first one re-taking, and that one would wait for itself.
 # release: 4 when someone else holds the slot, unless --force.
 # extend: the holder needs TIME more, from now: the slot's expected time becomes what it has held
 # so far plus TIME (the queue's estimates follow), and history gets an "extended" line. Refused
 # (4) when NAME isn't the holder, 3 when the slot is free.
-# run: take, run CMD, release (not when the slot was already yours; also on HUP, INT or
-# TERM), and exit with CMD's status.
+# run: take, run CMD, release (also on HUP, INT or TERM), and exit with CMD's status. When the
+# slot was already yours, run refreshes it, runs CMD and leaves it yours.
 # status: the holder (time held, of the time expected; OVERDUE past it), the queue with
 # estimated starts, and the last releases; exit 0 when the board is free, 3 when held.
 # holder: only the holder's name (tools/board/boards.sh reads it); with --times, then a tab, the
@@ -57,6 +60,7 @@ usage() {
 cmd=$1
 shift
 board='' who='' pr='' note='' expect='' wait=false force=false count=10 note_given=false times=false
+refresh=false
 run_cmd=()
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -68,6 +72,7 @@ while [[ $# -gt 0 ]]; do
         -n) count=${2:?}; shift 2 ;;
         --wait) wait=true; shift ;;
         --force) force=true; shift ;;
+        --refresh) refresh=true; shift ;;
         --times) times=true; shift ;;
         --) shift; run_cmd=("$@"); break ;;
         *) usage ;;
@@ -263,7 +268,20 @@ take() {
     while true; do
         prune
         if [[ -s $slot && $(holder) == "$who" ]]; then
-            break                                       # yours already: refresh it
+            $refresh && break                           # yours, and meant: refresh it
+            if $queued; then
+                dequeue "$me"
+                trap - HUP INT TERM
+            fi
+            echo "lock: $board is already yours (held since $(hhmm "$(since_s)") UTC): use" \
+                 "\`extend\` to change the time or note, or \`take --refresh\`" >&2
+            holder_line >&2
+            exit 5
+        fi
+        if $refresh; then
+            status >&2
+            echo "lock: --refresh: $board isn't yours (only its holder refreshes a slot)" >&2
+            exit 3
         fi
         if [[ ! -s $slot ]]; then
             local head
@@ -372,6 +390,7 @@ case $cmd in
         need_expect
         mine_before=false
         [[ -s $slot && $(holder) == "$who" ]] && mine_before=true
+        $mine_before && refresh=true
         take
         flock -u 9
         if ! $mine_before; then

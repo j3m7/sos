@@ -60,7 +60,20 @@ expect 0 "held by A, PR #12" "A takes it" -- take --who A --expect 40 --pr 12 --
 expect 3 "(0 min of 40 min expected) - flash test" "status: held of expected" -- status
 expect 0 "A" "holder prints the name" -- holder
 expect 3 "flash test" "B can't take it, and sees A's note" -- take --who B --expect 5
-expect 0 "held by A" "A takes it again (refresh)" -- take --who A --pr 12 --expect 1h30m --note "second"
+# A second take by the holder is refused (#706: a second job under the same name), with or
+# without --wait, and changes nothing; --refresh means it.
+since_a=$(sed -n 's/^since_s=//p' "$SOS_BOARD_SLOTS/dev-1")
+expect 5 "dev-1 is already yours (held since" "A takes it again: refused" -- \
+    take --who A --pr 99 --expect 5 --note "second job"
+expect 5 "use \`extend\` to change the time or note, or \`take --refresh\`" "the refusal says what to do" -- \
+    take --who A --expect 5
+expect 5 "already yours" "--wait doesn't queue behind your own slot" -- take --who A --expect 5 --wait
+[[ ! -s $SOS_BOARD_SLOTS/dev-1.queue ]] || fail "a refused take by the holder left a queue line"
+expect 3 "of 40 min expected) - flash test" "a refused take changes nothing" -- status
+expect 3 "isn't yours" "--refresh by someone else is refused" -- take --who B --expect 5 --refresh
+expect 0 "held by A" "A takes it again with --refresh" -- \
+    take --who A --pr 12 --expect 1h30m --note "second" --refresh
+[[ $(sed -n 's/^since_s=//p' "$SOS_BOARD_SLOTS/dev-1") == "$since_a" ]] || fail "--refresh moved the start"
 expect 3 "of 1 h 30 min expected) - second" "the note and expected time are refreshed" -- status
 start=$(sed -n 's/^since_s=//p' "$SOS_BOARD_SLOTS/dev-1")
 SOS_BOARD_LOCK_NOW=$((start + 100 * 60)) expect 3 "(1 h 40 min of 1 h 30 min expected) OVERDUE by 10 min" \
@@ -99,6 +112,9 @@ expect 0 "recent:" "status lists recent releases" -- status
 expect 0 "held by A" "run while A holds it keeps A's slot" -- run --who A --expect 10 -- true
 expect 3 "held by A" "still A's after the run" -- status
 expect 3 "held by A" "run by B is refused" -- run --who B --expect 5 -- true
+expect 5 "already yours" "a take inside A's run is refused" -- \
+    run --who A --expect 10 -- "$lock" take --who A --expect 5
+expect 3 "held by A" "and the slot is still A's" -- status
 
 # The queue: first come, first served, with estimated starts.
 SOS_BOARD_LOCK_POLL=1 "$lock" take --who W1 --expect 20 --pr 7 --wait >/dev/null 2>&1 &
@@ -159,6 +175,21 @@ intrc=$?
 [[ $(grep -c . "$SOS_BOARD_SLOTS/dev-1.queue") == 0 ]] ||
     fail "an interrupted waiter leaves the queue (exit $intrc; queue: $(tr '\037' '|' <"$SOS_BOARD_SLOTS/dev-1.queue"); pid $intw; stderr: $(tr '\n' ' ' <"$tmp/int.err"))"
 "$lock" release --who A >/dev/null
+
+# A waiter whose own name gets the slot meanwhile (another job under that name went ahead
+# with --force) is refused too, and leaves the queue.
+"$lock" take --who B --expect 10 >/dev/null
+SOS_BOARD_LOCK_POLL=1 "$lock" take --who Q --expect 10 --wait >/dev/null 2>"$tmp/q.err" &
+qpid=$!
+until_queued 1
+"$lock" release --who B >/dev/null
+"$lock" take --who Q --expect 10 --force >/dev/null || fail "Q --force on the free slot"
+wait "$qpid"
+qstatus=$?
+[[ $qstatus -eq 5 ]] || fail "the queued Q: status $qstatus (want 5)"
+grep -q "already yours" "$tmp/q.err" || fail "the queued Q wasn't told why: $(cat "$tmp/q.err")"
+[[ ! -s $SOS_BOARD_SLOTS/dev-1.queue ]] || fail "the refused waiter stayed in the queue"
+"$lock" release --who Q >/dev/null
 
 # The log stays bounded.
 for _ in $(seq 1 650); do printf '1\0372\0375\037X\037\037released\037\n'; done \

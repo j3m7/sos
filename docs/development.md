@@ -333,8 +333,12 @@ recent:
 
 - **`--expect` is required** for `take` and `run`: how long you expect to hold the board (40,
   40m, 2h, 1h30m). The queue's estimated starts are built from it. Past it, `status` says
-  `OVERDUE by <time>`. Taking your own slot again updates the note and the expected time, and
-  keeps the start.
+  `OVERDUE by <time>`.
+- **One job per slot.** A `take` by the slot's holder is refused (exit 5, "already yours"), with
+  or without `--wait`: a second job under the same name would share the board with the first
+  (#706). Use `extend` for more time or a new note, or `take --refresh` to rewrite the PR, note
+  and expected time of a slot you hold (its start is kept; exit 3 when it isn't yours). Run
+  separate jobs one after the other, or under separate names.
 - **The queue is first come, first served.** `take --wait` joins it, and a free slot goes to
   the first waiter (checked every 30 s). A waiter that is stopped (Ctrl-C), or whose process is
   gone, leaves the queue. A `take` without `--wait` while others wait is refused (exit 3);
@@ -345,8 +349,8 @@ recent:
 - `take` exits 3 when the board isn't free for you, and shows why. `release` exits 4 if the slot
   isn't yours. `--force` frees it anyway, for example a slot left behind by a session that
   ended: ask its owner first.
-- `run` holds the slot only while the command runs, unless you already held it, and releases
-  it on HUP, INT or TERM too.
+- `run` holds the slot only while the command runs, and releases it on HUP, INT or TERM too.
+  When you already hold the slot, `run` refreshes it, runs the command and leaves it yours.
 - **Every release is logged** (`.git/board-slots/<board>.log`, the last 500): who, PR, note,
   start, end, expected time, and how the slot ended (`released`, `forced`, or `signal` for a
   `run` stopped by a signal).
