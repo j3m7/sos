@@ -55,6 +55,10 @@ enum {
     // its channel was replaced, an SSH shell attached again (ssh/detach.h). The program redraws
     // for the new terminal (fsterm_attached).
     KEY_ATTACHED,
+    // Never decoded from input either: an SSH client's window changed size (a window-change
+    // request, ssh/sshd.c). The program asks the terminal its size again (fsterm_resized), as
+    // for Ctrl-L. The console has no such signal.
+    KEY_RESIZED,
 };
 
 // Decode one byte. A control character (below 0x20) in the middle of a sequence abandons the

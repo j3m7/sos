@@ -53,7 +53,8 @@ command in the line to change it. Ctrl-R with nothing typed repeats the last sea
 questions or password prompts.
 
 Ctrl-L on the console also asks the terminal its width again, so after resizing the window long
-lines are drawn right. At a password prompt it draws only the prompt.
+lines are drawn right. At a password prompt it draws only the prompt. The 'clear' command clears
+the screen and the terminal's scrollback too.
 
 Tab completes the command name and the subcommand words after it ('time s' Tab Tab lists 'sync
 server'; 'wifi st' Tab gives 'wifi stats '). When the matches agree no further the terminal beeps,
@@ -115,6 +116,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `help`<br>`?` | any | list the commands this channel may use ([page](../man/help.txt)) |
+| `clear` | any | clear the screen and the terminal's scrollback ([page](../man/clear.txt)) |
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
 | `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(console only to change)* | any (marked forms: console only) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |

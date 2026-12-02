@@ -144,6 +144,11 @@ typedef struct {
     uint32_t lost_clusters;     // used in the FAT (exFAT: the bitmap), reached by nothing
     uint32_t reached_free;      // exFAT: reached, but clear in the allocation bitmap
     uint32_t cross_linked;      // clusters reached by a second entry
+    // Fragmentation (#694), files only, counted in pass 1 from chains that end properly: a
+    // fragment is a run of consecutive clusters. fsck_most_fragmented() names the file.
+    uint32_t fragmented;        // files in more than one fragment
+    uint32_t max_fragments;     // the most fragments in one file (0: no file has clusters)
+    uint32_t fat_chained;       // exFAT: files without NoFatChain (FatFs reads their FAT)
     bool dirty;                 // FAT entry 1's clean-shutdown bit clear, or exFAT's dirty flag
     char summary[FSCK_SUMMARY_MAX];  // once FSCK_DONE: "no problems" or "N problems; ..."
 } fsck_result_t;
@@ -170,6 +175,16 @@ fsck_t *fsck_new(const fsck_io_t *io, void *mem, size_t mem_len);
 int fsck_step(fsck_t *f, uint32_t budget);
 
 const fsck_result_t *fsck_result(const fsck_t *f);
+
+// The path of the file with fsck_result()->max_fragments fragments (the first one found), or
+// "" when no file is in more than one. Valid until `f`'s memory is reused.
+const char *fsck_most_fragmented(const fsck_t *f);
+
+// Once FSCK_DONE: the fragmentation line `sd check` prints (#694), without a newline:
+// "fragments: none" or "fragments: N files in more than one piece", on exFAT then "; M files
+// not marked contiguous" (FatFs reads their FAT), then "; the most pieces, K: <path>". The path
+// comes last and whole: `n` of FSCK_LINE_MAX + 64 holds any.
+void fsck_fragments_line(const fsck_t *f, char *out, size_t n);
 
 // FatFs's up-case mapping (ff_wtoupper()) for U+0000-U+017F (ASCII, Latin-1, Latin
 // Extended-A) and U+0370-U+052F (Greek, Cyrillic); every other code unit maps to itself. Used

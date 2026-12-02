@@ -520,6 +520,11 @@ void sshd_poll(void) {
             session_start(i, ss);
         }
         ssh_shell_t *s = slot_shell[i];
+        if (ss->resized) {                  // the client's window changed size (#670)
+            ss->resized = false;
+            if (s)
+                shell_raw_key(&s->sh, KEY_RESIZED);
+        }
         if (s) {
             session_poll_output[i] = 0;
             shell_poll(&s->sh);
