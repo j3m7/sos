@@ -118,8 +118,10 @@ static void fail(mail_sync_t *y, const char *what, const char *detail) {
 }
 
 static const char *fr_text(FRESULT fr) {
+    if (fr == FILES_FULL)
+        return "the card is full";
     switch (fr) {
-    case FR_DENIED: return "the card is full, or the file can't be written";
+    case FR_DENIED: return "denied (read-only, a directory, or no room for it)";
     case FR_NO_PATH: return "no such directory";
     case FR_NO_FILE: return "no such file";
     case FR_EXIST: return "it exists";
@@ -253,7 +255,7 @@ static void write_out(mail_sync_t *y) {
         y->stats.write_us += y->o.clock_us() - t0;
     if (fr != FR_OK || wrote != y->wlen) {
         y->write_failed = true;
-        y->write_fr = fr != FR_OK ? fr : FR_DENIED;     // short: full
+        y->write_fr = fr != FR_OK ? fr : FILES_FULL;    // short: full
     }
     y->wlen = 0;
 }
@@ -464,7 +466,7 @@ static bool save_state(mail_sync_t *y) {
         UINT wrote = 0;
         fr = f_write(&stage.f, y->file, (UINT)n, &wrote);
         if (fr == FR_OK && wrote != n)
-            fr = FR_DENIED;
+            fr = FILES_FULL;
         if (fr == FR_OK)
             fr = stage_commit(&stage);
         else
@@ -1102,7 +1104,7 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
     }
     FRESULT fr = f_open(&y->f, y->dl_tmp, FA_WRITE | FA_CREATE_ALWAYS);
     if (fr != FR_OK) {
-        stop_now(y, fr == FR_DENIED ? "the card is full" : fr_text(fr));
+        stop_now(y, fr_text(fr));
         return;
     }
     y->f_open = true;
@@ -1372,7 +1374,7 @@ static void cut_batch(mail_sync_t *y) {
     if (y->o.clock_us)
         y->stats.dl_us += y->o.clock_us() - y->dl_t0;
     const char *why = y->write_failed
-                          ? (y->write_fr == FR_DENIED ? "the card is full" : fr_text(y->write_fr))
+                          ? fr_text(y->write_fr)
                       : y->too_much
                           ? "the per-sync limit of downloads was reached; the next sync goes on"
                           : "stopped";
@@ -1406,7 +1408,7 @@ static void downloaded(mail_sync_t *y) {
     y->nbatch = 0;
     y->batch_limits = 0;
     if (y->write_failed) {
-        stop_now(y, y->write_fr == FR_DENIED ? "the card is full" : fr_text(y->write_fr));
+        stop_now(y, fr_text(y->write_fr));
         return;
     }
     if (y->too_much) {

@@ -369,7 +369,7 @@ static void install_from(shell_t *sh, const char *arg) {
                 break;
             fr = f_write(&c->out.f, c->buf, got, &wrote);
             if (fr == FR_OK && wrote != got)
-                fr = FR_DENIED;             // card full
+                fr = FILES_FULL;            // card full
             if (fr != FR_OK)
                 break;
         }

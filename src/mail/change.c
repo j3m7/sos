@@ -65,7 +65,7 @@ static const char *staged_write(const char *path, const void *data, size_t n) {
         UINT wrote = 0;
         fr = f_write(&stage.f, data, (UINT)n, &wrote);
         if (fr == FR_OK && wrote != n)
-            fr = FR_DENIED;
+            fr = FILES_FULL;
         if (fr == FR_OK)
             fr = stage_commit(&stage);
         else

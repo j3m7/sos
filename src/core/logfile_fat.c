@@ -18,13 +18,13 @@
 // mount: memory short (FatFs allocates its long-name buffer for every open, FF_USE_LFN 3, #194);
 // the file open elsewhere (FF_FS_LOCK: an append to a file a reader has open is FR_LOCKED, so an
 // SFTP get of auth.log stopped every file until a remount, #493); every lock entry held
-// (FR_TOO_MANY_OPEN_FILES); the card full (FR_DENIED, until space is freed). A disk error stays
-// until the next mount.
+// (FR_TOO_MANY_OPEN_FILES); the card full (FILES_FULL from a short write, FR_DENIED from a new
+// file's directory entry: until space is freed). A disk error stays until the next mount.
 static bool last_temporary;
 
 static const char *failed(FRESULT fr) {
     last_temporary = fr == FR_NOT_ENOUGH_CORE || fr == FR_LOCKED || fr == FR_TOO_MANY_OPEN_FILES ||
-                     fr == FR_DENIED;
+                     fr == FR_DENIED || fr == FILES_FULL;
     return files_error(fr);
 }
 
@@ -60,7 +60,7 @@ bool logfile_fat_append(const char *path, const char *data, size_t n, const char
     bool over = f_size(&f) >= LOGFILE_SIZE_MAX;
     FRESULT cr = f_close(&f);               // syncs: the lines are on the card when it returns
     if (fr == FR_OK && done != n)
-        fr = FR_DENIED;                     // the card is full
+        fr = FILES_FULL;                    // the card is full
     if (fr == FR_OK)
         fr = cr;
     if (fr != FR_OK) {
@@ -131,7 +131,7 @@ bool logfile_fat_save_rotated(int64_t unix_s, const char **why) {
         fr = f_write(&f, buf, (UINT)len, &done);
         FRESULT cr = f_close(&f);
         if (fr == FR_OK && done != (UINT)len)
-            fr = FR_DENIED;
+            fr = FILES_FULL;
         if (fr == FR_OK)
             fr = cr;
     }

@@ -605,11 +605,11 @@ static bool mount(shell_t *sh) {
         if (open != CARD_NONE)
             f_unmount(sd_get_drive_prefix(&card));     // unregister the failed volume
         if (sh)
-            shell_eprintf(sh, "mount failed: %s (%d) after %lu ms\n", FRESULT_str(fr), fr,
+            shell_eprintf(sh, "mount failed: %s (%d) after %lu ms\n", files_fr_str(fr), fr,
                          (unsigned long)ms);
         else if (!quiet)
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                    "sd: mount failed: %s (%d)", FRESULT_str(fr), fr);
+                    "sd: mount failed: %s (%d)", files_fr_str(fr), fr);
         return false;
     }
     card.state.mounted = true;
@@ -652,7 +652,7 @@ static void cmd_info(shell_t *sh) {
         shell_printf(sh, "crypt:  none (a plain card)\n");
     }
     if (fr != FR_OK) {
-        shell_printf(sh, "free:   f_getfree failed: %s\n", FRESULT_str(fr));
+        shell_printf(sh, "free:   f_getfree failed: %s\n", files_fr_str(fr));
         return;
     }
     uint64_t csize = (uint64_t)fs->csize * 512;
@@ -683,7 +683,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
     if (fr == FR_OK)
         fr = f_open(&f, name, FA_CREATE_ALWAYS | FA_WRITE);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "open for write: %s\n", FRESULT_str(fr));
+        shell_eprintf(sh, "open for write: %s\n", files_fr_str(fr));
         shell_job_failed(sh);
         return;
     }
@@ -697,7 +697,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         if (time_us_64() - b0 > worst)
             worst = time_us_64() - b0;
         if (fr == FR_OK && bw != TEST_BLOCK)
-            fr = FR_DENIED;                 // volume full
+            fr = FILES_FULL;                // volume full
         wdog_feed();
     }
     FRESULT cr = f_close(&f);
@@ -705,7 +705,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         fr = cr;
     uint64_t wus = time_us_64() - t0;
     if (fr != FR_OK) {
-        shell_eprintf(sh, "write: %s\n", FRESULT_str(fr));
+        shell_eprintf(sh, "write: %s\n", files_fr_str(fr));
         shell_job_failed(sh);
         return;
     }
@@ -1176,6 +1176,8 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
     crypt_off();                            // mount() finds the card's kind again
     if (fr != FR_OK) {
         sdcrypt_wipe(new_key, sizeof(new_key));
+        // FatFs's own text, not files_fr_str(): FILES_FULL is FR_MKFS_ABORTED (files/fresult.h),
+        // and here, from f_mkfs(), that value means what FatFs says.
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
                 "sd: format failed: %s (%d) after %lu ms", FRESULT_str(fr), fr,
                 (unsigned long)ms);
@@ -1196,7 +1198,7 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
             shell_printf(sh, "made /sys and /var (the layout SOS keeps its data in)\n");
         else
             shell_printf(sh, "making /sys and /var failed: %s: %s\n", where ? where : "?",
-                         lr == FR_EXIST ? "a file is in the way" : FRESULT_str(lr));
+                         lr == FR_EXIST ? "a file is in the way" : files_fr_str(lr));
         cmd_info(sh);
     }
     if (!format_plain)

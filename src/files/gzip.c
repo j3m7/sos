@@ -127,7 +127,8 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     if (zeros)
         shell_eprintf(sh, "gunzip: %s: ignoring trailing zeros\n", j->arg);
     if (!j->keep && (fr = f_unlink(j->in_path)) != FR_OK)
-        shell_eprintf(sh, "%s: %s: not deleted: %s\n", j->cmd, j->arg, files_error((int)fr));
+        shell_eprintf(sh, "%s: %s: not deleted: %s\n", j->cmd, j->arg,
+                      files_error_at((int)fr, FILES_DELETE, j->in_path));
     uint64_t us = time_us_64() - j->t0;
     unsigned long long ms = (unsigned long long)(us / 1000);
     if (j->gzip) {                          // speed: of the input, as for gunzip's output
@@ -233,7 +234,8 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     // A new .part only: one already there is someone's file (#556).
     if (!j->to_out && (fr = f_open(&j->out, j->part_path, FA_WRITE | FA_CREATE_NEW)) != FR_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
-                     fr == FR_EXIST ? "exists (move or remove it)" : files_error((int)fr));
+                     fr == FR_EXIST ? "exists (move or remove it)"
+                                    : files_error_at((int)fr, FILES_CREATE, j->part_path));
         f_close(&j->in);
         return false;
     }

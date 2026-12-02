@@ -277,7 +277,7 @@ static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
             }
             fr = f_mkdir(dir);
             if (fr != FR_OK) {
-                skip(sh, j, name, files_error((int)fr));
+                skip(sh, j, name, files_error_at((int)fr, FILES_CREATE, dir));
                 return false;
             }
             seen_add(sh, j, dir);
@@ -418,7 +418,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
         if (fr == FR_EXIST && in_the_way(sh, j) != WAY_CLEAR)
             return;                         // merged, or skipped
         if (fr != FR_OK) {
-            skip(sh, j, name, files_error((int)fr));
+            skip(sh, j, name, files_error_at((int)fr, FILES_CREATE, j->dest));
             return;
         }
         seen_add(sh, j, j->dest);
@@ -434,7 +434,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     FRESULT fr = f_open(&j->out, j->part, FA_WRITE | FA_CREATE_NEW);
     if (fr != FR_OK) {
         skip(sh, j, name, fr == FR_EXIST ? "its .part exists (move or remove it)"
-                                         : files_error((int)fr));
+                                         : files_error_at((int)fr, FILES_CREATE, j->part));
         return;
     }
     j->out_open = true;
