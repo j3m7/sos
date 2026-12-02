@@ -200,6 +200,18 @@ TEST(rates) {
     CHECK_EQ(progline_rate_kbs(5000, 0), 0);                      // no time
 }
 
+// Tenths below 10 a second, so a slow extraction doesn't read "1 files/s".
+TEST(per_second) {
+    char b[PROGLINE_FMT];
+    CHECK(!strcmp(progline_per_s(b, 4767, 2555000000ull), "1.8"));   // binutils: 4,767 in 42:35
+    CHECK(!strcmp(progline_per_s(b, 1, 3000000), "0.3"));
+    CHECK(!strcmp(progline_per_s(b, 99, 10000000), "9.9"));
+    CHECK(!strcmp(progline_per_s(b, 10, 1000000), "10"));
+    CHECK(!strcmp(progline_per_s(b, 1830, 1000000), "1830"));
+    CHECK(!strcmp(progline_per_s(b, 5, 0), "0.0"));                  // no time
+    CHECK(!strcmp(progline_per_s(b, 0, 1000000), "0.0"));
+}
+
 TEST_MAIN(
     RUN(drawn_only_on_a_terminal_and_when_wanted);
     RUN(twice_a_second_at_most_and_none_while_detached);
@@ -209,4 +221,5 @@ TEST_MAIN(
     RUN(sizes);
     RUN(times);
     RUN(rates);
+    RUN(per_second);
 )
