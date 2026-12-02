@@ -23,6 +23,12 @@ running line, or drops an unfinished statement; Ctrl-D on an empty line, or `exi
 typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\nexit\n' | ssh -T sos`
 works too.
 
+With a terminal, a line at the prompt is edited as at `sos>`: the cursor keys and the shell's
+editing keys work, and Tab completes Lua names. Up/Down and Ctrl-R recall the prompt's own
+earlier lines (each `>>` line is its own entry), never the shell's commands, and the shell's
+history never offers a Lua line. The prompt's history holds about 1 KB of recent lines. It lasts
+as long as the prompt does, a detach and attach included, and is wiped when the prompt ends.
+
 The script's output goes to the shell that started it; Ctrl-C stops it, as does ending the SSH
 session. One script runs at a time.
 
