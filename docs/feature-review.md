@@ -753,6 +753,10 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: `2`.
 2. `lua`, then type `2^10`, `x = 5`, `x * 2`, `string.fo` and Tab, then `exit`.
    You should see: `1024.0`, `10`, Tab completing `string.format`, and the shell prompt.
+   Then `lua` again, `y = 7`, `y + 1`, then Up twice and Enter; then Ctrl-R, type `+ 1`, Enter;
+   then `exit` and Up.
+   You should see: Up recalls `y + 1` and then `y = 7` (Enter prints nothing new); Ctrl-R finds
+   `y + 1` and prints `8`; after `exit`, Up at `sos>` offers `lua`, never a Lua line.
 3. Make a module and a script:
    ```
    mkdir /var
