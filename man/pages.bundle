@@ -1223,7 +1223,8 @@ LIMITS
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 
     Not in the background: full-screen programs (edit, more, man, and a
-    line ending in '| more'), logout and exit, attach. A background job has
+    line ending in '| more'), logout and exit, attach. 'man install' is
+    refused with '&' too, as all of 'man' is. A background job has
     no terminal: no progress lines, as with 'ssh -T'. A command that asks a
     question in the background (a confirmation, a password) ends as failed
     with "asks a question"; run it in the foreground. Lua scripts have
