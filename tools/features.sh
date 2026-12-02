@@ -62,7 +62,7 @@ combos=(
     "release:--preset release"
     "minsize:--preset minsize"
     # The other release images as release.yml builds them (tools/release/build.sh: Release, with
-    # the features their CMakePresets.json preset sets), so a warning only -O3 shows fails the PR
+    # the features their CMakePresets.json preset sets), so a warning only -O2 shows fails the PR
     # that causes it, not the release (#662). "--features-of <preset>" stands for that preset's
     # SOS_FEATURE_* and PICO_BOARD values, read from CMakePresets.json at each run (the -U below
     # would drop them if the preset itself were used), so they can't drift from the preset.
