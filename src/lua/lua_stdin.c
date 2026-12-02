@@ -86,7 +86,7 @@ static int read_range(lua_State *L) {
     }
     if (lua_type(L, 1) != LUA_TSTRING)
         return luaL_typeerror(L, 1, "string");
-    lua_Integer off, n = LUA_READ_RANGE_MAX;
+    lua_Integer off = 0, n = LUA_READ_RANGE_MAX;
     if (!int_arg(L, 2, 0, 0xffffffff, &off))
         return luaL_argerror(L, 2, "from 0 to 4294967295");
     if (!lua_isnoneornil(L, 3) && !int_arg(L, 3, 0, LUA_READ_RANGE_MAX, &n))
