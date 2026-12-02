@@ -15,6 +15,8 @@
 #   sos-TAG-man.bundle                 man/pages.bundle (`man install --from`)
 #   sos-TAG-tz.bundle                  tz/zones.bundle (`time zone install --from`)
 #   sos-TAG-provision.conf.example     provision.conf.example
+#   sos-TAG-licenses.tar.gz            the license texts the images ship with (from the build job:
+#                                      tools/release/licenses.sh); refused without every one
 #   sos-TAG-tools.tar.gz               flash.sh, provision.sh, tools/board/, tools/host/,
 #                                      tools/release/seal.sh with tools/seal-check.sh, and the
 #                                      SOS sources those compile on the host, from git
@@ -48,6 +50,22 @@ for p in "${PRESETS[@]}"; do
         [[ -n $src ]] || { echo "package: no $f under $images" >&2; exit 1; }
         cp "$src" "$out/$f"
     done
+done
+
+# The license texts (tools/release/licenses.sh, run where the images were built): required,
+# and with every text the images need, or the images can't be published.
+lic=sos-$tag-licenses.tar.gz
+src=$(find "$images" -name "$lic" -type f | head -1)
+[[ -n $src ]] || { echo "package: no $lic under $images" >&2; exit 1; }
+cp "$src" "$out/$lic"
+listing=$(tar -tzf "$out/$lic")     # whole, then searched: grep -q on a pipe would cut tar off
+for want in LICENSE THIRD_PARTY.md licenses/pico-sdk.txt licenses/lwip.txt licenses/tinyusb.txt \
+            licenses/wolfssl-gpl-3.0.txt licenses/wolfssl.txt licenses/wolfssh.txt \
+            licenses/sd-card-library.txt licenses/fatfs.txt licenses/zlib.txt licenses/lua.txt \
+            licenses/pico-sdk-printf-mit.txt licenses/pico-sdk-usb-descriptors-mit.txt \
+            licenses/cmsis-apache-2.0.txt licenses/newlib.txt; do
+    grep -qx "sos-$tag-licenses/$want" <<<"$listing" ||
+        { echo "package: $lic has no $want" >&2; exit 1; }
 done
 
 # The bundles and the example configuration, as committed.

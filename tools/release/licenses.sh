@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# The license texts a release's images must ship with: SOS's LICENSE and THIRD_PARTY.md, and
+# the license of each library linked into a published image (BSD, MIT, Apache-2.0, zlib and
+# FatFs's terms ask for their notice to go with a binary; wolfSSL's GPL with the source offer).
+# Not the Wi-Fi driver's: no published image holds it (THIRD_PARTY.md).
+# Run where the images were built (.github/workflows/release.yml, the offline job), like
+# tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
+# WOLFSSL_ROOT, WOLFSSH_ROOT, SDCARD_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, and the C
+# library's license at $NEWLIB_LICENSE (default: the Arch package's, as in the release
+# container). OUTDIR is relative to the repository's top.
+# The list follows what the offline and pico2 images link (their link maps): the SDK is BSD-3
+# but for three files under other terms, whose own notices are taken from their headers.
+#
+#   tools/release/licenses.sh TAG OUTDIR
+#
+# Writes OUTDIR/sos-TAG-licenses.tar.gz, unpacking to sos-TAG-licenses/ with LICENSE,
+# THIRD_PARTY.md and licenses/<library>.txt. Exits 1 if any text is missing: the bundle is never
+# written with a gap.
+
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$PWD
+
+if [[ $# -ne 2 ]]; then
+    echo "usage: tools/release/licenses.sh TAG OUTDIR" >&2
+    exit 2
+fi
+tag=$1 out=$2
+sdk=${PICO_SDK_PATH:?PICO_SDK_PATH is not set}
+wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
+wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
+sdcard=${SDCARD_ROOT:-$root/lib/sdcard}
+lua=${LUA_ROOT:-$root/lib/lua}
+zlib=${ZLIB_ROOT:-$root/lib/zlib}
+newlib=${NEWLIB_LICENSE:-/usr/share/licenses/arm-none-eabi-newlib/COPYING.NEWLIB}
+
+name=sos-$tag-licenses
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+dir=$work/$name
+mkdir -p "$dir/licenses"
+
+# take <source file> <name in licenses/>
+take() {
+    [[ -s $1 ]] || { echo "licenses: no $1" >&2; exit 1; }
+    cp "$1" "$dir/licenses/$2.txt"
+}
+cp LICENSE THIRD_PARTY.md "$dir/"
+take "$sdk/LICENSE.TXT" pico-sdk                    # also covers the copied pico-examples files
+take "$sdk/lib/lwip/COPYING" lwip
+take "$sdk/lib/tinyusb/LICENSE" tinyusb
+# header <file> <name>: a source file's leading comment (its notice), up to its first code line.
+header() {
+    [[ -s $1 ]] || { echo "licenses: no $1" >&2; exit 1; }
+    sed '/^[[:space:]]*#\|^[A-Za-z_]/,$d' "$1" > "$dir/licenses/$2.txt"
+    grep -qi 'copyright\|license' "$dir/licenses/$2.txt" ||
+        { echo "licenses: no notice at the top of $1" >&2; exit 1; }
+}
+header "$sdk/src/rp2_common/pico_printf/printf.c" pico-sdk-printf-mit
+header "$sdk/src/rp2_common/pico_stdio_usb/stdio_usb_descriptors.c" pico-sdk-usb-descriptors-mit
+header "$sdk/src/rp2_common/cmsis/stub/CMSIS/Device/RP2350/Source/system_RP2350.c" cmsis-apache-2.0
+take "$newlib" newlib
+take "$wolfssl/COPYING" wolfssl-gpl-3.0
+take "$wolfssl/LICENSING" wolfssl
+take "$wolfssh/LICENSING" wolfssh
+take "$sdcard/LICENSE" sd-card-library
+ff=$(find "$sdcard/src" -name LICENSE.txt -path '*ff15*' | head -1)
+take "${ff:-$sdcard/src/ff15/LICENSE.txt}" fatfs
+take "$zlib/LICENSE" zlib
+# Lua's license is the comment at the end of lua.h, from its copyright line to the comment's end.
+[[ -s $lua/lua.h ]] || { echo "licenses: no $lua/lua.h" >&2; exit 1; }
+sed -n '/^\* Copyright (C) [0-9-]* Lua\.org/,/^\*\//p' "$lua/lua.h" > "$dir/licenses/lua.txt"
+grep -q 'Permission is hereby granted' "$dir/licenses/lua.txt" ||
+    { echo "licenses: no license text at the end of $lua/lua.h" >&2; exit 1; }
+
+mkdir -p "$out"
+tar -czf "$out/$name.tar.gz" -C "$work" "$name"
+echo "licenses: $out/$name.tar.gz:"
+tar -tzf "$out/$name.tar.gz" | sed 's/^/  /'

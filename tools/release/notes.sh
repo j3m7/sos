@@ -71,6 +71,8 @@ echo "  (THIRD_PARTY.md). Build one yourself from this tag: \`tools/release/buil
 echo "  (docs/building.md)."
 echo "- \`sos-$tag-man.bundle\`, \`sos-$tag-tz.bundle\`: \`man install --from\`, \`time zone install --from\`."
 echo "- \`sos-$tag-tools.tar.gz\`: flash.sh, provision.sh, seal.sh, tools/board/ and tools/host/."
+echo "- \`sos-$tag-licenses.tar.gz\`: SOS's license, THIRD_PARTY.md and the license of each library"
+echo "  the images are built from. They come with the images: keep them with any copy you pass on."
 echo
 echo "Check what you downloaded:"
 echo
