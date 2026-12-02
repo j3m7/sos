@@ -32,6 +32,10 @@ int64_t timeconv_days_from_civil(int year, int month, int day);
 // Unix time (seconds since 1970-01-01 00:00:00 UTC) -> calendar, UTC.
 void timeconv_to_cal(int64_t t, timeconv_cal_t *cal);
 
+// Unix time -> a FAT directory entry's date and time (UTC, as the card keeps it; seconds rounded
+// down to even). False for a time FAT can't hold (before 1980 or after 2107).
+bool timeconv_to_fat(int64_t t, uint16_t *fdate, uint16_t *ftime);
+
 // Calendar -> Unix time. Returns false if any field is out of range or the day doesn't exist
 // in that month (wday is ignored).
 bool timeconv_from_cal(const timeconv_cal_t *cal, int64_t *t);

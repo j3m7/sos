@@ -30,6 +30,7 @@ static struct {
     char data[256];
     size_t len;
     bool dir;
+    uint16_t fdate, ftime;      // set by f_utime() (#676)
 } card[CARD_FILES];
 static FSIZE_t lseek_limit;     // f_lseek() stops here and still says FR_OK (0: no limit)
 
@@ -135,6 +136,24 @@ FRESULT f_sync(FIL *fp) {
     (void)fp;
     nsyncs++;
     return sync_result;
+}
+
+// SETSTAT's size (#676): the file ends at the position.
+FRESULT f_truncate(FIL *fp) {
+    if (!(fp->mode & FA_WRITE))
+        return FR_DENIED;
+    if (fp->pos < card[fp->slot].len)
+        card[fp->slot].len = fp->pos;
+    return FR_OK;
+}
+
+FRESULT f_utime(const char *path, const FILINFO *fno) {
+    int i = card_find(path);
+    if (i < 0)
+        return FR_NO_FILE;
+    card[i].fdate = fno->fdate;
+    card[i].ftime = fno->ftime;
+    return FR_OK;
 }
 
 // What files.c uses besides; SFTP never gets there.
@@ -409,6 +428,19 @@ TEST(exclusive_create) {
     CHECK_EQ(sftp_fs_close(fd), 0);
 }
 
+// EXCL without CREAT creates nothing, so a read-only open can't make a file anywhere, a
+// protected path included (fuzz_sftp_fs, found on #683).
+TEST(exclusive_without_create_creates_nothing) {
+    setup();
+    CHECK_EQ(sftp_fs_open("/var/conf/x", FA_READ | SFTP_FS_EXCL), -1);
+    CHECK_EQ(card_find("/var/conf/x"), -1);
+    CHECK_EQ(sftp_fs_open("/new", FA_READ | SFTP_FS_EXCL), -1);
+    CHECK_EQ(card_find("/new"), -1);
+    int fd = sftp_fs_open("/old", FA_READ | SFTP_FS_EXCL);  // an existing file opens as READ
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
 // F119: REMOVE takes files only, RMDIR directories only.
 TEST(remove_and_rmdir_check_the_type) {
     setup();
@@ -421,6 +453,103 @@ TEST(remove_and_rmdir_check_the_type) {
     CHECK_EQ(sftp_fs_remove("/old"), 0);
     CHECK_EQ(sftp_fs_rmdir("/dir"), 0);
     CHECK(card_find("/old") < 0 && card_find("/dir") < 0);
+}
+
+// --- SETSTAT and FSETSTAT (#676) ----------------------------------------------------------------
+
+#define T_2025 1764590405u          // 2025-12-01 12:00:05 UTC
+#define FDATE_2025 ((2025 - 1980) << 9 | 12 << 5 | 1)
+#define FTIME_2025 (12 << 11 | 0 << 5 | 5 / 2)
+
+TEST(settime_sets_the_modification_time) {
+    setup();
+    CHECK_EQ(sftp_fs_settime("/old", T_2025), 0);
+    CHECK_EQ(card[card_find("/old")].fdate, FDATE_2025);
+    CHECK_EQ(card[card_find("/old")].ftime, FTIME_2025);
+    CHECK_EQ(sftp_fs_settime("/missing", T_2025), -1);
+    // A time FAT can't hold: accepted, the date left (as tar does; scp -p would say "Failure").
+    CHECK_EQ(sftp_fs_settime("/old", 100), 0);
+    CHECK_EQ(card[card_find("/old")].fdate, FDATE_2025);
+    int fd = sftp_fs_open("/old", FA_WRITE);
+    int syncs = nsyncs;
+    CHECK_EQ(sftp_fs_fsettime(fd, 1), 0);
+    CHECK_EQ(nsyncs, syncs);                                // nothing to do: not even a sync
+    CHECK_EQ(card[card_find("/old")].fdate, FDATE_2025);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
+// A handle's file is synced first, so the close (which stamps a modified file) leaves the time.
+TEST(fsettime_syncs_then_sets_the_time) {
+    setup();
+    int fd = sftp_fs_open("/up", FA_WRITE | FA_CREATE_ALWAYS);
+    CHECK_EQ(put(fd, "abc", 0), 3);
+    CHECK_EQ(nsyncs, 0);
+    CHECK_EQ(sftp_fs_fsettime(fd, T_2025), 0);
+    CHECK_EQ(nsyncs, 1);
+    CHECK_EQ(card[card_find("/up")].fdate, FDATE_2025);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    sync_result = FR_DISK_ERR;
+    fd = sftp_fs_open("/up", FA_WRITE);
+    CHECK_EQ(sftp_fs_fsettime(fd, T_2025 + 86400), -1);    // a failed sync fails it
+    CHECK_EQ(card[card_find("/up")].fdate, FDATE_2025);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(sftp_fs_fsettime(fd, T_2025), -1);            // closed
+}
+
+TEST(truncate_cuts_or_extends_with_zeros) {
+    setup();
+    CHECK_EQ(sftp_fs_truncate("/old", 2), 0);
+    CHECK_EQ(card[card_find("/old")].len, 2);
+    CHECK_EQ(sftp_fs_truncate("/old", 4), 0);
+    CHECK_MEM(card[card_find("/old")].data, "he\0\0", 4);
+    CHECK_EQ(sftp_fs_truncate("/missing", 0), -1);
+    CHECK(card_find("/missing") < 0);                       // not created
+    CHECK_EQ(sftp_fs_truncate("/old", 1ull << 32), -1);     // past FAT32's offsets
+    // The gap a write may leave, and no more (the card's model stops at 256 bytes, so the
+    // refusal must come before any seek or write).
+    CHECK_EQ(sftp_fs_truncate("/old", 4 + SFTP_FS_GAP_MAX + 1), -1);
+    CHECK_EQ(card[card_find("/old")].len, 4);
+    CHECK(files_busy() == false);                           // its handle is closed
+}
+
+TEST(ftruncate_needs_a_handle_open_for_writing) {
+    setup();
+    int fd = sftp_fs_open("/old", FA_READ);
+    CHECK_EQ(sftp_fs_ftruncate(fd, 1), -1);
+    CHECK_EQ(sftp_fs_ftruncate(fd, 9), -1);                 // nor extended
+    CHECK_EQ(card[card_find("/old")].len, 5);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    fd = sftp_fs_open("/old", FA_READ | FA_WRITE);
+    CHECK_EQ(sftp_fs_ftruncate(fd, 1), 0);
+    CHECK_EQ(card[card_find("/old")].len, 1);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
+// Owner and permissions: accepted and ignored, but only for a path that exists and may change.
+TEST(setstat_checks_the_path) {
+    setup();
+    card_add("/sys/x", "s");
+    CHECK_EQ(sftp_fs_setstat_check("/old"), 0);
+    CHECK_EQ(sftp_fs_setstat_check("/missing"), -1);
+    CHECK_EQ(sftp_fs_setstat_check("/sys/x"), -1);
+    CHECK_EQ(sftp_fs_settime("/sys/x", T_2025), -1);
+    CHECK_EQ(card[card_find("/sys/x")].fdate, 0);
+    CHECK_EQ(sftp_fs_truncate("/sys/x", 0), -1);
+    int fd = sftp_fs_open("/sys/x", FA_READ);               // reading is allowed
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_fsetstat_check(fd), -1);
+    CHECK_EQ(sftp_fs_fsettime(fd, T_2025), -1);
+    CHECK_EQ(sftp_fs_fsettime(fd, 1), -1);                  // refused before the date's check
+    CHECK_EQ(sftp_fs_ftruncate(fd, 0), -1);
+    CHECK_EQ(sftp_fs_ftruncate(fd, 9), -1);
+    CHECK_EQ(card[card_find("/sys/x")].fdate, 0);
+    CHECK_EQ(card[card_find("/sys/x")].len, 1);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    fd = sftp_fs_open("/old", FA_READ);
+    CHECK_EQ(sftp_fs_fsetstat_check(fd), 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(sftp_fs_fsetstat_check(fd), -1);
+    CHECK_EQ(sftp_fs_fsetstat_check(-1), -1);
 }
 
 TEST_MAIN(
@@ -439,5 +568,11 @@ TEST_MAIN(
     RUN(a_gap_reads_as_zeros);
     RUN(append_writes_at_the_end);
     RUN(exclusive_create);
+    RUN(exclusive_without_create_creates_nothing);
     RUN(remove_and_rmdir_check_the_type);
+    RUN(settime_sets_the_modification_time);
+    RUN(fsettime_syncs_then_sets_the_time);
+    RUN(truncate_cuts_or_extends_with_zeros);
+    RUN(ftruncate_needs_a_handle_open_for_writing);
+    RUN(setstat_checks_the_path);
 )
