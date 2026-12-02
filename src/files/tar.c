@@ -173,6 +173,7 @@ static uint64_t path_hash(const char *s) {
 // is never moved or grown, so the heap gets no holes from copies (a doubling realloc left the old
 // array behind as a hole each time, and pushed the heap's top up, #687), and each block is asked
 // for on its own against HEAP_KEEP: on a busy heap the run remembers what fits, 512 at a time.
+// The first block refused ends it for the run, even if the heap frees up later (as said).
 // Each block is sorted, so a lookup is a binary search per block (at most 16 of 9 steps).
 
 // How many hashes block `b` holds.
@@ -215,6 +216,8 @@ static void seen_add(shell_t *sh, tarjob_t *j, const char *path) {
         return;
     size_t b = j->seen_n / SEEN_BLOCK;
     if (j->seen_n % SEEN_BLOCK == 0) {      // the last block is full: a new one
+        if (j->said_seen)                   // once said, not again: "from here" stays true
+            return;
         uint64_t *p = NULL;
         if (b < SEEN_BLOCKS && heap_free() >= SEEN_BLOCK * sizeof(*p) + HEAP_KEEP)
             p = heap_alloc(HEAP_FILES, SEEN_BLOCK * sizeof(*p));

@@ -548,10 +548,14 @@ void log_msg(int priority, const char *fmt, ...) {
 
 
 static size_t files_most;        // the most the files tag held while the last job ran
+static int heap_more_at;         // at this step the heap frees up to heap_more (0: never)
+static size_t heap_more;
+static int said_at;              // the step at which "too many names" was first printed
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
     files_most = 0;
+    said_at = 0;
     while (true) {
         if (cancel_after && steps == cancel_after) {
             CHECK(!step(sh, arg, true));
@@ -560,6 +564,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         if (swap_after && steps == swap_after)
             card_gen++;
         steps++;
+        if (heap_more_at && steps == heap_more_at)
+            heap_free_now = heap_more;
+        if (!said_at && out && strstr(out, "too many names"))
+            said_at = steps;
         if (heap_tag_used(HEAP_FILES) > files_most)
             files_most = heap_tag_used(HEAP_FILES);
         if (!step(sh, arg, false))
@@ -2070,6 +2078,23 @@ TEST(xf_remembers_what_the_heap_allows) {
     CHECK_HAS("tar: d/F1050.TXT: exists (-f replaces it)\n");   // a clash, not caught as one
     CHECK_HAS("1101 files, 1 directories, 2 skipped: ");
     CHECK(files_most <= job + 2 * 4096 + 512);  // two blocks, never a third
+    int said = said_at;
+    CHECK(said > 0);
+    check_released();
+
+    // Once said, tar doesn't start remembering again when the heap frees up: "from here" holds.
+    setup();
+    heap_counts = true;
+    heap_free_now = job + 64 * 1024 + 4096 + 4096 + 2048;
+    heap_more = 300 * 1024;
+    heap_more_at = said + 10;
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    heap_more_at = 0;
+    CHECK_HAS("too many names to remember (1024)");
+    CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");
+    CHECK(files_most <= job + 2 * 4096 + 512);
     check_released();
 }
 
