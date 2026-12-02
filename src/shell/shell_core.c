@@ -2097,6 +2097,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             pend_drop(sh);
             shown_forget(sh);
             answer_question(sh, NULL);
+            if (sh->job) {                      // the answer started a job (the console's
+                stash(sh, buf + i + 1, n - (i + 1));    // login holding its question back,
+                return;                         // #667): the rest is the job's, no prompt
+            }
             prompt(sh);
         } else if (c == 0x04) {                  // Ctrl-D on an empty line: logout
             if (sh->le.len == 0) {
@@ -2110,6 +2114,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                     }
                 } else {
                     shell_logout(sh);
+                    if (sh->job) {              // the console locked and holds its question
+                        stash(sh, buf + i + 1, n - (i + 1));    // back (#667): no prompt
+                        return;
+                    }
                 }
                 prompt(sh);
             }
@@ -2144,6 +2152,7 @@ static void poll_raw(shell_t *sh) {
         size_t len = sh->ahead_len;
         sh->ahead_len = 0;
         raw_keys(sh, sh->ahead, len);
+        wipe(sh->ahead, len);   // it may have held a password's bytes (the login's job, #667)
     }
     char buf[32];
     int n;
@@ -2152,6 +2161,7 @@ static void poll_raw(shell_t *sh) {
         raw_keys(sh, buf, (size_t)n);
         total += (size_t)n;
     }
+    wipe(buf, sizeof(buf));     // as above
     if (!sh->job)               // key() must not end the job, but don't call NULL if it did
         return;
     if (!sh->job(sh, sh->job_arg, false)) {
