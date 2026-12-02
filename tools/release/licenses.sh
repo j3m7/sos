@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# The license texts a release's images must ship with: SOS's LICENSE and THIRD_PARTY.md, and
+# the license of each library linked into a published image (BSD, MIT, Apache-2.0, zlib and
+# FatFs's terms ask for their notice to go with a binary; wolfSSL's GPL with the source offer).
+# Not the Wi-Fi driver's: no published image holds it (THIRD_PARTY.md).
+# Run where the images were built (.github/workflows/release.yml, the offline job), like
+# tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
+# WOLFSSL_ROOT, WOLFSSH_ROOT, SDCARD_ROOT or LUA_ROOT name other trees.
+#
+#   tools/release/licenses.sh TAG OUTDIR
+#
+# Writes OUTDIR/sos-TAG-licenses.tar.gz, unpacking to sos-TAG-licenses/ with LICENSE,
+# THIRD_PARTY.md and licenses/<library>.txt. Exits 1 if any text is missing: the bundle is never
+# written with a gap.
+
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$PWD
+
+if [[ $# -ne 2 ]]; then
+    sed -n '13,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+fi
+tag=$1 out=$2
+sdk=${PICO_SDK_PATH:?PICO_SDK_PATH is not set}
+wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
+wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
+sdcard=${SDCARD_ROOT:-$root/lib/sdcard}
+lua=${LUA_ROOT:-$root/lib/lua}
+
+name=sos-$tag-licenses
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+dir=$work/$name
+mkdir -p "$dir/licenses"
+
+# take <source file> <name in licenses/>
+take() {
+    [[ -s $1 ]] || { echo "licenses: no $1" >&2; exit 1; }
+    cp "$1" "$dir/licenses/$2.txt"
+}
+cp LICENSE THIRD_PARTY.md "$dir/"
+take "$sdk/LICENSE.TXT" pico-sdk                    # also covers the copied pico-examples files
+take "$sdk/lib/lwip/COPYING" lwip
+take "$sdk/lib/tinyusb/LICENSE" tinyusb
+take "$wolfssl/COPYING" wolfssl-gpl-3.0
+take "$wolfssl/LICENSING" wolfssl
+take "$wolfssh/LICENSING" wolfssh
+take "$sdcard/LICENSE" sd-card-library
+ff=$(find "$sdcard/src" -name LICENSE.txt -path '*ff15*' | head -1)
+take "${ff:-$sdcard/src/ff15/LICENSE.txt}" fatfs
+take "$root/lib/zlib/LICENSE" zlib
+# Lua's license is the comment at the end of lua.h, from its copyright line to the comment's end.
+sed -n '/^\* Copyright (C) [0-9-]* Lua\.org/,/^\*\//p' "$lua/lua.h" > "$dir/licenses/lua.txt"
+grep -q 'Permission is hereby granted' "$dir/licenses/lua.txt" ||
+    { echo "licenses: no license text at the end of $lua/lua.h" >&2; exit 1; }
+
+mkdir -p "$out"
+tar -czf "$out/$name.tar.gz" -C "$work" "$name"
+echo "licenses: $out/$name.tar.gz:"
+tar -tzf "$out/$name.tar.gz" | sed 's/^/  /'

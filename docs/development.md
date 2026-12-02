@@ -837,7 +837,9 @@ docs/releasing.md has the whole process). It runs in four jobs:
    the release. Each image's `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the
    tag.
 3. **package:** `tools/release/package.sh` adds the man and time zone bundles,
-   `provision.conf.example`, a tools tarball and `SHA256SUMS`, then refuses the lot if
+   `provision.conf.example`, a tools tarball, the license texts the images ship with
+   (`sos-<tag>-licenses.tar.gz`, made by `tools/release/licenses.sh` in the offline build job;
+   refused without every text) and `SHA256SUMS`, then refuses the lot if
    `tools/release/no-wifi-check.py` finds the Wi-Fi driver or its blob in any file, or an image of
    another preset. `tools/release/notes.sh` writes
    the curated notes: the tag's message, the config schema against the previous release's,
@@ -860,7 +862,8 @@ To see locally what a release would hold, from a clean checkout:
 ```sh
 for p in offline pico2; do
     tools/release/build.sh $p v0.0.1-rc.1 dist || break
-done && tools/release/package.sh v0.0.1-rc.1 dist dist/release
+done && tools/release/licenses.sh v0.0.1-rc.1 dist &&
+    tools/release/package.sh v0.0.1-rc.1 dist dist/release
 ```
 
 `.github/actions/setup` installs the tools: Arch packages, the Pico SDK 2.3.1 and picotool 2.3.1
