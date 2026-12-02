@@ -59,14 +59,24 @@ static void take(lua_held_t *h, lua_held_kind_t kind, const char *path, uint32_t
 
 FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
                       uint64_t now_us, void *buf, UINT cap, UINT *got) {
+    uint32_t id;
+    return lua_held_read_id(h, path, offset, card, now_us, 0, buf, cap, got, &id);
+}
+
+FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                         uint64_t now_us, uint32_t expect, void *buf, UINT cap, UINT *got,
+                         uint32_t *id) {
     *got = 0;
+    *id = 0;
     bool held;
     FRESULT fr = same(h, LUA_HELD_FILE, path, card, &held);
     if (fr != FR_OK)
         return fr;
     h->used_us = now_us;
-    if (held && h->ended && offset == h->pos)
-        return FR_OK;                           // the end, already reached: nothing more
+    if (held && h->ended && offset == h->pos) {
+        *id = h->id;                            // the end, already reached: nothing more
+        return expect && h->id != expect ? LUA_HELD_FILE_CHANGED : FR_OK;
+    }
     if (!held || !h->open) {                    // new, or closed (its end, or idle): open
         lua_held_release(h);
         take(h, LUA_HELD_FILE, path, card);
@@ -78,7 +88,13 @@ FRESULT lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t
             return fr;
         }
         h->open = true;
+        h->id = h->f.obj.sclust;
     }
+    if (expect && (h->id != expect || offset > f_size(&h->f))) {
+        lua_held_release(h);                    // not the file the earlier chunks came from
+        return LUA_HELD_FILE_CHANGED;
+    }
+    *id = h->id;
     if (offset != h->pos) {
         fr = f_lseek(&h->f, offset);
         if (fr == FR_OK)

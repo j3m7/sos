@@ -139,12 +139,18 @@ static void serve_read(void) {
         lua_held_release(&held);
         return;
     }
-    FRESULT fr = lua_held_read(&held, path, lua_req.offset, files_card(), time_us_64(),
-                               lua_req.data, LUA_REQ_DATA, &n);
+    uint32_t id;
+    FRESULT fr = lua_held_read_id(&held, path, lua_req.offset, files_card(), time_us_64(),
+                                  lua_req.arg, lua_req.data, LUA_REQ_DATA, &n, &id);
     if (fr == LUA_HELD_CARD_CHANGED) {
         req_error(FILES_CARD_CHANGED);
         return;
     }
+    if (fr == LUA_HELD_FILE_CHANGED) {
+        req_error("the file was replaced or cut while being read");
+        return;
+    }
+    lua_req.arg = id;
     if (fr != FR_OK) {
         req_error(files_error(fr));
         if (fr == FR_NO_FILE || fr == FR_NO_PATH || fr == FR_INVALID_NAME)
