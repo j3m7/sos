@@ -273,8 +273,8 @@ DESCRIPTION
     Adds up a directory tree, depth first: a line for each directory, its
     subdirectories before it, and last a line for each path with its
     counts:
-          2.3 MB    9.1 MB  /review/tmp/gas
-         19.8 MB   93.4 MB  /review/tmp (2952 files, 40 directories)
+          103 KB    224 KB  /dut/dir01/inner
+          104 KB    3.2 MB  /dut/dir01 (100 files, 2 directories)
     Without a path, the working directory. -s prints only each path's own
     line; -b gives exact byte counts instead of KB, MB and GB (for
     scripts). A file as the path gets its one line.
@@ -283,7 +283,9 @@ DESCRIPTION
     they take on the card, which is what 'sd' counts free: each file
     rounded up to whole clusters, and each directory's own clusters. With
     32 KB clusters a 100-byte file takes 32 KB, so a tree of small files
-    takes far more than its bytes ('sd' names the cluster size). On exFAT
+    takes far more than its bytes ('sd' names the cluster size): 3000
+    small files holding 3.0 MB took 96.6 MB, and freed that much when
+    deleted. du -s adds up such a tree in a couple of seconds. On exFAT
     a directory's own size is the one recorded for it; FAT32 records none,
     so there it is counted from the entries it holds (32 bytes each, a
     long name more), which can be less than it takes: a directory doesn't
