@@ -1,0 +1,26 @@
+NAME
+    fg - bring a background or stopped job to the foreground
+
+SYNOPSIS
+    fg
+    fg %<n>
+
+DESCRIPTION
+    Makes job <n> of this shell ('jobs' lists them) the foreground job
+    again: first what it printed while in the background is shown, then it
+    runs on the screen as if typed there, taking Ctrl-C and Ctrl-Z. Without
+    <n>, the job started or stopped last.
+
+        sos> fg %1
+        tar xf /big.tar /x
+        [... what tar printed meanwhile ...]
+
+    A job that stopped because it asked a question gets its question posed
+    now ("Really? (y/n) ", a password prompt): answer it as usual. A
+    full-screen program that stopped because it needed the screen starts
+    drawing now. A job that has ended shows its notice instead.
+
+    'fg' must be alone on its line: no pipes or '>' after it.
+
+SEE ALSO
+    bg, jobs, kill

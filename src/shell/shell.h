@@ -151,19 +151,35 @@ typedef struct {
     struct chain *chain;
 } shell_ctx_t;
 
-typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_DONE } shell_bg_state_t;
+typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
+
+// A question a background job asked (shell_ask() and the calls that follow it): kept until
+// `fg` poses it (jobs.md §3.4).
+typedef struct {
+    shell_answer_fn fn;         // NULL: none
+    void *arg;
+    const char *prompt;
+    bool secret, eof, words;
+    shell_ask_complete_fn complete;
+    const char *chars;
+    char *hist;
+    size_t hist_size;
+} shell_question_t;
 
 typedef struct {
     unsigned char id;           // %n: 1, 2, 3 (the smallest free); 0 while the entry is free
     unsigned char state;        // shell_bg_state_t
     unsigned char showing;      // its held output is on the screen now: SHOW_* (shell_core.c)
     bool failed;                // it called shell_job_failed(), or was ended (why)
-    const char *why;            // ended from outside: "killed", "asks a question", ...; NULL
+    bool told;                  // STOPPED: its "[n] stopped" line has been shown
+    const char *why;            // "killed"; while STOPPED, why: "asks a question", "needs the
+                                // screen", NULL for Ctrl-Z
     shell_ctx_t ctx;            // parked while another job is stepped
-    shell_answer_fn ask;        // a question it asked: until phase 2 (#717) the job ends instead
-    void *ask_arg;
+    shell_question_t ask;       // the question it asked, posed by `fg`
     holdbuf_t held;             // its terminal output not yet shown; buf NULL until the first byte
     uint64_t started_us;
+    uint32_t touched;           // when last started or stopped (a count): `fg` and `bg` take the
+                                // latest
     char line[SHELL_JOB_LINE];  // its command line, cut to fit
 } shell_bg_t;
 
@@ -513,10 +529,22 @@ static inline const char *shell_stop_reason(const shell_t *sh) {
            : !sh->ending ? "Ctrl-C" : sh->end_why ? sh->end_why : "the session ended";
 }
 
-// `jobs [-o [%]<n>]` and `kill [%]<n>` (docs/design/jobs.md §3.4): the commands, for shell.c's
-// table.
+// `jobs [-o [%]<n>]`, `kill [%]<n>`, `fg [[%]<n>]` and `bg [[%]<n>]` (docs/design/jobs.md
+// §3.4): the commands, for shell.c's table.
 void shell_jobs_command(shell_t *sh, int argc, char **argv);
 void shell_kill_command(shell_t *sh, int argc, char **argv);
+void shell_fg_command(shell_t *sh, int argc, char **argv);
+void shell_bg_command(shell_t *sh, int argc, char **argv);
+
+// For a module that keeps state behind a question or a job of a shell (Lua's prompt): the
+// question may wait in the foreground or in a stopped background job (jobs.md §3.4), the job may
+// run in either. True if `fn` is a question this shell waits on.
+bool shell_question_pending(const shell_t *sh, shell_answer_fn fn);
+// Drop that question, not answered, wherever it waits (its owner has gone): the foreground's as
+// shell_cancel_question() does; a stopped job's, which then ends if it has no job left.
+void shell_question_drop(shell_t *sh, shell_answer_fn fn);
+// True if `fn` runs as a job of this shell: the foreground's, or a background one, stopped too.
+bool shell_job_is(const shell_t *sh, shell_job_fn fn);
 
 // Is the command running now a background job (`<line> &`)?
 static inline bool shell_in_background(const shell_t *sh) {

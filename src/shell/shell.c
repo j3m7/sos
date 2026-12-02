@@ -345,6 +345,8 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "<command> &       run a command in the background (its output held)\n");
     shell_printf(sh, "jobs [-o %%<n>]    background jobs [show one's held output now]\n");
     shell_printf(sh, "kill %%<n>         stop a background job\n");
+    shell_printf(sh, "fg [%%<n>]         bring a job to the foreground (Ctrl-Z stops one)\n");
+    shell_printf(sh, "bg [%%<n>]         let a stopped job run on in the background\n");
     shell_printf(sh, "temp              chip temperature, lowest and highest since boot\n");
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
@@ -2318,6 +2320,8 @@ static const shell_cmd_t commands[] = {
     {"load", run_load, NULL, NULL, 0},
     {"jobs", NULL, shell_jobs_command, NULL, 0},
     {"kill", NULL, shell_kill_command, NULL, 0},
+    {"fg", NULL, shell_fg_command, NULL, 0},
+    {"bg", NULL, shell_bg_command, NULL, 0},
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},

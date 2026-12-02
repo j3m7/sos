@@ -313,8 +313,7 @@ void chat_unregister(shell_t *sh) {
         return;
     // At the chat prompt: its question goes too, so the room alone doesn't make a dropped SSH
     // session worth keeping (ssh/detach.h). A session that has ended has no question left.
-    if (sh->answer == chat_line)
-        shell_cancel_question(sh);
+    shell_question_drop(sh, chat_line);     // here, or in a stopped background job
     leave_room(p);
     p->sh = NULL;
 }

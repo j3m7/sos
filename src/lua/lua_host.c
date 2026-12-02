@@ -705,6 +705,14 @@ static void serve(bool main_loop) {
 
 static bool repl;                       // the owner is at the Lua prompt (`lua` alone)
 static void repl_answer(shell_t *sh, char *answer, void *arg);
+static bool repl_step(shell_t *sh, void *arg, bool cancel);
+static bool repl_quit_step(shell_t *sh, void *arg, bool cancel);
+
+// The prompt's shell runs one of its jobs (a line, or the quitting), in the foreground or as a
+// background job (shell/shell.h: Ctrl-Z, `lua &`).
+static bool repl_job_runs(const shell_t *sh) {
+    return shell_job_is(sh, repl_step) || shell_job_is(sh, repl_quit_step);
+}
 // The prompt's own Up/Down and Ctrl-R history (shell_ask_history, #669): there while the prompt
 // is, wiped and freed with it in finish(); NULL if it couldn't be had (no history then).
 static char *repl_hist;
@@ -748,8 +756,8 @@ static void finish(void) {
     owner_code = NULL;
     lua_job.code = NULL;
     free_buffers();                     // core 1 is done with them: the job is LJ_DONE
-    if (repl_hist && owner && owner->ask_hist == repl_hist)
-        shell_cancel_question(owner);   // (every path ends the question first: a guard)
+    if (repl_hist && owner)             // (every path ends the question first: a guard), here
+        shell_question_drop(owner, repl_answer);    // or in a stopped background job
     repl_hist_free();
     owner = NULL;
     repl = false;
@@ -856,9 +864,10 @@ void lua_host_poll(bool main_loop) {
         serve(main_loop);
     }
     // At the prompt, the owner's shell is always either answering our question or running one of
-    // our jobs. If it's doing neither, its session ended (shell_end() or shell_init() dropped the
-    // question): close the prompt.
-    if (repl && owner && lua_job.state != LJ_IDLE && !owner->job && owner->answer != repl_answer) {
+    // our jobs (in the foreground or in the background). If it's doing neither, its session ended
+    // (shell_end() or shell_init() dropped the question): close the prompt.
+    if (repl && owner && lua_job.state != LJ_IDLE && !repl_job_runs(owner) &&
+        !shell_question_pending(owner, repl_answer)) {
         owner = NULL;
         lua_job.repl_quit = true;
         lua_job.cancel = true;
@@ -866,11 +875,11 @@ void lua_host_poll(bool main_loop) {
     }
     // The prompt ended while its shell waited for a line: stopped from elsewhere (`lua stop`).
     // Nothing on that shell would notice, so close it here and give the shell back.
-    if (repl && owner && lua_job.state == LJ_DONE && !owner->job) {
+    if (repl && owner && lua_job.state == LJ_DONE && !repl_job_runs(owner)) {
         shell_t *sh = owner;
         lua_out.tail = lua_out.head;
         shell_hide_input(sh);
-        shell_cancel_question(sh);
+        shell_question_drop(sh, repl_answer);
         shell_eprintf(sh, "lua: the prompt was stopped ('lua stop')\n");
         shell_show_input(sh);
         finish();
