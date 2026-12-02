@@ -1530,8 +1530,10 @@ static bool fix_plan(shell_t *sh, check_job_t *j) {
     say_card(sh, CARD_SAY_ASK, true);           // the card the answer repairs (#663)
     // Input typed during the check would answer the question before the plan was read: drop it,
     // as the pager drops what was typed before it.
-    sdcrypt_wipe(sh->ahead, sh->ahead_len);
-    sh->ahead_len = 0;
+    if (!shell_in_background(sh)) {    // a background job's input is the foreground's (jobs.md)
+        sdcrypt_wipe(sh->ahead, sh->ahead_len);
+        sh->ahead_len = 0;
+    }
     fix_asking = j;
     shell_ask(sh, "Repair the card? Type 'yes': ", false, on_fix_confirm, j);
     return false;

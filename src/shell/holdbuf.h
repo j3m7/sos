@@ -40,4 +40,13 @@ void holdbuf_put(holdbuf_t *h, const char *s, size_t n);
 void holdbuf_replay(holdbuf_t *h, void (*write)(void *ctx, const char *s, int n), void *ctx,
                     const char *eol);
 
+// Take up to `n` of the oldest bytes held into `out` (they leave the buffer); returns how many.
+// The count of bytes lost stays for the caller, who shows it first (jobs: the held output of a
+// background job, shown a bit at a time as the channel takes it).
+size_t holdbuf_get(holdbuf_t *h, char *out, size_t n);
+
+// Move what is held into `buf` of `cap` bytes (cap >= the bytes held), oldest first at its
+// start: for a buffer that grows. The old buffer is the caller's to free.
+void holdbuf_move(holdbuf_t *h, char *buf, size_t cap);
+
 #endif
