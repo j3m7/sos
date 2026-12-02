@@ -1562,12 +1562,12 @@ void shell_console_start(shell_t *console) {
         log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                 "console: no console password is set: the console is open to "
                 "anyone at the port (`passwd` sets one)");
-    // Wrong answers from before this boot still count: say so, since the first check will wait.
+    // Wrong answers from before this boot still count: say so, since the first question waits.
     unsigned kept = failflash_count();
     if (kept && settings_console_has_password())
         log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                 "console: %u wrong password%s since the last right one, "
-                "counted across reboots; the next check waits for it",
+                "counted across reboots; the first password question waits for it",
                 kept, kept == 1 ? "" : "s");
     login_start(console, &console_login);
 }

@@ -55,6 +55,10 @@ static void count_attempt(void) {
 // - checking: the check in slices, until it's decided.
 static bool waiting;
 static bool done;                       // a command's check that Ctrl-C dropped: end the job
+// The job was cancelled within the delay with no question up (a `logout` in a refused pipeline):
+// login_poll() asks, holding the question back, once no job runs. A cancelled job can't start the
+// wait itself: the shell clears its job after the cancel.
+static bool ask_due;
 
 // Whole seconds left of the wait, rounded up.
 static unsigned secs_left(void) {
@@ -63,6 +67,7 @@ static unsigned secs_left(void) {
 }
 
 static void ask_now(shell_t *sh) {
+    ask_due = false;
     shell_ask(sh, "Password: ", true, on_password, NULL);
 }
 
@@ -117,8 +122,10 @@ static bool login_job(shell_t *sh, void *arg, bool cancel) {
         wipe(pending, sizeof(pending));
         if (then_fn)
             then_fn = NULL;
-        else
+        else if (hooks->now_ms() >= not_before)
             ask_now(sh);
+        else
+            ask_due = true;             // not yet: login_poll() holds it back
         return false;
     }
     if (done) {
@@ -174,6 +181,7 @@ static void run_job(shell_t *sh) {
 // Ask for the password, or (outside the job: at boot, `logout`, the gate) hold the question back
 // in the job until the delay a wrong answer earned has passed.
 static void ask(shell_t *sh) {
+    ask_due = false;
     if (hooks->now_ms() >= not_before) {
         ask_now(sh);
         return;
@@ -209,7 +217,7 @@ void login_start(shell_t *console, const login_hooks_t *h) {
     // prompt waits for it.
     failures = hooks->kept_failures ? hooks->kept_failures() : 0;
     not_before = hooks->now_ms() + delay_ms(failures);
-    have_pending = checking = waiting = done = false;
+    have_pending = checking = waiting = done = ask_due = false;
     last_activity = hooks->now_ms();
     was_connected = false;
     dropping = false;
@@ -311,6 +319,11 @@ static void auto_lock(shell_t *console, const char *why) {
 void login_poll(shell_t *console, bool connected, uint32_t idle_limit_ms) {
     bool dropped = was_connected && !connected;
     was_connected = connected;
+    if (ask_due && hooks && locked && !shell_job_running(console) && !console->answer) {
+        shell_hide_input(console);      // a prompt the shell drew meanwhile: not on a locked console
+        ask(console);
+        shell_show_input(console);
+    }
     if (!hooks || locked || !hooks->has_password() || hooks->no_keys()) {
         dropping = false;
         return;

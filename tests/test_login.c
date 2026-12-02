@@ -125,7 +125,8 @@ static bool endless_job(shell_t *s, void *arg, bool cancel) {
 }
 
 static const shell_cmd_t commands[] = {
-    {"job", NULL, NULL, NULL, 0}, {"logout", NULL, NULL, NULL, 0}, {0}};
+    {"job", NULL, NULL, NULL, 0}, {"logout", NULL, NULL, NULL, 0},
+    {"sink", NULL, NULL, NULL, SHELL_STDIN}, {0}};      // sink: reads a pipe until cancelled
 static const shell_cmd_t *const tables[] = {commands, NULL};
 
 const shell_cmd_t *const *shell_command_tables(const shell_t *s) {   // as shell.c does
@@ -165,7 +166,7 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
     const char *args = words_join(argc, argv);
     snprintf(cmd, sizeof(cmd), args ? "%s %s" : "%s", argv[0], args);
-    if (!strcmp(cmd, "job")) {
+    if (!strcmp(cmd, "job") || !strcmp(cmd, "sink")) {
         shell_run_job(s, endless_job, NULL);
         return true;
     }
@@ -1050,6 +1051,118 @@ TEST(a_delay_across_the_32_bit_ms_wrap_ends) {
     CHECK(!login_locked());
 }
 
+// --- the question held back after a lock within the delay (#667 review) -------------------------
+
+// Open the console, then give passwd one wrong current password: a 1 s delay runs, the console
+// still open.
+static void open_with_a_delay(void) {
+    boot("open sesame");
+    open_and_passwd();
+    answer_and_wait("guess\r", 100);
+    CHECK(shown("wrong password\n"));
+    CHECK(!login_locked());
+    clear_out();
+}
+
+// No "sos> " on a locked console, "next try" said once, and "Password: " only after the delay.
+static void check_held_back(unsigned waited_ms) {
+    CHECK(login_locked());
+    CHECK(!shown("sos> "));
+    CHECK(!shown("Password: "));
+    const char *n = strstr(out, "next try in 1 s\n");
+    CHECK(n != NULL);
+    CHECK(n == NULL || strstr(n + 1, "next try") == NULL);
+    run_ms(1000 - waited_ms - 100);
+    CHECK(!shown("Password: "));
+    run_ms(200);
+    CHECK(shown("Password: "));
+    CHECK(!shown("sos> "));
+    answer_and_wait("open sesame\r", 100);
+    CHECK(!login_locked());
+}
+
+TEST(logout_within_the_delay_holds_the_question) {
+    open_with_a_delay();
+    type("logout\r");
+    run_ms(50);
+    CHECK(shown("console locked\n"));
+    check_held_back(50);
+}
+
+// Ctrl-D at sos> is a logout: the rest of what was typed goes to the login's job, and no prompt.
+TEST(ctrl_d_within_the_delay_holds_the_question) {
+    open_with_a_delay();
+    type("\x04" "open sesame\r");               // and a password in the same chunk
+    run_ms(50);
+    CHECK(shown("console locked\n"));
+    CHECK(!shown("open sesame"));
+    check_held_back(50);
+    CHECK_EQ(begins, 3);                        // the login, the passwd guess, the last answer
+}
+
+// `logout` in a pipeline: the login's raw job is refused (not in a pipeline) and cancelled; the
+// question then waits for the delay, from login_poll(), and the shell's prompt is taken back.
+TEST(logout_in_a_refused_pipeline_holds_the_question) {
+    open_with_a_delay();
+    type("logout | sink\r");
+    run_ms(50);
+    CHECK(shown("not in a pipeline"));
+    CHECK(login_locked());
+    CHECK(!shown("Password: "));                // not asked early: the delay holds
+    CHECK(shown("next try in 1 s\n"));          // login_poll() started the wait
+    clear_out();
+    int before = begins;
+    type("open sesame\r");                      // typed during the wait: never an answer
+    run_ms(100);
+    CHECK_EQ(begins, before);
+    CHECK(!shown("open sesame"));
+    run_ms(700);
+    CHECK(!shown("Password: "));
+    run_ms(200);
+    CHECK(shown("Password: "));
+    answer_and_wait("open sesame\r", 100);
+    CHECK(!login_locked());
+}
+
+// The console locking itself (idle) within the delay: the question waits too.
+TEST(auto_lock_within_the_delay_holds_the_question) {
+    open_with_a_delay();
+    idle_limit = 200;
+    run_ms(250);
+    CHECK_EQ(auto_locks, 1);
+    CHECK(shown("console locked (idle)\n"));
+    idle_limit = 0;
+    check_held_back(250);
+}
+
+// The gate within the delay: a line reaching the shell while locked asks again, held back.
+TEST(gate_within_the_delay_holds_the_question) {
+    open_with_a_delay();
+    type("logout\r");
+    run_ms(1100);                               // the delay ends: the question is up
+    CHECK(shown("Password: "));
+    answer_and_wait("guess two\r", 100);        // wrong: 2 s
+    run_ms(2100);
+    shell_cancel_question(&sh);                 // the question gone somehow (as gate_holds_...)
+    clear_out();
+    answer_and_wait("guess two\r", 100);        // would be wrong; just a line at the gate now
+    CHECK_EQ(n_executed, 1);                    // only the logout ever ran
+    CHECK(login_locked());
+    CHECK(shown("Password: "));                 // no delay left: asked at once
+}
+
+// Raw mode wipes what it read: a right password with a secret typed after it in the same chunk.
+TEST(raw_mode_wipes_typed_ahead_secrets) {
+    boot("open sesame");
+    type("open sesame\rNEWSECRETPW\r");
+    run_ms(200);
+    CHECK(!login_locked());
+    const char *p = (const char *)&sh;
+    for (size_t i = 0; i + 11 <= sizeof(sh); i++)
+        CHECK(memcmp(p + i, "NEWSECRETPW", 11) != 0);
+    CHECK_EQ(n_executed, 0);                    // dropped with the check (accepted, #667)
+}
+
 TEST_MAIN(
     RUN(locked_console_shows_only_the_prompt);
     RUN(right_password_opens_and_greets);
@@ -1059,6 +1172,12 @@ TEST_MAIN(
     RUN(ctrl_c_empty_and_ctrl_d_just_ask_again);
     RUN(ctrl_c_during_the_check_or_the_delay);
     RUN(the_prompt_waits_and_typing_ahead_is_discarded);
+    RUN(logout_within_the_delay_holds_the_question);
+    RUN(ctrl_d_within_the_delay_holds_the_question);
+    RUN(logout_in_a_refused_pipeline_holds_the_question);
+    RUN(auto_lock_within_the_delay_holds_the_question);
+    RUN(gate_within_the_delay_holds_the_question);
+    RUN(raw_mode_wipes_typed_ahead_secrets);
     RUN(password_is_wiped_after_use);
     RUN(overlong_answer_is_wrong_without_a_check);
     RUN(check_that_cannot_start_counts_as_wrong);
