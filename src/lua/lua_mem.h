@@ -38,8 +38,9 @@ typedef struct {
 void lua_mem_begin(lua_mem_t *m, uint32_t limit);
 
 // Lua's lua_Alloc, ud a lua_mem_t. Growth is refused (NULL, and Lua raises "not enough memory")
-// past the script's limit, or when it would leave less than HEAP_RESERVE free. Shrinking and
-// freeing always succeed. Blocks are HEAP_LUA's.
+// past the script's limit, or when it would leave less than HEAP_RESERVE free; a block that grows
+// is counted at its whole new size, since realloc may hold the old and the new at once while it
+// moves it. Shrinking and freeing always succeed. Blocks are HEAP_LUA's.
 void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize);
 
 // Before a script starts: NULL if there's room, else LUA_START_REFUSED. Room is the request and

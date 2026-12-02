@@ -61,6 +61,30 @@ TEST(growth_past_the_reserve_is_refused_shrinking_is_not) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
+// A block that grows may move: realloc holds the old and the new at once. A 48 KB table doubling
+// near the edge needs 96 KB free above the reserve, not 48 KB.
+TEST(a_growing_block_is_counted_at_its_whole_new_size) {
+    lua_mem_t m;
+    lua_mem_begin(&m, 1024 * 1024);
+    fake_heap((size_t)-1 / 2);
+    char *a = lua_mem_alloc(&m, NULL, 0, 48 * 1024);
+    CHECK(a != NULL);
+    size_t held = heap_tag_used(HEAP_LUA);
+    // The net growth (48 KB) fits above the reserve, old + new (96 KB more) doesn't: refused.
+    fake_heap(held + HEAP_RESERVE + 60 * 1024);
+    m.room = 0;
+    CHECK(lua_mem_alloc(&m, a, 48 * 1024, 96 * 1024) == NULL);
+    CHECK_EQ(m.used, 48 * 1024);
+    // With room for the new block beside the old, it grows.
+    fake_heap(held + HEAP_RESERVE + 100 * 1024);
+    char *b = lua_mem_alloc(&m, a, 48 * 1024, 96 * 1024);
+    CHECK(b != NULL);
+    CHECK_EQ(m.used, 96 * 1024);                        // the net, as Lua counts it
+    lua_mem_alloc(&m, b, 96 * 1024, 0);
+    CHECK_EQ(m.used, 0);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
 TEST(the_scripts_own_limit_still_holds) {
     lua_mem_t m;
     lua_mem_begin(&m, 10000);
@@ -192,6 +216,7 @@ TEST(start_check_against_the_board) {
 
 TEST_MAIN(
     RUN(growth_past_the_reserve_is_refused_shrinking_is_not);
+    RUN(a_growing_block_is_counted_at_its_whole_new_size);
     RUN(the_scripts_own_limit_still_holds);
     RUN(the_heap_is_looked_at_again_after_some_growth);
     RUN(a_growing_script_stops_with_not_enough_memory_and_the_reserve_holds);

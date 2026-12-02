@@ -49,7 +49,11 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     if (nsize > osize) {
         if (m->used - osize + nsize > m->limit)
             return NULL;                        // Lua raises "not enough memory"
-        if (!may_grow(m, nsize - osize))
+        // A block that grows may move, and realloc then holds the old and the new together
+        // until it has copied: so the room asked for is all of nsize, not nsize - osize.
+        // (Lua doubles tables and strings: a 64 KB array going to 128 KB takes 128 KB more
+        // for a moment.) `used` counts the net, below.
+        if (!may_grow(m, nsize))
             return NULL;                        // likewise: the heap's reserve (#710)
     }
     void *p = heap_realloc(HEAP_LUA, ptr, nsize);

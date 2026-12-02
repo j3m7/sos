@@ -565,7 +565,9 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   with the libraries takes about 23 KB) fit above the reserve; otherwise `lua` says "not enough
   free memory to start a script (mem shows it)". While it runs, an allocation that would eat into
   the reserve fails like one past the 128 KB limit: "not enough memory", and the script stops
-  (or its `pcall` catches it). The heap is looked at every 4 KB the script grows, so what core 0
+  (or its `pcall` catches it). A block that grows counts at its whole new size, since it may
+  move and the old and the new are both held for a moment: a big table doubling is refused a
+  little earlier than its net growth alone would be. The heap is looked at every 4 KB the script grows, so what core 0
   takes meanwhile can cost the reserve up to that much.
 - **Nesting:** plain Lua recursion is limited only by memory, but nesting through `pcall`,
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
