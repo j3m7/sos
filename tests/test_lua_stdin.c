@@ -337,6 +337,10 @@ TEST(read_ranges) {
     CHECK(raised && strstr(r, "bad argument #2"));
     r = run_gen("sos.read('/f.txt', 1.5)", 10000, 0, &raised);
     CHECK(raised && strstr(r, "bad argument #2"));
+    r = run_gen("sos.read({}, 0)", 10000, 0, &raised);
+    CHECK(raised && strstr(r, ":1: bad argument #1 to 'read' (string expected, got table)"));
+    r = run_gen("sos.read('/f.txt', 0, 32769)", 10000, 0, &raised);
+    CHECK(raised && strstr(r, ":1: bad argument #3 to 'read' (from 0 to 32768 bytes)"));
 }
 
 // A whole 32 KB range costs twice its size at most (the buffer, then the string): no pieces

@@ -85,14 +85,12 @@ static int read_range(lua_State *L) {
         return lua_gettop(L);
     }
     if (lua_type(L, 1) != LUA_TSTRING)
-        return luaL_error(L, "bad argument #1 to 'read' (string expected, got %s)",
-                          luaL_typename(L, 1));
+        return luaL_typeerror(L, 1, "string");
     lua_Integer off, n = LUA_READ_RANGE_MAX;
     if (!int_arg(L, 2, 0, 0xffffffff, &off))
-        return luaL_error(L, "bad argument #2 to 'read' (from 0 to 4294967295)");
+        return luaL_argerror(L, 2, "from 0 to 4294967295");
     if (!lua_isnoneornil(L, 3) && !int_arg(L, 3, 0, LUA_READ_RANGE_MAX, &n))
-        return luaL_error(L, "bad argument #3 to 'read' (from 0 to %d bytes)",
-                          LUA_READ_RANGE_MAX);
+        return luaL_argerror(L, 3, lua_pushfstring(L, "from 0 to %d bytes", LUA_READ_RANGE_MAX));
     lua_settop(L, 1);                           // the path stays at 1 for chunk()
     luaL_Buffer b;
     char *dst = luaL_buffinitsize(L, &b, (size_t)n);
