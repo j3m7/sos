@@ -33,6 +33,7 @@
 #include "ff.h"
 
 #include "core/heaptag.h"
+#include "core/log.h"
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/path.h"
@@ -75,6 +76,9 @@ typedef struct {
     char part[PATH_LEN];
     uint64_t body_us, drawn_us, synced_at;
     uint64_t received;              // body bytes taken from the request
+#ifdef SOS_NET_RX_PROFILE
+    uint32_t steps, steps_empty, steps_timed_out, steps_out_full;  // how body steps ended
+#endif
     uint64_t written;               // ... and written to the card
     size_t buf_len;
     union {
@@ -245,6 +249,12 @@ typedef enum {
 
 // The job ends. Frees everything. Returns false (for the step).
 static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why) {
+#ifdef SOS_NET_RX_PROFILE
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
+            "fetch steps: %lu with body; ended empty %lu, out of time %lu, output full %lu",
+            (unsigned long)j->steps, (unsigned long)j->steps_empty,
+            (unsigned long)j->steps_timed_out, (unsigned long)j->steps_out_full);
+#endif
     clear_progress(sh, j);
     if (how == END_DONE && j->to_out) {
         print_summary(sh, j);
@@ -362,6 +372,11 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
     if (!j->to_out && files_card_changed(j->hold))
         return finish(sh, j, END_FAILED, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();
+#ifdef SOS_NET_RX_PROFILE
+    if (j->phase == F_BODY)
+        j->steps++;
+    bool broke = false;
+#endif
     while (time_us_64() - t0 < STEP_US) {
         if (j->phase == F_HEADERS) {
             http_state_t s = http_poll(j->req);
@@ -380,8 +395,13 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
             int space = shell_write_space(sh);
             if (!shell_output_piped(sh))
                 space /= 2;                     // the terminal: room for "\n" -> "\r\n"
-            if (space <= 0)
+            if (space <= 0) {
+#ifdef SOS_NET_RX_PROFILE
+                j->steps_out_full++;
+                broke = true;
+#endif
                 break;
+            }
             if ((size_t)space < want)
                 want = (size_t)space;
         }
@@ -391,8 +411,13 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
                 return finish(sh, j, END_FAILED, http_error(j->req));
             return finish(sh, j, END_DONE, NULL);
         }
-        if (n == 0)
+        if (n == 0) {
+#ifdef SOS_NET_RX_PROFILE
+            j->steps_empty++;
+            broke = true;
+#endif
             break;
+        }
         j->received += (size_t)n;
         if (j->to_out) {
             put_out(sh, j, (size_t)n);
@@ -405,6 +430,10 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
                 return finish(sh, j, END_FAILED, files_error(fr));
         }
     }
+#ifdef SOS_NET_RX_PROFILE
+    if (!broke && j->phase == F_BODY)
+        j->steps_timed_out++;
+#endif
     draw_progress(sh, j);
     return true;
 }

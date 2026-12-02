@@ -34,7 +34,9 @@
 // must hold segments: ones that arrived out of order after a loss, up to one window (TCP_WND,
 // 8 segments) on a connection. 12 covers one connection in that state and the rest in passing.
 // When the pool is empty a received frame is dropped and TCP sends it again.
-#define PBUF_POOL_SIZE              12
+// At least one buffer per segment of the receive window (lwIP's sanity check): 12 covers TCP_WND
+// up to 12 segments.
+#define PBUF_POOL_SIZE              (SOS_TCP_WND_SEGS > 12 ? SOS_TCP_WND_SEGS : 12)
 // Two things that could otherwise pin most of the pool:
 // - Segments queued out of order are capped per connection, so several connections losing
 //   packets at once can't take every buffer between them. Past the cap a segment is dropped
@@ -59,7 +61,14 @@
 #define LWIP_DHCP_DOES_ACD_CHECK    0
 
 #define TCP_MSS                     1460
-#define TCP_WND                     (8 * TCP_MSS)
+// The receive window, in segments: one connection takes at most TCP_WND / round-trip time, about
+// 119 KB/s at 96 ms with 8 (#678). Every TLS connection's receive buffer and every SSH session's
+// TCP input buffer is TCP_WND bytes. -DSOS_TCP_WND_SEGS=<n> changes it for a build (#678's
+// measurements); the default stays 8.
+#ifndef SOS_TCP_WND_SEGS
+#define SOS_TCP_WND_SEGS            8
+#endif
+#define TCP_WND                     (SOS_TCP_WND_SEGS * TCP_MSS)
 #define TCP_SND_BUF                 (8 * TCP_MSS)
 #define TCP_SND_QUEUELEN            ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define LWIP_TCP_KEEPALIVE          1

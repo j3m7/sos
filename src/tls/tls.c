@@ -99,6 +99,12 @@ struct tls_conn {
 #ifdef SOS_TLS_PROFILE
     tls_prof_t prof;
 #endif
+#ifdef SOS_NET_RX_PROFILE
+    // Written in lwIP context: how full rx got, how often a segment left it with less than one
+    // segment free (the window all but closed), and how often a segment didn't fit (ERR_MEM).
+    volatile uint32_t rx_most, rx_nearly_full, rx_refused, rx_segs;
+    volatile uint64_t rx_bytes;
+#endif
 };
 
 // Live connections, for the DNS callback (lwIP can't cancel a lookup, so its answer may arrive
@@ -246,10 +252,23 @@ static err_t tcp_recv_cb(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t e
     }
     // The window only reopens as wolfSSL takes data (tcp_recved in io_recv), and rx holds
     // TCP_WND, so this fits; if not, ERR_MEM makes lwIP keep the data and offer it again.
-    if (p->tot_len > ssh_ringbuffer_free(&c->rx))
+    if (p->tot_len > ssh_ringbuffer_free(&c->rx)) {
+#ifdef SOS_NET_RX_PROFILE
+        c->rx_refused++;
+#endif
         return ERR_MEM;
+    }
     for (struct pbuf *q = p; q; q = q->next)
         ssh_ringbuffer_add(&c->rx, q->payload, q->len, false);
+#ifdef SOS_NET_RX_PROFILE
+    size_t used = ssh_ringbuffer_used(&c->rx);
+    if (used > c->rx_most)
+        c->rx_most = (uint32_t)used;
+    if (ssh_ringbuffer_free(&c->rx) < TCP_MSS)
+        c->rx_nearly_full++;
+    c->rx_segs++;
+    c->rx_bytes += p->tot_len;
+#endif
     pbuf_free(p);
     return ERR_OK;
 }
@@ -972,6 +991,15 @@ int tls_write(tls_conn_t *c, const void *buf, size_t len) {
 void tls_close(tls_conn_t *c) {
     if (!c)
         return;
+#ifdef SOS_NET_RX_PROFILE
+    if (c->rx_segs)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
+                "tls rx %s: %llu bytes in %lu segments; buffer most %lu of %u; "
+                "under one segment free %lu times; refused %lu",
+                c->host, (unsigned long long)c->rx_bytes, (unsigned long)c->rx_segs,
+                (unsigned long)c->rx_most, (unsigned)TCP_WND, (unsigned long)c->rx_nearly_full,
+                (unsigned long)c->rx_refused);
+#endif
 #ifdef SOS_TLS_PROFILE
     if (c->ssl)
         prof_report(c, "unfinished");       // timed out, or closed during the handshake

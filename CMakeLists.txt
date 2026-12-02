@@ -843,6 +843,20 @@ if (SOS_TLS_PROFILE)
     message(STATUS "SOS: this image profiles TLS handshakes (SOS_TLS_PROFILE)")
 endif()
 
+# TCP receive window in segments (issue #678's measurements): empty keeps config/lwipopts.h's 8.
+# Measurement images also log, as each TLS connection closes, how full its receive buffer got
+# and, as each fetch ends, how its steps ended (SOS_NET_RX_PROFILE).
+set(SOS_TCP_WND_SEGS "" CACHE STRING "TCP receive window in 1460-byte segments (empty = 8)")
+if (SOS_TCP_WND_SEGS)
+    target_compile_definitions(sos PRIVATE SOS_TCP_WND_SEGS=${SOS_TCP_WND_SEGS})
+    message(STATUS "SOS: TCP receive window ${SOS_TCP_WND_SEGS} segments (SOS_TCP_WND_SEGS)")
+endif()
+option(SOS_NET_RX_PROFILE "Log receive-buffer use per TLS connection and step endings per fetch" OFF)
+if (SOS_NET_RX_PROFILE)
+    target_compile_definitions(sos PRIVATE SOS_NET_RX_PROFILE=1)
+    message(STATUS "SOS: this image logs receive-buffer use (SOS_NET_RX_PROFILE)")
+endif()
+
 # --- Stack canaries (issue #295; docs/security/design.md, "Stack canaries") -------------------
 # -fstack-protector-strong: a function with a local array, or a local whose address is taken,
 # keeps a copy of __stack_chk_guard above its locals and checks it before returning; an overrun
