@@ -8,8 +8,9 @@
 # Not the Wi-Fi driver's: no published image holds it (THIRD_PARTY.md).
 # Run where the images were built (.github/workflows/release.yml, the offline job), like
 # tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
-# WOLFSSL_ROOT, WOLFSSH_ROOT, SDCARD_ROOT or LUA_ROOT name other trees, and the C library's
-# license at $NEWLIB_LICENSE (default: the Arch package's, as in the release container).
+# WOLFSSL_ROOT, WOLFSSH_ROOT, SDCARD_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, and the C
+# library's license at $NEWLIB_LICENSE (default: the Arch package's, as in the release
+# container). OUTDIR is relative to the repository's top.
 # The list follows what the offline and pico2 images link (their link maps): the SDK is BSD-3
 # but for three files under other terms, whose own notices are taken from their headers.
 #
@@ -24,7 +25,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 
 if [[ $# -ne 2 ]]; then
-    sed -n '13,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+    echo "usage: tools/release/licenses.sh TAG OUTDIR" >&2
     exit 2
 fi
 tag=$1 out=$2
@@ -33,6 +34,7 @@ wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
 wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
 sdcard=${SDCARD_ROOT:-$root/lib/sdcard}
 lua=${LUA_ROOT:-$root/lib/lua}
+zlib=${ZLIB_ROOT:-$root/lib/zlib}
 newlib=${NEWLIB_LICENSE:-/usr/share/licenses/arm-none-eabi-newlib/COPYING.NEWLIB}
 
 name=sos-$tag-licenses
@@ -67,8 +69,9 @@ take "$wolfssh/LICENSING" wolfssh
 take "$sdcard/LICENSE" sd-card-library
 ff=$(find "$sdcard/src" -name LICENSE.txt -path '*ff15*' | head -1)
 take "${ff:-$sdcard/src/ff15/LICENSE.txt}" fatfs
-take "$root/lib/zlib/LICENSE" zlib
+take "$zlib/LICENSE" zlib
 # Lua's license is the comment at the end of lua.h, from its copyright line to the comment's end.
+[[ -s $lua/lua.h ]] || { echo "licenses: no $lua/lua.h" >&2; exit 1; }
 sed -n '/^\* Copyright (C) [0-9-]* Lua\.org/,/^\*\//p' "$lua/lua.h" > "$dir/licenses/lua.txt"
 grep -q 'Permission is hereby granted' "$dir/licenses/lua.txt" ||
     { echo "licenses: no license text at the end of $lua/lua.h" >&2; exit 1; }
