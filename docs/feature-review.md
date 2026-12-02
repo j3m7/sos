@@ -590,7 +590,7 @@ Keep one SSH session open beside the console.
    You should see: every time in Madrid time and naming its zone (`14:03 CET`, or `CEST` in
    summer), in columns that line up; `time` still has its UTC line with `local:` under it, and
    its `rtc:` line and `log`'s rotation line still say `UTC`; the log files' lines still start
-   with a UTC time ending in `Z` (`cat /sys/log/syslog | tail 2`). Over SFTP from a computer (`ls -l` in `sftp`) file
+   with a UTC time ending in `Z` (`cat /sys/log/daemon.log | tail 2`). Over SFTP from a computer (`ls -l` in `sftp`) file
    times are unchanged. Then `time zone utc` (or the old zone back): the same commands at once
    say `UTC`.
 13. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
