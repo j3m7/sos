@@ -39,13 +39,14 @@
 #include "lua/lua_stdin.h"
 #include "lua/lua_health.h"
 #include "lua/lua_info.h"
+#include "lua/lua_mem.h"
 #if SOS_HAVE_HTTP
 #include "net/http.h"
 #endif
 
 #define HOOK_EVERY 1000             // instructions between cancel checks
 
-static uint32_t mem_used, mem_peak, mem_limit;
+static lua_mem_t mem;               // the running script's memory (lua_mem.h)
 
 // --- talking to core 0 -----------------------------------------------------------------------
 
@@ -92,27 +93,9 @@ void sos_lua_write(const char *s, size_t len) {
 
 // --- Lua state plumbing ----------------------------------------------------------------------
 
-// All allocations go through here: the heap is shared with core 0 (malloc is mutex-protected
-// with pico_multicore), and each script gets a hard limit.
-static void *l_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
-    (void)ud;
-    if (!ptr)
-        osize = 0;                              // osize is the object type when ptr is NULL
-    if (nsize == 0) {
-        heap_release(HEAP_LUA, ptr);
-        mem_used -= (uint32_t)osize;
-        return NULL;
-    }
-    if (nsize > osize && mem_used - osize + nsize > mem_limit)
-        return NULL;                            // Lua raises "not enough memory"
-    void *p = heap_realloc(HEAP_LUA, ptr, nsize);
-    if (p) {
-        mem_used = mem_used - (uint32_t)osize + (uint32_t)nsize;
-        if (mem_used > mem_peak)
-            mem_peak = mem_used;
-    }
-    return p;
-}
+// All allocations go through lua_mem_alloc() (lua_mem.h): the heap is shared with core 0 (malloc is
+// mutex-protected with pico_multicore), and each script gets a hard limit and leaves the heap's
+// reserve free (#710).
 
 static lua_State *main_L;               // the running script's state (its main thread)
 
@@ -1335,11 +1318,11 @@ static int l_mem(lua_State *L) {
     if (info(L, LH_MEM) != 1)
         return 2;
     lua_createtable(L, 0, 3);
-    lua_pushinteger(L, mem_used);
+    lua_pushinteger(L, mem.used);
     lua_setfield(L, -2, "used");
-    lua_pushinteger(L, mem_peak);
+    lua_pushinteger(L, mem.peak);
     lua_setfield(L, -2, "peak");
-    lua_pushinteger(L, mem_limit);
+    lua_pushinteger(L, mem.limit);
     lua_setfield(L, -2, "limit");
     lua_setfield(L, -2, "script");
     return 1;
@@ -1741,6 +1724,20 @@ static void open_libs(lua_State *L) {
     lua_sandbox_text_only(L);           // `load` text only, no string.dump (#476)
 }
 
+// The state's libraries and the timers' table, under lua_pcall: allocating them can fail.
+static int open_state(lua_State *L) {
+    open_libs(L);
+    lua_newtable(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, TIMERS_KEY);
+    return 0;
+}
+
+// Run open_state() protected: false, with the error on the stack, if it failed.
+static bool state_opened(lua_State *L) {
+    lua_pushcfunction(L, open_state);
+    return lua_pcall(L, 0, 0, 0) == LUA_OK;
+}
+
 // --- running a job ---------------------------------------------------------------------------
 
 // Load the script: inline code, or the file at lua_job.path (through core 0).
@@ -1928,19 +1925,22 @@ static void run_repl(lua_State *L) {
 static void run_job(void) {
     uint64_t t0 = time_us_64();
     stack_paint();
-    mem_used = mem_peak = 0;
-    mem_limit = lua_job.mem_limit;
+    lua_mem_begin(&mem, lua_job.mem_limit);
     lua_job.ok = false;
     lua_job.error[0] = '\0';
 
-    lua_State *L = lua_newstate(l_alloc, NULL);
+    lua_State *L = lua_newstate(lua_mem_alloc, &mem);
+    main_L = L;
     if (!L) {
         snprintf(lua_job.error, sizeof(lua_job.error), "not enough memory to start");
+    } else if (!state_opened(L)) {
+        // Opening the libraries ran out of memory (the reserve, #710): an error here outside
+        // a protected call would be Lua's panic, which aborts.
+        const char *msg = lua_tostring(L, -1);
+        snprintf(lua_job.error, sizeof(lua_job.error), "%s", msg ? msg : "not enough memory");
+        lua_close(L);
+        main_L = NULL;
     } else {
-        main_L = L;
-        open_libs(L);
-        lua_newtable(L);
-        lua_setfield(L, LUA_REGISTRYINDEX, TIMERS_KEY);
         next_timer_id = 0;
 #if SOS_HAVE_HTTP
         http_open = false;
@@ -1975,7 +1975,7 @@ static void run_job(void) {
         main_L = NULL;
     }
 done:
-    lua_job.mem_peak = mem_peak;
+    lua_job.mem_peak = mem.peak;
     lua_job.run_ms = (uint32_t)((time_us_64() - t0) / 1000);
 }
 
@@ -1997,7 +1997,7 @@ static void core1_main(void) {
 bool lua_core1_start(void) {
     if (stack)
         return true;
-    stack = heap_alloc(HEAP_LUA, LUA_CORE1_STACK);
+    stack = heap_alloc_reserved(HEAP_LUA, LUA_CORE1_STACK);   // leaves HEAP_RESERVE (#710)
     if (!stack)
         return false;
     multicore_launch_core1_with_stack(core1_main, stack, LUA_CORE1_STACK);

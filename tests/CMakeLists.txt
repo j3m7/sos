@@ -897,6 +897,13 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_link_libraries(test_lua_stdin PRIVATE lua_host)
     add_test(NAME lua_stdin COMMAND test_lua_stdin)
 
+    # src/lua/lua_mem.c: a script's allocator keeps the heap's reserve, and the start check (#710).
+    add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_mem PRIVATE lua_host)
+    add_test(NAME lua_mem COMMAND test_lua_mem)
+
     # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
     add_executable(test_lua_match test_lua_match.c)
     target_include_directories(test_lua_match PRIVATE ${SOS_ROOT}/src)

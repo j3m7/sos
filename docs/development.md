@@ -470,6 +470,10 @@ repository. Without the file the run is skipped. Only this script reads it. The 
 the board only as console input typed at the hidden prompt: never printed, logged, put on a
 command line or given to CI. The leak checks say only whether a piece of it was found. A
 `login refused` may mean the app password was revoked; the script reports it and doesn't retry.
+A command the board refuses up front for want of memory (`not enough free memory for a sync (146
+KB needed, 142 KB free)`, as under a big `tar x` with 3 SSH sessions) is neither a pass nor a fail:
+the script prints `REFUSED  mail sync: <reason>`, skips the steps that need it, runs the rest, and
+exits 3 when nothing failed (0 all passed, 1 a step failed, 2 it couldn't run) (#712).
 With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
 goes on from it.
 ## Glitch detector resets

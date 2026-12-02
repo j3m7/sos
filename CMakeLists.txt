@@ -457,6 +457,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_stdin.c
     src/lua/lua_headers.c
     src/lua/lua_held.c
+    src/lua/lua_mem.c
 )
 set(SOS_SOURCES_CHAT
     src/chat/chat.c

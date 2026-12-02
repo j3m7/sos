@@ -964,7 +964,7 @@ CONSOLE ONLY
     its earlier result, those already done keep their new ones.
 
 SEE ALSO
-    uptime, glitch, mem, temp, power, dmesg, lua, config, rootsecret,
+    led, uptime, glitch, mem, temp, power, dmesg, lua, config, rootsecret,
     bootkey, tls, time, wifi, sd
 @@ help
 NAME
@@ -1212,6 +1212,26 @@ DESCRIPTION
 
 SEE ALSO
     ssh, setup, who, config
+@@ led
+NAME
+    led - what the board's LED patterns mean
+
+DESCRIPTION
+    The LED is on steadily while the board boots. Then it repeats one pattern
+    every 2 s, the first of these that applies:
+
+        3 short blinks      no SD card, or the card isn't mounted
+        2 short blinks      no Wi-Fi, or no address
+        1 long blink (1 s)  the clock isn't set, or not yet checked with NTS
+        on, short dark gap  a Lua script is running
+        1 brief blink       all is well (the heartbeat)
+
+    There is no 'led' command: the board picks the pattern itself. See
+    'health', THE LED, for when a change shows, what a stopped pattern means,
+    and the log lines ("led: ...") each change writes.
+
+SEE ALSO
+    health, sd, wifi, time, lua, dmesg
 @@ load
 NAME
     load - how busy the two cores are, and the main loop's pass time
@@ -1480,8 +1500,10 @@ DESCRIPTION
     sos.hashfile (a file's digest, read on core 0, any size), sos.base64 and
     sos.json; and sos.reboot([why]), refused until the board has been up 10
     minutes. There is no io, os or debug. Failures return nil and a message.
-    Each script may allocate up to 128 KB. Full details: docs/lua.md in the
-    repository.
+    Each script may allocate up to 128 KB, and never the heap's last 64 KB,
+    which SSH and TLS need: beyond either it gets "not enough memory". A
+    script starts only with room for its stack and state above those 64 KB.
+    Full details: docs/lua.md in the repository.
 
 SEE ALSO
     dmesg, logger, http, mem, health

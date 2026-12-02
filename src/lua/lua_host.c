@@ -25,6 +25,7 @@
 #include "chat/chat.h"
 #include "core/random.h"
 #include "core/fault.h"
+#include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -38,6 +39,7 @@
 #include "lua/lua_core1.h"
 #include "lua/lua_hash.h"
 #include "lua/lua_health.h"
+#include "lua/lua_mem.h"
 #if SOS_HAVE_NET
 #include "lua/lua_net.h"
 #endif
@@ -722,7 +724,7 @@ static void repl_hist_free(void) {
 // The request payload and the output ring: one block, there from start_job() until finish().
 // Core 1 uses them only between LJ_START and LJ_DONE.
 static bool alloc_buffers(void) {
-    uint8_t *block = heap_alloc(HEAP_LUA, LUA_REQ_DATA + LUA_OUT_SIZE);
+    uint8_t *block = heap_alloc_reserved(HEAP_LUA, LUA_REQ_DATA + LUA_OUT_SIZE);  // #710
     if (!block)
         return false;
     lua_req.data = block;
@@ -1122,10 +1124,12 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
                              bool bg) {
     if (lua_job.state != LJ_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
-    if (!lua_core1_start())
-        return "not enough free memory for core 1's stack (32 KB): try again in a moment";
-    if (!alloc_buffers())
-        return "out of memory";
+    // Room for core 1's stack (if parked), the block and a state, above the reserve (#710).
+    const char *no_room = lua_mem_start_check(lua_core1_up(), heap_free(), heap_largest_free());
+    if (no_room)
+        return no_room;
+    if (!lua_core1_start() || !alloc_buffers())
+        return LUA_START_REFUSED;
     memset(&lua_job, 0, sizeof(lua_job));
     if (code) {
         owner_code = heap_strdup(HEAP_LUA, code);

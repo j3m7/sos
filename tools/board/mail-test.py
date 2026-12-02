@@ -22,7 +22,9 @@
 # image with `mail`. It changes the card (the account file while it runs; with --sync, the
 # account's mail in /var/mail/<account>, which `rm` can't remove and is left for the next run)
 # and nothing else: no settings, no flashing. Exits 0 when every step passes (or skipped), 1 when
-# one fails, 2 when it couldn't run.
+# one fails, 2 when it couldn't run, 3 when none failed but the board refused a step up front for
+# want of memory ("not enough free memory ..."): a clean refusal under load, reported as
+# "REFUSED  <step>: <reason>", with the steps that needed it skipped and the rest run (#712).
 
 import argparse
 import email
@@ -48,6 +50,17 @@ DRAFTS = "/var/mail/_drafts/" + ACCOUNT         # CARD_MAIL_DRAFTS (email-send.m
 OUTS = "/var/mail/_out/" + ACCOUNT              # CARD_MAIL_OUT
 MAILROOT = "/var/mail"                          # CARD_MAIL
 PROMPT = re.escape(boardio.PROMPT) + r"$"
+# The board refusing a mail command up front for want of memory: the sync's admission (mail_cmd.c,
+# "not enough free memory for a sync (146 KB needed, 142 KB free)"), mail send's ("... for a
+# connection (not sent)") and TLS's ("... for a TLS connection"). Not a failure of the run (#712).
+REFUSED = re.compile(r"not enough free memory for [^\n(]*(?:\([^)\n]*\))?")
+EXIT_FAILED, EXIT_REFUSED = 1, 3
+
+
+def refusal(text):
+    """The board's refusal in `text` ("not enough free memory for a sync (...)"), or None."""
+    m = REFUSED.search(text)
+    return m.group(0).strip() if m else None
 
 
 def load_env(path):
@@ -73,6 +86,7 @@ class Run:
         self.secrets = sorted((s for s in secrets if s), key=len, reverse=True)
         self.pieces = pieces
         self.results = []
+        self.refused = []                       # (step, the board's reason)
 
     def mask(self, text):
         # The whole secrets, then every piece the leak checks look for: a board that echoed part
@@ -96,6 +110,25 @@ class Run:
 
     def note(self, text):
         print(f"  NOTE  {self.mask(text)}", flush=True)
+
+    def refuse(self, step, reason):
+        """The board refused `step` up front (refusal()): neither a pass nor a fail."""
+        self.refused.append((step, reason))
+        print(f"  REFUSED  {step}: {self.mask(reason)}", flush=True)
+
+    def exit_code(self):
+        """0 all passed, EXIT_FAILED a step failed, EXIT_REFUSED none failed but one was refused."""
+        if any(not ok for _, ok in self.results):
+            return EXIT_FAILED
+        return EXIT_REFUSED if self.refused else 0
+
+    def summary(self):
+        failed = [n for n, ok in self.results if not ok]
+        text = (f"{len(self.results) - len(failed)} of {len(self.results)} passed"
+                + (f"; failed: {failed}" if failed else ""))
+        for step, reason in self.refused:
+            text += f"\nrefused: {step}: {self.mask(reason)}"
+        return text
 
 
 def answer(ch, run, text, until, timeout=30):
@@ -678,6 +711,67 @@ def changes_steps(ch, run, a, cfg):
 
 
 
+def sync_steps(ch, run, a, cfg):
+    """--sync: Ctrl-C mid-sync, a sync, list, read and the rest. A sync the board refuses up front
+    for want of memory is reported as refused, and the steps that need it are skipped (#712)."""
+    # Ctrl-C during a first sync: how long until the prompt (the state is saved on the way).
+    ch.drain(quiet=0.3, limit=2.0)
+    ch.write(f"mail sync {ACCOUNT} INBOX\r")
+    out = ch.wait_for(r"logging in to|" + REFUSED.pattern, 60)
+    if refusal(out):                            # refused up front: no sync to test (#712)
+        out += ch.wait_for(PROMPT, 30)          # the rest of the line: "(146 KB needed, ...)"
+        run.show(out)
+        run.refuse("mail sync", refusal(out))
+        return
+    time.sleep(6)
+    t0 = time.monotonic()
+    ch.write("\x03")
+    out = ch.wait_for(PROMPT, 60)
+    run.show(out)
+    run.check("Ctrl-C during a sync returns to the prompt", True,
+              f"{time.monotonic() - t0:.2f} s after Ctrl-C")
+    if "stopped" not in out:
+        run.note("the sync ended before Ctrl-C (nothing new to download): Ctrl-C wasn't "
+                 "exercised this time")
+    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/tmp")
+    run.check("no tmp/ leftovers after Ctrl-C", "0 files" in out or "no such file" in out)
+    t0 = time.monotonic()
+    out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
+    why = refusal(out)
+    if why:                                     # the steps below need this sync (#712)
+        run.refuse("mail sync", why)
+        return
+    run.check("mail sync: an INBOX line",
+              re.search(r"^INBOX: \d+ new.*kept of \d+ on the server", out, re.M) is not None,
+              f"{time.monotonic() - t0:.0f} s")
+    run.check("mail sync shows no password", not run.leaks(out))
+    out = cmd(ch, run, f"mail list {ACCOUNT}", timeout=300)
+    run.check("mail list: numbered lines", re.search(r"^ +1 [N ][F ][A ]  ", out, re.M)
+              is not None)
+    run.check("mail list shows no password", not run.leaks(out))
+    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+    run.check("Maildir files in cur/", re.search(r"\.sos;2,[DFRST]*\s*$", out, re.M)
+              is not None)
+    out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=300)
+    why = refusal(out)
+    if why:
+        run.refuse("a second mail sync", why)
+        return
+    run.check("a second sync: nothing new", re.search(r"^INBOX: 0 new", out, re.M) is not None)
+    out = cmd(ch, run, f"mail read {ACCOUNT} 99999")
+    run.check("mail read: no such message", "no message 99999" in out)
+    if a.refetch:
+        refetch_steps(ch, run)
+    if a.changes:
+        changes_steps(ch, run, a, cfg)
+        out = cmd(ch, run, f"mail delete {ACCOUNT} 99999")
+        run.check("mail delete: no such message", "no message 99999" in out)
+    out = cmd(ch, run, 'dmesg | grep "mail: sync"', timeout=30)
+    for line in out.splitlines():
+        if f"mail: sync {ACCOUNT}" in line:
+            run.note(line.strip())
+
+
 def console_steps(ch, run, a, cfg):
     host, user, pw = cfg["MAIL_TEST_HOST"], cfg["MAIL_TEST_USER"], cfg["MAIL_TEST_APP_PASSWORD"]
     print("== console")
@@ -715,10 +809,13 @@ def console_steps(ch, run, a, cfg):
     run.check("the password opens", "won't open" not in out)
 
     out = cmd(ch, run, f"mail check {ACCOUNT}", timeout=90)
-    run.check("mail check", "logged in to" in out and "and out again" in out)
-    run.check("mail check logs in to SMTP too",
-              "(SMTP)..." in out
-              and re.search(r"logged in to \S+ and smtp\.\S+ as", out) is not None)
+    if refusal(out):                            # no connection under load (#712)
+        run.refuse("mail check", refusal(out))
+    else:
+        run.check("mail check", "logged in to" in out and "and out again" in out)
+        run.check("mail check logs in to SMTP too",
+                  "(SMTP)..." in out
+                  and re.search(r"logged in to \S+ and smtp\.\S+ as", out) is not None)
     run.check("mail check shows no password", not run.leaks(out))
 
     if a.folders:
@@ -730,49 +827,7 @@ def console_steps(ch, run, a, cfg):
         run.check("mail folders shows no password", not run.leaks(out))
 
     if a.sync:
-        # Ctrl-C during a first sync: how long until the prompt (the state is saved on the way).
-        ch.drain(quiet=0.3, limit=2.0)
-        ch.write(f"mail sync {ACCOUNT} INBOX\r")
-        ch.wait_for(r"logging in to", 60)
-        time.sleep(6)
-        t0 = time.monotonic()
-        ch.write("\x03")
-        out = ch.wait_for(PROMPT, 60)
-        run.show(out)
-        run.check("Ctrl-C during a sync returns to the prompt", True,
-                  f"{time.monotonic() - t0:.2f} s after Ctrl-C")
-        if "stopped" not in out:
-            run.note("the sync ended before Ctrl-C (nothing new to download): Ctrl-C wasn't "
-                     "exercised this time")
-        out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/tmp")
-        run.check("no tmp/ leftovers after Ctrl-C", "0 files" in out or "no such file" in out)
-        t0 = time.monotonic()
-        out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
-        run.check("mail sync: an INBOX line",
-                  re.search(r"^INBOX: \d+ new.*kept of \d+ on the server", out, re.M) is not None,
-                  f"{time.monotonic() - t0:.0f} s")
-        run.check("mail sync shows no password", not run.leaks(out))
-        out = cmd(ch, run, f"mail list {ACCOUNT}", timeout=300)
-        run.check("mail list: numbered lines", re.search(r"^ +1 [N ][F ][A ]  ", out, re.M)
-                  is not None)
-        run.check("mail list shows no password", not run.leaks(out))
-        out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
-        run.check("Maildir files in cur/", re.search(r"\.sos;2,[DFRST]*\s*$", out, re.M)
-                  is not None)
-        out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=300)
-        run.check("a second sync: nothing new", re.search(r"^INBOX: 0 new", out, re.M) is not None)
-        out = cmd(ch, run, f"mail read {ACCOUNT} 99999")
-        run.check("mail read: no such message", "no message 99999" in out)
-        if a.refetch:
-            refetch_steps(ch, run)
-        if a.changes:
-            changes_steps(ch, run, a, cfg)
-            out = cmd(ch, run, f"mail delete {ACCOUNT} 99999")
-            run.check("mail delete: no such message", "no message 99999" in out)
-        out = cmd(ch, run, 'dmesg | grep "mail: sync"', timeout=30)
-        for line in out.splitlines():
-            if f"mail: sync {ACCOUNT}" in line:
-                run.note(line.strip())
+        sync_steps(ch, run, a, cfg)
 
     out = cmd(ch, run, f"mail sent {ACCOUNT} sideways")
     run.check("mail sent: a bad value is refused", "say server" in out)
@@ -1000,10 +1055,8 @@ def main():
     finally:
         cleanup(ch, run, a.port, console_pw)
 
-    failed = [n for n, ok in run.results if not ok]
-    print(f"\n{len(run.results) - len(failed)} of {len(run.results)} passed"
-          + (f"; failed: {failed}" if failed else ""))
-    return 1 if failed else 0
+    print("\n" + run.summary())
+    return run.exit_code()
 
 
 if __name__ == "__main__":

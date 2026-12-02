@@ -38,6 +38,8 @@ SEE ALSO
   a command is documented: `docs/commands.md` is generated from them.
 - SYNOPSIS lists the command's forms, one per line, each marked `(console only)` or `(change:
   console only)` where that applies; `docs/commands.md` takes its *Where* column from the marks.
+- A page about something that isn't a command (`intro`, `led`) has no SYNOPSIS; its row in
+  `docs/commands.md` reads `man <topic>`.
 - A new page goes into `man/index.txt`, under the section of `docs/commands.md` it belongs to.
 - Every line below a heading is indented four spaces; a line that isn't is a heading, in
   capitals (the generator stops on anything else).
