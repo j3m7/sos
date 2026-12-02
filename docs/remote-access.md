@@ -73,8 +73,7 @@ scp <device-ip>:/review/r.bin .
 
 `scp` works because OpenSSH 9.0 and later copy over SFTP. `scp -O` (the old protocol) doesn't:
 it runs `scp -t` on the device through an exec request, which SOS refuses (`exec request failed
-on channel 0`, `lost connection`). An upload also prints `scp: remote fsetstat: Failure`, which
-is harmless: the file arrives intact, only its time and permissions aren't set (#676). See
+on channel 0`, `lost connection`). `scp -p` keeps the modification time. See
 [Files: file transfer](files.md#file-transfer-sftp) for speeds and what can be written.
 
 ## Detached sessions

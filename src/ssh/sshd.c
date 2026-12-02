@@ -41,6 +41,8 @@
 #endif
 
 _Static_assert(SOS_SSH_MAX_SESSIONS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
+_Static_assert(1 + SOS_SSH_MAX_SESSIONS + SOS_SSH_MAX_DETACHED <= SHELL_MAX_SHELLS,
+               "shell_nth(): the console and every SSH shell, live or detached");
 
 static ssh_server_t *server;
 // Output each session's shell has produced in the current shell_poll() call. Once it reaches
@@ -305,6 +307,7 @@ static void free_shell(ssh_shell_t *s, const char *reason) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: detached shell of %s ended: %s", s->who,
                 reason);
     shell_end(&s->sh);
+    shell_forget(&s->sh);                   // rm -r's check of other shells' cwd (#675)
     chat_unregister(&s->sh);
 #if SOS_HAVE_MAIL
     mime_view_forget(&s->sh);               // its mail view slot and file (#530)

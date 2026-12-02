@@ -2043,18 +2043,45 @@ SEE ALSO
     uptime, lua
 @@ rm
 NAME
-    rm - delete a file or an empty directory
+    rm - delete a file, an empty directory, or with -r a directory tree
 
 SYNOPSIS
     rm <path>
+    rm -r [-v] <path>
 
 DESCRIPTION
-    Deletes the file, or the directory if it is empty. A file a running
-    command has open can't be deleted. Only the console may delete anything
-    under /sys or /var/conf, or /var itself.
+    Deletes the file, or the directory if it is empty. A directory with
+    something in it is refused ("directory not empty"); 'rm -r' deletes it
+    and everything in it, depth first, without asking (as on Unix). On a
+    file, 'rm -r' is plain rm. -v prints each entry as it is deleted.
+
+    'rm -r' ends with a summary:
+        rm: /review: 3 directories, 120 files deleted
+    It runs a step at a time, so the console, SSH sessions and the
+    watchdog keep going while a big tree goes, and Ctrl-C stops it between
+    entries: what is deleted stays deleted, and the summary says how far
+    it got. One line per 'rm -r' goes to the log (user facility).
+
+    An entry that can't go is reported with its path and why, and the rest
+    is still deleted: a file a running command has open ("in use by
+    another command"), a read-only one, a name whose path is longer than
+    255 characters. The directories above it stay, the summary says how
+    many entries are left, and the command fails.
+
+    Refused, before anything is deleted: /, the working directory and
+    anything above it (in any case or spelling, 8.3 aliases included),
+    paths only the console may change (anything under /sys or /var/conf,
+    or /var itself), with -r a tree holding another session's working
+    directory or overlapping another 'rm -r', and anything while 'sd
+    check' has the card.
+
+    A command reading a directory in the tree as it goes (ls, 'tar c', an
+    SFTP listing) isn't stopped: it sees the directory vanish and fails.
+    If the session ends while 'rm -r' runs, it stops, and the log says
+    so.
 
 SEE ALSO
-    mkdir, mv, ls
+    mkdir, mv, ls, sd
 @@ rootsecret
 NAME
     rootsecret - the root secret the keys protecting stored data derive from

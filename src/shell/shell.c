@@ -72,6 +72,7 @@
 #if SOS_HAVE_ARCHIVE
 #include "files/gzip.h"
 #endif
+#include "files/rm.h"
 #include "files/sdcard.h"
 #include "files/sums.h"
 #if SOS_HAVE_ARCHIVE
@@ -2351,7 +2352,8 @@ static const shell_cmd_t commands[] = {
 #undef W
 #undef END
 
-static const shell_cmd_t *const command_tables[] = {commands, files_commands, sums_commands,
+static const shell_cmd_t *const command_tables[] = {commands, files_commands, rm_commands,
+                                                      sums_commands,
 #if SOS_HAVE_ARCHIVE
                                                       gzip_commands, tar_commands,
 #endif

@@ -367,6 +367,8 @@ set(SOS_SOURCES
     src/files/card_check.c
     src/files/bigjob.c
     src/files/files.c
+    src/files/rm.c
+    src/files/walk.c
     src/files/stage.c
     src/files/path.c
     src/files/samepath.c
@@ -540,8 +542,13 @@ add_executable(sos ${SOS_SOURCES}
 add_dependencies(sos sos_version)
 sos_features_apply(sos)
 if (SOS_FEATURE_SSH)
-    # wolfSSH's wolfsftp.c with SOS file functions (third-party warnings)
+    # wolfSSH's wolfsftp.c, patched (cmake/wolfsftp_patch.cmake), with SOS file functions
+    # (third-party warnings)
+    include(cmake/wolfsftp_patch.cmake)
+    sos_wolfsftp_patched(${WOLFSSH_ROOT})
     target_sources(sos PRIVATE src/ssh/sftp_wolf.c)
+    set_property(SOURCE src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
+        SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
 endif()
 if (SOS_FEATURE_LUA)
     target_sources(sos PRIVATE ${LUA_SOURCES})
