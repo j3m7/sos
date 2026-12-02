@@ -105,8 +105,8 @@ You should see `build: release-dev: SOS-COMMIT=<first 12 digits of $C>`, then th
 `dist/sos-$V-release-dev-INSECURE.{bin,elf,uf2}`. This is the release preset, with Wi-Fi, signed
 with the public development key that dev-1 trusts: the image you test, not one that is published
 (a release publishes only `offline` and `pico2`, without the Wi-Fi driver:
-[building.md](building.md#release-images-and-wi-fi)). Keep `dist/` local: never upload it anywhere. `SOS-VERSION` is still the
-bare commit or the previous tag: the tag doesn't exist yet.
+[building.md](building.md#release-images-and-wi-fi)). Keep `dist/` local: never upload it
+anywhere. `SOS-VERSION` is still the bare commit or the previous tag: the tag doesn't exist yet.
 
 **Stop** if it says `FAILED` or `warning`: the commit isn't releasable as it is.
 
@@ -267,8 +267,9 @@ gh run watch "$(gh run list --workflow release.yml --event push --limit 1 --json
 
 You should see the gate, two builds (offline and pico2), the package and publish jobs finish
 green, in about 15 minutes. The package and publish logs each end with
-`no-wifi-check: ok: N files, none with the Wi-Fi driver`. The gate's log lists what it checked (`gate: ok: ...`). Until a release has gone
-through, the publish job (attestation and `gh release create`) has never run: read its log.
+`no-wifi-check: ok: N files, none with the Wi-Fi driver`. The gate's log lists what it checked
+(`gate: ok: ...`). Until a release has gone through, the publish job (attestation and
+`gh release create`) has never run: read its log.
 
 **Stop** if a job fails. Nothing is published unless every job before publish passed. A tag
 that failed the gate stays on GitHub until the user deletes it: ask the user. Don't delete
