@@ -370,6 +370,7 @@ set(SOS_SOURCES
     src/files/bigjob.c
     src/files/files.c
     src/files/rm.c
+    src/files/du.c
     src/files/walk.c
     src/files/stage.c
     src/files/path.c

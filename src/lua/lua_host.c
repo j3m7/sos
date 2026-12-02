@@ -194,7 +194,7 @@ static void serve_write(void) {
         if (fr == FR_OK)
             fr = cr;
         if (fr == FR_OK && n != lua_req.len)
-            fr = FR_DENIED;                     // card full
+            fr = FILES_FULL;                    // card full
     }
     if (fr != FR_OK) {
         req_error(files_error(fr));

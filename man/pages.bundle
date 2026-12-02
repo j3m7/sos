@@ -222,7 +222,8 @@ DESCRIPTION
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
-    about once a second, so 'ls' shows how far it has got.
+    about once a second, so 'ls' shows how far it has got. If the card
+    fills, cp says 'the card is full' and removes the .part.
 
 SEE ALSO
     mv, rm, ls
@@ -283,6 +284,45 @@ DESCRIPTION
 
 SEE ALSO
     log, logger, uptime
+@@ du
+NAME
+    du - the size of directory trees on the card
+
+SYNOPSIS
+    du [-s] [-b] [<path>...]
+
+DESCRIPTION
+    Adds up a directory tree, depth first: a line for each directory, its
+    subdirectories before it, and last a line for each path with its
+    counts:
+          103 KB    224 KB  /dut/dir01/inner
+          104 KB    3.2 MB  /dut/dir01 (100 files, 2 directories)
+    Without a path, the working directory. -s prints only each path's own
+    line; -b gives exact byte counts instead of KB, MB and GB (for
+    scripts). A file as the path gets its one line.
+
+    The first figure is the bytes in the files. The second is the space
+    they take on the card, which is what 'sd' counts free: each file
+    rounded up to whole clusters, and each directory's own clusters. With
+    32 KB clusters a 100-byte file takes 32 KB, so a tree of small files
+    takes far more than its bytes ('sd' names the cluster size): 3000
+    small files holding 3.0 MB took 96.6 MB, and freed that much when
+    deleted. du -s adds up such a tree in a couple of seconds. On exFAT
+    a directory's own size is the one recorded for it; FAT32 records none,
+    so there it is counted from the entries it holds (32 bytes each, a
+    long name more), which can be less than it takes: a directory doesn't
+    shrink when entries are deleted. The root directory's own clusters
+    aren't counted.
+
+    du only reads, and runs a step at a time: the console, SSH sessions
+    and the watchdog keep going while a big tree is added up, and Ctrl-C
+    stops it with the total so far ("so far; stopped: Ctrl-C"), as does a
+    card change. An entry it can't read (a path longer than 255
+    characters, a directory that fails) is reported and skipped; the line
+    says how many ("1 unreadable") and the command fails.
+
+SEE ALSO
+    sd, ls, rm
 @@ echo
 NAME
     echo - print text
@@ -1703,6 +1743,10 @@ DESCRIPTION
     (system data: logs, manual pages, zones) or under /var/conf (settings:
     the extra TLS root certificates, mail accounts), or /var itself.
 
+    A refusal says why: 'already exists', 'the card is full', or 'its
+    directory can't take another entry' (a FAT12 or FAT16 card's root
+    directory holds a fixed number of names).
+
 SEE ALSO
     rm, ls, tls
 @@ more
@@ -1833,7 +1877,8 @@ DESCRIPTION
     Names ignore case, so mv docs Docs renames docs in place to Docs; mv d d
     is refused. A file a running command has open can't be moved. Only the
     console may move anything into or out of /sys or /var/conf, or move /var
-    itself.
+    itself. A name already taken is refused ('already exists'): mv doesn't
+    replace anything.
 
 SEE ALSO
     cp, rm, ls
@@ -2087,6 +2132,9 @@ DESCRIPTION
     something in it is refused ("directory not empty"); 'rm -r' deletes it
     and everything in it, depth first, without asking (as on Unix). On a
     file, 'rm -r' is plain rm. -v prints each entry as it is deleted.
+    Plain rm says why it can't: 'directory not empty', 'read-only' (a file
+    or directory with the read-only attribute, set elsewhere), or 'in use
+    by another command'.
 
     'rm -r' ends with a summary:
         rm: /review: 3 directories, 120 files deleted

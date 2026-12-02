@@ -47,6 +47,8 @@ void sdcard_poll(void);
 
 // Is the mounted card exFAT (files over 4 GB minus 1 allowed)? False if none is mounted.
 bool sdcard_exfat(void);
+// The mounted volume's cluster size in bytes (0 if none is mounted). Costs nothing.
+uint32_t sdcard_cluster_bytes(void);
 
 // When the last mount attempt ended (time since boot, us; 0: none yet), whoever asked and
 // however it ended: the log writer's quiet retry waits a minute after it (core/logfile.h).

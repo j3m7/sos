@@ -52,8 +52,10 @@ size_t outbox_build_size(void) {
 }
 
 static const char *fr_text(FRESULT fr) {
+    if (fr == FILES_FULL)
+        return "the card is full";
     switch (fr) {
-    case FR_DENIED: return "the card is full, or the file can't be written";
+    case FR_DENIED: return "denied (read-only, a directory, or no room for it)";
     case FR_NO_FILE: return "no such file";
     case FR_NO_PATH: return "no such directory";
     case FR_DISK_ERR: return "card error";
@@ -145,7 +147,7 @@ static void flush(outbox_build_t *b) {
     UINT wrote = 0;
     FRESULT fr = f_write(&b->stage.f, b->wbuf, (UINT)b->wlen, &wrote);
     if (fr == FR_OK && wrote != b->wlen)
-        fr = FR_DENIED;                     // short: full
+        fr = FILES_FULL;                    // short: full
     if (fr != FR_OK)
         b->wfr = fr;
     b->wlen = 0;
@@ -294,7 +296,7 @@ static void finish_message(outbox_build_t *b) {
     flush(b);
     if (b->wfr != FR_OK) {
         fail(b, "the message can't be written",
-             b->wfr == FR_DENIED ? "the card is full" : fr_text(b->wfr));
+             fr_text(b->wfr));
         return;
     }
     uint8_t digest2[32];
