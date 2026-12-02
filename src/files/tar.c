@@ -222,14 +222,10 @@ static void stored_name(const tarjob_t *j, const char *path, char *out) {
 // The entry's date on `path` (UTC, as the card keeps it). Dates FAT can't hold are left as the
 // extraction time. Directories only: a file gets its date as its .part is closed (end_file()).
 static void set_date(const char *path, int64_t t) {
-    uint32_t packed;
-    if (!fattime_from_unix(t, &packed))
-        return;
     FILINFO fi;
     memset(&fi, 0, sizeof(fi));
-    fi.fdate = (uint16_t)(packed >> 16);
-    fi.ftime = (uint16_t)packed;
-    f_utime(path, &fi);
+    if (timeconv_to_fat(t, &fi.fdate, &fi.ftime))
+        f_utime(path, &fi);
 }
 
 // --- extracting --------------------------------------------------------------------------------
@@ -433,15 +429,15 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
 
 // The .part has all its data: close it with the entry's date, then rename it to its name.
 static FRESULT close_dated(tarjob_t *j) {
-    uint32_t packed;
-    if (!fattime_from_unix(j->mtime, &packed))
+    uint16_t fdate, ftime;
+    if (!timeconv_to_fat(j->mtime, &fdate, &ftime))
         return f_close(&j->out);            // a date FAT can't hold: the extraction's
     // f_close() writes the directory entry, and the date with it, only for a file changed
     // since its last sync (files_sync_if_due() may have just synced it): a write of nothing
     // marks it changed.
     UINT bw;
     f_write(&j->out, "", 0, &bw);
-    fattime_pin(packed);
+    fattime_pin((uint32_t)fdate << 16 | ftime);
     FRESULT fr = f_close(&j->out);
     fattime_pin(0);
     return fr;

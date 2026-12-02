@@ -62,6 +62,7 @@ FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br);
 FRESULT f_write(FIL *fp, const void *buf, UINT btw, UINT *bw);
 FRESULT f_sync(FIL *fp);
 FRESULT f_lseek(FIL *fp, FSIZE_t ofs);
+FRESULT f_truncate(FIL *fp);
 FRESULT f_stat(const char *path, FILINFO *fno);
 FRESULT f_opendir(DIR *dp, const char *path);
 FRESULT f_readdir(DIR *dp, FILINFO *fno);

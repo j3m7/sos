@@ -401,9 +401,12 @@ Keep one SSH session open beside the console.
 5. **[host]** `sftp $B`, then `put r.bin /var/conf/x.bin` and `put r.bin /sys/x.bin`, `bye`
    You should see: both refused: only the console changes `/var/conf` and `/sys`.
 6. **[host]** `scp r.bin $B:/review/r.bin`, then `scp $B:/review/r.bin r3.bin && sha256sum r3.bin`
-   You should see: both copies complete and the hash from step 1. The upload also prints
-   `scp: remote fsetstat: Failure`, which is harmless (#676). `scp -O` (the old protocol) fails
-   with `exec request failed on channel 0`: SOS refuses exec requests.
+   You should see: both copies complete with nothing else printed, and the hash from step 1.
+   (`scp -O`, the old protocol, fails with `exec request failed on channel 0`: SOS refuses exec
+   requests.)
+7. **[host]** `touch -d '2020-02-03 04:05:06 UTC' r.bin && scp -p r.bin $B:/review/r.bin`, then
+   **[console]** `ls -l /review/r.bin`
+   You should see: `2020-02-03 04:05 UTC`: `scp -p` kept the file's time (#676).
 
 ## 12. Checksums, gzip and tar
 

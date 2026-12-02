@@ -49,6 +49,18 @@ void timeconv_to_cal(int64_t t, timeconv_cal_t *cal) {
     cal->wday = (int)(w < 0 ? w + 7 : w);
 }
 
+bool timeconv_to_fat(int64_t t, uint16_t *fdate, uint16_t *ftime) {
+    // FAT's range (1980-01-01 to 2107-12-31 23:59:59) before the conversion, so a huge value
+    // can't wrap into it (#557, F070).
+    if (t < 315532800 || t > 4354819199)
+        return false;
+    timeconv_cal_t c;
+    timeconv_to_cal(t, &c);
+    *fdate = (uint16_t)((c.year - 1980) << 9 | c.month << 5 | c.day);
+    *ftime = (uint16_t)(c.hour << 11 | c.min << 5 | c.sec / 2);
+    return true;
+}
+
 bool timeconv_from_cal(const timeconv_cal_t *cal, int64_t *t) {
     if (cal->month < 1 || cal->month > 12 || cal->day < 1 ||
         cal->day > days_in_month(cal->year, cal->month) ||

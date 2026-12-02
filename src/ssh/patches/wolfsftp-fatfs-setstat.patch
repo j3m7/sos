@@ -1,0 +1,21 @@
+--- src/wolfsftp.c
++++ src/wolfsftp.c
+@@ -1813,7 +1813,7 @@
+                             wolfSSH_SFTP_buffer_size(&state->buffer));
+                     break;
+             #if !defined(_WIN32_WCE) && !defined(WOLFSSH_ZEPHYR) && \
+-                !defined(WOLFSSH_FATFS)
++                (!defined(WOLFSSH_FATFS) || defined(WOLFSSH_FATFS_SETSTAT))
+                 case WOLFSSH_FTP_SETSTAT:
+                     ret = wolfSSH_SFTP_RecvSetSTAT(ssh, state->reqId,
+                             wolfSSH_SFTP_buffer_data(&state->buffer),
+@@ -6207,7 +6207,8 @@
+ }
+ #endif
+ 
+-#if !defined(_WIN32_WCE) && !defined(WOLFSSH_ZEPHYR) && !defined(WOLFSSH_FATFS) \
++#if !defined(_WIN32_WCE) && !defined(WOLFSSH_ZEPHYR) \
++    && (!defined(WOLFSSH_FATFS) || defined(WOLFSSH_FATFS_SETSTAT)) \
+     && !defined(FREESCALE_MQX)
+ 
+ /* sets a files attributes

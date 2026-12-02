@@ -8,8 +8,9 @@
 // the wrong place), keep a static pool of open files, and turn "create" into FA_CREATE_NEW
 // (overwriting an existing file fails); its remove and rename return FatFs codes, which the
 // callers read as success when they fail. port.h has include guards, so including it first and
-// then redefining those macros makes wolfsftp.c use src/ssh/sftp_fs.c instead, without patching
-// wolfSSH. Every change also passes files_write_allowed() (src/files/files.h).
+// then redefining those macros makes wolfsftp.c use src/ssh/sftp_fs.c instead. The one patch to
+// wolfsftp.c is for attribute changes (below). Every change also passes files_write_allowed()
+// (src/files/files.h).
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssh/ssh.h>
@@ -38,10 +39,36 @@
 #define WRENAME(fs, o, n)           sftp_fs_rename((o), (n))
 #define WMKDIR(fs, p, m)            sftp_fs_mkdir((p))
 #define WRMDIR(fs, p)               sftp_fs_rmdir((p))
-// Attribute changes (setstat: chmod, times) aren't compiled for FatFs in wolfsftp.c.
+// Attribute changes (SETSTAT, FSETSTAT): wolfSSH 1.6.0 compiles them out for FatFs, so every one
+// failed and every scp upload printed "remote fsetstat: Failure" (#676). The patched wolfsftp.c
+// (cmake/wolfsftp_patch.cmake) brings them back under WOLFSSH_FATFS_SETSTAT, with these: sizes
+// and modification times are set; owner and permission changes are accepted and ignored (FAT has
+// neither), once the path has passed files_write_allowed(). See src/ssh/sftp_fs.h.
+#define WOLFSSH_FATFS_SETSTAT
+#define WTRUNCATE(fs, f, sz)        sftp_fs_truncate((f), (sz))
+#define WFTRUNCATE(fs, fd, sz)      sftp_fs_ftruncate((fd), (sz))
+#define WSETTIME(fs, f, a, m)       sftp_fs_settime((f), (m))
+#define WFSETTIME(fs, fd, a, m)     sftp_fs_fsettime((fd), (m))
+#define WCHOWN(fs, f, u, g)         sftp_fs_setstat_check((f))
+#define WFCHOWN(fs, fd, u, g)       sftp_fs_fsetstat_check((fd))
+// Permissions: wolfsftp.c's SFTP_SetMode() and SFTP_SetModeHandle() are left out for FatFs, so
+// these stand in for them (the port's ff_chmod() would turn a mode of exactly 0444 into FAT's
+// read-only flag, which SOS's commands don't show or honour).
+static int SFTP_SetMode(void *fs, char *name, word32 mode) {
+    (void)fs;
+    (void)mode;
+    return sftp_fs_setstat_check(name) == 0 ? WS_SUCCESS : WS_BAD_FILE_E;
+}
+static int SFTP_SetModeHandle(void *fs, WFD handle, word32 mode) {
+    (void)fs;
+    (void)mode;
+    return sftp_fs_fsetstat_check(handle) == 0 ? WS_SUCCESS : WS_BAD_FILE_E;
+}
 
 #ifndef PRINTF
 #define PRINTF(...) ((void)0)       // the port's unused ff_open() traces with it
 #endif
 
-#include "src/wolfsftp.c"
+// wolfSSH's src/wolfsftp.c with SOS's patch, made in the build directory (SOS_WOLFSFTP_C, set by
+// cmake/wolfsftp_patch.cmake).
+#include SOS_WOLFSFTP_C

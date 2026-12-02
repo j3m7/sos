@@ -31,6 +31,7 @@ FRESULT f_closedir(DIR *dp) { (void)dp; return FR_NOT_READY; }
 FRESULT f_mkdir(const char *path) { (void)path; return FR_NOT_READY; }
 FRESULT f_unlink(const char *path) { (void)path; return FR_NOT_READY; }
 FRESULT f_rename(const char *path_old, const char *path_new) { (void)path_old; (void)path_new; return FR_NOT_READY; }
+FRESULT f_truncate(FIL *fp) { (void)fp; return FR_NOT_READY; }
 FRESULT f_utime(const char *path, const FILINFO *fno) { (void)path; (void)fno; return FR_NOT_READY; }
 FRESULT f_chmod(const char *path, BYTE attr, BYTE mask) { (void)path; (void)attr; (void)mask; return FR_NOT_READY; }
 FRESULT f_getcwd(char *buff, UINT len) { (void)buff; (void)len; return FR_NOT_READY; }
