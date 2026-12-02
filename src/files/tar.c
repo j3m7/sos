@@ -616,8 +616,9 @@ static void summary(shell_t *sh, tarjob_t *j, const char *why) {
                       size, from, took, rate);
         return;
     }
-    unsigned per_s = us ? (unsigned)((uint64_t)j->files * 1000000 / us) : 0;
-    shell_eprintf(sh, "%u files, %u directories, %u skipped: %s%s in %s (%u KB/s, %u files/s)\n",
+    char per_s[PROGLINE_FMT];
+    progline_per_s(per_s, j->files, us);
+    shell_eprintf(sh, "%u files, %u directories, %u skipped: %s%s in %s (%u KB/s, %s files/s)\n",
                   j->files, j->dirs, j->skipped, size, from, took, rate, per_s);
     // The counts first: LOG_LINE_MAX cuts the paths, which come last, not them.
     log_msg(SOS_LOG_USER | SOS_LOG_INFO, "tar: %u files, %u directories, %u skipped, %s in %s%s%s: "
