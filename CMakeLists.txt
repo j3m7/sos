@@ -362,6 +362,7 @@ set(SOS_SOURCES
     src/files/sd_stubs.c
     src/files/sdcard.c
     src/files/fclose_wrap.c
+    src/files/fattime.c
     src/files/sdstat.c
     src/files/card_check.c
     src/files/bigjob.c
@@ -654,6 +655,9 @@ target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
 # ...and f_close() releases the file's lock slot even when that sync fails (src/files/fclose_wrap.c).
 target_link_options(sos PRIVATE -Wl,--wrap=f_close)
+# ...and get_fattime() answers a date pinned for one call (src/files/fattime.c): tar dates a file
+# as it closes, without looking its name up again (#681).
+target_link_options(sos PRIVATE -Wl,--wrap=get_fattime)
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
     FILES memory_ram.incl sections_stack.incl section_end.incl)
 

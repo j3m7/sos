@@ -954,6 +954,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
     # FAT32 and exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
     add_executable(test_tar_fatfs test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
+        ${SOS_ROOT}/src/files/fattime.c
         ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
         ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
         ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
@@ -969,6 +970,9 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_compile_definitions(test_tar_fatfs PRIVATE
         ARCHIVES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/archives")
     target_link_libraries(test_tar_fatfs PRIVATE fatfs_host zlib_host)
+    # FatFs's get_fattime() through src/files/fattime.c, as in the firmware: a file is dated as
+    # its .part closes (#681).
+    target_link_options(test_tar_fatfs PRIVATE -Wl,--wrap=get_fattime)
     add_test(NAME tar_fatfs COMMAND test_tar_fatfs)
 
     # src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
@@ -1202,6 +1206,7 @@ add_test(NAME tar_write COMMAND test_tar_write)
 # compared ignoring case), with the real tar_parse.c, tar_write.c, gz.c, gzw.c, files.c and
 # bigjob.c; archives it makes are also listed and extracted by GNU tar and bsdtar.
 add_executable(test_tar test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
+    ${SOS_ROOT}/src/files/fattime.c
     ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
