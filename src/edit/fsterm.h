@@ -22,6 +22,8 @@ typedef struct {
     bool size_asked;                // ... sent: the next cursor position report is the answer
     uint64_t size_wait_until;       // no drawing before then (unless the answer comes)
     uint64_t size_expires;          // size_asked ends then (Ctrl+F3 sends the same bytes)
+    uint64_t resize_at;             // a window change: ask the size then (0: none pending)
+    uint64_t resize_by;             // ... and no later than this, while changes keep coming
     uint64_t next_log_check;
     char out[2048];                 // one write's worth of output (SSH takes 2048 a pass)
 } fsterm_t;
@@ -34,10 +36,19 @@ void fsterm_ask_size(fsterm_t *t);
 // a new terminal now, so it is switched to the alternate screen with autowrap off again, asked
 // its size (it may differ), and `scr` is redrawn whole once it answers.
 bool fsterm_attached(shell_t *sh, fsterm_t *t, screen_t *scr, int key);
+// A key for the job: true if it was KEY_RESIZED (the program ignores it): the SSH client's window
+// changed size, so the terminal is asked its size again, as for Ctrl-L, and the answer redraws
+// the screen. Dragging a window's edge sends a burst of changes: the question waits until they
+// have stopped for FSTERM_RESIZE_SETTLE_US, or FSTERM_RESIZE_MAX_US after the first, so a burst
+// asks once (or once in that long).
+#define FSTERM_RESIZE_SETTLE_US 100000
+#define FSTERM_RESIZE_MAX_US    500000
+bool fsterm_resized(fsterm_t *t, int key);
 // A key for the job: true if it was a cursor position report (the program ignores it), with
 // *rows and *cols set if it answers the size query, 0 otherwise.
 bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols);
-// Once per pass, before drawing: sends the size query when there's room, and on the console counts
+// Once per pass, before drawing: sends the size query when there's room and no earlier one waits
+// for its answer (that answer would be taken for this one's), and on the console counts
 // the held log messages into *log_waiting (unchanged elsewhere, or when it isn't time to count).
 // False while the first frame waits for the terminal's size.
 bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting);
