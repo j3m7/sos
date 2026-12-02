@@ -1162,6 +1162,19 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_rm_fatfs PRIVATE fatfs_host)
     add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
+    # src/files/du.c on the walker, on real FatFs (#680): the space used is what the card lost
+    # making the tree (files rounded to clusters, directories' own clusters); per directory and
+    # -s lines, -b, arguments, an unreadable name, a directory bigger than a step, a slow client,
+    # Ctrl-C and a card change. FAT32 and exFAT.
+    add_executable(test_du_fatfs test_du_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/du.c
+        ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_du_fatfs BEFORE PRIVATE ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
+        ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_du_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_du_fatfs PRIVATE fatfs_host)
+    add_test(NAME du_fatfs COMMAND test_du_fatfs)
     # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
     # over real FatFs (which takes the rename and loses the tree), FAT32 and exFAT.
     add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c

@@ -795,6 +795,7 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "mv <from> <to>    move or rename\n");
     shell_printf(sh, "rm [-r] <path>    delete a file or an empty directory; -r a whole tree\n");
     shell_printf(sh, "mkdir <dir>       create a directory\n");
+    shell_printf(sh, "du [-s] [path]    sizes of directory trees: bytes, space on the card\n");
     shell_printf(sh, "echo <text>       print the text (> file, >> file: into a file)\n");
     shell_printf(sh, "sha256sum <file>  print a file's SHA-256 (also sha1sum, sha512sum)\n");
     shell_printf(sh, "sha256sum -c <list> check files against a list of checksums\n");

@@ -325,11 +325,16 @@ Keep one SSH session open beside the console.
 15. **[console]** `cd /`, then make a small tree: `mkdir /review/rmt`, `mkdir /review/rmt/sub`,
     `echo a > /review/rmt/a`, `echo b > /review/rmt/sub/b`, then `rm /review/rmt`.
     You should see: `rm: /review/rmt: directory not empty (rm -r deletes it and what's in it)`.
-16. `rm -rv /review/rmt`
+16. `du /review/rmt`, then `du -s -b /review/rmt`
+    You should see: a line for `/review/rmt/sub`, then `/review/rmt (2 files, 2 directories)`;
+    each line has the bytes in the files (`4 bytes` here: `a` and `b`, two bytes each) and the
+    space they take on the card, much more: a cluster for each file and directory (`sd` names the
+    cluster size). With `-b` one line, in bytes.
+17. `rm -rv /review/rmt`
     You should see: each entry as it goes (`deleted /review/rmt/sub/b`, `deleted
     /review/rmt/sub/`, ...), then `rm: /review/rmt: 2 directories, 2 files deleted`, and `ls
     /review` without `rmt`.
-17. **[ssh]** `rm -r /var`, then `rm -r /`
+18. **[ssh]** `rm -r /var`, then `rm -r /`
     You should see: `rm: /var: not allowed to change this path` and `rm: /: is the current
     directory or above it`; nothing deleted (`ls /var` as before).
 
@@ -857,16 +862,22 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 3. `sd test 1024`
    You should see: write and read rates (about 1 MB/s on an encrypted card); everything else
    waits meanwhile. The test file is removed.
-4. Clean up: `rm -r /review` (§8 step 16), timed; meanwhile, in an **[ssh]** shell, `load` and
+4. `sd`, then `du -s -b /review`, timed; meanwhile, in an **[ssh]** shell, `load`.
+   You should see: one line, `/review (<m> files, <n> directories)`, with the files' bytes and
+   the space used on the card; the space used is far more than the bytes when the files are
+   small (a cluster each). `load`'s longest pass well under the watchdog's 8 s. Note `sd`'s free
+   space and du's second figure for the next step.
+5. Clean up: `rm -r /review` (§8 step 17), timed; meanwhile, in an **[ssh]** shell, `load` and
    a few typed lines.
    You should see: `rm: /review: <n> directories, <m> files deleted` (a few thousand files take
    minutes: each delete looks its name up from the start of its directory), `load`'s longest
    pass well under the watchdog's 8 s, and the SSH shell echoing throughout. Ctrl-C stops it
-   with the count so far; run it again to finish.
-5. `sd unmount`, then `sd check`
+   with the count so far; run it again to finish. Then `sd`: the free space has grown by du's
+   second figure from step 4 (to within a cluster or two of /review's own entry).
+6. `sd unmount`, then `sd check`
    You should see: one line per pass, any problems or `note:` lines, then a summary
    (`no problems`, or the counts). It only reads.
-6. `ls /`
+7. `ls /`
    You should see: the card mounts again and lists.
 
 ## 17. Setup on a configured board

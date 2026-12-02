@@ -932,6 +932,10 @@ bool sdcard_exfat(void) {
     return card.state.mounted && card.state.fatfs.fs_type == FS_EXFAT;
 }
 
+uint32_t sdcard_cluster_bytes(void) {
+    return card.state.mounted ? (uint32_t)card.state.fatfs.csize * FF_MIN_SS : 0;
+}
+
 uint32_t sdcard_generation(void) {
     return mount_generation;
 }
