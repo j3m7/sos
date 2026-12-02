@@ -9,5 +9,9 @@ DESCRIPTION
     (system data: logs, manual pages, zones) or under /var/conf (settings:
     the extra TLS root certificates, mail accounts), or /var itself.
 
+    A refusal says why: 'already exists', 'the card is full', or 'its
+    directory can't take another entry' (a FAT12 or FAT16 card's root
+    directory holds a fixed number of names).
+
 SEE ALSO
     rm, ls, tls

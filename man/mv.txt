@@ -10,7 +10,8 @@ DESCRIPTION
     Names ignore case, so mv docs Docs renames docs in place to Docs; mv d d
     is refused. A file a running command has open can't be moved. Only the
     console may move anything into or out of /sys or /var/conf, or move /var
-    itself.
+    itself. A name already taken is refused ('already exists'): mv doesn't
+    replace anything.
 
 SEE ALSO
     cp, rm, ls
