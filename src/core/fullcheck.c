@@ -29,6 +29,15 @@ static void seconds(char *buf, size_t cap, uint32_t ms) {
 // --- ram -----------------------------------------------------------------------------------------
 
 void fullcheck_judge_ram(const fullcheck_ram_t *in, health_result_t *out) {
+    if (in->block_on_stack) {
+        set(out, HEALTH_FAIL, "heap block 0x%08lx is on core 0's stack: not tested",
+            (unsigned long)in->block_on_stack);
+        return;
+    }
+    if (in->heap_reaches_stack) {
+        set(out, HEALTH_SKIP, "the heap reaches core 0's stack: not tested");
+        return;
+    }
     if (in->fault == FULLCHECK_RAM_TWICE) {
         set(out, HEALTH_FAIL, "RAM 0x%08lx bad: power-cycle; keys, seals off until reset",
             (unsigned long)in->addr);
@@ -44,14 +53,8 @@ void fullcheck_judge_ram(const fullcheck_ram_t *in, health_result_t *out) {
     unsigned kb = (unsigned)(in->heap_bytes / 1024);
     unsigned free_kb = (unsigned)(in->free_before / 1024);
     unsigned reserve_kb = (unsigned)(FULLCHECK_RAM_RESERVE / 1024);
-    if (in->heap_bytes && in->scratch_tested)
-        set(out, HEALTH_PASS, "%u KB of free heap + 4 KB SCRATCH_Y in %s: no faults", kb, t);
-    else if (in->heap_bytes)
-        set(out, HEALTH_PASS, "%u KB free heap in %s; %s: not tested", kb, t,
-            in->scratch_why ? in->scratch_why : "SCRATCH_Y");
-    else if (in->scratch_tested)
-        set(out, HEALTH_PASS, "free heap %u KB, under %u KB: SCRATCH_Y only, no faults", free_kb,
-            reserve_kb);
+    if (in->heap_bytes)
+        set(out, HEALTH_PASS, "%u KB of free heap in %s: no faults", kb, t);
     else
         set(out, HEALTH_SKIP, "free heap %u KB, under the %u KB kept free: not tested", free_kb,
             reserve_kb);
