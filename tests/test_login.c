@@ -1790,6 +1790,72 @@ TEST(a_script_checked_behind_the_lock_is_checked_fully) {
     CHECK(shown("sh: c.sh:601: fgx runs only at the prompt: not in a script; nothing ran\n"));
 }
 
+// A script line of two commands (`a | b`, b reading the pipe) runs behind the lock as anywhere:
+// in a held foreground script and in a background one after `logout` (#759).
+TEST(a_script_chain_behind_the_lock_runs) {
+    open_console_hold();
+    ff_reset();
+    ff_put("/x.sh", "short\nsay x | sink\nsay after\n");
+    n_executed = 0;
+    type("sh x.sh\r");
+    idle_limit = 100;
+    run_ms(150);                                // the lock, while `short` runs
+    CHECK(login_locked());
+    CHECK(console_held());
+    idle_limit = 0;
+    run_ms(1500);                               // short ends; line 2 starts (sink is endless)
+    CHECK(shell_job_running(&sh));
+    CHECK(n_executed >= 1 && !strcmp(executed[0], "say x"));
+    clear_out();
+    type("open sesame\r");
+    run_ms(300);
+    CHECK(!login_locked());
+    CHECK(shown("short done"));
+    CHECK(!shown("not a filter"));
+    CHECK(!shown("stopped"));
+    shell_end(&sh);                             // ends the endless sink
+    run_ms(20);
+}
+
+TEST(a_background_script_chain_behind_logout_runs) {
+    open_console();
+    ff_reset();
+    ff_put("/x.sh", "short\nsay x | sink\nsay after\n");
+    n_executed = 0;
+    type("sh x.sh &\rlogout\r");
+    run_ms(1500);
+    CHECK(login_locked());
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);  // line 2's endless sink was started
+    CHECK(n_executed == 2 && !strcmp(executed[0], "logout") && !strcmp(executed[1], "say x"));
+    clear_out();
+    type("open sesame\r");
+    run_ms(300);
+    CHECK(!login_locked());
+    CHECK(!shown("not a filter"));
+    CHECK(!shown("failed"));
+    shell_end(&sh);
+}
+
+// A background chain checks its own entry's question: one the foreground has open meanwhile
+// isn't the chain's.
+TEST(a_background_chain_checks_its_own_question) {
+    open_console();
+    ff_reset();
+    ff_put("/x.sh", "short\nsay x | sink\n");
+    n_executed = 0;
+    type("sh x.sh &\rask\r");
+    run_ms(1500);                               // short ends; line 2 starts behind the question
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK(sh.answer == on_ask);
+    CHECK_EQ(ask_answers, 0);
+    CHECK(!shown("not in a pipeline"));
+    type("yes\r");
+    run_ms(20);
+    CHECK_EQ(ask_answers, 1);
+    CHECK(!strcmp(ask_last, "yes"));
+    shell_end(&sh);
+}
+
 TEST_MAIN(
     RUN(locked_console_shows_only_the_prompt);
     RUN(right_password_opens_and_greets);
@@ -1851,4 +1917,7 @@ TEST_MAIN(
     RUN(a_script_question_behind_the_lock_stops_it);
     RUN(a_script_passwd_behind_the_lock_ends_it);
     RUN(a_script_checked_behind_the_lock_is_checked_fully);
+    RUN(a_script_chain_behind_the_lock_runs);
+    RUN(a_background_script_chain_behind_logout_runs);
+    RUN(a_background_chain_checks_its_own_question);
 )

@@ -1235,6 +1235,9 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
 // at[]. Each command's filters are opened first, then the commands start from the last to the
 // first (so the readers' checks run before anything is produced); if one refuses, those started
 // are stopped without a word and the line has done nothing.
+static bool sub_asked(const shell_t *sh);
+static void bg_unask(shell_t *sh, shell_bg_t *e);
+
 static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
     if (n < 2 || n > PIPE_CMDS_MAX)         // pipe_find_commands() keeps it in range
         return;
@@ -1300,9 +1303,14 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
         if (!found) {
             shell_eprintf(sh, "%s: unknown command (try 'help')\n", m->name);
             ok = false;
-        } else if (sh->answer || m->raw) {
+        } else if (sub_asked(sh) || m->raw) {
+            // The command asked: a background chain checks its own entry's question, the
+            // foreground its own fields.
             shell_eprintf(sh, "%s: not in a pipeline\n", m->name);
-            shell_cancel_question(sh);      // all of it: a secret question turns echo off (#537)
+            if (sh->cur)
+                bg_unask(sh, sh->cur);
+            else
+                shell_cancel_question(sh);  // all of it: a secret question turns echo off (#537)
             ok = false;
         } else if (!m->running && (k > 0 || m->failed)) {
             ok = false;                     // it refused (it said why): the readers are stopped
@@ -1915,7 +1923,7 @@ static void bg_unask(shell_t *sh, shell_bg_t *e) {
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
     if (!fn)
         return false;
-    if (sh->answer == fn && !sh->cur)
+    if (sh->answer == fn)               // the foreground's, also while a background job steps
         return true;
     for (int i = 0; i < SHELL_BG_MAX; i++)
         if (sh->bg[i].state == SHELL_BG_STOPPED && sh->bg[i].ask.fn == fn)
