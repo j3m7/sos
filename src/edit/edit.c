@@ -56,10 +56,8 @@ typedef struct {
     bool tmp_ours;
 } edit_t;
 
-// A size for a message: whole KB once rounding down loses under a tenth, else bytes.
 // The editor's own block back to the heap, zeroed first: it holds text of the file too (the save
-// and draw buffer, the screen's row), and the file may be a secret; editor_free() wipes the
-// text's blocks the same way.
+// and draw buffer, the screen's row); editor_free() zeroes the text's blocks the same way.
 static void edit_release(edit_t *e) {
     volatile unsigned char *v = (volatile unsigned char *)e;
     for (size_t n = sizeof(*e); n--;)
@@ -67,6 +65,7 @@ static void edit_release(edit_t *e) {
     heap_release(HEAP_EDIT, e);
 }
 
+// A size for a message: whole KB once rounding down loses under a tenth, else bytes.
 static const char *size_text(char *buf, size_t cap, size_t n) {
     if (n >= 10 * 1024)
         snprintf(buf, cap, "%lu KB", (unsigned long)(n / 1024));
