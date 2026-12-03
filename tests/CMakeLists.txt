@@ -531,6 +531,13 @@ target_include_directories(test_tzrule PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_tzrule PRIVATE TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle")
 add_test(NAME tzrule COMMAND test_tzrule)
 
+# src/cron/cron_sched.c: cron's schedules, due minutes, next runs, the tick across DST changes and
+# clock steps, and cron.tab lines (#673).
+add_executable(test_cron_sched test_cron_sched.c ${SOS_ROOT}/src/cron/cron_sched.c
+               ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_cron_sched PRIVATE ${SOS_ROOT}/src)
+add_test(NAME cron_sched COMMAND test_cron_sched)
+
 # src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
 add_executable(test_tzshow test_tzshow.c ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
                ${SOS_ROOT}/src/time/timeconv.c)
