@@ -915,6 +915,13 @@ static void capture_append(shell_t *sh, const char *buf, size_t len) {
     p->len += len;
 }
 
+bool shell_line_amp(const char *text) {
+    size_t len = strlen(text);
+    while (len && text[len - 1] == ' ')
+        len--;
+    return len && text[len - 1] == '&' && (len == 1 || text[len - 2] == ' ');
+}
+
 static unsigned flags_in(const shell_cmd_t *const *t, const char *name);
 
 const char *shell_capture_refused(shell_t *sh, const words_t *w) {
@@ -970,6 +977,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     pipeline_t *p = &sh->pipe;
     if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->chain)
         return "the shell's line is busy";
+    bool amp = shell_line_amp(line);        // from the text: a quoted '&' is a word
     words_t w;
     const char *why = words_split(line, &w);
     if (why)
@@ -979,8 +987,8 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         argc++;
     if (!argc)
         return "nothing to run";
-    if (w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))  // run_line() isn't asked: no background
-        return "a line ending in '&' can't be watched: it runs in the foreground";
+    if (amp && w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))  // run_line() isn't asked: no
+        return "a line ending in '&' can't be watched: it runs in the foreground";  // background
     why = shell_capture_refused(sh, &w);
     if (why)
         return why;
@@ -1379,7 +1387,7 @@ static void run_line(shell_t *sh, char *cmd) {
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
     // ends in " &" (or is "&"), and the split's last word is "&" (`\ &` is the word " &").
     size_t len = strlen(cmd);
-    bool amp = cmd[len - 1] == '&' && (len == 1 || cmd[len - 2] == ' ');
+    bool amp = shell_line_amp(cmd);
     char line[SHELL_JOB_LINE] = "";         // the line without it, for `jobs` and notices
     if (amp) {
         size_t n = len - 1;
@@ -2076,7 +2084,15 @@ static void show_end(shell_t *sh, shell_bg_t *e, bool cancelled) {
         e->failed = true;
         return;
     }
-    // A notice cut by the session's end (the console locking) stays, to be shown again.
+    // A notice cut by the session's end (the console locking) stays, to be shown again. One cut
+    // by Ctrl-C (it starts by itself at the prompt, so the Ctrl-C may have been meant for the
+    // line) keeps what is left too, for `jobs -o`, and isn't started again by itself.
+    if (how == SHOW_NOTICE && cancelled && !shell_ending(sh) &&
+        (e->held.len || e->held.dropped)) {
+        e->kept = true;
+        shell_printf(sh, "[%u] the rest is kept: 'jobs -o %%%u' shows it\n", e->id, e->id);
+        return;
+    }
     if (how == SHOW_NOTICE && !(cancelled && shell_ending(sh))) {
         bg_free(e);
         return;
@@ -2164,7 +2180,7 @@ static void bg_notice(shell_t *sh) {
         if (b->replay && (b->state != SHELL_BG_RUNNING || b->showing ||
                           (!b->held.len && !b->held.dropped)))
             b->replay = false;
-        bool due = (b->state == SHELL_BG_DONE && !b->showing) ||
+        bool due = (b->state == SHELL_BG_DONE && !b->showing && !b->kept) ||
                    (b->state == SHELL_BG_STOPPED && !b->told) || b->replay;
         if (due && (!e || b->id < e->id))
             e = b;
@@ -2634,11 +2650,13 @@ const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t s
         return why;
     }
     snprintf(text, sizeof(text), "%s", line);
+    bool amp = shell_line_amp(text);        // from the text, as run_line(): `say '&'` is a word
     words_t w;
     const char *bad = words_split(text, &w);
     if (bad)
         return bad;
-    if (w.n > 0 && w.kind[w.n - 1] == WORD_PLAIN && w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&")) {
+    if (amp && w.n > 0 && w.kind[w.n - 1] == WORD_PLAIN && w.v[w.n - 1] &&
+        !strcmp(w.v[w.n - 1], "&")) {
         snprintf(why, size, "& runs a line in the background only at the prompt (run the "
                             "script with &)");
         return why;
