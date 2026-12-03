@@ -115,7 +115,8 @@ void logfile_apply_settings(void);
 void logfile_poll(void);
 void logfile_status(logfile_status_t *st);
 
-// Write everything waiting now (before a reboot), if a card is mounted and writing works.
+// Write everything waiting now (before a reboot), if a card is mounted and writing works or is
+// only paused (one try then).
 void logfile_flush(void);
 
 // Messages above this level aren't written (default info). The history's level still applies

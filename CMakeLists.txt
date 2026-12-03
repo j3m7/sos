@@ -321,6 +321,7 @@ set(SOS_SOURCES
     src/core/fault.c
     src/core/stackmon.c
     src/core/stackguard.c
+    src/core/nounwind.c
     src/core/heap.c
     src/core/heaptag.c
     src/core/repo_url.c
@@ -381,11 +382,13 @@ set(SOS_SOURCES
     src/files/sd_stubs.c
     src/files/sdcard.c
     src/files/fclose_wrap.c
+    src/files/logreaders.c
     src/files/fattime.c
     src/files/sdstat.c
     src/files/card_check.c
     src/files/bigjob.c
     src/files/files.c
+    src/files/freecount.c
     src/files/script_fs.c
     src/cron/cron.c
     src/cron/cron_sched.c
@@ -621,11 +624,16 @@ target_include_directories(sos PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}/generated       # sos_config.h
 )
 
-# Core 0 stack: lives in its own region at the top of main RAM (config/ld/*.incl) rather than
-# the 4K SCRATCH_Y bank, leaving both scratch banks to their SDK roles (SCRATCH_X = core 1
-# stack). Measured peak is ~3.2K during an SSH login (`mem` shows it); the rest is headroom
-# for TLS and future work. Interrupt handlers, including lwIP/cyw43 processing, use this stack.
-set(SOS_CORE0_STACK_SIZE 0x2000 CACHE STRING "Core 0 stack size in bytes")
+# Core 0 stack: the two 4K scratch banks, SCRATCH_X and SCRATCH_Y (config/ld/*.incl, #787), so
+# all of main RAM is heap. Measured peak is ~3.2K during an SSH login (`mem` shows it); the rest is
+# headroom for TLS and future work. Interrupt handlers, including lwIP/cyw43 processing, use this
+# stack. The size is the banks' and can't change: the linker script asserts it too.
+set(SOS_CORE0_STACK_SIZE 0x2000 CACHE STRING
+    "Core 0 stack size in bytes (the scratch banks: 0x2000)")
+if (NOT SOS_CORE0_STACK_SIZE EQUAL 8192)
+    message(FATAL_ERROR "SOS_CORE0_STACK_SIZE is ${SOS_CORE0_STACK_SIZE}: core 0's stack is the "
+        "two scratch banks, 0x2000 bytes (config/ld/memory_ram.incl)")
+endif()
 # Concurrent SSH sessions. Each slot preallocates ~23K of buffers (TCP input sized to TCP_WND,
 # decrypted input, output); logins need ~25K transiently.
 set(SOS_SSH_MAX_SESSIONS 3 CACHE STRING "Maximum concurrent SSH sessions")
@@ -665,7 +673,7 @@ target_compile_definitions(sos PRIVATE
     SOS_NTP_SERVER="${SOS_NTP_SERVER}"
     SOS_RTC_LOAD_DPF=${SOS_RTC_LOAD_DPF}
     PICO_STACK_SIZE=${SOS_CORE0_STACK_SIZE}
-    PICO_CORE1_STACK_SIZE=0x1000    # all of SCRATCH_X; the SDK would otherwise reuse PICO_STACK_SIZE
+    PICO_CORE1_STACK_SIZE=0x1000    # SDK's core1_stack: discarded at link (config/ld/, #787)
     PICO_USE_STACK_GUARDS=1         # MSPLIM: stack overflow faults instead of corrupting the heap
     PICO_PANIC_FUNCTION=sos_panic   # src/core/fault.c: record why, reset at once
     PICO_MALLOC_PANIC=0             # a failed malloc returns NULL (the code handles it) instead of
@@ -695,6 +703,10 @@ target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
 # ...and f_close() releases the file's lock slot even when that sync fails (src/files/fclose_wrap.c).
 target_link_options(sos PRIVATE -Wl,--wrap=f_close)
+# ...and a log file's readers hold no lock slot, so the log writer appends while they read; what
+# would free the file under them revokes them first (src/files/logreaders.c).
+target_link_options(sos PRIVATE -Wl,--wrap=f_open -Wl,--wrap=f_unlink -Wl,--wrap=f_rename
+    -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
 # ...and get_fattime() answers a date pinned for one call (src/files/fattime.c): tar dates a file
 # as it closes, without looking its name up again (#681).
 target_link_options(sos PRIVATE -Wl,--wrap=get_fattime)
