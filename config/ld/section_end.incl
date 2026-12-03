@@ -1,5 +1,6 @@
 /* SOS override of pico_standard_link/script_include/section_end.incl (SDK 2.3.1): identical
- * except __StackTop, which points at the STACK0 region (see memory_ram.incl). */
+ * except __StackTop, which points at the STACK0 region (see memory_ram.incl), and the asserts
+ * that keep the scratch banks to core 0's stack alone (#787). */
 /* Defines the following symbols for use by code:
     __StackLimit
     __StackOneTop, __StackOneBottom
@@ -32,4 +33,13 @@ SECTIONS
 
     /* Check if data + heap + stack exceeds RAM limit */
     ASSERT(__StackLimit >= __HeapLimit, "region RAM overflowed")
+
+    /* SOS (#787): core 0's stack is exactly the two scratch banks, and nothing else is in them. */
+    ASSERT(ORIGIN(STACK0) == ORIGIN(SCRATCH_X) &&
+           ORIGIN(SCRATCH_Y) == ORIGIN(SCRATCH_X) + LENGTH(SCRATCH_X) &&
+           LENGTH(STACK0) == LENGTH(SCRATCH_X) + LENGTH(SCRATCH_Y),
+           "STACK0 must be exactly SCRATCH_X + SCRATCH_Y (config/ld/memory_ram.incl)")
+    ASSERT(SIZEOF(.scratch_x) == 0 && SIZEOF(.scratch_y) == 0,
+           "something is placed in SCRATCH_X/SCRATCH_Y, which hold core 0's stack (#787)")
+    ASSERT(__HeapLimit <= __StackBottom, "the heap reaches core 0's stack")
 }

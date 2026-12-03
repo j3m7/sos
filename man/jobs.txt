@@ -27,7 +27,8 @@ DESCRIPTION
         saved /tmp/big.tgz: 1887436 bytes in 41.2 s (44 KB/s)
 
     "failed" instead of "done" when the command failed, "killed" after
-    'kill'. Ctrl-Z stops the foreground job into the background, stopped
+    'kill'. Ctrl-C while it is shown stops it there, and the rest is kept
+    for 'jobs -o'. Ctrl-Z stops the foreground job into the background, stopped
     ('bg' runs it on there, 'fg' brings it back). Output written to a file
     ('> path', tee) isn't held: it goes to the file as it would in the
     foreground.
@@ -48,6 +49,8 @@ LIMITS
     A shell runs at most 3 background jobs (4 jobs with the one in the
     foreground), and the board 6 in all shells. A stopped job counts, and
     a job that has finished still counts until its notice has been shown.
+    A shell with no background job can always start one, whatever the
+    other shells run.
 
     One big file job at a time on the whole board (fetch, tar, gzip,
     gunzip, zcat, mail send): one started while another runs, in any shell
@@ -58,7 +61,10 @@ LIMITS
     job that has filled its share pauses, as it would on a slow terminal,
     until its output is shown ('jobs -o'): nothing is lost. "paused" in
     'jobs' means just that: waiting for room to hold more output (less
-    than 1 KB is left and it wrote nothing). A command that
+    than 1 KB is left and it wrote nothing). A shell holding no output
+    can always hold a first 1 KB; past that, "paused: the board's held
+    output is full" means other shells hold the 16 KB: it goes on once
+    theirs is shown. A command that
     prints without waiting for room keeps only its newest output, and the
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 

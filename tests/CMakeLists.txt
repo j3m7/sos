@@ -320,6 +320,7 @@ add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_R
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
 
 # src/edit/pager.c: the pager's window, keys and screen.
@@ -593,6 +594,7 @@ add_test(NAME nts_sync COMMAND test_nts_sync)
 # src/tls/certbundle.c: PEM bundles and DER certificates for /certs/roots.pem (base64 from config.c).
 add_executable(test_certbundle test_certbundle.c ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_certbundle PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_certbundle PRIVATE CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
 add_test(NAME certbundle COMMAND test_certbundle)
 
 # tools/host/mkconfig.c: the provisioning file and the config image written by tools/provision.sh.
@@ -1025,6 +1027,13 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
+    # src/files/freecount.c: a free-space count feeds the watchdog at each read (a whole FAT32 FAT
+    # on a 64 GB image), and only while it counts.
+    add_executable(test_freecount test_freecount.c fsck_disk.c ${SOS_ROOT}/src/files/freecount.c)
+    target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_freecount PRIVATE fatfs_host)
+    add_test(NAME freecount COMMAND test_freecount)
+
     # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
     add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c)
     target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
@@ -1033,11 +1042,15 @@ if (EXISTS ${FATFS_DIR}/ff.c)
 
     # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
     # f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
-    add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c)
+    add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c
+        ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/path.c)
     target_include_directories(test_fatfs_sync PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
-    target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close)
+    target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
+        -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
     add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
+
 
     # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
     # FAT32 and exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
@@ -1191,6 +1204,23 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
     target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
     add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
+    # Readers of the log files as `cat`, SFTP and a script's held file take them
+    # (src/files/logreaders.c), over real FatFs with its calls wrapped as in the firmware.
+    add_executable(test_logreaders_cmds test_logreaders_cmds.c fsck_disk.c
+        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c
+        ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
+        ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/fclose_wrap.c
+        ${SOS_ROOT}/src/lua/lua_held.c)
+    target_include_directories(test_logreaders_cmds BEFORE PRIVATE ${SOS_ROOT}/config/fatfs
+        ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+    target_link_libraries(test_logreaders_cmds PRIVATE fatfs_host)
+    target_link_options(test_logreaders_cmds PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
+        -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
+    add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
     # src/ssh/sftp_fs.c's SETSTAT and FSETSTAT over real FatFs: the time scp sets survives the
     # close, sizes cut and extend, FAT32 and exFAT (#676).
     add_executable(test_sftp_setstat_fatfs test_sftp_setstat_fatfs.c fsck_disk.c
@@ -1267,10 +1297,17 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # src/core/logfile_fat.c under the writer (logfile.c), on real FatFs: a reader, every lock
     # entry held and a full card pause the log files, and they resume by themselves; the 1 MB
     # cap (#493).
+    # With FatFs's open, close, unlink, rename and truncate wrapped as in the firmware: readers of
+    # the log files hold no lock slot (src/files/logreaders.c).
     add_executable(test_logfile_fat test_logfile_fat.c fsck_disk.c ${SOS_ROOT}/src/core/logfile.c
-        ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c)
+        ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c
+        ${SOS_ROOT}/src/files/fclose_wrap.c ${SOS_ROOT}/src/files/logreaders.c
+        ${SOS_ROOT}/src/files/path.c)
     target_include_directories(test_logfile_fat PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_logfile_fat PRIVATE fatfs_host)
+    target_link_options(test_logfile_fat PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
+        -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
     add_test(NAME logfile_fat COMMAND test_logfile_fat)
 else()
     message(WARNING "SDCARD_ROOT (${SDCARD_ROOT}) has no FatFs (src/ff15/source/ff.c): test_fsck, test_fsck_exfat, test_fsck_faults and test_fsck_repair are skipped")
@@ -1557,6 +1594,10 @@ if (TARGET wolfssh_host)
     add_executable(test_sftp_setstat_wolfssh test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_setstat_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sftp_setstat_wolfssh COMMAND test_sftp_setstat_wolfssh)
+    # The shell's buffers: a shell login gets them, an SFTP session none, even asking for a shell.
+    add_executable(test_sshd_rings test_sshd_rings.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_rings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_rings COMMAND test_sshd_rings)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
@@ -1566,7 +1607,8 @@ if (TARGET wolfssh_host)
     target_compile_definitions(test_sshd_authlog PRIVATE MEMCARD_NO_TIME)
     target_link_libraries(test_sshd_authlog PRIVATE wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
-    foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh)
+    foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
+             test_sshd_rings)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})

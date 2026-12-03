@@ -40,7 +40,8 @@ void *heap_alloc(heap_tag_t tag, size_t n);
 void *heap_zalloc(heap_tag_t tag, size_t n);
 void *heap_realloc(heap_tag_t tag, void *p, size_t n);
 // The same, but NULL (nothing allocated, p kept) when the heap would then have less than
-// HEAP_RESERVE (core/heap.h) free: for buffers a shell keeps open-ended (#541). A host build
+// HEAP_RESERVE (core/heap.h) free: for buffers a shell keeps open-ended (#541). A growing block
+// needs room for all of its new size (it may move, and both are held while it copies). A host build
 // without core/heap.c always has room (heap_free() is weak here), unless a test provides it.
 void *heap_alloc_reserved(heap_tag_t tag, size_t n);
 void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n);
