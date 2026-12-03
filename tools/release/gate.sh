@@ -29,6 +29,7 @@
 # a pre-release on GitHub until 1.0.
 
 set -uo pipefail
+usage='tools/release/gate.sh [--dry-run] TAG COMMIT'
 cd "$(dirname "$0")/../.." || exit 2
 
 # CI's required checks (.github/workflows/ci.yml job names; GitHub repository settings, "main
@@ -42,7 +43,7 @@ if [[ ${1:-} == --dry-run ]]; then
     shift
 fi
 if [[ $# -ne 2 ]]; then
-    sed -n '17,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+    echo "usage: $usage" >&2
     exit 2
 fi
 tag=$1 commit=$2

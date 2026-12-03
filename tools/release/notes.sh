@@ -18,10 +18,11 @@
 #   tools/release/notes.sh TAG COMMIT DEPS > notes.md
 
 set -euo pipefail
+usage='tools/release/notes.sh TAG COMMIT DEPS > notes.md'
 cd "$(dirname "$0")/../.."
 
 if [[ $# -ne 3 ]]; then
-    sed -n '17,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+    echo "usage: $usage" >&2
     exit 2
 fi
 tag=$1 commit=$2 deps=$3
@@ -121,3 +122,10 @@ echo
 echo "The libraries the release was built from; each image links the ones its features use."
 echo
 cat "$deps"
+echo
+echo "The source of these images: this tag with its submodules at the commits above (their URLs are"
+echo "in \`.gitmodules\`), and the Pico SDK from <https://github.com/raspberrypi/pico-sdk> at the commit"
+echo "above. GitHub's \"Source code\" archives below leave the submodules out; get it all with"
+echo "\`git clone --recurse-submodules --branch $tag https://github.com/$repo\` and"
+echo "\`git clone --recurse-submodules https://github.com/raspberrypi/pico-sdk\` at that commit. The"
+echo "license texts are in \`sos-$tag-licenses.tar.gz\`."
