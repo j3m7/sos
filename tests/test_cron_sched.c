@@ -270,6 +270,19 @@ TEST(steps_and_pauses) {
     CHECK_EQ(a, t + 300);
     CHECK(!cron_tick(&c, t + 360, t + 360, &a, &b));                // the same minute again
 
+    // A small step back just after a minute's tick (10:01:00.3 to 10:00:58): the minute isn't
+    // ticked again when the clock gets back to it (#771); the next one is.
+    c = (cron_clock_t){0};
+    cron_sched_t at1001 = sched("at 10:01");
+    int runs = 0;
+    static const int64_t clock_at[] = {0, 60, 58, 60, 120};         // 10:01 ticked, back 2 s
+    for (size_t i = 0; i < sizeof(clock_at) / sizeof(clock_at[0]); i++)
+        if (cron_tick(&c, t + clock_at[i], t + clock_at[i], &a, &b))
+            runs += cron_due(&at1001, a, b);
+    CHECK_EQ(runs, 1);                                              // not twice
+    CHECK_EQ(a, t + 60);                                            // the last span: 10:02's
+    CHECK_EQ(b, t + 120);
+
     // A pause (the board off for an hour) runs nothing for the missed time.
     counted_t e[] = {{"every 15m", 0}};
     int64_t d = utc(2026, 12, 3, 0, 0);

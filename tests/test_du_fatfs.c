@@ -271,6 +271,31 @@ TEST(du_used_is_what_the_card_lost) {
     used_is_what_the_card_lost(FM_EXFAT);
 }
 
+// exFAT: a directory keeps the clusters it grew to when its entries are deleted, and records
+// them; du counts what is recorded (the card lost it all), not what the entries left would take.
+TEST(du_counts_an_exfat_directorys_recorded_clusters) {
+    card(FM_EXFAT);
+    uint64_t before = free_bytes();
+    dir("/t");
+    dir("/t/shrunk");
+    wide("/t/shrunk", 600, 0);              // several clusters of entries, no file data
+    char p[300];
+    for (int i = 0; i < 600; i++) {
+        snprintf(p, sizeof(p), "/t/shrunk/a file with a long name %04d.txt", i);
+        CHECK(f_unlink(p) == FR_OK);
+    }
+    uint64_t lost = before - free_bytes();
+    CHECK(lost > 3 * (uint64_t)cluster);    // /t and the several of /t/shrunk
+    uint64_t bytes, used;
+    CHECK(sums("/t", &bytes, &used));
+    CHECK_EQ(bytes, 0);
+    CHECK_EQ(used, lost);
+    if (used != lost)
+        fprintf(stderr, "  du says %llu, the card lost %llu (cluster %u)\n",
+                (unsigned long long)used, (unsigned long long)lost, (unsigned)cluster);
+    card_end();
+}
+
 static void lines(BYTE fmt) {
     card(fmt);
     dir("/t");
@@ -374,6 +399,7 @@ TEST(du_big_slow_and_stopped) {
 
 TEST_MAIN(
     RUN(du_used_is_what_the_card_lost);
+    RUN(du_counts_an_exfat_directorys_recorded_clusters);
     RUN(du_lines_and_arguments);
     RUN(du_reports_what_it_cannot_read);
     RUN(du_big_slow_and_stopped);
