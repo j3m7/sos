@@ -1441,7 +1441,8 @@ DESCRIPTION
         saved /tmp/big.tgz: 1887436 bytes in 41.2 s (44 KB/s)
 
     "failed" instead of "done" when the command failed, "killed" after
-    'kill'. Ctrl-Z stops the foreground job into the background, stopped
+    'kill'. Ctrl-C while it is shown stops it there, and the rest is kept
+    for 'jobs -o'. Ctrl-Z stops the foreground job into the background, stopped
     ('bg' runs it on there, 'fg' brings it back). Output written to a file
     ('> path', tee) isn't held: it goes to the file as it would in the
     foreground.
