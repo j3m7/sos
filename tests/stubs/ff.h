@@ -70,8 +70,8 @@ FRESULT f_closedir(DIR *dp);
 FRESULT f_mkdir(const char *path);
 FRESULT f_unlink(const char *path);
 FRESULT f_rename(const char *path_old, const char *path_new);
-// files_error_at() (files.c, #674) asks for the free clusters after FR_DENIED: the doubles don't
-// model a full card, so the count is unknown here. Real FatFs (tests/fsck_disk.c) tests that.
+// The doubles don't model a card's free space: the count is unknown here (src/files/freecount.h's
+// freecount_cheap() says so without FF_DEFINED). Real FatFs (tests/fsck_disk.c) tests it.
 typedef uint32_t DWORD;
 typedef struct FATFS FATFS;
 static inline FRESULT f_getfree(const char *path, DWORD *nclst, FATFS **fatfs) {
