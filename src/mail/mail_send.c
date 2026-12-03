@@ -146,6 +146,26 @@ static bool load_account(shell_t *sh, const char *cmd, const char *name, mail_ac
     return true;
 }
 
+// The account is there and readable: loaded into a block for the call only, wiped. False after
+// saying why.
+static bool account_there(shell_t *sh, const char *cmd, const char *name) {
+    mail_account_t *a = heap_alloc_reserved(HEAP_MAIL, sizeof(*a));
+    if (!a) {
+        fail(sh, cmd, name, "out of memory");
+        return false;
+    }
+    bool ok = load_account(sh, cmd, name, a);
+    keyprov_wipe(a, sizeof(*a));            // it only had to exist: no sealed blob left about
+    heap_release(HEAP_MAIL, a);
+    return ok;
+}
+
+// An account loaded for one call: wiped and given back.
+static void account_give(mail_account_t *a) {
+    keyprov_wipe(a, sizeof(*a));
+    heap_release(HEAP_MAIL, a);
+}
+
 // <draft>.re: the reply mark beside a draft (mail/reply.h).
 static bool mark_of(const char *draft_path, char *out, size_t cap) {
     int k = snprintf(out, cap, "%s.re", draft_path);
@@ -159,22 +179,33 @@ static bool mark_of(const char *draft_path, char *out, size_t cap) {
 // taken again: mail reply holds the mail lock, so no other reply is filling it.
 static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
                            char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
-    static FILINFO fi;
+    FILINFO *fi = heap_alloc_reserved(HEAP_MAIL, sizeof(*fi));    // off the stack
+    if (!fi) {
+        name[0] = '\0';
+        fail(sh, cmd, account, "out of memory");
+        return false;
+    }
     char path[OUTBOX_PATH_MAX];
-    for (unsigned k = 1; k < 100; k++) {
+    bool found = false;
+    for (unsigned k = 1; k < 100 && !found; k++) {
         snprintf(name, MAIL_DRAFT_NAME_MAX + 1, "draft-%u", k);
         if (!draft_file(account, name, path, sizeof(path)))
             continue;
-        if (!reserve && f_stat(path, &fi) != FR_OK)
-            return true;
-        FIL f;
-        if (reserve && f_open(&f, path, FA_WRITE | FA_CREATE_NEW) == FR_OK) {
-            f_close(&f);
-            return true;
+        if (!reserve) {
+            found = f_stat(path, fi) != FR_OK;
+            continue;
         }
-        if (reserve && f_stat(path, &fi) == FR_OK && fi.fsize == 0 && !(fi.fattrib & AM_DIR))
-            return true;
+        FIL f;
+        if (f_open(&f, path, FA_WRITE | FA_CREATE_NEW) == FR_OK) {
+            f_close(&f);
+            found = true;
+        } else {
+            found = f_stat(path, fi) == FR_OK && fi->fsize == 0 && !(fi->fattrib & AM_DIR);
+        }
     }
+    heap_release(HEAP_MAIL, fi);
+    if (found)
+        return true;
     name[0] = '\0';
     fail(sh, cmd, account, "99 drafts already: send or remove some");
     return false;
@@ -184,8 +215,53 @@ static bool new_draft_name(shell_t *sh, const char *cmd, const char *account,
 
 static const char draft_template[] = "To: \nCc: \nBcc: \nSubject: \n\n";
 
+typedef struct {
+    FILINFO fi;
+    stage_t st;
+} compose_work_t;
+
+static bool compose_draft(shell_t *sh, const char *account, const char *draft,
+                          compose_work_t *w, char path[OUTBOX_PATH_MAX]) {
+    char dir[OUTBOX_PATH_MAX], name[MAIL_DRAFT_NAME_MAX + 1];
+    if (!draft_dir(account, dir, sizeof(dir))) {
+        fail(sh, "mail compose", account, "the path is too long");
+        return false;
+    }
+    if (draft)
+        snprintf(name, sizeof(name), "%s", draft);
+    else if (!new_draft_name(sh, "mail compose", account, name, false))
+        return false;
+    if (!draft_file(account, name, path, OUTBOX_PATH_MAX)) {
+        fail(sh, "mail compose", name, "the path is too long");
+        return false;
+    }
+    if (f_stat(path, &w->fi) != FR_OK) {
+        char mark[OUTBOX_PATH_MAX + 4];
+        if (mark_of(path, mark, sizeof(mark)))
+            f_unlink(mark);                 // a removed draft's: not this one's
+        FRESULT fr = make_dirs(dir);
+        if (fr == FR_OK)
+            fr = stage_open(&w->st, path);
+        if (fr == FR_OK) {
+            UINT wr = 0;
+            fr = f_write(&w->st.f, draft_template, sizeof(draft_template) - 1, &wr);
+            if (fr == FR_OK && wr != sizeof(draft_template) - 1)
+                fr = FILES_FULL;
+            if (fr == FR_OK)
+                fr = stage_commit(&w->st);
+            else
+                stage_abort(&w->st);
+        }
+        if (fr != FR_OK) {
+            fail(sh, "mail compose", name, "the draft can't be written");
+            return false;
+        }
+    }
+    shell_printf(sh, "draft %s: %s\nsend it with: mail send %s %s\n", name, path, account, name);
+    return true;
+}
+
 void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
-    static mail_account_t a;                // static: no 1 KB on the shell's stack
     if (!mail_name_ok(account)) {
         fail(sh, "mail compose", account, "not an account name");
         return;
@@ -194,47 +270,18 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
         fail(sh, "mail compose", draft, "a draft's name is 1-32 of a-z, 0-9, '-' and '_'");
         return;
     }
-    if (!load_account(sh, "mail compose", account, &a))
+    if (!account_there(sh, "mail compose", account))
         return;
-    keyprov_wipe(&a, sizeof(a));            // it only had to exist: no sealed blob left about
-    char dir[OUTBOX_PATH_MAX], path[OUTBOX_PATH_MAX], name[MAIL_DRAFT_NAME_MAX + 1];
-    static FILINFO fi;                      // static, as the stage below: the main loop only
-    if (!draft_dir(account, dir, sizeof(dir))) {
-        fail(sh, "mail compose", account, "the path is too long");
+    compose_work_t *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));     // off the stack
+    if (!w) {
+        fail(sh, "mail compose", account, "out of memory");
         return;
     }
-    if (draft)
-        snprintf(name, sizeof(name), "%s", draft);
-    else if (!new_draft_name(sh, "mail compose", account, name, false))
+    char path[OUTBOX_PATH_MAX];
+    bool ok = compose_draft(sh, account, draft, w, path);
+    heap_release(HEAP_MAIL, w);
+    if (!ok)
         return;
-    if (!draft_file(account, name, path, sizeof(path))) {
-        fail(sh, "mail compose", name, "the path is too long");
-        return;
-    }
-    if (f_stat(path, &fi) != FR_OK) {
-        char mark[OUTBOX_PATH_MAX + 4];
-        if (mark_of(path, mark, sizeof(mark)))
-            f_unlink(mark);                 // a removed draft's: not this one's
-        static stage_t st;
-        FRESULT fr = make_dirs(dir);
-        if (fr == FR_OK)
-            fr = stage_open(&st, path);
-        if (fr == FR_OK) {
-            UINT w = 0;
-            fr = f_write(&st.f, draft_template, sizeof(draft_template) - 1, &w);
-            if (fr == FR_OK && w != sizeof(draft_template) - 1)
-                fr = FILES_FULL;
-            if (fr == FR_OK)
-                fr = stage_commit(&st);
-            else
-                stage_abort(&st);
-        }
-        if (fr != FR_OK) {
-            fail(sh, "mail compose", name, "the draft can't be written");
-            return;
-        }
-    }
-    shell_printf(sh, "draft %s: %s\nsend it with: mail send %s %s\n", name, path, account, name);
 #if SOS_HAVE_EDITOR
     char cmd[] = "edit";
     char *argv[] = {cmd, path, NULL};
@@ -294,14 +341,12 @@ static void draft_line(shell_t *sh, drafts_work_t *w, const char *account, const
 }
 
 void mail_drafts_cmd(shell_t *sh, const char *account) {
-    static mail_account_t a;
     if (!mail_name_ok(account)) {
         fail(sh, "mail drafts", account, "not an account name");
         return;
     }
-    if (!load_account(sh, "mail drafts", account, &a))
+    if (!account_there(sh, "mail drafts", account))
         return;
-    keyprov_wipe(&a, sizeof(a));
     char dir[OUTBOX_PATH_MAX];
     DIR d;
     if (!draft_dir(account, dir, sizeof(dir)) || f_opendir(&d, dir) != FR_OK) {
@@ -584,30 +629,37 @@ static void answered(shell_t *sh, const pending_t *p) {
     FIL f;
     if (!mark_of(p->draft_path, mark, sizeof(mark)) || f_open(&f, mark, FA_READ) != FR_OK)
         return;
-    static char text[MAIL_REPLY_MARK_MAX + 1];
-    static mail_reply_mark_t m;
-    UINT got = 0;
-    FRESULT fr = f_read(&f, text, sizeof(text), &got);
-    f_close(&f);
+    struct {
+        char text[MAIL_REPLY_MARK_MAX + 1];
+        mail_reply_mark_t m;
+        char maildir[MAIL_SYNC_PATH_MAX], state[MAIL_SYNC_PATH_MAX];
+    } *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));     // for the call only
     const char *why = NULL;
-    static char maildir[MAIL_SYNC_PATH_MAX], state[MAIL_SYNC_PATH_MAX];
-    if (fr != FR_OK || got > MAIL_REPLY_MARK_MAX || !mail_reply_mark_parse(text, got, &m)) {
+    UINT got = 0;
+    FRESULT fr = w ? f_read(&f, w->text, sizeof(w->text), &got) : FR_OK;
+    f_close(&f);
+    if (!w) {
+        why = "out of memory";
+    } else if (fr != FR_OK || got > MAIL_REPLY_MARK_MAX ||
+               !mail_reply_mark_parse(w->text, got, &w->m)) {
         why = "the draft's reply mark isn't valid";
-    } else if (strcmp(m.message_id, p->env.in_reply_to) != 0) {
+    } else if (strcmp(w->m.message_id, p->env.in_reply_to) != 0) {
         why = "the draft's In-Reply-To isn't the message it was made for";
     } else {
-        int a = snprintf(maildir, sizeof(maildir), "%s/%s%s%s", MAIL_DIR, p->a.name,
-                         m.folder[0] ? "/" : "", m.folder);
-        int b = snprintf(state, sizeof(state), "%s/%s/%s.state", MAIL_STATE_DIR, p->a.name,
-                         m.folder[0] ? m.folder : "INBOX");
-        if (a <= 0 || (size_t)a >= sizeof(maildir) || b <= 0 || (size_t)b >= sizeof(state)) {
+        const mail_reply_mark_t *m = &w->m;
+        int a = snprintf(w->maildir, sizeof(w->maildir), "%s/%s%s%s", MAIL_DIR, p->a.name,
+                         m->folder[0] ? "/" : "", m->folder);
+        int b = snprintf(w->state, sizeof(w->state), "%s/%s/%s.state", MAIL_STATE_DIR, p->a.name,
+                         m->folder[0] ? m->folder : "INBOX");
+        if (a <= 0 || (size_t)a >= sizeof(w->maildir) || b <= 0 || (size_t)b >= sizeof(w->state)) {
             why = "the path is too long";
         } else {
-            mail_change_t c = {.maildir = maildir, .state_file = state,
-                               .uidvalidity = m.uidvalidity};
-            why = mail_change_flag(&c, m.uid, IMAP_FLAG_ANSWERED, true);
+            mail_change_t c = {.maildir = w->maildir, .state_file = w->state,
+                               .uidvalidity = m->uidvalidity};
+            why = mail_change_flag(&c, m->uid, IMAP_FLAG_ANSWERED, true);
         }
     }
+    heap_release(HEAP_MAIL, w);
     f_unlink(mark);
     if (why)
         shell_eprintf(sh, "mail send: the message answered isn't marked so: %s\n", why);
@@ -892,18 +944,27 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
-// The account as saved now differs from the one the message was built with: server, login, From,
-// Sent policy or the sealed password.
-static bool account_changed(const pending_t *p) {
-    static mail_account_t now;              // the main loop's: off the shell's stack
-    bool changed = mail_store_load(p->a.name, &now) != NULL ||
-                   strcmp(now.host, p->a.host) || now.port != p->a.port ||
-                   strcmp(now.smtp, p->a.smtp) || now.smtp_port != p->a.smtp_port ||
-                   strcmp(now.user, p->a.user) || strcmp(now.from, p->a.from) ||
-                   now.sent_append != p->a.sent_append || now.sealed_len != p->a.sealed_len ||
-                   memcmp(now.sealed, p->a.sealed, now.sealed_len) != 0;
-    keyprov_wipe(&now, sizeof(now));
-    return changed;
+// Why not to send: the account as saved now differs from the one the message was built with
+// (server, login, From, Sent policy or the sealed password), or it can't be compared. NULL: the
+// same.
+static const char *account_changed(const pending_t *p) {
+    static const char changed_why[] = "not sent: the account was changed meanwhile; send it again";
+    static const char oom_why[] = "not sent: out of memory";
+    mail_account_t *now = heap_alloc_reserved(HEAP_MAIL, sizeof(*now));    // off the stack
+    if (!now)
+        return oom_why;
+    const char *err = mail_store_load(p->a.name, now);
+    bool changed = err != NULL ||
+                   strcmp(now->host, p->a.host) || now->port != p->a.port ||
+                   strcmp(now->smtp, p->a.smtp) || now->smtp_port != p->a.smtp_port ||
+                   strcmp(now->user, p->a.user) || strcmp(now->from, p->a.from) ||
+                   now->sent_append != p->a.sent_append || now->sealed_len != p->a.sealed_len ||
+                   memcmp(now->sealed, p->a.sealed, now->sealed_len) != 0;
+    keyprov_wipe(now, sizeof(*now));
+    heap_release(HEAP_MAIL, now);
+    if (err && !strcmp(err, "out of memory"))
+        return oom_why;
+    return changed ? changed_why : NULL;
 }
 
 static void on_answer(shell_t *sh, char *answer, void *arg) {
@@ -931,9 +992,9 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     // Removed and added again with other settings while the question was open (#527, F048):
     // the message was built for the old From and would go out with the old password, server
     // and Sent policy. Asked again instead.
-    if (account_changed(pending)) {
-        fail(sh, "mail send", pending->a.name,
-             "not sent: the account was changed meanwhile; send it again");
+    const char *why = account_changed(pending);
+    if (why) {
+        fail(sh, "mail send", pending->a.name, why);
         drop_pending();
         return;
     }
@@ -1103,22 +1164,27 @@ static void reply_write(void *ctx, const char *data, size_t n) {
     }
 }
 
-static FRESULT write_mark(const reply_job_t *j) {
-    static stage_t st;
+// NULL, or why the mark isn't written.
+static const char *write_mark(const reply_job_t *j) {
     char text[MAIL_REPLY_MARK_MAX];
     size_t n = mail_reply_mark_format(&j->mark, text, sizeof(text));
     if (!n)
-        return FR_INVALID_PARAMETER;
-    FRESULT fr = stage_open(&st, j->markp);
+        return "the mark can't be written";
+    stage_t *st = heap_alloc_reserved(HEAP_MAIL, sizeof(*st));      // off the stack
+    if (!st)
+        return "out of memory";
+    FRESULT fr = stage_open(st, j->markp);
     UINT w = 0;
     if (fr == FR_OK)
-        fr = f_write(&st.f, text, (UINT)n, &w);
+        fr = f_write(&st->f, text, (UINT)n, &w);
     if (fr == FR_OK && w != n)
         fr = FILES_FULL;
     if (fr == FR_OK)
-        return stage_commit(&st);
-    stage_abort(&st);
-    return fr;
+        fr = stage_commit(st);
+    else
+        stage_abort(st);
+    heap_release(HEAP_MAIL, st);
+    return fr == FR_OK ? NULL : "the mark can't be written";
 }
 
 static void reply_free(reply_job_t *j) {
@@ -1139,8 +1205,7 @@ static void reply_free(reply_job_t *j) {
 static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
     const char *unmarked = j->info.no_id ? "it has no Message-ID"
                            : !j->mark.uid ? "its place on the card isn't known"
-                           : write_mark(j) != FR_OK ? "the mark can't be written"
-                                                    : NULL;
+                                         : write_mark(j);
     shell_printf(sh, "draft %s: %s\n", j->name, j->path);
     if (j->info.left_out) {
         shell_eprintf(sh, "mail reply: %u address%s left out (not one mail send takes, or past "
@@ -1275,19 +1340,25 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
         fail(sh, "mail reply", account, "not an account name");
         return;
     }
-    static mail_account_t a;
-    if (!load_account(sh, "mail reply", account, &a))
+    mail_account_t *a = heap_alloc_reserved(HEAP_MAIL, sizeof(*a));    // off the stack
+    if (!a) {
+        fail(sh, "mail reply", account, "out of memory");
         return;
-    keyprov_wipe(a.sealed, sizeof(a.sealed));   // only the addresses are needed
+    }
+    if (!load_account(sh, "mail reply", account, a)) {
+        account_give(a);
+        return;
+    }
+    keyprov_wipe(a->sealed, sizeof(a->sealed));     // only the addresses are needed
     reply_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j));
     if (!j) {
-        keyprov_wipe(&a, sizeof(a));
+        account_give(a);
         fail(sh, "mail reply", NULL, "out of memory");
         return;
     }
     snprintf(j->account, sizeof(j->account), "%s", account);
     if (!mail_lock_take()) {
-        keyprov_wipe(&a, sizeof(a));
+        account_give(a);
         heap_release(HEAP_MAIL, j);
         fail(sh, "mail reply", NULL, "busy: a mail command is running in another shell");
         return;
@@ -1295,8 +1366,8 @@ void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const 
     char path[MAIL_SYNC_PATH_MAX];
     bool ok = mail_msg_path(sh, "mail reply", account, number, folder, path, sizeof(path),
                             &j->header_only) &&
-              reply_head(sh, j, path, &a, all);
-    keyprov_wipe(&a, sizeof(a));
+              reply_head(sh, j, path, a, all);
+    account_give(a);
     if (!ok) {
         mail_lock_release();
         heap_release(HEAP_MAIL, j);

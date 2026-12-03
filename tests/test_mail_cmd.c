@@ -19,6 +19,7 @@
 #include "mail/account.h"
 #include "mail/imap.h"
 #include "mail/mailkey.h"
+#include "mail/reply.h"
 #include "mail/state.h"
 #include "mail/store.h"
 #include "mail_cmd_stubs.h"
@@ -702,6 +703,45 @@ static void adding(void) {
     stub_answers(8, add_answers);
 }
 
+static void drafted(void) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    static const char *const yes[] = {"yes"};
+    stub_answers(1, yes);
+}
+
+// A reply's draft, with its mark, to send: its \Answered is set after sending (answered()).
+static void replied(void) {
+    synced();
+    write_file(DRAFTS "/re", "To: ana@example.com\nIn-Reply-To: <m1@example.com>\n"
+                             "Subject: Re: First\n\nyes\n");
+    mail_reply_mark_t m = {.folder = "", .uid = 11, .uidvalidity = 1,
+                           .message_id = "<m1@example.com>"};
+    char text[MAIL_REPLY_MARK_MAX + 1];
+    size_t n = mail_reply_mark_format(&m, text, sizeof(text));
+    CHECK(n > 0);
+    text[n] = '\0';
+    write_file(DRAFTS "/re.re", text);
+    static const char *const yes[] = {"yes"};
+    stub_answers(1, yes);
+}
+
+TEST(send_short_of_memory) {
+    short_sweep(drafted, 4, (const char *const[]){"mail", "send", ACCOUNT, "hello"});
+}
+
+TEST(send_reply_short_of_memory) {
+    short_sweep(replied, 4, (const char *const[]){"mail", "send", ACCOUNT, "re"});
+}
+
+TEST(compose_short_of_memory) {
+    short_sweep(unsynced, 3, (const char *const[]){"mail", "compose", ACCOUNT});
+}
+
+TEST(drafts_short_of_memory) {
+    short_sweep(drafted, 3, (const char *const[]){"mail", "drafts", ACCOUNT});
+}
+
 TEST(sync_short_of_memory) {
     short_sweep(unsynced, 3, (const char *const[]){"mail", "sync", ACCOUNT});
 }
@@ -747,4 +787,8 @@ TEST_MAIN(
     FREED(RUN(sync_short_of_memory));
     FREED(RUN(reply_short_of_memory));
     FREED(RUN(add_short_of_memory));
+    FREED(RUN(send_short_of_memory));
+    FREED(RUN(send_reply_short_of_memory));
+    FREED(RUN(compose_short_of_memory));
+    FREED(RUN(drafts_short_of_memory));
 )

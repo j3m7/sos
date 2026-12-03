@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/heaptag.h"
+#include "core/keyprov.h"
 #include "ff.h"
 #include "files/files.h"
 #include "files/sdcard.h"
@@ -19,7 +21,19 @@ static void account_path(char out[48], const char *name, const char *suffix) {
     snprintf(out, 48, "%s/%s%s", MAIL_ACCTS_DIR, name, suffix);
 }
 
-static char text[MAIL_ACCOUNT_FILE_MAX + 1];    // one account file at a time (the main loop)
+// An account file's text (with the sealed secret): on the heap for one call, wiped when given back.
+#define TEXT_SIZE (MAIL_ACCOUNT_FILE_MAX + 1)
+
+static char *text_take(void) {
+    return heap_alloc_reserved(HEAP_MAIL, TEXT_SIZE);
+}
+
+static void text_give(char *text) {
+    if (text) {
+        keyprov_wipe(text, TEXT_SIZE);
+        heap_release(HEAP_MAIL, text);
+    }
+}
 
 const char *mail_store_load(const char *name, mail_account_t *a) {
     memset(a, 0, sizeof(*a));
@@ -35,14 +49,18 @@ const char *mail_store_load(const char *name, mail_account_t *a) {
         return "no such account";
     if (fr != FR_OK)
         return files_error(fr);
+    char *text = text_take();
+    if (!text) {
+        f_close(&f);
+        return "out of memory";
+    }
     UINT got = 0;
-    fr = f_read(&f, text, sizeof(text), &got);
+    fr = f_read(&f, text, TEXT_SIZE, &got);
     f_close(&f);
-    if (fr != FR_OK)
-        return files_error(fr);
-    const char *err = got > MAIL_ACCOUNT_FILE_MAX ? "larger than an account file"
-                                                  : mail_account_parse(name, text, got, a);
-    memset(text, 0, sizeof(text));
+    const char *err = fr != FR_OK                  ? files_error(fr)
+                      : got > MAIL_ACCOUNT_FILE_MAX ? "larger than an account file"
+                                                    : mail_account_parse(name, text, got, a);
+    text_give(text);
     return err;
 }
 
@@ -59,9 +77,14 @@ static const char *make_dir(const char *path) {
 }
 
 const char *mail_store_add(const mail_account_t *a) {
-    size_t n = mail_account_format(a, text, sizeof(text));
-    if (n == 0)
+    char *text = text_take();
+    if (!text)
+        return "out of memory";
+    size_t n = mail_account_format(a, text, TEXT_SIZE);
+    if (n == 0) {
+        text_give(text);
         return "the account isn't complete";
+    }
     const char *err = NULL;
     char path[48], tmp[48];
     account_path(path, a->name, "");
@@ -90,30 +113,37 @@ const char *mail_store_add(const mail_account_t *a) {
         if (fr != FR_OK)
             err = files_error(fr);
     }
-    memset(text, 0, sizeof(text));
+    text_give(text);
     return err;
 }
 
 const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
     *changed = false;
-    static mail_account_t a;                // with the sealed secret: wiped below
-    const char *err = mail_store_load(name, &a);
-    if (err == NULL && a.sent_append != append) {
-        a.sent_append = append;
-        size_t n = mail_account_format(&a, text, sizeof(text));
+    struct {
+        mail_account_t a;                   // with the sealed secret: wiped below
+        stage_t st;
+    } *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));
+    char *text = w ? text_take() : NULL;
+    if (!text) {
+        heap_release(HEAP_MAIL, w);
+        return "out of memory";
+    }
+    const char *err = mail_store_load(name, &w->a);
+    if (err == NULL && w->a.sent_append != append) {
+        w->a.sent_append = append;
+        size_t n = mail_account_format(&w->a, text, TEXT_SIZE);
         char path[48];
         account_path(path, name, "");
-        static stage_t st;                  // too big for the stack
-        FRESULT fr = n == 0 ? FR_INVALID_PARAMETER : stage_open(&st, path);
+        FRESULT fr = n == 0 ? FR_INVALID_PARAMETER : stage_open(&w->st, path);
         UINT wrote = 0;
         if (fr == FR_OK) {
-            fr = f_write(&st.f, text, (UINT)n, &wrote);
+            fr = f_write(&w->st.f, text, (UINT)n, &wrote);
             if (fr == FR_OK && wrote != n)
                 fr = FILES_FULL;            // card full
             if (fr == FR_OK)
-                fr = stage_commit(&st);
+                fr = stage_commit(&w->st);
             else
-                stage_abort(&st);
+                stage_abort(&w->st);
         }
         if (n == 0)
             err = "the account isn't complete";
@@ -121,9 +151,10 @@ const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
             err = files_error(fr);
         else
             *changed = true;
-        memset(text, 0, sizeof(text));
     }
-    memset(&a, 0, sizeof(a));
+    text_give(text);
+    keyprov_wipe(&w->a, sizeof(w->a));
+    heap_release(HEAP_MAIL, w);
     return err;
 }
 
