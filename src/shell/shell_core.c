@@ -1511,6 +1511,10 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     // Half a character held for the old terminal: dropped, not shown as '.' on the new one.
     sh->tt = (termtext_t)TERMTEXT_INIT;
     sh->tab_pressed = false;
+    // A logout's or attach's refusal was for the old channel's user: on the new one, the first
+    // logout or attach asks again (shell_jobs_warn()), though `lines` didn't move in between.
+    sh->jobs_warned = 0;
+    sh->jobs_warned_by = NULL;
 }
 
 void shell_raw_key(shell_t *sh, int key) {

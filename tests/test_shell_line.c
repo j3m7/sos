@@ -5914,6 +5914,20 @@ TEST(attach_with_background_jobs_asks_twice) {
     type("attach\r");                       // the second in a row
     CHECK_EQ(fake_attaches, 2);
     CHECK_EQ(fake.logouts, 0);
+    // Refused, then the connection drops and the shell is attached from another: the first
+    // attach or logout there asks again, though no line ran in between.
+    type("attach\r");
+    CHECK_HAS("attach: 1 background job");
+    shell_rebind(&sh, &io_plain, &fake);
+    clear_out();
+    type("attach\r");
+    CHECK_HAS("attach: 1 background job");
+    CHECK_EQ(fake_attaches, 2);
+    shell_rebind(&sh, &io_plain, &fake);
+    clear_out();
+    type("logout\r");
+    CHECK_HAS("logout: 1 background job");
+    CHECK_EQ(fake.logouts, 0);
     shell_end(&sh);
 }
 

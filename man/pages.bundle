@@ -33,9 +33,9 @@ DESCRIPTION
     order ("[1] done: ...", "[2] running: ...").
 
     Your current shell's own background jobs end with it: with any, 'attach
-    d<n>' and 'attach <n>' say how many and do nothing; an attach again
-    on the next line ends them and goes on. Drop the connection instead to
-    keep them: your current shell then detaches too.
+    d<n>' and 'attach <n>' say how many and do nothing. An attach on the
+    next line, to the same shell or another, ends them and goes on. Drop the
+    connection instead to keep them: your current shell then detaches too.
 
     'attach <n>' takes over live session n (the number 'ssh' shows) when it is
     yours and worth keeping. Use it after Wi-Fi drops: the board only notices
