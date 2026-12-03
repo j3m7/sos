@@ -89,6 +89,10 @@ static void script_log(int level, const char *text) {
     log_msg(SOS_LOG_USER | level, "%s: %s", job_tag, text);
 }
 static uint64_t job_start_us;
+// Each job's number (lua_host_start_bg()'s handle), and how the last background job ended.
+static uint32_t job_gen;
+static uint32_t done_gen;
+static lua_bg_state_t done_state;
 static uint64_t idle_since_us;          // when the last job finished: core 1 is parked after
                                         // LUA_CORE1_PARK_S of this (lua_core1_stop(), #657)
 
@@ -845,6 +849,8 @@ static void bg_poll(void) {
     bg_flush_line();
     script_log_dropped();
     unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
+    done_gen = job_gen;
+    done_state = lua_job.ok ? LUA_BG_OK : lua_job.cancel ? LUA_BG_STOPPED : LUA_BG_FAILED;
     if (lua_job.ok)
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: %s finished after %u s", job_desc, s);
     else if (lua_job.cancel)
@@ -1129,8 +1135,9 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
 
 // Start a script on core 1: code (`lua -e`), a file, or the prompt (both NULL). Returns NULL, or
 // why it couldn't start.
+// tag: the log lines' tag in place of the path's (cron's "cron 3"), set before core 1 starts.
 static const char *start_job(shell_t *sh, const char *code, const char *path, const char *cwd,
-                             bool bg) {
+                             bool bg, const char *tag) {
     if (lua_job.state != LJ_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
     // Room for core 1's stack (if parked), the block and a state, above the reserve (#710).
@@ -1153,7 +1160,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     } else if (path) {
         snprintf(lua_job.path, sizeof(lua_job.path), "%s", path);
         snprintf(job_desc, sizeof(job_desc), "%s", path);
-        snprintf(job_tag, sizeof(job_tag), "%s", path);
+        snprintf(job_tag, sizeof(job_tag), "%s", tag ? tag : path);
     } else {
         lua_job.repl = true;
         snprintf(job_desc, sizeof(job_desc), "the prompt");
@@ -1170,6 +1177,8 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     bg_len = 0;
     script_quota = (log_quota_t){0};
     job_start_us = time_us_64();
+    if (!++job_gen)
+        ++job_gen;
     __dmb();
     lua_job.state = LJ_START;
     __sev();
@@ -1227,7 +1236,7 @@ static void autorun_check(void) {
                 "lua: %s not started: the last reset was a %s", AUTORUN_PATH, why);
         return;
     }
-    const char *err = start_job(NULL, NULL, AUTORUN_PATH, "/", true);
+    const char *err = start_job(NULL, NULL, AUTORUN_PATH, "/", true, NULL);
     if (err)
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH, err);
     else
@@ -1242,6 +1251,31 @@ bool lua_host_running(void) {
 
 uint32_t lua_host_job_seconds(void) {
     return lua_job.state == LJ_IDLE ? 0 : (uint32_t)((time_us_64() - job_start_us) / 1000000);
+}
+
+const char *lua_host_start_bg(const char *path, const char *tag, uint32_t *handle) {
+    const char *err = start_job(NULL, NULL, path, "/", true, tag);
+    if (err)
+        return err;
+    *handle = job_gen;
+    log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: running %s in the background (%s)", job_desc,
+            job_tag);
+    return NULL;
+}
+
+lua_bg_state_t lua_host_bg_state(uint32_t handle) {
+    if (handle == job_gen && lua_job.state != LJ_IDLE)
+        return LUA_BG_RUNNING;
+    if (handle == done_gen)
+        return done_state;
+    return LUA_BG_FAILED;                       // not a background job's handle, or long gone
+}
+
+void lua_host_bg_stop(uint32_t handle) {
+    if (handle != job_gen || lua_job.state == LJ_IDLE || !background)
+        return;
+    lua_job.cancel = true;
+    __sev();
 }
 
 void lua_host_forget(shell_t *sh) {
@@ -1329,7 +1363,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
     // The flag is the running job's, so it changes only once this job has started: a rejected
     // second `lua` must not touch the first script's input (#482).
     bool piped = !bg && (code || file) && shell_input_piped(sh);
-    err = start_job(sh, code, file ? path : NULL, sh->cwd, bg);
+    err = start_job(sh, code, file ? path : NULL, sh->cwd, bg, NULL);
     if (err) {
         shell_eprintf(sh, "lua: %s\n", err);
         shell_job_failed(sh);

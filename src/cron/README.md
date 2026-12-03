@@ -33,5 +33,12 @@ its output in the log (#673). The design, with the decisions behind it, is
   At the first load after a watchdog, fault or stack-smash reset that names an entry, the entry
   is disabled and saved, and the log says so. A reboot or power-on clears it unread.
 - **The add check.** `cron add` runs `shell_sub_check_as(false, ...)`, the script check against
-  non-admin rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. Lua tasks come
-  in a later PR (`lua_host_start_bg()`).
+  non-admin rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. A Lua task is
+  exactly `lua <file>`, with the file in those paths too.
+- **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does
+  (`lua_host_start_bg()`, its log lines tagged `cron <n>`), and each pass asks its state by
+  handle (`lua_host_bg_state()`). The limit and `cron stop` ask it to stop
+  (`lua_host_bg_stop()`, as `lua stop`); the task ends once the script has, or 30 s later
+  (`CRON_LUA_GRACE_S`) cron lets the script go, logged and recorded as failed, so a script stuck
+  in a long C call doesn't hold the schedule. The tag goes into `start_job()`, set before core 1
+  starts, so the first lines carry it.

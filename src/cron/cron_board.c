@@ -154,6 +154,43 @@ const char *cron_port_session(const shell_t *sh) {
     return name;
 }
 
+const char *cron_port_lua_start(const char *path, const char *tag, uint32_t *handle) {
+#if SOS_HAVE_LUA
+    return lua_host_start_bg(path, tag, handle);
+#else
+    (void)path;
+    (void)tag;
+    (void)handle;
+    return "this build has no Lua";
+#endif
+}
+
+int cron_port_lua_state(uint32_t handle) {
+#if SOS_HAVE_LUA
+    switch (lua_host_bg_state(handle)) {
+    case LUA_BG_RUNNING:
+        return CRON_LUA_RUNNING;
+    case LUA_BG_OK:
+        return CRON_LUA_OK;
+    case LUA_BG_STOPPED:
+        return CRON_LUA_STOPPED;
+    default:
+        return CRON_LUA_FAILED;
+    }
+#else
+    (void)handle;
+    return CRON_LUA_FAILED;
+#endif
+}
+
+void cron_port_lua_stop(uint32_t handle) {
+#if SOS_HAVE_LUA
+    lua_host_bg_stop(handle);
+#else
+    (void)handle;
+#endif
+}
+
 void cron_port_shell_gone(shell_t *sh) {
 #if SOS_HAVE_MAIL
     mime_view_forget(sh);

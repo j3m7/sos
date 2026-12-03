@@ -315,6 +315,8 @@ DESCRIPTION
         cron: entry 1 added: next run 2026-12-07 03:15 CET
         sos> cron add every 6h limit=20 -- fetch https://x.org/a.txt /tmp/a.txt
         cron: entry 2 added: next run 2026-12-03 18:00 CET
+        sos> cron add every 15m -- lua /var/conf/sensors.lua
+        cron: entry 3 added: next run 2026-12-03 12:15 CET
 
     'cron' lists the entries with their next and last runs, 'cron status'
     says whether cron is on, what runs now and what runs next. 'cron stop'
@@ -364,7 +366,18 @@ WHAT RUNS
 
     A command that asks a question stops the task ("it asks a question").
     So 'mail send', which always asks before sending, can't be scheduled.
-    Lua tasks aren't in this version yet.
+
+    'lua <file>' runs a Lua script as 'lua -b' does, with a file in
+    /var/conf or /sys: its output goes to the log tagged 'cron <n>:', it
+    has an interactive script's memory (128 KB at most), and the task ends
+    when the script does. It is refused, and logged, when another script
+    runs (one at a time on the board: yours, the autorun's, cron's) or the
+    memory isn't there. The line is that and nothing else: no 'lua -e',
+    and no lua after a '|'. A Lua script can't run commands: a task that
+    needs them is a shell script. At the limit or 'cron stop' the script
+    is asked to stop ('cron stop' says "stopping"). One that hasn't
+    stopped 30 s later is left to Lua ('lua ps', 'lua stop'), the run is
+    logged as failed, and cron goes on with other entries.
 
     A task has no terminal. Each line of its output goes to the log,
     tagged with the entry's number ('cron 3: ...'), ten lines a second at
