@@ -379,6 +379,13 @@ void login_poll(shell_t *console, bool connected, uint32_t idle_limit_ms) {
     }
 }
 
+void login_link_reset(shell_t *console) {
+    if (!hooks || locked || !hooks->has_password() || hooks->no_keys())
+        return;
+    dropping = false;
+    auto_lock(console, "the USB connection was reset");
+}
+
 bool login_gate(shell_t *console, const char *cmd) {
     if (!locked)
         return false;
