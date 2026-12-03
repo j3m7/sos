@@ -867,7 +867,7 @@ void lua_host_poll(bool main_loop) {
     }
     // At the prompt, the owner's shell is always either answering our question or running one of
     // our jobs (in the foreground or in the background). If it's doing neither, its session ended
-    // (shell_end() or shell_init() dropped the question): close the prompt.
+    // (shell_end() cancelled the question, or shell_init() dropped it): close the prompt.
     if (repl && owner && lua_job.state != LJ_IDLE && !repl_job_runs(owner) &&
         !shell_question_pending(owner, repl_answer)) {
         owner = NULL;

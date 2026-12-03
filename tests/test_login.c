@@ -1265,21 +1265,29 @@ TEST(background_jobs_go_on_behind_the_lock) {
     CHECK_EQ(job_cancels, 1);                   // the session's end ends the endless one
 }
 
-// A pending question (say, the middle of `setup`) is dropped too: its answer would otherwise be
-// taken from the next person.
-static int answers;
-static void on_answer(shell_t *s, char *answer, void *arg) { (void)s; (void)answer; (void)arg; answers++; }
+// A pending question (say, the middle of `setup`) is cancelled too (its callback hears NULL, so it
+// frees what it holds, #731): its answer would otherwise be taken from the next person.
+static int answers, cancels;
+static void on_answer(shell_t *s, char *answer, void *arg) {
+    (void)s;
+    (void)arg;
+    if (answer)
+        answers++;
+    else
+        cancels++;
+}
 
 TEST(auto_lock_drops_a_pending_question) {
     open_console();
-    answers = 0;
+    answers = cancels = 0;
     shell_ask(&sh, "Wi-Fi network: ", false, on_answer, NULL);
     connected = false;
     run_ms(LOGIN_DISCONNECT_MS + 10);
     connected = true;
     type("open sesame\r");
     run_ms(200);
-    CHECK_EQ(answers, 0);
+    CHECK_EQ(answers, 0);                       // never the password typed after
+    CHECK_EQ(cancels, 1);
     CHECK(!login_locked());
 }
 
