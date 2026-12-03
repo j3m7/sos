@@ -10,7 +10,8 @@
 #
 #   tools/release/deps.sh > deps.md
 #
-# Exits 1 if a library or its version can't be found: the table is never written with a gap.
+# Exits 1 if a library or its version can't be found, or a tree has changes from its commit: the
+# table is never written with a gap.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -30,10 +31,16 @@ define() {
     [[ -n $v ]] || { echo "deps: no $2 in $1" >&2; exit 1; }
     echo "$v"
 }
-# commit <dir>: the commit a tree is checked out at, 12 digits ("-dirty" if it has changes).
+# commit <dir>: the commit a tree is checked out at, 12 digits. Exits 1 if the tree has changes:
+# the table names commits, and a changed tree is not one.
 commit() {
-    git -C "$1" describe --always --dirty --abbrev=12 --exclude='*' 2>/dev/null ||
+    local c
+    # Stat everything again, so that a file marked assume-unchanged is compared too.
+    git -C "$1" update-index -q --really-refresh >/dev/null 2>&1 || true
+    c=$(git -C "$1" describe --always --dirty --abbrev=12 --exclude='*' 2>/dev/null) ||
         { echo "deps: $1 is not a git checkout" >&2; exit 1; }
+    [[ $c != *-dirty ]] || { echo "deps: $1 has changes from commit ${c%-dirty}" >&2; exit 1; }
+    echo "$c"
 }
 
 ff=$(find "$sdcard/src" -name ff.h -path '*source*' | head -1)

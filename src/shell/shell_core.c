@@ -1869,7 +1869,7 @@ static void bg_unask(shell_t *sh, shell_bg_t *e) {
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
     if (!fn)
         return false;
-    if (sh->answer == fn && !sh->cur)
+    if (sh->answer == fn)               // the foreground's, also while a background job steps
         return true;
     for (int i = 0; i < SHELL_BG_MAX; i++)
         if (sh->bg[i].state == SHELL_BG_STOPPED && sh->bg[i].ask.fn == fn)
