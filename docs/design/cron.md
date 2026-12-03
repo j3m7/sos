@@ -132,27 +132,13 @@ NTS check of it is owed (time-trust.md §3.4). Concretely:
 - On a board with the network (an image with NTS): the RTC's time counts once the boot check
   has found it inside its window, or after the NTS sync the check asked for was accepted. A sync
   by hand (`time sync`) counts too.
-- On an image without NTS (offline, pico2: the images releases publish): the battery-backed RTC
-  counts once it is set (`time set` on the console). Cron works on every image.
+- On an offline or pico2 image (no NTS; the images releases publish): a set RTC counts, the
+  battery-backed RTC set with `time set` on the console. Cron works on every image.
 - A clock that was never set (no RTC time, no sync) holds everything.
 
-While the clock isn't checked, `cron status` says why, in the words of `time`:
-
-```
-cron: on, waiting for the clock: not set ('time set' on the console, or 'time sync')
-cron: on, waiting for the clock: the RTC is being checked with NTS
-```
-
-and `cron` lists the entries with `next run: when the clock is checked`. Due times pass without
-runs meanwhile, and no catch-up follows. `at boot` runs once the clock becomes checked.
-
-Note for review: on an NTS image, before the network first comes up the boot check hasn't run,
-and `timesync_clock_checked()` is already true for an RTC time (timesync.c: `rtc_check` is set
-only by the boot check). So an entry due in the first minutes after boot runs by the RTC's time
-unchecked. Recommended: on an image with NTS and a saved Wi-Fi network, cron also waits for the
-boot check (`timesync_boot_checked()`, a new accessor), and with no network saved the RTC counts
-as on an offline image. If the network never comes up, cron waits, and `cron status` says so
-(`waiting for the clock: the network hasn't come up for the boot check`).
+While the clock isn't checked, `cron status` says `cron: on, waiting for the clock`, and `cron`
+lists the entries with `next run: when the clock is checked`. Due times pass without runs
+meanwhile, and no catch-up follows. `at boot` runs once the clock becomes checked.
 
 Times are local when a zone is set (`time zone <name>`, tzrule.h), else UTC.
 
@@ -254,9 +240,10 @@ it persists across reboots. The boot log says `cron: off (cron on turns it on)` 
 
 ## 8. Crashes
 
-While a task runs, POWMAN scratch register 5 holds a magic value and the entry's number. The
+While a task runs, `powman_hw->scratch[5]` holds a magic value and the entry's number
+(glitchdet.c owns POWMAN scratch 0-4; `watchdog_hw->scratch` is fault.c's and the SDK's). The
 register keeps its value across a watchdog or fault reset, but not across a power loss.
-glitchdet.c uses registers 0-4; 5-7 are free on main. The register is cleared when the task
+glitchdet.c's comment lists the owner of each register. The register is cleared when the task
 ends. At boot, if the reset was a crash or watchdog reset (`wdog_caused_reset()`, the fault
 record) and the register names an entry:
 
@@ -326,7 +313,8 @@ One PR after #740 merges:
    refused, a script whose admin line is refused at run, a crash marker disabling its entry,
    output lines in the log with the entry's tag, the rate limit.
 3. lua_host.c: `lua_host_start_bg()` / `lua_host_bg_done()` and their tests.
-4. `man cron`, docs/commands.md, feature-review steps, docs/system.md's heap table.
+4. `man cron` (saying that scheduled mail sending isn't possible: `mail send` always asks for
+   `yes`, §4), docs/commands.md, feature-review steps, docs/system.md's heap table.
 5. Board: `cron add every 1m -- uptime` and the log; a `sh` script task; a task killed by its
    limit; `cron stop` from SSH; `cron off`, a reboot, still off; a forced watchdog during a task
    (`crash` on a test build) disabling its entry; a Lua task; a DST change with `time set`

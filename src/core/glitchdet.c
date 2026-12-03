@@ -15,6 +15,9 @@
 // POWMAN scratch registers 0 to 4 (general purpose; the boot ROM uses POWMAN's BOOT0-3, not
 // these, and the SDK's pico_low_power, which SOS doesn't link, uses 6 and 7). The upper half
 // of each is a marker, so that whatever was there at power-on isn't taken for a value.
+// Owners of the POWMAN scratch registers: 0-4 here; 5 cron's running-task marker
+// (docs/design/cron.md §8); 6-7 free (pico_low_power's, not linked). watchdog_hw->scratch is
+// fault.c's (0-3) and the SDK's/wdog.c's (4-7).
 #define REG_COUNT   (powman_hw->scratch[0])     // detector resets since power-on
 #define REG_STREAK  (powman_hw->scratch[1])     // ... in a row, each soon after boot
 #define REG_UPTIME  (powman_hw->scratch[2])     // seconds up, written about once a second
