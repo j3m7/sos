@@ -478,6 +478,8 @@ if (BASH_EXE)
     add_test(NAME version_cmake COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/version-cmake-test.sh)
     # tools/release/gate.sh: a release is a tag on main whose CI passed (#658).
     add_test(NAME release_gate COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-gate-test.sh)
+    # tools/release/notes.sh: the upgrade facts compare with the last release, not a candidate.
+    add_test(NAME release_notes COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-notes-test.sh)
     # tools/release/no-wifi-check.py: a release carries no Wi-Fi driver (THIRD_PARTY.md).
     add_test(NAME release_no_wifi COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-no-wifi-test.sh)
     # tools/release/licenses.sh: the license bundle is written whole or not at all.
