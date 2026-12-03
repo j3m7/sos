@@ -29,6 +29,7 @@
 #include "files/sdcard.h"
 #include "files/walk.h"
 #include "shell/pipe.h"
+#include "shell/script.h"
 #include "core/log.h"
 #include "fsck_disk.h"
 #include "shell/shell.h"

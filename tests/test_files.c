@@ -22,6 +22,7 @@
 #include "files/rm.h"
 #include "files/sdcard.h"
 #include "shell/complete.h"
+#include "shell/script.h"
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "test.h"
