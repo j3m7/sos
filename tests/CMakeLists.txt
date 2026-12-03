@@ -594,6 +594,7 @@ add_test(NAME nts_sync COMMAND test_nts_sync)
 # src/tls/certbundle.c: PEM bundles and DER certificates for /certs/roots.pem (base64 from config.c).
 add_executable(test_certbundle test_certbundle.c ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_certbundle PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_certbundle PRIVATE CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
 add_test(NAME certbundle COMMAND test_certbundle)
 
 # tools/host/mkconfig.c: the provisioning file and the config image written by tools/provision.sh.
