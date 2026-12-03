@@ -115,4 +115,9 @@ typedef enum {
 // card is full" or "its directory can't take another entry". Core 0, the card mounted.
 const char *files_error_at(int fr, files_op_t op, const char *path);
 
+// "<cmd>: <part>: exists (move or remove it)", for a writer whose temporary name (files/
+// partname.h) is already taken: someone's file, never written over. In pieces, so a long name
+// isn't cut at shell_eprintf()'s 256 bytes.
+void files_part_exists(shell_t *sh, const char *cmd, const char *part);
+
 #endif

@@ -961,8 +961,40 @@ TEST(a_full_directory_says_so) {
     card_end();
 }
 
+// cp to a name of 254 characters (the longest a path under "/" holds): its "<name>.part" would
+// be past FatFs's 255, so the copy goes to the name cut to 250 + ".part" (files/partname.h) and
+// is put in place; one already there is someone's: refused, named.
+static void cp_long_name(BYTE fmt) {
+    card(fmt);
+    put("/small");
+    char to[300] = "/", line[600], temp[300] = "/";
+    memset(to + 1, 'c', 254);
+    to[255] = '\0';
+    snprintf(line, sizeof(line), "cp /small %s", to);
+    run(line);
+    CHECK_HAS("copied 100 bytes");
+    CHECK(exists(to));
+    memset(temp + 1, 'c', 250);
+    strcpy(temp + 251, ".part");
+    CHECK(!exists(temp));
+    CHECK(f_unlink(to) == FR_OK);
+    put(temp);                              // someone's
+    run(line);
+    char want[600];
+    snprintf(want, sizeof(want), "cp: %s: exists (move or remove it)\n", temp + 1);
+    CHECK_OUT(want);
+    CHECK(!exists(to) && exists(temp));
+    card_end();
+}
+
+TEST(cp_to_a_254_character_name) {
+    cp_long_name(FM_FAT32);
+    cp_long_name(FM_EXFAT);
+}
+
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
+    RUN(cp_to_a_254_character_name);
     RUN(rm_r_deletes_a_tree);
     RUN(rm_r_a_directory_bigger_than_a_step);
     RUN(rm_r_refusals_delete_nothing);

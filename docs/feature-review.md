@@ -379,9 +379,9 @@ Keep one SSH session open beside the console.
    still `keep` (the copy went to `big.txt.part` and replaces the destination only when whole,
    #556), and `ls` shows no `big.txt.part`. `rm big.txt`.
 8a. `echo x > c.part`, then `cp a.txt c`.
-   You should see: `cp: c.part exists (move or remove it)`: a `.part` already there is someone's
-   file, never written over (`fetch` and `gzip` say the same; `tar xf` skips the entry with `its
-   .part exists (move or remove it)`). `rm c.part`.
+   You should see: `cp: c.part: exists (move or remove it)`: a `.part` already there is someone's
+   file, never written over (`fetch` and `gzip` say the same; `tar xf` skips the entry with
+   `c.part exists (move or remove it)`). `rm c.part`.
 9. A file with escape sequences: `cd /review`, then
    `lua -e "sos.write('/review/esc.txt', '\27]0;pwned\7 \27[31mred\27[0m \226\128\174 x\n')"`,
    then `cat esc.txt`.
