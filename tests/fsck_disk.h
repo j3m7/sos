@@ -68,6 +68,8 @@ bool fsck_disk_mount(fsck_disk_t *d);
 extern bool fsck_disk_sync_fails;
 // Reads FatFs makes before every read fails (RES_ERROR, #555); -1: no limit (the default).
 extern int64_t fsck_disk_reads_left;
+// Called after each read FatFs makes, if set (NULL: the default).
+extern void (*fsck_disk_on_read)(void);
 void fsck_disk_unmount(void);
 FATFS *fsck_disk_fs(void);
 

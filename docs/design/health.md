@@ -1350,7 +1350,7 @@ the step allocates nothing.
 | PASS | all hold | `in use 96 KB (tags 81 KB), arena 210 KB of 380 KB` |
 | WARN | the tags' sum over the bytes in use, twice | `tags hold 312 KB, heap in use 120 KB: a double release?` |
 | WARN | in use plus free isn't the arena | `mallinfo: in use + free 210 KB, arena 212 KB` |
-| FAIL | the arena's end beyond the stack guard or the heap's limit | `heap end 0x2007e010 beyond the stack guard 0x2007e000` |
+| FAIL | the arena's end beyond the stack guard or the heap's limit | `heap end 0x20080010 beyond the stack guard 0x20080000` |
 
 **Expected on dev-1:** PASS, `in use` about 100 KB idle.
 
@@ -1532,7 +1532,7 @@ of flash moved to `flashlayout.h`, which asserts their order.
 | `rtc-drift` | `XOSC +1210+-3 ppm: beyond the chip's 1000 ppm clock margin` | `XOSC +1210+-3.0 ppm: beyond the chip's 1000 ppm margin` |
 | `core1` | `loop.lua waiting for core 0 (http) for 12 s` | `loop.lua waiting for core 0, running 82 s` (the request's kind isn't kept) |
 | `supply` | `on USB, VSYS min 4.61 V; BOD on at 0.946 V` | phase 1's text plus `; BOD on` (`VSYS min 4.61 V since the last check, USB power; BOD on`) |
-| `heap-sum` | `heap end 0x2007e010 beyond the stack guard 0x2007e000` | the same, and `heap end ... beyond its limit ...` for the lower of `__HeapLimit` and `__StackLimit` |
+| `heap-sum` | `heap end 0x20080010 beyond the stack guard 0x20080000` | the same, and `heap end ... beyond its limit ...` for the lower of `__HeapLimit` and `__StackLimit` |
 
 A result joins its second part (the XOSC after the RTC) only if the whole stays under 63
 characters; `health state-dump` prints both in full.
@@ -1647,6 +1647,15 @@ unmounted. Each figure is to be measured: the PASS texts carry their times.
 
 #### `ram`: a march test over memory nobody is using
 
+> **Update (#787):** core 0's stack moved into the two scratch banks (SCRATCH_X and SCRATCH_Y,
+> `config/ld/`), so the heap runs to the end of main RAM and 8 KB more of it is tested. SCRATCH_Y
+> is no longer free, so the in-place steps below (step 3, the SCRATCH_Y rows) are gone: the test
+> writes only heap blocks it allocated. Two guards keep it off the stack whatever the layout: it
+> tests nothing when `__HeapLimit` is above `__StackBottom` (SKIP), and it FAILs, without writing
+> it, a block that would reach `__StackBottom`. The linker script also asserts that nothing else
+> is placed in the scratch banks. The tables and steps below are as first built, with the SCRATCH
+> parts struck by this note; the results table is current.
+
 **What can be tested, and what can't.** RP2350 has 520 KB of SRAM (datasheet §4.2: eight
 64 KB banks, 32 bits wide, word-striped four to each 256 KB, and the two 4 KB scratch banks),
 with no ECC or parity. In the debug build at main 11112a8:
@@ -1724,13 +1733,12 @@ address twice is a weak cell, two addresses are more likely soft errors or a str
 
 | Status | When | Text (example) |
 |---|---|---|
-| PASS | every pass over every block and piece read back as written | `184 KB of free heap + 4 KB SCRATCH_Y in 0.12 s: no faults` |
-| PASS | the same, SCRATCH_Y in use (the linker put something there) or a DMA channel pointed into it | `184 KB of free heap in 0.11 s; SCRATCH_Y in use: not tested` |
+| PASS | every pass over every block read back as written | `184 KB of free heap in 0.12 s: no faults` |
 | WARN | a mismatch that the second test of that block didn't repeat | `0x2004a1f0 read 00000400 for 00000000 once, not again` |
 | FAIL | the same address wrong in both tests | `RAM 0x2004a1f0 bad: power-cycle; keys, seals off until reset` |
-| SKIP | free heap under 96 KB and SCRATCH_Y not testable | `free heap 80 KB, under the 96 KB kept free: not tested` |
-
-With the free heap under 96 KB but SCRATCH_Y free, it tests SCRATCH_Y alone and says so.
+| FAIL | a block the allocator gave lies on core 0's stack (never written; can't happen with the linker's layout, #787) | `heap block 0x2007f000 is on core 0's stack: not tested` |
+| SKIP | free heap under 96 KB | `free heap 80 KB, under the 96 KB kept free: not tested` |
+| SKIP | the heap reaches core 0's stack (can't happen with the linker's layout, #787) | `the heap reaches core 0's stack: not tested` |
 
 **What a FAIL does (decided on review): KEYS and CRYPTO, on the FAIL only.** A WARN holds no
 gate. A stuck or coupled cell confirmed twice is a hardware fault in memory the heap hands out.
@@ -1747,10 +1755,9 @@ read, and `if it fails again, the board's RAM is faulty`. `health` and the rescu
 reachable: they read results and make nothing. The phase 3 and 4 argument against gates
 (refusing blocks the repair) doesn't apply: there is no repair on the board for a bad cell.
 
-**Ctrl-C** frees every block held; a SCRATCH_Y piece is always put back within its step, so it
-is never left with a pattern in it.
+**Ctrl-C** frees every block held.
 
-**Expected on dev-1:** PASS, about 180 KB of heap and SCRATCH_Y, in about 0.1 to 0.2 s.
+**Expected on dev-1:** PASS over the free heap above the 96 KB kept free, in about 0.1 to 0.2 s.
 
 #### `image`: the running image against its own hash
 

@@ -128,6 +128,7 @@ static void post(peer_t *from, int kind, const char *text) {
     m->stamp[0] = '\0';
     if (hooks && hooks->stamp)
         hooks->stamp(m->stamp, sizeof(m->stamp));
+    _Static_assert(sizeof(m->name) == sizeof(from->name), "msg_t.name holds a peer's name");
     strcpy(m->name, from->name);
     m->slot = from->id ? (int)from->slot : -1;
     clean(m->text, SHELL_LINE_MAX, text ? text : "");
