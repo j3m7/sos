@@ -30,7 +30,7 @@ firmware, with its origin and license.
 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
-| `config/ld/section_end.incl` | `pico-sdk` 2.3.1 `src/rp2_common/pico_standard_link/script_include/section_end.incl` | `__StackTop` points at the `STACK0` region |
+| `config/ld/section_end.incl` | `pico-sdk` 2.3.1 `src/rp2_common/pico_standard_link/script_include/section_end.incl` | `__StackTop` points at the `STACK0` region (the scratch banks), and asserts keep the scratch banks to it (#787) |
 | `config/lwipopts.h` | `pico-examples` `pico_w/wifi/lwipopts_examples_common.h` | Trimmed and tuned for SOS |
 
 ### Lua
@@ -199,7 +199,9 @@ reported upstream unless an item says so.
     `WOLFSSH_FATFS_SETSTAT` define brings both back, and `src/ssh/sftp_wolf.c` supplies the
     functions (times with `f_utime()`, sizes with `f_lseek()` + `f_truncate()`, owner and
     permissions accepted and ignored; #676). Not reported yet: it waits on the upstream-reports
-    queue.
+    queue. The same patch adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
+    wolfSSH's handle cap: `src/ssh/sftp_wolf.c` adds SOS's own directory limits there
+    (`sftp_fs_dirs_full()`), so a refusal gets the same FAILURE status as wolfSSH's cap.
 
 ## Linked into the firmware (not copied)
 

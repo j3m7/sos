@@ -835,7 +835,10 @@ static bool dmesg_follow_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     char line[LOG_LINE_MAX + 1];
-    for (int i = 0; i < 16 && shell_write_space(sh) > 2 * (LOG_LINE_MAX + 2); i++) {
+    // Held in the background, it keeps up with the log whatever the room: what it keeps is the
+    // newest (jobs.md §3.3), not the first few KB and then a pause.
+    bool held = shell_output_held(sh);
+    for (int i = 0; i < 16 && (held || shell_write_space(sh) > 2 * (LOG_LINE_MAX + 2)); i++) {
         int priority;
         bool lost;
         if (!log_history_follow(&d->cursor, line, sizeof(line), &priority, &lost))

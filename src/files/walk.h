@@ -101,6 +101,11 @@ const char *walk_path(const walk_t *w);
 // Directories entered and not yet left (0 before the start and after the end).
 int walk_depth(const walk_t *w);
 
+// Right after a WALK_ENTER: the directory's recorded size, from its open DIR (exFAT records the
+// clusters it holds; FatFs's FILINFO gives 0 for every directory). 0 on FAT, for the root, and
+// at any other time.
+FSIZE_t walk_dir_size(const walk_t *w);
+
 // The entry just given was deleted by the caller: a WALK_FILE, or the directory of a WALK_LEAVE.
 void walk_removed(walk_t *w);
 
