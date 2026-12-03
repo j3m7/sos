@@ -176,6 +176,10 @@ DESCRIPTION
     See 'wall' for how messages arrive, how names and long lines are shown,
     and what happens to a reader who falls behind.
 
+    Only in images built with chat, which needs the SSH server: without it
+    the console is the only shell, so an image without SSH (such as an
+    offline or plain Pico 2 build) has no who, wall or chat.
+
 SEE ALSO
     wall, who
 @@ clear
@@ -1826,7 +1830,9 @@ DESCRIPTION
     sos.sd.info for files; sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'time zone'), sos.clock,
-    sos.clock_sync, sos.who, sos.ssh.status, sos.tls.roots, sos.wall,
+    sos.clock_sync, sos.who and sos.wall (only in images with chat,
+    which needs SSH),
+    sos.ssh.status, sos.tls.roots,
     sos.random, sos.sleep, sos.log; sos.stdin.read/lines (above); timers
     sos.every/after/cancel (a background script keeps going while timers
     are left); sos.wifi.scan,
@@ -3773,6 +3779,10 @@ DESCRIPTION
     Quote a message that holds an apostrophe, a '|' or '>' or repeated spaces:
     wall "don't reboot" (QUOTING in 'man intro').
 
+    Only in images built with chat, which needs the SSH server: without it
+    the console is the only shell, so an image without SSH (such as an
+    offline or plain Pico 2 build) has no who, wall or chat.
+
 SEE ALSO
     chat, who
 @@ watch
@@ -3864,6 +3874,10 @@ DESCRIPTION
 
     A shell kept after its SSH connection dropped is listed as 'd1 <name>
     (detached 12m)'. 'attach' gets it back.
+
+    Only in images built with chat, which needs the SSH server: without it
+    the console is the only shell, so an image without SSH (such as an
+    offline or plain Pico 2 build) has no who, wall or chat.
 
 SEE ALSO
     wall, chat, ssh, attach
