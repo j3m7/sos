@@ -178,7 +178,7 @@ Parts of SOS can be left out of the image at compile time
 | `SOS_FEATURE_NTS` | authenticated time: `nts`, `time sync`, `time server` | TLS |
 | `SOS_FEATURE_SSH` | the SSH server and SFTP, `ssh`, `key` | NET |
 | `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` | |
-| `SOS_FEATURE_CHAT` | `who`, `wall`, `chat`; `sos.who`, `sos.wall` | |
+| `SOS_FEATURE_CHAT` | `who`, `wall`, `chat`; `sos.who`, `sos.wall` | SSH (the only other shells) |
 | `SOS_FEATURE_PAGER` | `more`, `<command> \| more` | |
 | `SOS_FEATURE_EDITOR` | `edit` | PAGER |
 | `SOS_FEATURE_MAN` | `man` | PAGER |
