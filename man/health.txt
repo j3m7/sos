@@ -159,7 +159,8 @@ THE LED
         3 short blinks      no SD card, or the card isn't mounted
         2 short blinks      no Wi-Fi, or no address
         1 long blink (1 s)  the clock isn't set, or the RTC's time is
-                            waiting to be checked with NTS ('time')
+                            waiting to be checked: at boot until the
+                            network is up, or by NTS ('time')
         on, short dark gap  a Lua script is running
         1 brief blink       all is well (the heartbeat)
 
