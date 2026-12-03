@@ -672,6 +672,11 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     if (!strcmp(sub, "stop")) {
+        if (run && sh == &run->sh) {        // a task's own line: its runner is in use
+            shell_eprintf(sh, "cron: a task can't stop itself\n");
+            shell_job_failed(sh);
+            return;
+        }
         if (!run) {
             shell_eprintf(sh, "cron: no task is running\n");
             return;

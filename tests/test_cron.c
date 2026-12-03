@@ -536,6 +536,13 @@ TEST(one_task_at_a_time) {
     CHECK(in_log("cron: entry 1 'slow' ended: stopped (cron stop from ssh test) after 60 s"));
     CHECK(!cron_task_running());
     CHECK_EQ(marker, 0);
+    // A task whose line is `cron stop` doesn't free its own runner.
+    CHECK(says(&con, &con_chan, "cron add every 1h -- cron stop", "added"));
+    log_clear();
+    CHECK(says(&con, &con_chan, "cron run 3", "started"));
+    CHECK(in_log("cron 3: cron: a task can't stop itself"));
+    CHECK(in_log("cron: entry 3 'cron stop' ended: failed"));
+    CHECK(!cron_task_running());
     cron_reset();
 }
 
