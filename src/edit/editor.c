@@ -22,6 +22,14 @@
 
 #define CTRL(c) ((c) & 0x1f)
 
+// Text may be a secret (a /var/conf file opened on the console): wiped before its memory goes
+// back, as the shell wipes secrets. volatile, so the compiler keeps a store nothing reads after.
+static void wipe(void *p, size_t n) {
+    volatile unsigned char *v = p;
+    while (n--)
+        *v++ = 0;
+}
+
 // --- gap buffer ----------------------------------------------------------------------------------
 
 size_t editor_len(const editor_t *ed) {
@@ -252,7 +260,14 @@ bool editor_init(editor_t *ed, const char *name, const char *text, size_t len) {
 }
 
 void editor_free(editor_t *ed) {
+    if (ed->buf)
+        wipe(ed->buf, ed->cap);             // the text and the gap: all of the block
     heap_release(HEAP_EDIT, ed->buf);
+    if (ed->clip)
+        wipe(ed->clip, ed->clip_cap);
+    heap_release(HEAP_EDIT, ed->clip);
+    ed->clip = NULL;
+    ed->clip_len = ed->clip_cap = 0;
     ed->buf = NULL;
     ed->cap = ed->gap = ed->gap_end = 0;
 }
@@ -294,6 +309,182 @@ size_t editor_export(const editor_t *ed, size_t *pos, char *out, size_t cap) {
         (*pos)++;
     }
     return n;
+}
+
+// --- selection, clipboard, undo (#748, #749) ------------------------------------------------------
+
+static void sel_clear(editor_t *ed) {
+    ed->selecting = ed->shift_sel = false;
+}
+
+// The selected bytes [*from, *to), if any.
+static bool sel_range(const editor_t *ed, size_t *from, size_t *to) {
+    if (!ed->selecting || ed->mark == ed->cursor)
+        return false;
+    *from = ed->mark < ed->cursor ? ed->mark : ed->cursor;
+    *to = ed->mark < ed->cursor ? ed->cursor : ed->mark;
+    return true;
+}
+
+static void copy_out(const editor_t *ed, size_t from, size_t n, char *dst) {
+    for (size_t i = 0; i < n; i++)
+        dst[i] = editor_at(ed, from + i);
+}
+
+// "1234 bytes", or "12.3 KB" from 10 KB on.
+static const char *size_words(size_t n, char *buf, size_t cap) {
+    if (n < 10 * 1024)
+        snprintf(buf, cap, "%zu byte%s", n, n == 1 ? "" : "s");
+    else
+        snprintf(buf, cap, "%zu.%zu KB", n / 1024, n % 1024 * 10 / 1024);
+    return buf;
+}
+
+// The clipboard becomes [from, from + n) of the text. False, after saying why, if it's over
+// EDITOR_CLIP_MAX or memory is short: the clipboard is then as it was.
+static bool clip_set(editor_t *ed, size_t from, size_t n) {
+    char w[24];
+    if (n > EDITOR_CLIP_MAX) {
+        char m[96];
+        snprintf(m, sizeof(m), "selection too large to copy (%s; %d KB at most)",
+                 size_words(n, w, sizeof(w)), EDITOR_CLIP_MAX / 1024);
+        editor_message(ed, m);
+        return false;
+    }
+    // No realloc: it may move the old block or give part of it back without wiping it. A copy
+    // that fits reuses the block, wiped first; a bigger one takes a new block (the old one is
+    // kept if that fails), and the old is wiped and freed after.
+    if (ed->clip && n <= ed->clip_cap) {
+        wipe(ed->clip, ed->clip_cap);
+        copy_out(ed, from, n, ed->clip);
+    } else {
+        char *b = heap_alloc_reserved(HEAP_EDIT, n ? n : 1);    // leaves HEAP_RESERVE
+        if (!b) {
+            editor_message(ed, "not enough free memory to copy that (closing an SSH session "
+                               "may help)");
+            return false;
+        }
+        copy_out(ed, from, n, b);
+        if (ed->clip)
+            wipe(ed->clip, ed->clip_cap);
+        heap_release(HEAP_EDIT, ed->clip);
+        ed->clip = b;
+        ed->clip_cap = n ? n : 1;
+    }
+    ed->clip_len = n;
+    ed->undo_kind = EDITOR_UNDO_NONE;           // a cut's text, or a paste's, was the old one
+    return true;
+}
+
+static void copy(editor_t *ed) {
+    size_t from, to;
+    char w[24], m[64];
+    if (!sel_range(ed, &from, &to)) {
+        editor_message(ed, "Ctrl-Q quits, Ctrl-S saves (select with Shift+arrows or Ctrl-^ "
+                           "to copy)");
+        return;
+    }
+    if (!clip_set(ed, from, to - from))
+        return;
+    sel_clear(ed);
+    snprintf(m, sizeof(m), "copied %s", size_words(to - from, w, sizeof(w)));
+    editor_message(ed, m);
+}
+
+// Ctrl-K: the selection, or else the line the cursor is on (with its newline).
+static void cut(editor_t *ed) {
+    size_t from, to, len = editor_len(ed);
+    bool at_end = ed->cursor >= ed->mark;
+    if (!sel_range(ed, &from, &to)) {
+        from = line_start(ed, ed->cursor);
+        to = line_end(ed, ed->cursor);
+        if (to < len)
+            to++;
+        at_end = true;
+    }
+    if (from == to) {
+        editor_message(ed, "nothing to cut");
+        return;
+    }
+    if (!clip_set(ed, from, to - from))
+        return;
+    delete(ed, from, to - from);
+    ed->cursor = from;
+    sel_clear(ed);
+    ed->undo_kind = EDITOR_UNDO_CUT;
+    ed->undo_done = false;
+    ed->undo_cursor_end = at_end;
+    ed->undo_pos = from;
+    ed->undo_len = to - from;
+    char w[24], m[64];
+    snprintf(m, sizeof(m), "cut %s (Ctrl-U pastes, Ctrl-Z undoes)", size_words(to - from, w, sizeof(w)));
+    editor_message(ed, m);
+}
+
+static void paste(editor_t *ed) {
+    if (!ed->clip_len) {
+        editor_message(ed, "nothing to paste (Ctrl-K cuts, Ctrl-C copies a selection)");
+        return;
+    }
+    sel_clear(ed);
+    size_t pos = ed->cursor;
+    if (!insert(ed, ed->clip, ed->clip_len))    // refused whole, said why
+        return;
+    ed->undo_kind = EDITOR_UNDO_PASTE;
+    ed->undo_done = false;
+    ed->undo_pos = pos;
+    ed->undo_len = ed->clip_len;
+    char w[24], m[64];
+    snprintf(m, sizeof(m), "pasted %s", size_words(ed->clip_len, w, sizeof(w)));
+    editor_message(ed, m);
+}
+
+// Ctrl-Z: undo the last cut or paste, or redo it once undone. The text at the record's place is
+// the clipboard's (or was taken out), since any other edit, and any copy, clears the record.
+static void undo(editor_t *ed) {
+    if (ed->undo_kind == EDITOR_UNDO_NONE) {
+        editor_message(ed, "nothing to undo (only the last cut or paste, before any other edit)");
+        return;
+    }
+    bool cut_rec = ed->undo_kind == EDITOR_UNDO_CUT;
+    bool put_back = cut_rec != ed->undo_done;   // undo a cut, or redo a paste
+    size_t pos = ed->undo_pos, n = ed->undo_len;
+    sel_clear(ed);
+    if (put_back) {
+        if (!reserve(ed, n)) {
+            char w[24], m[96];
+            snprintf(m, sizeof(m), "can't %s: %s more doesn't fit the editor's %zu KB",
+                     cut_rec ? "undo the cut" : "paste again", size_words(n, w, sizeof(w)),
+                     ed->limit / 1024);
+            editor_message(ed, m);
+            return;
+        }
+        ed->cursor = pos;
+        insert(ed, ed->clip, n);
+        if (cut_rec) {                          // the selection as it was
+            ed->selecting = true;
+            ed->mark = ed->undo_cursor_end ? pos : pos + n;
+            ed->cursor = ed->undo_cursor_end ? pos + n : pos;
+        }
+    } else {
+        delete(ed, pos, n);
+        ed->cursor = pos;
+    }
+    ed->undo_done = !ed->undo_done;
+    editor_message(ed, cut_rec ? (ed->undo_done ? "undid the cut (Ctrl-Z redoes it)" : "cut again")
+                               : (ed->undo_done ? "undid the paste (Ctrl-Z redoes it)"
+                                                : "pasted again"));
+}
+
+// The keys that move the cursor (a selection extends with them).
+static bool movement(int key) {
+    switch (key) {
+    case KEY_LEFT: case KEY_RIGHT: case KEY_UP: case KEY_DOWN: case KEY_PGUP: case KEY_PGDN:
+    case KEY_HOME: case KEY_END: case KEY_WORD_LEFT: case KEY_WORD_RIGHT: case KEY_CTRL_HOME:
+    case KEY_CTRL_END: case CTRL('A'): case CTRL('E'):
+        return true;
+    }
+    return false;
 }
 
 // --- keys ----------------------------------------------------------------------------------------
@@ -392,7 +583,49 @@ editor_action_t editor_key(editor_t *ed, int key) {
     bool keep_col = false;
     size_t len = editor_len(ed);
 
+    // Shift + a movement: extend the selection (start one at the cursor); a movement without
+    // Shift ends one that Shift started. One the mark started (Ctrl-^) extends with any.
+    int plain = keys_unshift(key);
+    if (movement(plain)) {
+        if (plain != key && !ed->selecting) {
+            ed->selecting = ed->shift_sel = true;
+            ed->mark = ed->cursor;
+        } else if (plain == key && ed->shift_sel) {
+            sel_clear(ed);
+        }
+        key = plain;
+    } else if (key == '\r' || key == '\t' || key == 0x7f || key == '\b' || key == KEY_DELETE ||
+               key == CTRL('D') || (key >= 0x20 && key <= 0xff)) {
+        sel_clear(ed);                          // an edit: the selection and the undo go
+        ed->undo_kind = EDITOR_UNDO_NONE;
+    }
+
     switch (key) {
+    case 0x1e:                                  // Ctrl-^ (Ctrl-6)
+    case 0x00:                                  // Ctrl-Space
+        if (ed->selecting) {
+            sel_clear(ed);
+            editor_message(ed, "mark unset");
+        } else {
+            ed->selecting = true;
+            ed->shift_sel = false;
+            ed->mark = ed->cursor;
+            editor_message(ed, "mark set: move to select; Ctrl-K cuts, Ctrl-C copies, Ctrl-G "
+                               "cancels");
+        }
+        return EDITOR_NONE;
+    case CTRL('G'):
+        sel_clear(ed);
+        return EDITOR_NONE;
+    case CTRL('K'):
+        cut(ed);
+        break;
+    case CTRL('U'):
+        paste(ed);
+        break;
+    case CTRL('Z'):
+        undo(ed);
+        break;
     case CTRL('Q'):
     case CTRL('X'):
         if (ed->modified && !armed) {
@@ -414,7 +647,7 @@ editor_action_t editor_key(editor_t *ed, int key) {
         editor_invalidate(ed);
         return EDITOR_RESIZE;
     case CTRL('C'):
-        editor_message(ed, "Ctrl-Q quits, Ctrl-S saves");
+        copy(ed);
         return EDITOR_NONE;
     case '\r':
         insert(ed, "\n", 1);
@@ -519,16 +752,34 @@ static void begin_frame(void *ctx) {
 }
 
 // One text row: the line starting at `line`, from column col_off (screen_unit_out() shows a wide
-// character cut by either edge as spaces).
+// character cut by either edge as spaces). The selection in reverse video (#748), switched on
+// and off only around the units on screen; a selected newline shows as one reversed space after
+// the line, so a selection of whole lines can be seen.
 static size_t text_row(const editor_t *ed, size_t line, char *out, size_t n) {
     size_t len = editor_len(ed), col = 0, left = ed->col_off, right = left + (size_t)ed->scr.cols;
-    for (size_t p = line; p < len && at(ed, p) != '\n' && col < right;) {
+    size_t sf = 0, st = 0;
+    bool sel = sel_range(ed, &sf, &st), on = false;
+    size_t p = line;
+    for (; p < len && at(ed, p) != '\n' && col < right;) {
         unsigned char s[SCREEN_UNIT_MAX];
         unit_t u = screen_unit(s, unit_bytes_at(ed, p, s), col);
+        bool in = sel && p >= sf && p < st;
+        if (in != on && col + u.width > left) {
+            n = in ? screen_put(out, n, "\x1b[7m", 4) : screen_put(out, n, "\x1b[m", 3);
+            on = in;
+        }
         n = screen_unit_out(out, n, s, u, col, left, right);
         col += u.width;
         p += u.len;
     }
+    if (sel && p < len && at(ed, p) == '\n' && p >= sf && p < st && col >= left && col < right) {
+        if (!on)
+            n = screen_put(out, n, "\x1b[7m", 4);
+        out[n++] = ' ';
+        on = true;
+    }
+    if (on)
+        n = screen_put(out, n, "\x1b[m", 3);
     return n;
 }
 
@@ -540,6 +791,9 @@ static size_t status_row(const editor_t *ed, char *out, size_t n) {
     if (ed->log_waiting)
         r = snprintf(right, sizeof(right), "%d log message%s held (dmesg) | ", ed->log_waiting,
                      ed->log_waiting == 1 ? "" : "s");
+    size_t sf, st;
+    if (sel_range(ed, &sf, &st))
+        r += snprintf(right + r, sizeof(right) - (size_t)r, "%zu selected | ", st - sf);
     snprintf(right + r, sizeof(right) - (size_t)r, "line %zu/%zu col %zu ", line, lines,
              col_of(ed, ed->cursor) + 1);
     size_t cols = (size_t)ed->scr.cols, rl = strlen(right);

@@ -19,8 +19,56 @@ static bool ctrl(const keys_t *k) {
     return k->nparams == 2 && k->param[1] > 1 && ((k->param[1] - 1) & 4) != 0;
 }
 
-// The key a CSI "params final" means, or KEYS_NONE.
+static bool shift(const keys_t *k) {
+    return k->nparams == 2 && k->param[1] > 1 && ((k->param[1] - 1) & 1) != 0;
+}
+
+// The Shift form of a key that has one (#748), or the key itself.
+static int shifted(int key) {
+    switch (key) {
+    case KEY_UP:         return KEY_SHIFT_UP;
+    case KEY_DOWN:       return KEY_SHIFT_DOWN;
+    case KEY_RIGHT:      return KEY_SHIFT_RIGHT;
+    case KEY_LEFT:       return KEY_SHIFT_LEFT;
+    case KEY_HOME:       return KEY_SHIFT_HOME;
+    case KEY_END:        return KEY_SHIFT_END;
+    case KEY_PGUP:       return KEY_SHIFT_PGUP;
+    case KEY_PGDN:       return KEY_SHIFT_PGDN;
+    case KEY_WORD_LEFT:  return KEY_SHIFT_WORD_LEFT;
+    case KEY_WORD_RIGHT: return KEY_SHIFT_WORD_RIGHT;
+    case KEY_CTRL_HOME:  return KEY_SHIFT_CTRL_HOME;
+    case KEY_CTRL_END:   return KEY_SHIFT_CTRL_END;
+    }
+    return key;
+}
+
+int keys_unshift(int key) {
+    switch (key) {
+    case KEY_SHIFT_UP:         return KEY_UP;
+    case KEY_SHIFT_DOWN:       return KEY_DOWN;
+    case KEY_SHIFT_RIGHT:      return KEY_RIGHT;
+    case KEY_SHIFT_LEFT:       return KEY_LEFT;
+    case KEY_SHIFT_HOME:       return KEY_HOME;
+    case KEY_SHIFT_END:        return KEY_END;
+    case KEY_SHIFT_PGUP:       return KEY_PGUP;
+    case KEY_SHIFT_PGDN:       return KEY_PGDN;
+    case KEY_SHIFT_WORD_LEFT:  return KEY_WORD_LEFT;
+    case KEY_SHIFT_WORD_RIGHT: return KEY_WORD_RIGHT;
+    case KEY_SHIFT_CTRL_HOME:  return KEY_CTRL_HOME;
+    case KEY_SHIFT_CTRL_END:   return KEY_CTRL_END;
+    }
+    return key;
+}
+
+static int csi_key_plain(const keys_t *k, unsigned char final);
+
+// The key a CSI "params final" means, or KEYS_NONE: with Shift in the modifier, its Shift form.
 static int csi_key(const keys_t *k, unsigned char final) {
+    int key = csi_key_plain(k, final);
+    return key >= 0 && shift(k) ? shifted(key) : key;
+}
+
+static int csi_key_plain(const keys_t *k, unsigned char final) {
     if (k->priv)
         return KEYS_NONE;
     switch (final) {
@@ -30,6 +78,10 @@ static int csi_key(const keys_t *k, unsigned char final) {
     case 'D': return ctrl_or_alt(k) ? KEY_WORD_LEFT : KEY_LEFT;
     case 'H': return ctrl(k) ? KEY_CTRL_HOME : KEY_HOME;
     case 'F': return ctrl(k) ? KEY_CTRL_END : KEY_END;
+    case 'a': return KEY_SHIFT_UP;          // rxvt: Shift+arrows, no parameters
+    case 'b': return KEY_SHIFT_DOWN;
+    case 'c': return KEY_SHIFT_RIGHT;
+    case 'd': return KEY_SHIFT_LEFT;
     case 'R':                       // row and column count from 1
         return k->nparams == 2 && k->param[0] && k->param[1] ? KEY_CURSOR_POS : KEYS_NONE;
     case '~':                       // "ESC [ n ~" (vt220), possibly with a modifier "; m"

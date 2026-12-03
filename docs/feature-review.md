@@ -150,7 +150,8 @@ Background jobs (#716, #717, docs/design/jobs.md; `tools/board/smoke.py --only j
    question: 'fg %1' answers it`); `fg` prints `lua` and the Lua prompt, `2`, and the prompt
    back after `exit`. (#717's board text: the same with a `mail sync` that asks for a password.)
 24. **[ssh]** `edit /review/jobs.txt`, press Ctrl-Z, then leave the editor (Ctrl-Q).
-   You should see: nothing stops: in a full-screen program Ctrl-Z is a key (the editor's).
+   You should see: nothing stops: in a full-screen program Ctrl-Z is a key (the editor's undo:
+   "nothing to undo").
 25. **[ssh]** `dmesg -w | gzip > /review/w.gz &`, then `dmesg | gzip > /review/w2.gz`; `fg`,
    Ctrl-Z, `bg`, and `dmesg | gzip > /review/w2.gz` again; then `kill %1` and once more.
    You should see (#719): `busy: gzip is running in job 1` both times (the job holds the
@@ -499,6 +500,13 @@ Keep one SSH session open beside the console.
    edge, then make it narrower), without pressing anything.
    You should see: the editor redraws at the new size once you stop dragging, with the status
    bar as wide as the window. Quit it.
+7. **[ssh]** `edit /review/notes.txt` again. Shift+Down twice (or Ctrl-^, then Down twice), then
+   Ctrl-K; Ctrl-End, Ctrl-U; then Ctrl-Z, Ctrl-Z. Then Shift+Right over a word, Ctrl-C, End,
+   Ctrl-U. Quit without saving (Ctrl-Q twice).
+   You should see (#748, #749): the two lines in reverse video while selected, the status bar
+   counting the selected bytes; Ctrl-K takes them out ("cut ... bytes"), Ctrl-U puts them at the
+   end; the first Ctrl-Z takes the paste out again ("undid the paste"), the second puts it back
+   ("pasted again"). The copied word appears at the end of its line. Nothing stops on Ctrl-Z.
 
 ## 11. File transfer (SFTP, scp)
 

@@ -66,12 +66,37 @@ TEST(vt220_tilde_keys) {
 }
 
 TEST(modifiers_are_ignored) {
-    CHECK_EQ(one("\x1b[1;2C"), KEY_RIGHT);          // Shift+Right
-    CHECK_EQ(one("\x1b[1;2A"), KEY_UP);             // Shift+Up
     CHECK_EQ(one("\x1b[1;5A"), KEY_UP);             // Ctrl+Up
     CHECK_EQ(one("\x1b[3;5~"), KEY_DELETE);         // Ctrl+Delete
     CHECK_EQ(one("\x1b[1;3H"), KEY_HOME);           // Alt+Home
     CHECK_EQ(one("\x1b[5;5~"), KEY_PGUP);           // Ctrl+PgUp
+}
+
+// #748: Shift with a movement key is its KEY_SHIFT_* form, for the editor's selection; anything
+// else takes keys_unshift() of it, the key as before.
+TEST(shift_movement_keys) {
+    CHECK_EQ(one("\x1b[1;2C"), KEY_SHIFT_RIGHT);    // xterm Shift+Right
+    CHECK_EQ(one("\x1b[1;2D"), KEY_SHIFT_LEFT);
+    CHECK_EQ(one("\x1b[1;2A"), KEY_SHIFT_UP);
+    CHECK_EQ(one("\x1b[1;2B"), KEY_SHIFT_DOWN);
+    CHECK_EQ(one("\x1b[1;2H"), KEY_SHIFT_HOME);
+    CHECK_EQ(one("\x1b[1;2F"), KEY_SHIFT_END);
+    CHECK_EQ(one("\x1b[5;2~"), KEY_SHIFT_PGUP);
+    CHECK_EQ(one("\x1b[6;2~"), KEY_SHIFT_PGDN);
+    CHECK_EQ(one("\x1b[1;6D"), KEY_SHIFT_WORD_LEFT);    // Shift+Ctrl+Left
+    CHECK_EQ(one("\x1b[1;4C"), KEY_SHIFT_WORD_RIGHT);   // Shift+Alt+Right
+    CHECK_EQ(one("\x1b[1;6H"), KEY_SHIFT_CTRL_HOME);
+    CHECK_EQ(one("\x1b[1;6F"), KEY_SHIFT_CTRL_END);
+    CHECK_EQ(one("\x1b[a"), KEY_SHIFT_UP);          // rxvt Shift+arrows
+    CHECK_EQ(one("\x1b[d"), KEY_SHIFT_LEFT);
+    CHECK_EQ(one("\x1b[3;2~"), KEY_DELETE);         // Shift+Delete: no Shift form
+    CHECK_EQ(one("\x1b[12;7R"), KEY_CURSOR_POS);    // a size answer with an odd column stays one
+    CHECK_EQ(keys_unshift(KEY_SHIFT_UP), KEY_UP);
+    CHECK_EQ(keys_unshift(KEY_SHIFT_WORD_LEFT), KEY_WORD_LEFT);
+    CHECK_EQ(keys_unshift(KEY_SHIFT_CTRL_END), KEY_CTRL_END);
+    CHECK_EQ(keys_unshift(KEY_SHIFT_PGDN), KEY_PGDN);
+    CHECK_EQ(keys_unshift(KEY_LEFT), KEY_LEFT);
+    CHECK_EQ(keys_unshift('a'), 'a');
 }
 
 TEST(word_and_text_keys) {
@@ -79,7 +104,7 @@ TEST(word_and_text_keys) {
     CHECK_EQ(one("\x1b[1;5D"), KEY_WORD_LEFT);
     CHECK_EQ(one("\x1b[1;3C"), KEY_WORD_RIGHT);     // Alt+Right
     CHECK_EQ(one("\x1b[1;7D"), KEY_WORD_LEFT);      // Ctrl+Alt+Left
-    CHECK_EQ(one("\x1b[1;6C"), KEY_WORD_RIGHT);     // Ctrl+Shift+Right
+    CHECK_EQ(one("\x1b[1;6C"), KEY_SHIFT_WORD_RIGHT);   // Ctrl+Shift+Right (#748)
     CHECK_EQ(one("\x1bOc"), KEY_WORD_RIGHT);        // rxvt
     CHECK_EQ(one("\x1bOd"), KEY_WORD_LEFT);
     CHECK_EQ(one("\x1b" "b"), KEY_WORD_LEFT);          // Alt+B, Alt+F (macOS Option+arrows)
@@ -241,6 +266,7 @@ TEST_MAIN(
     RUN(ss3_arrows_home_end);
     RUN(vt220_tilde_keys);
     RUN(modifiers_are_ignored);
+    RUN(shift_movement_keys);
     RUN(word_and_text_keys);
     RUN(cursor_position_report);
     RUN(private_sequences_are_not_keys);

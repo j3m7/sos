@@ -25,7 +25,13 @@
 #define EDITOR_MAX_MARKS SCREEN_MAX_MARKS
 #define EDITOR_ROW_BYTES SCREEN_ROW_BYTES
 #define EDITOR_FIND_MAX  64
+// The clipboard's most (#748): copied or cut text, taken from the heap at the first copy or cut
+// (leaving HEAP_RESERVE), freed when the editor closes. As much as a file's room to grow (the
+// editor's own block is allocated at its limit, edit.c).
+#define EDITOR_CLIP_MAX  (32 * 1024)
 #define EDITOR_TAB       SCREEN_TAB
+
+enum { EDITOR_UNDO_NONE, EDITOR_UNDO_CUT, EDITOR_UNDO_PASTE };
 
 typedef enum {
     EDITOR_NONE,        // nothing for the caller to do
@@ -60,6 +66,21 @@ typedef struct {
     char msg[96];               // message line
     int log_waiting;            // console log messages held back while editing
 
+    // The selection (#748): from `mark` to the cursor while `selecting` (empty when they meet).
+    // Both ends are always on a character's boundary: the cursor moves by character.
+    bool selecting;
+    bool shift_sel;             // started by Shift+movement: a movement without Shift ends it
+    size_t mark;
+    // The clipboard (#748): HEAP_EDIT, NULL until the first copy or cut.
+    char *clip;
+    size_t clip_len, clip_cap;  // used, and the block's size (wiped whole when replaced or freed)
+    // One step of undo (#749): the last cut or paste, of `undo_len` bytes at `undo_pos`; its text
+    // is the clipboard's (a copy clears the record, so it never needs a copy of its own). Any
+    // other edit clears it. `undo_done`: undone, so Ctrl-Z again redoes it.
+    unsigned char undo_kind;    // EDITOR_UNDO_*
+    bool undo_done;
+    bool undo_cursor_end;       // a cut's selection had the cursor at its end
+    size_t undo_pos, undo_len;
     // Drawing: the text line for the row being rendered, or past the last line.
     size_t draw_line;
     bool draw_past_end;
@@ -76,9 +97,15 @@ bool editor_init(editor_t *ed, const char *name, const char *text, size_t len);
 // is safe after either outcome, and nothing else may be called in between.
 char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit);
 void editor_opened(editor_t *ed);
-void editor_free(editor_t *ed);
+void editor_free(editor_t *ed);             // the clipboard too
 
 // Handle one key: a byte or a KEY_* code (keys.h). Returns what the caller must do next.
+// Selecting (#748): Shift + a movement key extends a selection from the cursor (a movement
+// without Shift then ends it); Ctrl-^ or Ctrl-Space sets a mark, and movement extends from it
+// (for terminals that send no Shift codes); Ctrl-G clears it, as does any edit. Ctrl-K cuts the
+// selection (or the line), Ctrl-C copies it, Ctrl-U pastes; Ctrl-Z undoes the last cut or paste
+// and a second one redoes it (#749). A paste or an undo that doesn't fit editor_t.limit is
+// refused whole.
 editor_action_t editor_key(editor_t *ed, int key);
 
 // The terminal's size, from the cursor position report; clamped to the screen's limits.
