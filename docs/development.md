@@ -829,10 +829,11 @@ docs/releasing.md has the whole process). It runs in four jobs:
    `-rc.N`), annotated, signed and with a message. It must name a commit on `main`, and that
    commit's 8 checks above must be green.
 2. **build:** `tools/release/build.sh` builds the published presets, `offline` and `pico2`, from
-   scratch, unsigned, without ccache and without a warning, as Release. The Pico SDK is cloned
-   at its pinned commit and picotool built in the job's own pinned container, not taken from
-   the Actions cache CI uses (the setup action's `tools-cache: "false"`); the SDK tree must
-   match its commit, and `tools/release/deps.sh` refuses a library tree with changes.
+   scratch, unsigned, without ccache and without a warning, as Release. It uses no Actions
+   cache (the setup action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and
+   picotool built in the job's own pinned container, and no ccache directory is restored. The
+   SDK tree must match its commit, and `tools/release/deps.sh` refuses a library tree with
+   changes.
    Only images without the Wi-Fi driver are built or published: its licenses may conflict with
    the GPL (THIRD_PARTY.md, [building.md](building.md#release-images-and-wi-fi)). `just features` (and CI's feature
    shards) builds offline, pico2 and headless both ways, with the debug preset's `-Og` and as

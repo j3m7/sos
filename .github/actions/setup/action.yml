@@ -16,10 +16,11 @@ inputs:
       YYYY/MM/DD: install packages from the Arch Linux Archive as of that day instead of the
       mirrors, so that a container pinned by digest gets the same packages every run (release.yml)
     default: ""
-  tools-cache:
+  caches:
     description: >-
-      "false": clone the Pico SDK and build picotool in this job, inside its own container,
-      instead of restoring them from the Actions cache that CI runs fill (release.yml)
+      "false": use no Actions cache at all (release.yml). The Pico SDK is cloned and picotool
+      built in this job, inside its own container, and ccache starts from an empty directory,
+      instead of restoring what CI runs saved
     default: "true"
 runs:
   using: composite
@@ -79,9 +80,9 @@ runs:
           echo "PICOTOOL_COMMIT=2041936441b48a3cc53ae3da9e805229fe8f4e18"
         } >> "$GITHUB_ENV"
 
-    # CI shares one cache of both; a release (tools-cache false) never reads or writes it.
+    # CI shares one cache of both; a release (caches false) never reads or writes it.
     - name: Pico SDK and picotool cache
-      if: inputs.tools-cache == 'true'
+      if: inputs.caches == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -92,7 +93,7 @@ runs:
     - name: Pico SDK and picotool
       shell: bash
       env:
-        TOOLS_CACHE: ${{ inputs.tools-cache }}
+        CACHES: ${{ inputs.caches }}
       run: |
         # pinned <what> <commit wanted> <commit found>: fail the step unless they are the same.
         pinned() {
@@ -102,10 +103,10 @@ runs:
           fi
           echo "$1: $3 (pinned)"
         }
-        if [[ $TOOLS_CACHE != true ]]; then
+        if [[ $CACHES != true ]]; then
           # From source in this job: nothing may already be there.
           for d in /opt/pico-sdk /opt/picotool /tmp/picotool-src /tmp/picotool-build; do
-            [[ ! -e $d ]] || { echo "::error::$d exists before the clone (tools-cache false)"; exit 1; }
+            [[ ! -e $d ]] || { echo "::error::$d exists before the clone (caches false)"; exit 1; }
           done
         fi
         if [[ ! -d /opt/pico-sdk/src ]]; then
@@ -142,6 +143,7 @@ runs:
         sha256sum /opt/picotool/bin/picotool
 
     - name: ccache
+      if: inputs.caches == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ccache
