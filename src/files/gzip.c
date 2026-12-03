@@ -53,6 +53,7 @@ typedef struct {
     char **names;                   // the file arguments as typed (copies), names[n] NULL
     int n, next;                    // how many; the next to start
 
+    bool coder_ready;               // the coder is set up and no file has used it yet
     // The file being decoded (open).
     bool open;
     bool from_pipe;                 // the input is the pipe (shell_read_in()), not a file
@@ -183,13 +184,31 @@ static bool output_names(shell_t *sh, gzjob_t *j) {
     return true;
 }
 
-// Ready the decoder or encoder for the file just opened (or the pipe).
+// Set up the decoder or encoder: all of zlib's heap, taken at once.
+static bool init_coder(gzjob_t *j) {
+    j->coder_ready = j->gzip ? gzw_init(&j->gzw, j->level) : gz_init(&j->gz);
+    return j->coder_ready;
+}
+
+// Ready the decoder or encoder for the file just opened (or the pipe): the one start() set up
+// for the first file; for a later one (each file's coder is freed at its end), after the heap
+// check start() made, made again (#761).
 static bool start_coder(shell_t *sh, gzjob_t *j) {
-    if (j->gzip ? !gzw_init(&j->gzw, j->level) : !gz_init(&j->gz)) {
-        j->open = true;
-        file_failed(sh, j, j->gzip ? j->gzw.error : j->gz.error);
-        return false;
+    if (!j->coder_ready) {
+        size_t need = j->gzip ? GZW_HEAP : GZ_HEAP;
+        size_t free_now = heap_free();
+        char why[96];
+        snprintf(why, sizeof(why), "not enough memory: needs %u KB and keeps %u KB free; %u KB "
+                 "free", (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
+        bool ok = free_now >= need + HEAP_KEEP && init_coder(j);
+        if (!ok) {
+            j->open = true;
+            file_failed(sh, j, free_now < need + HEAP_KEEP ? why
+                               : j->gzip ? j->gzw.error : j->gz.error);
+            return false;
+        }
     }
+    j->coder_ready = false;
     j->open = true;
     j->failed = NULL;
     j->eof = false;
@@ -356,6 +375,10 @@ static bool advance(shell_t *sh, gzjob_t *j) {
 // --- the job -------------------------------------------------------------------------------------
 
 static bool job_end(shell_t *sh, gzjob_t *j) {
+    if (j->gzip)                    // a coder no file used (or done twice: harmless)
+        gzw_end(&j->gzw);
+    else
+        gz_end(&j->gz);
     bigjob_end(j->big);             // the owner from its start, not now's
     (void)sh;
     files_release(j->hold);
@@ -451,10 +474,19 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     char *pipe_name[1] = {dash};
     gzjob_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     char **names = j ? copy_names(from_pipe ? 1 : n, from_pipe ? pipe_name : files) : NULL;
-    if (!names) {
+    if (j) {
+        j->gzip = gzip;
+        j->level = level;
+    }
+    // zlib's heap is taken now, after the check above, not at the first step: a command started
+    // after this one in the same line (run_chain() starts them all first) sees it gone (#761).
+    if (!names || !init_coder(j)) {
+        const char *why = !names ? "out of memory" : gzip ? j->gzw.error : j->gz.error;
+        if (names)
+            heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
         bigjob_end(shell_job_owner(sh));
-        shell_eprintf(sh, "%s: out of memory\n", cmd);
+        shell_eprintf(sh, "%s: %s\n", cmd, why);
         shell_job_failed(sh);
         return;
     }
@@ -462,8 +494,6 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     j->cmd = cmd;
     j->to_out = to_out || from_pipe;
     j->from_pipe = from_pipe;
-    j->gzip = gzip;
-    j->level = level;
     j->keep = keep || j->to_out;            // -c never deletes its input
     j->force = force;
     j->names = names;
