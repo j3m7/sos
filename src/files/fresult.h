@@ -22,7 +22,7 @@
 #define FILES_FULL FR_MKFS_ABORTED  // a write came up short: the card is full
 // A log file's reader whose file was rotated (files/logreaders.c). FR_TIMEOUT comes only with
 // FF_FS_REENTRANT, which is off.
-#if FF_FS_REENTRANT
+#if defined(FF_FS_REENTRANT) && FF_FS_REENTRANT
 #error "FILES_ROTATED reuses FR_TIMEOUT, which FatFs gives with FF_FS_REENTRANT"
 #endif
 #define FILES_ROTATED FR_TIMEOUT    // the log file was rotated under its reader: open it again
