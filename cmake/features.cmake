@@ -63,7 +63,9 @@ sos_feature(HTTP "HTTP(S) client: http, fetch" NEEDS TLS)
 sos_feature(NTS  "Authenticated time (NTS): nts, time server" NEEDS TLS)
 sos_feature(SSH  "SSH server and SFTP: ssh, key" NEEDS NET)
 sos_feature(LUA  "Lua scripts on core 1: lua")
-sos_feature(CHAT    "Messages between the people logged in: who, wall, chat")
+# CHAT needs SSH: the console and SSH sessions are the only shells, so without SSH there is
+# nobody to reach, and its 7.8 KB of message ring and peer table would be idle RAM (#790).
+sos_feature(CHAT    "Messages between the people logged in: who, wall, chat" NEEDS SSH)
 sos_feature(PAGER   "The pager: more, | more")
 sos_feature(EDITOR  "The full-screen editor: edit" NEEDS PAGER)
 sos_feature(MAN     "Manual pages on the card: man" NEEDS PAGER)
