@@ -252,6 +252,35 @@ static void stats_row(shell_t *sh, const char *name, const struct stats_proto *p
 }
 
 // Radio state and packet counters, for chasing packet loss.
+
+// Version 10's counters that tell where frames go missing (#750), by their names in
+// wl_cnt_ver_ten_t, each with its index there (`c` starts after the version/length word).
+static const struct {
+    unsigned char index;
+    const char *name;
+} chip_v10[] = {
+    {71, "rxdfrmucastmbss"}, {15, "rxframe"}, {110, "rxdup"}, {67, "rxbadfcs"}, {68, "rxbadplcp"},
+    {69, "rxcrsglitch"}, {70, "rxstrt"},
+    {19, "rxnobuf"}, {31, "rxoflo"}, {90, "rxf0ovfl"}, {41, "dmade"},
+    {0, "txframe"}, {2, "txretrans"}, {107, "txfail"}, {49, "txrtsfrm"}, {112, "txnocts"},
+    {88, "rxrsptmout"}, {85, "rxbeaconmbss"}, {87, "rxbeaconobss"},
+};
+
+static void chip_named(shell_t *sh, const uint32_t *c) {
+    static const char *const groups[] = {"receive", "dropped in the chip", "transmit",
+                                         "beacons"};
+    static const unsigned char ends[] = {7, 11, 17, 19};  // chip_v10[] index ending each group
+    shell_printf(sh, "chip counters by name (wl_cnt version 10):\n");
+    unsigned k = 0;
+    for (unsigned g = 0; g < 4; g++) {
+        char line[200];
+        int n = snprintf(line, sizeof(line), "  %s:", groups[g]);
+        for (; k < ends[g] && n > 0 && (size_t)n < sizeof(line); k++)
+            n += snprintf(line + n, sizeof(line) - (size_t)n, " %s %u", chip_v10[k].name,
+                          (unsigned)c[chip_v10[k].index]);
+        shell_printf(sh, "%s\n", line);
+    }
+}
 static void wifi_stats(shell_t *sh, bool chip) {
     if (no_radio(sh, "wifi stats"))
         return;
@@ -302,14 +331,13 @@ static void wifi_stats(shell_t *sh, bool chip) {
                  fw[0] ? fw : "unknown");
     if (!chip)
         return;
-    // The chip's counters come as a version/length word and 32-bit values. Their layout differs
-    // between firmware versions and isn't published for this one, so they're shown raw; compare
-    // two readings. Positions in version 10, worked out from how they move (not confirmed):
-    // 0 frames sent, 2 resent, 15 received, 45 beacon times, 49 RTS sent, 75 CTS received,
-    // 85 our access point's beacons received, 87 other networks' beacons, 88 response timeouts,
-    // 67/68 received with a bad checksum / header, 70 receptions started.
-    // The buffer the chip answers into (1 KB), for this command only. The first 128 words are
-    // shown, as before.
+    // The chip's counters come as a version/length word and 32-bit values, laid out by version.
+    // This firmware (7.95.49) answers version 10: wl_cnt_ver_ten_t in Infineon's whd_wlioctl.h
+    // (NFIFO 6), index 0 being the first counter after the version/length word (#750). For it the
+    // counters that say where frames go missing are named first; all are then shown raw (compare
+    // two readings: they count since the chip started). tools/board/echo-latency.py names the
+    // rest. The buffer the chip answers into (1 KB), for this command only; the first 128 words
+    // are shown.
     uint32_t *c = heap_alloc(HEAP_NET, WIFI_CHIP_COUNTER_WORDS * sizeof(uint32_t));
     unsigned n = c ? wifi_chip_counters(c) : 0;
     if (n > 128)
@@ -319,8 +347,11 @@ static void wifi_stats(shell_t *sh, bool chip) {
         heap_release(HEAP_NET, c);
         return;
     }
+    unsigned version = c[0] & 0xffff;
+    if (version == 10)
+        chip_named(sh, c + 1);
     shell_printf(sh, "chip counters (version %u, %u bytes), index: value, zeros omitted:\n",
-                 (unsigned)(c[0] & 0xffff), (unsigned)(c[0] >> 16));
+                 version, (unsigned)(c[0] >> 16));
     for (unsigned i = 1, col = 0; i < n; i++)
         if (c[i])
             shell_printf(sh, "%3u: %-10u%s", i - 1, (unsigned)c[i], ++col % 5 ? " " : "\n");
