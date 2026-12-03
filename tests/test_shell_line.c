@@ -5867,6 +5867,7 @@ TEST(logout_with_background_jobs_asks_twice) {
 
 // The caps (§3.2): 3 background jobs in a shell (4 with the foreground), 6 on the board, and a
 // finished job counts until its notice has been shown.
+#define RING_STEP_TEST 1024                 // shell_core.c's RING_STEP
 static shell_t sh2, sh3;
 static fake_t fake2, fake3;
 
@@ -6032,6 +6033,89 @@ TEST(held_output_stops_at_16_kb_on_the_board) {
     shell_forget(&sh2);
     shell_end(&sh);
     CHECK_EQ(held_now(&sh), 0u);
+}
+
+// Every shell can run one background job, whatever other shells hold (§3.2): with the board's
+// 16 KB held by two shells, a third shell's first job still gets one 1 KB step and completes; its
+// second pauses, and `jobs` and `jobs -o` say the board's held output is full. The board goes
+// over by that one step, no more.
+TEST(a_shell_can_always_run_one_background_job_with_output) {
+    start(&io_plain);
+    memset(&fake2, 0, sizeof(fake2));
+    memset(&fake3, 0, sizeof(fake3));
+    shell_init(&sh2, &io_plain, &fake2);
+    shell_init(&sh3, &io_plain, &fake3);
+    for (int i = 0; i < 3; i++)
+        type("gen 5000 &\r");
+    type_in(&sh2, &fake2, "gen 5000 &\r");
+    for (int i = 0; i < 40; i++) {
+        idle(1);
+        type_in(&sh2, &fake2, "");
+    }
+    CHECK_EQ(held_now(&sh) + held_now(&sh2), (size_t)SHELL_HELD_MAX);
+    // The third shell: a job that waits for room before each chunk, as rm -r does, completes
+    // (its notice shows at the idle prompt).
+    type_in(&sh3, &fake3, "chunky 600 200 &\r");
+    for (int i = 0; i < 40; i++)
+        type_in(&sh3, &fake3, "");
+    CHECK(strstr(fake3.out, "[1] done: chunky 600 200") != NULL);
+    CHECK_EQ(bg_used(&sh3), 0);
+    // Two at once: the first gets the shell's one step past the board's 16 KB, the second none.
+    type_in(&sh3, &fake3, "chunky 6000 200 &\r");
+    type_in(&sh3, &fake3, "chunky 600 200 &\r");
+    for (int i = 0; i < 40; i++)
+        type_in(&sh3, &fake3, "");
+    CHECK_EQ(sh3.bg[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(sh3.bg[0].held.len, (size_t)1000);
+    CHECK_EQ(sh3.bg[1].state, SHELL_BG_RUNNING);
+    CHECK(sh3.bg[1].paused && sh3.bg[1].held.cap == 0);
+    CHECK_EQ(held_now(&sh) + held_now(&sh2) + held_now(&sh3),
+             (size_t)SHELL_HELD_MAX + RING_STEP_TEST);
+    fake3.out_len = 0;
+    type_in(&sh3, &fake3, "jobs\r");
+    CHECK(strstr(fake3.out, "chunky 6000 200  (paused: 'jobs -o' shows its output)") != NULL);
+    CHECK(strstr(fake3.out, "chunky 600 200  (paused: the board's held output is full)") != NULL);
+    fake3.out_len = 0;
+    type_in(&sh3, &fake3, "jobs -o %2\r");
+    CHECK(strstr(fake3.out, "[2] no output held (paused: the board's held output is full") !=
+          NULL);
+    shell_end(&sh2);
+    shell_end(&sh3);
+    shell_forget(&sh2);
+    shell_forget(&sh3);
+    shell_end(&sh);
+    CHECK_EQ(held_now(&sh) + held_now(&sh2) + held_now(&sh3), 0u);
+}
+
+// The same for the board's 6 entries: a shell with none may start one more (the 7th), never two;
+// a shell that has one is refused at 6 as before.
+TEST(a_shell_can_always_start_one_background_job) {
+    start(&io_plain);
+    memset(&fake2, 0, sizeof(fake2));
+    memset(&fake3, 0, sizeof(fake3));
+    shell_init(&sh2, &io_plain, &fake2);
+    shell_init(&sh3, &io_plain, &fake3);
+    for (int i = 0; i < 3; i++) {
+        type("gen 100000 &\r");
+        type_in(&sh2, &fake2, "gen 100000 &\r");
+    }
+    CHECK_EQ(bg_used(&sh) + bg_used(&sh2), SOS_JOBS_BG_MAX);
+    type_in(&sh3, &fake3, "gen 100000 &\r");
+    CHECK_EQ(bg_used(&sh3), 1);                 // its first, the 7th on the board
+    fake3.out_len = 0;
+    type_in(&sh3, &fake3, "gen 1 &\r");
+    CHECK(strstr(fake3.out, "&: too many background jobs (7 on the board)") != NULL);
+    CHECK_EQ(bg_used(&sh3), 1);
+    type("kill %1\r");
+    idle(10);
+    clear_out();
+    type("gen 1 &\r");                         // sh has two: the board's count applies
+    CHECK_HAS("&: too many background jobs (6 on the board)");
+    shell_end(&sh2);
+    shell_end(&sh3);
+    shell_forget(&sh2);
+    shell_forget(&sh3);
+    shell_end(&sh);
 }
 
 // `kill %n` cancels the job (its step hears cancel, with "killed" as the reason) and shows its
@@ -6868,6 +6952,8 @@ TEST_MAIN(
     RUN(a_job_waiting_for_more_room_than_is_left_is_paused);
     RUN(a_job_that_ignores_the_room_is_not_paused);
     RUN(held_output_stops_at_16_kb_on_the_board);
+    RUN(a_shell_can_always_run_one_background_job_with_output);
+    RUN(a_shell_can_always_start_one_background_job);
     RUN(kill_stops_a_background_job);
     RUN(the_session_end_cancels_background_jobs_the_lock_does_not);
     RUN(a_background_step_has_its_own_owner_and_no_terminal);

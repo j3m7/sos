@@ -55,7 +55,7 @@ static bool bg_any(const shell_t *sh, bool running_only);
 static void bg_put(shell_t *sh, const char *buf, size_t len);
 
 #define RING_STEP 1024                  // a ring grows by this much (§3.2)
-static size_t bg_room(const shell_bg_t *e);
+static size_t bg_room(const shell_t *sh, const shell_bg_t *e);
 
 // A line of more than one command (docs/design/binary-pipes.md §2): `fetch <url> - | tar x`.
 // The line is the shell's one job (chain_step()), which steps each command's own job in turn;
@@ -1645,7 +1645,7 @@ int shell_write_space(shell_t *sh) {
     // A background job's terminal output: its ring's room, with what the ring may still grow
     // (jobs.md §3.2); 0 pauses the job. A `> path` line is sized as in the foreground.
     if (bg_holds(sh) && !(sh->pipe.to_file && to_pipe(sh))) {
-        size_t room = bg_room(sh->cur);
+        size_t room = bg_room(sh, sh->cur);
         if (!room)
             sh->cur->paused = true;     // until it writes after all (bg_put())
         if (room < RING_STEP)
@@ -1740,12 +1740,29 @@ static bool bg_holds(const shell_t *sh) {
     return sh->cur && !sh->msg_aside;
 }
 
+// Bytes of ring this shell holds, all its entries.
+static size_t shell_held(const shell_t *sh) {
+    size_t n = 0;
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        n += sh->bg[i].held.cap;
+    return n;
+}
+
+// The board's held output is full: no ring may grow by a step (but a shell's first, below).
+static bool held_full(void) {
+    return held_total + RING_STEP > SHELL_HELD_MAX;
+}
+
 // The room a ring has for the job's next output: what is free in it, and what it may still grow
-// by in whole steps, within its own SHELL_JOB_RING and the board's SHELL_HELD_MAX.
-static size_t bg_room(const shell_bg_t *e) {
+// by in whole steps, within its own SHELL_JOB_RING and the board's SHELL_HELD_MAX. A shell that
+// holds no ring may always take one step, the board full or not (§3.2): every shell can run a
+// background job, whatever other shells hold; the board goes over by a step a shell at most.
+static size_t bg_room(const shell_t *sh, const shell_bg_t *e) {
     size_t grow = SHELL_JOB_RING - e->held.cap;
     size_t left = held_total < SHELL_HELD_MAX ? SHELL_HELD_MAX - held_total : 0;
     left -= left % RING_STEP;
+    if (left < RING_STEP && !shell_held(sh))
+        left = RING_STEP;
     if (grow > left)
         grow = left;
     return e->held.cap - e->held.len + grow;
@@ -1766,7 +1783,7 @@ static void bg_put(shell_t *sh, const char *buf, size_t len) {
     if (len)
         sh->cur->paused = false;        // it prints whatever the room: it isn't waiting
     while (h->len + len > h->cap && h->cap < SHELL_JOB_RING &&
-           held_total + RING_STEP <= SHELL_HELD_MAX) {
+           (!held_full() || !shell_held(sh))) {    // a shell's first step: always (bg_room())
         size_t cap = h->cap + RING_STEP;
         char *b = heap_alloc_reserved(HEAP_EDIT, cap);
         if (!b)
@@ -2211,7 +2228,9 @@ static shell_bg_t *bg_admit(shell_t *sh, const char *who) {
     for (unsigned i = 0; (o = shell_nth(i)) != NULL; i++)
         for (int k = 0; k < SHELL_BG_MAX; k++)
             board += o->bg[k].state != SHELL_BG_FREE;
-    if (board >= SOS_JOBS_BG_MAX) {
+    // The board's count, except for a shell's first entry: every shell can run one background
+    // job, whatever the others hold (§3.2); the board goes over by one a shell at most.
+    if (board >= SOS_JOBS_BG_MAX && ids) {
         shell_eprintf(sh, "%s: too many background jobs (%d on the board)\n", who, board);
         return NULL;
     }
@@ -2273,7 +2292,9 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
             return;
         }
         if (!e->held.len && !e->held.dropped) {
-            shell_printf(sh, "[%u] no output held\n", e->id);
+            shell_printf(sh, "[%u] no output held%s\n", e->id,
+                         e->paused && held_full()
+                         ? " (paused: the board's held output is full: other shells hold it)" : "");
             return;
         }
         e->showing = SHOW_OUT;
@@ -2299,7 +2320,9 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
                                 : e->state == SHELL_BG_STOPPED ? "stopped" : "done";
             const char *note = "";
             if (e->state == SHELL_BG_RUNNING && e->paused)
-                note = "  (paused: 'jobs -o' shows its output)";
+                note = !e->held.len && held_full()
+                       ? "  (paused: the board's held output is full)"
+                       : "  (paused: 'jobs -o' shows its output)";
             else if (e->state == SHELL_BG_STOPPED && e->why)
                 note = !strcmp(e->why, "asks a question") ? "  (asks a question)"
                                                            : "  (needs the screen)";

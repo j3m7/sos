@@ -48,6 +48,8 @@ LIMITS
     A shell runs at most 3 background jobs (4 jobs with the one in the
     foreground), and the board 6 in all shells. A stopped job counts, and
     a job that has finished still counts until its notice has been shown.
+    A shell with no background job can always start one, whatever the
+    other shells run.
 
     One big file job at a time on the whole board (fetch, tar, gzip,
     gunzip, zcat, mail send): one started while another runs, in any shell
@@ -58,7 +60,10 @@ LIMITS
     job that has filled its share pauses, as it would on a slow terminal,
     until its output is shown ('jobs -o'): nothing is lost. "paused" in
     'jobs' means just that: waiting for room to hold more output (less
-    than 1 KB is left and it wrote nothing). A command that
+    than 1 KB is left and it wrote nothing). A shell holding no output
+    can always hold a first 1 KB; past that, "paused: the board's held
+    output is full" means other shells hold the 16 KB: it goes on once
+    theirs is shown. A command that
     prints without waiting for room keeps only its newest output, and the
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 
