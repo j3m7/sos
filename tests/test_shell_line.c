@@ -5297,6 +5297,20 @@ TEST(a_secret_question_refused_in_a_chain_leaves_echo_on) {
     CHECK(!strcmp(executed[2], "abc"));
 }
 
+// The question refused in a chain is told it was cancelled (NULL, as Ctrl-C gives it), so its
+// owner frees what it holds; then all of it goes, as above.
+TEST(a_question_refused_in_a_chain_hears_cancel) {
+    start(&io_plain);
+    fake_answer_cancels = 0;
+    type("asksecret | rd\r");
+    CHECK(strstr(fake.out, "asksecret: not in a pipeline") != NULL);
+    CHECK_EQ(fake_answer_cancels, 1);
+    CHECK(sh.answer == NULL && !sh.secret);
+    type("ask | rd\r");
+    CHECK_EQ(fake_answer_cancels, 2);
+    CHECK(sh.answer == NULL && sh.job == NULL);
+}
+
 // shell_end() leaves nothing that was typed in RAM: the line being edited, the last line
 // entered (an answer the question refused included) and input typed ahead (F169).
 // shell_nth(): a shell is listed from shell_bind() to shell_forget(), through shell_end() (the
@@ -6225,6 +6239,61 @@ TEST(kill_stops_a_background_job) {
     shell_end(&sh);
 }
 
+// A background script's line with stages starts while the foreground waits at a question: the
+// line is the script's, and so are its stages (filters, a file), whatever the foreground does.
+TEST(script_line_keeps_its_stages_while_the_foreground_asks) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/s", "job\ngen 60 | grep nothing-matches\nsay counted | wc\n");
+    job_steps = 6;                              // line 1 runs for a few passes
+    job_silent = 100;
+    type("sh /s &\r");
+    idle(2);
+    type("ask\r");                              // the foreground now waits at a question
+    CHECK(sh.answer != NULL);
+    idle(30);                                   // the script's lines 2 and 3 start meanwhile
+    CHECK(sh.answer != NULL);
+    type("y\r");                                // answered; the done notice follows
+    idle(10);
+    CHECK(strstr(fake.out, "abcdefgh") == NULL);       // grep kept nothing
+    CHECK(strstr(fake.out, "1 2 14") != NULL);            // wc counted
+    shell_end(&sh);
+    job_silent = 0;
+}
+
+TEST(script_line_writes_its_file_while_the_foreground_asks) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/s", "job\ngen 600 > /copy\nsay next-line-ran\n");
+    job_steps = 6;
+    job_silent = 100;
+    type("sh /s &\r");
+    idle(2);
+    type("ask\r");
+    idle(30);
+    type("y\r");
+    idle(10);
+    CHECK_EQ(tee_len, 600);                     // all of it in the file
+    CHECK(strstr(fake.out, "abcdefgh") == NULL);       // none of it held for the terminal
+    CHECK(strstr(fake.out, "next-line-ran") != NULL);
+    shell_end(&sh);
+    // A command that writes all at once: the file is whole and nothing says it was cut.
+    start(&io_plain);
+    ff_reset();
+    ff_put("/s", "job\nsay one-go > /copy\nsay after\n");
+    type("sh /s &\r");
+    idle(2);
+    type("ask\r");
+    idle(30);
+    type("y\r");
+    idle(10);
+    CHECK_EQ(tee_len, 13);                      // "<say one-go>\n"
+    CHECK(strstr(fake.out, "incomplete") == NULL && strstr(fake.out, "stopped") == NULL);
+    CHECK(strstr(fake.out, "after") != NULL);
+    shell_end(&sh);
+    job_silent = 0;
+}
+
 // The session's end cancels every background job and frees its ring; the console's own lock
 // (shell_end_foreground_because) leaves them running.
 TEST(the_session_end_cancels_background_jobs_the_lock_does_not) {
@@ -6906,6 +6975,8 @@ TEST_MAIN(
     RUN(capture_runs_a_line_under_a_full_screen_job);
     RUN(capture_keeps_the_commands_messages);
     RUN(capture_refuses_what_cant_be_watched);
+    RUN(script_line_keeps_its_stages_while_the_foreground_asks);
+    RUN(script_line_writes_its_file_while_the_foreground_asks);
     RUN(capture_refuses_job_control_and_lists_jobs);
     RUN(capture_tells_a_dropped_question);
     RUN(capture_survives_background_steps);
@@ -7038,6 +7109,7 @@ TEST_MAIN(
     RUN(question_without_history_and_secret_question_get_none);
     RUN(question_history_needs_a_terminal);
     RUN(a_secret_question_refused_in_a_chain_leaves_echo_on);
+    RUN(a_question_refused_in_a_chain_hears_cancel);
     RUN(shells_are_listed_until_forgotten);
     RUN(the_end_of_a_session_wipes_what_was_typed);
     RUN(a_background_job_is_held_until_its_notice);
