@@ -46,7 +46,7 @@ ENTRIES=(
     licenses/pico-sdk-printf-mit.txt licenses/pico-sdk-usb-descriptors-mit.txt
     licenses/cmsis-apache-2.0.txt licenses/newlib.txt licenses/wolfssl-gpl-3.0.txt
     licenses/wolfssl.txt licenses/wolfssh.txt licenses/sd-card-library.txt licenses/fatfs.txt
-    licenses/zlib.txt licenses/lua.txt
+    licenses/zlib.txt licenses/unicode.txt licenses/lua.txt
 )
 
 # stand_in: fresh stand-in trees, every file with what licenses.sh looks for.
