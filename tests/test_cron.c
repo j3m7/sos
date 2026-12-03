@@ -92,8 +92,17 @@ static bool clock_ok = true;
 static int64_t now_t;
 static int32_t zone_offset;
 static uint32_t card = 1;
-static char tab_file[8192];
-static int tab_len = -2;            // -2: no file
+// The card's files: cron.tab, .part and .old.
+static const char *const fs_names[] = {"/var/conf/cron.tab", "/var/conf/cron.tab.part",
+                                       "/var/conf/cron.tab.old"};
+static struct {
+    char data[8192];
+    int len;                        // CRON_FILE_NONE: no file
+} fs[3] = {{.len = CRON_FILE_NONE}, {.len = CRON_FILE_NONE}, {.len = CRON_FILE_NONE}};
+#define tab_file (fs[0].data)
+#define tab_len (fs[0].len)
+static int fs_ops_left = -1;        // >= 0: the board loses power after that many more changes
+static int32_t zone_id;
 static const char *tab_write_fails;
 static int tab_writes;
 static bool off, off_save_fails;
@@ -119,24 +128,69 @@ void cron_port_show(int64_t t, char *buf, unsigned len) {
 uint32_t cron_port_card(void) {
     return card;
 }
-int cron_port_tab_read(char *buf, size_t size, const char **why) {
-    if (tab_len == -2)
-        return 0;
-    if ((size_t)tab_len > size) {
+uint32_t cron_port_zone(void) {
+    return (uint32_t)zone_id;
+}
+static int fs_file(const char *path) {
+    for (int i = 0; i < 3; i++)
+        if (!strcmp(path, fs_names[i]))
+            return i;
+    fprintf(stderr, "unexpected file %s\n", path);
+    abort();
+}
+// A change the card makes, or (the power gone) doesn't.
+static bool fs_op(void) {
+    if (fs_ops_left == 0)
+        return false;
+    if (fs_ops_left > 0)
+        fs_ops_left--;
+    return true;
+}
+int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
+    int f = fs_file(path);
+    if (fs[f].len == CRON_FILE_NONE)
+        return CRON_FILE_NONE;
+    if ((size_t)fs[f].len > size) {
         *why = "too long";
         return -1;
     }
-    memcpy(buf, tab_file, (size_t)tab_len);
-    return tab_len;
+    memcpy(buf, fs[f].data, (size_t)fs[f].len);
+    return fs[f].len;
 }
-const char *cron_port_tab_write(const char *buf, size_t len) {
+const char *cron_port_write(const char *path, const char *buf, size_t len) {
     if (tab_write_fails)
         return tab_write_fails;
+    int f = fs_file(path);
+    if (fs_ops_left == 0) {         // cut short: half of it
+        memcpy(fs[f].data, buf, len / 2);
+        fs[f].len = (int)(len / 2);
+        return "the power went";
+    }
+    fs_op();
     tab_writes++;
-    memcpy(tab_file, buf, len);
-    tab_file[len] = 0;
-    tab_len = (int)len;
+    memcpy(fs[f].data, buf, len);
+    fs[f].data[len] = 0;
+    fs[f].len = (int)len;
     return NULL;
+}
+int cron_port_rename(const char *from, const char *to) {
+    int a = fs_file(from), b = fs_file(to);
+    if (fs[a].len == CRON_FILE_NONE)
+        return CRON_FILE_NONE;
+    if (fs[b].len != CRON_FILE_NONE || !fs_op())
+        return -1;                  // FatFs: FR_EXIST
+    fs[b] = fs[a];
+    fs[a].len = CRON_FILE_NONE;
+    return 0;
+}
+int cron_port_unlink(const char *path) {
+    int f = fs_file(path);
+    if (fs[f].len == CRON_FILE_NONE)
+        return CRON_FILE_NONE;
+    if (!fs_op())
+        return -1;
+    fs[f].len = CRON_FILE_NONE;
+    return 0;
 }
 bool cron_port_off(void) {
     return off;
@@ -389,7 +443,10 @@ static void fresh(void) {
     now_us = 1000000000u;
     zone_offset = 0;
     card = 1;
-    tab_len = -2;
+    for (int i = 0; i < 3; i++)
+        fs[i].len = CRON_FILE_NONE;
+    fs_ops_left = -1;
+    zone_id = 0;
     tab_write_fails = NULL;
     tab_writes = 0;
     off = off_save_fails = false;
@@ -487,6 +544,9 @@ TEST(add_checks) {
         {"cron add every 1m -- lua", "cron: a Lua task is 'lua <file>', nothing else"},
         {"cron add every 1m -- 'lua /var/conf/x.lua | grep a'", "cron: a Lua task is 'lua <file>'"},
         {"cron add every 1m -- lua ps", "cron: ps: not in a console-only path"},
+        {"cron add every 1m -- 'say x | lua /var/conf/x.lua'", "cron: a Lua task is 'lua <file>'"},
+        {"cron add every 1m -- 'say x | lua -e dofile(1)'", "cron: a Lua task is 'lua <file>'"},
+        {"cron add every 1m -- 'say x | grep lua | lua'", "cron: a Lua task is 'lua <file>'"},
         {"cron add every 1m -- sh /var/lua/x.sh",
          "cron: /var/lua/x.sh: not in a console-only path (/var/conf, /sys)"},
         {"cron add every 1m -- sh x.sh", "cron: x.sh: not in a console-only path"},
@@ -691,7 +751,7 @@ TEST(cron_off_persists_and_off_stop) {
 
 TEST(waiting_for_the_clock_and_at_boot) {
     cron_reset();
-    tab_len = -2;
+    tab_len = CRON_FILE_NONE;
     fresh();
     CHECK(says(&con, &con_chan, "cron add at boot -- say booted", "added"));
     CHECK(says(&con, &con_chan, "cron add every 1m -- say tick", "added"));
@@ -769,12 +829,53 @@ TEST(a_bad_table_file) {
     log_clear();
     cron_poll();
     CHECK(in_log("cron: /var/conf/cron.tab:2: unknown schedule 'weekly'"));
-    CHECK(in_log("cron: /var/conf/cron.tab:3: entry 1 twice; entry skipped"));
-    CHECK(in_log("cron: /var/conf/cron.tab:5: '17': an entry number 1-16 first; entry skipped"));
+    CHECK(in_log("cron: /var/conf/cron.tab:3: entry 1 twice; not loaded (the line is kept as it "
+                 "is)"));
+    CHECK(in_log("cron: /var/conf/cron.tab:5: '17': an entry number 1-16 first; not loaded"));
     CHECK(in_log("cron: 2 entries loaded"));
     CHECK(says(&con, &con_chan, "cron", "3 at 03:15 on say d\n"));
+    CHECK(says(&con, &con_chan, "cron", "not loaded, kept in the file: 2 weekly on say b\n"));
+    // A save writes them back as they are, after the entries (a \r'\n' as '\n').
+    CHECK(says(&con, &con_chan, "cron disable 3", "disabled"));
+    CHECK(!strcmp(tab_file, "1 every 1m on say a\n3 at 03:15 off say d\n2 weekly on say b\n"
+                            "1 every 2m on say c\n17 every 1m on x\n"));
+
+    // Lines the add check refuses aren't loaded either, nor lines too long to run.
+    char line[SHELL_LINE_MAX + 64];
+    snprintf(line, sizeof(line), "5 every 1m on say %0*d\n", SHELL_LINE_MAX, 7);
+    snprintf(tab_file, sizeof(tab_file),
+             "1 every 1m on admincmd\n2 every 1m on sh /tmp/x.sh\n3 every 1m on say a | lua x\n"
+             "4 every 1m on say fine\n%s", line);
+    tab_len = (int)strlen(tab_file);
+    cron_reset();
+    log_clear();
+    cron_poll();
+    CHECK(in_log("cron: /var/conf/cron.tab:1: admincmd: only on the serial console; not loaded"));
+    CHECK(in_log("cron: /var/conf/cron.tab:2: /tmp/x.sh: not in a console-only path"));
+    CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua <file>', nothing else"));
+    CHECK(in_log("cron: /var/conf/cron.tab:5: the command line is too long; not loaded"));
+    CHECK(in_log("cron: 1 entry loaded"));
+    log_clear();
+    pass(55);
+    CHECK(in_log("cron 4: fine"));
+    CHECK(!strstr(logged, "admincmd") && !strstr(logged, "x.sh") && !strstr(logged, "'say a"));
+    CHECK(!strstr(logged, "cron 5"));
+    // A crash marker's save keeps them too.
+    char kept[sizeof(tab_file)];
+    memcpy(kept, tab_file, sizeof(kept));
+    int kept_len = tab_len;
+    cron_reset();
+    memcpy(tab_file, kept, sizeof(kept));
+    tab_len = kept_len;
+    marker = 0xC7A50004u;
+    crash = "fault";
+    cron_poll();
+    CHECK(strstr(tab_file, "4 every 1m off say fine\n1 every 1m on admincmd\n"));
+    CHECK(strstr(tab_file, "3 every 1m on say a | lua x\n"));
+    CHECK(strstr(tab_file, line));
+    crash = NULL;
     // Another card: its table instead.
-    tab_len = -2;
+    tab_len = CRON_FILE_NONE;
     card = 2;
     cron_poll();
     CHECK(says(&con, &con_chan, "cron", "cron: no entries"));
@@ -848,6 +949,165 @@ TEST(a_lua_task) {
     cron_reset();
 }
 
+// The table as `cron` lists its entries' lines.
+static bool listed(const char *want) {
+    const char *out = type(&con, &con_chan, "cron");
+    if (strstr(out, want))
+        return true;
+    fprintf(stderr, "cron listed:\n%s\nnot: '%s'\n", out, want);
+    return false;
+}
+
+// A reboot: RAM gone, the card's files as they are.
+static void reboot(void) {
+    fs_ops_left = -1;
+    cron_reset();
+    log_clear();
+    cron_poll();
+}
+
+TEST(a_crash_during_a_save_loses_no_table) {
+    // The power goes after k of a save's changes, for each k until the save completes: the next
+    // boot has the table from before the save or after it, never none.
+    for (int extra_old = 0; extra_old < 2; extra_old++)
+        for (int k = 0; k < 8; k++) {
+            fresh();
+            CHECK(says(&con, &con_chan, "cron add every 1h -- say one", "added"));
+            if (extra_old) {        // an .old an earlier crash left
+                memcpy(fs[2].data, "9 every 1h on say stale\n", 25);
+                fs[2].len = 24;
+            }
+            fs_ops_left = k;
+            type(&con, &con_chan, "cron add every 1h -- say two");
+            bool done = fs_ops_left > 0 || (fs_ops_left == 0 && fs[1].len == CRON_FILE_NONE &&
+                                            fs[0].len != CRON_FILE_NONE &&
+                                            strstr(fs[0].data, "say two") &&
+                                            fs[2].len == CRON_FILE_NONE);
+            reboot();
+            CHECK(listed("1 every 1h on say one\n"));
+            CHECK(!strstr(type(&con, &con_chan, "cron"), "stale"));
+            if (fs[0].len == CRON_FILE_NONE)
+                CHECK(in_log("cron: /var/conf/cron.tab is missing (a save was cut short): "
+                             "cron.tab.old read"));
+            // The next save puts things right.
+            CHECK(says(&con, &con_chan, "cron add every 1h -- say three", "added"));
+            CHECK(fs[0].len != CRON_FILE_NONE && fs[1].len == CRON_FILE_NONE &&
+                  fs[2].len == CRON_FILE_NONE);
+            reboot();
+            CHECK(listed("1 every 1h on say one\n"));
+            CHECK(listed("say three"));
+            if (done)
+                break;
+        }
+    cron_reset();
+}
+
+TEST(a_new_zone_restarts_the_tick) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- say tick", "added"));
+    CHECK(says(&con, &con_chan, "cron add at 12:00 -- say noon", "added"));
+    pass(55);                                           // 10:01 UTC
+    CHECK(in_log("cron 1: tick"));
+    // West (UTC-8): local time goes back 8 hours, and cron goes on at once.
+    zone_offset = -8 * 3600;
+    zone_id = 1;
+    log_clear();
+    pass(60);                                           // the tick starts again
+    pass(60);
+    CHECK(in_log("cron 1: tick"));
+    // East again (UTC+4): 12 hours on, and none of them run.
+    zone_offset = 4 * 3600;
+    zone_id = 2;
+    log_clear();
+    pass(60);
+    CHECK(!strstr(logged, "noon"));
+    CHECK(!strstr(logged, "tick"));
+    pass(60);
+    CHECK(in_log("cron 1: tick"));
+    CHECK(!strstr(logged, "noon"));
+    // The same zone with a moved offset (DST): no restart, a repeated hour runs nothing twice.
+    zone_offset = 3 * 3600;
+    log_clear();
+    pass(120);
+    CHECK(!strstr(logged, "tick"));
+    cron_reset();
+}
+
+TEST(entries_due_together_run_in_turn) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 15m limit=2 -- slow", "added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say hourly", "added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say also", "added"));
+    log_clear();
+    pass(3600 - 5);                                     // to 11:00: all three due
+    CHECK(in_log("cron: entry 1 'slow' started"));
+    CHECK(says(&ssh, &ssh_chan, "cron status",
+               "waiting, due in the same minute: entry 2, 3\n"));
+    CHECK(!strstr(logged, "cron 2: hourly"));
+    pass(120);                                          // slow's limit, then 2 and 3
+    CHECK(in_log("cron: entry 1 'slow' ended: stopped (the time limit (2 min))"));
+    CHECK(in_log("cron 2: hourly"));
+    CHECK(in_log("cron 3: also"));
+    CHECK(!strstr(logged, "skipped"));
+    // A deleted entry leaves the queue; one due while an earlier minute's task runs is skipped.
+    CHECK(says(&con, &con_chan, "cron add every 15m -- say four", "entry 4 added"));
+    log_clear();
+    pass(13 * 60);                                      // 11:15: 1 and 4 due
+    CHECK(in_log("cron: entry 1 'slow' started"));
+    CHECK(says(&con, &con_chan, "cron status", "waiting, due in the same minute: entry 4\n"));
+    CHECK(says(&con, &con_chan, "cron del 4", "deleted"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- say five", "entry 4 added"));
+    pass(60);                                           // 11:16
+    CHECK(in_log("cron: entry 4 skipped: entry 1 is still running"));
+    pass(60);                                           // 11:17: 1 ends, then 4 runs
+    CHECK(in_log("cron 4: five"));
+    CHECK(!strstr(logged, "four"));
+    cron_reset();
+
+    // Two at boot: both, in turn.
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add at boot -- slow", "added"));
+    CHECK(says(&con, &con_chan, "cron add at boot -- say second", "added"));
+    reboot();
+    CHECK(in_log("cron: entry 1 'slow' started"));
+    pass(600);
+    CHECK(in_log("cron 2: second"));
+    cron_reset();
+}
+
+TEST(a_deleted_running_entry_keeps_its_number) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1h -- slow", "added"));
+    CHECK(says(&con, &con_chan, "cron run 1", "started"));
+    CHECK(says(&con, &con_chan, "cron del 1", "cron: entry 1 deleted (its running task finishes)"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say new", "cron: entry 2 added"));
+    CHECK_EQ(marker, 0xC7A50001u);
+    log_clear();
+    CHECK(says(&con, &con_chan, "cron stop", "stopped"));
+    CHECK(in_log("cron: entry 1 'slow' ended"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say newer", "cron: entry 1 added"));
+    cron_reset();
+}
+
+TEST(off_says_once_per_entry) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- say a", "added"));
+    CHECK(says(&con, &con_chan, "cron add every 2m -- say b", "added"));
+    CHECK(says(&con, &con_chan, "cron off", "off"));
+    log_clear();
+    pass(600);
+    CHECK_EQ(log_lines, 2);
+    CHECK(in_log("cron: entry 1 skipped: cron is off (said once until cron is on again)"));
+    CHECK(in_log("cron: entry 2 skipped: cron is off"));
+    CHECK(says(&con, &con_chan, "cron on", "on"));
+    pass(60);
+    CHECK(says(&con, &con_chan, "cron off", "off"));
+    log_clear();
+    pass(120);
+    CHECK(in_log("cron: entry 1 skipped: cron is off"));
+    cron_reset();
+}
+
 TEST_MAIN(
     RUN(add_list_and_file);
     RUN(add_checks);
@@ -862,4 +1122,9 @@ TEST_MAIN(
     RUN(a_crash_during_a_task_disables_its_entry);
     RUN(a_bad_table_file);
     RUN(a_lua_task);
+    RUN(a_crash_during_a_save_loses_no_table);
+    RUN(a_new_zone_restarts_the_tick);
+    RUN(entries_due_together_run_in_turn);
+    RUN(a_deleted_running_entry_keeps_its_number);
+    RUN(off_says_once_per_entry);
 )

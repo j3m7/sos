@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // What cron.c needs from the board (cron_board.c), and the host tests fake: the clock and zone,
-// the card and the table file, the cron_off setting, the crash marker, and a shell's end.
+// the card and its files, the cron_off setting, the crash marker, and a shell's end.
 #ifndef SOS_CRON_PORT_H
 #define SOS_CRON_PORT_H
 
@@ -20,15 +20,25 @@ int64_t cron_port_now(void);
 int32_t cron_port_offset(int64_t t);
 // t (UTC) as shown to a person, "2026-12-03 03:15 CET", into buf.
 void cron_port_show(int64_t t, char *buf, unsigned len);
+// The saved zone's rule as a number that changes when the rule does (`time zone`, `config
+// reset`): a new rule restarts the tick (cron_tick()), as a clock step does.
+uint32_t cron_port_zone(void);
 
 // The mounted card's generation (sdcard_generation()); 0 with no card mounted.
 uint32_t cron_port_card(void);
-// /var/conf/cron.tab into buf: its length (0: no file), or -1 if it couldn't be read or is
-// longer than size (*why then says so).
-int cron_port_tab_read(char *buf, size_t size, const char **why);
-// The whole table written to /var/conf/cron.tab (through a .part file and a rename): NULL, or
-// why not.
-const char *cron_port_tab_write(const char *buf, size_t len);
+
+// Files on the card, for /var/conf/cron.tab and its .part and .old (cron.c writes the table
+// through them in an order a crash can't lose it in).
+#define CRON_FILE_NONE (-2)         // no such file
+// path into buf: its length, CRON_FILE_NONE, or -1 if it couldn't be read or is longer than
+// size (*why then says so).
+int cron_port_read(const char *path, char *buf, size_t size, const char **why);
+// buf as the whole of path (made, or emptied first; /var/conf made if need be): NULL, or why not.
+const char *cron_port_write(const char *path, const char *buf, size_t len);
+// from renamed to (which isn't there): 0, CRON_FILE_NONE if from isn't there, or -1.
+int cron_port_rename(const char *from, const char *to);
+// path removed: 0, CRON_FILE_NONE if it wasn't there, or -1.
+int cron_port_unlink(const char *path);
 
 // settings()->cron_off, and saving it: false if the save failed (the setting is then unchanged).
 bool cron_port_off(void);

@@ -47,8 +47,10 @@ SCHEDULES
     spaces.
 
 WHAT RUNS
-    One task at a time on the whole board. An entry that comes due while
-    another runs is skipped (and logged), not run later. Each task has a
+    One task at a time on the whole board. Entries due in the same minute
+    run in turn, one after another ('cron status' lists those waiting). An
+    entry that comes due while an earlier minute's task still runs is
+    skipped (and logged), not run later. Each task has a
     time limit, 10 minutes unless 'limit=<minutes>' (1 to 1440) says
     otherwise; at the limit it is stopped as Ctrl-C stops a command.
 
@@ -62,7 +64,9 @@ WHAT RUNS
         cron: /var/lua/x.sh: not in a console-only path (/var/conf, /sys)
 
     A script's own lines are checked when it runs ('man sh'), with those
-    same rights: a console-only line refuses the whole script then.
+    same rights: a console-only line refuses the whole script then. The
+    path rule covers the entry's own line: a script in /var/conf may still
+    run other scripts, wherever they are, as its author chose.
 
     A command that asks a question stops the task ("it asks a question").
     So 'mail send', which always asks before sending, can't be scheduled.
@@ -72,8 +76,9 @@ WHAT RUNS
     has an interactive script's memory (128 KB at most), and the task ends
     when the script does. It is refused, and logged, when another script
     runs (one at a time on the board: yours, the autorun's, cron's) or the
-    memory isn't there. A Lua script can't run commands: a task that needs
-    them is a shell script.
+    memory isn't there. The line is that and nothing else: no 'lua -e',
+    and no lua after a '|'. A Lua script can't run commands: a task that
+    needs them is a shell script.
 
     A task has no terminal. Each line of its output goes to the log,
     tagged with the entry's number ('cron 3: ...'), ten lines a second at
@@ -89,10 +94,13 @@ THE CLOCK
     the clock". Times missed while the board was off or the clock was
     being set aren't caught up. When a daylight saving change skips an
     hour, the times in it run once, at the change; when it repeats one,
-    they run the first time only.
+    they run the first time only. A new time zone starts the schedule
+    again from the new local time, as a clock step does: the times it
+    jumps over aren't run, and none are held back.
 
 ON AND OFF
-    'cron off' skips every entry until 'cron on', across reboots too. A
+    'cron off' skips every entry until 'cron on', across reboots too (the
+    log says so once per entry, not at every skip). A
     task that runs finishes; 'cron off --stop' ends it as well. 'cron
     disable <n>' and 'cron enable <n>' do the same for one entry. 'cron
     run <n>' runs an entry now, once, even when disabled or off.
@@ -103,7 +111,10 @@ ON AND OFF
 
 FILES
     /var/conf/cron.tab holds the entries, one per line, written by 'cron'
-    (don't edit it by hand: a line that doesn't read is skipped). A new
+    (through cron.tab.part and cron.tab.old, so that a crash in a save
+    leaves the table before it or after it). Don't edit it by hand: a line
+    that doesn't read, or that 'cron add' would refuse, isn't loaded;
+    'cron' lists it as "not loaded" and saves keep it as it is. A new
     card's table is read when it is mounted.
 
 SEE ALSO
