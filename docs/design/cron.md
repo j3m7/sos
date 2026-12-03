@@ -47,7 +47,11 @@ renamed `cron.tab.old` (an `.old` an earlier save left is removed first, but onl
 `cron.tab` is there), `.part` renamed `cron.tab`, `.old` removed. A boot that finds no `cron.tab`
 reads `cron.tab.old` and logs it (`cron: /var/conf/cron.tab is missing (a save was cut short):
 cron.tab.old read`); the next save puts things right. The host tests cut the power after each
-step. One line per entry:
+step. A table that can't be read at all (a card error, a file over the limit, no memory for the
+buffer) leaves no entries, is logged once and is read again every 10 s; until a read works,
+saves are refused (`cron` and every change say so), since a save would write the entries in RAM,
+none, over the file (#770). `at boot` entries and the crash marker (§8) wait for that read. One
+line per entry:
 
 ```
 3 at 03:15 mon,thu limit=20 on sh /var/conf/scripts/refresh.sh

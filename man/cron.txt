@@ -120,7 +120,10 @@ FILES
     'cron' lists it as "not loaded" and saves keep it as it is, unless the
     file has no room for it beside the entries (it then goes into the log).
     'cron del <n>' removes such lines numbered n too. A new
-    card's table is read when it is mounted.
+    card's table is read when it is mounted. A table that can't be read
+    then (a card error, no memory) leaves no entries and is read again
+    every 10 s; until it is, 'cron' says so and changes are refused, so
+    nothing is written over the file.
 
 SEE ALSO
     sh, jobs, log, time
