@@ -347,11 +347,13 @@ static void wifi_stats(shell_t *sh, bool chip) {
         heap_release(HEAP_NET, c);
         return;
     }
-    unsigned version = c[0] & 0xffff;
-    if (version == 10)
+    unsigned version = c[0] & 0xffff, bytes = c[0] >> 16;
+    // Named only when the reply reaches the last named counter (index 112, word 113): a shorter
+    // one would show words the chip didn't write as counters.
+    if (version == 10 && bytes / 4 > 113 && bytes <= WIFI_CHIP_COUNTER_WORDS * 4)
         chip_named(sh, c + 1);
     shell_printf(sh, "chip counters (version %u, %u bytes), index: value, zeros omitted:\n",
-                 version, (unsigned)(c[0] >> 16));
+                 version, bytes);
     for (unsigned i = 1, col = 0; i < n; i++)
         if (c[i])
             shell_printf(sh, "%3u: %-10u%s", i - 1, (unsigned)c[i], ++col % 5 ? " " : "\n");
