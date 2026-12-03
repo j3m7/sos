@@ -530,8 +530,8 @@ static void check_marker(void) {
     tab[n - 1].on = false;
     const char *why = table_save();
     log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-            "cron: entry %u was running at the crash (%s): disabled ('cron run %u' tries it now, "
-            "'cron enable %u' puts it back on the schedule)%s%s",
+            "cron: entry %u was running at the crash (%s): disabled ('cron run %u' tries it, "
+            "'cron enable %u' puts it back)%s%s",
             n, crash, n, n, why ? "; not saved: " : "", why ? why : "");
 }
 
@@ -614,8 +614,21 @@ static void next_shown(const entry_t *e, char *buf, unsigned size) {
         snprintf(buf, size, "never");
         return;
     }
-    int64_t t = next - cron_port_offset(now);   // local to UTC, then with the offset then
-    t = next - cron_port_offset(t);
+    int64_t a = next - cron_port_offset(now);   // local to UTC, then with the offset then
+    int64_t t = next - cron_port_offset(a);
+    if (t + cron_port_offset(t) != next) {
+        // A time a DST change skips runs at the change (§5.3): the first minute whose local
+        // time reaches it, between the two readings.
+        int64_t lo = a < t ? a : t, hi = a < t ? t : a;
+        while (hi - lo > 60) {
+            int64_t mid = lo + (hi - lo) / 120 * 60;
+            if (mid + cron_port_offset(mid) >= next)
+                hi = mid;
+            else
+                lo = mid;
+        }
+        t = hi;
+    }
     cron_port_show(t, buf, size);
 }
 

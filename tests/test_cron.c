@@ -115,13 +115,13 @@ bool cron_port_clock_checked(void) {
 int64_t cron_port_now(void) {
     return now_t;
 }
+static int64_t dst_at;               // non-zero: an hour more from then on (a DST change)
 int32_t cron_port_offset(int64_t t) {
-    (void)t;
-    return zone_offset;
+    return zone_offset + (dst_at && t >= dst_at ? 3600 : 0);
 }
 void cron_port_show(int64_t t, char *buf, unsigned len) {
     timeconv_cal_t c;
-    timeconv_to_cal(t + zone_offset, &c);
+    timeconv_to_cal(t + cron_port_offset(t), &c);
     snprintf(buf, len, "%04d-%02d-%02d %02d:%02d %s", c.year, c.month, c.day, c.hour, c.min,
              zone_offset ? "CET" : "UTC");
 }
@@ -424,6 +424,7 @@ static void fresh(void) {
         fs[i].len = CRON_FILE_NONE;
     fs_ops_left = -1;
     zone_id = 0;
+    dst_at = 0;
     tab_write_fails = NULL;
     tab_writes = 0;
     off = off_save_fails = false;
@@ -766,7 +767,9 @@ TEST(a_crash_during_a_task_disables_its_entry) {
     log_clear();
     cron_poll();
     CHECK(in_log("cron: entry 2 was running at the crash (watchdog timeout): disabled ('cron run 2' "
-                 "tries it now, 'cron enable 2' puts it back on the schedule)"));
+                 "tries it, 'cron enable 2' puts it back)"));
+    CHECK(strlen("cron: entry 16 was running at the crash (watchdog timeout): disabled ('cron run 16' "
+                 "tries it, 'cron enable 16' puts it back)") < LOG_LINE_MAX);
     CHECK(strstr(tab_file, "2 every 1m off slow\n"));
     CHECK(strstr(tab_file, "1 every 1m on say a\n"));
     CHECK_EQ(marker, 0);
@@ -1090,6 +1093,17 @@ TEST(a_card_change_empties_the_queue) {
     cron_reset();
 }
 
+TEST(a_time_in_a_dst_gap_shows_the_change) {
+    fresh();
+    zone_offset = -8 * 3600;                            // 02:00 local -> 03:00 at 10:00 UTC
+    dst_at = at(2027, 3, 14, 10, 0);
+    now_t = at(2027, 3, 14, 9, 0) + 5;                  // 01:00 local
+    CHECK(says(&con, &con_chan, "cron add at 02:30 -- say gap", "next run 2027-03-14 03:00 CET"));
+    CHECK(says(&con, &con_chan, "cron add at 03:30 -- say after", "next run 2027-03-14 03:30 CET"));
+    CHECK(says(&con, &con_chan, "cron add at 01:30 -- say before", "next run 2027-03-14 01:30 CET"));
+    cron_reset();
+}
+
 TEST_MAIN(
     RUN(add_list_and_file);
     RUN(add_checks);
@@ -1110,4 +1124,5 @@ TEST_MAIN(
     RUN(off_says_once_per_entry);
     RUN(kept_lines_and_del_and_room);
     RUN(a_card_change_empties_the_queue);
+    RUN(a_time_in_a_dst_gap_shows_the_change);
 )
