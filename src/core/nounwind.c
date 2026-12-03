@@ -9,10 +9,12 @@
 // SDK's linker script places in RAM, plus the same again in flash for its load image.
 //
 // Nothing here can unwind. The firmware is C built without -fexceptions, and Lua's errors use
-// setjmp/longjmp. These definitions satisfy the references so libgcc's never link. A call can
-// only mean C++ or -fexceptions code has slipped in and is throwing, so each one panics: a
-// fault record and a reset, reported at the next boot, rather than a silent return into code
-// that expects an unwind.
+// setjmp/longjmp. These definitions satisfy the references so libgcc's never link. Code that
+// really throws (C++, or C with -fexceptions) would need libgcc's unwinder for its other entry
+// points, and unwind-arm.o defines these routines too, so such a build stops at the link with a
+// duplicate symbol before it could ever call one of these. If one is called all the same, it
+// panics: a fault record and a reset, reported at the next boot, rather than a silent return
+// into code that expects an unwind.
 
 #include "core/fault.h"
 
