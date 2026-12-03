@@ -662,6 +662,9 @@ typedef enum {
 // words. NULL when it passes, else why, in `why` (`size` bytes) or a static text. The commands'
 // own checks at run time still apply (the tables' flags only see the words they list).
 const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t size);
+// The same check against the rights given, not a shell's: `cron add` on the console checks what
+// will run on cron's non-admin runner (docs/design/cron.md §3.2) without touching its own shell.
+const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t size);
 
 // Start `line` as an inner line of the running job (from its step or its command). s->depth is
 // the caller's to set. The line is copied into s->line.

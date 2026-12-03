@@ -543,6 +543,13 @@ TEST(static_network_round_trips) {
     CHECK(!memcmp(b.dns_servers, a.dns_servers, sizeof(a.dns_servers)));
     CHECK(!memcmp(b.ip_addr, a.ip_addr, 4) && b.ip_prefix == 24 && !memcmp(b.ip_gateway,
                                                                            a.ip_gateway, 4));
+    // `cron off` (#673): kept across a save and a load; on by default.
+    CHECK_EQ(b.cron_off, 0);
+    a.cron_off = 1;
+    CHECK(config_save(&store, &a));
+    CHECK(config_load(&store, &b, NULL));
+    CHECK_EQ(b.cron_off, 1);
+    a.cron_off = 0;
     // Invalid values aren't saved.
     a.ip_prefix = 31;
     CHECK(!config_save(&store, &a));
