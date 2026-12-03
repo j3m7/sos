@@ -271,7 +271,9 @@ job's capture never happens: `page_now()` only applies to the foreground.
 `dmesg` already takes `-f <facility>`, so follow is `-w` (as Linux `dmesg --follow` is `-w`).
 It prints the last 10 lines of the history (filtered by facility), then becomes a job: each
 step drains new entries from `log_history_entry()` from its cursor, formats them as `dmesg`
-does, and writes them sized by `shell_write_space()`. If `lost` is set it prints
+does, and writes them sized by `shell_write_space()`, except when its output is held in the
+background (`shell_output_held()`, #757): then it writes whatever the room, so the ring keeps the
+newest and the job never pauses. If `lost` is set it prints
 `... (N messages lost)` and continues from the oldest kept. Ctrl-C ends it. It is an ordinary
 foreground job and needs nothing from §3 to exist, so it is phase 0. In the background (§3.3)
 it only fills its ring with the newest 4 KB of log, which `fg` or `jobs -o` shows: a way to
