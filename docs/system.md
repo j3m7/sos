@@ -189,9 +189,8 @@ without `temp cal` still reads the configuration (and ignores it).
 
 | Region | Use |
 |---|---|
-| Main RAM (512 KB) | data, heap, and the core 0 stack (top 8 KB, `SOS_CORE0_STACK_SIZE`) |
-| SCRATCH_X (4 KB) | core 1 stack (`PICO_CORE1_STACK_SIZE`), as in the SDK default; while Lua runs, core 1 uses a 32 KB stack from the heap instead |
-| SCRATCH_Y (4 KB) | free |
+| Main RAM (512 KB) | data and heap, to its end |
+| SCRATCH_X + SCRATCH_Y (2 x 4 KB) | the core 0 stack (8 KB, `SOS_CORE0_STACK_SIZE`), since #787; nothing else may be placed there (the linker script asserts it). Core 1 has no stack of its own: while Lua runs it uses a 32 KB stack from the heap |
 | Flash, last 4 KB sector | keys: SSH host key, first copy (page 0); page 1 held the SD cards' device key of older firmware, wiped at boot since #409 |
 | Flash, 2 sectors below it | configuration (A/B records) |
 | Flash, the sector below those | the board's root secret (open boards; the configuration, host key, console password verifier and SD card keys are sealed under keys derived from it), see [`src/core/README.md`](../src/core/README.md) |
@@ -212,7 +211,10 @@ for the debug build on 2026-12-02). An image that
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
-The core 0 stack is moved out of SCRATCH_Y by the linker script overrides in `config/ld/`.
+The core 0 stack is placed in the two scratch banks by the linker script overrides in
+`config/ld/` (#787), so the heap runs to the end of main RAM, straight under the stack. MSPLIM
+(`PICO_USE_STACK_GUARDS`) faults an overflow before it reaches the heap. The SDK's own core 1
+stack is discarded: a `multicore_launch_core1()`, which would use it, fails the link.
 Interrupt handlers, including lwIP/CYW43 network processing, share it. The `mem` shell command
 reports the stack high-water mark; after SSH logins it peaks at about 3.3 KB in the debug build
 and 3.8 KB in the release and minsize builds (2026-12-02). Nested scripts go deeper: a line's
