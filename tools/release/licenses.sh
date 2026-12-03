@@ -70,6 +70,7 @@ take "$sdcard/LICENSE" sd-card-library
 ff=$(find "$sdcard/src" -name LICENSE.txt -path '*ff15*' | head -1)
 take "${ff:-$sdcard/src/ff15/LICENSE.txt}" fatfs
 take "$zlib/LICENSE" zlib
+take src/shell/UNICODE-LICENSE.txt unicode              # the column-width table's data
 # Lua's license is the comment at the end of lua.h, from its copyright line to the comment's end.
 [[ -s $lua/lua.h ]] || { echo "licenses: no $lua/lua.h" >&2; exit 1; }
 sed -n '/^\* Copyright (C) [0-9-]* Lua\.org/,/^\*\//p' "$lua/lua.h" > "$dir/licenses/lua.txt"
