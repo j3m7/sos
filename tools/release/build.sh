@@ -57,8 +57,10 @@ rm -rf "${dir:?}"/*
 mkdir -p "$out"
 log=$out/build-$preset.log
 echo "build: $preset (cmake --preset $cmake_preset, $build_type, SOS_SIGN_KEY=$key) in $dir"
+# With --describe, the image records exactly that tag (cmake/version.cmake), whatever other tag
+# the commit carries.
 if ! { cmake --preset "$cmake_preset" -B "$dir" -DCMAKE_BUILD_TYPE="$build_type" \
-             -DSOS_SIGN_KEY="$key" &&
+             -DSOS_SIGN_KEY="$key" -DSOS_DESCRIBE_TAG="$want" &&
        cmake --build "$dir"; } >"$log" 2>&1; then
     tail -40 "$log"
     echo "build: $preset FAILED (log: $log)" >&2
