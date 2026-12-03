@@ -390,6 +390,12 @@ static const shell_io_t cron_io = {
 
 // --- running a task ----------------------------------------------------------------------------
 
+bool cron_reboot_refused(const shell_t *sh, unsigned *up_s) {
+    uint64_t up = shell_now_us() / 1000000;
+    *up_s = up > UINT32_MAX ? UINT32_MAX : (unsigned)up;
+    return sh->io == &cron_io && up < CRON_REBOOT_MIN_S;
+}
+
 bool cron_task_running(void) {
     return run != NULL;
 }
@@ -979,6 +985,15 @@ static void add(shell_t *sh, int argc, char **argv) {
     char next[48];
     next_shown(&tab[num - 1], next, sizeof(next));
     shell_eprintf(sh, "cron: entry %u added: next run %s\n", num, next);
+    // `at boot` and a reboot in the line: each boot's run would fail, a reboot being refused
+    // so soon after boot (#769). Said, not refused: a word is all that is seen here.
+    bool reboots = false;
+    for (int i = dash + 1; i < argc && !reboots; i++)
+        reboots = !strcmp(argv[i], "reboot");
+    if (reboots && l.sched.kind == CRON_BOOT)
+        shell_eprintf(sh, "cron: note: a scheduled task may reboot only after %u s up, so this "
+                          "entry's reboot will be refused at each boot\n",
+                      (unsigned)CRON_REBOOT_MIN_S);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u added on the console", num);
 }
 

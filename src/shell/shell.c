@@ -2127,6 +2127,15 @@ static void run_crash(shell_t *sh, char *args) {
 
 static void run_reboot(shell_t *sh, char *args) {
     (void)args;
+    unsigned up_s;
+    if (cron_reboot_refused(sh, &up_s)) {      // a scheduled task, soon after boot (#769)
+        shell_eprintf(sh, "reboot: refused: up %u s, a scheduled task may reboot after %u s\n",
+                      up_s, (unsigned)CRON_REBOOT_MIN_S);
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "reboot from a scheduled task after %u s up: "
+                "refused", up_s);
+        shell_job_failed(sh);
+        return;
+    }
     shell_eprintf(sh, "rebooting...\n");
     const char *who = chat_name(sh);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s%s%s)", sh->io->name,

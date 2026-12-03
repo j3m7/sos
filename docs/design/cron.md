@@ -112,7 +112,7 @@ Commands over SSH that mean something different when unattended:
 | Command | Unattended |
 |---|---|
 | `wall`, `chat` | `wall` works (a message to every other shell); `chat` is full-screen: refused when added |
-| `reboot` | console-only already |
+| `reboot` | any shell may reboot, cron's runner included, but not in the first 10 minutes after boot (`CRON_REBOOT_MIN_S`, as `sos.reboot()`'s `LUA_REBOOT_MIN_S`): refused there, the task fails and the log says why. So an entry that reboots (`at boot` above all) can't keep the board in a loop, a crash-free reboot not being caught by §8's marker (#769). `cron add` warns for `at boot` with a `reboot` word in the line; a script's own `reboot` is caught at run time |
 | `mail send` | always asks for `yes` before sending, so it stops the task ("asks a question"): mail can't be sent by cron |
 | `fetch`, `http` | work; a TLS connection is admitted by the usual checks (`tls_admit`), and a refusal fails the task |
 | `ssh key add`, `time sync sntp`, ... | console-only: refused when added |

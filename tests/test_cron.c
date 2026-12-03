@@ -335,6 +335,16 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         shell_printf(s, "\n");
         return true;
     }
+    if (!strcmp(argv[0], "reboot")) {          // as shell.c's run_reboot() decides (#769)
+        unsigned up_s;
+        if (cron_reboot_refused(s, &up_s)) {
+            shell_eprintf(s, "reboot: refused: up %u s\n", up_s);
+            shell_job_failed(s);
+        } else {
+            shell_printf(s, "rebooting...\n");
+        }
+        return true;
+    }
     if (!strcmp(argv[0], "fails")) {
         shell_eprintf(s, "fails: no\n");
         shell_job_failed(s);
@@ -368,7 +378,7 @@ static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_ADMIN}, {"show", 
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
-    H("sh"), H("say"), H("fails"), H("slow"), H("ask"), H("flood"), H("pwdx"),
+    H("sh"), H("say"), H("reboot"), H("fails"), H("slow"), H("ask"), H("flood"), H("pwdx"),
     {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
@@ -659,6 +669,29 @@ TEST(the_time_limit_stops_a_task) {
     CHECK(in_log("cron 1: slow: stopped (the time limit (2 min))"));
     CHECK(in_log("cron: entry 1 'slow' ended: stopped (the time limit (2 min)) after 120 s"));
     CHECK(says(&con, &con_chan, "cron", "stopped after 2 min 0 s"));
+    cron_reset();
+}
+
+// A task's reboot is refused in the first CRON_REBOOT_MIN_S after boot and the run ends failed;
+// later it goes ahead. The console's own reboot never is. `cron add` says so for `at boot` (#769).
+TEST(a_reboot_from_a_task_soon_after_boot_is_refused) {
+    fresh();
+    now_us = 30 * 1000000ull;                   // up 30 s
+    CHECK(!strstr(type(&con, &con_chan, "cron add every 1h -- reboot"), "note:"));
+    CHECK(says(&con, &con_chan, "cron add at boot -- reboot",
+               "cron: note: a scheduled task may reboot only after 600 s up, so this entry's "
+               "reboot will be refused at each boot"));
+    CHECK(!strstr(type(&con, &con_chan, "cron add at boot -- say fine"), "note:"));
+    log_clear();
+    CHECK(says(&con, &con_chan, "cron run 1", "started"));
+    CHECK(in_log("cron 1: reboot: refused: up 30 s"));
+    CHECK(in_log("cron: entry 1 'reboot' ended: failed"));
+    CHECK(says(&con, &con_chan, "reboot", "rebooting..."));     // the console: not cron's runner
+    now_us = (uint64_t)CRON_REBOOT_MIN_S * 1000000u;            // up 10 min: allowed
+    log_clear();
+    CHECK(says(&con, &con_chan, "cron run 1", "started"));
+    CHECK(in_log("cron 1: rebooting..."));
+    CHECK(!strstr(logged, "refused"));
     cron_reset();
 }
 
@@ -1290,6 +1323,7 @@ TEST_MAIN(
     RUN(a_due_entry_runs_with_its_output_in_the_log);
     RUN(one_task_at_a_time);
     RUN(the_time_limit_stops_a_task);
+    RUN(a_reboot_from_a_task_soon_after_boot_is_refused);
     RUN(failures_questions_and_the_screen);
     RUN(a_script_task);
     RUN(output_rate_limit_and_long_lines);
