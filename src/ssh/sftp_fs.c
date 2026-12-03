@@ -236,9 +236,13 @@ int sftp_fs_close(int fd) {
     return fr == FR_OK ? 0 : -1;
 }
 
+bool sftp_fs_dirs_full(const void *session) {
+    return !session || dirs_open(session) >= SFTP_MAX_DIRS_SESSION ||
+           dirs_open(NULL) >= SFTP_MAX_DIRS || files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN;
+}
+
 int sftp_fs_opendir(DIR *dir, const char *path, const void *session) {
-    if (!session || dirs_open(session) >= SFTP_MAX_DIRS_SESSION ||
-        files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN)
+    if (sftp_fs_dirs_full(session))
         return -1;
     for (int i = 0; i < SFTP_MAX_DIRS; i++) {
         if (dir_session[i])

@@ -167,7 +167,9 @@ reported upstream unless an item says so.
     `WOLFSSH_FATFS_SETSTAT` define brings both back, and `src/ssh/sftp_wolf.c` supplies the
     functions (times with `f_utime()`, sizes with `f_lseek()` + `f_truncate()`, owner and
     permissions accepted and ignored; #676). Not reported yet: it waits on the upstream-reports
-    queue.
+    queue. The same patch adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
+    wolfSSH's handle cap: `src/ssh/sftp_wolf.c` adds SOS's own directory limits there
+    (`sftp_fs_dirs_full()`), so a refusal gets the same FAILURE status as wolfSSH's cap.
 
 ## Linked into the firmware (not copied)
 

@@ -6,6 +6,7 @@
 #ifndef SOS_SFTP_FS_H
 #define SOS_SFTP_FS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "ff.h"
@@ -33,7 +34,10 @@ int sftp_fs_close(int fd);
 // counted: SFTP_MAX_DIRS_SESSION per session (`session` names it: wolfSSH's WOLFSSH), and
 // SFTP_MAX_DIRS in all, within SFTP_MAX_OPEN with the open files (sftp_fs.c). opendir returns 0,
 // or -1 (refused, or FatFs failed); closedir gives one of the session's places back. wolfSSH
-// copies the DIR after the open: the one closed may be another copy of it.
+// copies the DIR after the open: the one closed may be another copy of it. dirs_full is true when
+// one more of `session`'s would be refused by a limit: wolfSSH (the patched wolfsftp.c) asks it
+// before opening, and refuses with FAILURE "Too Many Open Directory Handles".
+bool sftp_fs_dirs_full(const void *session);
 int sftp_fs_opendir(DIR *dir, const char *path, const void *session);
 int sftp_fs_closedir(DIR *dir, const void *session);
 int sftp_fs_dirs_open(void);        // directory handles open, all sessions (tests)

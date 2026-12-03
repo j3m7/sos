@@ -157,6 +157,7 @@ static int status_of(uint32_t id) {
 // --- the test --------------------------------------------------------------------------------------
 
 #define FX_OK 0
+#define FX_FAILURE 4
 
 TEST(setstat_and_fsetstat_reach_sos) {
     nmsgs = 0;
@@ -268,7 +269,7 @@ TEST(directory_handles_are_counted_and_freed_at_the_end) {
     CHECK(handle_for(1));
     CHECK(handle_for(2));
     CHECK(!handle_for(3));
-    CHECK(status_of(3) > FX_OK);
+    CHECK_EQ(status_of(3), FX_FAILURE);                // a limit, not a missing directory
     CHECK_EQ(status_of(4), FX_OK);
     CHECK(handle_for(5));
     CHECK_EQ(sftp_fs_dirs_open(), 2);
