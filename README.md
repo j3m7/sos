@@ -92,7 +92,7 @@ runs SOS day to day, with secure boot on.
   - Creating or deleting files gets slower as a directory grows, because FatFs scans the whole
     directory for each name. Unpacking a source tree with thousands of files per directory
     takes hours.
-- **Power:** Wi-Fi power saving is on, but the chip doesn't sleep between tasks yet.
+- **Power:** Wi-Fi power saving is off by default (`wifi power on` turns it on), and the chip doesn't sleep between tasks yet.
 - **Not offered:**
   - running programs over SSH (`ssh host cmd`): pipe commands into `ssh -T` instead;
   - STARTTLS (SMTP on port 587);
