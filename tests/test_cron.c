@@ -949,6 +949,25 @@ TEST(a_lua_task) {
     pass(1);
     CHECK(in_log("ended: stopped (cron off --stop)"));
     CHECK(!cron_task_running());
+
+    // A script that never stops (stuck in a long C call): let go 30 s after the stop, recorded
+    // as failed, and the schedule goes on.
+    CHECK(says(&con, &con_chan, "cron on", "cron: on"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say next", "entry 3 added"));
+    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    log_clear();
+    pass(60);                                           // the limit: asked to stop
+    CHECK(cron_task_running());
+    pass(29);
+    CHECK(cron_task_running());
+    pass(1);
+    CHECK(!cron_task_running());
+    CHECK(in_log("cron: entry 2 didn't stop within 30 s: Lua is still running it"));
+    CHECK(in_log("cron: entry 2 'lua /sys/t2.lua' ended: failed (it didn't stop) after 90 s"));
+    CHECK_EQ(marker, 0);
+    CHECK(says(&con, &con_chan, "cron", "failed after 1 min 30 s"));
+    CHECK(says(&con, &con_chan, "cron run 3", "started"));      // shell tasks run on
+    CHECK(in_log("cron 3: next"));
     cron_reset();
 }
 

@@ -239,8 +239,13 @@ logged as a failed run.
 Each entry has a limit, 10 minutes unless `limit=<m>` (1 to 1440) was given when added. When a
 task reaches it, cron ends it as a session's end does (`shell_end_because(runner, "the time
 limit")`): the line's job hears its cancel, and `shell_stop_reason()` gives commands the reason
-they print. A Lua task is stopped through `lua_host_stop()`. Logged: `cron: entry 3 stopped:
-the time limit (10 min)`.
+they print. A Lua task is asked to stop through `lua_host_bg_stop()` (as `lua stop`), and the
+task ends when the script has stopped. A script stuck where the stop can't reach it (a long C
+call, such as an HTTP request with a long timeout) gets 30 s (`CRON_LUA_GRACE_S`). Then cron lets
+it go: `cron: entry 3 didn't stop within 30 s: Lua is still running it`, the entry's run is
+recorded as failed, and the schedule goes on. The script runs on as Lua's own (`lua ps`, `lua
+stop`); later Lua entries are refused while it does, and shell tasks run. Cron doesn't reset
+core 1. Logged: `cron: entry 3 stopped: the time limit (10 min)`.
 
 `cron stop` (any session) does the same, with the reason `cron stop from <session>` (`console`,
 `ssh <key name>`), and it is logged with that session.

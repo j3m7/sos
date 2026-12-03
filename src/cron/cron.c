@@ -21,6 +21,7 @@
 #define CRON_OUT_MAX 120            // a log line of output, after "cron 16: "
 #define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | its number
 #define MARKER_MASK 0xFFFF0000u
+#define CRON_LUA_GRACE_S 30        // a Lua task asked to stop has this long, then is let go
 #define WHAT_SHOWN 60               // the longest part of a task's line in a log message
 #define TAB_PATH "/var/conf/cron.tab"
 #define TAB_PART TAB_PATH ".part"
@@ -48,6 +49,7 @@ typedef struct {
     char what[SHELL_LINE_MAX + 1];  // the line, for messages (sub.line is split into words)
     bool lua;                       // a Lua task (`lua <file>`): no shell, a script on core 1
     uint32_t lua_handle;            // cron_port_lua_start()'s
+    uint64_t stop_us;               // when a Lua task was asked to stop
     unsigned num;
     unsigned limit;                 // minutes, the entry's when it started
     uint64_t start_us;
@@ -485,6 +487,7 @@ static void task_stop(const char *why) {
         return;
     snprintf(run->stop, sizeof(run->stop), "%s", why);
     if (run->lua) {
+        run->stop_us = shell_now_us();
         cron_port_lua_stop(run->lua_handle);
         return;
     }
@@ -504,9 +507,23 @@ static void task_step(void) {
             return;
     }
     if (run->lua) {
+        // Only this task's handle, read every pass: the end is taken at the pass after the
+        // script's, before another script could start and end (an old handle then reads FAILED).
         int state = cron_port_lua_state(run->lua_handle);
-        if (state != CRON_LUA_RUNNING)
+        if (state != CRON_LUA_RUNNING) {
             task_finish(state == CRON_LUA_OK ? LAST_OK : LAST_FAILED, "");
+            return;
+        }
+        // A script stuck where the stop can't reach (a long C call) doesn't hold the schedule:
+        // after a grace period cron lets it go, and the script runs on as Lua's (later Lua
+        // entries are refused while it does; core 1 isn't reset from here).
+        if (run->stop[0] && shell_now_us() - run->stop_us >= CRON_LUA_GRACE_S * 1000000ull) {
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                    "cron: entry %u didn't stop within %d s: Lua is still running it ('lua ps', "
+                    "'lua stop')", run->num, CRON_LUA_GRACE_S);
+            run->stop[0] = 0;       // failed, not stopped: it never did
+            task_finish(LAST_FAILED, " (it didn't stop)");
+        }
         return;
     }
     shell_sub_result_t res = shell_sub_step(&run->sh, &run->sub, false);
