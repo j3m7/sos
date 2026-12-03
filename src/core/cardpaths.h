@@ -11,7 +11,8 @@
 //               any shell.
 //
 // Everything else on the card is the user's own. Every protected component (sys, var, conf) is
-// an 8.3 name, so FatFs gives it no short alias that would get past the check.
+// an 8.3 name, so FatFs gives it no short alias that would get past the check; spellings
+// that FAT32's 8.3 match folds to them are covered too (files/path.c).
 
 #ifndef SOS_CARDPATHS_H
 #define SOS_CARDPATHS_H
