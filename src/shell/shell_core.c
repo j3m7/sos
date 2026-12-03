@@ -252,15 +252,11 @@ static void term_send(shell_t *sh, const char *buf, size_t len) {
         sh->io->write(sh->ctx, out, (int)n);
 }
 
-static void term_out(shell_t *sh, const char *buf, size_t len) {
-    if (routed(sh)) {               // a script's line: where the script's output goes
-        route_out(sh, buf, len, false);
-        return;
-    }
-    if (bg_holds(sh)) {             // a background job: kept until shown (jobs.md §3.3)
-        bg_put(sh, buf, len);
-        return;
-    }
+// The terminal part of term_out(), kept out of line: its two buffers then sit on the stack only
+// for output that reaches the channel, not once per level of a nested script's line, whose output
+// passes through term_out() and route_out() at each level on its way up.
+static __attribute__((noinline)) void term_write(shell_t *sh, const char *buf,
+                                                size_t len) {
     char text[TERM_CHUNK + 3];
     char out[256];
     size_t n = 0;
@@ -285,6 +281,15 @@ static void term_out(shell_t *sh, const char *buf, size_t len) {
     }
     if (n)
         sh->io->write(sh->ctx, out, (int)n);
+}
+
+static void term_out(shell_t *sh, const char *buf, size_t len) {
+    if (routed(sh))                 // a script's line: where the script's output goes
+        route_out(sh, buf, len, false);
+    else if (bg_holds(sh))          // a background job: kept until shown (jobs.md §3.3)
+        bg_put(sh, buf, len);
+    else
+        term_write(sh, buf, len);
 }
 
 void shell_term_flush(shell_t *sh) {
@@ -637,6 +642,19 @@ void shell_show_input(shell_t *sh) {
 
 static unsigned bg_count(const shell_t *sh);
 
+bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest) {
+    unsigned n = bg_count(sh);
+    if (!n || (sh->jobs_warned_by && !strcmp(sh->jobs_warned_by, who) &&
+               sh->lines == sh->jobs_warned + 1))
+        return false;
+    sh->jobs_warned = sh->lines;
+    sh->jobs_warned_by = who;
+    shell_eprintf(sh, "%s: %u background job%s ('jobs'): %s again to end %s%s\n", who, n,
+                  n == 1 ? "" : "s", who, n == 1 ? "it" : "them", rest);
+    shell_job_failed(sh);
+    return true;
+}
+
 // With background jobs (§3.4, the Reviewer's decision of 2026-12-02, as Linux shells do): the
 // first logout says so and doesn't end the session; a second one in a row ends the jobs and the
 // session. A dropped connection detaches instead (ssh-detach.md). The console's logout locks it
@@ -647,16 +665,10 @@ void shell_logout(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
-    unsigned n = sh->io->logout && !sh->io->admin ? bg_count(sh) : 0;
-    if (n && !(sh->logout_warned && sh->lines == sh->logout_warned + 1)) {
-        sh->logout_warned = sh->lines;
-        shell_eprintf(sh, "logout: %u background job%s ('jobs'): logout again to end %s, or "
-                          "drop the connection to detach\n", n, n == 1 ? "" : "s",
-                      n == 1 ? "it" : "them");
-        shell_job_failed(sh);
+    bool jobs = sh->io->logout && !sh->io->admin && bg_count(sh);
+    if (jobs && shell_jobs_warn(sh, "logout", ", or drop the connection to detach"))
         return;
-    }
-    if (n)
+    if (jobs)
         shell_end_background(sh, "the session ended");
     if (sh->io->logout)
         sh->io->logout(sh->ctx);
@@ -1522,6 +1534,10 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     // Half a character held for the old terminal: dropped, not shown as '.' on the new one.
     sh->tt = (termtext_t)TERMTEXT_INIT;
     sh->tab_pressed = false;
+    // A logout's or attach's refusal was for the old channel's user: on the new one, the first
+    // logout or attach asks again (shell_jobs_warn()), though `lines` didn't move in between.
+    sh->jobs_warned = 0;
+    sh->jobs_warned_by = NULL;
 }
 
 void shell_raw_key(shell_t *sh, int key) {
@@ -1679,6 +1695,15 @@ int shell_write_space(shell_t *sh) {
         return SHELL_FILE_SPACE;
     int n = sh->io->write_space(sh->ctx);
     return n > 0 ? n : 0;
+}
+
+bool shell_output_held(shell_t *sh) {
+    // shell_write_space()'s branches before its ring's, which go elsewhere.
+    if (to_ring(sh) || sh->route)
+        return false;
+    if ((sh->pipe.sink == PIPE_SINK_PAGER || sh->pipe.sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
+        return false;
+    return bg_holds(sh) && !(sh->pipe.to_file && to_pipe(sh));
 }
 
 static void bg_end_all(shell_t *sh);
