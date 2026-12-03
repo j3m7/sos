@@ -243,7 +243,7 @@ it persists across reboots. The boot log says `cron: off (cron on turns it on)` 
 While a task runs, `powman_hw->scratch[5]` holds a magic value and the entry's number
 (glitchdet.c owns POWMAN scratch 0-4; `watchdog_hw->scratch` is fault.c's and the SDK's). The
 register keeps its value across a watchdog or fault reset, but not across a power loss.
-glitchdet.c's comment lists the owner of each register. The register is cleared when the task
+The build adds the owner of each register to glitchdet.c's comment, so the next user sees 5 is taken. The register is cleared when the task
 ends. At boot, if the reset was a crash or watchdog reset (`wdog_caused_reset()`, the fault
 record) and the register names an entry:
 
