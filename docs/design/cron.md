@@ -178,9 +178,11 @@ time now and the local time at the previous tick. An entry is due when one of it
   until local time passes 02:59 again. A time repeated by the change (02:30) ran the first time
   and doesn't run again.
 - A clock step (a sync that moves the clock, `time set`) or a pause (the board was off, the clock
-  became checked): when UTC moved by more than 2 minutes since the previous tick, or backwards,
-  the tick only sets "previous" to now. Missed runs aren't caught up (decided). A DST change
-  moves local time but UTC only by a minute, so it is never taken for a step.
+  became checked): when UTC moved by more than 2 minutes since the previous tick, either way,
+  the tick only sets "previous" to now. Missed runs aren't caught up (decided). A step back of
+  2 minutes or less (a sync correcting a fast clock) keeps the highest local time ticked, as a DST
+  change back does, so a minute ticked just before the step doesn't run again (#771). A DST
+  change moves local time but UTC only by a minute, so it is never taken for a step.
 - A new zone (`time zone`, `config reset`, provisioning; `cron_port_zone()` changes): local time
   moves by up to a day either way. The tick starts again too, as after a step: a move west
   would otherwise look like a DST repeat of hours (nothing would run until local time caught
