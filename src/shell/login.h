@@ -115,6 +115,11 @@ void login_activity(void);
 // idle lock).
 void login_poll(shell_t *console, bool connected, uint32_t idle_limit_ms);
 
+// The USB device was configured again or unconfigured (a host enumerated it: the cable moved to
+// another host, or the same one reset it): an open console locks at once, with no
+// LOGIN_DISCONNECT_MS grace, which only a terminal closing and reopening the port needs.
+void login_link_reset(shell_t *console);
+
 // For every command line of the console, before it runs: true if it must not run (locked).
 // Not for other shells.
 bool login_gate(shell_t *console, const char *cmd);
