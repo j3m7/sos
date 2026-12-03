@@ -568,7 +568,9 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   (or its `pcall` catches it). A block that grows counts at its whole new size, since it may
   move and the old and the new are both held for a moment: a big table doubling is refused a
   little earlier than its net growth alone would be. The heap is looked at every 4 KB the script grows, so what core 0
-  takes meanwhile can cost the reserve up to that much.
+  takes meanwhile can cost the reserve up to that much. While a TLS connection is opening, the
+  reserve is 64 KB more for each such connection (#763), so a script near the memory limit may
+  be refused ("not enough memory") for that moment.
 - **Nesting:** plain Lua recursion is limited only by memory, but nesting through `pcall`,
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack

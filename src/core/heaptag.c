@@ -112,12 +112,23 @@ void *heap_realloc(heap_tag_t tag, void *p, size_t n) {
 // heap_free() is core/heap.c's on the board; the host tests link no heap.c (weak: NULL there).
 #pragma weak heap_free
 
-// n more bytes leave HEAP_RESERVE free.
+// TLS connections still opening: written on core 0, read on either core (one word).
+static volatile uint32_t opening;
+
+void heap_reserve_opening(unsigned n) {
+    opening = n;
+}
+
+size_t heap_reserve(void) {
+    return (size_t)HEAP_RESERVE * (1 + opening);
+}
+
+// n more bytes leave heap_reserve() free.
 static bool room_for(size_t n) {
     if (!heap_free)
         return true;
-    size_t free_now = heap_free();
-    return free_now >= n && free_now - n >= HEAP_RESERVE;
+    size_t free_now = heap_free(), keep = heap_reserve();
+    return free_now >= n && free_now - n >= keep;
 }
 
 void *heap_alloc_reserved(heap_tag_t tag, size_t n) {
