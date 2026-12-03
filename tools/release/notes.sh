@@ -17,10 +17,11 @@
 #   tools/release/notes.sh TAG COMMIT DEPS > notes.md
 
 set -euo pipefail
+usage='tools/release/notes.sh TAG COMMIT DEPS > notes.md'
 cd "$(dirname "$0")/../.."
 
 if [[ $# -ne 3 ]]; then
-    sed -n '17,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+    echo "usage: $usage" >&2
     exit 2
 fi
 tag=$1 commit=$2 deps=$3

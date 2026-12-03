@@ -25,11 +25,12 @@
 # a real release: the image must say what it is).
 
 set -euo pipefail
+usage='tools/release/build.sh PRESET TAG OUTDIR [--describe WANT]'
 cd "$(dirname "$0")/../.."
 root=$PWD
 
 if [[ $# -ne 3 && ! ($# -eq 5 && $4 == --describe) ]]; then
-    sed -n '9,9p' "$0" | sed 's/^# \{0,1\}//' >&2
+    echo "usage: $usage" >&2
     exit 2
 fi
 preset=$1 tag=$2 out=$3 want=${5:-}
