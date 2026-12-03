@@ -905,6 +905,57 @@ static void capture_append(shell_t *sh, const char *buf, size_t len) {
     p->len += len;
 }
 
+static unsigned flags_in(const shell_cmd_t *const *t, const char *name);
+
+const char *shell_capture_refused(shell_t *sh, const words_t *w) {
+    (void)sh;
+    static char why[64];
+    for (int i = 0; i < w->n; i++) {
+        if (i && w->kind[i - 1] != WORD_PIPE)
+            continue;
+        const char *name = w->v[i];
+        // All the tables, whatever the console's lock: watch goes on behind it (#701).
+        if (!name || !(flags_in(shell_all_tables(), name) & SHELL_SCREEN))
+            continue;
+        if (!strcmp(name, "more") || !strcmp(name, "man"))     // captured, they print the text
+            continue;
+        if (!strcmp(name, "jobs") && !w->v[i + 1])  // the plain list only reads the table
+            continue;
+        bool jobs = !strcmp(name, "jobs");     // with an argument: `jobs -o %1`
+        snprintf(why, sizeof(why), "%s%s%.12s can't be watched: it runs only at the prompt", name,
+                 jobs ? " " : "", jobs ? w->v[i + 1] : "");
+        return why;
+    }
+    return NULL;
+}
+
+// The captured line asked a question: it hears NULL, as Ctrl-C gives it, so its owner frees what
+// it holds (as for a script's line, sub_settle()). The caller's job is set aside meanwhile: a
+// job the callback starts is ended, never put in its place.
+static void capture_unask(shell_t *sh) {
+    bool capturing = sh->pipe.capturing;
+    sh->pipe.capturing = true;              // what it says goes to the capture, dropped after
+    shell_job_fn job = sh->job;
+    void *arg = sh->job_arg;
+    shell_key_fn key = sh->key;
+    sh->job = NULL;
+    sh->job_arg = NULL;
+    sh->key = NULL;
+    for (int i = 0; i < 4 && sh->answer; i++)
+        answer_question(sh, NULL);
+    shell_cancel_question(sh);
+    if (sh->job) {
+        shell_job_fn step = sh->job;
+        sh->job = NULL;
+        sh->key = NULL;
+        step(sh, sh->job_arg, true);
+    }
+    sh->job = job;
+    sh->job_arg = arg;
+    sh->key = key;
+    sh->pipe.capturing = capturing;
+}
+
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     pipeline_t *p = &sh->pipe;
     if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->chain)
@@ -920,6 +971,9 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         return "nothing to run";
     if (w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))  // run_line() isn't asked: no background
         return "a line ending in '&' can't be watched: it runs in the foreground";
+    why = shell_capture_refused(sh, &w);
+    if (why)
+        return why;
     if (argc < w.n) {                       // its stages; a message goes to the terminal
         if (!pipe_open(sh, p, &w, argc))
             return "its stages don't parse";
@@ -961,7 +1015,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         if (inner)
             inner(sh, inner_arg, true);
         if (sh->answer)
-            shell_cancel_question(sh);
+            capture_unask(sh);
         pipe_drop(sh);
         return why;
     }
@@ -1000,7 +1054,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
     if (sh->answer) {                       // it asks: end it, and the question with it
         if (more)
             step(sh, arg, true);
-        shell_cancel_question(sh);
+        capture_unask(sh);
         pipe_drop(sh);
         *why = "it asks a question";
         return SHELL_CAPTURE_GONE;
@@ -2122,13 +2176,16 @@ static void bg_notice(shell_t *sh) {
 }
 
 // The flags of the command `name` in this shell's tables (0: none, or no such command).
-static unsigned cmd_flags(shell_t *sh, const char *name) {
-    const shell_cmd_t *const *t = shell_command_tables(sh);
+static unsigned flags_in(const shell_cmd_t *const *t, const char *name) {
     for (; t && *t; t++)
         for (const shell_cmd_t *c = *t; c->name; c++)
             if (!strcmp(c->name, name))
                 return c->flags;
     return 0;
+}
+
+static unsigned cmd_flags(shell_t *sh, const char *name) {
+    return flags_in(shell_command_tables(sh), name);
 }
 
 // A free entry for `<line> &`, within the caps (§3.2), with its id; NULL after saying why. Every
@@ -2182,6 +2239,11 @@ static shell_bg_t *job_named(shell_t *sh, const char *cmd, const char *arg) {
 }
 
 static bool in_foreground(shell_t *sh, const char *cmd) {
+    if (sh->pipe.sink == PIPE_SINK_CAPTURE) {   // watch's line: the shell's context is watch's
+        shell_eprintf(sh, "%s: not under watch\n", cmd);
+        shell_job_failed(sh);
+        return false;
+    }
     if (!sh->cur)
         return true;
     shell_eprintf(sh, "%s: not in the background\n", cmd);

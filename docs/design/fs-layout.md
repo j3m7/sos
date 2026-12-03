@@ -129,6 +129,10 @@ component, `var` with no second component, and `var` + `conf`. The existing rule
   FatFs gives it no short alias that would get past the check (the trap #400 hit with
   `.accounts` → `~1.ACC`). Names below a protected directory may be long: the rule covers
   everything under it, aliases included (Email Support).
+- **8.3 folding.** On FAT32 FatFs also matches a looked-up name by its 8.3 form, made through
+  code page 437 and its upper-case table, which maps some non-ASCII letters to ASCII ones.
+  `path_is_protected()` compares names folded the same way; `test_path_fatfs` checks every
+  one-letter spelling FatFs resolves to a protected directory.
 - **What reading allows:** anyone may read `/sys` and `/var`, as today. Mail accounts hold their
   password sealed; host, user and From are readable, and on a plain card readable on a PC too.
 
