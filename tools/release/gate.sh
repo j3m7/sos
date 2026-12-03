@@ -6,11 +6,13 @@
 # a release is a tag on main whose commit passed CI. Checks, for TAG at COMMIT:
 #
 #   1. TAG is a release name: vMAJOR.MINOR.PATCH, or a candidate vMAJOR.MINOR.PATCH-rc.N.
-#   2. (a real tag) TAG is an annotated tag with a signature and a message (the upgrade notes
-#      and known issues the release notes carry); it names COMMIT. CI can't verify the
-#      signature: it has no copy of the user's key. Checking it is the runbook's step.
+#   2. (a real tag) TAG is an annotated tag with a message (the upgrade notes and known issues
+#      the release notes carry); it names COMMIT; and its signature verifies against
+#      keys/allowed_signers as main has it (origin/main), not as the tagged commit has it.
 #   3. COMMIT is on main (origin/main contains it), or, for a patch release vX.Y.Z with Z > 0,
-#      on release/vX.Y (origin/release/vX.Y contains it).
+#      on release/vX.Y (origin/release/vX.Y contains it). A patch release also needs the
+#      line's release vX.Y.0: an annotated tag on main that COMMIT descends from; and GitHub
+#      must report release/vX.Y as a protected branch.
 #   4. COMMIT's CI passed: each of the required checks (REQUIRED below, the same 8 contexts
 #      main's branch protection requires) has a run on that commit whose conclusion is success.
 #
@@ -20,7 +22,8 @@
 # skipped. 1, 3 and 4 still run; the workflow passes the newest main commit in the branch for
 # COMMIT, and a check still running there (queued, in progress) is not judged.
 #
-# Needs git with origin/main and any origin/release/* fetched (full history) and the gh CLI with GH_TOKEN (checks: read).
+# Needs git with origin/main and any origin/release/* fetched (full history), ssh-keygen (to
+# verify the tag), and the gh CLI with GH_TOKEN (checks: read, contents: read).
 # Prints what it checked; exits 0 when every check passed, 1 when one failed, 2 on bad usage.
 # On success it also prints "prerelease=true|false": every v0.x release and every candidate is
 # a pre-release on GitHub until 1.0.
@@ -45,6 +48,8 @@ if [[ $# -ne 2 ]]; then
 fi
 tag=$1 commit=$2
 failed=0
+signers=$(mktemp)
+trap 'rm -f "$signers"' EXIT
 fail() { echo "gate: FAIL: $*"; failed=1; }
 ok() { echo "gate: ok: $*"; }
 
@@ -67,10 +72,15 @@ if ! $dry; then
         if [[ $(git rev-parse "refs/tags/$tag^{commit}") != "$full" ]]; then
             fail "$tag names $(git rev-parse --short=12 "refs/tags/$tag^{commit}"), not ${full:0:12}"
         fi
-        if grep -qE '^-----BEGIN (PGP|SSH) SIGNATURE-----$' <<<"$body"; then
-            ok "$tag is annotated and signed (the signature is checked by hand: docs/releasing.md)"
-        else
+        if ! grep -qE '^-----BEGIN (PGP|SSH) SIGNATURE-----$' <<<"$body"; then
             fail "$tag has no signature (tag it with git tag -s)"
+        elif ! git show origin/main:keys/allowed_signers >"$signers" 2>/dev/null ||
+             [[ ! -s $signers ]]; then
+            fail "no keys/allowed_signers on origin/main to verify $tag against"
+        elif out=$(git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$tag" 2>&1); then
+            ok "$tag is signed by a key in main's keys/allowed_signers: $(grep -m1 '^Good' <<<"$out")"
+        else
+            fail "$tag's signature doesn't verify against main's keys/allowed_signers: $(tail -1 <<<"$out")"
         fi
         # The message: after the header and its blank line, before the signature, past the
         # subject line. The release notes carry it.
@@ -98,6 +108,23 @@ elif git merge-base --is-ancestor "$full" origin/main; then
 elif [[ -n $branch ]] && git rev-parse --verify -q "origin/$branch" >/dev/null &&
      git merge-base --is-ancestor "$full" "origin/$branch"; then
     ok "${full:0:12} is on $branch (a patch release)"
+    # The line's first release: what the branch was made from (docs/releasing.md).
+    base=${branch#release/}.0
+    if [[ $(git cat-file -t "refs/tags/$base" 2>/dev/null) != tag ]]; then
+        fail "$branch has no release $base (an annotated tag) to patch"
+    elif ! git merge-base --is-ancestor "refs/tags/$base^{commit}" origin/main; then
+        fail "$base is not on main"
+    elif ! git merge-base --is-ancestor "refs/tags/$base^{commit}" "$full"; then
+        fail "${full:0:12} doesn't descend from $base"
+    else
+        ok "${full:0:12} descends from $base, on main"
+    fi
+    repo=${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)}
+    if prot=$(gh api "repos/$repo/branches/$branch" -q .protected 2>&1) && [[ $prot == true ]]; then
+        ok "$branch is a protected branch"
+    else
+        fail "$branch is not a protected branch on GitHub (protected: $prot): protect release/* first (docs/releasing.md)"
+    fi
 elif [[ -n $branch ]]; then
     fail "${full:0:12} is on neither main nor $branch"
 else
