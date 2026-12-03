@@ -6034,6 +6034,37 @@ TEST(held_output_stops_at_16_kb_on_the_board) {
     CHECK_EQ(held_now(&sh), 0u);
 }
 
+// #755: a done notice starts by itself at the prompt; Ctrl-C then cuts it, but what the job
+// held is kept for `jobs -o` (said so), and the notice doesn't start again by itself.
+TEST(ctrl_c_on_a_done_notice_keeps_the_rest) {
+    start(&io_space);
+    fake_space = 100;                           // a slow client: the notice takes several passes
+    type("gen 3000 &\r");
+    type("raw\r");                              // busy in the foreground while it runs and ends
+    idle(12);
+    type("\x11");                               // back at the prompt: the notice starts
+    idle(1);
+    CHECK(sh.bg[0].state == SHELL_BG_DONE && sh.bg[0].held.len > 0);
+    size_t held = sh.bg[0].held.len;
+    clear_out();
+    type("\x03");                               // Ctrl-C
+    idle(5);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_DONE);
+    CHECK(sh.bg[0].held.len > 0 && sh.bg[0].held.len <= held && !sh.bg[0].showing);
+    CHECK_HAS("[1] the rest is kept: 'jobs -o %1' shows it\n");
+    CHECK(sh.job == NULL);                      // not started again
+    clear_out();
+    type("jobs\r");
+    CHECK_HAS("[1] done");
+    fake_space = 2048;
+    clear_out();
+    type("jobs -o %1\r");
+    idle(20);
+    CHECK_HAS("[1] done: gen 3000\n");
+    CHECK_EQ(bg_used(&sh), 0);                  // shown: freed
+    shell_end(&sh);
+}
+
 // `kill %n` cancels the job (its step hears cancel, with "killed" as the reason) and shows its
 // notice and held output at once; a bad or finished job is said so.
 TEST(kill_stops_a_background_job) {
@@ -6868,6 +6899,7 @@ TEST_MAIN(
     RUN(a_job_waiting_for_more_room_than_is_left_is_paused);
     RUN(a_job_that_ignores_the_room_is_not_paused);
     RUN(held_output_stops_at_16_kb_on_the_board);
+    RUN(ctrl_c_on_a_done_notice_keeps_the_rest);
     RUN(kill_stops_a_background_job);
     RUN(the_session_end_cancels_background_jobs_the_lock_does_not);
     RUN(a_background_step_has_its_own_owner_and_no_terminal);

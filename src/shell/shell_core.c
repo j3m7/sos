@@ -2064,7 +2064,15 @@ static void show_end(shell_t *sh, shell_bg_t *e, bool cancelled) {
         e->failed = true;
         return;
     }
-    // A notice cut by the session's end (the console locking) stays, to be shown again.
+    // A notice cut by the session's end (the console locking) stays, to be shown again. One cut
+    // by Ctrl-C (it starts by itself at the prompt, so the Ctrl-C may have been meant for the
+    // line) keeps what is left too, for `jobs -o`, and isn't started again by itself.
+    if (how == SHOW_NOTICE && cancelled && !shell_ending(sh) &&
+        (e->held.len || e->held.dropped)) {
+        e->kept = true;
+        shell_printf(sh, "[%u] the rest is kept: 'jobs -o %%%u' shows it\n", e->id, e->id);
+        return;
+    }
     if (how == SHOW_NOTICE && !(cancelled && shell_ending(sh))) {
         bg_free(e);
         return;
@@ -2152,7 +2160,7 @@ static void bg_notice(shell_t *sh) {
         if (b->replay && (b->state != SHELL_BG_RUNNING || b->showing ||
                           (!b->held.len && !b->held.dropped)))
             b->replay = false;
-        bool due = (b->state == SHELL_BG_DONE && !b->showing) ||
+        bool due = (b->state == SHELL_BG_DONE && !b->showing && !b->kept) ||
                    (b->state == SHELL_BG_STOPPED && !b->told) || b->replay;
         if (due && (!e || b->id < e->id))
             e = b;
