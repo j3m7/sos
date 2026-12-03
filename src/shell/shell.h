@@ -382,6 +382,11 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 // split in place.
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
 
+// Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
+// '&' of its own, " &" or the whole line "&". A quoted or escaped '&' (`say '&'`, `say \&`) is a
+// word like any other. The split's last word must also be "&" (`\ &` is the word " &").
+bool shell_line_amp(const char *text);
+
 // Whether watch may run a line (shell_capture_start() asks too): NULL, or why not. Refused, as
 // `&` refuses them: a command that runs only at the prompt (SHELL_SCREEN: the job commands, the
 // editor, logout, attach, chat). Not refused: `more` and `man`, which print their text when it
