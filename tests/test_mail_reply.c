@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/heap.h"
+#include "core/heaptag.h"
 #include "mail/draft.h"
 #include "mail/reply.h"
 
@@ -68,6 +70,12 @@ TEST(address_lists) {
 
 static char head[MAIL_REPLY_HEAD_MAX];
 static mail_reply_info_t info;
+
+// The board's heap_free() (core/heap.c), for heap_alloc_reserved(): plenty, unless a test says.
+static size_t free_now = 256 * 1024;
+size_t heap_free(void) {
+    return free_now;
+}
 static draft_t d;
 
 static void no_body(void *ctx, const char *data, size_t n, bool eol) {
@@ -78,6 +86,8 @@ static void no_body(void *ctx, const char *data, size_t n, bool eol) {
 static const char *reply(const mail_reply_src_t *src) {
     size_t n = mail_reply_head(src, head, sizeof(head), &info);
     CHECK(n > 0);
+    CHECK(!info.oom);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);      // its working space is the call's only
     draft_init(&d, no_body, NULL);
     bool ok = draft_feed(&d, head, n) && draft_end(&d);
     if (!ok)
@@ -327,6 +337,19 @@ TEST(the_quote_cut) {
     CHECK(strstr(q, "\n" MAIL_QUOTE_NOTE) != NULL);
 }
 
+// No room for the head's working space: no head, said as such, nothing held.
+TEST(the_head_without_memory) {
+    mail_reply_src_t s = {.from = "Ann <ann@example.com>", .subject = "hi",
+                          .message_id = "<m1@example.com>"};
+    free_now = HEAP_RESERVE + 1024;
+    CHECK_EQ(mail_reply_head(&s, head, sizeof(head), &info), 0);
+    CHECK(info.oom);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    free_now = 256 * 1024;
+    CHECK(mail_reply_head(&s, head, sizeof(head), &info) > 0);
+    CHECK(!info.oom);
+}
+
 TEST(the_mark) {
     mail_reply_mark_t m = {.folder = ".Work.2024", .uid = 42, .uidvalidity = 7,
                            .message_id = "<m@example.com>"}, back;
@@ -396,6 +419,7 @@ TEST_MAIN(
     RUN(attribution);
     RUN(the_quote);
     RUN(the_quote_cut);
+    RUN(the_head_without_memory);
     RUN(the_mark);
     RUN(the_mark_of_a_path);
 )

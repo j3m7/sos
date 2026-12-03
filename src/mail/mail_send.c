@@ -1071,7 +1071,8 @@ static bool reply_head(shell_t *sh, reply_job_t *j, const char *path, const mail
     j->head_len = mail_reply_head(&src, j->head, sizeof(j->head), &j->info);
     heap_release(HEAP_MAIL, f);
     if (!j->head_len) {
-        fail(sh, "mail reply", NULL, "the draft's head doesn't fit");
+        fail(sh, "mail reply", NULL,
+             j->info.oom ? "out of memory" : "the draft's head doesn't fit");
         return false;
     }
     if (!j->info.no_id)
