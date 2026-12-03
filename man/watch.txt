@@ -35,12 +35,14 @@ KEYS
 
 NOTES
     Some lines can't be watched, and watch says why: a full-screen program
-    (edit, more <file>, another watch), a command that asks a question, a
-    line ending in '| more', or a line of several commands joined by '|'
-    (gunzip, tar), a line ending in '&'. The output of watch itself can't be
-    piped. 'watch more <file>' isn't refused: under watch, more's output
-    goes to watch's screen and not the terminal, so it prints the file, as
-    'more <file> | tail' does.
+    (edit, another watch), a command that asks a question, a line ending in
+    '| more', or a line of several commands joined by '|' (gunzip, tar), a
+    line ending in '&', and what runs only at the prompt: fg, bg, kill,
+    'jobs -o', logout, attach, chat. 'watch jobs' lists the background jobs
+    as they change. The output of watch itself can't be piped. 'watch more
+    <file>' isn't refused: under watch, more's output goes to watch's screen
+    and not the terminal, so it prints the file, as 'more <file> | tail'
+    does.
 
 SEE ALSO
     more, mem, net, dmesg
