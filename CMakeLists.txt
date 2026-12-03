@@ -381,6 +381,7 @@ set(SOS_SOURCES
     src/files/sd_stubs.c
     src/files/sdcard.c
     src/files/fclose_wrap.c
+    src/files/logreaders.c
     src/files/fattime.c
     src/files/sdstat.c
     src/files/card_check.c
@@ -695,6 +696,10 @@ target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
 # ...and f_close() releases the file's lock slot even when that sync fails (src/files/fclose_wrap.c).
 target_link_options(sos PRIVATE -Wl,--wrap=f_close)
+# ...and a log file's readers hold no lock slot, so the log writer appends while they read; what
+# would free the file under them revokes them first (src/files/logreaders.c).
+target_link_options(sos PRIVATE -Wl,--wrap=f_open -Wl,--wrap=f_unlink -Wl,--wrap=f_rename
+    -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
 # ...and get_fattime() answers a date pinned for one call (src/files/fattime.c): tar dates a file
 # as it closes, without looking its name up again (#681).
 target_link_options(sos PRIVATE -Wl,--wrap=get_fattime)

@@ -102,6 +102,8 @@ static bool may_write(shell_t *sh, const char *cmd, const char *path) {
 const char *files_error(int fr) {
     if (fr == FILES_FULL)
         return "the card is full";
+    if (fr == FILES_ROTATED)
+        return "the log file was rotated: open it again";
     switch ((FRESULT)fr) {
     case FR_NO_FILE:      return "no such file";
     case FR_NO_PATH:      return "no such directory";
@@ -118,6 +120,8 @@ const char *files_error(int fr) {
 }
 
 const char *files_fr_str(int fr) {
+    if (fr == FILES_ROTATED)
+        return "the log file was rotated: open it again";
     return fr == FILES_FULL ? "the card is full" : FRESULT_str((FRESULT)fr);
 }
 
