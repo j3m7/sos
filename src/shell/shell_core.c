@@ -929,12 +929,10 @@ const char *shell_capture_refused(shell_t *sh, const words_t *w) {
     return NULL;
 }
 
-// The captured line asked a question: it hears NULL, as Ctrl-C gives it, so its owner frees what
-// it holds (as for a script's line, sub_settle()). The caller's job is set aside meanwhile: a
-// job the callback starts is ended, never put in its place.
-static void capture_unask(shell_t *sh) {
-    bool capturing = sh->pipe.capturing;
-    sh->pipe.capturing = true;              // what it says goes to the capture, dropped after
+// The line's own question is dropped: it hears NULL, as Ctrl-C gives it, so its owner frees what
+// it holds (as for a script's line, sub_settle(); #731). The shell's job is set aside meanwhile:
+// a job the callback starts is ended, never put in its place.
+static void unask_aside(shell_t *sh) {
     shell_job_fn job = sh->job;
     void *arg = sh->job_arg;
     shell_key_fn key = sh->key;
@@ -953,6 +951,14 @@ static void capture_unask(shell_t *sh) {
     sh->job = job;
     sh->job_arg = arg;
     sh->key = key;
+}
+
+// The captured line asked a question: unask_aside(), with what the callback says going to the
+// capture, dropped after.
+static void capture_unask(shell_t *sh) {
+    bool capturing = sh->pipe.capturing;
+    sh->pipe.capturing = true;
+    unask_aside(sh);
     sh->pipe.capturing = capturing;
 }
 
@@ -1092,13 +1098,16 @@ static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
     return true;
 }
 
+static bool sub_asked(const shell_t *sh);
+
 // The line's command (or chain) has started: with stages, the line ends when its job does.
 static void line_started(shell_t *sh) {
     pipeline_t *p = &sh->pipe;
     if (!piped(sh))                         // nothing to pipe through (the pager was out of
         return;                             // memory), or the command ended the session
-    if (sh->answer)                         // it asks a question: not a thing to pipe
-        pipe_release(sh);
+    if (sub_asked(sh))                      // it asks a question: not a thing to pipe (its
+        pipe_release(sh);                   // own: in a background step, sh->answer is the
+                                            // foreground's, never this line's)
     else if (sh->job && sh->key)            // a full-screen program: its own screen; what it
         pipe_release(sh);                   // printed before (a warning) shows under it
     else if (sh->job && !p->done) {         // a job: the line ends when it does, and with
@@ -1235,7 +1244,6 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
 // at[]. Each command's filters are opened first, then the commands start from the last to the
 // first (so the readers' checks run before anything is produced); if one refuses, those started
 // are stopped without a word and the line has done nothing.
-static bool sub_asked(const shell_t *sh);
 static void bg_unask(shell_t *sh, shell_bg_t *e);
 
 static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
@@ -1309,8 +1317,9 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
             shell_eprintf(sh, "%s: not in a pipeline\n", m->name);
             if (sh->cur)
                 bg_unask(sh, sh->cur);
-            else
-                shell_cancel_question(sh);  // all of it: a secret question turns echo off (#537)
+            else if (sh->answer)
+                unask_aside(sh);            // told, then all of it dropped: a secret question
+                                            // turns echo off (#537)
             ok = false;
         } else if (!m->running && (k > 0 || m->failed)) {
             ok = false;                     // it refused (it said why): the readers are stopped
