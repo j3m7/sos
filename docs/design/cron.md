@@ -71,8 +71,8 @@ table empties the list of entries waiting their turn (§6.1).
 
 In RAM each entry keeps its parsed schedule, number, limit, flags, last run (when, status) and a
 pointer to its line, copied at its own length onto the heap (`HEAP_SHELL`). The static part is
-about 24 B per entry, 400 B for 16, and the lines typically under 1 KB in all (the costing on
-#673).
+40 B per entry, 640 B for 16 (`sizeof(entry_t)` on the board, #775), and the lines typically
+under 1 KB in all.
 
 ### 3.2 What an entry runs
 
@@ -111,7 +111,7 @@ Commands over SSH that mean something different when unattended:
 
 | Command | Unattended |
 |---|---|
-| `wall`, `chat` | `wall` works (a message to every other shell); `chat` is full-screen: refused when added |
+| `wall`, `chat` | `wall` fails (`wall: this shell can't send messages`): the runner isn't a chat peer, only the console and SSH sessions are (`chat_register()`), so a task can't message the sessions (#775); `chat` is full-screen: refused when added |
 | `reboot` | console-only already |
 | `mail send` | always asks for `yes` before sending, so it stops the task ("asks a question"): mail can't be sent by cron |
 | `fetch`, `http` | work; a TLS connection is admitted by the usual checks (`tls_admit`), and a refusal fails the task |
@@ -210,8 +210,9 @@ an entry off it; `cron stop` ends the running task and the next in the list star
 While a task runs, a deleted entry's number isn't given to a new one: the end's log line and the
 crash marker (§8) name the task's entry.
 
-The runner is a `shell_t` on `HEAP_SHELL` (3.9 KB, as an SSH session's shell after #652),
-allocated when the task starts and freed when it ends, bound to a channel of cron's own:
+The runner (`runner_t`, 5056 B on the board: its `shell_t`, 3992 B as an SSH session's shell
+after #652, the inner line's state, the line, the output line) is on `HEAP_SHELL`, allocated
+when the task starts and freed when it ends, bound to a channel of cron's own:
 
 - `read` gives nothing; `columns` is -1 (no terminal: no progress lines, no screen); `admin` is
   false; `logout` is NULL.
@@ -334,9 +335,9 @@ and on a board without a checked clock it already runs by the RTC.
 
 From the costing on #673:
 
-- Idle: about 0.4 KB static for 16 entries, plus the lines on the heap (typically under 1 KB).
-- While a shell task runs: the runner shell, 3.9 KB, and a log line buffer, 0.2 KB, plus what the
-  command itself takes, as if typed. A `sh` task adds #685's 1 KB per nesting level.
+- Idle: 0.6 KB static for 16 entries, plus the lines on the heap (typically under 1 KB).
+- While a shell task runs: the runner, about 5 KB (its shell, the line and the output line),
+  plus what the command itself takes, as if typed. A `sh` task adds #685's 1 KB per nesting level.
 - While a Lua task runs: what any `lua -b` script takes (63.5 KB for a small one with core 1
   parked, measured on dev-1).
 - Flash: about 5-8 KB.
