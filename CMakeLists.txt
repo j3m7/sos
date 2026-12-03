@@ -626,7 +626,8 @@ target_include_directories(sos PRIVATE
 # all of main RAM is heap. Measured peak is ~3.2K during an SSH login (`mem` shows it); the rest is
 # headroom for TLS and future work. Interrupt handlers, including lwIP/cyw43 processing, use this
 # stack. The size is the banks' and can't change: the linker script asserts it too.
-set(SOS_CORE0_STACK_SIZE 0x2000 CACHE STRING "Core 0 stack size in bytes (the scratch banks: 0x2000)")
+set(SOS_CORE0_STACK_SIZE 0x2000 CACHE STRING
+    "Core 0 stack size in bytes (the scratch banks: 0x2000)")
 if (NOT SOS_CORE0_STACK_SIZE EQUAL 8192)
     message(FATAL_ERROR "SOS_CORE0_STACK_SIZE is ${SOS_CORE0_STACK_SIZE}: core 0's stack is the "
         "two scratch banks, 0x2000 bytes (config/ld/memory_ram.incl)")

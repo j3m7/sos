@@ -291,7 +291,8 @@ TEST(sd_stopped_and_skipped) {
     CHECK(is("not checked: encrypted with another board's key"));
 }
 
-TEST_MAIN(RUN(ram_pass); RUN(ram_skip_under_reserve); RUN(ram_stack_guards); RUN(ram_warn_and_fail); RUN(image_pass);
+TEST_MAIN(RUN(ram_pass); RUN(ram_skip_under_reserve); RUN(ram_stack_guards); RUN(ram_warn_and_fail);
+          RUN(image_pass);
           RUN(image_body_changed); RUN(image_item_changed); RUN(image_skip_and_warn);
           RUN(hash_pieces); RUN(hash_matches); RUN(sd_pass); RUN(sd_warn); RUN(sd_fail);
           RUN(sd_stopped_and_skipped);)

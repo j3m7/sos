@@ -1350,7 +1350,7 @@ the step allocates nothing.
 | PASS | all hold | `in use 96 KB (tags 81 KB), arena 210 KB of 380 KB` |
 | WARN | the tags' sum over the bytes in use, twice | `tags hold 312 KB, heap in use 120 KB: a double release?` |
 | WARN | in use plus free isn't the arena | `mallinfo: in use + free 210 KB, arena 212 KB` |
-| FAIL | the arena's end beyond the stack guard or the heap's limit | `heap end 0x2007e010 beyond the stack guard 0x2007e000` |
+| FAIL | the arena's end beyond the stack guard or the heap's limit | `heap end 0x20080010 beyond the stack guard 0x20080000` |
 
 **Expected on dev-1:** PASS, `in use` about 100 KB idle.
 
@@ -1532,7 +1532,7 @@ of flash moved to `flashlayout.h`, which asserts their order.
 | `rtc-drift` | `XOSC +1210+-3 ppm: beyond the chip's 1000 ppm clock margin` | `XOSC +1210+-3.0 ppm: beyond the chip's 1000 ppm margin` |
 | `core1` | `loop.lua waiting for core 0 (http) for 12 s` | `loop.lua waiting for core 0, running 82 s` (the request's kind isn't kept) |
 | `supply` | `on USB, VSYS min 4.61 V; BOD on at 0.946 V` | phase 1's text plus `; BOD on` (`VSYS min 4.61 V since the last check, USB power; BOD on`) |
-| `heap-sum` | `heap end 0x2007e010 beyond the stack guard 0x2007e000` | the same, and `heap end ... beyond its limit ...` for the lower of `__HeapLimit` and `__StackLimit` |
+| `heap-sum` | `heap end 0x20080010 beyond the stack guard 0x20080000` | the same, and `heap end ... beyond its limit ...` for the lower of `__HeapLimit` and `__StackLimit` |
 
 A result joins its second part (the XOSC after the RTC) only if the whole stays under 63
 characters; `health state-dump` prints both in full.
