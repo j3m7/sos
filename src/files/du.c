@@ -179,7 +179,7 @@ static void on_enter(du_job_t *j, const FILINFO *fi) {
     j->dirs++;
     du_level_t *l = &j->level[d - 1];
     memset(l, 0, sizeof(*l));
-    l->own = j->exfat ? fi->fsize : 0;
+    l->own = j->exfat ? walk_dir_size(&j->walk) : 0;   // FILINFO's is 0 for a directory
     if (d >= 2)
         j->level[d - 2].slots += entry_slots(j, fi);
 }

@@ -1,14 +1,15 @@
 /* SOS override of pico_standard_link/script_include/sections_stack.incl.
  *
- * Core 0 stack goes in the STACK0 region at the top of main RAM (see memory_ram.incl) instead of
- * SCRATCH_Y. The core 1 stack stays in SCRATCH_X as in the SDK default.
+ * Core 0's stack goes in STACK0, the scratch banks (see memory_ram.incl). The SDK's core 1 stack
+ * (`core1_stack`, section .stack1) is discarded: SOS starts core 1 on a heap stack with
+ * multicore_launch_core1_with_stack(), and a multicore_launch_core1() brought in later, which
+ * would use core1_stack, fails the link on the discarded section instead of running core 1 on
+ * core 0's stack.
  */
 SECTIONS
 {
-    .stack1_dummy (NOLOAD):
-    {
-        *(.stack1*)
-    } > SCRATCH_X
+    /DISCARD/ : { *(.stack1*) }
+    .stack1_dummy (NOLOAD): { } > SCRATCH_X
     .stack_dummy (NOLOAD):
     {
         KEEP(*(.stack*))

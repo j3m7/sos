@@ -552,6 +552,10 @@ void sshd_poll(void) {
 
 // --- attach ------------------------------------------------------------------------------------
 
+// Attaching ends the shell that runs `attach`, its background jobs with it (session_attach()):
+// the first `attach` with jobs says so (shell_jobs_warn()), as logout does.
+#define ATTACH_KEEP ", or drop the connection to detach this shell too"
+
 void sshd_attach(shell_t *sh, const char *arg) {
     ssh_shell_t *self = shell_of(sh);
     if (!self) {
@@ -589,6 +593,8 @@ void sshd_attach(shell_t *sh, const char *arg) {
             shell_job_failed(sh);
             return;
         }
+        if (shell_jobs_warn(sh, "attach", ATTACH_KEEP))
+            return;
         attach_request[self->slot] = (int)n;
         return;
     }
@@ -604,7 +610,7 @@ void sshd_attach(shell_t *sh, const char *arg) {
     } else if (!detach_wanted(t)) {
         shell_eprintf(sh, "attach: session %lu has nothing to keep\n", k);
         shell_job_failed(sh);
-    } else {
+    } else if (!shell_jobs_warn(sh, "attach", ATTACH_KEEP)) {
         attach_request[self->slot] = -(int)k;
     }
 }

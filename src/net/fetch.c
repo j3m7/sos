@@ -35,6 +35,7 @@
 #include "core/heaptag.h"
 #include "files/bigjob.h"
 #include "files/files.h"
+#include "files/partname.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/sha256hw.h"
@@ -45,7 +46,6 @@
 #include "shell/termtext.h"
 
 #define PATH_LEN      256           // as the file commands (FatFs long names: 255 characters)
-#define PART_SUFFIX   ".part"
 #define BUF_SIZE      4096          // body bytes gathered before each write
 #define STEP_US       20000         // work per job step, as the file commands
 #define WAIT_SAY_US   2000000       // nothing yet after this long: say what it waits for
@@ -331,9 +331,11 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
         // remove (#556).
         FRESULT fr = f_open(&j->f, j->part, FA_WRITE | FA_CREATE_NEW);
         if (fr != FR_OK) {
-            shell_eprintf(sh, "fetch: %s: %s\n", j->part,
-                          fr == FR_EXIST ? "exists (move or remove it)"
-                                         : files_error_at(fr, FILES_CREATE, j->part));
+            if (fr == FR_EXIST)
+                files_part_exists(sh, "fetch", j->part);
+            else
+                shell_eprintf(sh, "fetch: %s: %s\n", j->part,
+                              files_error_at(fr, FILES_CREATE, j->part));
             return false;
         }
         j->open = j->created = true;
@@ -469,13 +471,10 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
             return false;
         }
     }
-    size_t len = strlen(j->path);
-    if (len + sizeof(PART_SUFFIX) > PATH_LEN) {
+    if (!part_name(j->part, PATH_LEN, j->path)) {
         shell_eprintf(sh, "fetch: path too long\n");
         return false;
     }
-    memcpy(j->part, j->path, len);
-    memcpy(j->part + len, PART_SUFFIX, sizeof(PART_SUFFIX));
     if (!files_write_allowed(sh, j->path) || !files_write_allowed(sh, j->part)) {
         shell_eprintf(sh, "fetch: %s: not allowed to change this path\n", j->path);
         return false;

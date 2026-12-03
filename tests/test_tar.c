@@ -781,7 +781,7 @@ TEST(xf_never_overwrites_a_part) {
     card_add("/out/dir", true, "", 0);
     card_add("/out/dir/random.bin.part", false, "mine", 4);
     run("tar xf /a.tar -C /out");
-    CHECK_HAS("dir/random.bin: its .part exists (move or remove it)\n");
+    CHECK_HAS("dir/random.bin: random.bin.part exists (move or remove it)\n");
     CHECK_HAS("3 files, 2 directories, 1 skipped: ");  // dir/ was already there
     CHECK(card_text("/out/dir/random.bin.part", "mine"));
     CHECK(card_exact("/out/dir/random.bin") < 0);

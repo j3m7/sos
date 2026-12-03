@@ -10,7 +10,9 @@ DESCRIPTION
     is moved aside to <to>.old for the swap, then removed). A job: Ctrl-C
     stops it and removes the .part, as does the console locking itself; an
     existing <to> stays as it was. A <to>.part already there is someone's
-    file: cp refuses ('exists (move or remove it)') and leaves it. About
+    file: cp refuses ('exists (move or remove it)') and leaves it. A <to>
+    whose name is too long to take '.part' (FatFs allows 255 characters)
+    is copied to its name cut to 250 characters + '.part', beside it. About
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card

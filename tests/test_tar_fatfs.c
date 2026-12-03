@@ -175,7 +175,7 @@ static const shell_io_t io_console = {.name = "console", .admin = true};
 static shell_t sh;
 
 static void run(const char *line) {
-    char buf[256];
+    char buf[1024];
     char *argv[16];
     int argc = 0;
     snprintf(buf, sizeof(buf), "%s", line);
@@ -278,7 +278,65 @@ TEST(xf_dates_a_file_synced_just_before_its_close) {
     tick = 1000;
 }
 
+// A name of 254 characters (the longest a path under "/" holds: PATH_LEN 256): its "<name>.part"
+// would be 259, past FatFs's 255, so the temporary is cut (files/partname.h). tar cf archives
+// it, tar xf restores it, and nothing is left behind.
+static void long_name_round_trip(BYTE fmt) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, fmt, 1, 0);
+    CHECK(disk != NULL);
+    if (!disk)
+        return;
+    CHECK(fsck_disk_mount(disk));
+    exfat = fmt == FM_EXFAT;
+    memset(&sh, 0, sizeof(sh));
+    sh.io = &io_console;
+    strcpy(sh.cwd, "/");
+    failed_calls = 0;
+
+    char name[300] = "/";
+    memset(name + 1, 'n', 254);
+    name[255] = '\0';
+    FIL f;
+    UINT bw;
+    CHECK(f_open(&f, name, FA_WRITE | FA_CREATE_NEW) == FR_OK);
+    CHECK(f_write(&f, "long\n", 5, &bw) == FR_OK && bw == 5);
+    CHECK(f_close(&f) == FR_OK);
+
+    char line[600];
+    snprintf(line, sizeof(line), "tar cf /a.tar %s", name);
+    run(line);
+    CHECK(strstr(out, "0 skipped") != NULL);
+    CHECK(f_unlink(name) == FR_OK);
+    run("tar xf /a.tar");
+    CHECK(strstr(out, "1 files, 0 directories, 0 skipped") != NULL);
+    if (!strstr(out, "0 skipped"))
+        fprintf(stderr, "  output: \"%s\"\n", out);
+    CHECK_EQ(failed_calls, 0);
+    char got[8] = "";
+    UINT br = 0;
+    CHECK(f_open(&f, name, FA_READ) == FR_OK);
+    CHECK(f_read(&f, got, sizeof(got), &br) == FR_OK && br == 5 && !memcmp(got, "long\n", 5));
+    f_close(&f);
+    DIR d;                                  // only the archive and the file: no temporary left
+    FILINFO fi;
+    int n = 0;
+    CHECK(f_opendir(&d, "/") == FR_OK);
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+        n++;
+    f_closedir(&d);
+    CHECK_EQ(n, 2);
+
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+TEST(a_254_character_name_round_trips_through_tar) {
+    long_name_round_trip(FM_FAT32);
+    long_name_round_trip(FM_EXFAT);
+}
+
 TEST_MAIN(
+    RUN(a_254_character_name_round_trips_through_tar);
     RUN(xf_dates_files_and_directories_on_fat32);
     RUN(xf_dates_files_and_directories_on_exfat);
     RUN(xf_of_a_gzipped_archive_dates_them_too);

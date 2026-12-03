@@ -810,7 +810,7 @@ TEST(cp_keeps_the_old_destination_and_never_clobbers_a_part) {
     CHECK(card_find("/copy.part") < 0 && card_find("/copy.old") < 0);
     card_add("/other.part", false, "mine");
     run("cp big other");
-    CHECK(strstr(out, "cp: other.part exists") != NULL);
+    CHECK(strstr(out, "cp: other.part: exists (move or remove it)") != NULL);
     CHECK(!strcmp(card[card_find("/other.part")].data, "mine"));
     CHECK(card_find("/other") < 0);
 }

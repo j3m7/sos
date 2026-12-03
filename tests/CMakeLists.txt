@@ -339,6 +339,12 @@ add_executable(test_path test_path.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_path PRIVATE ${SOS_ROOT}/src)
 add_test(NAME path COMMAND test_path)
 
+# src/files/partname.h: a writer's "<path>.part", a name too long for it cut on a character
+# boundary (#768).
+add_executable(test_partname test_partname.c)
+target_include_directories(test_partname PRIVATE ${SOS_ROOT}/src)
+add_test(NAME partname COMMAND test_partname)
+
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)
 target_include_directories(test_bigjob PRIVATE ${SOS_ROOT}/src)
@@ -1027,6 +1033,13 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
+    # src/files/freecount.c: a free-space count feeds the watchdog at each read (a whole FAT32 FAT
+    # on a 64 GB image), and only while it counts.
+    add_executable(test_freecount test_freecount.c fsck_disk.c ${SOS_ROOT}/src/files/freecount.c)
+    target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_freecount PRIVATE fatfs_host)
+    add_test(NAME freecount COMMAND test_freecount)
+
     # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
     add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c)
     target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
@@ -1587,6 +1600,10 @@ if (TARGET wolfssh_host)
     add_executable(test_sftp_setstat_wolfssh test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_setstat_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sftp_setstat_wolfssh COMMAND test_sftp_setstat_wolfssh)
+    # The shell's buffers: a shell login gets them, an SFTP session none, even asking for a shell.
+    add_executable(test_sshd_rings test_sshd_rings.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_rings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_rings COMMAND test_sshd_rings)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
@@ -1596,7 +1613,8 @@ if (TARGET wolfssh_host)
     target_compile_definitions(test_sshd_authlog PRIVATE MEMCARD_NO_TIME)
     target_link_libraries(test_sshd_authlog PRIVATE wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
-    foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh)
+    foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
+             test_sshd_rings)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})
