@@ -265,7 +265,8 @@ in memory once read), the log writer keeps its lines in memory,
 and the other `sd` commands say `the card is being checked (sd check)`. It prints one line per
 problem and a summary, which also goes to the log (`sd: check: ...`). It reads only;
 `sd check fix` (below) repairs. Ctrl-C stops it. When it ends the card is left as `sd unmount` leaves it:
-unmounted until `sd mount`. The report can't be written to a file on the card: the card is
+unmounted until `sd mount`, which the last line says (`the card stays unmounted: 'sd mount'
+mounts it again`); no other command mounts it meanwhile. The report can't be written to a file on the card: the card is
 unmounted, so `sd check > file` is refused before the check starts.
 `sd check | more` works, as the pager keeps its lines in memory.
 

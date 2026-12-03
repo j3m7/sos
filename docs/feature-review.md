@@ -1005,7 +1005,8 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    second figure from step 4 (to within a cluster or two of /review's own entry).
 6. `sd unmount`, then `sd check`
    You should see: one line per pass, any problems or `note:` lines, then a summary
-   (`no problems`, or the counts). It only reads.
+   (`no problems`, or the counts), and `the card stays unmounted: 'sd mount' mounts it again`.
+   It only reads.
 7. `ls /`, then `sd`
    You should see: `ls` refused with `the card was unmounted with 'sd unmount': 'sd mount' on
    the serial console mounts it again`, and `sd` saying `card:   unmounted by hand ('sd mount'

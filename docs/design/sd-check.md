@@ -105,7 +105,9 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
    start on a card that hasn't mounted since boot, where the flag is false, so the check sets
    it rather than leaving it as it was. Whoever just checked the card may be about to pull it,
    and the log writer's quiet retry shouldn't remount it under them. The card ends up as
-   `sd unmount` leaves it: unmounted until `sd mount` (§1).
+   `sd unmount` leaves it: unmounted until `sd mount` (§1), which every end of a check with a
+   shell says in a last line, `the card stays unmounted: 'sd mount' mounts it again`. Before
+   #766 the next command remounted it.
 6. **Reads only** in the check phases. The checker gets a read callback and no write callback.
    Repair (§10) adds writes later, and only under the same rule.
 

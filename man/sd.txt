@@ -49,7 +49,8 @@ DESCRIPTION
     other 'sd' commands refuse. It prints one line per problem, then
     a summary, which also goes to the log. It never writes to the card;
     'sd check fix' repairs. Ctrl-C stops it. Afterwards the card is
-    left as 'sd unmount' leaves it: 'sd mount' mounts it again.
+    left as 'sd unmount' leaves it, and the last line says so: 'the card
+    stays unmounted: 'sd mount' mounts it again'. Nothing else mounts it.
     The report can't go to a file on the card: the card is unmounted, so
     'sd check > file' is refused before the check starts. 'sd check | more'
     works.

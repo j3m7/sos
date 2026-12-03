@@ -1519,6 +1519,8 @@ static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, 
         shell_eprintf(sh, "%s\n", line);
         shell_job_failed(sh);
     }
+    if (sh)                                 // nothing else mounts it now (#766)
+        shell_printf(sh, "the card stays unmounted: 'sd mount' mounts it again\n");
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", check_tag(), line);
     check_fix = false;
     return false;
