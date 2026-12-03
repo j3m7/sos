@@ -3,9 +3,9 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Test of the release gate, tools/release/gate.sh (issue #658), in a scratch repository of its
-# own (a copy of the script), with a stand-in gh that answers the check-runs query from a file:
-# no network, nothing signed (a "signed" tag is written with git mktag and a fake signature
-# block; the gate only looks for one). Exits with the number of failed checks.
+# own (a copy of the script), with a stand-in gh that answers the check-runs and branch queries
+# from files: no network. Tags are signed with SSH keys made for the test: one in the scratch
+# main's keys/allowed_signers, one not. Needs ssh-keygen. Exits with the number of failed checks.
 #
 # Usage: tools/test/release-gate-test.sh
 
@@ -27,13 +27,25 @@ repo=$tmp/repo
 mkdir -p "$repo/tools/release" "$tmp/bin"
 cp "$root/tools/release/gate.sh" "$repo/tools/release/"
 q git init -q "$repo"
+command -v ssh-keygen >/dev/null || { echo "FAIL: release gate test needs ssh-keygen"; exit 1; }
+# Two signing keys: "release", named in main's keys/allowed_signers, and "other", not.
+for k in release other; do
+    ssh-keygen -q -t ed25519 -N '' -C "$k" -f "$tmp/$k" || exit 1
+done
+mkdir -p "$repo/keys"
+echo "sos-release namespaces=\"git\" $(cut -d' ' -f1,2 "$tmp/release.pub")" >"$repo/keys/allowed_signers"
 g() { git -C "$repo" "$@"; }
 commit() { echo "$1" >>"$repo/f"; q g add -A; q g commit -qm "$1"; g rev-parse HEAD; }
 
-# gh: the check runs of a commit, from $tmp/runs (name<TAB>status<TAB>conclusion per line);
-# exit 1 with a message when $tmp/runs-error exists.
+# gh: a branch's "protected" from $RUNS.protected (true unless that file says otherwise);
+# otherwise the check runs of a commit, from $tmp/runs (name<TAB>status<TAB>conclusion per
+# line); exit 1 with a message when $tmp/runs-error exists.
 cat >"$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
+if [[ $* == *repos/*/branches/* ]]; then
+    [[ -f $RUNS.protected ]] && { cat "$RUNS.protected"; exit 0; }
+    echo true; exit 0
+fi
 [[ -f $RUNS.error ]] && { echo "HTTP 403: rate limited" >&2; exit 1; }
 cat "$RUNS"
 GH
@@ -66,8 +78,9 @@ says() {                                # says <what> <text>: the last check's o
     fi
 }
 
-# signed_tag <name> <commit> <message...>: an annotated tag with a signature block, unsigned.
-signed_tag() {
+# fake_tag <name> <commit> <message...>: an annotated tag with a signature block typed in, not
+# a signature.
+fake_tag() {
     local name=$1 c=$2
     shift 2
     {
@@ -78,6 +91,17 @@ signed_tag() {
     local obj
     obj=$(git -C "$repo" mktag <"$tmp/tagobj") || { echo "mktag failed"; exit 1; }
     g update-ref "refs/tags/$name" "$obj"
+}
+# signed_tag [--key release|other] <name> <commit> <message...>: a tag signed with a test key
+# (release by default), one -m per message paragraph.
+signed_tag() {
+    local key=release
+    if [[ $1 == --key ]]; then key=$2; shift 2; fi
+    local name=$1 c=$2 m=()
+    shift 2
+    for p in "$@"; do [[ -n $p ]] && m+=(-m "$p"); done
+    q g -c gpg.format=ssh -c user.signingkey="$tmp/$key" tag -s "${m[@]}" "$name" "$c" ||
+        { echo "signing $name failed"; exit 1; }
 }
 
 c1=$(commit one)
@@ -109,9 +133,27 @@ signed_tag v0.1.0 "$c1" "SOS v0.1.0"
 check "a signed tag with only a subject" 1 v0.1.0 "$c1"
 says "a signed tag with only a subject" "nothing after its subject line"
 q g tag -d v0.1.0
+fake_tag v0.1.0 "$c1" "SOS v0.1.0" "" "Upgrade notes: none."
+check "a typed-in signature block" 1 v0.1.0 "$c1"
+says "a typed-in signature block" "doesn't verify against main's keys/allowed_signers"
+q g tag -d v0.1.0
+signed_tag --key other v0.1.0 "$c1" "SOS v0.1.0" "" "Upgrade notes: none."
+check "a tag signed by a key not in allowed_signers" 1 v0.1.0 "$c1"
+says "a tag signed by a key not in allowed_signers" "doesn't verify against main's keys/allowed_signers"
+# The commit's own allowed_signers doesn't count: only main's.
+q g checkout -qb own-signers
+echo "sos-release namespaces=\"git\" $(cut -d' ' -f1,2 "$tmp/other.pub")" >>"$repo/keys/allowed_signers"
+q g commit -qam "trust another key"
+cs=$(g rev-parse HEAD)
+q g checkout -q main
+q g tag -d v0.1.0
+signed_tag --key other v0.1.0 "$cs" "SOS v0.1.0" "" "Upgrade notes: none."
+check "a key trusted only by the tagged commit" 1 v0.1.0 "$cs"
+says "a key trusted only by the tagged commit" "doesn't verify against main's keys/allowed_signers"
+q g tag -d v0.1.0
 signed_tag v0.1.0 "$c1" "SOS v0.1.0" "" "Upgrade notes: none." "Known issues: none."
 check "a signed tag with notes" 0 v0.1.0 "$c1"
-says "a signed tag with notes" "is annotated and signed"
+says "a signed tag with notes" "is signed by a key in main's keys/allowed_signers: Good"
 c2=$(commit two)
 g update-ref refs/remotes/origin/main "$c2"
 check "a tag naming another commit" 1 v0.1.0 "$c2"
@@ -129,6 +171,33 @@ check "an older main commit" 0 --dry-run v0.2.0 "$c1"
 g update-ref refs/remotes/origin/release/v0.1 "$c3"
 check "a patch release on its release branch" 0 --dry-run v0.1.1 "$c3"
 says "a patch release on its release branch" "is on release/v0.1 (a patch release)"
+says "a patch release on its release branch" "descends from v0.1.0, on main"
+says "a patch release on its release branch" "release/v0.1 is a protected branch"
+echo false >"$tmp/runs.protected"
+check "a patch release on an unprotected branch" 1 --dry-run v0.1.1 "$c3"
+says "a patch release on an unprotected branch" "release/v0.1 is not a protected branch"
+rm "$tmp/runs.protected"
+q g tag -d v0.1.0
+check "a patch release with no .0 release" 1 --dry-run v0.1.1 "$c3"
+says "a patch release with no .0 release" "has no release v0.1.0"
+q g tag v0.1.0 "$c1"
+check "a patch release whose .0 is a lightweight tag" 1 --dry-run v0.1.1 "$c3"
+says "a patch release whose .0 is a lightweight tag" "has no release v0.1.0"
+q g tag -d v0.1.0
+signed_tag v0.1.0 "$c1" "SOS v0.1.0" "" "Upgrade notes: none."
+q g checkout -q --orphan unrelated
+co=$(commit unrelated)
+q g checkout -q -f main
+g update-ref refs/remotes/origin/release/v0.1 "$co"
+check "a patch release from an unrelated history" 1 --dry-run v0.1.1 "$co"
+says "a patch release from an unrelated history" "doesn't descend from v0.1.0"
+q g tag -d v0.1.0
+signed_tag v0.1.0 "$c3" "SOS v0.1.0" "" "Upgrade notes: none."
+g update-ref refs/remotes/origin/release/v0.1 "$c3"
+check "a patch release whose .0 is not on main" 1 --dry-run v0.1.1 "$c3"
+says "a patch release whose .0 is not on main" "v0.1.0 is not on main"
+q g tag -d v0.1.0
+signed_tag v0.1.0 "$c1" "SOS v0.1.0" "" "Upgrade notes: none."
 check "a .0 release on a release branch" 1 --dry-run v0.1.0 "$c3"
 says "a .0 release on a release branch" "is not on main"
 check "a candidate on a release branch" 1 --dry-run v0.1.1-rc.1 "$c3"
