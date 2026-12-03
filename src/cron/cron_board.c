@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// cron_port.h on the board: the clock and zone, FatFs for /var/conf/cron.tab, the cron_off
+// cron_port.h on the board: the clock and zone, FatFs for the table's files, the cron_off
 // setting, POWMAN scratch 5 for the crash marker, and the reset reason.
 
 #include "cron/cron_port.h"
@@ -27,10 +27,6 @@
 #include "mail/mime_view.h"
 #endif
 
-#define TAB_PATH "/var/conf/cron.tab"
-#define TAB_PART TAB_PATH ".part"
-#define TAB_OLD TAB_PATH ".old"
-
 // POWMAN scratch 5: glitchdet.c owns 0-4 (its comment lists who has the others).
 #define REG_MARKER (powman_hw->scratch[5])
 
@@ -50,20 +46,25 @@ void cron_port_show(int64_t t, char *buf, unsigned len) {
     tzshow_format(tzshow_rule(), t, TZSHOW_DATE_TIME, buf, len);
 }
 
+uint32_t cron_port_zone(void) {
+    (void)tzshow_rule();                // parsed again only when the saved text changed
+    return tzshow_parses();
+}
+
 uint32_t cron_port_card(void) {
     return sdcard_mounted() ? sdcard_generation() : 0;
 }
 
-int cron_port_tab_read(char *buf, size_t size, const char **why) {
+int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
     FIL *f = heap_alloc(HEAP_SHELL, sizeof(FIL));
     if (!f) {
         *why = "not enough memory";
         return -1;
     }
     int n = -1;
-    FRESULT fr = f_open(f, TAB_PATH, FA_READ);
+    FRESULT fr = f_open(f, path, FA_READ);
     if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
-        n = 0;
+        n = CRON_FILE_NONE;
     } else if (fr != FR_OK) {
         *why = "can't be opened";
     } else {
@@ -80,7 +81,7 @@ int cron_port_tab_read(char *buf, size_t size, const char **why) {
     return n;
 }
 
-const char *cron_port_tab_write(const char *buf, size_t len) {
+const char *cron_port_write(const char *path, const char *buf, size_t len) {
     if (!sdcard_mounted())
         return "no card";
     FRESULT fr = f_mkdir("/var");
@@ -94,7 +95,7 @@ const char *cron_port_tab_write(const char *buf, size_t len) {
         return "not enough memory";
     const char *why = NULL;
     UINT put = 0;
-    if (f_open(f, TAB_PART, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
+    if (f_open(f, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
         why = "can't be written";
     } else {
         if (f_write(f, buf, (UINT)len, &put) != FR_OK || put != len)
@@ -103,22 +104,17 @@ const char *cron_port_tab_write(const char *buf, size_t len) {
             why = "the card failed";
     }
     heap_release(HEAP_SHELL, f);
-    if (why) {
-        f_unlink(TAB_PART);
-        return why;
-    }
-    // In place of the old table: aside first, so that a failed rename puts it back.
-    f_unlink(TAB_OLD);
-    bool aside = f_rename(TAB_PATH, TAB_OLD) == FR_OK;
-    if (f_rename(TAB_PART, TAB_PATH) != FR_OK) {
-        if (aside)
-            f_rename(TAB_OLD, TAB_PATH);
-        f_unlink(TAB_PART);
-        return "can't be renamed into place";
-    }
-    if (aside)
-        f_unlink(TAB_OLD);
-    return NULL;
+    return why;
+}
+
+int cron_port_rename(const char *from, const char *to) {
+    FRESULT fr = f_rename(from, to);
+    return fr == FR_OK ? 0 : fr == FR_NO_FILE || fr == FR_NO_PATH ? CRON_FILE_NONE : -1;
+}
+
+int cron_port_unlink(const char *path) {
+    FRESULT fr = f_unlink(path);
+    return fr == FR_OK ? 0 : fr == FR_NO_FILE || fr == FR_NO_PATH ? CRON_FILE_NONE : -1;
 }
 
 bool cron_port_off(void) {

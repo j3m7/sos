@@ -7,8 +7,8 @@ its output in the log (#673). The design, with the decisions behind it, is
 | File | What it does |
 |---|---|
 | `cron_sched.c` | Pure: the schedule words, `cron_due()` (a due minute in (previous, now] of local time), `cron_next()`, the once-a-minute tick (`cron_tick()`: DST changes, clock steps, pauses) and a `cron.tab` line. Host tests: `tests/test_cron_sched.c`. |
-| `cron.c` | The table in RAM and `/var/conf/cron.tab`, the tick from `cron_poll()`, the runner, the time limit, the crash marker and the `cron` command. Host tests: `tests/test_cron.c`, over the fakes of `cron_port.h`. |
-| `cron_port.h` | What `cron.c` needs from the board: the clock and zone, the table file, the `cron_off` setting, the crash marker, the reset reason. |
+| `cron.c` | The table in RAM and `/var/conf/cron.tab` (saved through `.part` and `.old`, read from `.old` after a save a crash cut short; lines that don't load kept as they are), the tick from `cron_poll()`, the runner, the time limit, the crash marker and the `cron` command. Host tests: `tests/test_cron.c`, over the fakes of `cron_port.h`. |
+| `cron_port.h` | What `cron.c` needs from the board: the clock and zone, the card's files, the `cron_off` setting, the crash marker, the reset reason. |
 | `cron_board.c` | `cron_port.h` on the board: `timesync`, `tzshow`, FatFs, `settings()`, POWMAN scratch 5, `resetwhy()`. |
 
 ## How a task runs
@@ -16,8 +16,9 @@ its output in the log (#673). The design, with the decisions behind it, is
 - **The tick.** `cron_poll()` runs every main-loop pass. Once a card is mounted it reads the
   table (again when another card is mounted) and, the first time, checks the crash marker. On
   each new UTC minute, with a checked clock, it runs the `at boot` entries once, then asks
-  `cron_tick()` for the span of local time since the last tick and starts each entry due in it.
-  A second entry due while a task runs is skipped and logged.
+  `cron_tick()` for the span of local time since the last tick (started again after a clock
+  step or a new zone). The entries due in a tick go on a short list and start in turn, one
+  after another; an entry due while an earlier tick's task still runs is skipped and logged.
 - **The runner.** A `shell_t` on `HEAP_SHELL`, allocated when a task starts and freed when it
   ends, bound to cron's own channel: nothing to read, no terminal (`columns` -1), `admin` false.
   `shell_bind()` puts it in `shell_nth()`'s list, so `rm -r` respects its working directory

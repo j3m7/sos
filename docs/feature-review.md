@@ -224,8 +224,9 @@ Write down any WARN or FAIL with its reason.
     stopped (the time limit (1 min))` and `ended: stopped (the time limit (1 min)) after 60 s`.
     `cron run M` again, then **[ssh]** `cron stop` ends it with `(cron stop from ssh ...)`.
 13. **[console]** `cron off`, then `cron status`; `cron on`
-    You should see: `cron: off (cron on turns it on)`; while off, the uptime entry's runs are
-    logged as `skipped: cron is off`. Then `cron: on`.
+    You should see: `cron: off (cron on turns it on)`; while off, the uptime entry's skip is
+    logged once, `skipped: cron is off (said once until cron is on again)`, not each minute.
+    Then `cron: on`.
 14. Clean up: `cron del N`, `cron del M`, `rm /var/conf/p.sh`, `cron`
     You should see: `cron: no entries` (unless the board had its own before).
 

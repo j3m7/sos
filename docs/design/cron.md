@@ -22,7 +22,7 @@ own internal timers, none open to the user.
 | 3 | Where the table lives | 16 entries, parsed into RAM from a file in a console-only path (the costing's design A) |
 | 4 | Schedule syntax | a subset: `every <n>m\|h\|d`, `at HH:MM [daily\|<weekday>[,...]]`, `at boot` |
 | 5 | Time | runs only with a checked clock (`timesync_clock_checked()`: the RTC set and no boot NTS check owed; on images without NTS, the RTC); in the local zone if one is set, else UTC; a time skipped or repeated by DST runs once; missed runs aren't caught up |
-| 6 | Overlap and limits | one task at a time; an entry due while one runs is skipped and logged; a time limit, 10 minutes by default, set per entry, stops the task as Ctrl-C does |
+| 6 | Overlap and limits | one task at a time; entries due in the same minute run in turn; an entry due while an earlier minute's task runs is skipped and logged; a time limit, 10 minutes by default, set per entry, stops the task as Ctrl-C does |
 | 7 | Memory | one runner shell while a task runs; the table a fixed array |
 | 8 | Logging and status | every start, end, skip and stop logged; `cron status`, `cron stop`, `cron off`/`on` |
 | 9 | Crash behaviour | a crash or watchdog reset during a task holds only that entry, logged, until `cron run <n>` or `cron enable <n>` |
@@ -41,16 +41,25 @@ At most `CRON_MAX` 16 entries, each numbered 1 to 16 (the smallest free number w
 number is never reused while its entry exists). They are kept in `/var/conf/cron.tab`. /var/conf
 is console-only (path.h), so only `cron` on the console writes the file. It is read at boot,
 after the card is mounted, and again when the card changes (#446). Nothing is hand-edited: the
-file is written whole by `cron add`, `cron del`, `cron enable` and `cron disable`, through a
-`.part` file and a rename, as `cp` does (#556). One line per entry:
+file is written whole by `cron add`, `cron del`, `cron enable` and `cron disable` (and the crash
+rule, §8). In an order a crash at any step can't lose it in: `cron.tab.part` written, `cron.tab`
+renamed `cron.tab.old` (an `.old` an earlier save left is removed first, but only while
+`cron.tab` is there), `.part` renamed `cron.tab`, `.old` removed. A boot that finds no `cron.tab`
+reads `cron.tab.old` and logs it (`cron: /var/conf/cron.tab is missing (a save was cut short):
+cron.tab.old read`); the next save puts things right. The host tests cut the power after each
+step. One line per entry:
 
 ```
 3 at 03:15 mon,thu limit=20 on sh /var/conf/scripts/refresh.sh
 ```
 
 That is: the number, the schedule, the limit in minutes (`limit=` only when it isn't the default),
-`on` or `off`, and what it runs. A line that doesn't parse when loaded is skipped and logged
-(`cron: /var/conf/cron.tab:4: ...; entry skipped`). The others load.
+`on` or `off`, and what it runs. A line that doesn't load is logged (`cron: /var/conf/cron.tab:4:
+...; not loaded (the line is kept as it is)`) and kept: `cron` lists it, and each save writes it
+back as it was, after the entries, so that nothing in the file is lost by a save (the crash rule's
+included). A line doesn't load when it doesn't parse, repeats a number, has a command line over
+`SHELL_LINE_MAX`, or fails the add check (§3.2, §4): the file is checked as `cron add` checks,
+against a file written some other way. The others load.
 
 In RAM each entry keeps its parsed schedule, number, limit, flags, last run (when, status) and a
 pointer to its line, copied at its own length onto the heap (`HEAP_SHELL`). The static part is
@@ -158,6 +167,10 @@ time now and the local time at the previous tick. An entry is due when one of it
   became checked): when UTC moved by more than 2 minutes since the previous tick, or backwards,
   the tick only sets "previous" to now. Missed runs aren't caught up (decided). A DST change
   moves local time but UTC only by a minute, so it is never taken for a step.
+- A new zone (`time zone`, `config reset`, provisioning; `cron_port_zone()` changes): local time
+  moves by up to a day either way. The tick starts again too, as after a step: a move west
+  would otherwise look like a DST repeat of hours (nothing would run until local time caught
+  up), and a move east would run all of the skipped hours' times at once.
 
 The schedule maths is pure C over tzrule.h (`cron_due(entry, prev_local, now_local)`, a local
 time as a broken-down struct), so the host tests cover every case above: the gap, the repeat,
@@ -167,12 +180,19 @@ steps, `every` periods that don't divide a day, weekdays, leap days and the year
 
 ### 6.1 The runner
 
-One task at a time on the whole board (decided). A due entry starts if:
+One task at a time on the whole board (decided). A tick's due entries (and at boot, the `at
+boot` entries with the first tick's) run in turn, one after another, each with its own limit
+(the user, 2026-12-02): an hourly entry isn't starved by a 15-minute one due in the same minute,
+and every `at boot` entry runs. A small list holds them (at most 16, the entries' numbers). An
+entry runs when its turn comes if it still exists, is enabled (§8) and cron is on (§7).
 
-- cron is on (§7),
-- the entry is enabled (§8),
-- no task runs. Otherwise the entry is skipped and logged: `cron: entry 3 skipped: entry 1 is
-  still running`.
+An entry that comes due while an earlier tick's task still runs (or its list isn't done) is
+skipped and logged: `cron: entry 3 skipped: entry 1 is still running`. It isn't run later.
+`cron status` shows the list: `waiting, due in the same minute: entry 2, 3`. `cron del` takes
+an entry off it; `cron stop` ends the running task and the next in the list starts.
+
+While a task runs, a deleted entry's number isn't given to a new one: the end's log line and the
+crash marker (§8) name the task's entry.
 
 The runner is a `shell_t` on `HEAP_SHELL` (3.9 KB, as an SSH session's shell after #652),
 allocated when the task starts and freed when it ends, bound to a channel of cron's own:
@@ -230,8 +250,9 @@ stop the schedule.
 
 ## 7. On and off
 
-`cron off` (console) stops new tasks: entries that come due are skipped and logged (`cron:
-entry 3 skipped: cron is off`), and not run later. A running task finishes; `cron off --stop`
+`cron off` (console) stops new tasks: entries that come due are skipped and not run later. The
+first skip of each entry in an off period is logged (`cron: entry 3 skipped: cron is off (said
+once until cron is on again)`), not every one. A running task finishes; `cron off --stop`
 also ends it, as `cron stop` does. `cron on` turns it back on.
 
 Off is a setting (`settings()->cron_off`, one byte in `sos_config_t`, which has 788 B spare), so
