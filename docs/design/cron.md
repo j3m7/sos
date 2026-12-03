@@ -280,12 +280,15 @@ it persists across reboots. The boot log says `cron: off (cron on turns it on)` 
 
 ## 8. Crashes
 
-While a task runs, `powman_hw->scratch[5]` holds a magic value and the entry's number
-(glitchdet.c owns POWMAN scratch 0-4; `watchdog_hw->scratch` is fault.c's and the SDK's). The
+While a task runs, `powman_hw->scratch[5]` holds a magic value, 8 bits of a hash of the entry's
+line and the entry's number (glitchdet.c owns POWMAN scratch 0-4; `watchdog_hw->scratch` is fault.c's and the SDK's). The
 register keeps its value across a watchdog or fault reset, but not across a power loss.
 The build adds the owner of each register to glitchdet.c's comment, so the next user sees 5 is taken. The register is cleared when the task
-ends. At boot, if the reset was a crash or watchdog reset (`wdog_caused_reset()`, the fault
-record) and the register names an entry:
+ends. cron's first poll of each boot reads the register into RAM and clears it, card or not, so a
+marker a `reboot` or a boot without a card left can't wait for a later crash (#772). When the
+first table is read, if the reset was a crash or watchdog reset (`wdog_caused_reset()`, the
+fault record) and the marker names an entry the table has with the same line (not another
+card's entry of that number):
 
 - that entry is disabled (`off` in the file), so a task that brings the board down doesn't do it
   every time it is due;
