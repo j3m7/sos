@@ -339,6 +339,12 @@ add_executable(test_path test_path.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_path PRIVATE ${SOS_ROOT}/src)
 add_test(NAME path COMMAND test_path)
 
+# src/files/partname.h: a writer's "<path>.part", a name too long for it cut on a character
+# boundary (#768).
+add_executable(test_partname test_partname.c)
+target_include_directories(test_partname PRIVATE ${SOS_ROOT}/src)
+add_test(NAME partname COMMAND test_partname)
+
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)
 target_include_directories(test_bigjob PRIVATE ${SOS_ROOT}/src)
