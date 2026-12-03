@@ -58,4 +58,8 @@ __attribute__((weak)) const shell_cmd_t *const *shell_command_tables(const shell
     return NULL;
 }
 
+__attribute__((weak)) const shell_cmd_t *const *shell_all_tables(void) {
+    return NULL;
+}
+
 #endif
