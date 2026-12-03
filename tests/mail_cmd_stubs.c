@@ -247,6 +247,7 @@ void stub_reset(void) {
     W.imap_fail_connect = W.smtp_fail_connect = false;
     W.reads_per_step = 0;
     W.views = 0;
+    W.heap_free = 0;
     W.viewed[0] = '\0';
     W.before_answer = NULL;
     W.gen = 1;
@@ -366,7 +367,7 @@ void log_msg(int priority, const char *fmt, ...) {
 }
 
 size_t heap_free(void) {
-    return 256 * 1024;
+    return W.heap_free ? W.heap_free : 256 * 1024;
 }
 
 bool random_bytes(void *ctx, uint8_t *out, size_t len) {

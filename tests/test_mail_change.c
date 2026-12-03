@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/heap.h"
 #include "fsck_disk.h"
 #include "mail_fake_server.h"
 #include "mail/change.h"
@@ -145,6 +146,26 @@ static void three(void) {
 }
 
 // --- flags ---------------------------------------------------------------------------------------
+
+// heap_free() as the board would say it (heaptag.c's reserve check reads it; weak there).
+static size_t free_now = SIZE_MAX;
+size_t heap_free(void) {
+    return free_now;
+}
+
+// Loading the folder's state leaves HEAP_RESERVE free (#764): refused, and nothing changed.
+TEST(a_change_without_room_for_the_state_is_refused) {
+    fresh();
+    three();
+    free_now = HEAP_RESERVE;                    // not a byte over the reserve
+    const char *why = mail_change_flag(&change, 1, IMAP_FLAG_SEEN, true);
+    free_now = SIZE_MAX;
+    CHECK(why && strstr(why, "not enough free memory"));
+    CHECK(on_card(1, 0) && !on_card(1, IMAP_FLAG_SEEN));             // not renamed
+    CHECK(load() && st.r[0].pending == 0);
+    CHECK(mail_change_flag(&change, 1, IMAP_FLAG_SEEN, true) == NULL);  // with room: done
+}
+
 
 TEST(a_flag_change_is_pushed) {
     fresh();
@@ -531,6 +552,7 @@ TEST(a_message_gone_on_the_server_drops_its_change) {
 
 int main(void) {
     fake_imap_init(&srv);
+    RUN(a_change_without_room_for_the_state_is_refused);
     RUN(a_flag_change_is_pushed);
     RUN(answered_with_uidvalidity);
     RUN(a_flag_change_cut_at_every_step);

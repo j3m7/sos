@@ -54,6 +54,7 @@ typedef struct {
     uint32_t gen;
     unsigned swap_at_step;
     unsigned steps;                 // job steps the last command took
+    size_t heap_free;               // what heap_free() says (0: 256 KB)
 } stub_world_t;
 
 extern stub_world_t W;

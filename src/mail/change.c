@@ -37,10 +37,13 @@ static loaded_t *load(const char *state_file, const char **why) {
         return NULL;
     }
     uint32_t n = (uint32_t)((size - MAIL_STATE_HEADER) / MAIL_STATE_RECORD);
-    loaded_t *l = heap_zalloc(HEAP_MAIL, sizeof(*l) + n * sizeof(mail_rec_t) + (size_t)size);
-    if (!l) {
+    size_t need = sizeof(loaded_t) + n * sizeof(mail_rec_t) + (size_t)size;
+    loaded_t *l = heap_alloc_reserved(HEAP_MAIL, need);    // leaves HEAP_RESERVE free
+    if (l)
+        memset(l, 0, need);
+    else {
         f_close(&f);
-        *why = "out of memory";
+        *why = "not enough free memory for the folder's state";
         return NULL;
     }
     l->raw = (uint8_t *)&l->recs[n];

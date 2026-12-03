@@ -134,10 +134,16 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     uint32_t n = size >= MAIL_STATE_HEADER ? (uint32_t)((size - MAIL_STATE_HEADER) / 16) : 0;
     if (n > MAIL_STATE_MAX)
         n = MAIL_STATE_MAX;
-    list_job_t *j = heap_zalloc(HEAP_MAIL, sizeof(*j) + n * sizeof(mail_rec_t) + (size_t)size);
-    if (!j) {
+    // Up to ~64 KB at the largest cap, held while the listing drains: it leaves HEAP_RESERVE
+    // free for SSH logins and TLS, as mail sync and mail send do.
+    size_t need = sizeof(list_job_t) + n * sizeof(mail_rec_t) + (size_t)size;
+    list_job_t *j = heap_alloc_reserved(HEAP_MAIL, need);
+    if (j)
+        memset(j, 0, need);
+    else {
         f_close(&f);
-        shell_eprintf(sh, "%s: out of memory\n", cmd);
+        shell_eprintf(sh, "%s: not enough free memory for the folder's state (%u KB)\n", cmd,
+                      (unsigned)((need + 1023) / 1024));
         shell_job_failed(sh);
         return NULL;
     }
