@@ -213,7 +213,9 @@ leave), and over SSH a second session is the way to watch and type at once.
   shown into a detached shell's ring (where newer output could push them out) but wait for
   `attach` (`shell_io_t.detached`), nor behind the console's lock (`shell_locked()`).
   `logout`, `exit` or Ctrl-D with background jobs refuses once, saying how many; a second one in
-  a row ends them and the session, as Linux shells do. An SSH client's EOF (`ssh -T` input
+  a row ends them and the session, as Linux shells do. `attach d<n>` or `attach <n>` ends the
+  shell that runs it too, and asks the same way (`shell_jobs_warn()`); a logout's refusal doesn't
+  count as attach's first. An SSH client's EOF (`ssh -T` input
   ending) is a logout too: the jobs end with the session (`shell_end_background()`), and the EOF
   waits only for the foreground (`shell_fg_busy()`), so a script never hangs on a paused job.
   Only a dropped connection detaches. A job paused at its held-output limit doesn't count as

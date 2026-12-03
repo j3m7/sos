@@ -289,8 +289,9 @@ struct shell {
     shell_ctx_t *fg;
     unsigned char bg_turn;      // the entry the next background step starts looking at
     bool msg_aside;             // shell_hide_input() during a background step: to the terminal
-    unsigned lines;             // lines run (and Ctrl-Ds), for logout's "again, in a row"
-    unsigned logout_warned;     // `lines` when logout last refused for background jobs; 0 none
+    unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
+    unsigned jobs_warned;       // `lines` when jobs_warned_by last refused for background jobs
+    const char *jobs_warned_by; // the command that refused (shell_jobs_warn()); NULL none
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
 };
 
@@ -347,6 +348,11 @@ void shell_term_flush(shell_t *sh);
 
 // End the session through io->logout, or say that this channel can't be ended.
 void shell_logout(shell_t *sh);
+// A command that ends this shell (logout, attach) while it has background jobs: the first time
+// it says so ("`who`: <n> background jobs ('jobs'): `who` again to end them<rest>") and returns
+// true, failing the line; the same command on the very next line returns false: go on, the jobs
+// end with the shell. False too with no jobs.
+bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest);
 
 // Run one command: its words (argc >= 1, argv[0] the name, argv[argc] NULL), as words_split()
 // left them in the line buffer (words.h), in line order and without operators; the line's

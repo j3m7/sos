@@ -637,6 +637,19 @@ void shell_show_input(shell_t *sh) {
 
 static unsigned bg_count(const shell_t *sh);
 
+bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest) {
+    unsigned n = bg_count(sh);
+    if (!n || (sh->jobs_warned_by && !strcmp(sh->jobs_warned_by, who) &&
+               sh->lines == sh->jobs_warned + 1))
+        return false;
+    sh->jobs_warned = sh->lines;
+    sh->jobs_warned_by = who;
+    shell_eprintf(sh, "%s: %u background job%s ('jobs'): %s again to end %s%s\n", who, n,
+                  n == 1 ? "" : "s", who, n == 1 ? "it" : "them", rest);
+    shell_job_failed(sh);
+    return true;
+}
+
 // With background jobs (§3.4, the Reviewer's decision of 2026-12-02, as Linux shells do): the
 // first logout says so and doesn't end the session; a second one in a row ends the jobs and the
 // session. A dropped connection detaches instead (ssh-detach.md). The console's logout locks it
@@ -647,16 +660,10 @@ void shell_logout(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
-    unsigned n = sh->io->logout && !sh->io->admin ? bg_count(sh) : 0;
-    if (n && !(sh->logout_warned && sh->lines == sh->logout_warned + 1)) {
-        sh->logout_warned = sh->lines;
-        shell_eprintf(sh, "logout: %u background job%s ('jobs'): logout again to end %s, or "
-                          "drop the connection to detach\n", n, n == 1 ? "" : "s",
-                      n == 1 ? "it" : "them");
-        shell_job_failed(sh);
+    bool jobs = sh->io->logout && !sh->io->admin && bg_count(sh);
+    if (jobs && shell_jobs_warn(sh, "logout", ", or drop the connection to detach"))
         return;
-    }
-    if (n)
+    if (jobs)
         shell_end_background(sh, "the session ended");
     if (sh->io->logout)
         sh->io->logout(sh->ctx);
@@ -1522,6 +1529,10 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     // Half a character held for the old terminal: dropped, not shown as '.' on the new one.
     sh->tt = (termtext_t)TERMTEXT_INIT;
     sh->tab_pressed = false;
+    // A logout's or attach's refusal was for the old channel's user: on the new one, the first
+    // logout or attach asks again (shell_jobs_warn()), though `lines` didn't move in between.
+    sh->jobs_warned = 0;
+    sh->jobs_warned_by = NULL;
 }
 
 void shell_raw_key(shell_t *sh, int key) {
