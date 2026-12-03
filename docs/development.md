@@ -844,8 +844,9 @@ docs/releasing.md has the whole process). It runs in four jobs:
    `provision.conf.example`, a tools tarball, the license texts the images ship with
    (`sos-<tag>-licenses.tar.gz`, made by `tools/release/licenses.sh` in the offline build job;
    refused without every text) and `SHA256SUMS`, then refuses the lot if
-   `tools/release/no-wifi-check.py` finds the Wi-Fi driver or its blob in any file, or an image of
-   another preset. `tools/release/notes.sh` writes
+   `tools/release/no-wifi-check.py` finds the Wi-Fi driver or its blob in any file (tarballs and
+   `.gz` files opened, nested ones too), or a file whose name isn't one package.sh makes (another
+   preset, another container or format, another tag). `tools/release/notes.sh` writes
    the curated notes: the tag's message, the config schema against the previous release's,
    dev-1's minimum image, and the dependency table from `tools/release/deps.sh`.
 4. **publish:** runs `tools/release/no-wifi-check.py` again on exactly the files it uploads,
