@@ -233,8 +233,9 @@ You should see `Good "git" signature for sos-release with ED25519 key SHA256:EHV
 `git tag -v`, and the push create the tag on GitHub. **Stop** if the signature isn't good, or is
 by another key: delete the local tag (`git tag -d "$V"`) and find out why before signing again.
 
-The release gate checks that the tag is annotated and signed, not by whom: the `tag -v` above
-(and anyone's, with `keys/allowed_signers`) is the check of the key.
+The release gate verifies the signature too, against `keys/allowed_signers` as `main` has it
+(not as the tagged commit has it): a tag signed by any other key, or with a signature block
+typed into its message, fails the gate. The `tag -v` above catches that before the push.
 
 ### Setting up the signing key (once)
 
@@ -391,13 +392,15 @@ past (say `main` is at `v0.3.x` and boards in use run `v0.2.x`).
    `release/*` branch rule in the repository settings that requires the same 8 CI checks. The
    user sets this. The release gate trusts "on `release/vX.Y` with its checks green" only
    because of that rule: without it, anyone with push access could put an unchecked commit
-   there. **Stop** until the user confirms the rule is in place.
+   there. The gate refuses a patch release from a branch GitHub doesn't report as protected.
+   **Stop** until the user confirms the rule is in place.
 3. Fix it on `main` first, then cherry-pick the fix into a pull request against
    `release/v0.2`. CI runs on the pull request, and again on the branch after the merge
    (ci.yml runs on pushes to `release/**`).
 4. Release from the branch with this runbook, with `$C` the merge commit on `release/v0.2` and
    `$V` the next patch, `v0.2.1`. The gate accepts a commit on `release/vX.Y` only for a patch
-   release `vX.Y.Z` with `Z` above 0. A `.0` release or a candidate must come from `main`.
+   release `vX.Y.Z` with `Z` above 0, and only if the commit descends from the line's release
+   `vX.Y.0` (an annotated tag on `main`). A `.0` release or a candidate must come from `main`.
 
 ## Out of scope
 
