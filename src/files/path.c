@@ -62,24 +62,47 @@ const char *path_basename(const char *path) {
 }
 
 // FatFs (ff.c create_name) splits on '/' and '\', recognises "." and ".." only exactly, strips
-// trailing spaces and dots from each name, and compares names case-insensitively. Its case
-// table only folds ASCII letters to ASCII, so no non-ASCII name can match "sys". It also takes
+// trailing spaces and dots from each name, and compares names case-insensitively. It also takes
 // any control character (< 0x20) as the end of the path.
-// Is the component c[0..n) the name `want` (lower case) as FatFs would compare them: without
-// trailing spaces and dots, ASCII letters case-insensitively?
+// A name is matched two ways. The long name (and every exFAT name) is compared through
+// ff_wtoupper(), which folds no non-ASCII character to ASCII. On FAT32 the short (8.3) name is
+// compared too: FatFs builds it from the name looked up through the code page (437) and its
+// upper-case table, which maps some non-ASCII letters (U+00E0..U+00FF) to ASCII ones, and finds
+// the entry whose short name equals the result. The fold below is that
+// table's: every BMP character whose 8.3 form is ASCII (tests/test_path_fatfs.c checks it
+// against FatFs).
+static char fold_83(const char *c, size_t n, size_t *used) {
+    static const char latin[32] = {         // U+00E0..U+00FF (UTF-8 C3 A0..C3 BF); 0: none
+        'a', 'a', 'a', 0, 0, 0, 0, 0, 'e', 'e', 'e', 'e', 'i', 'i', 'i', 'i',
+        0, 0, 'o', 'o', 'o', 0, 0, 0, 0, 'u', 'u', 'u', 0, 0, 0, 'y'};
+    unsigned char a = (unsigned char)c[0];
+    *used = 1;
+    if (a >= 'A' && a <= 'Z')
+        return (char)(a - 'A' + 'a');
+    if (a < 0x80)
+        return (char)a;
+    if (a == 0xC3 && n >= 2 && (unsigned char)c[1] >= 0xA0 && (unsigned char)c[1] <= 0xBF) {
+        *used = 2;
+        return latin[(unsigned char)c[1] - 0xA0];
+    }
+    return 0;                               // any other non-ASCII byte: matches no ASCII name
+}
+
+// Is the component c[0..n) the name `want` (lower case ASCII) as FatFs may match them: without
+// trailing spaces and dots, folded as above?
 static bool name_is(const char *c, size_t n, const char *want) {
     while (n > 0 && (c[n - 1] == ' ' || c[n - 1] == '.'))
         n--;
-    if (n != strlen(want))
-        return false;
-    for (size_t i = 0; i < n; i++) {
-        char a = c[i];
-        if (a >= 'A' && a <= 'Z')
-            a = (char)(a - 'A' + 'a');
-        if (a != want[i])
+    size_t i = 0;
+    for (; *want; want++) {
+        if (i >= n)
             return false;
+        size_t used;
+        if (fold_83(c + i, n - i, &used) != *want)
+            return false;
+        i += used;
     }
-    return true;
+    return i == n;
 }
 
 // Is the resolved path `norm` protected? The first two components count: /sys and what's in it;
