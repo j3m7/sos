@@ -432,8 +432,8 @@ static bool lua_line(const char *what, char *path, size_t size) {
     return w.v[1][0] != '-' && path_resolve("/", w.v[1], path, size);
 }
 
-// Starts entry n now. False, logged, if it can't.
-static bool task_start(unsigned n) {
+// Starts entry n now: NULL, or why it couldn't (logged too).
+static const char *task_start(unsigned n) {
     entry_t *e = &tab[n - 1];
     char shown[WHAT_SHOWN + 1];
     what_shown(e->what, shown, sizeof(shown));
@@ -444,7 +444,7 @@ static bool task_start(unsigned n) {
         e->last = LAST_REFUSED;
         e->last_at = cron_port_now();
         e->last_secs = 0;
-        return false;
+        return "not enough memory";
     }
     run = r;
     r->num = n;
@@ -465,11 +465,11 @@ static bool task_start(unsigned n) {
             e->last_at = r->start_at;
             e->last_secs = 0;
             runner_free();
-            return false;
+            return why;
         }
         cron_port_set_marker(MARKER_MAGIC | n);
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u '%s' started", n, shown);
-        return true;
+        return NULL;
     }
     shell_bind(&r->sh, &cron_io, r);
     cron_port_set_marker(MARKER_MAGIC | n);
@@ -477,7 +477,7 @@ static bool task_start(unsigned n) {
     shell_sub_result_t res = shell_sub_start(&r->sh, &r->sub, r->what);
     if (res != SHELL_SUB_RUNS)
         task_end(res);
-    return true;
+    return NULL;
 }
 
 // Ends the running task, saying why. A shell task ends now; a Lua task is asked to stop and ends
@@ -1113,10 +1113,11 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
             shell_eprintf(sh, "cron: entry %u is running: one task at a time\n", run->num);
             return;
         }
-        if (task_start(n))
+        const char *why = task_start(n);
+        if (!why)
             shell_eprintf(sh, "cron: entry %u started (its output goes to the log)\n", n);
         else
-            shell_eprintf(sh, "cron: entry %u couldn't start: not enough memory\n", n);
+            shell_eprintf(sh, "cron: entry %u refused: %s\n", n, why);
         return;
     }
     bool on = !strcmp(sub, "enable");

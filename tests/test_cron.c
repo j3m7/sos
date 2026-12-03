@@ -920,6 +920,8 @@ TEST(a_lua_task) {
     CHECK(!cron_task_running());
     CHECK_EQ(marker, 0);
     CHECK(says(&con, &con_chan, "cron", "refused after 0 s"));
+    CHECK(says(&con, &con_chan, "cron run 1",
+               "cron: entry 1 refused: a script is already running (one at a time; see 'lua ps')"));
     lua_refuse = NULL;
 
     // The limit asks the script to stop; the task ends when it has.
