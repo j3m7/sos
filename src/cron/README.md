@@ -1,0 +1,36 @@
+# cron: scheduled tasks
+
+`cron` runs up to 16 entries on a schedule, one task at a time, with an SSH session's rights and
+its output in the log (#673). The design, with the decisions behind it, is
+[docs/design/cron.md](../../docs/design/cron.md); the user's side is `man cron`.
+
+| File | What it does |
+|---|---|
+| `cron_sched.c` | Pure: the schedule words, `cron_due()` (a due minute in (previous, now] of local time), `cron_next()`, the once-a-minute tick (`cron_tick()`: DST changes, clock steps, pauses) and a `cron.tab` line. Host tests: `tests/test_cron_sched.c`. |
+| `cron.c` | The table in RAM and `/var/conf/cron.tab`, the tick from `cron_poll()`, the runner, the time limit, the crash marker and the `cron` command. Host tests: `tests/test_cron.c`, over the fakes of `cron_port.h`. |
+| `cron_port.h` | What `cron.c` needs from the board: the clock and zone, the table file, the `cron_off` setting, the crash marker, the reset reason. |
+| `cron_board.c` | `cron_port.h` on the board: `timesync`, `tzshow`, FatFs, `settings()`, POWMAN scratch 5, `resetwhy()`. |
+
+## How a task runs
+
+- **The tick.** `cron_poll()` runs every main-loop pass. Once a card is mounted it reads the
+  table (again when another card is mounted) and, the first time, checks the crash marker. On
+  each new UTC minute, with a checked clock, it runs the `at boot` entries once, then asks
+  `cron_tick()` for the span of local time since the last tick and starts each entry due in it.
+  A second entry due while a task runs is skipped and logged.
+- **The runner.** A `shell_t` on `HEAP_SHELL`, allocated when a task starts and freed when it
+  ends, bound to cron's own channel: nothing to read, no terminal (`columns` -1), `admin` false.
+  `shell_bind()` puts it in `shell_nth()`'s list, so `rm -r` respects its working directory
+  (`/`); it takes the eighth place there (the assert in `ssh/sshd.c` counts it). The entry's line
+  runs as an inner line (`shell_sub_start()`/`shell_sub_step()`, as a script's line, #685): a
+  question or a full-screen program stops it, and so does the time limit or `cron stop`, through
+  the job's cancel with `stop_why` set, so the command prints why.
+- **Output.** The channel's `write` gathers lines and logs each at INFO on the daemon facility,
+  `cron <n>: <line>`, ten a second at most (`log_quota_t`); `write_space` is 0 while the second's
+  quota is used up, so commands that pace themselves wait. Lines past the quota are counted.
+- **The crash marker.** While a task runs POWMAN scratch 5 holds `0xC7A5` and the entry's number.
+  At the first load after a watchdog, fault or stack-smash reset that names an entry, the entry
+  is disabled and saved, and the log says so. A reboot or power-on clears it unread.
+- **The add check.** `cron add` runs `shell_sub_check_as(false, ...)`, the script check against
+  non-admin rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. Lua tasks come
+  in a later PR (`lua_host_start_bg()`).

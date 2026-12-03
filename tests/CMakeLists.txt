@@ -543,6 +543,18 @@ add_executable(test_cron_sched test_cron_sched.c ${SOS_ROOT}/src/cron/cron_sched
 target_include_directories(test_cron_sched PRIVATE ${SOS_ROOT}/src)
 add_test(NAME cron_sched COMMAND test_cron_sched)
 
+# src/cron/cron.c: the table and its file, cron add's checks, the tick, one task at a time on a
+# non-admin runner with its output in the log, the time limit, cron stop/off, the crash marker.
+add_executable(test_cron test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
+    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_cron PRIVATE ${SOS_ROOT}/src)
+add_test(NAME cron COMMAND test_cron)
+
 # src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
 add_executable(test_tzshow test_tzshow.c ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
                ${SOS_ROOT}/src/time/timeconv.c)

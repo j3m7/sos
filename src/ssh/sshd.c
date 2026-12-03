@@ -41,9 +41,10 @@
 #endif
 
 _Static_assert(SOS_SSH_MAX_SESSIONS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
-_Static_assert(2 + SOS_SSH_MAX_SESSIONS + SOS_SSH_MAX_DETACHED <= SHELL_MAX_SHELLS,
+_Static_assert(3 + SOS_SSH_MAX_SESSIONS + SOS_SSH_MAX_DETACHED <= SHELL_MAX_SHELLS,
                "shell_nth(): the console (and its password shell while a command is held, "
-               "shell/console_hold.h) and every SSH shell, live or detached");
+               "shell/console_hold.h), cron's runner (cron/cron.c) and every SSH shell, live or "
+               "detached");
 
 static ssh_server_t *server;
 // Output each session's shell has produced in the current shell_poll() call. Once it reaches

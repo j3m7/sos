@@ -1,9 +1,9 @@
 # Scheduled tasks (cron): design note (#673)
 
-Status (2026-12-02): **decided, not built.** The user decided every question below between
-2026-12-01 and 2026-12-02 (on #673, relayed by the Reviewer). The Reviewer decided §10. Building
-waits for shell scripts (#685, PR #740). It depends on #652's job control, which is merged, and
-on #685.
+Status (2026-12-03): **being built**, command and `sh` tasks first (src/cron/), Lua tasks in a
+second PR (§6.2). The user decided every question below between 2026-12-01 and 2026-12-02 (on
+#673, relayed by the Reviewer). The Reviewer decided §10. It builds on #652's job control and
+#685's shell scripts.
 
 ## 1. The problem
 

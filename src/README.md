@@ -16,6 +16,7 @@ subsystems is visible at the top of the file.
 | [`time/`](time/README.md) | RTC, system clock, NTS (authenticated NTP) and SNTP, time zones |
 | [`tls/`](tls/README.md) | TLS 1.3 client, its trusted root certificates and adding one (`tls roots add`) |
 | [`lua/`](lua/README.md) | Lua scripts on core 1 |
+| [`cron/`](cron/README.md) | Scheduled tasks: the `cron` table, its tick, the runner that runs one task at a time with its output in the log |
 | [`chat/`](chat/README.md) | Messages between the people logged in: `wall`, `chat`, `who` |
 | [`mail/`](mail/README.md) | Email: the `mail` command (accounts so far), the IMAP session and login, the IMAP response parser and command builder, account files and sealed passwords, folder names (phases: #374) |
 
@@ -36,7 +37,7 @@ boot:  stack paint, stdio, log, watchdog, clock from RTC, wolfSSL/wolfSSH,
 loop:  wdog_feed        wifi_poll          sshd_start (once Wi-Fi and a trusted key exist)
        timesync_poll    nts_poll           shell_poll + chat_deliver (console)
        sshd_poll (SSH sessions, each: shell_poll + chat_deliver)
-       lua_host_poll    log_flush          LED blink               sleep 5 ms
+       lua_host_poll    cron_poll          log_flush               LED blink    sleep 5 ms
 ```
 
 ## Interrupt context

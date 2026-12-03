@@ -77,6 +77,7 @@
 #endif
 #include "files/du.h"
 #include "files/script_fs.h"
+#include "cron/cron.h"
 #include "files/tail.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
@@ -350,6 +351,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "kill %%<n>         stop a background job\n");
     shell_printf(sh, "fg [%%<n>]         bring a job to the foreground (Ctrl-Z stops one)\n");
     shell_printf(sh, "bg [%%<n>]         let a stopped job run on in the background\n");
+    shell_printf(sh, "cron [status]     scheduled tasks, and what runs now (man cron)\n");
     shell_printf(sh, "temp              chip temperature, lowest and highest since boot\n");
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
@@ -2487,7 +2489,7 @@ static const shell_cmd_t commands[] = {
 
 static const shell_cmd_t *const command_tables[] = {commands, files_commands, rm_commands,
                                                       du_commands, tail_commands, sums_commands,
-                                                      script_commands,
+                                                      script_commands, cron_commands,
 #if SOS_HAVE_ARCHIVE
                                                       gzip_commands, tar_commands,
 #endif

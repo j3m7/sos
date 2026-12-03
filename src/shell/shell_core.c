@@ -2418,7 +2418,7 @@ static const shell_cmd_t *cmd_find(const char *name) {
 }
 
 // The command at w->v[i] and the words after it, against its table entry.
-static const char *sub_check_cmd(shell_t *sh, const words_t *w, int i, bool first, char *why,
+static const char *sub_check_cmd(bool admin, const words_t *w, int i, bool first, char *why,
                                  size_t size) {
     const char *name = w->v[i];
     if (!strcmp(name, "more")) {
@@ -2436,7 +2436,6 @@ static const char *sub_check_cmd(shell_t *sh, const words_t *w, int i, bool firs
         snprintf(why, size, "%.32s runs only at the prompt: not in a script", name);
         return why;
     }
-    bool admin = sh->io && sh->io->admin;
     if ((c->flags & SHELL_ADMIN) && !admin) {
         snprintf(why, size, "%.32s: only on the serial console", name);
         return why;
@@ -2463,6 +2462,10 @@ static const char *sub_check_cmd(shell_t *sh, const words_t *w, int i, bool firs
 }
 
 const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t size) {
+    return shell_sub_check_as(sh->io && sh->io->admin, line, why, size);
+}
+
+const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t size) {
     char text[SHELL_LINE_MAX + 1];
     if (!why || size < 2)
         return "no room for the reason";
@@ -2493,7 +2496,7 @@ const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t siz
     for (int i = 0; i < w.n; i++) {
         if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
             continue;
-        const char *r = sub_check_cmd(sh, &w, i, i == 0, why, size);
+        const char *r = sub_check_cmd(admin, &w, i, i == 0, why, size);
         if (r)
             return r;
     }

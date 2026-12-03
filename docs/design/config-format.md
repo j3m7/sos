@@ -294,6 +294,7 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 26 | | `ip_addr` | bytes, 4: the static IPv4 address, zero = DHCP (#610; added without a schema bump: older readers carry it) |
 | 27 | | `ip_prefix` | u8, 0 or 8..30: its prefix length, 0 = DHCP (#610; added without a schema bump: older readers carry it) |
 | 28 | | `ip_gateway` | bytes, 4: the static gateway (#610; added without a schema bump: older readers carry it) |
+| 29 | | `cron_off` | u8: `cron off` (1), kept across reboots (#673; added without a schema bump: older readers carry it) |
 
 Strings are stored without a terminator and must not contain NUL. Reading:
 

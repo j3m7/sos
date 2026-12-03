@@ -149,6 +149,8 @@ typedef struct {
     uint8_t ip_addr[4];
     uint8_t ip_prefix;
     uint8_t ip_gateway[4];
+    // Scheduled tasks (#673, cron/cron.h): 1 = `cron off`, kept across reboots; 0 = on.
+    uint8_t cron_off;
     // Everything above is the configuration. What follows isn't a setting: it is what a
     // record from newer firmware held that this firmware doesn't know (fields with tags it has
     // no entry for), carried through load and save unchanged so that newer firmware finds them

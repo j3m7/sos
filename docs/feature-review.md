@@ -206,6 +206,24 @@ Write down any WARN or FAIL with its reason.
    line reaches the file at the next log flush, within a few seconds)
    You should see: the new line on the console. `dmesg` shows no `FR_LOCKED` or "log file"
    warning: tail -f doesn't keep the file open. Ctrl-C ends it.
+10. **[console]** Scheduled tasks (#673): `cron add every 1m -- uptime`
+    You should see: `cron: entry N added: next run` and the next minute, in local time. After
+    that minute, `dmesg -f daemon | tail 3` shows `cron: entry N 'uptime' started`, `cron N: up
+    ...` and `cron: entry N 'uptime' ended: ok after 0 s`.
+11. **[ssh]** `cron add every 1m -- config reset`, then `cron status`
+    You should see: `only on the serial console` for the add; then `cron: on`, `running:
+    nothing` and the next runs.
+12. **[console]** `echo "ping 1.1.1.1 100" > /var/conf/p.sh`, `cron add every 1d limit=1 -- sh
+    /var/conf/p.sh` (entry M), `cron run M`; **[ssh]** `cron status`
+    You should see: `running: entry M 'sh /var/conf/p.sh'` with the time left. A minute after
+    the run, `dmesg -f daemon` shows ping's lines tagged `cron M:`, then `sh: /var/conf/p.sh:1:
+    stopped (the time limit (1 min))` and `ended: stopped (the time limit (1 min)) after 60 s`.
+    `cron run M` again, then **[ssh]** `cron stop` ends it with `(cron stop from ssh ...)`.
+13. **[console]** `cron off`, then `cron status`; `cron on`
+    You should see: `cron: off (cron on turns it on)`; while off, the uptime entry's runs are
+    logged as `skipped: cron is off`. Then `cron: on`.
+14. Clean up: `cron del N`, `cron del M`, `rm /var/conf/p.sh`, `cron`
+    You should see: `cron: no entries` (unless the board had its own before).
 
 ## 5. SSH
 
