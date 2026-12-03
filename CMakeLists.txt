@@ -367,6 +367,7 @@ set(SOS_SOURCES
     src/shell/lineedit.c
     src/shell/shell_core.c
     src/shell/fileform.c
+    src/shell/script.c
     src/shell/pipe.c
     src/shell/words.c
     src/shell/cmdcheck.c
@@ -385,6 +386,7 @@ set(SOS_SOURCES
     src/files/card_check.c
     src/files/bigjob.c
     src/files/files.c
+    src/files/script_fs.c
     src/files/rm.c
     src/files/du.c
     src/files/tail.c
@@ -480,6 +482,8 @@ set(SOS_SOURCES_PAGER
     src/edit/pager.c
     src/edit/screen.c
     src/edit/view.c
+    src/edit/watch.c
+    src/edit/watch_frame.c
 )
 set(SOS_SOURCES_EDITOR
     src/edit/edit.c

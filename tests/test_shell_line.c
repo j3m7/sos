@@ -17,6 +17,7 @@
 #include "shell/words.h"
 #include "test.h"
 #include "vt_model.h"
+#include "script_fake_fs.h"
 
 // --- fake channel ----------------------------------------------------------------------------
 
@@ -81,6 +82,10 @@ static const shell_io_t io_noterm = {       // an SSH session without a pty (ssh
 };
 static const shell_io_t io_console = {      // can't be logged out of
     .name = "console", .read = fake_read, .write = fake_write, .logout = NULL, .crlf = false,
+};
+static const shell_io_t io_user = {         // an SSH session without a pty, without "\r\n"
+    .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
+    .columns = no_terminal,
 };
 static const shell_io_t io_admin = {        // the console: its lock (login_gate below), and
                                             // Tab offers admin commands too
@@ -568,6 +573,27 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_logout(sh);
         return true;
     }
+    if (!strcmp(argv[0], "sh")) {           // the real command (src/shell/script.c), on ff_fs
+        script_command(sh, argc, argv, &ff_fs);
+        return true;
+    }
+    if (!strcmp(argv[0], "chdir") && argc == 2) {   // as cd: the shell's working directory
+        snprintf(sh->cwd, sizeof(sh->cwd), "%s", argv[1]);
+        return true;
+    }
+    if (!strcmp(argv[0], "pwdx")) {
+        shell_printf(sh, "cwd %s\n", sh->cwd);
+        return true;
+    }
+    if (!strcmp(argv[0], "needadmin")) {    // checks the channel's rights itself, as shell.c's
+        if (!sh->io->admin) {               // configuration commands do (not flagged)
+            shell_eprintf(sh, "configuration can only be changed on the serial console\n");
+            shell_job_failed(sh);
+        } else {
+            shell_printf(sh, "changed\n");
+        }
+        return true;
+    }
     const char *args = words_join(argc, argv);
     snprintf(cmd, sizeof(cmd), args ? "%s %s" : "%s", argv[0], args);
     if (!strcmp(argv[0], "nosuch"))        // no such command: shell.c's returns false
@@ -703,6 +729,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, fake_job, &job_arg_token);
         return true;
     }
+    if (!strcmp(cmd, "msgnow")) {           // the same, not a job: while the line starts
+        fake_msgjob(sh, NULL, false);
+        return true;
+    }
     if (!strcmp(cmd, "msgjob")) {
         shell_run_job(sh, fake_msgjob, NULL);
         return true;
@@ -770,7 +800,14 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdno", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
-static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, NULL};
+// The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
+#define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
+static const shell_cmd_t t_script[] = {
+    H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
+    H("gen"), H("msgjob"), H("msgnow"),
+    {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
+static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
 static bool no_tables;          // as on a locked console
 
 // The console's lock (login.c's, not linked here): refuses while no_tables, saying what it got.
@@ -2546,6 +2583,163 @@ TEST(pipe_ctrl_c_drops_what_tail_holds) {
     clear_out();
     type("");
     CHECK_OUT("step 2\nstep 3\nsos> ");
+}
+
+// #718: watch's inner line, captured while a full-screen job (here "raw") holds the screen.
+static shell_capture_t capture(const char *line, size_t cap, char **text, size_t *len,
+                               bool *failed, const char **why) {
+    static char buf[SHELL_LINE_MAX + 1];
+    snprintf(buf, sizeof(buf), "%s", line);
+    *why = shell_capture_start(&sh, buf, cap);
+    if (*why)
+        return SHELL_CAPTURE_GONE;
+    shell_capture_t r;
+    for (int i = 0; i < 100; i++)
+        if ((r = shell_capture_feed(&sh, false, text, len, failed, why)) != SHELL_CAPTURE_MORE)
+            return r;
+    return SHELL_CAPTURE_MORE;
+}
+
+TEST(capture_runs_a_line_under_a_full_screen_job) {
+    start(&io_plain);
+    type("raw\r");
+    CHECK(shell_raw_mode(&sh));
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    // A command that prints and returns, through a filter: the text, nothing on the terminal.
+    CHECK_EQ(capture("cmd x | grep cm", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 8 && !memcmp(text, "<cmd x>\n", 8) && !failed);
+    heap_release(HEAP_EDIT, text);
+    CHECK_OUT("");
+    CHECK(shell_raw_mode(&sh) && sh.key == fake_raw_key);   // the full-screen job is untouched
+    // A job: stepped by the feed, never the shell's; piped, with the capture's room.
+    job_steps = 3;
+    job_partial = false;
+    CHECK_EQ(capture("job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 21 && !memcmp(text, "step 1\nstep 2\nstep 3\n", 21));
+    CHECK(piped_seen == 1 && job_space == 1024 && job_cancels == 0);
+    heap_release(HEAP_EDIT, text);
+    CHECK(sh.job == fake_raw_step);
+    // A screen's worth: the rest isn't kept, and a job is ended once it's full.
+    CHECK_EQ(capture("big", 100, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 100);
+    heap_release(HEAP_EDIT, text);
+    job_steps = 100;
+    CHECK_EQ(capture("job", 20, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 20 && job_cancels == 1);
+    heap_release(HEAP_EDIT, text);
+    // Unknown: said in the text, as on the terminal.
+    CHECK_EQ(capture("nosuch", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(strstr(text, "nosuch: unknown command") != NULL);
+    heap_release(HEAP_EDIT, text);
+    CHECK_OUT("");
+    CHECK(!piped_now());
+}
+
+TEST(capture_refuses_what_cant_be_watched) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    // A question: refused, nothing left asking, the outer job still there.
+    CHECK_EQ(capture("ask", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "it asks a question") && !sh.answer);
+    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+    // A job that asks halfway: ended, the question dropped.
+    job_steps = 5;
+    job_ask_step = 2;
+    CHECK_EQ(capture("job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && !strcmp(why, "it asks a question") && !sh.answer && job_cancels == 1);
+    job_ask_step = 0;
+    // `| more`: refused before anything runs.
+    int before = n_executed;
+    CHECK_EQ(capture("cmd | more", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "more") && n_executed == before);
+    // A trailing `&`: refused before anything runs (no background under watch).
+    before = n_executed;
+    CHECK_EQ(capture("job &", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "'&'") && n_executed == before);
+    // Cancelled mid-run (q in watch): the job ended silently, nothing kept.
+    job_steps = 100;
+    char line[] = "job";
+    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    CHECK_EQ(shell_capture_feed(&sh, false, &text, &len, &failed, &why), SHELL_CAPTURE_MORE);
+    CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(job_cancels == 1 && !piped_now());
+    CHECK_OUT("");
+    CHECK(sh.job == fake_raw_step);
+}
+
+// #718 with #722: background steps (bg_enter/bg_leave swap the whole context, pipe_move()) run
+// at the start of a pass, between watch's steps, never inside one: a capture parked in the
+// foreground's pipeline comes back whole, and the background job's output stays its own.
+TEST(capture_survives_background_steps) {
+    start(&io_plain);
+    job_steps = 4;
+    job_partial = false;
+    type("job &\r");                            // a background job: its lines are held
+    type("raw\r");                              // the foreground: a full-screen job
+    clear_out();
+    char line[] = "big | head 3";
+    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    for (int i = 0; i < 3; i++)
+        type("");                               // passes: the background job steps
+    CHECK(job_calls >= 2);
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK_EQ(shell_capture_feed(&sh, false, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(text && len > 0 && !memmem(text, len, "step", 4));    // only the captured line's
+    CHECK(len > 6 && !memcmp(text, "line   0", 8));
+    int lines = 0;
+    for (size_t i = 0; i < len; i++)
+        lines += text[i] == '\n';
+    CHECK_EQ(lines, 3);
+    heap_release(HEAP_EDIT, text);
+    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+    CHECK(!strstr(fake.out, "step"));           // held, not on the full-screen job's terminal
+    type("\x11");                               // leave the full-screen job
+    for (int i = 0; i < 8 && sh.bg[0].state; i++)
+        type("\r");                             // the background job ends; its notice is shown
+    CHECK(!sh.bg[0].state);                      // nothing left for the next test
+}
+
+// #718 with #724: Ctrl-Z while watch (a full-screen job) runs a captured job is watch's key:
+// nothing is stopped into the background, and the captured run goes on to its end.
+TEST(capture_ctrl_z_is_the_full_screen_jobs_key) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    job_steps = 3;
+    job_partial = false;
+    char line[] = "job";
+    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    type("\x1a");                               // Ctrl-Z
+    CHECK(n_raw_keys >= 1 && raw_keys_got[n_raw_keys - 1] == 0x1a);
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        CHECK(!sh.bg[i].state);                 // nothing stopped
+    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+    char *text = NULL;
+    size_t len = 0;
+    bool failed;
+    const char *why;
+    shell_capture_t r;
+    int n = 0;
+    while ((r = shell_capture_feed(&sh, false, &text, &len, &failed, &why)) == SHELL_CAPTURE_MORE &&
+           n++ < 10)
+        ;
+    CHECK_EQ(r, SHELL_CAPTURE_DONE);
+    CHECK(len == 21 && !memcmp(text, "step 1\nstep 2\nstep 3\n", 21));
+    heap_release(HEAP_EDIT, text);
+    CHECK(!strstr(fake.out, "stopped"));
+    type("\x11");
 }
 
 // #715: head, grep and wc with a file are `cat <file> | ...`, stages after them kept; without a
@@ -5633,6 +5827,389 @@ TEST(a_background_line_keeps_its_stages) {
     shell_end(&sh);
 }
 
+// --- shell scripts: `sh <file>` (#685, src/shell/script.c) -----------------------------------
+
+// Run `sh x.sh` for `text` and the passes it takes.
+static void script_run(const shell_io_t *io, const char *text) {
+    start(io);
+    ff_reset();
+    ff_put("/x.sh", text);
+    job_steps = 3;
+    job_partial = false;
+    job_ask_step = 0;
+    type("sh x.sh\r");
+    idle(60);
+}
+
+// The lines run in order, as typed; blank lines, comments, a first `#!`, spaces around, tabs
+// and CRLF are fine; the prompt comes back once, after the last.
+TEST(a_script_runs_its_lines_in_order) {
+    script_run(&io_plain, "#!/sys/bin/sh\n# a comment\n\nsay one\n  say\ttwo  \r\n"
+                          "   # indented comment\nsay 'three  3' | grep three\njob\nsay four");
+    CHECK_OUT("sh x.sh\n<say one>\n<say two>\n<say three  3>\nstep 1\nstep 2\nstep 3\n"
+              "<say four>\nsos> ");
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    shell_end(&sh);
+}
+
+// The first line that fails stops the script, naming it; `sh` itself fails (its notice says so).
+TEST(a_script_stops_at_the_first_failed_line) {
+    script_run(&io_plain, "say a\nfails\nsay b\n");
+    CHECK_HAS("<say a>\nfails: no\nsh: x.sh:2: fails failed; stopped\nsos> ");
+    CHECK_LACKS("<say b>");
+    clear_out();
+    type("sh x.sh &\r");
+    idle(20);
+    CHECK_HAS("[1] failed: sh x.sh\n");
+    clear_out();
+    ff_put("/x.sh", "say a\nnosuch thing\nsay b\n");    // passes the check here: the fake's
+    type("sh x.sh\r");                                  // tables don't list it, but run_words
+    idle(20);                                           // fails it as unknown at run time
+    CHECK_HAS("nosuch: unknown command");
+    CHECK_LACKS("<say b>");
+    shell_end(&sh);
+}
+
+// A line starting with '-' may fail; the script goes on, and doesn't fail for it.
+TEST(a_dash_line_may_fail) {
+    script_run(&io_plain, "-fails\n  -  fails\nsay after\n");
+    CHECK_HAS("fails: no\nfails: no\n<say after>\nsos> ");
+    CHECK_LACKS("stopped");
+    clear_out();
+    type("sh x.sh &\r");
+    idle(20);
+    CHECK_HAS("[1] done: sh x.sh\n");
+    shell_end(&sh);
+}
+
+// The whole file is checked first: an error names its line and nothing runs, not even the
+// lines before it. The check takes several passes for a long file, before any line runs.
+TEST(a_script_is_checked_before_anything_runs) {
+    static const struct {
+        const char *text, *said;
+    } bad[] = {
+        {"say a\nsay 'b\n", "sh: x.sh:2: unmatched quote; nothing ran"},
+        {"say a\nsay b &\n", "sh: x.sh:2: & runs a line in the background only at the prompt"},
+        {"say a\n\nnope x\n", "sh: x.sh:3: nope: unknown command; nothing ran"},
+        {"say a\nsay b | more\n", "sh: x.sh:2: more needs the screen: not in a script"},
+        {"edit f\n", "sh: x.sh:1: edit runs only at the prompt: not in a script"},
+        {"jobs\n", "sh: x.sh:1: jobs runs only at the prompt"},
+        {"say a\n-\n", "sh: x.sh:2: nothing after -; nothing ran"},
+        {"say a\nsay \x1b[2J\n", "sh: x.sh:2: a control character in the line; nothing ran"},
+        {"| grep x\n", "sh: x.sh:1: no command before the first | or >"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        script_run(&io_plain, bad[i].text);
+        CHECK_HAS(bad[i].said);
+        CHECK_EQ(n_executed, 0);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+        shell_end(&sh);
+    }
+    char text[2048];                    // a line over 256 bytes, and one of 256 exactly
+    snprintf(text, sizeof(text), "say a\nsay %.*s\nsay %.*s\n", 252, X100 X100 X100, 253,
+             X100 X100 X100);
+    script_run(&io_plain, text);
+    CHECK_HAS("sh: x.sh:3: line over 256 bytes; nothing ran");
+    CHECK_EQ(n_executed, 0);
+    shell_end(&sh);
+    static char big[SCRIPT_SIZE_MAX + 64];  // over 16 KB
+    memset(big, '#', sizeof(big) - 1);
+    for (size_t i = 64; i < sizeof(big) - 1; i += 64)
+        big[i] = '\n';
+    big[sizeof(big) - 1] = '\0';
+    script_run(&io_plain, big);
+    CHECK_HAS("sh: x.sh: over 16 KB: not run; nothing ran");
+    shell_end(&sh);
+    char many[4096] = "";                   // 60 lines: four passes of checking first
+    for (int i = 0; i < 59; i++)
+        strcat(many, "# nothing\n");
+    strcat(many, "say last\n");
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", many);
+    type("sh x.sh\r");
+    idle(2);
+    CHECK_EQ(n_executed, 0);
+    CHECK(shell_job_running(&sh));
+    idle(10);
+    CHECK_HAS("<say last>");
+    shell_end(&sh);
+    start(&io_plain);                   // no such file, and the usage
+    ff_reset();
+    type("sh y.sh\r");
+    idle(2);
+    CHECK_HAS("sh: y.sh: no such file; nothing ran");
+    type("sh\r");
+    CHECK_HAS("usage: sh <file>");
+    shell_end(&sh);
+}
+
+// Reviewer's point 1: every line has the rights of the shell that runs the script. On a shell
+// that isn't the console, an admin-only command or word is refused when the file is checked,
+// with its line; a command that checks the rights itself refuses at run time and stops it.
+TEST(a_script_has_the_rights_of_its_shell) {
+    script_run(&io_noterm, "say a\nadmincmd x\n");
+    CHECK_HAS("sh: x.sh:2: admincmd: only on the serial console; nothing ran");
+    CHECK_EQ(n_executed, 0);
+    shell_end(&sh);
+    script_run(&io_noterm, "say a\ntime sync sntp\n");
+    CHECK_HAS("sh: x.sh:2: time sync sntp: only on the serial console; nothing ran");
+    shell_end(&sh);
+    script_run(&io_user, "time sync\nneedadmin\nsay never\n");    // not flagged: refused by
+    CHECK_HAS("<time sync>");                                        // the command itself
+    CHECK_HAS("configuration can only be changed on the serial console\n"
+              "sh: x.sh:2: needadmin failed; stopped");
+    CHECK_LACKS("<say never>");
+    shell_end(&sh);
+    script_run(&io_admin, "admincmd x\ntime sync sntp\nneedadmin\n");  // the console: all run
+    CHECK_HAS("<admincmd x>\n");
+    CHECK_HAS("<time sync sntp>");
+    CHECK_HAS("changed");
+    CHECK_LACKS("sh: ");
+    shell_end(&sh);
+}
+
+// Reviewer's point 2: the file is read a line at a time (no file held between lines); a file
+// saved again while it runs stops it, and a line changed at the same size and date is checked
+// again before it runs: an unchecked line never runs.
+TEST(a_script_changed_while_running_stops) {
+    start(&io_noterm);
+    ff_reset();
+    ff_put("/x.sh", "job\nsay b\n");
+    job_steps = 5;
+    type("sh x.sh\r");
+    idle(3);
+    CHECK(job_calls >= 1 && job_calls < 5);     // the job runs: line 2 not read yet
+    ff_put("/x.sh", "job\nsay c\n");            // saved again
+    idle(10);
+    CHECK_HAS("sh: x.sh: the script changed while running; stopped at line 2");
+    CHECK_LACKS("<say");
+    shell_end(&sh);
+    start(&io_noterm);
+    ff_reset();
+    const char *checked = "job\nsay b\n", *swapped = "job\nsetup\n";
+    CHECK_EQ(strlen(checked), strlen(swapped));
+    ff_put("/x.sh", checked);
+    type("sh x.sh\r");
+    idle(3);
+    ff_write("/x.sh", swapped, strlen(swapped), true);  // same identity, another line 2
+    idle(10);
+    CHECK_HAS("sh: x.sh:2: the script changed while running; stopped");
+    CHECK_LACKS("<setup>");
+    shell_end(&sh);
+    start(&io_plain);                           // one read a line while running, none held
+    ff_reset();
+    ff_put("/x.sh", "say a\n# c\nsay b\n");
+    type("sh x.sh\r");
+    idle(10);
+    CHECK_EQ(ff_reads, 4 + 4);                  // check: 3 lines and the end; run: the same
+    shell_end(&sh);
+}
+
+// Reviewer's point 3: scripts run scripts, four deep at most; one that runs itself stops there,
+// and each level stops naming its line.
+TEST(scripts_nest_four_deep_at_most) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/a.sh", "say a\nsh b.sh\nsay a2\n");
+    ff_put("/b.sh", "say b\nsh c.sh\n");
+    ff_put("/c.sh", "say c\nsh d.sh\n");
+    ff_put("/d.sh", "say d\n");
+    type("sh a.sh\r");
+    idle(80);
+    CHECK_HAS("<say a>\n<say b>\n<say c>\n<say d>\n<say a2>\nsos> ");
+    CHECK_LACKS("sh: ");
+    clear_out();
+    ff_put("/d.sh", "say d\nsh e.sh\n");        // a fifth
+    ff_put("/e.sh", "say e\n");
+    type("sh a.sh\r");
+    idle(80);
+    CHECK_HAS("sh: e.sh: scripts run scripts 4 deep at most\nsh: d.sh:2: sh failed; stopped\n"
+              "sh: c.sh:2: sh failed; stopped\nsh: b.sh:2: sh failed; stopped\n"
+              "sh: a.sh:2: sh failed; stopped\nsos> ");
+    CHECK_LACKS("<say e>");
+    CHECK_LACKS("<say a2>");
+    clear_out();
+    ff_put("/self.sh", "say again\nsh self.sh\n");
+    type("sh self.sh\r");
+    idle(80);
+    CHECK_EQ(count_in_out("<say again>"), 4);
+    CHECK_HAS("sh: self.sh: scripts run scripts 4 deep at most\n");
+    CHECK_EQ(count_in_out("sh: self.sh:2: sh failed; stopped\n"), 4);
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    shell_end(&sh);
+}
+
+// Reviewer's point 4: Ctrl-C ends the running line's job, then the script, with the line; so
+// does `kill` for `sh x &`, and the script's status is failed.
+TEST(ctrl_c_and_kill_stop_a_script_at_its_line) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "say a\n\njob\nsay b\n");
+    job_steps = 1000;
+    type("sh x.sh\r");
+    idle(4);
+    CHECK(job_calls > 0);
+    type("\x03");
+    CHECK_EQ(job_cancels, 1);
+    CHECK_HAS("^C\nsh: x.sh:3: stopped (Ctrl-C)\nsos> ");
+    CHECK_LACKS("<say b>");
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    clear_out();
+    type("sh x.sh &\r");
+    idle(6);
+    CHECK(job_calls > 0);
+    type("kill %1\r");
+    idle(3);
+    CHECK_EQ(job_cancels, 1);
+    CHECK_HAS("[1] killed: sh x.sh\n");
+    CHECK_HAS("sh: x.sh:3: stopped (killed)\n");
+    CHECK_LACKS("<say b>");
+    CHECK_EQ(bg_used(&sh), 0);
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    shell_end(&sh);
+    start(&io_plain);                           // during the check: nothing ran
+    ff_reset();
+    char many[2048] = "";
+    for (int i = 0; i < 60; i++)
+        strcat(many, "say x\n");
+    ff_put("/x.sh", many);
+    type("sh x.sh\r");
+    type("\x03");
+    CHECK_HAS("sh: x.sh: stopped (Ctrl-C); nothing ran\n");
+    CHECK_EQ(n_executed, 0);
+    shell_end(&sh);
+}
+
+// A line that asks a question stops the script, in the foreground or the background: the
+// question is dropped (its owner hears it cancelled) and what is typed meanwhile isn't its
+// answer; a full-screen program the tables don't flag is stopped the same way.
+TEST(a_question_or_the_screen_stops_a_script) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "ask\nsay b\n");
+    type("sh x.sh\ryes\r");                     // "yes" typed ahead: a command afterwards
+    idle(10);
+    CHECK_HAS("before the question\nanswered <(cancelled)>\n"
+              "sh: x.sh:1: ask asks a question; stopped\nsos> yes\n<yes>\n");
+    CHECK_LACKS("<say b>");
+    CHECK(sh.answer == NULL);
+    clear_out();
+    ff_put("/x.sh", "asksecret\nsay b\n");      // a password question: dropped the same way
+    type("sh x.sh\r");
+    idle(10);
+    CHECK_HAS("answered <(cancelled)>\nsh: x.sh:1: asksecret asks a question; stopped\n");
+    CHECK(sh.answer == NULL && !sh.secret);
+    clear_out();
+    ff_put("/x.sh", "ask\nsay b\n");
+    type("sh x.sh &\r");
+    idle(10);
+    CHECK_HAS("[1] failed: sh x.sh\n");
+    CHECK_HAS("sh: x.sh:1: ask asks a question; stopped\n");
+    CHECK_LACKS("'fg %1'");                     // not stopped for fg: the script ended
+    CHECK_EQ(bg_used(&sh), 0);
+    clear_out();
+    ff_put("/x.sh", "raw\nsay b\n");
+    type("sh x.sh\r");
+    idle(10);
+    CHECK_EQ(raw_cancels, 1);
+    CHECK_HAS("sh: x.sh:1: raw needs the screen; stopped\n");
+    CHECK_LACKS("<say b>");
+    CHECK(!shell_raw_mode(&sh));
+    shell_end(&sh);
+}
+
+// Output goes where the script's goes: `> file`, `| grep`, `| more`; messages stay on the
+// terminal (or the pager's text). A line has no terminal: no control sequences, output piped.
+TEST(a_script_output_goes_where_sh_output_goes) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "say one\nsay two | grep two\njob\nfails\n");
+    job_steps = 2;
+    type("sh x.sh > out.txt\r");
+    idle(20);
+    CHECK(!strcmp(tee_card, "<say one>\n<say two>\nstep 1\nstep 2\n"));
+    CHECK_HAS("fails: no\nsh: x.sh:4: fails failed; stopped\n");
+    CHECK_LACKS("<say");
+    clear_out();
+    ff_put("/x.sh", "say one\nsay two\njob\n");
+    type("sh x.sh | grep two\r");
+    idle(20);
+    CHECK_HAS("<say two>\nsos> ");
+    CHECK_LACKS("<say one>");
+    CHECK_LACKS("step");
+    clear_out();
+    gp_reset();
+    type("sh x.sh | more\r");                  // the pager starts on the first output
+    idle(20);
+    CHECK_EQ(gp.starts, 1);
+    CHECK(gp.last == SHELL_FED_DONE);
+    CHECK(!strcmp(gp.shown, "<say one>\n<say two>\nstep 1\nstep 2\n"));
+    type("q");
+    idle(2);
+    clear_out();
+    ff_put("/x.sh", "ctl\nprobe\n");
+    piped_seen = -1;
+    type("sh x.sh\r");
+    idle(10);
+    CHECK_OUT("sh x.sh\nx\nsos> ");             // no "\r\x1b[K"
+    CHECK_EQ(piped_seen, 1);
+    shell_end(&sh);
+}
+
+// A script has its own working directory, the caller's to start with: its `cd` stays its own.
+TEST(a_script_has_its_own_working_directory) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "chdir /docs\npwdx\njob\npwdx\n");
+    job_steps = 4;
+    type("sh x.sh &\r");
+    idle(2);
+    type("pwdx\r");                             // the prompt's, while the script runs
+    CHECK_HAS("cwd /\n");
+    idle(20);
+    CHECK_HAS("cwd /docs\nstep 1\nstep 2\nstep 3\nstep 4\ncwd /docs\n");
+    CHECK(!strcmp(sh.cwd, "/"));
+    shell_end(&sh);
+}
+
+// A message from outside the line while a script's line runs (a log line, chat) goes to the
+// terminal, not where the script's output goes, and draws no prompt in the middle of the script.
+TEST(a_message_during_a_script_line_is_the_terminal_s) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "msgjob\nmsgnow\nsay b\n");
+    type("sh x.sh > out.txt\r");
+    idle(10);
+    CHECK_OUT("sh x.sh > out.txt\nMSG from outside\nMSG from outside\nsos> ");
+    CHECK(!strcmp(tee_card, "own\nown\n<say b>\n"));
+    clear_out();
+    type("sh x.sh\r");
+    idle(10);
+    CHECK_OUT("sh x.sh\nMSG from outside\nown\nMSG from outside\nown\n<say b>\nsos> ");
+    shell_end(&sh);
+}
+
+// A failed line leaves nothing behind for the next: a job started after it and sent to the
+// background with Ctrl-Z ends "done" (the Reviewer's finding 1 on #740).
+TEST(a_failed_line_does_not_fail_the_next_job) {
+    start(&io_plain);
+    type("fails\r");
+    job_steps = 4;
+    job_partial = false;
+    job_ask_step = 0;
+    type("job\r");
+    type("\x1a");
+    clear_out();
+    type("bg\r");
+    idle(20);
+    CHECK_HAS("[1] done: job\n");
+    CHECK_LACKS("failed");
+    shell_end(&sh);
+}
+
 TEST_MAIN(
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
     RUN(editing_moves_and_inserts);
@@ -5755,6 +6332,10 @@ TEST_MAIN(
     RUN(lines_against_the_grammar_run_nothing);
     RUN(pipe_stage_that_does_not_parse_runs_nothing);
     RUN(pipe_ctrl_c_drops_what_tail_holds);
+    RUN(capture_runs_a_line_under_a_full_screen_job);
+    RUN(capture_refuses_what_cant_be_watched);
+    RUN(capture_survives_background_steps);
+    RUN(capture_ctrl_z_is_the_full_screen_jobs_key);
     RUN(filters_with_a_file_run_cat_through_them);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);
@@ -5912,4 +6493,17 @@ TEST_MAIN(
     RUN(ctrl_c_at_the_prompt_leaves_background_jobs);
     RUN(a_background_redirect_and_chain);
     RUN(logout_with_background_jobs_asks_twice);
+    RUN(a_script_runs_its_lines_in_order);
+    RUN(a_script_stops_at_the_first_failed_line);
+    RUN(a_dash_line_may_fail);
+    RUN(a_script_is_checked_before_anything_runs);
+    RUN(a_script_has_the_rights_of_its_shell);
+    RUN(a_script_changed_while_running_stops);
+    RUN(scripts_nest_four_deep_at_most);
+    RUN(ctrl_c_and_kill_stop_a_script_at_its_line);
+    RUN(a_question_or_the_screen_stops_a_script);
+    RUN(a_script_output_goes_where_sh_output_goes);
+    RUN(a_script_has_its_own_working_directory);
+    RUN(a_message_during_a_script_line_is_the_terminal_s);
+    RUN(a_failed_line_does_not_fail_the_next_job);
 )

@@ -205,6 +205,7 @@ pasted are left out.
 | `mkdir <dir>` | any | create a directory ([page](../man/mkdir.txt)) |
 | `du [-s] [-b] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
+| `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |
 | `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
 | `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]`<br>`<command> \| sha1sum -c [--ignore-missing] [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
 | `sha512sum <file>...`<br>`sha512sum -c [--ignore-missing] <list>`<br>`<command> \| sha512sum [-]`<br>`<command> \| sha512sum -c [--ignore-missing] [-]` | any | print or check SHA-512 checksums of files ([page](../man/sha512sum.txt)) |
@@ -225,6 +226,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
+| `watch [-n <seconds>] <command line>` | any | run a command line every few seconds, full screen ([page](../man/watch.txt)) |
 | `grep [-v] [-i] [-n] <text> <file>`<br>`<command> \| grep [-v] [-i] [-n] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
 | `head [<n>] <file>`<br>`<command> \| head [<n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
 | `tail [<n>] <file>`<br>`tail -f [<n>] <file>`<br>`<command> \| tail [<n>]` | any | the last lines of a file or a command's output; follow a file ([page](../man/tail.txt)) |

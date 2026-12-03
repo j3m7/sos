@@ -381,6 +381,24 @@ Keep one SSH session open beside the console.
 18. **[ssh]** `rm -r /var`, then `rm -r /`
     You should see: `rm: /var: not allowed to change this path` and `rm: /: is the current
     directory or above it`; nothing deleted (`ls /var` as before).
+19. **[console]** A script (#685): `echo "# a test script" > /review/s.sh`, then append
+    `echo "echo one" >> /review/s.sh`, `echo "-rm /review/nosuch" >> /review/s.sh`,
+    `echo "ls /review" >> /review/s.sh`, `echo "cat /review/nosuch" >> /review/s.sh` and
+    `echo "echo never" >> /review/s.sh`; then `sh /review/s.sh`.
+    You should see: `one`, rm's `no such file` (its line starts with `-`, so the script goes on),
+    the listing, cat's error, then `sh: /review/s.sh:5: cat failed; stopped`, and no `never`.
+20. `echo "echo 'open" >> /review/s.sh`, then `sh /review/s.sh`.
+    You should see: `sh: /review/s.sh:7: unmatched quote; nothing ran`, and nothing else: not
+    even `one` (the whole file is checked first).
+21. **[ssh]** `echo "config reset" > /review/a.sh`, then `sh /review/a.sh`.
+    You should see: `sh: /review/a.sh:1: config reset: only on the serial console; nothing ran`.
+22. **[console]** `echo "ping 1.1.1.1 30" > /review/p.sh`, `echo "echo after" >> /review/p.sh`,
+    then `sh /review/p.sh` and Ctrl-C after a few replies.
+    You should see: ping's lines and its stop, then `sh: /review/p.sh:1: stopped (Ctrl-C)`, and
+    no `after`. Then `sh /review/p.sh &`, `jobs`, `kill %1`.
+    You should see: `[1] sh /review/p.sh`, the job in the list, then at the prompt `[1] killed:
+    sh /review/p.sh` and the held ping lines, ending in `sh: /review/p.sh:1: stopped (killed)`.
+    Afterwards remove the three scripts: `rm /review/s.sh`, `rm /review/a.sh`, `rm /review/p.sh`.
 
 ## 9. Pipes, pager and manual pages
 

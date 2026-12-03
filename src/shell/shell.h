@@ -153,6 +153,8 @@ typedef struct {
     shell_key_fn key;
     pipeline_t pipe;
     struct chain *chain;
+    bool failed;                // it called shell_job_failed()
+    struct shell_sub *route;    // it runs as a script's line: where its terminal output goes
 } shell_ctx_t;
 
 typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
@@ -229,6 +231,10 @@ struct shell {
     shell_job_fn job;
     void *job_arg;
     shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
+    bool job_failed;            // the line running now called shell_job_failed()
+    // The line running now is a script's (shell_sub_start()): what it would print on the terminal
+    // goes where the script's own output goes (route->outer), and it has no terminal. NULL else.
+    struct shell_sub *route;
     bool ending;                // shell_end() is cancelling the job (shell_ending())
     const char *end_why;        // and why, if not the session's end (shell_end_because())
     bool at_line_start;         // last output ended with a newline
@@ -352,6 +358,30 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len);
 // (shell.c).
 bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 
+// `watch` (#718, docs/design/jobs.md §5): run `line` with its output captured into a block of
+// `cap` bytes while the caller, a raw-mode job, keeps the screen. The line is split and run as
+// typed (its stages too; `| more` and a line of several commands are refused), its command's
+// own output and messages all going to the capture; nothing reaches the terminal. If the command
+// becomes a job it is kept aside and stepped by shell_capture_feed(). Refused, with nothing left
+// running: a full-screen program (it is ended at once), a command that asks a question, a stage
+// that doesn't parse, a line ending in a word `&` (no background here), no memory for the
+// capture. NULL when it runs, else why not. `line` is
+// split in place.
+const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
+
+typedef enum {
+    SHELL_CAPTURE_MORE,         // the command still runs
+    SHELL_CAPTURE_DONE,         // it has finished: *text (a HEAP_EDIT block, the caller's) and
+                                // *len are its output, *failed whether it said it failed
+    SHELL_CAPTURE_GONE,         // it was ended (cancel), or it asked a question (*why says so):
+                                // nothing to show
+} shell_capture_t;
+
+// Once a pass while a captured line runs: a step of its command (or, with `cancel`, its end,
+// silently). Also returns DONE at once for a command that finished in shell_capture_start().
+shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
+                                   bool *failed, const char **why);
+
 // What shell_pipe_feed() does to the command under the pager.
 typedef enum {
     SHELL_FEED_STEP,            // run one step of it, its output going to the capture
@@ -385,6 +415,12 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
 // The command tables Tab completes from, NULL-terminated; NULL when this shell takes no command
 // now (the console is locked). Implemented by the command module (shell.c).
 const shell_cmd_t *const *shell_command_tables(const shell_t *sh);
+
+// All the command tables, NULL-terminated, whatever the console's lock: what shell_execute()
+// dispatches from (a script's check, shell_sub_check(), must see what will run). Implemented by
+// the command module (shell.c); a weak default in shell_core.c returns
+// shell_command_tables(NULL) for test builds that have no lock.
+const shell_cmd_t *const *shell_all_tables(void);
 
 // Start the console (the admin channel) on a shell that was bound with shell_bind(): ask for
 // the console password, or open it if none is set (shell/login.h). Implemented by shell.c.
@@ -577,6 +613,50 @@ bool shell_fg_busy(const shell_t *sh);
 // End this shell's background jobs (cancelled, their held output dropped), logged with `why`:
 // the second logout in a row, an SSH client's EOF. Not from inside a background step.
 void shell_end_background(shell_t *sh, const char *why);
+
+// --- a line run inside a job (shell scripts, src/shell/script.h) --------------------------------
+// A job that runs command lines of its own (`sh <file>`) runs each one as an inner line: parsed
+// and started as a typed line is (pipes, redirects, several commands), but without the history,
+// the console's lock gate or `&`, and stepped by the outer job's own steps. While it runs, its
+// context is shell_t's and the outer job's is parked in `outer`; between steps the line's is
+// parked in `inner`. What the line prints for the terminal goes where the outer job's output goes
+// (its pipeline, `> file`, a background ring), and the line has no terminal: no progress lines,
+// no control sequences (shell_has_terminal() false, shell_output_piped() true). A line that asks
+// a question or turns raw (a full-screen program) is ended at once: nothing typed reaches it.
+typedef struct shell_sub {
+    shell_ctx_t outer;          // the outer job's context while the line runs
+    shell_ctx_t inner;          // the line's between steps
+    unsigned depth;             // scripts around the line, this one included (1 at the prompt)
+    char line[SHELL_LINE_MAX + 1];  // the line's words (its commands may keep pointers into it)
+} shell_sub_t;
+
+typedef enum {
+    SHELL_SUB_RUNS,             // its command is a job that still runs: step it again
+    SHELL_SUB_DONE,             // it has ended, and didn't fail
+    SHELL_SUB_FAILED,           // it failed (said why), or didn't start (an unknown command)
+    SHELL_SUB_ASKED,            // it asked a question: the question was dropped, the line ended
+    SHELL_SUB_SCREEN,           // it wanted the screen (raw mode): ended
+} shell_sub_result_t;
+
+// Check a line before it is run as an inner line: it splits (quotes), doesn't end in `&`, has a
+// command, and each command in it is known, may run without a terminal (not SHELL_SCREEN, no
+// `| more`) and, on a shell that isn't the console, isn't flagged SHELL_ADMIN, nor any of its
+// words. NULL when it passes, else why, in `why` (`size` bytes) or a static text. The commands'
+// own checks at run time still apply (the tables' flags only see the words they list).
+const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t size);
+
+// Start `line` as an inner line of the running job (from its step or its command). s->depth is
+// the caller's to set. The line is copied into s->line.
+shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line);
+
+// One step of the inner line while it RUNS; with `cancel`, end it (Ctrl-C, kill, the session's
+// end): its job hears the cancel and the result is SHELL_SUB_FAILED.
+shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel);
+
+// The depth of the script whose line runs now: 0 at the prompt.
+static inline unsigned shell_sub_depth(const shell_t *sh) {
+    return sh->route ? sh->route->depth : 0;
+}
 
 // Is this shell the console, locked (shell/login.h)? Nothing of it is shown then, background
 // jobs' notices included. login.c's; a weak default returning false in shell_core.c for builds
