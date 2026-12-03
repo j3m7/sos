@@ -17,6 +17,7 @@
 #include "shell/words.h"
 
 #define CRON_TAB_MAX (CRON_MAX * (SHELL_LINE_MAX + 48))     // the file's longest
+#define CRON_RETRY_US 10000000u     // a table that couldn't be read is read again this often
 #define CRON_LOG_PER_SEC 10         // output lines a second, as sos.log's (lua_host.c)
 #define CRON_OUT_MAX 120            // a log line of output, after "cron 16: "
 #define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | its number
@@ -65,6 +66,8 @@ static entry_t tab[CRON_MAX];       // entry n at tab[n - 1]
 static runner_t *run;
 static struct {
     uint32_t card;                  // the card the table was read from; 0 none
+    const char *unread;             // why the table on that card couldn't be read; NULL: read
+    uint64_t unread_us;             //   (retried every CRON_RETRY_US; nothing saved till then)
     bool marker_checked;
     bool boot_done;                 // `at boot` entries have had their turn
     cron_clock_t clock;
@@ -192,23 +195,34 @@ static unsigned kept_num(const char *line) {
     return digits && (*line == ' ' || *line == '\t') ? n : 0;
 }
 
+// A table that can't be read (a card error, no memory) leaves no entries, and is read again
+// every CRON_RETRY_US: until then nothing is saved, or the next save would write the empty
+// table over the file (#770). Said in the log once, and when a later read works.
 static void table_load(void) {
     for (int i = 0; i < CRON_MAX; i++)
         entry_clear(&tab[i]);
     kept_clear();
     st.queued = 0;                  // numbers of the table before: not this one's entries
+    bool retry = st.unread != NULL;
+    st.unread_us = shell_now_us();
     char *buf = heap_alloc(HEAP_SHELL, CRON_TAB_MAX + 1);
-    if (!buf) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: not enough memory to read the table");
+    const char *why = "not enough memory";
+    int len = buf ? tab_read(buf, CRON_TAB_MAX, &why) : -1;
+    if (len < 0) {
+        if (buf)
+            heap_release(HEAP_SHELL, buf);
+        if (!why)
+            why = "can't be read";
+        if (!retry)
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: /var/conf/cron.tab: %s; no entries "
+                    "until it can be read (tried again every %u s; nothing is saved till then)",
+                    why, (unsigned)(CRON_RETRY_US / 1000000u));
+        st.unread = why;
         return;
     }
-    const char *why = NULL;
-    int len = tab_read(buf, CRON_TAB_MAX, &why);
-    if (len < 0) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: /var/conf/cron.tab: %s; no entries",
-                why ? why : "can't be read");
-        len = 0;
-    }
+    if (retry)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: /var/conf/cron.tab read on a later try");
+    st.unread = NULL;
     buf[len] = 0;
     // Lines that don't load are moved to the start of buf (never past where the reading is), to
     // be kept as they are.
@@ -269,6 +283,9 @@ static void table_load(void) {
 
 // The table into the file, the lines that didn't load after it: NULL, or why not.
 static const char *table_save(void) {
+    if (st.unread)
+        return "the table on the card couldn't be read, so it isn't changed (cron tries again; "
+               "see the log)";
     char *buf = heap_alloc(HEAP_SHELL, CRON_TAB_MAX + 1);
     if (!buf)
         return "not enough memory";
@@ -606,10 +623,13 @@ static void check_marker(void) {
 
 void cron_poll(void) {
     uint32_t card = cron_port_card();
-    if (card && card != st.card) {
+    if (card && (card != st.card ||
+                 (st.unread && shell_now_us() - st.unread_us >= CRON_RETRY_US))) {
+        if (card != st.card)
+            st.unread = NULL;       // another card: said again if it can't be read either
         st.card = card;
         table_load();
-        if (!st.marker_checked) {
+        if (!st.marker_checked && !st.unread) {
             st.marker_checked = true;
             check_marker();
         }
@@ -640,7 +660,7 @@ void cron_poll(void) {
         st.zone = zone;
         st.clock.set = false;
     }
-    if (!st.boot_done && st.card) {
+    if (!st.boot_done && st.card && !st.unread) {
         st.boot_done = true;
         for (unsigned n = 1; n <= CRON_MAX; n++)
             if (tab[n - 1].used && tab[n - 1].on && tab[n - 1].sched.kind == CRON_BOOT)
@@ -747,7 +767,11 @@ static void list(shell_t *sh) {
         any = true;
         k = end ? end + 1 : k + len;
     }
-    if (!any)
+    if (st.unread)
+        shell_eprintf(sh, "cron: /var/conf/cron.tab couldn't be read (%s): no entries until it "
+                          "can be (tried again every %u s), and no changes\n",
+                      st.unread, (unsigned)(CRON_RETRY_US / 1000000u));
+    else if (!any)
         shell_eprintf(sh, "cron: no entries ('cron add' adds one; 'man cron')\n");
 }
 
