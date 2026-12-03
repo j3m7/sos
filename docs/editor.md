@@ -11,6 +11,22 @@ is resized (`edit` and `more` ask the size again once a burst of window changes 
 console has no such signal, so there resize and press Ctrl-L. UTF-8 is fine, wide characters take two
 columns, and CRLF line ends are kept.
 
+- **Select, copy, cut, paste** (#748, nano's keys): Shift+arrows (and Shift+Home/End,
+  Shift+PgUp/PgDn, Shift+Ctrl-Left/Right) select from the cursor, shown in reverse video; a
+  move without Shift ends the selection. Ctrl-^ or Ctrl-Space sets a mark instead, for a
+  terminal that sends no Shift codes: any move then selects. Ctrl-G unselects. Ctrl-C copies,
+  Ctrl-K cuts the selection (or the whole line when nothing is selected), Ctrl-U pastes. The
+  clipboard holds up to 32 KB (taken at the first copy, leaving the heap's reserve, and freed
+  when the editor closes); a paste that doesn't fit is refused whole. A selection never splits
+  a character: both ends move by character, as the cursor does.
+- **Undo** (#749): Ctrl-Z undoes the last cut or paste and a second Ctrl-Z redoes it. One step
+  only, kept until the next edit or copy (the cut's text is the clipboard's, so a copy ends
+  it). In the editor Ctrl-Z is its key: the shell's job control doesn't see it (a full-screen
+  program isn't stopped by Ctrl-Z).
+- **Keys:** the terminal's Shift+movement codes (xterm `ESC [ 1 ; 2 C` and the like, rxvt
+  `ESC [ c`) are decoded as `KEY_SHIFT_*` (shell/keys.h); the shell's line editor and the pager
+  take them as the plain key (`keys_unshift()`), so Shift+Up still recalls history.
+
 - **Saving** writes `<file>.~edit` and then replaces the file, so an interrupted save never
   leaves half a file; after a power cut, `edit <file>` picks the text up from the `.~edit` copy.
 - While the editor runs on the console, log messages wait (the status bar counts them) and appear

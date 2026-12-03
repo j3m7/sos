@@ -32,6 +32,17 @@ KEYS
                                 match (empty: the last search again), Ctrl-C
                                 cancels
     Ctrl-L                      redraw, and ask the terminal for its size
+    Shift + arrows, Home/End, PgUp/PgDn or Ctrl-Left/Right
+                                select: the selection grows from the cursor
+                                (reverse video); a move without Shift ends it
+    Ctrl-^ or Ctrl-Space        set a mark: any move then selects from it
+                                (for terminals that send no Shift keys)
+    Ctrl-G                      unselect
+    Ctrl-C                      copy the selection
+    Ctrl-K                      cut the selection, or else the line (with
+                                its newline)
+    Ctrl-U                      paste at the cursor
+    Ctrl-Z                      undo the last cut or paste; again: redo it
 
 NOTES
     Saving writes <file>.~edit first, then replaces the file with it, so an
@@ -45,13 +56,22 @@ NOTES
     over a letter and its accents (up to two) as one. Long lines scroll
     sideways instead of wrapping.
 
-    Ctrl-C doesn't stop the editor; Ctrl-Q does. If the SSH connection drops,
-    the editor is kept with its unsaved changes until you 'attach' to it (see
-    attach); if the console locks itself, the editor waits behind the lock
-    and redraws after the next login. Log messages aren't
-    printed on the console while the editor runs there: the status bar counts
-    them and they appear when you quit. Files under /sys and /var/conf can be
-    opened from SSH but only saved from the console.
+    The clipboard holds up to 32 KB, taken from memory at the first copy or
+    cut and given back when the editor closes; a bigger selection isn't
+    copied ('selection too large to copy'). A paste that doesn't fit the
+    file's room is refused whole. Typing or deleting ends a selection (it
+    doesn't replace it). Only the last cut or paste can be undone, and only
+    until the next edit or copy ('nothing to undo').
+
+    Ctrl-C doesn't stop the editor; Ctrl-Q does. Ctrl-Z is the editor's own
+    key (undo), not the shell's: it doesn't stop the editor.
+
+    If the SSH connection drops, the editor is kept with its unsaved changes
+    until you 'attach' to it (see attach); if the console locks itself, the
+    editor waits behind the lock and redraws after the next login. Log
+    messages aren't printed on the console while the editor runs there: the
+    status bar counts them and they appear when you quit. Files under /sys
+    and /var/conf can be opened from SSH but only saved from the console.
 
 SEE ALSO
     more, cat, echo

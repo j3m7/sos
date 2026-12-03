@@ -2812,6 +2812,26 @@ TEST(capture_ctrl_z_is_the_full_screen_jobs_key) {
     type("\x11");
 }
 
+// #748/#749: a full-screen program (edit) gets Ctrl-Z as a key, never job control's stop, and the
+// Shift+movement codes as they are; at the prompt Shift+Up is Up (history), as before.
+TEST(full_screen_job_gets_ctrl_z_and_shift_keys) {
+    start(&io_plain);
+    type("raw\r");
+    type("\x1a");                               // Ctrl-Z
+    type("\x1b[1;2C");                          // Shift+Right
+    CHECK(n_raw_keys >= 2 && raw_keys_got[0] == 0x1a && raw_keys_got[1] == KEY_SHIFT_RIGHT);
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        CHECK(!sh.bg[i].state);                 // nothing stopped
+    CHECK(sh.job == fake_raw_step);
+    type("\x11");                               // the raw job ends
+    clear_out();
+    type("echo hi\r");
+    clear_out();
+    type("\x1b[1;2A");                          // Shift+Up at the prompt: the last command
+    CHECK(strstr(fake.out, "echo hi") != NULL);
+    type("\x15\r");
+}
+
 // #715: head, grep and wc with a file are `cat <file> | ...`, stages after them kept; without a
 // file they are what they were (only after a pipe), reaching the command table.
 TEST(filters_with_a_file_run_cat_through_them) {
@@ -6589,6 +6609,7 @@ TEST_MAIN(
     RUN(capture_refuses_what_cant_be_watched);
     RUN(capture_survives_background_steps);
     RUN(capture_ctrl_z_is_the_full_screen_jobs_key);
+    RUN(full_screen_job_gets_ctrl_z_and_shift_keys);
     RUN(filters_with_a_file_run_cat_through_them);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);
