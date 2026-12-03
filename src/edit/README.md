@@ -104,3 +104,20 @@ once a second, for the status bar; and giving the screen back at the end.
   key: it stops the command (`SHELL_FEED_STOP`), keeps the text and shows "stopped"; q, and the
   job's cancel (the session's end), end the command first (`SHELL_FEED_CANCEL`) and then leave.
   If the command asks a question the view leaves at once and the shell prints the text.
+
+## `watch.c`, `watch_frame.c`: `watch [-n <seconds>] <line>` (#718)
+
+A raw-mode job on fsterm.c and screen.c, like the pager. Every interval (0.5 to 60 s, 2 s by
+default) it runs the line through `shell_capture_start()` (shell_core.c): the line is split and
+run as typed, stages included, with the pipeline's sink set to `PIPE_SINK_CAPTURE`, a fixed
+block of rows × (cols + 1) bytes (16 KB at most). `paging` and `capturing` are set as the pager
+sets them, so the command's output goes to the capture while watch's own frames reach the
+terminal. A command that becomes a job is parked in `pipe.prod` and stepped once a pass by
+`shell_capture_feed()`; once the capture is full it is ended, as `| head` ends one. A command that
+starts a full-screen program or asks a question is ended at once and watch leaves, saying why;
+`| more` and stages that don't parse are refused by the command before the screen is taken (a
+throwaway `pipe_open()`). A run still going at the interval is left to finish (`slow` in the
+header). The frame (`watch_frame.c`, pure, host tested) is the header row, then the output's
+lines, cut at the edge, laid out by screen.c. Memory: the job's state (about 9 KB: the screen's
+row scratch and the terminal buffer) plus the frame shown and the run under way: two captures,
+so up to 2 × rows × (cols + 1), 32 KB at most.
