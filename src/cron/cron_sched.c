@@ -272,6 +272,13 @@ bool cron_next(const cron_sched_t *s, int64_t now_local, int64_t *next) {
 }
 
 bool cron_tick(cron_clock_t *c, int64_t utc, int64_t local, int64_t *from, int64_t *to) {
+    // A small step back (a sync correcting a fast clock): c->local stays the highest local time
+    // ticked, so a minute ticked just before the step isn't due again when the clock gets back
+    // to it (#771). A larger one starts afresh, as at the first tick.
+    if (c->set && utc < c->utc && c->utc - utc <= CRON_STEP_MAX) {
+        c->utc = utc;
+        return false;
+    }
     if (!c->set || utc < c->utc || utc - c->utc > CRON_STEP_MAX) {
         c->set = true;
         c->utc = utc;

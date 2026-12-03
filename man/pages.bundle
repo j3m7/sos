@@ -32,6 +32,11 @@ DESCRIPTION
     while detached: at the prompt, each one's held output follows, in job
     order ("[1] done: ...", "[2] running: ...").
 
+    Your current shell's own background jobs end with it: with any, 'attach
+    d<n>' and 'attach <n>' say how many and do nothing. An attach on the
+    next line, to the same shell or another, ends them and goes on. Drop the
+    connection instead to keep them: your current shell then detaches too.
+
     'attach <n>' takes over live session n (the number 'ssh' shows) when it is
     yours and worth keeping. Use it after Wi-Fi drops: the board only notices
     a vanished client after about 2 minutes. The old connection is told '[taken
@@ -259,7 +264,9 @@ DESCRIPTION
     is moved aside to <to>.old for the swap, then removed). A job: Ctrl-C
     stops it and removes the .part, as does the console locking itself; an
     existing <to> stays as it was. A <to>.part already there is someone's
-    file: cp refuses ('exists (move or remove it)') and leaves it. About
+    file: cp refuses ('exists (move or remove it)') and leaves it. A <to>
+    whose name is too long to take '.part' (FatFs allows 255 characters)
+    is copied to its name cut to 250 characters + '.part', beside it. About
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
@@ -1124,8 +1131,7 @@ DESCRIPTION
     The slow checks run only on 'health full' or 'health run <name>':
         ram         a march test (March C-, six data patterns) over free heap,
                     taken a 4 KB block at a time while about 96 KB stays
-                    free, and over the free 4 KB scratch bank, put back as it
-                    was. A wrong read is tested again: WARN if it doesn't come
+                    free. A wrong read is tested again: WARN if it doesn't come
                     back, FAIL if the same address is wrong twice (power-cycle;
                     keys and seals are refused until a reset). Each wrong read
                     is logged with its address. Memory in use isn't tested
@@ -1461,6 +1467,8 @@ LIMITS
     A shell runs at most 3 background jobs (4 jobs with the one in the
     foreground), and the board 6 in all shells. A stopped job counts, and
     a job that has finished still counts until its notice has been shown.
+    A shell with no background job can always start one, whatever the
+    other shells run.
 
     One big file job at a time on the whole board (fetch, tar, gzip,
     gunzip, zcat, mail send): one started while another runs, in any shell
@@ -1471,7 +1479,10 @@ LIMITS
     job that has filled its share pauses, as it would on a slow terminal,
     until its output is shown ('jobs -o'): nothing is lost. "paused" in
     'jobs' means just that: waiting for room to hold more output (less
-    than 1 KB is left and it wrote nothing). A command that
+    than 1 KB is left and it wrote nothing). A shell holding no output
+    can always hold a first 1 KB; past that, "paused: the board's held
+    output is full" means other shells hold the 16 KB: it goes on once
+    theirs is shown. A command that
     prints without waiting for room keeps only its newest output, and the
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 
@@ -3207,7 +3218,9 @@ WRITING
     Each file is written to '<name>.part' and renamed at its end, so an
     interrupted extraction leaves no half-written file under a real name.
     A '<name>.part' already there is someone's file: that entry is skipped
-    ('its .part exists (move or remove it)') and the .part left as it was.
+    ('<name>.part exists (move or remove it)') and the .part left as it was.
+    A name too long to take '.part' (FatFs allows 255 characters) is
+    written to its name cut to 250 characters + '.part', beside it.
     Directories are made as needed. Files and directories get the date
     stored in the archive; modes and owners are ignored.
 

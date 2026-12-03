@@ -162,6 +162,21 @@ walk_event_t walk_next(walk_t *w, FILINFO *fi, int *err) {
     return WALK_ENTER;
 }
 
+FSIZE_t walk_dir_size(const walk_t *w) {
+    if (w->state != ST_WALK || w->depth == 0)
+        return 0;
+    const walk_level_t *l = &w->level[w->depth - 1];
+    if (l->slot < 0 || l->read || l->skip)
+        return 0;                           // not just entered
+#ifdef FF_DEFINED
+    const DIR *d = &w->dir[l->slot];
+    // FatFs sets objsize for an exFAT directory (valid when sclust != 0); on FAT it isn't set.
+    return d->obj.fs && d->obj.fs->fs_type == FS_EXFAT && d->obj.sclust ? d->obj.objsize : 0;
+#else
+    return 0;                               // the tests' FatFs stand-ins (tests/stubs/ff.h)
+#endif
+}
+
 void walk_removed(walk_t *w) {
     if (w->depth > 0 && w->level[w->depth - 1].read > 0)
         w->level[w->depth - 1].read--;
