@@ -59,7 +59,11 @@ That is: the number, the schedule, the limit in minutes (`limit=` only when it i
 back as it was, after the entries, so that nothing in the file is lost by a save (the crash rule's
 included). A line doesn't load when it doesn't parse, repeats a number, has a command line over
 `SHELL_LINE_MAX`, or fails the add check (§3.2, §4): the file is checked as `cron add` checks,
-against a file written some other way. The others load.
+against a file written some other way. The others load. A kept line never stops a save: when
+the entries leave no room for the kept lines in the file's budget (`CRON_TAB_MAX`), they are
+dropped, each logged as it was first. `cron del <n>` drops the kept lines numbered n with the
+entry (they would load as entry n once it is gone), logged the same way. Reading another card's
+table empties the list of entries waiting their turn (§6.1).
 
 In RAM each entry keeps its parsed schedule, number, limit, flags, last run (when, status) and a
 pointer to its line, copied at its own length onto the heap (`HEAP_SHELL`). The static part is
