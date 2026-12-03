@@ -107,11 +107,13 @@ static int job_ask_step;                    // the step that asks a question (0:
 static int job_silent;                      // steps from the first that print nothing
 static int piped_seen = -1;                 // shell_output_piped() in the last "probe" or job step
 static int job_space;                       // shell_write_space() its last step saw
+static int pending_seen = -1;               // shell_question_pending(fake_answer) in the last step
 static void fake_answer(shell_t *sh, char *answer, void *arg);
 
 static bool fake_job(shell_t *sh, void *arg, bool cancel) {
     CHECK(arg == &job_arg_token);
     piped_seen = shell_output_piped(sh);
+    pending_seen = shell_question_pending(sh, fake_answer);
     job_calls++;
     if (cancel) {
         job_cancels++;
@@ -5477,6 +5479,25 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     type("kill %1\r");
     idle(3);
     CHECK(!shell_job_is(&sh, fake_job));
+    // A background job of the same shell, stepped while the foreground waits for an answer, sees
+    // the foreground's question as pending (a module asking from inside such a step must not take
+    // it for dropped).
+    job_steps = 30;
+    type("job &\r");
+    idle(1);
+    CHECK_EQ(pending_seen, 0);
+    type("ask\r");
+    pending_seen = -1;
+    idle(3);
+    CHECK_EQ(pending_seen, 1);
+    CHECK(sh.answer == fake_answer);
+    type("no\r");
+    idle(1);
+    pending_seen = -1;
+    idle(2);
+    CHECK_EQ(pending_seen, 0);
+    type("kill %1\r");
+    idle(3);
     shell_end(&sh);
 }
 
