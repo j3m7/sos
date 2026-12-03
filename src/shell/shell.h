@@ -186,6 +186,7 @@ typedef struct {
     bool low_room;              // this step was offered less than a ring step (shell_core.c)
     bool wrote;                 // this step wrote output (to its pipeline or its ring)
     bool replay;                // `attach`: its held output is shown at the next prompt
+    bool kept;                  // DONE: Ctrl-C cut its notice: the rest waits for `jobs -o`
     const char *why;            // "killed"; while STOPPED, why: "asks a question", "needs the
                                 // screen", NULL for Ctrl-Z
     shell_ctx_t ctx;            // parked while another job is stepped
