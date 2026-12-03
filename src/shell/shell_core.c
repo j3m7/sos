@@ -637,6 +637,11 @@ static unsigned bg_count(const shell_t *sh);
 // session. A dropped connection detaches instead (ssh-detach.md). The console's logout locks it
 // and ends nothing: its jobs go on behind the lock (§3.7).
 void shell_logout(shell_t *sh) {
+    if (sh->chain || to_pipe(sh)) {    // the screen is the line's: refused before anything ends
+        shell_eprintf(sh, "logout: not in a pipeline\n");
+        shell_job_failed(sh);
+        return;
+    }
     unsigned n = sh->io->logout && !sh->io->admin ? bg_count(sh) : 0;
     if (n && !(sh->logout_warned && sh->lines == sh->logout_warned + 1)) {
         sh->logout_warned = sh->lines;

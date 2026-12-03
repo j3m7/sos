@@ -734,8 +734,8 @@ TEST(no_keys_locks_with_rescue_commands_only) {
     CHECK(login_locked());
 }
 
-// Tab offers nothing before the password: not at the prompt, not with the question dropped,
-// and it echoes nothing there.
+// Tab offers nothing before the password, and echoes nothing there; a question some code dropped
+// is put back before anything typed is shown.
 TEST(tab_completes_nothing_while_locked) {
     boot("open sesame");
     clear_out();
@@ -746,10 +746,13 @@ TEST(tab_completes_nothing_while_locked) {
     run_ms(20);
     shell_cancel_question(&sh);                 // as if some code dropped it
     clear_out();
+    run_ms(20);
+    CHECK(shown("Password: "));
+    clear_out();
     type("jo\t\t");
     run_ms(20);
-    CHECK(!strcmp(out, "jo"));                  // echoed, but no completion, not even a bell
-    type("\x03" "x\r");                         // a line brings the question back
+    CHECK(!strcmp(out, ""));
+    type("\x03");
     run_ms(20);
     CHECK(login_locked());
     type("open sesame\r");
@@ -1618,27 +1621,48 @@ TEST(ctrl_d_within_the_delay_holds_the_question) {
     CHECK_EQ(begins, 3);                        // the login, the passwd guess, the last answer
 }
 
-// `logout` in a pipeline: the login's raw job is refused (not in a pipeline) and cancelled; the
-// question then waits for the delay, from login_poll(), and the shell's prompt is taken back.
-TEST(logout_in_a_refused_pipeline_holds_the_question) {
+// `logout` in a line with other commands is refused before it does anything: the console stays
+// open, at either end of the line.
+TEST(logout_in_a_pipeline_is_refused) {
     open_with_a_delay();
     type("logout | sink\r");
     run_ms(50);
-    CHECK(shown("not in a pipeline"));
-    CHECK(login_locked());
-    CHECK(!shown("Password: "));                // not asked early: the delay holds
-    CHECK(shown("next try in 1 s\n"));          // login_poll() started the wait
+    CHECK(shown("logout: not in a pipeline"));
+    CHECK(!login_locked());
+    CHECK(!shown("console locked"));
     clear_out();
-    int before = begins;
-    type("open sesame\r");                      // typed during the wait: never an answer
-    run_ms(100);
-    CHECK_EQ(begins, before);
-    CHECK(!shown("open sesame"));
-    run_ms(700);
-    CHECK(!shown("Password: "));
-    run_ms(200);
+    type("say x | logout\r");
+    run_ms(50);
+    CHECK(shown("logout: doesn't read a pipe"));
+    CHECK(!login_locked());
+    clear_out();
+    type("logout | head 1\r");
+    run_ms(50);
+    CHECK(shown("logout: not in a pipeline"));
+    CHECK(!login_locked());
+    clear_out();
+    type("logout\r");                           // alone it still locks
+    run_ms(50);
+    CHECK(shown("console locked\n"));
+    CHECK(login_locked());
+}
+
+// The question gone from a locked console with nothing running: put back at the next poll, and
+// what is typed meanwhile is never shown.
+TEST(a_dropped_question_is_put_back) {
+    open_with_a_delay();
+    run_ms(1100);                               // past the delay
+    type("logout\r");
+    run_ms(50);
     CHECK(shown("Password: "));
-    answer_and_wait("open sesame\r", 100);
+    shell_cancel_question(&sh);
+    clear_out();
+    run_ms(50);
+    CHECK(shown("Password: "));
+    CHECK(!shown("sos> "));
+    type("open sesame\r");
+    run_ms(100);
+    CHECK(!shown("open sesame"));
     CHECK(!login_locked());
 }
 
@@ -1867,7 +1891,8 @@ TEST_MAIN(
     RUN(the_prompt_waits_and_typing_ahead_is_discarded);
     RUN(logout_within_the_delay_holds_the_question);
     RUN(ctrl_d_within_the_delay_holds_the_question);
-    RUN(logout_in_a_refused_pipeline_holds_the_question);
+    RUN(logout_in_a_pipeline_is_refused);
+    RUN(a_dropped_question_is_put_back);
     RUN(auto_lock_within_the_delay_holds_the_question);
     RUN(gate_within_the_delay_holds_the_question);
     RUN(raw_mode_wipes_typed_ahead_secrets);
