@@ -712,8 +712,10 @@ static void next_shown(const entry_t *e, char *buf, unsigned size) {
         // A time a DST change skips runs at the change (§5.3): the first minute whose local
         // time reaches it, between the two readings.
         int64_t lo = a < t ? a : t, hi = a < t ? t : a;
+        // In whole minutes, at least one a step: a zone's change needn't be whole minutes, and a
+        // half that rounds down to none would never end (#773).
         while (hi - lo > 60) {
-            int64_t mid = lo + (hi - lo) / 120 * 60;
+            int64_t mid = lo + ((hi - lo) / 60 + 1) / 2 * 60;
             if (mid + cron_port_offset(mid) >= next)
                 hi = mid;
             else

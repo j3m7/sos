@@ -115,9 +115,10 @@ bool cron_port_clock_checked(void) {
 int64_t cron_port_now(void) {
     return now_t;
 }
-static int64_t dst_at;               // non-zero: an hour more from then on (a DST change)
+static int64_t dst_at;               // non-zero: dst_step more from then on (a DST change)
+static int32_t dst_step = 3600;
 int32_t cron_port_offset(int64_t t) {
-    return zone_offset + (dst_at && t >= dst_at ? 3600 : 0);
+    return zone_offset + (dst_at && t >= dst_at ? dst_step : 0);
 }
 void cron_port_show(int64_t t, char *buf, unsigned len) {
     timeconv_cal_t c;
@@ -455,6 +456,7 @@ static void fresh(void) {
     fs_ops_left = -1;
     zone_id = 0;
     dst_at = 0;
+    dst_step = 3600;
     tab_write_fails = NULL;
     read_fails = NULL;
     tab_writes = 0;
@@ -1281,6 +1283,20 @@ TEST(a_time_in_a_dst_gap_shows_the_change) {
     CHECK(says(&con, &con_chan, "cron add at 02:30 -- say gap", "next run 2027-03-14 03:00 CET"));
     CHECK(says(&con, &con_chan, "cron add at 03:30 -- say after", "next run 2027-03-14 03:30 CET"));
     CHECK(says(&con, &con_chan, "cron add at 01:30 -- say before", "next run 2027-03-14 01:30 CET"));
+    cron_reset();
+    // A change that isn't whole minutes (a rule with seconds, #773): the search still ends.
+    fresh();
+    zone_offset = -8 * 3600;
+    dst_at = at(2027, 3, 14, 10, 0);
+    dst_step = 3645;
+    now_t = at(2027, 3, 14, 9, 0) + 5;
+    for (int m = 0; m < 60; m++) {
+        char line[64];
+        snprintf(line, sizeof(line), "cron add at 02:%02d -- say gap", m);
+        CHECK(says(&con, &con_chan, line, "next run 2027-03-14 03:0"));
+        CHECK(says(&con, &con_chan, "cron del 1", "deleted"));
+    }
+    dst_step = 3600;
     cron_reset();
 }
 
