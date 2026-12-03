@@ -1627,6 +1627,8 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
 // The answer to sd check fix's question. Anything but `yes` (Ctrl-C too) ends it unrepaired.
 static void on_fix_confirm(shell_t *sh, char *answer, void *arg) {
     check_job_t *j = arg;
+    if (!j || j != fix_asking)              // that check has already ended: nothing left to do
+        return;
     fix_asking = NULL;
     if (check_stop) {                       // config reset while it waited: the layer is off
         check_end(sh, j, "not repaired: " CHECK_LOCKED);
@@ -1653,9 +1655,11 @@ static void on_fix_confirm(shell_t *sh, char *answer, void *arg) {
 // The console dropped sd check fix's question without answering it (it locked itself, which
 // ends what runs on it), so on_fix_confirm() won't run: end the check here, or `checking` would
 // stay set. Called wherever the card is wanted next: the sd commands, mounts, the log writer's
-// retry.
+// retry. The question may wait in the foreground or in a stopped background job (`sd check fix
+// &`, or Ctrl-Z and `bg`: jobs.md §3.4); either way it is still pending, and the job is the
+// question's until it is answered.
 static void check_orphaned(void) {
-    if (fix_asking && fix_asking->sh->answer != on_fix_confirm)
+    if (fix_asking && !shell_question_pending(fix_asking->sh, on_fix_confirm))
         check_end(NULL, fix_asking, "not repaired: the question went unanswered");
 }
 
