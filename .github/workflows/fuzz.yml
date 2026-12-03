@@ -1,9 +1,10 @@
 # Nightly fuzzing: every libFuzzer target in tests/CMakeLists.txt (sos_fuzz(<name> ...)) for
 # five minutes, with the sanitizers, starting from the corpus kept by the night before plus the
-# seeds in tests/fuzz/corpus/. A crash fails that target's job and its inputs are uploaded as
-# an artifact (fuzz-crashes-<target>); nothing is reported anywhere else. Reproduce one with
-# `build-fuzz/fuzz_<target> <crash file>` after `just fuzz <target> 1` (docs/development.md,
-# "Fuzzing"). Not a required check: CI's jobs replay the seeds on every PR already.
+# seeds in tests/fuzz/corpus/. A crash fails that target's job, naming only the target: the
+# fuzzer's output stays on the runner and no input is uploaded, because this repository's logs
+# and artifacts are public. Reproduce it locally: `just fuzz <target> 300` (docs/development.md,
+# "Fuzzing"), and keep what it finds out of the repository until it is fixed. Not a required
+# check: CI's jobs replay the seeds on every PR already.
 name: Fuzz
 
 on:
@@ -75,7 +76,23 @@ jobs:
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: just fuzz ${{ matrix.target }} ${{ env.SECONDS_PER_TARGET }}
-        run: just fuzz "${{ matrix.target }}" "$SECONDS_PER_TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          # The output goes to a file on the runner, never to the log: the log is public, and a
+          # crash's report would describe the bug. Only a build failure's output is shown.
+          if just fuzz "$TARGET" "$SECONDS_PER_TARGET" > fuzz.log 2>&1; then
+            grep -E '^Done [0-9]+ runs' fuzz.log || true
+            exit 0
+          fi
+          if [[ ! -x build-fuzz/fuzz_$TARGET ]]; then
+            echo "::error::fuzz_$TARGET didn't build"
+            cat fuzz.log
+            exit 1
+          fi
+          n=$(find "build-fuzz/crashes/$TARGET" -type f | wc -l)
+          echo "::error::fuzz $TARGET stopped ($n input(s) kept on the runner only): reproduce it locally with just fuzz $TARGET $SECONDS_PER_TARGET"
+          exit 1
       - name: corpus for the next night
         if: always()
         continue-on-error: true             # nothing to save if the build itself failed
@@ -83,10 +100,3 @@ jobs:
         with:
           path: build-fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
-      - name: crash inputs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fuzz-crashes-${{ matrix.target }}
-          path: build-fuzz/crashes/${{ matrix.target }}/
-          if-no-files-found: ignore
