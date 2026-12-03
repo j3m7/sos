@@ -196,17 +196,20 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
 // The card behind `tee`: one file, in memory (the stub of files.c's pipe_file_*()).
 static char tee_card[2 * SHELL_PIPE_MAX + 64];
 static size_t tee_len;
-static char tee_path[SHELL_PATH_MAX];
+static char tee_path[PIPE_FILE_PATH];       // the path opened
+static char tee_checked[PIPE_FILE_PATH];    // the path last checked
 static bool tee_append, tee_refuse, tee_open_now;
 static int tee_full_at;                     // the write that would pass this size fails (0: never)
 static int tee_dummy;
 
 bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *card) {
     *card = 1;
+    tee_checked[0] = '\0';
     if (tee_refuse || !path_resolve(s->cwd, name, path, size)) {
         shell_printf(s, "tee: %s: not allowed to change this path\n", name);
         return false;
     }
+    snprintf(tee_checked, sizeof(tee_checked), "%s", path);
     return true;
 }
 
@@ -2589,6 +2592,45 @@ TEST(redirect_refused_runs_nothing) {
     type("echo a > /certs/x\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("echo a > /certs/x\ntee: /certs/x: not allowed to change this path\nsos> ");
+}
+
+// A redirect target is held as typed in SHELL_PATH_MAX characters, as `tee`'s is: a longer one
+// (up to what a line holds) is refused before anything is checked or opened, and one that fits
+// opens exactly the path that was checked.
+TEST(redirect_target_longer_than_a_typed_path_is_refused) {
+    static const size_t lens[] = {SHELL_PATH_MAX + 1, 152, 200, 246};
+    for (size_t i = 0; i < sizeof(lens) / sizeof(lens[0]); i++) {
+        char target[256], line[300];
+        size_t n = lens[i] - strlen("/var/conf/p") - 1;
+        target[0] = '/';
+        memset(target + 1, 'a', n);
+        strcpy(target + 1 + n, "/var/conf/p");
+        CHECK_EQ(strlen(target), lens[i]);
+        snprintf(line, sizeof(line), "echo a > %s\r", target);
+        start(&io_plain);
+        tee_path[0] = tee_checked[0] = '\0';
+        type(line);
+        CHECK(strstr(fake.out, "\npath too long\n") != NULL);
+        CHECK_EQ(n_executed, 0);
+        CHECK_EQ(tee_path[0], '\0');           // nothing opened
+        CHECK_EQ(tee_checked[0], '\0');        // refused before the check
+        snprintf(line, sizeof(line), "echo a | tee %s\r", target);
+        type(line);
+        CHECK_EQ(n_executed, 0);
+        CHECK_EQ(tee_path[0], '\0');
+        shell_end(&sh);
+    }
+    char target[SHELL_PATH_MAX + 1], line[300];           // exactly SHELL_PATH_MAX: runs
+    target[0] = '/';
+    memset(target + 1, 'b', SHELL_PATH_MAX - 1);
+    target[SHELL_PATH_MAX] = '\0';
+    snprintf(line, sizeof(line), "echo a > %s\r", target);
+    start(&io_plain);
+    type(line);
+    CHECK(!strcmp(tee_card, "<echo a>\n"));
+    CHECK(!strcmp(tee_path, tee_checked));
+    CHECK(!strcmp(tee_path, target));
+    shell_end(&sh);
 }
 
 TEST(lines_against_the_grammar_run_nothing) {
@@ -6857,6 +6899,7 @@ TEST_MAIN(
     RUN(redirect_writes_the_output_to_a_file_and_nothing_to_the_terminal);
     RUN(unknown_command_is_said_on_the_terminal_and_runs_no_stage);
     RUN(redirect_refused_runs_nothing);
+    RUN(redirect_target_longer_than_a_typed_path_is_refused);
     RUN(lines_against_the_grammar_run_nothing);
     RUN(pipe_stage_that_does_not_parse_runs_nothing);
     RUN(pipe_ctrl_c_drops_what_tail_holds);
