@@ -157,10 +157,44 @@ static void kept_clear(void) {
     st.kept_len = 0;
 }
 
+// A kept line into the log as it is (in pieces, past a log line's length), as it is dropped.
+static void kept_log(const char *line, size_t len, const char *why) {
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: a line that didn't load dropped from "
+            "/var/conf/cron.tab (%s); it was:", why);
+    for (size_t at = 0; at < len || !at; at += CRON_OUT_MAX) {
+        size_t n = len - at < CRON_OUT_MAX ? len - at : CRON_OUT_MAX;
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron:   %.*s", (int)n, line + at);
+        if (!len)
+            break;
+    }
+}
+
+static void kept_drop_all(const char *why) {
+    for (const char *k = st.kept; k && *k;) {
+        const char *end = strchr(k, '\n');
+        size_t len = end ? (size_t)(end - k) : strlen(k);
+        kept_log(k, len, why);
+        k += len + (end ? 1 : 0);
+    }
+    kept_clear();
+}
+
+// A kept line's number: what it starts with, if that is one (else 0).
+static unsigned kept_num(const char *line) {
+    unsigned n = 0;
+    int digits = 0;
+    while (*line >= '0' && *line <= '9' && digits < 3) {
+        n = n * 10 + (unsigned)(*line++ - '0');
+        digits++;
+    }
+    return digits && (*line == ' ' || *line == '\t') ? n : 0;
+}
+
 static void table_load(void) {
     for (int i = 0; i < CRON_MAX; i++)
         entry_clear(&tab[i]);
     kept_clear();
+    st.queued = 0;                  // numbers of the table before: not this one's entries
     char *buf = heap_alloc(HEAP_SHELL, CRON_TAB_MAX + 1);
     if (!buf) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: not enough memory to read the table");
@@ -252,8 +286,9 @@ static const char *table_save(void) {
         buf[len++] = '\n';
     }
     if (st.kept_len > CRON_TAB_MAX - len) {
-        heap_release(HEAP_SHELL, buf);
-        return "the table is too long, with the lines that didn't load";
+        // The lines that didn't load never stop a save (a crash's disable among them): they
+        // go, each into the log first as it was.
+        kept_drop_all("no room in the file beside the entries");
     }
     if (st.kept_len)
         memcpy(buf + len, st.kept, st.kept_len);
@@ -496,14 +531,18 @@ static void due(unsigned n) {
         off_skip(n);
         return;
     }
-    if (run) {                      // queue_start() ran first: nothing is queued
+    for (unsigned i = 0; i < st.queued; i++)
+        if (st.queue[i] == n) {
+            if (run)                // an earlier tick's turn is still to come
+                log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
+                        "cron: entry %u is due again: already waiting to run", n);
+            return;
+        }
+    if (run) {                      // a task of an earlier tick (queue_start() ran first)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u skipped: entry %u is still running",
                 n, run->num);
         return;
     }
-    for (unsigned i = 0; i < st.queued; i++)
-        if (st.queue[i] == n)
-            return;
     st.queue[st.queued++] = (uint8_t)n;
 }
 
@@ -543,8 +582,8 @@ static void check_marker(void) {
     tab[n - 1].on = false;
     const char *why = table_save();
     log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-            "cron: entry %u was running at the crash (%s): disabled ('cron run %u' tries it now, "
-            "'cron enable %u' puts it back on the schedule)%s%s",
+            "cron: entry %u was running at the crash (%s): disabled ('cron run %u' tries it, "
+            "'cron enable %u' puts it back)%s%s",
             n, crash, n, n, why ? "; not saved: " : "", why ? why : "");
 }
 
@@ -630,8 +669,21 @@ static void next_shown(const entry_t *e, char *buf, unsigned size) {
         snprintf(buf, size, "never");
         return;
     }
-    int64_t t = next - cron_port_offset(now);   // local to UTC, then with the offset then
-    t = next - cron_port_offset(t);
+    int64_t a = next - cron_port_offset(now);   // local to UTC, then with the offset then
+    int64_t t = next - cron_port_offset(a);
+    if (t + cron_port_offset(t) != next) {
+        // A time a DST change skips runs at the change (§5.3): the first minute whose local
+        // time reaches it, between the two readings.
+        int64_t lo = a < t ? a : t, hi = a < t ? t : a;
+        while (hi - lo > 60) {
+            int64_t mid = lo + (hi - lo) / 120 * 60;
+            if (mid + cron_port_offset(mid) >= next)
+                hi = mid;
+            else
+                lo = mid;
+        }
+        t = hi;
+    }
     cron_port_show(t, buf, size);
 }
 
@@ -889,6 +941,87 @@ static void add(shell_t *sh, int argc, char **argv) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u added on the console", num);
 }
 
+// cron del <n>: the entry, and the kept lines with its number (they would load as entry n
+// once it is gone).
+static void del(shell_t *sh, int argc, char **argv) {
+    if (argc != 3) {
+        shell_eprintf(sh, "usage: cron del <n>\n");
+        return;
+    }
+    char *end;
+    unsigned long n = strtoul(argv[2], &end, 10);
+    if (*end || !*argv[2] || n < 1 || n > CRON_MAX) {
+        shell_eprintf(sh, "cron: no entry %s\n", argv[2]);
+        return;
+    }
+    // The kept lines without those numbered n.
+    char *kept = NULL;
+    size_t kept_len = 0;
+    unsigned dropped = 0;
+    if (st.kept_len) {
+        kept = heap_alloc(HEAP_SHELL, st.kept_len + 1);
+        if (!kept) {
+            shell_eprintf(sh, "cron: not enough memory\n");
+            return;
+        }
+        for (const char *k = st.kept; *k;) {
+            const char *nl = strchr(k, '\n');
+            size_t len = nl ? (size_t)(nl - k) + 1 : strlen(k);
+            if (kept_num(k) == n)
+                dropped++;
+            else {
+                memcpy(kept + kept_len, k, len);
+                kept_len += len;
+            }
+            k += len;
+        }
+        kept[kept_len] = 0;
+    }
+    entry_t *e = &tab[n - 1];
+    if (!e->used && !dropped) {
+        if (kept)
+            heap_release(HEAP_SHELL, kept);
+        shell_eprintf(sh, "cron: no entry %s\n", argv[2]);
+        return;
+    }
+    entry_t keep = *e;
+    char *old_kept = st.kept;
+    size_t old_len = st.kept_len;
+    memset(e, 0, sizeof(*e));
+    st.kept = kept;
+    st.kept_len = kept_len;
+    if (!saved(sh)) {
+        *e = keep;
+        st.kept = old_kept;
+        st.kept_len = old_len;
+        if (kept)
+            heap_release(HEAP_SHELL, kept);
+        return;
+    }
+    if (old_kept) {
+        for (const char *k = old_kept; *k;) {
+            const char *nl = strchr(k, '\n');
+            size_t len = nl ? (size_t)(nl - k) : strlen(k);
+            if (kept_num(k) == n)
+                kept_log(k, len, "cron del");
+            k += len + (nl ? 1 : 0);
+        }
+        heap_release(HEAP_SHELL, old_kept);
+    }
+    if (keep.what)
+        heap_release(HEAP_SHELL, keep.what);
+    queue_drop((unsigned)n);
+    char also[64] = "";
+    if (dropped)
+        snprintf(also, sizeof(also), "%s%u line%s numbered %lu that didn't load",
+                 keep.used ? ", and " : "", dropped, dropped == 1 ? "" : "s", n);
+    if (keep.used)
+        shell_eprintf(sh, "cron: entry %lu deleted%s%s\n", n, also,
+                      run && run->num == n ? " (its running task finishes)" : "");
+    else
+        shell_eprintf(sh, "cron: deleted %s\n", also);
+}
+
 static void cron_command(shell_t *sh, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : NULL;
     if (!sub) {
@@ -950,6 +1083,10 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
                                    : " (the running task finishes: cron off --stop ends it)");
         return;
     }
+    if (!strcmp(sub, "del")) {
+        del(sh, argc, argv);
+        return;
+    }
     unsigned n = entry_arg(sh, argc, argv);
     if (!n)
         return;
@@ -963,20 +1100,6 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
             shell_eprintf(sh, "cron: entry %u started (its output goes to the log)\n", n);
         else
             shell_eprintf(sh, "cron: entry %u couldn't start: not enough memory\n", n);
-        return;
-    }
-    if (!strcmp(sub, "del")) {
-        entry_t keep = *e;
-        memset(e, 0, sizeof(*e));
-        if (!saved(sh)) {
-            *e = keep;
-            return;
-        }
-        if (keep.what)
-            heap_release(HEAP_SHELL, keep.what);
-        queue_drop(n);
-        shell_eprintf(sh, "cron: entry %u deleted%s\n", n,
-                     run && run->num == n ? " (its running task finishes)" : "");
         return;
     }
     bool on = !strcmp(sub, "enable");

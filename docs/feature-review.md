@@ -215,8 +215,8 @@ Write down any WARN or FAIL with its reason.
     that minute, `dmesg -f daemon | tail 3` shows `cron: entry N 'uptime' started`, `cron N: up
     ...` and `cron: entry N 'uptime' ended: ok after 0 s`.
 11. **[ssh]** `cron add every 1m -- config reset`, then `cron status`
-    You should see: `only on the serial console` for the add; then `cron: on`, `running:
-    nothing` and the next runs.
+    You should see: a refusal ending `on the serial console` for the add; then `cron: on`,
+    `running: nothing` and the next runs.
 12. **[console]** `echo "ping 1.1.1.1 100" > /var/conf/p.sh`, `cron add every 1d limit=1 -- sh
     /var/conf/p.sh` (entry M), `cron run M`; **[ssh]** `cron status`
     You should see: `running: entry M 'sh /var/conf/p.sh'` with the time left. A minute after

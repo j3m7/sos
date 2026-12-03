@@ -115,13 +115,13 @@ bool cron_port_clock_checked(void) {
 int64_t cron_port_now(void) {
     return now_t;
 }
+static int64_t dst_at;               // non-zero: an hour more from then on (a DST change)
 int32_t cron_port_offset(int64_t t) {
-    (void)t;
-    return zone_offset;
+    return zone_offset + (dst_at && t >= dst_at ? 3600 : 0);
 }
 void cron_port_show(int64_t t, char *buf, unsigned len) {
     timeconv_cal_t c;
-    timeconv_to_cal(t + zone_offset, &c);
+    timeconv_to_cal(t + cron_port_offset(t), &c);
     snprintf(buf, len, "%04d-%02d-%02d %02d:%02d %s", c.year, c.month, c.day, c.hour, c.min,
              zone_offset ? "CET" : "UTC");
 }
@@ -447,6 +447,7 @@ static void fresh(void) {
         fs[i].len = CRON_FILE_NONE;
     fs_ops_left = -1;
     zone_id = 0;
+    dst_at = 0;
     tab_write_fails = NULL;
     tab_writes = 0;
     off = off_save_fails = false;
@@ -797,7 +798,9 @@ TEST(a_crash_during_a_task_disables_its_entry) {
     log_clear();
     cron_poll();
     CHECK(in_log("cron: entry 2 was running at the crash (watchdog timeout): disabled ('cron run 2' "
-                 "tries it now, 'cron enable 2' puts it back on the schedule)"));
+                 "tries it, 'cron enable 2' puts it back)"));
+    CHECK(strlen("cron: entry 16 was running at the crash (watchdog timeout): disabled ('cron run 16' "
+                 "tries it, 'cron enable 16' puts it back)") < LOG_LINE_MAX);
     CHECK(strstr(tab_file, "2 every 1m off slow\n"));
     CHECK(strstr(tab_file, "1 every 1m on say a\n"));
     CHECK_EQ(marker, 0);
@@ -1108,6 +1111,97 @@ TEST(off_says_once_per_entry) {
     cron_reset();
 }
 
+TEST(kept_lines_and_del_and_room) {
+    // cron del n takes the kept lines numbered n with it (they'd load as entry n after it).
+    fresh();
+    snprintf(tab_file, sizeof(tab_file),
+             "1 every 1m on say a\n1 every 2m on say dup\n3 every 1m on admincmd\n"
+             "13 every 1m on admincmd\n");
+    tab_len = (int)strlen(tab_file);
+    reboot();
+    CHECK(says(&con, &con_chan, "cron del 1",
+               "cron: entry 1 deleted, and 1 line numbered 1 that didn't load"));
+    CHECK(in_log("cron: a line that didn't load dropped from /var/conf/cron.tab (cron del); it "
+                 "was:\ncron:   1 every 2m on say dup\n"));
+    CHECK(says(&con, &con_chan, "cron del 3", "cron: deleted 1 line numbered 3 that didn't load"));
+    CHECK(says(&con, &con_chan, "cron del 3", "cron: no entry 3"));
+    CHECK(!strcmp(tab_file, "13 every 1m on admincmd\n"));
+    reboot();
+    CHECK(!strstr(type(&con, &con_chan, "cron"), "say dup"));
+
+    // Kept lines never stop a save: with no room beside the entries, they go, into the log.
+    fresh();
+    char line[SHELL_LINE_MAX + 64];
+    size_t len = (size_t)snprintf(tab_file, sizeof(tab_file), "1 every 1h on slow\n");
+    for (int i = 0; len + 200 < (size_t)(CRON_MAX * (SHELL_LINE_MAX + 48)); i++) {
+        snprintf(line, sizeof(line), "9 every 1m on admincmd %0170d\n", i);
+        memcpy(tab_file + len, line, strlen(line) + 1);
+        len += strlen(line);
+    }
+    tab_len = (int)len;
+    reboot();
+    CHECK(in_log("cron: 1 entry loaded"));
+    snprintf(line, sizeof(line), "cron add every 1h -- say %0200d", 5);
+    log_clear();
+    CHECK(says(&con, &con_chan, line, "cron: entry 2 added"));
+    CHECK(in_log("cron: a line that didn't load dropped from /var/conf/cron.tab (no room in the "
+                 "file beside the entries); it was:\ncron:   9 every 1m on admincmd 000"));
+    CHECK(strstr(tab_file, "2 every 1h on say 000") && !strstr(tab_file, "admincmd"));
+    // The crash rule's disable is saved with them too (here it fits).
+    memcpy(tab_file + tab_len, "9 every 1m on admincmd x\n", 26);
+    tab_len += 25;
+    fs_ops_left = -1;
+    cron_reset();
+    marker = 0xC7A50002u;
+    crash = "fault";
+    log_clear();
+    cron_poll();
+    CHECK(!strstr(logged, "not saved"));
+    CHECK(strstr(tab_file, "2 every 1h off say 000") && strstr(tab_file, "admincmd x\n"));
+    crash = NULL;
+    cron_reset();
+}
+
+TEST(a_card_change_empties_the_queue) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1h limit=2 -- slow", "added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say two", "added"));
+    pass(3600 - 5);                                     // 11:00: 1 runs, 2 waits
+    CHECK(says(&con, &con_chan, "cron status", "waiting, due in the same minute: entry 2"));
+    // Another card, whose entry 2 is something else.
+    snprintf(tab_file, sizeof(tab_file), "2 every 1d on say other\n");
+    tab_len = (int)strlen(tab_file);
+    card = 2;
+    log_clear();
+    pass(180);
+    CHECK(in_log("cron: entry 1 'slow' ended"));
+    CHECK(!strstr(logged, "other") && !strstr(logged, "cron 2:"));
+    CHECK(!strstr(type(&con, &con_chan, "cron status"), "waiting"));
+    cron_reset();
+
+    // Due again while still waiting: said as such.
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m limit=3 -- slow", "added"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- say b", "added"));
+    pass(55);                                           // 10:01: 1 runs, 2 waits
+    log_clear();
+    pass(60);                                           // 10:02: both due again
+    CHECK(in_log("cron: entry 1 skipped: entry 1 is still running"));
+    CHECK(in_log("cron: entry 2 is due again: already waiting to run"));
+    cron_reset();
+}
+
+TEST(a_time_in_a_dst_gap_shows_the_change) {
+    fresh();
+    zone_offset = -8 * 3600;                            // 02:00 local -> 03:00 at 10:00 UTC
+    dst_at = at(2027, 3, 14, 10, 0);
+    now_t = at(2027, 3, 14, 9, 0) + 5;                  // 01:00 local
+    CHECK(says(&con, &con_chan, "cron add at 02:30 -- say gap", "next run 2027-03-14 03:00 CET"));
+    CHECK(says(&con, &con_chan, "cron add at 03:30 -- say after", "next run 2027-03-14 03:30 CET"));
+    CHECK(says(&con, &con_chan, "cron add at 01:30 -- say before", "next run 2027-03-14 01:30 CET"));
+    cron_reset();
+}
+
 TEST_MAIN(
     RUN(add_list_and_file);
     RUN(add_checks);
@@ -1127,4 +1221,7 @@ TEST_MAIN(
     RUN(entries_due_together_run_in_turn);
     RUN(a_deleted_running_entry_keeps_its_number);
     RUN(off_says_once_per_entry);
+    RUN(kept_lines_and_del_and_room);
+    RUN(a_card_change_empties_the_queue);
+    RUN(a_time_in_a_dst_gap_shows_the_change);
 )

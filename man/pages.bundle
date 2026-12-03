@@ -410,7 +410,9 @@ FILES
     (through cron.tab.part and cron.tab.old, so that a crash in a save
     leaves the table before it or after it). Don't edit it by hand: a line
     that doesn't read, or that 'cron add' would refuse, isn't loaded;
-    'cron' lists it as "not loaded" and saves keep it as it is. A new
+    'cron' lists it as "not loaded" and saves keep it as it is, unless the
+    file has no room for it beside the entries (it then goes into the log).
+    'cron del <n>' removes such lines numbered n too. A new
     card's table is read when it is mounted.
 
 SEE ALSO
