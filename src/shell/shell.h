@@ -553,8 +553,9 @@ int shell_write_space(shell_t *sh);
 bool shell_require_admin(shell_t *sh);
 void shell_save_settings(shell_t *sh);
 
-// The channel is gone (session ended): cancel a running job so it frees its resources, and
-// wipe the command history. The shell stays in shell_nth()'s list (the console ends its session
+// The channel is gone (session ended): cancel a running job so it frees its resources, answer
+// an open question with NULL (cancelled: its callback frees what it holds; one that asks again
+// is dropped after a few tries), and wipe the command history. The shell stays in shell_nth()'s list (the console ends its session
 // when it locks itself, and keeps its working directory): shell_forget() takes it out.
 void shell_end(shell_t *sh);
 

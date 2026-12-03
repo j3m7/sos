@@ -541,6 +541,16 @@ static bool askend_step(shell_t *s, void *arg, bool cancel) {
     return false;
 }
 
+// "askagain": a question whose callback asks again whatever the answer, as the Lua prompt does on
+// Ctrl-C; counts its calls.
+static int askagain_calls;
+
+static void askagain_answer(shell_t *s, char *answer, void *arg) {
+    (void)answer;
+    askagain_calls++;
+    shell_ask(s, "Again? ", false, askagain_answer, arg);
+}
+
 // "bigj <n>": a job holding the big-job slot for n steps, as tar or fetch do: the owner taken at
 // its start (shell_job_owner() then) is the one it ends with.
 // "bigjlate <w> <n>": the same, asking for the slot only after w steps.
@@ -715,6 +725,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         g->left = (size_t)atoi(cmd + 4);
         gen_owner = shell_job_owner(sh);
         shell_run_job(sh, fake_gen, g);
+        return true;
+    }
+    if (!strcmp(cmd, "askagain")) {
+        askagain_calls = 0;
+        shell_ask(sh, "Again? ", false, askagain_answer, NULL);
         return true;
     }
     if (!strcmp(cmd, "askend")) {
@@ -5947,6 +5962,42 @@ TEST(a_background_line_keeps_its_stages) {
     shell_end(&sh);
 }
 
+// A question open when the session ends hears NULL, so a command whose state lives only in the
+// question's argument frees it (#731; LSan sees the leak otherwise).
+TEST(a_question_open_at_session_end_is_cancelled) {
+    start(&io_plain);
+    type("askend\r");
+    idle(2);
+    CHECK_HAS("Fix? ");
+    CHECK(sh.answer != NULL);
+    shell_end(&sh);
+    CHECK_HAS("askend: (cancelled)\n");
+    CHECK(sh.answer == NULL);
+}
+
+// The console's lock ends its foreground (shell_end_foreground_because()): the same.
+TEST(a_question_open_when_the_console_locks_is_cancelled) {
+    start(&io_plain);
+    type("askend\r");
+    idle(2);
+    CHECK_HAS("Fix? ");
+    shell_end_foreground_because(&sh, "the console locked");
+    CHECK_HAS("askend: (cancelled)\n");
+    CHECK(sh.answer == NULL);
+    shell_end(&sh);
+}
+
+// A callback that asks again on NULL (the Lua prompt) is answered a few times, then dropped: no
+// question is left on the ended session.
+TEST(a_question_asking_again_at_session_end_is_dropped) {
+    start(&io_plain);
+    type("askagain\r");
+    CHECK(sh.answer != NULL);
+    shell_end(&sh);
+    CHECK_EQ(askagain_calls, 4);
+    CHECK(sh.answer == NULL);
+}
+
 TEST_MAIN(
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
     RUN(editing_moves_and_inserts);
@@ -6230,6 +6281,9 @@ TEST_MAIN(
     RUN(the_session_end_cancels_background_jobs_the_lock_does_not);
     RUN(a_background_step_has_its_own_owner_and_no_terminal);
     RUN(a_background_line_keeps_its_stages);
+    RUN(a_question_open_at_session_end_is_cancelled);
+    RUN(a_question_open_when_the_console_locks_is_cancelled);
+    RUN(a_question_asking_again_at_session_end_is_dropped);
     RUN(a_question_asked_on_the_way_out_ends_cleanly);
     RUN(ctrl_c_at_the_prompt_leaves_background_jobs);
     RUN(a_background_redirect_and_chain);
