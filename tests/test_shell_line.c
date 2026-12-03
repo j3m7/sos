@@ -338,8 +338,11 @@ static void gp_reset(void) {
     memset(&gp, 0, sizeof(gp));
 }
 
+static int fake_answer_cancels;             // fake_answer() heard NULL
+
 static void fake_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
+    fake_answer_cancels += !answer;
     shell_printf(sh, "answered <%s>\n", answer ? answer : "(cancelled)");
 }
 
@@ -866,7 +869,8 @@ static const shell_cmd_t t_files[] = {
     {"chat", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"jobs", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"fg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
-    {"bg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
+    {"bg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
+    {"kill", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHELL_STDIN)
     {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
@@ -893,6 +897,10 @@ bool login_gate(shell_t *s, const char *cmd) {
 const shell_cmd_t *const *shell_command_tables(const shell_t *s) {
     (void)s;
     return no_tables ? NULL : t_tables;
+}
+
+const shell_cmd_t *const *shell_all_tables(void) {     // as shell.c does: whatever the lock
+    return t_tables;
 }
 
 // A card for Tab: directories by absolute path, a trailing '/' marking a subdirectory.
@@ -2746,6 +2754,80 @@ TEST(capture_refuses_what_cant_be_watched) {
     CHECK(job_cancels == 1 && !piped_now());
     CHECK_OUT("");
     CHECK(sh.job == fake_raw_step);
+}
+
+// Under watch, the commands that work on the shell's own jobs or take the prompt are refused
+// before anything runs, as `&` refuses them; a plain `jobs` lists the table.
+TEST(capture_refuses_job_control_and_lists_jobs) {
+    start(&io_plain);
+    job_steps = 1000;
+    job_partial = false;
+    job_silent = 1000;                          // holds no output: `fg` would install it at once
+    type("job &\r");
+    CHECK(sh.bg[0].state == SHELL_BG_RUNNING);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    static const char *const refused[] = {"fg", "fg %1", "bg", "kill %1", "jobs -o %1", "chat",
+                                          "edit x"};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); i++) {
+        int before = n_executed;
+        CHECK_EQ(capture(refused[i], 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+        CHECK(why && strstr(why, "can't be watched") && n_executed == before);
+        CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key);
+        CHECK(sh.bg[0].state == SHELL_BG_RUNNING && !piped_now());
+    }
+    CHECK(strstr(why, "edit") != NULL);
+    CHECK(capture("jobs -o %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
+          !strcmp(why, "jobs -o can't be watched: it runs only at the prompt"));
+    // The plain list runs, and so does a filter on it.
+    CHECK_EQ(capture("jobs", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(text && strstr(text, "[1] running") != NULL);
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(capture("jobs | grep job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(text && strstr(text, "[1] running") != NULL);
+    heap_release(HEAP_EDIT, text);
+    CHECK_OUT("");
+    CHECK(sh.job == fake_raw_step && sh.bg[0].state == SHELL_BG_RUNNING);
+    // The console locks while watch runs (it goes on behind the lock): still refused.
+    no_tables = true;
+    int before = n_executed;
+    CHECK_EQ(capture("fg", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "can't be watched") && n_executed == before);
+    CHECK(sh.bg[0].state == SHELL_BG_RUNNING && sh.job == fake_raw_step);
+    no_tables = false;
+    type("\x11");                               // leave the full-screen job
+    type("kill %1\r");
+    for (int i = 0; i < 8 && sh.bg[0].state; i++)
+        type("\r");
+    CHECK(!sh.bg[0].state);
+    job_silent = 0;
+}
+
+// A question the captured line asks is told it was cancelled (NULL, as Ctrl-C does), at the
+// start and halfway through a job; what it says then isn't on the terminal.
+TEST(capture_tells_a_dropped_question) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    fake_answer_cancels = 0;
+    CHECK_EQ(capture("ask", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(fake_answer_cancels == 1 && !sh.answer);
+    job_steps = 5;
+    job_ask_step = 2;
+    CHECK_EQ(capture("job", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(fake_answer_cancels == 2 && !sh.answer && job_cancels == 1);
+    job_ask_step = 0;
+    CHECK_OUT("");
+    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key && !piped_now());
+    type("\x11");
 }
 
 // #718 with #722: background steps (bg_enter/bg_leave swap the whole context, pipe_move()) run
@@ -6628,6 +6710,8 @@ TEST_MAIN(
     RUN(pipe_ctrl_c_drops_what_tail_holds);
     RUN(capture_runs_a_line_under_a_full_screen_job);
     RUN(capture_refuses_what_cant_be_watched);
+    RUN(capture_refuses_job_control_and_lists_jobs);
+    RUN(capture_tells_a_dropped_question);
     RUN(capture_survives_background_steps);
     RUN(capture_ctrl_z_is_the_full_screen_jobs_key);
     RUN(full_screen_job_gets_ctrl_z_and_shift_keys);
