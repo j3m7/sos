@@ -226,7 +226,12 @@ Write down any WARN or FAIL with its reason.
 13. **[console]** `cron off`, then `cron status`; `cron on`
     You should see: `cron: off (cron on turns it on)`; while off, the uptime entry's runs are
     logged as `skipped: cron is off`. Then `cron: on`.
-14. Clean up: `cron del N`, `cron del M`, `rm /var/conf/p.sh`, `cron`
+14. **[console]** A Lua task: `echo "print('hi from lua')" > /var/conf/hi.lua`, `cron add every
+    1d -- lua /var/conf/hi.lua` (entry L), `cron run L`, then `dmesg | tail 4`
+    You should see: `cron L: hi from lua` and `cron: entry L 'lua /var/conf/hi.lua' ended: ok`.
+    `cron add every 1d -- lua -e 'print(1)'` says `a Lua task is 'lua <file>', nothing else`.
+15. Clean up: `cron del N`, `cron del M`, `cron del L`, `rm /var/conf/p.sh`, `rm
+    /var/conf/hi.lua`, `cron`
     You should see: `cron: no entries` (unless the board had its own before).
 
 ## 5. SSH

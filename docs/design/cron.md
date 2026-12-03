@@ -1,7 +1,7 @@
 # Scheduled tasks (cron): design note (#673)
 
-Status (2026-12-03): **being built**, command and `sh` tasks first (src/cron/), Lua tasks in a
-second PR (§6.2). The user decided every question below between 2026-12-01 and 2026-12-02 (on
+Status (2026-12-03): **built** in src/cron/: command and `sh` tasks (#743), then Lua tasks
+(§6.2). The user decided every question below between 2026-12-01 and 2026-12-02 (on
 #673, relayed by the Reviewer). The Reviewer decided §10. It builds on #652's job control and
 #685's shell scripts.
 
@@ -205,8 +205,8 @@ logged like a skip, when:
   `lua_mem_start_check()`).
 
 Unlike `lua -b`, cron keeps the task until the script ends. That needs one change in lua_host.c:
-`lua_host_start_bg(path, tag)` returning a handle that cron polls (`lua_host_bg_done()`), with
-the stop path that `lua`'s Ctrl-C uses (`lua_host_stop()`). The limit is 128 KB (decided), so on
+`lua_host_start_bg(path, tag, &handle)`, whose state cron polls (`lua_host_bg_state()`), with
+the stop path that `lua stop` uses (`lua_host_bg_stop()`). The limit is 128 KB (decided), so on
 a loaded board a Lua task can stop with "not enough memory" once #710's reserve applies. That is
 logged as a failed run.
 
@@ -312,7 +312,7 @@ One PR after #740 merges:
    off with and without `--stop`, an entry needing admin refused at add, a non-protected script
    refused, a script whose admin line is refused at run, a crash marker disabling its entry,
    output lines in the log with the entry's tag, the rate limit.
-3. lua_host.c: `lua_host_start_bg()` / `lua_host_bg_done()` and their tests.
+3. lua_host.c: `lua_host_start_bg()` / `lua_host_bg_state()` / `lua_host_bg_stop()`.
 4. `man cron` (saying that scheduled mail sending isn't possible: `mail send` always asks for
    `yes`, §4), docs/commands.md, feature-review steps, docs/system.md's heap table.
 5. Board: `cron add every 1m -- uptime` and the log; a `sh` script task; a task killed by its

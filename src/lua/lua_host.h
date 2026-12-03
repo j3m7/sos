@@ -23,6 +23,16 @@ void lua_host_poll(bool main_loop);
 // How long the running script has been running, in seconds; 0 if none runs. For the `core1`
 // health check.
 uint32_t lua_host_job_seconds(void);
+// A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
+// with `tag` ("cron 3") instead of the path. NULL with *handle set, or why it can't start (a
+// script already runs, not enough memory). Its state by handle until the next one ends: running,
+// then how it ended. lua_host_bg_stop() asks it to stop, as `lua stop` does; it ends at the next
+// lua_host_poll() passes.
+typedef enum { LUA_BG_RUNNING, LUA_BG_OK, LUA_BG_FAILED, LUA_BG_STOPPED } lua_bg_state_t;
+const char *lua_host_start_bg(const char *path, const char *tag, uint32_t *handle);
+lua_bg_state_t lua_host_bg_state(uint32_t handle);
+void lua_host_bg_stop(uint32_t handle);
+
 // A script (or the prompt) is running or ending.
 bool lua_host_running(void);
 

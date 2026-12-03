@@ -159,6 +159,29 @@ const char *cron_port_crash(void) {
 const char *cron_port_session(const shell_t *s) {
     return s->io->admin ? "console" : "ssh test";
 }
+// Lua tasks: what was started, its state, stops asked for.
+static const char *lua_refuse;
+static char lua_path[64], lua_tag[16];
+static int lua_state = CRON_LUA_RUNNING, lua_stops;
+static uint32_t lua_handle;
+
+const char *cron_port_lua_start(const char *path, const char *tag, uint32_t *handle) {
+    if (lua_refuse)
+        return lua_refuse;
+    snprintf(lua_path, sizeof(lua_path), "%s", path);
+    snprintf(lua_tag, sizeof(lua_tag), "%s", tag);
+    lua_state = CRON_LUA_RUNNING;
+    *handle = ++lua_handle;
+    return NULL;
+}
+int cron_port_lua_state(uint32_t handle) {
+    return handle == lua_handle ? lua_state : CRON_LUA_FAILED;
+}
+void cron_port_lua_stop(uint32_t handle) {
+    if (handle == lua_handle)
+        lua_stops++;
+}
+
 static int shells_gone;
 void cron_port_shell_gone(shell_t *s) {
     (void)s;
@@ -373,6 +396,9 @@ static void fresh(void) {
     marker = 0;
     crash = NULL;
     slow_steps = 0;
+    lua_refuse = NULL;
+    lua_path[0] = lua_tag[0] = 0;
+    lua_stops = 0;
     slow_reason[0] = 0;
     shells_gone = 0;
     memset(&con_chan, 0, sizeof(con_chan));
@@ -455,7 +481,12 @@ TEST(add_checks) {
         {"cron add every 1m -- 'say a &'", "cron: & runs a line in the background only"},
         {"cron add every 1m -- nosuch", "cron: nosuch: unknown command"},
         {"cron add every 1m -- \"say 'open\"", "cron: "},
-        {"cron add every 1m -- lua x.lua", "cron: Lua tasks aren't in this version yet"},
+        {"cron add every 1m -- lua x.lua", "cron: x.lua: not in a console-only path"},
+        {"cron add every 1m -- lua /var/lua/x.lua", "cron: /var/lua/x.lua: not in a console-only"},
+        {"cron add every 1m -- lua -e 'print(1)'", "cron: a Lua task is 'lua <file>', nothing else"},
+        {"cron add every 1m -- lua", "cron: a Lua task is 'lua <file>', nothing else"},
+        {"cron add every 1m -- 'lua /var/conf/x.lua | grep a'", "cron: a Lua task is 'lua <file>'"},
+        {"cron add every 1m -- lua ps", "cron: ps: not in a console-only path"},
         {"cron add every 1m -- sh /var/lua/x.sh",
          "cron: /var/lua/x.sh: not in a console-only path (/var/conf, /sys)"},
         {"cron add every 1m -- sh x.sh", "cron: x.sh: not in a console-only path"},
@@ -750,6 +781,73 @@ TEST(a_bad_table_file) {
     cron_reset();
 }
 
+TEST(a_lua_task) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /var/conf/t.lua", "entry 1 added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- lua t2.lua", "not in a console-only"));
+    CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- lua /sys/t2.lua", "entry 2 added"));
+    log_clear();
+    pass(55);                                           // 10:01
+    CHECK(!strcmp(lua_path, "/var/conf/t.lua"));
+    CHECK(!strcmp(lua_tag, "cron 1"));
+    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' started"));
+    CHECK(cron_task_running());
+    CHECK_EQ(marker, 0xC7A50001u);
+    CHECK_EQ(shell_nth(2), NULL);                       // no runner shell for a Lua task
+    pass(30);
+    CHECK(cron_task_running());
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    CHECK(!cron_task_running());
+    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' ended: ok after 31 s"));
+    CHECK_EQ(marker, 0);
+
+    // A failed script; one refused (another script runs).
+    lua_path[0] = 0;
+    pass(29);                                           // 10:02
+    CHECK(!strcmp(lua_path, "/var/conf/t.lua"));
+    lua_state = CRON_LUA_FAILED;
+    pass(1);
+    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' ended: failed after 1 s"));
+    lua_refuse = "a script is already running (one at a time; see 'lua ps')";
+    log_clear();
+    pass(60);
+    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' refused: a script is already running"));
+    CHECK(!cron_task_running());
+    CHECK_EQ(marker, 0);
+    CHECK(says(&con, &con_chan, "cron", "refused after 0 s"));
+    lua_refuse = NULL;
+
+    // The limit asks the script to stop; the task ends when it has.
+    CHECK(says(&con, &con_chan, "cron disable 1", "disabled"));
+    log_clear();
+    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    pass(60);
+    CHECK_EQ(lua_stops, 1);
+    CHECK(cron_task_running());
+    pass(2);
+    CHECK_EQ(lua_stops, 1);                             // asked once
+    lua_state = CRON_LUA_STOPPED;
+    pass(1);
+    CHECK(in_log("cron: entry 2 'lua /sys/t2.lua' ended: stopped (the time limit (1 min)) after 63 s"));
+
+    // cron stop from SSH, and cron off --stop.
+    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: entry 2 stopping"));
+    CHECK_EQ(lua_stops, 2);
+    CHECK(says(&ssh, &ssh_chan, "cron status", "running: entry 2"));
+    lua_state = CRON_LUA_STOPPED;
+    pass(1);
+    CHECK(in_log("ended: stopped (cron stop from ssh test)"));
+    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    CHECK(says(&con, &con_chan, "cron off --stop", "cron: off (the running task is stopping)"));
+    lua_state = CRON_LUA_STOPPED;
+    pass(1);
+    CHECK(in_log("ended: stopped (cron off --stop)"));
+    CHECK(!cron_task_running());
+    cron_reset();
+}
+
 TEST_MAIN(
     RUN(add_list_and_file);
     RUN(add_checks);
@@ -763,4 +861,5 @@ TEST_MAIN(
     RUN(waiting_for_the_clock_and_at_boot);
     RUN(a_crash_during_a_task_disables_its_entry);
     RUN(a_bad_table_file);
+    RUN(a_lua_task);
 )

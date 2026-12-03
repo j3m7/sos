@@ -89,6 +89,10 @@ static void script_log(int level, const char *text) {
     log_msg(SOS_LOG_USER | level, "%s: %s", job_tag, text);
 }
 static uint64_t job_start_us;
+// Each job's number (lua_host_start_bg()'s handle), and how the last background job ended.
+static uint32_t job_gen;
+static uint32_t done_gen;
+static lua_bg_state_t done_state;
 static uint64_t idle_since_us;          // when the last job finished: core 1 is parked after
                                         // LUA_CORE1_PARK_S of this (lua_core1_stop(), #657)
 
@@ -845,6 +849,8 @@ static void bg_poll(void) {
     bg_flush_line();
     script_log_dropped();
     unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
+    done_gen = job_gen;
+    done_state = lua_job.ok ? LUA_BG_OK : lua_job.cancel ? LUA_BG_STOPPED : LUA_BG_FAILED;
     if (lua_job.ok)
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: %s finished after %u s", job_desc, s);
     else if (lua_job.cancel)
@@ -1170,6 +1176,8 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     bg_len = 0;
     script_quota = (log_quota_t){0};
     job_start_us = time_us_64();
+    if (!++job_gen)
+        ++job_gen;
     __dmb();
     lua_job.state = LJ_START;
     __sev();
@@ -1242,6 +1250,33 @@ bool lua_host_running(void) {
 
 uint32_t lua_host_job_seconds(void) {
     return lua_job.state == LJ_IDLE ? 0 : (uint32_t)((time_us_64() - job_start_us) / 1000000);
+}
+
+const char *lua_host_start_bg(const char *path, const char *tag, uint32_t *handle) {
+    const char *err = start_job(NULL, NULL, path, "/", true);
+    if (err)
+        return err;
+    if (tag)
+        snprintf(job_tag, sizeof(job_tag), "%s", tag);
+    *handle = job_gen;
+    log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: running %s in the background (%s)", job_desc,
+            job_tag);
+    return NULL;
+}
+
+lua_bg_state_t lua_host_bg_state(uint32_t handle) {
+    if (handle == job_gen && lua_job.state != LJ_IDLE)
+        return LUA_BG_RUNNING;
+    if (handle == done_gen)
+        return done_state;
+    return LUA_BG_FAILED;                       // not a background job's handle, or long gone
+}
+
+void lua_host_bg_stop(uint32_t handle) {
+    if (handle != job_gen || lua_job.state == LJ_IDLE || !background)
+        return;
+    lua_job.cancel = true;
+    __sev();
 }
 
 void lua_host_forget(shell_t *sh) {

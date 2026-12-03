@@ -42,6 +42,8 @@ typedef struct {
     shell_t sh;                     // the runner: bound to cron_io, admin = false
     shell_sub_t sub;                // the entry's line, an inner line (#685)
     char what[SHELL_LINE_MAX + 1];  // the line, for messages (sub.line is split into words)
+    bool lua;                       // a Lua task (`lua <file>`): no shell, a script on core 1
+    uint32_t lua_handle;            // cron_port_lua_start()'s
     unsigned num;
     unsigned limit;                 // minutes, the entry's when it started
     uint64_t start_us;
@@ -250,14 +252,17 @@ bool cron_task_running(void) {
 static void runner_free(void) {
     runner_t *r = run;
     run = NULL;
-    shell_end(&r->sh);
-    shell_forget(&r->sh);
-    cron_port_shell_gone(&r->sh);
+    if (!r->lua) {
+        shell_end(&r->sh);
+        shell_forget(&r->sh);
+        cron_port_shell_gone(&r->sh);
+    }
     heap_release(HEAP_SHELL, r);
     cron_port_set_marker(0);
 }
 
-static void task_end(shell_sub_result_t res) {
+// The task has ended: `last` and, for a failure, how (" (it asks a question)").
+static void task_finish(last_t last, const char *how) {
     runner_t *r = run;
     out_line(r);
     if (r->dropped) {
@@ -266,10 +271,8 @@ static void task_end(shell_sub_result_t res) {
         r->dropped = 0;
     }
     uint32_t secs = (uint32_t)((shell_now_us() - r->start_us) / 1000000u);
-    last_t last = r->stop[0] ? LAST_STOPPED : res == SHELL_SUB_DONE ? LAST_OK : LAST_FAILED;
-    const char *how = res == SHELL_SUB_ASKED    ? " (it asks a question)"
-                      : res == SHELL_SUB_SCREEN ? " (it needs the screen)"
-                                                : "";
+    if (r->stop[0])
+        last = LAST_STOPPED;
     char shown[WHAT_SHOWN + 1];
     what_shown(r->what, shown, sizeof(shown));
     log_msg(SOS_LOG_DAEMON | (last == LAST_OK ? SOS_LOG_NOTICE : SOS_LOG_WARNING),
@@ -282,6 +285,23 @@ static void task_end(shell_sub_result_t res) {
         e->last_secs = secs;
     }
     runner_free();
+}
+
+static void task_end(shell_sub_result_t res) {
+    task_finish(res == SHELL_SUB_DONE ? LAST_OK : LAST_FAILED,
+                res == SHELL_SUB_ASKED    ? " (it asks a question)"
+                : res == SHELL_SUB_SCREEN ? " (it needs the screen)"
+                                          : "");
+}
+
+// `lua <file>`: the file's path, resolved from "/", into path; false for any other line.
+static bool lua_line(const char *what, char *path, size_t size) {
+    char text[SHELL_LINE_MAX + 1];
+    snprintf(text, sizeof(text), "%s", what);
+    words_t w;
+    if (words_split(text, &w) || w.n != 2 || !w.v[0] || !w.v[1] || strcmp(w.v[0], "lua"))
+        return false;
+    return w.v[1][0] != '-' && path_resolve("/", w.v[1], path, size);
 }
 
 // Starts entry n now. False, logged, if it can't.
@@ -304,6 +324,25 @@ static bool task_start(unsigned n) {
     snprintf(r->what, sizeof(r->what), "%s", e->what);
     r->start_us = shell_now_us();
     r->start_at = cron_port_now();
+    char path[SHELL_PATH_MAX];
+    if (lua_line(r->what, path, sizeof(path))) {
+        r->lua = true;
+        char tag[16];
+        snprintf(tag, sizeof(tag), "cron %u", n);
+        const char *why = cron_port_lua_start(path, tag, &r->lua_handle);
+        if (why) {
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u '%s' refused: %s", n, shown,
+                    why);
+            e->last = LAST_REFUSED;
+            e->last_at = r->start_at;
+            e->last_secs = 0;
+            runner_free();
+            return false;
+        }
+        cron_port_set_marker(MARKER_MAGIC | n);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u '%s' started", n, shown);
+        return true;
+    }
     shell_bind(&r->sh, &cron_io, r);
     cron_port_set_marker(MARKER_MAGIC | n);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u '%s' started", n, shown);
@@ -313,10 +352,16 @@ static bool task_start(unsigned n) {
     return true;
 }
 
+// Ends the running task, saying why. A shell task ends now; a Lua task is asked to stop and ends
+// at a later task_step(), once its script has.
 static void task_stop(const char *why) {
-    if (!run)
+    if (!run || run->stop[0])
         return;
     snprintf(run->stop, sizeof(run->stop), "%s", why);
+    if (run->lua) {
+        cron_port_lua_stop(run->lua_handle);
+        return;
+    }
     run->sh.stop_why = run->stop;
     shell_sub_step(&run->sh, &run->sub, true);
     run->sh.stop_why = NULL;
@@ -329,6 +374,13 @@ static void task_step(void) {
         char why[40];
         snprintf(why, sizeof(why), "the time limit (%u min)", limit);
         task_stop(why);
+        if (!run || !run->lua)
+            return;
+    }
+    if (run->lua) {
+        int state = cron_port_lua_state(run->lua_handle);
+        if (state != CRON_LUA_RUNNING)
+            task_finish(state == CRON_LUA_OK ? LAST_OK : LAST_FAILED, "");
         return;
     }
     shell_sub_result_t res = shell_sub_step(&run->sh, &run->sub, false);
@@ -408,7 +460,10 @@ void cron_poll(void) {
 
 void cron_reset(void) {
     if (run) {
-        shell_sub_step(&run->sh, &run->sub, true);
+        if (run->lua)
+            cron_port_lua_stop(run->lua_handle);
+        else
+            shell_sub_step(&run->sh, &run->sub, true);
         runner_free();
     }
     for (int i = 0; i < CRON_MAX; i++)
@@ -570,9 +625,16 @@ static const char *add_check(const char *what, char *why, size_t size) {
     snprintf(text, sizeof(text), "%s", what);
     words_t w;
     if (!words_split(text, &w) && w.v[0] && !strcmp(w.v[0], "lua")) {
-        snprintf(why, size, "Lua tasks aren't in this version yet: cron runs command lines "
-                            "and sh scripts");
-        return why;
+        char path[SHELL_PATH_MAX];
+        if (!lua_line(what, path, sizeof(path))) {
+            snprintf(why, size, "a Lua task is 'lua <file>', nothing else");
+            return why;
+        }
+        if (!path_is_protected(path)) {
+            snprintf(why, size, "%.64s: not in a console-only path (/var/conf, /sys)", w.v[1]);
+            return why;
+        }
+        return NULL;
     }
     const char *bad = shell_sub_check_as(false, what, why, size);
     if (bad)
@@ -685,7 +747,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         unsigned n = run->num;
         snprintf(why, sizeof(why), "cron stop from %s", cron_port_session(sh));
         task_stop(why);
-        shell_eprintf(sh, "cron: entry %u stopped\n", n);
+        shell_eprintf(sh, "cron: entry %u %s\n", n, run ? "stopping" : "stopped");
         return;
     }
     bool known = !strcmp(sub, "add") || !strcmp(sub, "del") || !strcmp(sub, "run") ||
@@ -717,7 +779,9 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         if (stop && run)
             task_stop("cron off --stop");
         shell_eprintf(sh, "cron: %s%s\n", off ? "off" : "on",
-                     off && run ? " (the running task finishes: cron off --stop ends it)" : "");
+                      !off || !run ? ""
+                      : stop       ? " (the running task is stopping)"
+                                   : " (the running task finishes: cron off --stop ends it)");
         return;
     }
     unsigned n = entry_arg(sh, argc, argv);

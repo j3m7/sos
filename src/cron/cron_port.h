@@ -47,4 +47,12 @@ const char *cron_port_session(const shell_t *sh);
 // keeps a pointer to a shell lets go of it (Lua's prompt, mail's view).
 void cron_port_shell_gone(shell_t *sh);
 
+// A Lua task (`lua <file>`): started as `lua -b` starts a script, its log lines tagged `tag`.
+// NULL with *handle set, or why it can't start (another script runs, not enough memory, a build
+// without Lua). Its state by handle; a stop asked for ends it at a later poll.
+enum { CRON_LUA_RUNNING, CRON_LUA_OK, CRON_LUA_FAILED, CRON_LUA_STOPPED };
+const char *cron_port_lua_start(const char *path, const char *tag, uint32_t *handle);
+int cron_port_lua_state(uint32_t handle);
+void cron_port_lua_stop(uint32_t handle);
+
 #endif
