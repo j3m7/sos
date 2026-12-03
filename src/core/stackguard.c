@@ -19,7 +19,7 @@
 // initialiser before this one is the SDK's, and the SDK is built without canaries
 // (CMakeLists.txt), as are runtime_init() and the loop that calls this: no frame that holds the
 // old guard (zero, from .bss) is checked against the new one. Core 1 starts later
-// (multicore_launch_core1), with the guard already seeded; both cores share it.
+// (multicore_launch_core1_with_stack), with the guard already seeded; both cores share it.
 #define STACKGUARD_INIT_PRIORITY "00510"
 
 // The TRNG as health_board.c's `trng` check sets it up (docs/design/health.md §9.2): one sample
