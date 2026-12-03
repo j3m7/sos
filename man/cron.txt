@@ -1,0 +1,113 @@
+NAME
+    cron - run command lines and shell scripts at set times
+
+SYNOPSIS
+    cron
+    cron status
+    cron stop
+    cron add <schedule> [limit=<minutes>] -- <command line>
+    cron del <n>
+    cron run <n>
+    cron enable <n> | disable <n>
+    cron on | off [--stop]
+
+DESCRIPTION
+    Runs up to 16 entries on a schedule, unattended: housekeeping such as
+    'man install' after a reflash, 'time zone install' or a shell script.
+
+        sos> cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
+        cron: entry 1 added: next run 2026-12-07 03:15 CET
+        sos> cron add every 6h limit=20 -- fetch https://x.org/a.txt /tmp/a.txt
+        cron: entry 2 added: next run 2026-12-03 18:00 CET
+
+    'cron' lists the entries with their next and last runs, 'cron status'
+    says whether cron is on, what runs now and what runs next. 'cron stop'
+    ends the running task. Those three work on any session; the others
+    only on the serial console.
+
+SCHEDULES
+    every <n>m     every n minutes, on the clock: 'every 15m' runs at :00,
+                   :15, :30 and :45; n from 1 to 1440
+    every <n>h     every n hours from midnight: 'every 5h' runs at 00:00,
+                   05:00 ... 20:00; n from 1 to 24
+    every <n>d     at 00:00 every n days (counted from 1970-01-01); 1-366
+    at HH:MM [daily | <day>[,<day>...]]
+                   at that time, every day or on the days named: mon tue
+                   wed thu fri sat sun ('at 03:15 mon,thu')
+    at boot        once after each boot, as soon as the clock is checked
+
+    A period that doesn't divide a day starts again at midnight. Times are
+    local when a time zone is set ('time zone'), else UTC.
+
+    The words after '--' are the command line. Pipes and '>' must be
+    quoted, or the prompt takes them for 'cron' itself: give the line as
+    one quoted word: -- 'ls /sys/man | wc'. Several words are joined with
+    spaces.
+
+WHAT RUNS
+    One task at a time on the whole board. Entries due in the same minute
+    run in turn, one after another ('cron status' lists those waiting). An
+    entry that comes due while an earlier minute's task still runs is
+    skipped (and logged), not run later. Each task has a
+    time limit, 10 minutes unless 'limit=<minutes>' (1 to 1440) says
+    otherwise; at the limit it is stopped as Ctrl-C stops a command.
+
+    A task runs with an SSH session's rights, never the console's: 'cron
+    add' refuses a line that uses a console-only command or word (config,
+    passwd, key, ...), one that needs the screen (edit, more, man, chat)
+    or ends in '&', and a script outside /var/conf and /sys, the paths
+    only the console can write:
+
+        cron: config reset: only on the serial console
+        cron: /var/lua/x.sh: not in a console-only path (/var/conf, /sys)
+
+    A script's own lines are checked when it runs ('man sh'), with those
+    same rights: a console-only line refuses the whole script then. The
+    path rule covers the entry's own line: a script in /var/conf may still
+    run other scripts, wherever they are, as its author chose.
+
+    A command that asks a question stops the task ("it asks a question").
+    So 'mail send', which always asks before sending, can't be scheduled.
+    Lua tasks aren't in this version yet.
+
+    A task has no terminal. Each line of its output goes to the log,
+    tagged with the entry's number ('cron 3: ...'), ten lines a second at
+    most; lines over that are counted, not logged. Its working directory
+    is '/'. The log says when each task starts and ends:
+
+        cron: entry 1 'sh /var/conf/refresh.sh' ended: ok after 41 s
+
+THE CLOCK
+    Nothing runs until the clock is checked: set, and with no time check
+    owed (on a board with NTS, after the boot check or a sync; on images
+    without NTS, a set RTC). Meanwhile 'cron status' says "on, waiting for
+    the clock". Times missed while the board was off or the clock was
+    being set aren't caught up. When a daylight saving change skips an
+    hour, the times in it run once, at the change; when it repeats one,
+    they run the first time only. A new time zone starts the schedule
+    again from the new local time, as a clock step does: the times it
+    jumps over aren't run, and none are held back.
+
+ON AND OFF
+    'cron off' skips every entry until 'cron on', across reboots too (the
+    log says so once per entry, not at every skip). A
+    task that runs finishes; 'cron off --stop' ends it as well. 'cron
+    disable <n>' and 'cron enable <n>' do the same for one entry. 'cron
+    run <n>' runs an entry now, once, even when disabled or off.
+
+    If the board crashes (the watchdog, a fault) while a task runs, that
+    entry is disabled at the next boot and the log says so: try it with
+    'cron run <n>', put it back with 'cron enable <n>'.
+
+FILES
+    /var/conf/cron.tab holds the entries, one per line, written by 'cron'
+    (through cron.tab.part and cron.tab.old, so that a crash in a save
+    leaves the table before it or after it). Don't edit it by hand: a line
+    that doesn't read, or that 'cron add' would refuse, isn't loaded;
+    'cron' lists it as "not loaded" and saves keep it as it is, unless the
+    file has no room for it beside the entries (it then goes into the log).
+    'cron del <n>' removes such lines numbered n too. A new
+    card's table is read when it is mounted.
+
+SEE ALSO
+    sh, jobs, log, time

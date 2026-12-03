@@ -125,6 +125,7 @@ pasted are left out.
 | `kill %<n>` | any | stop a background job ([page](../man/kill.txt)) |
 | `fg`<br>`fg %<n>` | any | bring a background or stopped job to the foreground ([page](../man/fg.txt)) |
 | `bg`<br>`bg %<n>` | any | let a stopped job run on in the background ([page](../man/bg.txt)) |
+| `cron`<br>`cron status`<br>`cron stop`<br>`cron add <schedule> [limit=<minutes>] -- <command line>`<br>`cron del <n>`<br>`cron run <n>`<br>`cron enable <n> \| disable <n>`<br>`cron on \| off [--stop]` | any | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(console only to change)* | any (marked forms: console only) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
 | `pin` *(console only)*<br>`pin <n>` *(console only)*<br>`pin <n> in [up \| down \| none]` *(console only)*<br>`pin <n> out 0 \| 1` *(console only)*<br>`pin <n> toggle` *(console only)*<br>`pin <n> watch` *(console only)* | console only | read and set the board's GPIO pins ([page](../man/pin.txt)) |

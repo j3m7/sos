@@ -387,6 +387,9 @@ set(SOS_SOURCES
     src/files/bigjob.c
     src/files/files.c
     src/files/script_fs.c
+    src/cron/cron.c
+    src/cron/cron_sched.c
+    src/cron/cron_board.c
     src/files/rm.c
     src/files/du.c
     src/files/tail.c

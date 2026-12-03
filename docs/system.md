@@ -233,6 +233,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | `mail sync` | its own check, about 146 KB free (the sync's state and its TLS connection) |
 | A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a FatFs file object (about 600 bytes) for the moment it reads each line |
+| Scheduled tasks (`cron`) | 0.5 KB static for the 16 entries, and their command lines (each at its own length); while a task runs, its runner (a shell and its line, about 5 KB) and what the command itself takes, as typed |
 | A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. It starts only if core 1's stack (when parked, in one block), 6 KB of buffers and 24 KB for its state fit above the 64 KB reserve ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710) |
 
 During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to

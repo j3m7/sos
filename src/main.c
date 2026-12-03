@@ -38,6 +38,7 @@
 #include "core/stackguard.h"
 #include "core/stackmon.h"
 #include "core/wdog.h"
+#include "cron/cron.h"
 #include "core/load.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
@@ -381,6 +382,7 @@ int main(void) {
 #if SOS_HAVE_LUA
         lua_host_poll(true);            // requests from a Lua script on core 1
 #endif
+        cron_poll();                    // scheduled tasks: the minute's tick, the running task
         log_flush();                    // messages logged in interrupt context
         sdcard_poll();                  // a card taken out or put in, or one that stopped answering
         logfile_poll();                 // new messages to the log files
