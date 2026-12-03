@@ -1027,6 +1027,13 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
+    # src/files/freecount.c: a free-space count feeds the watchdog at each read (a whole FAT32 FAT
+    # on a 64 GB image), and only while it counts.
+    add_executable(test_freecount test_freecount.c fsck_disk.c ${SOS_ROOT}/src/files/freecount.c)
+    target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_freecount PRIVATE fatfs_host)
+    add_test(NAME freecount COMMAND test_freecount)
+
     # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
     add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c)
     target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)

@@ -881,7 +881,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
                 snprintf(why, size, "a Lua task is 'lua <file>', nothing else");
                 return why;
             }
-            if (!path_is_protected(path)) {
+            if (!path_is_console_only(path)) {
                 snprintf(why, size, "%.64s: not in a console-only path (/var/conf, /sys)",
                          w.v[1]);
                 return why;
@@ -908,7 +908,8 @@ static const char *add_check(const char *what, char *why, size_t size) {
             return why;
         }
         char path[SHELL_PATH_MAX];
-        if (!path_resolve("/", w.v[i + 1], path, sizeof(path)) || !path_is_protected(path)) {
+        if (!path_resolve("/", w.v[i + 1], path, sizeof(path)) ||
+            !path_is_console_only(path)) {
             snprintf(why, size, "%.64s: not in a console-only path (/var/conf, /sys)", w.v[i + 1]);
             return why;
         }

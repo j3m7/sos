@@ -215,8 +215,11 @@ flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 The core 0 stack is moved out of SCRATCH_Y by the linker script overrides in `config/ld/`.
 Interrupt handlers, including lwIP/CYW43 network processing, share it. The `mem` shell command
 reports the stack high-water mark; after SSH logins it peaks at about 3.3 KB in the debug build
-and 3.8 KB in the release and minsize builds (2026-12-02). It also shows how deep the
-last Lua script went into core 1's stack.
+and 3.8 KB in the release and minsize builds (2026-12-02). Nested scripts go deeper: a line's
+output passes up through each script level. Over SSH, `sh s1.sh | grep . > f &` with four
+scripts nested, each line piped through `grep .`, peaks at 3.3 KB in the debug build since
+#819 (4.8 KB before, 2026-12-03). It also shows how deep the last Lua script went into core 1's
+stack.
 
 ## What runs together in the heap
 
