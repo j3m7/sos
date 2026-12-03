@@ -25,6 +25,10 @@
 #include <wolfssh/error.h>              // WS_PERMISSIONS
 
 #define SFTP_MAX_OPEN 8         // across all SFTP sessions (FatFs allows FF_FS_LOCK = 16 in all)
+// Directory handles hold a FatFs lock slot too, and count in the same SFTP_MAX_OPEN with the
+// files. A client can't fill it with listings: at most this many in all, and per session.
+#define SFTP_MAX_DIRS 4
+#define SFTP_MAX_DIRS_SESSION 2
 
 static FIL *open_files[SFTP_MAX_OPEN];
 // When each handle was opened or last synced (files_sync_if_due()). Set at every open: a
@@ -35,6 +39,22 @@ static files_hold_t holds[SFTP_MAX_OPEN];     // files_hold()'s, per handle
 static bool appending[SFTP_MAX_OPEN];         // opened with APPEND: every write goes at the end
 // The path each handle was opened with: FSETSTAT's checks and f_utime() take a path (#676).
 static char *paths[SFTP_MAX_OPEN];
+// The session each open directory handle belongs to (NULL: free).
+static const void *dir_session[SFTP_MAX_DIRS];
+
+static int files_open(void) {
+    int n = 0;
+    for (int fd = 0; fd < SFTP_MAX_OPEN; fd++)
+        n += open_files[fd] != NULL;
+    return n;
+}
+
+static int dirs_open(const void *session) {
+    int n = 0;
+    for (int i = 0; i < SFTP_MAX_DIRS; i++)
+        n += dir_session[i] && (!session || dir_session[i] == session);
+    return n;
+}
 
 
 // wolfSSH passes FA_* bits built from the SFTP open flags: READ/WRITE, CREAT = FA_CREATE_NEW |
@@ -64,6 +84,8 @@ int sftp_fs_open(const char *path, int flags) {
     if ((mode & (FA_WRITE | FA_CREATE_ALWAYS | FA_OPEN_ALWAYS | FA_CREATE_NEW)) &&
         !files_write_allowed(NULL, path))
         return -1;
+    if (files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN)
+        return -1;                  // too many open handles
     for (int fd = 0; fd < SFTP_MAX_OPEN; fd++) {
         if (open_files[fd])
             continue;
@@ -212,6 +234,35 @@ int sftp_fs_close(int fd) {
     paths[fd] = NULL;
     files_release(holds[fd]);
     return fr == FR_OK ? 0 : -1;
+}
+
+int sftp_fs_opendir(DIR *dir, const char *path, const void *session) {
+    if (!session || dirs_open(session) >= SFTP_MAX_DIRS_SESSION ||
+        files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN)
+        return -1;
+    for (int i = 0; i < SFTP_MAX_DIRS; i++) {
+        if (dir_session[i])
+            continue;
+        if (f_opendir(dir, path) != FR_OK)
+            return -1;
+        dir_session[i] = session;
+        return 0;
+    }
+    return -1;                      // SFTP_MAX_DIRS open
+}
+
+int sftp_fs_closedir(DIR *dir, const void *session) {
+    for (int i = 0; i < SFTP_MAX_DIRS; i++) {
+        if (dir_session[i] == session) {
+            dir_session[i] = NULL;
+            break;
+        }
+    }
+    return f_closedir(dir) == FR_OK ? 0 : -1;
+}
+
+int sftp_fs_dirs_open(void) {
+    return dirs_open(NULL);
 }
 
 // --- SETSTAT and FSETSTAT (#676) ---------------------------------------------------------------

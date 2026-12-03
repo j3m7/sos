@@ -7,6 +7,9 @@
 // in the clear. Upstream wolfSSH 1.6.0 compiles both requests out for FatFs, and the server then
 // answers them with a failure: a wolfSSH update that loses the patch fails here. The replies are
 // read back from what the server sent, so each request's status code is checked.
+//
+// Directory handles through the same dispatch: OPENDIR and CLOSE reach src/ssh/sftp_fs.c, which
+// counts them per session, and the session's end gives every place back.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -204,6 +207,76 @@ TEST(setstat_and_fsetstat_reach_sos) {
     sh_end();
 }
 
+int sftp_fs_dirs_open(void);        // src/ssh/sftp_fs.h
+
+// The start of a session with the sftp subsystem: CHANNEL_OPEN, the subsystem request, INIT.
+static void sftp_session(void) {
+    uint8_t b[256], *p = b;
+    p = putstr(p, "session", 7);
+    p = put32(p, 0);
+    p = put32(p, 0x200000);
+    p = put32(p, 0x8000);
+    uint8_t open[64];
+    open[0] = 90;                                   // CHANNEL_OPEN
+    memcpy(open + 1, b, (size_t)(p - b));
+    msg(open, 1 + (size_t)(p - b));
+    p = b;
+    *p++ = 98;                                      // CHANNEL_REQUEST subsystem sftp
+    p = put32(p, 0);
+    p = putstr(p, "subsystem", 9);
+    *p++ = 1;
+    p = putstr(p, "sftp", 4);
+    msg(b, (size_t)(p - b));
+    const uint8_t version[4] = {0, 0, 0, 3};
+    sftp(1, 0, version, sizeof(version));           // INIT
+}
+
+static void opendir(uint32_t id, const char *path) {
+    uint8_t b[64];
+    uint8_t *p = putstr(b, path, strlen(path));
+    sftp(11, id, b, (size_t)(p - b));
+}
+
+// Request `id` was answered with a HANDLE (102).
+static bool handle_for(uint32_t id) {
+    for (size_t off = 0; off + 9 <= nstream;) {
+        uint32_t n = get32(stream + off);
+        if (n >= 5 && off + 4 + n <= nstream && stream[off + 4] == 102 &&
+            get32(stream + off + 5) == id)
+            return true;
+        off += 4 + n;
+    }
+    return false;
+}
+
+TEST(directory_handles_are_counted_and_freed_at_the_end) {
+    nmsgs = 0;
+    sftp_session();
+    opendir(1, "/");
+    opendir(2, "/");
+    opendir(3, "/");                                // a third in the session: refused
+    uint8_t b[32];
+    const uint8_t handle0[8] = {0};                 // the first directory's
+    uint8_t *p = putstr(b, handle0, sizeof(handle0));
+    sftp(4, 4, b, (size_t)(p - b));                 // CLOSE it
+    opendir(5, "/");                                // its place again
+
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    collect();
+    CHECK(handle_for(1));
+    CHECK(handle_for(2));
+    CHECK(!handle_for(3));
+    CHECK(status_of(3) > FX_OK);
+    CHECK_EQ(status_of(4), FX_OK);
+    CHECK(handle_for(5));
+    CHECK_EQ(sftp_fs_dirs_open(), 2);
+    sh_end();
+    CHECK_EQ(sftp_fs_dirs_open(), 0);               // the session's end closed them
+}
+
 TEST_MAIN(
     RUN(setstat_and_fsetstat_reach_sos);
+    RUN(directory_handles_are_counted_and_freed_at_the_end);
 )

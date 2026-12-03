@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 
+#include "ff.h"
+
 // The SFTP EXCL open flag, in a bit no FA_* uses (they end at 0x30): wolfSSH's port maps it to
 // FA_OPEN_EXISTING, 0, so it was lost (sftp_wolf.c redefines WOLFSSH_O_EXCL to this; #521).
 #define SFTP_FS_EXCL 0x40
@@ -27,6 +29,15 @@ int sftp_fs_open(const char *path, int flags);
 int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offset);
 int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int *offset);
 int sftp_fs_close(int fd);
+// Directory handles (OPENDIR, CLOSE). Each holds a FatFs lock slot while open, so they are
+// counted: SFTP_MAX_DIRS_SESSION per session (`session` names it: wolfSSH's WOLFSSH), and
+// SFTP_MAX_DIRS in all, within SFTP_MAX_OPEN with the open files (sftp_fs.c). opendir returns 0,
+// or -1 (refused, or FatFs failed); closedir gives one of the session's places back. wolfSSH
+// copies the DIR after the open: the one closed may be another copy of it.
+int sftp_fs_opendir(DIR *dir, const char *path, const void *session);
+int sftp_fs_closedir(DIR *dir, const void *session);
+int sftp_fs_dirs_open(void);        // directory handles open, all sessions (tests)
+
 int sftp_fs_remove(const char *path);
 int sftp_fs_rename(const char *from, const char *to);
 int sftp_fs_mkdir(const char *path);

@@ -29,6 +29,8 @@
 #undef WRENAME
 #undef WMKDIR
 #undef WRMDIR
+#undef WOPENDIR
+#undef WCLOSEDIR
 #define WOPEN(fs, f, m, p)          sftp_fs_open((f), (m))
 #define WPREAD(fs, fd, b, s, o)     sftp_fs_pread((fd), (b), (s), (o))
 #define WPWRITE(fs, fd, b, s, o)    sftp_fs_pwrite((fd), (b), (s), (o))
@@ -39,6 +41,10 @@
 #define WRENAME(fs, o, n)           sftp_fs_rename((o), (n))
 #define WMKDIR(fs, p, m)            sftp_fs_mkdir((p))
 #define WRMDIR(fs, p)               sftp_fs_rmdir((p))
+// Directory handles are counted per session and in all (sftp_fs.h). Every use in wolfsftp.c is
+// inside a function with the session at hand as `ssh` (OPENDIR, CLOSE, the end of the session).
+#define WOPENDIR(fs, h, c, d)       sftp_fs_opendir((c), (d), ssh)
+#define WCLOSEDIR(fs, d)            sftp_fs_closedir((d), ssh)
 // Attribute changes (SETSTAT, FSETSTAT): wolfSSH 1.6.0 compiles them out for FatFs, so every one
 // failed and every scp upload printed "remote fsetstat: Failure" (#676). The patched wolfsftp.c
 // (cmake/wolfsftp_patch.cmake) brings them back under WOLFSSH_FATFS_SETSTAT, with these: sizes
