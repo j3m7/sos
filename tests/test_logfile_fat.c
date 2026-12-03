@@ -195,6 +195,43 @@ static void spellings(BYTE fmt) {
     }
 }
 
+// A reader released by an append holds no slot, so FatFs keeps no lock for the file. With every
+// slot taken by other files, the writer can't look the file up before rotating it: the rotation
+// goes ahead and ends every released reader rather than none.
+static void rotation_with_every_slot_taken(BYTE fmt) {
+    start(fmt, SECTORS);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "before");
+    settle();
+    FIL reader;
+    CHECK(f_open(&reader, auth_log, FA_READ) == FR_OK);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "released by this append");
+    settle();
+    CHECK_EQ(logreaders_holding(), 0);
+    CHECK_EQ(logreaders_count(), 1);
+    static DIR dirs[FF_FS_LOCK];
+    char name[16];
+    int held = 0;
+    for (int i = 0; i < FF_FS_LOCK; i++) {
+        snprintf(name, sizeof(name), "/s%d", i);
+        CHECK(f_mkdir(name) == FR_OK);
+        held += f_opendir(&dirs[i], name) == FR_OK;
+    }
+    CHECK_EQ(held, FF_FS_LOCK);
+    const char *why = NULL;
+    CHECK(logfile_fat_rotate_file(auth_log, &why));
+    FILINFO fi;
+    CHECK(f_stat(auth_log, &fi) == FR_NO_FILE);             // it went ahead
+    CHECK(logreaders_rotated(&reader));
+    char buf[8];
+    UINT n;
+    CHECK(f_read(&reader, buf, sizeof(buf), &n) == FILES_ROTATED);
+    for (int i = 0; i < held; i++)
+        f_closedir(&dirs[i]);
+    CHECK(f_close(&reader) == FR_OK);
+    CHECK_EQ(logreaders_count(), 0);
+    finish();
+}
+
 // A rotated file's 8.3 alias (auth.log.1 has one, ~N): its reader is found and ended when the
 // next rotation removes the file.
 static void alias_spelling(void) {
@@ -529,6 +566,11 @@ TEST(a_reader_is_found_however_it_spells_the_file) {
     alias_spelling();
 }
 
+TEST(a_rotation_with_every_slot_taken_ends_released_readers) {
+    rotation_with_every_slot_taken(FM_FAT32);
+    rotation_with_every_slot_taken(FM_EXFAT);
+}
+
 TEST(a_rotation_ends_the_readers_of_what_it_moves) {
     rotation_ends_readers(FM_FAT32);
     rotation_ends_readers(FM_EXFAT);
@@ -572,6 +614,7 @@ TEST(a_file_at_the_size_cap_goes_to_dot_one) {
 TEST_MAIN(
     RUN(a_reader_holds_no_slot_and_the_files_are_written);
     RUN(a_reader_is_found_however_it_spells_the_file);
+    RUN(a_rotation_with_every_slot_taken_ends_released_readers);
     RUN(a_rotation_ends_the_readers_of_what_it_moves);
     RUN(the_size_cap_rotates_with_a_reader_on_dot_one);
     RUN(rewriting_truncating_removing_or_renaming_ends_readers);

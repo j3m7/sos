@@ -155,14 +155,32 @@ static void end_holds(const entry_t *e, bool revoke) {
     }
 }
 
+// Revoke every reader that gave its slot back. Only writer_at() releases readers, so all of them
+// read log files.
+static void revoke_released(void) {
+    for (int i = 0; i < LOGREADERS_MAX; i++) {
+        reader_t *r = &readers[i];
+        if (live(r) && r->state == RELEASED)
+            r->state = REVOKED;
+    }
+}
+
 // Before the writer changes the file at `path` (its own spelling): its readers, if it has any.
 // Only looked up while there are readers: no cost otherwise. The probe takes no slot of its own
-// when the file has readers (FatFs counts it on theirs); with none, there is nothing to do.
+// when the file has readers holding theirs (FatFs counts it on their entry). When the probe
+// can't open the file for another reason than its absence (every slot taken, and its readers
+// all released: no entry to count on), a change that frees clusters fails closed: every released
+// reader is revoked, since nothing else stops the change under them (FatFs has no
+// lock for them). A HOLDING reader is never missed that way: its entry takes the probe.
 static void writer_at(const TCHAR *path, bool revoke) {
     if (!logreaders_count() || !path_is_in_log_dir(path))
         return;
-    if (__real_f_open(&scratch, path, FA_READ) != FR_OK)
-        return;                 // not there, a directory, or open for writing: FatFs decides
+    FRESULT fr = __real_f_open(&scratch, path, FA_READ);
+    if (fr != FR_OK) {
+        if (revoke && fr != FR_NO_FILE && fr != FR_NO_PATH && fr != FR_INVALID_NAME)
+            revoke_released();
+        return;
+    }
     entry_t e = entry_of(&scratch);
     __real_f_close(&scratch);
     end_holds(&e, revoke);
