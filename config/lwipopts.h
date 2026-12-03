@@ -29,11 +29,12 @@
 #define TCP_LISTEN_BACKLOG          1
 #define MEMP_NUM_ARP_QUEUE          10
 // Buffers for received frames, about 1.5 KB each. A frame is copied out of its buffer and the
-// buffer freed as soon as it is delivered, so few are in use at once: under SSH and SFTP tests
-// and fetches on dev-1 the most was 2 or 3 (`wifi stats` shows it). They pile up only when lwIP
-// must hold segments that arrived out of order after a loss, capped below at 6 per connection.
-// 12 covers that on one connection with room for the rest in passing; when the pool is empty a
-// received frame is dropped and TCP sends it again (`wifi stats` counts it as a failure).
+// buffer freed as soon as it is delivered, so few are in use at once: 2 or 3 under SSH and SFTP
+// tests on dev-1, 7 during 10 MB fetches (`wifi stats` shows it). They pile up only when lwIP
+// must hold segments that arrived out of order, capped below at 6 per connection (the fetch
+// peak fits that cap and a frame in flight). 12 covers it with room for the rest in passing;
+// when the pool is empty a received frame is dropped and TCP sends it again (`wifi stats`
+// counts it as a failure).
 // lwIP's own sanity check wants a buffer per segment of TCP_WND (fetch's 16), which SOS's
 // copy-out receive paths don't need: SOS removes that one check from lwIP's init.c,
 // src/net/patches/lwip-init-pool-check.patch (#789), whose comment says why and when to revisit

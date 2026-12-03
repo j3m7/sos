@@ -46,11 +46,25 @@
 #    resends, never corruption or deadlock. `wifi stats` shows it: "packets n/12 in use (most m,
 #    k failures)", where failures counts every time the pool was found empty.
 #
-# 5. Evidence
-#    - Before (#789): after a 2 MB sftp put and get plus an 89 KB https fetch on dev-1, the
-#      pool's peak was 2 of 16, with 0 failures.
-#    - A/B on dev-1 against main (fetch rates, pool peak and failures, resends, mem with three
-#      SSH sessions during a fetch): see PR for #789, and the numbers recorded below once run.
+# 5. Evidence (dev-1, 2026-12-03; PR #837)
+#    - Before (#789): after a 2 MB sftp put and get plus an 89 KB https fetch, the pool's peak
+#      was 2 of 16, with 0 failures.
+#    - A/B: main 1ed32293 (pool 16) against this patch (93cf8d8d, pool 12), the same 10,950,833
+#      byte bash-5.2.tar.gz, each run in turn on one board, KB/s:
+#
+#        fetch           main (16)    pool 12
+#        gnu to card     192, 182     190, 181
+#        gnu to pipe     210, 208     207, 207
+#        ocf to card     307, 312     337, 308
+#        ocf to pipe     439, 430     458, 455
+#        gnu to pipe,    203          207
+#          3 SSH open
+#
+#      Pool after the 8 fetches: most 7 of 16 on main, most 7 of 12 with the patch, 0 failures
+#      on both; 0 segments resent on both. A peak of 7 fits one connection's out-of-order cap
+#      (6) and a frame in flight. mem with 3 SSH sessions open mid-fetch: 219,144 B in use on
+#      both, of 336,200 (main) and 342,328 (patch); the largest free block 98,276 and 106,468.
+#      A full smoke run (87 checks) passed on the patched image, with 0 pool failures after it.
 #    - Window history: #678 (fetch's 16-segment window, about 2x the 8-segment rate), #704
 #      (the pool raised from 12 to 16 only to satisfy this check).
 #
