@@ -1594,6 +1594,10 @@ if (TARGET wolfssh_host)
     add_executable(test_sftp_setstat_wolfssh test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_setstat_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sftp_setstat_wolfssh COMMAND test_sftp_setstat_wolfssh)
+    # The shell's buffers: a shell login gets them, an SFTP session none, even asking for a shell.
+    add_executable(test_sshd_rings test_sshd_rings.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_rings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_rings COMMAND test_sshd_rings)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
@@ -1603,7 +1607,8 @@ if (TARGET wolfssh_host)
     target_compile_definitions(test_sshd_authlog PRIVATE MEMCARD_NO_TIME)
     target_link_libraries(test_sshd_authlog PRIVATE wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
-    foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh)
+    foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
+             test_sshd_rings)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})
