@@ -168,6 +168,30 @@ bool path_is_console_only(const char *path) {
     return true;
 }
 
+// /sys/log/<name>, the first two components as name_is() compares them, a third non-empty one.
+static bool norm_is_in_log_dir(const char *norm) {
+    const char *first = norm + 1;
+    size_t first_len = strcspn(first, "/");
+    if (!first[first_len] || !name_is(first, first_len, PATH_SYS_DIR))
+        return false;
+    const char *second = first + first_len + 1;
+    size_t second_len = strcspn(second, "/");
+    if (!second[second_len] || !name_is(second, second_len, "log"))
+        return false;
+    return second[second_len + 1] != '\0';
+}
+
+bool path_is_in_log_dir(const char *path) {
+    for (int up = 0; up < 2; up++) {        // ".." as FAT32 and exFAT follow it (path_is_protected)
+        char norm[512] = {0};
+        if (!resolve("/", path, norm, sizeof(norm), up))
+            return false;
+        if (norm_is_in_log_dir(norm))
+            return true;
+    }
+    return false;
+}
+
 bool path_join(const char *dir, const char *name, char *out, size_t n) {
     size_t dlen = strcmp(dir, "/") ? strlen(dir) : 0;
     size_t nlen = strlen(name);

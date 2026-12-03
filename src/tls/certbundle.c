@@ -56,7 +56,8 @@ static size_t parse_der(const uint8_t *file, size_t len, uint8_t *out, size_t ou
             *why = "output buffer too small";
             return 0;
         }
-        memcpy(out + off, file + off, n);
+        if (out != file)                    // in place: already there
+            memcpy(out + off, file + off, n);
         certs[count].off = off;
         certs[count++].len = n;
         off += n;
@@ -64,15 +65,14 @@ static size_t parse_der(const uint8_t *file, size_t len, uint8_t *out, size_t ou
     return count;
 }
 
-static size_t parse_pem(const uint8_t *file, size_t len, uint8_t *out, size_t out_cap,
+// `b64`: room for a block's base64 without whitespace; NULL: in place (out == file, which is
+// then written to): each block's base64 is gathered at its own start, and its DER written at
+// out_len, which is always behind it (DER is shorter than the PEM it came from), as the decoder
+// writes 3 bytes only after reading the 4 they come from.
+static size_t parse_pem(const uint8_t *file, size_t len, uint8_t *out, size_t out_cap, char *b64,
                         certbundle_cert_t *certs, size_t max, const char **why) {
     size_t count = 0, out_len = 0;
     const uint8_t *p = file, *end = file + len;
-    char *b64 = heap_alloc(HEAP_NET, len);                    // a block's base64 without whitespace
-    if (!b64) {
-        *why = "out of memory";
-        return 0;
-    }
     for (;;) {
         const uint8_t *begin = find(p, (size_t)(end - p), PEM_BEGIN);
         if (!begin)
@@ -96,11 +96,13 @@ static size_t parse_pem(const uint8_t *file, size_t len, uint8_t *out, size_t ou
             count = 0;
             break;
         }
+        char *to = b64 ? b64 : (char *)out + (body - file);   // in place: over the block
         size_t n = 0;
         for (const uint8_t *q = body; q < stop; q++)
             if (*q != '\n' && *q != '\r' && *q != ' ' && *q != '\t')
-                b64[n++] = (char)*q;
-        int der = config_base64_decode(b64, n, out + out_len, out_cap - out_len);
+                to[n++] = (char)*q;
+        const char *b = to;
+        int der = config_base64_decode(b, n, out + out_len, out_cap - out_len);
         if (der <= 0 || der_sequence_len(out + out_len, (size_t)der) != (size_t)der) {
             *why = "a certificate block isn't valid base64 DER";
             count = 0;
@@ -111,7 +113,6 @@ static size_t parse_pem(const uint8_t *file, size_t len, uint8_t *out, size_t ou
         out_len += (size_t)der;
         p = stop + strlen(PEM_CERT_END);
     }
-    heap_release(HEAP_NET, b64);
     if (count == 0 && !*why)
         *why = "no certificates in the file";
     return count;
@@ -124,7 +125,27 @@ size_t certbundle_parse(const uint8_t *file, size_t len, uint8_t *out, size_t ou
         *why = "the file is empty";
         return 0;
     }
-    if (find(file, len, PEM_BEGIN))
-        return parse_pem(file, len, out, out_cap, certs, max, why);
+    if (find(file, len, PEM_BEGIN)) {
+        char *b64 = heap_alloc(HEAP_NET, len);
+        if (!b64) {
+            *why = "out of memory";
+            return 0;
+        }
+        size_t n = parse_pem(file, len, out, out_cap, b64, certs, max, why);
+        heap_release(HEAP_NET, b64);
+        return n;
+    }
     return parse_der(file, len, out, out_cap, certs, max, why);
+}
+
+size_t certbundle_parse_in_place(uint8_t *buf, size_t len, certbundle_cert_t *certs, size_t max,
+                                 const char **why) {
+    *why = NULL;
+    if (len == 0) {
+        *why = "the file is empty";
+        return 0;
+    }
+    if (find(buf, len, PEM_BEGIN))
+        return parse_pem(buf, len, buf, len, NULL, certs, max, why);
+    return parse_der(buf, len, buf, len, certs, max, why);
 }

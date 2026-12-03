@@ -321,6 +321,7 @@ set(SOS_SOURCES
     src/core/fault.c
     src/core/stackmon.c
     src/core/stackguard.c
+    src/core/nounwind.c
     src/core/heap.c
     src/core/heaptag.c
     src/core/repo_url.c
@@ -381,11 +382,13 @@ set(SOS_SOURCES
     src/files/sd_stubs.c
     src/files/sdcard.c
     src/files/fclose_wrap.c
+    src/files/logreaders.c
     src/files/fattime.c
     src/files/sdstat.c
     src/files/card_check.c
     src/files/bigjob.c
     src/files/files.c
+    src/files/freecount.c
     src/files/script_fs.c
     src/cron/cron.c
     src/cron/cron_sched.c
@@ -560,9 +563,13 @@ if (SOS_FEATURE_LUA AND SOS_FEATURE_NET)
 endif()
 # The commit being built (src/core/version.h), shown in the shell greeting and by `version`.
 # Regenerated at every build rather than at configure time, so it follows checkouts and commits.
+# SOS_DESCRIBE_TAG: a release build's tag (tools/release/build.sh --describe), recorded exactly;
+# the build fails if the commit doesn't carry it (cmake/version.cmake).
+set(SOS_DESCRIBE_TAG "" CACHE STRING "Release tag the build must be (empty: git describe)")
 set(SOS_VERSION_C ${CMAKE_CURRENT_BINARY_DIR}/generated/sos_version.c)
 add_custom_target(sos_version
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${SOS_VERSION_C}
+            -DTAG=${SOS_DESCRIBE_TAG}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.cmake
     BYPRODUCTS ${SOS_VERSION_C}
     COMMENT "Recording the commit hash"
@@ -691,6 +698,10 @@ target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 target_link_options(sos PRIVATE -Wl,--wrap=disk_ioctl)
 # ...and f_close() releases the file's lock slot even when that sync fails (src/files/fclose_wrap.c).
 target_link_options(sos PRIVATE -Wl,--wrap=f_close)
+# ...and a log file's readers hold no lock slot, so the log writer appends while they read; what
+# would free the file under them revokes them first (src/files/logreaders.c).
+target_link_options(sos PRIVATE -Wl,--wrap=f_open -Wl,--wrap=f_unlink -Wl,--wrap=f_rename
+    -Wl,--wrap=f_truncate -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
 # ...and get_fattime() answers a date pinned for one call (src/files/fattime.c): tar dates a file
 # as it closes, without looking its name up again (#681).
 target_link_options(sos PRIVATE -Wl,--wrap=get_fattime)
