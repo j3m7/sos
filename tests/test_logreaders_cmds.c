@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Readers of the log files (src/files/logreaders.c) as the commands hold them, over real FatFs
+// with its calls wrapped as in the firmware: `cat` (src/files/files.c), waiting for room with the
+// file open as a paused background `cat &` does, and SFTP (src/ssh/sftp_fs.c). Each holds no
+// lock slot while it reads, gets "the log file was rotated" after a rotation instead of reading
+// on, and every way it ends gives its place back: the job ended by `kill` or the session's end
+// (the shell steps it once with cancel), SFTP CLOSE (wolfSSH also closes every handle left at the
+// session's end through the same call), a Lua script's held file (src/lua/lua_held.c): its
+// release, its idle close, and the error that ends it.
+
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "ff.h"
+#include "f_util.h"
+#include "pico/stdlib.h"
+
+#include "core/logfile.h"
+#include "core/logfile_fat.h"
+#include "files/files.h"
+#include "files/logreaders.h"
+#include "files/fresult.h"
+#include "files/sdcard.h"
+#include "shell/shell.h"
+#include "ssh/sftp_fs.h"
+#include "lua/lua_held.h"
+#include "fsck_disk.h"
+#include "test.h"
+
+// --- what the modules need around them --------------------------------------------------------
+
+uint64_t time_us_64(void) {
+    static uint64_t t;
+    return t += 5000;               // a step (20 ms) reads a few chunks, not the file
+}
+
+const char *FRESULT_str(FRESULT i) {
+    (void)i;
+    return "error";
+}
+bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
+bool sdcard_mounted(void) { return true; }
+uint32_t sdcard_generation(void) { return 1; }
+
+static char out[16384];
+static size_t out_len;
+static int space = 4096;        // shell_write_space(): 0 is a terminal not read (a paused job)
+static int failures;
+
+void shell_write(shell_t *sh, const char *buf, size_t len) {
+    (void)sh;
+    if (out_len + len >= sizeof(out))
+        len = sizeof(out) - 1 - out_len;
+    memcpy(out + out_len, buf, len);
+    out_len += len;
+    out[out_len] = '\0';
+}
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_write(sh, buf, (size_t)n);
+}
+void shell_job_failed(shell_t *sh) { (void)sh; failures++; }
+void shell_ewrite(shell_t *sh, const char *buf, size_t len) { shell_write(sh, buf, len); }
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_write(sh, buf, (size_t)n);
+}
+#define SHELL_PIPE_STUB_OWN_MESSAGES
+#include "shell_pipe_stub.h"
+int shell_write_space(shell_t *sh) { (void)sh; return space; }
+
+// The job is kept, to be stepped by the test as the shell would.
+static shell_job_fn job;
+static void *job_arg;
+
+void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    (void)sh;
+    job = step;
+    job_arg = arg;
+}
+
+static bool step(shell_t *sh, bool cancel) {
+    if (!job)
+        return false;
+    if (!job(sh, job_arg, cancel))
+        job = NULL;
+    return job != NULL;
+}
+
+void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
+
+// --- the card -----------------------------------------------------------------------------------
+
+#define SECTORS (1u << 18)      // 128 MB
+
+static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static shell_t sh;
+static fsck_disk_t *disk;
+
+static const char *const auth_log = LOGFILE_DIR "/auth.log";
+
+static void start(BYTE fmt) {
+    disk = fsck_disk_format(SECTORS, fmt, 1, 0);
+    CHECK(disk != NULL);
+    CHECK(fsck_disk_mount(disk));
+    CHECK(f_mkdir("/sys") == FR_OK);
+    CHECK(f_mkdir(LOGFILE_DIR) == FR_OK);
+    static char text[20000];                    // more than a step and a terminal take
+    for (size_t i = 0; i < sizeof(text) - 1; i++)
+        text[i] = (i % 64 == 63) ? '\n' : (char)('a' + i % 26);
+    FIL f;
+    UINT w;
+    CHECK(f_open(&f, auth_log, FA_CREATE_ALWAYS | FA_WRITE) == FR_OK);
+    CHECK(f_write(&f, text, sizeof(text) - 1, &w) == FR_OK);
+    CHECK(f_close(&f) == FR_OK);
+    memset(&sh, 0, sizeof(sh));
+    sh.io = &io_ssh;
+    strcpy(sh.cwd, "/");
+    out_len = 0;
+    out[0] = '\0';
+    failures = 0;
+    space = 4096;
+    job = NULL;
+}
+
+static void finish(void) {
+    CHECK_EQ(logreaders_count(), 0);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+static void rotate(void) {
+    const char *why = NULL;
+    CHECK(logfile_fat_rotate_file(auth_log, &why));
+    FILINFO fi;
+    CHECK(f_stat(LOGFILE_DIR "/auth.log.1", &fi) == FR_OK);
+}
+
+// `cat auth.log &` with nobody reading its output: it waits with the file open, holding no lock
+// slot. The rotation goes ahead; at `fg` (room again) it says the file was rotated and ends.
+static void cat_paused_across_a_rotation(BYTE fmt) {
+    start(fmt);
+    files_cat(&sh, "cat", auth_log);
+    CHECK(step(&sh, false));                    // some of it
+    space = 0;                                  // paused: its output not shown
+    CHECK(step(&sh, false));
+    CHECK_EQ(logreaders_count(), 1);
+    rotate();
+    CHECK_EQ(logreaders_count(), 0);            // revoked
+    space = 4096;                               // fg
+    for (int i = 0; i < 100 && step(&sh, false); i++)
+        ;
+    CHECK(job == NULL);
+    CHECK(strstr(out, "cat: the log file was rotated: open it again") != NULL);
+    CHECK_EQ(failures, 1);
+    finish();
+}
+
+// `kill %1`, or the session's end: the shell steps the job once with cancel. It closes the file.
+static void cat_killed(BYTE fmt) {
+    start(fmt);
+    files_cat(&sh, "cat", auth_log);
+    space = 0;
+    CHECK(step(&sh, false));
+    CHECK_EQ(logreaders_count(), 1);
+    CHECK(!step(&sh, true));
+    CHECK_EQ(logreaders_count(), 0);
+    rotate();
+    finish();
+}
+
+// An SFTP read handle (a get, or a client that never closes): no slot; after a rotation, READ
+// fails; CLOSE (also wolfSSH's at the session's end) gives the place back.
+static void sftp_handle(BYTE fmt) {
+    start(fmt);
+    int fd = sftp_fs_open(auth_log, FA_READ);
+    CHECK(fd >= 0);
+    CHECK_EQ(logreaders_count(), 1);
+    unsigned char buf[512];
+    unsigned int off[2] = {0, 0};
+    CHECK_EQ(sftp_fs_pread(fd, buf, sizeof(buf), off), (int)sizeof(buf));
+    rotate();
+    off[0] = 512;
+    CHECK(sftp_fs_pread(fd, buf, sizeof(buf), off) < 0);
+    CHECK(sftp_fs_close(fd) == 0);
+    CHECK_EQ(logreaders_count(), 0);
+    fd = sftp_fs_open(LOGFILE_DIR "/auth.log.1", FA_READ);  // closed before any rotation
+    CHECK(fd >= 0);
+    CHECK_EQ(logreaders_count(), 1);
+    CHECK_EQ(sftp_fs_pread(fd, buf, sizeof(buf), off), (int)sizeof(buf));
+    CHECK(sftp_fs_close(fd) == 0);
+    finish();
+}
+
+// A script reading a log file in chunks (sos.read): held open between requests, no slot. A
+// rotation ends the read with the error, and the handle is let go; the idle close and the
+// release (the script's end) give the place back too.
+static void lua_held_file(BYTE fmt) {
+    start(fmt);
+    static lua_held_t h;
+    memset(&h, 0, sizeof(h));
+    unsigned char buf[512];
+    UINT got;
+    CHECK_EQ(lua_held_read(&h, auth_log, 0, 1, 0, buf, sizeof(buf), &got), FR_OK);
+    CHECK(h.open);
+    CHECK_EQ(logreaders_count(), 1);
+    lua_held_idle(&h, LUA_HELD_IDLE_US);                    // unused: closed
+    CHECK(!h.open);
+    CHECK_EQ(logreaders_count(), 0);
+    CHECK_EQ(lua_held_read(&h, auth_log, 512, 1, 0, buf, sizeof(buf), &got), FR_OK);
+    CHECK_EQ(logreaders_count(), 1);
+    rotate();
+    CHECK_EQ(lua_held_read(&h, auth_log, 1024, 1, 0, buf, sizeof(buf), &got), FILES_ROTATED);
+    CHECK(!h.open);
+    CHECK_EQ(lua_held_read(&h, LOGFILE_DIR "/auth.log.1", 0, 1, 0, buf, sizeof(buf), &got),
+             FR_OK);
+    CHECK_EQ(logreaders_count(), 1);
+    lua_held_release(&h);                                   // the script's end
+    finish();
+}
+
+TEST(a_paused_cat_across_a_rotation_says_so_at_fg) {
+    cat_paused_across_a_rotation(FM_FAT32);
+    cat_paused_across_a_rotation(FM_EXFAT);
+}
+
+TEST(a_killed_cat_gives_its_place_back) {
+    cat_killed(FM_FAT32);
+    cat_killed(FM_EXFAT);
+}
+
+TEST(an_sftp_handle_is_ended_by_a_rotation_and_freed_by_close) {
+    sftp_handle(FM_FAT32);
+    sftp_handle(FM_EXFAT);
+}
+
+TEST(a_scripts_held_file_ends_at_a_rotation_and_gives_its_place_back) {
+    lua_held_file(FM_FAT32);
+    lua_held_file(FM_EXFAT);
+}
+
+TEST_MAIN(
+    RUN(a_paused_cat_across_a_rotation_says_so_at_fg);
+    RUN(a_killed_cat_gives_its_place_back);
+    RUN(an_sftp_handle_is_ended_by_a_rotation_and_freed_by_close);
+    RUN(a_scripts_held_file_ends_at_a_rotation_and_gives_its_place_back);
+)
