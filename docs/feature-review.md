@@ -1104,10 +1104,10 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    You should see: the board flashed and restarted. Reopen picocom and log in. (There is no
    SSH or Wi-Fi in this image: the rest of this section is on the console.)
 6. **[console]** `version`
-   You should see: a `features:` line, with `(off: NET TLS HTTP NTS SSH)` at its end.
+   You should see: a `features:` line, with `(off: NET TLS HTTP NTS SSH CHAT MAIL)` at its end.
 7. `help`, then type `wi` and Tab.
-   You should see: no `wifi`, `net`, `ping`, `ssh`, `key`, `http`, `fetch`, `nts` or `tls` in
-   `help`, and Tab completes nothing.
+   You should see: no `wifi`, `net`, `ping`, `ssh`, `key`, `http`, `fetch`, `nts`, `tls`,
+   `who`, `wall`, `chat` or `mail` in `help`, and Tab completes nothing.
 8. `wifi`
    You should see: `wifi: unknown command (try 'help')`.
 9. `health`

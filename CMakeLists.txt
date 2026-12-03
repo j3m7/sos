@@ -321,6 +321,7 @@ set(SOS_SOURCES
     src/core/fault.c
     src/core/stackmon.c
     src/core/stackguard.c
+    src/core/nounwind.c
     src/core/heap.c
     src/core/heaptag.c
     src/core/repo_url.c
@@ -387,6 +388,7 @@ set(SOS_SOURCES
     src/files/card_check.c
     src/files/bigjob.c
     src/files/files.c
+    src/files/freecount.c
     src/files/script_fs.c
     src/cron/cron.c
     src/cron/cron_sched.c
