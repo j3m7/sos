@@ -9,7 +9,29 @@
                  case WOLFSSH_FTP_SETSTAT:
                      ret = wolfSSH_SFTP_RecvSetSTAT(ssh, state->reqId,
                              wolfSSH_SFTP_buffer_data(&state->buffer),
-@@ -6207,7 +6207,8 @@
+@@ -2876,6 +2876,12 @@
+ };
+ 
+ 
++/* A port's own limit on directory handles (the file system's): when it says
++ * full, OPENDIR is refused as at the session's cap */
++#ifndef WOLFSSH_SFTP_DIRS_FULL
++    #define WOLFSSH_SFTP_DIRS_FULL(ssh) 0
++#endif
++
+ /* returns 1 when the session already holds the maximum directory handles */
+ static int SFTP_DirHandleCapped(WOLFSSH* ssh)
+ {
+@@ -2939,7 +2945,7 @@
+     }
+ 
+     /* check the cap before opening, so there is nothing to unwind */
+-    if (SFTP_DirHandleCapped(ssh)) {
++    if (SFTP_DirHandleCapped(ssh) || WOLFSSH_SFTP_DIRS_FULL(ssh)) {
+         WLOG(WS_LOG_SFTP, "Too many open directory handles for session");
+         rc = SFTP_SendStatus(ssh, WOLFSSH_FTP_FAILURE, reqId, tooMany);
+         return (rc == WS_SUCCESS) ? WS_BAD_FILE_E : rc;
+@@ -6207,7 +6213,8 @@
  }
  #endif
  

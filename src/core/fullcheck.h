@@ -23,7 +23,6 @@
 // --- ram -----------------------------------------------------------------------------------------
 
 #define FULLCHECK_RAM_BLOCK   4096u     // bytes of heap tested a step
-#define FULLCHECK_RAM_PIECE   1024u     // bytes of SCRATCH_Y tested a step, in place
 #define FULLCHECK_RAM_RESERVE HEALTH_HEAP_CLEAR     // free heap the test never takes
 
 typedef enum {
@@ -35,16 +34,19 @@ typedef enum {
 typedef struct {
     size_t heap_bytes;                  // free heap tested
     size_t free_before;                 // heap_free() when the test began
-    bool scratch_tested;                // SCRATCH_Y's 4 KB
-    const char *scratch_why;            // not tested: "SCRATCH_Y in use", "DMA 3 writes
-                                        // SCRATCH_Y", ...; NULL when tested
+    // The test writes only heap blocks it allocated, and never core 0's stack (in SCRATCH_X and
+    // SCRATCH_Y, config/ld/; #787). Neither case below can happen with the linker's layout; each
+    // stops the test before anything is written.
+    bool heap_reaches_stack;            // __HeapLimit above __StackBottom: nothing tested
+    uint32_t block_on_stack;            // a block allocated over the stack (its address), or 0
     uint32_t ms;                        // the test's time
     fullcheck_ram_fault_t fault;
     uint32_t addr, wrote, read;         // the (first) mismatch
 } fullcheck_ram_t;
 
-// FAIL a mismatch that repeated at the same address; WARN one that didn't; PASS otherwise when
-// anything was tested; SKIP when the free heap was under the reserve and SCRATCH_Y not testable.
+// FAIL a mismatch that repeated at the same address, or a block found over the stack; WARN a
+// mismatch that didn't repeat; SKIP when the heap reaches the stack, or the free heap was under
+// the reserve; PASS otherwise.
 void fullcheck_judge_ram(const fullcheck_ram_t *in, health_result_t *out);
 
 // --- image ---------------------------------------------------------------------------------------
