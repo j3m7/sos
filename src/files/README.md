@@ -232,7 +232,9 @@ includes, no SOS warnings).
   `inflate` (windowBits 15 + 16). It reads the members one after the other, looks at the bytes
   between them itself (another member's `1f 8b`, zero padding, or garbage), and never makes more
   output per call than the caller's buffer holds, whatever the pieces the input comes in. zlib's
-  memory (~40 KB: its state and 32 KB window) comes from `gz_zalloc()`, under `HEAP_ZLIB`.
+  memory (~40 KB: its state and 32 KB window) comes from `gz_zalloc()`, under `HEAP_ZLIB`, all of
+  it in `gz_init()`: the window, which zlib would take only at the first output, is taken there
+  and lent to zlib when it asks, so a heap check made before `gz_init()` covers it (#761).
   `tests/test_gz.c` decodes the files GNU gzip made in `tests/data/archives/`
   (`tools/make-archive-fixtures.sh`) in pieces of many sizes; `tests/fuzz/fuzz_gz.c` checks that
   any input decodes the same in one piece and in pieces.
