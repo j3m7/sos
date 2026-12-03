@@ -356,6 +356,7 @@ int main(void) {
 #if SOS_HAVE_NTS
         nts_poll();
 #endif
+        tls_tick();                     // connections still opening, for the heap's reserve
         shell_poll(&console_shell);
         console_hold_poll();            // the password shell, while a command is held (#701)
         // The console locks itself when the USB terminal goes away (for a second: shorter drops

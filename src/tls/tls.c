@@ -751,17 +751,26 @@ static void handshake_step(tls_conn_t *c) {
 #endif
 }
 
+static bool still_opening(const tls_conn_t *c, uint64_t now_us) {
+    tls_state_t st = c->state;                      // its handshake's peak still to come
+    return tls_counts_as_opening(c->plain,
+                                 st == TLS_RESOLVING || st == TLS_CONNECTING ||
+                                     st == TLS_HANDSHAKE,
+                                 now_us, c->deadline_us);
+}
+
 // Tell the heap how many TLS connections are still opening, so the reserve buffers and scripts
 // leave grows by what tls_admit() let each of them in on (#763). The same count tls_admit() takes.
 static void count_opening(void) {
+    uint64_t now = time_us_64();
     unsigned n = 0;
-    for (unsigned i = 0; i < TLS_MAX_CONNS; i++) {
-        const tls_conn_t *c = conns[i];
-        n += c && !c->plain &&
-             (c->state == TLS_RESOLVING || c->state == TLS_CONNECTING ||
-              c->state == TLS_HANDSHAKE);
-    }
+    for (unsigned i = 0; i < TLS_MAX_CONNS; i++)
+        n += conns[i] && still_opening(conns[i], now);
     heap_reserve_opening(n);
+}
+
+void tls_tick(void) {
+    count_opening();
 }
 
 // --- public --------------------------------------------------------------------------------------
@@ -830,9 +839,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         } else {
             open++;
             open_user += conns[i]->use == TLS_USER;
-            tls_state_t st = conns[i]->state;              // its handshake's peak still to come
-            opening += !conns[i]->plain &&
-                       (st == TLS_RESOLVING || st == TLS_CONNECTING || st == TLS_HANDSHAKE);
+            opening += still_opening(conns[i], time_us_64());
         }
     }
     const char *refused = tls_admit(open, open_user, opening, use, plain, free_heap, largest,
