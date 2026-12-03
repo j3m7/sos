@@ -238,7 +238,7 @@ static const char *check_line(shell_t *sh, const char *line) {
         return "nothing to run";
     if (!strcmp(w.v[0], "watch"))
         return "watch can't watch itself";
-    if (w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))
+    if (shell_line_amp(line) && w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))
         return "a line ending in '&' can't be watched: it runs in the foreground";
     why = shell_capture_refused(sh, &w);
     if (why)

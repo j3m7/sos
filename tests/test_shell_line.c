@@ -6236,6 +6236,35 @@ TEST(a_dash_line_may_fail) {
     shell_end(&sh);
 }
 
+// #756: a quoted or escaped '&' at the end of a script's line is a word, as at the prompt; an
+// unquoted one is still refused. watch takes it the same way.
+TEST(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch) {
+    char why[96];
+    CHECK(shell_sub_check_as(false, "say '&'", why, sizeof(why)) == NULL);
+    CHECK(shell_sub_check_as(false, "say \\&", why, sizeof(why)) == NULL);
+    CHECK(shell_sub_check_as(false, "say \"&\"  ", why, sizeof(why)) == NULL);
+    CHECK(shell_sub_check_as(false, "say a &", why, sizeof(why)) != NULL);
+    CHECK(shell_sub_check_as(false, "say a &  ", why, sizeof(why)) != NULL);
+    CHECK(shell_sub_check_as(false, "say a\\ &", why, sizeof(why)) == NULL);  // the word " &"
+    script_run(&io_plain, "say '&'\nsay \\&\n");
+    CHECK_HAS("<say &>\n<say &>\n");
+    shell_end(&sh);
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *w;
+    CHECK_EQ(capture("say '&'", 4096, &text, &len, &failed, &w), SHELL_CAPTURE_DONE);
+    CHECK(text && len == 8 && !memcmp(text, "<say &>\n", 8));
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(capture("say &", 4096, &text, &len, &failed, &w), SHELL_CAPTURE_GONE);
+    CHECK(w && strstr(w, "'&'"));
+    type("\x11");
+    shell_end(&sh);
+}
+
 // The whole file is checked first: an error names its line and nothing runs, not even the
 // lines before it. The check takes several passes for a long file, before any line runs.
 TEST(a_script_is_checked_before_anything_runs) {
@@ -6906,6 +6935,7 @@ TEST_MAIN(
     RUN(a_script_stops_at_the_first_failed_line);
     RUN(a_dash_line_may_fail);
     RUN(a_script_is_checked_before_anything_runs);
+    RUN(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch);
     RUN(a_script_has_the_rights_of_its_shell);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);
