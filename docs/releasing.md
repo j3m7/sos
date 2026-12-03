@@ -66,6 +66,10 @@ stack, heap) wait for the candidate: step 4 takes them.
       `gh api "repos/j3m7/sos/commits/$C/check-runs" -q '.check_runs[] | "\(.name) \(.conclusion)"'`
       lists 8 lines ending in `success`. If one is missing or still running, wait for it.
 - [ ] The tag doesn't exist yet: `git ls-remote --tags origin "$V"` prints nothing.
+- [ ] `$C` has the release workflow that builds only the images without Wi-Fi (#733,
+      `ee1a5413`): `git merge-base --is-ancestor ee1a5413 "$C" && echo ok` prints `ok`. A tag
+      runs the release.yml of its own commit, and older commits on `main` still build and
+      publish the Wi-Fi and dev-key-signed images. **Stop** if it prints nothing.
 
 ### Which number
 
@@ -79,12 +83,16 @@ candidate is `vMAJOR.MINOR.PATCH-rc.N`. Bump against the previous release
 | MINOR | features, and any config schema bump |
 | MAJOR | a card layout or sealed-format change: the card must be reformatted or the board provisioned again |
 
-A schema bump is a change to `CONFIG_SCHEMA` in `src/core/config.h` since the previous release.
-Going back past it loses the saved configuration:
+A schema bump is a change to `CONFIG_SCHEMA` in `src/core/config.h` since the previous release,
+not counting candidates: people upgrade from releases. Going back past it loses the saved
+configuration:
 
 ```sh
-git diff "$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$C")" "$C" -- src/core/config.h | grep CONFIG_SCHEMA
+git diff "$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-rc.*' "$C")" "$C" -- src/core/config.h | grep CONFIG_SCHEMA
 ```
+
+The release notes' upgrade facts make the same comparison (and, for a candidate, one with the
+candidate before it).
 
 Release a candidate first (`$V` = `v0.1.0-rc.1`), then the release itself from the same commit
 once the candidate holds up.
@@ -275,6 +283,10 @@ green, in about 15 minutes. The package and publish logs each end with
 **Stop** if a job fails. Nothing is published unless every job before publish passed. A tag
 that failed the gate stays on GitHub until the user deletes it: ask the user. Don't delete
 or move a pushed tag yourself.
+
+Never "Re-run" a release run of an older tag, or `gh workflow run release.yml --ref` one: the
+workflow comes from that ref, and the v0.1.0-rc.1 tag's builds the Wi-Fi and dev-key-signed
+images again, into workflow artifacts any signed-in user can download.
 
 ## 9. Check what was published
 
