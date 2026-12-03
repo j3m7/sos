@@ -10,6 +10,7 @@
 // directory. FatFs (FF_FS_LOCK) refuses to open, delete or rename a file another job has open.
 
 #include "files/files.h"
+#include "files/freecount.h"
 #include "files/partname.h"
 
 #include <stdio.h>
@@ -144,8 +145,9 @@ const char *files_error_at(int fr, files_op_t op, const char *path) {
     if (there && (fi.fattrib & AM_RDO))
         return "read-only";
     DWORD free_clusters;
-    FATFS *fs;
-    if (f_getfree("", &free_clusters, &fs) == FR_OK && free_clusters == 0)
+    if (!freecount_cheap(&free_clusters))
+        return "the card is full, or its directory can't take another entry";
+    if (free_clusters == 0)
         return "the card is full";
     return "its directory can't take another entry";
 }

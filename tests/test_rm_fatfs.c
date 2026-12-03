@@ -992,9 +992,48 @@ TEST(cp_to_a_254_character_name) {
     cp_long_name(FM_EXFAT);
 }
 
+// A refused create on a 64 GB card whose free count FatFs doesn't keep: a FAT32 FSInfo count
+// that is unknown would take the whole FAT (16382 sectors) to count, so the message names both
+// causes without counting; exFAT's bitmap is short, so it is counted and the cause is named.
+static void unknown_count_is_not_scanned(BYTE fmt) {
+    fsck_disk_t *d = fsck_disk_format(64ull * 1024 * 1024 * 2, fmt, 1, 0);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    CHECK(fsck_disk_mount(d));
+    LBA_t vol = fsck_disk_fs()->volbase;
+    fsck_disk_unmount();
+    if (fmt == FM_FAT32) {
+        uint8_t s[512];
+        fsck_disk_get(d, vol + 1, s);       // FSInfo: after the boot sector
+        memset(s + 488, 0xFF, 4);           // FSI_Free_Count: unknown
+        fsck_disk_put(d, vol + 1, s);
+    }
+    CHECK(fsck_disk_mount(d));
+    fsck_disk_reads_left = 1000000;
+    const char *why = files_error_at(FR_DENIED, FILES_CREATE, "/new");
+    int64_t reads = 1000000 - fsck_disk_reads_left;
+    fsck_disk_reads_left = -1;
+    if (fmt == FM_FAT32) {
+        CHECK(!strcmp(why, "the card is full, or its directory can't take another entry"));
+        CHECK(reads < 16);
+    } else {
+        CHECK(!strcmp(why, "its directory can't take another entry"));
+        CHECK(reads <= 1024);
+    }
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+TEST(a_refused_create_never_counts_a_whole_fat) {
+    unknown_count_is_not_scanned(FM_FAT32);
+    unknown_count_is_not_scanned(FM_EXFAT);
+}
+
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
     RUN(cp_to_a_254_character_name);
+    RUN(a_refused_create_never_counts_a_whole_fat);
     RUN(rm_r_deletes_a_tree);
     RUN(rm_r_a_directory_bigger_than_a_step);
     RUN(rm_r_refusals_delete_nothing);
