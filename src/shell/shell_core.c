@@ -2311,7 +2311,7 @@ static const char *sub_check_cmd(shell_t *sh, const words_t *w, int i, bool firs
                 found = x;
         if (!found)
             break;
-        if ((found->flags & SHELL_ADMIN) && !admin) {   // the words up to it, as typed
+        if ((found->flags & SHELL_ADMIN) && !admin && why) {    // the words up to it, as typed
             size_t n = (size_t)snprintf(why, size, "%.32s", name);
             for (int k = i + 1; k <= j && n < size; k++)
                 n += (size_t)snprintf(why + n, size - n, " %.32s", w->v[k]);
@@ -2326,6 +2326,8 @@ static const char *sub_check_cmd(shell_t *sh, const words_t *w, int i, bool firs
 
 const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t size) {
     char text[SHELL_LINE_MAX + 1];
+    if (!why || size < 2)
+        return "no room for the reason";
     if (strlen(line) > SHELL_LINE_MAX) {
         snprintf(why, size, "line over %d bytes", SHELL_LINE_MAX);
         return why;
