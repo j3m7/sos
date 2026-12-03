@@ -237,9 +237,9 @@ static void three_messages(void) {
     CHECK(sent != NULL);
     if (sent)
         sent->sent = true;
-    fake_imap_add(&W.imap, 11, 0, "First of three");
-    fake_imap_add(&W.imap, 12, IMAP_FLAG_SEEN, "Second of three");
-    fake_imap_add(&W.imap, 13, 0, "Third of three");
+    fake_imap_add_id(&W.imap, 11, 0, "First of three", "<m11@example.com>");
+    fake_imap_add_id(&W.imap, 12, IMAP_FLAG_SEEN, "Second of three", "<m12@example.com>");
+    fake_imap_add_id(&W.imap, 13, 0, "Third of three", "<m13@example.com>");  // a reply marks it
 }
 
 // mail sync over two folders, then mail list and mail read from the card.
@@ -742,6 +742,39 @@ TEST(drafts_short_of_memory) {
     short_sweep(drafted, 3, (const char *const[]){"mail", "drafts", ACCOUNT});
 }
 
+// The same for a command done within its first call: short from heap_free()'s n-th call, for
+// n = 1, 2, ... until a run goes through without being short.
+static void call_sweep(void (*setup)(void), int argc, const char *const *argv) {
+    unsigned shorts = 0;
+    for (unsigned n = 1; n < 40; n++) {
+        setup();
+        W.out_len = 0;
+        W.out[0] = '\0';
+        W.short_from_call = n;
+        bool ended = stub_mail(100000, argc, argv);
+        CHECK(ended);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        if (!stub_said("out of memory"))
+            break;                          // every allocation had its room
+        shorts++;
+    }
+    CHECK(shorts >= 2);                     // more than the first allocation was tried short
+    stub_done();
+}
+
+static void synced_console(void) {
+    synced();
+    W.console = true;                       // mail sent is the console's
+}
+
+TEST(sent_short_of_memory) {               // mail_store_set_sent(): the account rewritten
+    call_sweep(synced_console, 4, (const char *const[]){"mail", "sent", ACCOUNT, "append"});
+}
+
+TEST(move_short_of_memory) {               // mail_targets_add(), then staged_write()
+    call_sweep(synced, 5, (const char *const[]){"mail", "move", ACCOUNT, "1", "Sent"});
+}
+
 TEST(sync_short_of_memory) {
     short_sweep(unsynced, 3, (const char *const[]){"mail", "sync", ACCOUNT});
 }
@@ -791,4 +824,6 @@ TEST_MAIN(
     FREED(RUN(send_reply_short_of_memory));
     FREED(RUN(compose_short_of_memory));
     FREED(RUN(drafts_short_of_memory));
+    FREED(RUN(sent_short_of_memory));
+    FREED(RUN(move_short_of_memory));
 )

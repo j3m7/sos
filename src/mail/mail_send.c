@@ -962,7 +962,7 @@ static const char *account_changed(const pending_t *p) {
                    memcmp(now->sealed, p->a.sealed, now->sealed_len) != 0;
     keyprov_wipe(now, sizeof(*now));
     heap_release(HEAP_MAIL, now);
-    if (err && !strcmp(err, "out of memory"))
+    if (err == mail_store_oom)
         return oom_why;
     return changed ? changed_why : NULL;
 }

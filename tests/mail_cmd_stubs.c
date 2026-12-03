@@ -255,6 +255,7 @@ void stub_reset(void) {
     W.swap_at_step = 0;
     W.heap_free = 256 * 1024;
     W.short_at_step = 0;
+    W.short_from_call = W.free_calls = 0;
     fake_imap_free(&W.imap);
     fake_imap_init(&W.imap);
     fake_smtp_init(&W.smtp);
@@ -370,6 +371,8 @@ void log_msg(int priority, const char *fmt, ...) {
 }
 
 size_t heap_free(void) {
+    if (W.short_from_call && ++W.free_calls >= W.short_from_call)
+        return HEAP_RESERVE;
     return W.heap_free;
 }
 

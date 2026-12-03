@@ -21,6 +21,8 @@ static void account_path(char out[48], const char *name, const char *suffix) {
     snprintf(out, 48, "%s/%s%s", MAIL_ACCTS_DIR, name, suffix);
 }
 
+const char mail_store_oom[] = "out of memory";
+
 // An account file's text (with the sealed secret): on the heap for one call, wiped when given back.
 #define TEXT_SIZE (MAIL_ACCOUNT_FILE_MAX + 1)
 
@@ -52,7 +54,7 @@ const char *mail_store_load(const char *name, mail_account_t *a) {
     char *text = text_take();
     if (!text) {
         f_close(&f);
-        return "out of memory";
+        return mail_store_oom;
     }
     UINT got = 0;
     fr = f_read(&f, text, TEXT_SIZE, &got);
@@ -79,7 +81,7 @@ static const char *make_dir(const char *path) {
 const char *mail_store_add(const mail_account_t *a) {
     char *text = text_take();
     if (!text)
-        return "out of memory";
+        return mail_store_oom;
     size_t n = mail_account_format(a, text, TEXT_SIZE);
     if (n == 0) {
         text_give(text);
@@ -121,14 +123,14 @@ const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
     *changed = false;
     struct {
         mail_account_t a;                   // with the sealed secret: wiped below
-        stage_t st;
+        stage_t st;                         // its file's buffer, the account's text: the same
     } *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));
-    char *text = w ? text_take() : NULL;
-    if (!text) {
-        heap_release(HEAP_MAIL, w);
-        return "out of memory";
-    }
+    if (!w)
+        return mail_store_oom;
+    char *text = NULL;                      // taken after the load: one text block at a time
     const char *err = mail_store_load(name, &w->a);
+    if (err == NULL && w->a.sent_append != append && !(text = text_take()))
+        err = mail_store_oom;
     if (err == NULL && w->a.sent_append != append) {
         w->a.sent_append = append;
         size_t n = mail_account_format(&w->a, text, TEXT_SIZE);
@@ -153,7 +155,7 @@ const char *mail_store_set_sent(const char *name, bool append, bool *changed) {
             *changed = true;
     }
     text_give(text);
-    keyprov_wipe(&w->a, sizeof(w->a));
+    keyprov_wipe(w, sizeof(*w));
     heap_release(HEAP_MAIL, w);
     return err;
 }

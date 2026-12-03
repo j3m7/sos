@@ -58,6 +58,9 @@ typedef struct {
     // just HEAP_RESERVE, so that heap_alloc_reserved() fails, as on a board short of memory.
     size_t heap_free;
     unsigned short_at_step;
+    // From heap_free()'s call `short_from_call` on (1: the first; 0: never), the same: each
+    // heap_alloc_reserved() asks once, so this fails one allocation after another in turn.
+    unsigned short_from_call, free_calls;
 } stub_world_t;
 
 extern stub_world_t W;

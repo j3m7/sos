@@ -93,17 +93,25 @@ void fake_imap_connect(fake_imap_t *s) {
     say(s, "* OK [CAPABILITY IMAP4rev1 SASL-IR AUTH=PLAIN] hi\r\n");
 }
 
-void fake_imap_add(fake_imap_t *s, uint32_t uid, unsigned flags, const char *subject) {
+void fake_imap_add_id(fake_imap_t *s, uint32_t uid, unsigned flags, const char *subject,
+                      const char *message_id) {
     if (s->n >= FAKE_IMAP_MSGS_MAX)
         return;
     fake_msg_t *m = &s->msgs[s->n++];
     m->lie = 0;
     m->uid = uid;
     m->flags = flags;
+    char id[64] = "";                       // fits the text with a short subject
+    if (message_id)
+        snprintf(id, sizeof(id), "Message-ID: %.48s\r\n", message_id);
     snprintf(m->text, sizeof(m->text),
-             "Subject: %s\r\nFrom: a@example.com\r\n\r\nBody of %u, long enough to see.\r\n",
-             subject, (unsigned)uid);
+             "Subject: %s\r\nFrom: a@example.com\r\n%s\r\nBody of %u, long enough to see.\r\n",
+             subject, id, (unsigned)uid);
     m->size = (uint32_t)strlen(m->text);
+}
+
+void fake_imap_add(fake_imap_t *s, uint32_t uid, unsigned flags, const char *subject) {
+    fake_imap_add_id(s, uid, flags, subject, NULL);
 }
 
 void fake_imap_add_sized(fake_imap_t *s, uint32_t uid, unsigned flags, uint32_t size) {

@@ -151,6 +151,9 @@ mail_io_t fake_imap_io(fake_imap_t *s);
 
 // A message at the end: with this subject (the test's), or generated to `size` bytes.
 void fake_imap_add(fake_imap_t *s, uint32_t uid, unsigned flags, const char *subject);
+// The same with a Message-ID header (NULL: none, as fake_imap_add()).
+void fake_imap_add_id(fake_imap_t *s, uint32_t uid, unsigned flags, const char *subject,
+                      const char *message_id);
 void fake_imap_add_sized(fake_imap_t *s, uint32_t uid, unsigned flags, uint32_t size);
 void fake_imap_drop(fake_imap_t *s, uint32_t uid);
 // A message's flags, as if another client changed them; false if there's no such UID.
