@@ -306,6 +306,11 @@ add_executable(test_editor test_editor.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROO
 target_include_directories(test_editor PRIVATE ${SOS_ROOT}/src)
 add_test(NAME editor COMMAND test_editor)
 # src/edit/fsterm.c: when the editor and the pager ask the terminal its size (KEY_RESIZED, #670).
+# src/edit/watch_frame.c: watch's header and rows over screen.c, and its interval keys (#718).
+add_executable(test_watch_frame test_watch_frame.c ${SOS_ROOT}/src/edit/watch_frame.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_watch_frame PRIVATE ${SOS_ROOT}/src)
+add_test(NAME watch_frame COMMAND test_watch_frame)
+
 add_executable(test_fsterm test_fsterm.c ${SOS_ROOT}/src/edit/fsterm.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_fsterm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME fsterm COMMAND test_fsterm)

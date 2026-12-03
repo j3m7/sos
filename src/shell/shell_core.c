@@ -294,7 +294,8 @@ void shell_term_flush(shell_t *sh) {
 // producer's steps (capturing) go to the capture then.
 static bool to_pipe(const shell_t *sh) {
     const pipeline_t *p = &sh->pipe;
-    return piped(sh) && !p->aside && (!p->paging || p->capturing);
+    return (piped(sh) || p->sink == PIPE_SINK_CAPTURE) && !p->aside &&
+           (!p->paging || p->capturing);
 }
 
 // Everything the shell and its commands print: through the line's pipeline when there is one
@@ -857,6 +858,135 @@ static void pipe_resume(shell_t *sh) {
         shell_run_job(sh, prod, arg);
 }
 
+// --- `watch`'s inner line (#718) ------------------------------------------------------------
+
+// The capture sink: a fixed block; once full the command has given a screen's worth and is ended
+// as head ends it (unless a file stage before it takes the stream on).
+static void capture_append(shell_t *sh, const char *buf, size_t len) {
+    pipeline_t *p = &sh->pipe;
+    if (p->cut)
+        return;
+    if (len > p->cap - p->len) {
+        len = p->cap - p->len;
+        p->cut = true;
+        p->done = !pipe_writes_file(p);
+    }
+    memcpy(p->buf + p->len, buf, len);
+    p->len += len;
+}
+
+const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
+    pipeline_t *p = &sh->pipe;
+    if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->chain)
+        return "the shell's line is busy";
+    words_t w;
+    const char *why = words_split(line, &w);
+    if (why)
+        return why;
+    int argc = 0;
+    while (argc < w.n && w.v[argc])
+        argc++;
+    if (!argc)
+        return "nothing to run";
+    if (w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))  // run_line() isn't asked: no background
+        return "a line ending in '&' can't be watched: it runs in the foreground";
+    if (argc < w.n) {                       // its stages; a message goes to the terminal
+        if (!pipe_open(sh, p, &w, argc))
+            return "its stages don't parse";
+        if (p->sink == PIPE_SINK_PAGER) {
+            pipe_close(p);
+            pipe_reset(p);
+            return "'| more' can't be watched";
+        }
+    }
+    p->buf = heap_alloc_reserved(HEAP_EDIT, cap ? cap : 1);    // leaves HEAP_RESERVE (#541)
+    if (!p->buf) {
+        pipe_close(p);
+        pipe_reset(p);
+        return "not enough free memory for its output";
+    }
+    p->cap = cap;
+    p->len = 0;
+    p->sink = PIPE_SINK_CAPTURE;
+    p->out = capture_append;
+    p->sh = sh;
+    p->paging = p->capturing = true;        // the caller draws; only the command is captured
+    shell_job_fn job = sh->job;             // the caller's job, put back below
+    void *arg = sh->job_arg;
+    shell_key_fn key = sh->key;
+    sh->job = NULL;
+    sh->job_arg = NULL;
+    sh->key = NULL;
+    if (!shell_execute(sh, argc, w.v))
+        shell_printf(sh, "%s: unknown command (try 'help')\n", w.v[0]);
+    shell_job_fn inner = sh->job;
+    void *inner_arg = sh->job_arg;
+    bool raw = sh->key != NULL;
+    sh->job = job;
+    sh->job_arg = arg;
+    sh->key = key;
+    why = NULL;
+    if (raw || sh->answer) {                // not a thing to watch: ended, nothing kept
+        why = raw ? "it takes the whole screen" : "it asks a question";
+        if (inner)
+            inner(sh, inner_arg, true);
+        if (sh->answer)
+            shell_cancel_question(sh);
+        pipe_drop(sh);
+        return why;
+    }
+    p->capturing = false;
+    p->prod = inner;
+    p->prod_arg = inner_arg;
+    p->pending = inner != NULL;
+    return NULL;
+}
+
+shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
+                                   bool *failed, const char **why) {
+    pipeline_t *p = &sh->pipe;
+    *text = NULL;
+    *len = 0;
+    *failed = false;
+    *why = NULL;
+    if (p->sink != PIPE_SINK_CAPTURE)       // can't happen: nothing captured
+        return SHELL_CAPTURE_GONE;
+    shell_job_fn step = p->prod;
+    void *arg = p->prod_arg;
+    bool more = false;
+    p->capturing = true;
+    if (step) {
+        more = step(sh, arg, cancel);
+        if (more && p->done && !sh->answer && !cancel) {     // a screen's worth: ended quietly
+            step(sh, arg, true);
+            more = false;
+        }
+    }
+    p->capturing = false;
+    if (cancel) {
+        pipe_drop(sh);
+        return SHELL_CAPTURE_GONE;
+    }
+    if (sh->answer) {                       // it asks: end it, and the question with it
+        if (more)
+            step(sh, arg, true);
+        shell_cancel_question(sh);
+        pipe_drop(sh);
+        *why = "it asks a question";
+        return SHELL_CAPTURE_GONE;
+    }
+    if (more)
+        return SHELL_CAPTURE_MORE;
+    p->capturing = true;                    // what the filters hold (tail, wc) is the command's
+    pipe_end(p);
+    p->capturing = false;
+    *text = p->buf;
+    *len = p->len;
+    *failed = p->failed;
+    pipe_reset(p);
+    return SHELL_CAPTURE_DONE;
+}
+
 // The line's stages from w->v[from] (the last command's filters and sink) as sh->pipe. False
 // after saying why (nothing allocated).
 static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
@@ -1398,7 +1528,7 @@ int shell_write_space(shell_t *sh) {
     }
     // A capture waits for no channel; the pager over a running producer writes to the channel
     // between the producer's steps, and waits for it.
-    if (sh->pipe.sink == PIPE_SINK_PAGER && to_pipe(sh))
+    if ((sh->pipe.sink == PIPE_SINK_PAGER || sh->pipe.sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
         return 1024;
     // A background job's terminal output: its ring's room, with what the ring may still grow
     // (jobs.md §3.2); 0 pauses the job. A `> path` line is sized as in the foreground.
