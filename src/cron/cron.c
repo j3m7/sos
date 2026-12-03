@@ -721,8 +721,8 @@ static void next_shown(const entry_t *e, char *buf, unsigned size) {
             else
                 lo = mid;
         }
-        t = hi;
-    }
+        t = hi;     // keeps an endpoint's seconds when an offset isn't whole minutes: shown
+    }               // to the minute, so it reads the same
     cron_port_show(t, buf, size);
 }
 
