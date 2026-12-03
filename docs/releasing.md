@@ -280,7 +280,13 @@ or move a pushed tag yourself.
 ```sh
 gh release download "$V" -D rel
 (cd rel && sha256sum -c SHA256SUMS)
-gh attestation verify "rel/sos-$V-offline.uf2" --repo j3m7/sos
+fail=0
+for f in rel/sos-"$V"-*; do
+    if gh attestation verify "$f" --repo j3m7/sos \
+        --signer-workflow j3m7/sos/.github/workflows/release.yml --source-ref "refs/tags/$V" >/dev/null
+    then echo "verified: $f"; else echo "NOT VERIFIED: $f"; fail=1; fi
+done
+[ $fail = 0 ] && echo 'all files verified'
 grep -aoE 'SOS-(COMMIT|VERSION)=[[:alnum:].+-]+' "rel/sos-$V-offline.bin"
 tools/release/no-wifi-check.py rel
 ```
@@ -288,9 +294,11 @@ tools/release/no-wifi-check.py rel
 You should see:
 
 - every file `OK` from `sha256sum`;
-- `Verification succeeded!` from `gh attestation verify`, naming `.github/workflows/release.yml`
-  at the tag. Without a terminal (a script, an agent), `gh` prints nothing when it succeeds:
-  check its exit status is 0, or add `--format json` and read `buildSignerURI`;
+- `verified:` for every `sos-$V-*` file, then `all files verified`. Each file has its own
+  attestation, and the check pins it to `.github/workflows/release.yml` at the tag: a file built
+  anywhere else, or added by hand, prints `NOT VERIFIED`. `SHA256SUMS` is only the list of
+  hashes, not signed, so its `OK` lines alone don't prove where a file came from. The release
+  notes print the same loop for anyone who downloads;
 - `SOS-COMMIT=<first 12 digits of $C>` and `SOS-VERSION=$V`.
 - `no-wifi-check: ok`: only `offline` and `pico2` images, none with the Wi-Fi driver.
 
@@ -312,8 +320,8 @@ offline image has no networking, so check it on the console: `version` says
 `SOS $V (<commit>)` and `health` shows no FAIL. Then flash current `main` back (step 5): smoke
 needs SSH, which the offline image doesn't have.
 
-**Stop** if a hash or the attestation doesn't verify: tell the user, and don't announce the
-release.
+**Stop** if a hash or any file's attestation doesn't verify: tell the user, and don't announce
+the release.
 
 ## 10. Check the notes
 
@@ -325,7 +333,10 @@ Open the release on GitHub (`gh release view "$V" --web`). You should see:
 - the generated list of pull requests since the previous release.
 
 It is a pre-release for any `v0.x` and every candidate. Fix wording with
-`gh release edit "$V" --notes-file <file>` if needed; the files themselves are never replaced.
+`gh release edit "$V" --notes-file <file>` if needed. Never add, replace or delete a file of a
+published release: a file the workflow didn't build has no attestation, and the checks above
+would then tell a reader to distrust it. If a file is wrong or missing, fix it on `main` and
+tag a new candidate (step 1).
 
 ## Seal a release for your board
 
