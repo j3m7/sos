@@ -140,7 +140,8 @@ bidi characters); `sos.http` gives a script the bytes as they are.
 - While a TLS connection is opening (DNS lookup, connect, handshake, up to its time limit),
   what the shell's buffers and Lua scripts must leave free grows by 64 KB for it, on top of
   the usual 64 KB reserve (#763): a capture or a script growing meanwhile can't take the room
-  the connection was let in on. Free memory that is all there but in pieces can still make a connection fail halfway,
+  the connection was let in on, so a script or a capture near the memory limit may be refused for
+  that moment. Free memory that is all there but in pieces can still make a connection fail halfway,
   with "out of memory" for that connection alone.
 - A response has 30 s to start and then 30 s of silence at most between pieces of its body;
   a body that trickles in at under 4 KB a minute is given up as well, so a server (or whoever
