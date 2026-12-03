@@ -120,8 +120,16 @@ since an unfinished fragmented datagram would otherwise sit in the pool for 15 s
 
 To find the direction of a loss, ping the board and compare: `icmp received` counts the
 requests that arrived and `icmp sent` the replies handed to the chip. `wifi stats chip` adds
-the chip's own counters (`wifi_chip_counters()`), raw, and `wifi iovar` (console) reads and
-sets chip variables, e.g. to fix the transmit rate for a test.
+the chip's own counters (`wifi_chip_counters()`). Firmware 7.95.49 answers `wl_cnt_t` version
+10, laid out as `wl_cnt_ver_ten_t` in Infineon's `whd_wlioctl.h`: the command names the few
+that locate a loss (#750), then shows all of them raw. `tools/board/echo-latency.py` measures
+SSH echo times and ping loss, and decodes the deltas of every counter by name. `wifi iovar`
+(console) reads and sets chip variables, e.g. to fix the transmit rate for a test.
+
+Measured in December 2026 (#750): the chip never dropped a frame for want of buffers, FIFO
+room or DMA (`rxnobuf`, `rxoflo`, `rxf0ovfl` and `dmade` stayed 0), so the host drains it fast
+enough. The losses were on the air. A ping's lost replies matched `txfail`, the frames the chip
+gave up on after its retries.
 
 Measured in November 2026: about 1% of pings lost (bursts up to 5%), all of them replies; no
 pool failures; noise floor about -95 dBm. Moving the board from -70 to -35 dBm changed

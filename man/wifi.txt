@@ -45,8 +45,16 @@ DESCRIPTION
     drops nobody asked for and the chip's firmware version, which the 'wifi'
     health check judges (see 'health'). The driver's warnings go to the log
     ('dmesg'), at most one line per kind every 10 s.
-    'wifi stats chip' adds the Wi-Fi chip's own counters, raw (index: value);
-    their layout isn't published, so compare two readings.
+    'wifi stats chip' adds the Wi-Fi chip's own counters since it started.
+    With this firmware (counters version 10) the ones that show where frames
+    go missing come first, by their names in the chip's counter layout:
+    received (rxdfrmucastmbss data for us, rxdup duplicates, rxbadfcs and
+    rxbadplcp corrupted, rxcrsglitch preambles not decoded), dropped in the
+    chip (rxnobuf, rxoflo, rxf0ovfl, dmade: no buffer, FIFO, DMA), sent
+    (txretrans retries, txfail given up after them, txnocts RTS without a
+    CTS, rxrsptmout no answer), and beacons from our access point and from
+    other networks. Then all of them raw (index: value). Compare two
+    readings; tools/board/echo-latency.py does, and names the rest.
 
     'wifi iovar' reads or sets a 32-bit variable in the Wi-Fi chip (2g_rate,
     ampdu_tx, qtxpower ...), for debugging; not saved, and an unknown name
