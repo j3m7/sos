@@ -731,9 +731,12 @@ fail:
 
 // --- commands that read a pipe ---------------------------------------------------------------
 
-// A command's entry, or NULL (the tables are shell.c's, or a test's).
-static const shell_cmd_t *find_command(const shell_t *sh, const char *name) {
-    const shell_cmd_t *const *tables = shell_command_tables(sh);
+// A command's entry, or NULL (the tables are shell.c's, or a test's). All the tables, whatever
+// the console's lock: a line that got this far may run (the gate in run_line() decided), and a
+// script or job going on behind the lock runs its lines as anywhere. shell_command_tables() is
+// what Tab offers, which is nothing on a locked console.
+static const shell_cmd_t *find_command(const char *name) {
+    const shell_cmd_t *const *tables = shell_all_tables();
     for (; tables && *tables; tables++)
         for (const shell_cmd_t *c = *tables; c->name; c++)
             if (!strcmp(c->name, name))
@@ -749,7 +752,7 @@ int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at) {
         const char *name = w->v[i + 1];
         if (find_filter(name) || !strcmp(name, sink_more))
             continue;
-        const shell_cmd_t *c = find_command(sh, name);
+        const shell_cmd_t *c = find_command(name);
         if (!c)
             continue;                       // check_stages() says it isn't a filter
         if (!(c->flags & SHELL_STDIN)) {
