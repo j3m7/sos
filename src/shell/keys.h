@@ -59,12 +59,33 @@ enum {
     // request, ssh/sshd.c). The program asks the terminal its size again (fsterm_resized), as
     // for Ctrl-L. The console has no such signal.
     KEY_RESIZED,
+    // Shift + a movement key (xterm "ESC [ 1 ; 2 A" and the like, the modifier with Shift in it;
+    // rxvt "ESC [ a".."d"): the editor extends a selection with them (#748). Everything else
+    // takes them as the key without Shift (keys_unshift()). Shift+Ctrl+Left/Right is
+    // KEY_SHIFT_WORD_*, Shift+Ctrl+Home/End KEY_SHIFT_CTRL_*.
+    KEY_SHIFT_UP,
+    KEY_SHIFT_DOWN,
+    KEY_SHIFT_RIGHT,
+    KEY_SHIFT_LEFT,
+    KEY_SHIFT_HOME,
+    KEY_SHIFT_END,
+    KEY_SHIFT_PGUP,
+    KEY_SHIFT_PGDN,
+    KEY_SHIFT_WORD_LEFT,
+    KEY_SHIFT_WORD_RIGHT,
+    KEY_SHIFT_CTRL_HOME,
+    KEY_SHIFT_CTRL_END,
 };
+
+// A KEY_SHIFT_* key as the key without Shift (KEY_SHIFT_UP -> KEY_UP); any other key as itself.
+// For everything but the editor's selection: the shell's line editor and the pager (Shift+Up
+// recalls history as Up does).
+int keys_unshift(int key);
 
 // Decode one byte. A control character (below 0x20) in the middle of a sequence abandons the
 // sequence and is returned as itself, so a stray ESC can't swallow Enter or Ctrl-C. Unknown
-// sequences give KEYS_NONE. A modifier on a known key is ignored (Shift+Up is Up), except the
-// ones that make KEY_WORD_* and KEY_CTRL_HOME/END. Alt+key is dropped whole, a UTF-8 character
+// sequences give KEYS_NONE. A modifier on a known key is ignored, except the ones that make
+// KEY_WORD_*, KEY_CTRL_HOME/END and KEY_SHIFT_* (Shift: keys_unshift() turns those back). Alt+key is dropped whole, a UTF-8 character
 // included, except Alt+B, Alt+F, Alt+D and Alt+Backspace (KEY_WORD_*). A lone Esc can't be told from the start of a
 // sequence, so it swallows the next key: full-screen programs shouldn't rely on Esc.
 int keys_feed(keys_t *k, unsigned char c);

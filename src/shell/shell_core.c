@@ -3514,7 +3514,8 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
         }
         sh->last_was_cr = (c == '\r');
 
-        int k = keys_feed(&sh->keys, (unsigned char)c);
+        // Shift+key is the key here: only the editor selects with it (keys.h, #748).
+        int k = keys_unshift(keys_feed(&sh->keys, (unsigned char)c));
         bool tab_again = sh->tab_pressed;       // any other key in between starts over
         sh->tab_pressed = false;
         if (k == KEY_CURSOR_POS) {              // the console's width, if it was asked
