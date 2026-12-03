@@ -1007,7 +1007,30 @@ TEST(undo_that_no_longer_fits_is_refused_whole) {
     editor_free(&ed);
 }
 
+// The clipboard may hold a secret (a /var/conf file): a shorter copy reuses its block wiped, so
+// nothing of the old text stays past the new one.
+TEST(clipboard_is_wiped_when_replaced) {
+    open_text("password123 x", 6, 40);
+    key(KEY_SHIFT_WORD_RIGHT);
+    key(CTRL_KEY('C'));
+    CHECK(ed.clip_len == 11 && ed.clip_cap == 11);
+    key(KEY_CTRL_END);
+    key(KEY_SHIFT_LEFT);
+    key(CTRL_KEY('C'));                     // "x": the same block, the rest wiped
+    CHECK(ed.clip_len == 1 && ed.clip_cap == 11 && ed.clip[0] == 'x');
+    for (size_t i = 1; i < ed.clip_cap; i++)
+        CHECK(ed.clip[i] == 0);
+    key(KEY_CTRL_HOME);
+    key(0x1e);
+    key(KEY_CTRL_END);
+    key(CTRL_KEY('C'));                     // bigger: a new block
+    CHECK(ed.clip_len == 13 && ed.clip_cap == 13);
+    editor_free(&ed);
+    CHECK(ed.clip == NULL && ed.clip_cap == 0);
+}
+
 TEST_MAIN(
+    RUN(clipboard_is_wiped_when_replaced);
     RUN(shift_selects_both_ways_and_copies);
     RUN(mark_selects_with_plain_movement);
     RUN(cut_a_line_or_a_selection_and_paste);

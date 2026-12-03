@@ -73,7 +73,7 @@ typedef struct {
     size_t mark;
     // The clipboard (#748): HEAP_EDIT, NULL until the first copy or cut.
     char *clip;
-    size_t clip_len;
+    size_t clip_len, clip_cap;  // used, and the block's size (wiped whole when replaced or freed)
     // One step of undo (#749): the last cut or paste, of `undo_len` bytes at `undo_pos`; its text
     // is the clipboard's (a copy clears the record, so it never needs a copy of its own). Any
     // other edit clears it. `undo_done`: undone, so Ctrl-Z again redoes it.

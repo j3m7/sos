@@ -22,6 +22,14 @@
 
 #define CTRL(c) ((c) & 0x1f)
 
+// Text may be a secret (a /var/conf file opened on the console): wiped before its memory goes
+// back, as the shell wipes secrets. volatile, so the compiler keeps a store nothing reads after.
+static void wipe(void *p, size_t n) {
+    volatile unsigned char *v = p;
+    while (n--)
+        *v++ = 0;
+}
+
 // --- gap buffer ----------------------------------------------------------------------------------
 
 size_t editor_len(const editor_t *ed) {
@@ -252,10 +260,14 @@ bool editor_init(editor_t *ed, const char *name, const char *text, size_t len) {
 }
 
 void editor_free(editor_t *ed) {
+    if (ed->buf)
+        wipe(ed->buf, ed->cap);             // the text and the gap: all of the block
     heap_release(HEAP_EDIT, ed->buf);
+    if (ed->clip)
+        wipe(ed->clip, ed->clip_cap);
     heap_release(HEAP_EDIT, ed->clip);
     ed->clip = NULL;
-    ed->clip_len = 0;
+    ed->clip_len = ed->clip_cap = 0;
     ed->buf = NULL;
     ed->cap = ed->gap = ed->gap_end = 0;
 }
@@ -339,13 +351,26 @@ static bool clip_set(editor_t *ed, size_t from, size_t n) {
         editor_message(ed, m);
         return false;
     }
-    char *b = heap_realloc_reserved(HEAP_EDIT, ed->clip, n ? n : 1);    // leaves HEAP_RESERVE
-    if (!b) {
-        editor_message(ed, "not enough free memory to copy that (closing an SSH session may help)");
-        return false;
+    // No realloc: it may move the old block or give part of it back without wiping it. A copy
+    // that fits reuses the block, wiped first; a bigger one takes a new block (the old one is
+    // kept if that fails), and the old is wiped and freed after.
+    if (ed->clip && n <= ed->clip_cap) {
+        wipe(ed->clip, ed->clip_cap);
+        copy_out(ed, from, n, ed->clip);
+    } else {
+        char *b = heap_alloc_reserved(HEAP_EDIT, n ? n : 1);    // leaves HEAP_RESERVE
+        if (!b) {
+            editor_message(ed, "not enough free memory to copy that (closing an SSH session "
+                               "may help)");
+            return false;
+        }
+        copy_out(ed, from, n, b);
+        if (ed->clip)
+            wipe(ed->clip, ed->clip_cap);
+        heap_release(HEAP_EDIT, ed->clip);
+        ed->clip = b;
+        ed->clip_cap = n ? n : 1;
     }
-    copy_out(ed, from, n, b);
-    ed->clip = b;
     ed->clip_len = n;
     ed->undo_kind = EDITOR_UNDO_NONE;           // a cut's text, or a paste's, was the old one
     return true;
