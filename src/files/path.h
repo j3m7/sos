@@ -58,7 +58,8 @@ bool path_is_protected(const char *path);
 // True only if `path` (absolute) is in /sys or /var/conf (or is one of them) as FatFs resolves it
 // on either card format: the place only the console writes, said positively. Unlike
 // path_is_protected(), whose doubt means "refuse the write", this one's doubt means no: a ':' or a
-// control character anywhere, /var itself, or a path too long to check is false.
+// control character anywhere, /var itself, or a path too long to check is false. So is one that
+// starts with '\\' rather than '/', although FatFs would take it as absolute too: refusing is safe.
 bool path_is_console_only(const char *path);
 
 #endif
