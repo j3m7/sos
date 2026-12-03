@@ -376,8 +376,9 @@ int main(void) {
         uint32_t link = usb_link_events;
         if (link != link_was) {             // a (re)enumeration: maybe another host (login.h)
             link_was = link;
-            log_msg(SOS_LOG_AUTH | SOS_LOG_DEBUG, "console: USB configured %s",
-                    tud_mounted() ? "again" : "off");
+            // The state now, not at each event: several between two passes show as one line.
+            log_msg(SOS_LOG_AUTH | SOS_LOG_DEBUG, "console: USB link changed (now %s)",
+                    tud_mounted() ? "configured" : "unconfigured");
             login_link_reset(&console_shell);
         }
         if (usb != usb_was) {
