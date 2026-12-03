@@ -44,6 +44,12 @@ void *heap_realloc(heap_tag_t tag, void *p, size_t n);
 // without core/heap.c always has room (heap_free() is weak here), unless a test provides it.
 void *heap_alloc_reserved(heap_tag_t tag, size_t n);
 void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n);
+// The room those leave: HEAP_RESERVE, and HEAP_RESERVE more for each TLS connection still
+// opening (#763). tls_admit() let each of those in on 64 KB of its own that its handshake has yet
+// to take, so a buffer or a script that grows meanwhile mustn't count on it. Set by the TLS
+// layer (tls.c) whenever a connection opens, gets through its handshake or closes.
+void heap_reserve_opening(unsigned n);
+size_t heap_reserve(void);
 void heap_release(heap_tag_t tag, void *p);
 char *heap_strdup(heap_tag_t tag, const char *s);
 

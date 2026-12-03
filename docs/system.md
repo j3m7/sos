@@ -234,7 +234,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 | `mail sync` | its own check, about 146 KB free (the sync's state and its TLS connection) |
 | A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a FatFs file object (about 600 bytes) for the moment it reads each line |
 | Scheduled tasks (`cron`) | 0.5 KB static for the 16 entries, and their command lines (each at its own length); while a task runs, its runner (a shell and its line, about 5 KB) and what the command itself takes, as typed |
-| A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. It starts only if core 1's stack (when parked, in one block), 6 KB of buffers and 24 KB for its state fit above the 64 KB reserve ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710) |
+| A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. It starts only if core 1's stack (when parked, in one block), 6 KB of buffers and 24 KB for its state fit above the 64 KB reserve ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710; 64 KB more for each TLS connection still opening, #763) |
 
 During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
 259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`

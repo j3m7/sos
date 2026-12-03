@@ -751,6 +751,19 @@ static void handshake_step(tls_conn_t *c) {
 #endif
 }
 
+// Tell the heap how many TLS connections are still opening, so the reserve buffers and scripts
+// leave grows by what tls_admit() let each of them in on (#763). The same count tls_admit() takes.
+static void count_opening(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < TLS_MAX_CONNS; i++) {
+        const tls_conn_t *c = conns[i];
+        n += c && !c->plain &&
+             (c->state == TLS_RESOLVING || c->state == TLS_CONNECTING ||
+              c->state == TLS_HANDSHAKE);
+    }
+    heap_reserve_opening(n);
+}
+
 // --- public --------------------------------------------------------------------------------------
 
 static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *o,
@@ -840,6 +853,8 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     cyw43_arch_lwip_end();
     if (slot == TLS_MAX_CONNS)
         fail(c, "%s", refused ? refused : "too many TLS connections open");
+    else
+        count_opening();
     return c;
 }
 
@@ -901,6 +916,7 @@ tls_state_t tls_poll(tls_conn_t *c) {
         static const char *const what[] = {"DNS lookup", "TCP connect", "TLS handshake"};
         fail(c, "%s timed out", what[c->state]);
     }
+    count_opening();
     return c->state;
 }
 
@@ -1026,6 +1042,7 @@ void tls_close(tls_conn_t *c) {
     }
     if (radio)
         cyw43_arch_lwip_end();
+    count_opening();
 
     if (c->rx.buf)
         ssh_ringbuffer_destroy(&c->rx);

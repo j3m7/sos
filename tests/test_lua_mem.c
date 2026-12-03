@@ -214,6 +214,33 @@ TEST(start_check_against_the_board) {
     CHECK(lua_mem_start_check(true, HEAP_RESERVE + 8000, 8000) != NULL);
 }
 
+// While TLS connections are opening, the reserve is HEAP_RESERVE more for each of them (#763),
+// for a script and for a shell's buffers alike; back to HEAP_RESERVE once they're through.
+TEST(connections_opening_raise_the_reserve) {
+    lua_mem_t m;
+    lua_mem_begin(&m, 128 * 1024);
+    fake_heap(2 * HEAP_RESERVE + 10000);
+    CHECK_EQ(heap_reserve(), HEAP_RESERVE);
+    heap_reserve_opening(1);
+    CHECK_EQ(heap_reserve(), 2 * HEAP_RESERVE);
+    CHECK(lua_mem_alloc(&m, NULL, 0, 12000) == NULL);   // would leave less than 2 x the reserve
+    CHECK_EQ(m.used, 0);
+    CHECK(heap_alloc_reserved(HEAP_EDIT, 12000) == NULL);
+    char *a = lua_mem_alloc(&m, NULL, 0, 8000);         // leaves it: allowed
+    CHECK(a != NULL);
+    heap_reserve_opening(2);
+    m.room = 0;
+    CHECK(lua_mem_alloc(&m, NULL, 0, 100) == NULL);
+    CHECK(heap_alloc_reserved(HEAP_EDIT, 100) == NULL);
+    heap_reserve_opening(0);                            // through their handshakes
+    CHECK_EQ(heap_reserve(), HEAP_RESERVE);
+    char *b = lua_mem_alloc(&m, NULL, 0, 12000);
+    CHECK(b != NULL);
+    lua_mem_alloc(&m, a, 8000, 0);
+    lua_mem_alloc(&m, b, 12000, 0);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
 TEST_MAIN(
     RUN(growth_past_the_reserve_is_refused_shrinking_is_not);
     RUN(a_growing_block_is_counted_at_its_whole_new_size);
@@ -225,4 +252,5 @@ TEST_MAIN(
     RUN(start_check_with_core1_up);
     RUN(start_check_with_core1_parked);
     RUN(start_check_against_the_board);
+    RUN(connections_opening_raise_the_reserve);
 )
