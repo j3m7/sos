@@ -10,6 +10,7 @@
 // directory. FatFs (FF_FS_LOCK) refuses to open, delete or rename a file another job has open.
 
 #include "files/files.h"
+#include "files/freecount.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,6 +103,8 @@ static bool may_write(shell_t *sh, const char *cmd, const char *path) {
 const char *files_error(int fr) {
     if (fr == FILES_FULL)
         return "the card is full";
+    if (fr == FILES_ROTATED)
+        return "the log file was rotated: open it again";
     switch ((FRESULT)fr) {
     case FR_NO_FILE:      return "no such file";
     case FR_NO_PATH:      return "no such directory";
@@ -118,6 +121,8 @@ const char *files_error(int fr) {
 }
 
 const char *files_fr_str(int fr) {
+    if (fr == FILES_ROTATED)
+        return "the log file was rotated: open it again";
     return fr == FILES_FULL ? "the card is full" : FRESULT_str((FRESULT)fr);
 }
 
@@ -139,8 +144,9 @@ const char *files_error_at(int fr, files_op_t op, const char *path) {
     if (there && (fi.fattrib & AM_RDO))
         return "read-only";
     DWORD free_clusters;
-    FATFS *fs;
-    if (f_getfree("", &free_clusters, &fs) == FR_OK && free_clusters == 0)
+    if (!freecount_cheap(&free_clusters))
+        return "the card is full, or its directory can't take another entry";
+    if (free_clusters == 0)
         return "the card is full";
     return "its directory can't take another entry";
 }

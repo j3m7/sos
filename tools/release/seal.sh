@@ -25,10 +25,11 @@
 # otherwise (the outputs are then deleted), 2 on bad usage.
 
 set -euo pipefail
+usage='tools/release/seal.sh <unsealed.elf> <key.pem> <outdir>'
 here=$(cd "$(dirname "$0")" && pwd)
 
 if [[ $# -ne 3 ]]; then
-    sed -n '20,20p' "$0" | sed 's/^# \{0,1\}//' >&2
+    echo "usage: $usage" >&2
     exit 2
 fi
 in=$1 key=$2 out=$3

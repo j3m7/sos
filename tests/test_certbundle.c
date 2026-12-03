@@ -4,6 +4,7 @@
 // Unit tests for src/tls/certbundle.c: PEM bundles and DER certificates -> DER.
 
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "tls/certbundle.h"
 #include "test.h"
@@ -111,10 +112,80 @@ TEST(certificate_limit) {
     CHECK(!strcmp(why, "too many certificates"));
 }
 
+// The parse in place (#760) gives what the parse into another buffer gives, on every input: the
+// same count, reason and DER. Each runs on a copy of exactly the input's size, so a write past it
+// is caught (ASan).
+static void same_in_place(const uint8_t *file, size_t len) {
+    const char *why_a = "unset", *why_b = "unset";
+    static certbundle_cert_t certs_b[CERTBUNDLE_MAX_CERTS];
+    size_t a = certbundle_parse(file, len, out, sizeof(out), certs, CERTBUNDLE_MAX_CERTS, &why_a);
+    uint8_t *buf = malloc(len ? len : 1);
+    memcpy(buf, file, len);
+    size_t b = certbundle_parse_in_place(buf, len, certs_b, CERTBUNDLE_MAX_CERTS, &why_b);
+    CHECK_EQ(a, b);
+    CHECK(why_a == why_b || (why_a && why_b && !strcmp(why_a, why_b)));
+    for (size_t i = 0; i < a && i < b; i++) {
+        CHECK_EQ(certs[i].len, certs_b[i].len);
+        CHECK_MEM(out + certs[i].off, buf + certs_b[i].off, certs[i].len);
+    }
+    free(buf);
+}
+
+static void same_in_place_str(const char *s) {
+    same_in_place((const uint8_t *)s, strlen(s));
+}
+
+TEST(in_place_matches) {
+    #define BLK(x) "-----BEGIN CERTIFICATE-----\n" x "\n-----END CERTIFICATE-----\n"
+    same_in_place_str("# c\n" BLK(PEM_A) "\n# d\r\n-----BEGIN CERTIFICATE-----\r\n  " PEM_B
+                      "\r\n-----END CERTIFICATE-----\r\n");
+    same_in_place_str(BLK(PEM_A) BLK(PEM_B) BLK(PEM_A));          // nothing between blocks
+    same_in_place_str("-----BEGIN CERTIFICATE-----" PEM_A "-----END CERTIFICATE-----");   // tight
+    same_in_place_str("-----BEGIN CERTIFICATE-----\n" PEM_A "\n");
+    same_in_place_str(BLK(PEM_A) "-----BEGIN PRIVATE KEY-----\nMAMCAQU=\n-----END PRIVATE KEY-----\n");
+    same_in_place_str(BLK("@@@@"));
+    same_in_place_str(BLK("AgEF"));
+    same_in_place_str(BLK(PEM_A) BLK("AgEF"));
+    same_in_place_str("just some text\n");
+    same_in_place_str("# nothing here\n-----BEGIN ");
+    same_in_place((const uint8_t *)"", 0);
+    same_in_place(der_a, sizeof(der_a));
+    uint8_t two[sizeof(der_a) + sizeof(der_b)];
+    memcpy(two, der_a, sizeof(der_a));
+    memcpy(two + sizeof(der_a), der_b, sizeof(der_b));
+    same_in_place(two, sizeof(two));
+    char many[CERTBUNDLE_MAX_CERTS * 80 + 200] = "";
+    for (int i = 0; i < CERTBUNDLE_MAX_CERTS + 1; i++) {
+        same_in_place_str(many);                                    // 0 to 32, then one too many
+        strcat(many, BLK(PEM_B));
+    }
+    same_in_place_str(many);
+    // Real certificates, as one bundle with text between them.
+    static char bundle[65536];
+    size_t n = 0;
+    const char *names[] = {"root_a.pem", "inter_a.pem", "leaf_a.pem", "cross_a.pem", "dev_n.pem"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", CERTS_DIR, names[i]);
+        FILE *f = fopen(path, "rb");
+        CHECK(f != NULL);
+        if (!f)
+            continue;
+        n += (size_t)snprintf(bundle + n, sizeof(bundle) - n, "# %s\n", names[i]);
+        n += fread(bundle + n, 1, sizeof(bundle) - n - 1, f);
+        fclose(f);
+    }
+    same_in_place((const uint8_t *)bundle, n);
+    const char *why;
+    CHECK_EQ(certbundle_parse((const uint8_t *)bundle, n, out, sizeof(out), certs, 32, &why), 5);
+    #undef BLK
+}
+
 TEST_MAIN(
     RUN(pem_bundle_with_comments);
     RUN(pem_base64_over_several_lines);
     RUN(der_files);
     RUN(rejected_files);
     RUN(certificate_limit);
+    RUN(in_place_matches);
 )

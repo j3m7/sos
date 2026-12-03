@@ -26,6 +26,18 @@ const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_u
     return 0;
 }
 
+const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t heap_free,
+                            size_t heap_largest) {
+    if (plain || !setup)
+        return 0;
+    size_t others = (size_t)opening * TLS_HEAP_NEEDED;
+    if (heap_free < others || heap_free - others < setup + TLS_SETUP_MARGIN)
+        return "not enough free memory for a TLS connection (with the card's approved roots)";
+    if (heap_largest < setup)
+        return TLS_NO_BLOCK;
+    return 0;
+}
+
 const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set) {
     if (use == TLS_USER && !plain && !clock_set)
         return TLS_CLOCK_NOT_SET;
