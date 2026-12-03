@@ -2504,6 +2504,10 @@ static void check_tables(void) {
 #endif
 }
 
+const shell_cmd_t *const *shell_all_tables(void) {
+    return command_tables;
+}
+
 const shell_cmd_t *const *shell_command_tables(const shell_t *sh) {
     if (sh->io->admin && login_locked())        // nothing to offer before the password
         return NULL;

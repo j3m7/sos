@@ -392,6 +392,12 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
 // now (the console is locked). Implemented by the command module (shell.c).
 const shell_cmd_t *const *shell_command_tables(const shell_t *sh);
 
+// All the command tables, NULL-terminated, whatever the console's lock: what shell_execute()
+// dispatches from (a script's check, shell_sub_check(), must see what will run). Implemented by
+// the command module (shell.c); a weak default in shell_core.c returns
+// shell_command_tables(NULL) for test builds that have no lock.
+const shell_cmd_t *const *shell_all_tables(void);
+
 // Start the console (the admin channel) on a shell that was bound with shell_bind(): ask for
 // the console password, or open it if none is set (shell/login.h). Implemented by shell.c.
 void shell_console_start(shell_t *console);

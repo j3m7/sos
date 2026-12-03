@@ -2717,9 +2717,10 @@ OUTPUT
 
 WORKING DIRECTORY
     The script starts in the shell's working directory and has its own
-    from then on: a 'cd' in it doesn't move the shell, nor, for a script in
-    the background, the prompt. Relative paths in the script are taken
-    from where it was started.
+    from then on, as a Unix 'sh file' runs in a subshell: a 'cd' in it
+    doesn't move the shell, nor, for a script in the background, the
+    prompt. Relative paths in the script are taken from where it was
+    started.
 
 RIGHTS
     A script runs with the rights of the shell that runs it: each line is
@@ -2727,7 +2728,10 @@ RIGHTS
     script is run from the console. So a script on the card that an SSH
     session can write, run later on the console, runs with the console's
     rights: whoever wrote it gets them. Keep scripts the console runs
-    where only the console can write: /var/conf.
+    where only the console can write: /var/conf. A file others can write
+    can also change under a running script: the check at each line sees a
+    file saved again, but not one rewritten at the same size with its old
+    date put back (SFTP can set dates).
 
 NOTES
     The file is read a line at a time, opened and closed for each, so no

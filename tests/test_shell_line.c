@@ -6035,6 +6035,24 @@ TEST(a_message_during_a_script_line_is_the_terminal_s) {
     shell_end(&sh);
 }
 
+// A failed line leaves nothing behind for the next: a job started after it and sent to the
+// background with Ctrl-Z ends "done" (the Reviewer's finding 1 on #740).
+TEST(a_failed_line_does_not_fail_the_next_job) {
+    start(&io_plain);
+    type("fails\r");
+    job_steps = 4;
+    job_partial = false;
+    job_ask_step = 0;
+    type("job\r");
+    type("\x1a");
+    clear_out();
+    type("bg\r");
+    idle(20);
+    CHECK_HAS("[1] done: job\n");
+    CHECK_LACKS("failed");
+    shell_end(&sh);
+}
+
 TEST_MAIN(
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
     RUN(editing_moves_and_inserts);
@@ -6326,4 +6344,5 @@ TEST_MAIN(
     RUN(a_script_output_goes_where_sh_output_goes);
     RUN(a_script_has_its_own_working_directory);
     RUN(a_message_during_a_script_line_is_the_terminal_s);
+    RUN(a_failed_line_does_not_fail_the_next_job);
 )

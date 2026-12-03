@@ -1154,6 +1154,9 @@ static void run_line(shell_t *sh, char *cmd) {
     if (!*cmd)
         return;
     sh->lines++;                            // for logout's "again, in a row"
+    sh->job_failed = false;                 // the line's own, from here (a job it starts and
+    sh->pipe.failed = false;                // Ctrl-Z sends to the background takes them along;
+                                            // a line without stages leaves pipe.failed set)
     history_add(sh, cmd);
     pipeline_t *p = &sh->pipe;
     snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
@@ -1506,6 +1509,11 @@ static size_t held_total;               // bytes of rings allocated, all shells 
 
 __attribute__((weak)) uint64_t shell_now_us(void) {
     return 0;
+}
+
+// Builds whose command module has no lock: the tables Tab offers are all of them.
+__attribute__((weak)) const shell_cmd_t *const *shell_all_tables(void) {
+    return shell_command_tables(NULL);
 }
 
 __attribute__((weak)) bool shell_locked(const shell_t *sh) {
@@ -2269,9 +2277,9 @@ static int route_space(shell_t *sh) {
     return n;
 }
 
-// The command `name` in this shell's tables, or NULL.
-static const shell_cmd_t *cmd_find(shell_t *sh, const char *name) {
-    const shell_cmd_t *const *t = shell_command_tables(sh);
+// The command `name` in all the tables, the console's lock or not, or NULL.
+static const shell_cmd_t *cmd_find(const char *name) {
+    const shell_cmd_t *const *t = shell_all_tables();
     for (; t && *t; t++)
         for (const shell_cmd_t *c = *t; c->name; c++)
             if (!strcmp(c->name, name))
@@ -2287,7 +2295,7 @@ static const char *sub_check_cmd(shell_t *sh, const words_t *w, int i, bool firs
         snprintf(why, size, "more needs the screen: not in a script");
         return why;
     }
-    const shell_cmd_t *c = cmd_find(sh, name);
+    const shell_cmd_t *c = cmd_find(name);
     if (!c) {
         if (!first)                     // a filter (grep, head, ...): pipe_open() parses it
             return NULL;
@@ -2350,9 +2358,9 @@ const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t siz
         snprintf(why, size, "no command before the first | or >");
         return why;
     }
-    // No tables: the console, locked (a script running behind its lock is checked again line by
-    // line). Its commands run with the console's rights; the commands' own checks still apply.
-    for (int i = 0; shell_command_tables(sh) && i < w.n; i++) {
+    // Against all the tables, also behind the console's lock (where shell_command_tables() has
+    // none, for Tab): a script checked there is checked as anywhere.
+    for (int i = 0; i < w.n; i++) {
         if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
             continue;
         const char *r = sub_check_cmd(sh, &w, i, i == 0, why, size);

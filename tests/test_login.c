@@ -223,12 +223,18 @@ static const shell_cmd_t commands[] = {
     {"chatter", NULL, NULL, NULL, 0}, {"short", NULL, NULL, NULL, 0}, {"fs", NULL, NULL, NULL, 0}, {"ask", NULL, NULL, NULL, 0},
     {"sink", NULL, NULL, NULL, SHELL_STDIN},            // sink: reads a pipe until cancelled
     {"sh", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"fgx", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},     // stands for fg, jobs, logout
+    {"say", NULL, NULL, NULL, SHELL_HIDDEN},
     {"passwd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN},
     {0}};
 static const shell_cmd_t *const tables[] = {commands, NULL};
 
 const shell_cmd_t *const *shell_command_tables(const shell_t *s) {   // as shell.c does
     return s->io->admin && login_locked() ? NULL : tables;
+}
+
+const shell_cmd_t *const *shell_all_tables(void) {      // as shell.c does: whatever the lock
+    return tables;
 }
 
 complete_dir_t shell_list_dir(shell_t *s, const char *dir, complete_entry_fn fn, void *arg) {
@@ -1730,6 +1736,52 @@ TEST(a_script_passwd_behind_the_lock_ends_it) {
     CHECK(sh.answer == NULL);
 }
 
+// A script checked behind the lock is checked as anywhere (the Reviewer's probes L and F on
+// #740): a nested script started there, and a check that the lock came in the middle of, refuse
+// a full-screen-only line, and it never runs.
+TEST(a_script_checked_behind_the_lock_is_checked_fully) {
+    open_console_hold();
+    ff_reset();
+    ff_put("/a.sh", "short\nsh b.sh\n");
+    ff_put("/b.sh", "say b\nfgx\n");
+    n_executed = 0;
+    type("sh a.sh\r");
+    idle_limit = 100;
+    run_ms(150);                                // locked while `short` runs
+    CHECK(login_locked());
+    idle_limit = 0;
+    run_ms(1000);                               // b.sh is started and checked behind the lock
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(n_executed, 0);                    // neither `say b` nor `fgx`
+    clear_out();
+    type("open sesame\r");
+    run_ms(200);
+    CHECK(shown("sh: b.sh:2: fgx runs only at the prompt: not in a script; nothing ran\n"));
+    CHECK(shown("sh: a.sh:2: sh failed; stopped\n"));
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+
+    static char text[8192];                     // 600 comments: the check spans ~38 passes
+    text[0] = '\0';
+    for (int i = 0; i < 600; i++)
+        strcat(text, "# comment\n");
+    strcat(text, "fgx\n");
+    ff_put("/c.sh", text);
+    n_executed = 0;
+    type("sh c.sh\r");
+    idle_limit = 100;
+    run_ms(150);                                // the lock comes during the check
+    CHECK(login_locked());
+    CHECK(shell_job_running(&sh));
+    idle_limit = 0;
+    run_ms(1000);
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(n_executed, 0);
+    clear_out();
+    type("open sesame\r");
+    run_ms(200);
+    CHECK(shown("sh: c.sh:601: fgx runs only at the prompt: not in a script; nothing ran\n"));
+}
+
 TEST_MAIN(
     RUN(locked_console_shows_only_the_prompt);
     RUN(right_password_opens_and_greets);
@@ -1790,4 +1842,5 @@ TEST_MAIN(
     RUN(wrong_and_early_answers_on_the_password_shell);
     RUN(a_script_question_behind_the_lock_stops_it);
     RUN(a_script_passwd_behind_the_lock_ends_it);
+    RUN(a_script_checked_behind_the_lock_is_checked_fully);
 )
