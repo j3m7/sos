@@ -21,9 +21,12 @@
 
 #include "zlib.h"
 
-// Heap a decoder takes, roughly: zlib's inflate state (~7 KB) and its 32 KB window (allocated
-// at the first output), under HEAP_ZLIB. The caller's buffers come on top.
+// Heap a decoder takes, roughly: zlib's inflate state (~7 KB) and its 32 KB window, under
+// HEAP_ZLIB, all taken by gz_init() (zlib takes the window at the first output; gz_init() takes
+// it first and lends it then), so a check made at the start covers it (#761). The caller's
+// buffers come on top.
 #define GZ_HEAP (40u * 1024u)
+#define GZ_WINDOW (1u << 15)        // inflate's window for windowBits 15
 
 typedef enum {
     GZ_MAGIC,       // at the start of a member: its first two bytes (1f 8b) not seen yet
@@ -38,6 +41,8 @@ typedef struct {
     uint8_t magic[2];       // a member's first bytes, until both are seen (GZ_MAGIC)
     uint8_t magic_len;
     bool inited;            // inflateInit2() succeeded: gz_end() must free it
+    bool window_lent;       // `window` is zlib's now (until it frees it)
+    void *window;           // GZ_WINDOW bytes, taken by gz_init(), lent to zlib
     bool trailing_zeros;    // zero bytes followed the last member (GNU: "ignoring trailing zeros")
     unsigned members;       // members decoded completely
     uint64_t in_total;      // input bytes taken
@@ -45,7 +50,8 @@ typedef struct {
     const char *error;      // GZ_FAILED: what is wrong (static text)
 } gz_t;
 
-// Start a decoder. False (with g->error set) if zlib couldn't allocate its state.
+// Start a decoder, with all the heap it takes (GZ_HEAP). False (with g->error set) if there
+// wasn't enough. g must stay where it is until gz_end() (zlib is given its address).
 bool gz_init(gz_t *g);
 
 // Decode from (*in, *in_len) into out (out_cap bytes, at least 1). Takes input until it has all
