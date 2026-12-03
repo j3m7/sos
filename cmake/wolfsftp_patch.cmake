@@ -2,7 +2,9 @@
 # for FatFs upstream (wolfSSH 1.6.0), so every attribute change failed, and every scp upload
 # printed "remote fsetstat: Failure" (#676). src/ssh/patches/wolfsftp-fatfs-setstat.patch adds
 # WOLFSSH_FATFS_SETSTAT, which brings them back for a FatFs port that supplies the functions
-# (src/ssh/sftp_wolf.c). The patched copy is made in the build directory when CMake runs; the
+# (src/ssh/sftp_wolf.c). It also lets a port add its own limit to OPENDIR's handle cap
+# (WOLFSSH_SFTP_DIRS_FULL, 0 upstream), so a directory over SOS's limits is refused with the
+# same FAILURE status as wolfSSH's own cap. The patched copy is made in the build directory when CMake runs; the
 # firmware and the host tests compile it through src/ssh/sftp_wolf.c, which includes the file
 # named by SOS_WOLFSFTP_C.
 #
