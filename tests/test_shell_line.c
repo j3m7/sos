@@ -605,6 +605,7 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
 
 // The command as the fake sees it: its name, then words_join()'s text (as shell.c's handlers
 // get it), e.g. "echo a   b" for `echo "a   b"`.
+static int fake_held = -1;             // heldq: shell_output_held() when it ran
 static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
@@ -622,6 +623,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (!strcmp(argv[0], "bg")) {
         shell_bg_command(sh, argc, argv);
+        return true;
+    }
+    if (!strcmp(argv[0], "heldq")) {        // where its output goes: shell_output_held()
+        fake_held = shell_output_held(sh) ? 1 : 0;
         return true;
     }
     if (!strcmp(argv[0], "logout")) {       // as shell.c's
@@ -887,7 +892,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static const shell_cmd_t t_script[] = {
     H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
-    H("gen"), H("msgjob"), H("msgnow"), H("bigj"),
+    H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"),
     {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
 static bool no_tables;          // as on a locked console
@@ -5893,6 +5898,27 @@ TEST(logout_with_background_jobs_asks_twice) {
     shell_end(&sh);
 }
 
+// A background job's own output is held (newest pushing out oldest); a file's, a pipe's into
+// another command and the foreground's are not.
+TEST(output_is_held_only_for_a_background_jobs_own_output) {
+    start(&io_plain);
+    fake_held = -1;
+    type("heldq\r");
+    CHECK_EQ(fake_held, 0);
+    type("heldq &\r");
+    idle(3);
+    CHECK_EQ(fake_held, 1);
+    fake_held = -1;
+    type("heldq > /held-q &\r");
+    idle(3);
+    CHECK_EQ(fake_held, 0);
+    fake_held = -1;
+    type("heldq | rd &\r");
+    idle(3);
+    CHECK_EQ(fake_held, 0);
+    shell_end(&sh);
+}
+
 // attach ends the shell that runs it, its jobs too: it asks first, as logout does, and only a
 // second attach in a row goes on (a logout's question isn't attach's).
 TEST(attach_with_background_jobs_asks_twice) {
@@ -7007,6 +7033,7 @@ TEST_MAIN(
     RUN(ctrl_c_at_the_prompt_leaves_background_jobs);
     RUN(a_background_redirect_and_chain);
     RUN(logout_with_background_jobs_asks_twice);
+    RUN(output_is_held_only_for_a_background_jobs_own_output);
     RUN(attach_with_background_jobs_asks_twice);
     RUN(a_script_runs_its_lines_in_order);
     RUN(a_script_stops_at_the_first_failed_line);

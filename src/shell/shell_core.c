@@ -1692,6 +1692,15 @@ int shell_write_space(shell_t *sh) {
     return n > 0 ? n : 0;
 }
 
+bool shell_output_held(shell_t *sh) {
+    // shell_write_space()'s branches before its ring's, which go elsewhere.
+    if (to_ring(sh) || sh->route)
+        return false;
+    if ((sh->pipe.sink == PIPE_SINK_PAGER || sh->pipe.sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
+        return false;
+    return bg_holds(sh) && !(sh->pipe.to_file && to_pipe(sh));
+}
+
 static void bg_end_all(shell_t *sh);
 
 void shell_end(shell_t *sh) {
