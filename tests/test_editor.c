@@ -739,7 +739,287 @@ TEST(random_keys_keep_invariants) {
     editor_free(&ed);
 }
 
+#define CTRL_KEY(c) ((c) & 0x1f)
+
+// --- select, copy, cut, paste (#748); undo (#749) --------------------------------------------
+
+// Row r's reverse-video cells as 'x', the rest as '.', over its first n columns.
+static const char *rev_row(int r, int n) {
+    static char out[T_COLS + 1];
+    for (int c = 0; c < n; c++)
+        out[c] = t_rev[r][c] ? 'x' : '.';
+    out[n] = '\0';
+    return out;
+}
+
+static void text_is(const char *want) {
+    const char *got = saved();
+    CHECK(!strcmp(got, want));
+    if (strcmp(got, want))
+        fprintf(stderr, "  text \"%s\"\n  want \"%s\"\n", got, want);
+}
+
+#define CHECK_MSG(sub) CHECK(strstr(ed.msg, (sub)) != NULL)
+
+TEST(shift_selects_both_ways_and_copies) {
+    open_text("hello world\nsecond\n", 6, 40);
+    for (int i = 0; i < 5; i++)
+        key(KEY_SHIFT_RIGHT);
+    draw();
+    CHECK(!strcmp(rev_row(0, 12), "xxxxx......."));
+    CHECK(strstr(t_line(4), "5 selected") != NULL);
+    key(CTRL_KEY('C'));
+    CHECK_MSG("copied 5 bytes");
+    CHECK(!ed.selecting && ed.clip_len == 5 && !memcmp(ed.clip, "hello", 5));
+    draw();
+    CHECK(!strcmp(rev_row(0, 12), "............"));
+    key(KEY_END);
+    key(CTRL_KEY('U'));                     // paste at the end of the line
+    text_is("hello worldhello\nsecond\n");
+    // Backwards: Shift+Left from the end of "world", then Shift+Ctrl+Left.
+    key(KEY_HOME);
+    for (int i = 0; i < 11; i++)
+        key(KEY_RIGHT);
+    key(KEY_SHIFT_WORD_LEFT);
+    key(CTRL_KEY('C'));
+    CHECK(ed.clip_len == 5 && !memcmp(ed.clip, "world", 5));
+    // A movement without Shift ends a Shift selection.
+    key(KEY_SHIFT_RIGHT);
+    CHECK(ed.selecting);
+    key(KEY_RIGHT);
+    CHECK(!ed.selecting);
+    editor_free(&ed);
+}
+
+TEST(mark_selects_with_plain_movement) {
+    open_text("one\ntwo\nthree\n", 8, 40);
+    key(0x1e);                              // Ctrl-^ sets the mark
+    CHECK_MSG("mark set");
+    key(KEY_DOWN);
+    key(KEY_RIGHT);
+    CHECK(ed.selecting && ed.mark == 0 && ed.cursor == 5);
+    draw();
+    CHECK(!strcmp(rev_row(0, 5), "xxxx."));   // "one" and its newline (a reversed space)
+    CHECK(!strcmp(rev_row(1, 5), "x...."));
+    key(CTRL_KEY('G'));                     // cancelled
+    CHECK(!ed.selecting);
+    key(0x00);                              // Ctrl-Space does the same as Ctrl-^
+    CHECK(ed.selecting);
+    key(0x00);
+    CHECK(!ed.selecting);
+    CHECK_MSG("mark unset");
+    editor_free(&ed);
+}
+
+TEST(cut_a_line_or_a_selection_and_paste) {
+    open_text("one\ntwo\nthree", 8, 40);
+    key(KEY_DOWN);
+    key(CTRL_KEY('K'));                     // nothing selected: the line, newline included
+    text_is("one\nthree");
+    CHECK(ed.clip_len == 4 && !memcmp(ed.clip, "two\n", 4));
+    CHECK_MSG("cut 4 bytes");
+    key(KEY_CTRL_END);
+    key(CTRL_KEY('K'));                     // the last line, without a newline after it
+    text_is("one\n");
+    key(KEY_CTRL_HOME);
+    key(CTRL_KEY('U'));
+    text_is("threeone\n");
+    // A selection across lines.
+    key(KEY_CTRL_HOME);
+    key(KEY_RIGHT);
+    key(KEY_SHIFT_DOWN);
+    key(CTRL_KEY('K'));
+    text_is("t");
+    CHECK(ed.clip_len == 8 && !memcmp(ed.clip, "hreeone\n", 8));
+    key(CTRL_KEY('K'));                     // an empty line at the end: nothing
+    editor_free(&ed);
+    open_text("", 6, 40);
+    key(CTRL_KEY('K'));
+    CHECK_MSG("nothing to cut");
+    key(CTRL_KEY('U'));
+    CHECK_MSG("nothing to paste");
+    editor_free(&ed);
+}
+
+TEST(typing_ends_the_selection_and_edits_as_usual) {
+    open_text("abc", 6, 40);
+    key(KEY_SHIFT_RIGHT);
+    keys("X");
+    CHECK(!ed.selecting);
+    text_is("aXbc");                        // typed at the cursor, nothing replaced
+    editor_free(&ed);
+}
+
+TEST(paste_over_the_limit_is_refused_whole) {
+    char *fill = editor_open(&ed, "t", 6, 10);
+    memcpy(fill, "abcdef", 6);
+    editor_opened(&ed);
+    t_reset(6, 40);
+    editor_resize(&ed, 6, 40);
+    for (int i = 0; i < 4; i++)
+        key(KEY_SHIFT_RIGHT);
+    key(CTRL_KEY('C'));                     // 4 bytes copied, 4 bytes of room: fits
+    key(CTRL_KEY('U'));
+    text_is("abcdabcdef");
+    key(CTRL_KEY('U'));                     // no room left: refused whole
+    text_is("abcdabcdef");
+    CHECK_MSG("can't grow past");
+    editor_free(&ed);
+}
+
+TEST(copy_over_the_clipboard_cap_is_refused) {
+    static char big[EDITOR_CLIP_MAX + 2];
+    memset(big, 'a', EDITOR_CLIP_MAX + 1);
+    big[EDITOR_CLIP_MAX + 1] = '\0';
+    open_text(big, 6, 40);
+    key(0x1e);
+    key(KEY_CTRL_END);
+    key(CTRL_KEY('C'));
+    CHECK_MSG("selection too large to copy");
+    CHECK(ed.clip == NULL && ed.selecting);     // nothing taken; the selection stays
+    key(KEY_LEFT);                              // one byte less: exactly the cap
+    key(CTRL_KEY('C'));
+    CHECK(ed.clip_len == EDITOR_CLIP_MAX);
+    CHECK_MSG("copied 32.0 KB");
+    key(CTRL_KEY('K'));                         // nothing selected: the line, over the cap
+    CHECK_MSG("selection too large to copy");
+    CHECK(editor_len(&ed) == EDITOR_CLIP_MAX + 1);
+    editor_free(&ed);
+}
+
+TEST(selections_keep_whole_characters) {
+    // a, e + combining acute (one unit), a wide CJK character, x.
+    open_text("ae\xcc\x81\xe6\xbc\xa2x\n", 6, 40);
+    key(KEY_RIGHT);
+    key(KEY_SHIFT_RIGHT);                   // the e with its mark
+    key(KEY_SHIFT_RIGHT);                   // the wide character
+    draw();
+    CHECK(!strcmp(rev_row(0, 6), ".xxx.."));  // e: one cell; the wide one: two
+    key(CTRL_KEY('K'));
+    text_is("ax\n");
+    CHECK(ed.clip_len == 6 && !memcmp(ed.clip, "e\xcc\x81\xe6\xbc\xa2", 6));
+    key(CTRL_KEY('Z'));                     // undo: back, selection as it was
+    text_is("ae\xcc\x81\xe6\xbc\xa2x\n");
+    CHECK(ed.selecting && ed.mark == 1 && ed.cursor == 7);
+    editor_free(&ed);
+}
+
+TEST(highlight_follows_horizontal_scrolling) {
+    open_text("0123456789abcdefghijklmnopqrstuvwxyz\n", 6, 20);
+    key(0x1e);                              // mark at column 0
+    for (int i = 0; i < 30; i++)
+        key(KEY_RIGHT);                     // the view scrolls to keep the cursor
+    draw();
+    CHECK(ed.col_off > 0);
+    // Every visible column left of the cursor is selected; the cursor's column isn't.
+    int cur = (int)(30 - ed.col_off);
+    for (int c = 0; c < cur; c++)
+        CHECK(t_rev[0][c]);
+    CHECK(!t_rev[0][cur]);
+    editor_free(&ed);
+}
+
+TEST(crlf_file_cut_and_paste_keep_crlf) {
+    open_text("a\r\nb\r\nc\r\n", 6, 40);
+    key(KEY_DOWN);
+    key(CTRL_KEY('K'));
+    text_is("a\r\nc\r\n");
+    key(KEY_CTRL_END);
+    key(CTRL_KEY('U'));
+    text_is("a\r\nc\r\nb\r\n");
+    editor_free(&ed);
+}
+
+TEST(undo_and_redo_a_cut_and_a_paste) {
+    open_text("one two three", 6, 40);
+    key(KEY_WORD_RIGHT);
+    key(KEY_SHIFT_WORD_RIGHT);              // " two"
+    key(CTRL_KEY('K'));
+    text_is("one three");
+    key(CTRL_KEY('Z'));
+    text_is("one two three");
+    CHECK_MSG("undid the cut");
+    CHECK(ed.selecting && ed.mark == 3 && ed.cursor == 7);
+    key(CTRL_KEY('Z'));                     // redo
+    text_is("one three");
+    CHECK_MSG("cut again");
+    key(KEY_CTRL_END);
+    key(CTRL_KEY('U'));
+    text_is("one three two");
+    key(CTRL_KEY('Z'));
+    text_is("one three");
+    CHECK_MSG("undid the paste");
+    CHECK(ed.cursor == 9);
+    key(CTRL_KEY('Z'));
+    text_is("one three two");
+    CHECK_MSG("pasted again");
+    CHECK(ed.modified);
+    editor_free(&ed);
+}
+
+TEST(undo_is_lost_by_an_edit_or_a_copy) {
+    open_text("abc def", 6, 40);
+    key(KEY_SHIFT_WORD_RIGHT);
+    key(CTRL_KEY('K'));
+    keys("x");                              // an edit after the cut
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("nothing to undo");
+    text_is("x def");
+    key(KEY_HOME);
+    key(KEY_SHIFT_RIGHT);
+    key(CTRL_KEY('K'));                     // cut "x"
+    key(KEY_SHIFT_RIGHT);
+    key(CTRL_KEY('C'));                     // a copy replaces the clipboard: the cut's text
+    key(CTRL_KEY('Z'));                     // is gone, so the record went with it
+    CHECK_MSG("nothing to undo");
+    text_is(" def");
+    // Movement doesn't lose it.
+    key(KEY_CTRL_END);
+    key(CTRL_KEY('U'));
+    key(KEY_HOME);
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("undid the paste");
+    text_is(" def");
+    editor_free(&ed);
+}
+
+// Through keys this can't happen: any edit clears the record, and undoing a cut (or redoing a
+// paste) only puts back room the cut (or the undo) freed. The guard is checked by hand: a record
+// whose text no longer fits is refused whole, the text and the record left as they were.
+TEST(undo_that_no_longer_fits_is_refused_whole) {
+    char *fill = editor_open(&ed, "t", 6, 8);
+    memcpy(fill, "abcdef", 6);
+    editor_opened(&ed);
+    t_reset(6, 40);
+    editor_resize(&ed, 6, 40);
+    for (int i = 0; i < 3; i++)
+        key(KEY_SHIFT_RIGHT);
+    key(CTRL_KEY('K'));                     // "abc" cut: "def", room for 5
+    text_is("def");
+    ed.undo_len = 6;                        // as if more had to go back than there is room for
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("can't undo the cut");
+    text_is("def");
+    CHECK(ed.undo_kind == EDITOR_UNDO_CUT && !ed.undo_done);
+    ed.undo_len = 3;
+    key(CTRL_KEY('Z'));
+    text_is("abcdef");
+    editor_free(&ed);
+}
+
 TEST_MAIN(
+    RUN(shift_selects_both_ways_and_copies);
+    RUN(mark_selects_with_plain_movement);
+    RUN(cut_a_line_or_a_selection_and_paste);
+    RUN(typing_ends_the_selection_and_edits_as_usual);
+    RUN(paste_over_the_limit_is_refused_whole);
+    RUN(copy_over_the_clipboard_cap_is_refused);
+    RUN(selections_keep_whole_characters);
+    RUN(highlight_follows_horizontal_scrolling);
+    RUN(crlf_file_cut_and_paste_keep_crlf);
+    RUN(undo_and_redo_a_cut_and_a_paste);
+    RUN(undo_is_lost_by_an_edit_or_a_copy);
+    RUN(undo_that_no_longer_fits_is_refused_whole);
     RUN(shows_text_status_and_help);
     RUN(typing_inserts_and_marks_modified);
     RUN(backspace_and_delete);

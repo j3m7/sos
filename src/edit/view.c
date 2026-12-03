@@ -23,6 +23,7 @@
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "shell/keys.h"
 
 #define PATH_LEN 256
 
@@ -67,7 +68,7 @@ static void view_key(shell_t *sh, int key, void *arg) {
         v->stop = true;
         return;
     }
-    switch (pager_key(&v->pg, key)) {
+    switch (pager_key(&v->pg, keys_unshift(key))) {   // Shift+Up is Up here (#748)
     case PAGER_QUIT:
         v->quit = true;
         break;
