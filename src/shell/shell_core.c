@@ -398,6 +398,8 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     pipeline_t *p = &sh->pipe;
     if (p->sink == PIPE_SINK_PAGER && p->buf && (!p->paging || p->capturing))
         pipe_append(sh, buf, len);          // under `| more`: part of what the pager shows
+    else if (p->sink == PIPE_SINK_CAPTURE && p->buf && p->capturing)
+        p->out(sh, buf, len);               // watch's line: part of its frame (capture_append())
     else
         term_out(sh, buf, len);
 }
