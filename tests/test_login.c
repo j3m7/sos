@@ -16,6 +16,7 @@
 
 #include "core/heaptag.h"
 #include "test.h"
+#include "script_fake_fs.h"
 
 // --- fake console channel --------------------------------------------------------------------------
 
@@ -220,11 +221,20 @@ static void on_ask(shell_t *s, char *answer, void *arg) {
 static const shell_cmd_t commands[] = {
     {"job", NULL, NULL, NULL, 0}, {"logout", NULL, NULL, NULL, 0}, {"talk", NULL, NULL, NULL, 0},
     {"chatter", NULL, NULL, NULL, 0}, {"short", NULL, NULL, NULL, 0}, {"fs", NULL, NULL, NULL, 0}, {"ask", NULL, NULL, NULL, 0},
-    {"sink", NULL, NULL, NULL, SHELL_STDIN}, {0}};      // sink: reads a pipe until cancelled
+    {"sink", NULL, NULL, NULL, SHELL_STDIN},            // sink: reads a pipe until cancelled
+    {"sh", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"fgx", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},     // stands for fg, jobs, logout
+    {"say", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"passwd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN},
+    {0}};
 static const shell_cmd_t *const tables[] = {commands, NULL};
 
 const shell_cmd_t *const *shell_command_tables(const shell_t *s) {   // as shell.c does
     return s->io->admin && login_locked() ? NULL : tables;
+}
+
+const shell_cmd_t *const *shell_all_tables(void) {      // as shell.c does: whatever the lock
+    return tables;
 }
 
 complete_dir_t shell_list_dir(shell_t *s, const char *dir, complete_entry_fn fn, void *arg) {
@@ -258,6 +268,10 @@ static void on_passwd_current(shell_t *s, char *answer, void *arg) {
 
 bool shell_execute(shell_t *s, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
+    if (!strcmp(argv[0], "sh")) {           // the real command (src/shell/script.c), on ff_fs
+        script_command(s, argc, argv, &ff_fs);
+        return true;
+    }
     const char *args = words_join(argc, argv);
     snprintf(cmd, sizeof(cmd), args ? "%s %s" : "%s", argv[0], args);
     if (!strcmp(cmd, "job") || !strcmp(cmd, "sink")) {
@@ -1667,6 +1681,115 @@ TEST(raw_mode_wipes_typed_ahead_secrets) {
     CHECK_EQ(n_executed, 0);                    // dropped with the check (accepted, #667)
 }
 
+// --- a script behind the lock (#685) -----------------------------------------------------------
+
+// A script is a job: it goes on behind the lock, its output held. A line that asks a question
+// there stops it as anywhere ("asks a question"): it doesn't wait for the login, and what is
+// typed at the lock's password prompt is never its answer.
+TEST(a_script_question_behind_the_lock_stops_it) {
+    open_console_hold();
+    ff_reset();
+    ff_put("/x.sh", "short\nask\njob\n");
+    type("sh x.sh\r");
+    idle_limit = 100;
+    run_ms(150);                                // the lock, while `short` runs
+    CHECK(login_locked());
+    CHECK(console_held());
+    idle_limit = 0;
+    type("yes\r");                              // at "Password: ": a wrong password
+    run_ms(1500);                               // short ends, ask asks: the script stops
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(ask_answers, 1);                   // told it was cancelled, never "yes"
+    CHECK(!strcmp(ask_last, "(none)"));
+    CHECK(!shown("short done"));                // held, not shown while locked
+    CHECK(!shown("asks a question"));
+    clear_out();
+    type("open sesame\r");
+    run_ms(200);
+    CHECK(!login_locked());
+    CHECK(shown("short done\nsh: x.sh:2: ask asks a question; stopped\n"));
+    CHECK(!shown("Continue? "));
+    CHECK_EQ(job_cancels, 0);                   // `job` (line 3) never started
+    CHECK(sh.answer == NULL);
+}
+
+// A `passwd` line behind the lock: its secret question ends the script at once. No password
+// check runs for it, and the password typed at the lock's prompt goes to the login, not to it.
+TEST(a_script_passwd_behind_the_lock_ends_it) {
+    open_console_hold();
+    ff_reset();
+    ff_put("/x.sh", "short\npasswd\njob\n");
+    passwd_rights = 0;
+    type("sh x.sh\r");
+    idle_limit = 100;
+    run_ms(150);
+    CHECK(login_locked());
+    CHECK(console_held());
+    idle_limit = 0;
+    int begins_before = begins;
+    run_ms(1000);                               // short ends, passwd asks: the script stops
+    CHECK(!shell_job_running(&sh));
+    CHECK(sh.answer == NULL && !sh.secret);
+    CHECK_EQ(begins, begins_before);            // no password check began
+    clear_out();
+    type("open sesame\r");                      // the login's, and only the login's
+    run_ms(200);
+    CHECK(!login_locked());
+    CHECK_EQ(begins, begins_before + 1);
+    CHECK_EQ(passwd_rights, 0);                 // never reached "New password"
+    CHECK(shown("sh: x.sh:2: passwd asks a question; stopped\n"));
+    CHECK(!shown("Current console password: "));
+    CHECK(!shown("New password"));
+    CHECK_EQ(job_cancels, 0);
+    CHECK(sh.answer == NULL);
+}
+
+// A script checked behind the lock is checked as anywhere (the Reviewer's probes L and F on
+// #740): a nested script started there, and a check that the lock came in the middle of, refuse
+// a full-screen-only line, and it never runs.
+TEST(a_script_checked_behind_the_lock_is_checked_fully) {
+    open_console_hold();
+    ff_reset();
+    ff_put("/a.sh", "short\nsh b.sh\n");
+    ff_put("/b.sh", "say b\nfgx\n");
+    n_executed = 0;
+    type("sh a.sh\r");
+    idle_limit = 100;
+    run_ms(150);                                // locked while `short` runs
+    CHECK(login_locked());
+    idle_limit = 0;
+    run_ms(1000);                               // b.sh is started and checked behind the lock
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(n_executed, 0);                    // neither `say b` nor `fgx`
+    clear_out();
+    type("open sesame\r");
+    run_ms(200);
+    CHECK(shown("sh: b.sh:2: fgx runs only at the prompt: not in a script; nothing ran\n"));
+    CHECK(shown("sh: a.sh:2: sh failed; stopped\n"));
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+
+    static char text[8192];                     // 600 comments: the check spans ~38 passes
+    text[0] = '\0';
+    for (int i = 0; i < 600; i++)
+        strcat(text, "# comment\n");
+    strcat(text, "fgx\n");
+    ff_put("/c.sh", text);
+    n_executed = 0;
+    type("sh c.sh\r");
+    idle_limit = 100;
+    run_ms(150);                                // the lock comes during the check
+    CHECK(login_locked());
+    CHECK(shell_job_running(&sh));
+    idle_limit = 0;
+    run_ms(1000);
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(n_executed, 0);
+    clear_out();
+    type("open sesame\r");
+    run_ms(200);
+    CHECK(shown("sh: c.sh:601: fgx runs only at the prompt: not in a script; nothing ran\n"));
+}
+
 TEST_MAIN(
     RUN(locked_console_shows_only_the_prompt);
     RUN(right_password_opens_and_greets);
@@ -1725,4 +1848,7 @@ TEST_MAIN(
     RUN(typed_ahead_lines_never_run);
     RUN(a_second_hold);
     RUN(wrong_and_early_answers_on_the_password_shell);
+    RUN(a_script_question_behind_the_lock_stops_it);
+    RUN(a_script_passwd_behind_the_lock_ends_it);
+    RUN(a_script_checked_behind_the_lock_is_checked_fully);
 )
