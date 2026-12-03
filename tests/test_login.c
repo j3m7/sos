@@ -1131,6 +1131,37 @@ TEST(disconnecting_the_terminal_locks) {
     CHECK_EQ(auto_locks, 1);                    // reconnecting doesn't lock again
 }
 
+// The USB device configured again (another host, or the same one resetting it): an open console
+// locks at once, even if the new host already holds the port open; a locked one stays as it is.
+TEST(a_new_usb_configuration_locks_at_once) {
+    open_console();
+    connected = false;                          // the cable moves to another host...
+    run_ms(100);
+    connected = true;                           // ...which opens the port within the grace
+    login_link_reset(&sh);
+    CHECK(login_locked());
+    CHECK_EQ(auto_locks, 1);
+    CHECK(strstr(auto_why, "USB connection was reset") != NULL);
+    run_ms(20);
+    CHECK(shown("Password: "));
+    type("config\r");
+    run_ms(100);
+    CHECK_EQ(n_executed, 0);
+    login_link_reset(&sh);                      // already locked: nothing more
+    CHECK_EQ(auto_locks, 1);
+    answer_and_wait("open sesame\r", 1500);
+    CHECK(!login_locked());
+}
+
+TEST(a_new_usb_configuration_without_a_password_does_nothing) {
+    boot(NULL);
+    run_ms(20);
+    CHECK(!login_locked());
+    login_link_reset(&sh);
+    CHECK(!login_locked());
+    CHECK_EQ(auto_locks, 0);
+}
+
 // The line state can read "disconnected" for a moment around a host reopening the port (#153):
 // a drop that ends within LOGIN_DISCONNECT_MS, even right after a login, doesn't lock, and the
 // next one is timed afresh.
@@ -1884,6 +1915,8 @@ TEST_MAIN(
     RUN(tab_completes_nothing_while_locked);
     RUN(disconnecting_the_terminal_locks);
     RUN(a_short_drop_does_not_lock);
+    RUN(a_new_usb_configuration_locks_at_once);
+    RUN(a_new_usb_configuration_without_a_password_does_nothing);
     RUN(a_drop_while_locked_does_not_lock_the_next_login);
     RUN(idle_console_locks);
     RUN(typing_restarts_the_idle_time);
