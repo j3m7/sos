@@ -3,12 +3,13 @@
 //
 // Readers of the log files (src/files/logreaders.c) as the commands hold them, over real FatFs
 // with its calls wrapped as in the firmware: `cat` (src/files/files.c), waiting for room with the
-// file open as a paused background `cat &` does, and SFTP (src/ssh/sftp_fs.c). Each holds no
-// lock slot while it reads, gets "the log file was rotated" after a rotation instead of reading
-// on, and every way it ends gives its place back: the job ended by `kill` or the session's end
-// (the shell steps it once with cancel), SFTP CLOSE (wolfSSH also closes every handle left at the
-// session's end through the same call), a Lua script's held file (src/lua/lua_held.c): its
-// release, its idle close, and the error that ends it.
+// file open as a paused background `cat &` does, SFTP (src/ssh/sftp_fs.c) and a script's held
+// file. None holds the writer off (its slot goes back when the writer needs the file), each gets
+// "the log file was rotated" after a rotation instead of reading on, and every way it ends gives
+// its place back: the job ended by `kill` or the session's end (the shell steps it once with
+// cancel), SFTP CLOSE (wolfSSH also closes every handle left at the session's end through the
+// same call), a Lua script's held file (src/lua/lua_held.c): its release, its idle close, and the
+// error that ends it.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -150,8 +151,8 @@ static void rotate(void) {
     CHECK(f_stat(LOGFILE_DIR "/auth.log.1", &fi) == FR_OK);
 }
 
-// `cat auth.log &` with nobody reading its output: it waits with the file open, holding no lock
-// slot. The rotation goes ahead; at `fg` (room again) it says the file was rotated and ends.
+// `cat auth.log &` with nobody reading its output: it waits with the file open. The rotation goes
+// ahead; at `fg` (room again) it says the file was rotated and ends.
 static void cat_paused_across_a_rotation(BYTE fmt) {
     start(fmt);
     files_cat(&sh, "cat", auth_log);
@@ -183,7 +184,7 @@ static void cat_killed(BYTE fmt) {
     finish();
 }
 
-// An SFTP read handle (a get, or a client that never closes): no slot; after a rotation, READ
+// An SFTP read handle (a get, or a client that never closes): after a rotation, READ
 // fails; CLOSE (also wolfSSH's at the session's end) gives the place back.
 static void sftp_handle(BYTE fmt) {
     start(fmt);
@@ -206,7 +207,7 @@ static void sftp_handle(BYTE fmt) {
     finish();
 }
 
-// A script reading a log file in chunks (sos.read): held open between requests, no slot. A
+// A script reading a log file in chunks (sos.read): held open between requests. A
 // rotation ends the read with the error, and the handle is let go; the idle close and the
 // release (the script's end) give the place back too.
 static void lua_held_file(BYTE fmt) {

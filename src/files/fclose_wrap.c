@@ -19,7 +19,7 @@ FRESULT __real_f_close(FIL *fp);
 FRESULT __wrap_f_close(FIL *fp);
 
 FRESULT __wrap_f_close(FIL *fp) {
-    if (logreaders_close(fp))                // a log file's reader: holds no slot (logreaders.c)
+    if (logreaders_close(fp))                // a reader that gave its slot back (logreaders.c)
         return FR_OK;
     FRESULT r = __real_f_close(fp);
     if (r != FR_OK && r != FR_INVALID_OBJECT && fp->obj.fs)

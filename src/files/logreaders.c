@@ -1,34 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Readers of the log files hold no FatFs lock slot (files/logreaders.h).
+// Readers never hold the log files off (files/logreaders.h).
 //
 // FatFs (FF_FS_LOCK) keeps one slot per open file; f_open() for writing is FR_LOCKED while any
-// FIL has it open, f_unlink() and f_rename() too. A read-only FIL doesn't need its slot to read:
-// f_read()/f_lseek() check only the volume (validate()). So after a read-only open of a log
-// file, the slot is given back the way f_close() gives it back (its sync writes nothing for a
-// file not written), the FIL is made valid again and marked with lockid 0, which FatFs never
-// gives an open file (inc_share() numbers slots from 1). The reader is recorded here, with the
-// file's directory entry, which is what FatFs keys the slot on: (volume, mount id, the entry's
-// sector and offset).
+// FIL has it open, f_unlink() and f_rename() too. Every read-only f_open() is recorded here, with
+// the file's directory entry, which is what FatFs keys the slot on: (volume, mount id, the
+// entry's sector and offset). Recording costs no card access, and the reader keeps its slot as
+// FatFs gave it.
 //
-// The log files always win over their readers. Whatever would free or rewrite a file's clusters
-// under a reader (f_unlink(), f_rename() — the rotation —, f_truncate(), an open for writing
-// other than an append) first REVOKES every reader of that file, then goes ahead: a revoked
-// reader's next f_read(), f_lseek() or f_gets() fails with FILES_ROTATED ("the log file was
-// rotated: open it again"), so it never reads clusters that may hold another file by then. A
-// reader loses its place, never the writer its file: no rotation waits, the size cap holds, and
-// writing never stops. The writer's append (FA_OPEN_APPEND | FA_WRITE) only adds clusters after
-// what any reader has seen, so readers stay.
+// The log writer decides, never the reader's path. Before the writer opens, removes, renames or
+// cuts a file in /sys/log (path_is_in_log_dir() of the writer's own path, which SOS spells), the
+// file's entry is looked up from that path, and every reader recorded with the same entry gives
+// its slot back: FatFs's own f_close() is run on a stand-in FIL that carries only the reader's
+// volume, mount id and lock id (nothing modified: its sync writes nothing), so the reader's FIL
+// is never touched, and it reads on, as f_read()/f_lseek() check only the volume (validate()).
+// However the reader spelled the file (a drive prefix, case, "..", doubled slashes, an 8.3
+// alias), the entry is the file's own, so it can't be missed.
 //
-// A record ends at f_close() (fclose_wrap.c). One left by a FIL that is never closed holds its
-// place in the table until the next mount (a new mount id: it no longer matches, and its place
-// is free); its FIL is never written to. With every place taken, a read-only open of a log file
-// is refused (FR_TOO_MANY_OPEN_FILES) rather than given a lock slot, so no reader ever holds the
-// writer off.
+// The log files always win over their readers. An append (FA_OPEN_APPEND | FA_WRITE, the
+// writer's) only adds clusters after what any reader has seen: its readers read on. Anything
+// that would free or rewrite the file's clusters under them (f_unlink(), f_rename() — the
+// rotation —, f_truncate(), an open for writing other than an append) also REVOKES them: a
+// revoked reader's next f_read(), f_lseek() or f_gets() fails with FILES_ROTATED ("the log file
+// was rotated: open it again"), so it never reads clusters that may hold another file by then.
+// A reader loses its place, never the writer its file: no rotation waits, the size cap holds,
+// and writing never stops for a reader.
+//
+// A record ends at f_close() (fclose_wrap.c): a reader still holding its slot is closed by
+// FatFs as usual; one that gave it back is only marked closed. One left by a FIL that is never
+// closed holds its place in the table until the next mount (a new mount id: it no longer
+// matches, and its place is free; FatFs clears its own slots at a mount too). With every place
+// taken, a read-only open is refused (FR_TOO_MANY_OPEN_FILES), so no reader ever goes
+// unrecorded.
 //
 // Everything here runs on core 0, as all FatFs calls do (Lua's file calls are made for it there):
-// a revocation never happens in the middle of another FatFs call.
+// nothing here happens in the middle of another FatFs call.
 
 #include "files/logreaders.h"
 
@@ -61,14 +68,23 @@ typedef struct {
     UINT ofs;                   // ... and its offset in the sector
 } entry_t;
 
+typedef enum {
+    HOLDING,                    // has its lock slot, as FatFs gave it
+    RELEASED,                   // gave it back to the writer; reads on
+    REVOKED,                    // gave it back; the file was rotated, removed or rewritten
+} state_t;
+
 typedef struct {
     FIL *fp;                    // NULL: free
-    bool revoked;               // the file was rotated, removed or rewritten under it
+    UINT lockid;                // FatFs's slot while HOLDING
+    state_t state;
     entry_t e;
 } reader_t;
 
 static reader_t readers[LOGREADERS_MAX];
-static int used;                // places with an fp (live, revoked or stale): a quick "none"
+static int used;                // places with an fp (live or stale): a quick "none"
+static FIL scratch;             // the probe and the stand-in; core 0 only (above). Not on the
+                                // stack: a FIL is ~600 bytes
 
 static entry_t entry_of(const FIL *fp) {
     entry_t e = {fp->obj.fs, fp->obj.id, fp->dir_sect, (UINT)(fp->dir_ptr - fp->obj.fs->win)};
@@ -102,30 +118,54 @@ static reader_t *find(const FIL *fp) {
 int logreaders_count(void) {
     int n = 0;
     for (int i = 0; i < LOGREADERS_MAX; i++)
-        n += live(&readers[i]) && !readers[i].revoked;
+        n += live(&readers[i]) && readers[i].state != REVOKED;
     return n;
 }
 
-// Revoke the readers of `e`'s file.
-static void revoke_entry(const entry_t *e) {
+int logreaders_holding(void) {
+    int n = 0;
+    for (int i = 0; i < LOGREADERS_MAX; i++)
+        n += live(&readers[i]) && readers[i].state == HOLDING;
+    return n;
+}
+
+// Give a reader's slot back without touching its FIL: FatFs's f_close() on a stand-in with its
+// volume, mount id and lock id, nothing modified.
+static void give_back(reader_t *r) {
+    memset(&scratch.obj, 0, sizeof(scratch.obj));
+    scratch.obj.fs = r->e.fs;
+    scratch.obj.id = r->e.id;
+    scratch.obj.lockid = r->lockid;
+    scratch.flag = 0;
+    __real_f_close(&scratch);
+    r->lockid = 0;
+    r->state = RELEASED;
+}
+
+// The readers of `e`'s file give their slots back; with `revoke`, they also read no more.
+static void end_holds(const entry_t *e, bool revoke) {
     for (int i = 0; i < LOGREADERS_MAX; i++) {
         reader_t *r = &readers[i];
-        if (live(r) && !r->revoked && same(&r->e, e))
-            r->revoked = true;
+        if (!live(r) || !same(&r->e, e))
+            continue;
+        if (r->state == HOLDING)
+            give_back(r);
+        if (revoke)
+            r->state = REVOKED;
     }
 }
 
-// Revoke the readers of the file at `path`, if it has any. Only looked up while there are
-// readers: no cost otherwise.
-static void revoke_path(const TCHAR *path) {
-    if (!logreaders_count())
+// Before the writer changes the file at `path` (its own spelling): its readers, if it has any.
+// Only looked up while there are readers: no cost otherwise. The probe takes no slot of its own
+// when the file has readers (FatFs counts it on theirs); with none, there is nothing to do.
+static void writer_at(const TCHAR *path, bool revoke) {
+    if (!logreaders_count() || !path_is_in_log_dir(path))
         return;
-    static FIL probe;           // core 0 only (above); not on the stack: a FIL is ~600 bytes
-    if (__real_f_open(&probe, path, FA_READ) != FR_OK)
+    if (__real_f_open(&scratch, path, FA_READ) != FR_OK)
         return;                 // not there, a directory, or open for writing: FatFs decides
-    entry_t e = entry_of(&probe);
-    __real_f_close(&probe);
-    revoke_entry(&e);
+    entry_t e = entry_of(&scratch);
+    __real_f_close(&scratch);
+    end_holds(&e, revoke);
 }
 
 FRESULT __wrap_f_open(FIL *fp, const TCHAR *path, BYTE mode) {
@@ -133,12 +173,12 @@ FRESULT __wrap_f_open(FIL *fp, const TCHAR *path, BYTE mode) {
     if (old)                    // a FIL reused without f_close(): its record goes
         forget(old);
     bool write = mode & (FA_WRITE | FA_CREATE_ALWAYS | FA_CREATE_NEW);
-    bool append = (mode & FA_OPEN_APPEND) == FA_OPEN_APPEND &&
-                  !(mode & (FA_CREATE_ALWAYS | FA_CREATE_NEW));
-    if (write && !append)
-        revoke_path(path);
-    if (write || !path_is_in_log_dir(path))
+    if (write) {
+        bool append = (mode & FA_OPEN_APPEND) == FA_OPEN_APPEND &&
+                      !(mode & (FA_CREATE_ALWAYS | FA_CREATE_NEW));
+        writer_at(path, !append);
         return __real_f_open(fp, path, mode);
+    }
     reader_t *r = NULL;
     for (int i = 0; i < LOGREADERS_MAX && !r; i++) {
         if (readers[i].fp && !live(&readers[i]))
@@ -147,19 +187,11 @@ FRESULT __wrap_f_open(FIL *fp, const TCHAR *path, BYTE mode) {
             r = &readers[i];
     }
     if (!r)
-        return FR_TOO_MANY_OPEN_FILES;      // never a lock slot that would hold the writer off
+        return FR_TOO_MANY_OPEN_FILES;      // never a reader the writer can't find
     FRESULT fr = __real_f_open(fp, path, mode);
     if (fr != FR_OK)
         return fr;
-    entry_t e = entry_of(fp);
-    FATFS *fs = fp->obj.fs;
-    if (__real_f_close(fp) != FR_OK) {      // gives the slot back; nothing to write
-        fp->obj.fs = NULL;
-        return FR_INT_ERR;
-    }
-    fp->obj.fs = fs;
-    fp->obj.lockid = 0;
-    *r = (reader_t){fp, false, e};
+    *r = (reader_t){fp, fp->obj.lockid, HOLDING, entry_of(fp)};
     used++;
     return FR_OK;
 }
@@ -168,25 +200,30 @@ bool logreaders_close(FIL *fp) {
     reader_t *r = find(fp);
     if (!r)
         return false;
+    bool held = r->state == HOLDING;
     forget(r);
-    fp->obj.fs = NULL;          // closed: nothing was written, no slot to give back
+    if (held)
+        return false;           // FatFs closes it as usual
+    fp->obj.fs = NULL;          // closed: nothing was written, its slot already given back
     return true;
 }
 
 FRESULT __wrap_f_unlink(const TCHAR *path) {
-    revoke_path(path);
+    writer_at(path, true);
     return __real_f_unlink(path);
 }
 
 FRESULT __wrap_f_rename(const TCHAR *path_old, const TCHAR *path_new) {
-    revoke_path(path_old);
+    writer_at(path_old, true);
     return __real_f_rename(path_old, path_new);
 }
 
+// A file open for writing has no reader holding a slot (FatFs refused the open otherwise); any
+// that gave theirs back are revoked.
 FRESULT __wrap_f_truncate(FIL *fp) {
     if (logreaders_count() && fp && fp->obj.fs && !find(fp)) {
         entry_t e = entry_of(fp);
-        revoke_entry(&e);
+        end_holds(&e, true);
     }
     return __real_f_truncate(fp);
 }
@@ -194,7 +231,7 @@ FRESULT __wrap_f_truncate(FIL *fp) {
 // A revoked reader's file may be gone: nothing more is read through it.
 static bool revoked(const FIL *fp) {
     const reader_t *r = find(fp);
-    return r && r->revoked;
+    return r && r->state == REVOKED;
 }
 
 FRESULT __wrap_f_read(FIL *fp, void *buff, UINT btr, UINT *br) {

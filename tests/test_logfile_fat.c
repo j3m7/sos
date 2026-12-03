@@ -114,8 +114,8 @@ static logfile_state_t state(bool *temporary) {
 static const char *const auth_log = LOGFILE_DIR "/auth.log";
 
 // A reader has auth.log open (an SFTP get of it, the pager, a paused `cat &`) when a login line is
-// flushed: the line is written all the same, and the reader holds no lock slot (every one of
-// them can be taken meanwhile). It reads what was there when it opened the file.
+// flushed: the reader gives its lock slot back to the writer and reads on, and the line is
+// written. It reads what was there when it opened the file.
 static void reader_open_at_flush(BYTE fmt) {
     start(fmt, SECTORS);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "first login");
@@ -124,6 +124,13 @@ static void reader_open_at_flush(BYTE fmt) {
     FIL reader;
     CHECK(f_open(&reader, auth_log, FA_READ) == FR_OK);
     CHECK_EQ(logreaders_count(), 1);
+    CHECK_EQ(logreaders_holding(), 1);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "second login");
+    settle();
+    CHECK_EQ(state(NULL), LOGFILE_WRITING);
+    CHECK(file_has(auth_log, "second login"));  // while the reader has it open
+    CHECK_EQ(logreaders_count(), 1);
+    CHECK_EQ(logreaders_holding(), 0);          // it gave its slot back
     static DIR dirs[FF_FS_LOCK];
     char name[16];
     int held = 0;
@@ -135,10 +142,6 @@ static void reader_open_at_flush(BYTE fmt) {
     CHECK_EQ(held, FF_FS_LOCK);                 // the reader has none of the slots
     for (int i = 0; i < held; i++)
         f_closedir(&dirs[i]);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "second login");
-    settle();
-    CHECK_EQ(state(NULL), LOGFILE_WRITING);
-    CHECK(file_has(auth_log, "second login"));  // while the reader has it open
     char buf[64] = {0};
     UINT n = 0;
     CHECK(f_read(&reader, buf, sizeof(buf) - 1, &n) == FR_OK && n > 0);
@@ -147,6 +150,74 @@ static void reader_open_at_flush(BYTE fmt) {
     CHECK(f_close(&reader) == FR_OK);
     CHECK_EQ(logreaders_count(), 0);
     CHECK(f_read(&reader, buf, 1, &n) == FR_INVALID_OBJECT);    // closed
+    finish();
+}
+
+// However a reader spells a log file, the writer finds it by the file itself: it appends while
+// the reader has it open, and the rotation goes ahead and ends it.
+static void any_spelling(BYTE fmt, const char *spelling, const char *file, int facility) {
+    start(fmt, SECTORS);
+    log_msg(facility | SOS_LOG_NOTICE, "before");
+    settle();
+    FIL reader;
+    CHECK(f_open(&reader, spelling, FA_READ) == FR_OK);
+    CHECK_EQ(logreaders_holding(), 1);
+    log_msg(facility | SOS_LOG_NOTICE, "while read");
+    settle();
+    CHECK_EQ(state(NULL), LOGFILE_WRITING);
+    CHECK(file_has(file, "while read"));
+    CHECK_EQ(logreaders_holding(), 0);
+    CHECK(!logreaders_rotated(&reader));
+    const char *why = NULL;
+    CHECK(logfile_fat_rotate_file(file, &why));
+    CHECK(logreaders_rotated(&reader));
+    char buf[8];
+    UINT n;
+    CHECK(f_read(&reader, buf, sizeof(buf), &n) == FILES_ROTATED);
+    CHECK(f_close(&reader) == FR_OK);
+    CHECK_EQ(logreaders_count(), 0);
+    finish();
+}
+
+static void spellings(BYTE fmt) {
+    static const char *const any[] = {
+        "0:/sys/log/auth.log", "0:sys/log/auth.log", "/SYS/LOG/AUTH.LOG",
+        "//sys//log/auth.log", "\\sys\\log\\auth.log",
+        "sys/log/auth.log", "/sys/./log/auth.log", "/sys/log/auth.log.", "/sys/log/auth.log ",
+    };
+    for (size_t i = 0; i < sizeof(any) / sizeof(any[0]); i++)
+        any_spelling(fmt, any[i], auth_log, SOS_LOG_AUTH);
+    if (fmt == FM_FAT32) {
+        // ".." (exFAT has no such entries: FatFs finds no path there), and a letter that folds
+        // to its 8.3 form.
+        any_spelling(fmt, "/sys/log/../log/auth.log", auth_log, SOS_LOG_AUTH);
+        any_spelling(fmt, "/s\xc3\xbfs/log/auth.log", auth_log, SOS_LOG_AUTH);
+    }
+}
+
+// A rotated file's 8.3 alias (auth.log.1 has one, ~N): its reader is found and ended when the
+// next rotation removes the file.
+static void alias_spelling(void) {
+    start(FM_FAT32, SECTORS);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "first");
+    settle();
+    const char *why = NULL;
+    CHECK(logfile_fat_rotate_file(auth_log, &why));
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "second");
+    settle();
+    FILINFO fi;
+    CHECK(f_stat(LOGFILE_DIR "/auth.log.1", &fi) == FR_OK);
+    CHECK(strchr(fi.altname, '~') != NULL);
+    char alias[64];
+    snprintf(alias, sizeof(alias), LOGFILE_DIR "/%s", fi.altname);
+    FIL reader;
+    CHECK(f_open(&reader, alias, FA_READ) == FR_OK);
+    CHECK_EQ(logreaders_holding(), 1);
+    CHECK(logfile_fat_rotate_file(auth_log, &why));         // removes it, renames auth.log
+    CHECK(logreaders_rotated(&reader));
+    CHECK(file_has(LOGFILE_DIR "/auth.log.1", "second"));
+    CHECK(f_close(&reader) == FR_OK);
+    CHECK_EQ(logreaders_count(), 0);
     finish();
 }
 
@@ -272,7 +343,7 @@ static void other_changes_end_readers(BYTE fmt) {
     CHECK(logreaders_rotated(&r));
     CHECK(f_close(&r) == FR_OK);
     CHECK(f_open(&r, "/moved", FA_READ) == FR_OK);   // outside the log directory: a slot, as before
-    CHECK_EQ(logreaders_count(), 0);
+    CHECK_EQ(logreaders_holding(), 1);
     CHECK(f_unlink("/moved") == FR_LOCKED);
     CHECK(f_close(&r) == FR_OK);
     put(p, "three\n");
@@ -452,6 +523,12 @@ TEST(a_reader_holds_no_slot_and_the_files_are_written) {
     reader_open_at_flush(FM_EXFAT);
 }
 
+TEST(a_reader_is_found_however_it_spells_the_file) {
+    spellings(FM_FAT32);
+    spellings(FM_EXFAT);
+    alias_spelling();
+}
+
 TEST(a_rotation_ends_the_readers_of_what_it_moves) {
     rotation_ends_readers(FM_FAT32);
     rotation_ends_readers(FM_EXFAT);
@@ -494,6 +571,7 @@ TEST(a_file_at_the_size_cap_goes_to_dot_one) {
 
 TEST_MAIN(
     RUN(a_reader_holds_no_slot_and_the_files_are_written);
+    RUN(a_reader_is_found_however_it_spells_the_file);
     RUN(a_rotation_ends_the_readers_of_what_it_moves);
     RUN(the_size_cap_rotates_with_a_reader_on_dot_one);
     RUN(rewriting_truncating_removing_or_renaming_ends_readers);
