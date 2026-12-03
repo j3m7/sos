@@ -21,6 +21,7 @@
 
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "files/bigjob.h"
 
 // --- pipelines: `<command> | grep x | more` (pipe.h) --------------------------------------------
 
@@ -1302,10 +1303,12 @@ static void run_line(shell_t *sh, char *cmd) {
                                                                     "background" : "");
         return;
     }
-    if (background)
+    if (background) {
         run_background(sh, &w, argc, line);
-    else
+    } else {
+        sh->owner = 0;                      // a new line: a new owner (shell_job_owner())
         run_words(sh, &w, argc);
+    }
 }
 
 // The split line's command (w->v[0 .. argc)) and what follows it: stages, a redirect, more
@@ -1674,11 +1677,13 @@ static void ctx_take(shell_t *sh, shell_ctx_t *c) {
     c->job_arg = sh->job_arg;
     c->key = sh->key;
     c->chain = sh->chain;
+    c->owner = sh->owner;
     pipe_move(&c->pipe, &sh->pipe);
     sh->job = NULL;
     sh->job_arg = NULL;
     sh->key = NULL;
     sh->chain = NULL;
+    sh->owner = 0;
     sh->pipe.first = NULL;              // the stages are c's now
     pipe_reset(&sh->pipe);
 }
@@ -1688,6 +1693,7 @@ static void ctx_give(shell_t *sh, const shell_ctx_t *c) {
     sh->job_arg = c->job_arg;
     sh->key = c->key;
     sh->chain = c->chain;
+    sh->owner = c->owner;
     pipe_move(&sh->pipe, &c->pipe);
 }
 
@@ -1712,6 +1718,40 @@ static uint32_t touch_count;             // shell_bg_t.touched
 // question, or turned raw (a full-screen program), is STOPPED (§3.4): kept as it is, its question
 // in the entry, until `fg` brings it forward (or `kill`). A job that has ended is DONE, for its
 // notice.
+// Owners for bigjob: a count, never 0 (none yet) and never a pointer bigjob could confuse with
+// another's (no other caller passes one). 2^32 lines wrap only after decades of typing.
+static uint32_t owner_count;
+
+const void *shell_job_owner(shell_t *sh) {
+    if (!sh->owner) {                       // the line's first command that asks: given now
+        if (!++owner_count)
+            ++owner_count;
+        sh->owner = owner_count;
+    }
+    return (const void *)(uintptr_t)sh->owner;
+}
+
+void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other) {
+    const void *holder = bigjob_holder();
+    // Asked from a background job: the foreground's owner is set aside in sh->fg. (Asked from
+    // the foreground, its own owner can't be the holder: it would have been let in.)
+    if (holder && sh->cur && sh->fg && sh->fg->owner &&
+        holder == (const void *)(uintptr_t)sh->fg->owner) {
+        shell_eprintf(sh, "%sbusy: %s is running in the foreground\n", prefix, other);
+        return;
+    }
+    for (int i = 0; holder && i < SHELL_BG_MAX; i++) {
+        const shell_bg_t *b = &sh->bg[i];
+        // The entry being stepped has its context in shell_t: it is the one asking.
+        if (b != sh->cur && b->state != SHELL_BG_FREE && b->ctx.owner &&
+            holder == (const void *)(uintptr_t)b->ctx.owner) {
+            shell_eprintf(sh, "%sbusy: %s is running in job %u\n", prefix, other, b->id);
+            return;
+        }
+    }
+    shell_eprintf(sh, "%s" BIGJOB_BUSY_FMT, prefix, other);
+}
+
 static void bg_settle(shell_t *sh, shell_bg_t *e, bool more, bool cancel) {
     if (!cancel && (e->ask.fn || (sh->key && more))) {
         if (!more) {                    // it asked as it ended: only the question is left
@@ -2344,6 +2384,7 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line) 
     shell_printf(sh, "[%u] %s\n", e->id, e->line);
     shell_ctx_t fg;
     bg_enter(sh, e, &fg);
+    sh->owner = 0;                          // a new line: a new owner (shell_job_owner())
     memcpy(sh->pipe.name, e->line, sizeof(e->line));
     if (!run_words(sh, w, argc))
         e->failed = true;               // it didn't run: an unknown command, a bad stage

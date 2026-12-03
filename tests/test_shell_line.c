@@ -517,14 +517,27 @@ static bool askend_step(shell_t *s, void *arg, bool cancel) {
 
 // "bigj <n>": a job holding the big-job slot for n steps, as tar or fetch do: the owner taken at
 // its start (shell_job_owner() then) is the one it ends with.
+// "bigjlate <w> <n>": the same, asking for the slot only after w steps.
 typedef struct {
     int left;
+    int wait;
     const void *big;
 } bigj_t;
 
 static bool bigj_step(shell_t *s, void *arg, bool cancel) {
     bigj_t *b = arg;
-    if (!cancel && --b->left > 0) {
+    if (!cancel && b->wait > 0 && --b->wait == 0) {
+        const char *other = bigjob_try_begin("bigj", shell_job_owner(s));
+        if (other) {
+            shell_bigjob_busy(s, "", other);
+            shell_job_failed(s);
+            free(b);
+            return false;
+        }
+        b->big = shell_job_owner(s);
+        return true;
+    }
+    if (!cancel && (b->wait > 0 || --b->left > 0)) {
         shell_printf(s, "bigj %d\n", b->left);
         return true;
     }
@@ -685,10 +698,18 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, askend_step, x);
         return true;
     }
+    if (!strncmp(cmd, "bigjlate ", 9)) {
+        bigj_t *b = calloc(1, sizeof(*b));
+        char *end;
+        b->wait = (int)strtol(cmd + 9, &end, 10);
+        b->left = atoi(end);
+        shell_run_job(sh, bigj_step, b);
+        return true;
+    }
     if (!strncmp(cmd, "bigj ", 5)) {
         const char *other = bigjob_try_begin("bigj", shell_job_owner(sh));
         if (other) {
-            shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+            shell_bigjob_busy(sh, "", other);
             shell_job_failed(sh);
             return true;
         }
@@ -5427,6 +5448,73 @@ TEST(the_big_job_slot_follows_its_job_through_stop_and_resume) {
     shell_end(&sh);
 }
 
+// The slot's owner is the line, not where it runs (#719): after Ctrl-Z (and `bg`) the next
+// foreground line is another owner and is refused, naming the job; the slot is freed at the end.
+TEST(a_stopped_big_job_keeps_the_slot_from_the_next_line) {
+    start(&io_plain);
+    type("bigj 20\r");
+    type("\x1a");                           // [1] stopped, still holding the slot
+    clear_out();
+    type("bigj 3\r");
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    CHECK(!shell_busy(&sh));
+    type("bg\r");
+    clear_out();
+    type("bigj 3\r");                       // the same while it runs in the background
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    idle(30);
+    CHECK_HAS("[1] done: bigj 20");
+    CHECK(bigjob_running() == NULL);
+    clear_out();
+    type("bigj 3\r");
+    idle(4);
+    CHECK_LACKS("busy");
+    CHECK(bigjob_running() == NULL);
+    shell_end(&sh);
+}
+
+// Through `fg` and back: the job keeps its line's owner wherever it runs (#719).
+TEST(a_big_job_brought_forward_and_back_keeps_its_owner) {
+    start(&io_plain);
+    type("bigj 30 &\r");
+    type("fg\r");                           // the entry is freed; bigj runs in the foreground
+    idle(2);
+    CHECK_EQ(bg_used(&sh), 0);
+    type("\x1a");                           // an entry again
+    type("bg\r");
+    clear_out();
+    type("bigj 3\r");
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    clear_out();
+    type("bigj 3 &\r");
+    idle(2);
+    type("jobs -o %2\r");
+    idle(4);
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    idle(40);
+    CHECK(bigjob_running() == NULL);
+    clear_out();
+    type("bigj 3 &\r");
+    idle(6);
+    CHECK_LACKS("busy");
+    CHECK(bigjob_running() == NULL);
+    shell_end(&sh);
+}
+
+// A background job asking while the foreground holds the slot is told so, and the foreground
+// job brought there by `fg` is still the holder.
+TEST(a_background_big_job_refused_by_the_foreground_says_so) {
+    start(&io_plain);
+    type("bigjlate 6 2 &\r");               // [1] asks after 6 steps
+    type("bigj 30 &\r");                    // [2] holds the slot
+    type("fg %2\r");                        // ... and is the foreground now
+    idle(40);
+    CHECK_HAS("[1] failed: bigjlate 6 2");
+    CHECK_HAS("busy: bigj is running in the foreground\n");
+    CHECK(bigjob_running() == NULL);
+    shell_end(&sh);
+}
+
 // `cmd | more` stopped before its first output: `bg` would start the pager behind; refused.
 TEST(bg_refuses_a_line_ending_in_more) {
     start(&io_plain);
@@ -5750,15 +5838,19 @@ TEST(the_session_end_cancels_background_jobs_the_lock_does_not) {
     CHECK(!shell_busy(&sh));
 }
 
-// Inside a background step: the owner for bigjob is the entry, the job has no terminal, and a
-// message from outside (a log line) still reaches the screen, not the ring.
+// Inside a background step: the owner for bigjob is the job's own line, the job has no
+// terminal, and a message from outside (a log line) still reaches the screen, not the ring.
 TEST(a_background_step_has_its_own_owner_and_no_terminal) {
     start(&io_plain);
-    type("gen 10\r");                           // the foreground: the shell
-    CHECK(gen_owner == &sh);
+    type("gen 10\r");                           // the foreground's line
+    const void *fg_owner = gen_owner;
+    CHECK(fg_owner != NULL);
     idle(3);
     type("gen 10 &\r");
-    CHECK(gen_owner == &sh.bg[0]);
+    CHECK(gen_owner != NULL && gen_owner != fg_owner);
+    const void *bg_owner = gen_owner;
+    idle(1);
+    CHECK(gen_owner == bg_owner);               // the same at each of its steps
     idle(6);
     clear_out();
     type("msgjob &\r");                        // steps, prints and ends in this pass
@@ -6055,6 +6147,9 @@ TEST_MAIN(
     RUN(ctrl_z_at_the_cap_leaves_the_job_running);
     RUN(fg_of_a_job_that_asked_as_it_ended_closes_its_line);
     RUN(the_big_job_slot_follows_its_job_through_stop_and_resume);
+    RUN(a_stopped_big_job_keeps_the_slot_from_the_next_line);
+    RUN(a_big_job_brought_forward_and_back_keeps_its_owner);
+    RUN(a_background_big_job_refused_by_the_foreground_says_so);
     RUN(bg_refuses_a_line_ending_in_more);
     RUN(ctrl_c_during_fg_replay_cancels_the_job);
     RUN(ctrl_z_with_a_question_marks_it_asking);

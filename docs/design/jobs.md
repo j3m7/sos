@@ -230,11 +230,15 @@ job's capture never happens: `page_now()` only applies to the foreground.
 
 ### 3.6 Limits and admission
 
-- `bigjob`'s owner becomes the job entry (`bigjob_try_begin(name, job)`), so a background
-  `fetch` and a foreground `tar` in the same shell are two big jobs and the second is refused,
-  as two shells are today. An entry pointer is a safe owner because `bigjob_end()` runs when
-  the job ends, before its slot can be reused. The message stays `busy: fetch is running in another shell` with "another
-  shell" becoming "job %n" when it is this shell's.
+- `bigjob`'s owner becomes the job (`bigjob_try_begin(name, shell_job_owner(sh))`), so a
+  background `fetch` and a foreground `tar` in the same shell are two big jobs and the second is
+  refused, as two shells are today. The message stays `busy: fetch is running in another shell`,
+  with "another shell" becoming "job %n" (or "the foreground") when it is this shell's.
+  The owner is the line's identity, not where it runs: a count given when the line starts,
+  never reused, carried in the job's context (`shell_ctx_t.owner`), so Ctrl-Z, `bg` and `fg`
+  move it with the job. (An entry or shell pointer, as phase 1 had, let a second big job in
+  after a move: ^Z on a foreground `tar` left the shell as the holder for the next foreground
+  line, and `fg` freed an entry that a new `&` line could take, #719.)
 - TLS admission (`tls_admit`) already counts connections and heap across everything; unchanged.
 - Heap per background job: its own argument (unchanged) plus its ring while output is held, up
   to 4 KB, all rings together at most 16 KB (§3.2). The ring allocation goes through the
@@ -245,8 +249,7 @@ job's capture never happens: `page_now()` only applies to the foreground.
   heap for SSH shells. No background job gets a `shell_t` of its own.
 - Phase 1 takes the `bigjob` owner change early: a background `tar` and a foreground `fetch` in
   the same shell would otherwise share the shell as owner and both run. Callers pass
-  `shell_job_owner(sh)` (the entry being stepped, else the shell); the message wording ("job %n")
-  stays phase 4's.
+  `shell_job_owner(sh)`; the line identity and the message wording ("job %n") came in phase 4.
 
 ### 3.7 Not in scope
 

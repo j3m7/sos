@@ -31,3 +31,7 @@ void bigjob_end(const void *owner) {
 const char *bigjob_running(void) {
     return running;
 }
+
+const void *bigjob_holder(void) {
+    return count ? holder : NULL;
+}

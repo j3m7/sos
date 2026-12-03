@@ -370,7 +370,7 @@ typedef struct {
     bool started, sending, settled;
     const char *why;                    // why not sent, when no server refusal says it
     uint32_t t0;
-    const void *big;                    // the shell holding the big-job slot for this job
+    const void *big;                    // its bigjob owner, from its start (shell_job_owner())
     // The copy in Sent (sent=append, §5.3): after SMTP, an IMAP session (one connection at a
     // time) that finds the folder LIST marks \Sent and APPENDs the .eml there.
     bool append_due;
@@ -412,7 +412,7 @@ static void job_free(send_job_t *j) {
 static bool big_take(shell_t *sh, send_job_t *j) {
     const char *other = bigjob_try_begin("mail send", shell_job_owner(sh));
     if (other) {
-        shell_eprintf(sh, "mail send: " BIGJOB_BUSY_FMT, other);
+        shell_bigjob_busy(sh, "mail send: ", other);
         shell_job_failed(sh);
         return false;
     }

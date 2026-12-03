@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "core/log.h"
 #include "shell/holdbuf.h"
@@ -145,14 +146,16 @@ typedef void (*shell_key_fn)(shell_t *sh, int key, void *arg);
 #define SHELL_JOB_LINE 48                   // the command line kept for `jobs` and notices
 
 // What a job owns while it runs. The running job's is shell_t's own (job, job_arg, key, pipe,
-// chain below); a background job's is parked in its entry and swapped in around its steps, so
-// that inside a step every shell call means what it always did (§3.1).
+// chain, owner below); a background job's is parked in its entry and swapped in around its
+// steps, so that inside a step every shell call means what it always did (§3.1). Ctrl-Z and `fg`
+// move it whole, its owner too.
 typedef struct {
     shell_job_fn job;
     void *job_arg;
     shell_key_fn key;
     pipeline_t pipe;
     struct chain *chain;
+    uint32_t owner;             // the line's identity for what it holds board-wide (bigjob)
 } shell_ctx_t;
 
 typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
@@ -229,6 +232,7 @@ struct shell {
     shell_job_fn job;
     void *job_arg;
     shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
+    uint32_t owner;             // the running line's identity (shell_job_owner()); 0: not yet
     bool ending;                // shell_end() is cancelling the job (shell_ending())
     const char *end_why;        // and why, if not the session's end (shell_end_because())
     bool at_line_start;         // last output ended with a newline
@@ -584,11 +588,16 @@ static inline bool shell_in_background(const shell_t *sh) {
     return sh->cur != NULL;
 }
 
-// The owner of what the running command holds board-wide (files/bigjob.h): its background
-// job's entry, else the shell. A background job and the foreground of one shell are two owners.
-static inline const void *shell_job_owner(const shell_t *sh) {
-    return sh->cur ? (const void *)sh->cur : (const void *)sh;
-}
+// The owner of what the running command holds board-wide (files/bigjob.h): the identity of its
+// line, given when the line starts and never reused, which moves with the job (Ctrl-Z, `bg`,
+// `fg`). The commands of one line share it; a background job and the foreground of one shell, or
+// two lines one after the other, are two owners.
+const void *shell_job_owner(shell_t *sh);
+
+// The refusal of a big job (bigjob_try_begin() named `other`): "<prefix>busy: <other> is running
+// in job %n" when this shell's background job holds the slot, "... in the foreground" when its
+// foreground does, else "... in another shell".
+void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other);
 
 // The console locks itself with nothing to hold (shell/login.h): end the foreground as
 // shell_end_because() does, but leave the background jobs running behind the lock (§3.7).
