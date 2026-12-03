@@ -320,9 +320,13 @@ as an inner job, captures its output, and paints the screen.
   inner command called `shell_job_failed()`.
 - Keys: `q` and Ctrl-C leave; Space runs the line now; `+`/`-` change the interval by 0.5 s
   (0.5 s to 60 s; default 2 s).
-- Refused inner lines: anything `&` would refuse (raw-mode programs, `| more`), `&` itself, and
-  `watch`. An inner command that asks a question ends `watch` with `watch: <cmd> asks a
-  question`. An inner command that is still running when the interval elapses is left to finish
+- Refused inner lines: anything `&` would refuse (raw-mode programs, `| more`, the commands
+  flagged SHELL_SCREEN: `fg`, `bg`, `kill`, `jobs -o`, `logout`, `attach`, `chat`, `edit`),
+  checked before the line runs; `&` itself, and `watch`. Not refused: a plain `jobs` (it only
+  reads the table), and `more <file>` and `man <topic>`, which print their text when captured.
+  The job commands also refuse to run under the capture sink themselves. An inner command that
+  asks a question ends `watch` with `watch: <cmd> asks a question`; the question hears NULL, as
+  Ctrl-C gives it (#731), so its owner frees what it holds. An inner command that is still running when the interval elapses is left to finish
   (the frame updates when it does); the header shows `(slow: 3.4 s)`.
 - `watch` is a big consumer of nothing: the capture is freed between frames when the heap is
   under the reserve, else kept.
