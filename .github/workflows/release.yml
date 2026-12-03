@@ -125,6 +125,7 @@ jobs:
           firmware: "true"
           ccache-key: release-${{ matrix.preset }}
           archive-date: ${{ env.ARCHIVE_DATE }}
+          tools-cache: "false"  # the SDK cloned and picotool built here, in this container
       - name: tools/release/build.sh ${{ matrix.preset }}
         env:
           TAG: ${{ needs.gate.outputs.tag }}
