@@ -6,7 +6,8 @@
 # with the version its own headers state and the commit it was taken at. Run where the image was
 # built (.github/workflows/release.yml, the release job): the Pico SDK at $PICO_SDK_PATH, the
 # others as the build takes them, the submodules in lib/ unless WOLFSSL_ROOT, WOLFSSH_ROOT,
-# SDCARD_ROOT or LUA_ROOT name other trees (local.cmake's overrides, given in the environment).
+# SDCARD_ROOT, LUA_ROOT or ZLIB_ROOT name other trees (local.cmake's overrides, given in the
+# environment).
 #
 #   tools/release/deps.sh > deps.md
 #
@@ -22,7 +23,7 @@ wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
 wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
 sdcard=${SDCARD_ROOT:-$root/lib/sdcard}
 lua=${LUA_ROOT:-$root/lib/lua}
-zlib=$root/lib/zlib
+zlib=${ZLIB_ROOT:-$root/lib/zlib}
 
 # define <file> <macro>: the value of #define <macro> in <file>, quotes dropped.
 define() {
@@ -33,8 +34,16 @@ define() {
 }
 # commit <dir>: the commit a tree is checked out at, 12 digits. Exits 1 if the tree has changes:
 # the table names commits, and a changed tree is not one.
+# Each tree must be a checkout of its own: a plain copy would give the enclosing repository's
+# commit (git walks up to it).
 commit() {
-    local c
+    local c top
+    top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) ||
+        { echo "deps: $1 is not a git checkout" >&2; exit 1; }
+    if [[ $(cd "$1" && pwd -P) != "$(cd "$top" && pwd -P)" ]]; then
+        echo "deps: $1 is not a checkout of its own (it is inside $top)" >&2
+        exit 1
+    fi
     # Stat everything again, so that a file marked assume-unchanged is compared too.
     git -C "$1" update-index -q --really-refresh >/dev/null 2>&1 || true
     c=$(git -C "$1" describe --always --dirty --abbrev=12 --exclude='*' 2>/dev/null) ||

@@ -18,6 +18,8 @@ DESCRIPTION
     is watch's line and not a pipe of watch's own output: watch 'dmesg |
     tail 5'. Several words without quotes are taken as they are.
 
+    What the command says, an error or a usage line, is part of the frame
+    with its output, even past a filter: 'watch cat /nosuch' shows why.
     The header says '(failed)' when the command said it failed, and
     '(slow: 3.4 s)' while a run takes longer than the interval: the next
     one starts when it ends. Output past a screen's worth (16 KB at most)

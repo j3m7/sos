@@ -3578,7 +3578,10 @@ DESCRIPTION
     fine) or DER certificates, up to 64 KB and 32 certificates. The file is
     used only while it is exactly the file approved on the console. Once the
     clock is set, a root that has expired is skipped (and logged once); the
-    others still work.
+    others still work. Each connection reads the file as it starts: it needs
+    the file's size free in one piece, plus 16 KB, or it is refused with
+    "not enough free memory" (a bundle of only the roots needed, without the
+    text dumps some bundles carry, keeps that small).
 
     When a site fails with "no trusted root", 'tls roots add <host>' finds the
     root it chains to and adds it:
@@ -3792,6 +3795,8 @@ DESCRIPTION
     is watch's line and not a pipe of watch's own output: watch 'dmesg |
     tail 5'. Several words without quotes are taken as they are.
 
+    What the command says, an error or a usage line, is part of the frame
+    with its output, even past a filter: 'watch cat /nosuch' shows why.
     The header says '(failed)' when the command said it failed, and
     '(slow: 3.4 s)' while a run takes longer than the interval: the next
     one starts when it ends. Output past a screen's worth (16 KB at most)
