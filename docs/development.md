@@ -705,9 +705,14 @@ skips this with a note. `just lint` (or `tools/lint-shell.sh`) checks every scri
 tree; `.shellcheckrc` holds the settings.
 
 **Private keys.** The repository is public, so a key committed once is published for good. The
-hook refuses, on every commit, a staged file holding a private key (a PEM `-----BEGIN ...
-PRIVATE KEY-----` line, OpenSSH's included, or a PuTTY key) and any file under `keys/` other than
-the published dev keys and their README. It names the file; unstage it with
+hook refuses, on every commit, a staged file holding a private key and any file under `keys/`
+other than the published dev keys and their README. A key is a PEM `-----BEGIN ... PRIVATE
+KEY-----` marker (OpenSSH's included) followed by a base64 body, wherever it sits on its line
+(indented, quoted in source, after a BOM, in a binary file); a GnuPG secret key block; a PuTTY
+key; or a DER private key (PKCS#1, PKCS#8, encrypted PKCS#8, SEC1), known by its first bytes. A
+file named like a key container (`*.der`, `*.p8`, `*.pk8`, `*.key`, `*.p12`, `*.pfx`, `*.ppk`,
+`*.jks`, `*.keystore`) is refused whatever it holds. A marker quoted without a key body, as tests
+do, passes. It names the file; unstage it with
 `git rm --cached <file>` and keep the key outside the repository. The only keys allowed are the
 ones published on purpose, listed in `tools/lint-keys.sh` (`keys/dev-INSECURE-*.pem` and the
 fuzz targets' `tests/fuzz/keys/user-INSECURE-*`). `.gitignore` ignores `*.pem`, `*.key`, `*.p12`
@@ -826,8 +831,9 @@ A third, `.github/workflows/release.yml`, makes a release from a tag `v*` (issue
 docs/releasing.md has the whole process). It runs in four jobs:
 
 1. **gate:** `tools/release/gate.sh`. The tag must be a release name (`vMAJOR.MINOR.PATCH` or
-   `-rc.N`), annotated, signed and with a message. It must name a commit on `main`, and that
-   commit's 8 checks above must be green.
+   `-rc.N`), annotated, signed by a key in `main`'s `keys/allowed_signers` and with a message.
+   It must name a commit on `main` (or, for a patch release, on a protected `release/vX.Y`
+   descending from `vX.Y.0`), and that commit's 8 checks above must be green.
 2. **build:** `tools/release/build.sh` builds the published presets, `offline` and `pico2`, from
    scratch, unsigned, without ccache and without a warning, as Release. It uses no Actions
    cache (the setup action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and
