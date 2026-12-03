@@ -38,6 +38,7 @@
 #include "core/pins.h"
 #include "core/settings.h"
 #include "core/wdog.h"
+#include "files/freecount.h"
 #include "files/files.h"
 #include "files/cardkey.h"
 #include "files/cardid.h"
@@ -190,6 +191,7 @@ static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t s
 #endif
     r = lib_read_blocks(c, buf, sector, count);
     io_stats.reads++;
+    freecount_on_read();                            // a free-space count: progress (freecount.h)
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         SDSTAT_COUNT(sectors_read, count);
     } else {
@@ -656,7 +658,7 @@ static void cmd_info(shell_t *sh) {
     }
     FATFS *fs;
     DWORD free_clusters;
-    FRESULT fr = f_getfree(sd_get_drive_prefix(&card), &free_clusters, &fs);
+    FRESULT fr = freecount_get(sd_get_drive_prefix(&card), &free_clusters, &fs);
     uint64_t card_mb = (uint64_t)card.state.sectors * 512 / (1024 * 1024);
     shell_printf(sh, "card:   %s, %llu MB, SPI clock %lu kHz\n", card_type(),
                  (unsigned long long)card_mb, (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));
@@ -934,7 +936,7 @@ bool sdcard_info(sdcard_info_t *info) {
         return false;
     FATFS *fs;
     DWORD free_clusters;
-    FRESULT fr = f_getfree(sd_get_drive_prefix(&card), &free_clusters, &fs);
+    FRESULT fr = freecount_get(sd_get_drive_prefix(&card), &free_clusters, &fs);
     info->card = card_type();
     info->card_bytes = (uint64_t)card.state.sectors * 512;
     info->encrypted = card_kind == KIND_ENCRYPTED;
