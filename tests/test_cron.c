@@ -22,6 +22,7 @@
 #include "shell/complete.h"
 #include "shell/login.h"
 #include "shell/shell.h"
+#include "shell/words.h"
 #include "test.h"
 #include "time/timeconv.h"
 
@@ -484,6 +485,18 @@ static void pass(int secs) {
 }
 
 // --- tests -------------------------------------------------------------------------------------
+
+// A word with a backslash is stored quoted, so the line splits back into the words typed (#774):
+// `say a\\b c\\` is the words a\b and c\, not "ab" and a backslash that joins the next word.
+TEST(a_backslash_is_kept) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add at boot -- say a\\\\b c\\\\ d", "cron: entry 1 added"));
+    CHECK(!strcmp(tab_file, "1 at boot on say 'a\\b' 'c\\' d\n"));
+    char line[64] = "say 'a\\b' 'c\\' d";
+    words_t w;
+    CHECK(!words_split(line, &w));
+    CHECK(w.n == 4 && !strcmp(w.v[1], "a\\b") && !strcmp(w.v[2], "c\\") && !strcmp(w.v[3], "d"));
+}
 
 TEST(add_list_and_file) {
     fresh();
@@ -1286,6 +1299,7 @@ TEST(a_time_in_a_dst_gap_shows_the_change) {
 
 TEST_MAIN(
     RUN(add_list_and_file);
+    RUN(a_backslash_is_kept);
     RUN(add_checks);
     RUN(a_due_entry_runs_with_its_output_in_the_log);
     RUN(one_task_at_a_time);
