@@ -176,6 +176,10 @@ DESCRIPTION
     See 'wall' for how messages arrive, how names and long lines are shown,
     and what happens to a reader who falls behind.
 
+    Only in images built with chat, which needs the SSH server: without it
+    the console is the only shell, so an image without SSH (such as an
+    offline or plain Pico 2 build) has no who, wall or chat.
+
 SEE ALSO
     wall, who
 @@ clear
@@ -416,7 +420,10 @@ FILES
     'cron' lists it as "not loaded" and saves keep it as it is, unless the
     file has no room for it beside the entries (it then goes into the log).
     'cron del <n>' removes such lines numbered n too. A new
-    card's table is read when it is mounted.
+    card's table is read when it is mounted. A table that can't be read
+    then (a card error, no memory) leaves no entries and is read again
+    every 10 s; until it is, 'cron' says so and changes are refused, so
+    nothing is written over the file.
 
 SEE ALSO
     sh, jobs, log, time
@@ -1822,7 +1829,9 @@ DESCRIPTION
     sos.sd.info for files; sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'time zone'), sos.clock,
-    sos.clock_sync, sos.who, sos.ssh.status, sos.tls.roots, sos.wall,
+    sos.clock_sync, sos.who and sos.wall (only in images with chat,
+    which needs SSH),
+    sos.ssh.status, sos.tls.roots,
     sos.random, sos.sleep, sos.log; sos.stdin.read/lines (above); timers
     sos.every/after/cancel (a background script keeps going while timers
     are left); sos.wifi.scan,
@@ -3575,7 +3584,10 @@ DESCRIPTION
     fine) or DER certificates, up to 64 KB and 32 certificates. The file is
     used only while it is exactly the file approved on the console. Once the
     clock is set, a root that has expired is skipped (and logged once); the
-    others still work.
+    others still work. Each connection reads the file as it starts: it needs
+    the file's size free in one piece, plus 16 KB, or it is refused with
+    "not enough free memory" (a bundle of only the roots needed, without the
+    text dumps some bundles carry, keeps that small).
 
     When a site fails with "no trusted root", 'tls roots add <host>' finds the
     root it chains to and adds it:
@@ -3766,6 +3778,10 @@ DESCRIPTION
     Quote a message that holds an apostrophe, a '|' or '>' or repeated spaces:
     wall "don't reboot" (QUOTING in 'man intro').
 
+    Only in images built with chat, which needs the SSH server: without it
+    the console is the only shell, so an image without SSH (such as an
+    offline or plain Pico 2 build) has no who, wall or chat.
+
 SEE ALSO
     chat, who
 @@ watch
@@ -3789,6 +3805,8 @@ DESCRIPTION
     is watch's line and not a pipe of watch's own output: watch 'dmesg |
     tail 5'. Several words without quotes are taken as they are.
 
+    What the command says, an error or a usage line, is part of the frame
+    with its output, even past a filter: 'watch cat /nosuch' shows why.
     The header says '(failed)' when the command said it failed, and
     '(slow: 3.4 s)' while a run takes longer than the interval: the next
     one starts when it ends. Output past a screen's worth (16 KB at most)
@@ -3855,6 +3873,10 @@ DESCRIPTION
 
     A shell kept after its SSH connection dropped is listed as 'd1 <name>
     (detached 12m)'. 'attach' gets it back.
+
+    Only in images built with chat, which needs the SSH server: without it
+    the console is the only shell, so an image without SSH (such as an
+    offline or plain Pico 2 build) has no who, wall or chat.
 
 SEE ALSO
     wall, chat, ssh, attach
