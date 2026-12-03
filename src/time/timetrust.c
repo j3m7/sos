@@ -19,6 +19,14 @@ int64_t timetrust_window_s(unsigned sync_hours) {
     return (sync_hours ? (int64_t)sync_hours * 3600 : TIMETRUST_IDLE_WINDOW_S) + TIMETRUST_SLACK_S;
 }
 
+bool timetrust_clock_checked(const timetrust_clock_t *c) {
+    if (!c->set || c->check_owed)
+        return false;
+    if (c->have_nts && c->from_rtc && !c->boot_checked && c->network_possible)
+        return false;                       // the boot check hasn't looked yet
+    return true;
+}
+
 timetrust_rtc_t timetrust_boot_check(int64_t rtc, int64_t floor, unsigned sync_hours) {
     if (rtc < floor)
         return TIMETRUST_RTC_BEFORE;

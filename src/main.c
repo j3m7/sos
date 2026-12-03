@@ -344,6 +344,8 @@ int main(void) {
         }
 #endif
 #if SOS_HAVE_NET
+        // Without the Wi-Fi chip or a network to join, no boot check of the RTC will come.
+        timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0');
         if (wifi_up())
             timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
 #endif

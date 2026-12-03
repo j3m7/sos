@@ -128,6 +128,9 @@ like the unset-clock case until it succeeds once.
 - A board with a wrong RTC asks at boot and fixes itself within the first minute or so.
 - A board that was off for months asks once at boot. That's reasonable: its RTC has run on the
   cell all that time.
+- Until the check has run (it needs the network), the RTC's time doesn't count as checked
+  (`timesync_clock_checked()`, what cron and the LED wait for), unless the network can't come
+  up at all (no Wi-Fi chip, no network set): then nothing will check it, and a set RTC counts.
 
 ### 3.5 What doesn't change
 
