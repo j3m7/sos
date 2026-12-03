@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Shell scripts (#685): `sh <file>` runs a file of command lines, one after another, as if typed.
+//
+// - The whole file is checked before its first line runs (a job of its own, a few lines a pass):
+//   its size (SCRIPT_SIZE_MAX), each line's length (SHELL_LINE_MAX), control characters, quotes,
+//   a line ending in `&`, unknown commands, full-screen commands, `| more`, and on a shell that
+//   isn't the console, commands and words flagged SHELL_ADMIN (shell_sub_check()). An error names
+//   the line, and nothing runs.
+// - Blank lines and lines starting with `#` (a first `#!` line too) are skipped. A line starting
+//   with `-` may fail without stopping the script (as in make).
+// - The lines then run in order, each as an inner line of the job (shell.h, shell_sub_start()),
+//   with the rights of the shell that runs the script: every command does its own checks as when
+//   typed. The script stops at the first line that fails, saying which; `sh` itself then fails.
+// - A line whose command asks a question, or wants the screen, stops the script: nothing typed
+//   reaches it (behind the console's lock neither).
+// - The file is streamed: each line is read with an open, a read and a close, so no file is held
+//   between lines (FatFs's FF_FS_LOCK would refuse the log writer, an editor's save). Each read
+//   checks that the file is the one checked (card, first cluster, size, date) and each line is
+//   checked again before it runs: a file changed under the script stops it.
+// - Scripts run scripts, SCRIPT_DEPTH_MAX deep at most (a script that runs itself stops there).
+// - The script has its own working directory, the caller's when it starts: a `cd` in it doesn't
+//   move the shell (nor, for `sh x &`, the prompt's).
+// - Ctrl-C (or `kill` for `sh x &`) ends the running line, then the script, naming the line.
+//
+// Pure C over shell.h and a file reader (script_fs_t), so it is host tested; files.c gives the
+// FatFs reader and the command.
+
+#ifndef SOS_SCRIPT_H
+#define SOS_SCRIPT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "shell/shell.h"
+
+#define SCRIPT_SIZE_MAX (16 * 1024)     // bytes in a script
+#define SCRIPT_DEPTH_MAX 4              // scripts running scripts
+#define SCRIPT_PATH_MAX 256             // a resolved path
+#define SCRIPT_CHECK_STEP 16            // lines checked in one pass
+
+// Which file was read: two reads that see the same identity read the same file (a file saved
+// again gets a new date; FatFs keeps it to 2 s, so the lines are checked again too).
+typedef struct {
+    uint32_t card;              // the card it was on (files_card())
+    uint32_t cluster;           // its first cluster
+    uint32_t size;
+    uint32_t date;              // FAT date << 16 | time
+} script_id_t;
+
+typedef struct {
+    // Resolve `name` (as typed) against the shell's working directory into `path` (`size`
+    // bytes) and mount the card. False after saying why (the message starts with "sh: ").
+    bool (*resolve)(shell_t *sh, const char *name, char *path, size_t size);
+    // Open `path`, read up to `len` bytes from `off`, close: the bytes read (0 at the end), or
+    // -1 with *why. *id is the file as it was opened.
+    int (*read_at)(const char *path, uint32_t off, char *buf, size_t len, script_id_t *id,
+                   const char **why);
+} script_fs_t;
+
+// `sh <file>`, reading through `fs`.
+void script_command(shell_t *sh, int argc, char **argv, const script_fs_t *fs);
+
+#endif

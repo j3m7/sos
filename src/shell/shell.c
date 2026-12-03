@@ -76,6 +76,7 @@
 #include "files/gzip.h"
 #endif
 #include "files/du.h"
+#include "files/script_fs.h"
 #include "files/tail.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
@@ -2486,6 +2487,7 @@ static const shell_cmd_t commands[] = {
 
 static const shell_cmd_t *const command_tables[] = {commands, files_commands, rm_commands,
                                                       du_commands, tail_commands, sums_commands,
+                                                      script_commands,
 #if SOS_HAVE_ARCHIVE
                                                       gzip_commands, tar_commands,
 #endif
@@ -2503,6 +2505,10 @@ static void check_tables(void) {
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "shell: command `%s` breaks the table rule (one of "
                 "run and runv; runv for SHELL_PATH)", bad->name);
 #endif
+}
+
+const shell_cmd_t *const *shell_all_tables(void) {
+    return command_tables;
 }
 
 const shell_cmd_t *const *shell_command_tables(const shell_t *sh) {
