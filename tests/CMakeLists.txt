@@ -1035,11 +1035,15 @@ if (EXISTS ${FATFS_DIR}/ff.c)
 
     # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
     # f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
-    add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c)
+    add_executable(test_fatfs_sync test_fatfs_sync.c fsck_disk.c ${SOS_ROOT}/src/files/fclose_wrap.c
+        ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/path.c)
     target_include_directories(test_fatfs_sync PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fatfs_sync PRIVATE fatfs_host)
-    target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close)
+    target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
+        -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
     add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
+
 
     # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
     # FAT32 and exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
@@ -1193,6 +1197,23 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
     target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
     add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
+    # Readers of the log files as `cat`, SFTP and a script's held file take them
+    # (src/files/logreaders.c), over real FatFs with its calls wrapped as in the firmware.
+    add_executable(test_logreaders_cmds test_logreaders_cmds.c fsck_disk.c
+        ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c
+        ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
+        ${SOS_ROOT}/src/files/logreaders.c ${SOS_ROOT}/src/files/fclose_wrap.c
+        ${SOS_ROOT}/src/lua/lua_held.c)
+    target_include_directories(test_logreaders_cmds BEFORE PRIVATE ${SOS_ROOT}/config/fatfs
+        ${FATFS_DIR} ${SDCARD_ROOT}/src/include)
+    target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+    target_link_libraries(test_logreaders_cmds PRIVATE fatfs_host)
+    target_link_options(test_logreaders_cmds PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
+        -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
+    add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
     # src/ssh/sftp_fs.c's SETSTAT and FSETSTAT over real FatFs: the time scp sets survives the
     # close, sizes cut and extend, FAT32 and exFAT (#676).
     add_executable(test_sftp_setstat_fatfs test_sftp_setstat_fatfs.c fsck_disk.c
@@ -1269,10 +1290,17 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # src/core/logfile_fat.c under the writer (logfile.c), on real FatFs: a reader, every lock
     # entry held and a full card pause the log files, and they resume by themselves; the 1 MB
     # cap (#493).
+    # With FatFs's open, close, unlink, rename and truncate wrapped as in the firmware: readers of
+    # the log files hold no lock slot (src/files/logreaders.c).
     add_executable(test_logfile_fat test_logfile_fat.c fsck_disk.c ${SOS_ROOT}/src/core/logfile.c
-        ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c)
+        ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c
+        ${SOS_ROOT}/src/files/fclose_wrap.c ${SOS_ROOT}/src/files/logreaders.c
+        ${SOS_ROOT}/src/files/path.c)
     target_include_directories(test_logfile_fat PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_logfile_fat PRIVATE fatfs_host)
+    target_link_options(test_logfile_fat PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
+        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
+        -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
     add_test(NAME logfile_fat COMMAND test_logfile_fat)
 else()
     message(WARNING "SDCARD_ROOT (${SDCARD_ROOT}) has no FatFs (src/ff15/source/ff.c): test_fsck, test_fsck_exfat, test_fsck_faults and test_fsck_repair are skipped")
