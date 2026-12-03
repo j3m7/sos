@@ -186,6 +186,7 @@ typedef struct {
     bool low_room;              // this step was offered less than a ring step (shell_core.c)
     bool wrote;                 // this step wrote output (to its pipeline or its ring)
     bool replay;                // `attach`: its held output is shown at the next prompt
+    bool kept;                  // DONE: Ctrl-C cut its notice: the rest waits for `jobs -o`
     const char *why;            // "killed"; while STOPPED, why: "asks a question", "needs the
                                 // screen", NULL for Ctrl-Z
     shell_ctx_t ctx;            // parked while another job is stepped
@@ -386,6 +387,11 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 // capture. NULL when it runs, else why not. `line` is
 // split in place.
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
+
+// Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
+// '&' of its own, " &" or the whole line "&". A quoted or escaped '&' (`say '&'`, `say \&`) is a
+// word like any other. The split's last word must also be "&" (`\ &` is the word " &").
+bool shell_line_amp(const char *text);
 
 // Whether watch may run a line (shell_capture_start() asks too): NULL, or why not. Refused, as
 // `&` refuses them: a command that runs only at the prompt (SHELL_SCREEN: the job commands, the
