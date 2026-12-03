@@ -610,6 +610,8 @@ TEST(logout_locks_the_console_again) {
     CHECK(login_locked());
     CHECK(shown("console locked"));
     CHECK(shown("Password: "));
+    CHECK_EQ(auto_locks, 1);                    // the log says how the session ended
+    CHECK(!strcmp(auto_why, "logout"));
     type("uptime\r");
     run_ms(100);
     CHECK_EQ(n_executed, 1);                    // only the logout ran
@@ -619,6 +621,7 @@ TEST(logout_locks_the_console_again) {
     type("\x04");
     run_ms(20);
     CHECK(login_locked());
+    CHECK_EQ(auto_locks, 2);
 }
 
 // Locking wipes the command history, so whoever logs in next can't press Up to see it.

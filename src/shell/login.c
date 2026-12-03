@@ -290,6 +290,8 @@ void login_lock(shell_t *console) {
     if (locked && asker != console)
         return;
     if (hooks->no_keys()) {
+        if (!locked && hooks->auto_locked)
+            hooks->auto_locked("logout");
         locked = true;
         return;
     }
@@ -298,8 +300,11 @@ void login_lock(shell_t *console) {
                               "(`passwd` sets one)\n");
         return;
     }
-    if (!locked)
+    if (!locked) {
         shell_printf(console, "console locked\n");
+        if (hooks->auto_locked)         // the log says how each session ended, this way too
+            hooks->auto_locked("logout");
+    }
     locked = true;
     shell_clear_history(console);       // the next person to log in doesn't see these commands
     ask(console);
