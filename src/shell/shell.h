@@ -381,6 +381,12 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 // split in place.
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
 
+// Whether watch may run a line (shell_capture_start() asks too): NULL, or why not. Refused, as
+// `&` refuses them: a command that runs only at the prompt (SHELL_SCREEN: the job commands, the
+// editor, logout, attach, chat). Not refused: `more` and `man`, which print their text when it
+// is captured, and a plain `jobs`, which only reads the table.
+const char *shell_capture_refused(shell_t *sh, const words_t *w);
+
 typedef enum {
     SHELL_CAPTURE_MORE,         // the command still runs
     SHELL_CAPTURE_DONE,         // it has finished: *text (a HEAP_EDIT block, the caller's) and
