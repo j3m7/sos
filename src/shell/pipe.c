@@ -569,6 +569,11 @@ static void tee_cut(pipe_stage_t *st) {
 // A tee stage for `path`, checked now (a refusal is said before the command runs); NULL after
 // printing why.
 static pipe_stage_t *tee_new(shell_t *sh, const char *path, bool append, bool quiet) {
+    size_t len = strlen(path);
+    if (len > SHELL_PATH_MAX) {             // `tee` and `> path` alike: what t->path holds
+        shell_eprintf(sh, "path too long\n");
+        return NULL;
+    }
     tee_t *t = stage_new(sh, &tee_filter, sizeof(tee_t));
     if (!t)
         return NULL;
@@ -578,7 +583,7 @@ static pipe_stage_t *tee_new(shell_t *sh, const char *path, bool append, bool qu
     }
     t->append = append;
     t->quiet = quiet;
-    strcpy(t->path, path);
+    memcpy(t->path, path, len + 1);         // fits: checked above
     return &t->st;
 }
 

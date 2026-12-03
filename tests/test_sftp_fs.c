@@ -166,9 +166,17 @@ FRESULT f_stat(const char *path, FILINFO *fno) {
     fno->fsize = card[i].len;
     return FR_OK;
 }
-FRESULT f_opendir(DIR *dp, const char *path) { (void)dp; (void)path; return FR_NO_PATH; }
+static int ndirs;                // directories open (f_opendir() minus f_closedir())
+FRESULT f_opendir(DIR *dp, const char *path) {
+    (void)dp;
+    int i = card_find(path);
+    if (i < 0 || !card[i].dir)
+        return FR_NO_PATH;
+    ndirs++;
+    return FR_OK;
+}
 FRESULT f_readdir(DIR *dp, FILINFO *fno) { (void)dp; fno->fname[0] = '\0'; return FR_OK; }
-FRESULT f_closedir(DIR *dp) { (void)dp; return FR_OK; }
+FRESULT f_closedir(DIR *dp) { (void)dp; ndirs--; return FR_OK; }
 FRESULT f_mkdir(const char *path) { (void)path; return FR_DENIED; }
 FRESULT f_unlink(const char *path) {     // FatFs removes a file or an empty directory alike
     int i = card_find(path);
@@ -359,6 +367,44 @@ TEST(bad_handles_are_refused) {
     CHECK_EQ(sftp_fs_pread(3, buf, 1, at), -1);
     CHECK_EQ(sftp_fs_close(3), -1);
     CHECK_EQ(nsyncs, 0);
+}
+
+// Directory handles: two per session, four in all, and eight handles of either kind in all;
+// each close gives its session's place back.
+TEST(directory_handles_are_counted_per_session_and_in_all) {
+    setup();
+    int d = card_add("/d", "");
+    card[d].dir = true;
+    static DIR dirs[8];
+    static const char s1, s2, s3;
+    CHECK_EQ(sftp_fs_opendir(&dirs[0], "/missing", &s1), -1);
+    CHECK_EQ(sftp_fs_opendir(&dirs[0], "/d", &s1), 0);
+    CHECK_EQ(sftp_fs_opendir(&dirs[1], "/d", &s1), 0);
+    CHECK_EQ(sftp_fs_opendir(&dirs[2], "/d", &s1), -1);            // the session's two
+    CHECK_EQ(sftp_fs_opendir(&dirs[2], "/d", &s2), 0);
+    CHECK_EQ(sftp_fs_opendir(&dirs[3], "/d", &s2), 0);
+    CHECK_EQ(sftp_fs_opendir(&dirs[4], "/d", &s3), -1);            // four in all
+    CHECK_EQ(sftp_fs_dirs_open(), 4);
+    CHECK_EQ(ndirs, 4);
+    int fds[8], n = 0;
+    while (n < 8 && (fds[n] = sftp_fs_open("/old", FA_READ)) >= 0)
+        n++;
+    CHECK_EQ(n, 4);                                                 // eight with the files
+    CHECK_EQ(sftp_fs_closedir(&dirs[1], &s1), 0);
+    CHECK_EQ(sftp_fs_opendir(&dirs[4], "/d", &s3), 0);              // the place given back
+    CHECK_EQ(sftp_fs_close(fds[--n]), 0);
+    CHECK_EQ(sftp_fs_opendir(&dirs[5], "/d", &s1), -1);             // four in all
+    CHECK((fds[n] = sftp_fs_open("/old", FA_READ)) >= 0);
+    n++;
+    CHECK_EQ(sftp_fs_open("/old", FA_READ), -1);                    // eight in all
+    CHECK_EQ(sftp_fs_closedir(&dirs[0], &s1), 0);
+    CHECK_EQ(sftp_fs_closedir(&dirs[2], &s2), 0);
+    CHECK_EQ(sftp_fs_closedir(&dirs[3], &s2), 0);
+    CHECK_EQ(sftp_fs_closedir(&dirs[4], &s3), 0);
+    CHECK_EQ(sftp_fs_dirs_open(), 0);
+    CHECK_EQ(ndirs, 0);
+    while (n > 0)
+        CHECK_EQ(sftp_fs_close(fds[--n]), 0);
 }
 
 // --- #521 ---------------------------------------------------------------------------------------
@@ -563,6 +609,7 @@ TEST_MAIN(
     RUN(a_read_only_handle_never_syncs);
     RUN(a_write_at_an_offset_lands_there);
     RUN(bad_handles_are_refused);
+    RUN(directory_handles_are_counted_per_session_and_in_all);
     RUN(read_past_eof_leaves_the_size);
     RUN(a_short_seek_fails_the_write);
     RUN(a_gap_reads_as_zeros);

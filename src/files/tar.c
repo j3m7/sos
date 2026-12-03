@@ -63,6 +63,7 @@
 #include "files/fattime.h"
 #include "files/files.h"
 #include "files/gz.h"
+#include "files/partname.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
@@ -412,7 +413,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     char *norm = j->work;           // kept in the job, off core 0's stack (#306)
     size_t tlen = strlen(j->target);
     if (!path_join(j->target, j->rel, j->dest, sizeof(j->dest)) ||
-        strlen(j->dest) + sizeof(PART) > sizeof(j->part)) {
+        !part_name(j->part, sizeof(j->part), j->dest)) {
         skip(sh, j, name, "name too long");
         return;
     }
@@ -421,8 +422,6 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
         skip(sh, j, name, "unsafe path");
         return;
     }
-    strcpy(j->part, j->dest);
-    strcat(j->part, PART);
     if (!strcasecmp(j->dest, j->arc) || !strcasecmp(j->part, j->arc)) {
         skip(sh, j, name, "is the archive itself");
         return;
@@ -464,7 +463,10 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     // FA_CREATE_NEW: never someone's .part (#556).
     FRESULT fr = f_open(&j->out, j->part, FA_WRITE | FA_CREATE_NEW);
     if (fr != FR_OK) {
-        skip(sh, j, name, fr == FR_EXIST ? "its .part exists (move or remove it)"
+        if (fr == FR_EXIST)                 // named: a long name's is cut (partname.h)
+            snprintf(j->work, sizeof(j->work), "%s exists (move or remove it)",
+                     path_basename(j->part));
+        skip(sh, j, name, fr == FR_EXIST ? j->work
                                          : files_error_at((int)fr, FILES_CREATE, j->part));
         return;
     }

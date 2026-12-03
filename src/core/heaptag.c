@@ -125,8 +125,10 @@ void *heap_alloc_reserved(heap_tag_t tag, size_t n) {
 }
 
 void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n) {
+    // A block that grows may move: realloc then holds the old and the new block together until
+    // it has copied, so the room asked for is all of n, not n - old (as lua_mem.c counts).
     size_t old = p ? malloc_usable_size(p) : 0;
-    if (n > old && !room_for(n - old))
+    if (n > old && !room_for(n))
         return NULL;
     return heap_realloc(tag, p, n);
 }

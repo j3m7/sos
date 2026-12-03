@@ -109,6 +109,15 @@ static bool present(const char **why) {
     return true;
 }
 
+size_t certstore_setup_cost(void) {
+    if (!pinned() || !sdcard_mount(NULL))
+        return 0;
+    FILINFO fi;
+    if (f_stat(CERTSTORE_FILE, &fi) != FR_OK || fi.fsize > CERTSTORE_FILE_MAX)
+        return 0;
+    return (size_t)fi.fsize;
+}
+
 // What to do when there is no file to approve.
 #define HOW_TO_ADD "put a PEM bundle of root certificates there first (see 'man tls')\n"
 
@@ -161,20 +170,14 @@ static void note(certs_state_t st, const char *why, unsigned loaded, const skipp
                 state_text[st], why ? why : "");
 }
 
-// Parse the file into DER certificates: returns the buffer to free (NULL on error).
-static uint8_t *parse(const uint8_t *file, size_t len, certbundle_cert_t *certs, size_t *count,
+// Parse the file into DER certificates, written over it (certs[].off within `file`): the file's
+// buffer is the only one, so loading the roots takes the file's size, not three times it (#760).
+// Hash the file before: its text is gone after. Returns `file`, or NULL (the caller still frees
+// `file`).
+static uint8_t *parse(uint8_t *file, size_t len, certbundle_cert_t *certs, size_t *count,
                       const char **why) {
-    uint8_t *der = heap_alloc(HEAP_NET, len);
-    if (!der) {
-        *why = "out of memory";
-        return NULL;
-    }
-    *count = certbundle_parse(file, len, der, len, certs, CERTBUNDLE_MAX_CERTS, why);
-    if (!*count) {
-        heap_release(HEAP_NET, der);
-        return NULL;
-    }
-    return der;
+    *count = certbundle_parse_in_place(file, len, certs, CERTBUNDLE_MAX_CERTS, why);
+    return *count ? file : NULL;
 }
 
 unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
@@ -189,7 +192,6 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
     static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
     size_t count = 0;
     uint8_t *der = parse(file, len, certs, &count, &why);
-    heap_release(HEAP_NET, file);
     unsigned loaded = 0;
     skipped_t sk = {0, 0, NULL};
     for (size_t i = 0; der && i < count; i++) {
@@ -203,7 +205,7 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
             sk.why = tls_root_error(r);
         }
     }
-    heap_release(HEAP_NET, der);
+    heap_release(HEAP_NET, file);
     if (!der && !why)
         why = "no certificates";
     note(der ? ST_OK : ST_UNREADABLE, why, loaded, &sk);
@@ -330,10 +332,10 @@ static void cmd_approve(shell_t *sh) {
     }
     static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
     size_t count = 0;
-    uint8_t *der = parse(file, len, certs, &count, &why);
-    sha256(file, len, pending_hash);            // exactly the bytes listed here
-    heap_release(HEAP_NET, file);
+    sha256(file, len, pending_hash);            // exactly the bytes listed here (before the parse,
+    uint8_t *der = parse(file, len, certs, &count, &why);   // which writes over them)
     if (!der) {
+        heap_release(HEAP_NET, file);
         shell_eprintf(sh, "%s: %s\n", CERTSTORE_FILE, why);
         shell_job_failed(sh);
         return;
@@ -462,7 +464,6 @@ static void info_uncached(certstore_info_t *info) {
         size_t count = 0;
         uint8_t *der = parse(file, len, certs, &count, &why);
         heap_release(HEAP_NET, file);
-        heap_release(HEAP_NET, der);
         info->count = (unsigned)count;
         if (!der)
             info->why = why;

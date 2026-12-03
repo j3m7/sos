@@ -196,17 +196,20 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
 // The card behind `tee`: one file, in memory (the stub of files.c's pipe_file_*()).
 static char tee_card[2 * SHELL_PIPE_MAX + 64];
 static size_t tee_len;
-static char tee_path[SHELL_PATH_MAX];
+static char tee_path[PIPE_FILE_PATH];       // the path opened
+static char tee_checked[PIPE_FILE_PATH];    // the path last checked
 static bool tee_append, tee_refuse, tee_open_now;
 static int tee_full_at;                     // the write that would pass this size fails (0: never)
 static int tee_dummy;
 
 bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *card) {
     *card = 1;
+    tee_checked[0] = '\0';
     if (tee_refuse || !path_resolve(s->cwd, name, path, size)) {
         shell_printf(s, "tee: %s: not allowed to change this path\n", name);
         return false;
     }
+    snprintf(tee_checked, sizeof(tee_checked), "%s", path);
     return true;
 }
 
@@ -605,6 +608,8 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
 
 // The command as the fake sees it: its name, then words_join()'s text (as shell.c's handlers
 // get it), e.g. "echo a   b" for `echo "a   b"`.
+static int fake_held = -1;             // heldq: shell_output_held() when it ran
+static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
     if (!strcmp(argv[0], "jobs")) {         // the real commands (shell_core.c), before words_join()
@@ -623,8 +628,17 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_bg_command(sh, argc, argv);
         return true;
     }
+    if (!strcmp(argv[0], "heldq")) {        // where its output goes: shell_output_held()
+        fake_held = shell_output_held(sh) ? 1 : 0;
+        return true;
+    }
     if (!strcmp(argv[0], "logout")) {       // as shell.c's
         shell_logout(sh);
+        return true;
+    }
+    if (!strcmp(argv[0], "attach")) {       // as sshd_attach(): asks first with jobs
+        if (!shell_jobs_warn(sh, "attach", ", or drop the connection"))
+            fake_attaches++;
         return true;
     }
     if (!strcmp(argv[0], "sh")) {           // the real command (src/shell/script.c), on ff_fs
@@ -881,7 +895,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static const shell_cmd_t t_script[] = {
     H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
-    H("gen"), H("msgjob"), H("msgnow"), H("bigj"),
+    H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"),
     {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
 static bool no_tables;          // as on a locked console
@@ -2578,6 +2592,45 @@ TEST(redirect_refused_runs_nothing) {
     type("echo a > /certs/x\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("echo a > /certs/x\ntee: /certs/x: not allowed to change this path\nsos> ");
+}
+
+// A redirect target is held as typed in SHELL_PATH_MAX characters, as `tee`'s is: a longer one
+// (up to what a line holds) is refused before anything is checked or opened, and one that fits
+// opens exactly the path that was checked.
+TEST(redirect_target_longer_than_a_typed_path_is_refused) {
+    static const size_t lens[] = {SHELL_PATH_MAX + 1, 152, 200, 246};
+    for (size_t i = 0; i < sizeof(lens) / sizeof(lens[0]); i++) {
+        char target[256], line[300];
+        size_t n = lens[i] - strlen("/var/conf/p") - 1;
+        target[0] = '/';
+        memset(target + 1, 'a', n);
+        strcpy(target + 1 + n, "/var/conf/p");
+        CHECK_EQ(strlen(target), lens[i]);
+        snprintf(line, sizeof(line), "echo a > %s\r", target);
+        start(&io_plain);
+        tee_path[0] = tee_checked[0] = '\0';
+        type(line);
+        CHECK(strstr(fake.out, "\npath too long\n") != NULL);
+        CHECK_EQ(n_executed, 0);
+        CHECK_EQ(tee_path[0], '\0');           // nothing opened
+        CHECK_EQ(tee_checked[0], '\0');        // refused before the check
+        snprintf(line, sizeof(line), "echo a | tee %s\r", target);
+        type(line);
+        CHECK_EQ(n_executed, 0);
+        CHECK_EQ(tee_path[0], '\0');
+        shell_end(&sh);
+    }
+    char target[SHELL_PATH_MAX + 1], line[300];           // exactly SHELL_PATH_MAX: runs
+    target[0] = '/';
+    memset(target + 1, 'b', SHELL_PATH_MAX - 1);
+    target[SHELL_PATH_MAX] = '\0';
+    snprintf(line, sizeof(line), "echo a > %s\r", target);
+    start(&io_plain);
+    type(line);
+    CHECK(!strcmp(tee_card, "<echo a>\n"));
+    CHECK(!strcmp(tee_path, tee_checked));
+    CHECK(!strcmp(tee_path, target));
+    shell_end(&sh);
 }
 
 TEST(lines_against_the_grammar_run_nothing) {
@@ -5244,6 +5297,20 @@ TEST(a_secret_question_refused_in_a_chain_leaves_echo_on) {
     CHECK(!strcmp(executed[2], "abc"));
 }
 
+// The question refused in a chain is told it was cancelled (NULL, as Ctrl-C gives it), so its
+// owner frees what it holds; then all of it goes, as above.
+TEST(a_question_refused_in_a_chain_hears_cancel) {
+    start(&io_plain);
+    fake_answer_cancels = 0;
+    type("asksecret | rd\r");
+    CHECK(strstr(fake.out, "asksecret: not in a pipeline") != NULL);
+    CHECK_EQ(fake_answer_cancels, 1);
+    CHECK(sh.answer == NULL && !sh.secret);
+    type("ask | rd\r");
+    CHECK_EQ(fake_answer_cancels, 2);
+    CHECK(sh.answer == NULL && sh.job == NULL);
+}
+
 // shell_end() leaves nothing that was typed in RAM: the line being edited, the last line
 // entered (an answer the question refused included) and input typed ahead (F169).
 // shell_nth(): a shell is listed from shell_bind() to shell_forget(), through shell_end() (the
@@ -5887,8 +5954,68 @@ TEST(logout_with_background_jobs_asks_twice) {
     shell_end(&sh);
 }
 
+// A background job's own output is held (newest pushing out oldest); a file's, a pipe's into
+// another command and the foreground's are not.
+TEST(output_is_held_only_for_a_background_jobs_own_output) {
+    start(&io_plain);
+    fake_held = -1;
+    type("heldq\r");
+    CHECK_EQ(fake_held, 0);
+    type("heldq &\r");
+    idle(3);
+    CHECK_EQ(fake_held, 1);
+    fake_held = -1;
+    type("heldq > /held-q &\r");
+    idle(3);
+    CHECK_EQ(fake_held, 0);
+    fake_held = -1;
+    type("heldq | rd &\r");
+    idle(3);
+    CHECK_EQ(fake_held, 0);
+    shell_end(&sh);
+}
+
+// attach ends the shell that runs it, its jobs too: it asks first, as logout does, and only a
+// second attach in a row goes on (a logout's question isn't attach's).
+TEST(attach_with_background_jobs_asks_twice) {
+    start(&io_plain);
+    fake_attaches = 0;
+    type("attach\r");                       // no jobs: goes on at once
+    CHECK_EQ(fake_attaches, 1);
+    type("gen 100000 &\r");
+    clear_out();
+    type("attach\r");
+    CHECK_HAS("attach: 1 background job ('jobs'): attach again to end it, or drop the connection");
+    CHECK_EQ(fake_attaches, 1);
+    type("logout\r");                       // logout's own question, not a second attach
+    CHECK_HAS("logout: 1 background job");
+    clear_out();
+    type("attach\r");
+    CHECK_HAS("attach: 1 background job");
+    CHECK_EQ(fake_attaches, 1);
+    type("attach\r");                       // the second in a row
+    CHECK_EQ(fake_attaches, 2);
+    CHECK_EQ(fake.logouts, 0);
+    // Refused, then the connection drops and the shell is attached from another: the first
+    // attach or logout there asks again, though no line ran in between.
+    type("attach\r");
+    CHECK_HAS("attach: 1 background job");
+    shell_rebind(&sh, &io_plain, &fake);
+    clear_out();
+    type("attach\r");
+    CHECK_HAS("attach: 1 background job");
+    CHECK_EQ(fake_attaches, 2);
+    shell_rebind(&sh, &io_plain, &fake);
+    clear_out();
+    type("logout\r");
+    CHECK_HAS("logout: 1 background job");
+    CHECK_EQ(fake.logouts, 0);
+    shell_end(&sh);
+}
+
 // The caps (§3.2): 3 background jobs in a shell (4 with the foreground), 6 on the board, and a
 // finished job counts until its notice has been shown.
+#define RING_STEP_TEST 1024                 // shell_core.c's RING_STEP
 static shell_t sh2, sh3;
 static fake_t fake2, fake3;
 
@@ -6056,6 +6183,120 @@ TEST(held_output_stops_at_16_kb_on_the_board) {
     CHECK_EQ(held_now(&sh), 0u);
 }
 
+// Every shell can run one background job, whatever other shells hold (§3.2): with the board's
+// 16 KB held by two shells, a third shell's first job still gets one 1 KB step and completes; its
+// second pauses, and `jobs` and `jobs -o` say the board's held output is full. The board goes
+// over by that one step, no more.
+TEST(a_shell_can_always_run_one_background_job_with_output) {
+    start(&io_plain);
+    memset(&fake2, 0, sizeof(fake2));
+    memset(&fake3, 0, sizeof(fake3));
+    shell_init(&sh2, &io_plain, &fake2);
+    shell_init(&sh3, &io_plain, &fake3);
+    for (int i = 0; i < 3; i++)
+        type("gen 5000 &\r");
+    type_in(&sh2, &fake2, "gen 5000 &\r");
+    for (int i = 0; i < 40; i++) {
+        idle(1);
+        type_in(&sh2, &fake2, "");
+    }
+    CHECK_EQ(held_now(&sh) + held_now(&sh2), (size_t)SHELL_HELD_MAX);
+    // The third shell: a job that waits for room before each chunk, as rm -r does, completes
+    // (its notice shows at the idle prompt).
+    type_in(&sh3, &fake3, "chunky 600 200 &\r");
+    for (int i = 0; i < 40; i++)
+        type_in(&sh3, &fake3, "");
+    CHECK(strstr(fake3.out, "[1] done: chunky 600 200") != NULL);
+    CHECK_EQ(bg_used(&sh3), 0);
+    // Two at once: the first gets the shell's one step past the board's 16 KB, the second none.
+    type_in(&sh3, &fake3, "chunky 6000 200 &\r");
+    type_in(&sh3, &fake3, "chunky 600 200 &\r");
+    for (int i = 0; i < 40; i++)
+        type_in(&sh3, &fake3, "");
+    CHECK_EQ(sh3.bg[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(sh3.bg[0].held.len, (size_t)1000);
+    CHECK_EQ(sh3.bg[1].state, SHELL_BG_RUNNING);
+    CHECK(sh3.bg[1].paused && sh3.bg[1].held.cap == 0);
+    CHECK_EQ(held_now(&sh) + held_now(&sh2) + held_now(&sh3),
+             (size_t)SHELL_HELD_MAX + RING_STEP_TEST);
+    fake3.out_len = 0;
+    type_in(&sh3, &fake3, "jobs\r");
+    CHECK(strstr(fake3.out, "chunky 6000 200  (paused: 'jobs -o' shows its output)") != NULL);
+    CHECK(strstr(fake3.out, "chunky 600 200  (paused: the board's held output is full)") != NULL);
+    fake3.out_len = 0;
+    type_in(&sh3, &fake3, "jobs -o %2\r");
+    CHECK(strstr(fake3.out, "[2] no output held (paused: the board's held output is full") !=
+          NULL);
+    shell_end(&sh2);
+    shell_end(&sh3);
+    shell_forget(&sh2);
+    shell_forget(&sh3);
+    shell_end(&sh);
+    CHECK_EQ(held_now(&sh) + held_now(&sh2) + held_now(&sh3), 0u);
+}
+
+// The same for the board's 6 entries: a shell with none may start one more (the 7th), never two;
+// a shell that has one is refused at 6 as before.
+TEST(a_shell_can_always_start_one_background_job) {
+    start(&io_plain);
+    memset(&fake2, 0, sizeof(fake2));
+    memset(&fake3, 0, sizeof(fake3));
+    shell_init(&sh2, &io_plain, &fake2);
+    shell_init(&sh3, &io_plain, &fake3);
+    for (int i = 0; i < 3; i++) {
+        type("gen 100000 &\r");
+        type_in(&sh2, &fake2, "gen 100000 &\r");
+    }
+    CHECK_EQ(bg_used(&sh) + bg_used(&sh2), SOS_JOBS_BG_MAX);
+    type_in(&sh3, &fake3, "gen 100000 &\r");
+    CHECK_EQ(bg_used(&sh3), 1);                 // its first, the 7th on the board
+    fake3.out_len = 0;
+    type_in(&sh3, &fake3, "gen 1 &\r");
+    CHECK(strstr(fake3.out, "&: too many background jobs (7 on the board)") != NULL);
+    CHECK_EQ(bg_used(&sh3), 1);
+    type("kill %1\r");
+    idle(10);
+    clear_out();
+    type("gen 1 &\r");                         // sh has two: the board's count applies
+    CHECK_HAS("&: too many background jobs (6 on the board)");
+    shell_end(&sh2);
+    shell_end(&sh3);
+    shell_forget(&sh2);
+    shell_forget(&sh3);
+    shell_end(&sh);
+}
+
+// #755: a done notice starts by itself at the prompt; Ctrl-C then cuts it, but what the job
+// held is kept for `jobs -o` (said so), and the notice doesn't start again by itself.
+TEST(ctrl_c_on_a_done_notice_keeps_the_rest) {
+    start(&io_space);
+    fake_space = 100;                           // a slow client: the notice takes several passes
+    type("gen 3000 &\r");
+    type("raw\r");                              // busy in the foreground while it runs and ends
+    idle(12);
+    type("\x11");                               // back at the prompt: the notice starts
+    idle(1);
+    CHECK(sh.bg[0].state == SHELL_BG_DONE && sh.bg[0].held.len > 0);
+    size_t held = sh.bg[0].held.len;
+    clear_out();
+    type("\x03");                               // Ctrl-C
+    idle(5);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_DONE);
+    CHECK(sh.bg[0].held.len > 0 && sh.bg[0].held.len <= held && !sh.bg[0].showing);
+    CHECK_HAS("[1] the rest is kept: 'jobs -o %1' shows it\n");
+    CHECK(sh.job == NULL);                      // not started again
+    clear_out();
+    type("jobs\r");
+    CHECK_HAS("[1] done");
+    fake_space = 2048;
+    clear_out();
+    type("jobs -o %1\r");
+    idle(20);
+    CHECK_HAS("[1] done: gen 3000\n");
+    CHECK_EQ(bg_used(&sh), 0);                  // shown: freed
+    shell_end(&sh);
+}
+
 // `kill %n` cancels the job (its step hears cancel, with "killed" as the reason) and shows its
 // notice and held output at once; a bad or finished job is said so.
 TEST(kill_stops_a_background_job) {
@@ -6080,6 +6321,61 @@ TEST(kill_stops_a_background_job) {
     type("jobs\r");
     CHECK_HAS("no background jobs");
     shell_end(&sh);
+}
+
+// A background script's line with stages starts while the foreground waits at a question: the
+// line is the script's, and so are its stages (filters, a file), whatever the foreground does.
+TEST(script_line_keeps_its_stages_while_the_foreground_asks) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/s", "job\ngen 60 | grep nothing-matches\nsay counted | wc\n");
+    job_steps = 6;                              // line 1 runs for a few passes
+    job_silent = 100;
+    type("sh /s &\r");
+    idle(2);
+    type("ask\r");                              // the foreground now waits at a question
+    CHECK(sh.answer != NULL);
+    idle(30);                                   // the script's lines 2 and 3 start meanwhile
+    CHECK(sh.answer != NULL);
+    type("y\r");                                // answered; the done notice follows
+    idle(10);
+    CHECK(strstr(fake.out, "abcdefgh") == NULL);       // grep kept nothing
+    CHECK(strstr(fake.out, "1 2 14") != NULL);            // wc counted
+    shell_end(&sh);
+    job_silent = 0;
+}
+
+TEST(script_line_writes_its_file_while_the_foreground_asks) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/s", "job\ngen 600 > /copy\nsay next-line-ran\n");
+    job_steps = 6;
+    job_silent = 100;
+    type("sh /s &\r");
+    idle(2);
+    type("ask\r");
+    idle(30);
+    type("y\r");
+    idle(10);
+    CHECK_EQ(tee_len, 600);                     // all of it in the file
+    CHECK(strstr(fake.out, "abcdefgh") == NULL);       // none of it held for the terminal
+    CHECK(strstr(fake.out, "next-line-ran") != NULL);
+    shell_end(&sh);
+    // A command that writes all at once: the file is whole and nothing says it was cut.
+    start(&io_plain);
+    ff_reset();
+    ff_put("/s", "job\nsay one-go > /copy\nsay after\n");
+    type("sh /s &\r");
+    idle(2);
+    type("ask\r");
+    idle(30);
+    type("y\r");
+    idle(10);
+    CHECK_EQ(tee_len, 13);                      // "<say one-go>\n"
+    CHECK(strstr(fake.out, "incomplete") == NULL && strstr(fake.out, "stopped") == NULL);
+    CHECK(strstr(fake.out, "after") != NULL);
+    shell_end(&sh);
+    job_silent = 0;
 }
 
 // The session's end cancels every background job and frees its ring; the console's own lock
@@ -6236,6 +6532,35 @@ TEST(a_dash_line_may_fail) {
     shell_end(&sh);
 }
 
+// #756: a quoted or escaped '&' at the end of a script's line is a word, as at the prompt; an
+// unquoted one is still refused. watch takes it the same way.
+TEST(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch) {
+    char why[96];
+    CHECK(shell_sub_check_as(false, "say '&'", why, sizeof(why)) == NULL);
+    CHECK(shell_sub_check_as(false, "say \\&", why, sizeof(why)) == NULL);
+    CHECK(shell_sub_check_as(false, "say \"&\"  ", why, sizeof(why)) == NULL);
+    CHECK(shell_sub_check_as(false, "say a &", why, sizeof(why)) != NULL);
+    CHECK(shell_sub_check_as(false, "say a &  ", why, sizeof(why)) != NULL);
+    CHECK(shell_sub_check_as(false, "say a\\ &", why, sizeof(why)) == NULL);  // the word " &"
+    script_run(&io_plain, "say '&'\nsay \\&\n");
+    CHECK_HAS("<say &>\n<say &>\n");
+    shell_end(&sh);
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *w;
+    CHECK_EQ(capture("say '&'", 4096, &text, &len, &failed, &w), SHELL_CAPTURE_DONE);
+    CHECK(text && len == 8 && !memcmp(text, "<say &>\n", 8));
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(capture("say &", 4096, &text, &len, &failed, &w), SHELL_CAPTURE_GONE);
+    CHECK(w && strstr(w, "'&'"));
+    type("\x11");
+    shell_end(&sh);
+}
+
 // The whole file is checked first: an error names its line and nothing runs, not even the
 // lines before it. The check takes several passes for a long file, before any line runs.
 TEST(a_script_is_checked_before_anything_runs) {
@@ -6273,6 +6598,17 @@ TEST(a_script_is_checked_before_anything_runs) {
     big[sizeof(big) - 1] = '\0';
     script_run(&io_plain, big);
     CHECK_HAS("sh: x.sh: over 16 KB: not run; nothing ran");
+    shell_end(&sh);
+    // A file of 4 GiB or more on exFAT is said to be UINT32_MAX bytes (script_fs.c, #758), not
+    // its size's low 32 bits (4 GiB + 100 would read as 100): refused too, before a line runs.
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "say small\n");
+    ff_find("/x.sh")->id.size = UINT32_MAX;
+    type("sh x.sh\r");
+    idle(60);
+    CHECK_HAS("sh: x.sh: over 16 KB: not run; nothing ran");
+    CHECK_EQ(n_executed, 0);
     shell_end(&sh);
     char many[4096] = "";                   // 60 lines: four passes of checking first
     for (int i = 0; i < 59; i++)
@@ -6727,12 +7063,15 @@ TEST_MAIN(
     RUN(redirect_writes_the_output_to_a_file_and_nothing_to_the_terminal);
     RUN(unknown_command_is_said_on_the_terminal_and_runs_no_stage);
     RUN(redirect_refused_runs_nothing);
+    RUN(redirect_target_longer_than_a_typed_path_is_refused);
     RUN(lines_against_the_grammar_run_nothing);
     RUN(pipe_stage_that_does_not_parse_runs_nothing);
     RUN(pipe_ctrl_c_drops_what_tail_holds);
     RUN(capture_runs_a_line_under_a_full_screen_job);
     RUN(capture_keeps_the_commands_messages);
     RUN(capture_refuses_what_cant_be_watched);
+    RUN(script_line_keeps_its_stages_while_the_foreground_asks);
+    RUN(script_line_writes_its_file_while_the_foreground_asks);
     RUN(capture_refuses_job_control_and_lists_jobs);
     RUN(capture_tells_a_dropped_question);
     RUN(capture_survives_background_steps);
@@ -6865,6 +7204,7 @@ TEST_MAIN(
     RUN(question_without_history_and_secret_question_get_none);
     RUN(question_history_needs_a_terminal);
     RUN(a_secret_question_refused_in_a_chain_leaves_echo_on);
+    RUN(a_question_refused_in_a_chain_hears_cancel);
     RUN(shells_are_listed_until_forgotten);
     RUN(the_end_of_a_session_wipes_what_was_typed);
     RUN(a_background_job_is_held_until_its_notice);
@@ -6891,6 +7231,9 @@ TEST_MAIN(
     RUN(a_job_waiting_for_more_room_than_is_left_is_paused);
     RUN(a_job_that_ignores_the_room_is_not_paused);
     RUN(held_output_stops_at_16_kb_on_the_board);
+    RUN(a_shell_can_always_run_one_background_job_with_output);
+    RUN(a_shell_can_always_start_one_background_job);
+    RUN(ctrl_c_on_a_done_notice_keeps_the_rest);
     RUN(kill_stops_a_background_job);
     RUN(the_session_end_cancels_background_jobs_the_lock_does_not);
     RUN(a_background_step_has_its_own_owner_and_no_terminal);
@@ -6902,10 +7245,13 @@ TEST_MAIN(
     RUN(ctrl_c_at_the_prompt_leaves_background_jobs);
     RUN(a_background_redirect_and_chain);
     RUN(logout_with_background_jobs_asks_twice);
+    RUN(output_is_held_only_for_a_background_jobs_own_output);
+    RUN(attach_with_background_jobs_asks_twice);
     RUN(a_script_runs_its_lines_in_order);
     RUN(a_script_stops_at_the_first_failed_line);
     RUN(a_dash_line_may_fail);
     RUN(a_script_is_checked_before_anything_runs);
+    RUN(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch);
     RUN(a_script_has_the_rights_of_its_shell);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);

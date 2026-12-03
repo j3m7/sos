@@ -171,6 +171,7 @@ All in **[console]**; each also works over SSH, except `pin` (rows 11-14: consol
 | 5 | `power` | supply voltage, and USB power present |
 | 6 | `mem` | heap and stack use, by feature; core 0 stack high-water mark |
 | 6a | `mem` (its first two lines) | `heap:  N in use, N top, N total`, then `largest free block N (N above the top)` (#687). The largest block is at most the free total (total - in use); on an idle board it's close to "above the top", and lower than the free total when there are holes below the top |
+| 6b | **[ssh]** the stack under nested scripts (#783): `echo "sh /review/s2.sh \| grep ." > /review/s1.sh`, the same from s2 to s3 and from s3 to s4, then `echo "ls /sys/man \| grep ." > /review/s4.sh`; `mem` on the console; `sh /review/s1.sh \| grep . > /review/f &`; when `[1] done` shows, `mem` again | `[1] done: sh /review/s1.sh \| grep . > /review/f`, and `mem`'s `stack: N peak of 8192 bytes` at about 3.3 KB in the debug build after the job (2.3 KB before it, 2026-12-03; 4.8 KB after it before #819). Stop if it is over about 6 KB: write down the figure and the build |
 | 7 | `net` | Wi-Fi link state, address, the resolvers (`dns:`, with their source) and DNS lookups (hits, misses, refused), ARP counters |
 | 8 | `health` | one line per check (resets, clocks, flash, trng, crypto, crypto-ssh, glitch, stack, heap, chip-temp, supply, rtc-drift, load ...), each PASS, WARN, FAIL or SKIP with a reason, and the boot checks' time |
 | 9 | `health run heap` | that check run now, with its result |
@@ -379,9 +380,9 @@ Keep one SSH session open beside the console.
    still `keep` (the copy went to `big.txt.part` and replaces the destination only when whole,
    #556), and `ls` shows no `big.txt.part`. `rm big.txt`.
 8a. `echo x > c.part`, then `cp a.txt c`.
-   You should see: `cp: c.part exists (move or remove it)`: a `.part` already there is someone's
-   file, never written over (`fetch` and `gzip` say the same; `tar xf` skips the entry with `its
-   .part exists (move or remove it)`). `rm c.part`.
+   You should see: `cp: c.part: exists (move or remove it)`: a `.part` already there is someone's
+   file, never written over (`fetch` and `gzip` say the same; `tar xf` skips the entry with
+   `c.part exists (move or remove it)`). `rm c.part`.
 9. A file with escape sequences: `cd /review`, then
    `lua -e "sos.write('/review/esc.txt', '\27]0;pwned\7 \27[31mred\27[0m \226\128\174 x\n')"`,
    then `cat esc.txt`.
@@ -1103,10 +1104,10 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    You should see: the board flashed and restarted. Reopen picocom and log in. (There is no
    SSH or Wi-Fi in this image: the rest of this section is on the console.)
 6. **[console]** `version`
-   You should see: a `features:` line, with `(off: NET TLS HTTP NTS SSH)` at its end.
+   You should see: a `features:` line, with `(off: NET TLS HTTP NTS SSH CHAT MAIL)` at its end.
 7. `help`, then type `wi` and Tab.
-   You should see: no `wifi`, `net`, `ping`, `ssh`, `key`, `http`, `fetch`, `nts` or `tls` in
-   `help`, and Tab completes nothing.
+   You should see: no `wifi`, `net`, `ping`, `ssh`, `key`, `http`, `fetch`, `nts`, `tls`,
+   `who`, `wall`, `chat` or `mail` in `help`, and Tab completes nothing.
 8. `wifi`
    You should see: `wifi: unknown command (try 'help')`.
 9. `health`

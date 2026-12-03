@@ -41,6 +41,9 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 - **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip`, `tar` and
   Lua's `sos.http.download` never write over one: they refuse with `x.part: exists (move or
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
+- **A name too long to take `.part`** (FatFs allows 255 characters: 251 and more) is written
+  to its name cut to 250 characters + `.part`, in the same directory, by all of them
+  (`src/files/partname.h`); the cut never splits a character.
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
@@ -439,6 +442,9 @@ sftp> get notes.txt
   has got and a reset loses at most the last second of it (see above).
 - Each session uses up to ~100 KB of heap while transferring. A transfer's open files count as in
   use, like a running `cp` (see above); a client that disconnects mid-transfer releases them.
+- SFTP keeps at most 8 files and directories open at once, over all sessions; of those, at most
+  4 directories being listed, 2 per session (`src/ssh/sftp_fs.c`). One more is refused with a
+  failure.
 - Every change to the card, from SFTP or the file commands, passes one check,
   `files_write_allowed()` in `src/files/files.c`. Everything is allowed except changing `/sys`,
   `/var` itself and `/var/conf`, which only the console may do (see
