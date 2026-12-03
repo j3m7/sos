@@ -398,6 +398,8 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     pipeline_t *p = &sh->pipe;
     if (p->sink == PIPE_SINK_PAGER && p->buf && (!p->paging || p->capturing))
         pipe_append(sh, buf, len);          // under `| more`: part of what the pager shows
+    else if (p->sink == PIPE_SINK_CAPTURE && p->buf && p->capturing)
+        p->out(sh, buf, len);               // watch's line: part of its frame (capture_append())
     else
         term_out(sh, buf, len);
 }
@@ -519,6 +521,9 @@ static void wipe(void *p, size_t n) {
 }
 
 void shell_clear_history(shell_t *sh) {
+    // The last line's copy for the pager's row and the messages: kept while its command runs.
+    if (!sh->job && !sh->answer && !sh->chain)
+        wipe(sh->pipe.name, sizeof(sh->pipe.name));
     lineedit_wipe_kill(&sh->le);        // the kill buffer goes with the history
     wipe(&sh->search, sizeof(sh->search));  // and a search in it: query, last query, the lot
     sh->search.entry = -1;
@@ -1361,14 +1366,16 @@ static void run_line(shell_t *sh, char *cmd) {
     sh->job_failed = false;                 // the line's own, from here (a job it starts and
     sh->pipe.failed = false;                // Ctrl-Z sends to the background takes them along;
                                             // a line without stages leaves pipe.failed set)
-    history_add(sh, cmd);
-    pipeline_t *p = &sh->pipe;
-    snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
     // as typed, before it is split: a locked console gets its refusal (or runs a rescue
     // command, which login.c knows by its whole line), never a message about quotes.
-    if (sh->io->admin && login_gate(sh, cmd))
+    if (sh->io->admin && login_gate(sh, cmd)) {
+        wipe(cmd, strlen(cmd));             // kept nowhere: not in the history, nor below
         return;
+    }
+    history_add(sh, cmd);
+    pipeline_t *p = &sh->pipe;
+    snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
     // ends in " &" (or is "&"), and the split's last word is "&" (`\ &` is the word " &").
     size_t len = strlen(cmd);

@@ -163,7 +163,28 @@ TEST(the_total_is_still_checked_first) {
     CHECK(why && !strcmp(why, "not enough free memory for a TLS connection"));
 }
 
+// The card's approved roots load at setup, in one block of the file's size, freed before the
+// handshake (#760): the larger of the two is needed, after what connections still opening need.
+TEST(the_roots_file_counts_at_setup) {
+    size_t big = 63 * 1024, small = 2 * 1024;
+    CHECK(tls_admit_setup(0, false, 0, 0, 0) == NULL);                  // no file: nothing more
+    CHECK(tls_admit_setup(0, true, big, 0, 0) == NULL);                 // plain: no setup
+    CHECK(tls_admit_setup(0, false, small, TLS_HEAP_NEEDED, TLS_HEAP_NEEDED) == NULL);
+    CHECK(tls_admit_setup(0, false, big, TLS_HEAP_NEEDED, TLS_HEAP_NEEDED) != NULL);
+    size_t need = big + TLS_SETUP_MARGIN;
+    CHECK(tls_admit_setup(0, false, big, need, need) == NULL);
+    CHECK(tls_admit_setup(0, false, big, need - 1, need) != NULL);
+    CHECK(tls_admit_setup(1, false, big, need, need) != NULL);          // one still opening
+    CHECK(tls_admit_setup(1, false, big, need + TLS_HEAP_NEEDED, need) == NULL);
+    CHECK(tls_admit_setup(1, false, big, TLS_HEAP_NEEDED / 2, need) != NULL);   // no wrap
+    const char *why = tls_admit_setup(0, false, big, PLENTY, big - 1);   // holes: no block for it
+    CHECK(why && !strcmp(why, TLS_NO_BLOCK));
+    why = tls_admit_setup(0, false, big, need - 1, PLENTY);
+    CHECK(why && strstr(why, "not enough free memory for a TLS connection"));
+}
+
 TEST_MAIN(
+    RUN(the_roots_file_counts_at_setup);
     RUN(holes_refuse_what_the_total_admits);
     RUN(a_piece_that_fits_either_block_but_not_both_is_refused);
     RUN(plain_connections_need_their_ring_only);

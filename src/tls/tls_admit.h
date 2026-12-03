@@ -57,6 +57,15 @@ typedef enum {
 const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
                       bool plain, size_t heap_free, size_t heap_largest, size_t ring);
 
+// The session's setup loads the approved roots file from the card (tls/certstore.c): the file
+// in one block of its size, `setup` bytes (0: none), with the context and the roots loaded into
+// it beside it, TLS_SETUP_MARGIN at most (7.6 KB measured for 32 roots). It is freed before the
+// handshake, so it needs the larger of that and TLS_HEAP_NEEDED, not both. NULL if it fits after
+// what `opening` connections still need (as tls_admit()), otherwise why not (#760).
+#define TLS_SETUP_MARGIN (16 * 1024)
+const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t heap_free,
+                            size_t heap_largest);
+
 // While the clock isn't set, a certificate's dates can't be checked. The system's own connection
 // (NTS-KE, the one that sets the clock) goes ahead with dates waived (tls_dates_waived()); a
 // TLS_USER one is refused before it starts, with TLS_CLOCK_NOT_SET, until the time is synced
