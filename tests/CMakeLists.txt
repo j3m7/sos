@@ -320,6 +320,7 @@ add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_R
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
 
 # src/edit/pager.c: the pager's window, keys and screen.
@@ -478,6 +479,8 @@ if (BASH_EXE)
     add_test(NAME version_cmake COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/version-cmake-test.sh)
     # tools/release/gate.sh: a release is a tag on main whose CI passed (#658).
     add_test(NAME release_gate COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-gate-test.sh)
+    # tools/release/notes.sh: the upgrade facts compare with the last release, not a candidate.
+    add_test(NAME release_notes COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-notes-test.sh)
     # tools/release/no-wifi-check.py: a release carries no Wi-Fi driver (THIRD_PARTY.md).
     add_test(NAME release_no_wifi COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-no-wifi-test.sh)
     # tools/release/licenses.sh: the license bundle is written whole or not at all.
@@ -591,6 +594,7 @@ add_test(NAME nts_sync COMMAND test_nts_sync)
 # src/tls/certbundle.c: PEM bundles and DER certificates for /certs/roots.pem (base64 from config.c).
 add_executable(test_certbundle test_certbundle.c ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_certbundle PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_certbundle PRIVATE CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
 add_test(NAME certbundle COMMAND test_certbundle)
 
 # tools/host/mkconfig.c: the provisioning file and the config image written by tools/provision.sh.
