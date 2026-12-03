@@ -209,7 +209,8 @@ While a task runs, a deleted entry's number isn't given to a new one: the end's 
 crash marker (§8) name the task's entry.
 
 The runner (`runner_t`, 5056 B on the board: its `shell_t`, 3992 B as an SSH session's shell
-after #652, the inner line's state, the line, the output line) is on `HEAP_SHELL`, allocated when the task starts and freed when it ends, bound to a channel of cron's own:
+after #652, the inner line's state, the line, the output line) is on `HEAP_SHELL`, allocated
+when the task starts and freed when it ends, bound to a channel of cron's own:
 
 - `read` gives nothing; `columns` is -1 (no terminal: no progress lines, no screen); `admin` is
   false; `logout` is NULL.
