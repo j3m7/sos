@@ -131,7 +131,7 @@ DESCRIPTION
                     on problems, FAIL on clusters two files share or that are
                     used but marked free (the next write can overwrite a file;
                     'sd check fix' first). SKIP on a mounted card. The card
-                    stays unmounted; any file command mounts it again
+                    stays unmounted; 'sd mount' mounts it again
 
     A change of status is logged (facility kern): a FAIL at err, a WARN at
     warning, the way back to PASS at notice. A board that stays healthy logs

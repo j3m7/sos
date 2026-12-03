@@ -481,6 +481,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "                  erase and format the SD card: encrypted unless plain,\n");
         shell_printf(sh, "                  showing the card's key once, to store offline\n");
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
+        shell_printf(sh, "sd mount          mount it again after sd unmount\n");
 #if SOS_HAVE_FSCK
         shell_printf(sh, "sd check          check the unmounted card's file system (reads only)\n");
 #endif
@@ -1036,7 +1037,7 @@ static void cmd_log(shell_t *sh, char *args) {
             shell_printf(sh, "files:   stopped: writing %s failed (%s); %s\n",
                          st.error_path, st.error,
                          st.card_mounted ? "to start them, unmount the card and mount it again "
-                                           "(`sd unmount`, then any file command)"
+                                           "(`sd unmount`, then `sd mount`)"
                          : sdcard_detect_gpio() >= 0 ? "they start again when a card is put in "
                                                        "(card detect)"
                                                      : "they start again when the card answers "
@@ -2362,6 +2363,7 @@ static const shell_word_t sd_words[] = {
     W("speed"),
     {"test", NULL, SHELL_ADMIN},
     {"format", (const shell_word_t[]){W("exfat"), W("fat32"), W("plain"), END}, SHELL_ADMIN},
+    {"mount", NULL, SHELL_ADMIN},
     {"unmount", NULL, SHELL_ADMIN},
 #if SOS_HAVE_FSCK
     {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ADMIN},

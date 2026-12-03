@@ -20,10 +20,10 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   while the clock isn't set), and each boot starts a file with a `--- boot: SOS <commit>, last
   reset: <why> ---` line. Warnings and errors are written at once, the rest within 5 s. The card
   is mounted for this at boot; without one, messages wait in the 4 KB history, a mount is tried
-  quietly every minute (not after `sd unmount`, until something mounts the card again), and
+  quietly every minute (not after `sd unmount`, until `sd mount`), and
   once one is in they're written, with a line saying how many were dropped meanwhile.
   Encrypted or plain, whichever card is in. A failed write stops the files until the card is
-  mounted again (with the card still mounted: `sd unmount`, then `sd`). One that fails only for
+  mounted again (with the card still mounted: `sd unmount`, then `sd mount`). One that fails only for
   a while is tried again every 5 s by itself: memory short, a log file open in a reader (an SFTP
   get of `auth.log`, `more`), every FatFs file handle in use, or the card full (until space is
   freed). `log` shows the state; `log file <level>` sets what's written (default `info`).

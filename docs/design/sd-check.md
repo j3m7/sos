@@ -47,10 +47,21 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
   mount at all. An encrypted card reads exactly like a plain one, offset by 8192 sectors.
 - **Mount state:** `sdcard_mount()` is called on demand by `files.c`, SFTP (`ssh/sshd.c`), Lua,
   the editor, `man`, the TLS root loader (`tls/certstore.c`) and the log writer at start.
-  `sdcard_mount()` **clears `unmounted_by_hand`**, so after `sd unmount` any of these mounts the
-  card again; only the log writer's once-a-minute retry (`sdcard_mount_retry()`) respects the
-  flag. `sd unmount` (console only, refused while `files_busy()`) does `f_unmount`, sets
-  `unmounted_by_hand`, forgets the key (`crypt_off()`) and sets `STA_NOINIT`.
+  `sd unmount` (console only, refused while `files_busy()`) does `f_unmount`, sets
+  `unmounted_by_hand`, forgets the key (`crypt_off()`) and sets `STA_NOINIT`. **While
+  `unmounted_by_hand` is set, `mount()` refuses** (#766), so none of the callers above mounts
+  the card, nor `sd`/`sd info`, `sd test` or the log writer's once-a-minute retry
+  (`sdcard_mount_retry()`). With a shell it says `the card was unmounted with 'sd unmount':
+  'sd mount' on the serial console mounts it again`; `sd` says `unmounted by hand`. Only an act
+  on the card in the socket clears the flag: `sd mount` (console only), the card put back
+  (card detect: out, then in), or a confirmed `sd format` (its question names the card by
+  initializing it, without mounting; the flag is cleared once the format succeeded, so a
+  refused or failed format leaves the card unmounted). `sd speed <MHz>` sets the clock for
+  the next mount without mounting.
+  `files_busy()` counts only `files_hold()` holders. A file that is only read across main-loop
+  passes without a hold (Lua's held file, `sos.hashfile`, `tail -f`) is cut at the unmount:
+  FatFs refuses the stale handle at its next read, and the volume is untouched. Holds for them
+  are #849.
 
 ## 2. The rule: only unmounted
 
@@ -94,7 +105,7 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
    start on a card that hasn't mounted since boot, where the flag is false, so the check sets
    it rather than leaving it as it was. Whoever just checked the card may be about to pull it,
    and the log writer's quiet retry shouldn't remount it under them. The card ends up as
-   `sd unmount` leaves it: the next file command mounts it, and the quiet retry doesn't.
+   `sd unmount` leaves it: unmounted until `sd mount` (§1).
 6. **Reads only** in the check phases. The checker gets a read callback and no write callback.
    Repair (§10) adds writes later, and only under the same rule.
 
