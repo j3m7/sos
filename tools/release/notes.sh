@@ -10,7 +10,8 @@
 #   - Upgrade facts read from the tree: the config schema this release writes, against the
 #     previous release's (a downgrade past a schema bump loses the configuration). A board's
 #     minimum image is the machine's (boards.conf, docs/development.md), not the release's.
-#   - Which image is which, and how to check them.
+#   - Which image is which, and how to check them: every file's attestation, pinned to the
+#     release workflow at the tag, and the tag's signature.
 #   - The dependency table (tools/release/deps.sh's output, DEPS).
 #
 #   tools/release/notes.sh TAG COMMIT DEPS > notes.md
@@ -24,6 +25,9 @@ if [[ $# -ne 3 ]]; then
 fi
 tag=$1 commit=$2 deps=$3
 repo=${GITHUB_REPOSITORY:-j3m7/sos}
+# The release signing key's fingerprint, for the tag check the notes print.
+fpr=$(ssh-keygen -lf keys/release-signing.pub | awk '{print $2}')
+[[ $fpr == SHA256:* ]] || { echo "notes: no fingerprint for keys/release-signing.pub" >&2; exit 1; }
 
 # schema <rev>: the config schema the firmware at <rev> writes (src/core/config.h, the normal
 # build's, not the test bump's); empty before the define existed.
@@ -74,12 +78,30 @@ echo "- \`sos-$tag-tools.tar.gz\`: flash.sh, provision.sh, seal.sh, tools/board/
 echo "- \`sos-$tag-licenses.tar.gz\`: SOS's license, THIRD_PARTY.md and the license of each library"
 echo "  the images are built from. They come with the images: keep them with any copy you pass on."
 echo
-echo "Check what you downloaded:"
+echo "Check what you downloaded. Every file has its own attestation from the release workflow at"
+echo "this tag; check each one you use, not only the checksums (SHA256SUMS is a list, not a"
+echo "signature):"
 echo
 echo '```sh'
-echo "sha256sum -c --ignore-missing SHA256SUMS"
-echo "gh attestation verify sos-$tag-offline.uf2 --repo $repo"
+echo "fail=0"
+echo "for f in sos-$tag-*; do"
+echo "    if gh attestation verify \"\$f\" --repo $repo \\"
+echo "        --signer-workflow $repo/.github/workflows/release.yml --source-ref refs/tags/$tag >/dev/null"
+echo "    then echo \"verified: \$f\"; else echo \"NOT VERIFIED: \$f\"; fail=1; fi"
+echo "done"
+echo "[ \$fail = 0 ] && echo 'all files verified'"
 echo '```'
+echo
+echo "Any \`NOT VERIFIED\` line means that file is not the one the release workflow built: don't use"
+echo "it. The tag itself is signed with the release key; in a clone of the repository:"
+echo
+echo '```sh'
+echo "git fetch origin tag $tag"
+echo "git -c gpg.ssh.allowedSignersFile=keys/allowed_signers tag -v $tag"
+echo '```'
+echo
+echo "It should say \`Good \"git\" signature for sos-release with ED25519 key $fpr\`, the key"
+echo "\`keys/README.md\` names."
 echo
 echo "### Dependencies"
 echo
