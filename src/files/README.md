@@ -261,7 +261,8 @@ includes, no SOS warnings).
   incomplete. Messages go through `shell_eprintf()`, never down the pipe.
 - **`bigjob.c`** (shared with `fetch`): one archive job at a time across the shells.
   `bigjob_try_begin()` returns the running job's name when another holds the slot, and the
-  caller prints `BIGJOB_BUSY_FMT` (`busy: <command> is running in another shell`).
+  caller says so with `shell_bigjob_busy()` (`busy: <command> is running in another shell`, or
+  `in job <n>` / `in the foreground` when one of this shell's jobs holds it).
 
 ## `tar.c`, `tar_parse.c`, `tar_create.c`, `tar_write.c`: tar t, x and c, to and from pipes
 
@@ -369,10 +370,11 @@ sd check on every image.
 ## `bigjob.c`: one archive job at a time (pure C, host tested)
 
 `fetch`, `gunzip`, `zcat`, `gzip` and `tar` ([archives.md](../../docs/design/archives.md)
-§5.2) each hold tens of KB of heap while they run, so they take turns across all shells:
-`bigjob_try_begin(name)` admits one (NULL) or names the one running, which the command reports
-with `BIGJOB_BUSY_FMT` (`busy: <command> is running in another shell`); `bigjob_end()` when
-the job ends, however it ends.
+§5.2) each hold tens of KB of heap while they run, so they take turns across all shells and
+jobs: `bigjob_try_begin(name, shell_job_owner(sh))` admits one (NULL) or names the one running,
+which the command reports with `shell_bigjob_busy()`; `bigjob_end()` with the owner kept from
+its start when the job ends, however it ends. The owner is the line's, so it follows a job
+through Ctrl-Z, `bg` and `fg`.
 
 ## `fsck.c`: checking the card (pure C, host tested)
 

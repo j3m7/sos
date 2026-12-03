@@ -108,8 +108,9 @@ TO A PIPE
 
     Writes follow the same rules as 'cp': /sys and /var/conf only from the
     console, the file is synced about once a second, and the card can't be
-    unmounted meanwhile. One fetch runs at a time across all shells: another
-    is refused with 'busy: fetch is running in another shell'. It counts as
+    unmounted meanwhile. One fetch runs at a time across all shells and jobs:
+    another is refused with 'busy: fetch is running in another shell' (or
+    'in job <n>', 'in the foreground': see 'jobs'). It counts as
     one of the two HTTP requests that can run at once ('man http'), https or
     plain.
 

@@ -991,6 +991,80 @@ TEST(a_paused_background_job_lets_a_detached_shell_expire) {
     finish();
 }
 
+// `attach` replays the detach ring (the foreground's output), then at the prompt each background
+// job in number order: [1]'s done notice with its output, [2] still running with what it held;
+// [3], stopped, keeps its output for `fg` and isn't told again (jobs.md §3.4, #719).
+TEST(attach_replays_the_ring_then_the_jobs_in_order) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    type(&fk[0], "count 12 &\r");                   // [1]: done while detached
+    shell_poll(&s->sh);
+    type(&fk[0], "count 400 &\r");                 // [2]: still running at attach
+    shell_poll(&s->sh);
+    type(&fk[0], "count 300\r");
+    shell_poll(&s->sh);
+    shell_poll(&s->sh);
+    type(&fk[0], "\x1a");                          // [3]: stopped
+    shell_poll(&s->sh);
+    shell_poll(&s->sh);
+    CHECK_EQ(s->sh.bg[2].state, SHELL_BG_STOPPED);
+    type(&fk[0], "count 4\r");                     // the foreground, printing while detached
+    shell_poll(&s->sh);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 1000, &why));
+    for (int i = 0; i < 40; i++)
+        detach_poll(2000 + (uint64_t)i, NULL);
+    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_DONE);
+    CHECK_EQ(s->sh.bg[1].state, SHELL_BG_RUNNING);
+    CHECK(s->sh.bg[1].held.len > 0);
+    CHECK(strstr(ring_text(s), "count 1") != NULL);    // the foreground's, in the detach ring
+    CHECK(strstr(ring_text(s), "[1]") == NULL);
+    clear(&fk[1]);
+    detach_attach(s, &io, &fk[1], 0, 3000);
+    for (int i = 0; i < 10; i++)
+        shell_poll(&s->sh);
+    const char *out = fk[1].out;
+    const char *fgout = strstr(out, "count 1\r\n");
+    const char *done = strstr(out, "[1] done: count 12\r\ncount 12\r\ncount 11\r\n");
+    const char *run = strstr(out, "[2] running: count 400\r\ncount 400\r\n");
+    CHECK(fgout && done && run);
+    CHECK(fgout < done && done < run);
+    CHECK(strstr(out, "[3]") == NULL);              // told at ^Z; its output waits for `fg`
+    CHECK(!run || strstr(run + 1, "[2] running") == NULL);  // once
+    CHECK(!s->sh.bg[1].replay);
+    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_FREE);
+    drop(s);
+    finish();
+}
+
+// A job that ends between `attach` and the prompt (a foreground job still running) is shown once,
+// by its done notice, not also as running.
+TEST(a_job_ending_before_the_prompt_is_shown_once) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    type(&fk[0], "count 30 &\r");
+    shell_poll(&s->sh);
+    type(&fk[0], "count 200\r");                   // the foreground: the prompt waits for it
+    shell_poll(&s->sh);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 1000, &why));
+    for (int i = 0; i < 4; i++)
+        detach_poll(2000 + (uint64_t)i, NULL);
+    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_RUNNING);
+    clear(&fk[1]);
+    detach_attach(s, &io, &fk[1], 0, 3000);
+    CHECK(s->sh.bg[0].replay);
+    for (int i = 0; i < 400 && s->sh.bg[0].state != SHELL_BG_FREE; i++)
+        shell_poll(&s->sh);
+    CHECK_EQ(s->sh.bg[0].state, SHELL_BG_FREE);
+    const char *done = strstr(fk[1].out, "[1] done: count 30\r\ncount 30\r\n");
+    CHECK(done != NULL);
+    CHECK(strstr(fk[1].out, "[1] running") == NULL);
+    CHECK(!done || strstr(done + 1, "[1] done") == NULL);
+    drop(s);
+    finish();
+}
+
 TEST_MAIN(
     RUN(wanted_only_with_something_to_keep);
     RUN(detach_keeps_question_and_history);
@@ -1015,4 +1089,6 @@ TEST_MAIN(
     RUN(rebind_keeps_the_session);
     RUN(background_notices_wait_for_attach);
     RUN(a_paused_background_job_lets_a_detached_shell_expire);
+    RUN(attach_replays_the_ring_then_the_jobs_in_order);
+    RUN(a_job_ending_before_the_prompt_is_shown_once);
 )

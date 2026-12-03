@@ -90,8 +90,7 @@ typedef struct {
         } setup;
     } u;
     files_hold_t hold;              // the files hold (files.h), given back at the end
-    const void *big;                // its bigjob owner, from its start (shell_job_owner() then:
-                                    // Ctrl-Z, `bg` and `fg` move it between shell and entry)
+    const void *big;                // its bigjob owner (shell_job_owner() at its start)
 } fetch_job_t;
 
 _Static_assert(sizeof(((fetch_job_t *)0)->u.buf) >= ERROR_BODY * 2 + 3, "error body text");
@@ -517,7 +516,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
 
     const char *other = bigjob_try_begin("fetch", shell_job_owner(sh));
     if (other) {
-        shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+        shell_bigjob_busy(sh, "", other);
         shell_job_failed(sh);
         return;
     }

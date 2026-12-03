@@ -113,8 +113,7 @@ typedef struct {
     uint8_t buf[BUF];
     uint8_t zbuf[BUF];
     files_hold_t hold;              // the files hold (files.h), given back at the end
-    const void *big;                // its bigjob owner, from its start (shell_job_owner() then:
-                                    // Ctrl-Z, `bg` and `fg` move it between shell and entry)
+    const void *big;                // its bigjob owner (shell_job_owner() at its start)
 } tarc_t;
 
 static const uint8_t zero_block[TAR_BLOCK];
@@ -678,7 +677,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     }
     const char *other = bigjob_try_begin("tar", shell_job_owner(sh));
     if (other) {
-        shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+        shell_bigjob_busy(sh, "", other);
         shell_job_failed(sh);
         return;
     }

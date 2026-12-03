@@ -8,12 +8,14 @@ SYNOPSIS
 
 DESCRIPTION
     When an SSH connection drops (the client is killed, Wi-Fi is lost, you
-    type ssh's '~.') while its shell has a command running, commands typed
-    ahead or an open question, the shell is kept instead of ended: the
-    command goes on, and the newest 4 KB of its output is saved. Such a shell
-    is 'detached'. A shell at an idle prompt is ended. A full-screen program
-    ('edit', 'more') is kept too, unsaved changes included, and redraws for
-    your terminal when you attach. At most 2 shells are kept.
+    type ssh's '~.') while its shell has a command running (in the
+    foreground or the background), commands typed ahead, an open question
+    or a background job's notice not yet shown, the shell is kept instead
+    of ended: the command goes on, and the newest 4 KB of its output is
+    saved. Such a shell is 'detached'. A shell at an idle prompt is ended.
+    A full-screen program ('edit', 'more') is kept too, unsaved changes
+    included, and redraws for your terminal when you attach. At most 2
+    shells are kept.
 
     'attach' alone lists your detached shells (d1, d2) and your other live
     sessions that are worth keeping, each with its command and its state
@@ -24,7 +26,9 @@ DESCRIPTION
     It prints 'attached to d1 (detached 12m ago)', then '[... <n> bytes not
     shown ...]' if output was lost, then the saved output, then the prompt or
     the open question again. The history, the running command and the question
-    carry over.
+    carry over. Background jobs ('&', see 'jobs') carry over too, and went on
+    while detached: at the prompt, each one's held output follows, in job
+    order ("[1] done: ...", "[2] running: ...").
 
     'attach <n>' takes over live session n (the number 'ssh' shows) when it is
     yours and worth keeping. Use it after Wi-Fi drops: the board only notices
