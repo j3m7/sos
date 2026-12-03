@@ -133,6 +133,12 @@ translation (`crlf`), and `admin` (true for the console only).
   args)` gets them joined with single spaces (`words_join()`) as one flat string (free text such
   as `echo`, `wall`, and the commands not moved yet). `shell_tables_check()` (`cmdcheck.c`)
   checks the rule: in debug builds at startup, and in `tests/test_files.c`.
+- **Captured lines** (`shell_capture_start()`/`shell_capture_feed()`, #718, for `watch`): a
+  line run under a full-screen job with the sink `PIPE_SINK_CAPTURE`, a fixed block. It uses the
+  pager's `paging`/`capturing` flags (the job's frames reach the terminal, the command's output
+  the capture) and keeps a command that became a job in `pipe.prod`, stepped by the feed; the
+  full-screen job's own `job`/`key` are put back around the command's start. Not in `piped()`
+  (`to_pipe()` checks the sink), so `line_started()` never releases it.
 - **File forms** (`fileform.c`, pure C, host tested, #715): `head [<n>] <file>`, `grep ... <text>
   <file>` and `wc <file>` are rewritten on the line's words, right after `words_split()`, into
   `cat <file> | <filter>` with any later stages kept, so they run as any pipeline. `tail <file>`

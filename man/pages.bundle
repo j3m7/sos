@@ -3603,6 +3603,53 @@ DESCRIPTION
 
 SEE ALSO
     chat, who
+@@ watch
+NAME
+    watch - run a command line every few seconds, full screen
+
+SYNOPSIS
+    watch [-n <seconds>] <command line>
+
+DESCRIPTION
+    Runs the line every 2 seconds (or every -n seconds: 0.5 to 60, in
+    tenths) and shows its output on the whole screen, replaced at each run:
+    'watch mem', 'watch -n 1 net'. The top row says how often and what,
+    and the time since boot:
+
+        Every 2.0 s: mem                                     up 1:02:03
+
+    Under it, the output's lines, each cut at the screen's edge (not
+    wrapped), as many as there are rows; anything a terminal could act on
+    shows as '?'. A line with a '|' or '>' is quoted as a whole, so that it
+    is watch's line and not a pipe of watch's own output: watch 'dmesg |
+    tail 5'. Several words without quotes are taken as they are.
+
+    The header says '(failed)' when the command said it failed, and
+    '(slow: 3.4 s)' while a run takes longer than the interval: the next
+    one starts when it ends. Output past a screen's worth (16 KB at most)
+    is not kept, and a command still running then is stopped, as head does.
+    While a run fills its screen's worth, the last one stays on screen: watch
+    holds up to twice that (32 KB at most), and about 9 KB besides.
+
+KEYS
+    q, Ctrl-C   leave
+    Space       run the line now
+    +, -        half a second more or less between runs
+    Ctrl-L      redraw (the terminal's size is asked again)
+
+    A change of the terminal's size is followed at once.
+
+NOTES
+    Some lines can't be watched, and watch says why: a full-screen program
+    (edit, more <file>, another watch), a command that asks a question, a
+    line ending in '| more', or a line of several commands joined by '|'
+    (gunzip, tar), a line ending in '&'. The output of watch itself can't be
+    piped. 'watch more <file>' isn't refused: under watch, more's output
+    goes to watch's screen and not the terminal, so it prints the file, as
+    'more <file> | tail' does.
+
+SEE ALSO
+    more, mem, net, dmesg
 @@ wc
 NAME
     wc - count the lines, words and bytes of a command's output
