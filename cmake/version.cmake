@@ -4,7 +4,7 @@
 # without re-running cmake. OUT is rewritten only when the text changes, so an unchanged tree
 # doesn't relink.
 #
-#   cmake -DSRC=<source dir> -DOUT=<file> -P version.cmake
+#   cmake -DSRC=<source dir> -DOUT=<file> [-DTAG=<release tag>] -P version.cmake
 #
 # The version is a 12-digit commit hash, with "-dirty" when tracked files (or submodules) differ
 # from that commit, or "unknown" outside a git checkout. It names the SOS commit only:
@@ -17,6 +17,10 @@
 # "v0.3.0" on a tagged commit, "v0.3.0-14-g<12 hex>" 14 commits after it, the bare hash before the
 # first tag, each with "-dirty" as above; the same as the version without git. Tags are the only
 # record of a release: nothing in the tree holds a version number.
+#
+# With TAG (a release build, tools/release/build.sh --describe, issue #779), the describe string
+# is that tag, and the build fails unless the commit carries it: git doesn't choose among several
+# tags on one commit (a release and its last candidate), by tagger date or by tag type.
 
 find_package(Git QUIET)
 set(version "unknown")
@@ -32,7 +36,21 @@ if (GIT_FOUND)
     endif()
 endif()
 set(describe "${version}")
-if (GIT_FOUND AND NOT version STREQUAL "unknown")
+if (TAG)
+    if (NOT GIT_FOUND OR version STREQUAL "unknown")
+        message(FATAL_ERROR "version.cmake: TAG ${TAG} given, but ${SRC} is not a git checkout")
+    endif()
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} -C ${SRC} describe --tags --exact-match --match ${TAG} --dirty
+        OUTPUT_VARIABLE out
+        RESULT_VARIABLE rc
+        ERROR_QUIET
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if (NOT rc EQUAL 0 OR NOT (out STREQUAL TAG OR out STREQUAL "${TAG}-dirty"))
+        message(FATAL_ERROR "version.cmake: the commit being built (${version}) is not tagged ${TAG}")
+    endif()
+    set(describe "${out}")
+elseif (GIT_FOUND AND NOT version STREQUAL "unknown")
     execute_process(
         COMMAND ${GIT_EXECUTABLE} -C ${SRC} describe --tags --match v[0-9]* --always --dirty
                 --abbrev=12

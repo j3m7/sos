@@ -56,6 +56,15 @@ typedef struct {
     bool tmp_ours;
 } edit_t;
 
+// The editor's own block back to the heap, zeroed first: it holds text of the file too (the save
+// and draw buffer, the screen's row); editor_free() zeroes the text's blocks the same way.
+static void edit_release(edit_t *e) {
+    volatile unsigned char *v = (volatile unsigned char *)e;
+    for (size_t n = sizeof(*e); n--;)
+        *v++ = 0;
+    heap_release(HEAP_EDIT, e);
+}
+
 // A size for a message: whole KB once rounding down loses under a tenth, else bytes.
 static const char *size_text(char *buf, size_t cap, size_t n) {
     if (n >= 10 * 1024)
@@ -213,7 +222,7 @@ static bool edit_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel || e->quit) {
         fsterm_leave(sh, &e->ed.scr, cancel);
         editor_free(&e->ed);
-        heap_release(HEAP_EDIT, e);
+        edit_release(e);
         return false;
     }
     int waiting = e->ed.log_waiting;
@@ -324,18 +333,18 @@ void edit_command(shell_t *sh, int argc, char **argv) {
     }
     if (!path_resolve(sh->cwd, file, e->path, sizeof(e->path))) {
         shell_printf(sh, "path too long\n");
-        heap_release(HEAP_EDIT, e);
+        edit_release(e);
         return;
     }
     if (strlen(e->path) + sizeof(TMP_SUFFIX) > PATH_LEN) {
         shell_printf(sh, "edit: path too long\n");
-        heap_release(HEAP_EDIT, e);
+        edit_release(e);
         return;
     }
     bool exists;
     size_t size;
     if (!sdcard_mount(sh) || !stat_file(sh, e->path, true, &exists, &size)) {
-        heap_release(HEAP_EDIT, e);
+        edit_release(e);
         return;
     }
     e->card = files_card();
@@ -365,7 +374,7 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         ok = read_file(sh, e, exists ? e->path : NULL, size);
     }
     if (!ok) {
-        heap_release(HEAP_EDIT, e);
+        edit_release(e);
         return;
     }
     bool is_new = !exists && !recovered;

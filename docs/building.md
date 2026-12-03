@@ -143,7 +143,10 @@ Every build records two things in the image, both from git at build time
   `tools/flash.sh` (a board's `min-image` in boards.conf) and the fault records key on this one.
 - `SOS-VERSION=<describe>`: `git describe --tags --match 'v[0-9]*' --always --dirty
   --abbrev=12`, so `v0.3.0` on a tagged commit, `v0.3.0-14-g<commit>` 14 commits after it, or
-  the bare commit before the first tag.
+  the bare commit before the first tag. A release build (`tools/release/build.sh --describe
+  <tag>`, or `-DSOS_DESCRIBE_TAG=<tag>`) records exactly that tag instead, and fails if the
+  commit doesn't carry it: a release and its last candidate share a commit, and git alone
+  would pick between them by tagger date.
 
 `version` prints both, as `SOS v0.3.0 (c5cecd6d7a43)` or `SOS v0.3.0-14-gc5cecd6d7a43
 (c5cecd6d7a43)`; before any tag only the commit, `SOS c5cecd6d7a43`. The shell greeting and
@@ -175,7 +178,7 @@ Parts of SOS can be left out of the image at compile time
 | `SOS_FEATURE_NTS` | authenticated time: `nts`, `time sync`, `time server` | TLS |
 | `SOS_FEATURE_SSH` | the SSH server and SFTP, `ssh`, `key` | NET |
 | `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` | |
-| `SOS_FEATURE_CHAT` | `who`, `wall`, `chat`; `sos.who`, `sos.wall` | |
+| `SOS_FEATURE_CHAT` | `who`, `wall`, `chat`; `sos.who`, `sos.wall` | SSH (the only other shells) |
 | `SOS_FEATURE_PAGER` | `more`, `<command> \| more` | |
 | `SOS_FEATURE_EDITOR` | `edit` | PAGER |
 | `SOS_FEATURE_MAN` | `man` | PAGER |

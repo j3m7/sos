@@ -40,6 +40,8 @@ const char *path_name_check(const char *name);
 // Each is a valid 8.3 name, so FatFs gives it no short alias that would get past the check (a
 // name like ".accounts" would get "~1.ACC", which opens the same directory). Names below a
 // protected directory may be long: the rule covers everything under it, aliases included.
+// On FAT32 a looked-up name also matches by its 8.3 form, made through the code page's
+// upper-case table: the check compares names folded the same way (path.c).
 #define PATH_SYS_DIR  "sys"
 #define PATH_VAR_DIR  "var"
 #define PATH_CONF_DIR "conf"
@@ -52,5 +54,11 @@ const char *path_name_check(const char *name);
 // (refuse) for paths too long to check, for any ':' (a FatFs drive prefix) and for any control
 // character (FatFs ends the path there, so "/sys\x01" is "/sys" to it).
 bool path_is_protected(const char *path);
+
+// Is `path` an entry in the log directory (/sys/log/<name>) as FatFs will follow it: the same
+// spellings path_is_protected() takes for /sys, and "log" compared the same way? For
+// files/logreaders.c, which decides by it whether a reader of the file holds a lock slot. False
+// for paths too long to check.
+bool path_is_in_log_dir(const char *path);
 
 #endif
