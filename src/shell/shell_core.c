@@ -521,6 +521,9 @@ static void wipe(void *p, size_t n) {
 }
 
 void shell_clear_history(shell_t *sh) {
+    // The last line's copy for the pager's row and the messages: kept while its command runs.
+    if (!sh->job && !sh->answer && !sh->chain)
+        wipe(sh->pipe.name, sizeof(sh->pipe.name));
     lineedit_wipe_kill(&sh->le);        // the kill buffer goes with the history
     wipe(&sh->search, sizeof(sh->search));  // and a search in it: query, last query, the lot
     sh->search.entry = -1;
@@ -634,10 +637,6 @@ void shell_show_input(shell_t *sh) {
 
 static unsigned bg_count(const shell_t *sh);
 
-// With background jobs (§3.4, the Reviewer's decision of 2026-12-02, as Linux shells do): the
-// first logout says so and doesn't end the session; a second one in a row ends the jobs and the
-// session. A dropped connection detaches instead (ssh-detach.md). The console's logout locks it
-// and ends nothing: its jobs go on behind the lock (§3.7).
 bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest) {
     unsigned n = bg_count(sh);
     if (!n || (sh->jobs_warned_by && !strcmp(sh->jobs_warned_by, who) &&
@@ -651,7 +650,16 @@ bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest) {
     return true;
 }
 
+// With background jobs (§3.4, the Reviewer's decision of 2026-12-02, as Linux shells do): the
+// first logout says so and doesn't end the session; a second one in a row ends the jobs and the
+// session. A dropped connection detaches instead (ssh-detach.md). The console's logout locks it
+// and ends nothing: its jobs go on behind the lock (§3.7).
 void shell_logout(shell_t *sh) {
+    if (sh->chain || to_pipe(sh)) {    // the screen is the line's: refused before anything ends
+        shell_eprintf(sh, "logout: not in a pipeline\n");
+        shell_job_failed(sh);
+        return;
+    }
     bool jobs = sh->io->logout && !sh->io->admin && bg_count(sh);
     if (jobs && shell_jobs_warn(sh, "logout", ", or drop the connection to detach"))
         return;
@@ -1365,14 +1373,16 @@ static void run_line(shell_t *sh, char *cmd) {
     sh->job_failed = false;                 // the line's own, from here (a job it starts and
     sh->pipe.failed = false;                // Ctrl-Z sends to the background takes them along;
                                             // a line without stages leaves pipe.failed set)
-    history_add(sh, cmd);
-    pipeline_t *p = &sh->pipe;
-    snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
     // as typed, before it is split: a locked console gets its refusal (or runs a rescue
     // command, which login.c knows by its whole line), never a message about quotes.
-    if (sh->io->admin && login_gate(sh, cmd))
+    if (sh->io->admin && login_gate(sh, cmd)) {
+        wipe(cmd, strlen(cmd));             // kept nowhere: not in the history, nor below
         return;
+    }
+    history_add(sh, cmd);
+    pipeline_t *p = &sh->pipe;
+    snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
     // ends in " &" (or is "&"), and the split's last word is "&" (`\ &` is the word " &").
     size_t len = strlen(cmd);

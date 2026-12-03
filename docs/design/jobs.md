@@ -301,7 +301,10 @@ can open it. The constraint runs the other way: with `FF_FS_LOCK` (16, the SD li
 ffconf.h) FatFs refuses the writer's append-open while any `FIL` has the file open for reading
 (#493's `FR_LOCKED`, which once stopped card logging). So `tail -f` **opens, reads the new bytes
 and closes on every poll, and never holds the `FIL` between polls.** Rotation (`FA_CREATE_ALWAYS`
-on the rotated path) is the "shrunk: start over" case above.
+on the rotated path) is the "shrunk: start over" case above. Since files/logreaders.c, no reader
+holds the writer off (`cat`, SFTP, a script's held file): when the writer needs a file in
+`/sys/log`, its readers, found by the file's directory entry, give their lock slots back and read
+on while it appends, and a rotation ends them with "the log file was rotated: open it again"; `tail -f` keeps its open-read-close polling, which follows a rotation.
 
 ## 5. `watch [-n <seconds>] <line>`
 
