@@ -85,6 +85,52 @@ says "encrypted" "src/enc: holds a private key"
 q git -C "$r" rm -q --cached src/id src/enc
 rm -f "$r/src/id" "$r/src/enc"
 
+# Keys in other forms: indented, in a C string, after a BOM, in a binary file, DER, a GnuPG
+# block, and files named like key containers. Each is refused by the tree check.
+k=$tmp/k.pem
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$k" 2>/dev/null
+mkdir -p "$r/forms"
+sed 's/^/    /' "$k" > "$r/forms/indented.yml"
+{ printf 'static const char *k =\n'; sed 's/.*/    "&\\n"/' "$k"; printf '    ;\n'; } > "$r/forms/key.c"
+printf '{"key": "%s"}\n' "$(awk '{printf "%s\\n", $0}' "$k")" > "$r/forms/oneline.json"
+{ printf '\xef\xbb\xbf'; cat "$k"; } > "$r/forms/bom.txt"
+{ printf 'x\0\n'; cat "$k"; } > "$r/forms/nul.bin"
+openssl pkey -in "$k" -outform DER -out "$r/forms/pkcs8.bin" 2>/dev/null
+openssl ec -in "$k" -outform DER -out "$r/forms/sec1.bin" 2>/dev/null
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -outform DER -out "$r/forms/rsa8.bin" 2>/dev/null
+openssl rsa -in "$r/forms/rsa8.bin" -inform DER -traditional -outform DER -out "$r/forms/rsa1.bin" 2>/dev/null
+openssl pkcs8 -topk8 -in "$k" -v2 aes-128-cbc -passout pass:x -outform DER -out "$r/forms/enc8.bin" 2>/dev/null
+printf -- '-----BEGIN PGP PRIVATE KEY''%s\nlQOYBF\n' ' BLOCK-----' > "$r/forms/gpg.txt"
+echo "not a key, but named like one" > "$r/forms/store.pk8"
+echo "not a key, but named like one" > "$r/forms/KEY.DER"
+check "keys in other forms fail the tree check" 1 bash -c "cd '$r' && tools/lint-keys.sh"
+for f in indented.yml key.c oneline.json bom.txt nul.bin gpg.txt; do
+    says "a key in forms/$f" "forms/$f: holds a private key"
+done
+for f in pkcs8.bin sec1.bin rsa8.bin rsa1.bin enc8.bin; do
+    says "a DER key in forms/$f" "forms/$f: holds a private key (DER)"
+done
+says "a .pk8 name" "forms/store.pk8: is named like a key file"
+says "a .DER name" "forms/KEY.DER: is named like a key file"
+q git -C "$r" add -f forms
+check "the index check refuses them too" 1 bash -c "cd '$r' && tools/lint-keys.sh --cached"
+says "the index check, DER" "forms/sec1.bin: holds a private key (DER)"
+says "the index check, C string" "forms/key.c: holds a private key"
+q git -C "$r" rm -r -q --cached forms
+rm -rf "$r/forms"
+
+# Not keys: a marker quoted without a body (as tests do), a short stand-in body, a DER
+# certificate, binary data.
+mkdir -p "$r/notkeys"
+printf '%s\n' 'const char *b = "-----BEGIN PRIVATE KEY-----\nMAMCAQU=\n-----END PRIVATE KEY-----\n";' \
+    > "$r/notkeys/stand-in.c"
+openssl req -x509 -key "$k" -subj /CN=t -days 1 -outform DER -out "$r/notkeys/cert.cer" 2>/dev/null
+head -c 4096 /dev/urandom > "$r/notkeys/random.bin"
+printf '\x30\x82\x01\x00\x30\x82' > "$r/notkeys/seq.bin"
+check "markers without a key, a certificate and binary data pass" 0 \
+    bash -c "cd '$r' && tools/lint-keys.sh"
+rm -rf "$r/notkeys" "$k"
+
 # .gitignore keeps `git add .` from staging one named like a key; the dev keys stay addable.
 openssl genpkey -algorithm ed25519 -out "$r/prod.pem" 2>/dev/null
 cp "$r/prod.pem" "$r/keys/dev-INSECURE-3.pem"
