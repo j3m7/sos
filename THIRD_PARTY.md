@@ -233,8 +233,8 @@ GPL-3.0 from their own authors. Building and running SOS for yourself is not aff
 
 Decision (the user, 2026-12-02): releases publish only the images built without the driver,
 `offline` and `pico2`. `.github/workflows/release.yml` builds only those, and
-`tools/release/no-wifi-check.py` refuses any file holding the driver or its blob, when packaging
-and again right before publishing. Build an image with Wi-Fi yourself
+`tools/release/no-wifi-check.py` refuses any file holding the driver or its blob, and any file
+not named as a release file, when packaging and again right before publishing. Build an image with Wi-Fi yourself
 ([docs/building.md](docs/building.md#release-images-and-wi-fi)). v0.1.0-rc.1 was published with
 Wi-Fi images before this decision; they were removed from it.
 
