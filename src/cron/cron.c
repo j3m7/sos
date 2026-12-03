@@ -460,7 +460,20 @@ static bool lua_line(const char *what, char *path, size_t size) {
 }
 
 // Starts entry n now: NULL, or why it couldn't (logged too).
+// The crash marker as this boot found it, read once and cleared at once, card or not: a marker
+// left by a reset that wasn't a crash (`reboot` during a task) or a boot without a card can't wait
+// for a later crash and disable an entry that had nothing to do with it (#772). At the boot's
+// first poll, or before a task's own marker if a `cron run` comes first.
+static void latch_marker(void) {
+    if (!st.marker_latched) {
+        st.marker_latched = true;
+        st.boot_marker = cron_port_marker();
+        cron_port_set_marker(0);
+    }
+}
+
 static const char *task_start(unsigned n) {
+    latch_marker();
     entry_t *e = &tab[n - 1];
     char shown[WHAT_SHOWN + 1];
     what_shown(e->what, shown, sizeof(shown));
@@ -635,14 +648,7 @@ static void check_marker(void) {
 }
 
 void cron_poll(void) {
-    // The crash marker as this boot found it, read once and cleared at once, card or not: a
-    // marker left by a reset that wasn't a crash (`reboot` during a task) or a boot without a card
-    // can't wait for a later crash and disable an entry that had nothing to do with it (#772).
-    if (!st.marker_latched) {
-        st.marker_latched = true;
-        st.boot_marker = cron_port_marker();
-        cron_port_set_marker(0);
-    }
+    latch_marker();
     uint32_t card = cron_port_card();
     if (card && (card != st.card ||
                  (st.unread && shell_now_us() - st.unread_us >= CRON_RETRY_US))) {
