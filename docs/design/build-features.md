@@ -164,7 +164,7 @@ without the network stack, the SSH server and the TLS client cannot be reached o
 | `HTTP` | `net/http*`, `http` and `fetch` (`net/fetch.c`) | TLS (plain HTTP also goes through the TLS slots) |
 | `NTS` | `time/nts*`, `nts` command, `time server` | TLS |
 | `SSH` | `ssh/`, wolfSSH, host key, `ssh` command, SSH keys in `setup`; the `hostkey` and `crypto-ssh` checks | NET |
-| `CHAT` | `chat/`: `who`, `wall`, `chat` | |
+| `CHAT` | `chat/`: `who`, `wall`, `chat` | SSH: the console and SSH sessions are the only shells, so without SSH nobody can be reached (#790) |
 | `LUA` | `lua/`, the Lua library, core 1; the `core1` check | |
 | `PAGER` | `more`, `\| more` (`edit/pager.c`, `view.c`, `screen.c`) | |
 | `EDITOR` | `edit` (`edit/editor.c`, `edit.c`) | PAGER (shares the screen code), FILES |
@@ -188,7 +188,7 @@ database on the card (FILES), downloading the database (`time zone install`, HTT
 functions (LUA + FILES), `wall` from a script (LUA + CHAT).
 
 Turning off NET turns off, by the rules above, TLS, HTTP, NTS and SSH: everything that faces
-the air. That one switch is most of the size and RAM gain (about 450 KB of flash before
+the air. CHAT follows SSH, so `who`, `wall` and `chat` go too. That one switch is most of the size and RAM gain (about 450 KB of flash before
 trimming wolfSSL, §5, and lwIP's 56 KB of buffers).
 
 ## 4. Shape of the code

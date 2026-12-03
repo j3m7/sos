@@ -28,5 +28,9 @@ DESCRIPTION
     Quote a message that holds an apostrophe, a '|' or '>' or repeated spaces:
     wall "don't reboot" (QUOTING in 'man intro').
 
+    Built only into images with the SSH server. Without it the console is
+    the only shell, so an image without SSH (such as an offline or plain
+    Pico 2 build) has no who, wall or chat.
+
 SEE ALSO
     chat, who
