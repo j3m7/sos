@@ -1,0 +1,314 @@
+# Scheduled tasks (cron): design note (#673)
+
+Status (2026-12-02): **decided, not built.** The user decided every question below between
+2026-12-01 and 2026-12-02 (on #673, relayed by the Reviewer). The Reviewer decided §10. Building
+waits for shell scripts (#685, PR #740). It depends on #652's job control, which is merged, and
+on #685.
+
+## 1. The problem
+
+SOS can't run anything at a set time. Housekeeping such as refreshing the manual pages after a
+reflash (`man install`), the time zones (`time zone install`) or a mail sync needs someone at a
+prompt. `/var/lua/autorun.lua` with `sos.every` holds Lua for good, keeps core 1 up, reaches only
+`sos.*`, runs on intervals only and is off after a crash. Log rotation, NTS and health have their
+own internal timers, none open to the user.
+
+## 2. Decisions
+
+| # | Question | Decided |
+|---|---|---|
+| 1 | What a task runs | a command line, a shell script (`sh <file>`, #685) or a Lua script, with no terminal; its output goes to the log |
+| 2 | Rights | SSH-level: the runner's shell has `admin = false`. `cron add` refuses an entry whose line, or whose script's path, needs the console (§4) |
+| 3 | Where the table lives | 16 entries, parsed into RAM from a file in a console-only path (the costing's design A) |
+| 4 | Schedule syntax | a subset: `every <n>m\|h\|d`, `at HH:MM [daily\|<weekday>[,...]]`, `at boot` |
+| 5 | Time | runs only with an NTS-checked clock; in the local zone if one is set, else UTC; a time skipped or repeated by DST runs once; missed runs aren't caught up |
+| 6 | Overlap and limits | one task at a time; an entry due while one runs is skipped and logged; a time limit, 10 minutes by default, set per entry, stops the task as Ctrl-C does |
+| 7 | Memory | one runner shell while a task runs; the table a fixed array |
+| 8 | Logging and status | every start, end, skip and stop logged; `cron status`, `cron stop`, `cron off`/`on` |
+| 9 | Crash behaviour | a crash or watchdog reset during a task holds only that entry, logged, until `cron run <n>` or `cron enable <n>` |
+| 10 | Log rotation | stays on its own timer (the Reviewer, 2026-12-02) |
+
+Also decided: Lua doesn't run shell commands (#415), so a task that needs commands is a shell
+script. Scripts a task runs live in console-only paths. Lua tasks have interactive scripts' 128 KB
+limit. Status and stop work from any session; off, on and the table are console-only. `cron off`
+persists across reboots.
+
+## 3. The table
+
+### 3.1 Entries and the file
+
+At most `CRON_MAX` 16 entries, each numbered 1 to 16 (the smallest free number when added; a
+number is never reused while its entry exists). They are kept in `/var/conf/cron.tab`. /var/conf
+is console-only (path.h), so only `cron` on the console writes the file. It is read at boot,
+after the card is mounted, and again when the card changes (#446). Nothing is hand-edited: the
+file is written whole by `cron add`, `cron del`, `cron enable` and `cron disable`, through a
+`.part` file and a rename, as `cp` does (#556). One line per entry:
+
+```
+3 at 03:15 mon,thu limit=20 on sh /var/conf/scripts/refresh.sh
+```
+
+That is: the number, the schedule, the limit in minutes (`limit=` only when it isn't the default),
+`on` or `off`, and what it runs. A line that doesn't parse when loaded is skipped and logged
+(`cron: /var/conf/cron.tab:4: ...; entry skipped`). The others load.
+
+In RAM each entry keeps its parsed schedule, number, limit, flags, last run (when, status) and a
+pointer to its line, copied at its own length onto the heap (`HEAP_SHELL`). The static part is
+about 24 B per entry, 400 B for 16, and the lines typically under 1 KB in all (the costing on
+#673).
+
+### 3.2 What an entry runs
+
+Three kinds, told apart by the first word:
+
+- `sh <file>`: a shell script (#685). The file's path must be protected (`path_is_protected()`:
+  /var/conf or /sys) when added. Its contents are checked when it runs, by the script's own check
+  (`man sh`), on the runner's non-admin shell, so an admin-only line found then refuses the whole
+  script before anything runs.
+- `lua <file>`: a Lua script, run as `lua -b` runs one (output to the log), but tracked to its
+  end (§6.2). The path must be protected, as for `sh`.
+- anything else: one command line, as typed at an SSH prompt. When added it gets the checks
+  #685 gives a script's lines (`shell_sub_check()` on a non-admin shell): quotes, no `&`, a known
+  command, not full-screen, no admin-only command or word. Pipes and `>` work. A `>` path is
+  checked by the command itself at run time, as at a prompt.
+
+`cron add` doesn't read a script's contents (decided 2026-12-02): the run's own check does that,
+against the file as it is then.
+
+## 4. Rights
+
+A task is unattended, so it runs on a shell bound to the runner's channel (§6.1), with `admin =
+false`: what an SSH session may do, and nothing more. Console-only commands (`passwd`, `config`,
+`time zone <name>`, `key`, `net ip`, ...) are refused by their own run-time checks, and are
+refused earlier by `cron add`'s check where the tables mark them.
+
+A task runs what its entry names with its own (SSH-level) rights. But a script's author decides
+what it does, so only the console may write the table and the scripts it names: the table is in
+/var/conf, and a script outside a protected path is refused by `cron add` (`cron: <file>: not in a
+console-only path (/var/conf, /sys)`). That closes the route by which an SSH session could put
+lines into a script the console runs on a schedule. #740's review noted that a file others can
+write can change under a running script even with #685's identity check (SFTP can set a file's
+date back), and this rule is what keeps cron out of that case.
+
+Commands over SSH that mean something different when unattended:
+
+| Command | Unattended |
+|---|---|
+| `wall`, `chat` | `wall` works (a message to every other shell); `chat` is full-screen: refused when added |
+| `reboot` | console-only already |
+| `mail send` | always asks for `yes` before sending, so it stops the task ("asks a question"): mail can't be sent by cron |
+| `fetch`, `http` | work; a TLS connection is admitted by the usual checks (`tls_admit`), and a refusal fails the task |
+| `ssh key add`, `time sync sntp`, ... | console-only: refused when added |
+| any other question (`lua` with no file) | stops the task: "asks a question" (#685's rule) |
+
+## 5. Schedules and time
+
+### 5.1 Syntax
+
+```
+every <n>m | <n>h | <n>d        n from 1; minutes 1-1440, hours 1-24, days 1-366
+at HH:MM [daily | <day>[,<day>...]]   days: mon tue wed thu fri sat sun; "daily" is the default
+at boot
+```
+
+- `every <n>m` and `every <n>h` are due when the local minutes since midnight are a multiple of n
+  (`every 15m` at :00, :15, :30, :45; `every 5h` at 00:00, 05:00, ... 20:00, and 00:00 again).
+  So they line up with the clock and don't drift with the board's uptime. A period that doesn't
+  divide a day restarts at midnight.
+- `every <n>d` is due at 00:00 local on the days whose number since 1970-01-01 is a multiple of
+  n.
+- `at HH:MM` is due at that local time on the days given.
+- `at boot` is due once per boot, as soon as the clock is checked (§5.2) and the card is
+  mounted: a single run, not caught up if the clock is never checked.
+
+`cron add` parses the schedule and says when it will next run: `cron: entry 3 added: next run
+2026-12-03 03:15 CET`.
+
+### 5.2 The clock
+
+Nothing is due until `timesync_clock_verified()`, an NTS sync accepted in this boot (the user's
+"NTS-checked", time-trust.md §3.1). While it isn't, `cron status` says `waiting for the clock
+(NTS)`. Until then, due times pass without runs, and no catch-up follows.
+
+Note for review: with periodic NTS off (the default) and no network, the clock is never verified
+in that boot, and cron never runs, even when the RTC is inside its window
+(`timesync_clock_checked()`). This is the decided behaviour: a board without the network has no
+checked time to schedule by.
+
+Times are local when a zone is set (`time zone <name>`, tzrule.h), else UTC.
+
+### 5.3 The tick, DST and clock steps
+
+Once a minute (on a minute boundary of the UTC clock, from the main loop) cron takes the local
+time now and the local time at the previous tick. An entry is due when one of its times falls in
+**(previous, now]**:
+
+- Normal minutes: the interval holds one minute: each time runs once.
+- DST forward (02:00 to 03:00): the interval is (01:59, 03:00]: a time in the gap (02:30) falls
+  inside it and runs once, at the jump. A time at 03:00 runs once too.
+- DST back (03:00 to 02:00): the next interval is (02:59, 02:00], which is empty, so nothing runs
+  until local time passes 02:59 again. A time repeated by the change (02:30) ran the first time
+  and doesn't run again.
+- A clock step (a sync that moves the clock, `time set`) or a pause (the board was off, the clock
+  became verified): when UTC moved by more than 2 minutes since the previous tick, or backwards,
+  the tick only sets "previous" to now. Missed runs aren't caught up (decided). A DST change
+  moves local time but UTC only by a minute, so it is never taken for a step.
+
+The schedule maths is pure C over tzrule.h (`cron_due(entry, prev_local, now_local)`, a local
+time as a broken-down struct), so the host tests cover every case above: the gap, the repeat,
+steps, `every` periods that don't divide a day, weekdays, leap days and the year end.
+
+## 6. Running a task
+
+### 6.1 The runner
+
+One task at a time on the whole board (decided). A due entry starts if:
+
+- cron is on (§7),
+- the entry is enabled (§8),
+- no task runs. Otherwise the entry is skipped and logged: `cron: entry 3 skipped: entry 1 is
+  still running`.
+
+The runner is a `shell_t` on `HEAP_SHELL` (3.9 KB, as an SSH session's shell after #652),
+allocated when the task starts and freed when it ends, bound to a channel of cron's own:
+
+- `read` gives nothing; `columns` is -1 (no terminal: no progress lines, no screen); `admin` is
+  false; `logout` is NULL.
+- `write` gathers bytes into a line buffer (`LOG_LINE_MAX`) and logs each line at INFO on the
+  daemon facility, tagged with the entry: `cron 3: <line>`. Control bytes show as `.`, as
+  `lua -b` does. A long line continues on the next log line.
+- `write_space` is the line buffer's room plus the log's rate limit. Output past the limit (as
+  `sos.log`'s, script_log() in lua_host.c) is dropped and counted: `cron 3: ... (N lines not
+  logged)`. Commands that pace themselves wait instead.
+
+The runner shell isn't in `shell_nth()`'s list as a session: `who` doesn't show it. But it is in
+the list `rm -r` asks (#675), so a task's working directory is protected like any shell's. Its
+working directory is `/`.
+
+The entry's line runs with `run_line()`'s parse (no history, no lock gate, no `&`, which the add
+check refused). It runs as an inner line, as #685 runs a script's (`shell_sub_start()` /
+`shell_sub_step()`), stepped by the main loop once a pass. So a question, a full-screen program,
+`kill`, Ctrl-C and the time limit all go through the paths #685 tests.
+
+### 6.2 Lua tasks
+
+`lua <file>` starts the script as `lua -b` does, with output to the log. It is refused, and
+logged like a skip, when:
+
+- another script runs: one Lua script on the board, a user's, the autorun's or cron's;
+- core 1's stack, its buffers and 24 KB of state don't fit above the 64 KB reserve (#710's
+  `lua_mem_start_check()`).
+
+Unlike `lua -b`, cron keeps the task until the script ends. That needs one change in lua_host.c:
+`lua_host_start_bg(path, tag)` returning a handle that cron polls (`lua_host_bg_done()`), with
+the stop path that `lua`'s Ctrl-C uses (`lua_host_stop()`). The limit is 128 KB (decided), so on
+a loaded board a Lua task can stop with "not enough memory" once #710's reserve applies. That is
+logged as a failed run.
+
+### 6.3 The time limit and stopping
+
+Each entry has a limit, 10 minutes unless `limit=<m>` (1 to 1440) was given when added. When a
+task reaches it, cron ends it as a session's end does (`shell_end_because(runner, "the time
+limit")`): the line's job hears its cancel, and `shell_stop_reason()` gives commands the reason
+they print. A Lua task is stopped through `lua_host_stop()`. Logged: `cron: entry 3 stopped:
+the time limit (10 min)`.
+
+`cron stop` (any session) does the same, with the reason `cron stop from <session>` (`console`,
+`ssh <key name>`), and it is logged with that session.
+
+### 6.4 The end
+
+`cron: entry 3 'sh /var/conf/scripts/refresh.sh' ended: ok after 41 s` (`failed`, `stopped`,
+`refused`). It is logged at NOTICE, and at WARNING when the task failed. The entry's last run and
+status are kept in RAM for `cron` and `cron status`, and lost at reboot. A failed task doesn't
+stop the schedule.
+
+## 7. On and off
+
+`cron off` (console) stops new tasks: entries that come due are skipped and logged (`cron:
+entry 3 skipped: cron is off`), and not run later. A running task finishes; `cron off --stop`
+also ends it, as `cron stop` does. `cron on` turns it back on.
+
+Off is a setting (`settings()->cron_off`, one byte in `sos_config_t`, which has 788 B spare), so
+it persists across reboots. The boot log says `cron: off (cron on turns it on)` while off, and
+`cron status` shows it.
+
+## 8. Crashes
+
+While a task runs, POWMAN scratch register 5 holds a magic value and the entry's number. The
+register keeps its value across a watchdog or fault reset, but not across a power loss.
+glitchdet.c uses registers 0-4; 5-7 are free on main. The register is cleared when the task
+ends. At boot, if the reset was a crash or watchdog reset (`wdog_caused_reset()`, the fault
+record) and the register names an entry:
+
+- that entry is disabled (`off` in the file), so a task that brings the board down doesn't do it
+  every time it is due;
+- the boot logs `cron: entry 3 was running at the crash (watchdog): disabled ('cron run 3' tries
+  it now, 'cron enable 3' puts it back on the schedule)`.
+
+Other entries run as usual. A power loss during a task holds nothing (it isn't the task's
+doing). `cron run <n>` runs an entry now, once, enabled or not, if no task runs: for testing an
+entry and for trying a disabled one.
+
+## 9. Commands
+
+```
+cron                                list the entries: number, schedule, on/off, limit, what, last run and status
+cron status                         on/off/waiting for the clock; the running task (entry, what, run time, time
+                                    left); the next due runs
+cron stop                           end the running task
+cron add <schedule> [limit=<m>] -- <what>    (console only)
+cron del <n>                        (console only)
+cron run <n>                        run it now, once (console only)
+cron enable <n> | disable <n>       (console only)
+cron on | off [--stop]              (console only)
+```
+
+`--` ends the schedule's words, so a `what` that starts with a schedule word isn't misread. The
+add check runs before anything is written, and a refusal says why:
+
+```
+sos> cron add at 03:15 mon,thu -- config reset
+cron: config reset: only on the serial console
+sos> cron add every 6h -- sh /var/lua/x.sh
+cron: /var/lua/x.sh: not in a console-only path (/var/conf, /sys)
+```
+
+`cron status` and `cron stop` are allowed over SSH (decided): they change nothing stored. The
+rest is console-only, checked by the commands and flagged `SHELL_ADMIN` on their words for Tab.
+
+## 10. Log rotation
+
+Log rotation stays on its own timer (`log rotate at HH:MM`). It must work with no cron entries,
+and on a board without a checked clock it already runs by the RTC.
+
+## 11. Memory and cost
+
+From the costing on #673:
+
+- Idle: about 0.4 KB static for 16 entries, plus the lines on the heap (typically under 1 KB).
+- While a shell task runs: the runner shell, 3.9 KB, and a log line buffer, 0.2 KB, plus what the
+  command itself takes, as if typed. A `sh` task adds #685's 1 KB per nesting level.
+- While a Lua task runs: what any `lua -b` script takes (63.5 KB for a small one with core 1
+  parked, measured on dev-1).
+- Flash: about 5-8 KB.
+
+## 12. Build plan
+
+One PR after #740 merges:
+
+1. `cron_sched.c` (pure): schedule parse, `cron_due()`, the next-run calculation, the table file
+   format. Host tests: the syntax, every case in §5.3 (DST gap and repeat, steps backward and
+   forward, a pause), weekdays, `every` periods that don't divide a day, leap day, year end.
+2. `cron.c`: the table in RAM, the tick, the runner channel and shell, the time limit, crash
+   marker, the commands. Host tests over a fake clock and card: one task at a time with skip
+   logged, the limit, `cron stop` from an SSH shell, off persisting through a settings reload,
+   off with and without `--stop`, an entry needing admin refused at add, a non-protected script
+   refused, a script whose admin line is refused at run, a crash marker disabling its entry,
+   output lines in the log with the entry's tag, the rate limit.
+3. lua_host.c: `lua_host_start_bg()` / `lua_host_bg_done()` and their tests.
+4. `man cron`, docs/commands.md, feature-review steps, docs/system.md's heap table.
+5. Board: `cron add every 1m -- uptime` and the log; a `sh` script task; a task killed by its
+   limit; `cron stop` from SSH; `cron off`, a reboot, still off; a forced watchdog during a task
+   (`crash` on a test build) disabling its entry; a Lua task; a DST change with `time set`
+   around a zone's change.
