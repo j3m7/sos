@@ -353,6 +353,13 @@ shell_t *shell_nth(unsigned i) {
     return i == 0 ? &sh : NULL;
 }
 
+// ... and of running scripts' (script.c): none here.
+const char *script_cwd_nth(unsigned i, const shell_t **s) {
+    (void)i;
+    (void)s;
+    return NULL;
+}
+
 static void out_clear(void) {
     out_len = 0;
     out[0] = '\0';
