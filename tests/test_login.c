@@ -835,6 +835,47 @@ TEST(a_running_command_goes_on_behind_the_lock) {
     CHECK_EQ(job_cancels, 0);
 }
 
+// Whether `text` is anywhere in the console's shell_t.
+static bool in_shell(const char *text) {
+    const char *b = (const char *)&sh;
+    size_t n = strlen(text);
+    for (size_t i = 0; i + n <= sizeof(sh); i++)
+        if (!memcmp(b + i, text, n))
+            return true;
+    return false;
+}
+
+// The last line typed is kept nowhere in the shell once the console locks itself, nor after the
+// next login.
+TEST(the_last_line_is_not_kept_past_the_lock) {
+    open_console_hold();
+    type("say xq-last-line-words\r");
+    run_ms(20);
+    CHECK(in_shell("xq-last-line-words"));      // in the history, while open
+    idle_limit = 100;
+    run_ms(150);
+    CHECK(login_locked());
+    idle_limit = 0;
+    CHECK(!in_shell("xq-last-line-words"));
+    type("open sesame\r");
+    run_ms(100);
+    CHECK(!login_locked());
+    CHECK(!in_shell("xq-last-line-words"));
+}
+
+// A line refused while locked is kept nowhere in the shell either.
+TEST(a_refused_line_is_not_kept) {
+    open_console_hold();
+    type("logout\r");
+    run_ms(20);
+    CHECK(login_locked());
+    shell_cancel_question(&sh);                 // a prompt with no question: the gate's case
+    type("say xq-refused-words\r");
+    run_ms(20);
+    CHECK(login_locked());
+    CHECK(!in_shell("xq-refused-words"));
+}
+
 // A job that waits for room pauses when the hold is full and loses nothing: every line shows,
 // once, in order, and no "not shown" note.
 TEST(a_paced_command_pauses_when_the_hold_is_full) {
@@ -1903,6 +1944,8 @@ TEST_MAIN(
     RUN(passwd_ctrl_c_during_the_check);
     RUN(a_delay_across_the_32_bit_ms_wrap_ends);
     RUN(a_running_command_goes_on_behind_the_lock);
+    RUN(the_last_line_is_not_kept_past_the_lock);
+    RUN(a_refused_line_is_not_kept);
     RUN(a_paced_command_pauses_when_the_hold_is_full);
     RUN(output_that_does_not_wait_is_cut_and_said);
     RUN(an_open_question_waits_behind_the_lock);
