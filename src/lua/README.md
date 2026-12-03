@@ -57,8 +57,8 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
     can't be interrupted until it returns.
 - **Memory:** the heap is shared with core 0 (malloc is mutex-protected). A custom allocator
   caps a script at 128 KB.
-- **Core 1's stack:** 32 KB, allocated from the heap when the first script runs (the 4 KB
-  SCRATCH_X stack is too small for Lua). Each script paints the unused part first, so
+- **Core 1's stack:** 32 KB, allocated from the heap when the first script runs (the SDK's
+  4 KB core 1 stack would be too small for Lua, and the scratch banks are core 0's stack). Each script paints the unused part first, so
   `lua_core1_stack_peak()` (shown by `mem`) reports how deep that script went.
 - **Flash writes:** `flash_safe_execute_core_init()` lets core 0 pause core 1 while it writes
   flash.
