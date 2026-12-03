@@ -248,6 +248,8 @@ static char *out;
 static size_t out_len, out_cap;
 static int write_space;         // what shell_write_space() says
 static int cancel_after;        // shell_run_job cancels the job after this many steps (0: never)
+static int cd_after;            // ... and sets sh->cwd to cd_to after this many (a `cd` typed while
+static const char *cd_to;       // a background job runs: it is stepped on the live shell)
 
 void shell_write(shell_t *s, const char *buf, size_t len) {
     (void)s;
@@ -368,6 +370,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         }
         if (swap_after && steps == swap_after)
             card_gen++;
+        if (cd_after && steps == cd_after)
+            strcpy(sh->cwd, cd_to);
         steps++;
         if (!step(sh, arg, false))
             return;
@@ -411,7 +415,7 @@ static void setup(void) {
     card_clear();
     heap_free_now = 300 * 1024;
     write_space = 4096;
-    cancel_after = 0;
+    cancel_after = cd_after = 0;
     swap_after = unlinks_after_swap = 0;
     card_gen = 1;
     tick = 1000;
@@ -740,6 +744,27 @@ TEST(gzip_levels_and_k) {
     CHECK(size[1] > size[6] && size[6] >= size[9]);
 }
 
+// The names are relative to the directory the command started in: a `cd` while a background
+// job decodes the first file doesn't send the later ones to another directory.
+TEST(gunzip_many_files_keep_the_starting_directory) {
+    setup();
+    tick = 5000;                            // little work a step: many steps
+    card_add("/a", true, "", 0);
+    card_add("/b", true, "", 0);
+    card_put("/a/x.txt.gz", "text.txt.gz");
+    card_put("/a/y.txt.gz", "text.txt.gz");
+    card_put("/b/y.txt.gz", "text.txt.gz");
+    strcpy(sh.cwd, "/a");
+    cd_after = 2;
+    cd_to = "/b";
+    run("gunzip x.txt.gz y.txt.gz");
+    CHECK(card_find("/a/x.txt") >= 0 && card_find("/a/y.txt") >= 0);
+    CHECK(card_find("/a/y.txt.gz") < 0);
+    CHECK(card_find("/b/y.txt.gz") >= 0 && card_find("/b/y.txt") < 0);
+    CHECK(!strcmp(sh.cwd, "/b"));
+    check_released();
+}
+
 TEST(gzip_empty_and_many_files) {
     setup();
     card_add("/e", false, "", 0);
@@ -1061,6 +1086,7 @@ TEST_MAIN(
     RUN(gzip_replaces_x_with_x_gz);
     RUN(gzip_levels_and_k);
     RUN(gzip_empty_and_many_files);
+    RUN(gunzip_many_files_keep_the_starting_directory);
     RUN(gzip_does_not_replace_without_f);
     RUN(gzip_ctrl_c_and_card_full_leave_no_part);
     RUN(gzip_memory_protection_and_usage);

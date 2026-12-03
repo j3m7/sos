@@ -110,6 +110,11 @@ at the cap are eight steps, not sixteen. Each step keeps its own bound (the comm
 size work by `shell_write_space()` and their own chunking). A background job is stepped every
 few passes instead of every pass, a latency no background command notices.
 
+A background job is stepped on the live shell, whose working directory is the foreground's: a
+`cd` typed meanwhile changes it. So a command resolves its file names when it starts, or keeps
+the directory it started in and resolves later names against that (gzip/gunzip and sha*sum with
+several files, #765), never against the shell's current one in a later step.
+
 The caps are the admission bound, not the pass bound:
 
 - `SHELL_JOBS_MAX` 4 per shell, foreground included.
