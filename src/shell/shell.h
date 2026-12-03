@@ -289,8 +289,9 @@ struct shell {
     shell_ctx_t *fg;
     unsigned char bg_turn;      // the entry the next background step starts looking at
     bool msg_aside;             // shell_hide_input() during a background step: to the terminal
-    unsigned lines;             // lines run (and Ctrl-Ds), for logout's "again, in a row"
-    unsigned logout_warned;     // `lines` when logout last refused for background jobs; 0 none
+    unsigned lines;             // lines run (and Ctrl-Ds), for "again, in a row" (logout, attach)
+    unsigned jobs_warned;       // `lines` when jobs_warned_by last refused for background jobs
+    const char *jobs_warned_by; // the command that refused (shell_jobs_warn()); NULL none
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
 };
 
@@ -347,6 +348,11 @@ void shell_term_flush(shell_t *sh);
 
 // End the session through io->logout, or say that this channel can't be ended.
 void shell_logout(shell_t *sh);
+// A command that ends this shell (logout, attach) while it has background jobs: the first time
+// it says so ("`who`: <n> background jobs ('jobs'): `who` again to end them<rest>") and returns
+// true, failing the line; the same command on the very next line returns false: go on, the jobs
+// end with the shell. False too with no jobs.
+bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest);
 
 // Run one command: its words (argc >= 1, argv[0] the name, argv[argc] NULL), as words_split()
 // left them in the line buffer (words.h), in line order and without operators; the line's
@@ -381,6 +387,11 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 // capture. NULL when it runs, else why not. `line` is
 // split in place.
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
+
+// Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
+// '&' of its own, " &" or the whole line "&". A quoted or escaped '&' (`say '&'`, `say \&`) is a
+// word like any other. The split's last word must also be "&" (`\ &` is the word " &").
+bool shell_line_amp(const char *text);
 
 // Whether watch may run a line (shell_capture_start() asks too): NULL, or why not. Refused, as
 // `&` refuses them: a command that runs only at the prompt (SHELL_SCREEN: the job commands, the
@@ -610,6 +621,11 @@ bool shell_question_pending(const shell_t *sh, shell_answer_fn fn);
 void shell_question_drop(shell_t *sh, shell_answer_fn fn);
 // True if `fn` runs as a job of this shell: the foreground's, or a background one, stopped too.
 bool shell_job_is(const shell_t *sh, shell_job_fn fn);
+
+// Does what the running command prints now go into its background job's held output (not a
+// pipe, a file or a script's)? There the newest pushes out the oldest (docs/design/jobs.md
+// §3.3), so a command that follows something (dmesg -w) may print whatever the room.
+bool shell_output_held(shell_t *sh);
 
 // Is the command running now a background job (`<line> &`)?
 static inline bool shell_in_background(const shell_t *sh) {

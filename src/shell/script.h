@@ -46,7 +46,7 @@
 typedef struct {
     uint32_t card;              // the card it was on (files_card())
     uint32_t cluster;           // its first cluster
-    uint32_t size;
+    uint32_t size;              // UINT32_MAX for any file of 4 GiB or more (#758)
     uint32_t date;              // FAT date << 16 | time
 } script_id_t;
 

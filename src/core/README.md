@@ -668,10 +668,10 @@ host's wolfCrypt by `tests/test_selftest.c`).
   `files/fsck_check_board.c`):
   - `ram`: `memtest.c`'s March C- over six data backgrounds (pure, `tests/test_memtest.c` over a
     simulated memory with faults), on 4 KB heap blocks allocated under `HEAP_HEALTH` while 96 KB
-    stays free (interrupts on), then SCRATCH_Y in place, 1 KB at a time with interrupts off,
-    saved and put back, unless the linker put something there or a busy DMA channel writes
-    there. A wrong read is tested again: WARN once, FAIL twice at one address. Holds KEYS and
-    CRYPTO. SCRATCH_X, the linker's core 1 stack, is never tested (a `_Static_assert`).
+    stays free (interrupts on). It never works in place: the scratch banks are core 0's stack
+    (#787). It tests nothing when the heap reaches the stack, and FAILs, without writing it, a
+    block that lies on the stack. A wrong read is tested again: WARN once, FAIL twice at one
+    address. Holds KEYS and CRYPTO.
   - `image`: the image's hash items (`bootkey_image_hash()`: LOAD_MAP, HASH_DEF, HASH_VALUE of
     the last image definition) copied at boot (`fullcheck_boot()` in `health_boot()`), then the
     flash hashed with wolfCrypt's SHA-256 through the uncached, no-allocate XIP alias, 16 KB a
