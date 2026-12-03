@@ -605,6 +605,7 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
 
 // The command as the fake sees it: its name, then words_join()'s text (as shell.c's handlers
 // get it), e.g. "echo a   b" for `echo "a   b"`.
+static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
     if (!strcmp(argv[0], "jobs")) {         // the real commands (shell_core.c), before words_join()
@@ -625,6 +626,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (!strcmp(argv[0], "logout")) {       // as shell.c's
         shell_logout(sh);
+        return true;
+    }
+    if (!strcmp(argv[0], "attach")) {       // as sshd_attach(): asks first with jobs
+        if (!shell_jobs_warn(sh, "attach", ", or drop the connection"))
+            fake_attaches++;
         return true;
     }
     if (!strcmp(argv[0], "sh")) {           // the real command (src/shell/script.c), on ff_fs
@@ -5887,6 +5893,30 @@ TEST(logout_with_background_jobs_asks_twice) {
     shell_end(&sh);
 }
 
+// attach ends the shell that runs it, its jobs too: it asks first, as logout does, and only a
+// second attach in a row goes on (a logout's question isn't attach's).
+TEST(attach_with_background_jobs_asks_twice) {
+    start(&io_plain);
+    fake_attaches = 0;
+    type("attach\r");                       // no jobs: goes on at once
+    CHECK_EQ(fake_attaches, 1);
+    type("gen 100000 &\r");
+    clear_out();
+    type("attach\r");
+    CHECK_HAS("attach: 1 background job ('jobs'): attach again to end it, or drop the connection");
+    CHECK_EQ(fake_attaches, 1);
+    type("logout\r");                       // logout's own question, not a second attach
+    CHECK_HAS("logout: 1 background job");
+    clear_out();
+    type("attach\r");
+    CHECK_HAS("attach: 1 background job");
+    CHECK_EQ(fake_attaches, 1);
+    type("attach\r");                       // the second in a row
+    CHECK_EQ(fake_attaches, 2);
+    CHECK_EQ(fake.logouts, 0);
+    shell_end(&sh);
+}
+
 // The caps (§3.2): 3 background jobs in a shell (4 with the foreground), 6 on the board, and a
 // finished job counts until its notice has been shown.
 static shell_t sh2, sh3;
@@ -6902,6 +6932,7 @@ TEST_MAIN(
     RUN(ctrl_c_at_the_prompt_leaves_background_jobs);
     RUN(a_background_redirect_and_chain);
     RUN(logout_with_background_jobs_asks_twice);
+    RUN(attach_with_background_jobs_asks_twice);
     RUN(a_script_runs_its_lines_in_order);
     RUN(a_script_stops_at_the_first_failed_line);
     RUN(a_dash_line_may_fail);
