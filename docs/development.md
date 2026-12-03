@@ -705,9 +705,14 @@ skips this with a note. `just lint` (or `tools/lint-shell.sh`) checks every scri
 tree; `.shellcheckrc` holds the settings.
 
 **Private keys.** The repository is public, so a key committed once is published for good. The
-hook refuses, on every commit, a staged file holding a private key (a PEM `-----BEGIN ...
-PRIVATE KEY-----` line, OpenSSH's included, or a PuTTY key) and any file under `keys/` other than
-the published dev keys and their README. It names the file; unstage it with
+hook refuses, on every commit, a staged file holding a private key and any file under `keys/`
+other than the published dev keys and their README. A key is a PEM `-----BEGIN ... PRIVATE
+KEY-----` marker (OpenSSH's included) followed by a base64 body, wherever it sits on its line
+(indented, quoted in source, after a BOM, in a binary file); a GnuPG secret key block; a PuTTY
+key; or a DER private key (PKCS#1, PKCS#8, encrypted PKCS#8, SEC1), known by its first bytes. A
+file named like a key container (`*.der`, `*.p8`, `*.pk8`, `*.key`, `*.p12`, `*.pfx`, `*.ppk`,
+`*.jks`, `*.keystore`) is refused whatever it holds. A marker quoted without a key body, as tests
+do, passes. It names the file; unstage it with
 `git rm --cached <file>` and keep the key outside the repository. The only keys allowed are the
 ones published on purpose, listed in `tools/lint-keys.sh` (`keys/dev-INSECURE-*.pem` and the
 fuzz targets' `tests/fuzz/keys/user-INSECURE-*`). `.gitignore` ignores `*.pem`, `*.key`, `*.p12`
