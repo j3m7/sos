@@ -321,6 +321,7 @@ set(SOS_SOURCES
     src/core/fault.c
     src/core/stackmon.c
     src/core/stackguard.c
+    src/core/nounwind.c
     src/core/heap.c
     src/core/heaptag.c
     src/core/repo_url.c
