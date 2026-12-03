@@ -119,6 +119,21 @@ says "the index check, C string" "forms/key.c: holds a private key"
 q git -C "$r" rm -r -q --cached forms
 rm -rf "$r/forms"
 
+# Many binary files in the index, their names more than a pipe holds (64 KB), then a DER key:
+# the index check reads them all and still finds it, without hanging.
+mkdir -p "$r/big"
+head -c 2000 /dev/urandom > "$tmp/blob"
+for i in $(seq 1200); do
+    cp "$tmp/blob" "$r/big/binary-file-with-a-long-name-to-fill-the-pipe-$i.bin"
+    printf '%s' "$i" >> "$r/big/binary-file-with-a-long-name-to-fill-the-pipe-$i.bin"
+done
+openssl pkey -in "$k" -outform DER -out "$r/big/zkey.bin" 2>/dev/null
+q git -C "$r" add -f big
+check "large binaries in the index" 1 timeout 60 bash -c "cd '$r' && tools/lint-keys.sh --cached"
+says "large binaries in the index" "big/zkey.bin: holds a private key (DER)"
+q git -C "$r" rm -r -q --cached big
+rm -rf "$r/big"
+
 # Not keys: a marker quoted without a body (as tests do), a short stand-in body, a DER
 # certificate, binary data.
 mkdir -p "$r/notkeys"

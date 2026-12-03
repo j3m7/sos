@@ -112,15 +112,20 @@ done < <("${files[@]}")
 # PKCS#1 and PKCS#8 (version 0, then a key or an algorithm), SEC1 (version 1, then the key) and
 # encrypted PKCS#8 (PBES2): a SEQUENCE with one of those at its start.
 der_py='
-import re, subprocess, sys
+import re, subprocess, sys, threading
 der = re.compile(rb"\x30(?:\x82..|\x81.|[\x00-\x7f])(?:\x02\x01\x00[\x30\x02]|\x02\x01\x01\x04"
                  rb"|\x30.\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0d)", re.S)
 names = [n for n in sys.stdin.buffer.read().split(b"\0") if n]
 if sys.argv[1] == "--cached":
     git = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE)
-    git.stdin.write(b"".join(b":" + n + b"\n" for n in names))
-    git.stdin.close()
+    # The names go in from a thread while the objects are read here: written all at once, a
+    # pipe filled by large objects would block both sides.
+    def feed():
+        for n in names:
+            git.stdin.write(b":" + n + b"\n")
+        git.stdin.close()
+    threading.Thread(target=feed, daemon=True).start()
     heads = []
     for n in names:
         info = git.stdout.readline().split()
