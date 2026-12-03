@@ -196,17 +196,20 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
 // The card behind `tee`: one file, in memory (the stub of files.c's pipe_file_*()).
 static char tee_card[2 * SHELL_PIPE_MAX + 64];
 static size_t tee_len;
-static char tee_path[SHELL_PATH_MAX];
+static char tee_path[PIPE_FILE_PATH];       // the path opened
+static char tee_checked[PIPE_FILE_PATH];    // the path last checked
 static bool tee_append, tee_refuse, tee_open_now;
 static int tee_full_at;                     // the write that would pass this size fails (0: never)
 static int tee_dummy;
 
 bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *card) {
     *card = 1;
+    tee_checked[0] = '\0';
     if (tee_refuse || !path_resolve(s->cwd, name, path, size)) {
         shell_printf(s, "tee: %s: not allowed to change this path\n", name);
         return false;
     }
+    snprintf(tee_checked, sizeof(tee_checked), "%s", path);
     return true;
 }
 
@@ -605,6 +608,7 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
 
 // The command as the fake sees it: its name, then words_join()'s text (as shell.c's handlers
 // get it), e.g. "echo a   b" for `echo "a   b"`.
+static int fake_held = -1;             // heldq: shell_output_held() when it ran
 static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
@@ -622,6 +626,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (!strcmp(argv[0], "bg")) {
         shell_bg_command(sh, argc, argv);
+        return true;
+    }
+    if (!strcmp(argv[0], "heldq")) {        // where its output goes: shell_output_held()
+        fake_held = shell_output_held(sh) ? 1 : 0;
         return true;
     }
     if (!strcmp(argv[0], "logout")) {       // as shell.c's
@@ -887,7 +895,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static const shell_cmd_t t_script[] = {
     H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
-    H("gen"), H("msgjob"), H("msgnow"), H("bigj"),
+    H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"),
     {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
 static bool no_tables;          // as on a locked console
@@ -2584,6 +2592,45 @@ TEST(redirect_refused_runs_nothing) {
     type("echo a > /certs/x\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("echo a > /certs/x\ntee: /certs/x: not allowed to change this path\nsos> ");
+}
+
+// A redirect target is held as typed in SHELL_PATH_MAX characters, as `tee`'s is: a longer one
+// (up to what a line holds) is refused before anything is checked or opened, and one that fits
+// opens exactly the path that was checked.
+TEST(redirect_target_longer_than_a_typed_path_is_refused) {
+    static const size_t lens[] = {SHELL_PATH_MAX + 1, 152, 200, 246};
+    for (size_t i = 0; i < sizeof(lens) / sizeof(lens[0]); i++) {
+        char target[256], line[300];
+        size_t n = lens[i] - strlen("/var/conf/p") - 1;
+        target[0] = '/';
+        memset(target + 1, 'a', n);
+        strcpy(target + 1 + n, "/var/conf/p");
+        CHECK_EQ(strlen(target), lens[i]);
+        snprintf(line, sizeof(line), "echo a > %s\r", target);
+        start(&io_plain);
+        tee_path[0] = tee_checked[0] = '\0';
+        type(line);
+        CHECK(strstr(fake.out, "\npath too long\n") != NULL);
+        CHECK_EQ(n_executed, 0);
+        CHECK_EQ(tee_path[0], '\0');           // nothing opened
+        CHECK_EQ(tee_checked[0], '\0');        // refused before the check
+        snprintf(line, sizeof(line), "echo a | tee %s\r", target);
+        type(line);
+        CHECK_EQ(n_executed, 0);
+        CHECK_EQ(tee_path[0], '\0');
+        shell_end(&sh);
+    }
+    char target[SHELL_PATH_MAX + 1], line[300];           // exactly SHELL_PATH_MAX: runs
+    target[0] = '/';
+    memset(target + 1, 'b', SHELL_PATH_MAX - 1);
+    target[SHELL_PATH_MAX] = '\0';
+    snprintf(line, sizeof(line), "echo a > %s\r", target);
+    start(&io_plain);
+    type(line);
+    CHECK(!strcmp(tee_card, "<echo a>\n"));
+    CHECK(!strcmp(tee_path, tee_checked));
+    CHECK(!strcmp(tee_path, target));
+    shell_end(&sh);
 }
 
 TEST(lines_against_the_grammar_run_nothing) {
@@ -5893,6 +5940,27 @@ TEST(logout_with_background_jobs_asks_twice) {
     shell_end(&sh);
 }
 
+// A background job's own output is held (newest pushing out oldest); a file's, a pipe's into
+// another command and the foreground's are not.
+TEST(output_is_held_only_for_a_background_jobs_own_output) {
+    start(&io_plain);
+    fake_held = -1;
+    type("heldq\r");
+    CHECK_EQ(fake_held, 0);
+    type("heldq &\r");
+    idle(3);
+    CHECK_EQ(fake_held, 1);
+    fake_held = -1;
+    type("heldq > /held-q &\r");
+    idle(3);
+    CHECK_EQ(fake_held, 0);
+    fake_held = -1;
+    type("heldq | rd &\r");
+    idle(3);
+    CHECK_EQ(fake_held, 0);
+    shell_end(&sh);
+}
+
 // attach ends the shell that runs it, its jobs too: it asks first, as logout does, and only a
 // second attach in a row goes on (a logout's question isn't attach's).
 TEST(attach_with_background_jobs_asks_twice) {
@@ -6831,6 +6899,7 @@ TEST_MAIN(
     RUN(redirect_writes_the_output_to_a_file_and_nothing_to_the_terminal);
     RUN(unknown_command_is_said_on_the_terminal_and_runs_no_stage);
     RUN(redirect_refused_runs_nothing);
+    RUN(redirect_target_longer_than_a_typed_path_is_refused);
     RUN(lines_against_the_grammar_run_nothing);
     RUN(pipe_stage_that_does_not_parse_runs_nothing);
     RUN(pipe_ctrl_c_drops_what_tail_holds);
@@ -7007,6 +7076,7 @@ TEST_MAIN(
     RUN(ctrl_c_at_the_prompt_leaves_background_jobs);
     RUN(a_background_redirect_and_chain);
     RUN(logout_with_background_jobs_asks_twice);
+    RUN(output_is_held_only_for_a_background_jobs_own_output);
     RUN(attach_with_background_jobs_asks_twice);
     RUN(a_script_runs_its_lines_in_order);
     RUN(a_script_stops_at_the_first_failed_line);

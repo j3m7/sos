@@ -252,15 +252,11 @@ static void term_send(shell_t *sh, const char *buf, size_t len) {
         sh->io->write(sh->ctx, out, (int)n);
 }
 
-static void term_out(shell_t *sh, const char *buf, size_t len) {
-    if (routed(sh)) {               // a script's line: where the script's output goes
-        route_out(sh, buf, len, false);
-        return;
-    }
-    if (bg_holds(sh)) {             // a background job: kept until shown (jobs.md §3.3)
-        bg_put(sh, buf, len);
-        return;
-    }
+// The terminal part of term_out(), kept out of line: its two buffers then sit on the stack only
+// for output that reaches the channel, not once per level of a nested script's line, whose output
+// passes through term_out() and route_out() at each level on its way up.
+static __attribute__((noinline)) void term_write(shell_t *sh, const char *buf,
+                                                size_t len) {
     char text[TERM_CHUNK + 3];
     char out[256];
     size_t n = 0;
@@ -285,6 +281,15 @@ static void term_out(shell_t *sh, const char *buf, size_t len) {
     }
     if (n)
         sh->io->write(sh->ctx, out, (int)n);
+}
+
+static void term_out(shell_t *sh, const char *buf, size_t len) {
+    if (routed(sh))                 // a script's line: where the script's output goes
+        route_out(sh, buf, len, false);
+    else if (bg_holds(sh))          // a background job: kept until shown (jobs.md §3.3)
+        bg_put(sh, buf, len);
+    else
+        term_write(sh, buf, len);
 }
 
 void shell_term_flush(shell_t *sh) {
@@ -1690,6 +1695,15 @@ int shell_write_space(shell_t *sh) {
         return SHELL_FILE_SPACE;
     int n = sh->io->write_space(sh->ctx);
     return n > 0 ? n : 0;
+}
+
+bool shell_output_held(shell_t *sh) {
+    // shell_write_space()'s branches before its ring's, which go elsewhere.
+    if (to_ring(sh) || sh->route)
+        return false;
+    if ((sh->pipe.sink == PIPE_SINK_PAGER || sh->pipe.sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
+        return false;
+    return bg_holds(sh) && !(sh->pipe.to_file && to_pipe(sh));
 }
 
 static void bg_end_all(shell_t *sh);

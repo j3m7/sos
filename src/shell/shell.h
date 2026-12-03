@@ -622,6 +622,11 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn);
 // True if `fn` runs as a job of this shell: the foreground's, or a background one, stopped too.
 bool shell_job_is(const shell_t *sh, shell_job_fn fn);
 
+// Does what the running command prints now go into its background job's held output (not a
+// pipe, a file or a script's)? There the newest pushes out the oldest (docs/design/jobs.md
+// §3.3), so a command that follows something (dmesg -w) may print whatever the room.
+bool shell_output_held(shell_t *sh);
+
 // Is the command running now a background job (`<line> &`)?
 static inline bool shell_in_background(const shell_t *sh) {
     return sh->cur != NULL;
