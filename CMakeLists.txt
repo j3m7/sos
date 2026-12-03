@@ -560,9 +560,13 @@ if (SOS_FEATURE_LUA AND SOS_FEATURE_NET)
 endif()
 # The commit being built (src/core/version.h), shown in the shell greeting and by `version`.
 # Regenerated at every build rather than at configure time, so it follows checkouts and commits.
+# SOS_DESCRIBE_TAG: a release build's tag (tools/release/build.sh --describe), recorded exactly;
+# the build fails if the commit doesn't carry it (cmake/version.cmake).
+set(SOS_DESCRIBE_TAG "" CACHE STRING "Release tag the build must be (empty: git describe)")
 set(SOS_VERSION_C ${CMAKE_CURRENT_BINARY_DIR}/generated/sos_version.c)
 add_custom_target(sos_version
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${SOS_VERSION_C}
+            -DTAG=${SOS_DESCRIBE_TAG}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.cmake
     BYPRODUCTS ${SOS_VERSION_C}
     COMMENT "Recording the commit hash"
