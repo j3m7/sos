@@ -905,22 +905,25 @@ static void capture_append(shell_t *sh, const char *buf, size_t len) {
     p->len += len;
 }
 
-static unsigned cmd_flags(shell_t *sh, const char *name);
+static unsigned flags_in(const shell_cmd_t *const *t, const char *name);
 
 const char *shell_capture_refused(shell_t *sh, const words_t *w) {
+    (void)sh;
     static char why[64];
     for (int i = 0; i < w->n; i++) {
         if (i && w->kind[i - 1] != WORD_PIPE)
             continue;
         const char *name = w->v[i];
-        if (!name || !(cmd_flags(sh, name) & SHELL_SCREEN))
+        // All the tables, whatever the console's lock: watch goes on behind it (#701).
+        if (!name || !(flags_in(shell_all_tables(), name) & SHELL_SCREEN))
             continue;
         if (!strcmp(name, "more") || !strcmp(name, "man"))     // captured, they print the text
             continue;
         if (!strcmp(name, "jobs") && !w->v[i + 1])  // the plain list only reads the table
             continue;
-        snprintf(why, sizeof(why), "%s%s can't be watched: it runs only at the prompt", name,
-                 !strcmp(name, "jobs") ? " -o" : "");
+        bool jobs = !strcmp(name, "jobs");     // with an argument: `jobs -o %1`
+        snprintf(why, sizeof(why), "%s%s%.12s can't be watched: it runs only at the prompt", name,
+                 jobs ? " " : "", jobs ? w->v[i + 1] : "");
         return why;
     }
     return NULL;
@@ -2165,13 +2168,16 @@ static void bg_notice(shell_t *sh) {
 }
 
 // The flags of the command `name` in this shell's tables (0: none, or no such command).
-static unsigned cmd_flags(shell_t *sh, const char *name) {
-    const shell_cmd_t *const *t = shell_command_tables(sh);
+static unsigned flags_in(const shell_cmd_t *const *t, const char *name) {
     for (; t && *t; t++)
         for (const shell_cmd_t *c = *t; c->name; c++)
             if (!strcmp(c->name, name))
                 return c->flags;
     return 0;
+}
+
+static unsigned cmd_flags(shell_t *sh, const char *name) {
+    return flags_in(shell_command_tables(sh), name);
 }
 
 // A free entry for `<line> &`, within the caps (§3.2), with its id; NULL after saying why. Every

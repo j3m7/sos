@@ -897,6 +897,10 @@ const shell_cmd_t *const *shell_command_tables(const shell_t *s) {
     return no_tables ? NULL : t_tables;
 }
 
+const shell_cmd_t *const *shell_all_tables(void) {     // as shell.c does: whatever the lock
+    return t_tables;
+}
+
 // A card for Tab: directories by absolute path, a trailing '/' marking a subdirectory.
 static const struct {
     const char *dir;
@@ -2786,6 +2790,13 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
     heap_release(HEAP_EDIT, text);
     CHECK_OUT("");
     CHECK(sh.job == fake_raw_step && sh.bg[0].state == SHELL_BG_RUNNING);
+    // The console locks while watch runs (it goes on behind the lock): still refused.
+    no_tables = true;
+    int before = n_executed;
+    CHECK_EQ(capture("fg", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "can't be watched") && n_executed == before);
+    CHECK(sh.bg[0].state == SHELL_BG_RUNNING && sh.job == fake_raw_step);
+    no_tables = false;
     type("\x11");                               // leave the full-screen job
     type("kill %1\r");
     for (int i = 0; i < 8 && sh.bg[0].state; i++)
