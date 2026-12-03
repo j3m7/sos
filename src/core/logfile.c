@@ -82,8 +82,12 @@ void logfile_set_level(int level) {
     file_level = level;
 }
 
+// Before a reset (wdog_reboot(), the crash tests). Paused for a while (a temporary failure), it
+// tries once anyway: the cause may be gone, and the reset would lose what waits in RAM.
 void logfile_flush(void) {
-    if (!hooks || state == LOGFILE_STOPPED || !hooks->card_ready())
+    if (!hooks || !hooks->card_ready())
+        return;
+    if (state == LOGFILE_STOPPED && !stopped_temporary)
         return;
     take();
     for (int f = 0; f < SOS_LOG_FACILITIES; f++)

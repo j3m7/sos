@@ -104,15 +104,19 @@ typedef struct {
     uint8_t twin_sha256[32];
 } add_job_t;
 
-// The root waiting for 'yes' (one question at a time: the console's). Static, so a question
-// dropped without an answer (the session ended, Ctrl-C) is freed by the next `add`.
+// The root waiting for 'yes' (one at a time: the last `add`'s). Static, so a question dropped
+// without an answer (the session ended, Ctrl-C) is freed by the next `add`. An earlier add's
+// question can still be up in a stopped background job: the answer names its question by number,
+// not by the block's address, which a later add's block can come back at.
 typedef struct {
+    uint32_t seq;                       // which question this is
     uint8_t der[CERT_MAX];
     size_t len;
     char cn[CERTCHECK_NAME_MAX + 1];
     char host[HOST_MAX + 1];
 } add_pending_t;
 static add_pending_t *pending;
+static uint32_t pending_seq;            // the last question's number
 
 static void drop_pending(void) {
     heap_release(HEAP_NET, pending);
@@ -340,6 +344,7 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
     if (!pending)
         return fail(sh, j, "out of memory");
     memcpy(pending->der, j->cur, j->cur_len);
+    pending->seq = ++pending_seq;
     pending->len = j->cur_len;
     memcpy(pending->cn, ci->subject_cn, sizeof(pending->cn));
     memcpy(pending->host, j->host, sizeof(pending->host));
@@ -349,7 +354,7 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
         sh->ahead_len = 0;
     }
     shell_ask(sh, "Add it to " CERTSTORE_FILE " and trust the file? Type 'yes': ", false,
-              on_answer, pending);
+              on_answer, (void *)(uintptr_t)pending->seq);
     return finish(j);
 }
 
@@ -658,8 +663,11 @@ out:
 }
 
 static void on_answer(shell_t *sh, char *answer, void *arg) {
-    if (arg != pending || !pending)
-        return;                                 // a stale question (can't happen: one console)
+    if (!pending || (uintptr_t)arg != pending->seq) {
+        if (answer)                             // an earlier add's question: its root is gone
+            shell_eprintf(sh, "not added: a later '" CMD "' replaced this question\n");
+        return;
+    }
     if (!answer || strcmp(answer, "yes"))
         shell_eprintf(sh, "not added\n");
     else

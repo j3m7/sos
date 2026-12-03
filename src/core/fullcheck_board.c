@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Phase 5's health checks, the work on the board (docs/design/health.md §9.7): `ram`, a march
-// test (core/memtest.h) over heap blocks it allocates and SCRATCH_Y in place; `image`, the
-// running image hashed from flash against the HASH_VALUE copied at boot; `sd-check`, `sd check`'s
-// job (files/sdcard.h). The judging is in fullcheck.c (pure, host tested). Each step stays under
-// 10 ms but the card's opening in `sd-check`'s first step, as every mount's.
+// test (core/memtest.h) over heap blocks it allocates; `image`, the running image hashed from
+// flash against the HASH_VALUE copied at boot; `sd-check`, `sd check`'s job (files/sdcard.h).
+// The judging is in fullcheck.c (pure, host tested). Each step stays under 10 ms but the card's
+// opening in `sd-check`'s first step, as every mount's.
 
 #include "core/fullcheck_board.h"
 
@@ -15,7 +15,6 @@
 
 #include "hardware/regs/addressmap.h"
 #include "hardware/structs/dma.h"
-#include "hardware/sync.h"
 #include "pico/stdlib.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
@@ -35,19 +34,13 @@ static bool image_fault_armed;          // health fault image
 
 // --- ram -----------------------------------------------------------------------------------------
 
-// SCRATCH_Y, tested in place. SCRATCH_X, just below it, is the linker's reserved stack for core 1
-// (`.stack1_dummy`) and is never tested: SOS starts core 1 on a heap stack today, but a
-// multicore_launch_core1() would use it without a word.
-#define SCRATCH_BASE SRAM_SCRATCH_Y_BASE
-#define SCRATCH_SIZE 4096u
-_Static_assert(SCRATCH_BASE >= SRAM_SCRATCH_X_BASE + 4096u ||
-               SCRATCH_BASE + SCRATCH_SIZE <= SRAM_SCRATCH_X_BASE,
-               "the RAM test's in-place range must not reach SCRATCH_X (core 1's reserved stack)");
-_Static_assert(SCRATCH_SIZE % FULLCHECK_RAM_PIECE == 0, "SCRATCH_Y in whole pieces");
-#define SCRATCH_PIECES (SCRATCH_SIZE / FULLCHECK_RAM_PIECE)
+// Core 0's stack is SCRATCH_X and SCRATCH_Y (config/ld/, #787), live all the time, so the test
+// never works in place: it writes only heap blocks it allocated. Two guards keep it off the stack
+// even if the layout changes: nothing is tested when the heap reaches the stack, and a block is
+// checked to lie below the stack before it is written.
 #define MALLOC_OVERHEAD 16u             // newlib's chunk header, with room
 
-typedef enum { RAM_HEAP, RAM_SCRATCH, RAM_DONE } ram_phase_t;
+typedef enum { RAM_HEAP, RAM_DONE } ram_phase_t;
 
 typedef struct {
     ram_phase_t phase;
@@ -55,16 +48,10 @@ typedef struct {
     size_t free_before, heap_bytes;
     void **blocks;                      // the blocks held, released at the end
     unsigned n, cap;
-    void *save;                         // a piece's contents while it is tested (no block held)
-    unsigned piece;                     // SCRATCH_Y's next piece
-    bool scratch_ok;                    // still testable
-    const char *scratch_why;
-    char why[32];
     // A mismatch: the same region is tested again in the next step.
     bool retest;
     volatile uint32_t *retest_at;       // the region
     size_t retest_words;
-    bool retest_in_place;               // a piece of SCRATCH_Y
     memtest_fault_t first;
     uint32_t first_addr;
     int dma;                            // a busy DMA channel writing into the region, or -1
@@ -93,24 +80,15 @@ static int dma_writing(uintptr_t lo, uintptr_t hi) {
     return -1;
 }
 
-static uint32_t msplim(void) {
-    uint32_t v;
-    __asm volatile("mrs %0, msplim" : "=r"(v));
-    return v;
+// The lowest address of core 0's stack (linker script), below which every heap block must lie.
+static uintptr_t stack_bottom(void) {
+    extern char __StackBottom;
+    return (uintptr_t)&__StackBottom;
 }
 
-// SCRATCH_Y is free when the linker put nothing there and neither core 0's stack nor its guard
-// is in it.
-static const char *scratch_in_use(void) {
-    extern char __scratch_y_start__, __scratch_y_end__, __StackBottom, __StackTop;
-    uintptr_t lo = SCRATCH_BASE, hi = SCRATCH_BASE + SCRATCH_SIZE;
-    if (&__scratch_y_end__ != &__scratch_y_start__)
-        return "SCRATCH_Y in use";
-    uintptr_t sb = (uintptr_t)&__StackBottom, st = (uintptr_t)&__StackTop;
-    uintptr_t lim = msplim();
-    if ((sb < hi && st > lo) || (lim >= lo && lim < hi))
-        return "SCRATCH_Y holds the stack";
-    return NULL;
+static bool heap_reaches_stack(void) {
+    extern char __HeapLimit;
+    return (uintptr_t)&__HeapLimit > stack_bottom();
 }
 
 #ifdef SOS_TEST_COMMANDS
@@ -135,43 +113,19 @@ static bool ram_test(volatile uint32_t *words, size_t n, bool first, memtest_fau
     return memtest_march(words, n, disturb, NULL, f);
 }
 
-// A piece of SCRATCH_Y, in place: its contents saved in `save`, tested with interrupts off on
-// core 0, put back. About 0.5 ms.
-static bool scratch_test(volatile uint32_t *piece, void *save, bool first, memtest_fault_t *f) {
-    size_t words = FULLCHECK_RAM_PIECE / 4;
-    uint32_t irq = save_and_disable_interrupts();
-    for (size_t i = 0; i < words; i++)
-        ((uint32_t *)save)[i] = piece[i];
-    bool ok = ram_test(piece, words, first, f);
-    for (size_t i = 0; i < words; i++)
-        piece[i] = ((uint32_t *)save)[i];
-    restore_interrupts(irq);
-    return ok;
-}
-
 static void ram_free(ram_state_t *st) {
     for (unsigned i = 0; st->blocks && i < st->n; i++)
         heap_release(HEAP_HEALTH, st->blocks[i]);
     heap_release(HEAP_HEALTH, (void *)st->blocks);
-    heap_release(HEAP_HEALTH, st->save);
     heap_release(HEAP_HEALTH, st);
 }
 
-static void *save_buffer(ram_state_t *st) {
-    if (st->n)
-        return st->blocks[0];           // tested, and not needed for anything else now
-    if (!st->save)
-        st->save = heap_alloc(HEAP_HEALTH, FULLCHECK_RAM_PIECE);
-    return st->save;
-}
-
 // A first mismatch: remember it, and test the region again in the next step.
-static void ram_mismatch(ram_state_t *st, volatile uint32_t *at, size_t words, bool in_place,
+static void ram_mismatch(ram_state_t *st, volatile uint32_t *at, size_t words,
                          const memtest_fault_t *f) {
     st->retest = true;
     st->retest_at = at;
     st->retest_words = words;
-    st->retest_in_place = in_place;
     st->first = *f;
     st->first_addr = (uint32_t)(uintptr_t)&at[f->index];
     st->dma = dma_writing((uintptr_t)at, (uintptr_t)(at + words));
@@ -181,13 +135,7 @@ static void ram_mismatch(ram_state_t *st, volatile uint32_t *at, size_t words, b
 // otherwise. Either way it is logged with the details, so two runs can be compared.
 static void ram_second(ram_state_t *st) {
     memtest_fault_t f = {0};
-    bool ok;
-    if (st->retest_in_place) {
-        void *save = save_buffer(st);   // held since the first test: there is one
-        ok = !save || scratch_test(st->retest_at, save, false, &f);
-    } else {
-        ok = ram_test(st->retest_at, st->retest_words, false, &f);
-    }
+    bool ok = ram_test(st->retest_at, st->retest_words, false, &f);
     uint32_t addr = ok ? 0 : (uint32_t)(uintptr_t)&st->retest_at[f.index];
     bool repeated = !ok && addr == st->first_addr;
     st->retest = false;
@@ -223,45 +171,26 @@ static void ram_second(ram_state_t *st) {
 static void ram_heap_step(ram_state_t *st) {
     if (heap_free() < FULLCHECK_RAM_RESERVE + FULLCHECK_RAM_BLOCK + MALLOC_OVERHEAD ||
         st->n == st->cap) {
-        st->phase = RAM_SCRATCH;
+        st->phase = RAM_DONE;
         return;
     }
     uint32_t *b = heap_alloc(HEAP_HEALTH, FULLCHECK_RAM_BLOCK);
     if (!b) {
-        st->phase = RAM_SCRATCH;
+        st->phase = RAM_DONE;
         return;
     }
     st->blocks[st->n++] = b;            // kept, so the next block is other memory
+    if ((uintptr_t)b + FULLCHECK_RAM_BLOCK > stack_bottom()) {
+        st->result.block_on_stack = (uint32_t)(uintptr_t)b;     // never written
+        st->phase = RAM_DONE;
+        return;
+    }
     memtest_fault_t f;
     volatile uint32_t *w = b;
     if (!ram_test(w, FULLCHECK_RAM_BLOCK / 4, true, &f))
-        ram_mismatch(st, w, FULLCHECK_RAM_BLOCK / 4, false, &f);
+        ram_mismatch(st, w, FULLCHECK_RAM_BLOCK / 4, &f);
     else
         st->heap_bytes += FULLCHECK_RAM_BLOCK;
-}
-
-static void ram_scratch_step(ram_state_t *st) {
-    if (!st->scratch_ok || st->piece >= SCRATCH_PIECES) {
-        st->phase = RAM_DONE;
-        return;
-    }
-    void *save = save_buffer(st);
-    int ch = dma_writing(SCRATCH_BASE, SCRATCH_BASE + SCRATCH_SIZE);
-    if (!save || ch >= 0) {
-        st->scratch_ok = false;
-        if (ch >= 0)
-            snprintf(st->why, sizeof(st->why), "SCRATCH_Y DMA %d busy", ch);
-        else
-            snprintf(st->why, sizeof(st->why), "SCRATCH_Y no memory");
-        st->scratch_why = st->why;
-        st->phase = RAM_DONE;
-        return;
-    }
-    volatile uint32_t *piece = (volatile uint32_t *)(SCRATCH_BASE + st->piece * FULLCHECK_RAM_PIECE);
-    st->piece++;
-    memtest_fault_t f;
-    if (!scratch_test(piece, save, true, &f))
-        ram_mismatch(st, piece, FULLCHECK_RAM_PIECE / 4, true, &f);
 }
 
 health_step_t fullcheck_ram_step(void **state, bool cancel, health_result_t *out) {
@@ -273,6 +202,11 @@ health_step_t fullcheck_ram_step(void **state, bool cancel, health_result_t *out
         return HEALTH_DONE;
     }
     if (!st) {
+        if (heap_reaches_stack()) {
+            fullcheck_ram_t r = {.heap_reaches_stack = true, .free_before = heap_free()};
+            fullcheck_judge_ram(&r, out);
+            return HEALTH_DONE;
+        }
         st = heap_zalloc(HEAP_HEALTH, sizeof(*st));
         size_t free_now = heap_free();
         unsigned cap = (unsigned)(free_now / FULLCHECK_RAM_BLOCK) + 1;
@@ -289,23 +223,17 @@ health_step_t fullcheck_ram_step(void **state, bool cancel, health_result_t *out
         st->cap = cap;
         st->t0 = time_us_64();
         st->free_before = free_now;
-        st->scratch_why = scratch_in_use();
-        st->scratch_ok = st->scratch_why == NULL;
         return HEALTH_MORE;
     }
     if (st->retest)
         ram_second(st);
     else if (st->phase == RAM_HEAP)
         ram_heap_step(st);
-    else if (st->phase == RAM_SCRATCH)
-        ram_scratch_step(st);
     if (st->phase != RAM_DONE || st->retest)
         return HEALTH_MORE;
     fullcheck_ram_t *r = &st->result;
     r->heap_bytes = st->heap_bytes;
     r->free_before = st->free_before;
-    r->scratch_tested = st->scratch_ok && st->piece == SCRATCH_PIECES;
-    r->scratch_why = r->scratch_tested ? NULL : st->scratch_why ? st->scratch_why : "SCRATCH_Y";
     r->ms = (uint32_t)((time_us_64() - st->t0) / 1000);
     fullcheck_judge_ram(r, out);
     ram_free(st);
@@ -476,8 +404,7 @@ void fullcheck_board_dump(health_print_fn print, void *arg) {
              memtest_element_name(ram_last.element), (unsigned long)ram_last.background,
              ram_last.repeated ? "repeated" : "not repeated", ram_last.dma);
     else
-        dump(print, arg, "ram: no mismatch since boot; SCRATCH_Y %s",
-             scratch_in_use() ? scratch_in_use() : "free");
+        dump(print, arg, "ram: no mismatch since boot");
     static const char *const kinds[] = {"ok", "no hash", "not understood", "no blocks"};
     char head[17];                      // byte order, as `picotool info` and the PASS text
     for (unsigned i = 0; i < 8; i++)
