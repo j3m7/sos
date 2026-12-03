@@ -74,6 +74,10 @@ const shell_cmd_t *const *shell_command_tables(const shell_t *s) {
     return t_tables;
 }
 
+const shell_cmd_t *const *shell_all_tables(void) {
+    return t_tables;
+}
+
 // The card behind tee: one file, in memory. `card_fail_at` makes the write that would pass that
 // many bytes fail; `card_refuse` makes the open fail (as a protected path does).
 static char card[1024];
