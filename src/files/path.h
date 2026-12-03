@@ -40,6 +40,8 @@ const char *path_name_check(const char *name);
 // Each is a valid 8.3 name, so FatFs gives it no short alias that would get past the check (a
 // name like ".accounts" would get "~1.ACC", which opens the same directory). Names below a
 // protected directory may be long: the rule covers everything under it, aliases included.
+// On FAT32 a looked-up name also matches by its 8.3 form, made through the code page's
+// upper-case table: the check compares names folded the same way (path.c).
 #define PATH_SYS_DIR  "sys"
 #define PATH_VAR_DIR  "var"
 #define PATH_CONF_DIR "conf"

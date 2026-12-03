@@ -240,6 +240,9 @@ static const char *check_line(shell_t *sh, const char *line) {
         return "watch can't watch itself";
     if (w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))
         return "a line ending in '&' can't be watched: it runs in the foreground";
+    why = shell_capture_refused(sh, &w);
+    if (why)
+        return why;
     if (argc == w.n)
         return NULL;
     pipeline_t p = {0};
