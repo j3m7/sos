@@ -148,9 +148,11 @@ NTS check of it is owed (time-trust.md §3.4). Concretely:
 - On an offline or pico2 image (no NTS; the images releases publish): a set RTC counts, the
   battery-backed RTC set with `time set` on the console. Cron works on every image.
 - Before the network is up, the boot check hasn't looked: an RTC time doesn't count yet, so
-  `at boot` waits for it (it ran 2.8 s after boot on an unchecked RTC before this was fixed). A
-  board whose network can't come up (the Wi-Fi chip didn't start, no Wi-Fi network set) counts a
-  set RTC as an offline image does: no check will come. (`timetrust_clock_checked()`.)
+  `at boot` waits for it (it ran 2.8 s after boot on an unchecked RTC before this was fixed).
+  A Wi-Fi network that is set but unreachable (out of range, a wrong password) keeps it waiting:
+  the network may come back and do the check. A board whose network can't come up at all (the
+  Wi-Fi chip didn't start, no Wi-Fi network set) counts a set RTC as an offline image does: no
+  check will come. (`timetrust_clock_checked()`.)
 - A clock that was never set (no RTC time, no sync) holds everything.
 
 While the clock isn't checked, `cron status` says `cron: on, waiting for the clock`, and `cron`

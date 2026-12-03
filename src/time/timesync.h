@@ -58,8 +58,9 @@ bool timesync_clock_verified(void);
 bool timesync_clock_checked(void);
 
 // Whether the network can come up at all: the Wi-Fi chip started and a network is set (main.c,
-// every pass). False: no boot check will ever run, so a set RTC counts as checked. True by
-// default (an RTC time waits for the check).
+// every pass). False: no boot check will ever run, so a set RTC counts as checked. A network
+// that is set but unreachable (out of range, a wrong password) is still possible: it may come
+// back and do the check, so an RTC time waits. True by default (an RTC time waits).
 void timesync_network_possible(bool possible);
 
 // The floor: the newest time a strict NTS sync verified (kept in the history sector), or this

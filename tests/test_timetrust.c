@@ -160,7 +160,11 @@ TEST(clock_checked_with_nts) {
     CHECK(checked(true, false, true, true, false, true));        // the owed sync was accepted
     CHECK(checked(true, false, true, false, false, true));       // `time set` before Wi-Fi
     CHECK(!checked(true, false, true, true, true, true));        // ...with a sync owed
-    CHECK(checked(true, true, true, false, false, false));       // no network can come up
+    // A network that's set but unreachable (out of range, a wrong password) is still possible:
+    // it may come back and check. One that can't come up (no network set, no Wi-Fi chip): the
+    // RTC counts, as on an offline image.
+    CHECK(!checked(true, true, true, false, false, true));       // set but unreachable: waits
+    CHECK(checked(true, true, true, false, false, false));       // can't come up: counts
     CHECK(!checked(true, true, true, false, true, false));       // (owed is still owed)
 }
 
