@@ -179,8 +179,11 @@ typedef struct {
     unsigned char showing;      // its held output is on the screen now: SHOW_* (shell_core.c)
     bool failed;                // it called shell_job_failed(), or was ended (why)
     bool told;                  // STOPPED: its "[n] stopped" line has been shown
-    bool paused;                // its last step saw no room for its output and wrote none: it
-                                // waits for its held output to be shown (not "busy")
+    bool paused;                // its last step saw (almost) no room for its output and wrote
+                                // none: it waits for its held output to be shown (not "busy")
+    bool low_room;              // this step was offered less than a ring step (shell_core.c)
+    bool wrote;                 // this step wrote output (to its pipeline or its ring)
+    bool replay;                // `attach`: its held output is shown at the next prompt
     const char *why;            // "killed"; while STOPPED, why: "asks a question", "needs the
                                 // screen", NULL for Ctrl-Z
     shell_ctx_t ctx;            // parked while another job is stepped
@@ -304,6 +307,11 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx);
 // Something would be lost if the session ended now: a job runs, input typed ahead waits, or a
 // question is open.
 bool shell_worth_keeping(const shell_t *sh);
+
+// A detached shell has been attached again (ssh/detach.c), after its detach ring was replayed:
+// at the next prompt each running background job's held output is shown, with the done and
+// stopped notices, lowest job number first (docs/design/jobs.md §3.4).
+void shell_attached(shell_t *sh);
 
 // The newest command in the history ("" if none), e.g. what a job runs, for listings.
 const char *shell_last_command(const shell_t *sh);

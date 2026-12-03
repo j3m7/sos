@@ -198,6 +198,7 @@ void detach_attach(ssh_shell_t *s, const shell_io_t *io, void *ctx, int slot, ui
         s->ring = NULL;
         s->ring_start = s->ring_len = s->ring_dropped = 0;
         s->idle_us = 0;
+        shell_attached(&s->sh);         // background jobs' held output: once it has ended
         shell_raw_key(&s->sh, KEY_ATTACHED);
         return;
     }
@@ -230,6 +231,8 @@ void detach_attach(ssh_shell_t *s, const shell_io_t *io, void *ctx, int slot, ui
     // an open question's prompt (asked before the drop): erase the last line and draw it again.
     shell_hide_input(&s->sh);
     shell_show_input(&s->sh);
+    // Then the background jobs' held output, at the prompt, in job order (jobs.md §3.4).
+    shell_attached(&s->sh);
 }
 
 void detach_poll(uint64_t now, bool (*trusted)(const uint8_t *key, size_t len)) {

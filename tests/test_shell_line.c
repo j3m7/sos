@@ -120,6 +120,32 @@ static bool fake_job(shell_t *sh, void *arg, bool cancel) {
     return job_calls < job_steps;
 }
 
+// "chunky <total> <chunk>": writes <total> letters, <chunk> at a time and only when the room
+// offered takes a whole chunk, as a paced `cat` does: it waits for more room than may be left.
+typedef struct {
+    int left, chunk;
+} chunky_t;
+
+static bool chunky_step(shell_t *sh, void *arg, bool cancel) {
+    chunky_t *c = arg;
+    if (cancel) {
+        free(c);
+        return false;
+    }
+    int n = c->left < c->chunk ? c->left : c->chunk;
+    if (shell_write_space(sh) >= n) {
+        char buf[2048];
+        for (int i = 0; i < n; i++)
+            buf[i] = (char)('a' + i % 26);
+        shell_write(sh, buf, (size_t)n);
+        c->left -= n;
+    }
+    if (c->left > 0)
+        return true;
+    free(c);
+    return false;
+}
+
 // "raw": starts a raw-mode job that records its keys and finishes after Ctrl-Q, on its next step.
 static int raw_keys_got[64], n_raw_keys, raw_steps, raw_cancels;
 static bool raw_quit;
@@ -696,6 +722,14 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         x->magic = 42;
         askend_steps = 0;
         shell_run_job(sh, askend_step, x);
+        return true;
+    }
+    if (!strncmp(cmd, "chunky ", 7)) {
+        chunky_t *c = calloc(1, sizeof(*c));
+        char *end;
+        c->left = (int)strtol(cmd + 7, &end, 10);
+        c->chunk = atoi(end);
+        shell_run_job(sh, chunky_step, c);
         return true;
     }
     if (!strncmp(cmd, "bigjlate ", 9)) {
@@ -5740,6 +5774,37 @@ TEST(a_full_ring_pauses_its_job_until_shown) {
     shell_end(&sh);
 }
 
+// A paced job wanting more room than is left (a 1000-byte chunk, 96 bytes free) is paused as at a
+// full ring (#719): `jobs` says so and it isn't busy; shown, it goes on. A job that waits with
+// plenty of room (a fetch on the network) isn't paused.
+TEST(a_job_waiting_for_more_room_than_is_left_is_paused) {
+    start(&io_plain);
+    type("chunky 6000 1000 &\r");
+    idle(20);
+    CHECK_EQ(sh.bg[0].held.len, (size_t)4000);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK(sh.bg[0].paused);
+    CHECK(!shell_busy(&sh));
+    clear_out();
+    type("jobs\r");
+    CHECK_HAS("chunky 6000 1000  (paused: 'jobs -o' shows its output)");
+    clear_out();
+    type("jobs -o %1\r");
+    idle(30);
+    CHECK_HAS("[1] done: chunky 6000 1000\n");
+    CHECK_EQ(bg_used(&sh), 0);
+    job_steps = 40;
+    job_silent = 40;
+    type("job &\r");                           // silent, with the whole ring's room
+    idle(4);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK(!sh.bg[0].paused);
+    CHECK(shell_busy(&sh));
+    type("kill %1\r");
+    idle(4);
+    shell_end(&sh);
+}
+
 // A job that prints whatever the room isn't paused by a full ring: it runs on, keeping its newest
 // output, and is busy (a detached shell with it doesn't count as idle); `jobs` doesn't say paused.
 TEST(a_job_that_ignores_the_room_is_not_paused) {
@@ -6158,6 +6223,7 @@ TEST_MAIN(
     RUN(ctrl_z_at_a_secret_question_wipes_what_was_typed);
     RUN(the_caps_count_running_and_unshown_jobs);
     RUN(a_full_ring_pauses_its_job_until_shown);
+    RUN(a_job_waiting_for_more_room_than_is_left_is_paused);
     RUN(a_job_that_ignores_the_room_is_not_paused);
     RUN(held_output_stops_at_16_kb_on_the_board);
     RUN(kill_stops_a_background_job);

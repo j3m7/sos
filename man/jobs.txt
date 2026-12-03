@@ -49,9 +49,16 @@ LIMITS
     foreground), and the board 6 in all shells. A stopped job counts, and
     a job that has finished still counts until its notice has been shown.
 
+    One big file job at a time on the whole board (fetch, tar, gzip,
+    gunzip, zcat, mail send): one started while another runs, in any shell
+    or job, is refused with "busy: tar is running in job 1" (in this
+    shell's job 1), "... in the foreground", or "... in another shell".
+
     Each job holds at most 4 KB of output, and all jobs together 16 KB. A
     job that has filled its share pauses, as it would on a slow terminal,
-    until its output is shown ('jobs -o'): nothing is lost. A command that
+    until its output is shown ('jobs -o'): nothing is lost. "paused" in
+    'jobs' means just that: waiting for room to hold more output (less
+    than 1 KB is left and it wrote nothing). A command that
     prints without waiting for room keeps only its newest output, and the
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 
@@ -70,12 +77,15 @@ LIMITS
     doesn't end the session; a second logout in a row ends them and the
     session. When the input of 'ssh -T' ends (a script piped in), they end
     with the session, so a script never waits for them. A dropped
-    connection detaches instead (see 'attach'): the jobs go on, and their
-    notices wait for 'attach'. A detached shell whose only jobs are paused
-    at their output limit counts as idle: after 30 minutes it is ended,
-    jobs and all. On the console, logout locks it, and its background jobs
-    go on behind the lock, as when it locks itself; their notices are
-    shown after the next login.
+    connection detaches instead (see 'attach'): the jobs go on, holding
+    their output as before, and their notices wait for 'attach'. After
+    'attach', at the prompt, each job is shown in number order: a finished
+    one's notice with its output, a running one as "[n] running: <line>"
+    with what it holds so far; a stopped one keeps its output for 'fg'. A
+    detached shell whose only jobs are paused counts as idle: after 30
+    minutes it is ended, jobs and all. On the console, logout locks it,
+    and its background jobs go on behind the lock, as when it locks
+    itself; their notices are shown after the next login.
 
 SEE ALSO
     fg, bg, kill, intro, attach, lua
