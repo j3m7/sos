@@ -16,6 +16,12 @@ inputs:
       YYYY/MM/DD: install packages from the Arch Linux Archive as of that day instead of the
       mirrors, so that a container pinned by digest gets the same packages every run (release.yml)
     default: ""
+  caches:
+    description: >-
+      "false": use no Actions cache at all (release.yml). The Pico SDK is cloned and picotool
+      built in this job, inside its own container, and ccache starts from an empty directory,
+      instead of restoring what CI runs saved
+    default: "true"
 runs:
   using: composite
   steps:
@@ -24,7 +30,7 @@ runs:
       env:
         ARCHIVE_DATE: ${{ inputs.archive-date }}
       run: |
-        pkgs=(base-devel cmake ninja ccache python openssl just shellcheck clang libusb pkgconf)
+        pkgs=(base-devel cmake ninja ccache python openssl openssh just shellcheck clang libusb pkgconf)
         if [[ "${{ inputs.firmware }}" == true ]]; then
           pkgs+=(arm-none-eabi-gcc arm-none-eabi-newlib)
         fi
@@ -74,7 +80,9 @@ runs:
           echo "PICOTOOL_COMMIT=2041936441b48a3cc53ae3da9e805229fe8f4e18"
         } >> "$GITHUB_ENV"
 
+    # CI shares one cache of both; a release (caches false) never reads or writes it.
     - name: Pico SDK and picotool cache
+      if: inputs.caches == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -84,6 +92,8 @@ runs:
 
     - name: Pico SDK and picotool
       shell: bash
+      env:
+        CACHES: ${{ inputs.caches }}
       run: |
         # pinned <what> <commit wanted> <commit found>: fail the step unless they are the same.
         pinned() {
@@ -93,6 +103,12 @@ runs:
           fi
           echo "$1: $3 (pinned)"
         }
+        if [[ $CACHES != true ]]; then
+          # From source in this job: nothing may already be there.
+          for d in /opt/pico-sdk /opt/picotool /tmp/picotool-src /tmp/picotool-build; do
+            [[ ! -e $d ]] || { echo "::error::$d exists before the clone (caches false)"; exit 1; }
+          done
+        fi
         if [[ ! -d /opt/pico-sdk/src ]]; then
           git clone -q --depth 1 --branch "$PICO_SDK_TAG" --recurse-submodules --shallow-submodules \
             https://github.com/raspberrypi/pico-sdk.git /opt/pico-sdk
@@ -115,9 +131,19 @@ runs:
         echo "PICO_SDK_PATH=/opt/pico-sdk" >> "$GITHUB_ENV"
         echo "picotool_DIR=/opt/picotool/lib/cmake/picotool" >> "$GITHUB_ENV"
         echo "/opt/picotool/bin" >> "$GITHUB_PATH"
+        # The SDK's tree, submodules included, must be exactly its commit's.
+        git -C /opt/pico-sdk update-index -q --really-refresh >/dev/null || true
+        changed=$(git -C /opt/pico-sdk status --porcelain --ignore-submodules=none)
+        if [[ -n $changed ]]; then
+          echo "::error::the Pico SDK tree differs from commit $PICO_SDK_COMMIT:"
+          echo "$changed"
+          exit 1
+        fi
         /opt/picotool/bin/picotool version
+        sha256sum /opt/picotool/bin/picotool
 
     - name: ccache
+      if: inputs.caches == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ccache

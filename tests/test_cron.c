@@ -146,7 +146,14 @@ static bool fs_op(void) {
         fs_ops_left--;
     return true;
 }
+static const char *read_fails;      // cron_port_read() fails with this (a card error)
+static int reads;
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
+    reads++;
+    if (read_fails) {
+        *why = read_fails;
+        return -1;
+    }
     int f = fs_file(path);
     if (fs[f].len == CRON_FILE_NONE)
         return CRON_FILE_NONE;
@@ -449,6 +456,7 @@ static void fresh(void) {
     zone_id = 0;
     dst_at = 0;
     tab_write_fails = NULL;
+    read_fails = NULL;
     tab_writes = 0;
     off = off_save_fails = false;
     marker = 0;
@@ -819,6 +827,59 @@ TEST(a_crash_during_a_task_disables_its_entry) {
     CHECK(!strstr(logged, "crash"));
     CHECK(strstr(tab_file, "2 every 1m on slow\n"));
     CHECK_EQ(marker, 0);
+    cron_reset();
+}
+
+// A table that can't be read (#770): no entries, nothing saved over the file, read again every
+// 10 s; once read, it runs as before, its `at boot` entries and a crash marker included.
+TEST(a_table_that_cant_be_read) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 15m -- say one", "entry 1 added"));
+    CHECK(says(&con, &con_chan, "cron add at boot -- say two", "entry 2 added"));
+    char kept[sizeof(tab_file)];
+    memcpy(kept, tab_file, sizeof(kept));
+    cron_reset();                               // a boot
+    marker = 0xC7A50001u;                       // entry 1 was running at a crash
+    crash = "fault";
+    read_fails = "can't be opened";
+    log_clear();
+    cron_poll();
+    CHECK(in_log("cron: /var/conf/cron.tab: can't be opened; no entries until it can be read"));
+    CHECK(says(&con, &con_chan, "cron", "cron: /var/conf/cron.tab couldn't be read (can't be "
+                                        "opened): no entries until it can be"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say new",
+               "cron: /var/conf/cron.tab not written: the table on the card couldn't be read"));
+    CHECK(says(&con, &con_chan, "cron", "couldn't be read"));   // the add was undone
+    CHECK(!strcmp(tab_file, kept));
+    CHECK(fs[1].len == CRON_FILE_NONE && fs[2].len == CRON_FILE_NONE);
+    CHECK_EQ(marker, 0xC7A50001u);              // kept for the table it belongs to
+    log_clear();
+    reads = 0;
+    pass(9);                                    // not read again within 10 s, nor logged
+    CHECK_EQ(reads, 0);
+    pass(1);
+    CHECK(reads > 0);
+    CHECK(!in_log("cron.tab"));                 // said once
+    CHECK(!in_log("cron 2: two"));              // no `at boot` from an empty table
+    read_fails = NULL;
+    log_clear();
+    pass(10);
+    CHECK(in_log("cron: /var/conf/cron.tab read on a later try"));
+    CHECK(in_log("cron: 2 entries loaded"));
+    CHECK(in_log("cron: entry 1 was running at the crash (fault): disabled"));
+    pass(60);                                   // the next minute's tick
+    CHECK(in_log("cron 2: two"));               // `at boot`, once the table is read
+    CHECK(strstr(tab_file, "1 every 15m off say one\n2 at boot on say two\n"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say new", "entry 3 added"));
+    crash = NULL;
+
+    // Another card that can't be read is said again; no memory for the buffer counts too.
+    read_fails = "can't be read";
+    card = 2;
+    log_clear();
+    cron_poll();
+    CHECK(in_log("cron: /var/conf/cron.tab: can't be read; no entries until"));
+    read_fails = NULL;
     cron_reset();
 }
 
@@ -1235,6 +1296,7 @@ TEST_MAIN(
     RUN(cron_off_persists_and_off_stop);
     RUN(waiting_for_the_clock_and_at_boot);
     RUN(a_crash_during_a_task_disables_its_entry);
+    RUN(a_table_that_cant_be_read);
     RUN(a_bad_table_file);
     RUN(a_lua_task);
     RUN(a_crash_during_a_save_loses_no_table);

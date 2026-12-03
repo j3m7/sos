@@ -29,6 +29,26 @@ void gz_zfree(void *opaque, void *p) {
     heap_release(HEAP_ZLIB, p);
 }
 
+// The decoder's own allocator: the window gz_init() took when zlib asks for it, else the heap.
+static void *win_alloc(void *opaque, unsigned items, unsigned size) {
+    gz_t *g = opaque;
+    if (g->window && !g->window_lent && size && items == GZ_WINDOW / size &&
+        (size_t)items * size == GZ_WINDOW) {
+        g->window_lent = true;
+        return g->window;
+    }
+    return gz_zalloc(NULL, items, size);
+}
+
+static void win_free(void *opaque, void *p) {
+    gz_t *g = opaque;
+    if (p && p == g->window) {
+        g->window_lent = false;             // freed with the decoder, in gz_end()
+        return;
+    }
+    gz_zfree(NULL, p);
+}
+
 static bool fail(gz_t *g, const char *why) {
     g->state = GZ_FAILED;
     g->error = why;
@@ -51,10 +71,17 @@ static const char *zlib_error(const gz_t *g, int r) {
 
 bool gz_init(gz_t *g) {
     memset(g, 0, sizeof(*g));
-    g->z.zalloc = gz_zalloc;
-    g->z.zfree = gz_zfree;
-    if (inflateInit2(&g->z, 15 + 16) != Z_OK)          // gzip only, a window of up to 32 KB
+    g->window = gz_zalloc(NULL, GZ_WINDOW, 1);
+    if (!g->window)
         return fail(g, "out of memory");
+    g->z.zalloc = win_alloc;
+    g->z.zfree = win_free;
+    g->z.opaque = g;
+    if (inflateInit2(&g->z, 15 + 16) != Z_OK) {        // gzip only, a window of up to 32 KB
+        gz_zfree(NULL, g->window);
+        g->window = NULL;
+        return fail(g, "out of memory");
+    }
     g->inited = true;
     g->state = GZ_MAGIC;
     return true;
@@ -64,6 +91,10 @@ void gz_end(gz_t *g) {
     if (g->inited)
         inflateEnd(&g->z);
     g->inited = false;
+    if (g->window)
+        gz_zfree(NULL, g->window);
+    g->window = NULL;
+    g->window_lent = false;
 }
 
 static void take(gz_t *g, const uint8_t **in, size_t *in_len, size_t n) {
