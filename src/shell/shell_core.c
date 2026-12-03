@@ -1609,6 +1609,12 @@ void shell_end(shell_t *sh) {
 static void end_session(shell_t *sh, const char *why, bool all) {
     sh->ending = true;
     sh->end_why = why;
+    // An open question hears NULL, as Ctrl-C gives it, so its owner frees what it holds (#731;
+    // a stopped job's is cancelled the same way, bg_unask()). It may ask again (the Lua prompt
+    // does): a few times at most, then it is dropped below. First, so that a job its callback
+    // starts is cancelled with the rest.
+    for (int i = 0; i < 4 && answer_question(sh, NULL); i++)
+        ;
     if (sh->job) {
         shell_job_fn step = sh->job;
         sh->job = NULL;
