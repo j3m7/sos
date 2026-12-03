@@ -843,7 +843,8 @@ static bool saved(shell_t *sh) {
 }
 
 // The words after `--` as one line: a single word as it is (`-- 'ls | grep x'`); several joined
-// with spaces, each with spaces in it quoted again.
+// with spaces, each with a space, an operator, a quote or a backslash in it quoted again (inside
+// '...' a backslash is literal, #774).
 static const char *what_join(char **argv, int argc, char *buf, size_t size) {
     if (argc == 1) {
         snprintf(buf, size, "%s", argv[0]);
@@ -851,7 +852,7 @@ static const char *what_join(char **argv, int argc, char *buf, size_t size) {
     }
     size_t n = 0;
     for (int i = 0; i < argc; i++) {
-        bool quote = strpbrk(argv[i], " \t|>\"'&") != NULL || !*argv[i];
+        bool quote = strpbrk(argv[i], " \t|>\"'&\\") != NULL || !*argv[i];
         if (quote && strchr(argv[i], '\''))
             return "a word with a ' in it: quote the whole line instead";
         int k = snprintf(buf + n, size - n, "%s%s%s%s", i ? " " : "", quote ? "'" : "", argv[i],
