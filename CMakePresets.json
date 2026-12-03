@@ -30,7 +30,7 @@
     },
     {
       "name": "offline",
-      "displayName": "Pico 2 W, nothing over the air (no Wi-Fi, TLS, HTTP, NTS, SSH)",
+      "displayName": "Pico 2 W, nothing over the air (no Wi-Fi, TLS, HTTP, NTS, SSH, chat)",
       "inherits": "debug",
       "binaryDir": "${sourceDir}/build-offline",
       "cacheVariables": {
