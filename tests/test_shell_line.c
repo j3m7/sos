@@ -2719,6 +2719,28 @@ TEST(capture_runs_a_line_under_a_full_screen_job) {
     CHECK(!piped_now());
 }
 
+// #754: what the watched command says (shell_eprintf: an error, a usage line) is part of the
+// frame, as its output is; a filter on the line doesn't take it; nothing reaches the terminal.
+TEST(capture_keeps_the_commands_messages) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK_EQ(capture("fails", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(failed && text && len == 10 && !memcmp(text, "fails: no\n", 10));
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(capture("fails | grep nothing", 4096, &text, &len, &failed, &why),
+             SHELL_CAPTURE_DONE);
+    CHECK(failed && text && strstr(text, "fails: no") != NULL);
+    heap_release(HEAP_EDIT, text);
+    CHECK_OUT("");
+    CHECK(sh.job == fake_raw_step && sh.key == fake_raw_key && !piped_now());
+    type("\x11");
+}
+
 TEST(capture_refuses_what_cant_be_watched) {
     start(&io_plain);
     type("raw\r");
@@ -6709,6 +6731,7 @@ TEST_MAIN(
     RUN(pipe_stage_that_does_not_parse_runs_nothing);
     RUN(pipe_ctrl_c_drops_what_tail_holds);
     RUN(capture_runs_a_line_under_a_full_screen_job);
+    RUN(capture_keeps_the_commands_messages);
     RUN(capture_refuses_what_cant_be_watched);
     RUN(capture_refuses_job_control_and_lists_jobs);
     RUN(capture_tells_a_dropped_question);
