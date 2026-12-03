@@ -21,7 +21,7 @@ own internal timers, none open to the user.
 | 2 | Rights | SSH-level: the runner's shell has `admin = false`. `cron add` refuses an entry whose line, or whose script's path, needs the console (§4) |
 | 3 | Where the table lives | 16 entries, parsed into RAM from a file in a console-only path (the costing's design A) |
 | 4 | Schedule syntax | a subset: `every <n>m\|h\|d`, `at HH:MM [daily\|<weekday>[,...]]`, `at boot` |
-| 5 | Time | runs only with an NTS-checked clock; in the local zone if one is set, else UTC; a time skipped or repeated by DST runs once; missed runs aren't caught up |
+| 5 | Time | runs only with a checked clock (`timesync_clock_checked()`: the RTC set and no boot NTS check owed; on images without NTS, the RTC); in the local zone if one is set, else UTC; a time skipped or repeated by DST runs once; missed runs aren't caught up |
 | 6 | Overlap and limits | one task at a time; an entry due while one runs is skipped and logged; a time limit, 10 minutes by default, set per entry, stops the task as Ctrl-C does |
 | 7 | Memory | one runner shell while a task runs; the table a fixed array |
 | 8 | Logging and status | every start, end, skip and stop logged; `cron status`, `cron stop`, `cron off`/`on` |
@@ -126,14 +126,33 @@ at boot
 
 ### 5.2 The clock
 
-Nothing is due until `timesync_clock_verified()`, an NTS sync accepted in this boot (the user's
-"NTS-checked", time-trust.md §3.1). While it isn't, `cron status` says `waiting for the clock
-(NTS)`. Until then, due times pass without runs, and no catch-up follows.
+Nothing is due until `timesync_clock_checked()` (decided 2026-12-02): the clock is set and no
+NTS check of it is owed (time-trust.md §3.4). Concretely:
 
-Note for review: with periodic NTS off (the default) and no network, the clock is never verified
-in that boot, and cron never runs, even when the RTC is inside its window
-(`timesync_clock_checked()`). This is the decided behaviour: a board without the network has no
-checked time to schedule by.
+- On a board with the network (an image with NTS): the RTC's time counts once the boot check
+  has found it inside its window, or after the NTS sync the check asked for was accepted. A sync
+  by hand (`time sync`) counts too.
+- On an image without NTS (offline, pico2: the images releases publish): the battery-backed RTC
+  counts once it is set (`time set` on the console). Cron works on every image.
+- A clock that was never set (no RTC time, no sync) holds everything.
+
+While the clock isn't checked, `cron status` says why, in the words of `time`:
+
+```
+cron: on, waiting for the clock: not set ('time set' on the console, or 'time sync')
+cron: on, waiting for the clock: the RTC is being checked with NTS
+```
+
+and `cron` lists the entries with `next run: when the clock is checked`. Due times pass without
+runs meanwhile, and no catch-up follows. `at boot` runs once the clock becomes checked.
+
+Note for review: on an NTS image, before the network first comes up the boot check hasn't run,
+and `timesync_clock_checked()` is already true for an RTC time (timesync.c: `rtc_check` is set
+only by the boot check). So an entry due in the first minutes after boot runs by the RTC's time
+unchecked. Recommended: on an image with NTS and a saved Wi-Fi network, cron also waits for the
+boot check (`timesync_boot_checked()`, a new accessor), and with no network saved the RTC counts
+as on an offline image. If the network never comes up, cron waits, and `cron status` says so
+(`waiting for the clock: the network hasn't come up for the boot check`).
 
 Times are local when a zone is set (`time zone <name>`, tzrule.h), else UTC.
 
@@ -150,7 +169,7 @@ time now and the local time at the previous tick. An entry is due when one of it
   until local time passes 02:59 again. A time repeated by the change (02:30) ran the first time
   and doesn't run again.
 - A clock step (a sync that moves the clock, `time set`) or a pause (the board was off, the clock
-  became verified): when UTC moved by more than 2 minutes since the previous tick, or backwards,
+  became checked): when UTC moved by more than 2 minutes since the previous tick, or backwards,
   the tick only sets "previous" to now. Missed runs aren't caught up (decided). A DST change
   moves local time but UTC only by a minute, so it is never taken for a step.
 
