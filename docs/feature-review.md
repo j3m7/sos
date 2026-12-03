@@ -151,6 +151,10 @@ Background jobs (#716, #717, docs/design/jobs.md; `tools/board/smoke.py --only j
    back after `exit`. (#717's board text: the same with a `mail sync` that asks for a password.)
 24. **[ssh]** `edit /review/jobs.txt`, press Ctrl-Z, then leave the editor (Ctrl-Q).
    You should see: nothing stops: in a full-screen program Ctrl-Z is a key (the editor's).
+25. **[ssh]** `dmesg -w | gzip > /review/w.gz &`, then `dmesg | gzip > /review/w2.gz`; `fg`,
+   Ctrl-Z, `bg`, and `dmesg | gzip > /review/w2.gz` again; then `kill %1` and once more.
+   You should see (#719): `busy: gzip is running in job 1` both times (the job holds the
+   board's one big-job slot, wherever it runs); after `kill %1` the third one works.
 
 ## 3. System information
 
@@ -278,6 +282,13 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
     then `attach d2`, Ctrl-C, and `logout`: `mem` on the console then shows the `shell` line at 0.
 20. **[ssh]** `lua -e 'print(sos.ssh.status().detached)'`
     You should see: the number of detached shells (0 or more).
+20a. **[ssh]** `ping <router> 60 &` and `ping 1.1.1.1 60 &` (the router's address is in
+    `net`), then `ping 9.9.9.9 30`, and close the terminal window. Log in again after about
+    15 s and `attach d1`.
+    You should see (#719): `attached to d1 ...`, the `9.9.9.9` lines kept while away, then at
+    the prompt (once that ping ends) `[1] running: ping <router> 60` with its lines so far, then
+    `[2] running: ping 1.1.1.1 60` with its lines, each once; `jobs` shows both running.
+    `kill %1`, `kill %2`.
 21. **[console]** `attach`
     You should see: `attach: SSH sessions only`.
 

@@ -127,8 +127,9 @@ MEMORY
     written, to catch case clashes, taken 4 KB at a time while 64 KB stays
     free. Making: about 15 KB, and 56 KB more with z. It is refused when
     that would leave less than 64 KB free. One of tar, gunzip, zcat, gzip
-    and fetch runs at a time across all shells; another is refused with
-    'busy: <command> is running in another shell'.
+    and fetch runs at a time across all shells and jobs; another is refused
+    with 'busy: <command> is running in another shell' (or 'in job <n>',
+    'in the foreground': see 'jobs').
 
     A big extraction (thousands of files) holds most of the free heap for
     its whole run, so run it alone. Started at the console, it goes on when

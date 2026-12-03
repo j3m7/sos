@@ -71,8 +71,7 @@ typedef struct {
     uint8_t in_buf[GZ_BUF];
     uint8_t out_buf[GZ_BUF];
     files_hold_t hold;              // the files hold (files.h), given back at the end
-    const void *big;                // its bigjob owner, from its start (shell_job_owner() then:
-                                    // Ctrl-Z, `bg` and `fg` move it between shell and entry)
+    const void *big;                // its bigjob owner (shell_job_owner() at its start)
 } gzjob_t;
 
 // --- one file ------------------------------------------------------------------------------------
@@ -444,7 +443,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     }
     const char *other = bigjob_try_begin(cmd, shell_job_owner(sh));
     if (other) {
-        shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+        shell_bigjob_busy(sh, "", other);
         shell_job_failed(sh);
         return;
     }

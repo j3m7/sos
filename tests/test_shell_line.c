@@ -125,6 +125,32 @@ static bool fake_job(shell_t *sh, void *arg, bool cancel) {
     return job_calls < job_steps;
 }
 
+// "chunky <total> <chunk>": writes <total> letters, <chunk> at a time and only when the room
+// offered takes a whole chunk, as a paced `cat` does: it waits for more room than may be left.
+typedef struct {
+    int left, chunk;
+} chunky_t;
+
+static bool chunky_step(shell_t *sh, void *arg, bool cancel) {
+    chunky_t *c = arg;
+    if (cancel) {
+        free(c);
+        return false;
+    }
+    int n = c->left < c->chunk ? c->left : c->chunk;
+    if (shell_write_space(sh) >= n) {
+        char buf[2048];
+        for (int i = 0; i < n; i++)
+            buf[i] = (char)('a' + i % 26);
+        shell_write(sh, buf, (size_t)n);
+        c->left -= n;
+    }
+    if (c->left > 0)
+        return true;
+    free(c);
+    return false;
+}
+
 // "raw": starts a raw-mode job that records its keys and finishes after Ctrl-Q, on its next step.
 static int raw_keys_got[64], n_raw_keys, raw_steps, raw_cancels;
 static bool raw_quit;
@@ -522,14 +548,27 @@ static bool askend_step(shell_t *s, void *arg, bool cancel) {
 
 // "bigj <n>": a job holding the big-job slot for n steps, as tar or fetch do: the owner taken at
 // its start (shell_job_owner() then) is the one it ends with.
+// "bigjlate <w> <n>": the same, asking for the slot only after w steps.
 typedef struct {
     int left;
+    int wait;
     const void *big;
 } bigj_t;
 
 static bool bigj_step(shell_t *s, void *arg, bool cancel) {
     bigj_t *b = arg;
-    if (!cancel && --b->left > 0) {
+    if (!cancel && b->wait > 0 && --b->wait == 0) {
+        const char *other = bigjob_try_begin("bigj", shell_job_owner(s));
+        if (other) {
+            shell_bigjob_busy(s, "", other);
+            shell_job_failed(s);
+            free(b);
+            return false;
+        }
+        b->big = shell_job_owner(s);
+        return true;
+    }
+    if (!cancel && (b->wait > 0 || --b->left > 0)) {
         shell_printf(s, "bigj %d\n", b->left);
         return true;
     }
@@ -711,10 +750,26 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, askend_step, x);
         return true;
     }
+    if (!strncmp(cmd, "chunky ", 7)) {
+        chunky_t *c = calloc(1, sizeof(*c));
+        char *end;
+        c->left = (int)strtol(cmd + 7, &end, 10);
+        c->chunk = atoi(end);
+        shell_run_job(sh, chunky_step, c);
+        return true;
+    }
+    if (!strncmp(cmd, "bigjlate ", 9)) {
+        bigj_t *b = calloc(1, sizeof(*b));
+        char *end;
+        b->wait = (int)strtol(cmd + 9, &end, 10);
+        b->left = atoi(end);
+        shell_run_job(sh, bigj_step, b);
+        return true;
+    }
     if (!strncmp(cmd, "bigj ", 5)) {
         const char *other = bigjob_try_begin("bigj", shell_job_owner(sh));
         if (other) {
-            shell_eprintf(sh, BIGJOB_BUSY_FMT, other);
+            shell_bigjob_busy(sh, "", other);
             shell_job_failed(sh);
             return true;
         }
@@ -805,7 +860,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static const shell_cmd_t t_script[] = {
     H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
-    H("gen"), H("msgjob"), H("msgnow"),
+    H("gen"), H("msgjob"), H("msgnow"), H("bigj"),
     {"admincmd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN}, {0}};
 static const shell_cmd_t *const t_tables[] = {t_commands, t_files, t_readers, t_script, NULL};
 static bool no_tables;          // as on a locked console
@@ -5464,6 +5519,73 @@ TEST(the_big_job_slot_follows_its_job_through_stop_and_resume) {
     shell_end(&sh);
 }
 
+// The slot's owner is the line, not where it runs (#719): after Ctrl-Z (and `bg`) the next
+// foreground line is another owner and is refused, naming the job; the slot is freed at the end.
+TEST(a_stopped_big_job_keeps_the_slot_from_the_next_line) {
+    start(&io_plain);
+    type("bigj 20\r");
+    type("\x1a");                           // [1] stopped, still holding the slot
+    clear_out();
+    type("bigj 3\r");
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    CHECK(!shell_busy(&sh));
+    type("bg\r");
+    clear_out();
+    type("bigj 3\r");                       // the same while it runs in the background
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    idle(30);
+    CHECK_HAS("[1] done: bigj 20");
+    CHECK(bigjob_running() == NULL);
+    clear_out();
+    type("bigj 3\r");
+    idle(4);
+    CHECK_LACKS("busy");
+    CHECK(bigjob_running() == NULL);
+    shell_end(&sh);
+}
+
+// Through `fg` and back: the job keeps its line's owner wherever it runs (#719).
+TEST(a_big_job_brought_forward_and_back_keeps_its_owner) {
+    start(&io_plain);
+    type("bigj 30 &\r");
+    type("fg\r");                           // the entry is freed; bigj runs in the foreground
+    idle(2);
+    CHECK_EQ(bg_used(&sh), 0);
+    type("\x1a");                           // an entry again
+    type("bg\r");
+    clear_out();
+    type("bigj 3\r");
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    clear_out();
+    type("bigj 3 &\r");
+    idle(2);
+    type("jobs -o %2\r");
+    idle(4);
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    idle(40);
+    CHECK(bigjob_running() == NULL);
+    clear_out();
+    type("bigj 3 &\r");
+    idle(6);
+    CHECK_LACKS("busy");
+    CHECK(bigjob_running() == NULL);
+    shell_end(&sh);
+}
+
+// A background job asking while the foreground holds the slot is told so, and the foreground
+// job brought there by `fg` is still the holder.
+TEST(a_background_big_job_refused_by_the_foreground_says_so) {
+    start(&io_plain);
+    type("bigjlate 6 2 &\r");               // [1] asks after 6 steps
+    type("bigj 30 &\r");                    // [2] holds the slot
+    type("fg %2\r");                        // ... and is the foreground now
+    idle(40);
+    CHECK_HAS("[1] failed: bigjlate 6 2");
+    CHECK_HAS("busy: bigj is running in the foreground\n");
+    CHECK(bigjob_running() == NULL);
+    shell_end(&sh);
+}
+
 // `cmd | more` stopped before its first output: `bg` would start the pager behind; refused.
 TEST(bg_refuses_a_line_ending_in_more) {
     start(&io_plain);
@@ -5689,6 +5811,37 @@ TEST(a_full_ring_pauses_its_job_until_shown) {
     shell_end(&sh);
 }
 
+// A paced job wanting more room than is left (a 1000-byte chunk, 96 bytes free) is paused as at a
+// full ring (#719): `jobs` says so and it isn't busy; shown, it goes on. A job that waits with
+// plenty of room (a fetch on the network) isn't paused.
+TEST(a_job_waiting_for_more_room_than_is_left_is_paused) {
+    start(&io_plain);
+    type("chunky 6000 1000 &\r");
+    idle(20);
+    CHECK_EQ(sh.bg[0].held.len, (size_t)4000);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK(sh.bg[0].paused);
+    CHECK(!shell_busy(&sh));
+    clear_out();
+    type("jobs\r");
+    CHECK_HAS("chunky 6000 1000  (paused: 'jobs -o' shows its output)");
+    clear_out();
+    type("jobs -o %1\r");
+    idle(30);
+    CHECK_HAS("[1] done: chunky 6000 1000\n");
+    CHECK_EQ(bg_used(&sh), 0);
+    job_steps = 40;
+    job_silent = 40;
+    type("job &\r");                           // silent, with the whole ring's room
+    idle(4);
+    CHECK_EQ(sh.bg[0].state, SHELL_BG_RUNNING);
+    CHECK(!sh.bg[0].paused);
+    CHECK(shell_busy(&sh));
+    type("kill %1\r");
+    idle(4);
+    shell_end(&sh);
+}
+
 // A job that prints whatever the room isn't paused by a full ring: it runs on, keeping its newest
 // output, and is busy (a detached shell with it doesn't count as idle); `jobs` doesn't say paused.
 TEST(a_job_that_ignores_the_room_is_not_paused) {
@@ -5787,15 +5940,19 @@ TEST(the_session_end_cancels_background_jobs_the_lock_does_not) {
     CHECK(!shell_busy(&sh));
 }
 
-// Inside a background step: the owner for bigjob is the entry, the job has no terminal, and a
-// message from outside (a log line) still reaches the screen, not the ring.
+// Inside a background step: the owner for bigjob is the job's own line, the job has no
+// terminal, and a message from outside (a log line) still reaches the screen, not the ring.
 TEST(a_background_step_has_its_own_owner_and_no_terminal) {
     start(&io_plain);
-    type("gen 10\r");                           // the foreground: the shell
-    CHECK(gen_owner == &sh);
+    type("gen 10\r");                           // the foreground's line
+    const void *fg_owner = gen_owner;
+    CHECK(fg_owner != NULL);
     idle(3);
     type("gen 10 &\r");
-    CHECK(gen_owner == &sh.bg[0]);
+    CHECK(gen_owner != NULL && gen_owner != fg_owner);
+    const void *bg_owner = gen_owner;
+    idle(1);
+    CHECK(gen_owner == bg_owner);               // the same at each of its steps
     idle(6);
     clear_out();
     type("msgjob &\r");                        // steps, prints and ends in this pass
@@ -6210,6 +6367,51 @@ TEST(a_failed_line_does_not_fail_the_next_job) {
     shell_end(&sh);
 }
 
+// A script's line that takes the big-job slot holds it as the script's own line (#685 with
+// #719): a refusal names the script's job, through Ctrl-Z and `bg` too, and the slot is free once
+// the line ends, or when the script is killed.
+TEST(a_script_line_holding_the_big_job_slot_is_the_script_s) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/b.sh", "bigj 20\nsay after\n");
+    type("sh /b.sh &\r");
+    idle(2);
+    CHECK(bigjob_running() != NULL);
+    clear_out();
+    type("bigj 3\r");
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    idle(30);
+    CHECK_HAS("[1] done: sh /b.sh");
+    CHECK(bigjob_running() == NULL);
+    // In the foreground, stopped with Ctrl-Z and sent on with bg.
+    type("sh /b.sh\r");
+    idle(2);
+    type("\x1a");
+    CHECK(bigjob_running() != NULL);
+    clear_out();
+    type("bigj 3\r");
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    type("bg\r");
+    clear_out();
+    type("bigj 3\r");
+    CHECK_HAS("busy: bigj is running in job 1\n");
+    idle(30);
+    CHECK_HAS("after");
+    CHECK(bigjob_running() == NULL);
+    // Killed while its line holds the slot.
+    type("sh /b.sh &\r");
+    idle(2);
+    CHECK(bigjob_running() != NULL);
+    type("kill %1\r");
+    idle(4);
+    CHECK(bigjob_running() == NULL);
+    clear_out();
+    type("bigj 2\r");
+    idle(4);
+    CHECK_LACKS("busy");
+    shell_end(&sh);
+}
+
 TEST_MAIN(
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
     RUN(editing_moves_and_inserts);
@@ -6475,6 +6677,9 @@ TEST_MAIN(
     RUN(ctrl_z_at_the_cap_leaves_the_job_running);
     RUN(fg_of_a_job_that_asked_as_it_ended_closes_its_line);
     RUN(the_big_job_slot_follows_its_job_through_stop_and_resume);
+    RUN(a_stopped_big_job_keeps_the_slot_from_the_next_line);
+    RUN(a_big_job_brought_forward_and_back_keeps_its_owner);
+    RUN(a_background_big_job_refused_by_the_foreground_says_so);
     RUN(bg_refuses_a_line_ending_in_more);
     RUN(ctrl_c_during_fg_replay_cancels_the_job);
     RUN(ctrl_z_with_a_question_marks_it_asking);
@@ -6483,6 +6688,7 @@ TEST_MAIN(
     RUN(ctrl_z_at_a_secret_question_wipes_what_was_typed);
     RUN(the_caps_count_running_and_unshown_jobs);
     RUN(a_full_ring_pauses_its_job_until_shown);
+    RUN(a_job_waiting_for_more_room_than_is_left_is_paused);
     RUN(a_job_that_ignores_the_room_is_not_paused);
     RUN(held_output_stops_at_16_kb_on_the_board);
     RUN(kill_stops_a_background_job);
@@ -6506,4 +6712,5 @@ TEST_MAIN(
     RUN(a_script_has_its_own_working_directory);
     RUN(a_message_during_a_script_line_is_the_terminal_s);
     RUN(a_failed_line_does_not_fail_the_next_job);
+    RUN(a_script_line_holding_the_big_job_slot_is_the_script_s);
 )
