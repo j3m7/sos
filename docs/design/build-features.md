@@ -188,8 +188,9 @@ database on the card (FILES), downloading the database (`time zone install`, HTT
 functions (LUA + FILES), `wall` from a script (LUA + CHAT).
 
 Turning off NET turns off, by the rules above, TLS, HTTP, NTS and SSH: everything that faces
-the air. CHAT follows SSH, so `who`, `wall` and `chat` go too. That one switch is most of the size and RAM gain (about 450 KB of flash before
-trimming wolfSSL, §5, and lwIP's 56 KB of buffers).
+the air. CHAT follows SSH, so `who`, `wall` and `chat` go too. That one switch is most of the
+size and RAM gain (about 450 KB of flash before trimming wolfSSL, §5, and lwIP's 56 KB of
+buffers).
 
 ## 4. Shape of the code
 
@@ -540,10 +541,10 @@ features explicitly, so it means the same in a build directory configured before
 | Preset | Off | For |
 |---|---|---|
 | `full` (default) | nothing | today's image |
-| `offline` | NET (so TLS, HTTP, NTS, SSH) | console, card, Lua and the editor, nothing over the air |
+| `offline` | NET (so TLS, HTTP, NTS, SSH, MAIL, and CHAT, which needs SSH) | console, card, Lua and the editor, nothing over the air |
 | `headless` | LUA, EDITOR, MAN, CHAT, ARCHIVE | network appliance: SSH, SFTP, time, HTTPS, `fetch` |
 | `minimal` | everything optional | the security core, the shell and the card |
-| `pico2` | NET (by the board, §4.8) | `offline` built for the plain Pico 2: `PICO_BOARD=pico2` |
+| `pico2` | NET (by the board, §4.8), and with it what `offline` leaves out | `offline` built for the plain Pico 2: `PICO_BOARD=pico2` |
 | `pico2-minimal` | everything optional | `minimal` built for the plain Pico 2 |
 
 ## 7. Docs, man pages and help

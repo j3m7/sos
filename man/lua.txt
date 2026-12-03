@@ -73,7 +73,8 @@ DESCRIPTION
     sos.sd.info for files; sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'time zone'), sos.clock,
-    sos.clock_sync, sos.who and sos.wall (only in images with SSH),
+    sos.clock_sync, sos.who and sos.wall (only in images with chat,
+    which needs SSH),
     sos.ssh.status, sos.tls.roots,
     sos.random, sos.sleep, sos.log; sos.stdin.read/lines (above); timers
     sos.every/after/cancel (a background script keeps going while timers
