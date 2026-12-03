@@ -75,7 +75,8 @@ typedef struct {
     // A wrong answer was given (`failures` since the last right one, this one included): for
     // the log. May be NULL.
     void (*failed)(unsigned failures);
-    // The console locked itself (`why`: a few words): for the log. May be NULL.
+    // The console locked, by itself or by a logout (`why`: a few words): for the log. May be
+    // NULL.
     void (*auto_locked)(const char *why);
     // The count kept across reboots. All three may be NULL: the count then starts at zero at
     // every boot.

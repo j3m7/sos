@@ -610,6 +610,8 @@ TEST(logout_locks_the_console_again) {
     CHECK(login_locked());
     CHECK(shown("console locked"));
     CHECK(shown("Password: "));
+    CHECK_EQ(auto_locks, 1);                    // the log says how the session ended
+    CHECK(!strcmp(auto_why, "logout"));
     type("uptime\r");
     run_ms(100);
     CHECK_EQ(n_executed, 1);                    // only the logout ran
@@ -619,6 +621,7 @@ TEST(logout_locks_the_console_again) {
     type("\x04");
     run_ms(20);
     CHECK(login_locked());
+    CHECK_EQ(auto_locks, 2);
 }
 
 // Locking wipes the command history, so whoever logs in next can't press Up to see it.
@@ -734,8 +737,8 @@ TEST(no_keys_locks_with_rescue_commands_only) {
     CHECK(login_locked());
 }
 
-// Tab offers nothing before the password: not at the prompt, not with the question dropped,
-// and it echoes nothing there.
+// Tab offers nothing before the password, and echoes nothing there; a question some code dropped
+// is put back before anything typed is shown.
 TEST(tab_completes_nothing_while_locked) {
     boot("open sesame");
     clear_out();
@@ -746,10 +749,13 @@ TEST(tab_completes_nothing_while_locked) {
     run_ms(20);
     shell_cancel_question(&sh);                 // as if some code dropped it
     clear_out();
+    run_ms(20);
+    CHECK(shown("Password: "));
+    clear_out();
     type("jo\t\t");
     run_ms(20);
-    CHECK(!strcmp(out, "jo"));                  // echoed, but no completion, not even a bell
-    type("\x03" "x\r");                         // a line brings the question back
+    CHECK(!strcmp(out, ""));
+    type("\x03");
     run_ms(20);
     CHECK(login_locked());
     type("open sesame\r");
@@ -833,6 +839,47 @@ TEST(a_running_command_goes_on_behind_the_lock) {
     CHECK_EQ(count_of("sos> "), 1);
     CHECK(!shown("bytes not shown"));
     CHECK_EQ(job_cancels, 0);
+}
+
+// Whether `text` is anywhere in the console's shell_t.
+static bool in_shell(const char *text) {
+    const char *b = (const char *)&sh;
+    size_t n = strlen(text);
+    for (size_t i = 0; i + n <= sizeof(sh); i++)
+        if (!memcmp(b + i, text, n))
+            return true;
+    return false;
+}
+
+// The last line typed is kept nowhere in the shell once the console locks itself, nor after the
+// next login.
+TEST(the_last_line_is_not_kept_past_the_lock) {
+    open_console_hold();
+    type("say xq-last-line-words\r");
+    run_ms(20);
+    CHECK(in_shell("xq-last-line-words"));      // in the history, while open
+    idle_limit = 100;
+    run_ms(150);
+    CHECK(login_locked());
+    idle_limit = 0;
+    CHECK(!in_shell("xq-last-line-words"));
+    type("open sesame\r");
+    run_ms(100);
+    CHECK(!login_locked());
+    CHECK(!in_shell("xq-last-line-words"));
+}
+
+// A line refused while locked is kept nowhere in the shell either.
+TEST(a_refused_line_is_not_kept) {
+    open_console_hold();
+    type("logout\r");
+    run_ms(20);
+    CHECK(login_locked());
+    shell_cancel_question(&sh);                 // a prompt with no question: the gate's case
+    type("say xq-refused-words\r");
+    run_ms(20);
+    CHECK(login_locked());
+    CHECK(!in_shell("xq-refused-words"));
 }
 
 // A job that waits for room pauses when the hold is full and loses nothing: every line shows,
@@ -1649,27 +1696,48 @@ TEST(ctrl_d_within_the_delay_holds_the_question) {
     CHECK_EQ(begins, 3);                        // the login, the passwd guess, the last answer
 }
 
-// `logout` in a pipeline: the login's raw job is refused (not in a pipeline) and cancelled; the
-// question then waits for the delay, from login_poll(), and the shell's prompt is taken back.
-TEST(logout_in_a_refused_pipeline_holds_the_question) {
+// `logout` in a line with other commands is refused before it does anything: the console stays
+// open, at either end of the line.
+TEST(logout_in_a_pipeline_is_refused) {
     open_with_a_delay();
     type("logout | sink\r");
     run_ms(50);
-    CHECK(shown("not in a pipeline"));
-    CHECK(login_locked());
-    CHECK(!shown("Password: "));                // not asked early: the delay holds
-    CHECK(shown("next try in 1 s\n"));          // login_poll() started the wait
+    CHECK(shown("logout: not in a pipeline"));
+    CHECK(!login_locked());
+    CHECK(!shown("console locked"));
     clear_out();
-    int before = begins;
-    type("open sesame\r");                      // typed during the wait: never an answer
-    run_ms(100);
-    CHECK_EQ(begins, before);
-    CHECK(!shown("open sesame"));
-    run_ms(700);
-    CHECK(!shown("Password: "));
-    run_ms(200);
+    type("say x | logout\r");
+    run_ms(50);
+    CHECK(shown("logout: doesn't read a pipe"));
+    CHECK(!login_locked());
+    clear_out();
+    type("logout | head 1\r");
+    run_ms(50);
+    CHECK(shown("logout: not in a pipeline"));
+    CHECK(!login_locked());
+    clear_out();
+    type("logout\r");                           // alone it still locks
+    run_ms(50);
+    CHECK(shown("console locked\n"));
+    CHECK(login_locked());
+}
+
+// The question gone from a locked console with nothing running: put back at the next poll, and
+// what is typed meanwhile is never shown.
+TEST(a_dropped_question_is_put_back) {
+    open_with_a_delay();
+    run_ms(1100);                               // past the delay
+    type("logout\r");
+    run_ms(50);
     CHECK(shown("Password: "));
-    answer_and_wait("open sesame\r", 100);
+    shell_cancel_question(&sh);
+    clear_out();
+    run_ms(50);
+    CHECK(shown("Password: "));
+    CHECK(!shown("sos> "));
+    type("open sesame\r");
+    run_ms(100);
+    CHECK(!shown("open sesame"));
     CHECK(!login_locked());
 }
 
@@ -1898,7 +1966,8 @@ TEST_MAIN(
     RUN(the_prompt_waits_and_typing_ahead_is_discarded);
     RUN(logout_within_the_delay_holds_the_question);
     RUN(ctrl_d_within_the_delay_holds_the_question);
-    RUN(logout_in_a_refused_pipeline_holds_the_question);
+    RUN(logout_in_a_pipeline_is_refused);
+    RUN(a_dropped_question_is_put_back);
     RUN(auto_lock_within_the_delay_holds_the_question);
     RUN(gate_within_the_delay_holds_the_question);
     RUN(raw_mode_wipes_typed_ahead_secrets);
@@ -1936,6 +2005,8 @@ TEST_MAIN(
     RUN(passwd_ctrl_c_during_the_check);
     RUN(a_delay_across_the_32_bit_ms_wrap_ends);
     RUN(a_running_command_goes_on_behind_the_lock);
+    RUN(the_last_line_is_not_kept_past_the_lock);
+    RUN(a_refused_line_is_not_kept);
     RUN(a_paced_command_pauses_when_the_hold_is_full);
     RUN(output_that_does_not_wait_is_cut_and_said);
     RUN(an_open_question_waits_behind_the_lock);
