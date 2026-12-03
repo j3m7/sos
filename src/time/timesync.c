@@ -55,6 +55,7 @@ static int64_t rtc_boot_t;              // the RTC's time at boot, if rtc_boot_s
 // Trust (docs/design/time-trust.md, time/timetrust.h).
 static bool boot_checked;               // the boot check ran (at the first network_up)
 static bool rtc_check;                  // ...and asks for an NTS sync, retried until one is accepted
+static bool network_possible = true;    // the network can come up (timesync_network_possible())
 static bool floor_loaded;
 static int64_t floor_stored;            // the newest NTS floor record's time; 0: none
 static int64_t floor_t;                 // the floor: that, the build time, strict syncs this boot
@@ -589,7 +590,19 @@ bool timesync_clock_verified(void) {
 }
 
 bool timesync_clock_checked(void) {
-    return source != SRC_NONE && !rtc_check;
+    timetrust_clock_t c = {
+        .set = source != SRC_NONE,
+        .from_rtc = source == SRC_RTC,
+        .have_nts = SOS_HAVE_NTS,
+        .boot_checked = boot_checked,
+        .check_owed = rtc_check,
+        .network_possible = network_possible,
+    };
+    return timetrust_clock_checked(&c);
+}
+
+void timesync_network_possible(bool possible) {
+    network_possible = possible;
 }
 
 // The boot check (§3.4), once, when the network first comes up (the setting it needs is loaded
