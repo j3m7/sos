@@ -6274,6 +6274,17 @@ TEST(a_script_is_checked_before_anything_runs) {
     script_run(&io_plain, big);
     CHECK_HAS("sh: x.sh: over 16 KB: not run; nothing ran");
     shell_end(&sh);
+    // A file of 4 GiB or more on exFAT is said to be UINT32_MAX bytes (script_fs.c, #758), not
+    // its size's low 32 bits (4 GiB + 100 would read as 100): refused too, before a line runs.
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "say small\n");
+    ff_find("/x.sh")->id.size = UINT32_MAX;
+    type("sh x.sh\r");
+    idle(60);
+    CHECK_HAS("sh: x.sh: over 16 KB: not run; nothing ran");
+    CHECK_EQ(n_executed, 0);
+    shell_end(&sh);
     char many[4096] = "";                   // 60 lines: four passes of checking first
     for (int i = 0; i < 59; i++)
         strcat(many, "# nothing\n");
