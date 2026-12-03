@@ -83,12 +83,16 @@ candidate is `vMAJOR.MINOR.PATCH-rc.N`. Bump against the previous release
 | MINOR | features, and any config schema bump |
 | MAJOR | a card layout or sealed-format change: the card must be reformatted or the board provisioned again |
 
-A schema bump is a change to `CONFIG_SCHEMA` in `src/core/config.h` since the previous release.
-Going back past it loses the saved configuration:
+A schema bump is a change to `CONFIG_SCHEMA` in `src/core/config.h` since the previous release,
+not counting candidates: people upgrade from releases. Going back past it loses the saved
+configuration:
 
 ```sh
-git diff "$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$C")" "$C" -- src/core/config.h | grep CONFIG_SCHEMA
+git diff "$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-rc.*' "$C")" "$C" -- src/core/config.h | grep CONFIG_SCHEMA
 ```
+
+The release notes' upgrade facts make the same comparison (and, for a candidate, one with the
+candidate before it).
 
 Release a candidate first (`$V` = `v0.1.0-rc.1`), then the release itself from the same commit
 once the candidate holds up.
