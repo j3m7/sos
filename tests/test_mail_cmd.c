@@ -13,6 +13,8 @@
 #include <string.h>
 
 #include "core/cardpaths.h"
+#include "core/heap.h"
+#include "core/heaptag.h"
 #include "ff.h"
 #include "mail/account.h"
 #include "mail/imap.h"
@@ -651,27 +653,98 @@ TEST(add_login_refused) {
     stub_done();
 }
 
+// --- short of memory -----------------------------------------------------------------------------
+
+// The command run again and again with the heap short (heap_alloc_reserved() failing) from job
+// step k on, for every k from before it starts to past its end: each run ends, nothing of
+// HEAP_MAIL is left held, and at least one run said "out of memory".
+static void short_sweep(void (*setup)(void), int argc, const char *const *argv) {
+    setup();
+    CHECK(stub_mail(100000, argc, argv));
+    unsigned whole = W.steps;
+    bool said = false;
+    for (unsigned k = 0; k <= whole + 1; k++) {
+        setup();
+        W.out_len = 0;
+        W.out[0] = '\0';
+        if (k == 0)
+            W.heap_free = HEAP_RESERVE;
+        else
+            W.short_at_step = k;
+        bool ended = stub_mail(100000, argc, argv);
+        CHECK(ended);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        if (!ended || heap_tag_used(HEAP_MAIL)) {
+            printf("%s, short from step %u of %u:\n", argv[1], k, whole);
+            show_output();
+        }
+        said |= stub_said("out of memory");
+    }
+    CHECK(said);
+    stub_done();
+}
+
+static void synced(void) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+}
+
+static void unsynced(void) {
+    world(false);
+    three_messages();
+}
+
+static void adding(void) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.console = true;
+    stub_answers(8, add_answers);
+}
+
+TEST(sync_short_of_memory) {
+    short_sweep(unsynced, 3, (const char *const[]){"mail", "sync", ACCOUNT});
+}
+
+TEST(reply_short_of_memory) {
+    short_sweep(synced, 4, (const char *const[]){"mail", "reply", ACCOUNT, "1"});
+}
+
+TEST(add_short_of_memory) {
+    short_sweep(adding, 3, (const char *const[]){"mail", "add", "new1"});
+}
+
+// Each case, then nothing of HEAP_MAIL left held: every block a command takes is given back,
+// on its error paths too.
+#define FREED(run) do {                                                                     \
+        run;                                                                                \
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);                                              \
+    } while (0)
+
 TEST_MAIN(
-    RUN(send_delivers_to_every_recipient);
-    RUN(send_envelope_outlives_its_setup_step);
-    RUN(send_not_confirmed);
-    RUN(send_question_cancelled);
-    RUN(send_dates_in_the_saved_zone);
-    RUN(send_append_fails_before_list);
-    RUN(send_append_login_refused);
-    RUN(sync_two_folders_then_list_and_read);
-    RUN(list_reads_a_long_header_whole);
-    RUN(sync_cancelled_then_again);
-    RUN(sync_skips_an_oversized_message_and_goes_on);
-    RUN(folders_lists_the_server);
-    RUN(reply_reuses_an_empty_placeholder);
-    RUN(reply_on_a_swapped_card_leaves_its_draft);
-    RUN(folders_case_groups_and_a_cut_name);
-    RUN(add_on_the_console);
-    RUN(add_drops_another_mailboxs_state);
-    RUN(add_keeps_the_same_mailboxs_state);
-    RUN(send_refused_when_the_account_changed);
-    RUN(add_refused_over_ssh);
-    RUN(add_cancelled_at_the_password);
-    RUN(add_login_refused);
+    FREED(RUN(send_delivers_to_every_recipient));
+    FREED(RUN(send_envelope_outlives_its_setup_step));
+    FREED(RUN(send_not_confirmed));
+    FREED(RUN(send_question_cancelled));
+    FREED(RUN(send_dates_in_the_saved_zone));
+    FREED(RUN(send_append_fails_before_list));
+    FREED(RUN(send_append_login_refused));
+    FREED(RUN(sync_two_folders_then_list_and_read));
+    FREED(RUN(list_reads_a_long_header_whole));
+    FREED(RUN(sync_cancelled_then_again));
+    FREED(RUN(sync_skips_an_oversized_message_and_goes_on));
+    FREED(RUN(folders_lists_the_server));
+    FREED(RUN(reply_reuses_an_empty_placeholder));
+    FREED(RUN(reply_on_a_swapped_card_leaves_its_draft));
+    FREED(RUN(folders_case_groups_and_a_cut_name));
+    FREED(RUN(add_on_the_console));
+    FREED(RUN(add_drops_another_mailboxs_state));
+    FREED(RUN(add_keeps_the_same_mailboxs_state));
+    FREED(RUN(send_refused_when_the_account_changed));
+    FREED(RUN(add_refused_over_ssh));
+    FREED(RUN(add_cancelled_at_the_password));
+    FREED(RUN(add_login_refused));
+    FREED(RUN(sync_short_of_memory));
+    FREED(RUN(reply_short_of_memory));
+    FREED(RUN(add_short_of_memory));
 )

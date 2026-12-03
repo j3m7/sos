@@ -54,6 +54,10 @@ typedef struct {
     uint32_t gen;
     unsigned swap_at_step;
     unsigned steps;                 // job steps the last command took
+    // heap_free()'s answer (stub_reset(): 256 KB); from job step `short_at_step` on (0: never)
+    // just HEAP_RESERVE, so that heap_alloc_reserved() fails, as on a board short of memory.
+    size_t heap_free;
+    unsigned short_at_step;
 } stub_world_t;
 
 extern stub_world_t W;
