@@ -364,6 +364,30 @@ void shell_page(shell_t *sh, const char *name, char *text, size_t len);
 // (shell.c).
 bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 
+// `watch` (#718, docs/design/jobs.md §5): run `line` with its output captured into a block of
+// `cap` bytes while the caller, a raw-mode job, keeps the screen. The line is split and run as
+// typed (its stages too; `| more` and a line of several commands are refused), its command's
+// own output and messages all going to the capture; nothing reaches the terminal. If the command
+// becomes a job it is kept aside and stepped by shell_capture_feed(). Refused, with nothing left
+// running: a full-screen program (it is ended at once), a command that asks a question, a stage
+// that doesn't parse, a line ending in a word `&` (no background here), no memory for the
+// capture. NULL when it runs, else why not. `line` is
+// split in place.
+const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
+
+typedef enum {
+    SHELL_CAPTURE_MORE,         // the command still runs
+    SHELL_CAPTURE_DONE,         // it has finished: *text (a HEAP_EDIT block, the caller's) and
+                                // *len are its output, *failed whether it said it failed
+    SHELL_CAPTURE_GONE,         // it was ended (cancel), or it asked a question (*why says so):
+                                // nothing to show
+} shell_capture_t;
+
+// Once a pass while a captured line runs: a step of its command (or, with `cancel`, its end,
+// silently). Also returns DONE at once for a command that finished in shell_capture_start().
+shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
+                                   bool *failed, const char **why);
+
 // What shell_pipe_feed() does to the command under the pager.
 typedef enum {
     SHELL_FEED_STEP,            // run one step of it, its output going to the capture

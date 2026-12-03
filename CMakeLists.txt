@@ -480,6 +480,8 @@ set(SOS_SOURCES_PAGER
     src/edit/pager.c
     src/edit/screen.c
     src/edit/view.c
+    src/edit/watch.c
+    src/edit/watch_frame.c
 )
 set(SOS_SOURCES_EDITOR
     src/edit/edit.c
