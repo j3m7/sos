@@ -24,6 +24,7 @@
 #include "mail/store.h"
 #include "mail_cmd_stubs.h"
 
+#include "core/heap.h"
 #include "test.h"
 #include "time/tzshow.h"
 
@@ -272,6 +273,29 @@ TEST(sync_two_folders_then_list_and_read) {
     CHECK(MAIL("mail", "read", ACCOUNT, "9"));
     CHECK(stub_said("no message 9"));
     CHECK_EQ(W.failed, 1u);
+    stub_done();
+}
+
+// mail list, read and flag load the folder's state leaving HEAP_RESERVE free (#764).
+TEST(the_folder_state_leaves_the_reserve) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    W.heap_free = HEAP_RESERVE;
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("mail list: not enough free memory for the folder's state ("));
+    CHECK(!stub_said("First of three"));
+    CHECK(MAIL("mail", "read", ACCOUNT, "2"));
+    CHECK(stub_said("mail read: not enough free memory"));
+    CHECK_EQ(W.views, 0u);
+    CHECK(MAIL("mail", "flag", ACCOUNT, "2", "seen"));
+    CHECK(stub_said("mail flag: not enough free memory"));
+    CHECK_EQ(W.failed, 3u);
+    W.heap_free = 256 * 1024;
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("First of three"));
     stub_done();
 }
 
@@ -803,6 +827,7 @@ TEST_MAIN(
     FREED(RUN(send_append_fails_before_list));
     FREED(RUN(send_append_login_refused));
     FREED(RUN(sync_two_folders_then_list_and_read));
+    FREED(RUN(the_folder_state_leaves_the_reserve));
     FREED(RUN(list_reads_a_long_header_whole));
     FREED(RUN(sync_cancelled_then_again));
     FREED(RUN(sync_skips_an_oversized_message_and_goes_on));
