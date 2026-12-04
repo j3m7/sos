@@ -6604,7 +6604,10 @@ TEST(a_script_is_checked_before_anything_runs) {
     start(&io_plain);
     ff_reset();
     ff_put("/x.sh", "say small\n");
-    ff_find("/x.sh")->id.size = UINT32_MAX;
+    ffile_t *xsh = ff_find("/x.sh");
+    CHECK(xsh);
+    if (xsh)
+        xsh->id.size = UINT32_MAX;
     type("sh x.sh\r");
     idle(60);
     CHECK_HAS("sh: x.sh: over 16 KB: not run; nothing ran");

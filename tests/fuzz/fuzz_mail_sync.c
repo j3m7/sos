@@ -304,7 +304,8 @@ static void snapshot_cur(void) {
 static bool in_cur(const char *name) {
     char p[128];
     FILINFO fi;
-    snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
+    if ((size_t)snprintf(p, sizeof(p), MAILDIR "/cur/%s", name) >= sizeof(p))
+        return false;                   // longer than FatFs takes: not there
     return f_stat(p, &fi) == FR_OK;
 }
 

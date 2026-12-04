@@ -21,7 +21,7 @@ void sdcard_command(shell_t *sh, char *args);
 
 // Mount the card if it isn't yet (initializing the driver first). Says why on failure: to `sh`,
 // or in the log when `sh` is NULL. Never while `sd check` runs, nor after `sd unmount` (or the
-// end of `sd check`) until `sd mount`, the card put back (card detect) or a format (#766): false,
+// end of `sd check`) until `sd mount`, a card put in (card detect) or a format (#766): false,
 // without touching the card (saying why to `sh`).
 bool sdcard_mount(shell_t *sh);
 
@@ -43,7 +43,7 @@ int sdcard_detect_gpio(void);
 
 // From the main loop, each pass: drops a mount whose card stopped answering, and with card
 // detect, drops the mount when the card is taken out and mounts it when one is put in (also
-// after `sd unmount`: a card put back is asked for). A pin read and a comparison when nothing changed.
+// after `sd unmount`: a card put in is asked for). A pin read and a comparison when nothing changed.
 void sdcard_poll(void);
 
 // Is the mounted card exFAT (files over 4 GB minus 1 allowed)? False if none is mounted.

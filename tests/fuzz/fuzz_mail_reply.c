@@ -148,8 +148,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     // One made from the input's pieces: formats only if valid, and then parses back the same.
     memset(&m, 0, sizeof(m));
-    strncpy(m.folder, f[0], sizeof(m.folder) - 1);
-    strncpy(m.message_id, f[6], sizeof(m.message_id) - 1);
+    memcpy(m.folder, f[0], strnlen(f[0], sizeof(m.folder) - 1));            // cut to fit
+    memcpy(m.message_id, f[6], strnlen(f[6], sizeof(m.message_id) - 1));
     m.uid = flags;
     m.uidvalidity = (uint32_t)limit;
     size_t k = mail_reply_mark_format(&m, back, sizeof(back));

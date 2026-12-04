@@ -800,6 +800,12 @@ def console_steps(ch, run, a, cfg):
         run.note("login refused: the app password may have been revoked; not retrying")
         return
     run.check("the password isn't echoed", not run.leaks(out))
+    # dmesg now, while the add's line is among its newest: the ring is a fixed size, and by the
+    # end of a run with --sync, --heap or --send the sync's lines have pushed it out (#851).
+    # The whole of it, for the leak check too: the end's dmesg no longer reaches back to the add.
+    out = cmd(ch, run, "dmesg", timeout=30)
+    run.check("dmesg: the account's addition logged", f"mail: account {ACCOUNT} added" in out)
+    run.check("dmesg holds no password (after the add)", not run.leaks(out))
 
     out = cmd(ch, run, "mail accounts")
     run.check("mail accounts lists it",
@@ -877,7 +883,6 @@ def console_steps(ch, run, a, cfg):
               re.search(r"^secret=[0-9a-f]{60,}$", out, re.M) is not None)
     run.check("the account file holds no password", not run.leaks(out))
     out = cmd(ch, run, "dmesg", timeout=30)
-    run.check("dmesg: the account's addition logged", f"mail: account {ACCOUNT} added" in out)
     run.check("dmesg holds no password", not run.leaks(out))
     # Only the files' mail lines, the last of them: a board's logs grow to hundreds of KB over a
     # day of runs, and printing them whole over the console outran the timeout (#613's run). The
