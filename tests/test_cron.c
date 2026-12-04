@@ -505,6 +505,16 @@ static void pass(int secs) {
     }
 }
 
+// `cron run n` on the console: queued, then started by the next poll (at the same second).
+static bool run_now(unsigned n) {
+    char line[16], want[32];
+    snprintf(line, sizeof(line), "cron run %u", n);
+    snprintf(want, sizeof(want), "cron: entry %u queued", n);
+    bool ok = says(&con, &con_chan, line, want);
+    cron_poll();
+    return ok;
+}
+
 // --- tests -------------------------------------------------------------------------------------
 
 // A word with a backslash is stored quoted, so the line splits back into the words typed (#774):
@@ -678,17 +688,59 @@ TEST(one_task_at_a_time) {
     // A task whose line is `cron stop` doesn't free its own runner.
     CHECK(says(&con, &con_chan, "cron add every 1h -- cron stop", "added"));
     log_clear();
-    CHECK(says(&con, &con_chan, "cron run 3", "started"));
+    CHECK(run_now(3));
     CHECK(in_log("cron 3: cron: a task can't stop itself"));
     CHECK(in_log("cron: entry 3 'cron stop' ended: failed"));
     CHECK(!cron_task_running());
     cron_reset();
 }
 
+// `cron run` checks and queues; the main loop's next cron_poll() starts the task, so its command
+// doesn't run under the typed line (or a script's).
+TEST(cron_run_queues_the_task_for_the_next_poll) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1h -- slow", "added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- slow", "added"));
+    log_clear();
+    CHECK(says(&con, &con_chan, "cron run 1",
+               "cron: entry 1 queued: it starts in a moment (the log says when, and has its "
+               "output)"));
+    CHECK(!cron_task_running());
+    CHECK(!in_log("started"));
+    CHECK(says(&ssh, &ssh_chan, "cron status", "queued by cron run: entry 1"));
+    CHECK(says(&con, &con_chan, "cron run 2", "cron: entry 1 is queued to run: one task at a time"));
+    CHECK(says(&con, &con_chan, "cron run 1", "cron: entry 1 is queued to run: one task at a time"));
+    cron_poll();
+    CHECK(cron_task_running());
+    CHECK(in_log("cron: entry 1 'slow' started"));
+    CHECK(!strstr(type(&ssh, &ssh_chan, "cron status"), "queued by cron run"));
+    CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: entry 1 stopped"));
+
+    // cron stop drops a run that hasn't started; so does deleting its entry.
+    CHECK(says(&con, &con_chan, "cron run 2", "queued"));
+    CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: entry 2 won't run: it hadn't started"));
+    CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: no task is running"));
+    CHECK(says(&con, &con_chan, "cron run 2", "queued"));
+    CHECK(says(&con, &con_chan, "cron del 2", "cron: entry 2 deleted"));
+    log_clear();
+    pass(1);
+    CHECK(!cron_task_running());
+    CHECK(!in_log("started"));
+
+    // Queued while off and disabled, it still runs: as it did when it started at once.
+    CHECK(says(&con, &con_chan, "cron disable 1", "disabled"));
+    CHECK(says(&con, &con_chan, "cron off", "cron: off"));
+    CHECK(run_now(1));
+    CHECK(cron_task_running());
+    CHECK(says(&ssh, &ssh_chan, "cron stop", "stopped"));
+    CHECK(says(&con, &con_chan, "cron on", "cron: on"));
+    cron_reset();
+}
+
 TEST(the_time_limit_stops_a_task) {
     fresh();
     CHECK(says(&con, &con_chan, "cron add every 1h limit=2 -- slow", "added"));
-    CHECK(says(&con, &con_chan, "cron run 1", "cron: entry 1 started"));
+    CHECK(run_now(1));
     log_clear();
     pass(119);
     CHECK(cron_task_running());
@@ -712,13 +764,13 @@ TEST(a_reboot_from_a_task_soon_after_boot_is_refused) {
                "reboot will be refused at each boot"));
     CHECK(!strstr(type(&con, &con_chan, "cron add at boot -- say fine"), "note:"));
     log_clear();
-    CHECK(says(&con, &con_chan, "cron run 1", "started"));
+    CHECK(run_now(1));
     CHECK(in_log("cron 1: reboot: refused: up 30 s"));
     CHECK(in_log("cron: entry 1 'reboot' ended: failed"));
     CHECK(says(&con, &con_chan, "reboot", "rebooting..."));     // the console: not cron's runner
     now_us = (uint64_t)CRON_REBOOT_MIN_S * 1000000u;            // up 10 min: allowed
     log_clear();
-    CHECK(says(&con, &con_chan, "cron run 1", "started"));
+    CHECK(run_now(1));
     CHECK(in_log("cron 1: rebooting..."));
     CHECK(!strstr(logged, "refused"));
     cron_reset();
@@ -729,10 +781,10 @@ TEST(failures_questions_and_the_screen) {
     CHECK(says(&con, &con_chan, "cron add every 1h -- fails", "added"));
     CHECK(says(&con, &con_chan, "cron add every 1h -- ask", "added"));
     log_clear();
-    CHECK(says(&con, &con_chan, "cron run 1", "started"));
+    CHECK(run_now(1));
     CHECK(in_log("cron 1: fails: no"));
     CHECK(in_log("cron: entry 1 'fails' ended: failed after 0 s"));
-    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    CHECK(run_now(2));
     CHECK(in_log("cron: entry 2 'ask' ended: failed (it asks a question) after 0 s"));
     CHECK(!cron_task_running());
     cron_reset();
@@ -746,14 +798,14 @@ TEST(a_script_task) {
     CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- sh /var/conf/ok.sh", "added"));
     log_clear();
     // The script's check runs on the runner's own (non-admin) shell: an admin line refuses it.
-    CHECK(says(&con, &con_chan, "cron run 1", "started"));
+    CHECK(run_now(1));
     pass(3);
     CHECK(in_log("cron 1: sh: /var/conf/s.sh:3: admincmd: only on the serial console; nothing ran"));
     CHECK(!strstr(logged, "cron 1: one"));
     CHECK(in_log("cron: entry 1 'sh /var/conf/s.sh' ended: failed"));
     // A script stopped by the limit says at which line.
     log_clear();
-    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    CHECK(run_now(2));
     pass(60);
     CHECK(in_log("cron 2: one"));
     CHECK(in_log("cron 2: slow: stopped (the time limit (1 min))"));
@@ -766,7 +818,7 @@ TEST(output_rate_limit_and_long_lines) {
     fresh();
     CHECK(says(&con, &con_chan, "cron add every 1h -- flood", "added"));
     log_clear();
-    CHECK(says(&con, &con_chan, "cron run 1", "started"));
+    CHECK(run_now(1));
     CHECK(in_log("cron 1: line 9\n"));
     CHECK(!strstr(logged, "cron 1: line 10\n"));
     CHECK(in_log("cron 1: ... (40 lines not logged)"));
@@ -776,7 +828,7 @@ TEST(output_rate_limit_and_long_lines) {
     CHECK(says(&con, &con_chan, line, "added"));
     log_clear();
     pass(1);                                            // a new second for the rate limit
-    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    CHECK(run_now(2));
     CHECK(in_log("cron 2: 000000000"));
     CHECK(in_log("0000007\n"));
     CHECK(log_lines == 4);                              // started, two parts, ended
@@ -1073,14 +1125,15 @@ TEST(a_lua_task) {
     CHECK(!cron_task_running());
     CHECK_EQ(marker, 0);
     CHECK(says(&con, &con_chan, "cron", "refused after 0 s"));
-    CHECK(says(&con, &con_chan, "cron run 1",
-               "cron: entry 1 refused: a script is already running (one at a time; see 'lua ps')"));
+    log_clear();
+    CHECK(run_now(1));
+    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' refused: a script is already running"));
     lua_refuse = NULL;
 
     // The limit asks the script to stop; the task ends when it has.
     CHECK(says(&con, &con_chan, "cron disable 1", "disabled"));
     log_clear();
-    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    CHECK(run_now(2));
     pass(60);
     CHECK_EQ(lua_stops, 1);
     CHECK(cron_task_running());
@@ -1091,14 +1144,14 @@ TEST(a_lua_task) {
     CHECK(in_log("cron: entry 2 'lua /sys/t2.lua' ended: stopped (the time limit (1 min)) after 63 s"));
 
     // cron stop from SSH, and cron off --stop.
-    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    CHECK(run_now(2));
     CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: entry 2 stopping"));
     CHECK_EQ(lua_stops, 2);
     CHECK(says(&ssh, &ssh_chan, "cron status", "running: entry 2"));
     lua_state = CRON_LUA_STOPPED;
     pass(1);
     CHECK(in_log("ended: stopped (cron stop from ssh test)"));
-    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    CHECK(run_now(2));
     CHECK(says(&con, &con_chan, "cron off --stop", "cron: off (the running task is stopping)"));
     lua_state = CRON_LUA_STOPPED;
     pass(1);
@@ -1109,7 +1162,7 @@ TEST(a_lua_task) {
     // as failed, and the schedule goes on.
     CHECK(says(&con, &con_chan, "cron on", "cron: on"));
     CHECK(says(&con, &con_chan, "cron add every 1h -- say next", "entry 3 added"));
-    CHECK(says(&con, &con_chan, "cron run 2", "started"));
+    CHECK(run_now(2));
     log_clear();
     pass(60);                                           // the limit: asked to stop
     CHECK(cron_task_running());
@@ -1121,7 +1174,7 @@ TEST(a_lua_task) {
     CHECK(in_log("cron: entry 2 'lua /sys/t2.lua' ended: failed (it didn't stop) after 90 s"));
     CHECK_EQ(marker, 0);
     CHECK(says(&con, &con_chan, "cron", "failed after 1 min 30 s"));
-    CHECK(says(&con, &con_chan, "cron run 3", "started"));      // shell tasks run on
+    CHECK(run_now(3));      // shell tasks run on
     CHECK(in_log("cron 3: next"));
     cron_reset();
 }
@@ -1255,7 +1308,7 @@ TEST(entries_due_together_run_in_turn) {
 TEST(a_deleted_running_entry_keeps_its_number) {
     fresh();
     CHECK(says(&con, &con_chan, "cron add every 1h -- slow", "added"));
-    CHECK(says(&con, &con_chan, "cron run 1", "started"));
+    CHECK(run_now(1));
     CHECK(says(&con, &con_chan, "cron del 1", "cron: entry 1 deleted (its running task finishes)"));
     CHECK(says(&con, &con_chan, "cron add every 1h -- say new", "cron: entry 2 added"));
     CHECK_EQ(marker, marker_for(1, "slow"));
@@ -1397,6 +1450,7 @@ TEST_MAIN(
     RUN(add_checks);
     RUN(a_due_entry_runs_with_its_output_in_the_log);
     RUN(one_task_at_a_time);
+    RUN(cron_run_queues_the_task_for_the_next_poll);
     RUN(the_time_limit_stops_a_task);
     RUN(a_reboot_from_a_task_soon_after_boot_is_refused);
     RUN(failures_questions_and_the_screen);
