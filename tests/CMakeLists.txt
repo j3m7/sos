@@ -851,6 +851,9 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
              src/x509_str.c wolfcrypt/src/evp.c wolfcrypt/src/misc.c)
         list(REMOVE_ITEM WOLFSSL_HOST_SRC ${WOLFSSL_ROOT}/${f})    # as cmake/wolfssl_pico.cmake
     endforeach()
+    # Patched as the firmware's (cmake/wolfssl_patch.cmake).
+    include(${SOS_ROOT}/cmake/wolfssl_patch.cmake)
+    sos_wolfssl_patched(${WOLFSSL_ROOT} WOLFSSL_HOST_SRC)
     add_library(wolfssl_host STATIC ${WOLFSSL_HOST_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host/seed.c)
     target_compile_definitions(wolfssl_host PUBLIC WOLFSSL_USER_SETTINGS)
     target_include_directories(wolfssl_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host
@@ -948,8 +951,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         add_executable(test_tls_yield test_tls_yield.c tls_yield_server.c)
         target_link_libraries(test_tls_yield PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_yield COMMAND test_tls_yield)
+        # KeyUpdate requests while the client can't send (wolfssl-*-keyupdate.patch).
+        add_executable(test_tls_keyupdate test_tls_keyupdate.c tls_yield_server.c)
+        target_link_libraries(test_tls_keyupdate PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
+        add_test(NAME tls_keyupdate COMMAND test_tls_keyupdate)
     else()
-        message(WARNING "tls_yield test skipped: it needs OpenSSL's libssl")
+        message(WARNING "tls_yield and tls_keyupdate tests skipped: they need OpenSSL's libssl")
     endif()
 endif()
 

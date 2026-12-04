@@ -1,0 +1,59 @@
+wolfSSL upstream commit ee392600 (with 3941632356 and 9150b4d05c), backported
+to v5.9.4-stable: the internal.c part.
+
+What it changes, for TLS without WOLFSSL_RW_THREADED (with wolfssl-tls13-keyupdate.patch):
+- SendData() sends a KeyUpdate response the read side left owed, ahead of the application data and
+  only after earlier buffered output has been flushed; at RFC 9846's key update limit it drops it;
+- application data from the peer is accepted while such a response is owed (the record layer
+  refused it before, as "No KeyUpdate from peer seen").
+
+Left out: the upstream SendData() rework for WOLFSSL_RW_THREADED and DTLS and its handling of a
+write after close_notify (SOS builds neither; v5.9.4's SendData() has no such check), and the
+tests. Drop this once SOS's wolfSSL has the commit.
+
+--- src/internal.c
++++ src/internal.c
+@@ -25570,7 +25570,7 @@
+     #endif
+ #ifndef WOLFSSL_RW_THREADED
+     #ifdef WOLFSSL_TLS13
+-        if (ssl->keys.keyUpdateRespond) {
++        if (ssl->keys.keyUpdateRespond && !ssl->options.sendKeyUpdate) {
+             WOLFSSL_MSG("No KeyUpdate from peer seen");
+             WOLFSSL_ERROR_VERBOSE(SANITY_MSG_E);
+             return SANITY_MSG_E;
+@@ -29598,6 +29598,34 @@
+         return WOLFSSL_FATAL_ERROR;
+     }
+ 
++#if defined(WOLFSSL_TLS13) && !defined(WOLFSSL_RW_THREADED)
++    /* A KeyUpdate response the read side left for the write side to send. It
++     * goes out ahead of the application data, and only once the output buffer
++     * is flushed, so that the record of an earlier call is accounted for above
++     * instead of being sent from here and then built again. */
++    if (ssl->options.sendKeyUpdate) {
++        /* RFC 9846 Section 4.7.3: at the key update limit, ignore the
++         * request rather than fail the write. */
++        if (Tls13KeyUpdateLimitReached(ssl)) {
++            WOLFSSL_MSG("Key update limit reached; ignoring update_requested");
++            ssl->options.sendKeyUpdate = 0;
++            ssl->keys.keyUpdateRespond = 0;
++            ret = 0;
++        }
++        else {
++            /* For TLS, SendTls13KeyUpdate() clears the flag itself and sends
++             * the KeyUpdate as a response. */
++            if (ssl->options.dtls)
++                ssl->options.sendKeyUpdate = 0;
++            ret = SendTls13KeyUpdate(ssl);
++        }
++        if (ret != 0) {
++            ssl->error = BUILD_MSG_ERROR;
++            return WOLFSSL_FATAL_ERROR;
++        }
++    }
++#endif
++
+ #ifdef WOLFSSL_THREADED_CRYPT
+     ret = SendAsyncData(ssl);
+     if (ret != 0) {
