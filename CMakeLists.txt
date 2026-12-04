@@ -103,6 +103,9 @@ endif()
 # handler (src/core/fault.c takes the fault vector itself). The few names the SPI side still
 # refers to are in src/files/sd_stubs.c. When the library is updated, compare this list with
 # its src/CMakeLists.txt.
+# sd_card_spi.c is SOS's patched copy (cmake/sdcard_patch.cmake).
+include(cmake/sdcard_patch.cmake)
+sos_sdcard_spi_patched(${SDCARD_ROOT})
 add_library(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE)
 target_compile_definitions(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     PICO_MAX_SHARED_IRQ_HANDLERS=8u
@@ -115,7 +118,7 @@ set(SDCARD_SOURCES
     ${SDCARD_ROOT}/src/sd_driver/sd_card.c
     ${SDCARD_ROOT}/src/sd_driver/sd_timeouts.c
     ${SDCARD_ROOT}/src/sd_driver/SPI/my_spi.c
-    ${SDCARD_ROOT}/src/sd_driver/SPI/sd_card_spi.c
+    ${SOS_SDCARD_SPI_C}
     ${SDCARD_ROOT}/src/sd_driver/SPI/sd_spi.c
     ${SDCARD_ROOT}/src/src/crc.c
     ${SDCARD_ROOT}/src/src/f_util.c
@@ -141,8 +144,11 @@ target_include_directories(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico SYSTEM INTERFACE
 # debug lines are compiled in for sd_card_spi.c alone, so no other library file starts printing,
 # and src/files/sdstat.c's debug_message_printf() counts each by the function it comes from and
 # prints nothing.
-set_property(SOURCE ${SDCARD_ROOT}/src/sd_driver/SPI/sd_card_spi.c APPEND PROPERTY
+set_property(SOURCE ${SOS_SDCARD_SPI_C} APPEND PROPERTY
     COMPILE_DEFINITIONS USE_DBG_PRINTF=1)
+# The patched copy includes headers from beside the library's file.
+set_property(SOURCE ${SOS_SDCARD_SPI_C} APPEND PROPERTY
+    INCLUDE_DIRECTORIES ${SDCARD_ROOT}/src/sd_driver/SPI)
 target_link_libraries(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     hardware_dma
     hardware_pio
@@ -254,7 +260,7 @@ if (NOT PICO_CYW43_DRIVER_PATH)
     set(PICO_CYW43_DRIVER_PATH ${PICO_SDK_PATH}/lib/cyw43-driver)
 endif()
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/core/countcheck_names.h sos_count_names)
-file(READ ${SDCARD_ROOT}/src/sd_driver/SPI/sd_card_spi.c sos_sd_spi)
+file(READ ${SOS_SDCARD_SPI_C} sos_sd_spi)                 # the patched copy, as compiled
 function(sos_count_guard what names source where)
     string(REGEX MATCHALL "${what}\\(\"[a-z0-9_]+\"" found "${names}")
     if (NOT found)
@@ -270,8 +276,7 @@ function(sos_count_guard what names source where)
         endif()
     endforeach()
 endfunction()
-sos_count_guard(SD_FN "${sos_count_names}" "${sos_sd_spi}"
-    "${SDCARD_ROOT}/src/sd_driver/SPI/sd_card_spi.c")
+sos_count_guard(SD_FN "${sos_count_names}" "${sos_sd_spi}" "${SOS_SDCARD_SPI_C}")
 string(REGEX MATCHALL "DBG_PRINTF\\(" sos_dbg_calls "${sos_sd_spi}")
 list(LENGTH sos_dbg_calls sos_dbg_count)
 string(REGEX MATCH "COUNTCHECK_SD_DBG_PRINTF_CALLS ([0-9]+)" _ "${sos_count_names}")
@@ -422,6 +427,7 @@ set(SOS_SOURCES_NET
     src/net/wifi.c
     src/net/wifi_cmd.c
     src/net/wifistat.c
+    src/net/netrand.c
     src/net/net_check.c
     src/net/wifi_pick.c
     src/net/wifi_names.c
@@ -468,6 +474,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_codec.c
     src/lua/lua_complete.c
     src/lua/lua_date.c
+    src/lua/lua_guard.c
     src/lua/lua_hash.c
     src/lua/lua_health.c
     src/lua/lua_check.c
@@ -480,6 +487,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_held.c
     src/lua/lua_mem.c
     src/lua/lua_numeral.c
+    src/lua/lua_repl.c
 )
 set(SOS_SOURCES_CHAT
     src/chat/chat.c
@@ -581,9 +589,9 @@ add_executable(sos ${SOS_SOURCES}
 add_dependencies(sos sos_version)
 sos_features_apply(sos)
 if (SOS_FEATURE_SSH)
-    # wolfSSH's wolfsftp.c, patched (cmake/wolfsftp_patch.cmake), with SOS file functions
+    # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
     # (third-party warnings)
-    include(cmake/wolfsftp_patch.cmake)
+    include(cmake/wolfssh_patch.cmake)
     sos_wolfsftp_patched(${WOLFSSH_ROOT})
     target_sources(sos PRIVATE src/ssh/sftp_wolf.c)
     set_property(SOURCE src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
@@ -728,9 +736,9 @@ target_link_libraries(sos
 )
 if (SOS_FEATURE_NET)
     target_link_libraries(sos pico_cyw43_arch_lwip_threadsafe_background pico_lwip_sntp)
-    # lwIP's init.c without the TCP_WND-vs-pool check (#789; the reasons are in the patch)
+    # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
     include(cmake/lwip_patch.cmake)
-    sos_lwip_init_patched()
+    sos_lwip_patched()
 endif()
 if (SOS_FEATURE_SSH)
     target_link_libraries(sos sos-ssh)

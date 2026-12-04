@@ -43,7 +43,7 @@
 #define EXFAT_BAD         0xFFFFFFF7u
 #define EXFAT_EOC         0xFFFFFFF8u   // this or above ends an exFAT chain
 #define EXFAT_LAST        0xFFFFFFFFu   // what FatFs writes, and requires at the bitmap's end
-#define DIR_ENTRIES_MAX_EX 0x10000000u  // ff.c's MAX_DIR_EX (8 GB) in entries
+#define DIR_ENTRIES_MAX_EX (0x10000000u / DIRENT) // ff.c's MAX_DIR_EX (256 MB) in entries
 #define BITMAP_PER_SEC    (SECTOR * 8u) // clusters an allocation bitmap sector covers
 
 // FAT boot sector, FSInfo, MBR and GPT offsets (the names of ff.c's).
@@ -188,6 +188,7 @@ struct fsck {
     uint64_t vol_lba, fat_lba, data_lba, tsect;
     uint64_t part_end;                  // the end (exclusive) of the volume's partition, or the device
     uint32_t fsize, count, csize, cbytes, epc, root, dir_expected;
+    uint32_t dir_max;                   // entries FatFs reads in a directory (MAX_DIR, MAX_DIR_EX)
     uint16_t nrsv, fsinfo, bkboot;
     uint8_t nfats, media;
     bool fsi_valid;
@@ -663,6 +664,7 @@ static int st_bpb(fsck_t *f) {
     f->bkboot = le16(b + BPB_BkBootSec32);
     f->fat_lba = f->vol_lba + nrsv;
     f->data_lba = f->vol_lba + sysect;
+    f->dir_max = DIR_ENTRIES_MAX;
     f->dir_expected = DIR_ENTRIES_MAX * DIRENT / f->cbytes;
     f->steps_max = 4 * f->count + 64;
     f->res.kind = FSCK_KIND_FAT32;
@@ -1220,11 +1222,16 @@ static bool bloom_add(fsck_t *f, uint8_t domain, const uint16_t *k, const uint8_
 }
 
 // Entry p->ord of the directory whose readable chain is `nclus` clusters, into `buf` (which
-// holds sector *buf_lba). R_END past the chain or FatFs's 65536 entries.
+// holds sector *buf_lba). R_END past the chain or the entries FatFs reads (f->dir_max). A
+// chain that goes on past those isn't walked whole: nothing it might hold is freed.
 static int dir_get(fsck_t *f, uint32_t nclus, dirpos_t *p, uint8_t *buf, uint64_t *buf_lba,
                    const uint8_t **e) {
-    if (p->ord >= DIR_ENTRIES_MAX || p->ord / f->epc >= nclus)
+    if (p->ord / f->epc >= nclus)
         return R_END;
+    if (p->ord >= f->dir_max) {
+        fsck_fix_unread(f->fix);
+        return R_END;
+    }
     while (p->ci < p->ord / f->epc) {
         uint32_t v;
         int r = fat_get(f, p->clus, &v);
@@ -1338,6 +1345,13 @@ static void scan_dot(fsck_t *f, const uint8_t *e, uint32_t idx) {
     }
 }
 
+// Pass 1: the top directory goes on past the entries FatFs reads; dir_get() stopped there.
+static void note_cut(fsck_t *f) {
+    path_cut(f, top(f)->path_len);
+    emit(f, true, "%s: more than %" PRIu32 " entries: the rest isn't checked, and nothing "
+         "is freed", path(f), f->dir_max);
+}
+
 static void scan_end(fsck_t *f) {
     orphan_flush(f);
     if (f->depth > 1 && !f->seen_dot)
@@ -1358,6 +1372,8 @@ static int wk_scan(fsck_t *f) {
         const uint8_t *e;
         int r = dir_get(f, fr->nclus, &fr->pos, f->dirbuf, &f->dir_lba, &e);
         if (r == R_END || (r == R_OK && !e[0])) {
+            if (r == R_END && fr->pos.ord >= f->dir_max && fr->pos.ord / f->epc < fr->nclus)
+                note_cut(f);
             lfn_drop(f, &f->lf, true);
             scan_end(f);
             return R_OK;
@@ -1648,8 +1664,11 @@ static void xpush(fsck_t *f, uint32_t start, uint32_t nclus, bool contig) {
     uint64_t limit = (uint64_t)nclus * f->epc;
     if (f->depth && f->x_len / DIRENT < limit)
         limit = f->x_len / DIRENT;
-    if (limit > DIR_ENTRIES_MAX_EX)
-        limit = DIR_ENTRIES_MAX_EX;
+    bool cut = limit > f->dir_max;
+    if (cut) {
+        limit = f->dir_max;
+        fsck_fix_unread(f->fix);
+    }
     if (f->depth == 1) {
         f->root_bitmaps = f->xd.bitmaps;
         f->root_upcases = f->xd.upcases;
@@ -1658,6 +1677,8 @@ static void xpush(fsck_t *f, uint32_t start, uint32_t nclus, bool contig) {
     f->stack[f->depth++] = (frame_t){.start = start, .nclus = nclus, .path_len = f->path_len,
                                      .flags = (uint16_t)(contig ? FR_CONTIG : 0),
                                      .limit = (uint32_t)limit};
+    if (cut && f->pass == 1)
+        note_cut(f);
     xstart_dir(f);
 }
 
@@ -1960,6 +1981,16 @@ static int wk_xchain(fsck_t *f) {
         }
     }
     report_cross_link(f);
+    // A subdirectory's chain longer than its DataLength: FatFs reads a FAT-chained directory along
+    // its chain to the end, but the walk reads DataLength / 32 entries (xpush()), so entries past
+    // it aren't seen and what they hold would look lost: nothing is freed (#921).
+    if (f->x_enter && f->depth && f->x_sized && ch->status == CH_EOC &&
+            ch->n > (f->x_len ? (f->x_len - 1) / f->cbytes + 1 : 0)) {
+        fsck_fix_unread(f->fix);
+        if (f->pass == 1)
+            emit(f, true, "%s: its chain goes on past its size: entries there aren't checked, "
+                 "and nothing is freed", path(f));
+    }
     if (f->x_enter && ch->status != CH_LOOP && ch->status != CH_START_RANGE && ch->n) {
         xpush(f, ch->start, ch->n, false);
         return R_OK;
@@ -2153,6 +2184,7 @@ static int st_xbpb(fsck_t *f) {
     f->fat_mask = 0xFFFFFFFFu;
     f->fat_bad = EXFAT_BAD;
     f->fat_eoc = EXFAT_EOC;
+    f->dir_max = DIR_ENTRIES_MAX_EX;
     f->dir_expected = (uint32_t)((uint64_t)DIR_ENTRIES_MAX_EX * DIRENT / f->cbytes);
     uint64_t steps = 4 * (uint64_t)f->count + 64;
     f->steps_max = steps > UINT32_MAX ? UINT32_MAX : (uint32_t)steps;

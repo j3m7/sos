@@ -45,6 +45,7 @@
 #include "core/memhold.h"
 #endif
 #include "files/cardkey.h"
+#include "files/freecount.h"
 #include "files/sdcard.h"
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
@@ -54,6 +55,7 @@
 #include "lua/lua_host.h"
 #endif
 #if SOS_HAVE_NET
+#include "net/netrand.h"
 #include "net/wifi.h"
 #endif
 #include "shell/console_hold.h"
@@ -246,6 +248,10 @@ int main(void) {
     // and a reboot (#546, audit F208).
     if (wolfCrypt_Init() != 0)
         panic("crypto init failed (wolfCrypt)");
+#if SOS_HAVE_NET
+    if (!net_rand_init())               // lwIP's random numbers: before lwip_init() asks for any
+        panic("crypto init failed (network random numbers)");
+#endif
 #if SOS_HAVE_SSH
     if (wolfSSH_Init() != WS_SUCCESS)
         panic("crypto init failed (wolfSSH)");
@@ -330,6 +336,7 @@ int main(void) {
     load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
+        freecount_pass();
         load_pass_begin(&sos_load, time_us_64());
 #if SOS_HAVE_NET
         wifi_poll();

@@ -33,6 +33,7 @@ firmware, with its origin and license.
 | `config/ld/section_end.incl` | `pico-sdk` 2.3.1 `src/rp2_common/pico_standard_link/script_include/section_end.incl` | `__StackTop` points at the `STACK0` region (the scratch banks), and asserts keep the scratch banks to it (#787) |
 | `config/lwipopts.h` | `pico-examples` `pico_w/wifi/lwipopts_examples_common.h` | Trimmed and tuned for SOS |
 | lwIP's `src/core/init.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/init.c` (lwIP, BSD-3-Clause) | One compile-time sanity check removed, the one that wants `TCP_WND` to fit in the packet pool (#789); the change is `src/net/patches/lwip-init-pool-check.patch`, whose comment says why, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
+| lwIP's `src/core/tcp_in.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/tcp_in.c` (lwIP, BSD-3-Clause) | Two receive-window fixes from lwIP's master branch (upstream commits 3b94c1ab and 777e6d40, after the 2.2.1 release the SDK pins), carried unchanged; the change is `src/net/patches/lwip-tcp-in-window.patch`, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
 
 ### Lua
 
@@ -196,13 +197,25 @@ reported upstream unless an item says so.
     the permissions after an upload, and the time too with `-p`). The port has no truncate,
     chown or time macros to give them, and its `ff_chmod()` would turn a mode of exactly 0444
     into FAT's read-only flag. SOS applies `src/ssh/patches/wolfsftp-fatfs-setstat.patch` when
-    CMake runs (`cmake/wolfsftp_patch.cmake`, checked against the file's SHA-256): a
+    CMake runs (`cmake/wolfssh_patch.cmake`, checked against the file's SHA-256): a
     `WOLFSSH_FATFS_SETSTAT` define brings both back, and `src/ssh/sftp_wolf.c` supplies the
     functions (times with `f_utime()`, sizes with `f_lseek()` + `f_truncate()`, owner and
     permissions accepted and ignored; #676). Not reported yet: it waits on the upstream-reports
     queue. The same patch adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
     wolfSSH's handle cap: `src/ssh/sftp_wolf.c` adds SOS's own directory limits there
     (`sftp_fs_dirs_full()`), so a refusal gets the same FAILURE status as wolfSSH's cap.
+11. Two upstream commits made after v1.6.0-stable, carried as patches until a wolfSSH release
+    has them (`cmake/wolfssh_patch.cmake`; each patch's header names its commit and what it
+    leaves out):
+    - `src/ssh/patches/wolfsftp-readdir-bound.patch`, commit eba6020 ("sftp: bound READDIR
+      replies and report errors"), applied to `wolfsftp.c` after the SETSTAT patch: at most
+      `WOLFSSH_MAX_SFTP_READDIR` entries (upstream 100, SOS 32 in `config/user_settings.h`) in
+      one READDIR reply, the handle keeping its place, and a failure answered with FAILURE
+      (`tests/test_sftp_readdir_wolfssh.c`);
+    - `src/ssh/patches/wolfssh-kex-key-init.patch`, commit 505df91 ("Free only the KEX keys that
+      were initialized"), applied to `internal.c`, which takes the place of upstream's in the
+      build (`tests/test_wolfssh_host.c` fails each key allocation of an ECDH key exchange in
+      turn).
 
 ## Linked into the firmware (not copied)
 
