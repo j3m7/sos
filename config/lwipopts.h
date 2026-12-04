@@ -88,6 +88,10 @@
 #define TCP_SND_BUF                 (8 * TCP_MSS)
 #define TCP_SND_QUEUELEN            ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define LWIP_TCP_KEEPALIVE          1
+// SOF_REUSEADDR exists (#903): the SSH server's listener sets it, so a restart (`config reset`)
+// binds port 22 at once instead of waiting out its old connections' TIME_WAIT (2 min). Nothing
+// else sets it, and lwIP relaxes a bind's checks only for a pcb that has it.
+#define SO_REUSE                    1
 // First retransmission timeout of a connection, as in RFC 6298 (lwIP's default is 3 s). It
 // stays near this value for a connection's first few round trips. Wi-Fi drops the odd packet,
 // and servers don't wait: time.cloudflare.com closes an NTS key exchange that stalls for 2 s,
