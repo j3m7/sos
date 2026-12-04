@@ -2825,9 +2825,10 @@ CARD TAKEN OUT
     shows the setting and the switch; 'sd detect off' stops using it; 'sd
     detect raw' (console only) reads the pin with each pull, to see what a
     board's switch does. After
-    'sd unmount', taking the card out and putting it back (the switch
-    seeing both) mounts it, as 'sd mount' would; the log says 'card put
-    back: mounted'.
+    'sd unmount', taking the card out and putting a card in (the switch
+    seeing both) mounts it, as 'sd mount' would; the log says 'card put in
+    after sd unmount: mounted' with the card's name and serial number,
+    which may be another card's than the one unmounted.
 
 SEE ALSO
     ls, config, rootsecret
