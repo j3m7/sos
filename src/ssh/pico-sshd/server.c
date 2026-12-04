@@ -124,8 +124,9 @@
 #define SSH_DRAIN_TIMEOUT_US (10 * 1000 * 1000)
 /* And the longest it may drain at all, from the disconnect, however it progresses: a peer that
    takes a few bytes every few seconds must not hold a closing session, its buffers and a slot
-   for ever. What can be queued then, rb_out (8 KB), what wolfSSH holds and TCP's send buffer
-   (11.7 KB), is about 25 KB: this only cuts off a client slower than about 85 bytes/s. */
+   for ever. What can be queued then, rb_out (8 KB), what wolfSSH holds and the session's
+   TCP send buffer (PICO_SSHD_TCP_SND_BUF, 4.4 KB in SOS), is about 18 KB: this only cuts off
+   a client slower than about 60 bytes/s. */
 #define SSH_DRAIN_MAX_US (5 * 60 * 1000 * 1000ull)
 /* lwIP send space required before sending exit status, EOF and channel close: wolfSSH must not
    hit would-block part way through them (wolfSSH_stream_exit cannot be resumed). tcp_sndbuf()
@@ -800,6 +801,12 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	   ssh_session_setup() and only that session is closed. */
 #if PICO_SSHD_TCP_WND < TCP_WND
 	pcb->rcv_wnd = pcb->rcv_ann_wnd = PICO_SSHD_TCP_WND;
+#endif
+	/* And what it may queue for sending (PICO_SSHD_TCP_SND_BUF). Nothing has been written
+	   yet, so snd_buf is still TCP_SND_BUF: lwIP lowers it by each tcp_write() and raises it
+	   only by data acknowledged (tcp_receive()), so it never climbs back above this. */
+#if PICO_SSHD_TCP_SND_BUF < TCP_SND_BUF
+	pcb->snd_buf = PICO_SSHD_TCP_SND_BUF;
 #endif
 
 	return ERR_OK;

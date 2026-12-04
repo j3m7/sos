@@ -7,6 +7,8 @@
 // (net/tcpwnd.h), and data taken from the window only when the test says the application has
 // read it (tcp_recved), as pico-sshd does from the main loop. Segments go in at ip4_input(), as
 // the Wi-Fi driver's frames do. An lwIP assert ends the program (tests/stubs/lwip_host/arch/cc.h).
+// Also what a session may queue for sending, held to PICO_SSHD_TCP_SND_BUF at accept as pico-sshd
+// does, as the peer acknowledges it.
 
 #include <string.h>
 
@@ -17,6 +19,7 @@
 #include "lwip/priv/tcp_priv.h"
 #include "lwip/prot/ip4.h"
 #include "lwip/prot/tcp.h"
+#include "lwip/stats.h"
 #include "lwip/sys.h"
 #include "lwip/tcp.h"
 #include "net/tcpwnd.h"
@@ -109,18 +112,25 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
     (void)arg;
     (void)err;
     tcpwnd_hold(pcb, SOS_TCP_WND_SMALL);       // as the SSH server does at accept
+#if PICO_SSHD_TCP_SND_BUF < TCP_SND_BUF
+    pcb->snd_buf = PICO_SSHD_TCP_SND_BUF;       // likewise (src/ssh/pico-sshd/server.c)
+#endif
     tcp_recv(pcb, on_recv);
     tcp_err(pcb, on_err);
+    tcp_nagle_disable(pcb);                     // as the SSH server does: each write goes out
     conn = pcb;
     return ERR_OK;
 }
 
 static u16_t peer_port = 40000;
 static u32_t isn, my_isn;       // the peer's and lwIP's initial sequence numbers
+static u32_t acked;             // how much of lwIP's data the peer's segments acknowledge
 
 // One segment from the peer, `len` bytes of data at `off` past the first data byte.
+// A SYN carries an MSS option of TCP_MSS, as a client's does.
 static void segment(u32_t off, u8_t flags, u16_t len) {
-    u16_t tot = (u16_t)(40 + len);
+    u16_t opt = (flags & TCP_SYN) ? 4 : 0;
+    u16_t tot = (u16_t)(40 + opt + len);
     static u8_t pkt[1600];
     memset(pkt, 'A', sizeof(pkt));
     struct ip_hdr *ih = (struct ip_hdr *)pkt;
@@ -137,8 +147,15 @@ static void segment(u32_t off, u8_t flags, u16_t len) {
     th->src = lwip_htons(peer_port);
     th->dest = lwip_htons(22);
     th->seqno = lwip_htonl(isn + 1 + off - ((flags & TCP_SYN) ? 1 : 0));
-    th->ackno = lwip_htonl((flags & TCP_SYN) ? 0 : my_isn + 1);
-    TCPH_HDRLEN_FLAGS_SET(th, 5, flags);
+    th->ackno = lwip_htonl((flags & TCP_SYN) ? 0 : my_isn + 1 + acked);
+    TCPH_HDRLEN_FLAGS_SET(th, 5 + opt / 4, flags);
+    if (opt) {
+        u8_t *o = pkt + 40;
+        o[0] = 2;               // MSS
+        o[1] = 4;
+        o[2] = (u8_t)(TCP_MSS >> 8);
+        o[3] = (u8_t)(TCP_MSS & 0xff);
+    }
     th->wnd = lwip_htons(65535);
     struct pbuf *seg = pbuf_alloc(PBUF_RAW, (u16_t)(tot - 20), PBUF_RAM);
     th->chksum = 0;
@@ -158,7 +175,7 @@ static void connect(void) {
     peer_port++;
     isn = 1000u * peer_port;
     conn = NULL;
-    got = 0;
+    got = acked = 0;
     closed = errs = 0;
     segment(0, TCP_SYN, 0);
     CHECK(sent_flags & TCP_SYN);
@@ -262,6 +279,61 @@ TEST(in_order_data_read_as_it_comes_is_untouched) {
     done();
 }
 
+#define SND_CAP ((u32_t)PICO_SSHD_TCP_SND_BUF)
+// What a queued segment takes from the heap besides its data: 80 bytes on the board (the sums in
+// config/lwipopts.h), 88 here, where a pbuf's pointers are 8 bytes.
+#define SEG_HEAP 88u
+
+// Queue as much as the connection takes, in pieces of at most `piece` bytes, and send it.
+static u32_t fill(u16_t piece) {
+    static u8_t data[TCP_MSS];
+    u32_t n = 0;
+    while (tcp_sndbuf(conn) > 0) {
+        u16_t len = tcp_sndbuf(conn) < piece ? tcp_sndbuf(conn) : piece;
+        if (tcp_write(conn, data, len, TCP_WRITE_FLAG_COPY) != ERR_OK)
+            break;
+        n += len;
+    }
+    CHECK_EQ(tcp_write(conn, data, 1, TCP_WRITE_FLAG_COPY), ERR_MEM);
+    tcp_output(conn);
+    return n;
+}
+
+// The peer acknowledges `n` more bytes of what lwIP sent.
+static void ack(u32_t n) {
+    acked += n;
+    segment(0, TCP_ACK, 0);
+}
+
+TEST(a_session_queues_at_most_its_send_buffer_however_it_is_acked) {
+    CHECK(SND_CAP < TCP_SND_BUF);
+    connect();
+    CHECK_EQ(tcp_sndbuf(conn), SND_CAP);       // the handshake's ACK gave nothing back
+    CHECK_EQ(conn->mss, TCP_MSS);
+    mem_size_t heap = lwip_stats.mem.used;
+    CHECK_EQ(fill(TCP_MSS), SND_CAP);
+    CHECK(lwip_stats.mem.used - heap >= SND_CAP);
+    CHECK(lwip_stats.mem.used - heap <= SND_CAP + (SND_CAP / TCP_MSS) * SEG_HEAP);
+    ack(TCP_MSS);                               // one segment acknowledged: one segment's room
+    CHECK_EQ(tcp_sndbuf(conn), TCP_MSS);
+    CHECK_EQ(fill(TCP_MSS), TCP_MSS);
+    u32_t sent = SND_CAP + TCP_MSS;
+    ack(sent - acked);                          // everything: back to the cap, never above it
+    CHECK_EQ(tcp_sndbuf(conn), SND_CAP);
+    CHECK_EQ(tcp_sndqueuelen(conn), 0);
+    CHECK_EQ(lwip_stats.mem.used, heap);
+    for (int round = 0; round < 20; round++) {  // partial acks, in odd sizes
+        sent += fill(500);
+        ack((sent - acked) / 2 + 7);
+        CHECK(tcp_sndbuf(conn) + (sent - acked) <= SND_CAP);    // part-acked segments wait
+        CHECK(conn != NULL && errs == 0);
+    }
+    ack(sent - acked);
+    CHECK_EQ(tcp_sndbuf(conn), SND_CAP);
+    CHECK_EQ(lwip_stats.mem.used, heap);
+    done();
+}
+
 TEST_MAIN(
     IP4_ADDR(&me, 192, 168, 1, 2);
     IP4_ADDR(&peer, 192, 168, 1, 50);
@@ -281,4 +353,5 @@ TEST_MAIN(
     RUN(an_out_of_order_segment_past_the_window_is_trimmed_to_it);
     RUN(an_out_of_order_fin_on_the_windows_edge_waits_for_window);
     RUN(the_window_edge_counts_where_it_is_after_partial_reads);
-    RUN(in_order_data_read_as_it_comes_is_untouched);)
+    RUN(in_order_data_read_as_it_comes_is_untouched);
+    RUN(a_session_queues_at_most_its_send_buffer_however_it_is_acked);)
