@@ -39,5 +39,8 @@ fake_conn_t *sh_conn(unsigned i);               // the script's connection i (0.
 void sh_pass(void);
 void sh_destroy(void);
 struct ssh_server_t *sh_server(void);           // the server sh_begin() started
+// The stack room server.c sees (core/stackmon.h's stackmon_room()): SIZE_MAX (plenty) until a
+// test sets less; sh_begin() puts it back.
+void sh_stack_room(size_t room);
 
 #endif
