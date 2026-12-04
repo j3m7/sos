@@ -326,7 +326,11 @@ FRESULT f_opendir(DIR *dp, const char *path) {
     return FR_TOO_MANY_OPEN_FILES;
 }
 
+unsigned memcard_readdirs;
+
 FRESULT f_readdir(DIR *dp, FILINFO *fno) {
+    if (fno)
+        memcard_readdirs++;
     int d = dp->next < 0 ? -1 : dp->next / DIR_STRIDE;
     if (d < 0 || d >= CARD_DIRS || !dirs[d].used)
         return FR_INVALID_OBJECT;
