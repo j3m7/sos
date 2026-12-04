@@ -12,8 +12,8 @@
 // MEM_LIBC_MALLOC is incompatible with the threadsafe_background arch.
 #define MEM_LIBC_MALLOC             0
 #define MEM_ALIGNMENT               4
-// Heap for outgoing TCP data (tcp_write copies). Sized for several SSH sessions, each of which
-// may queue up to TCP_SND_BUF.
+// Heap for outgoing TCP data (tcp_write copies): sized for one connection queuing TCP_SND_BUF
+// (fetch, mail, http) beside the SSH sessions, each held to PICO_SSHD_TCP_SND_BUF (below).
 #define MEM_SIZE                    32000
 
 #define MEMP_NUM_TCP_SEG            48
@@ -86,6 +86,19 @@
 // The SSH server's sessions (src/ssh/pico-sshd): the small window and its TCP input buffer.
 #define PICO_SSHD_TCP_WND           SOS_TCP_WND_SMALL
 #define TCP_SND_BUF                 (8 * TCP_MSS)
+// What one SSH session may have queued for sending (pico-sshd.h). Each queued segment takes its
+// data from the heap (MEM_SIZE), plus 80 bytes: the heap's header (8), and the pbuf (16) with
+// room for the TCP, IP and Ethernet headers (54), 72 aligned. The sizing assumes one other
+// connection sending at TCP_SND_BUF (fetch, mail or http) beside 3 sessions, in full segments:
+//   a connection at TCP_SND_BUF                          8 x (1460 + 80) = 12,320
+//   3 SSH sessions at 3 segments each              3 x 3 x (1460 + 80) = 13,860
+//                                                                 total  26,180 of 32,000
+// which leaves 5,820 for the rest: ACKs and other segments without data, DNS, DHCP, and SSH
+// output written in pieces smaller than a segment (80 more for each). Beyond that, say mail and
+// a fetch both sending at once (2 x 12,320 + 13,860 = 38,500), tcp_write() gets ERR_MEM: TLS
+// and SSH try again once acknowledgements free some, and nothing is lost. The sessions' share
+// stays bounded by this either way; at TCP_SND_BUF each, 3 sessions alone could take 36,960.
+#define PICO_SSHD_TCP_SND_BUF       (3 * TCP_MSS)
 #define TCP_SND_QUEUELEN            ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define LWIP_TCP_KEEPALIVE          1
 // SOF_REUSEADDR exists (#903): the SSH server's listener sets it, so a restart (`config reset`)

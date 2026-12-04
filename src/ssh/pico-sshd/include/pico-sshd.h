@@ -52,6 +52,14 @@
 #define PICO_SSHD_TCP_WND TCP_WND
 #endif
 
+/* What a session may have queued for sending and not yet acknowledged, in bytes (at most
+   TCP_SND_BUF): tcp_write() copies that much into lwIP's heap (MEM_SIZE), which all
+   connections share. Set when a connection is accepted (pcb->snd_buf): lwIP takes from it
+   what tcp_write() queues and gives back only what is acknowledged, so it stays the cap. */
+#ifndef PICO_SSHD_TCP_SND_BUF
+#define PICO_SSHD_TCP_SND_BUF TCP_SND_BUF
+#endif
+
 #ifdef __cplusplus
 extern "C"
 {
