@@ -1186,7 +1186,7 @@ SEND_LIMIT_WHY = "the server took the message too slowly (the send's time limit)
 
 def send_deadline_steps(ch, run, a, cfg):
     """#941, on an image built with -DSOS_TEST_COMMANDS=ON -DSOS_TEST_MAIL_SEND_LIMIT_S=<s> (s
-    well under the seconds a 250 KB message takes): mail send of one big draft to the test
+    well under the seconds a ~750 KB message takes): mail send of one big draft to the test
     account itself must stop at its time limit, not sent (no dot: nothing is delivered), say so,
     log it once, keep the draft, and leave sd unmount working at once. If it was sent anyway (a
     limit too long), the message is removed from INBOX and Sent by its Message-ID, as --send
@@ -1195,8 +1195,9 @@ def send_deadline_steps(ch, run, a, cfg):
     runid = secrets.token_hex(4)
     user = cfg["MAIL_TEST_USER"]
     draft = f"sostest-{runid}"
-    lines = "".join(f"line {i:05d} of run {runid}, a long message to take its time.\n"
-                    for i in range(4000))
+    # Non-ASCII: quoted-printable, each "\u00e9" (2 bytes) 6 on the wire: a ~250 KB body is
+    # ~750 KB sent: about 3 s even at the board's 250-300 KB/s, past a 1 s limit.
+    lines = "".join(f"{i:05d} {runid} " + "\u00e9" * 60 + "\n" for i in range(1850))
     text = f"To: {user}\nSubject: sos-test {runid} send-deadline\n\n{lines}"
     msgid = None
     try:
@@ -1204,7 +1205,7 @@ def send_deadline_steps(ch, run, a, cfg):
             local = os.path.join(tmp, draft)
             with open(local, "w", encoding="utf-8") as f:
                 f.write(text)
-            run.check("the 250 KB draft uploaded over SFTP", upload(a, local, DRAFTS, draft))
+            run.check("the ~250 KB draft uploaded over SFTP", upload(a, local, DRAFTS, draft))
         cmd(ch, run, f"mail send {ACCOUNT} {draft}", timeout=60, until=r"Send\? Type yes: $")
         out = answer(ch, run, "yes", PROMPT, timeout=180)
         cut = f"not sent: {SEND_LIMIT_WHY}" in out
@@ -1293,8 +1294,8 @@ def main():
                          "rest; the run's messages are removed from the server")
     ap.add_argument("--send-deadline", type=int, metavar="S", dest="send_deadline_s",
                     help="#941, on an image built with SOS_TEST_MAIL_SEND_LIMIT_S=S: mail send of "
-                         "a 250 KB draft to the test account itself stops at its time limit, "
-                         "not sent, and sd unmount works after it")
+                         "a ~250 KB non-ASCII draft (~750 KB sent) to the test account itself "
+                         "stops at its time limit, not sent, and sd unmount works after it")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
