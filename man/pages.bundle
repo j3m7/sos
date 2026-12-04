@@ -32,6 +32,11 @@ DESCRIPTION
     while detached: at the prompt, each one's held output follows, in job
     order ("[1] done: ...", "[2] running: ...").
 
+    Your current shell's own background jobs end with it: with any, 'attach
+    d<n>' and 'attach <n>' say how many and do nothing. An attach on the
+    next line, to the same shell or another, ends them and goes on. Drop the
+    connection instead to keep them: your current shell then detaches too.
+
     'attach <n>' takes over live session n (the number 'ssh' shows) when it is
     yours and worth keeping. Use it after Wi-Fi drops: the board only notices
     a vanished client after about 2 minutes. The old connection is told '[taken
@@ -176,6 +181,10 @@ DESCRIPTION
     See 'wall' for how messages arrive, how names and long lines are shown,
     and what happens to a reader who falls behind.
 
+    Only in images built with chat, which needs the SSH server: without it
+    the console is the only shell, so an image without SSH (such as an
+    offline or plain Pico 2 build) has no who, wall or chat.
+
 SEE ALSO
     wall, who
 @@ clear
@@ -255,7 +264,9 @@ DESCRIPTION
     is moved aside to <to>.old for the swap, then removed). A job: Ctrl-C
     stops it and removes the .part, as does the console locking itself; an
     existing <to> stays as it was. A <to>.part already there is someone's
-    file: cp refuses ('exists (move or remove it)') and leaves it. About
+    file: cp refuses ('exists (move or remove it)') and leaves it. A <to>
+    whose name is too long to take '.part' (FatFs allows 255 characters)
+    is copied to its name cut to 250 characters + '.part', beside it. About
     580 KB/s on an unencrypted card, roughly half on an encrypted one. Files a
     running command has open can't be deleted or renamed meanwhile, and the
     card can't be unmounted or formatted. A long copy is synced to the card
@@ -416,7 +427,10 @@ FILES
     'cron' lists it as "not loaded" and saves keep it as it is, unless the
     file has no room for it beside the entries (it then goes into the log).
     'cron del <n>' removes such lines numbered n too. A new
-    card's table is read when it is mounted.
+    card's table is read when it is mounted. A table that can't be read
+    then (a card error, no memory) leaves no entries and is read again
+    every 10 s; until it is, 'cron' says so and changes are refused, so
+    nothing is written over the file.
 
 SEE ALSO
     sh, jobs, log, time
@@ -1117,8 +1131,7 @@ DESCRIPTION
     The slow checks run only on 'health full' or 'health run <name>':
         ram         a march test (March C-, six data patterns) over free heap,
                     taken a 4 KB block at a time while about 96 KB stays
-                    free, and over the free 4 KB scratch bank, put back as it
-                    was. A wrong read is tested again: WARN if it doesn't come
+                    free. A wrong read is tested again: WARN if it doesn't come
                     back, FAIL if the same address is wrong twice (power-cycle;
                     keys and seals are refused until a reset). Each wrong read
                     is logged with its address. Memory in use isn't tested
@@ -1131,7 +1144,7 @@ DESCRIPTION
                     on problems, FAIL on clusters two files share or that are
                     used but marked free (the next write can overwrite a file;
                     'sd check fix' first). SKIP on a mounted card. The card
-                    stays unmounted; any file command mounts it again
+                    stays unmounted; 'sd mount' mounts it again
 
     A change of status is logged (facility kern): a FAIL at err, a WARN at
     warning, the way back to PASS at notice. A board that stays healthy logs
@@ -1432,7 +1445,8 @@ DESCRIPTION
         saved /tmp/big.tgz: 1887436 bytes in 41.2 s (44 KB/s)
 
     "failed" instead of "done" when the command failed, "killed" after
-    'kill'. Ctrl-Z stops the foreground job into the background, stopped
+    'kill'. Ctrl-C while it is shown stops it there, and the rest is kept
+    for 'jobs -o'. Ctrl-Z stops the foreground job into the background, stopped
     ('bg' runs it on there, 'fg' brings it back). Output written to a file
     ('> path', tee) isn't held: it goes to the file as it would in the
     foreground.
@@ -1453,6 +1467,8 @@ LIMITS
     A shell runs at most 3 background jobs (4 jobs with the one in the
     foreground), and the board 6 in all shells. A stopped job counts, and
     a job that has finished still counts until its notice has been shown.
+    A shell with no background job can always start one, whatever the
+    other shells run.
 
     One big file job at a time on the whole board (fetch, tar, gzip,
     gunzip, zcat, mail send): one started while another runs, in any shell
@@ -1463,7 +1479,10 @@ LIMITS
     job that has filled its share pauses, as it would on a slow terminal,
     until its output is shown ('jobs -o'): nothing is lost. "paused" in
     'jobs' means just that: waiting for room to hold more output (less
-    than 1 KB is left and it wrote nothing). A command that
+    than 1 KB is left and it wrote nothing). A shell holding no output
+    can always hold a first 1 KB; past that, "paused: the board's held
+    output is full" means other shells hold the 16 KB: it goes on once
+    theirs is shown. A command that
     prints without waiting for room keeps only its newest output, and the
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 
@@ -1647,8 +1666,8 @@ DESCRIPTION
     card, messages wait in the 4 KB history and a mount is tried every minute
     (not after 'sd unmount'); once a card is in they are written, with a line
     saying how many were dropped meanwhile. A failed write stops the files
-    until the card is mounted again ('sd unmount', then 'sd', if it still
-    is); 'log' shows the state. A write that failed only for a while is
+    until the card is mounted again ('sd unmount', then 'sd mount', if it
+    still is); 'log' shows the state. A write that failed only for a while is
     tried again every 5 s, and the files go on by themselves: memory short,
     a log file open in a reader (an SFTP get, 'more'), every file handle in
     use, or the card full (until space is freed).
@@ -1822,7 +1841,9 @@ DESCRIPTION
     sos.sd.info for files; sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'time zone'), sos.clock,
-    sos.clock_sync, sos.who, sos.ssh.status, sos.tls.roots, sos.wall,
+    sos.clock_sync, sos.who and sos.wall (only in images with chat,
+    which needs SSH),
+    sos.ssh.status, sos.tls.roots,
     sos.random, sos.sleep, sos.log; sos.stdin.read/lines (above); timers
     sos.every/after/cancel (a background script keeps going while timers
     are left); sos.wifi.scan,
@@ -2636,6 +2657,7 @@ SYNOPSIS
     sd info
     sd speed [<MHz>]                      (change: console only)
     sd unmount                            (console only)
+    sd mount                              (console only)
     sd check                              (console only)
     sd check fix                          (console only)
     sd test [<KB> [keep]]                 (console only)
@@ -2655,9 +2677,18 @@ DESCRIPTION
     any error the driver has to retry is a health warning.
 
     'sd unmount' unmounts the card before it is taken out; refused while a
-    file is open. No card-detect switch is wired by default, so the board
-    doesn't notice a swap: unmount, swap, and the next file command mounts
-    the new card.
+    file is open. The card then stays unmounted until 'sd mount' (console
+    only) mounts it again: nothing else does, not a file command, SSH or
+    SFTP, a Lua script, mail, a TLS connection or the log files. They fail
+    meanwhile with 'the card was unmounted with 'sd unmount': 'sd mount' on
+    the serial console mounts it again', and 'sd' says 'unmounted by hand'.
+    'sd speed <MHz>' sets the clock for the next mount; 'sd format' still
+    asks, and mounts the card it formatted. No card-detect switch is wired
+    by default, so the board doesn't notice a swap: unmount, swap, then
+    'sd mount'. Files a script or 'tail -f' was only reading are cut at
+    the unmount, as by a card pulled out: the volume is not damaged, and
+    their next read fails (they hold no file open in the sense of the
+    refusal above).
 
     'sd check' checks the card's file system (exFAT or FAT32) for damage,
     such as a power cut during a write leaves: lost clusters, files whose
@@ -2669,10 +2700,10 @@ DESCRIPTION
     other 'sd' commands refuse. It prints one line per problem, then
     a summary, which also goes to the log. It never writes to the card;
     'sd check fix' repairs. Ctrl-C stops it. Afterwards the card is
-    left as 'sd unmount' leaves it: the next file command mounts it.
-    The report can't go to a file on the card: 'sd check > file' opens the
-    file first, which mounts the card, so the check refuses ('the card is
-    mounted') and that line is what lands in the file. 'sd check | more'
+    left as 'sd unmount' leaves it, and the last line says so: 'the card
+    stays unmounted: 'sd mount' mounts it again'. Nothing else mounts it.
+    The report can't go to a file on the card: the card is unmounted, so
+    'sd check > file' is refused before the check starts. 'sd check | more'
     works.
 
     The report starts with 'checking exFAT, <size>, <n> clusters of <size>,
@@ -2785,8 +2816,9 @@ CARD TAKEN OUT
     shows the setting and the switch; 'sd detect off' stops using it; 'sd
     detect raw' (console only) reads the pin with each pull, to see what a
     board's switch does. After
-    'sd unmount', a card put back is mounted only by the next command that
-    needs it, so a card on its way out isn't mounted under you.
+    'sd unmount', taking the card out and putting it back (the switch
+    seeing both) mounts it, as 'sd mount' would; the log says 'card put
+    back: mounted'.
 
 SEE ALSO
     ls, config, rootsecret
@@ -3197,7 +3229,9 @@ WRITING
     Each file is written to '<name>.part' and renamed at its end, so an
     interrupted extraction leaves no half-written file under a real name.
     A '<name>.part' already there is someone's file: that entry is skipped
-    ('its .part exists (move or remove it)') and the .part left as it was.
+    ('<name>.part exists (move or remove it)') and the .part left as it was.
+    A name too long to take '.part' (FatFs allows 255 characters) is
+    written to its name cut to 250 characters + '.part', beside it.
     Directories are made as needed. Files and directories get the date
     stored in the archive; modes and owners are ignored.
 
@@ -3575,7 +3609,10 @@ DESCRIPTION
     fine) or DER certificates, up to 64 KB and 32 certificates. The file is
     used only while it is exactly the file approved on the console. Once the
     clock is set, a root that has expired is skipped (and logged once); the
-    others still work.
+    others still work. Each connection reads the file as it starts: it needs
+    the file's size free in one piece, plus 16 KB, or it is refused with
+    "not enough free memory" (a bundle of only the roots needed, without the
+    text dumps some bundles carry, keeps that small).
 
     When a site fails with "no trusted root", 'tls roots add <host>' finds the
     root it chains to and adds it:
@@ -3766,6 +3803,10 @@ DESCRIPTION
     Quote a message that holds an apostrophe, a '|' or '>' or repeated spaces:
     wall "don't reboot" (QUOTING in 'man intro').
 
+    Only in images built with chat, which needs the SSH server: without it
+    the console is the only shell, so an image without SSH (such as an
+    offline or plain Pico 2 build) has no who, wall or chat.
+
 SEE ALSO
     chat, who
 @@ watch
@@ -3789,6 +3830,8 @@ DESCRIPTION
     is watch's line and not a pipe of watch's own output: watch 'dmesg |
     tail 5'. Several words without quotes are taken as they are.
 
+    What the command says, an error or a usage line, is part of the frame
+    with its output, even past a filter: 'watch cat /nosuch' shows why.
     The header says '(failed)' when the command said it failed, and
     '(slow: 3.4 s)' while a run takes longer than the interval: the next
     one starts when it ends. Output past a screen's worth (16 KB at most)
@@ -3855,6 +3898,10 @@ DESCRIPTION
 
     A shell kept after its SSH connection dropped is listed as 'd1 <name>
     (detached 12m)'. 'attach' gets it back.
+
+    Only in images built with chat, which needs the SSH server: without it
+    the console is the only shell, so an image without SSH (such as an
+    offline or plain Pico 2 build) has no who, wall or chat.
 
 SEE ALSO
     wall, chat, ssh, attach

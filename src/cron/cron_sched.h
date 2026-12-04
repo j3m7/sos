@@ -57,9 +57,11 @@ bool cron_next(const cron_sched_t *s, int64_t now_local, int64_t *next);
 
 // The once-a-minute tick (§5.3). It keeps the UTC time of the last tick and the highest local
 // time ticked so far. Each tick gives the span (*from, *to] of local time to check entries in:
-// - UTC moved back, or forward by more than CRON_STEP_MAX seconds (a clock step, a pause, the
-//   clock just checked): no span; the tick only starts again from now (missed runs aren't caught
-//   up);
+// - UTC moved back by at most CRON_STEP_MAX seconds (a sync correcting a fast clock): no span,
+//   and the highest local time ticked is kept, so a minute ticked just before isn't due again;
+// - UTC moved back further, or forward by more than CRON_STEP_MAX seconds (a clock step, a pause,
+//   the clock just checked): no span; the tick only starts again from now (missed runs aren't
+//   caught up);
 // - local time went back (a DST change back): no span until it passes the highest local time
 //   again, so a repeated hour runs nothing twice;
 // - else (*from, *to] = (the highest local time, now], one minute normally, more across a DST jump.

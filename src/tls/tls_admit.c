@@ -9,6 +9,10 @@
 #define STR_(x) #x
 #define STR(x) STR_(x)
 
+bool tls_counts_as_opening(bool plain, bool handshaking, uint64_t now_us, uint64_t deadline_us) {
+    return !plain && handshaking && now_us <= deadline_us;
+}
+
 const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
                       bool plain, size_t heap_free, size_t heap_largest, size_t ring) {
     if (open >= TLS_MAX_CONNS)
@@ -23,6 +27,18 @@ const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_u
     size_t block = plain ? ring : ring + TLS_BLOCK_NEEDED;     // both in the one largest piece
     if (heap_largest < block)
         return plain ? TLS_NO_BLOCK_PLAIN : TLS_NO_BLOCK;
+    return 0;
+}
+
+const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t heap_free,
+                            size_t heap_largest) {
+    if (plain || !setup)
+        return 0;
+    size_t others = (size_t)opening * TLS_HEAP_NEEDED;
+    if (heap_free < others || heap_free - others < setup + TLS_SETUP_MARGIN)
+        return "not enough free memory for a TLS connection (with the card's approved roots)";
+    if (heap_largest < setup)
+        return TLS_NO_BLOCK;
     return 0;
 }
 

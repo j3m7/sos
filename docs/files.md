@@ -23,7 +23,8 @@ working directory:
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
 | `sd format [exfat\|fat32] [plain]` | console only: erase the card and format it (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
 | `sd test [KB [keep]]`, `sd speed [MHz]` | console only: write/read benchmark (everything else waits meanwhile); SPI clock |
-| `sd unmount` | console only: unmount the card, to remove it |
+| `sd unmount` | console only: unmount the card, to remove it; it stays unmounted until `sd mount` |
+| `sd mount` | console only: mount the card again after `sd unmount` or `sd check` |
 | `sd check` | console only, on an unmounted card: check its file system (exFAT or FAT32), reporting problems without writing |
 | `sd check fix` | console only, on an unmounted card: check, show what it would repair, and after `yes` repair what loses no data (FAT32 for now) |
 
@@ -41,6 +42,9 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 - **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip`, `tar` and
   Lua's `sos.http.download` never write over one: they refuse with `x.part: exists (move or
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
+- **A name too long to take `.part`** (FatFs allows 255 characters: 251 and more) is written
+  to its name cut to 250 characters + `.part`, in the same directory, by all of them
+  (`src/files/partname.h`); the cut never splits a character.
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
@@ -63,11 +67,18 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   dropped, and the card is mounted again when it answers (the next file command, or the log
   writer's try every minute), so the log files go on by themselves (#191). Run `sd unmount`
   before taking a card out anyway: nothing is cut mid-write.
+- **After `sd unmount`** the card stays unmounted until `sd mount` on the console (#766):
+  nothing else mounts it, not a file command, SSH or SFTP, Lua, mail, a TLS connection or the
+  log writer. They fail meanwhile with `the card was unmounted with 'sd unmount': 'sd mount' on
+  the serial console mounts it again`; `sd` says `unmounted by hand`. `sd format` still asks,
+  and mounts the card it formatted. `sd unmount` refuses while a command or SFTP holds a file
+  open; a file a Lua script or `tail -f` is only reading is cut, as by a card pulled out (the
+  volume isn't harmed; their next read fails; #849).
 - **Card detect:** the PiCowbell's socket switch reaches GP15 only with solder jumper SJ1 closed
   (open from the factory; closed on dev-1). The board can't tell, so it's a per-board setting:
   `sd detect 15` on the console, or `sd_card_detect = 15` in a provisioning file. With it, a
-  card is unmounted the moment it's taken out and mounted when it's put in (not after
-  `sd unmount`: then only the next command mounts it).
+  card is unmounted the moment it's taken out and mounted when it's put in; after `sd unmount`,
+  taking the card out and putting it back mounts it, as `sd mount` would.
 
 ## What SOS keeps on the card
 
@@ -256,10 +267,10 @@ there's no card, an `http` request works only if the TLS roots were already load
 in memory once read), the log writer keeps its lines in memory,
 and the other `sd` commands say `the card is being checked (sd check)`. It prints one line per
 problem and a summary, which also goes to the log (`sd: check: ...`). It reads only;
-`sd check fix` (below) repairs. Ctrl-C stops it. When it ends the card is left as `sd unmount` leaves it: the
-next file command mounts it again, and the log writer's once-a-minute retry doesn't. The report
-can't be written to a file on the card: `sd check > file` opens the file first, which mounts the
-card, so the check refuses and its "the card is mounted" line is what lands in the file.
+`sd check fix` (below) repairs. Ctrl-C stops it. When it ends the card is left as `sd unmount` leaves it:
+unmounted until `sd mount`, which the last line says (`the card stays unmounted: 'sd mount'
+mounts it again`); no other command mounts it meanwhile. The report can't be written to a file on the card: the card is
+unmounted, so `sd check > file` is refused before the check starts.
 `sd check | more` works, as the pager keeps its lines in memory.
 
 The output looks like this (design: [docs/design/sd-check.md](design/sd-check.md)):
@@ -439,6 +450,9 @@ sftp> get notes.txt
   has got and a reset loses at most the last second of it (see above).
 - Each session uses up to ~100 KB of heap while transferring. A transfer's open files count as in
   use, like a running `cp` (see above); a client that disconnects mid-transfer releases them.
+- SFTP keeps at most 8 files and directories open at once, over all sessions; of those, at most
+  4 directories being listed, 2 per session (`src/ssh/sftp_fs.c`). One more is refused with a
+  failure.
 - Every change to the card, from SFTP or the file commands, passes one check,
   `files_write_allowed()` in `src/files/files.c`. Everything is allowed except changing `/sys`,
   `/var` itself and `/var/conf`, which only the console may do (see

@@ -30,6 +30,7 @@
 #include "core/log.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
+#include "tls/certstore.h"
 #include "tls/trust.h"
 
 #ifdef SOS_TLS_PROFILE
@@ -750,6 +751,28 @@ static void handshake_step(tls_conn_t *c) {
 #endif
 }
 
+static bool still_opening(const tls_conn_t *c, uint64_t now_us) {
+    tls_state_t st = c->state;                      // its handshake's peak still to come
+    return tls_counts_as_opening(c->plain,
+                                 st == TLS_RESOLVING || st == TLS_CONNECTING ||
+                                     st == TLS_HANDSHAKE,
+                                 now_us, c->deadline_us);
+}
+
+// Tell the heap how many TLS connections are still opening, so the reserve buffers and scripts
+// leave grows by what tls_admit() let each of them in on (#763). The same count tls_admit() takes.
+static void count_opening(void) {
+    uint64_t now = time_us_64();
+    unsigned n = 0;
+    for (unsigned i = 0; i < TLS_MAX_CONNS; i++)
+        n += conns[i] && still_opening(conns[i], now);
+    heap_reserve_opening(n);
+}
+
+void tls_tick(void) {
+    count_opening();
+}
+
 // --- public --------------------------------------------------------------------------------------
 
 static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *o,
@@ -805,6 +828,8 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         c->relax_dates = o->relax_dates;
     }
 
+    size_t setup = plain ? 0 : certstore_setup_cost();     // the card's roots, loaded at setup
+
     cyw43_arch_lwip_begin();
     unsigned slot = TLS_MAX_CONNS, open = 0, open_user = 0, opening = 0;
     for (unsigned i = 0; i < TLS_MAX_CONNS; i++) {
@@ -814,13 +839,13 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         } else {
             open++;
             open_user += conns[i]->use == TLS_USER;
-            tls_state_t st = conns[i]->state;              // its handshake's peak still to come
-            opening += !conns[i]->plain &&
-                       (st == TLS_RESOLVING || st == TLS_CONNECTING || st == TLS_HANDSHAKE);
+            opening += still_opening(conns[i], time_us_64());
         }
     }
     const char *refused = tls_admit(open, open_user, opening, use, plain, free_heap, largest,
                                     c->rx_window);
+    if (!refused)
+        refused = tls_admit_setup(opening, plain, setup, free_heap, largest);
     if (refused)
         slot = TLS_MAX_CONNS;
     if (slot < TLS_MAX_CONNS) {
@@ -835,6 +860,8 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     cyw43_arch_lwip_end();
     if (slot == TLS_MAX_CONNS)
         fail(c, "%s", refused ? refused : "too many TLS connections open");
+    else
+        count_opening();
     return c;
 }
 
@@ -896,6 +923,7 @@ tls_state_t tls_poll(tls_conn_t *c) {
         static const char *const what[] = {"DNS lookup", "TCP connect", "TLS handshake"};
         fail(c, "%s timed out", what[c->state]);
     }
+    count_opening();
     return c->state;
 }
 
@@ -1021,6 +1049,7 @@ void tls_close(tls_conn_t *c) {
     }
     if (radio)
         cyw43_arch_lwip_end();
+    count_opening();
 
     if (c->rx.buf)
         ssh_ringbuffer_destroy(&c->rx);

@@ -11,7 +11,9 @@ still refers to.
 - **Hardware:** `sdcard.c` supplies the library's hardware configuration (`hw_config.h`):
   SPI0 (SCK GP18, MOSI GP19, MISO GP16, CS GP17) at 25 MHz.
 - **Mounting:** `sdcard_mount()` mounts the card the first time something needs it: a file
-  command, SFTP, or the TLS root certificates. Tab completion never mounts it
+  command, SFTP, or the TLS root certificates. Not after `sd unmount` (or `sd check`): then
+  `mount()` refuses everyone until `sd mount`, the card put back (card detect) or a confirmed
+  format clears `unmounted_by_hand` (#766). Tab completion never mounts it
   (`sdcard_mounted()`): it lists directories only once the card is mounted.
 - **A card that stops answering** (#191): the block hooks flag the driver's "not there" errors
   (`note_failure()`: no response, no device, not initialized; not CRC or write errors), and
@@ -21,7 +23,7 @@ still refers to.
 - **Card detect** (#191, `sd_card_detect` in the configuration, `sd detect`): the socket's
   switch, active low with the internal pull-up (not a pull-down: RP2350-E9 can hold a floating
   pad high against one). `sdcard_poll()` reads it each pass and debounces it (50 ms): taken out
-  drops the mount, put in mounts the card (unless `sd unmount` was the last word). With detect,
+  drops the mount, put in mounts the card (after `sd unmount` too: "card put back: mounted"). With detect,
   the minute retry doesn't try when the switch says there's no card. The library's own detect
   support isn't used: it logs an error at every status check while the socket is empty. The pin
   is claimed in core/pins.h (`pins_claim(gpio, "SD card detect")`), so `pin` shows the owner.
@@ -232,7 +234,9 @@ includes, no SOS warnings).
   `inflate` (windowBits 15 + 16). It reads the members one after the other, looks at the bytes
   between them itself (another member's `1f 8b`, zero padding, or garbage), and never makes more
   output per call than the caller's buffer holds, whatever the pieces the input comes in. zlib's
-  memory (~40 KB: its state and 32 KB window) comes from `gz_zalloc()`, under `HEAP_ZLIB`.
+  memory (~40 KB: its state and 32 KB window) comes from `gz_zalloc()`, under `HEAP_ZLIB`, all of
+  it in `gz_init()`: the window, which zlib would take only at the first output, is taken there
+  and lent to zlib when it asks, so a heap check made before `gz_init()` covers it (#761).
   `tests/test_gz.c` decodes the files GNU gzip made in `tests/data/archives/`
   (`tools/make-archive-fixtures.sh`) in pieces of many sizes; `tests/fuzz/fuzz_gz.c` checks that
   any input decodes the same in one piece and in pieces.

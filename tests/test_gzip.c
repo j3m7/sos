@@ -22,6 +22,7 @@
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/gz.h"
+#include "files/gzw.h"
 #include "files/gzip.h"
 #include "files/sdcard.h"
 #include "shell/complete.h"
@@ -199,7 +200,12 @@ FRESULT f_unlink(const char *path) {
     return FR_OK;
 }
 
+// low_after_rename: heap_free() says this from the next rename on (a file done), 0: never.
+static size_t heap_free_now, low_after_rename;
+
 FRESULT f_rename(const char *path_old, const char *path_new) {
+    if (low_after_rename)
+        heap_free_now = low_after_rename;
     int i = card_find(path_old);
     if (i < 0)
         return FR_NO_FILE;
@@ -236,7 +242,7 @@ uint32_t sdcard_generation(void) {
     return card_gen;
 }
 
-static size_t heap_free_now;    // what heap_free() says
+// heap_free_now (above): what heap_free() says
 
 size_t heap_free(void) {
     return heap_free_now;
@@ -361,7 +367,10 @@ int shell_write_space(shell_t *sh) {
 }
 
 
+static size_t zlib_at_start;     // HEAP_ZLIB held when the command handed over its job
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    zlib_at_start = heap_tag_used(HEAP_ZLIB);
     steps = 0;
     while (true) {
         if (cancel_after && steps == cancel_after) {
@@ -414,6 +423,8 @@ static void run(const char *line) {
 static void setup(void) {
     card_clear();
     heap_free_now = 300 * 1024;
+    low_after_rename = 0;
+    zlib_at_start = 0;
     write_space = 4096;
     cancel_after = cd_after = 0;
     swap_after = unlinks_after_swap = 0;
@@ -643,6 +654,41 @@ TEST(zcat_prints_paced_by_the_terminal) {
     run("zcat j.gz");
     CHECK_EQ(out_len, n + strlen("\nzcat: j.gz: trailing garbage after the data\n"));
     CHECK_HAS("\nzcat: j.gz: trailing garbage after the data\n");
+    check_released();
+}
+
+// zlib's heap is taken when the command starts, after its check, not at its first step: a
+// command started after it in the same line sees it gone (#761). The decoder's 32 KB window
+// too, which zlib itself takes only at the first output: nothing more is taken while it runs.
+TEST(zlib_heap_is_taken_at_the_start) {
+    setup();
+    card_put("/a.gz", "text.txt.gz");
+    card_put("/a", "text.txt");
+    size_t peak = heap_tag_peak(HEAP_ZLIB);
+    run("zcat a.gz");
+    CHECK(zlib_at_start >= GZ_WINDOW && zlib_at_start <= GZ_HEAP);
+    CHECK(heap_tag_peak(HEAP_ZLIB) <= (peak > zlib_at_start ? peak : zlib_at_start));
+    check_released();
+    run("gzip -c a > a2.gz");
+    CHECK(zlib_at_start > 0 && zlib_at_start <= GZW_HEAP);
+    check_released();
+
+    // The check is made again for each later file: each file's coder is freed at its end.
+    card_put("/x.gz", "text.txt.gz");
+    card_put("/y.gz", "text.txt.gz");
+    low_after_rename = 100 * 1024;              // after x is in place: too little for y.gz
+    run("gunzip x.gz y.gz");
+    CHECK(card_find("/x") >= 0 && card_find("/x.gz") < 0);
+    CHECK_HAS("gunzip: y.gz: not enough memory: needs 40 KB and keeps 64 KB free; 100 KB free\n");
+    CHECK(card_find("/y.gz") >= 0 && card_find("/y") < 0 && card_find("/y.part") < 0);
+    check_released();
+    // A first file that never starts leaves the coder for the next.
+    low_after_rename = 0;
+    heap_free_now = 300 * 1024;
+    card_put("/c.gz", "text.txt.gz");
+    run("gunzip missing.gz c.gz");
+    CHECK_HAS("gunzip: missing.gz: no such file\n");
+    CHECK(card_find("/c") >= 0);
     check_released();
 }
 
@@ -1081,6 +1127,7 @@ TEST_MAIN(
     RUN(ctrl_c_leaves_no_part);
     RUN(a_full_card_stops_with_card_full);
     RUN(zcat_prints_paced_by_the_terminal);
+    RUN(zlib_heap_is_taken_at_the_start);
     RUN(memory_and_one_at_a_time);
     RUN(protected_paths_and_usage);
     RUN(gzip_replaces_x_with_x_gz);

@@ -27,6 +27,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/path.h"
+#include "files/partname.h"
 #include "lua/lua_bridge.h"
 #include "lua/lua_complete.h"
 #include "lua/lua_sandbox.h"
@@ -942,10 +943,8 @@ static int l_http_download(lua_State *L) {
     luaL_checkstring(L, 1);
     char file[LUA_PATH_MAX], part[LUA_PATH_MAX];
     resolve_path(L, luaL_checkstring(L, 2), file);  // now: the answers reuse lua_req.path
-    if (strlen(file) + sizeof(".part") > sizeof(part))
+    if (!part_name(part, sizeof(part), file))
         return luaL_error(L, "path too long: %s", file);
-    memcpy(part, file, strlen(file));
-    memcpy(part + strlen(file), ".part", sizeof(".part"));
     int n = http_request(L, with_options(L, 3, "GET", 1), part);
     if (n != 1)
         return n;                               // nil and why

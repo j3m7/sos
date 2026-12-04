@@ -36,8 +36,8 @@ DESCRIPTION
     card, messages wait in the 4 KB history and a mount is tried every minute
     (not after 'sd unmount'); once a card is in they are written, with a line
     saying how many were dropped meanwhile. A failed write stops the files
-    until the card is mounted again ('sd unmount', then 'sd', if it still
-    is); 'log' shows the state. A write that failed only for a while is
+    until the card is mounted again ('sd unmount', then 'sd mount', if it
+    still is); 'log' shows the state. A write that failed only for a while is
     tried again every 5 s, and the files go on by themselves: memory short,
     a log file open in a reader (an SFTP get, 'more'), every file handle in
     use, or the card full (until space is freed).

@@ -76,8 +76,8 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
   encrypted card opens). With no card mounted, `logfile_poll()` tries again every minute
   through `sdcard_mount_retry()`, which logs nothing on failure (the library's messages
   included), so a card put back is written to without anyone typing a command. It doesn't
-  after `sd unmount` (the card may be on its way out) until something mounts it with
-  `sdcard_mount()`. Any mount, by a file command, `sd`, SFTP or Lua, starts the files.
+  after `sd unmount` (the card may be on its way out), and nothing else mounts it then either,
+  until `sd mount` (#766). Any mount, by a file command, `sd`, SFTP or Lua, starts the files.
 - **Level:** `logfile_set_level()` takes what's waiting under the old level first, so the
   record of `log file err` (logged just before) isn't filtered out by the change it records.
 - **Rotation:** every `log_rotate_days` days (setting; default 7) at `log_rotate_minute` after
@@ -668,10 +668,10 @@ host's wolfCrypt by `tests/test_selftest.c`).
   `files/fsck_check_board.c`):
   - `ram`: `memtest.c`'s March C- over six data backgrounds (pure, `tests/test_memtest.c` over a
     simulated memory with faults), on 4 KB heap blocks allocated under `HEAP_HEALTH` while 96 KB
-    stays free (interrupts on), then SCRATCH_Y in place, 1 KB at a time with interrupts off,
-    saved and put back, unless the linker put something there or a busy DMA channel writes
-    there. A wrong read is tested again: WARN once, FAIL twice at one address. Holds KEYS and
-    CRYPTO. SCRATCH_X, the linker's core 1 stack, is never tested (a `_Static_assert`).
+    stays free (interrupts on). It never works in place: the scratch banks are core 0's stack
+    (#787). It tests nothing when the heap reaches the stack, and FAILs, without writing it, a
+    block that lies on the stack. A wrong read is tested again: WARN once, FAIL twice at one
+    address. Holds KEYS and CRYPTO.
   - `image`: the image's hash items (`bootkey_image_hash()`: LOAD_MAP, HASH_DEF, HASH_VALUE of
     the last image definition) copied at boot (`fullcheck_boot()` in `health_boot()`), then the
     flash hashed with wolfCrypt's SHA-256 through the uncached, no-allocate XIP alias, 16 KB a

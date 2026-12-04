@@ -75,7 +75,8 @@ typedef struct {
     // A wrong answer was given (`failures` since the last right one, this one included): for
     // the log. May be NULL.
     void (*failed)(unsigned failures);
-    // The console locked itself (`why`: a few words): for the log. May be NULL.
+    // The console locked, by itself or by a logout (`why`: a few words): for the log. May be
+    // NULL.
     void (*auto_locked)(const char *why);
     // The count kept across reboots. All three may be NULL: the count then starts at zero at
     // every boot.
@@ -113,6 +114,11 @@ void login_activity(void);
 // `connected` goes from true to false, or when nothing was typed for `idle_limit_ms` (0: no
 // idle lock).
 void login_poll(shell_t *console, bool connected, uint32_t idle_limit_ms);
+
+// The USB device was configured again or unconfigured (a host enumerated it: the cable moved to
+// another host, or the same one reset it): an open console locks at once, with no
+// LOGIN_DISCONNECT_MS grace, which only a terminal closing and reopening the port needs.
+void login_link_reset(shell_t *console);
 
 // For every command line of the console, before it runs: true if it must not run (locked).
 // Not for other shells.

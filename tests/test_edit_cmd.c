@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <malloc.h>
 
 #include "ff.h"
 
@@ -19,6 +20,7 @@
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "core/heap.h"
+#include "core/heaptag.h"
 #include "test.h"
 
 // --- the card ---------------------------------------------------------------------------------
@@ -364,6 +366,40 @@ static const char *message(void) {
 
 // An SSH window change (#670) goes to fsterm, which asks the size again; it is not a key for the
 // text.
+// Blocks the editor gives back (heap_release() wrapped at link time, tests/CMakeLists.txt):
+// how many still held `release_mark` when they went.
+static const char *release_mark;
+static int released_marked;
+void __real_heap_release(heap_tag_t tag, void *p);
+void __wrap_heap_release(heap_tag_t tag, void *p);
+void __wrap_heap_release(heap_tag_t tag, void *p) {
+    if (p && release_mark) {
+        size_t n = malloc_usable_size(p), m = strlen(release_mark);
+        for (size_t i = 0; i + m <= n; i++)
+            if (!memcmp((char *)p + i, release_mark, m)) {
+                released_marked++;
+                break;
+            }
+    }
+    __real_heap_release(tag, p);
+}
+
+// What the editor held of the file goes back to the heap zeroed: the text, and the buffers the
+// save and the screen went through.
+TEST(nothing_of_the_text_is_left_in_what_is_given_back) {
+    reset();
+    put("/s", "line one\nTextMark-5521 here\nline three\n", 0x5a00, 0x1000);
+    release_mark = "TextMark-5521";
+    released_marked = 0;
+    CHECK(edit("/s"));
+    key('x');
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    quit();
+    CHECK_EQ(released_marked, 0);
+    release_mark = NULL;
+}
+
 TEST(a_window_change_goes_to_the_terminal_side) {
     reset();
     put("/x", "old\n", 0x5a00, 0x1000);
@@ -385,4 +421,5 @@ TEST_MAIN(
     RUN(our_own_leftover_is_replaced);
     RUN(a_size_past_four_gigabytes_is_too_big);
     RUN(a_window_change_goes_to_the_terminal_side);
+    RUN(nothing_of_the_text_is_left_in_what_is_given_back);
 )

@@ -17,7 +17,8 @@ void lua_mem_begin(lua_mem_t *m, uint32_t limit) {
     *m = (lua_mem_t){.limit = limit};
 }
 
-// May the script grow by n bytes and still leave HEAP_RESERVE free? Looks at the heap only when
+// May the script grow by n bytes and still leave heap_reserve() free (HEAP_RESERVE, more while
+// TLS connections are opening)? Looks at the heap only when
 // n is more than the room left from the last look.
 static bool may_grow(lua_mem_t *m, size_t n) {
     if (n <= m->room) {
@@ -26,8 +27,8 @@ static bool may_grow(lua_mem_t *m, size_t n) {
     }
     if (!heap_free)
         return true;
-    size_t free_now = heap_free();
-    size_t avail = free_now > HEAP_RESERVE ? free_now - HEAP_RESERVE : 0;
+    size_t free_now = heap_free(), keep = heap_reserve();
+    size_t avail = free_now > keep ? free_now - keep : 0;
     if (n > avail) {
         m->room = 0;
         return false;

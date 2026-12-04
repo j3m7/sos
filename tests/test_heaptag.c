@@ -4,6 +4,7 @@
 // Host tests for src/core/heaptag.c: heap use by feature.
 
 #include "core/heaptag.h"
+#include "core/heap.h"
 
 #include "test.h"
 
@@ -64,6 +65,33 @@ TEST(realloc_follows_the_size) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
+// heap_free() as the board's heap would say it (heaptag.c reads it through a weak reference).
+static size_t free_now = SIZE_MAX;
+size_t heap_free(void) {
+    return free_now;
+}
+
+// A block that grows may move: its whole new size must leave the reserve free, not only the
+// growth (#762). Shrinking needs no room.
+TEST(reserved_realloc_counts_the_whole_block) {
+    char *p = heap_alloc_reserved(HEAP_EDIT, 16 * 1024);
+    CHECK(p != NULL);
+    free_now = HEAP_RESERVE + 20 * 1024;        // room for the growth (16 KB), not the new block
+    char *q = heap_realloc_reserved(HEAP_EDIT, p, 32 * 1024);
+    CHECK(q == NULL);
+    if (q)
+        p = q;                                  // (refused: p is still the block)
+    free_now = HEAP_RESERVE + 32 * 1024;
+    q = heap_realloc_reserved(HEAP_EDIT, p, 32 * 1024);
+    CHECK(q != NULL);
+    free_now = 0;
+    q = heap_realloc_reserved(HEAP_EDIT, q, 1024);
+    CHECK(q != NULL);
+    free_now = SIZE_MAX;
+    heap_release(HEAP_EDIT, q);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
 TEST(strdup_counts) {
     char *s = heap_strdup(HEAP_NET, "print('hello')");
     CHECK(s != NULL && !strcmp(s, "print('hello')"));
@@ -88,6 +116,7 @@ TEST_MAIN(
     RUN(alloc_and_release);
     RUN(tags_are_separate);
     RUN(realloc_follows_the_size);
+    RUN(reserved_realloc_counts_the_whole_block);
     RUN(strdup_counts);
     RUN(names);
     RUN(all_built_in_the_full_build);
