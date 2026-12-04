@@ -20,7 +20,7 @@
 #define CRON_RETRY_US 10000000u     // a table that couldn't be read is read again this often
 #define CRON_LOG_PER_SEC 10         // output lines a second, as sos.log's (lua_host.c)
 #define CRON_OUT_MAX 120            // a log line of output, after "cron 16: "
-#define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | its number
+#define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | line hash << 8 | number
 #define MARKER_MASK 0xFFFF0000u
 #define CRON_LUA_GRACE_S 30        // a Lua task asked to stop has this long, then is let go
 #define WHAT_SHOWN 60               // the longest part of a task's line in a log message
@@ -69,6 +69,8 @@ static struct {
     const char *unread;             // why the table on that card couldn't be read; NULL: read
     uint64_t unread_us;             //   (retried every CRON_RETRY_US; nothing saved till then)
     bool marker_checked;
+    bool marker_latched;            // the register read (and cleared) at the boot's first poll
+    uint32_t boot_marker;           // what it held then, until the first table is checked
     bool boot_done;                 // `at boot` entries have had their turn
     cron_clock_t clock;
     int64_t minute;                 // the UTC minute last ticked
@@ -390,6 +392,14 @@ static const shell_io_t cron_io = {
 
 // --- running a task ----------------------------------------------------------------------------
 
+// The crash marker of entry n: the magic, 8 bits of its line's FNV-1a hash and its number.
+static uint32_t marker_of(unsigned n) {
+    uint32_t h = 2166136261u;
+    for (const char *c = tab[n - 1].what ? tab[n - 1].what : ""; *c; c++)
+        h = (h ^ (unsigned char)*c) * 16777619u;
+    return MARKER_MAGIC | ((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 0xffu) << 8 | n;
+}
+
 bool cron_task_running(void) {
     return run != NULL;
 }
@@ -450,7 +460,20 @@ static bool lua_line(const char *what, char *path, size_t size) {
 }
 
 // Starts entry n now: NULL, or why it couldn't (logged too).
+// The crash marker as this boot found it, read once and cleared at once, card or not: a marker
+// left by a reset that wasn't a crash (`reboot` during a task) or a boot without a card can't wait
+// for a later crash and disable an entry that had nothing to do with it (#772). At the boot's
+// first poll, or before a task's own marker if a `cron run` comes first.
+static void latch_marker(void) {
+    if (!st.marker_latched) {
+        st.marker_latched = true;
+        st.boot_marker = cron_port_marker();
+        cron_port_set_marker(0);
+    }
+}
+
 static const char *task_start(unsigned n) {
+    latch_marker();
     entry_t *e = &tab[n - 1];
     char shown[WHAT_SHOWN + 1];
     what_shown(e->what, shown, sizeof(shown));
@@ -484,12 +507,12 @@ static const char *task_start(unsigned n) {
             runner_free();
             return why;
         }
-        cron_port_set_marker(MARKER_MAGIC | n);
+        cron_port_set_marker(marker_of(n));
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u '%s' started", n, shown);
         return NULL;
     }
     shell_bind(&r->sh, &cron_io, r);
-    cron_port_set_marker(MARKER_MAGIC | n);
+    cron_port_set_marker(marker_of(n));
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u '%s' started", n, shown);
     shell_sub_result_t res = shell_sub_start(&r->sh, &r->sub, r->what);
     if (res != SHELL_SUB_RUNS)
@@ -604,14 +627,17 @@ static void queue_start(void) {
 
 // --- the tick ----------------------------------------------------------------------------------
 
+// The marker latched at boot (cron_poll()): an entry that was running when this boot's crash
+// reset came is disabled, if the table has it with the same line (not another card's entry of
+// that number, #772).
 static void check_marker(void) {
-    uint32_t m = cron_port_marker();
+    uint32_t m = st.boot_marker;
     const char *crash = cron_port_crash();
-    cron_port_set_marker(0);
+    st.boot_marker = 0;
     if ((m & MARKER_MASK) != MARKER_MAGIC || !crash)
         return;
-    unsigned n = m & 0xffffu;
-    if (n < 1 || n > CRON_MAX || !tab[n - 1].used)
+    unsigned n = m & 0xffu;
+    if (n < 1 || n > CRON_MAX || !tab[n - 1].used || m != marker_of(n))
         return;
     tab[n - 1].on = false;
     const char *why = table_save();
@@ -622,6 +648,7 @@ static void check_marker(void) {
 }
 
 void cron_poll(void) {
+    latch_marker();
     uint32_t card = cron_port_card();
     if (card && (card != st.card ||
                  (st.unread && shell_now_us() - st.unread_us >= CRON_RETRY_US))) {

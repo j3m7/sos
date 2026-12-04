@@ -216,6 +216,15 @@ uint32_t cron_port_marker(void) {
 void cron_port_set_marker(uint32_t v) {
     marker = v;
 }
+
+// The marker cron.c sets while entry n runs its line `what` (the magic, 8 bits of the line's
+// FNV-1a hash, n): what a crash leaves in the register.
+static uint32_t marker_for(unsigned n, const char *what) {
+    uint32_t h = 2166136261u;
+    for (const char *c = what; *c; c++)
+        h = (h ^ (unsigned char)*c) * 16777619u;
+    return 0xC7A50000u | ((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 0xffu) << 8 | n;
+}
 const char *cron_port_crash(void) {
     return crash;
 }
@@ -640,7 +649,7 @@ TEST(one_task_at_a_time) {
     log_clear();
     pass(55);                                           // 10:01: entry 1 starts
     CHECK(cron_task_running());
-    CHECK_EQ(marker, 0xC7A50001u);
+    CHECK_EQ(marker, marker_for(1, "slow"));
     CHECK(shell_nth(2) != NULL);                        // the runner is in rm -r's list
     pass(60);                                           // 10:02: both due
     CHECK(in_log("cron: entry 1 skipped: entry 1 is still running"));
@@ -821,7 +830,7 @@ TEST(a_crash_during_a_task_disables_its_entry) {
     cron_reset();
     memcpy(tab_file, kept, sizeof(kept));
     tab_len = kept_len;
-    marker = 0xC7A50002u;
+    marker = marker_for(2, "slow");
     crash = "watchdog timeout";
     log_clear();
     cron_poll();
@@ -840,13 +849,43 @@ TEST(a_crash_during_a_task_disables_its_entry) {
     cron_reset();
     memcpy(tab_file, kept, sizeof(kept));
     tab_len = kept_len;
-    marker = 0xC7A50002u;
+    marker = marker_for(2, "slow");
     crash = NULL;
     log_clear();
     cron_poll();
     CHECK(!strstr(logged, "crash"));
     CHECK(strstr(tab_file, "2 every 1m on slow\n"));
     CHECK_EQ(marker, 0);
+
+    // A reboot while entry 2 ran, then a boot with no card: the marker is cleared all the same,
+    // so a later crash boot disables nothing (#772).
+    cron_reset();
+    marker = marker_for(2, "slow");
+    crash = NULL;
+    card = 0;
+    cron_poll();
+    CHECK_EQ(marker, 0);
+    cron_reset();
+    memcpy(tab_file, kept, sizeof(kept));
+    tab_len = kept_len;
+    card = 1;
+    crash = "watchdog timeout";
+    log_clear();
+    cron_poll();
+    CHECK(!strstr(logged, "crash"));
+    CHECK(strstr(tab_file, "2 every 1m on slow\n"));
+
+    // A crash while entry 2 ran, then another card whose entry 2 is another line: left on.
+    cron_reset();
+    snprintf(tab_file, sizeof(tab_file), "1 every 1m on say a\n2 every 1m on say other\n");
+    tab_len = (int)strlen(tab_file);
+    marker = marker_for(2, "slow");
+    crash = "watchdog timeout";
+    log_clear();
+    cron_poll();
+    CHECK(!strstr(logged, "crash"));
+    CHECK(strstr(tab_file, "2 every 1m on say other\n"));
+    crash = NULL;
     cron_reset();
 }
 
@@ -859,7 +898,7 @@ TEST(a_table_that_cant_be_read) {
     char kept[sizeof(tab_file)];
     memcpy(kept, tab_file, sizeof(kept));
     cron_reset();                               // a boot
-    marker = 0xC7A50001u;                       // entry 1 was running at a crash
+    marker = marker_for(1, "say one");          // entry 1 was running at a crash
     crash = "fault";
     read_fails = "can't be opened";
     log_clear();
@@ -872,7 +911,7 @@ TEST(a_table_that_cant_be_read) {
     CHECK(says(&con, &con_chan, "cron", "couldn't be read"));   // the add was undone
     CHECK(!strcmp(tab_file, kept));
     CHECK(fs[1].len == CRON_FILE_NONE && fs[2].len == CRON_FILE_NONE);
-    CHECK_EQ(marker, 0xC7A50001u);              // kept for the table it belongs to
+    CHECK_EQ(marker, 0);                        // latched at the boot's first poll (#772)
     log_clear();
     reads = 0;
     pass(9);                                    // not read again within 10 s, nor logged
@@ -951,7 +990,7 @@ TEST(a_bad_table_file) {
     cron_reset();
     memcpy(tab_file, kept, sizeof(kept));
     tab_len = kept_len;
-    marker = 0xC7A50004u;
+    marker = marker_for(4, "say fine");
     crash = "fault";
     cron_poll();
     CHECK(strstr(tab_file, "4 every 1m off say fine\n1 every 1m on admincmd\n"));
@@ -977,7 +1016,7 @@ TEST(a_lua_task) {
     CHECK(!strcmp(lua_tag, "cron 1"));
     CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' started"));
     CHECK(cron_task_running());
-    CHECK_EQ(marker, 0xC7A50001u);
+    CHECK_EQ(marker, marker_for(1, "lua /var/conf/t.lua"));
     CHECK_EQ(shell_nth(2), NULL);                       // no runner shell for a Lua task
     pass(30);
     CHECK(cron_task_running());
@@ -1186,7 +1225,7 @@ TEST(a_deleted_running_entry_keeps_its_number) {
     CHECK(says(&con, &con_chan, "cron run 1", "started"));
     CHECK(says(&con, &con_chan, "cron del 1", "cron: entry 1 deleted (its running task finishes)"));
     CHECK(says(&con, &con_chan, "cron add every 1h -- say new", "cron: entry 2 added"));
-    CHECK_EQ(marker, 0xC7A50001u);
+    CHECK_EQ(marker, marker_for(1, "slow"));
     log_clear();
     CHECK(says(&con, &con_chan, "cron stop", "stopped"));
     CHECK(in_log("cron: entry 1 'slow' ended"));
@@ -1254,7 +1293,8 @@ TEST(kept_lines_and_del_and_room) {
     tab_len += 25;
     fs_ops_left = -1;
     cron_reset();
-    marker = 0xC7A50002u;
+    snprintf(line, sizeof(line), "say %0200d", 5);
+    marker = marker_for(2, line);
     crash = "fault";
     log_clear();
     cron_poll();
