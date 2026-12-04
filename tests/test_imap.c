@@ -425,6 +425,13 @@ TEST(fetch_errors) {
                "error a body section whose value is a list\nstatus a1 OK [] y\n"));
     CHECK(same("* 1 FETCH (BODY[1] NIL UID 4 INTERNALDATE \"d\")\r\n",
                "body 1 BODY[1] []\nfetch 1 uid=4 date=d\n"));
+    // Two different UIDs: the response is refused (no fetch() for it), so the data it streamed
+    // is nobody's; the same UID twice is still one message.
+    CHECK(same("* 1 FETCH (UID 7 BODY[] {2}\r\nab UID 9)\r\na1 OK y\r\n",
+               "body 1 BODY[] [ab]\nerror a FETCH response with two different UIDs\n"
+               "status a1 OK [] y\n"));
+    CHECK(same("* 1 FETCH (UID 7 BODY[] {2}\r\nab UID 7)\r\n",
+               "body 1 BODY[] [ab]\nfetch 1 uid=7\n"));
 }
 
 TEST(errors_are_reported_and_skipped) {
