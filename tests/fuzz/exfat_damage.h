@@ -17,6 +17,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "files/fsck_exfat.h"
@@ -104,12 +105,20 @@ static inline uint8_t *exd_entry(const exd_t *x, exd_dir_t d, uint32_t index) {
     return exd_vol(x, exd_cluster_sector(x, c) + in / 16) + in % 16 * 32;
 }
 
+// exd_entry() for an entry the caller knows is there (found before, or in the first cluster).
+static inline uint8_t *exd_at(const exd_t *x, exd_dir_t d, uint32_t index) {
+    uint8_t *e = exd_entry(x, d, index);
+    if (!e)
+        abort();
+    return e;
+}
+
 // The allocation bitmap's bit for cluster `c` (the root's first bitmap entry says where).
 static inline uint8_t *exd_bitmap_byte(const exd_t *x, uint32_t c, uint8_t *mask) {
     exd_dir_t root = {x->g.root_cluster, false};
     uint32_t first = 0;
     for (uint32_t i = 0; i < x->g.cluster_bytes / 32; i++) {
-        const uint8_t *e = exd_entry(x, root, i);
+        const uint8_t *e = exd_at(x, root, i);
         if (e[0] == 0x81) {
             first = exd_le32(e + 20);
             break;
@@ -203,7 +212,7 @@ static inline bool exd_find_type(const exd_t *x, exd_dir_t d, uint8_t type, uint
 
 // Entry `k` of the set at `loc` (0: the File entry).
 static inline uint8_t *exd_set_entry(const exd_t *x, const exd_loc_t *loc, uint32_t k) {
-    return exd_entry(x, loc->dir, loc->index + k);
+    return exd_at(x, loc->dir, loc->index + k);
 }
 
 // Recompute the set's SetChecksum over SecondaryCount + 1 entries, as FatFs's xdir_sum().
@@ -271,7 +280,7 @@ static inline bool exd_no_bitmap(const exd_t *x) {
     uint32_t i;
     if (!exd_find_type(x, root, 0x81, &i))
         return false;
-    exd_entry(x, root, i)[0] = 0x01;
+    exd_at(x, root, i)[0] = 0x01;
     return true;
 }
 
@@ -281,7 +290,7 @@ static inline bool exd_second_bitmap(const exd_t *x, uint32_t *index) {
     uint32_t i;
     if (!exd_find_type(x, root, 0x81, &i) || !exd_find_type(x, root, 0x00, index))
         return false;
-    memcpy(exd_entry(x, root, *index), exd_entry(x, root, i), 32);
+    memcpy(exd_at(x, root, *index), exd_at(x, root, i), 32);
     return true;
 }
 
@@ -291,7 +300,7 @@ static inline bool exd_bad_upcase_checksum(const exd_t *x) {
     uint32_t i;
     if (!exd_find_type(x, root, 0x82, &i))
         return false;
-    uint8_t *e = exd_entry(x, root, i);
+    uint8_t *e = exd_at(x, root, i);
     exd_put32(e + 4, exd_le32(e + 4) + 1);
     return true;
 }
@@ -323,7 +332,7 @@ static inline void exd_bitmap_bit(const exd_t *x, uint32_t c, bool set) {
 static inline bool exd_unknown_critical(const exd_t *x, exd_dir_t d, uint32_t *index) {
     if (!exd_find_type(x, d, 0x00, index))
         return false;
-    uint8_t *e = exd_entry(x, d, *index);
+    uint8_t *e = exd_at(x, d, *index);
     memset(e, 0, 32);
     e[0] = 0x84;
     return true;

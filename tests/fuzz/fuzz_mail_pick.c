@@ -103,7 +103,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char *packed = malloc(total ? total : 1);
     if (!packed)
         abort();
-    mail_list_entry_t list[ENTRIES_MAX];
+    mail_list_entry_t list[ENTRIES_MAX] = {0};
     size_t at = 0;
     for (unsigned i = 0; i < n; i++) {
         memcpy(packed + at, names[i], lens[i]);
@@ -113,7 +113,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     unsigned nwanted = byte() % (WANTED_MAX + 1);
     char wbuf[WANTED_MAX][NAME_MAX_ + 1];
-    const char *wanted[WANTED_MAX];
+    const char *wanted[WANTED_MAX] = {0};
     for (unsigned i = 0; i < nwanted; i++) {
         uint8_t k = byte();
         if (k == 0xff) {

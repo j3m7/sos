@@ -1581,7 +1581,7 @@ TEST(exfat_bitmap_not_contiguous) {
     exd_dir_t root = {x.g.root_cluster, false};
     uint32_t i;
     CHECK(exd_find_type(&x, root, 0x81, &i));
-    uint32_t bm = exd_le32(exd_entry(&x, root, i) + 20);
+    uint32_t bm = exd_le32(exd_at(&x, root, i) + 20);
     CHECK_EQ(exd_fat(&x, bm), 0xFFFFFFFF);
     exd_set_fat(&x, bm, 0xFFFFFFF8);
     EXPECT(d, "1 problem; 0 bytes lost, 0 cross-linked",
@@ -1596,7 +1596,7 @@ TEST(exfat_upcase_checksum) {
     exd_dir_t root = {x.g.root_cluster, false};
     uint32_t i;
     CHECK(exd_find_type(&x, root, 0x82, &i));
-    uint32_t sum = exd_le32(exd_entry(&x, root, i) + 4);
+    uint32_t sum = exd_le32(exd_at(&x, root, i) + 4);
     CHECK(exd_bad_upcase_checksum(&x));
     EXPECT(d, "1 problem; 0 bytes lost, 0 cross-linked",
            fmt("up-case table checksum 0x%08X, computed 0x%08X", sum + 1, sum));

@@ -138,7 +138,7 @@ bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *fro
     if (slot < 1 || slot > SOS_SSH_MAX_SESSIONS)
         abort();
     // (chat filters the name for the terminal itself: here it must just be a string that fits.)
-    if (strnlen(name, CONFIG_KEY_COMMENT_MAX + 16) >= CONFIG_KEY_COMMENT_MAX + 16 ||
+    if (strlen(name) >= CONFIG_KEY_COMMENT_MAX + 16 ||
         strnlen(from, 48) >= 48)
         abort();
     return true;

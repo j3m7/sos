@@ -66,6 +66,46 @@ jobs:
       - name: just lint
         run: just lint
 
+  # Overflows that stay inside one object, such as a copy past one struct field into the next:
+  # ASan (the job above) doesn't see them. The host tests, and every fuzz target's replay of its
+  # corpus (no fuzzing time), built -O2 with -D_FORTIFY_SOURCE=3 and -fsanitize=bounds, without
+  # ASan (tests/CMakeLists.txt, SOS_TEST_FORTIFY). The suite "fortify" checks the build itself.
+  fortify:
+    name: host tests (Fortify)
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 30
+    steps:
+      - name: git (for the checkout's submodules)
+        run: |
+          pacman -Sy --noconfirm git >/dev/null
+          git config --global init.defaultBranch main   # quiets git's hint in the checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          ccache-key: fortify
+      - name: build and ctest (-O2, _FORTIFY_SOURCE=3, -fsanitize=bounds)
+        run: |
+          set -o pipefail
+          {
+            cmake -G Ninja -S tests -B build-fortify -DSOS_TEST_SANITIZE=OFF -DSOS_TEST_FORTIFY=ON
+            cmake --build build-fortify
+            ctest --test-dir build-fortify --output-on-failure -j"$(nproc)"
+          } 2>&1 | tee fortify.log
+          # As in the host job: nothing skipped, and no compiler warning.
+          if grep -nE 'CMake Warning|\*\*\*Skipped|Not Run' fortify.log; then
+            echo "::error::Fortify tests were skipped (see above)"
+            exit 1
+          fi
+          warnings=$(grep -c 'warning:' fortify.log || true)
+          if ((warnings)); then
+            grep -n 'warning:' fortify.log
+            echo "::error::$warnings compiler warning(s) in the Fortify build (see above)"
+            exit 1
+          fi
+
   tidy:
     name: clang-tidy
     runs-on: ubuntu-latest
