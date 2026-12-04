@@ -876,7 +876,8 @@ docs/releasing.md has the whole process). It runs in four jobs:
    dev-1's minimum image, and the dependency table from `tools/release/deps.sh`.
 4. **publish:** runs `tools/release/no-wifi-check.py` again on exactly the files it uploads,
    attests their build provenance and creates the GitHub Release, a pre-release for `v0.x` and
-   candidates.
+   candidates. It runs in the `release` environment, so it starts only after the user approves
+   the deployment on GitHub.
 
 The release container is pinned by digest, and its packages come from the Arch Linux Archive of
 the same day (the setup action's `archive-date`), so a release can be rebuilt with the same
