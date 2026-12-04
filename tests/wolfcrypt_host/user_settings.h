@@ -3,8 +3,8 @@
 //
 // wolfCrypt built for the host tests: only what the device code under test uses (AES-XTS and
 // AES-GCM for src/files/sdcrypt.c, HKDF-SHA256 for src/core/keyprov.c, SHA-1/256/384/512 and
-// HMAC for src/lua/lua_hash.c, Ed25519 and X25519, and Base64 for src/ssh/sshd.c's key
-// fingerprints). src/core/selftest.c's known answers built against this file until #219; with
+// HMAC for src/lua/lua_hash.c, Ed25519 and X25519, Base64 for src/ssh/sshd.c's key
+// fingerprints, and ChaCha20 for src/net/netrand.c). src/core/selftest.c's known answers built against this file until #219; with
 // RSA among them they now build against wolfssl_host (tests/wolfssh_host/user_settings.h), which
 // is the firmware's config/user_settings.h itself.
 //
@@ -22,7 +22,7 @@
 // file with it.
 //
 // What still differs from the firmware, and why it can't matter to the tests:
-// - WOLFCRYPT_ONLY, and no ASN.1 (asn.c), RSA, DH, ECC, ML-KEM, ChaCha, AES-SIV, CMAC, SHA-3:
+// - WOLFCRYPT_ONLY, and no ASN.1 (asn.c), RSA, DH, ECC, ML-KEM, Poly1305, AES-SIV, CMAC, SHA-3:
 //   not tested here.
 // - The RNG's seed: getrandom() here (WOLFSSL_GETRANDOM, as NO_FILESYSTEM rules out
 //   /dev/urandom), wc_pico_rng_gen_block (pico_rand) on the board. Only the seed source; the
@@ -55,6 +55,7 @@
 #define HAVE_HASHDRBG           // the RNG is on, as on the board
 #define HAVE_CURVE25519
 #define HAVE_ED25519
+#define HAVE_CHACHA             // the keystream behind lwIP's random numbers
 #define HAVE_ED25519_KEY_IMPORT
 #define HAVE_ED25519_KEY_EXPORT
 #define HAVE_ED25519_MAKE_KEY

@@ -122,6 +122,11 @@ What can fill it is held back: a connection queues at most 6 segments that arriv
 order (`TCP_OOSEQ_MAX_PBUFS`), and IP fragments are not accepted at all (`IP_REASSEMBLY 0`),
 since an unfinished fragmented datagram would otherwise sit in the pool for 15 s.
 
+lwIP's `src/core/tcp_in.c` also carries two receive-window fixes from lwIP's master branch,
+made after the 2.2.1 release the SDK pins (`src/net/patches/lwip-tcp-in-window.patch`, which
+names the commits and says when to drop it); `tests/test_lwip_tcp_in.c` runs them on the real
+lwIP with SOS's options.
+
 To find the direction of a loss, ping the board and compare: `icmp received` counts the
 requests that arrived and `icmp sent` the replies handed to the chip. `wifi stats chip` adds
 the chip's own counters (`wifi_chip_counters()`). Firmware 7.95.49 answers `wl_cnt_t` version
