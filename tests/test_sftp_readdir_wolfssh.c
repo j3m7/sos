@@ -6,7 +6,7 @@
 // server starting logged in with the client's messages in the clear, as
 // tests/test_sftp_setstat_wolfssh.c.
 //
-// - One reply holds at most WOLFSSH_MAX_SFTP_READDIR entries (100 in the firmware; 5 in this
+// - One reply holds at most WOLFSSH_MAX_SFTP_READDIR entries (32 in the firmware, config/user_settings.h; 5 in this
 //   test's build, so the card in memory, 32 entries in all, holds a directory larger than it),
 //   and the handle keeps its place: the next READDIR carries on, then EOF.
 // - A failed allocation while a READDIR is answered, any one of them, never answers EOF for a

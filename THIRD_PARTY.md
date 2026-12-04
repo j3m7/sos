@@ -208,8 +208,9 @@ reported upstream unless an item says so.
     leaves out):
     - `src/ssh/patches/wolfsftp-readdir-bound.patch`, commit eba6020 ("sftp: bound READDIR
       replies and report errors"), applied to `wolfsftp.c` after the SETSTAT patch: at most
-      `WOLFSSH_MAX_SFTP_READDIR` entries (100) in one READDIR reply, the handle keeping its
-      place, and a failure answered with FAILURE (`tests/test_sftp_readdir_wolfssh.c`);
+      `WOLFSSH_MAX_SFTP_READDIR` entries (upstream 100, SOS 32 in `config/user_settings.h`) in
+      one READDIR reply, the handle keeping its place, and a failure answered with FAILURE
+      (`tests/test_sftp_readdir_wolfssh.c`);
     - `src/ssh/patches/wolfssh-kex-key-init.patch`, commit 505df91 ("Free only the KEX keys that
       were initialized"), applied to `internal.c`, which takes the place of upstream's in the
       build (`tests/test_wolfssh_host.c` fails each key allocation of an ECDH key exchange in
