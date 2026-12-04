@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// ssh_session_write() finding rb_out full, in pico-sshd's real server.c with real wolfSSH over the
+// fake lwIP (tests/fuzz/sshd_harness.h). How it waits for room depends on the stack left under the
+// caller (stackmon_room(), set by the test through sh_stack_room()):
+//   - plenty: it takes the client's input in while it waits (the worker), and sends;
+//   - enough to send, not to take input in: it only sends, and the input waits for the main loop;
+//   - less: it doesn't wait at all; what doesn't fit is dropped, as for a client that isn't
+//     reading (once per stall), and the session carries on once the output drains.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "fuzz/fake_lwip.h"
+#include "fuzz/sshd_harness.h"
+#include "pico-sshd.h"
+#include "pico/stdlib.h"
+#include "test.h"
+
+// The SSH_STACK_* figures in server.c: 3096 to take input in, 1952 to send, 2048 for interrupts.
+#define ROOM_ALL (3096 + 2048)
+#define ROOM_SEND (1952 + 2048)
+
+static uint8_t msgs[4096];
+static size_t nmsgs;
+
+static uint8_t *put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+    return p + 4;
+}
+
+static uint8_t *putstr(uint8_t *p, const void *s, size_t n) {
+    p = put32(p, (uint32_t)n);
+    memcpy(p, s, n);
+    return p + n;
+}
+
+static void msg(const uint8_t *body, size_t n) {
+    msgs[nmsgs++] = (uint8_t)(n >> 8);
+    msgs[nmsgs++] = (uint8_t)n;
+    memcpy(msgs + nmsgs, body, n);
+    nmsgs += n;
+}
+
+// The queued messages, delivered as data on connection 0 (framed by the harness), no pass run.
+static void deliver(void) {
+    static uint8_t e[4 + sizeof(msgs)];
+    e[0] = 0x10;
+    e[1] = (uint8_t)(nmsgs >> 8);
+    e[2] = (uint8_t)nmsgs;
+    e[3] = 0;
+    memcpy(e + 4, msgs, nmsgs);
+    const uint8_t *d = e;
+    size_t n = 4 + nmsgs;
+    sh_event(&d, &n);
+    nmsgs = 0;
+}
+
+static void passes(int n) {
+    for (int i = 0; i < n; i++)
+        sh_pass();
+}
+
+// A logged-in shell session on connection 0, everything so far acknowledged.
+static ssh_session_t *logged_in(void) {
+    nmsgs = 0;
+    uint8_t b[64], *p = b;
+    *p++ = 90;                                      // CHANNEL_OPEN "session"
+    p = putstr(p, "session", 7);
+    p = put32(p, 0);
+    p = put32(p, 0x200000);
+    p = put32(p, 0x8000);
+    msg(b, (size_t)(p - b));
+    p = b;
+    *p++ = 98;                                      // CHANNEL_REQUEST "shell"
+    p = put32(p, 0);
+    p = putstr(p, "shell", 5);
+    *p++ = 1;
+    msg(b, (size_t)(p - b));
+
+    sh_begin(SH_LOGGED_IN);
+    static const uint8_t connect[] = {0x00, 0}, pass_ev[] = {0x70, 15}, ack[] = {0x40, 0xff, 0xff};
+    const uint8_t *d = connect;
+    size_t n = sizeof(connect);
+    sh_event(&d, &n);
+    deliver();
+    for (int i = 0; i < 4; i++) {
+        d = pass_ev;
+        n = sizeof(pass_ev);
+        sh_event(&d, &n);
+        d = ack;
+        n = sizeof(ack);
+        sh_event(&d, &n);
+    }
+    CHECK_EQ(sh_reached(), SH_LOGIN);
+    ssh_session_t *ss = ssh_server_session(sh_server(), 0);
+    CHECK(ss->cstate == CS_CONNECT);
+    return ss;
+}
+
+// TCP's send buffer and rb_out full, nothing acknowledged.
+static void fill(ssh_session_t *ss) {
+    static char x[8192];
+    memset(x, 'x', sizeof(x));
+    for (int r = 0; r < 8; r++) {
+        ssh_session_write(ss, x, (int)ssh_ringbuffer_free(&ss->rb_out));
+        ssh_session_send_output(ss);
+        passes(2);
+    }
+    ssh_session_write(ss, x, (int)ssh_ringbuffer_free(&ss->rb_out));
+    CHECK_EQ(ssh_ringbuffer_free(&ss->rb_out), 0u);
+    CHECK(!ss->output_stalled);
+}
+
+// The client types TYPED (channel data), arriving while the server is busy. The harness's
+// application echoes what it reads, so the main loop's taking it in shows in the output.
+#define TYPED "q7Z"
+static void client_types(void) {
+    uint8_t b[32], *p = b;
+    *p++ = 94;                                      // CHANNEL_DATA
+    p = put32(p, 0);
+    p = putstr(p, TYPED, 3);
+    msg(b, (size_t)(p - b));
+    deliver();
+}
+
+// A write of one byte into the full ring: how long it took.
+static bool echoed(void) {
+    size_t len;
+    const uint8_t *out = fake_conn_output(sh_conn(0), &len);
+    return out && memmem(out, len, TYPED, 3) != NULL;
+}
+
+static uint64_t write_one(ssh_session_t *ss) {
+    fake_pass_begin();
+    uint64_t t0 = time_us_64();
+    CHECK_EQ(ssh_session_write(ss, "y", 1), 0);
+    return time_us_64() - t0;
+}
+
+static void end(void) {
+    fake_all_ack();
+    passes(6);
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
+TEST(with_room_the_write_takes_input_in_while_it_waits) {
+    ssh_session_t *ss = logged_in();
+    fill(ss);
+    client_types();
+    sh_stack_room(ROOM_ALL);
+    uint64_t took = write_one(ss);
+    CHECK(took >= 500 * 1000);                      // waited the whole SSH_WRITE_WAIT_US
+    CHECK(ss->output_stalled);
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_in), 3u);  // taken in by the worker meanwhile
+    end();
+}
+
+TEST(with_room_only_to_send_the_input_waits_for_the_main_loop) {
+    ssh_session_t *ss = logged_in();
+    fill(ss);
+    client_types();
+    sh_stack_room(ROOM_ALL - 1);
+    uint64_t took = write_one(ss);
+    CHECK(took >= 500 * 1000);                      // it still waited for ACKs
+    CHECK(ss->output_stalled);
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_in), 0u);  // but took nothing in
+    CHECK(ss->work_pending);                        // left for the main loop
+    sh_stack_room(SIZE_MAX);
+    fake_all_ack();
+    passes(4);
+    CHECK(echoed());                                // which takes it in
+    end();
+}
+
+TEST(with_room_only_to_send_acks_make_room) {
+    ssh_session_t *ss = logged_in();
+    fill(ss);
+    sh_stack_room(ROOM_SEND);
+    fake_all_ack();                                 // ACKs that lwIP sees while it waits
+    fake_pass_begin();
+    CHECK_EQ(ssh_session_write(ss, "y", 1), 1);     // sent on, and the byte fits
+    CHECK(!ss->output_stalled);
+    end();
+}
+
+TEST(without_room_the_write_drops_at_once_and_the_session_carries_on) {
+    ssh_session_t *ss = logged_in();
+    fill(ss);
+    client_types();
+    sh_stack_room(ROOM_SEND - 1);
+    size_t before = ssh_ringbuffer_used(&ss->rb_out);
+    CHECK_EQ(write_one(ss), 0u);                    // no waiting, no sending
+    CHECK(ss->output_stalled);
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_out), before);
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_in), 0u);
+    CHECK_EQ(write_one(ss), 0u);                    // the stall holds: dropped, not retried
+    CHECK_EQ(ssh_session_write_space(ss), 0);
+
+    sh_stack_room(SIZE_MAX);                        // back in the main loop
+    for (int i = 0; i < 6 && ssh_ringbuffer_used(&ss->rb_out); i++) {
+        fake_all_ack();
+        passes(2);
+    }
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_out), 0u); // everything queued before went out
+    CHECK(!ss->output_stalled);                     // the stall is over
+    CHECK(ss->cstate == CS_CONNECT);
+    CHECK(echoed());                                // and the input was taken in
+    CHECK_EQ(ssh_session_write(ss, "z", 1), 1);
+    end();
+}
+
+TEST_MAIN(
+    RUN(with_room_the_write_takes_input_in_while_it_waits);
+    RUN(with_room_only_to_send_the_input_waits_for_the_main_loop);
+    RUN(with_room_only_to_send_acks_make_room);
+    RUN(without_room_the_write_drops_at_once_and_the_session_carries_on);
+)

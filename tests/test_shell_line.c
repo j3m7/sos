@@ -1013,6 +1013,13 @@ static const shell_io_t io_space = {
     .write_space = fake_write_space,
 };
 
+static bool fake_backlog;
+static bool fake_out_backlog(void *ctx) { (void)ctx; return fake_backlog; }
+static const shell_io_t io_backlog = {      // an SSH session whose output is still going out
+    .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
+    .write_space = fake_write_space, .out_backlog = fake_out_backlog,
+};
+
 // A pipeline is set up: filters, or a capture for the pager.
 static bool piped_now(void) {
     return sh.pipe.first != NULL || sh.pipe.sink != PIPE_SINK_TERMINAL || sh.pipe.buf != NULL;
@@ -1500,6 +1507,28 @@ TEST(pipe_to_more_pages_a_commands_output) {
     CHECK_EQ(n_executed, 3);
     CHECK(strstr(fake.out, "usage: <command> | more") != NULL);
     CHECK(sh.history_len > 0 && strstr(sh.history, "help | more") != NULL);   // as typed
+}
+
+TEST(a_foreground_job_waits_while_its_output_is_still_going_out) {
+    fake_backlog = false;
+    start(&io_backlog);
+    job_steps = 3;
+    job_partial = false;
+    type("job\r");
+    CHECK(shell_job_running(&sh));
+    int calls = job_calls;
+    fake_backlog = true;                        // the channel holds more than a step's worth
+    for (int i = 0; i < 5; i++)
+        type("");
+    CHECK_EQ(job_calls, calls);                 // not stepped meanwhile
+    CHECK(shell_job_running(&sh));
+    fake_backlog = false;                       // gone out
+    type("");
+    CHECK_EQ(job_calls, calls + 1);
+    while (shell_job_running(&sh) && job_calls < 10)
+        type("");
+    CHECK(!shell_job_running(&sh));
+    CHECK(strstr(fake.out, "step 3\n") != NULL);
 }
 
 TEST(pipe_to_more_pages_a_job_as_it_runs) {
@@ -7038,6 +7067,7 @@ TEST_MAIN(
     RUN(plain_channel_leaves_newlines);
     RUN(printf_truncates_long_output);
     RUN(pipe_to_more_pages_a_commands_output);
+    RUN(a_foreground_job_waits_while_its_output_is_still_going_out);
     RUN(pipe_to_more_pages_a_job_as_it_runs);
     RUN(pipe_to_more_q_cancels_the_job_quietly);
     RUN(pipe_to_more_ctrl_c_stops_the_job_and_pages_on);
