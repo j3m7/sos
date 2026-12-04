@@ -292,6 +292,10 @@ static void fetch_token(imap_parser_t *p, unsigned at) {
                 bad(p, "a UID that isn't a number");
                 return;
             }
+            if (f->has_uid && f->uid != (uint32_t)v) {   // whose data is it, then?
+                bad(p, "a FETCH response with two different UIDs");
+                return;
+            }
             f->uid = (uint32_t)v;
             f->has_uid = true;
         } else if (!strcmp(p->item, "RFC822.SIZE")) {
