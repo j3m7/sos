@@ -516,8 +516,8 @@ static bool records_have_files(void);
 
 // The sync's time limit (MAIL_SYNC_TIME_LIMIT_MS) against a server that trickles a batch out:
 // 40 bytes a read (the session reads about 400 bytes a step), 5 seconds a step: some 80 B/s,
-// ten times the session's floor of 1 KB in 2 minutes, so only the limit can stop it. `limit_ms` from the sync's start; the
-// steps until it ends, and the most holds at once, are given back.
+// ten times the session's floor of 1 KB in 2 minutes, so only the limit can stop it. `limit_ms`
+// from the sync's start; the steps until it ends, and the most holds at once, are given back.
 static mail_sync_result_t sync_trickled(uint32_t limit_ms, unsigned *steps, int *held) {
     fake_imap_connect(&srv);
     mail_io_t io = fake_imap_io(&srv);
@@ -607,7 +607,7 @@ TEST(the_time_limit_sends_no_batch_once_up) {
     CHECK_EQ(st->downloaded, 0);
     CHECK_EQ(uid_fetches(), 0);                         // no batch sent, so no tmp/batch.part
     CHECK_EQ(files_in_sub("/tmp"), 0);
-    CHECK_EQ(stub_holders, 0);                          // (held: only the walk of cur/ at the start)
+    CHECK_EQ(stub_holders, 0);              // (held meanwhile: only the walk of cur/ at the start)
     CHECK_EQ(sess.st, MAIL_S_READY);                    // the session is fine for what follows
     mail_sync_end(y);
     CHECK(load());

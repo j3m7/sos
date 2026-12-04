@@ -29,8 +29,9 @@
 //      and adopts a file renamed to other flags when it is its message's only one.
 //      So a cut anywhere leaves at most a file too many, never a record without its file.
 //   6. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap, the sync's time limit
-//      (MAIL_SYNC_TIME_LIMIT_MS) or a dropped connection stop it cleanly: the state written so far stays valid, and the next sync goes on (the
-//      reconcile pass then waits for a sync that completes).
+//      (MAIL_SYNC_TIME_LIMIT_MS) or a dropped connection stop it cleanly: the state written so
+//      far stays valid, and the next sync goes on (the reconcile pass then waits for a sync that
+//      completes).
 //
 // Every step is bounded: one FatFs call or one session step at a time.
 
@@ -56,10 +57,11 @@
 // that trickles just above the session's progress floor (1 KB in 2 minutes) can't keep a
 // download, and the files hold it takes (#849), open for hours. 15 minutes: a healthy first
 // sync of a full folder (500 messages at ~0.35 s each, plus its bytes at Gmail's ~100 KB/s,
-// email-sync.md §5a) fits with room, and even P7's 50 MB at that rate takes ~8.5 minutes. Past it the batch out is cut
-// (the message under way dropped, the finished ones saved), no batch is sent, and no other
-// folder starts; the next sync goes on from there. Measured on the steady session's clock
-// (now_ms), not the wall clock: setting the time neither ends nor extends it.
+// email-sync.md §5a) fits with room, and even P7's 50 MB at that rate takes ~8.5 minutes.
+// Past it the batch out is cut (the message under way dropped, the finished ones saved), no
+// batch is sent, and no other folder starts; the next sync goes on from there. Measured on the
+// steady session's clock (now_ms), not the wall clock: setting the time neither ends nor
+// extends it.
 #define MAIL_SYNC_TIME_LIMIT_MS (15u * 60 * 1000)
 // Why it stopped, for the folder's line and the log alike.
 #define MAIL_SYNC_DEADLINE_WHY "the sync's time limit was reached; the next sync goes on"

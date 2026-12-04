@@ -897,12 +897,15 @@ endif()
 set(SOS_TEST_MAIL_SYNC_LIMIT_S "" CACHE STRING "TEST ONLY: mail sync's time limit in seconds")
 if (SOS_TEST_MAIL_SYNC_LIMIT_S)
     if (NOT SOS_TEST_COMMANDS)
-        message(FATAL_ERROR "SOS_TEST_MAIL_SYNC_LIMIT_S needs SOS_TEST_COMMANDS=ON (test builds only)")
+        message(FATAL_ERROR
+            "SOS_TEST_MAIL_SYNC_LIMIT_S needs SOS_TEST_COMMANDS=ON (test builds only)")
     endif()
-    if (NOT SOS_TEST_MAIL_SYNC_LIMIT_S MATCHES "^[1-9][0-9]*$" OR SOS_TEST_MAIL_SYNC_LIMIT_S GREATER 3600)
+    if (NOT SOS_TEST_MAIL_SYNC_LIMIT_S MATCHES "^[1-9][0-9]*$" OR
+        SOS_TEST_MAIL_SYNC_LIMIT_S GREATER 3600)
         message(FATAL_ERROR "SOS_TEST_MAIL_SYNC_LIMIT_S is seconds, 1 to 3600")
     endif()
-    target_compile_definitions(sos PRIVATE SOS_TEST_MAIL_SYNC_LIMIT_S=${SOS_TEST_MAIL_SYNC_LIMIT_S})
+    target_compile_definitions(sos PRIVATE
+        SOS_TEST_MAIL_SYNC_LIMIT_S=${SOS_TEST_MAIL_SYNC_LIMIT_S})
     message(WARNING "SOS: TEST BUILD: mail sync's time limit is ${SOS_TEST_MAIL_SYNC_LIMIT_S} s")
 endif()
 

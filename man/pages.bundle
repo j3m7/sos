@@ -1949,19 +1949,18 @@ DESCRIPTION
     can't tell 'Work' from 'work'), isn't kept: both of such a pair are
     left out rather than mixed.
 
-    'mail sync <name>' copies new mail to the card: INBOX and the folder
-    the server marks as sent mail, or only <folder> when one is named (as
-    the server or 'mail folders' names it). Each folder keeps its newest
-    500 messages (or as many as 'mail add' was told); older ones, and those
-    deleted on the server, are removed from the card. A message over 1 MB
-    is kept as its header only. One sync downloads at most 50 MB, for at
-    most 15 minutes; the next goes on where it stopped, and so does one
-    stopped with Ctrl-C. Syncing
-    never changes anything on the server: a message isn't marked read by
-    being copied. It prints a line per folder: how many messages are new,
-    how many were removed, and how many are kept of how many the server
-    has. Any shell may run it. A first sync of a large folder takes a while
-    (500 messages can take more than ten minutes).
+    'mail sync <name>' copies new mail to the card: INBOX and the folder the
+    server marks as sent mail, or only <folder> when one is named (as the
+    server or 'mail folders' names it). Each folder keeps its newest 500
+    messages (or as many as 'mail add' was told); older ones, and those
+    deleted on the server, are removed from the card. A message over 1 MB is
+    kept as its header only. One sync downloads at most 50 MB, for at most
+    15 minutes; the next goes on where it stopped, and so does one stopped
+    with Ctrl-C. Syncing never changes anything on the server: a message
+    isn't marked read by being copied. It prints a line per folder: how many
+    messages are new, how many were removed, and how many are kept of how
+    many the server has. Any shell may run it. A first sync of a large
+    folder takes a while (500 messages can take more than ten minutes).
 
     'mail list <name> [<folder>]' shows the mail on the card, newest first,
     numbered 1, 2, ...: N for new (unread when last synced), F flagged, A
