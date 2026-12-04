@@ -92,7 +92,11 @@ FatFs ──► sdcard.c layer ──► driver          physical sector 0     h
   card's header, and from then on while an encrypted card is in use, until it is unmounted,
   taken out or reformatted. A board with a plain card or none doesn't hold it. If the memory
   isn't there the card can't be looked at: the mount fails saying so and the next mount tries
-  again.
+  again. Opening a header also needs about 1 KB at a time for the cipher's state (the card
+  key's HMAC, then AES-GCM), on the heap rather than the stack, since detection runs under
+  whatever file call started a card initialization. It is wiped before it's freed and counted
+  with wolfCrypt's (`net` in `mem`). Without it the card is refused the same way. A plain card
+  needs neither: its sectors hold no header, so the card key isn't computed.
 - **Detection** (`detect()`) runs after every card initialization (`init_layer` wraps the
   driver's `init`), so the layer always matches the card that's in, and again at mount if the
   kind was forgotten. The rules are in `sdcrypt_card_open()` (host tested): sector 0 a header

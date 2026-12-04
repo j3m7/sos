@@ -32,9 +32,14 @@ void cardkey_init(void);
 // False if there's no usable root secret: this board can't encrypt or open cards at all.
 bool cardkey_possible(void);
 
-// The card key for the current owner secret. False (out zeroed) if cards can't be opened: no
-// root secret, or no owner secret yet. The caller wipes `out`.
-bool cardkey_get(uint8_t out[CARDKEY_LEN]);
+// The card key for the current owner secret, into `out` (zeroed unless CARDKEY_OK). The caller
+// wipes `out`.
+typedef enum {
+    CARDKEY_OK,
+    CARDKEY_NONE,           // cards can't be opened: no root secret, or no owner secret yet
+    CARDKEY_NO_MEMORY,      // not this time: no memory for the computation (about 1 KB)
+} cardkey_result_t;
+cardkey_result_t cardkey_load(uint8_t out[CARDKEY_LEN]);
 
 // Before formatting an encrypted card: make sure there is an owner secret, making one and
 // saving the configuration if there wasn't. False if that isn't possible.

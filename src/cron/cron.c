@@ -80,6 +80,8 @@ static struct {
     size_t kept_len;                //   are, each with its '\n': written back after the entries
     uint8_t queue[CRON_MAX];        // entries due in the same tick, to start in turn
     unsigned queued;
+    uint8_t asked;                  // `cron run`'s entry: started by the next cron_poll(), at the
+                                    //   main loop's depth rather than under the typed line
 } st = {.minute = -1};
 
 static const char *add_check(const char *what, char *why, size_t size);
@@ -205,6 +207,7 @@ static void table_load(void) {
         entry_clear(&tab[i]);
     kept_clear();
     st.queued = 0;                  // numbers of the table before: not this one's entries
+    st.asked = 0;
     bool retry = st.unread != NULL;
     st.unread_us = shell_now_us();
     char *buf = heap_alloc(HEAP_SHELL, CRON_TAB_MAX + 1);
@@ -465,11 +468,10 @@ static bool lua_line(const char *what, char *path, size_t size) {
     return w.v[1][0] != '-' && path_resolve("/", w.v[1], path, size);
 }
 
-// Starts entry n now: NULL, or why it couldn't (logged too).
 // The crash marker as this boot found it, read once and cleared at once, card or not: a marker
 // left by a reset that wasn't a crash (`reboot` during a task) or a boot without a card can't wait
 // for a later crash and disable an entry that had nothing to do with it (#772). At the boot's
-// first poll, or before a task's own marker if a `cron run` comes first.
+// first poll, before any task can set its own marker.
 static void latch_marker(void) {
     if (!st.marker_latched) {
         st.marker_latched = true;
@@ -478,7 +480,8 @@ static void latch_marker(void) {
     }
 }
 
-static const char *task_start(unsigned n) {
+// Starts entry n now; a refusal (no memory, a Lua script that can't start) is logged.
+static void task_start(unsigned n) {
     latch_marker();
     entry_t *e = &tab[n - 1];
     char shown[WHAT_SHOWN + 1];
@@ -490,7 +493,7 @@ static const char *task_start(unsigned n) {
         e->last = LAST_REFUSED;
         e->last_at = cron_port_now();
         e->last_secs = 0;
-        return "not enough memory";
+        return;
     }
     run = r;
     r->num = n;
@@ -511,11 +514,11 @@ static const char *task_start(unsigned n) {
             e->last_at = r->start_at;
             e->last_secs = 0;
             runner_free();
-            return why;
+            return;
         }
         cron_port_set_marker(marker_of(n));
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u '%s' started", n, shown);
-        return NULL;
+        return;
     }
     shell_bind(&r->sh, &cron_io, r);
     cron_port_set_marker(marker_of(n));
@@ -523,7 +526,6 @@ static const char *task_start(unsigned n) {
     shell_sub_result_t res = shell_sub_start(&r->sh, &r->sub, r->what);
     if (res != SHELL_SUB_RUNS)
         task_end(res);
-    return NULL;
 }
 
 // Ends the running task, saying why. A shell task ends now; a Lua task is asked to stop and ends
@@ -669,6 +671,11 @@ void cron_poll(void) {
     }
     if (run)
         task_step();
+    if (!run && st.asked) {         // `cron run`, even when the entry or cron is off
+        unsigned n = st.asked;
+        st.asked = 0;
+        task_start(n);
+    }
     queue_start();
     if (!cron_port_off())
         for (int i = 0; i < CRON_MAX; i++)
@@ -825,6 +832,8 @@ static void status(shell_t *sh) {
         shell_printf(sh, "running: entry %u '%s' for %s, %s left\n", run->num, shown, ran, rest);
     } else
         shell_printf(sh, "running: nothing\n");
+    if (st.asked)
+        shell_printf(sh, "queued by cron run: entry %u\n", st.asked);
     for (unsigned i = 0; i < st.queued; i++)
         shell_printf(sh, "%s%u%s", i ? ", " : "waiting, due in the same minute: entry ",
                      st.queue[i], i + 1 == st.queued ? "\n" : "");
@@ -1098,6 +1107,8 @@ static void del(shell_t *sh, int argc, char **argv) {
     if (keep.what)
         heap_release(HEAP_SHELL, keep.what);
     queue_drop((unsigned)n);
+    if (st.asked == n)
+        st.asked = 0;
     char also[64] = "";
     if (dropped)
         snprintf(also, sizeof(also), "%s%u line%s numbered %lu that didn't load",
@@ -1123,6 +1134,11 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         if (run && sh == &run->sh) {        // a task's own line: its runner is in use
             shell_eprintf(sh, "cron: a task can't stop itself\n");
             shell_job_failed(sh);
+            return;
+        }
+        if (!run && st.asked) {
+            shell_eprintf(sh, "cron: entry %u won't run: it hadn't started\n", st.asked);
+            st.asked = 0;
             return;
         }
         if (!run) {
@@ -1183,11 +1199,15 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
             shell_eprintf(sh, "cron: entry %u is running: one task at a time\n", run->num);
             return;
         }
-        const char *why = task_start(n);
-        if (!why)
-            shell_eprintf(sh, "cron: entry %u started (its output goes to the log)\n", n);
-        else
-            shell_eprintf(sh, "cron: entry %u refused: %s\n", n, why);
+        if (st.asked) {
+            shell_eprintf(sh, "cron: entry %u is queued to run: one task at a time\n", st.asked);
+            return;
+        }
+        // Started by the next cron_poll(), a moment later: a task's command runs at the main
+        // loop's depth, not under this line's (a script's, a pipeline's).
+        st.asked = (uint8_t)n;
+        shell_eprintf(sh, "cron: entry %u queued: it starts in a moment (the log says when, and "
+                          "has its output)\n", n);
         return;
     }
     bool on = !strcmp(sub, "enable");

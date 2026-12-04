@@ -54,6 +54,8 @@ enum {
     SDCRYPT_WRONG_KEY,          // a header the card key doesn't open (another board or owner, or damaged)
     SDCRYPT_NO_DEVKEY,          // a header, but there's no card key to open it with
     SDCRYPT_OLD_WRAP,           // a header wrapped under the old device key: not opened any more
+    SDCRYPT_NO_MEMORY,          // no memory for the cipher's state (about 1 KB): try again later
+    SDCRYPT_FAILED,             // the cipher failed (wolfCrypt)
 };
 
 typedef struct {
@@ -63,8 +65,8 @@ typedef struct {
 } sdcrypt_info_t;
 
 // Build a header sector for a new card. The caller supplies the random card id, nonce and data
-// key. False if encryption failed.
-bool sdcrypt_header_build(uint8_t sector[SDCRYPT_SECTOR], const uint8_t devkey[SDCRYPT_DEVKEY_LEN],
+// key. SDCRYPT_OK, else SDCRYPT_NO_MEMORY or SDCRYPT_FAILED (the sector zeroed).
+int sdcrypt_header_build(uint8_t sector[SDCRYPT_SECTOR], const uint8_t devkey[SDCRYPT_DEVKEY_LEN],
                           const uint8_t card_id[SDCRYPT_ID_LEN],
                           const uint8_t nonce[SDCRYPT_NONCE_LEN],
                           const uint8_t data_key[SDCRYPT_KEY_LEN]);
@@ -73,6 +75,7 @@ bool sdcrypt_header_build(uint8_t sector[SDCRYPT_SECTOR], const uint8_t devkey[S
 bool sdcrypt_is_header(const uint8_t sector[SDCRYPT_SECTOR]);
 
 // Read a header sector and unwrap its data key into `info` (SDCRYPT_OK only; wiped otherwise).
+// SDCRYPT_NO_MEMORY: the header wasn't tried.
 int sdcrypt_header_open(const uint8_t sector[SDCRYPT_SECTOR],
                         const uint8_t devkey[SDCRYPT_DEVKEY_LEN], sdcrypt_info_t *info);
 
@@ -84,6 +87,7 @@ int sdcrypt_header_open(const uint8_t sector[SDCRYPT_SECTOR],
 //   MBR (ends in 0x55AA: a plain card, or one a PC formatted over an encrypted one). If the
 //   backup opens, SDCRYPT_OK with *from_backup set (sector 0 should then be rewritten from it).
 // - no header anywhere: SDCRYPT_PLAIN; else why it didn't open (sector 0's reason first).
+// - SDCRYPT_NO_MEMORY as soon as a header couldn't be tried for lack of memory.
 int sdcrypt_card_open(const uint8_t primary[SDCRYPT_SECTOR], const uint8_t *backup,
                       const uint8_t *devkey, sdcrypt_info_t *info, bool *from_backup);
 
@@ -100,9 +104,10 @@ void sdcrypt_stop(sdcrypt_t *c);                // forgets the key
 bool sdcrypt_encrypt(sdcrypt_t *c, uint8_t *out, const uint8_t *in, uint32_t lsector, uint32_t count);
 bool sdcrypt_decrypt(sdcrypt_t *c, uint8_t *buf, uint32_t lsector, uint32_t count);
 
-// The card key: HMAC-SHA256(key = base, message = owner). False (out zeroed) on failure.
-bool sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT_DEVKEY_LEN],
-                      const uint8_t owner[32]);
+// The card key: HMAC-SHA256(key = base, message = owner). SDCRYPT_OK, else SDCRYPT_NO_MEMORY or
+// SDCRYPT_FAILED (out zeroed).
+int sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT_DEVKEY_LEN],
+                     const uint8_t owner[32]);
 
 // Clear memory that held a key (not optimized away).
 void sdcrypt_wipe(void *p, unsigned len);

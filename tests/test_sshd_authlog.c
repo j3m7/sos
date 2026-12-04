@@ -23,6 +23,10 @@
 
 #include "test.h"
 
+size_t stackmon_room(void) {           // core/stackmon.h: room enough for everything
+    return SIZE_MAX;
+}
+
 static char logged[2048];
 static unsigned lines;
 

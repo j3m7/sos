@@ -12,5 +12,9 @@
 void stackmon_paint(void);
 size_t stackmon_peak(void);
 size_t stackmon_size(void);
+// Bytes left between the caller's stack pointer and core 0's stack limit (MSPLIM, the guard that
+// faults an overflow), for code that must not go deeper than the room left (an interrupt may
+// still need its share of it). SIZE_MAX when called on another stack (core 1's).
+size_t stackmon_room(void);
 
 #endif
