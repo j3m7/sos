@@ -582,9 +582,9 @@ add_executable(sos ${SOS_SOURCES}
 add_dependencies(sos sos_version)
 sos_features_apply(sos)
 if (SOS_FEATURE_SSH)
-    # wolfSSH's wolfsftp.c, patched (cmake/wolfsftp_patch.cmake), with SOS file functions
+    # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
     # (third-party warnings)
-    include(cmake/wolfsftp_patch.cmake)
+    include(cmake/wolfssh_patch.cmake)
     sos_wolfsftp_patched(${WOLFSSH_ROOT})
     target_sources(sos PRIVATE src/ssh/sftp_wolf.c)
     set_property(SOURCE src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS

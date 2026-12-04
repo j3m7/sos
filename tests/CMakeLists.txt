@@ -818,7 +818,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         COMPILE_OPTIONS -fwrapv)
 
     file(GLOB WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/*.c)
-    list(REMOVE_ITEM WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/misc.c ${WOLFSSH_ROOT}/src/wolfsftp.c)
+    list(REMOVE_ITEM WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/misc.c ${WOLFSSH_ROOT}/src/wolfsftp.c
+        ${WOLFSSH_ROOT}/src/internal.c)
+    # internal.c patched as the firmware's (cmake/wolfssh_patch.cmake).
+    include(${SOS_ROOT}/cmake/wolfssh_patch.cmake)
+    sos_wolfssh_internal_patched(${WOLFSSH_ROOT})
+    list(APPEND WOLFSSH_HOST_SRC ${SOS_WOLFSSH_INTERNAL_C})
     add_library(wolfssh_host STATIC ${WOLFSSH_HOST_SRC})
     target_compile_definitions(wolfssh_host PUBLIC WOLFSSH_USER_IO)
     target_include_directories(wolfssh_host SYSTEM PUBLIC ${WOLFSSH_ROOT}
@@ -837,8 +842,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # check is off for wolfsftp.c alone; a copy of more than nothing from NULL still faults (ASan).
     set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS
         "-w;-fno-sanitize=nonnull-attribute")
-    # The patched wolfsftp.c (cmake/wolfsftp_patch.cmake), as the firmware's.
-    include(${SOS_ROOT}/cmake/wolfsftp_patch.cmake)
+    # The patched wolfsftp.c (cmake/wolfssh_patch.cmake), as the firmware's.
     sos_wolfsftp_patched(${WOLFSSH_ROOT})
     set_property(SOURCE ${SOS_ROOT}/src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
         SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
@@ -1629,6 +1633,12 @@ if (TARGET wolfssh_host)
     add_executable(test_sftp_setstat_wolfssh test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_setstat_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sftp_setstat_wolfssh COMMAND test_sftp_setstat_wolfssh)
+    # READDIR's bound per reply, set small so the card in memory can hold a larger directory
+    # (the firmware's is wolfSSH's 100), and a failed allocation in it (tests/test_sftp_readdir_wolfssh.c).
+    add_executable(test_sftp_readdir_wolfssh test_sftp_readdir_wolfssh.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sftp_readdir_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_sftp_readdir_wolfssh PRIVATE WOLFSSH_MAX_SFTP_READDIR=5)
+    add_test(NAME sftp_readdir_wolfssh COMMAND test_sftp_readdir_wolfssh)
     # The shell's buffers: a shell login gets them, an SFTP session none, even asking for a shell.
     add_executable(test_sshd_rings test_sshd_rings.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_rings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -1643,6 +1653,7 @@ if (TARGET wolfssh_host)
     target_link_libraries(test_sshd_authlog PRIVATE wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
+             test_sftp_readdir_wolfssh
              test_sshd_rings)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
