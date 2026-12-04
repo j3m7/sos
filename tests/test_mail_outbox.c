@@ -352,6 +352,36 @@ TEST(an_open_copy_is_reported_left) {
     src = NULL;
 }
 
+// Read to its end, the source closes its file and gives the card back at once (#941): the
+// check still works (from the hash), and reads after the end find nothing.
+TEST(a_source_read_to_its_end_lets_go) {
+    fresh_card();
+    write_file(DRAFT, draft, sizeof(draft) - 1);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    outbox_source_t *src = calloc(1, outbox_source_size());
+    CHECK(src && outbox_source_open(src, &env));
+    CHECK(outbox_source_reading(src));
+    mail_source_t lit = outbox_source_literal(src);
+    uint8_t buf[512];
+    uint32_t got = 0;
+    int r;
+    while ((r = lit.read(lit.ctx, buf, sizeof(buf))) > 0) {
+        got += (uint32_t)r;
+        CHECK_EQ(stub_holders, 1);          // open until a read finds the end
+    }
+    CHECK_EQ(r, 0);
+    CHECK_EQ(got, env.size);
+    CHECK(!outbox_source_reading(src));
+    CHECK_EQ(stub_holders, 0);
+    CHECK(lit.check(lit.ctx) == NULL);
+    CHECK_EQ(lit.read(lit.ctx, buf, sizeof(buf)), 0);
+    CHECK(outbox_settle(&env, DRAFT, SMTP_SENT, false) == NULL);   // nothing open: removed
+    CHECK(!exists(env.eml));
+    outbox_source_close(src);
+    no_holds_left();
+    free(src);
+}
+
 // The .eml changed on the card after the build: never its dot, whatever changed.
 TEST(a_changed_message_isnt_sent) {
     fresh_card();
@@ -473,6 +503,7 @@ TEST_MAIN(
     RUN(a_reply_keeps_in_reply_to);
     RUN(sent_and_settled);
     RUN(an_open_copy_is_reported_left);
+    RUN(a_source_read_to_its_end_lets_go);
     RUN(a_changed_message_isnt_sent);
     RUN(maybe_sent_marks_the_draft);
     RUN(the_mark_is_made_before_the_send);
