@@ -1005,8 +1005,30 @@ typedef struct {
     bool targets_bad;                   // the targets file broke a rule: no move pushed
     uint64_t bytes;                     // downloaded by the folders done so far (P7 is per sync)
     uint32_t gen;                       // sdcard_generation() when the account was read
+    uint32_t deadline_ms;               // now_ms() when the sync's time limit is up
+    bool late_logged;                   // its log line written (one per sync)
     bool failed;
 } sync_work_t;
+
+// The sync's time limit (MAIL_SYNC_TIME_LIMIT_MS). A test build can shorten it, to see a board
+// sync stop on it: -DSOS_TEST_MAIL_SYNC_LIMIT_S=<seconds> (CMakeLists.txt).
+static uint32_t sync_limit_ms(void) {
+#ifdef SOS_TEST_MAIL_SYNC_LIMIT_S
+    return (uint32_t)SOS_TEST_MAIL_SYNC_LIMIT_S * 1000u;
+#else
+    return MAIL_SYNC_TIME_LIMIT_MS;
+#endif
+}
+
+// The one log line of a sync its time limit stopped, naming the folder it was on (or the next).
+static void late_log(const login_job_t *j, sync_work_t *w, const char *folder, size_t len) {
+    if (w->late_logged)
+        return;
+    w->late_logged = true;
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "mail: sync %s %.*s: %s (%u s)", j->a.name,
+            (int)(len > 40 ? 40 : len), folder, MAIL_SYNC_DEADLINE_WHY,
+            (unsigned)(sync_limit_ms() / 1000));
+}
 
 static void sync_end(login_job_t *j, bool cancelled) {
     sync_work_t *w = j->work_state;
@@ -1310,6 +1332,8 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         sync_report(sh, w, t);
         sync_log(j, w, t);
         const mail_sync_stats_t *st = mail_sync_stats(w->y);
+        if (st->late)
+            late_log(j, w, t->name, t->len);
         w->bytes += st->bytes;
         // A batch cut short ended the session (#439, email-sync.md §5a): a clean stop, but the
         // other folders wait for the next sync.
@@ -1365,6 +1389,13 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
     if (w->t >= w->nt)
         return true;
     sync_target_t *t = &w->target[w->t];
+    if (mail_sync_past(now_ms(), w->deadline_ms)) {    // the time limit: the rest waits
+        late_log(j, w, t->name, t->len);
+        for (; w->t < w->nt; w->t++)
+            say_folder(sh, w->target[w->t].name, w->target[w->t].len,
+                       "not synced this time: " MAIL_SYNC_DEADLINE_WHY);
+        return true;
+    }
     uint32_t left = mail_sync_bytes_left(w->bytes);
     if (left == 0) {                        // the sync's cap is spent: the rest waits
         for (; w->t < w->nt; w->t++)
@@ -1376,6 +1407,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         .folder = t->name, .folder_len = t->len, .maildir = t->maildir,
         .state_file = t->state, .cap = j->a.cap, .bytes_cap = left, .clock_us = clock_us,
         .card_gen = sdcard_generation, .gen = w->gen,
+        .deadline = true, .deadline_ms = w->deadline_ms,
         .trash = w->trash[0] ? w->trash : NULL,
         .in_trash = w->trash_marked && w->trash[0] && !strcmp(w->trash, t->name),
         .targets = w->targets, .ntargets = w->targets_bad ? 0 : w->ntargets,
@@ -1432,6 +1464,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     if (folder)
         strcpy(w->only, folder);
     w->gen = sdcard_generation();           // the card the account came from
+    w->deadline_ms = now_ms() + sync_limit_ms();    // from the job's start, login included
     j->pw_len = strlen(j->pw);
     j->work = sync_work;
     j->work_end = sync_end;

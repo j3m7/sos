@@ -1045,6 +1045,81 @@ def holds_steps(ch, run, a, cfg):
         host.close()
 
 
+LIMIT_WHY = "the sync's time limit was reached; the next sync goes on"
+
+
+def deadline_steps(ch, run, a, cfg):
+    """#940, part 1, on an image built with -DSOS_TEST_COMMANDS=ON -DSOS_TEST_MAIL_SYNC_LIMIT_S=<s>
+    (s well under the ~50 s six 850 KB messages take): six messages APPENDed to sos-test by the
+    host (no send), then one sync, which must stop at its time limit, say so in its folder line
+    and once in the log, and leave sd unmount working at once. The messages stay on the server
+    for part 2 (--deadline-finish, on a regular image), which removes them; the run's id and how
+    many came are printed for it. Which path stopped it is said too: cut with a batch out (KB
+    received) or stopped before the first batch went (0 KB)."""
+    print("== deadline (mail sync's time limit, #940), part 1")
+    runid = secrets.token_hex(4)
+    host = HostImap(cfg, run)
+    keep = False
+    try:
+        host.ensure_boxes()
+        ok = all(host.m.append(host.q(TEST_BOX), None, None, big_message(runid, k))[0] == "OK"
+                 for k in range(1, 7))
+        run.check("host: the run's six 850 KB messages appended to sos-test", ok)
+        out = cmd(ch, run, f"mail sync {ACCOUNT} {TEST_BOX}", timeout=600)
+        m = re.search(r"^sos-test: (\d+) new", out, re.M)
+        new = int(m.group(1)) if m else -1
+        late = LIMIT_WHY in out
+        run.check("the sync stops at its time limit, in its folder line", late and m is not None,
+                  "" if late else "it finished in time: a shorter limit")
+        _, worked = unmount_probe(ch, run, lambda: False, 30)
+        run.check("sd unmount works right after it", worked)
+        log = cmd(ch, run, 'grep "sos-test: " /sys/log/daemon.log', timeout=60)
+        lines = [x for x in log.splitlines() if f"mail: sync {ACCOUNT} sos-test: " in x]
+        run.check("the log says it",
+                  any(x.rstrip().endswith(f"{LIMIT_WHY} ({a.deadline_s} s)") for x in lines[-3:]),
+                  f"limit {a.deadline_s} s")
+        kb = None
+        for x in reversed(lines):
+            mk = re.search(rf"sos-test: {new} new, \d+ removed, (\d+) KB;", x)
+            if mk:
+                kb = int(mk.group(1))
+                break
+        path = ("cut with a batch out (PH_DL_WAIT)" if kb else
+                "stopped before the first batch (step_download)" if kb == 0 else "unknown")
+        run.note(f"path: {path}; {new} of 6 came, {kb} KB")
+        keep = late and 0 <= new < 6
+        if keep:
+            print(f"mail-test: part 2 on a regular image: --deadline-finish {runid}:{new}")
+    finally:
+        if not keep:
+            host.cleanup(runid)
+            run.check("host: none of the run's messages left", not host.uids(TEST_BOX, runid))
+        host.close()
+
+
+def deadline_finish_steps(ch, run, a, cfg):
+    """#940, part 2, on a regular image: the sync after part 1 downloads exactly the rest of the
+    six (6 - N new), in time, and all six are on the card; then they're removed from the server."""
+    print("== deadline (mail sync's time limit, #940), part 2")
+    runid, _, got = a.deadline_finish.partition(":")
+    host = HostImap(cfg, run)
+    try:
+        host.ensure_boxes()                     # finds the Trash, which cleanup() moves into
+        out = cmd(ch, run, f"mail sync {ACCOUNT} {TEST_BOX}", timeout=600)
+        m = re.search(r"^sos-test: (\d+) new", out, re.M)
+        want = 6 - int(got)
+        run.check("the next sync downloads only the rest, in time",
+                  m is not None and int(m.group(1)) == want and LIMIT_WHY not in out,
+                  f"want {want} new")
+        lst = cmd(ch, run, f"mail list {ACCOUNT} {TEST_BOX}", timeout=120)
+        have = [k for k in range(1, 7) if list_number(lst, runid, k) is not None]
+        run.check("all six are on the card", len(have) == 6, f"have {have}")
+    finally:
+        host.cleanup(runid)
+        run.check("host: none of the run's messages left", not host.uids(TEST_BOX, runid))
+        host.close()
+
+
 def ssh_steps(run, a):
     print("== ssh")
     ch = boardio.Ssh(a.host, a.user)
@@ -1147,6 +1222,14 @@ def main():
                          "mail save copies and mail reply renders the run's own 850 KB messages "
                          "(six APPENDed to sos-test by the host, no send; removed afterwards), and "
                          "working after each")
+    ap.add_argument("--deadline", type=int, metavar="S", dest="deadline_s",
+                    help="#940 part 1, on an image built with SOS_TEST_MAIL_SYNC_LIMIT_S=S: a "
+                         "mail sync of six 850 KB messages (APPENDed to sos-test by the host, no "
+                         "send) stops at its time limit, and sd unmount works after it; prints "
+                         "the --deadline-finish argument")
+    ap.add_argument("--deadline-finish", metavar="RUNID:N",
+                    help="#940 part 2, on a regular image: the next sync downloads only the "
+                         "rest; the run's messages are removed from the server")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
@@ -1216,6 +1299,10 @@ def main():
             ssh_steps(run, a)
             if a.holds:
                 holds_steps(ch, run, a, cfg)
+            if a.deadline_s:
+                deadline_steps(ch, run, a, cfg)
+            if a.deadline_finish:
+                deadline_finish_steps(ch, run, a, cfg)
     except Exception as e:                      # noqa: BLE001 - any error: masked, no traceback
         print(f"mail-test: {run.mask(f'{type(e).__name__}: {e}')}", file=sys.stderr)
         run.check("the run finished", False)

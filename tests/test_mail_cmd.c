@@ -22,6 +22,7 @@
 #include "mail/reply.h"
 #include "mail/state.h"
 #include "mail/store.h"
+#include "mail/sync.h"
 #include "mail_cmd_stubs.h"
 
 #include "core/heap.h"
@@ -405,6 +406,63 @@ TEST(sync_cancelled_then_again) {
     CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
     if (files_in(CARD_MAIL "/" ACCOUNT "/cur") != 3)
         show_output();
+    stub_done();
+}
+
+// The sync's time limit (MAIL_SYNC_TIME_LIMIT_MS, from the command's start): folders it stops
+// say why, one log line says it, nothing stays held, and the next sync finishes the rest.
+static unsigned count(const char *hay, const char *needle) {
+    unsigned n = 0;
+    for (const char *p = hay; (p = strstr(p, needle)); p += strlen(needle))
+        n++;
+    return n;
+}
+
+TEST(sync_stops_at_its_time_limit) {
+    // How many steps the whole sync takes, at one read a step.
+    world(false);
+    three_messages();
+    W.reads_per_step = 1;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    unsigned all = W.steps;
+    CHECK(all > 20);
+    CHECK(!strstr(W.log, MAIL_SYNC_DEADLINE_WHY));
+    stub_done();
+
+    // The limit half way through: the rest of INBOX's downloads or Sent wait.
+    world(false);
+    three_messages();
+    W.reads_per_step = 1;
+    W.ms_per_step = MAIL_SYNC_TIME_LIMIT_MS / (all / 2);
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said(MAIL_SYNC_DEADLINE_WHY));
+    CHECK_EQ(count(W.log, MAIL_SYNC_DEADLINE_WHY), 1u);  // one log line for the sync
+    CHECK(strstr(W.log, "mail: sync " ACCOUNT " ") != NULL);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_hold_leaks, 0u);
+    CHECK_EQ(W.failed, 0u);                              // a clean stop, not a failure
+    CHECK(W.steps < all);
+    if (!stub_said(MAIL_SYNC_DEADLINE_WHY))
+        show_output();
+
+    // Up before the first folder: each folder says it wasn't synced.
+    W.out_len = 0;
+    W.out[0] = '\0';
+    W.log_len = 0;
+    W.log[0] = '\0';
+    W.ms_per_step = MAIL_SYNC_TIME_LIMIT_MS;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("INBOX: not synced this time: " MAIL_SYNC_DEADLINE_WHY));
+    CHECK(stub_said("Sent: not synced this time: " MAIL_SYNC_DEADLINE_WHY));
+    CHECK_EQ(count(W.log, MAIL_SYNC_DEADLINE_WHY), 1u);
+    CHECK_EQ(stub_holders, 0);
+
+    // In time: everything.
+    W.ms_per_step = 0;
+    W.reads_per_step = 0;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
+    CHECK_EQ(stub_holders, 0);
     stub_done();
 }
 
@@ -849,6 +907,7 @@ TEST_MAIN(
     FREED(RUN(send_append_fails_before_list));
     FREED(RUN(send_append_login_refused));
     FREED(RUN(sync_two_folders_then_list_and_read));
+    FREED(RUN(sync_stops_at_its_time_limit));
     FREED(RUN(the_folder_state_leaves_the_reserve));
     FREED(RUN(list_reads_a_long_header_whole));
     FREED(RUN(sync_cancelled_then_again));

@@ -201,7 +201,7 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
             W.gen++;                        // the card was pulled and put back
         if (W.short_at_step && *steps == W.short_at_step)
             W.heap_free = HEAP_RESERVE;
-        stub_clock_add_ms(10);
+        stub_clock_add_ms(W.ms_per_step ? W.ms_per_step : 10);
         scribble_the_stack();
         return true;
     }
@@ -265,6 +265,9 @@ void stub_reset(void) {
     W.imap_opens = W.smtp_opens = 0;
     W.imap_fail_connect = W.smtp_fail_connect = false;
     W.reads_per_step = 0;
+    W.ms_per_step = 0;
+    W.log_len = 0;
+    W.log[0] = '\0';
     W.views = 0;
     W.viewed[0] = '\0';
     W.before_answer = NULL;
@@ -408,7 +411,18 @@ void edit_command(shell_t *sh, int argc, char **argv) {
 
 void log_msg(int priority, const char *fmt, ...) {
     (void)priority;
-    (void)fmt;
+    char line[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    size_t n = strlen(line);
+    if (W.log_len + n + 1 < sizeof(W.log)) {
+        memcpy(W.log + W.log_len, line, n);
+        W.log_len += n;
+        W.log[W.log_len++] = '\n';
+        W.log[W.log_len] = '\0';
+    }
 }
 
 size_t heap_free(void) {

@@ -43,6 +43,9 @@ typedef struct {
     bool smtp_fail_connect;
     unsigned reads_per_step;        // tls_read() calls that get data in one step (0: no limit);
                                     // the rest find nothing yet, as on a network
+    unsigned ms_per_step;           // the clock's move per job step (0: 10 ms)
+    char log[4096];                 // log_msg()'s lines since stub_reset(), '\n' after each
+    size_t log_len;
     // Calls to things the tests only count.
     unsigned views;                 // edit_view_file()
     char viewed[256];

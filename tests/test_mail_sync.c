@@ -512,6 +512,129 @@ TEST(a_cap_cut_saves_then_ends_the_session) {
     CHECK_EQ(mail_sync_stats(y)->downloaded, 2);
 }
 
+static bool records_have_files(void);
+
+// The sync's time limit (MAIL_SYNC_TIME_LIMIT_MS) against a server that trickles a batch out:
+// 40 bytes a read (the session reads about 400 bytes a step), 5 seconds a step: some 80 B/s,
+// ten times the session's floor of 1 KB in 2 minutes, so only the limit can stop it. `limit_ms`
+// from the sync's start; the steps until it ends, and the most holds at once, are given back.
+static mail_sync_result_t sync_trickled(uint32_t limit_ms, unsigned *steps, int *held) {
+    fake_imap_connect(&srv);
+    mail_io_t io = fake_imap_io(&srv);
+    CHECK(mail_session_start(&sess, &io, "me", "pw", 2, now));
+    for (int i = 0; i < 1000 && mail_session_step(&sess, now) != MAIL_S_READY; i++)
+        ;
+    CHECK_EQ(sess.st, MAIL_S_READY);
+    free(y);
+    y = malloc(mail_sync_size(cap));
+    mail_sync_opts_t o = {
+        .folder = "INBOX", .folder_len = 5, .maildir = maildir, .state_file = state_file,
+        .cap = cap, .deadline = true, .deadline_ms = now + limit_ms,
+    };
+    CHECK(mail_sync_start(y, &sess, &o));
+    srv.piece = 40;
+    mail_sync_result_t r = MAIL_SYNC_RUNNING;
+    *steps = 0;
+    *held = 0;
+    for (; *steps < 100000 && r == MAIL_SYNC_RUNNING; (*steps)++) {
+        r = mail_sync_step(y, now);
+        if (stub_holders > *held)
+            *held = stub_holders;
+        now += 5000;
+    }
+    srv.piece = 0;
+    return r;
+}
+
+TEST(the_time_limit_cuts_a_trickled_batch) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 6; u++)
+        fake_imap_add_sized(&srv, u, 0, 3000);         // one batch of 6: 18 KB, about 4 minutes
+    uint32_t t0 = now;
+    unsigned steps;
+    int held;
+    mail_sync_result_t r = sync_trickled(150000, &steps, &held);   // the first ~10 steps set up
+    const mail_sync_stats_t *st = mail_sync_stats(y);
+    CHECK_EQ(r, MAIL_SYNC_DONE);
+    CHECK(held > 0);                                    // tmp/batch.part held the files layer
+    CHECK_EQ(stub_holders, 0);                          // ...and gave it back at the cut
+    CHECK(st->late && st->stopped && st->cut);
+    CHECK(!strcmp(st->stop_why, MAIL_SYNC_DEADLINE_WHY));
+    CHECK(now - t0 >= 150000 && now - t0 <= 160000);    // at the limit (a step or two), not
+                                                        // at the batch's end (some 4 minutes)
+    CHECK_EQ(sess.st, MAIL_S_DONE);                     // the batch's answer isn't read on
+    unsigned got = st->downloaded;
+    CHECK(got >= 1 && got < 6);                         // some finished, the rest not
+    CHECK(load());                                      // the finished ones saved, with files
+    CHECK_EQ(loaded.n, got);
+    CHECK_EQ(files_in_sub("/cur"), got);
+    CHECK(records_have_files());
+    CHECK_EQ(files_in_sub("/tmp"), 0);                  // the one under way dropped with its file
+    mail_sync_end(y);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+
+    // A tmp/batch.part left anyway (a reset mid-download) goes at the next sync's start.
+    FIL f;
+    CHECK_EQ(f_open(&f, "/var/mail/work/tmp/batch.part", FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
+    f_close(&f);
+    CHECK_EQ(files_in_sub("/tmp"), 1);
+    // The next sync goes on: only the messages not yet there, in time this time.
+    srv.log_len = 0;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 6 - got);
+    CHECK(!mail_sync_stats(y)->late && !mail_sync_stats(y)->stopped);
+    CHECK(load());
+    CHECK_EQ(loaded.n, 6);
+    CHECK_EQ(files_in_sub("/cur"), 6);
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    CHECK(files_are_their_messages());
+}
+
+TEST(the_time_limit_sends_no_batch_once_up) {
+    fresh_card();
+    add(1, 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    for (uint32_t u = 2; u <= 4; u++)
+        add(u, 0, "m");
+    srv.log_len = 0;
+    unsigned steps;
+    int held;
+    CHECK_EQ(sync_trickled(0, &steps, &held), MAIL_SYNC_DONE);     // up from the start
+    const mail_sync_stats_t *st = mail_sync_stats(y);
+    CHECK(st->late && st->stopped && !st->cut);         // stopped between batches: no cut
+    CHECK(!strcmp(st->stop_why, MAIL_SYNC_DEADLINE_WHY));
+    CHECK_EQ(st->downloaded, 0);
+    CHECK_EQ(uid_fetches(), 0);                         // no batch sent, so no tmp/batch.part
+    CHECK_EQ(files_in_sub("/tmp"), 0);
+    CHECK_EQ(stub_holders, 0);              // (held meanwhile: only the walk of cur/ at the start)
+    CHECK_EQ(sess.st, MAIL_S_READY);                    // the session is fine for what follows
+    mail_sync_end(y);
+    CHECK(load());
+    CHECK_EQ(loaded.n, 1);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // the rest, next time
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 3);
+}
+
+TEST(the_time_limit_leaves_a_sync_with_nothing_to_fetch_alone) {
+    fresh_card();
+    add(1, 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    unsigned steps;
+    int held;
+    CHECK_EQ(sync_trickled(0, &steps, &held), MAIL_SYNC_DONE);     // nothing new: not late
+    CHECK(!mail_sync_stats(y)->late && !mail_sync_stats(y)->stopped);
+    mail_sync_end(y);
+}
+
+TEST(past_compares_across_the_wrap) {
+    CHECK(mail_sync_past(1000, 1000));
+    CHECK(mail_sync_past(1001, 1000));
+    CHECK(!mail_sync_past(999, 1000));
+    CHECK(mail_sync_past(5, 0xFFFFFFF0u));             // the deadline before the wrap, now after
+    CHECK(!mail_sync_past(0xFFFFFFF0u, 5));            // the deadline after the wrap, now before
+}
+
 TEST(a_lost_or_broken_state) {
     fresh_card();
     add(1, 0, "a");
@@ -1332,6 +1455,10 @@ int main(void) {
     RUN(lies_within_a_batch);
     RUN(a_body_over_its_limit_mid_batch);
     RUN(a_cap_cut_saves_then_ends_the_session);
+    RUN(the_time_limit_cuts_a_trickled_batch);
+    RUN(the_time_limit_sends_no_batch_once_up);
+    RUN(the_time_limit_leaves_a_sync_with_nothing_to_fetch_alone);
+    RUN(past_compares_across_the_wrap);
     free(y);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

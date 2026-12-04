@@ -33,6 +33,7 @@ struct mail_sync {
     mail_sync_stats_t stats;
     char error[200];
     bool stop;
+    bool late;                          // past the sync's time limit (opts.deadline_ms)
     // The state, and what the server says.
     mail_fstate_t st;
     uint32_t uidvalidity, uidnext;
@@ -555,6 +556,18 @@ bool mail_sync_start(mail_sync_t *y, mail_session_t *s, const mail_sync_opts_t *
 
 void mail_sync_stop(mail_sync_t *y) {
     y->stop = true;
+}
+
+bool mail_sync_past(uint32_t now_ms, uint32_t deadline_ms) {
+    return (int32_t)(now_ms - deadline_ms) >= 0;
+}
+
+// The sync's time limit has come (MAIL_SYNC_TIME_LIMIT_MS): noted once, for cut_batch() and
+// step_download() to stop on.
+static bool late(mail_sync_t *y, uint32_t now_ms) {
+    if (!y->late && y->o.deadline && mail_sync_past(now_ms, y->o.deadline_ms))
+        y->late = y->stats.late = true;
+    return y->late;
 }
 
 static void stop_now(mail_sync_t *y, const char *why) {
@@ -1209,6 +1222,10 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
         if (!have || header_due(have) || file_due(have))
             break;
     }
+    if ((y->i > 0 || y->nbatch) && late(y, now_ms)) {  // more to download, no time left for it
+        stop_now(y, MAIL_SYNC_DEADLINE_WHY);
+        return;
+    }
     if (y->nbatch && (y->i == 0 || y->nbatch >= MAIL_SYNC_BATCH ||
                       y->since_save + y->nbatch >= MAIL_SYNC_SAVE_EVERY)) {
         send_batch(y, now_ms);
@@ -1392,9 +1409,12 @@ static void finish_part(mail_sync_t *y) {
     mail_session_release(y->s);
 }
 
-// Nothing more of the batch can be kept (Ctrl-C, the per-sync cap, a card error): rather than
-// read the rest of its answers (up to 7 whole bodies) only to drop them, the session is ended at
-// once, as a dropped connection would end it, and what was finished is saved.
+// Nothing more of the batch can be kept (Ctrl-C, the per-sync cap or time limit, a card error):
+// rather than read the rest of its answers (up to 7 whole bodies) only to drop them, the
+// session is ended at once, as a dropped connection would end it, and what was finished is
+// saved. The message under way is dropped with tmp/batch.part (a step can't wait for it: a
+// server trickling it out is what the time limit is for); the finished ones keep their files
+// and records.
 static void cut_batch(mail_sync_t *y) {
     if (y->f_open) {
         y->wlen = 0;
@@ -1407,6 +1427,8 @@ static void cut_batch(mail_sync_t *y) {
                           ? fr_text(y->write_fr)
                       : y->too_much
                           ? "the per-sync limit of downloads was reached; the next sync goes on"
+                      : y->late && !y->stop
+                          ? MAIL_SYNC_DEADLINE_WHY
                           : "stopped";
     y->nbatch = 0;
     y->batch_limits = 0;
@@ -1463,7 +1485,8 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
         finish_part(y);
         return y->phase == PH_FAILED ? MAIL_SYNC_FAILED : MAIL_SYNC_RUNNING;
     }
-    if (y->phase == PH_DL_WAIT && (y->stop || y->too_much || y->write_failed)) {
+    if (y->phase == PH_DL_WAIT &&
+        (y->stop || y->too_much || y->write_failed || late(y, now_ms))) {
         cut_batch(y);
         return y->phase == PH_DONE ? MAIL_SYNC_DONE : MAIL_SYNC_FAILED;
     }

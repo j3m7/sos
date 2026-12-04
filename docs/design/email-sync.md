@@ -184,7 +184,8 @@ read-only (`EXAMINE`, steps 1 and 3-5); step 2 comes with 2d:
    each answer streamed from `body()` into a `tmp/` file, then moved into `cur/`, its record
    added. `PEEK`: syncing doesn't mark mail read.
 5. Stops cleanly at Ctrl-C, a full card (the file in `tmp/` is deleted), the per-sync byte cap
-   (P7), or a dropped connection: the state written so far stays valid, and the next sync goes on.
+   (P7), the per-sync time limit (P9), or a dropped connection: the state written so far stays
+   valid, and the next sync goes on.
 
 The card must stay the one the sync began on. `mail sync` notes `sdcard_generation()` when it
 reads the account, and the engine compares it before every step. If the card was taken out
@@ -456,6 +457,16 @@ flagged `\Deleted`, with a message saying so; a plain `EXPUNGE` is never sent. T
 - **P7 Bytes per sync:** at most **50 MB** downloaded by one `mail sync`.
 - **P8 `mail sync` with no folder:** **INBOX and Sent** (the Sent folder found by SPECIAL-USE
   `\Sent`, else a folder named Sent); `-A` for all subscribed folders.
+- **P9 Time per sync:** a `mail sync` downloads for at most **15 minutes** from its start
+  (`MAIL_SYNC_TIME_LIMIT_MS`, on the boot clock, so setting the time changes nothing). A download
+  holds the files layer (#849), so `sd unmount` waits for it; the session's progress floor (1 KB
+  in 2 minutes) alone would let a server that trickles just above it keep the hold for days.
+  Past the limit, a batch out is cut (the message under way dropped with `tmp/batch.part`, the
+  finished ones saved, the connection ended), no further batch is sent, no further folder
+  starts, and the folders say "the sync's time limit was reached; the next sync goes on"; one
+  log line (daemon, notice) says it too. The next sync downloads only what has no record yet.
+  15 minutes: a healthy first sync of a full folder (500 messages at ~0.35 s each, plus its
+  bytes at Gmail's ~100 KB/s, §5a) fits with room, and P7's 50 MB at that rate is ~8.5 minutes.
 
 ## 9. Phases (each a PR with Reviewer's review and a dev-1 run)
 

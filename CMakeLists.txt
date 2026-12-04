@@ -892,6 +892,23 @@ if (SOS_TEST_COMMANDS)
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
+# Test builds only: -DSOS_TEST_MAIL_SYNC_LIMIT_S=<seconds> shortens `mail sync`'s time limit
+# (MAIL_SYNC_TIME_LIMIT_MS, 15 minutes), so a board run can see a sync stop on it. Allowed in
+# Release builds, which board runs use, but only with SOS_TEST_COMMANDS.
+set(SOS_TEST_MAIL_SYNC_LIMIT_S "" CACHE STRING "TEST ONLY: mail sync's time limit in seconds")
+if (SOS_TEST_MAIL_SYNC_LIMIT_S)
+    if (NOT SOS_TEST_COMMANDS)
+        message(FATAL_ERROR
+            "SOS_TEST_MAIL_SYNC_LIMIT_S needs SOS_TEST_COMMANDS=ON (test builds only)")
+    endif()
+    if (NOT SOS_TEST_MAIL_SYNC_LIMIT_S MATCHES "^[1-9][0-9]*$" OR
+        SOS_TEST_MAIL_SYNC_LIMIT_S GREATER 3600)
+        message(FATAL_ERROR "SOS_TEST_MAIL_SYNC_LIMIT_S is seconds, 1 to 3600")
+    endif()
+    target_compile_definitions(sos PRIVATE
+        SOS_TEST_MAIL_SYNC_LIMIT_S=${SOS_TEST_MAIL_SYNC_LIMIT_S})
+    message(WARNING "SOS: TEST BUILD: mail sync's time limit is ${SOS_TEST_MAIL_SYNC_LIMIT_S} s")
+endif()
 
 # TLS handshake profiling (issue #219): -DSOS_TLS_PROFILE=ON times wolfCrypt's slow operations
 # during each handshake and logs, when it ends, every wolfSSL_connect() step's time and the time
