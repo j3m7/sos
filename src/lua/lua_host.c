@@ -1144,7 +1144,15 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, co
     const char *no_room = lua_mem_start_check(lua_core1_up(), heap_free(), heap_largest_free());
     if (no_room)
         return no_room;
-    if (!lua_core1_start() || !alloc_buffers())
+    bool launch = !lua_core1_up();
+    if (!lua_core1_start())
+        return LUA_START_REFUSED;
+    // Just launched: if the start fails below, park_check() parks it only LUA_CORE1_PARK_S from
+    // now, never while it may still be in its start-up code (idle_since_us is the last job's end,
+    // or 0 before the first).
+    if (launch)
+        idle_since_us = time_us_64();
+    if (!alloc_buffers())
         return LUA_START_REFUSED;
     memset(&lua_job, 0, sizeof(lua_job));
     if (code) {
