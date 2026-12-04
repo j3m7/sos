@@ -100,6 +100,7 @@
 #include <wolfssh/internal.h>	/* ssh->error: see ssh_session_sftp() */
 
 #include "core/heaptag.h"
+#include "core/stackmon.h"
 #include "pico-sshd.h"
 #include "pico-sshd/log.h"
 
@@ -138,6 +139,17 @@
    session moving for up to SSH_WRITE_WAIT_US before giving up on a client that isn't reading. */
 #define SSH_OUTPUT_RESERVE_DIV 2
 #define SSH_WRITE_WAIT_US (500 * 1000)
+/* Stack a write that finds rb_out full needs to wait for room, beyond its own frame: the
+   deepest paths below ssh_session_write(), from the -fstack-usage frames of a Release build
+   (cd8ca3c9, 2026-12-04) summed along the call graph. Taking the client's input in
+   (ssh_session_process_input(): wolfSSH_worker() and the packets it handles) takes 3096
+   bytes; sending (ssh_session_flush(): a packet and its MAC, and the lwIP work send_cb runs
+   as it releases the lock) 1952. Interrupts share core 0's stack and may need
+   SSH_STACK_IRQ_RESERVE more at any point. A write called deeper than that doesn't wait: it
+   takes what fits and drops the rest, as for a client that isn't reading. */
+#define SSH_STACK_INPUT 3096
+#define SSH_STACK_SEND 1952
+#define SSH_STACK_IRQ_RESERVE 2048
 /* Connections that have not logged in within this time are dropped (like sshd LoginGraceTime),
    so idle or stalled clients cannot hold every session slot. */
 #define SSH_LOGIN_GRACE_US (30 * 1000 * 1000)
@@ -1807,6 +1819,13 @@ int ssh_session_write_space(ssh_session_t *ss)
 	return (int)ssh_ringbuffer_free(&ss->rb_out);
 }
 
+bool ssh_session_output_backlog(ssh_session_t *ss)
+{
+	return ss && ss->cstate == CS_CONNECT && ss->rb_out.buf && !ss->output_stalled &&
+	       !ss->peer_closed &&
+	       ssh_ringbuffer_free(&ss->rb_out) < ss->rb_out.size / SSH_OUTPUT_RESERVE_DIV;
+}
+
 int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 {
 	ssh_server_t *st = ss ? ss->server : NULL;
@@ -1819,6 +1838,7 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 
 	/* rb_out is only used in thread context; send_cb takes the lwIP lock itself. */
 	uint64_t deadline = 0;
+	size_t room = 0;		/* stack, measured once the ring is found full */
 	while (written < length && ss->cstate == CS_CONNECT) {
 		size_t len = ssh_ringbuffer_free(&ss->rb_out);
 		if (len < 1) {
@@ -1827,15 +1847,32 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 			   in the background, and the worker handles the client's window adjusts. */
 			if (ss->output_stalled || ss->peer_closed)
 				break;	/* client not reading (or gone): drop without waiting */
-			if (!deadline)
+			if (!deadline) {
 				deadline = time_us_64() + SSH_WRITE_WAIT_US;
-			if (time_us_64() > deadline) {
-				LOG_MSG(LOG_NOTICE, "SSH session %u: client not reading, dropping output",
-					ss->index + 1);
+				room = stackmon_room();
+			}
+			if (room < SSH_STACK_SEND + SSH_STACK_IRQ_RESERVE) {
+				LOG_MSG(LOG_NOTICE, "SSH session %u: output dropped (written too deep to "
+					"wait for room)", ss->index + 1);
 				ss->output_stalled = true;
 				break;
 			}
-			if (ss->work_pending) {
+			if (time_us_64() > deadline) {
+				/* Without taking input in, a window adjust from the client waits too: it
+				   may be reading after all. */
+				if (room >= SSH_STACK_INPUT + SSH_STACK_IRQ_RESERVE) {
+					LOG_MSG(LOG_NOTICE, "SSH session %u: client not reading, dropping "
+						"output", ss->index + 1);
+				} else {
+					LOG_MSG(LOG_NOTICE, "SSH session %u: output dropped (no room made "
+						"while the client's input waited)", ss->index + 1);
+				}
+				ss->output_stalled = true;
+				break;
+			}
+			/* The client's input waits for the main loop when there isn't room to take it
+			   in here; then only ACKs (lwIP, in the background) make room. */
+			if (ss->work_pending && room >= SSH_STACK_INPUT + SSH_STACK_IRQ_RESERVE) {
 				ss->work_pending = false;
 				ssh_session_process_input(ss);
 			} else {

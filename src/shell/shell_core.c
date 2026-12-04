@@ -30,6 +30,8 @@
 static void term_out(shell_t *sh, const char *buf, size_t len);
 static bool routed(const shell_t *sh);
 static void route_out(shell_t *sh, const char *buf, size_t len, bool msg);
+static void sub_enter(shell_t *sh, shell_sub_t *s);
+static void sub_leave(shell_t *sh, shell_sub_t *s);
 #define WIDTH_FALLBACK  80      // columns assumed when the terminal's width isn't known
 #define WIDTH_ASK_AT    72      // the console asks for its width when a line reaches this
 #define WIDTH_WAIT      64      // main-loop passes (~5 ms each) the console waits for an answer
@@ -2608,35 +2610,25 @@ static bool routed(const shell_t *sh) {
     return sh->route && !sh->pipe.aside && !sh->msg_aside;
 }
 
-// The outer context in shell_t around one call, the inner one set aside.
-static void route_swap_in(shell_t *sh, shell_ctx_t *here) {
-    shell_sub_t *s = sh->route;
-    ctx_take(sh, here);
-    ctx_give(sh, &s->outer);
-}
-
-static void route_swap_out(shell_t *sh, shell_sub_t *s, const shell_ctx_t *here) {
-    ctx_take(sh, &s->outer);
-    ctx_give(sh, here);
-}
-
+// The outer context in shell_t around one call, the inner one set aside: in the sub's own `inner`,
+// which is free while the line runs (sub_enter() has given it to shell_t), so that each script
+// level's output, routed up through the levels around it, adds no context to the stack. A sub is
+// routed through at most once at a time: inside, sh->route is the outer line's.
 static void route_out(shell_t *sh, const char *buf, size_t len, bool msg) {
     shell_sub_t *s = sh->route;
-    shell_ctx_t here;
-    route_swap_in(sh, &here);
+    sub_leave(sh, s);
     if (msg)
         shell_ewrite(sh, buf, len);
     else
         write_out(sh, buf, len);
-    route_swap_out(sh, s, &here);
+    sub_enter(sh, s);
 }
 
 static int route_space(shell_t *sh) {
     shell_sub_t *s = sh->route;
-    shell_ctx_t here;
-    route_swap_in(sh, &here);
+    sub_leave(sh, s);
     int n = shell_write_space(sh);
-    route_swap_out(sh, s, &here);
+    sub_enter(sh, s);
     return n;
 }
 
@@ -3931,6 +3923,8 @@ static void poll_fg(shell_t *sh) {
     for (int k = 0; sh->chain && k < sh->chain->n - 1; k++)
         pipe_tick(&sh->chain->seg[k]);
     if (sh->job) {
+        if (sh->io->out_backlog && sh->io->out_backlog(sh->ctx))
+            return;             // its output is still going out: step it once that has
         if (sh->key)
             poll_raw(sh);
         else

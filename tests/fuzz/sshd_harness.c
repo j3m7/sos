@@ -13,6 +13,7 @@
 #include <wolfssh/internal.h>
 #include <wolfssh/keygen.h>
 
+#include "core/stackmon.h"
 #include "pico-sshd.h"
 
 #include "fake_lwip.h"
@@ -102,6 +103,16 @@ static int allow_connect_cb(ip_addr_t *ip) {
 }
 
 static ssh_server_t *st;
+
+static size_t stack_room = SIZE_MAX;
+
+size_t stackmon_room(void) {            // core/stackmon.h, for server.c
+    return stack_room;
+}
+
+void sh_stack_room(size_t room) {
+    stack_room = room;
+}
 static fake_conn_t *conn[NCONN];
 
 static void app_pass(void) {
@@ -327,6 +338,7 @@ static void run_event(const uint8_t **d, size_t *n) {
 
 void sh_begin(int start_state) {
     init_once();
+    stack_room = SIZE_MAX;
     start = start_state;
     reached = SH_NONE;
     server_up();

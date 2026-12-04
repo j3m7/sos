@@ -219,6 +219,11 @@ static int session_write_space(void *ctx) {
     return space < left ? space : left;
 }
 
+// The shell steps its foreground job only once this clears (shell_io_t.out_backlog).
+static bool session_out_backlog(void *ctx) {
+    return ssh_session_output_backlog((ssh_session_t *)ctx);
+}
+
 static void session_logout(void *ctx) {
     ssh_session_disconnect((ssh_session_t *)ctx);
 }
@@ -238,6 +243,7 @@ static const shell_io_t session_io = {
     .crlf = true,               // raw channel: no stdio CRLF translation
     .admin = false,             // configuration changes only on the console
     .write_space = session_write_space,
+    .out_backlog = session_out_backlog,
     .columns = session_columns,
 };
 

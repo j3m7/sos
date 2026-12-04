@@ -103,6 +103,9 @@ endif()
 # handler (src/core/fault.c takes the fault vector itself). The few names the SPI side still
 # refers to are in src/files/sd_stubs.c. When the library is updated, compare this list with
 # its src/CMakeLists.txt.
+# ff.c is SOS's patched copy (cmake/fatfs_patch.cmake).
+include(cmake/fatfs_patch.cmake)
+sos_fatfs_patched(${SDCARD_ROOT})
 # sd_card_spi.c is SOS's patched copy (cmake/sdcard_patch.cmake).
 include(cmake/sdcard_patch.cmake)
 sos_sdcard_spi_patched(${SDCARD_ROOT})
@@ -111,7 +114,7 @@ target_compile_definitions(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     PICO_MAX_SHARED_IRQ_HANDLERS=8u
 )
 set(SDCARD_SOURCES
-    ${SDCARD_ROOT}/src/ff15/source/ff.c
+    ${SOS_FATFS_FF_C}
     ${SDCARD_ROOT}/src/ff15/source/ffsystem.c
     ${SDCARD_ROOT}/src/ff15/source/ffunicode.c
     ${SDCARD_ROOT}/src/sd_driver/dma_interrupts.c
