@@ -117,6 +117,13 @@
 // generator's state seeds the DRBG and shouldn't show on the wire.
 unsigned int sos_net_rand(void);
 #define LWIP_RAND()                 sos_net_rand()
+// TCP initial sequence numbers as RFC 6528 gives them (src/net/netrand.h), not lwIP's default,
+// a counter that starts at 6510 on every boot. Expanded in lwIP's tcp.c, where ip_addr_t is known.
+unsigned int sos_tcp_isn(unsigned int local_ip, unsigned short local_port, unsigned int remote_ip,
+                         unsigned short remote_port);
+#define LWIP_HOOK_TCP_ISN(local_ip, local_port, remote_ip, remote_port)                         \
+    sos_tcp_isn(ip4_addr_get_u32(local_ip), (local_port), ip4_addr_get_u32(remote_ip),         \
+                (remote_port))
 
 // SNTP (src/time/timesync.c): only on request (`time sync sntp`, console only); the clock is
 // synced over NTS (#513, audit F134).
