@@ -1104,6 +1104,7 @@ def deadline_finish_steps(ch, run, a, cfg):
     runid, _, got = a.deadline_finish.partition(":")
     host = HostImap(cfg, run)
     try:
+        host.ensure_boxes()                     # finds the Trash, which cleanup() moves into
         out = cmd(ch, run, f"mail sync {ACCOUNT} {TEST_BOX}", timeout=600)
         m = re.search(r"^sos-test: (\d+) new", out, re.M)
         want = 6 - int(got)
