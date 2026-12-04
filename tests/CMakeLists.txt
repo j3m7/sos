@@ -135,6 +135,10 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_lwip_tcp_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lwip_tcp_in PRIVATE lwip_host)
     add_test(NAME lwip_tcp_in COMMAND test_lwip_tcp_in)
+    # SOF_REUSEADDR on the SSH server's listener (#903): a restart binds through TIME_WAIT.
+    add_executable(test_lwip_reuse test_lwip_reuse.c)
+    target_link_libraries(test_lwip_reuse PRIVATE lwip_host)
+    add_test(NAME lwip_reuse COMMAND test_lwip_reuse)
 else()
     message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
 endif()
@@ -1083,7 +1087,10 @@ if (NOT DEFINED SDCARD_ROOT)
 endif()
 set(FATFS_DIR ${SDCARD_ROOT}/src/ff15/source)
 if (EXISTS ${FATFS_DIR}/ff.c)
-    add_library(fatfs_host STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
+    # ff.c: the patched copy, as the firmware's (cmake/fatfs_patch.cmake).
+    include(${SOS_ROOT}/cmake/fatfs_patch.cmake)
+    sos_fatfs_patched(${SDCARD_ROOT})
+    add_library(fatfs_host STATIC ${SOS_FATFS_FF_C} ${FATFS_DIR}/ffunicode.c)
     # config/fatfs first, as in the firmware (FF_USE_CHMOD 1: f_utime(), FILINFO's layout).
     target_include_directories(fatfs_host PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
         ${SDCARD_ROOT}/src/include)
@@ -1734,6 +1741,10 @@ if (TARGET wolfssh_host)
     add_executable(test_sshd_drain test_sshd_drain.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_drain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_drain COMMAND test_sshd_drain)
+    # A write that finds the output ring full: how it waits depends on the stack left under it.
+    add_executable(test_sshd_write_wait test_sshd_write_wait.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_write_wait PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_write_wait COMMAND test_sshd_write_wait)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
@@ -1745,7 +1756,7 @@ if (TARGET wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
              test_sftp_readdir_wolfssh
-             test_sshd_rings test_sshd_drain)
+             test_sshd_rings test_sshd_drain test_sshd_write_wait)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})

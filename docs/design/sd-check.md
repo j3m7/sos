@@ -190,6 +190,8 @@ mount, so nothing further can be trusted:
 - reserved sectors 0;
 - number of FATs not 1 or 2;
 - FAT too small for the cluster count;
+- a FAT of 0x200000 sectors or more, and on exFAT fewer than 256 clusters (FatFs R0.16 patch 2's
+  checks, which SOS's FatFs carries: `src/files/patches/fatfs-mount-checks.patch`);
 - cluster count 0;
 - the volume not fitting in `io->sectors`.
 

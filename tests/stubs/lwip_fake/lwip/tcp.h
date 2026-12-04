@@ -42,6 +42,7 @@ typedef u16_t tcpwnd_size_t;
 #define TCP_TMR_INTERVAL 50
 
 #define TCP_WRITE_FLAG_COPY 0x01
+#define SOF_REUSEADDR       0x04
 #define SOF_KEEPALIVE       0x08
 #define IPADDR_TYPE_ANY     46
 #define IPADDR_STRLEN_MAX   16          // IPv4 only, as config/lwipopts.h builds lwIP

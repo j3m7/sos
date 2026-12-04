@@ -220,8 +220,16 @@ reports the stack high-water mark; after SSH logins it peaks at about 3.3 KB in 
 and 3.8 KB in the release and minsize builds (2026-12-02). Nested scripts go deeper: a line's
 output passes up through each script level. Over SSH, `sh s1.sh | grep . > f &` with four
 scripts nested, each line piped through `grep .`, peaks at 3.3 KB in the debug build since
-#819 (4.8 KB before, 2026-12-03). It also shows how deep the last Lua script went into core 1's
-stack.
+#819 (4.8 KB before, 2026-12-03). The deepest chain the limits allow is longer: four nested
+scripts, four filters on every line (`PIPE_STAGES_MAX` counts per line), and a command that
+prints from a deep frame (`time` showing the zone). Its output reaches the SSH write at about
+5.6 KB in the release build, from the `-fstack-usage` frames summed along that path
+(2026-12-04). Interrupts may need 1.3-2.0 KB more on top of any of these (lwIP/CYW43
+processing, a driver's log line, a nested timer or USB interrupt). A write that finds the SSH
+output buffer full waits for room, handling the client's messages meanwhile, only when the
+stack left under it holds that work and the interrupts' share (`SSH_STACK_*` in
+`src/ssh/pico-sshd/server.c`). Otherwise its output is dropped, as for a client that isn't
+reading. The `mem` command also shows how deep the last Lua script went into core 1's stack.
 
 ## What runs together in the heap
 

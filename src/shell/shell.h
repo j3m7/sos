@@ -34,6 +34,10 @@ typedef struct {
     bool admin;                                         // may change the configuration
     // Bytes write() can take now without waiting; NULL if it never waits for long.
     int (*write_space)(void *ctx);
+    // Output is still queued beyond what one step of a job may print, and going out: the
+    // foreground job's next step waits (as input does), so a job that keeps printing doesn't
+    // fill the channel's buffer and leave a write to wait under it. NULL: never.
+    bool (*out_backlog)(void *ctx);
     // The terminal's width in columns, for line editing (docs/design/line-editing.md §3): > 0
     // the width, 0 a terminal of unknown width (80 is assumed), -1 not a terminal (an SSH
     // session without a pty: no cursor editing). NULL: the console, whose width the shell asks

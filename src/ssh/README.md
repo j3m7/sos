@@ -61,6 +61,24 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   prompt. The log says `SSH session N: client not reading, dropping output`. A mark such as
   `[output dropped]`, printed with a prompt once the client reads again, is an unscheduled
   idea on #471.
+- **How deep a write may wait.** The wait handles the client's messages (`wolfSSH_worker()`)
+  and sends (`ssh_session_flush()`), and both run below the write, under whatever called it:
+  a shell line, its filters and the script levels around it. So `ssh_session_write()` checks
+  the stack left (`stackmon_room()`) first. It takes input in only with room for
+  `SSH_STACK_INPUT` plus `SSH_STACK_IRQ_RESERVE` for interrupts; otherwise that input waits
+  for the main loop, and so does a window adjust in it: if the wait then ends without room, the
+  log says `output dropped (no room made while the client's input waited)`, not "client not
+  reading". It sends only with room for `SSH_STACK_SEND` plus the reserve. With less
+  than that it doesn't wait: the output is dropped at once, as for a client that isn't
+  reading, and the log says `SSH session N: output dropped (written too deep to wait for
+  room)` once per stall. The figures are the deepest paths below the write, from the
+  `-fstack-usage` frames of a Release build.
+- **The foreground job waits for its output to go out.** `shell_io_t.out_backlog`
+  (`ssh_session_output_backlog()`) is true while `rb_out` holds more than the input side's
+  reserve and the client is taking it. The shell doesn't step the foreground job then. Input
+  is held back under the same condition, so a job that keeps printing, such as a script, can't
+  fill `rb_out` and leave a write to wait under it. A client that stops reading entirely
+  pauses the job until it reads again.
 - **`ssh` command:** `sshd_status()` prints the host key fingerprint, statistics (including the
   longest single wolfSSH step, the guide to watchdog margin) and the active sessions.
 
