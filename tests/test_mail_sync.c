@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "files/sdcard.h"
 #include "fsck_disk.h"
 #include "mail_fake_server.h"
 #include "mail/maildir.h"
@@ -43,6 +44,14 @@ static uint32_t fake_gen(void) {
     return gen_now;
 }
 static bool with_gen;
+// The files holds (tests/stub_sdcard_gen.c) count on sdcard_generation(): with holds_see_swap
+// they see the swap too, as on the board; without, only the sync's own release on noticing it.
+extern int stub_holders, stub_bad_releases;
+static bool holds_see_swap;
+uint32_t sdcard_generation(void) {
+    return holds_see_swap ? gen_now : 1;
+}
+static int most_holders;                                // the most holds at once in a sync
 static unsigned swap_at, swap_steps;
 static fsck_disk_t *other_card;
 static void swap_card(void) {
@@ -89,9 +98,12 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     mail_sync_result_t r = MAIL_SYNC_RUNNING;
     unsigned after = 0;
     most_per_step = 0;
+    most_holders = 0;
     for (int i = 0; i < 100000 && r == MAIL_SYNC_RUNNING; i++) {
         unsigned before = mail_sync_stats(y)->downloaded;
         r = mail_sync_step(y, now);
+        if (stub_holders > most_holders)
+            most_holders = stub_holders;
         if (mail_sync_stats(y)->downloaded - before > most_per_step)
             most_per_step = mail_sync_stats(y)->downloaded - before;
         if (stop_after_first && mail_sync_stats(y)->downloaded == 1)
@@ -110,6 +122,8 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     if (r == MAIL_SYNC_FAILED)
         printf("  sync failed: %s\n", mail_sync_error(y));
     mail_sync_end(y);
+    CHECK_EQ(stub_holders, 0);                          // every hold given back, once (#849)
+    CHECK_EQ(stub_bad_releases, 0);
     return r;
 }
 
@@ -1164,14 +1178,15 @@ TEST(a_renamed_file_and_a_lost_state) {
 // its next step and writes nothing to the card now in: no state, no tmp/ cleanup, no unlink of
 // a download it had open on the old one.
 TEST(a_changed_card_is_never_written) {
-    for (unsigned steps = 0; steps < 3; steps++) {
+    for (unsigned steps = 0; steps < 6; steps++) {
+        holds_see_swap = steps >= 3;                    // both ways the holds can end (#849)
         fresh_card();
         for (uint32_t u = 1; u <= 5; u++)
             add(u, 0, "m");
         with_gen = true;
         gen_now = gen_begun = 7;
         swap_at = 1;
-        swap_steps = steps;                             // between messages and inside one
+        swap_steps = steps % 3;                         // between messages and inside one
         CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
         CHECK(other_card != NULL);
         CHECK(strstr(mail_sync_error(y), "the card changed during the sync") != NULL);
@@ -1179,6 +1194,9 @@ TEST(a_changed_card_is_never_written) {
         mail_sync_end(y);                               // again: still nothing
         CHECK(!mail_sync_save_now(y));
         CHECK_EQ(fsck_disk_changed(other_card, NULL, 0), 0);
+        CHECK_EQ(stub_holders, 0);
+        CHECK_EQ(stub_bad_releases, 0);
+        holds_see_swap = false;
         fsck_disk_unmount();
         fsck_disk_free(other_card);
         other_card = NULL;
@@ -1218,6 +1236,42 @@ TEST(an_unreadable_state_fails_the_folder) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(load());
     CHECK_EQ(loaded.n, 3);
+}
+
+// The sync's open download and the directory it walks hold the files layer (#849); a cancel
+// mid-download (the job's end: mail_sync_save_now(), then mail_sync_end()) gives them back.
+TEST(the_open_files_hold_the_files_layer) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 3; u++)
+        add(u, 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(most_holders >= 1);
+
+    fresh_card();
+    for (uint32_t u = 1; u <= 3; u++)
+        add(u, 0, "m");
+    fake_imap_connect(&srv);
+    mail_io_t io = fake_imap_io(&srv);
+    CHECK(mail_session_start(&sess, &io, "me", "pw", 2, now));
+    for (int i = 0; i < 1000 && mail_session_step(&sess, now) != MAIL_S_READY; i++)
+        ;
+    free(y);
+    y = malloc(mail_sync_size(cap));
+    mail_sync_opts_t o = {.folder = "INBOX", .folder_len = 5, .maildir = maildir,
+                          .state_file = state_file, .cap = cap};
+    CHECK(mail_sync_start(y, &sess, &o));
+    bool held = false;
+    for (int i = 0; i < 100000 && !held; i++) {
+        if (mail_sync_step(y, now) != MAIL_SYNC_RUNNING)
+            break;
+        held = stub_holders > 0 && mail_sync_stats(y)->downloaded >= 1;
+    }
+    CHECK(held);                                        // stopped with a download open
+    mail_sync_save_now(y);
+    mail_sync_end(y);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+    CHECK_EQ(files_in_sub("/tmp"), 0);
 }
 
 TEST(other_files_are_left_alone) {
@@ -1270,6 +1324,7 @@ int main(void) {
     RUN(a_lost_state_keeps_what_is_there);
     RUN(a_renamed_file_and_a_lost_state);
     RUN(other_files_are_left_alone);
+    RUN(the_open_files_hold_the_files_layer);
     RUN(a_changed_card_is_never_written);
     RUN(an_unreadable_state_fails_the_folder);
     RUN(batches_of_messages);

@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "files/holds.h"
 #include "files/stage.h"
 #include "mail/maildir.h"
 
@@ -56,6 +57,7 @@ struct mail_sync {
     // next step renames it into cur/ (or unlinks it) while the session is held.
     FIL f;
     bool f_open, write_failed;
+    files_hold_t f_hold;                // the files hold while f is open (#849)
     FRESULT write_fr;                   // why write_failed
     bool too_much;                      // more than the sync may be (P7): the batch is cut (a
                                         // message over its own limit is only skipped, #484)
@@ -85,6 +87,7 @@ struct mail_sync {
     // tmp/ cleanup
     DIR d;
     bool d_open;
+    files_hold_t d_hold;                // the files hold while d is open (#849)
     // The reconcile walk (#531): which records' files it met (by index in st.r), so a STORED
     // record whose file has gone is downloaded again; redownload: that pass already ran once.
     uint8_t rec_seen[(MAIL_STATE_MAX + 7) / 8];
@@ -325,6 +328,36 @@ static const imap_handler_t handler = {
 
 // --- the card ------------------------------------------------------------------------------------
 
+// The download's file and the directory being walked hold the files layer while open (#849):
+// `sd unmount`, `sd format` and `sd check` refuse meanwhile. Taken where they open, given back
+// where they close, once (the flag goes false).
+static void file_opened(mail_sync_t *y) {
+    y->f_open = true;
+    y->f_hold = files_hold();
+}
+
+static FRESULT file_shut(mail_sync_t *y) {
+    if (!y->f_open)
+        return FR_OK;
+    FRESULT fr = f_close(&y->f);
+    y->f_open = false;
+    files_release(y->f_hold);
+    return fr;
+}
+
+static void dir_opened(mail_sync_t *y) {
+    y->d_open = true;
+    y->d_hold = files_hold();
+}
+
+static void dir_shut(mail_sync_t *y) {
+    if (!y->d_open)
+        return;
+    f_closedir(&y->d);
+    y->d_open = false;
+    files_release(y->d_hold);
+}
+
 // Whether the card is the one the sync began on. Once it isn't, the open file and directory are
 // forgotten without a close or an unlink (their names would now be another card's files) and
 // nothing touches the card again.
@@ -332,6 +365,10 @@ static bool card_same(mail_sync_t *y) {
     if (!y->card_changed && (!y->o.card_gen || y->o.card_gen() == y->o.gen))
         return true;
     y->card_changed = true;
+    if (y->f_open)                      // forgotten unclosed; the old card's holds count no more
+        files_release(y->f_hold);
+    if (y->d_open)
+        files_release(y->d_hold);
     y->f_open = y->d_open = false;
     y->part_to = PART_NONE;             // a decided answer is never renamed here
     y->wlen = 0;
@@ -568,7 +605,7 @@ static void step_dirs(mail_sync_t *y) {
         fail(y, "the Maildir's tmp/ can't be read", NULL);
         return;
     }
-    y->d_open = true;
+    dir_opened(y);
     y->phase = PH_CLEAN;
 }
 
@@ -581,8 +618,7 @@ static void step_clean(mail_sync_t *y) {
             f_unlink(p);
         return;
     }
-    f_closedir(&y->d);
-    y->d_open = false;
+    dir_shut(y);
     y->phase = PH_LOAD;
 }
 
@@ -1020,10 +1056,7 @@ static void seen_rec(mail_sync_t *y, const mail_rec_t *r) {
 static void step_reconcile(mail_sync_t *y) {
     char p[MAIL_SYNC_PATH_MAX];
     if (y->stop) {
-        if (y->d_open) {
-            f_closedir(&y->d);
-            y->d_open = false;
-        }
+        dir_shut(y);
         stop_now(y, "stopped");
         return;
     }
@@ -1033,7 +1066,7 @@ static void step_reconcile(mail_sync_t *y) {
             y->after_save = PH_DONE;
             return;
         }
-        y->d_open = true;
+        dir_opened(y);
         memset(y->rec_seen, 0, sizeof(y->rec_seen));
         return;
     }
@@ -1066,8 +1099,7 @@ static void step_reconcile(mail_sync_t *y) {
             y->stats.cleaned++;
         return;
     }
-    f_closedir(&y->d);
-    y->d_open = false;
+    dir_shut(y);
     y->phase = PH_SAVE;
     y->after_save = PH_DONE;
     // The records the walk met no file for: their files have gone (an rm over SSH, a repair).
@@ -1107,7 +1139,7 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
         stop_now(y, fr_text(fr));
         return;
     }
-    y->f_open = true;
+    file_opened(y);
     y->write_failed = y->too_much = false;
     y->part_got = y->part_done = false;
     y->part_seq = y->part_bytes = 0;
@@ -1293,8 +1325,7 @@ static void finish_part(mail_sync_t *y) {
         if (keep)
             write_out(y);                   // its last bytes
         y->wlen = 0;
-        FRESULT fr = f_close(&y->f);
-        y->f_open = false;
+        FRESULT fr = file_shut(y);
         if (fr != FR_OK && !y->write_failed) {
             y->write_failed = true;
             y->write_fr = fr;
@@ -1352,7 +1383,7 @@ static void finish_part(mail_sync_t *y) {
     if (more && !y->too_much && !y->write_failed) {
         FRESULT fr = f_open(&y->f, y->dl_tmp, FA_WRITE | FA_CREATE_ALWAYS);
         if (fr == FR_OK) {
-            y->f_open = true;
+            file_opened(y);
         } else {
             y->write_failed = true;
             y->write_fr = fr;
@@ -1367,8 +1398,7 @@ static void finish_part(mail_sync_t *y) {
 static void cut_batch(mail_sync_t *y) {
     if (y->f_open) {
         y->wlen = 0;
-        f_close(&y->f);
-        y->f_open = false;
+        file_shut(y);
         f_unlink(y->dl_tmp);
     }
     if (y->o.clock_us)
@@ -1399,8 +1429,7 @@ static void cut_batch(mail_sync_t *y) {
 static void downloaded(mail_sync_t *y) {
     if (y->f_open) {
         y->wlen = 0;
-        f_close(&y->f);
-        y->f_open = false;
+        file_shut(y);
         f_unlink(y->dl_tmp);
     }
     if (y->o.clock_us)
@@ -1485,8 +1514,7 @@ bool mail_sync_save_now(mail_sync_t *y) {
     y->part_to = PART_NONE;
     mail_session_release(y->s);
     if (y->f_open) {
-        f_close(&y->f);
-        y->f_open = false;
+        file_shut(y);
         f_unlink(y->dl_tmp);
     }
     // The state is worth writing once the folder has been opened and its UIDVALIDITY checked.
@@ -1514,14 +1542,10 @@ void mail_sync_end(mail_sync_t *y) {
     card_same(y);                           // another card's files are left alone
     y->wlen = 0;
     if (y->f_open) {
-        f_close(&y->f);
-        y->f_open = false;
+        file_shut(y);
         f_unlink(y->dl_tmp);
     }
-    if (y->d_open) {
-        f_closedir(&y->d);
-        y->d_open = false;
-    }
+    dir_shut(y);
     if (y->s) {
         mail_session_handler(y->s, NULL, NULL);
         mail_session_release(y->s);         // a decided answer never finished: let the rest go

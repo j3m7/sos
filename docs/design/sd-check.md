@@ -61,10 +61,11 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
   `files_busy()` counts `files_hold()` holders (files/holds.h): file commands, SFTP handles,
   the pager, `sos.hashfile`, a staged write from `stage_open()` until its `.new` closes, and
   Lua's held file or directory while open (at most `LUA_HELD_IDLE_US` after the last request,
-  #849). The refusal shows the count, so a hold never given back shows. `tail -f` opens the
-  file per look and holds nothing. Mail's reads and a sync's download are the rest of #849:
-  until then an unmount cuts them, FatFs refuses the stale handle at its next use, and the
-  volume is untouched.
+  #849), and mail's open files: the message `mime_view.c` renders and its view file, the
+  message `mail save` copies from, the rendered text a reply quotes, the draft and the `.eml`
+  of a send (`outbox.c`), and a sync's `batch.part` download and its `tmp/` or `cur/` walk
+  (`sync.c`). The refusal shows the count, so a hold never given back shows. `tail -f` opens
+  the file per look and holds nothing.
 
 ## 2. The rule: only unmounted
 

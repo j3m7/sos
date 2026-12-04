@@ -1072,6 +1072,7 @@ typedef struct {
     bool st_open;
     FIL view;                               // the render's text
     bool view_open;
+    files_hold_t view_hold;                 // the files hold while view is open (#849)
     mail_quote_t q;
     FRESULT fr;                             // the first write error
     char out[512];
@@ -1187,9 +1188,17 @@ static const char *write_mark(const reply_job_t *j) {
     return fr == FR_OK ? NULL : "the mark can't be written";
 }
 
+// Close the render's text, if open, and give back its files hold (once).
+static void view_close(reply_job_t *j) {
+    if (!j->view_open)
+        return;
+    f_close(&j->view);
+    j->view_open = false;
+    files_release(j->view_hold);
+}
+
 static void reply_free(reply_job_t *j) {
-    if (j->view_open)
-        f_close(&j->view);
+    view_close(j);
     if (j->st_open)
         stage_abort(&j->st);                // not committed: the draft never appears
     // The placeholder new_draft_name() made, on the card it was made on: after a card swap the
@@ -1260,9 +1269,7 @@ static bool reply_step(shell_t *sh, void *arg, bool cancel) {
         }
     }
     bool cut = j->view_open && mail_quote_end(&j->q);
-    if (j->view_open)
-        f_close(&j->view);
-    j->view_open = false;
+    view_close(j);
     reply_flush(j);
     if (j->fr == FR_OK && fr != FR_OK)
         j->fr = fr;
@@ -1325,6 +1332,7 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
     j->no_text = status == MIME_VIEW_NO_TEXT;
     if (status == MIME_VIEW_DONE && f_open(&j->view, out_path, FA_READ) == FR_OK) {
         j->view_open = true;
+        j->view_hold = files_hold();
         mail_quote_init(&j->q, REPLY_QUOTE_MAX, reply_write, j);
     }
     shell_run_job(sh, reply_step, j);       // mime_view.h: not in a line, not STOPPED

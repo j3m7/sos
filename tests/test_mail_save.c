@@ -14,6 +14,7 @@
 #include "core/heaptag.h"
 #include "ff.h"
 #include "files/files.h"
+#include "files/sdcard.h"
 #include "files/stage.h"
 #include "fsck_disk.h"
 #include "mail/mail_cmd.h"
@@ -70,6 +71,14 @@ files_card_t files_card(void) {
 bool files_card_changed(files_card_t card) {
     return card != card_gen;
 }
+// The files holds (tests/stub_sdcard_gen.c) count on sdcard_generation(): with holds_see_swap
+// they see the change too, as on the board; without, only the save's own releases (#849).
+extern int stub_holders, stub_bad_releases;
+static bool holds_see_swap;
+static int most_holders;                // the most holds at once in a save
+uint32_t sdcard_generation(void) {
+    return holds_see_swap ? card_gen : 1;
+}
 
 static int steps, cancel_at;
 static int make_at;                     // make make_path at this step (0: never)
@@ -84,7 +93,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         if (make_at && steps == make_at)
             put_file(make_path, "theirs", 6);   // another shell, between steps
         bool cancel = cancel_at && steps == cancel_at;
-        if (!step(sh, arg, cancel) || cancel)
+        bool more = step(sh, arg, cancel);
+        if (stub_holders > most_holders)
+            most_holders = stub_holders;
+        if (!more || cancel)
             return;
     }
 }
@@ -181,9 +193,14 @@ static bool save(const char *msg, const char *part, bool force) {
     put_file(msg_for_lookup, msg, strlen(msg));
     said[0] = '\0';
     failed_calls = 0;
+    most_holders = 0;
     mail_save_cmd(&sh, "a", "1", part, force, NULL);
+    CHECK_EQ(stub_holders, 0);              // every hold given back, once (#849)
+    CHECK_EQ(stub_bad_releases, 0);
     CHECK(!locked);
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    if (holds_see_swap)                     // the stage saw the swap too: another card's .new
+        clear_dir("/var/tmp");              // is left alone (#446); here it is the same disk
     CHECK_EQ(count_dir("/var/tmp"), 0u);    // nothing left in the stage
     return failed_calls == 0;
 }
@@ -332,6 +349,7 @@ TEST(ctrl_c_leaves_nothing) {
     char *m = big_message(n, &len);
     clear_dir("/var/mail/_saved/a");
     CHECK(save(m, "1", false));             // a whole run: how many steps
+    CHECK_EQ(most_holders, 2);              // the message read and the stage written (#849)
     int total = steps;
     clear_dir("/var/mail/_saved/a");
     // The find pass reads MAIL_SAVE_STEP_BYTES a step; the step after the last read opens the
@@ -429,13 +447,15 @@ TEST(card_changed) {
     char *m = big_message(200 * 1024, &len);
     int open_at = (int)((len + MAIL_SAVE_STEP_BYTES - 1) / MAIL_SAVE_STEP_BYTES) + 1;
     const int at[] = {2, open_at, open_at + 3};      // finding, opening, copying
-    for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
-        change_card_at = at[i];
+    for (size_t i = 0; i < 2 * sizeof(at) / sizeof(at[0]); i++) {
+        holds_see_swap = i >= sizeof(at) / sizeof(at[0]);  // both ways the holds end (#849)
+        change_card_at = at[i % (sizeof(at) / sizeof(at[0]))];
         CHECK(!save(m, "1", false));
         change_card_at = 0;
         CHECK(strstr(said, "the card changed") != NULL);
         CHECK_EQ(count_dir("/var/mail/_saved/a"), 0u);
     }
+    holds_see_swap = false;
     free(m);
 }
 

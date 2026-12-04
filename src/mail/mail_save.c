@@ -38,6 +38,7 @@ typedef struct {
     bool staged;
     FIL in;
     bool in_open;
+    files_hold_t in_hold;               // the files hold while `in` is open (#849)
     uint8_t phase;
     mime_part_t part;
     uint64_t pos, end, written;
@@ -90,8 +91,11 @@ static void to_stage(void *arg, const uint8_t *b, size_t n) {
 }
 
 static void end_job(save_t *s, bool ok) {
-    if (s->in_open)
+    if (s->in_open) {
         f_close(&s->in);
+        s->in_open = false;
+        files_release(s->in_hold);
+    }
     if (s->staged && !ok)
         stage_abort(&s->st);
     mail_lock_release();
@@ -256,6 +260,7 @@ bool mail_save_start(shell_t *sh, const char *msg_path, const char *part, bool f
     if (f_open(&s->in, msg_path, FA_READ) != FR_OK)
         return fail(s, "the message isn't on the card (mail sync it again?)");
     s->in_open = true;
+    s->in_hold = files_hold();
     s->card = files_card();
     mime_parse_init((mime_parse_t *)s->walker, on_part, s);
     shell_run_job(sh, save_step, s);
