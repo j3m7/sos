@@ -490,6 +490,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_held.c
     src/lua/lua_mem.c
     src/lua/lua_numeral.c
+    src/lua/lua_seed.c
     src/lua/lua_repl.c
 )
 set(SOS_SOURCES_CHAT
