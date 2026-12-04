@@ -1,0 +1,41 @@
+SOS's change to FatFs R0.15 w/patch1 (in the SD library, src/ff15/source/ff.c), applied by
+cmake/fatfs_patch.cmake to a copy in the build directory: the two mount checks of FatFs R0.16
+patch 2 (elm-chan.org/fsw/ff/patches.html, July 10, 2026), carried over to R0.15. Drop this
+patch once the library moves to a FatFs that has them.
+
+- FAT12/16/32: a FAT of 0x200000 sectors or more (larger than the most clusters FAT32 allows
+  need) is refused, before the FAT area's size (sectors per FAT times the number of FATs) is
+  worked out in 32 bits.
+- exFAT: fewer than 256 clusters (MIN_EXFAT) is refused, as more than MAX_EXFAT already was.
+
+Patch 2's third change, to the exFAT label read in f_getlabel(), isn't carried: SOS builds with
+FF_USE_LABEL 0. src/files/fsck.c and fsck_exfat.c refuse the same volumes, as mount_volume()
+does. The file's lines end in CR LF, so the patch's do too.
+
+--- src/ff15/source/ff.c
++++ src/ff15/source/ff.c
+@@ -42,6 +42,7 @@
+ #define MAX_FAT16	0xFFF5			/* Max FAT16 clusters (differs from specs, but right for real DOS/Windows behavior) */
+ #define MAX_FAT32	0x0FFFFFF5		/* Max FAT32 clusters (not specified, practical limit) */
+ #define MAX_EXFAT	0x7FFFFFFD		/* Max exFAT clusters (differs from specs, implementation limit) */
++#define MIN_EXFAT	0x00000100		/* Min exFAT clusters (Not defined in specs, implementation limit) */	/* SOS: R0.16 patch 2 (src/files/patches/fatfs-mount-checks.patch) */
+ 
+ 
+ /* Character code support macros */
+@@ -3471,7 +3472,7 @@
+ 		if (fs->csize == 0)	return FR_NO_FILESYSTEM;	/* (Must be 1..32768 sectors) */
+ 
+ 		nclst = ld_dword(fs->win + BPB_NumClusEx);		/* Number of clusters */
+-		if (nclst > MAX_EXFAT) return FR_NO_FILESYSTEM;	/* (Too many clusters) */
++		if (nclst < MIN_EXFAT || nclst > MAX_EXFAT) return FR_NO_FILESYSTEM;	/* (Wrong cluster count) */	/* SOS: R0.16 patch 2 */
+ 		fs->n_fatent = nclst + 2;
+ 
+ 		/* Boundaries and Limits */
+@@ -3513,6 +3514,7 @@
+ 
+ 		fasize = ld_word(fs->win + BPB_FATSz16);		/* Number of sectors per FAT */
+ 		if (fasize == 0) fasize = ld_dword(fs->win + BPB_FATSz32);
++		if (fasize >= 0x200000) return FR_NO_FILESYSTEM;	/* (Must be smaller than max FAT size) */	/* SOS: R0.16 patch 2 */
+ 		fs->fsize = fasize;
+ 
+ 		fs->n_fats = fs->win[BPB_NumFATs];				/* Number of FATs */

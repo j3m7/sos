@@ -223,12 +223,18 @@ ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index);
    Read returns the number of bytes copied; 0 if none are waiting, or while more than half of
    the output buffer is still queued (flow control: input is held back until output drains).
    Write returns the number of bytes queued. If the output buffer is full it waits for room
-   (at most SSH_WRITE_WAIT_US, in server.c); only if the client isn't reading by then is the
-   rest dropped, and later writes drop without waiting until the buffer has drained. */
+   (at most SSH_WRITE_WAIT_US, in server.c, and only with stack enough left under the caller to
+   handle the client's messages meanwhile); only if the client isn't reading by then, or there
+   isn't the stack to wait, is the rest dropped, and later writes drop without waiting until the
+   buffer has drained. */
 int ssh_session_read(ssh_session_t *ss, char *buf, int length);
 int ssh_session_write(ssh_session_t *ss, const char *buf, int length);
 /* Bytes ssh_session_write() takes now without waiting (0 if the client isn't reading). */
 int ssh_session_write_space(ssh_session_t *ss);
+/* More output is queued than the input side's reserve (as when ssh_session_read() holds input
+   back) and it is still going out: the client is reading, not stalled or gone. Code that prints
+   in steps waits for this to clear, so the buffer doesn't fill under it. */
+bool ssh_session_output_backlog(ssh_session_t *ss);
 /* Send what ssh_session_write() queued. Call after the session's shell has run. */
 void ssh_session_send_output(ssh_session_t *ss);
 

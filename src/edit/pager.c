@@ -68,51 +68,92 @@ static const unsigned char *at(pager_t *p, size_t off, size_t want, bool backwar
 
 // --- lines ---------------------------------------------------------------------------------------
 
-// The '\n' at or after off: its offset, or the end of the text.
-static size_t find_nl(pager_t *p, size_t off) {
-    while (off < p->src.size) {
+// Lines are split at '\n' and at the multiples of PAGER_LINE_MAX (L below) that is_break() picks
+// (pager.h): c with 0 < c < size and no '\n' in [c - L, c). Only lines longer than L are split,
+// and every walk below reads at most 2L.
+#define L PAGER_LINE_MAX
+
+// The bytes from just past the last '\n' before pos up to pos, at most L (it reads no further
+// back). L when a read fails, as a run that long would be.
+static size_t run_before(pager_t *p, size_t pos) {
+    size_t run = 0;
+    while (pos > 0 && run < L) {
+        size_t avail;
+        if (!at(p, pos - 1, 1, true, &avail))
+            return L;
+        // The window holds [win_off, pos): look back through it.
+        const unsigned char *base = (const unsigned char *)p->win;
+        for (size_t i = pos - p->win_off; i > 0; i--) {
+            if (base[i - 1] == '\n')
+                return run;
+            if (++run >= L)
+                return L;
+        }
+        pos = p->win_off;
+    }
+    return run;
+}
+
+// Does a line start at c because a run without '\n' is split there?
+static bool is_break(pager_t *p, size_t c) {
+    return c > 0 && c < p->src.size && c % L == 0 && run_before(p, c) >= L;
+}
+
+// The start of the line after the one starting at off, or the end of the text (a text that ends
+// with a '\n' has no empty line after it). The line ends at its '\n', or else at the first
+// multiple of L at least L past off: no split comes earlier (a split at c needs the L bytes
+// before c inside this line, without a '\n'), and that one is a split if it comes before the end.
+static size_t next_line(pager_t *p, size_t off) {
+    size_t cut = (off + 2 * L - 1) / L * L;
+    size_t stop = cut < p->src.size ? cut : p->src.size;
+    while (off < stop) {
         size_t avail;
         const unsigned char *s = at(p, off, 1, false, &avail);
         if (!s || !avail)
-            break;
+            return p->src.size;
+        if (avail > stop - off)
+            avail = stop - off;
         const unsigned char *q = memchr(s, '\n', avail);
         if (q)
-            return off + (size_t)(q - s);
+            return off + (size_t)(q - s) + 1;
         off += avail;
     }
-    return p->src.size;
+    return stop;
 }
 
-// The start of the line holding pos (pos <= size): just past the last '\n' before pos, or 0.
+// The start of the line holding pos (pos <= size): just past the last '\n' before pos, or the
+// split before pos, or 0. The split can only be at c0, the last multiple of L before the end and
+// not past pos; it is one unless [c0 - L, c0) has a '\n', so only [c0 - L, pos) is searched.
 static size_t line_start(pager_t *p, size_t pos) {
-    while (pos > 0) {
+    size_t c0 = pos / L * L;
+    if (c0 > 0 && c0 >= p->src.size)
+        c0 -= L;                            // a split is inside the text
+    size_t from = c0 >= L ? c0 - L : 0;
+    while (pos > from) {
         size_t avail;
         if (!at(p, pos - 1, 1, true, &avail))
             return 0;
-        // The window holds [win_off, pos): look back through it.
+        // The window holds [win_off, pos): look back through it, to `from` at most.
         const unsigned char *base = (const unsigned char *)p->win;
-        for (size_t i = pos - p->win_off; i > 0; i--)
+        size_t low = from > p->win_off ? from - p->win_off : 0;
+        for (size_t i = pos - p->win_off; i > low; i--)
             if (base[i - 1] == '\n')
                 return p->win_off + i;
-        pos = p->win_off;
+        pos = p->win_off + low;
     }
-    return 0;
-}
-
-// The start of the line after the one at off, or the end of the text (a text that ends with a
-// '\n' has no empty line after it).
-static size_t next_line(pager_t *p, size_t off) {
-    size_t nl = find_nl(p, off);
-    return nl < p->src.size ? nl + 1 : p->src.size;
+    return c0;
 }
 
 static int text_rows(const pager_t *p) {
     return p->scr.rows - 1;
 }
 
-// The '\n's in [from, to), and the last byte there (*last, left alone for an empty range). False
-// if a read failed. One pass over that part of the text.
-static bool count_nls(pager_t *p, size_t from, size_t to, long *n, unsigned char *last) {
+// The '\n's in [from, to) and the splits there (is_break()), added to *n; the last byte there
+// (*last, left alone for an empty range); *run carried along: the bytes since the last '\n' (at
+// most L), as run_before(from) gives it at the start. False if a read failed. One pass over that
+// part of the text.
+static bool count_lines(pager_t *p, size_t from, size_t to, long *n, unsigned char *last,
+                        size_t *run) {
     size_t off = from;
     while (off < to) {
         size_t avail;
@@ -121,9 +162,28 @@ static bool count_nls(pager_t *p, size_t from, size_t to, long *n, unsigned char
             return false;
         if (avail > to - off)
             avail = to - off;
-        for (const unsigned char *q = s, *stop = s + avail; (q = memchr(q, '\n', (size_t)(stop - q))) != NULL; q++)
-            (*n)++;
         *last = s[avail - 1];
+        size_t i = 0;
+        do {                                // avail >= 1: at least one piece
+            const unsigned char *q = memchr(s + i, '\n', avail - i);
+            size_t end = q ? (size_t)(q - s) : avail;   // [i, end) has no '\n'
+            // Splits at the multiples of L in [off + i, off + end], within this piece; the run
+            // before c is *run plus the bytes from off + i to c.
+            size_t c = (off + i + L - 1) / L * L;
+            for (; c <= off + end && c < off + avail; c += L)
+                if (c > 0 && *run + (c - (off + i)) >= L)
+                    (*n)++;
+            if (q) {
+                (*n)++;
+                *run = 0;
+                i = end + 1;
+            } else {
+                *run += end - i;
+                if (*run > L)
+                    *run = L;
+                i = avail;
+            }
+        } while (i < avail);
         off += avail;
     }
     return true;
@@ -249,7 +309,8 @@ void pager_grow(pager_t *p, size_t size) {
     if (p->lines >= 0) {
         long n = before != '\n' ? p->lines - 1 : p->lines;
         unsigned char last = '\n';
-        if (count_nls(p, old, size, &n, &last) && !p->failed) {
+        size_t run = run_before(p, old);    // whether old, or a multiple of L past it, splits
+        if (count_lines(p, old, size, &n, &last, &run) && !p->failed) {
             p->lines = last != '\n' ? n + 1 : n;
         } else {
             p->lines = -1;
@@ -332,9 +393,21 @@ static bool matches(pager_t *p, size_t off, size_t qn) {
     return s && avail >= qn && same(p, s, p->last_find, qn);
 }
 
+// One byte passed by a search at offset c, before it is looked at: a split there starts a line
+// (not at the search's own start: that line's number is known), and the run goes on.
+static void search_pass(pager_t *p, size_t c, unsigned char byte, long *count) {
+    if (c > 0 && c != p->scan.from && c % L == 0 && p->scan.run >= L)
+        (*count)++;
+    if (byte == '\n')
+        p->scan.run = 0;
+    else if (p->scan.run < L)
+        p->scan.run++;
+}
+
 // Search on in [*off, stop) for last_find, reading at most `budget` bytes: 1 and *hit when found,
 // 0 when [*off, stop) holds no match, -1 when the budget ran out first (*off: where to go on),
-// -2 when a read failed. *nls counts the '\n's passed (how many lines down the match is).
+// -2 when a read failed. *nls counts the lines started (the '\n's and the splits passed: how many
+// lines down the match is); p->scan.run carries the run from step to step.
 static int search(pager_t *p, size_t *off_io, size_t stop, size_t budget, size_t *hit, long *nls) {
     const char *q = p->last_find;
     size_t qn = strlen(q), off = *off_io, start = off;
@@ -355,7 +428,12 @@ static int search(pager_t *p, size_t *off_io, size_t stop, size_t budget, size_t
             avail = stop - off;
         size_t i = 0;
         while (i < avail) {
-            if (first_byte(p, s[i])) {
+            // A split here starts the line a match here is on: counted first. The run is moved
+            // past this byte too, so a match found here (which ends the search) leaves it one
+            // ahead, which nothing reads.
+            unsigned char byte = s[i];
+            search_pass(p, off + i, byte, &count);
+            if (first_byte(p, byte)) {
                 if (i + qn <= avail) {
                     if (same(p, s + i, q, qn)) {
                         *hit = off + i;
@@ -376,7 +454,7 @@ static int search(pager_t *p, size_t *off_io, size_t stop, size_t budget, size_t
                     break;                  // s is stale: fetch again from here
                 }
             }
-            if (s[i] == '\n')
+            if (byte == '\n')
                 count++;
             i++;
         }
@@ -439,12 +517,15 @@ static void find_next(pager_t *p, bool again) {
         from = p->hit + 1;                  // a match starting with '\n' ends its line
         from_line = p->hit_line + (q[0] == '\n' ? 1 : 0);
     }
+    if (from > p->top && is_break(p, from))
+        from_line = p->hit_line + 1;        // past a match that ends just before a split
     memset(&p->scan, 0, sizeof(p->scan));
     p->scan.kind = SCAN_FIND;
     p->scan.from = from;
     p->scan.from_line = from_line;
     p->scan.off = from;
     p->scan.stop = p->src.size;
+    p->scan.run = run_before(p, from);
 }
 
 // --- scans (#540) --------------------------------------------------------------------------------
@@ -474,7 +555,7 @@ static void scan_end(pager_t *p) {
 static size_t count_step(pager_t *p, size_t budget) {
     size_t from = p->scan.off;
     size_t to = p->scan.stop - from > budget ? from + budget : p->scan.stop;
-    if (!count_nls(p, from, to, &p->scan.n, &p->scan.last) || p->failed) {
+    if (!count_lines(p, from, to, &p->scan.n, &p->scan.last, &p->scan.run) || p->failed) {
         scan_end(p);                        // the status row says the read failed
         return to - from;
     }
@@ -517,6 +598,7 @@ static size_t find_step(pager_t *p, size_t budget) {
         p->scan.off = 0;
         p->scan.stop = p->scan.from;
         p->scan.n = 0;
+        p->scan.run = 0;
         return used;
     }
     scan_end(p);
@@ -696,19 +778,23 @@ static void begin_frame(void *ctx) {
     (void)ctx;
 }
 
-// One text row: the line starting at pos, from column col_off, through the window. The matches
+// One text row: the line starting at pos and ending at end (next_line()), from column col_off,
+// through the window. The walk to col_off stays inside the line, so it reads at most 2L. A unit
+// cut by a split at end shows as the invalid bytes it then is (screen_unit()). The matches
 // of the last search are in reverse video: switched on and off only beside a unit that is shown
 // (so a row's escapes stay within SCREEN_ROW_BYTES however many matches are scrolled off to the
 // left), and always off at the row's end, so a match cut by the edge leaves nothing inverted.
-static size_t text_row(pager_t *p, size_t pos, char *out, size_t n) {
+static size_t text_row(pager_t *p, size_t pos, size_t end, char *out, size_t n) {
     size_t col = 0, left = p->col_off, right = left + (size_t)p->scr.cols;
     size_t qn = strlen(p->last_find), lit_end = pos;   // matches cover [.., lit_end)
     bool lit = false;                                   // reverse video is on
-    while (pos < p->src.size && col < right) {
+    while (pos < end && col < right) {
         size_t avail;
         const unsigned char *s = at(p, pos, SCREEN_UNIT_MAX, false, &avail);
         if (!s || !avail || s[0] == '\n')
             break;
+        if (avail > end - pos)
+            avail = end - pos;
         unit_t u = screen_unit(s, avail, col);
         if (qn) {
             unsigned starts = 0;            // bytes of the unit that may start a match
@@ -814,9 +900,10 @@ static size_t render_row(void *ctx, int r, char *out) {
         if (p->draw_past_end) {
             out[n++] = '~';
         } else {
-            n = text_row(p, p->draw_pos, out, n);
+            size_t next = next_line(p, p->draw_pos);
+            n = text_row(p, p->draw_pos, next, out, n);
             p->shown++;
-            p->draw_pos = next_line(p, p->draw_pos);
+            p->draw_pos = next;
             if (p->draw_pos >= p->src.size) {
                 p->draw_past_end = true;
                 if (p->lines < 0 && !p->failed)     // the end is on screen: the count is known

@@ -579,6 +579,11 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack
   the last script used.
 - **Speed** (debug build): `fib(25)` takes 1.4 s; a million-iteration floating-point loop 2.6 s.
+- **Numerals:** text is converted to a float only up to 200 characters, spaces around it
+  included (Lua's own limit for its second try at a numeral). `tonumber` of longer text is
+  `nil`, arithmetic on it is an error, and a longer numeral in code is "malformed number".
+  Numerals that fit an integer (`tonumber("123")`, `0xff`) aren't affected. The conversion's
+  memory comes from the heap, outside the 128 KB limit, so this keeps it small.
 - **Prototype limits:** numbers are formatted with newlib's `snprintf`
   on core 1 (its float conversion has state that isn't safe to share between cores, and core 0
   doesn't use it today).

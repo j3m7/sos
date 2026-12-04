@@ -2,7 +2,8 @@
 # 697e33c65a3a36231e91b0d2d121611110978454; pico-sshd is GPL-3.0-or-later (see THIRD_PARTY.md).
 # SOS changes: SP assembly selection scoped to the wolfssl target
 #   (upstream used add_compile_definitions(), defining a global 'wolfssl' macro), and
-#   WOLFSSL_SP_ARM_CORTEX_M for sp_int.c's assembly.
+#   WOLFSSL_SP_ARM_CORTEX_M for sp_int.c's assembly, and three files patched
+#   (cmake/wolfssl_patch.cmake).
 
 # wolfssl_pico.cmake
 #
@@ -28,6 +29,9 @@
         "${WOLFSSL_ROOT}/wolfcrypt/src/evp.c"
         "${WOLFSSL_ROOT}/wolfcrypt/src/misc.c"
     )
+    # tls13.c, internal.c and sp_cortexm.c with SOS's patches (cmake/wolfssl_patch.cmake).
+    include(${CMAKE_CURRENT_LIST_DIR}/wolfssl_patch.cmake)
+    sos_wolfssl_patched(${WOLFSSL_ROOT} WOLFSSL_SRC)
 
     add_library(wolfssl INTERFACE)
     target_include_directories(wolfssl SYSTEM INTERFACE ${WOLFSSL_ROOT})  # third-party: no SOS warnings
