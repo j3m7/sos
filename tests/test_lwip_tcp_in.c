@@ -312,8 +312,9 @@ TEST(a_session_queues_at_most_its_send_buffer_however_it_is_acked) {
     CHECK_EQ(conn->mss, TCP_MSS);
     mem_size_t heap = lwip_stats.mem.used;
     CHECK_EQ(fill(TCP_MSS), SND_CAP);
-    CHECK(lwip_stats.mem.used - heap >= SND_CAP);
-    CHECK(lwip_stats.mem.used - heap <= SND_CAP + (SND_CAP / TCP_MSS) * SEG_HEAP);
+    u32_t queued = (u32_t)(lwip_stats.mem.used - heap);
+    CHECK(queued >= SND_CAP);
+    CHECK(queued <= SND_CAP + (SND_CAP / TCP_MSS) * SEG_HEAP);
     ack(TCP_MSS);                               // one segment acknowledged: one segment's room
     CHECK_EQ(tcp_sndbuf(conn), TCP_MSS);
     CHECK_EQ(fill(TCP_MSS), TCP_MSS);
