@@ -73,7 +73,9 @@
 //   used for accounting, and bad clusters aren't counted.
 // - exFAT walk: the root is read along its FAT chain; a subdirectory for DataLength / 32
 //   entries, contiguously when NoFatChain is set, else along its chain, and at most FatFs's
-//   MAX_DIR_EX (256 MB, 8388608 entries); a longer one is noted, and repair frees nothing.
+//   MAX_DIR_EX (256 MB, 8388608 entries); a longer one is noted, and repair frees nothing. So is
+//   a FAT-chained one whose chain is longer than its DataLength: FatFs reads such a directory
+//   along its chain to the end, the walk only DataLength / 32 entries (#921).
 //   A set with problems is still followed when its stream entry was read and its first
 //   cluster is in range (FatFs refuses it, but the bitmap holds its clusters).
 //   The chains of directories, the bitmap and the up-case table are checked against their
