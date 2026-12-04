@@ -1016,6 +1016,11 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_link_libraries(test_lua_repl PRIVATE lua_host)
     add_test(NAME lua_repl COMMAND test_lua_repl)
 
+    # src/lua/lua_numeral.c: the float conversion Lua uses converts numerals up to a length only.
+    add_executable(test_lua_numeral test_lua_numeral.c ${SOS_ROOT}/src/lua/lua_numeral.c)
+    target_include_directories(test_lua_numeral PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME lua_numeral COMMAND test_lua_numeral)
+
     # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
     add_executable(test_lua_match test_lua_match.c)
     target_include_directories(test_lua_match PRIVATE ${SOS_ROOT}/src)
