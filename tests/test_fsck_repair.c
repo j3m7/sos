@@ -1053,6 +1053,62 @@ TEST(exfat_directory_past_65536_entries) {
     fsck_disk_free(d);
 }
 
+// exFAT: a subdirectory whose DataLength is more than FatFs reads (MAX_DIR_EX, 256 MB): read
+// only that far, noted, and nothing is freed, not even a lost cluster elsewhere. A sparse 1 GB
+// image; FatFs makes /d, then its stream entry is given 256 MB + 1 cluster, NoFatChain.
+TEST(exfat_directory_past_fatfs_limit_frees_nothing) {
+    fsck_disk_t *d = fsck_disk_format(2097152u, FM_EXFAT, 1, 4096);
+    CHECK(d && fsck_disk_mount(d));
+    if (!d)
+        return;
+    CHECK_EQ(f_mkdir("/d"), FR_OK);
+    fsck_disk_unmount();
+    damage_exfat_t g;
+    CHECK(damage_exfat_parse(d, &g));
+    // The root's first cluster holds /d's set: file entry, stream entry, one name entry.
+    uint64_t lba = g.heap + (uint64_t)(g.root - 2) * g.spc;
+    uint8_t set[3 * 32];
+    bool found = false;
+    for (uint32_t k = 0; k < g.spc && !found; k++) {
+        uint8_t s[512];
+        fsck_disk_get(d, lba + k, s);
+        for (unsigned o = 0; o + sizeof(set) <= 512 && !found; o += 32) {
+            if (s[o] != 0x85 || s[o + 1] != 2 || s[o + 32] != 0xC0 || s[o + 64] != 0xC1 ||
+                    s[o + 32 + 3] != 1 || s[o + 66] != 'd')
+                continue;
+            found = true;
+            memcpy(set, s + o, sizeof(set));
+            uint64_t len = 0x10000000u + 4096u;
+            set[32 + 1] |= 0x02;                                // NoFatChain
+            for (int b = 0; b < 8; b++)
+                set[32 + 8 + b] = set[32 + 24 + b] = (uint8_t)(len >> (8 * b));
+            uint16_t sum = 0;
+            for (unsigned i = 0; i < sizeof(set); i++)
+                if (i != 2 && i != 3)
+                    sum = (uint16_t)(((sum & 1) ? 0x8000u : 0) + (sum >> 1) + set[i]);
+            set[2] = (uint8_t)sum;
+            set[3] = (uint8_t)(sum >> 8);
+            memcpy(s + o, set, sizeof(set));
+            fsck_disk_put(d, lba + k, s);
+        }
+    }
+    CHECK(found);
+    uint32_t lost = g.count + 1;                                // the last cluster
+    CHECK(!damage_bit_get(d, &g, lost));
+    damage_bit_set(d, &g, lost, true);
+    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
+                    .sectors = fsck_disk_sectors(d)};
+    rep_t r;
+    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
+    CHECK(has_line(&rep_check, "note: /d: more than 8388608 entries: the rest isn't checked, "
+                               "and nothing is freed"));
+    CHECK(r.plan.unread);
+    CHECK(r.plan.lost_clusters >= 1);
+    CHECK_EQ(r.done.lost_clusters, 0);
+    CHECK(damage_bit_get(d, &g, lost));
+    fsck_disk_free(d);
+}
+
 // FSInfo already unknown before the repair: the repair doesn't invalidate it, so it doesn't set
 // it either (#558): FatFs counts it at the next mount, as before. Not in the damage catalogue,
 // whose stale-FSInfo fault refuses an FSInfo that is unknown already.
@@ -1241,6 +1297,7 @@ TEST_MAIN(
     RUN(unread_directory_frees_nothing);
     RUN(directory_past_fatfs_limit_frees_nothing);
     RUN(exfat_directory_past_65536_entries);
+    RUN(exfat_directory_past_fatfs_limit_frees_nothing);
     RUN(unknown_fsinfo_is_left_unknown);
     RUN(empty_file_with_chain);
     RUN(exfat_one_write_per_sector);
