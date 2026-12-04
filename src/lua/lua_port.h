@@ -19,6 +19,13 @@ void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the s
 
 #define lua_getlocaledecpoint()         '.'
 
+// Numerals to floats (luaconf.h's lua_str2number and lua_strx2number are strtod): only up to
+// LUA_NUMERAL_MAX characters (lua_numeral.h). A longer text isn't a number, and a longer numeral in
+// source code is "malformed number". stdlib.h's prototype, included after this, then declares
+// sos_lua_strtod, the same signature.
+#include "lua/lua_numeral.h"
+#define strtod                          sos_lua_strtod
+
 // Nested C calls: each pcall, callback from C (string.gsub, table.sort, load), metamethod,
 // coroutine and parser nesting level uses core 1's C stack (32 KB, LUA_CORE1_STACK). Plain
 // Lua-to-Lua calls don't count. Measured per level on the board (`mem` after a script):

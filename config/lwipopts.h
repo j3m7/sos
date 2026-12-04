@@ -112,6 +112,12 @@
 #define LWIP_NETIF_TX_SINGLE_PBUF   1
 #define LWIP_CHKSUM_ALGORITHM       3
 
+// lwIP's random numbers (DNS ids and ports, DHCP transaction ids, first local ports, ping ids):
+// a keystream keyed from wolfCrypt's DRBG (src/net/netrand.h), not the SDK's get_rand_32(), whose
+// generator's state seeds the DRBG and shouldn't show on the wire.
+unsigned int sos_net_rand(void);
+#define LWIP_RAND()                 sos_net_rand()
+
 // SNTP (src/time/timesync.c): only on request (`time sync sntp`, console only); the clock is
 // synced over NTS (#513, audit F134).
 #define SNTP_SERVER_DNS             1
