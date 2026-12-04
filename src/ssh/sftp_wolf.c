@@ -50,7 +50,7 @@
 #define WOLFSSH_SFTP_DIRS_FULL(ssh) sftp_fs_dirs_full(ssh)
 // Attribute changes (SETSTAT, FSETSTAT): wolfSSH 1.6.0 compiles them out for FatFs, so every one
 // failed and every scp upload printed "remote fsetstat: Failure" (#676). The patched wolfsftp.c
-// (cmake/wolfsftp_patch.cmake) brings them back under WOLFSSH_FATFS_SETSTAT, with these: sizes
+// (cmake/wolfssh_patch.cmake) brings them back under WOLFSSH_FATFS_SETSTAT, with these: sizes
 // and modification times are set; owner and permission changes are accepted and ignored (FAT has
 // neither), once the path has passed files_write_allowed(). See src/ssh/sftp_fs.h.
 #define WOLFSSH_FATFS_SETSTAT
@@ -79,5 +79,5 @@ static int SFTP_SetModeHandle(void *fs, WFD handle, word32 mode) {
 #endif
 
 // wolfSSH's src/wolfsftp.c with SOS's patch, made in the build directory (SOS_WOLFSFTP_C, set by
-// cmake/wolfsftp_patch.cmake).
+// cmake/wolfssh_patch.cmake).
 #include SOS_WOLFSFTP_C

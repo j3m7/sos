@@ -255,7 +255,7 @@ DSTATUS disk_status(BYTE pdrv) {
 }
 
 int64_t fsck_disk_reads_left = -1;
-void (*fsck_disk_on_read)(void);
+void (*fsck_disk_on_read)(LBA_t sector);
 
 DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
     if (pdrv || !cur)
@@ -266,7 +266,7 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
         fsck_disk_reads_left--;
     bool ok = fsck_disk_read(cur, sector, count, buff);
     if (fsck_disk_on_read)
-        fsck_disk_on_read();                // as the board's read path calls its hooks
+        fsck_disk_on_read(sector);          // as the board's read path calls its hooks
     return ok ? RES_OK : RES_PARERR;
 }
 

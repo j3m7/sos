@@ -10,7 +10,9 @@
 //   - the key exchange is the firmware's first choice, mlkem768x25519-sha256 (ML-KEM is on in
 //     this build whatever the compiler: tests/wolfssh_host/user_settings.h);
 //   - a key that isn't trusted is refused (by the server's callback; neither side logs in);
-//   - the same seed gives the same bytes from the server, so a fuzz input can be replayed.
+//   - the same seed gives the same bytes from the server, so a fuzz input can be replayed;
+//   - an ECDH key exchange (ecdh-sha2-nistp256, which the server offers too) in which one of the
+//     server's two key allocations fails ends that connection cleanly, whichever one it is.
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -18,6 +20,8 @@
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/asn_public.h>
+#include <wolfssl/wolfcrypt/ecc.h>
+#include <wolfssl/wolfcrypt/memory.h>
 #include <wolfssl/wolfcrypt/ed25519.h>
 #include <wolfssh/ssh.h>
 #include <wolfssh/keygen.h>
@@ -138,12 +142,41 @@ static int server_auth_types(WOLFSSH *ssh, void *ctx) {
 
 // --- one login -----------------------------------------------------------------------------------
 
+// --- allocations ---------------------------------------------------------------------------------
+
+// While fail_ecc_at is set, the fail_ecc_at-th allocation the size of an ecc_key fails (from the
+// first after it is set), and every block is filled with 0xCC first, so storage that is freed
+// without being initialized holds garbage, not zeros, as the board's heap can.
+static int fail_ecc_at, ecc_allocs;
+static bool ecc_failed;
+
+static void *fill_malloc(size_t n) {
+    if (fail_ecc_at && n == sizeof(ecc_key) && ++ecc_allocs == fail_ecc_at) {
+        ecc_failed = true;
+        return NULL;
+    }
+    void *p = malloc(n);
+    if (p && fail_ecc_at)
+        memset(p, 0xCC, n);
+    return p;
+}
+
+static void fill_free(void *p) {
+    free(p);
+}
+
+static void *fill_realloc(void *p, size_t n) {
+    return realloc(p, n);
+}
+
 typedef struct {
     int client, server;             // wolfSSH_connect() and wolfSSH_accept() results
     int server_error, client_error;
-    char kex[64];
+    char kex[64], curve[32];
     pipe_t to_client;               // everything the server sent (the caller frees .data)
 } login_t;
+
+static const char *client_kex;      // the client's key exchange list (NULL: wolfSSH's)
 
 static login_t login(void) {
     login_t r = {0};
@@ -172,6 +205,8 @@ static login_t login(void) {
     wolfSSH_SetIOReadCtx(client, &client_end);
     wolfSSH_SetIOWriteCtx(client, &client_end);
     CHECK_EQ(wolfSSH_SetUsername(client, "user"), WS_SUCCESS);
+    if (client_kex)
+        CHECK_EQ(wolfSSH_SetAlgoListKex(client, client_kex), WS_SUCCESS);
 
     r.client = r.server = WS_FATAL_ERROR;
     bool client_done = false, server_done = false;
@@ -192,6 +227,7 @@ static login_t login(void) {
             break;
     }
     wolfSSH_GetText(server, WOLFSSH_TEXT_KEX_ALGO, r.kex, sizeof(r.kex));
+    wolfSSH_GetText(server, WOLFSSH_TEXT_KEX_CURVE, r.curve, sizeof(r.curve));
     wolfSSH_free(client);
     wolfSSH_free(server);
     wolfSSH_CTX_free(cctx);
@@ -237,6 +273,42 @@ TEST(a_key_that_isnt_trusted_is_refused) {
     free(r.to_client.data);
 }
 
+// The server allocates two keys for an ECDH key exchange. When either allocation fails, the
+// connection ends there: the other key, allocated but never set up, is freed as it is (ASan sees
+// any write into or past it). Each ecc_key allocation of the login in turn fails, from the first,
+// until one login runs through without reaching the n-th.
+TEST(a_failed_ecdh_key_allocation_ends_the_login_cleanly) {
+    setup();
+    offered = trusted = &user_key;
+    client_kex = "ecdh-sha2-nistp256";
+    login_t ok = login();
+    CHECK_EQ(ok.server, WS_SUCCESS);
+    CHECK(!strcmp(ok.kex, "ECDH"));             // wolfSSH's name for the ECDH family
+    CHECK(!strcmp(ok.curve, "nistp256"));
+    free(ok.to_client.data);
+
+    CHECK_EQ(wolfSSL_SetAllocators(fill_malloc, fill_free, fill_realloc), 0);
+    int failed = 0, n;
+    for (n = 1; n < 20; n++) {
+        fail_ecc_at = n;
+        ecc_allocs = 0;
+        ecc_failed = false;
+        login_t r = login();
+        free(r.to_client.data);
+        if (!ecc_failed) {
+            CHECK_EQ(r.server, WS_SUCCESS);     // past the last one: a normal login
+            break;
+        }
+        CHECK(r.server != WS_SUCCESS || r.client != WS_SUCCESS);
+        failed++;
+    }
+    fail_ecc_at = 0;
+    CHECK_EQ(wolfSSL_SetAllocators(malloc, free, realloc), 0);
+    client_kex = NULL;
+    CHECK(n < 20);
+    CHECK(failed >= 2);                         // at least the server's two keys
+}
+
 TEST(the_same_seed_gives_the_same_server_bytes) {
     setup();
     offered = trusted = &user_key;
@@ -269,5 +341,6 @@ TEST_MAIN(
     RUN(a_trusted_key_logs_in_over_the_firmwares_key_exchange);
     RUN(a_key_that_isnt_trusted_is_refused);
     RUN(the_same_seed_gives_the_same_server_bytes);
+    RUN(a_failed_ecdh_key_allocation_ends_the_login_cleanly);
     RUN(an_empty_sftp_path_resolves_to_the_start_path);
 )
