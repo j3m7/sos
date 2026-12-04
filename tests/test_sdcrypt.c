@@ -15,6 +15,8 @@
 #include <unistd.h>
 
 #include "files/sdcrypt.h"
+
+#include <wolfssl/wolfcrypt/memory.h>
 #include "sdcrypt_tool.h"       // tools/host/sdcrypt.c, built with SDCRYPT_TOOL_NO_MAIN
 #include "test.h"
 
@@ -36,7 +38,7 @@ static void setup(void) {
 TEST(header_round_trip) {
     setup();
     uint8_t sector[512];
-    CHECK(sdcrypt_header_build(sector, devkey, card_id, nonce, data_key));
+    CHECK_EQ(sdcrypt_header_build(sector, devkey, card_id, nonce, data_key), SDCRYPT_OK);
     CHECK(sdcrypt_is_header(sector));
     CHECK(!memcmp(sector, "SOS-CRYPT-CARD\0\0", 16));
     // The data key isn't stored in the clear.
@@ -421,17 +423,86 @@ TEST(wrap_key_known_answer) {
         base[i] = (uint8_t)(0x40 + i);
         owner[i] = (uint8_t)(0x80 + i);
     }
-    CHECK(sdcrypt_wrap_key(key, base, owner));
+    CHECK_EQ(sdcrypt_wrap_key(key, base, owner), SDCRYPT_OK);
     CHECK_MEM(key, want, sizeof(want));
     // Another owner (the configuration was erased and set up again): another key. Another board
     // (another base): another key.
     owner[31] ^= 1;
-    CHECK(sdcrypt_wrap_key(other, base, owner));
+    CHECK_EQ(sdcrypt_wrap_key(other, base, owner), SDCRYPT_OK);
     CHECK(memcmp(key, other, 32) != 0);
     owner[31] ^= 1;
     base[0] ^= 1;
-    CHECK(sdcrypt_wrap_key(other, base, owner));
+    CHECK_EQ(sdcrypt_wrap_key(other, base, owner), SDCRYPT_OK);
     CHECK(memcmp(key, other, 32) != 0);
+}
+
+// The cipher states are allocated (wolfCrypt's allocator): without memory each call says so,
+// leaves nothing behind (no key, no info, a zeroed sector), and a card with a header isn't
+// called locked or plain while one copy wasn't tried. With memory again, all is as before.
+static int fail_allocs;
+static wolfSSL_Malloc_cb real_malloc;
+static wolfSSL_Free_cb real_free;
+static wolfSSL_Realloc_cb real_realloc;
+
+static void *failing_malloc(size_t n) {
+    if (fail_allocs)
+        return NULL;
+    return real_malloc ? real_malloc(n) : malloc(n);
+}
+
+static void allocs_fail(bool on) {
+    static bool saved;
+    if (!saved)
+        wolfSSL_GetAllocators(&real_malloc, &real_free, &real_realloc);
+    saved = true;
+    fail_allocs = on;
+    wolfSSL_SetAllocators(on ? failing_malloc : real_malloc, real_free, real_realloc);
+}
+
+TEST(no_memory_for_the_cipher_state_is_said_and_leaves_nothing) {
+    setup();
+    uint8_t base[32], owner[32], key[32], s[512], other[512];
+    sdcrypt_info_t info;
+    bool from_backup;
+    uint8_t zero_info[sizeof(info)] = {0}, zero_key[32] = {0}, zero_sector[512] = {0};
+    memset(base, 0x11, sizeof(base));
+    memset(owner, 0x22, sizeof(owner));
+    CHECK_EQ(sdcrypt_header_build(s, devkey, card_id, nonce, data_key), SDCRYPT_OK);
+    CHECK_EQ(sdcrypt_header_build(other, other_devkey, card_id, nonce, data_key), SDCRYPT_OK);
+
+    allocs_fail(true);
+    memset(key, 0x5a, sizeof(key));
+    CHECK_EQ(sdcrypt_wrap_key(key, base, owner), SDCRYPT_NO_MEMORY);
+    CHECK_MEM(key, zero_key, sizeof(key));
+    uint8_t built[512];
+    memset(built, 0x5a, sizeof(built));
+    CHECK_EQ(sdcrypt_header_build(built, devkey, card_id, nonce, data_key), SDCRYPT_NO_MEMORY);
+    CHECK_MEM(built, zero_sector, sizeof(built));
+    memset(&info, 0x5a, sizeof(info));
+    CHECK_EQ(sdcrypt_header_open(s, devkey, &info), SDCRYPT_NO_MEMORY);
+    CHECK_MEM(&info, zero_info, sizeof(info));
+    CHECK_EQ(sdcrypt_card_open(s, s, devkey, &info, &from_backup), SDCRYPT_NO_MEMORY);
+    CHECK_MEM(&info, zero_info, sizeof(info));
+    // Sector 0 refused without the cipher (a version this firmware doesn't know), and a backup
+    // that couldn't be tried: not sector 0's reason, since the backup might open.
+    uint8_t unknown[512];
+    memcpy(unknown, s, sizeof(unknown));
+    unknown[16] = 99;
+    CHECK_EQ(sdcrypt_card_open(unknown, s, devkey, &info, &from_backup), SDCRYPT_NO_MEMORY);
+    CHECK(!from_backup);
+    // Needing no cipher: told as before.
+    uint8_t plain[512] = {0};
+    CHECK_EQ(sdcrypt_card_open(plain, plain, devkey, &info, &from_backup), SDCRYPT_PLAIN);
+    CHECK_EQ(sdcrypt_card_open(s, s, NULL, &info, &from_backup), SDCRYPT_NO_DEVKEY);
+    allocs_fail(false);
+
+    CHECK_EQ(sdcrypt_wrap_key(key, base, owner), SDCRYPT_OK);
+    CHECK(memcmp(key, zero_key, sizeof(key)) != 0);
+    CHECK_EQ(sdcrypt_card_open(unknown, s, devkey, &info, &from_backup), SDCRYPT_OK);
+    CHECK(from_backup);
+    CHECK_EQ(sdcrypt_card_open(other, s, devkey, &info, &from_backup), SDCRYPT_OK);
+    CHECK(from_backup);
+    CHECK_MEM(info.data_key, data_key, sizeof(data_key));
 }
 
 // A card is locked by a change of owner: a header built under one owner's card key doesn't
@@ -442,10 +513,10 @@ TEST(another_owner_does_not_open_the_card) {
     sdcrypt_info_t info;
     memset(base, 0x11, sizeof(base));
     memset(owner, 0x22, sizeof(owner));
-    CHECK(sdcrypt_wrap_key(key_a, base, owner));
+    CHECK_EQ(sdcrypt_wrap_key(key_a, base, owner), SDCRYPT_OK);
     owner[0] ^= 0x80;
-    CHECK(sdcrypt_wrap_key(key_b, base, owner));
-    CHECK(sdcrypt_header_build(s, key_a, card_id, nonce, data_key));
+    CHECK_EQ(sdcrypt_wrap_key(key_b, base, owner), SDCRYPT_OK);
+    CHECK_EQ(sdcrypt_header_build(s, key_a, card_id, nonce, data_key), SDCRYPT_OK);
     CHECK_EQ(sdcrypt_header_open(s, key_a, &info), SDCRYPT_OK);
     CHECK_EQ(sdcrypt_header_open(s, key_b, &info), SDCRYPT_WRONG_KEY);
 }
@@ -458,7 +529,7 @@ TEST(old_device_key_cards_are_not_opened) {
     uint8_t s[512], junk[512];
     sdcrypt_info_t info;
     bool from_backup;
-    CHECK(sdcrypt_header_build(s, devkey, card_id, nonce, data_key));
+    CHECK_EQ(sdcrypt_header_build(s, devkey, card_id, nonce, data_key), SDCRYPT_OK);
     CHECK_EQ(s[18], 2);
     s[18] = 1;
     CHECK_EQ(sdcrypt_header_open(s, devkey, &info), SDCRYPT_OLD_WRAP);
@@ -473,6 +544,7 @@ TEST(old_device_key_cards_are_not_opened) {
 
 TEST_MAIN(
     RUN(wrap_key_known_answer);
+    RUN(no_memory_for_the_cipher_state_is_said_and_leaves_nothing);
     RUN(another_owner_does_not_open_the_card);
     RUN(old_device_key_cards_are_not_opened);
     RUN(header_round_trip);
