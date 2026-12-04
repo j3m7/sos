@@ -27,6 +27,7 @@
 # "REFUSED  <step>: <reason>", with the steps that needed it skipped and the rest run (#712).
 
 import argparse
+import base64
 import email
 import email.policy
 import email.utils
@@ -38,6 +39,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -885,6 +887,159 @@ def console_steps(ch, run, a, cfg):
         run.check(f"/sys/log/{f} holds no password", not run.leaks(out))
 
 
+# --- open mail files hold the card (#849) -----------------------------------------------------------
+#
+# `sd unmount` (console only) must be refused while mail has a file open: a sync's download, a
+# message being rendered (mail read, mail reply) and one a part is saved from; and work once the
+# command is done. The mail commands run over SSH while the console asks; the refusal says how
+# many holders there are. The message is the run's own, APPENDed by the host to sos-test (no
+# send) and removed with the rest of the run's messages.
+
+HOLDS_RX = re.compile(r"files are open \((\d+) holders?")
+
+
+def big_message(runid, k):
+    """The run's message #k: about 850 KB (under the 1 MB size cap, so it is stored whole), a long
+    text part and a 450 KB attachment, so that each command keeps its files open a while."""
+    text = "".join(f"Line {i} of the text of SOS's holds run {runid}, quoted by mail reply.\r\n"
+                   for i in range(3000))
+    blob = base64.encodebytes(secrets.token_bytes(450 * 1024)).decode().replace("\n", "\r\n")
+    b = f"sos-{runid}"
+    return (f"From: sos-test <{runid}@sos-test.invalid>\r\n"
+            f"To: sos-test <{runid}@sos-test.invalid>\r\n"
+            f"Subject: sos-test {runid} #{k}\r\n"
+            f"Date: {email.utils.formatdate(localtime=False)}\r\n"
+            f"Message-ID: <{runid}-{k}@sos-test.invalid>\r\n"
+            f"MIME-Version: 1.0\r\n"
+            f'Content-Type: multipart/mixed; boundary="{b}"\r\n\r\n'
+            f"--{b}\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\n{text}"
+            f"--{b}\r\nContent-Type: application/octet-stream\r\n"
+            f'Content-Disposition: attachment; filename="holds-{runid}.bin"\r\n'
+            f"Content-Transfer-Encoding: base64\r\n\r\n{blob}"
+            f"--{b}--\r\n").encode()
+
+
+def unmount_probe(ch, run, busy, limit):
+    """`sd unmount` again and again while busy() (and then once more): the holder counts of the
+    refusals, and whether one worked. A working one is undone at once (sd mount). One that works
+    while the SSH command is still busy is fine when it came after the command's last close
+    (the prompt not yet read): whether the command was cut, its own output says."""
+    counts, worked = [], False
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        still = busy()
+        out = ch.run("sd unmount", timeout=30)
+        m = HOLDS_RX.search(out)
+        if m:
+            counts.append(int(m.group(1)))
+        elif "safe to remove" in out:
+            ch.run("sd mount", timeout=60)
+            worked = True
+            break
+        if not still:
+            break
+    return counts, worked
+
+
+def in_thread(fn):
+    box = {}
+    t = threading.Thread(target=lambda: box.setdefault("out", fn()), daemon=True)
+    t.start()
+    return t, box
+
+
+def holds_steps(ch, run, a, cfg):
+    print("== holds (sd unmount while mail has files open, #849)")
+    runid = secrets.token_hex(4)
+    host = HostImap(cfg, run)
+    s = boardio.Ssh(a.host, a.user)
+    saved = None
+    try:
+        host.ensure_boxes()
+        # Six: one batch of about 5 MB, so batch.part stays open long enough to be seen.
+        ok = all(host.m.append(host.q(TEST_BOX), None, None, big_message(runid, k))[0] == "OK"
+                 for k in range(1, 7))
+        run.check("host: the run's six 850 KB messages appended to sos-test", ok)
+        s.login()
+        maildir = f"{MAILROOT}/{ACCOUNT}/.{TEST_BOX}"     # Maildir++: a folder is .<name>
+
+        # The sync: probed once its batch.part is open (the login and listing hold nothing).
+        t, box = in_thread(lambda: s.run(f"mail sync {ACCOUNT} {TEST_BOX}", timeout=600))
+        seen = False
+        for _ in range(600):
+            if not t.is_alive():
+                break
+            if "batch.part" in ch.run(f"ls {maildir}/tmp", timeout=30):
+                seen = True
+                break
+        counts, worked = unmount_probe(ch, run, t.is_alive, 600)
+        t.join(600)
+        out = box.get("out", "")
+        run.show(f"> mail sync {ACCOUNT} {TEST_BOX}  (over SSH)\n{out}")
+        run.check("sync: refused during the download", seen and bool(counts),
+                  f"holders {counts}" if counts else "the download wasn't caught open")
+        run.check("sync: the message downloaded", re.search(r"^sos-test: [1-9]\d* new", out, re.M)
+                  is not None)
+        if not worked:
+            _, worked = unmount_probe(ch, run, lambda: False, 30)
+        run.check("sync: sd unmount works after it", worked)
+
+        lst = cmd(ch, run, f"mail list {ACCOUNT} {TEST_BOX}", timeout=120)
+        n = list_number(lst, runid, 1)
+        run.check("the run's message is listed", n is not None)
+        if n is None:
+            return
+
+        def command(label, line, ok_rx, keys=None):
+            for attempt in range(3):            # the window is a second or two: up to 3 tries
+                if keys:                        # the editor: left with Ctrl-Q once probed
+                    s.drain(quiet=0.3, limit=2.0)
+                    s.write(line + "\r")
+                    time.sleep(0.3)
+                    counts, worked = unmount_probe(ch, run, lambda: True, 30)
+                    s.write(keys)               # (the editor open on the draft holds nothing)
+                    out = boardio.clean(s.wait_for(re.escape(boardio.PROMPT) + r"$", 90))
+                else:
+                    t, box = in_thread(lambda: s.run(line, timeout=300))
+                    time.sleep(0.2)
+                    counts, worked = unmount_probe(ch, run, t.is_alive, 300)
+                    t.join(300)
+                    out = box.get("out", "")
+                run.show(f"> {line}  (over SSH, try {attempt + 1})\n{out}")
+                reply_drafts.extend(re.findall(r"draft (draft-\d+): ", out))
+                if counts:
+                    break                       # else the console may have asked first: again
+            run.check(f"{label}: refused while it runs", bool(counts), f"holders {counts}")
+            run.check(f"{label}: it worked", re.search(ok_rx, out) is not None)
+            if not worked:
+                _, worked = unmount_probe(ch, run, lambda: False, 30)
+            run.check(f"{label}: sd unmount works after it", worked)
+            return out
+
+        command("mail read", f"mail read {ACCOUNT} {n} {TEST_BOX} | grep zzzz-none", r"^$|\A\s*\Z")
+        out = command("mail save", f"mail save {ACCOUNT} {n} 2 -f {TEST_BOX}",
+                      r"mail save: part 2, .*written to")
+        m = re.search(r"written to (\S+)", out)
+        saved = m.group(1).rstrip(".") if m else None
+        command("mail reply", f"mail reply {ACCOUNT} {n} {TEST_BOX}", r"draft draft-\d+",
+                keys="\x11")
+    finally:
+        try:
+            s.close()
+        except Exception:                       # noqa: BLE001
+            pass
+        if saved:
+            cmd(ch, run, f"rm {saved}")
+        for name in list(reply_drafts):
+            cmd(ch, run, f"rm {DRAFTS}/{name}")
+            cmd(ch, run, f"rm {DRAFTS}/{name}.re")
+        host.cleanup(runid)
+        left = sum(len(host.uids(b, runid)) for b in (TEST_BOX,) + ((host.trash,)
+                                                                   if host.trash else ()))
+        run.check("host: none of the run's messages left", left == 0)
+        host.close()
+
+
 def ssh_steps(run, a):
     print("== ssh")
     ch = boardio.Ssh(a.host, a.user)
@@ -982,6 +1137,11 @@ def main():
                     help="with --send: mail reply to the run's message and send that reply (a "
                          "second message to the account itself), \\Answered on the original; both "
                          "removed afterwards by Message-ID (4c)")
+    ap.add_argument("--holds", action="store_true",
+                    help="#849: sd unmount refused while a mail sync downloads, mail read renders, "
+                         "mail save copies and mail reply renders the run's own 850 KB messages "
+                         "(six APPENDed to sos-test by the host, no send; removed afterwards), and "
+                         "working after each")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
@@ -1049,6 +1209,8 @@ def main():
         console_steps(ch, run, a, cfg)
         if not any(n == "mail add logs in and saves" and not ok for n, ok in run.results):
             ssh_steps(run, a)
+            if a.holds:
+                holds_steps(ch, run, a, cfg)
     except Exception as e:                      # noqa: BLE001 - any error: masked, no traceback
         print(f"mail-test: {run.mask(f'{type(e).__name__}: {e}')}", file=sys.stderr)
         run.check("the run finished", False)
