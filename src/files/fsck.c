@@ -35,6 +35,7 @@
 #define FAT32_EOC         0x0FFFFFF8u   // this or above ends a chain
 #define MAX_FAT16         65525u        // ff.c: more clusters than this is FAT32
 #define MAX_FAT32         0x0FFFFFF5u
+#define FAT_SECTORS_MAX   0x200000u     // ff.c (R0.16 patch 2, SOS's patch): a FAT this long is refused
 #define DIR_ENTRIES_MAX   65536u        // ff.c's MAX_DIR (2 MB) in entries: FatFs reads no further
 #define BLOOM_BITS        4096u
 #define NAME_UNITS        256u          // FF_MAX_LFN + 1: a long name and its terminator
@@ -587,6 +588,10 @@ static int st_bpb(fsck_t *f) {
     uint32_t fasize = le16(b + BPB_FATSz16);
     if (!fasize)
         fasize = le32(b + BPB_FATSz32);
+    if (fasize >= FAT_SECTORS_MAX) {
+        refuse(f, "FAT of 0x200000 sectors or more");
+        return R_OK;
+    }
     uint8_t nfats = b[BPB_NumFATs], csize = b[BPB_SecPerClus];
     uint16_t nroot = le16(b + BPB_RootEntCnt), nrsv = le16(b + BPB_RsvdSecCnt);
     uint32_t tsect = le16(b + BPB_TotSec16);

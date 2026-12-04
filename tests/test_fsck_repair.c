@@ -1109,6 +1109,50 @@ TEST(exfat_directory_past_fatfs_limit_frees_nothing) {
     fsck_disk_free(d);
 }
 
+// The mount checks SOS's FatFs carries from R0.16 patch 2 (src/files/patches/
+// fatfs-mount-checks.patch): FatFs refuses each volume, and the checker refuses it with its
+// reason. Each is one the unpatched FatFs mounts: 0x80000001 sectors per FAT times two FATs is
+// 2 in 32 bits, and 255 clusters pass every other exFAT check.
+static bool checker_refuses(fsck_disk_t *d, const char *why) {
+    chk_t *c = malloc(sizeof(*c));
+    if (!c)
+        abort();
+    check_disk(d, c);
+    bool ok = c->status == FSCK_FAILED && c->res.why && !strcmp(c->res.why, why);
+    if (!ok)
+        fprintf(stderr, "  checker: %s\n", c->res.why ? c->res.why : "(no reason)");
+    free(c);
+    return ok;
+}
+
+TEST(fatfs_refuses_what_r016p2_refuses) {
+    uint8_t s[512];
+    fsck_disk_t *d = fsck_disk_copy(base[1]);                   // FAT32, two FATs
+    damage_fat32_t g;
+    CHECK(damage_fat32_parse(d, &g));
+    CHECK_EQ(g.nfats, 2);
+    fsck_disk_get(d, g.vol, s);
+    uint32_t v = 0x80000001u;
+    memcpy(s + 36, &v, 4);                                      // BPB_FATSz32, little-endian
+    fsck_disk_put(d, g.vol, s);
+    CHECK(!fsck_disk_mount(d));
+    fsck_disk_unmount();
+    CHECK(checker_refuses(d, "FAT of 0x200000 sectors or more"));
+    fsck_disk_free(d);
+
+    d = fsck_disk_copy(base[XBASE]);                            // exFAT
+    damage_exfat_t x;
+    CHECK(damage_exfat_parse(d, &x));
+    fsck_disk_get(d, x.vol, s);
+    v = 255;
+    memcpy(s + 92, &v, 4);                                      // ClusterCount
+    fsck_disk_put(d, x.vol, s);
+    CHECK(!fsck_disk_mount(d));
+    fsck_disk_unmount();
+    CHECK(checker_refuses(d, "fewer than 256 clusters for exFAT"));
+    fsck_disk_free(d);
+}
+
 // FSInfo already unknown before the repair: the repair doesn't invalidate it, so it doesn't set
 // it either (#558): FatFs counts it at the next mount, as before. Not in the damage catalogue,
 // whose stale-FSInfo fault refuses an FSInfo that is unknown already.
@@ -1293,6 +1337,7 @@ TEST_MAIN(
     setup();
     RUN(new_refuses);
     RUN(clean_image);
+    RUN(fatfs_refuses_what_r016p2_refuses);
     RUN(stop_at_plan);
     RUN(unread_directory_frees_nothing);
     RUN(directory_past_fatfs_limit_frees_nothing);
