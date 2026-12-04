@@ -29,6 +29,10 @@ typedef int sys_prot_t;
     do {                      \
         printf x;             \
     } while (0)
+// config/lwipopts.h points LWIP_RAND at sos_net_rand() (src/net/netrand.h), which the test
+// program defines; this is only for a build without it.
+#ifndef LWIP_RAND
 #define LWIP_RAND() ((uint32_t)rand())
+#endif
 
 #endif
