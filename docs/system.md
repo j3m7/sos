@@ -237,8 +237,8 @@ core 1's stack.
 
 ## What runs together in the heap
 
-The heap is 387,160 bytes (378 KB) in the debug build of main f9dd129d (387,520 release,
-388,348 minsize; 2026-12-04), as `mem` shows (its last figure; it moves a little with each build's static
+The heap is 387,160 bytes (378 KB) in the debug build of main f9dd129d (387,520 release, 388,348
+minsize; 2026-12-04), as `mem` shows (its last figure; it moves a little with each build's static
 data), shared by everything on both cores. These are the figures measured on dev-1 for #687 and
 #707, the SSH lines again on 2026-12-02 (KB = 1024 bytes):
 
