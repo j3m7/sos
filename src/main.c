@@ -54,6 +54,7 @@
 #include "lua/lua_host.h"
 #endif
 #if SOS_HAVE_NET
+#include "net/netrand.h"
 #include "net/wifi.h"
 #endif
 #include "shell/console_hold.h"
@@ -246,6 +247,10 @@ int main(void) {
     // and a reboot (#546, audit F208).
     if (wolfCrypt_Init() != 0)
         panic("crypto init failed (wolfCrypt)");
+#if SOS_HAVE_NET
+    if (!net_rand_init())               // lwIP's random numbers: before lwip_init() asks for any
+        panic("crypto init failed (network random numbers)");
+#endif
 #if SOS_HAVE_SSH
     if (wolfSSH_Init() != WS_SUCCESS)
         panic("crypto init failed (wolfSSH)");

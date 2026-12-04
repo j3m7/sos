@@ -422,6 +422,7 @@ set(SOS_SOURCES_NET
     src/net/wifi.c
     src/net/wifi_cmd.c
     src/net/wifistat.c
+    src/net/netrand.c
     src/net/net_check.c
     src/net/wifi_pick.c
     src/net/wifi_names.c

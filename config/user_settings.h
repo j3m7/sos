@@ -591,7 +591,10 @@ unsigned long get_rand_32(void);
 /* wolfCrypt's Hash-DRBG (SP 800-90A, SHA-256), seeded from the SDK's generator (pico_rand:
  * the RP2350's hardware TRNG and other sources, mixed into each value). Keys and nonces then
  * come from a cryptographic generator instead of straight from pico_rand's 128-bit state, so
- * a weakness in that mixing doesn't show in what goes on the wire. */
+ * a weakness in that mixing doesn't show in what goes on the wire. So does every other random
+ * value SOS sends: an NTS request's fields (src/time/nts.c, through core/random.h) and lwIP's
+ * ids and ports (LWIP_RAND, a keystream keyed from the DRBG: src/net/netrand.h). Only this
+ * seed reads pico_rand. */
 #undef WC_NO_HASHDRBG
 #undef CUSTOM_RAND_GENERATE_BLOCK
 #undef HAVE_HASHDRBG
