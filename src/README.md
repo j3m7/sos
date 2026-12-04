@@ -45,7 +45,7 @@ loop:  wdog_feed        wifi_poll          sshd_start (once Wi-Fi and a trusted 
 lwIP and the CYW43 driver run in interrupt context (`pico_cyw43_arch_lwip_threadsafe_background`).
 Their callbacks only buffer data and set flags. The `*_poll()` functions do the real work in
 the main loop, and wrap lwIP calls in `cyw43_arch_lwip_begin()`/`end()`. Interrupt handlers
-share the core 0 stack (8 KB, at the top of RAM). The log stores messages from interrupt
+share the core 0 stack (8 KB, the two scratch banks above main RAM). The log stores messages from interrupt
 context, and `log_flush()` prints them later.
 
 ## Core 1

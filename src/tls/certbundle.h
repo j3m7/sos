@@ -24,4 +24,9 @@ typedef struct {
 size_t certbundle_parse(const uint8_t *file, size_t len, uint8_t *out, size_t out_cap,
                         certbundle_cert_t *certs, size_t max, const char **why);
 
+// As certbundle_parse(), with the DER written over the file in `buf` itself (certs[].off within
+// it), so that no other buffer is needed (#760): the file's text is gone afterwards.
+size_t certbundle_parse_in_place(uint8_t *buf, size_t len, certbundle_cert_t *certs, size_t max,
+                                 const char **why);
+
 #endif

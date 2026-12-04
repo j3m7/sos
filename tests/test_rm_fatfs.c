@@ -29,6 +29,7 @@
 #include "files/sdcard.h"
 #include "files/walk.h"
 #include "shell/pipe.h"
+#include "shell/script.h"
 #include "core/log.h"
 #include "fsck_disk.h"
 #include "shell/shell.h"
@@ -173,6 +174,17 @@ shell_t *shell_nth(unsigned i) {
     return i - 1 < sizeof(others) / sizeof(others[0]) ? others[i - 1] : NULL;
 }
 
+// Scripts running now (script.c's script_cwd_nth()): a working directory each, in a shell.
+static const char *script_cwd;  // NULL: none
+static const shell_t *script_sh;
+
+const char *script_cwd_nth(unsigned i, const shell_t **s) {
+    if (i || !script_cwd)
+        return NULL;
+    *s = script_sh;
+    return script_cwd;
+}
+
 static void run(const char *line) {
     char buf[512];
     char *argv[8];
@@ -237,6 +249,7 @@ static void card(BYTE fmt) {
     no_room_every = 0;
     gen = 1;
     others[0] = others[1] = NULL;
+    script_cwd = NULL;
 }
 
 static void card_end(void) {
@@ -736,6 +749,31 @@ TEST(rm_r_refuses_a_working_directory_however_spelled) {
     cwd_spellings(FM_EXFAT);
 }
 
+// A script's `cd` is its own, apart from its shell's between steps (#784): a background script
+// of this very shell, or cron's task, working in /t/d0 keeps /t from going, spelled any way.
+TEST(rm_r_refuses_a_running_scripts_working_directory) {
+    card(FM_FAT32);
+    deep(2);
+    strcpy(sh.cwd, "/");
+    script_cwd = "/t/d0";
+    script_sh = &sh;
+    run("rm -r /T");
+    CHECK_OUT("rm: /T: a running script's working directory is in it (console)\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/t/d0/before"));
+    static const shell_io_t io_cron = {.name = "cron", .admin = false};
+    static shell_t runner;
+    memset(&runner, 0, sizeof(runner));
+    runner.io = &io_cron;
+    script_sh = &runner;
+    run("rm -r /t/d0");
+    CHECK_OUT("rm: /t/d0: a running script's working directory is in it (cron)\n");
+    script_cwd = NULL;                  // the script ended
+    run("rm -r /t");
+    CHECK(!exists("/t"));
+    card_end();
+}
+
 static shell_t second;
 
 static void overlapping(int ask) {
@@ -961,8 +999,79 @@ TEST(a_full_directory_says_so) {
     card_end();
 }
 
+// cp to a name of 254 characters (the longest a path under "/" holds): its "<name>.part" would
+// be past FatFs's 255, so the copy goes to the name cut to 250 + ".part" (files/partname.h) and
+// is put in place; one already there is someone's: refused, named.
+static void cp_long_name(BYTE fmt) {
+    card(fmt);
+    put("/small");
+    char to[300] = "/", line[600], temp[300] = "/";
+    memset(to + 1, 'c', 254);
+    to[255] = '\0';
+    snprintf(line, sizeof(line), "cp /small %s", to);
+    run(line);
+    CHECK_HAS("copied 100 bytes");
+    CHECK(exists(to));
+    memset(temp + 1, 'c', 250);
+    strcpy(temp + 251, ".part");
+    CHECK(!exists(temp));
+    CHECK(f_unlink(to) == FR_OK);
+    put(temp);                              // someone's
+    run(line);
+    char want[600];
+    snprintf(want, sizeof(want), "cp: %s: exists (move or remove it)\n", temp + 1);
+    CHECK_OUT(want);
+    CHECK(!exists(to) && exists(temp));
+    card_end();
+}
+
+TEST(cp_to_a_254_character_name) {
+    cp_long_name(FM_FAT32);
+    cp_long_name(FM_EXFAT);
+}
+
+// A refused create on a 64 GB card whose free count FatFs doesn't keep: a FAT32 FSInfo count
+// that is unknown would take the whole FAT (16382 sectors) to count, so the message names both
+// causes without counting; exFAT's bitmap is short, so it is counted and the cause is named.
+static void unknown_count_is_not_scanned(BYTE fmt) {
+    fsck_disk_t *d = fsck_disk_format(64ull * 1024 * 1024 * 2, fmt, 1, 0);
+    CHECK(d != NULL);
+    if (!d)
+        return;
+    CHECK(fsck_disk_mount(d));
+    LBA_t vol = fsck_disk_fs()->volbase;
+    fsck_disk_unmount();
+    if (fmt == FM_FAT32) {
+        uint8_t s[512];
+        fsck_disk_get(d, vol + 1, s);       // FSInfo: after the boot sector
+        memset(s + 488, 0xFF, 4);           // FSI_Free_Count: unknown
+        fsck_disk_put(d, vol + 1, s);
+    }
+    CHECK(fsck_disk_mount(d));
+    fsck_disk_reads_left = 1000000;
+    const char *why = files_error_at(FR_DENIED, FILES_CREATE, "/new");
+    int64_t reads = 1000000 - fsck_disk_reads_left;
+    fsck_disk_reads_left = -1;
+    if (fmt == FM_FAT32) {
+        CHECK(!strcmp(why, "the card is full, or its directory can't take another entry"));
+        CHECK(reads < 16);
+    } else {
+        CHECK(!strcmp(why, "its directory can't take another entry"));
+        CHECK(reads <= 1024);
+    }
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+TEST(a_refused_create_never_counts_a_whole_fat) {
+    unknown_count_is_not_scanned(FM_FAT32);
+    unknown_count_is_not_scanned(FM_EXFAT);
+}
+
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
+    RUN(cp_to_a_254_character_name);
+    RUN(a_refused_create_never_counts_a_whole_fat);
     RUN(rm_r_deletes_a_tree);
     RUN(rm_r_a_directory_bigger_than_a_step);
     RUN(rm_r_refusals_delete_nothing);
@@ -975,6 +1084,7 @@ TEST_MAIN(
     RUN(rm_r_stopped_deep_closes_every_directory);
     RUN(rm_r_with_the_lock_table_full);
     RUN(rm_r_refuses_a_working_directory_however_spelled);
+    RUN(rm_r_refuses_a_running_scripts_working_directory);
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);

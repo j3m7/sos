@@ -36,6 +36,7 @@
 #include "files/files.h"
 #include "files/gz.h"
 #include "files/gzw.h"
+#include "files/partname.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 
@@ -43,7 +44,6 @@
 #define STEP_US     20000           // work per job step before letting the main loop run
 #define GZ_BUF      4096            // input and output buffers
 #define HEAP_KEEP   (64u * 1024u)   // heap left free while a job runs (a TLS handshake)
-#define PART        ".part"
 
 typedef struct {
     const char *cmd;                // "gunzip", "zcat" or "gzip": messages, and the bigjob slot
@@ -175,12 +175,10 @@ static bool output_names(shell_t *sh, gzjob_t *j) {
         shell_eprintf(sh, "gunzip: %s: unknown suffix (.gz or .tgz)\n", j->arg);
         return false;
     }
-    if (strlen(j->out_path) + strlen(PART) >= sizeof(j->part_path)) {
+    if (!part_name(j->part_path, sizeof(j->part_path), j->out_path)) {
         shell_eprintf(sh, "%s: %s: path too long\n", j->cmd, j->arg);
         return false;
     }
-    strcpy(j->part_path, j->out_path);
-    strcat(j->part_path, PART);
     return true;
 }
 
@@ -253,9 +251,11 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     }
     // A new .part only: one already there is someone's file (#556).
     if (!j->to_out && (fr = f_open(&j->out, j->part_path, FA_WRITE | FA_CREATE_NEW)) != FR_OK) {
-        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
-                     fr == FR_EXIST ? "exists (move or remove it)"
-                                    : files_error_at((int)fr, FILES_CREATE, j->part_path));
+        if (fr == FR_EXIST)
+            files_part_exists(sh, j->cmd, path_basename(j->part_path));
+        else
+            shell_eprintf(sh, "%s: %s: %s\n", j->cmd, path_basename(j->part_path),
+                          files_error_at((int)fr, FILES_CREATE, j->part_path));
         f_close(&j->in);
         return false;
     }

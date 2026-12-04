@@ -46,7 +46,7 @@
 typedef struct {
     uint32_t card;              // the card it was on (files_card())
     uint32_t cluster;           // its first cluster
-    uint32_t size;
+    uint32_t size;              // UINT32_MAX for any file of 4 GiB or more (#758)
     uint32_t date;              // FAT date << 16 | time
 } script_id_t;
 
@@ -62,5 +62,11 @@ typedef struct {
 
 // `sh <file>`, reading through `fs`.
 void script_command(shell_t *sh, int argc, char **argv, const script_fs_t *fs);
+
+// The working directory of the i-th script running now (from 0; NULL past the last), in any
+// shell, cron's runner and nested scripts included, and in *sh the shell it runs in. A script
+// keeps its own `cd` apart from its shell's between steps, so `rm -r` asks here too (#784).
+// Main loop only.
+const char *script_cwd_nth(unsigned i, const shell_t **sh);
 
 #endif

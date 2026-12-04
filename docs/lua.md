@@ -78,10 +78,10 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.localdate([format [, t]])`, `sos.localtime(table)`, `sos.zone()` | the same in the board's time zone (`time zone`), and that zone's name and rule (the same section) |
 | `sos.clock()` | the clock's state: set or not, the last sync, the RTC (the same section) |
 | `sos.clock_sync()` | start an NTS sync, as `time sync` does: `true`, or `nil` and why (one is already running, or a script started one less than 5 minutes ago). `sos.clock()` shows the result |
-| `sos.who()` | who is logged in, as `who` lists them: `{ {slot=, name=, from=, seconds=, chat=}, ... }` |
+| `sos.who()` | who is logged in, as `who` lists them: `{ {slot=, name=, from=, seconds=, chat=}, ... }`. Only in images built with CHAT, which needs SSH |
 | `sos.ssh.status()` | what `ssh` shows (`detached` is the number of detached shells, see `attach`): `{running=, key_type=, fingerprint=, max_sessions=, logins=, refused_busy=, refused_penalty=, dropped_stale=, detached=, sessions = { {slot=, login=, address=, state=, sftp=, seconds=}, ... }}` |
 | `sos.tls.roots()` | the roots TLS trusts, as `tls roots` shows them: `{builtin = {names...}, file = {path=, state=, used=, count=, why=}}` |
-| `sos.wall(msg)` | send `msg` to every shell, with the script's path as the sender; returns how many (0 if nobody is logged in), or `nil` and why: other shells haven't read the last 16 messages yet (try again shortly), or more than 10 a second (the limit `sos.log` shares) |
+| `sos.wall(msg)` | send `msg` to every shell, with the script's path as the sender; returns how many (0 if nobody is logged in), or `nil` and why: other shells haven't read the last 16 messages yet (try again shortly), or more than 10 a second (the limit `sos.log` shares). Only in images built with CHAT, which needs SSH |
 | `sos.stdin.read([n])` | after a `\|` (`<command> \| lua <file>`): up to `n` bytes (1 to 4096, 4096 by default) of what the command before wrote, as soon as there are any; `nil` at the end, and at once when nothing is piped in or the script runs in the background; `nil, "input failed"` when the command before failed or was stopped (#336) |
 | `sos.stdin.lines()` | an iterator over the lines piped in, each without its `"\n"` (a `"\r"` before it is kept); a last line without `"\n"` counts. A failed input raises `input failed` as an error, so a loop never ends as if the data were complete |
 | `sos.random(n)` | `n` random bytes (up to 128 KB, a script's memory) from the chip's random number generator, through wolfCrypt's DRBG on core 0 |
@@ -568,7 +568,9 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   (or its `pcall` catches it). A block that grows counts at its whole new size, since it may
   move and the old and the new are both held for a moment: a big table doubling is refused a
   little earlier than its net growth alone would be. The heap is looked at every 4 KB the script grows, so what core 0
-  takes meanwhile can cost the reserve up to that much.
+  takes meanwhile can cost the reserve up to that much. While a TLS connection is opening, the
+  reserve is 64 KB more for each such connection (#763), so a script near the memory limit may
+  be refused ("not enough memory") for that moment.
 - **Nesting:** plain Lua recursion is limited only by memory, but nesting through `pcall`,
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack

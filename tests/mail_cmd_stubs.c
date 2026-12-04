@@ -192,6 +192,8 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
         (*steps)++;
         if (W.swap_at_step && *steps == W.swap_at_step)
             W.gen++;                        // the card was pulled and put back
+        if (W.short_at_step && *steps == W.short_at_step)
+            W.heap_free = HEAP_RESERVE;
         stub_clock_add_ms(10);
         scribble_the_stack();
         return true;
@@ -247,11 +249,13 @@ void stub_reset(void) {
     W.imap_fail_connect = W.smtp_fail_connect = false;
     W.reads_per_step = 0;
     W.views = 0;
-    W.heap_free = 0;
     W.viewed[0] = '\0';
     W.before_answer = NULL;
     W.gen = 1;
     W.swap_at_step = 0;
+    W.heap_free = 256 * 1024;
+    W.short_at_step = 0;
+    W.short_from_call = W.free_calls = 0;
     fake_imap_free(&W.imap);
     fake_imap_init(&W.imap);
     fake_smtp_init(&W.smtp);
@@ -367,7 +371,9 @@ void log_msg(int priority, const char *fmt, ...) {
 }
 
 size_t heap_free(void) {
-    return W.heap_free ? W.heap_free : 256 * 1024;
+    if (W.short_from_call && ++W.free_calls >= W.short_from_call)
+        return HEAP_RESERVE;
+    return W.heap_free;
 }
 
 bool random_bytes(void *ctx, uint8_t *out, size_t len) {

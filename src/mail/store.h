@@ -23,6 +23,9 @@
 // error, no card).
 const char *mail_store_load(const char *name, mail_account_t *a);
 
+// What these return when their working space can't be had: compared by address.
+extern const char mail_store_oom[];
+
 // True if a file named `name` is in the accounts directory (valid or not).
 bool mail_store_exists(const char *name);
 

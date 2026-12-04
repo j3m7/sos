@@ -62,18 +62,21 @@ static loaded_t *load(const char *state_file, const char **why) {
 }
 
 static const char *staged_write(const char *path, const void *data, size_t n) {
-    static stage_t stage;                   // the main loop's, one change at a time (off the stack)
-    FRESULT fr = stage_open(&stage, path);
+    stage_t *stage = heap_alloc_reserved(HEAP_MAIL, sizeof(*stage));    // off the stack
+    if (!stage)
+        return "out of memory";
+    FRESULT fr = stage_open(stage, path);
     if (fr == FR_OK) {
         UINT wrote = 0;
-        fr = f_write(&stage.f, data, (UINT)n, &wrote);
+        fr = f_write(&stage->f, data, (UINT)n, &wrote);
         if (fr == FR_OK && wrote != n)
             fr = FILES_FULL;
         if (fr == FR_OK)
-            fr = stage_commit(&stage);
+            fr = stage_commit(stage);
         else
-            stage_abort(&stage);
+            stage_abort(stage);
     }
+    heap_release(HEAP_MAIL, stage);
     return fr == FR_OK ? NULL : "the change can't be written to the card";
 }
 
@@ -220,28 +223,32 @@ const char *mail_targets_add(const char *targets_file, const char *name, int *in
     for (size_t i = 0; i < k; i++)
         if ((unsigned char)name[i] < 0x20 || name[i] == 0x7f)
             return "not a folder name that can be a target";
-    char *text = heap_alloc(HEAP_MAIL, 2 * (MAIL_TARGETS_FILE_MAX + 1));
-    if (!text)
+    struct {
+        char text[MAIL_TARGETS_FILE_MAX + 1], out[MAIL_TARGETS_FILE_MAX + 1];
+        const char *names[MAIL_TARGETS_MAX];
+        FIL f;
+    } *w = heap_alloc(HEAP_MAIL, sizeof(*w));           // off the stack, for the call only
+    if (!w)
         return "out of memory";
-    char *out = text + MAIL_TARGETS_FILE_MAX + 1;
+    char *text = w->text, *out = w->out;
+    const char **names = w->names;
+    FIL *f = &w->f;
     const char *why = NULL;
-    static const char *names[MAIL_TARGETS_MAX];     // the main loop's, off the stack
-    static FIL f;
     int n = 0;
     // Only a missing file means "no map yet": one that is there but can't be opened (a card
     // error, FR_LOCKED, a directory in its place) must not be replaced by a fresh map, whose
     // indexes the queued moves don't use (#528, F044).
-    FRESULT ofr = f_open(&f, targets_file, FA_READ);
+    FRESULT ofr = f_open(f, targets_file, FA_READ);
     if (ofr != FR_OK && ofr != FR_NO_FILE && ofr != FR_NO_PATH) {
         why = "the move targets file can't be read";
         goto out;
     }
     if (ofr == FR_OK) {
-        FSIZE_t size = f_size(&f);
+        FSIZE_t size = f_size(f);
         UINT got = 0;
-        FRESULT fr = size <= MAIL_TARGETS_FILE_MAX ? f_read(&f, text, (UINT)size, &got)
+        FRESULT fr = size <= MAIL_TARGETS_FILE_MAX ? f_read(f, text, (UINT)size, &got)
                                                    : FR_DENIED;
-        f_close(&f);
+        f_close(f);
         n = fr == FR_OK ? mail_targets_parse(text, got, names) : -1;
     }
     if (n < 0) {
@@ -280,6 +287,6 @@ const char *mail_targets_add(const char *targets_file, const char *name, int *in
     if ((why = staged_write(targets_file, out, len)) == NULL)
         *index = n;
 out:
-    heap_release(HEAP_MAIL, text);
+    heap_release(HEAP_MAIL, w);
     return why;
 }

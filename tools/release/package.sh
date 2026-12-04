@@ -27,10 +27,11 @@
 # then incomplete.
 
 set -euo pipefail
+usage='tools/release/package.sh TAG IMAGES OUT'
 cd "$(dirname "$0")/../.."
 
 if [[ $# -ne 3 ]]; then
-    sed -n '9,9p' "$0" | sed 's/^# \{0,1\}//' >&2
+    echo "usage: $usage" >&2
     exit 2
 fi
 tag=$1 images=$2 out=$3

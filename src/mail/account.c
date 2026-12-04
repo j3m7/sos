@@ -87,9 +87,9 @@ typedef struct {
     const char *p, *end;
 } cursor_t;
 
-// The next line "key=..." with this key: its value (up to the '\n') into out (cap bytes). False
-// if the line isn't there, the value has a NUL, or it doesn't fit.
-static bool line(cursor_t *c, const char *key, char *out, size_t cap) {
+// The next line "key=..." with this key: where its value is (up to the '\n') and its length,
+// below cap. False if the line isn't there, the value has a NUL, or it is cap bytes or more.
+static bool line_at(cursor_t *c, const char *key, size_t cap, const char **value, size_t *len) {
     size_t k = strlen(key);
     if ((size_t)(c->end - c->p) < k + 1 || memcmp(c->p, key, k) != 0 || c->p[k] != '=')
         return false;
@@ -97,9 +97,20 @@ static bool line(cursor_t *c, const char *key, char *out, size_t cap) {
     const char *nl = memchr(v, '\n', (size_t)(c->end - v));
     if (!nl || (size_t)(nl - v) >= cap || memchr(v, '\0', (size_t)(nl - v)))
         return false;
-    memcpy(out, v, (size_t)(nl - v));
-    out[nl - v] = '\0';
+    *value = v;
+    *len = (size_t)(nl - v);
     c->p = nl + 1;
+    return true;
+}
+
+// The same, the value copied into out (cap bytes, NUL-terminated).
+static bool line(cursor_t *c, const char *key, char *out, size_t cap) {
+    const char *v;
+    size_t n;
+    if (!line_at(c, key, cap, &v, &n))
+        return false;
+    memcpy(out, v, n);
+    out[n] = '\0';
     return true;
 }
 
@@ -129,7 +140,6 @@ static int hex_value(char c) {
 }
 
 const char *mail_account_parse(const char *name, const char *text, size_t n, mail_account_t *a) {
-    static char hex[2 * MAIL_SEALED_MAX + 2];   // static: the main loop only, one at a time
     memset(a, 0, sizeof(*a));
     if (!mail_name_ok(name))
         return "the account name isn't 1-16 of a-z, 0-9 and '-'";
@@ -157,9 +167,10 @@ const char *mail_account_parse(const char *name, const char *text, size_t n, mai
     if (!line(&c, "cap", num, sizeof(num)) || !number(num, MAIL_CAP_MAX, &cap))
         return "a line is missing, out of order or not in its one spelling";
     a->cap = cap;
-    if (!line(&c, "secret", hex, sizeof(hex)))
+    const char *hex;                            // read where it is: no copy of the secret
+    size_t h;
+    if (!line_at(&c, "secret", 2 * MAIL_SEALED_MAX + 2, &hex, &h))
         return "the secret line is missing or too long";
-    size_t h = strlen(hex);
     if (h % 2 || h / 2 <= SEALER_OVERHEAD || h / 2 > MAIL_SEALED_MAX)
         return "the secret isn't a sealed password";
     for (size_t i = 0; i < h / 2; i++) {

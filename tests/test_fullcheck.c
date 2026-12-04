@@ -25,34 +25,35 @@ static bool is(const char *text) {
 // --- ram -----------------------------------------------------------------------------------------
 
 TEST(ram_pass) {
-    fullcheck_ram_t in = {.heap_bytes = 184 * 1024, .free_before = 280 * 1024,
-                          .scratch_tested = true, .ms = 123};
+    fullcheck_ram_t in = {.heap_bytes = 184 * 1024, .free_before = 280 * 1024, .ms = 123};
     fullcheck_judge_ram(&in, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(is("184 KB of free heap + 4 KB SCRATCH_Y in 0.12 s: no faults"));
-    in.scratch_tested = false;
-    in.scratch_why = "SCRATCH_Y in use";
-    in.ms = 110;
-    fullcheck_judge_ram(&in, &r);
-    CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(is("184 KB free heap in 0.11 s; SCRATCH_Y in use: not tested"));
-    in.heap_bytes = 999 * 1024;             // the longest a figure gets, with the longest reason
+    CHECK(is("184 KB of free heap in 0.12 s: no faults"));
+    in.heap_bytes = 999 * 1024;             // the longest a figure gets
     in.ms = 9999;
-    in.scratch_why = "SCRATCH_Y DMA 15 busy";
     fullcheck_judge_ram(&in, &r);
     CHECK(strlen(r.text) < HEALTH_TEXT_MAX - 1);
 }
 
-TEST(ram_scratch_only_and_skip) {
-    fullcheck_ram_t in = {.free_before = 80 * 1024, .scratch_tested = true, .ms = 3};
-    fullcheck_judge_ram(&in, &r);
-    CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(is("free heap 80 KB, under 96 KB: SCRATCH_Y only, no faults"));
-    in.scratch_tested = false;
-    in.scratch_why = "SCRATCH_Y in use";
+TEST(ram_skip_under_reserve) {
+    fullcheck_ram_t in = {.free_before = 80 * 1024, .ms = 3};
     fullcheck_judge_ram(&in, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
     CHECK(is("free heap 80 KB, under the 96 KB kept free: not tested"));
+}
+
+// The guards that keep the test off core 0's stack (#787): either one wins over anything else.
+TEST(ram_stack_guards) {
+    fullcheck_ram_t in = {.heap_bytes = 4096, .free_before = 280 * 1024,
+                          .heap_reaches_stack = true};
+    fullcheck_judge_ram(&in, &r);
+    CHECK_EQ(r.status, HEALTH_SKIP);
+    CHECK(is("the heap reaches core 0's stack: not tested"));
+    in.block_on_stack = 0x2007f000;
+    in.fault = FULLCHECK_RAM_ONCE;
+    fullcheck_judge_ram(&in, &r);
+    CHECK_EQ(r.status, HEALTH_FAIL);
+    CHECK(is("heap block 0x2007f000 is on core 0's stack: not tested"));
 }
 
 TEST(ram_warn_and_fail) {
@@ -290,7 +291,8 @@ TEST(sd_stopped_and_skipped) {
     CHECK(is("not checked: encrypted with another board's key"));
 }
 
-TEST_MAIN(RUN(ram_pass); RUN(ram_scratch_only_and_skip); RUN(ram_warn_and_fail); RUN(image_pass);
+TEST_MAIN(RUN(ram_pass); RUN(ram_skip_under_reserve); RUN(ram_stack_guards); RUN(ram_warn_and_fail);
+          RUN(image_pass);
           RUN(image_body_changed); RUN(image_item_changed); RUN(image_skip_and_warn);
           RUN(hash_pieces); RUN(hash_matches); RUN(sd_pass); RUN(sd_warn); RUN(sd_fail);
           RUN(sd_stopped_and_skipped);)

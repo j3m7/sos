@@ -30,6 +30,7 @@ typedef struct {
     char name[DRAFT_NAME_MAX + 1];      // decoded, without < > " , ; \ (made blanks); "" if none
     char addr[DRAFT_ADDR_MAX + 1];      // as written, comments and blanks removed (maybe cut)
     bool ok;                            // addr passes draft_addr_ok()
+    char raw[512];                      // mail_addr_next()'s scratch: the name before cleaning
 } mail_addr_t;
 
 // The next address of an RFC 5322 address-list (an unfolded header value) at *p, which moves past
@@ -55,6 +56,7 @@ typedef struct {
     bool no_id;                         // the original has no usable Message-ID: no
                                         // In-Reply-To or References, and no mark
     char message_id[DRAFT_ID_MAX + 1];  // the original's, as In-Reply-To has it ("" if no_id)
+    bool oom;                           // mail_reply_head() returned 0 for want of memory
 } mail_reply_info_t;
 
 // Room for the head: a draft's header block at its largest plus the attribution line.
@@ -63,7 +65,8 @@ typedef struct {
 // The draft's head into out (cap >= MAIL_REPLY_HEAD_MAX): its header block (To, Cc, Bcc,
 // Subject, In-Reply-To, References: within DRAFT_HEADER_MAX), the empty line, an empty line to
 // write on, and "On <date>, <who> wrote:" (or "<who> wrote:" without a date). The quote follows
-// it (mail_quote_*). Returns the length (out NUL-terminated), 0 if cap is too small.
+// it (mail_quote_*). Returns the length (out NUL-terminated), 0 if cap is too small or its
+// working space (about 16 KB, HEAP_MAIL, only during the call) can't be had: info->oom then.
 //   To:  Reply-To's addresses, else From's; for a message the account sent itself (From is one
 //        of self, no Reply-To) the original's To.
 //   Cc:  with `all`, the original's To and Cc, without self and without those already in To.
