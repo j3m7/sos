@@ -19,6 +19,7 @@
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "ff.h"
+#include "files/holds.h"
 #include "mail/mail_cmd.h"
 #include "mail/mime.h"
 #if SOS_HAVE_PAGER
@@ -45,6 +46,7 @@ typedef struct {
     void *arg;
     FIL in, of;
     bool in_open, out_open;
+    files_hold_t in_hold, out_hold;     // the files holds while in / of are open (#849)
     bool locked;                        // the mail lock is still held (released before P_OUTPUT)
     bool werr;                          // a write to the view file failed
     uint8_t phase;
@@ -398,17 +400,38 @@ static bool in_line(const shell_t *sh) {
     return shell_output_piped(sh) || sh->chain != NULL;
 }
 
+// Opened: one more holder of the files layer, until the matching close below (#849).
+static void in_opened(view_t *v) {
+    v->in_open = true;
+    v->in_hold = files_hold();
+}
+
+static void in_close(view_t *v) {
+    if (!v->in_open)
+        return;
+    f_close(&v->in);
+    v->in_open = false;
+    files_release(v->in_hold);
+}
+
+static FRESULT out_close(view_t *v) {
+    if (!v->out_open)
+        return FR_OK;
+    FRESULT fr = f_close(&v->of);
+    v->out_open = false;
+    files_release(v->out_hold);
+    return fr;
+}
+
 // Close, release the lock, call done, free. *replaced: done started another job in this shell.
 static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
     shell_t *sh = v->sh;
-    if (v->in_open)
-        f_close(&v->in);
+    in_close(v);
     if (v->out_open) {
         flush(v);
-        if (f_close(&v->of) != FR_OK && st == MIME_VIEW_DONE)
+        if (out_close(v) != FR_OK && st == MIME_VIEW_DONE)
             v->werr = true;
     }
-    v->in_open = v->out_open = false;
     if (v->locked)
         mail_lock_release();
     v->locked = false;
@@ -442,6 +465,7 @@ static bool open_out(view_t *v, bool *replaced) {
     if (fr != FR_OK)
         return fail(v, "the view file can't be written", replaced);
     v->out_open = true;
+    v->out_hold = files_hold();
     return true;
 }
 
@@ -537,10 +561,8 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
             // The file complete, the message closed and the lock given back before the text goes
             // out: a slow reader at the end of the line doesn't hold up mail commands.
             flush(v);
-            f_close(&v->in);
-            v->in_open = false;
-            bool closed = f_close(&v->of) == FR_OK;
-            v->out_open = false;
+            in_close(v);
+            bool closed = out_close(v) == FR_OK;
             mail_lock_release();
             v->locked = false;
             if (!closed || v->werr) {
@@ -550,7 +572,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
             }
             if (f_open(&v->in, v->out, FA_READ) != FR_OK)
                 return fail(v, "the view file can't be read", &replaced), replaced;
-            v->in_open = true;
+            in_opened(v);
             v->phase = P_OUTPUT;
             return true;
         }
@@ -605,7 +627,7 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
         fail(v, "the message isn't on the card (mail sync it again?)", NULL);
         return false;
     }
-    v->in_open = true;
+    in_opened(v);
     mime_parse_init((mime_parse_t *)v->walker, on_part, v);
     shell_run_job(sh, view_step, v);
     return true;

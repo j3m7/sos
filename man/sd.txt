@@ -36,11 +36,11 @@ DESCRIPTION
     by default, so the board doesn't notice a swap: unmount, swap, then
     'sd mount'. Open files are a file command's, an SFTP transfer's, the
     pager's, a file a Lua script is reading (up to 2 s after its last
-    read) and a file being saved (a man page, the time zone bundle, a
-    mail file); the refusal says how many there are. 'tail -f' opens the
-    file only to look, so it holds nothing and ends at the unmount. Mail
-    reading a message or a sync's download in progress are cut as by a
-    pulled card (the volume isn't damaged).
+    read), a file being saved (a man page, the time zone bundle, a mail
+    file) and mail's: a message being read, shown, saved from or replied
+    to, a draft being sent, and a sync's download or folder walk; the
+    refusal says how many there are. 'tail -f' opens the file only to
+    look, so it holds nothing and ends at the unmount.
 
     'sd check' checks the card's file system (exFAT or FAT32) for damage,
     such as a power cut during a write leaves: lost clusters, files whose

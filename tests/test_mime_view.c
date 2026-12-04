@@ -86,6 +86,14 @@ void shell_write(shell_t *sh, const char *buf, size_t len) {
 // step. A `done` that starts another job (the pager) leaves sh->job set to it: then the step
 // returns true and the shell keeps it, which is checked.
 static int steps, cancel_at;
+// The files holds (tests/stub_sdcard_gen.c, #849): the message and the view file count while
+// open; when the job ends (done, failed or cancelled) all are given back, once.
+extern int stub_holders, stub_bad_releases;
+static int most_holders;
+static void no_holds_left(void) {
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+}
 static bool as_chain;           // run the job as a line's command: sh->job is chain_step
 static bool other_job(shell_t *sh, void *arg, bool cancel) {
     (void)sh, (void)arg, (void)cancel;
@@ -121,18 +129,23 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         steps++;
         bool cancel = cancel_at && steps == cancel_at;
         bool more = step(sh, arg, cancel);
+        if (stub_holders > most_holders)
+            most_holders = stub_holders;
         if (cancel) {
             CHECK(!more);
             sh->job = NULL;
+            no_holds_left();
             return;
         }
         if (!more) {
             if (!as_chain)              // (a chain's test breaks the rule on purpose)
                 CHECK(sh->job == step); // a step that ends never leaves a new job behind
             sh->job = NULL;
+            no_holds_left();
             return;
         }
     }
+    no_holds_left();                    // `done` started another job: the view's are back
 }
 
 static int pager_opened;
@@ -233,7 +246,9 @@ static mime_view_status_t render(const void *data, size_t n, unsigned flags) {
     said[0] = '\0';
     failed_calls = 0;
     CHECK(mail_lock_take());
+    most_holders = 0;
     mime_view_render(&sh, "mail read", MSG, OUT, flags, on_done, &done);
+    no_holds_left();                    // also when it failed before any step
     CHECK(!locked);                     // released, whatever happened
     CHECK_EQ(done.calls, 1);
     CHECK(!done.locked_then);           // before done
@@ -442,9 +457,11 @@ TEST(large_message_in_steps) {
     size_t want = raw_n + (raw[raw_n - 1] != '\n');
     CHECK(view && strlen(view) == want && !memcmp(view, raw, raw_n));
     CHECK(steps > (int)(2 * k / MIME_VIEW_STEP_BYTES) - 2);  // two passes, a step per 4 KB
+    CHECK_EQ(most_holders, 2);          // the message read, the view file written (#849)
     // Ctrl-C half way: STOPPED, the lock released, nothing held.
     memset(&done, 0, sizeof(done));
     CHECK(mail_lock_take());
+    most_holders = 0;
     cancel_at = 40;
     CHECK(mime_view_render(&sh, "mail read", MSG, OUT, 0, on_done, &done));
     cancel_at = 0;

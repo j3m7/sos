@@ -12,6 +12,7 @@
 #include <wolfssl/wolfcrypt/sha256.h>
 
 #include "ff.h"
+#include "files/holds.h"
 #include "files/stage.h"
 
 #define CHUNK 512
@@ -28,6 +29,7 @@ struct outbox_build {
     phase_t phase;
     FIL draft;
     bool draft_open;
+    files_hold_t draft_hold;            // the files hold while draft is open (#849)
     stage_t stage;
     bool stage_open;
     wc_Sha256 sha;                      // the .eml's bytes as written
@@ -64,11 +66,17 @@ static const char *fr_text(FRESULT fr) {
     }
 }
 
+// Close the draft, if open, and give back its files hold (once).
+static void draft_close(outbox_build_t *b) {
+    if (!b->draft_open)
+        return;
+    f_close(&b->draft);
+    b->draft_open = false;
+    files_release(b->draft_hold);
+}
+
 static void close_all(outbox_build_t *b) {
-    if (b->draft_open) {
-        f_close(&b->draft);
-        b->draft_open = false;
-    }
+    draft_close(b);
     if (b->stage_open) {
         stage_abort(&b->stage);
         b->stage_open = false;
@@ -217,6 +225,7 @@ bool outbox_build_start(outbox_build_t *b, const char *draft_path, const char *o
         return false;
     }
     b->draft_open = true;
+    b->draft_hold = files_hold();
     FILINFO fi;                             // what it is now, to tell an edit at the settle
     if (f_stat(draft_path, &fi) == FR_OK) {
         env->draft_size = (uint32_t)fi.fsize;
@@ -308,8 +317,7 @@ static void finish_message(outbox_build_t *b) {
     wc_Sha256Final(&b->sha, b->env->hash);
     wc_Sha256Free(&b->sha);
     b->sha_open = false;
-    f_close(&b->draft);
-    b->draft_open = false;
+    draft_close(b);
     FRESULT fr = stage_commit(&b->stage);
     b->stage_open = false;
     if (fr != FR_OK) {
@@ -363,6 +371,7 @@ void outbox_build_end(outbox_build_t *b) {
 struct outbox_source {
     FIL f;
     bool open;
+    files_hold_t hold;                  // the files hold while f is open (#849)
     wc_Sha256 sha;
     bool sha_open;
     uint32_t size;
@@ -405,6 +414,7 @@ bool outbox_source_open(outbox_source_t *s, const outbox_env_t *env) {
     if (f_open(&s->f, env->eml, FA_READ) != FR_OK)
         return false;
     s->open = true;
+    s->hold = files_hold();
     if (wc_InitSha256(&s->sha) != 0) {
         outbox_source_close(s);
         return false;
@@ -424,8 +434,10 @@ mail_source_t outbox_source_literal(outbox_source_t *s) {
 }
 
 void outbox_source_close(outbox_source_t *s) {
-    if (s->open)
+    if (s->open) {
         f_close(&s->f);
+        files_release(s->hold);
+    }
     if (s->sha_open)
         wc_Sha256Free(&s->sha);
     s->open = s->sha_open = false;

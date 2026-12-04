@@ -106,6 +106,8 @@ TEST(send_delivers_to_every_recipient) {
     const char *yes[] = {"yes"};
     stub_answers(1, yes);
     CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK(stub_most_holders >= 1);          // the draft, the .eml (#849)
+    CHECK_EQ(stub_holders, 0);
     CHECK_EQ(W.asked, 1u);
     CHECK_EQ(W.smtp.messages, 1u);
     CHECK(strstr(W.smtp.log, "RCPT TO:<ana@example.com>") != NULL);
@@ -249,6 +251,8 @@ TEST(sync_two_folders_then_list_and_read) {
     three_messages();
     W.reads_per_step = 2;                   // the sync spreads over many steps
     CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_most_holders >= 1);          // its downloads and directory walks (#849)
+    CHECK_EQ(stub_holders, 0);
     CHECK(stub_said("INBOX: 3 new"));
     CHECK(stub_said("Sent: 3 new"));
     CHECK_EQ(W.failed, 0u);
@@ -395,12 +399,28 @@ TEST(sync_cancelled_then_again) {
     const char *argv[] = {"mail", "sync", ACCOUNT};
     CHECK(stub_mail_cancel(25, 3, argv));
     CHECK_EQ(W.bigjobs, 0u);
+    CHECK_EQ(stub_holders, 0);              // Ctrl-C gives the holds back (#849)
     W.reads_per_step = 0;
     CHECK(MAIL("mail", "sync", ACCOUNT));
     CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
     if (files_in(CARD_MAIL "/" ACCOUNT "/cur") != 3)
         show_output();
     stub_done();
+}
+
+// The card pulled and put back mid-sync: the sync ends, and its holds (the old card's) neither
+// stay counted nor take from the card mounted now (#849).
+TEST(sync_on_a_swapped_card_leaves_no_holds) {
+    for (unsigned at = 5; at <= 45; at += 10) {
+        world(false);
+        three_messages();
+        W.reads_per_step = 1;
+        W.swap_at_step = at;
+        CHECK(MAIL("mail", "sync", ACCOUNT));
+        CHECK_EQ(stub_holders, 0);
+        CHECK_EQ(stub_bad_releases, 0);
+        stub_done();
+    }
 }
 
 // mail folders: the server's folders, with Sent marked.
@@ -812,10 +832,12 @@ TEST(add_short_of_memory) {
 }
 
 // Each case, then nothing of HEAP_MAIL left held: every block a command takes is given back,
-// on its error paths too.
+// on its error paths too. So are the files holds of every command that ended (#849).
 #define FREED(run) do {                                                                     \
         run;                                                                                \
         CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);                                              \
+        CHECK_EQ(stub_hold_leaks, 0u);                                                      \
+        CHECK_EQ(stub_bad_releases, 0);                                                     \
     } while (0)
 
 TEST_MAIN(
@@ -830,6 +852,7 @@ TEST_MAIN(
     FREED(RUN(the_folder_state_leaves_the_reserve));
     FREED(RUN(list_reads_a_long_header_whole));
     FREED(RUN(sync_cancelled_then_again));
+    FREED(RUN(sync_on_a_swapped_card_leaves_no_holds));
     FREED(RUN(sync_skips_an_oversized_message_and_goes_on));
     FREED(RUN(folders_lists_the_server));
     FREED(RUN(reply_reuses_an_empty_placeholder));

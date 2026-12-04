@@ -15,6 +15,7 @@
 #include <wolfssl/wolfcrypt/sha256.h>
 
 #include "ff.h"
+#include "files/sdcard.h"
 #include "fsck_disk.h"
 #include "mail/outbox.h"
 #include "mail/smtp.h"
@@ -86,6 +87,19 @@ static mail_msg_opts_t opts(void) {
     return o;
 }
 
+// The files holds (tests/stub_sdcard_gen.c, #849): the open draft, stage and source count; all
+// are given back by the end, once. card_gen: the mounted card's generation, for a swap.
+extern int stub_holders, stub_bad_releases;
+static uint32_t card_gen = 1;
+uint32_t sdcard_generation(void) {
+    return card_gen;
+}
+
+static void no_holds_left(void) {
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+}
+
 // Build DRAFT; the result and the steps it took.
 static outbox_result_t build(unsigned *steps) {
     mail_msg_opts_t o = opts();
@@ -102,6 +116,7 @@ static outbox_result_t build(unsigned *steps) {
     if (steps)
         *steps = n;
     outbox_build_end(b);
+    no_holds_left();
     return r;
 }
 
@@ -181,6 +196,7 @@ TEST(the_draft_is_held_during_the_build) {
     b = malloc(outbox_build_size());
     CHECK(outbox_build_start(b, DRAFT, OUT, &o, &env));
     CHECK_EQ(outbox_build_step(b), OUTBOX_RUNNING);     // the first parse done, the second next
+    CHECK_EQ(stub_holders, 2);                          // the draft read, the .eml staged
     FIL f;
     CHECK(f_open(&f, DRAFT, FA_WRITE | FA_OPEN_EXISTING) == FR_LOCKED);
     CHECK(f_unlink(DRAFT) == FR_LOCKED);
@@ -190,6 +206,7 @@ TEST(the_draft_is_held_during_the_build) {
     CHECK_EQ(r, OUTBOX_DONE);
     CHECK(!strcmp(env.rcpt[1], "bo@example.org"));
     outbox_build_end(b);
+    no_holds_left();
     CHECK(f_open(&f, DRAFT, FA_WRITE | FA_OPEN_EXISTING) == FR_OK);     // free again
     f_close(&f);
 }
@@ -210,9 +227,27 @@ TEST(stopped_mid_build) {
     for (int i = 0; i < 40; i++)
         outbox_build_step(b);                           // well into the second parse
     outbox_build_end(b);                                // Ctrl-C
+    no_holds_left();
     CHECK_EQ(files_in("/var/tmp"), 0);
     CHECK(!exists(env.eml));
     CHECK(exists(DRAFT));
+}
+
+// The card changed during the build (taken out, it or another put in): the end gives back
+// nothing the new card's count holds, and the count isn't left above 0 (#849).
+TEST(a_card_change_mid_build_leaves_no_holds) {
+    fresh_card();
+    write_file(DRAFT, draft, sizeof(draft) - 1);
+    mail_msg_opts_t o = opts();
+    free(b);
+    b = malloc(outbox_build_size());
+    CHECK(outbox_build_start(b, DRAFT, OUT, &o, &env));
+    CHECK_EQ(outbox_build_step(b), OUTBOX_RUNNING);
+    CHECK_EQ(stub_holders, 2);
+    card_gen++;
+    outbox_build_end(b);
+    no_holds_left();
+    card_gen--;
 }
 
 // --- the send ------------------------------------------------------------------------------------
@@ -237,10 +272,12 @@ static smtp_state_t send_built(void) {
         rcpt[i] = env.rcpt[i];
     smtp_envelope_t e = {.from = env.from, .rcpt = rcpt, .nrcpt = env.nrcpt, .size = env.size};
     smtp_body_t body = outbox_source_body(src);
+    CHECK_EQ(stub_holders, 1);                          // the .eml, read during the send
     CHECK(smtp_send(&s, &e, &body, now));
     for (int i = 0; i < 100000 && s.st != SMTP_S_READY && s.st != SMTP_S_FAILED; i++)
         smtp_step(&s, now += 10);
     outbox_source_close(src);
+    no_holds_left();
     return s.st;
 }
 
@@ -252,6 +289,7 @@ TEST(a_source_never_opened_closes_as_nothing) {
     CHECK(fresh != NULL);
     outbox_source_close(fresh);
     outbox_source_close(fresh);
+    no_holds_left();
     void *zero = calloc(1, outbox_source_size());
     CHECK(zero && !memcmp(fresh, zero, outbox_source_size()));  // nothing written into it either
     free(zero);
@@ -299,12 +337,15 @@ TEST(an_open_copy_is_reported_left) {
     free(src);
     src = malloc(outbox_source_size());
     CHECK(outbox_source_open(src, &env));
+    CHECK_EQ(stub_holders, 1);
     const char *left = outbox_settle(&env, DRAFT, SMTP_SENT, false);
     CHECK(left != NULL && strstr(left, "/var/mail/_out") != NULL);
     CHECK(!exists(DRAFT) && exists(env.eml));
     left = outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false);
     CHECK(left != NULL && exists(env.eml));
     outbox_source_close(src);
+    outbox_source_close(src);                           // again: given back once
+    no_holds_left();
     CHECK(outbox_settle(&env, DRAFT, SMTP_NOT_SENT, false) == NULL);
     CHECK(!exists(env.eml));
     free(src);
@@ -427,6 +468,7 @@ TEST_MAIN(
     RUN(drafts_it_refuses);
     RUN(the_draft_is_held_during_the_build);
     RUN(stopped_mid_build);
+    RUN(a_card_change_mid_build_leaves_no_holds);
     RUN(a_source_never_opened_closes_as_nothing);
     RUN(a_reply_keeps_in_reply_to);
     RUN(sent_and_settled);

@@ -65,6 +65,12 @@ typedef struct {
 
 extern stub_world_t W;
 
+// The files holds (files/holds.h, #849), counted per card as files.c does. stub_most_holders:
+// the most held at once during the last command; stub_hold_leaks: commands that ended with holds
+// still counted (each said on stdout); stub_bad_releases: holds given back twice.
+extern int stub_holders, stub_bad_releases, stub_most_holders;
+extern unsigned stub_hold_leaks;
+
 // A new world: a fresh FAT32 card mounted, empty output, both servers reset, the clock at 1 s.
 void stub_reset(void);
 // Free what stub_reset() made (the card).

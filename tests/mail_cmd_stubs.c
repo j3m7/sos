@@ -156,6 +156,11 @@ static void __attribute__((noinline)) scribble_the_stack(void) {
     (void)junk[0];
 }
 
+// The files holds (files_hold() below, #849): see mail_cmd_stubs.h.
+int stub_holders, stub_bad_releases, stub_most_holders;
+unsigned stub_hold_leaks;
+static files_card_t stub_hold_card;
+
 // Step the job; answer a question. True while there's something to do.
 static bool step_once(unsigned *steps, unsigned cancel_at) {
     shell_t *sh = &W.sh;
@@ -190,6 +195,8 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
             }
         }
         (*steps)++;
+        if (stub_holders > stub_most_holders)
+            stub_most_holders = stub_holders;
         if (W.swap_at_step && *steps == W.swap_at_step)
             W.gen++;                        // the card was pulled and put back
         if (W.short_at_step && *steps == W.short_at_step)
@@ -219,12 +226,22 @@ static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *co
             cmd = c;
     if (!cmd || !cmd->runv)
         return false;
+    stub_most_holders = 0;
     cmd->runv(&W.sh, n, args);
     unsigned steps = 0;
     while (steps < max_steps && step_once(&steps, cancel_at))
         ;
     W.steps = steps;
-    return !W.sh.job && !W.sh.answer;
+    bool ended = !W.sh.job && !W.sh.answer;
+    if (ended && stub_holders && sdcard_generation() == stub_hold_card) {
+        printf("  %d hold(s) left after:", stub_holders);
+        for (int i = 0; i < n; i++)
+            printf(" %s", argv[i]);
+        printf("\n");
+        stub_hold_leaks++;
+        stub_holders = 0;
+    }
+    return ended;
 }
 
 bool stub_mail(unsigned max_steps, int argc, const char *const *argv) {
@@ -294,8 +311,6 @@ bool files_card_changed(files_card_t card) {
 }
 
 // The files holds (files/holds.h): counted as files.c does, per card (#849).
-int stub_holders, stub_bad_releases;
-static files_card_t stub_hold_card;
 
 files_hold_t files_hold(void) {
     if (stub_hold_card != sdcard_generation()) {
