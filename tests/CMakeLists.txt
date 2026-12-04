@@ -1634,7 +1634,8 @@ if (TARGET wolfssh_host)
     target_include_directories(test_sftp_setstat_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sftp_setstat_wolfssh COMMAND test_sftp_setstat_wolfssh)
     # READDIR's bound per reply, set small so the card in memory can hold a larger directory
-    # (the firmware's is wolfSSH's 100), and a failed allocation in it (tests/test_sftp_readdir_wolfssh.c).
+    # (the firmware's is 32, config/user_settings.h), and a failed allocation in it
+    # (tests/test_sftp_readdir_wolfssh.c).
     add_executable(test_sftp_readdir_wolfssh test_sftp_readdir_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_readdir_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(test_sftp_readdir_wolfssh PRIVATE WOLFSSH_MAX_SFTP_READDIR=5)

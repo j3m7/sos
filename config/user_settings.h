@@ -120,6 +120,14 @@ extern "C"
  * more than it, and OpenSSH's sftp asks for 32 KB. Each request is handled in one main-loop pass,
  * so a 32 KB reply holds the loop while it's encrypted (see docs/files.md,
  * "File transfer (SFTP)"). */
+/* At most 32 entries in one READDIR reply (wolfsftp-readdir-bound.patch; upstream's default is
+ * 100): a reply is built whole in the heap before it's sent. On dev-1 (Release), listing a
+ * directory of 250 files with ~31-character names over sftp raised the ssh/tls heap peak from
+ * 51,732 to 70,572 bytes (+18.8 KB for a 100-entry reply) and the heap top by 8.2 KB; 32 entries
+ * take about a third of that. A large directory just takes more requests. */
+#ifndef WOLFSSH_MAX_SFTP_READDIR
+#define WOLFSSH_MAX_SFTP_READDIR 32
+#endif
 
 /* The hybrid post-quantum SSH key exchange (mlkem768x25519-sha256). About 30 KB of flash with
  * SHA-3; why it is on anyway: "Key exchange" in src/ssh/README.md (issue #120). */
