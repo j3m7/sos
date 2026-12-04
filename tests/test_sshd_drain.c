@@ -10,7 +10,9 @@
 //   - the drain limit counts from the last progress, not from the disconnect (#902): a client
 //     that reads slowly gets all of its output, one that stops reading is dropped
 //     SSH_DRAIN_TIMEOUT_US (10 s) after it last took some, and one that keeps taking a little
-//     at a time is still closed SSH_DRAIN_MAX_US (5 min) after the disconnect.
+//     at a time is still closed SSH_DRAIN_MAX_US (5 min) after the disconnect;
+//   - none of that is for a connection that never logged in: only a logged-in session (CS_CONNECT)
+//     enters CS_CLOSING, any other is closed at once, output queued or not.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -239,9 +241,46 @@ TEST(a_trickling_reader_is_closed_5_min_after_the_disconnect) {
     sh_end();
 }
 
+TEST(a_connection_that_never_logged_in_is_closed_at_once) {
+    sh_begin(SH_KEYED);                             // user auth in the clear
+    static const uint8_t connect[] = {0x00, 0}, passes_ev[] = {0x70, 15};
+    const uint8_t *d = connect;
+    size_t n = sizeof(connect);
+    sh_event(&d, &n);
+    nmsgs = 0;
+    uint8_t b[32], *p = b;
+    *p++ = 5;                                       // SERVICE_REQUEST "ssh-userauth"
+    p = putstr(p, "ssh-userauth", 12);
+    msg(b, (size_t)(p - b));
+    static uint8_t e[4 + 64];
+    e[0] = 0x10;
+    e[1] = 0;
+    e[2] = (uint8_t)nmsgs;
+    e[3] = 0;
+    memcpy(e + 4, msgs, nmsgs);
+    d = e;
+    n = 4 + nmsgs;
+    sh_event(&d, &n);
+    d = passes_ev;
+    n = sizeof(passes_ev);
+    sh_event(&d, &n);
+    ssh_session_t *ss = session0();
+    CHECK(ss->cstate == CS_ACCEPT);
+    CHECK(fake_conn_unacked(sh_conn(0)) > 0);       // output sent, none acknowledged
+
+    ssh_session_disconnect(ss);
+    CHECK(ss->cstate != CS_CLOSING);
+    passes(2);
+    CHECK(ss->cstate == CS_NONE);                   // the slot is free again
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
 TEST_MAIN(
     RUN(exit_waits_until_everything_sent_is_acknowledged);
     RUN(a_slow_reader_gets_all_its_output);
     RUN(a_client_that_stops_reading_is_dropped_10_s_after_its_last_progress);
     RUN(a_trickling_reader_is_closed_5_min_after_the_disconnect);
+    RUN(a_connection_that_never_logged_in_is_closed_at_once);
 )
