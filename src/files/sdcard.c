@@ -599,7 +599,7 @@ static bool last_mount_no_card;         // the last mount found no card (sdcard_
 
 // Set by `sd unmount` (the card is about to come out) and by the end of `sd check`. While it is
 // set nothing mounts the card: not a file command, SFTP, Lua, mail, TLS or the log writer (#766).
-// Cleared only by an act on the card in the socket: `sd mount`, the card put back (card
+// Cleared only by an act on the card in the socket: `sd mount`, a card put in (card
 // detect), or a confirmed `sd format`.
 static bool unmounted_by_hand;
 #define BY_HAND_MSG "the card was unmounted with 'sd unmount': 'sd mount' on the serial " \
@@ -927,11 +927,16 @@ void sdcard_poll(void) {
         return;
     }
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put in");
-    // After `sd unmount` (or `sd check`), a card put back in is the hand asking for it again.
-    bool back = unmounted_by_hand;
+    // After `sd unmount` (or `sd check`), a card put in is the hand asking for it again. It may
+    // be another card than the one unmounted, so the line names the card it mounted (#872).
+    bool by_hand = unmounted_by_hand;
     unmounted_by_hand = false;
-    if (driver_init() && mount(NULL) && back)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put back: mounted");
+    if (driver_init() && mount(NULL) && by_hand) {
+        char id[CARDID_TEXT_MAX];
+        cardid_text((const uint8_t *)&card.state.CID, id, sizeof(id));
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put in after sd unmount: mounted %s",
+                id);
+    }
 }
 
 bool sdcard_mount_retry(void) {

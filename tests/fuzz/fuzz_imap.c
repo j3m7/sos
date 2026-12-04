@@ -273,7 +273,7 @@ static const char *walk_string(const char *q, const char *end, const arg_t *want
 }
 
 static void commands(const uint8_t *data, size_t size, uint8_t seed) {
-    arg_t args[8];
+    arg_t args[8] = {0};
     int nargs = 0;
     bool nul = false;
     unsigned sync = 0;

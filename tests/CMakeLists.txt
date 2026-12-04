@@ -37,6 +37,21 @@ if (SOS_TEST_MSAN)
         -fsanitize-ignorelist=${CMAKE_CURRENT_SOURCE_DIR}/msan.supp)
     add_link_options(-fsanitize=memory)
 endif()
+# Fortify: overflows that stay inside one object, such as a copy that runs past one struct
+# field into the next field of the same struct. ASan doesn't see them (the bytes are valid
+# memory); glibc's _FORTIFY_SOURCE=3 checks the copy against the field's size, and
+# -fsanitize=bounds checks indexes into arrays with a known size. -O2, because Fortify needs
+# the optimizer to know object sizes. Not with ASan: the two replace the same functions. CI runs
+# it on every PR (.github/workflows/ci.yml, job "fortify"); test_fortify checks it is active.
+option(SOS_TEST_FORTIFY "Build with _FORTIFY_SOURCE=3 and -fsanitize=bounds (SOS_TEST_SANITIZE=OFF)" OFF)
+if (SOS_TEST_FORTIFY)
+    if (SOS_TEST_SANITIZE)
+        message(FATAL_ERROR "SOS_TEST_FORTIFY needs -DSOS_TEST_SANITIZE=OFF: Fortify and ASan don't mix")
+    endif()
+    add_compile_options(-O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3
+        -fsanitize=bounds -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=bounds)
+endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
 foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL)
@@ -1652,6 +1667,15 @@ endif()
 add_library(tzshow_host STATIC ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
             ${SOS_ROOT}/src/time/timeconv.c)
 target_include_directories(tzshow_host PRIVATE ${SOS_ROOT}/src)
+# The Fortify build checks itself (SOS_TEST_FORTIFY, above): an overflow into the next struct
+# field stops a test program, and the tests do call glibc's checked copies (__memcpy_chk, ...).
+if (SOS_TEST_FORTIFY)
+    add_executable(test_fortify test_fortify.c)
+    add_test(NAME fortify COMMAND test_fortify)
+    add_test(NAME fortify_linked COMMAND sh -c
+        "nm -D --undefined-only \"$1\" | grep -qw __memcpy_chk && nm -D --undefined-only \"$1\" | grep -qw __strcpy_chk"
+        sh $<TARGET_FILE:test_tar>)
+endif()
 get_property(sos_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(t ${sos_test_targets})
     get_target_property(type ${t} TYPE)

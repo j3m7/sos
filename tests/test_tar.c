@@ -10,6 +10,7 @@
 // -f; Ctrl-C, a full card, damaged archives; -C; the memory check, the one-at-a-time rule, and the
 // heap given back.
 
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -556,6 +557,16 @@ void log_msg(int priority, const char *fmt, ...) {
     log_lines++;
 }
 
+
+// What one 4 KB block of path hashes counts as on the files tag: heaptag.c counts
+// malloc_usable_size(), which is 4096 under ASan and a little more under glibc's own malloc (the
+// Fortify build, tests/CMakeLists.txt SOS_TEST_FORTIFY).
+static size_t hash_block(void) {
+    void *p = malloc(4096);
+    size_t n = malloc_usable_size(p);
+    free(p);
+    return n;
+}
 
 static size_t files_most;        // the most the files tag held while the last job ran
 static int heap_more_at;         // at this step the heap frees up to heap_more (0: never)
@@ -2092,7 +2103,7 @@ TEST(xf_remembers_at_most_4096_paths) {
     tick = 20000;                               // a piece of work a step: the job is seen whole
     run("tar xf /one.tar -C /o1");
     tick = 1000;
-    CHECK(most == files_most - 4096 + 8 * 4096);                            // 8 blocks, not 9
+    CHECK(most == files_most - hash_block() + 8 * hash_block());                            // 8 blocks, not 9
     check_released();
 }
 
@@ -2107,7 +2118,7 @@ TEST(xf_remembers_what_the_heap_allows) {
     tick = 20000;                               // a piece of work a step: the job is seen whole
     run("tar xf /one.tar -C /o1");
     tick = 1000;
-    size_t job = files_most - 4096;
+    size_t job = files_most - hash_block();
     check_released();
 
     setup();                                    // room for the job and two blocks, not three
@@ -2125,7 +2136,7 @@ TEST(xf_remembers_what_the_heap_allows) {
     CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");   // not remembered: the first wins
     CHECK_HAS("tar: d/F1050.TXT: exists (-f replaces it)\n");   // a clash, not caught as one
     CHECK_HAS("1101 files, 1 directories, 2 skipped: ");
-    CHECK(files_most <= job + 2 * 4096 + 512);  // two blocks, never a third
+    CHECK(files_most <= job + 2 * hash_block() + 512);    // two blocks, never a third
     int said = said_at;
     CHECK(said > 0);
     check_released();
@@ -2142,7 +2153,7 @@ TEST(xf_remembers_what_the_heap_allows) {
     heap_more_at = 0;
     CHECK_HAS("too many names to remember (1024)");
     CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");
-    CHECK(files_most <= job + 2 * 4096 + 512);
+    CHECK(files_most <= job + 2 * hash_block() + 512);
     check_released();
 }
 

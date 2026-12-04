@@ -53,7 +53,7 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
   the card, nor `sd`/`sd info`, `sd test` or the log writer's once-a-minute retry
   (`sdcard_mount_retry()`). With a shell it says `the card was unmounted with 'sd unmount':
   'sd mount' on the serial console mounts it again`; `sd` says `unmounted by hand`. Only an act
-  on the card in the socket clears the flag: `sd mount` (console only), the card put back
+  on the card in the socket clears the flag: `sd mount` (console only), a card put in
   (card detect: out, then in), or a confirmed `sd format` (its question names the card by
   initializing it, without mounting; the flag is cleared once the format succeeded, so a
   refused or failed format leaves the card unmounted). `sd speed <MHz>` sets the clock for

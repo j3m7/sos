@@ -810,6 +810,25 @@ fails here fails locally too. Its jobs, side by side:
   builds them, #662) and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
   uploads its build logs.
+- **host tests (Fortify):** the host tests, and every fuzz target's replay of its corpus (no
+  fuzzing time), built `-O2 -D_FORTIFY_SOURCE=3 -fsanitize=bounds -fno-sanitize-recover=all`
+  without ASan (`SOS_TEST_FORTIFY`). It catches overflows that stay inside one object, such as
+  a copy that runs past one struct field into the next: the memory is valid, so ASan doesn't
+  see them. Its suite `fortify` checks the build itself: a `strcpy` past a field and an index
+  past a field's array must each stop a child process, and `fortify_linked` checks that the
+  tests call glibc's checked copies (`__memcpy_chk`, `__strcpy_chk`). Warnings and skipped
+  tests fail it as in the host job. It is not a required check until it is added to the
+  branch protection rule (and to `REQUIRED` in `tools/release/gate.sh`). Locally:
+
+  ```sh
+  tools/build-dir.sh build-fortify
+  cmake -G Ninja -S tests -B build-fortify -DSOS_TEST_SANITIZE=OFF -DSOS_TEST_FORTIFY=ON
+  cmake --build build-fortify && ctest --test-dir build-fortify -j8
+  ```
+
+  Under glibc's own malloc, `malloc_usable_size()` (what `heaptag.c` counts) is a little more
+  than the size asked for (4104 for 4096), where ASan gives the size exactly: a test that
+  checks a tag's bytes asks the allocator what a block counts as (`test_tar.c`, `hash_block()`).
 
 A second workflow, `.github/workflows/msan.yml`, runs the host tests nightly (and on demand) under
 MemorySanitizer: reads of uninitialized memory, which the ASan/UBSan build above doesn't see.
@@ -833,7 +852,7 @@ docs/releasing.md has the whole process). It runs in four jobs:
 1. **gate:** `tools/release/gate.sh`. The tag must be a release name (`vMAJOR.MINOR.PATCH` or
    `-rc.N`), annotated, signed by a key in `main`'s `keys/allowed_signers` and with a message.
    It must name a commit on `main` (or, for a patch release, on a protected `release/vX.Y`
-   descending from `vX.Y.0`), and that commit's 8 checks above must be green.
+   descending from `vX.Y.0`), and that commit's 8 required checks above must be green.
 2. **build:** `tools/release/build.sh` builds the published presets, `offline` and `pico2`, from
    scratch, unsigned, without ccache and without a warning, as Release. It uses no Actions
    cache (the setup action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and
@@ -888,8 +907,8 @@ doesn't.
 Pushes to `release/**` branches run the same jobs: a branch for patching an older release
 (docs/releasing.md, "Patch an older release") needs its commits checked for the release gate.
 
-`main` is protected: a pull request merges (`gh pr merge N --merge`) only when all 8 checks
-above are green, documentation-only ones included. Wait for them; don't try to get around it.
+`main` is protected: a pull request merges (`gh pr merge N --merge`) only when the 8 required
+checks above (all but Fortify) are green, documentation-only ones included. Wait for them; don't try to get around it.
 GitHub deletes a pull request's branch on merge, so after a merge delete only your local branch
 (`git branch -D <branch>`), with the worktree (`git worktree remove`).
 
