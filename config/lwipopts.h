@@ -117,8 +117,11 @@
 // generator's state seeds the DRBG and shouldn't show on the wire.
 unsigned int sos_net_rand(void);
 #define LWIP_RAND()                 sos_net_rand()
-// TCP initial sequence numbers as RFC 6528 gives them (src/net/netrand.h), not lwIP's default,
-// a counter that starts at 6510 on every boot. Expanded in lwIP's tcp.c, where ip_addr_t is known.
+// TCP initial sequence numbers as RFC 6528 gives them (src/net/netrand.h). Expanded in lwIP's
+// tcp.c, where ip_addr_t is known.
+#if defined(LWIP_IPV6) && LWIP_IPV6
+#error "sos_tcp_isn takes IPv4 addresses: LWIP_HOOK_TCP_ISN needs another form with IPv6"
+#endif
 unsigned int sos_tcp_isn(unsigned int local_ip, unsigned short local_port, unsigned int remote_ip,
                          unsigned short remote_port);
 #define LWIP_HOOK_TCP_ISN(local_ip, local_port, remote_ip, remote_port)                         \
