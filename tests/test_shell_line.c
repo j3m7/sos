@@ -6858,7 +6858,14 @@ TEST(a_script_has_its_own_working_directory) {
     idle(2);
     type("pwdx\r");                             // the prompt's, while the script runs
     CHECK_HAS("cwd /\n");
+    // ... and the script's is told to rm -r's check (#784), by script_cwd_nth().
+    const shell_t *owner = NULL;
+    const char *cwd = script_cwd_nth(0, &owner);
+    CHECK(cwd && !strcmp(cwd, "/docs"));
+    CHECK(owner == &sh);
+    CHECK(script_cwd_nth(1, &owner) == NULL);
     idle(20);
+    CHECK(script_cwd_nth(0, &owner) == NULL);   // it ended
     CHECK_HAS("cwd /docs\nstep 1\nstep 2\nstep 3\nstep 4\ncwd /docs\n");
     CHECK(!strcmp(sh.cwd, "/"));
     shell_end(&sh);

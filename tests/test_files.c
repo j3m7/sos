@@ -22,6 +22,7 @@
 #include "files/rm.h"
 #include "files/sdcard.h"
 #include "shell/complete.h"
+#include "shell/script.h"
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "test.h"
@@ -351,6 +352,13 @@ static shell_t sh;
 // rm -r's check of other shells' working directories (rm.c): this one alone.
 shell_t *shell_nth(unsigned i) {
     return i == 0 ? &sh : NULL;
+}
+
+// ... and of running scripts' (script.c): none here.
+const char *script_cwd_nth(unsigned i, const shell_t **s) {
+    (void)i;
+    (void)s;
+    return NULL;
 }
 
 static void out_clear(void) {

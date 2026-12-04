@@ -29,6 +29,7 @@
 #include "files/sdcard.h"
 #include "files/walk.h"
 #include "shell/pipe.h"
+#include "shell/script.h"
 #include "core/log.h"
 #include "fsck_disk.h"
 #include "shell/shell.h"
@@ -173,6 +174,17 @@ shell_t *shell_nth(unsigned i) {
     return i - 1 < sizeof(others) / sizeof(others[0]) ? others[i - 1] : NULL;
 }
 
+// Scripts running now (script.c's script_cwd_nth()): a working directory each, in a shell.
+static const char *script_cwd;  // NULL: none
+static const shell_t *script_sh;
+
+const char *script_cwd_nth(unsigned i, const shell_t **s) {
+    if (i || !script_cwd)
+        return NULL;
+    *s = script_sh;
+    return script_cwd;
+}
+
 static void run(const char *line) {
     char buf[512];
     char *argv[8];
@@ -237,6 +249,7 @@ static void card(BYTE fmt) {
     no_room_every = 0;
     gen = 1;
     others[0] = others[1] = NULL;
+    script_cwd = NULL;
 }
 
 static void card_end(void) {
@@ -736,6 +749,31 @@ TEST(rm_r_refuses_a_working_directory_however_spelled) {
     cwd_spellings(FM_EXFAT);
 }
 
+// A script's `cd` is its own, apart from its shell's between steps (#784): a background script
+// of this very shell, or cron's task, working in /t/d0 keeps /t from going, spelled any way.
+TEST(rm_r_refuses_a_running_scripts_working_directory) {
+    card(FM_FAT32);
+    deep(2);
+    strcpy(sh.cwd, "/");
+    script_cwd = "/t/d0";
+    script_sh = &sh;
+    run("rm -r /T");
+    CHECK_OUT("rm: /T: a running script's working directory is in it (console)\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/t/d0/before"));
+    static const shell_io_t io_cron = {.name = "cron", .admin = false};
+    static shell_t runner;
+    memset(&runner, 0, sizeof(runner));
+    runner.io = &io_cron;
+    script_sh = &runner;
+    run("rm -r /t/d0");
+    CHECK_OUT("rm: /t/d0: a running script's working directory is in it (cron)\n");
+    script_cwd = NULL;                  // the script ended
+    run("rm -r /t");
+    CHECK(!exists("/t"));
+    card_end();
+}
+
 static shell_t second;
 
 static void overlapping(int ask) {
@@ -1046,6 +1084,7 @@ TEST_MAIN(
     RUN(rm_r_stopped_deep_closes_every_directory);
     RUN(rm_r_with_the_lock_table_full);
     RUN(rm_r_refuses_a_working_directory_however_spelled);
+    RUN(rm_r_refuses_a_running_scripts_working_directory);
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);

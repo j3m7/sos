@@ -63,4 +63,10 @@ typedef struct {
 // `sh <file>`, reading through `fs`.
 void script_command(shell_t *sh, int argc, char **argv, const script_fs_t *fs);
 
+// The working directory of the i-th script running now (from 0; NULL past the last), in any
+// shell, cron's runner and nested scripts included, and in *sh the shell it runs in. A script
+// keeps its own `cd` apart from its shell's between steps, so `rm -r` asks here too (#784).
+// Main loop only.
+const char *script_cwd_nth(unsigned i, const shell_t **sh);
+
 #endif
