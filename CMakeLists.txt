@@ -468,6 +468,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_codec.c
     src/lua/lua_complete.c
     src/lua/lua_date.c
+    src/lua/lua_guard.c
     src/lua/lua_hash.c
     src/lua/lua_health.c
     src/lua/lua_check.c
@@ -479,6 +480,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_headers.c
     src/lua/lua_held.c
     src/lua/lua_mem.c
+    src/lua/lua_repl.c
 )
 set(SOS_SOURCES_CHAT
     src/chat/chat.c

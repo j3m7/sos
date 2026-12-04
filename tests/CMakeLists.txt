@@ -958,6 +958,14 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_link_libraries(test_lua_mem PRIVATE lua_host)
     add_test(NAME lua_mem COMMAND test_lua_mem)
 
+    # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
+    # the session goes on; an error outside any protected call ends the run instead of aborting.
+    add_executable(test_lua_repl test_lua_repl.c ${SOS_ROOT}/src/lua/lua_repl.c
+        ${SOS_ROOT}/src/lua/lua_guard.c)
+    target_include_directories(test_lua_repl PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_repl PRIVATE lua_host)
+    add_test(NAME lua_repl COMMAND test_lua_repl)
+
     # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
     add_executable(test_lua_match test_lua_match.c)
     target_include_directories(test_lua_match PRIVATE ${SOS_ROOT}/src)
