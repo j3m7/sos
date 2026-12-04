@@ -22,6 +22,14 @@ bool cron_task_running(void);
 // End the running task and free everything cron holds (tests).
 void cron_reset(void);
 
+// A `reboot` from cron's runner (a task's line, or a line of a script it runs) is refused in the
+// first CRON_REBOOT_MIN_S after boot, as sos.reboot() is (lua_bridge.h's LUA_REBOOT_MIN_S): an
+// entry that reboots, `at boot` above all, can't keep the board in a loop (#769). True to refuse,
+// with the seconds up in *up_s; false for any other shell, or once the board has been up long
+// enough.
+#define CRON_REBOOT_MIN_S 600
+bool cron_reboot_refused(const shell_t *sh, unsigned *up_s);
+
 // The `cron` command, for shell.c's tables.
 extern const shell_cmd_t cron_commands[];
 

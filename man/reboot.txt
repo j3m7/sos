@@ -11,5 +11,9 @@ DESCRIPTION
     'uptime'. After a crash or watchdog reset, '/var/lua/autorun.lua' is
     skipped until the next normal boot, which a reboot is.
 
+    A scheduled task (cron) may reboot only once the board has been up for
+    10 minutes: earlier, 'reboot' is refused, the task fails and the log
+    says why. So an 'at boot' entry that reboots can't loop.
+
 SEE ALSO
-    uptime, lua
+    uptime, lua, cron

@@ -415,6 +415,11 @@ ON AND OFF
     disable <n>' and 'cron enable <n>' do the same for one entry. 'cron
     run <n>' runs an entry now, once, even when disabled or off.
 
+    A task's 'reboot' is refused in the first 10 minutes after boot (the
+    task fails, the log says why), so an entry can't keep the board
+    rebooting; 'cron run <n>' is no exception. 'cron add' says so for an
+    'at boot' entry with 'reboot'.
+
     If the board crashes (the watchdog, a fault) while a task runs, that
     entry is disabled at the next boot and the log says so: try it with
     'cron run <n>', put it back with 'cron enable <n>'.
@@ -2570,8 +2575,12 @@ DESCRIPTION
     'uptime'. After a crash or watchdog reset, '/var/lua/autorun.lua' is
     skipped until the next normal boot, which a reboot is.
 
+    A scheduled task (cron) may reboot only once the board has been up for
+    10 minutes: earlier, 'reboot' is refused, the task fails and the log
+    says why. So an 'at boot' entry that reboots can't loop.
+
 SEE ALSO
-    uptime, lua
+    uptime, lua, cron
 @@ rm
 NAME
     rm - delete a file, an empty directory, or with -r a directory tree
