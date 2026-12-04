@@ -72,7 +72,8 @@ typedef struct {
     bool list_pipe;             // the list is what is piped in (shell_read_in()), not a file
     bool list_failed;           // ... and the command before failed: the list is incomplete
     const char *list_name;      // as given ("-" for a pipe)
-    char dir[PATH_LEN];         // the list's directory: names are relative to it
+    char dir[PATH_LEN];         // names are relative to it: the list's directory, else the
+                                // working directory when the command started
     sums_lines_t lines;
     sums_line_t entry;
     unsigned ok, failed, missing, unreadable, unsafe, bad;
@@ -262,7 +263,7 @@ static bool print_next(shell_t *sh, sums_job_t *j) {
         const char *why;
         if (sums_name_flags(name) & SUMS_NAME_CONTROL)
             why = "name has control characters";
-        else if (!path_resolve(sh->cwd, name, path, sizeof(path)))
+        else if (!path_resolve(j->dir, name, path, sizeof(path)))   // not a later `cd`'s
             why = "path too long";
         else
             why = open_file(j, path, &missing);
@@ -572,10 +573,10 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     }
     j->next = j->names;
     j->left = count;
+    snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     if (list_pipe) {                    // names relative to the working directory
         j->list_pipe = true;
         j->list_name = "-";
-        snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     } else if (check) {
         char path[PATH_LEN];
         j->list_name = j->names;

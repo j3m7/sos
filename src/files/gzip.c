@@ -51,6 +51,7 @@ typedef struct {
     bool gzip, keep, force;
     int level;                      // gzip: 1 to 9
     char **names;                   // the file arguments as typed (copies), names[n] NULL
+    char dir[SHELL_PATH_MAX];       // the working directory at the start: names are relative to it
     int n, next;                    // how many; the next to start
 
     bool coder_ready;               // the coder is set up and no file has used it yet
@@ -220,7 +221,9 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     j->arg = j->names[j->next++];
     if (j->from_pipe)                       // "-": what is piped in, to the output
         return start_coder(sh, j);
-    if (!path_resolve(sh->cwd, j->arg, j->in_path, sizeof(j->in_path))) {
+    // Against the directory the command started in, not the shell's now: a background job's
+    // later files would follow a `cd` typed meanwhile (jobs.md: a line keeps its directory).
+    if (!path_resolve(j->dir, j->arg, j->in_path, sizeof(j->in_path))) {
         shell_eprintf(sh, "%s: %s: path too long\n", j->cmd, j->arg);
         return false;
     }
@@ -497,6 +500,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     j->keep = keep || j->to_out;            // -c never deletes its input
     j->force = force;
     j->names = names;
+    snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     j->n = from_pipe ? 1 : n;
     j->hold = files_hold();
     shell_run_job(sh, gz_step, j);

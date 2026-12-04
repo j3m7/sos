@@ -171,6 +171,7 @@ static char out[16384];
 static size_t out_len;
 static int space = 1024;        // shell_write_space()
 static int steps, cancel_at;    // cancel_at: Ctrl-C before this step (0: never)
+static int cd_at;               // sh->cwd becomes "/" before this step (a `cd` meanwhile)
 static int swap_at;             // the card is pulled and one put back before this step (#446)
 
 bool files_card_changed(files_card_t c) {
@@ -281,6 +282,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             CHECK(!step(sh, arg, true));
             return;
         }
+        if (cd_at && steps == cd_at)
+            strcpy(sh->cwd, "/");
         if (!step(sh, arg, false))
             return;
         if (steps >= 100000) {      // a job that never ends: one failure, not one a step
@@ -332,7 +335,7 @@ static void setup(void) {
     read_result = FR_OK;
     read_fail_after = reads = 0;
     space = 1024;
-    cancel_at = 0;
+    cancel_at = cd_at = 0;
     swap_at = 0;
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
@@ -386,6 +389,21 @@ TEST(a_card_change_stops_the_files_still_to_hash) {
     run("sha256sum abc ../abc /abc");
     CHECK(strstr(out, "sha256sum: stopped: the card changed\n") != NULL);
     CHECK(strstr(out, "  /abc\n") == NULL);
+    CHECK_EQ(holders, 0);
+}
+
+// The names are relative to the directory the command started in, not to one a `cd` gives the
+// shell while a background job hashes the first files.
+TEST(later_names_keep_the_starting_directory) {
+    setup();
+    tick = 4000;                    // a few reads a step: the files in more than one
+    card_add("/apps/only", "abc");
+    strcpy(sh.cwd, "/apps");
+    cd_at = 2;
+    run("sha256sum abc abc only");
+    CHECK(steps >= 2);
+    CHECK(strstr(out, "  only\n") != NULL);
+    CHECK(strstr(out, "no such file") == NULL);
     CHECK_EQ(holders, 0);
 }
 
@@ -803,6 +821,7 @@ TEST_MAIN(
     RUN(commands_follow_the_table_rule);
     RUN(each_algorithm_prints_the_fips_vector);
     RUN(a_card_change_stops_the_files_still_to_hash);
+    RUN(later_names_keep_the_starting_directory);
     RUN(names_are_printed_as_given_and_the_rest_continue);
     RUN(a_pipe_is_hashed_as_dash);
     RUN(a_failed_pipe_gives_no_hash);
