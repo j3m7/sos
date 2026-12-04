@@ -719,11 +719,20 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${WOLFSSL_ROOT}/wolfcrypt/src/sha.c ${WOLFSSL_ROOT}/wolfcrypt/src/sha512.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/ed25519.c ${WOLFSSL_ROOT}/wolfcrypt/src/curve25519.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/ge_operations.c ${WOLFSSL_ROOT}/wolfcrypt/src/fe_operations.c
-        ${WOLFSSL_ROOT}/wolfcrypt/src/random.c ${WOLFSSL_ROOT}/wolfcrypt/src/coding.c)
+        ${WOLFSSL_ROOT}/wolfcrypt/src/random.c ${WOLFSSL_ROOT}/wolfcrypt/src/coding.c
+        ${WOLFSSL_ROOT}/wolfcrypt/src/chacha.c)
     target_compile_definitions(wolfcrypt_host PUBLIC WOLFSSL_USER_SETTINGS)
     target_include_directories(wolfcrypt_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host
         ${WOLFSSL_ROOT})
     target_compile_options(wolfcrypt_host PRIVATE -w)     # third-party code: its warnings aren't ours
+
+    # src/net/netrand.c: lwIP's random numbers, a ChaCha20 keystream keyed from core/random.h,
+    # with stand-ins for the SDK's interrupt switch and panic() (tests/stubs/netrand).
+    add_executable(test_netrand test_netrand.c ${SOS_ROOT}/src/net/netrand.c)
+    target_include_directories(test_netrand BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/netrand
+        ${SOS_ROOT}/src ${SOS_ROOT}/config)
+    target_link_libraries(test_netrand PRIVATE wolfcrypt_host)
+    add_test(NAME netrand COMMAND test_netrand)
 
     # src/core/keyprov.c and rootsecret.c: keys derived from the root secret (HKDF-SHA256 from
     # wolfCrypt), the provider's lock, and the root secret's flash record. Needs only wolfCrypt.
