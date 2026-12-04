@@ -1,0 +1,142 @@
+wolfSSL upstream commit eee215bc (merged as 6ffcd5df), applied to
+v5.9.4-stable: the Thumb-2 part, for the two functions SOS builds.
+
+What it changes: sp_384_sqr_12() and sp_3072_sqr_12() (the variants without WOLFSSL_SP_SMALL) add
+each doubled product column with "ADDS; ADCS; MOV rX, #0; ADC rX, rX, #0" twice in a row; the second
+MOV cleared the carry the first ADC had saved, so the square came out short for some operands. The
+second MOV of each pair (8 per function) is removed, as upstream does. After the change both
+functions are, instruction for instruction, upstream's (its operand passing aside).
+
+Left out: the same change to sp_521_sqr_17() and sp_1024_sqr_16() (SOS builds neither P-521 nor
+SP 1024) and to sp_arm32.c (not built). Drop this once SOS's wolfSSL has the commit.
+
+--- wolfcrypt/src/sp_cortexm.c
++++ wolfcrypt/src/sp_cortexm.c
+@@ -12876,7 +12876,6 @@
+         "ADC	r2, r2, #0\n\t"
+         "ADDS	r3, r3, r8\n\t"
+         "ADCS	r4, r4, r9\n\t"
+-        "MOV	r2, #0\n\t"
+         "ADC	r2, r2, #0\n\t"
+         "STR	r3, [sp, #4]\n\t"
+         /* A[0] * A[2] */
+@@ -12889,7 +12888,6 @@
+         "ADC	r3, r3, #0\n\t"
+         "ADDS	r4, r4, r8\n\t"
+         "ADCS	r2, r2, r9\n\t"
+-        "MOV	r3, #0\n\t"
+         "ADC	r3, r3, #0\n\t"
+         /* A[1] * A[1] */
+         "LDR	r10, [%[a], #4]\n\t"
+@@ -12908,7 +12906,6 @@
+         "ADC	r4, r4, #0\n\t"
+         "ADDS	r2, r2, r8\n\t"
+         "ADCS	r3, r3, r9\n\t"
+-        "MOV	r4, #0\n\t"
+         "ADC	r4, r4, #0\n\t"
+         /* A[1] * A[2] */
+         "LDR	r10, [%[a], #8]\n\t"
+@@ -12931,7 +12928,6 @@
+         "ADC	r2, r2, #0\n\t"
+         "ADDS	r3, r3, r8\n\t"
+         "ADCS	r4, r4, r9\n\t"
+-        "MOV	r2, #0\n\t"
+         "ADC	r2, r2, #0\n\t"
+         /* A[1] * A[3] */
+         "LDR	r10, [%[a], #12]\n\t"
+@@ -13452,7 +13448,6 @@
+         "ADC	r4, r4, #0\n\t"
+         "ADDS	r2, r2, r8\n\t"
+         "ADCS	r3, r3, r9\n\t"
+-        "MOV	r4, #0\n\t"
+         "ADC	r4, r4, #0\n\t"
+         /* A[8] * A[10] */
+         "LDR	r10, [%[a], #40]\n\t"
+@@ -13481,7 +13476,6 @@
+         "ADC	r2, r2, #0\n\t"
+         "ADDS	r3, r3, r8\n\t"
+         "ADCS	r4, r4, r9\n\t"
+-        "MOV	r2, #0\n\t"
+         "ADC	r2, r2, #0\n\t"
+         /* A[9] * A[10] */
+         "LDR	r10, [%[a], #40]\n\t"
+@@ -13504,7 +13498,6 @@
+         "ADC	r3, r3, #0\n\t"
+         "ADDS	r4, r4, r8\n\t"
+         "ADCS	r2, r2, r9\n\t"
+-        "MOV	r3, #0\n\t"
+         "ADC	r3, r3, #0\n\t"
+         /* A[10] * A[10] */
+         "LDR	r10, [%[a], #40]\n\t"
+@@ -13523,7 +13516,6 @@
+         "ADC	r4, r4, #0\n\t"
+         "ADDS	r2, r2, r8\n\t"
+         "ADCS	r3, r3, r9\n\t"
+-        "MOV	r4, #0\n\t"
+         "ADC	r4, r4, #0\n\t"
+         "STR	r2, [%[r], #84]\n\t"
+         /* A[11] * A[11] */
+@@ -45129,7 +45121,6 @@
+         "ADC	r2, r2, #0\n\t"
+         "ADDS	r3, r3, r8\n\t"
+         "ADCS	r4, r4, r9\n\t"
+-        "MOV	r2, #0\n\t"
+         "ADC	r2, r2, #0\n\t"
+         "STR	r3, [sp, #4]\n\t"
+         /* A[0] * A[2] */
+@@ -45142,7 +45133,6 @@
+         "ADC	r3, r3, #0\n\t"
+         "ADDS	r4, r4, r8\n\t"
+         "ADCS	r2, r2, r9\n\t"
+-        "MOV	r3, #0\n\t"
+         "ADC	r3, r3, #0\n\t"
+         /* A[1] * A[1] */
+         "LDR	r10, [%[a], #4]\n\t"
+@@ -45161,7 +45151,6 @@
+         "ADC	r4, r4, #0\n\t"
+         "ADDS	r2, r2, r8\n\t"
+         "ADCS	r3, r3, r9\n\t"
+-        "MOV	r4, #0\n\t"
+         "ADC	r4, r4, #0\n\t"
+         /* A[1] * A[2] */
+         "LDR	r10, [%[a], #8]\n\t"
+@@ -45184,7 +45173,6 @@
+         "ADC	r2, r2, #0\n\t"
+         "ADDS	r3, r3, r8\n\t"
+         "ADCS	r4, r4, r9\n\t"
+-        "MOV	r2, #0\n\t"
+         "ADC	r2, r2, #0\n\t"
+         /* A[1] * A[3] */
+         "LDR	r10, [%[a], #12]\n\t"
+@@ -45705,7 +45693,6 @@
+         "ADC	r4, r4, #0\n\t"
+         "ADDS	r2, r2, r8\n\t"
+         "ADCS	r3, r3, r9\n\t"
+-        "MOV	r4, #0\n\t"
+         "ADC	r4, r4, #0\n\t"
+         /* A[8] * A[10] */
+         "LDR	r10, [%[a], #40]\n\t"
+@@ -45734,7 +45721,6 @@
+         "ADC	r2, r2, #0\n\t"
+         "ADDS	r3, r3, r8\n\t"
+         "ADCS	r4, r4, r9\n\t"
+-        "MOV	r2, #0\n\t"
+         "ADC	r2, r2, #0\n\t"
+         /* A[9] * A[10] */
+         "LDR	r10, [%[a], #40]\n\t"
+@@ -45757,7 +45743,6 @@
+         "ADC	r3, r3, #0\n\t"
+         "ADDS	r4, r4, r8\n\t"
+         "ADCS	r2, r2, r9\n\t"
+-        "MOV	r3, #0\n\t"
+         "ADC	r3, r3, #0\n\t"
+         /* A[10] * A[10] */
+         "LDR	r10, [%[a], #40]\n\t"
+@@ -45776,7 +45761,6 @@
+         "ADC	r4, r4, #0\n\t"
+         "ADDS	r2, r2, r8\n\t"
+         "ADCS	r3, r3, r9\n\t"
+-        "MOV	r4, #0\n\t"
+         "ADC	r4, r4, #0\n\t"
+         "STR	r2, [%[r], #84]\n\t"
+         /* A[11] * A[11] */

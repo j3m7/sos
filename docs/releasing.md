@@ -274,8 +274,11 @@ signing"` lets GitHub mark the tags it signs as verified. A new key means a new
 gh run watch "$(gh run list --workflow release.yml --event push --limit 1 --json databaseId -q '.[0].databaseId')"
 ```
 
-You should see the gate, two builds (offline and pico2), the package and publish jobs finish
-green, in about 15 minutes. The package and publish logs each end with
+You should see the gate, two builds (offline and pico2) and the package job finish green. The
+publish job then waits in the `release` environment: the run shows "Waiting for review". The
+user approves it in the web UI (the run's page, "Review deployments", tick `release`, "Approve
+and deploy"); only the user approves it; no agent or session does. Then publish finishes green
+too, in about 15 minutes in all. The package and publish logs each end with
 `no-wifi-check: ok: N files, none with the Wi-Fi driver`. The gate's log lists what it checked
 (`gate: ok: ...`). Until a release has gone through, the publish job (attestation and
 `gh release create`) has never run: read its log.
@@ -293,12 +296,19 @@ images again, into workflow artifacts any signed-in user can download.
 ```sh
 gh release download "$V" -D rel
 (cd rel && sha256sum -c SHA256SUMS)
+git fetch -q origin main tag "$V"
+signers=$(mktemp) && git show origin/main:keys/allowed_signers >"$signers"
+commit=
+git -c gpg.ssh.allowedSignersFile="$signers" tag -v "$V" &&
+    commit=$(git rev-parse "$V^{commit}") && echo "$commit"
 fail=0
-for f in rel/sos-"$V"-*; do
+if [ -z "$commit" ]; then echo "NOT VERIFIED: the tag's signature didn't check"; fail=1
+else for f in rel/sos-"$V"-*; do
     if gh attestation verify "$f" --repo j3m7/sos \
-        --signer-workflow j3m7/sos/.github/workflows/release.yml --source-ref "refs/tags/$V" >/dev/null
+        --signer-workflow j3m7/sos/.github/workflows/release.yml --source-ref "refs/tags/$V" \
+        --source-digest "$commit" >/dev/null
     then echo "verified: $f"; else echo "NOT VERIFIED: $f"; fail=1; fi
-done
+done; fi
 [ $fail = 0 ] && echo 'all files verified'
 grep -aoE 'SOS-(COMMIT|VERSION)=[[:alnum:].+-]+' "rel/sos-$V-offline.bin"
 tools/release/no-wifi-check.py rel
@@ -307,11 +317,16 @@ tools/release/no-wifi-check.py rel
 You should see:
 
 - every file `OK` from `sha256sum`;
+- `Good "git" signature` for the release key from `tag -v` (against `main`'s
+  `keys/allowed_signers`, as the gate checks it), then `$C` in full: the commit the signed tag
+  names. **Stop** if it isn't `$C`. If the signature doesn't check, `commit` stays empty and
+  the loop prints `NOT VERIFIED: the tag's signature didn't check` instead of checking files;
 - `verified:` for every `sos-$V-*` file, then `all files verified`. Each file has its own
-  attestation, and the check pins it to `.github/workflows/release.yml` at the tag: a file built
-  anywhere else, or added by hand, prints `NOT VERIFIED`. `SHA256SUMS` is only the list of
-  hashes, not signed, so its `OK` lines alone don't prove where a file came from. The release
-  notes print the same loop for anyone who downloads;
+  attestation, and the check pins it to `.github/workflows/release.yml` at the tag and to the
+  commit the signed tag names (`--source-digest`): a file built anywhere else, from another
+  commit, or added by hand, prints `NOT VERIFIED`. `SHA256SUMS` is only the list of hashes, not
+  signed, so its `OK` lines alone don't prove where a file came from. The release notes print
+  the same checks for anyone who downloads;
 - `SOS-COMMIT=<first 12 digits of $C>` and `SOS-VERSION=$V`.
 - `no-wifi-check: ok`: only `offline` and `pico2` images, none with the Wi-Fi driver.
 

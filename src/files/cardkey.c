@@ -32,10 +32,12 @@ bool cardkey_possible(void) {
     return have_base;
 }
 
-bool cardkey_get(uint8_t out[CARDKEY_LEN]) {
+cardkey_result_t cardkey_load(uint8_t out[CARDKEY_LEN]) {
     memset(out, 0, CARDKEY_LEN);
-    return have_base && settings_has_owner_secret() &&
-           sdcrypt_wrap_key(out, base, settings()->owner_secret);
+    if (!have_base || !settings_has_owner_secret())
+        return CARDKEY_NONE;
+    int r = sdcrypt_wrap_key(out, base, settings()->owner_secret);
+    return r == SDCRYPT_OK ? CARDKEY_OK : r == SDCRYPT_NO_MEMORY ? CARDKEY_NO_MEMORY : CARDKEY_NONE;
 }
 
 bool cardkey_ensure(void) {

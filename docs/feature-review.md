@@ -221,7 +221,8 @@ Write down any WARN or FAIL with its reason.
     `running: nothing` and the next runs.
 12. **[console]** `echo "ping 1.1.1.1 100" > /var/conf/p.sh`, `cron add every 1d limit=1 -- sh
     /var/conf/p.sh` (entry M), `cron run M`; **[ssh]** `cron status`
-    You should see: `running: entry M 'sh /var/conf/p.sh'` with the time left. A minute after
+    You should see: the reply `cron: entry M queued: it starts in a moment ...`, then
+    `running: entry M 'sh /var/conf/p.sh'` with the time left. A minute after
     the run, `dmesg -f daemon` shows ping's lines tagged `cron M:`, then `sh: /var/conf/p.sh:1:
     stopped (the time limit (1 min))` and `ended: stopped (the time limit (1 min)) after 60 s`.
     `cron run M` again, then **[ssh]** `cron stop` ends it with `(cron stop from ssh ...)`.

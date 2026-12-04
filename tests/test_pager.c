@@ -57,6 +57,13 @@ static void open_text(const char *text, int rows, int cols, size_t window) {
     pager_resize(&pg, rows, cols);
 }
 
+// The clock pager_step() is given: a second a step, so each step may redraw the progress.
+static uint64_t clock_us;
+static uint64_t step_clock(void) {
+    clock_us += PAGER_PROGRESS_US;
+    return clock_us;
+}
+
 static void draw(void) {
     static char out[65536];
     while (!screen_drawn(&pg.scr)) {
@@ -892,7 +899,7 @@ static unsigned finish_scan(void) {
     unsigned steps = 0;
     while (pager_busy(&pg) && steps < 100000) {
         size_t before = source.bytes;
-        pager_step(&pg);
+        pager_step(&pg, step_clock());
         CHECK(source.bytes - before <= STEP_READ_MAX);
         steps++;
     }
@@ -999,6 +1006,261 @@ TEST(the_window_leaves_the_heap_reserve) {
     fake_heap_free = 1024 * 1024;
 }
 
+// A run with no '\n' for megabytes (a disk image, a file of zeros): each key and each frame reads
+// a bounded amount, however long the run, as the counts and searches do (PAGER_SCAN_STEP).
+#define RUN_LEN (4u * 1024 * 1024)
+#define RUN_ROWS 6
+// A frame: per text row, the row itself and the walk to the next line, each within two
+// PAGER_LINE_MAX; the window may have to be reloaded for each.
+#define RUN_FRAME_MAX ((size_t)RUN_ROWS * 4 * (PAGER_LINE_MAX + PAGER_WINDOW))
+
+TEST(a_long_run_without_newlines_reads_a_bounded_amount_a_key) {
+    char *text = malloc(RUN_LEN + 8);
+    memset(text, 'A', RUN_LEN);
+    memcpy(text + RUN_LEN, "\nend\n", 6);
+    open_text(text, RUN_ROWS, 60, 0);
+    source.bytes = 0;
+    draw();                                 // `more <file>`: the first frame
+    CHECK(source.bytes <= RUN_FRAME_MAX);
+    static const int moves[] = {'j', 'j', ' ', 'k', 'b', 'k'};
+    for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); i++) {
+        source.bytes = 0;
+        key(moves[i]);
+        draw();
+        CHECK(source.bytes <= RUN_FRAME_MAX);
+    }
+    source.bytes = 0;
+    for (int i = 0; i < 2000; i++)          // far to the right in the run
+        key(KEY_RIGHT);
+    draw();
+    CHECK(source.bytes <= RUN_FRAME_MAX);
+    pager_free(&pg);
+    free(text);
+}
+
+// --- lines longer than PAGER_LINE_MAX (pager.h) -----------------------------------------------
+
+#define LM PAGER_LINE_MAX
+
+// The line starts the rule gives, found the slow way: 0, past each '\n' (not at the end), and each
+// multiple of LM inside the text with no '\n' in the LM bytes before it.
+static size_t ref_starts(const char *t, size_t len, size_t *starts, size_t cap) {
+    size_t n = 0;
+    for (size_t c = 0; c < len; c++) {
+        bool start = c == 0 || t[c - 1] == '\n';
+        if (!start && c % LM == 0) {
+            start = true;
+            for (size_t k = c - LM; k < c; k++)
+                if (t[k] == '\n')
+                    start = false;
+        }
+        if (start) {
+            CHECK(n < cap);
+            if (n < cap)
+                starts[n++] = c;
+        }
+    }
+    return n;
+}
+
+static char *runs(const char *spec) {       // "A40000\nB5\n": letter, count; other bytes as is
+    size_t cap = 1024, len = 0;
+    char *t = malloc(cap);
+    for (const char *s = spec; *s;) {
+        char ch = *s++;
+        size_t k = 1;
+        if (*s >= '0' && *s <= '9') {
+            char *e;
+            k = strtoul(s, &e, 10);
+            s = e;
+        }
+        while (len + k + 1 > cap)
+            t = realloc(t, cap *= 2);
+        memset(t + len, ch, k);
+        len += k;
+    }
+    t[len] = '\0';
+    return t;
+}
+
+static const char *const long_texts[] = {
+    "A16384", "A16385", "A32768", "A32769", "A16383", "A16383\n", "A16384\n", "A16384\nB3",
+    "x\nA32868\nend\n", "A16383\nA16384\n", "\nA49152\n\nA16389", "A20000\nB40000\nC10",
+    "A16380\nB16380\nC16380\nD3", "A65536", "A65537\n",
+};
+
+// Down to the end one line at a time, then back up: the same starts as the rule, the same
+// numbers, and the count (the end key) agrees.
+TEST(split_lines_walk_and_count_as_the_rule_says) {
+    for (size_t t = 0; t < sizeof(long_texts) / sizeof(long_texts[0]); t++) {
+        char *text = runs(long_texts[t]);
+        size_t want[64];
+        size_t n = ref_starts(text, strlen(text), want, 64);
+        open_text(text, 4, 40, 0);
+        size_t rows = (size_t)pg.scr.rows - 1;
+        size_t last = n > rows ? n - rows : 0;  // the top of the last screenful
+        draw();
+        size_t i = 0;
+        for (;;) {
+            CHECK_EQ(pg.top, want[i]);
+            CHECK_EQ(pg.top_line, (long)i);
+            size_t before = pg.top;
+            key('j');
+            if (pg.top == before)
+                break;
+            i++;
+        }
+        CHECK_EQ(i, last);
+        draw();                                 // the frame shows the rest, to the last line
+        CHECK_EQ(pg.shown, (int)(n - last));
+        for (; i > 0; i--) {
+            key('k');
+            CHECK_EQ(pg.top, want[i - 1]);
+            CHECK_EQ(pg.top_line, (long)(i - 1));
+        }
+        key('G');
+        while (pager_busy(&pg))
+            pager_step(&pg, step_clock());
+        CHECK_EQ(pg.lines, (long)n);
+        CHECK_EQ(pg.top, want[last]);
+        CHECK_EQ(pg.top_line, (long)last);
+        if (test_failures)
+            fprintf(stderr, "  text %zu: %s\n", t, long_texts[t]);
+        pager_free(&pg);
+        free(text);
+    }
+}
+
+// The count kept as text arrives in uneven pieces is the rule's, splits at the old end included.
+TEST(growth_counts_split_lines_as_the_rule_says) {
+    char *text = runs("A16383\nA20000B16385\n\nC32768D1\nE16384");
+    size_t len = strlen(text);
+    static const size_t pieces[] = {1, 16382, 2, 16383, 1, 9000, 16384, 3, 7, 32768, 1, 1};
+    grow_open(4, 40, 0);
+    key('G');
+    draw();
+    size_t at = 0;
+    for (size_t k = 0; at < len; k++) {
+        size_t m = k < sizeof(pieces) / sizeof(pieces[0]) ? pieces[k] : len - at;
+        if (m > len - at)
+            m = len - at;
+        char piece[40000];
+        memcpy(piece, text + at, m);
+        piece[m] = '\0';
+        grow_add(piece);
+        at += m;
+        size_t want[64];
+        CHECK_EQ(pg.lines, (long)ref_starts(grow_buf, grow_len, want, 64));
+    }
+    grow_close();
+    free(text);
+}
+
+// A search reports the line the walks and the count agree on: a match inside a split line, one
+// across a split (it is found, on the line it starts on), and n on from a match that ends just
+// before a split.
+// A scan stepped to its end, then the frame drawn (the status row is read from the terminal).
+static void settle(void) {
+    while (pager_busy(&pg))
+        pager_step(&pg, step_clock());
+    draw();
+}
+
+TEST(a_search_counts_split_lines) {
+    char *text = runs("x\nA32765");             // the line from 2 splits at 32768
+    size_t len = strlen(text);
+    text = realloc(text, len + 64);
+    strcpy(text + len, "XYa50QZ\nend\n");     // X at 32767, Y at 32768: across the split
+    open_text(text, 4, 40, 0);
+    draw();
+    keys("/XY\r");
+    settle();
+    CHECK(strstr(status(), "found on line 2") != NULL);
+    CHECK_EQ(pg.top, 2u);
+    CHECK_EQ(pg.top_line, 1);
+    keys("/QZ\r");                              // past the split: line 3
+    settle();
+    CHECK(strstr(status(), "found on line 3") != NULL);
+    CHECK_EQ(pg.hit, 32772u);                   // in the last screenful, which is shown
+    CHECK_EQ(pg.hit_line, 2);
+    key('g');
+    keys("/Y\r");                               // Y starts the split line
+    settle();
+    CHECK(strstr(status(), "found on line 3") != NULL);
+    keys("/X\r");
+    settle();
+    CHECK(strstr(status(), "found on line 2") != NULL);   // ends just before the split
+    key('n');                                   // on from just past it, which is line 3
+    settle();
+    CHECK(strstr(status(), "found on line 2") != NULL);   // wrapped around to the same X
+    CHECK(strstr(status(), "wrapped") != NULL);
+    keys("/end\r");
+    settle();
+    CHECK(strstr(status(), "found on line 4") != NULL);
+    key('G');
+    settle();
+    CHECK_EQ(pg.lines, 4);
+    pager_free(&pg);
+    free(text);
+}
+
+// A split inside a two-byte character: each side shows its byte as an invalid one ('?'), in its
+// own row and column, and the row before the split reads nothing past it.
+TEST(a_split_inside_a_character_shows_both_halves_as_invalid) {
+    char *text = runs("x\nA32765");             // e-acute's two bytes at 32767 and 32768
+    size_t len = strlen(text);
+    text = realloc(text, len + 16);
+    strcpy(text + len, "\xc3\xa9tail\n");
+    open_text(text, 5, 40, 0);
+    draw();
+    CHECK_LINE(0, "x");
+    CHECK_LINE(2, "?tail");
+    for (int i = 0; i < 1638; i++)              // col_off 32760: the end of line 2
+        key(KEY_RIGHT);
+    draw();
+    CHECK_LINE(1, "AAAAA?");
+    CHECK_LINE(2, "");
+    pager_free(&pg);
+    free(text);
+}
+
+// A scan's progress is redrawn once a PAGER_PROGRESS_US, not at every step: a frame renders every
+// text row, and on a text without '\n's each row is its own PAGER_LINE_MAX part to read again.
+// The end of the scan is drawn at once.
+TEST(scan_progress_is_redrawn_once_a_second) {
+    char *text = runs("A1048576");                  // 1 MB, no '\n': 64 split lines
+    open_text(text, 24, 80, 0);
+    draw();
+    key('G');                                       // the key's frame shows the count starting
+    CHECK(!screen_drawn(&pg.scr));
+    draw();
+    uint64_t t = 5000000;
+    unsigned steps = 0, frames = 0;
+    size_t step_bytes = 0;
+    while (pager_busy(&pg) && steps < 1000) {
+        size_t before = source.bytes;
+        t += PAGER_PROGRESS_US / 4;                 // four steps a second
+        pager_step(&pg, t);
+        steps++;
+        if (pager_busy(&pg))
+            step_bytes = source.bytes - before > step_bytes ? source.bytes - before : step_bytes;
+        if (!screen_drawn(&pg.scr)) {
+            frames++;
+            draw();
+        }
+    }
+    CHECK(!pager_busy(&pg));
+    CHECK(steps >= 30);
+    // A redraw at the first second, then every fourth step, and the end: not one a step.
+    CHECK(frames >= steps / 4 - 1 && frames <= steps / 4 + 2);
+    // A step without a frame reads its step's worth (and a window), not the screen's rows.
+    CHECK(step_bytes <= PAGER_SCAN_STEP + PAGER_WINDOW);
+    CHECK_EQ(pg.lines, 64);
+    CHECK(strstr(status(), "lines 42-64/64 END") != NULL);
+    pager_free(&pg);
+    free(text);
+}
+
 TEST_MAIN(
     RUN(shows_text_and_status);
     RUN(no_newline_at_the_end_and_empty_text);
@@ -1033,4 +1295,10 @@ TEST_MAIN(
     RUN(a_search_on_a_big_text_runs_in_steps);
     RUN(a_scan_stops_on_ctrl_c_and_q_quits);
     RUN(the_window_leaves_the_heap_reserve);
+    RUN(a_long_run_without_newlines_reads_a_bounded_amount_a_key);
+    RUN(split_lines_walk_and_count_as_the_rule_says);
+    RUN(growth_counts_split_lines_as_the_rule_says);
+    RUN(a_search_counts_split_lines);
+    RUN(a_split_inside_a_character_shows_both_halves_as_invalid);
+    RUN(scan_progress_is_redrawn_once_a_second);
 )

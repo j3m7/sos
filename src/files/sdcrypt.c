@@ -22,18 +22,34 @@ _Static_assert(OFF_TAG == OFF_KEY + SDCRYPT_KEY_LEN, "layout");
 #define WRAP_GCM_CARDKEY    2
 #define TAG_LEN     16
 
-bool sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT_DEVKEY_LEN],
-                      const uint8_t owner[32]) {
-    Hmac hmac;
-    bool init = wc_HmacInit(&hmac, NULL, INVALID_DEVID) == 0;
-    bool ok = init && wc_HmacSetKey(&hmac, WC_SHA256, base, SDCRYPT_DEVKEY_LEN) == 0 &&
-              wc_HmacUpdate(&hmac, owner, 32) == 0 && wc_HmacFinal(&hmac, out) == 0;
+// The cipher states (Hmac, Aes: about 1 KB each) are on the heap, not the stack: these run under
+// a card initialization, which FatFs can start from deep in any file call. Wiped before freeing.
+static void *state_new(size_t size) {
+    return XMALLOC(size, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+}
+
+static void state_free(void *p, size_t size) {
+    sdcrypt_wipe(p, (unsigned)size);
+    XFREE(p, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+}
+
+int sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT_DEVKEY_LEN],
+                     const uint8_t owner[32]) {
+    sdcrypt_wipe(out, SDCRYPT_DEVKEY_LEN);
+    Hmac *hmac = state_new(sizeof(*hmac));
+    if (!hmac)
+        return SDCRYPT_NO_MEMORY;
+    bool init = wc_HmacInit(hmac, NULL, INVALID_DEVID) == 0;
+    bool ok = init && wc_HmacSetKey(hmac, WC_SHA256, base, SDCRYPT_DEVKEY_LEN) == 0 &&
+              wc_HmacUpdate(hmac, owner, 32) == 0 && wc_HmacFinal(hmac, out) == 0;
     if (init)
-        wc_HmacFree(&hmac);
-    sdcrypt_wipe(&hmac, sizeof(hmac));
-    if (!ok)
+        wc_HmacFree(hmac);
+    state_free(hmac, sizeof(*hmac));
+    if (!ok) {
         sdcrypt_wipe(out, SDCRYPT_DEVKEY_LEN);
-    return ok;
+        return SDCRYPT_FAILED;
+    }
+    return SDCRYPT_OK;
 }
 
 void sdcrypt_wipe(void *p, unsigned len) {
@@ -50,7 +66,7 @@ static uint32_t get_le32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-bool sdcrypt_header_build(uint8_t sector[SDCRYPT_SECTOR], const uint8_t devkey[SDCRYPT_DEVKEY_LEN],
+int sdcrypt_header_build(uint8_t sector[SDCRYPT_SECTOR], const uint8_t devkey[SDCRYPT_DEVKEY_LEN],
                           const uint8_t card_id[SDCRYPT_ID_LEN],
                           const uint8_t nonce[SDCRYPT_NONCE_LEN],
                           const uint8_t data_key[SDCRYPT_KEY_LEN]) {
@@ -63,17 +79,24 @@ bool sdcrypt_header_build(uint8_t sector[SDCRYPT_SECTOR], const uint8_t devkey[S
     memcpy(sector + OFF_CARD_ID, card_id, SDCRYPT_ID_LEN);
     memcpy(sector + OFF_NONCE, nonce, SDCRYPT_NONCE_LEN);
 
-    Aes gcm;
-    bool ok = wc_AesInit(&gcm, NULL, INVALID_DEVID) == 0 &&
-              wc_AesGcmSetKey(&gcm, devkey, SDCRYPT_DEVKEY_LEN) == 0 &&
-              wc_AesGcmEncrypt(&gcm, sector + OFF_KEY, data_key, SDCRYPT_KEY_LEN,
+    Aes *gcm = state_new(sizeof(*gcm));
+    if (!gcm) {
+        memset(sector, 0, SDCRYPT_SECTOR);
+        return SDCRYPT_NO_MEMORY;
+    }
+    bool init = wc_AesInit(gcm, NULL, INVALID_DEVID) == 0;
+    bool ok = init && wc_AesGcmSetKey(gcm, devkey, SDCRYPT_DEVKEY_LEN) == 0 &&
+              wc_AesGcmEncrypt(gcm, sector + OFF_KEY, data_key, SDCRYPT_KEY_LEN,
                                sector + OFF_NONCE, SDCRYPT_NONCE_LEN, sector + OFF_TAG, TAG_LEN,
                                sector, AAD_LEN) == 0;
-    wc_AesFree(&gcm);
-    sdcrypt_wipe(&gcm, sizeof(gcm));
-    if (!ok)
+    if (init)
+        wc_AesFree(gcm);
+    state_free(gcm, sizeof(*gcm));
+    if (!ok) {
         memset(sector, 0, SDCRYPT_SECTOR);
-    return ok;
+        return SDCRYPT_FAILED;
+    }
+    return SDCRYPT_OK;
 }
 
 bool sdcrypt_is_header(const uint8_t sector[SDCRYPT_SECTOR]) {
@@ -93,14 +116,17 @@ int sdcrypt_header_open(const uint8_t sector[SDCRYPT_SECTOR],
     if (sector[OFF_WRAP] != WRAP_GCM_CARDKEY)
         return SDCRYPT_UNSUPPORTED;
 
-    Aes gcm;
-    bool ok = wc_AesInit(&gcm, NULL, INVALID_DEVID) == 0 &&
-              wc_AesGcmSetKey(&gcm, devkey, SDCRYPT_DEVKEY_LEN) == 0 &&
-              wc_AesGcmDecrypt(&gcm, info->data_key, sector + OFF_KEY, SDCRYPT_KEY_LEN,
+    Aes *gcm = state_new(sizeof(*gcm));
+    if (!gcm)
+        return SDCRYPT_NO_MEMORY;
+    bool init = wc_AesInit(gcm, NULL, INVALID_DEVID) == 0;
+    bool ok = init && wc_AesGcmSetKey(gcm, devkey, SDCRYPT_DEVKEY_LEN) == 0 &&
+              wc_AesGcmDecrypt(gcm, info->data_key, sector + OFF_KEY, SDCRYPT_KEY_LEN,
                                sector + OFF_NONCE, SDCRYPT_NONCE_LEN, sector + OFF_TAG, TAG_LEN,
                                sector, AAD_LEN) == 0;
-    wc_AesFree(&gcm);
-    sdcrypt_wipe(&gcm, sizeof(gcm));
+    if (init)
+        wc_AesFree(gcm);
+    state_free(gcm, sizeof(*gcm));
     if (!ok) {
         sdcrypt_wipe(info, sizeof(*info));
         return SDCRYPT_WRONG_KEY;
@@ -130,12 +156,14 @@ int sdcrypt_card_open(const uint8_t primary[SDCRYPT_SECTOR], const uint8_t *back
         r = open_one(primary, devkey, info);
     else
         memset(info, 0, sizeof(*info));         // sector 0 unreadable: only the backup can say
-    if (r == SDCRYPT_OK)
+    if (r == SDCRYPT_OK || r == SDCRYPT_NO_MEMORY)
         return r;
     bool boot_sector = primary && r == SDCRYPT_PLAIN && primary[510] == 0x55 && primary[511] == 0xaa;
     if (boot_sector || !backup || !sdcrypt_is_header(backup))
         return r;
     int rb = open_one(backup, devkey, info);
+    if (rb == SDCRYPT_NO_MEMORY)
+        return rb;                              // not looked at: it might open
     if (rb == SDCRYPT_OK) {
         *from_backup = true;
         return rb;

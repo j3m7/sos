@@ -27,3 +27,14 @@ size_t stackmon_peak(void) {
 size_t stackmon_size(void) {
     return (size_t)((uintptr_t)__StackTop - (uintptr_t)__StackBottom);
 }
+
+size_t stackmon_room(void) {
+    uintptr_t sp, lim;
+    __asm volatile("mov %0, sp" : "=r"(sp));
+    __asm volatile("mrs %0, msplim" : "=r"(lim));
+    if (sp < (uintptr_t)__StackBottom || sp > (uintptr_t)__StackTop)
+        return SIZE_MAX;                    // not core 0's stack
+    if (!lim)
+        lim = (uintptr_t)__StackBottom;     // no guard set: the region's end
+    return sp > lim ? (size_t)(sp - lim) : 0;
+}

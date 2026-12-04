@@ -190,6 +190,8 @@ mount, so nothing further can be trusted:
 - reserved sectors 0;
 - number of FATs not 1 or 2;
 - FAT too small for the cluster count;
+- a FAT of 0x200000 sectors or more, and on exFAT fewer than 256 clusters (FatFs R0.16 patch 2's
+  checks, which SOS's FatFs carries: `src/files/patches/fatfs-mount-checks.patch`);
 - cluster count 0;
 - the volume not fitting in `io->sectors`.
 
@@ -449,8 +451,9 @@ Left alone, though §10.1 would otherwise repair them:
 - **When part of the tree wasn't walked**, nothing is freed or trimmed: a directory whose chain
   loops or breaks (FatFs still reads its entries up to the break, and those of the cluster it
   breaks on), a directory nested deeper than the checker reads, a directory longer than the
-  entries FatFs reads in one (65,536 on FAT32, 8,388,608 on exFAT: only those are read), or a
-  walk stopped because chains overlap too much. What such a directory holds would look lost. FSInfo and the second
+  entries FatFs reads in one (65,536 on FAT32, 8,388,608 on exFAT: only those are read), an
+  exFAT directory whose FAT chain is longer than its DataLength (FatFs reads it along the chain,
+  the checker to DataLength; #921), or a walk stopped because chains overlap too much. What such a directory holds would look lost. FSInfo and the second
   FAT are still repaired, and exFAT bits are still set.
 - **On exFAT, when any chain breaks on a free or bad FAT entry**, nothing is freed or trimmed
   either. FatFs reads the cluster the chain breaks on, but the checker doesn't count it (§5),

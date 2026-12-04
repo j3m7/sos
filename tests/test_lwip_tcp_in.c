@@ -39,6 +39,16 @@ void sos_sntp_set_time(unsigned int sec, unsigned int us) {
 void sos_sntp_get_time(unsigned int *sec, unsigned int *us) {
     *sec = *us = 0;
 }
+// LWIP_RAND (config/lwipopts.h): the firmware's is src/net/netrand.c; ports and ids needn't be
+// unpredictable here.
+unsigned int sos_net_rand(void) {
+    return (unsigned int)rand();
+}
+// LWIP_HOOK_TCP_ISN: the firmware's is src/net/netrand.c too (tests/test_lwip_isn.c covers it).
+unsigned int sos_tcp_isn(unsigned int local_ip, unsigned short local_port, unsigned int remote_ip,
+                         unsigned short remote_port) {
+    return local_ip ^ remote_ip ^ ((unsigned int)local_port << 16) ^ remote_port;
+}
 
 #define WND ((u32_t)SOS_TCP_WND_SMALL)
 

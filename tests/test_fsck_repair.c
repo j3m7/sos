@@ -1053,6 +1053,37 @@ TEST(exfat_directory_past_65536_entries) {
     fsck_disk_free(d);
 }
 
+// exFAT: /d's stream entry (in the root's first cluster: file entry, stream entry, one name
+// entry) given DataLength and ValidDataLength `len`, NoFatChain set or not, and the set's
+// checksum made again. False if the set isn't there.
+static bool set_d_length(fsck_disk_t *d, const damage_exfat_t *g, uint64_t len, bool no_fat) {
+    uint64_t lba = g->heap + (uint64_t)(g->root - 2) * g->spc;
+    uint8_t set[3 * 32];
+    for (uint32_t k = 0; k < g->spc; k++) {
+        uint8_t s[512];
+        fsck_disk_get(d, lba + k, s);
+        for (unsigned o = 0; o + sizeof(set) <= 512; o += 32) {
+            if (s[o] != 0x85 || s[o + 1] != 2 || s[o + 32] != 0xC0 || s[o + 64] != 0xC1 ||
+                    s[o + 32 + 3] != 1 || s[o + 66] != 'd')
+                continue;
+            memcpy(set, s + o, sizeof(set));
+            set[32 + 1] = (uint8_t)(no_fat ? set[32 + 1] | 0x02 : set[32 + 1] & ~0x02);
+            for (int b = 0; b < 8; b++)
+                set[32 + 8 + b] = set[32 + 24 + b] = (uint8_t)(len >> (8 * b));
+            uint16_t sum = 0;
+            for (unsigned i = 0; i < sizeof(set); i++)
+                if (i != 2 && i != 3)
+                    sum = (uint16_t)(((sum & 1) ? 0x8000u : 0) + (sum >> 1) + set[i]);
+            set[2] = (uint8_t)sum;
+            set[3] = (uint8_t)(sum >> 8);
+            memcpy(s + o, set, sizeof(set));
+            fsck_disk_put(d, lba + k, s);
+            return true;
+        }
+    }
+    return false;
+}
+
 // exFAT: a subdirectory whose DataLength is more than FatFs reads (MAX_DIR_EX, 256 MB): read
 // only that far, noted, and nothing is freed, not even a lost cluster elsewhere. A sparse 1 GB
 // image; FatFs makes /d, then its stream entry is given 256 MB + 1 cluster, NoFatChain.
@@ -1065,34 +1096,7 @@ TEST(exfat_directory_past_fatfs_limit_frees_nothing) {
     fsck_disk_unmount();
     damage_exfat_t g;
     CHECK(damage_exfat_parse(d, &g));
-    // The root's first cluster holds /d's set: file entry, stream entry, one name entry.
-    uint64_t lba = g.heap + (uint64_t)(g.root - 2) * g.spc;
-    uint8_t set[3 * 32];
-    bool found = false;
-    for (uint32_t k = 0; k < g.spc && !found; k++) {
-        uint8_t s[512];
-        fsck_disk_get(d, lba + k, s);
-        for (unsigned o = 0; o + sizeof(set) <= 512 && !found; o += 32) {
-            if (s[o] != 0x85 || s[o + 1] != 2 || s[o + 32] != 0xC0 || s[o + 64] != 0xC1 ||
-                    s[o + 32 + 3] != 1 || s[o + 66] != 'd')
-                continue;
-            found = true;
-            memcpy(set, s + o, sizeof(set));
-            uint64_t len = 0x10000000u + 4096u;
-            set[32 + 1] |= 0x02;                                // NoFatChain
-            for (int b = 0; b < 8; b++)
-                set[32 + 8 + b] = set[32 + 24 + b] = (uint8_t)(len >> (8 * b));
-            uint16_t sum = 0;
-            for (unsigned i = 0; i < sizeof(set); i++)
-                if (i != 2 && i != 3)
-                    sum = (uint16_t)(((sum & 1) ? 0x8000u : 0) + (sum >> 1) + set[i]);
-            set[2] = (uint8_t)sum;
-            set[3] = (uint8_t)(sum >> 8);
-            memcpy(s + o, set, sizeof(set));
-            fsck_disk_put(d, lba + k, s);
-        }
-    }
-    CHECK(found);
+    CHECK(set_d_length(d, &g, 0x10000000u + 4096u, true));
     uint32_t lost = g.count + 1;                                // the last cluster
     CHECK(!damage_bit_get(d, &g, lost));
     damage_bit_set(d, &g, lost, true);
@@ -1106,6 +1110,98 @@ TEST(exfat_directory_past_fatfs_limit_frees_nothing) {
     CHECK(r.plan.lost_clusters >= 1);
     CHECK_EQ(r.done.lost_clusters, 0);
     CHECK(damage_bit_get(d, &g, lost));
+    fsck_disk_free(d);
+}
+
+// The mount checks SOS's FatFs carries from R0.16 patch 2 (src/files/patches/
+// fatfs-mount-checks.patch): FatFs refuses each volume, and the checker refuses it with its
+// reason. Each is one the unpatched FatFs mounts: 0x80000001 sectors per FAT times two FATs is
+// 2 in 32 bits, and 255 clusters pass every other exFAT check.
+static bool checker_refuses(fsck_disk_t *d, const char *why) {
+    chk_t *c = malloc(sizeof(*c));
+    if (!c)
+        abort();
+    check_disk(d, c);
+    bool ok = c->status == FSCK_FAILED && c->res.why && !strcmp(c->res.why, why);
+    if (!ok)
+        fprintf(stderr, "  checker: %s\n", c->res.why ? c->res.why : "(no reason)");
+    free(c);
+    return ok;
+}
+
+TEST(fatfs_refuses_what_r016p2_refuses) {
+    uint8_t s[512];
+    fsck_disk_t *d = fsck_disk_copy(base[1]);                   // FAT32, two FATs
+    damage_fat32_t g;
+    CHECK(damage_fat32_parse(d, &g));
+    CHECK_EQ(g.nfats, 2);
+    fsck_disk_get(d, g.vol, s);
+    uint32_t v = 0x80000001u;
+    memcpy(s + 36, &v, 4);                                      // BPB_FATSz32, little-endian
+    fsck_disk_put(d, g.vol, s);
+    CHECK(!fsck_disk_mount(d));
+    fsck_disk_unmount();
+    CHECK(checker_refuses(d, "FAT of 0x200000 sectors or more"));
+    fsck_disk_free(d);
+
+    d = fsck_disk_copy(base[XBASE]);                            // exFAT
+    damage_exfat_t x;
+    CHECK(damage_exfat_parse(d, &x));
+    fsck_disk_get(d, x.vol, s);
+    v = 255;
+    memcpy(s + 92, &v, 4);                                      // ClusterCount
+    fsck_disk_put(d, x.vol, s);
+    CHECK(!fsck_disk_mount(d));
+    fsck_disk_unmount();
+    CHECK(checker_refuses(d, "fewer than 256 clusters for exFAT"));
+    fsck_disk_free(d);
+}
+
+// exFAT: a FAT-chained subdirectory whose chain is longer than its DataLength (FatFs can leave
+// one so with 512-byte clusters, #921). FatFs reads it along the chain, so files past the
+// DataLength are there for it; the walk doesn't see them: noted, and nothing is freed. FatFs
+// makes /d fragmented (a file in /pad after each in /d), so it has a FAT chain, then its
+// DataLength is cut to one cluster.
+TEST(exfat_directory_chain_past_its_size_frees_nothing) {
+    fsck_disk_t *d = fsck_disk_format(XSECTORS, FM_EXFAT, 1, 4096);
+    CHECK(d && fsck_disk_mount(d));
+    if (!d)
+        return;
+    CHECK_EQ(f_mkdir("/d"), FR_OK);
+    CHECK_EQ(f_mkdir("/pad"), FR_OK);
+    char path[300], tail[236];
+    memset(tail, 'x', sizeof(tail) - 1);
+    tail[sizeof(tail) - 1] = 0;
+    for (unsigned k = 0; k < 24; k++) {                 // 18 entries each: 432, 4 clusters
+        snprintf(path, sizeof(path), "/d/%02u%s", k, tail);
+        CHECK(fsck_disk_put_file(path, 5000, k));
+        snprintf(path, sizeof(path), "/pad/%02u", k);
+        CHECK(fsck_disk_put_file(path, 4096, k));
+    }
+    FILINFO fi;
+    snprintf(path, sizeof(path), "/d/23%s", tail);
+    CHECK_EQ(f_stat(path, &fi), FR_OK);
+    fsck_disk_unmount();
+    damage_exfat_t g;
+    CHECK(damage_exfat_parse(d, &g));
+    CHECK(set_d_length(d, &g, 4096, false));
+    CHECK(fsck_disk_mount(d));                          // FatFs still reads the last file
+    CHECK_EQ(f_stat(path, &fi), FR_OK);
+    fsck_disk_unmount();
+    fsck_disk_snapshot(d);
+    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
+                    .sectors = fsck_disk_sectors(d)};
+    rep_t r;
+    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
+    CHECK(has_line(&rep_check, "note: /d: its chain goes on past its size: entries there aren't "
+                               "checked, and nothing is freed"));
+    CHECK(r.plan.unread);
+    CHECK(r.plan.lost_clusters > 0);                    // the files past the first cluster's sets
+    CHECK_EQ(r.done.lost_clusters, 0);
+    CHECK(fsck_disk_mount(d));
+    CHECK_EQ(f_stat(path, &fi), FR_OK);
+    CHECK_EQ(fi.fsize, 5000);
+    fsck_disk_unmount();
     fsck_disk_free(d);
 }
 
@@ -1293,11 +1389,13 @@ TEST_MAIN(
     setup();
     RUN(new_refuses);
     RUN(clean_image);
+    RUN(fatfs_refuses_what_r016p2_refuses);
     RUN(stop_at_plan);
     RUN(unread_directory_frees_nothing);
     RUN(directory_past_fatfs_limit_frees_nothing);
     RUN(exfat_directory_past_65536_entries);
     RUN(exfat_directory_past_fatfs_limit_frees_nothing);
+    RUN(exfat_directory_chain_past_its_size_frees_nothing);
     RUN(unknown_fsinfo_is_left_unknown);
     RUN(empty_file_with_chain);
     RUN(exfat_one_write_per_sector);

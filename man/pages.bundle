@@ -413,7 +413,9 @@ ON AND OFF
     log says so once per entry, not at every skip). A
     task that runs finishes; 'cron off --stop' ends it as well. 'cron
     disable <n>' and 'cron enable <n>' do the same for one entry. 'cron
-    run <n>' runs an entry now, once, even when disabled or off.
+    run <n>' runs an entry once, even when disabled or off: it's queued
+    and starts a moment later (the log says when). Until it starts,
+    'cron status' shows it and 'cron stop' drops it.
 
     A task's 'reboot' is refused in the first 10 minutes after boot (the
     task fails, the log says why), so an entry can't keep the board
@@ -2222,7 +2224,9 @@ DESCRIPTION
     can be of any size: only a 16 KB window of it is in memory, read from the
     card as you move. Nothing in a file can send the terminal a sequence:
     controls, invalid UTF-8 and invisible or bidi characters show as '?', and
-    long lines scroll sideways.
+    long lines scroll sideways. A line longer than 16 KB is shown as several,
+    split at each 16 KB of the file (a character cut there shows as '?' on
+    both sides), and each part counts as a line in the line numbers below.
 
     Piped, 'more <file>' prints the file as plain text, as 'cat <file>' does,
     instead of opening the pager: 'more /log/sos.log | tail 5'.

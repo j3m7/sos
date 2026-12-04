@@ -343,7 +343,8 @@ static const char *kind_why;    // why a locked or unsupported card can't be use
 // The card is locked because the board had no card key when it was looked at (no owner secret
 // yet). That can change without the card changing: mount() looks again once there is one.
 static bool locked_without_key;
-// The card couldn't be looked at for lack of memory (crypt_alloc): mount() looks again.
+// The card couldn't be looked at for lack of memory (crypt_alloc, or the cipher's state while
+// opening its header): mount() looks again.
 static bool locked_no_memory;
 
 // Read the card's sector 0 and backup header (into cs->buf, which isn't in use outside a
@@ -360,10 +361,17 @@ static int open_card(sdcrypt_info_t *info, bool *from_backup) {
         memset(info, 0, sizeof(*info));
         return SDCRYPT_PLAIN;   // unreadable: FatFs will say so
     }
-    uint8_t key[CARDKEY_LEN];
-    bool have_key = cardkey_get(key);
+    // The card key only for a header: a plain card is told apart without it.
+    bool header = (have_primary && sdcrypt_is_header(primary)) ||
+                  (have_backup && sdcrypt_is_header(backup));
+    uint8_t key[CARDKEY_LEN] = {0};
+    cardkey_result_t k = header ? cardkey_load(key) : CARDKEY_NONE;
+    if (k == CARDKEY_NO_MEMORY) {
+        memset(info, 0, sizeof(*info));
+        return SDCRYPT_NO_MEMORY;
+    }
     int r = sdcrypt_card_open(have_primary ? primary : NULL, have_backup ? backup : NULL,
-                              have_key ? key : NULL, info, from_backup);
+                              k == CARDKEY_OK ? key : NULL, info, from_backup);
     sdcrypt_wipe(key, sizeof(key));
     return r;
 }
@@ -385,6 +393,19 @@ static void repair_after_mount(void) {
             fixed ? "rewrote it" : "using it (rewriting sector 0 failed)");
 }
 
+// A card that can't be looked at for lack of memory. Not known to be plain, so not usable as
+// one: an encrypted card read without the layer looks like a card with no filesystem. Logged
+// when it starts, not at every try: a mount is tried again while memory is short (by hand, or by
+// anything that remounts on a timer).
+static void no_memory(const char *why, bool *logged) {
+    card_kind = KIND_LOCKED;
+    locked_no_memory = true;
+    kind_why = why;
+    if (!*logged)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s", kind_why);
+    *logged = true;
+}
+
 // Find out what kind of card this is, and turn the layer on for an encrypted one. Runs after
 // every card initialization (init_layer), and at mount if the kind isn't known. A card that
 // can't be used is logged once here; mount() tells the shell each time.
@@ -394,24 +415,22 @@ static void detect(void) {
     repair_header = false;
     locked_without_key = false;
     locked_no_memory = false;
-    // Logged when it starts, not at every try: a mount is tried again while memory is short
-    // (by hand, or by anything that remounts on a timer).
     static bool no_memory_logged;
     if (!crypt_alloc()) {
-        // Not known to be plain, so not usable as one: an encrypted card read without the
-        // layer looks like a card with no filesystem.
-        card_kind = KIND_LOCKED;
-        locked_no_memory = true;
-        kind_why = "not enough memory to look at the card (7.5 KB): free some and try again";
-        if (!no_memory_logged)
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s", kind_why);
-        no_memory_logged = true;
+        no_memory("not enough memory to look at the card (7.5 KB): free some and try again",
+                  &no_memory_logged);
         return;
     }
-    no_memory_logged = false;
     sdcrypt_info_t info;
     bool from_backup;
     int r = open_card(&info, &from_backup);
+    if (r == SDCRYPT_NO_MEMORY) {
+        crypt_free();
+        no_memory("not enough memory to open the card's header (1 KB): free some and try again",
+                  &no_memory_logged);
+        return;
+    }
+    no_memory_logged = false;
     if (r == SDCRYPT_PLAIN) {
         card_kind = KIND_PLAIN;
     } else if (r == SDCRYPT_OK && sdcrypt_start(&cs->crypt, info.data_key)) {
@@ -574,7 +593,7 @@ static card_open_t card_open(shell_t *sh) {
         // The board has been set up since (it has an owner secret now): the answer, or at
         // least the reason, may be different.
         uint8_t key[CARDKEY_LEN];
-        if (cardkey_get(key))
+        if (cardkey_load(key) != CARDKEY_NONE)     // or no memory now: detect() says so
             card_kind = KIND_UNKNOWN;
         sdcrypt_wipe(key, sizeof(key));
     }
@@ -1094,8 +1113,11 @@ static bool start_encrypted(shell_t *sh) {
     }
     // The first encrypted card on a board that was never set up makes the owner secret (and
     // saves the configuration to hold it).
-    if (!cardkey_ensure() || !cardkey_get(wrap)) {
-        if (settings_save_refused())
+    cardkey_result_t k = CARDKEY_NONE;
+    if (!cardkey_ensure() || (k = cardkey_load(wrap)) != CARDKEY_OK) {
+        if (k == CARDKEY_NO_MEMORY)
+            shell_printf(sh, "format failed: out of memory\n");
+        else if (settings_save_refused())
             shell_printf(sh, "format failed: " SETTINGS_REFUSED_FMT, settings_save_refused());
         else if (cardkey_possible() && !settings_has_owner_secret())
             shell_printf(sh, "format failed: the configuration can't be saved, so there is no "
@@ -1121,7 +1143,14 @@ static bool start_encrypted(shell_t *sh) {
         return false;
     }
     uint8_t *header = ok ? cs->buf : NULL;
-    ok = ok && sdcrypt_header_build(header, wrap, id, nonce, key) &&
+    int built = ok ? sdcrypt_header_build(header, wrap, id, nonce, key) : SDCRYPT_FAILED;
+    if (built == SDCRYPT_NO_MEMORY) {
+        sdcrypt_wipe(key, sizeof(key));
+        sdcrypt_wipe(wrap, sizeof(wrap));
+        shell_printf(sh, "format failed: out of memory\n");
+        return false;
+    }
+    ok = built == SDCRYPT_OK &&
          write_blocks_fed(&card, header, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE &&
          write_blocks_fed(&card, header, SDCRYPT_BACKUP, 1) == SD_BLOCK_DEVICE_ERROR_NONE &&
          sdcrypt_start(&cs->crypt, key);
