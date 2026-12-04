@@ -92,17 +92,26 @@ SSHD_WAIT = 60
 
 
 def ssh_address(host, user):
-    """The address and port ssh itself would connect to for host (its config's HostName/Port)."""
+    """The address and port ssh itself would connect to for host (its config's HostName/Port),
+    or None for a host reached through a ProxyCommand or ProxyJump: the probe can't follow those,
+    since only the proxy knows the board's address."""
     target = f"{user}@{host}" if user else host
     out = subprocess.run(["ssh", "-G", target], capture_output=True, text=True, check=True).stdout
     conf = dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+    if conf.get("proxycommand", "none") != "none" or conf.get("proxyjump", "none") != "none":
+        return None
     return conf.get("hostname", host), int(conf.get("port", "22"))
 
 
 def wait_for_sshd(addr, port, limit=SSHD_WAIT):
     """Waits until the board's SSH port takes a TCP connection: right after a flash or reset,
     sshd isn't listening yet. Only the port is waited for; the login itself is tried once.
-    Returns the seconds waited, or None if the port never took a connection within limit."""
+    Returns the seconds waited, or None if the port never took a connection within limit.
+
+    The connection that succeeds is closed at once. sshd logs it as an accepted connection,
+    and counts it as one connection without a login against this address: the per-address
+    penalty refuses an address only after 30 of those within 60 s (SSH_PENALTY_* in
+    src/ssh/pico-sshd/server.c), and connects tried before sshd listens aren't counted."""
     t0 = time.monotonic()
     while True:
         try:
@@ -434,21 +443,34 @@ def main():
             print("smoke: which console? --port PATH, or list the board in boards.conf; "
                   "--no-console for SSH only", file=sys.stderr)
             return 2
-        if subprocess.run(["fuser", "-s", args.port]).returncode == 0:
-            print(f"smoke: {args.port} is open in another program (picocom?)", file=sys.stderr)
-            return 2
 
     run = Run(args.verbose)
     t0 = time.monotonic()
     now = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
     print(f"smoke run on {board['name']} ({args.host}), {now}")
-    addr, port = ssh_address(args.host, args.user)
-    waited = wait_for_sshd(addr, port)
-    if waited is None:
-        print(f"smoke: sshd not reachable after {SSHD_WAIT} s ({addr} port {port}): "
-              "is the board up and on the network?", file=sys.stderr)
-        return 1
-    print(f"sshd reachable after {waited:.1f} s")
+    where = ssh_address(args.host, args.user)
+    if where is None:
+        print(f"{args.host} goes through a ProxyCommand or ProxyJump: not waiting for sshd")
+    else:
+        waited = wait_for_sshd(*where)
+        if waited is None:
+            print(f"smoke: sshd not reachable after {SSHD_WAIT} s ({where[0]} port {where[1]}): "
+                  "is the board up and on the network?", file=sys.stderr)
+            return 1
+        print(f"sshd reachable after {waited:.1f} s")
+    # After the wait, and once the port is there: right after a flash the console's port may
+    # not be back yet, and fuser finds nothing on a port that doesn't exist.
+    if not args.no_console:
+        t_port = time.monotonic()
+        while not os.path.exists(args.port) and time.monotonic() - t_port < 30:
+            time.sleep(1)
+        if not os.path.exists(args.port):
+            print(f"smoke: {args.port} isn't there after 30 s: is the board on USB?",
+                  file=sys.stderr)
+            return 2
+        if subprocess.run(["fuser", "-s", args.port]).returncode == 0:
+            print(f"smoke: {args.port} is open in another program (picocom?)", file=sys.stderr)
+            return 2
     if not args.no_console and "fs" in wanted:
         refresh_card_check(run, args.port, password)
     ssh = boardio.Ssh(args.host, args.user)
