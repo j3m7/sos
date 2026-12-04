@@ -1144,7 +1144,7 @@ DESCRIPTION
                     on problems, FAIL on clusters two files share or that are
                     used but marked free (the next write can overwrite a file;
                     'sd check fix' first). SKIP on a mounted card. The card
-                    stays unmounted; any file command mounts it again
+                    stays unmounted; 'sd mount' mounts it again
 
     A change of status is logged (facility kern): a FAIL at err, a WARN at
     warning, the way back to PASS at notice. A board that stays healthy logs
@@ -1666,8 +1666,8 @@ DESCRIPTION
     card, messages wait in the 4 KB history and a mount is tried every minute
     (not after 'sd unmount'); once a card is in they are written, with a line
     saying how many were dropped meanwhile. A failed write stops the files
-    until the card is mounted again ('sd unmount', then 'sd', if it still
-    is); 'log' shows the state. A write that failed only for a while is
+    until the card is mounted again ('sd unmount', then 'sd mount', if it
+    still is); 'log' shows the state. A write that failed only for a while is
     tried again every 5 s, and the files go on by themselves: memory short,
     a log file open in a reader (an SFTP get, 'more'), every file handle in
     use, or the card full (until space is freed).
@@ -2657,6 +2657,7 @@ SYNOPSIS
     sd info
     sd speed [<MHz>]                      (change: console only)
     sd unmount                            (console only)
+    sd mount                              (console only)
     sd check                              (console only)
     sd check fix                          (console only)
     sd test [<KB> [keep]]                 (console only)
@@ -2676,9 +2677,18 @@ DESCRIPTION
     any error the driver has to retry is a health warning.
 
     'sd unmount' unmounts the card before it is taken out; refused while a
-    file is open. No card-detect switch is wired by default, so the board
-    doesn't notice a swap: unmount, swap, and the next file command mounts
-    the new card.
+    file is open. The card then stays unmounted until 'sd mount' (console
+    only) mounts it again: nothing else does, not a file command, SSH or
+    SFTP, a Lua script, mail, a TLS connection or the log files. They fail
+    meanwhile with 'the card was unmounted with 'sd unmount': 'sd mount' on
+    the serial console mounts it again', and 'sd' says 'unmounted by hand'.
+    'sd speed <MHz>' sets the clock for the next mount; 'sd format' still
+    asks, and mounts the card it formatted. No card-detect switch is wired
+    by default, so the board doesn't notice a swap: unmount, swap, then
+    'sd mount'. Files a script or 'tail -f' was only reading are cut at
+    the unmount, as by a card pulled out: the volume is not damaged, and
+    their next read fails (they hold no file open in the sense of the
+    refusal above).
 
     'sd check' checks the card's file system (exFAT or FAT32) for damage,
     such as a power cut during a write leaves: lost clusters, files whose
@@ -2690,10 +2700,10 @@ DESCRIPTION
     other 'sd' commands refuse. It prints one line per problem, then
     a summary, which also goes to the log. It never writes to the card;
     'sd check fix' repairs. Ctrl-C stops it. Afterwards the card is
-    left as 'sd unmount' leaves it: the next file command mounts it.
-    The report can't go to a file on the card: 'sd check > file' opens the
-    file first, which mounts the card, so the check refuses ('the card is
-    mounted') and that line is what lands in the file. 'sd check | more'
+    left as 'sd unmount' leaves it, and the last line says so: 'the card
+    stays unmounted: 'sd mount' mounts it again'. Nothing else mounts it.
+    The report can't go to a file on the card: the card is unmounted, so
+    'sd check > file' is refused before the check starts. 'sd check | more'
     works.
 
     The report starts with 'checking exFAT, <size>, <n> clusters of <size>,
@@ -2806,8 +2816,9 @@ CARD TAKEN OUT
     shows the setting and the switch; 'sd detect off' stops using it; 'sd
     detect raw' (console only) reads the pin with each pull, to see what a
     board's switch does. After
-    'sd unmount', a card put back is mounted only by the next command that
-    needs it, so a card on its way out isn't mounted under you.
+    'sd unmount', taking the card out and putting it back (the switch
+    seeing both) mounts it, as 'sd mount' would; the log says 'card put
+    back: mounted'.
 
 SEE ALSO
     ls, config, rootsecret

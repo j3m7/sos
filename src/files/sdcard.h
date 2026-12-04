@@ -14,19 +14,20 @@
 #include "files/sdstat.h"
 #include "shell/shell.h"
 
-// `sd [info|test [KB [keep]]|speed [MHz]|format [exfat|fat32] [plain]|unmount|check [fix]]`;
-// test, speed <MHz>, format, unmount and check need an admin channel. While `sd check` or
+// `sd [info|test [KB [keep]]|speed [MHz]|format [exfat|fat32] [plain]|mount|unmount|check [fix]]`;
+// test, speed <MHz>, format, mount, unmount and check need an admin channel. While `sd check` or
 // `sd check fix` runs (docs/design/sd-check.md), its question included, the others refuse.
 void sdcard_command(shell_t *sh, char *args);
 
 // Mount the card if it isn't yet (initializing the driver first). Says why on failure: to `sh`,
-// or in the log when `sh` is NULL. Never while `sd check` runs: false, without touching the card
-// (saying so to `sh`).
+// or in the log when `sh` is NULL. Never while `sd check` runs, nor after `sd unmount` (or the
+// end of `sd check`) until `sd mount`, the card put back (card detect) or a format (#766): false,
+// without touching the card (saying why to `sh`).
 bool sdcard_mount(shell_t *sh);
 
 // Mount the card if it isn't, quietly (no log lines if there's none): for retrying every so
-// often (the log files do). Not after `sd unmount` or `sd check`, until something mounts it with
-// sdcard_mount(): the card may be on its way out. Not during `sd check` either. True if a card
+// often (the log files do). Not after `sd unmount` or `sd check`, until `sd mount`: the card may
+// be on its way out. Not during `sd check` either. True if a card
 // is mounted.
 bool sdcard_mount_retry(void);
 
@@ -41,8 +42,8 @@ void sdcard_detect_setup(int gpio);
 int sdcard_detect_gpio(void);
 
 // From the main loop, each pass: drops a mount whose card stopped answering, and with card
-// detect, drops the mount when the card is taken out and mounts it when one is put in (not
-// after `sd unmount`). A pin read and a comparison when nothing changed.
+// detect, drops the mount when the card is taken out and mounts it when one is put in (also
+// after `sd unmount`: a card put back is asked for). A pin read and a comparison when nothing changed.
 void sdcard_poll(void);
 
 // Is the mounted card exFAT (files over 4 GB minus 1 allowed)? False if none is mounted.

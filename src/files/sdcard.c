@@ -597,6 +597,14 @@ uint64_t sdcard_last_mount_us(void) {
 
 static bool last_mount_no_card;         // the last mount found no card (sdcard_last_mount_no_card)
 
+// Set by `sd unmount` (the card is about to come out) and by the end of `sd check`. While it is
+// set nothing mounts the card: not a file command, SFTP, Lua, mail, TLS or the log writer (#766).
+// Cleared only by an act on the card in the socket: `sd mount`, the card put back (card
+// detect), or a confirmed `sd format`.
+static bool unmounted_by_hand;
+#define BY_HAND_MSG "the card was unmounted with 'sd unmount': 'sd mount' on the serial " \
+                    "console mounts it again"
+
 bool sdcard_last_mount_no_card(void) {
     return last_mount_no_card;
 }
@@ -606,6 +614,11 @@ static bool mount(shell_t *sh) {
         return true;
     if (checking)                           // the callers say so (sdcard_mount(), the commands)
         return false;
+    if (unmounted_by_hand) {
+        if (sh)
+            shell_eprintf(sh, BY_HAND_MSG "\n");
+        return false;
+    }
     uint64_t t0 = time_us_64();
     card_open_t open = card_open(sh);
     if (open == CARD_REFUSED) {
@@ -652,6 +665,10 @@ static bool mount(shell_t *sh) {
 }
 
 static void cmd_info(shell_t *sh) {
+    if (unmounted_by_hand && !card.state.mounted) {
+        shell_printf(sh, "card:   unmounted by hand ('sd mount' mounts it again)\n");
+        return;
+    }
     if (!mount(sh)) {
         say_card(sh, CARD_SAY_INFO, false);     // a card that can't be opened, named (#663)
         return;
@@ -782,8 +799,10 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
         shell_job_failed(sh);
         return;
     }
-    if (!mount(sh))
+    if (!mount(sh)) {
+        shell_job_failed(sh);
         return;
+    }
     // The block is only needed while the test runs, so it isn't kept as a static buffer.
     uint8_t *buf = heap_alloc(HEAP_FILES, TEST_BLOCK);
     if (!buf) {
@@ -804,9 +823,6 @@ static bool files_in_use(shell_t *sh) {
     shell_job_failed(sh);
     return true;
 }
-
-// Set by `sd unmount` (the card is about to come out), cleared by the next mount asked for.
-static bool unmounted_by_hand;
 
 // Forget the mounted card: what `sd unmount` does, without its flag (so the quiet retry may
 // mount the card again). The key of an encrypted card is forgotten, and the next mount
@@ -909,8 +925,11 @@ void sdcard_poll(void) {
         return;
     }
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put in");
-    if (!unmounted_by_hand && driver_init())   // after `sd unmount`, only a command mounts it
-        mount(NULL);
+    // After `sd unmount` (or `sd check`), a card put back in is the hand asking for it again.
+    bool back = unmounted_by_hand;
+    unmounted_by_hand = false;
+    if (driver_init() && mount(NULL) && back)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card put back: mounted");
 }
 
 bool sdcard_mount_retry(void) {
@@ -976,7 +995,6 @@ static bool mount_card(shell_t *sh) {
             shell_eprintf(sh, CHECKING_MSG "\n");
         return false;
     }
-    unmounted_by_hand = false;
     settle_lost();
     if (!driver_init()) {
         if (sh)
@@ -1025,6 +1043,11 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
     card.state.m_Status |= STA_NOINIT;      // next mount initializes the card at the new rate
     card.state.sectors = 0;                 // and stores its size again
     spi.baud_rate = (uint)khz * 1000u;
+    if (unmounted_by_hand) {                // set, but the card stays unmounted (#766)
+        shell_printf(sh, "SPI clock: %lu kHz from the next mount ('sd mount')\n",
+                     (unsigned long)(spi.baud_rate / 1000));
+        return;
+    }
     if (mount(sh))
         shell_printf(sh, "SPI clock: %lu kHz (asked for %lu)\n",
                      (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000),
@@ -1216,6 +1239,7 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
     }
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
             "sd: formatted as %s in %lu ms", name, (unsigned long)ms);
+    unmounted_by_hand = false;              // a confirmed format mounts the card it made (#766)
     if (mount(sh)) {
         shell_printf(sh, "formatted in %lu.%lu s\n", (unsigned long)(ms / 1000),
                      (unsigned long)(ms % 1000 / 100));
@@ -1275,8 +1299,16 @@ static void cmd_format(shell_t *sh, const char *type, const char *mode) {
         return;
     }
 
-    // Make sure there's a card, and show what's on it now.
-    if (card.state.mounted || mount(sh))
+    // Make sure there's a card, and show what's on it now. A card unmounted by hand isn't
+    // mounted for the question (#766): only initialized, to name it; a "yes" mounts it.
+    if (unmounted_by_hand && !card.state.mounted) {
+        if (disk_initialize(0) & STA_NOINIT) {
+            shell_printf(sh, "no card\n");
+            return;
+        }
+        shell_printf(sh, "(unmounted by hand: the card is mounted once it is formatted)\n");
+        say_card(sh, CARD_SAY_INFO, false);
+    } else if (card.state.mounted || mount(sh))
         cmd_info(sh);
     else if (!card.state.sectors) {
         shell_printf(sh, "no card\n");
@@ -1487,6 +1519,8 @@ static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, 
         shell_eprintf(sh, "%s\n", line);
         shell_job_failed(sh);
     }
+    if (sh)                                 // nothing else mounts it now (#766)
+        shell_printf(sh, "the card stays unmounted: 'sd mount' mounts it again\n");
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", check_tag(), line);
     check_fix = false;
     return false;
@@ -2066,7 +2100,18 @@ void sdcard_command(shell_t *sh, char *args) {
     else if (!strcmp(sub, "fault"))
         cmd_fault(sh, arg, arg2);
 #endif
-    else if (!strcmp(sub, "unmount")) {
+    else if (!strcmp(sub, "mount")) {
+        // The way back after `sd unmount` (#766): only a person at the device asks for it.
+        if (!sh->io->admin) {
+            shell_eprintf(sh, "the card can only be mounted by hand on the serial console\n");
+            shell_job_failed(sh);
+            return;
+        }
+        unmounted_by_hand = false;
+        cmd_info(sh);                       // mounts it, and shows it (or why it didn't)
+        if (!card.state.mounted)
+            shell_job_failed(sh);
+    } else if (!strcmp(sub, "unmount")) {
         if (files_in_use(sh))
             return;
         // It's for taking the card out, which needs someone at the device anyway; a session
@@ -2082,7 +2127,7 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [exfat|fat32] [plain]|"
-                          "unmount|check [fix]|detect" SD_USAGE_FAULT "]\n");
+                          "mount|unmount|check [fix]|detect" SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);
     }
 }

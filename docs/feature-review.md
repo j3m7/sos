@@ -1006,9 +1006,14 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    second figure from step 4 (to within a cluster or two of /review's own entry).
 6. `sd unmount`, then `sd check`
    You should see: one line per pass, any problems or `note:` lines, then a summary
-   (`no problems`, or the counts). It only reads.
-7. `ls /`
-   You should see: the card mounts again and lists.
+   (`no problems`, or the counts), and `the card stays unmounted: 'sd mount' mounts it again`.
+   It only reads.
+7. `ls /`, then `sd`
+   You should see: `ls` refused with `the card was unmounted with 'sd unmount': 'sd mount' on
+   the serial console mounts it again`, and `sd` saying `card:   unmounted by hand ('sd mount'
+   mounts it again)`. Nothing in `dmesg` says `sd: mounted`.
+8. `sd mount`, then `ls /`
+   You should see: the card's information (as `sd` shows it), then the listing.
 
 ## 17. Setup on a configured board
 
@@ -1160,7 +1165,7 @@ at a time, and tell the Reviewer before you start this section.
   issue #100 that this one was forced.
 - **Repair the card:** `sd unmount`, `sd check fix`. You should see: the plan, then a `yes`
   question. Anything but `yes` ends with `not repaired`. Answer `yes` only on a card whose
-  contents you can lose.
+  contents you can lose. Then `sd mount`.
 - **Format the card: Stop and ask first.** `sd format` erases everything on dev-1's card
   (log files, man pages, the time zone bundle) and shows a new recovery key once.
 - **First-time setup: on a spare board, not dev-1.** It starts from an empty configuration,

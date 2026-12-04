@@ -76,8 +76,8 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
   encrypted card opens). With no card mounted, `logfile_poll()` tries again every minute
   through `sdcard_mount_retry()`, which logs nothing on failure (the library's messages
   included), so a card put back is written to without anyone typing a command. It doesn't
-  after `sd unmount` (the card may be on its way out) until something mounts it with
-  `sdcard_mount()`. Any mount, by a file command, `sd`, SFTP or Lua, starts the files.
+  after `sd unmount` (the card may be on its way out), and nothing else mounts it then either,
+  until `sd mount` (#766). Any mount, by a file command, `sd`, SFTP or Lua, starts the files.
 - **Level:** `logfile_set_level()` takes what's waiting under the old level first, so the
   record of `log file err` (logged just before) isn't filtered out by the change it records.
 - **Rotation:** every `log_rotate_days` days (setting; default 7) at `log_rotate_minute` after
