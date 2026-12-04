@@ -125,6 +125,7 @@ typedef struct ssh_session_t {
 	uint32_t busy_at_accept;           /* the server's rejected_busy then: a refusal since means
 	                                      someone is waiting for this slot */
 	uint64_t closing_deadline_us;      /* force close in CS_CLOSING after this time */
+	uint64_t closing_start_us;         /* when CS_CLOSING began (SSH_DRAIN_MAX_US counts from it) */
 	uint32_t handshake_us;             /* accept to logged-in */
 	bool pty;                          /* the client asked for a pty (pty-req): a terminal */
 	uint16_t term_cols;                /* its width from pty-req / window-change; 0 = unknown */

@@ -38,7 +38,8 @@
    - ssh_server_recv() no longer drops/leaks input when the buffer is full (returns ERR_MEM so
      lwIP redelivers it).
    - Graceful disconnect: ssh_session_disconnect() enters CS_CLOSING; queued output is sent
-     (dropped once SSH_DRAIN_TIMEOUT_US passes with none of it taken, #902), then exit status 0
+     (dropped once SSH_DRAIN_TIMEOUT_US passes with none of it taken, or SSH_DRAIN_MAX_US after
+     the disconnect, #902), then exit status 0
      and channel close once all output is acknowledged (#901), then it waits (at
      most SSH_CLOSING_TIMEOUT_US) for the client to close the TCP connection. A new connection arriving when no slot is free reclaims a closing session.
    - Timing statistics for wolfSSH calls.
@@ -120,6 +121,11 @@
    before it is closed without the exit status (#902): a client that reads slowly gets all of its
    output, one that stopped reading is dropped this long after it last took some. */
 #define SSH_DRAIN_TIMEOUT_US (10 * 1000 * 1000)
+/* And the longest it may drain at all, from the disconnect, however it progresses: a peer that
+   takes a few bytes every few seconds must not hold a closing session, its buffers and a slot
+   for ever. What can be queued then, rb_out (8 KB), what wolfSSH holds and TCP's send buffer
+   (11.7 KB), is about 25 KB: this only cuts off a client slower than about 85 bytes/s. */
+#define SSH_DRAIN_MAX_US (5 * 60 * 1000 * 1000ull)
 /* lwIP send space required before sending exit status, EOF and channel close: wolfSSH must not
    hit would-block part way through them (wolfSSH_stream_exit cannot be resumed). tcp_sndbuf()
    room isn't enough on its own: tcp_write() copies into lwIP's heap (MEM_SIZE), which can be
@@ -1160,6 +1166,12 @@ static void ssh_session_finish(ssh_session_t *ss)
 		ssh_close_session(ss);
 		return;
 	}
+	if (time_us_64() - ss->closing_start_us > SSH_DRAIN_MAX_US) {
+		LOG_MSG(LOG_NOTICE, "SSH session %u: output still draining after %u s, closing",
+			ss->index + 1, (unsigned)(SSH_DRAIN_MAX_US / 1000000));
+		ssh_close_session(ss);
+		return;
+	}
 
 	if (ss->work_pending) {
 		ss->work_pending = false;
@@ -1913,7 +1925,8 @@ err_t ssh_session_disconnect(ssh_session_t *ss)
 		   while output is still going out. */
 		ss->exit_sent = false;
 		ss->output_taken = false;
-		ss->closing_deadline_us = time_us_64() + SSH_DRAIN_TIMEOUT_US;
+		ss->closing_start_us = time_us_64();
+		ss->closing_deadline_us = ss->closing_start_us + SSH_DRAIN_TIMEOUT_US;
 		ss->cstate = CS_CLOSING;
 		ss->work_pending = true;
 		return ERR_OK;

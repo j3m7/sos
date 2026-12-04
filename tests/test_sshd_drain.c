@@ -9,7 +9,8 @@
 //     unacknowledged, whatever tcp_sndbuf() says, and wolfSSH_stream_exit() can't be resumed;
 //   - the drain limit counts from the last progress, not from the disconnect (#902): a client
 //     that reads slowly gets all of its output, one that stops reading is dropped
-//     SSH_DRAIN_TIMEOUT_US (10 s) after it last took some.
+//     SSH_DRAIN_TIMEOUT_US (10 s) after it last took some, and one that keeps taking a little
+//     at a time is still closed SSH_DRAIN_MAX_US (5 min) after the disconnect.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -218,8 +219,29 @@ TEST(a_client_that_stops_reading_is_dropped_10_s_after_its_last_progress) {
     sh_end();
 }
 
+TEST(a_trickling_reader_is_closed_5_min_after_the_disconnect) {
+    ssh_session_t *ss = logged_in();
+    fill(ss, 4);
+    fake_conn_t *c = sh_conn(0);
+    ssh_session_disconnect(ss);
+    int t;
+    for (t = 0; t < 400 && ss->cstate == CS_CLOSING; t += 9) {
+        fake_ack(c, 100);                           // 100 bytes every 9 s: progress, barely
+        fake_time(9 * S);
+        passes(3);
+    }
+    CHECK(t > 290);                                 // never dropped for want of progress
+    CHECK(t <= 310);                                // but within one step of 5 min
+    CHECK(ss->cstate != CS_CLOSING);
+    CHECK(!ss->exit_sent);
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
 TEST_MAIN(
     RUN(exit_waits_until_everything_sent_is_acknowledged);
     RUN(a_slow_reader_gets_all_its_output);
     RUN(a_client_that_stops_reading_is_dropped_10_s_after_its_last_progress);
+    RUN(a_trickling_reader_is_closed_5_min_after_the_disconnect);
 )
