@@ -74,6 +74,7 @@ FRESULT f_rename(const char *path_old, const char *path_new);
 // freecount_cheap() says so without FF_DEFINED). Real FatFs (tests/fsck_disk.c) tests it.
 typedef uint32_t DWORD;
 typedef struct FATFS FATFS;
+typedef uint64_t LBA_t;          // FF_LBA64, as the library's ffconf.h sets it
 static inline FRESULT f_getfree(const char *path, DWORD *nclst, FATFS **fatfs) {
     (void)path;
     (void)nclst;

@@ -8,6 +8,12 @@
 // about 7 s plain and more encrypted, and the main loop doesn't come round meanwhile. Each sector
 // read is progress, so the watchdog is fed from the card's read path while the count runs, as
 // it is from the write path while formatting.
+//
+// Finding a free cluster on FAT32 (create_chain(), inside one f_write(), f_mkdir() or create)
+// walks the FAT from FatFs's hint, wrapping round: up to the whole FAT in one call. So FAT reads
+// feed the watchdog too, at most one whole FAT's worth (fsize sectors) each time the main loop
+// comes round (freecount_pass()): a walk over the whole FAT fits, and a call that keeps reading
+// the FAT past that (a chain that loops) still lets the watchdog reset the board.
 
 #ifndef SOS_FREECOUNT_H
 #define SOS_FREECOUNT_H
@@ -20,8 +26,14 @@
 // f_getfree(), with the watchdog fed at each sector read it makes (freecount_on_read()).
 FRESULT freecount_get(const char *drive, DWORD *nclst, FATFS **fs);
 
-// Called by the card's read path after each read: feeds the watchdog while freecount_get() runs.
-void freecount_on_read(void);
+// Called by the card's read path after each read FatFs makes, with its sector (the volume's
+// numbering, before encryption's offset) and the mounted FATFS (fs_type 0 when none): feeds the
+// watchdog at every read while freecount_get() runs, and at a read of a FAT32 FAT while this
+// main-loop pass has fed fewer than fsize of those.
+void freecount_on_read(const FATFS *fs, LBA_t sector);
+
+// The main loop came round: the FAT reads fed start again from 0.
+void freecount_pass(void);
 
 // Sectors a count may read where it isn't worth a wait (an error being worded): exFAT's bitmap
 // (a bit a cluster: 64-512 sectors on SD cards), a FAT12/16 FAT. A FAT32 FAT is 16382 sectors on
