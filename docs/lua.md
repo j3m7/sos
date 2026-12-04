@@ -21,7 +21,10 @@ variables and loaded modules stay. An expression's value is printed (`> 2^10` pr
 and a statement that isn't finished continues on the next line (`>>`). Ctrl-C interrupts the
 running line, or drops an unfinished statement; Ctrl-D on an empty line, or `exit`, leaves. Lines
 typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\nexit\n' | ssh -T sos`
-works too.
+works too. When the session's memory is full (128 KB, see
+[Limits and internals](#limits-and-internals)), a line that can't get room even for its own text
+prints "not enough memory" and the prompt goes on; while a variable keeps that memory, every line
+does, and leaving the prompt gives it all back.
 
 With a terminal, a line at the prompt is edited as at `sos>`: the cursor keys and the shell's
 editing keys work, and Tab completes Lua names. Up/Down and Ctrl-R recall the prompt's own

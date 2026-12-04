@@ -38,7 +38,9 @@
    - ssh_server_recv() no longer drops/leaks input when the buffer is full (returns ERR_MEM so
      lwIP redelivers it).
    - Graceful disconnect: ssh_session_disconnect() enters CS_CLOSING; queued output is sent
-     (at most SSH_DRAIN_TIMEOUT_US), then exit status 0 and channel close, then it waits (at
+     (dropped once SSH_DRAIN_TIMEOUT_US passes with none of it taken, or SSH_DRAIN_MAX_US after
+     the disconnect, #902), then exit status 0
+     and channel close once all output is acknowledged (#901), then it waits (at
      most SSH_CLOSING_TIMEOUT_US) for the client to close the TCP connection. A new connection arriving when no slot is free reclaims a closing session.
    - Timing statistics for wolfSSH calls.
    - Session buffers are allocated when a connection is set up (thread context) and freed when
@@ -115,11 +117,20 @@
 
 #define LOG_MAX_MSG_LEN 256
 #define SSH_CLOSING_TIMEOUT_US (2 * 1000 * 1000)
-/* Longest a disconnecting session may spend sending its remaining output before the exit status
-   and channel close go out. */
+/* Longest a disconnecting session may go without its remaining output moving (rb_out shrinking)
+   before it is closed without the exit status (#902): a client that reads slowly gets all of its
+   output, one that stopped reading is dropped this long after it last took some. */
 #define SSH_DRAIN_TIMEOUT_US (10 * 1000 * 1000)
+/* And the longest it may drain at all, from the disconnect, however it progresses: a peer that
+   takes a few bytes every few seconds must not hold a closing session, its buffers and a slot
+   for ever. What can be queued then, rb_out (8 KB), what wolfSSH holds and TCP's send buffer
+   (11.7 KB), is about 25 KB: this only cuts off a client slower than about 85 bytes/s. */
+#define SSH_DRAIN_MAX_US (5 * 60 * 1000 * 1000ull)
 /* lwIP send space required before sending exit status, EOF and channel close: wolfSSH must not
-   hit would-block part way through them (wolfSSH_stream_exit cannot be resumed). */
+   hit would-block part way through them (wolfSSH_stream_exit cannot be resumed). tcp_sndbuf()
+   room isn't enough on its own: tcp_write() copies into lwIP's heap (MEM_SIZE), which can be
+   short while earlier output is unacknowledged, so the exit also waits until nothing sent is
+   unacknowledged (ssh_session_tcp_acked(), #901). */
 #define SSH_EXIT_MSGS_ROOM 512
 #define SSH_EXIT_MSGS_QUEUE 8
 /* Output flow control. The shell gets no more input while less than this share of rb_out is
@@ -278,8 +289,10 @@ static err_t ssh_server_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 
 	(void)pcb;
 	(void)len;
-	if (ss)
+	if (ss) {
 		ss->work_pending = true;	/* send buffer space freed: retry pending output */
+		ss->output_taken = true;	/* the client is reading (#902) */
+	}
 	return ERR_OK;
 }
 
@@ -1126,6 +1139,18 @@ static bool ssh_session_tcp_room(ssh_session_t *ss, u16_t bytes, u16_t queue)
 }
 
 
+/* Everything sent on the connection has been acknowledged: lwIP holds none of it. */
+static bool ssh_session_tcp_acked(ssh_session_t *ss)
+{
+	bool ok;
+
+	cyw43_arch_lwip_begin();
+	ok = ss->client && tcp_sndqueuelen(ss->client) == 0;
+	cyw43_arch_lwip_end();
+	return ok;
+}
+
+
 /* First phase of a graceful disconnect (CS_CLOSING, exit not sent yet): keep wolfSSH running
    (window adjusts, output flushing) until everything the session produced has gone out, then
    send exit status 0, EOF and channel close, once. Client input is discarded. */
@@ -1138,6 +1163,12 @@ static void ssh_session_finish(ssh_session_t *ss)
 	if (time_us_64() > ss->closing_deadline_us) {
 		LOG_MSG(LOG_NOTICE, "SSH session %u: output not drained in time, closing",
 			ss->index + 1);
+		ssh_close_session(ss);
+		return;
+	}
+	if (time_us_64() - ss->closing_start_us > SSH_DRAIN_MAX_US) {
+		LOG_MSG(LOG_NOTICE, "SSH session %u: output still draining after %u s, closing",
+			ss->index + 1, (unsigned)(SSH_DRAIN_MAX_US / 1000000));
 		ssh_close_session(ss);
 		return;
 	}
@@ -1160,10 +1191,22 @@ static void ssh_session_finish(ssh_session_t *ss)
 			ss->work_pending = true;
 	}
 
+	/* Progress, so the drain limit starts again (#902): the client acknowledged output, or
+	   rb_out handed some to wolfSSH. rb_out alone isn't enough: it moves a channel packet at a
+	   time, and wolfSSH then sends that on as the client's ACKs make room. */
+	size_t queued = ssh_ringbuffer_used(&ss->rb_out);
+	bool taken;
 	ssh_session_flush(ss);
+	cyw43_arch_lwip_begin();
+	taken = ss->output_taken;
+	ss->output_taken = false;
+	cyw43_arch_lwip_end();
+	if (taken || ssh_ringbuffer_used(&ss->rb_out) < queued)
+		ss->closing_deadline_us = time_us_64() + SSH_DRAIN_TIMEOUT_US;
 	if (ssh_ringbuffer_used(&ss->rb_out) > 0 || wolfSSH_OutputPending(ss->ssh) ||
 	    wolfSSH_RekeyPending(ss->ssh) ||
-	    !ssh_session_tcp_room(ss, SSH_EXIT_MSGS_ROOM, SSH_EXIT_MSGS_QUEUE))
+	    !ssh_session_tcp_room(ss, SSH_EXIT_MSGS_ROOM, SSH_EXIT_MSGS_QUEUE) ||
+	    !ssh_session_tcp_acked(ss))
 		return;	/* the sent callback or poll tick brings us back */
 
 	if ((res = wolfSSH_stream_exit(ss->ssh, 0)) != WS_SUCCESS)
@@ -1881,7 +1924,9 @@ err_t ssh_session_disconnect(ssh_session_t *ss)
 		   exit_sent is cleared before entering CS_CLOSING so the slot cannot be reclaimed
 		   while output is still going out. */
 		ss->exit_sent = false;
-		ss->closing_deadline_us = time_us_64() + SSH_DRAIN_TIMEOUT_US;
+		ss->output_taken = false;
+		ss->closing_start_us = time_us_64();
+		ss->closing_deadline_us = ss->closing_start_us + SSH_DRAIN_TIMEOUT_US;
 		ss->cstate = CS_CLOSING;
 		ss->work_pending = true;
 		return ERR_OK;

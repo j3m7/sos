@@ -16,4 +16,7 @@
 // /home/notes.txt, /up.txt.
 void memcard_reset(void);
 
+// f_readdir() calls that read an entry or the end (not a rewind), since the program started.
+extern unsigned memcard_readdirs;
+
 #endif
