@@ -45,6 +45,7 @@
 #include "core/memhold.h"
 #endif
 #include "files/cardkey.h"
+#include "files/freecount.h"
 #include "files/sdcard.h"
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
@@ -330,6 +331,7 @@ int main(void) {
     load_init(&sos_load, time_us_64());
     for (;;) {
         wdog_feed();
+        freecount_pass();
         load_pass_begin(&sos_load, time_us_64());
 #if SOS_HAVE_NET
         wifi_poll();

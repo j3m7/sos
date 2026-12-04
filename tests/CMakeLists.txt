@@ -962,6 +962,14 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_link_libraries(test_lua_mem PRIVATE lua_host)
     add_test(NAME lua_mem COMMAND test_lua_mem)
 
+    # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
+    # the session goes on; an error outside any protected call ends the run instead of aborting.
+    add_executable(test_lua_repl test_lua_repl.c ${SOS_ROOT}/src/lua/lua_repl.c
+        ${SOS_ROOT}/src/lua/lua_guard.c)
+    target_include_directories(test_lua_repl PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_repl PRIVATE lua_host)
+    add_test(NAME lua_repl COMMAND test_lua_repl)
+
     # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
     add_executable(test_lua_match test_lua_match.c)
     target_include_directories(test_lua_match PRIVATE ${SOS_ROOT}/src)
@@ -1209,15 +1217,19 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # Thousands of full checks of a 130000-cluster image: optimized, the sanitizers still on.
     target_compile_options(test_fsck_repair PRIVATE -O2)
     target_link_libraries(test_fsck_repair PRIVATE fatfs_host)
-    # Split three ways for `ctest -j` (tests/test.h): the two random-damage runs take most of
-    # the time. Each part ends with steps_within_budget, which checks the repairs it ran.
+    # Split four ways for `ctest -j` (tests/test.h): the two random-damage runs and building the
+    # long exFAT directory (FatFs creating thousands of files in one) take most of the time. Each
+    # part ends with steps_within_budget, which checks the repairs it ran.
     add_test(NAME fsck_repair_random COMMAND test_fsck_repair random_damage steps_within_budget)
     add_test(NAME fsck_repair_exfat_random
         COMMAND test_fsck_repair exfat_random_damage steps_within_budget)
-    add_test(NAME fsck_repair COMMAND test_fsck_repair --except random_damage exfat_random_damage)
+    add_test(NAME fsck_repair_exfat_long_dir
+        COMMAND test_fsck_repair exfat_directory_past_65536_entries steps_within_budget)
+    add_test(NAME fsck_repair COMMAND test_fsck_repair --except random_damage exfat_random_damage
+        exfat_directory_past_65536_entries)
     # Started first on a first run (later runs use ctest's own timings).
-    set_tests_properties(fsck_repair_random fsck_repair_exfat_random fsck_repair fsck tzrule
-        PROPERTIES COST 100)
+    set_tests_properties(fsck_repair_random fsck_repair_exfat_random fsck_repair_exfat_long_dir
+        fsck_repair fsck tzrule PROPERTIES COST 100)
 
     # src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
     # resolves it to "/") changes nothing, on FAT32 or exFAT (#296). FatFs's own headers come

@@ -448,8 +448,9 @@ Left alone, though §10.1 would otherwise repair them:
 
 - **When part of the tree wasn't walked**, nothing is freed or trimmed: a directory whose chain
   loops or breaks (FatFs still reads its entries up to the break, and those of the cluster it
-  breaks on), a directory nested deeper than the checker reads, or a walk stopped because
-  chains overlap too much. What such a directory holds would look lost. FSInfo and the second
+  breaks on), a directory nested deeper than the checker reads, a directory longer than the
+  entries FatFs reads in one (65,536 on FAT32, 8,388,608 on exFAT: only those are read), or a
+  walk stopped because chains overlap too much. What such a directory holds would look lost. FSInfo and the second
   FAT are still repaired, and exFAT bits are still set.
 - **On exFAT, when any chain breaks on a free or bad FAT entry**, nothing is freed or trimmed
   either. FatFs reads the cluster the chain breaks on, but the checker doesn't count it (§5),
