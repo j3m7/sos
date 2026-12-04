@@ -401,7 +401,7 @@ static void serve(const uint8_t *req, size_t len) {
     derive_key(gen, false, c2s);
     derive_key(gen, true, s2c);
     size_t nlen = get16(auth), clen = get16(auth + 2);
-    uint8_t siv[16], none[1];
+    uint8_t siv[16], none[1] = {0};
     memcpy(siv, auth + 4 + pad4(nlen), 16);
     if (clen != 16 || wc_AesSivDecrypt(c2s, NTS_KEY_LEN, req, (word32)auth_off, auth + 4,
                                        (word32)nlen, auth + 4 + pad4(nlen) + 16, 0, siv,

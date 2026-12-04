@@ -102,12 +102,13 @@ FRESULT f_open(FIL *fp, const char *path, uint8_t mode) {
     if (i >= 0 && (mode & FA_CREATE_NEW))
         return FR_EXIST;                            // as FatFs: a new file only
     if (mode & FA_WRITE) {
-        if (i < 0 && (i = card_add(path, false, "")) >= 0)
+        if (i < 0) {
+            if ((i = card_add(path, false, "")) < 0)
+                return FR_DENIED;
             card[i].fdate = card[i].ftime = 0;      // new: the entry is written at sync
-        else if ((mode & FA_OPEN_APPEND) != FA_OPEN_APPEND)
+        } else if ((mode & FA_OPEN_APPEND) != FA_OPEN_APPEND) {
             card[i].len = 0;
-        if (i < 0)
-            return FR_DENIED;
+        }
     } else if (i < 0) {
         return FR_NO_FILE;
     }

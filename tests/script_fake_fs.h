@@ -43,6 +43,8 @@ static void ff_write(const char *path, const char *text, size_t len, bool same_i
         for (int i = 0; i < 6 && !f; i++)
             if (!ff_files[i].path[0])
                 f = &ff_files[i];
+        if (!f)
+            abort();                    // more files than the fake holds: a test to fix
         snprintf(f->path, sizeof(f->path), "%s", path);
         f->id.card = 1;
         f->id.cluster = (uint32_t)(f - ff_files) + 2;

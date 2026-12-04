@@ -19,7 +19,7 @@
 #include <string.h>
 
 static int test_checks, test_failures;
-static const char *test_current;
+static const char *test_current = "(before any test)";
 static int test_argc, test_except;
 static char **test_argv;
 static unsigned char test_named[64];     // argv[i] matched a RUN()
