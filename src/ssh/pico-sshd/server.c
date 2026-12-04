@@ -1855,8 +1855,15 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 				break;
 			}
 			if (time_us_64() > deadline) {
-				LOG_MSG(LOG_NOTICE, "SSH session %u: client not reading, dropping output",
-					ss->index + 1);
+				/* Without taking input in, a window adjust from the client waits too: it
+				   may be reading after all. */
+				if (room >= SSH_STACK_INPUT + SSH_STACK_IRQ_RESERVE) {
+					LOG_MSG(LOG_NOTICE, "SSH session %u: client not reading, dropping "
+						"output", ss->index + 1);
+				} else {
+					LOG_MSG(LOG_NOTICE, "SSH session %u: output dropped (no room made "
+						"while the client's input waited)", ss->index + 1);
+				}
 				ss->output_stalled = true;
 				break;
 			}

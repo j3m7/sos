@@ -66,7 +66,9 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   a shell line, its filters and the script levels around it. So `ssh_session_write()` checks
   the stack left (`stackmon_room()`) first. It takes input in only with room for
   `SSH_STACK_INPUT` plus `SSH_STACK_IRQ_RESERVE` for interrupts; otherwise that input waits
-  for the main loop. It sends only with room for `SSH_STACK_SEND` plus the reserve. With less
+  for the main loop, and so does a window adjust in it: if the wait then ends without room, the
+  log says `output dropped (no room made while the client's input waited)`, not "client not
+  reading". It sends only with room for `SSH_STACK_SEND` plus the reserve. With less
   than that it doesn't wait: the output is dropped at once, as for a client that isn't
   reading, and the log says `SSH session N: output dropped (written too deep to wait for
   room)` once per stall. The figures are the deepest paths below the write, from the
