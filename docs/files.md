@@ -78,7 +78,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   (open from the factory; closed on dev-1). The board can't tell, so it's a per-board setting:
   `sd detect 15` on the console, or `sd_card_detect = 15` in a provisioning file. With it, a
   card is unmounted the moment it's taken out and mounted when it's put in; after `sd unmount`,
-  taking the card out and putting it back mounts it, as `sd mount` would.
+  taking the card out and putting a card in (the same or another) mounts it, as `sd mount`
+  would, and the log names the card: `sd: card put in after sd unmount: mounted <card id>`.
 
 ## What SOS keeps on the card
 
