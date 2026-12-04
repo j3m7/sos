@@ -135,6 +135,10 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_lwip_tcp_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lwip_tcp_in PRIVATE lwip_host)
     add_test(NAME lwip_tcp_in COMMAND test_lwip_tcp_in)
+    # SOF_REUSEADDR on the SSH server's listener (#903): a restart binds through TIME_WAIT.
+    add_executable(test_lwip_reuse test_lwip_reuse.c)
+    target_link_libraries(test_lwip_reuse PRIVATE lwip_host)
+    add_test(NAME lwip_reuse COMMAND test_lwip_reuse)
 else()
     message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
 endif()
@@ -851,6 +855,9 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
              src/x509_str.c wolfcrypt/src/evp.c wolfcrypt/src/misc.c)
         list(REMOVE_ITEM WOLFSSL_HOST_SRC ${WOLFSSL_ROOT}/${f})    # as cmake/wolfssl_pico.cmake
     endforeach()
+    # Patched as the firmware's (cmake/wolfssl_patch.cmake).
+    include(${SOS_ROOT}/cmake/wolfssl_patch.cmake)
+    sos_wolfssl_patched(${WOLFSSL_ROOT} WOLFSSL_HOST_SRC)
     add_library(wolfssl_host STATIC ${WOLFSSL_HOST_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host/seed.c)
     target_compile_definitions(wolfssl_host PUBLIC WOLFSSL_USER_SETTINGS)
     target_include_directories(wolfssl_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host
@@ -948,8 +955,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         add_executable(test_tls_yield test_tls_yield.c tls_yield_server.c)
         target_link_libraries(test_tls_yield PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_yield COMMAND test_tls_yield)
+        # KeyUpdate requests while the client can't send (wolfssl-*-keyupdate.patch).
+        add_executable(test_tls_keyupdate test_tls_keyupdate.c tls_yield_server.c)
+        target_link_libraries(test_tls_keyupdate PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
+        add_test(NAME tls_keyupdate COMMAND test_tls_keyupdate)
     else()
-        message(WARNING "tls_yield test skipped: it needs OpenSSL's libssl")
+        message(WARNING "tls_yield and tls_keyupdate tests skipped: they need OpenSSL's libssl")
     endif()
 endif()
 
@@ -1015,6 +1026,11 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_repl PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_repl PRIVATE lua_host)
     add_test(NAME lua_repl COMMAND test_lua_repl)
+
+    # src/lua/lua_numeral.c: the float conversion Lua uses converts numerals up to a length only.
+    add_executable(test_lua_numeral test_lua_numeral.c ${SOS_ROOT}/src/lua/lua_numeral.c)
+    target_include_directories(test_lua_numeral PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME lua_numeral COMMAND test_lua_numeral)
 
     # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
     add_executable(test_lua_match test_lua_match.c)
@@ -1116,6 +1132,33 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_freecount PRIVATE fatfs_host)
     add_test(NAME freecount COMMAND test_freecount)
+
+    # The SD library's multi-block write, as the firmware compiles it (the patched copy,
+    # cmake/sdcard_patch.cmake): send_all_blocks(), in_sd_write_blocks() and sd_write_blocks()
+    # are cut out of it here, each from its definition to the first line that is just '}', and
+    # tests/test_sd_write_retry.c runs them against a card model.
+    include(${SOS_ROOT}/cmake/sdcard_patch.cmake)
+    sos_sdcard_spi_patched(${SDCARD_ROOT})
+    file(READ ${SOS_SDCARD_SPI_C} sd_spi_src)
+    set(sd_write_fns "")
+    foreach(fn send_all_blocks in_sd_write_blocks sd_write_blocks)
+        string(FIND "${sd_spi_src}" "\nstatic block_dev_err_t ${fn}(" at)
+        if (at LESS 0)
+            message(FATAL_ERROR "${SOS_SDCARD_SPI_C} no longer defines ${fn}(): "
+                "tests/test_sd_write_retry.c must follow the library")
+        endif()
+        string(SUBSTRING "${sd_spi_src}" ${at} -1 rest)
+        string(FIND "${rest}" "\n}\n" end)
+        math(EXPR end "${end} + 3")
+        string(SUBSTRING "${rest}" 0 ${end} body)
+        string(APPEND sd_write_fns "${body}")
+    endforeach()
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp "${sd_write_fns}")
+    configure_file(${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp
+        ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc COPYONLY)
+    add_executable(test_sd_write_retry test_sd_write_retry.c)
+    target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
 
     # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
     add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c

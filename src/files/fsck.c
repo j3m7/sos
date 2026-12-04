@@ -1986,6 +1986,16 @@ static int wk_xchain(fsck_t *f) {
         }
     }
     report_cross_link(f);
+    // A subdirectory's chain longer than its DataLength: FatFs reads a FAT-chained directory along
+    // its chain to the end, but the walk reads DataLength / 32 entries (xpush()), so entries past
+    // it aren't seen and what they hold would look lost: nothing is freed (#921).
+    if (f->x_enter && f->depth && f->x_sized && ch->status == CH_EOC &&
+            ch->n > (f->x_len ? (f->x_len - 1) / f->cbytes + 1 : 0)) {
+        fsck_fix_unread(f->fix);
+        if (f->pass == 1)
+            emit(f, true, "%s: its chain goes on past its size: entries there aren't checked, "
+                 "and nothing is freed", path(f));
+    }
     if (f->x_enter && ch->status != CH_LOOP && ch->status != CH_START_RANGE && ch->n) {
         xpush(f, ch->start, ch->n, false);
         return R_OK;

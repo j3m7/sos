@@ -1656,6 +1656,9 @@ static bool ssh_server_open(ssh_server_t *st) {
 		goto panic;
 	}
 
+	/* A restart binds at once, though the last server's connections are still in TIME_WAIT
+	   (SO_REUSE, config/lwipopts.h, #903). tcp_listen() still refuses a second listener. */
+	ip_set_option(pcb, SOF_REUSEADDR);
 	if ((err = tcp_bind(pcb, NULL, st->port)) != ERR_OK) {
 		LOG_MSG(LOG_ERR, "ssh_server_open: cannot bind to port %d: %d", st->port, err);
 		goto panic;

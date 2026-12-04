@@ -106,6 +106,9 @@ endif()
 # ff.c is SOS's patched copy (cmake/fatfs_patch.cmake).
 include(cmake/fatfs_patch.cmake)
 sos_fatfs_patched(${SDCARD_ROOT})
+# sd_card_spi.c is SOS's patched copy (cmake/sdcard_patch.cmake).
+include(cmake/sdcard_patch.cmake)
+sos_sdcard_spi_patched(${SDCARD_ROOT})
 add_library(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE)
 target_compile_definitions(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     PICO_MAX_SHARED_IRQ_HANDLERS=8u
@@ -118,7 +121,7 @@ set(SDCARD_SOURCES
     ${SDCARD_ROOT}/src/sd_driver/sd_card.c
     ${SDCARD_ROOT}/src/sd_driver/sd_timeouts.c
     ${SDCARD_ROOT}/src/sd_driver/SPI/my_spi.c
-    ${SDCARD_ROOT}/src/sd_driver/SPI/sd_card_spi.c
+    ${SOS_SDCARD_SPI_C}
     ${SDCARD_ROOT}/src/sd_driver/SPI/sd_spi.c
     ${SDCARD_ROOT}/src/src/crc.c
     ${SDCARD_ROOT}/src/src/f_util.c
@@ -144,8 +147,11 @@ target_include_directories(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico SYSTEM INTERFACE
 # debug lines are compiled in for sd_card_spi.c alone, so no other library file starts printing,
 # and src/files/sdstat.c's debug_message_printf() counts each by the function it comes from and
 # prints nothing.
-set_property(SOURCE ${SDCARD_ROOT}/src/sd_driver/SPI/sd_card_spi.c APPEND PROPERTY
+set_property(SOURCE ${SOS_SDCARD_SPI_C} APPEND PROPERTY
     COMPILE_DEFINITIONS USE_DBG_PRINTF=1)
+# The patched copy includes headers from beside the library's file.
+set_property(SOURCE ${SOS_SDCARD_SPI_C} APPEND PROPERTY
+    INCLUDE_DIRECTORIES ${SDCARD_ROOT}/src/sd_driver/SPI)
 target_link_libraries(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     hardware_dma
     hardware_pio
@@ -257,7 +263,7 @@ if (NOT PICO_CYW43_DRIVER_PATH)
     set(PICO_CYW43_DRIVER_PATH ${PICO_SDK_PATH}/lib/cyw43-driver)
 endif()
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/core/countcheck_names.h sos_count_names)
-file(READ ${SDCARD_ROOT}/src/sd_driver/SPI/sd_card_spi.c sos_sd_spi)
+file(READ ${SOS_SDCARD_SPI_C} sos_sd_spi)                 # the patched copy, as compiled
 function(sos_count_guard what names source where)
     string(REGEX MATCHALL "${what}\\(\"[a-z0-9_]+\"" found "${names}")
     if (NOT found)
@@ -273,8 +279,7 @@ function(sos_count_guard what names source where)
         endif()
     endforeach()
 endfunction()
-sos_count_guard(SD_FN "${sos_count_names}" "${sos_sd_spi}"
-    "${SDCARD_ROOT}/src/sd_driver/SPI/sd_card_spi.c")
+sos_count_guard(SD_FN "${sos_count_names}" "${sos_sd_spi}" "${SOS_SDCARD_SPI_C}")
 string(REGEX MATCHALL "DBG_PRINTF\\(" sos_dbg_calls "${sos_sd_spi}")
 list(LENGTH sos_dbg_calls sos_dbg_count)
 string(REGEX MATCH "COUNTCHECK_SD_DBG_PRINTF_CALLS ([0-9]+)" _ "${sos_count_names}")
@@ -484,6 +489,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_headers.c
     src/lua/lua_held.c
     src/lua/lua_mem.c
+    src/lua/lua_numeral.c
     src/lua/lua_repl.c
 )
 set(SOS_SOURCES_CHAT
