@@ -2609,13 +2609,13 @@ TEST(redirect_target_longer_than_a_typed_path_is_refused) {
         snprintf(line, sizeof(line), "echo a > %s\r", target);
         start(&io_plain);
         tee_path[0] = tee_checked[0] = '\0';
-        type(line);
+        type_n(line, strlen(line));
         CHECK(strstr(fake.out, "\npath too long\n") != NULL);
         CHECK_EQ(n_executed, 0);
         CHECK_EQ(tee_path[0], '\0');           // nothing opened
         CHECK_EQ(tee_checked[0], '\0');        // refused before the check
         snprintf(line, sizeof(line), "echo a | tee %s\r", target);
-        type(line);
+        type_n(line, strlen(line));
         CHECK_EQ(n_executed, 0);
         CHECK_EQ(tee_path[0], '\0');
         shell_end(&sh);
@@ -2626,7 +2626,7 @@ TEST(redirect_target_longer_than_a_typed_path_is_refused) {
     target[SHELL_PATH_MAX] = '\0';
     snprintf(line, sizeof(line), "echo a > %s\r", target);
     start(&io_plain);
-    type(line);
+    type_n(line, strlen(line));
     CHECK(!strcmp(tee_card, "<echo a>\n"));
     CHECK(!strcmp(tee_path, tee_checked));
     CHECK(!strcmp(tee_path, target));
