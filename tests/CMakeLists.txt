@@ -734,6 +734,15 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_link_libraries(test_netrand PRIVATE wolfcrypt_host)
     add_test(NAME netrand COMMAND test_netrand)
 
+    # The same file's TCP initial sequence numbers (LWIP_HOOK_TCP_ISN) in the real lwIP above.
+    if (TARGET lwip_host)
+        add_executable(test_lwip_isn test_lwip_isn.c ${SOS_ROOT}/src/net/netrand.c)
+        target_include_directories(test_lwip_isn BEFORE PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs/netrand ${SOS_ROOT}/src)
+        target_link_libraries(test_lwip_isn PRIVATE lwip_host wolfcrypt_host)
+        add_test(NAME lwip_isn COMMAND test_lwip_isn)
+    endif()
+
     # src/core/keyprov.c and rootsecret.c: keys derived from the root secret (HKDF-SHA256 from
     # wolfCrypt), the provider's lock, and the root secret's flash record. Needs only wolfCrypt.
     add_executable(test_keyprov test_keyprov.c ${SOS_ROOT}/src/core/keyprov.c
