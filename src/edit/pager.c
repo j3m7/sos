@@ -162,7 +162,9 @@ static bool count_lines(pager_t *p, size_t from, size_t to, long *n, unsigned ch
             return false;
         if (avail > to - off)
             avail = to - off;
-        for (size_t i = 0; i < avail;) {
+        *last = s[avail - 1];
+        size_t i = 0;
+        do {                                // avail >= 1: at least one piece
             const unsigned char *q = memchr(s + i, '\n', avail - i);
             size_t end = q ? (size_t)(q - s) : avail;   // [i, end) has no '\n'
             // Splits at the multiples of L in [off + i, off + end], within this piece; the run
@@ -181,8 +183,7 @@ static bool count_lines(pager_t *p, size_t from, size_t to, long *n, unsigned ch
                     *run = L;
                 i = avail;
             }
-        }
-        *last = s[avail - 1];
+        } while (i < avail);
         off += avail;
     }
     return true;
