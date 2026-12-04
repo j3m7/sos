@@ -57,6 +57,13 @@ static void open_text(const char *text, int rows, int cols, size_t window) {
     pager_resize(&pg, rows, cols);
 }
 
+// The clock pager_step() is given: a second a step, so each step may redraw the progress.
+static uint64_t clock_us;
+static uint64_t step_clock(void) {
+    clock_us += PAGER_PROGRESS_US;
+    return clock_us;
+}
+
 static void draw(void) {
     static char out[65536];
     while (!screen_drawn(&pg.scr)) {
@@ -892,7 +899,7 @@ static unsigned finish_scan(void) {
     unsigned steps = 0;
     while (pager_busy(&pg) && steps < 100000) {
         size_t before = source.bytes;
-        pager_step(&pg);
+        pager_step(&pg, step_clock());
         CHECK(source.bytes - before <= STEP_READ_MAX);
         steps++;
     }
@@ -1113,7 +1120,7 @@ TEST(split_lines_walk_and_count_as_the_rule_says) {
         }
         key('G');
         while (pager_busy(&pg))
-            pager_step(&pg);
+            pager_step(&pg, step_clock());
         CHECK_EQ(pg.lines, (long)n);
         CHECK_EQ(pg.top, want[last]);
         CHECK_EQ(pg.top_line, (long)last);
@@ -1155,7 +1162,7 @@ TEST(growth_counts_split_lines_as_the_rule_says) {
 // A scan stepped to its end, then the frame drawn (the status row is read from the terminal).
 static void settle(void) {
     while (pager_busy(&pg))
-        pager_step(&pg);
+        pager_step(&pg, step_clock());
     draw();
 }
 
@@ -1217,6 +1224,43 @@ TEST(a_split_inside_a_character_shows_both_halves_as_invalid) {
     free(text);
 }
 
+// A scan's progress is redrawn once a PAGER_PROGRESS_US, not at every step: a frame renders every
+// text row, and on a text without '\n's each row is its own PAGER_LINE_MAX part to read again.
+// The end of the scan is drawn at once.
+TEST(scan_progress_is_redrawn_once_a_second) {
+    char *text = runs("A1048576");                  // 1 MB, no '\n': 64 split lines
+    open_text(text, 24, 80, 0);
+    draw();
+    key('G');                                       // the key's frame shows the count starting
+    CHECK(!screen_drawn(&pg.scr));
+    draw();
+    uint64_t t = 5000000;
+    unsigned steps = 0, frames = 0;
+    size_t step_bytes = 0;
+    while (pager_busy(&pg) && steps < 1000) {
+        size_t before = source.bytes;
+        t += PAGER_PROGRESS_US / 4;                 // four steps a second
+        pager_step(&pg, t);
+        steps++;
+        if (pager_busy(&pg))
+            step_bytes = source.bytes - before > step_bytes ? source.bytes - before : step_bytes;
+        if (!screen_drawn(&pg.scr)) {
+            frames++;
+            draw();
+        }
+    }
+    CHECK(!pager_busy(&pg));
+    CHECK(steps >= 30);
+    // A redraw at the first second, then every fourth step, and the end: not one a step.
+    CHECK(frames >= steps / 4 - 1 && frames <= steps / 4 + 2);
+    // A step without a frame reads its step's worth (and a window), not the screen's rows.
+    CHECK(step_bytes <= PAGER_SCAN_STEP + PAGER_WINDOW);
+    CHECK_EQ(pg.lines, 64);
+    CHECK(strstr(status(), "lines 42-64/64 END") != NULL);
+    pager_free(&pg);
+    free(text);
+}
+
 TEST_MAIN(
     RUN(shows_text_and_status);
     RUN(no_newline_at_the_end_and_empty_text);
@@ -1256,4 +1300,5 @@ TEST_MAIN(
     RUN(growth_counts_split_lines_as_the_rule_says);
     RUN(a_search_counts_split_lines);
     RUN(a_split_inside_a_character_shows_both_halves_as_invalid);
+    RUN(scan_progress_is_redrawn_once_a_second);
 )

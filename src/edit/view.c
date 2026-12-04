@@ -132,7 +132,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (pager_busy(&v->pg))                 // a scan of the text: a step of it a pass (#540)
-        pager_step(&v->pg);
+        pager_step(&v->pg, shell_now_us());
     int waiting = v->pg.log_waiting;
     bool draw = fsterm_step(sh, &v->term, &waiting);
     pager_set_log_waiting(&v->pg, waiting);
