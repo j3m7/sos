@@ -191,7 +191,6 @@ static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t s
 #endif
     r = lib_read_blocks(c, buf, sector, count);
     io_stats.reads++;
-    freecount_on_read();                            // a free-space count: progress (freecount.h)
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         SDSTAT_COUNT(sectors_read, count);
     } else {
@@ -293,11 +292,15 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
                                          uint32_t count) {
     if (card_kind == KIND_LOCKED || card_kind == KIND_UNSUPPORTED)
         return SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
-    if (card_kind != KIND_ENCRYPTED)
-        return read_blocks_logged(c, buf, sector, count);
-    block_dev_err_t r = read_blocks_logged(c, buf, sector + SDCRYPT_OFFSET, count);
-    if (r == SD_BLOCK_DEVICE_ERROR_NONE && !sdcrypt_decrypt(&cs->crypt, buf, sector, count))
-        r = SD_BLOCK_DEVICE_ERROR_UNSUPPORTED;
+    block_dev_err_t r;
+    if (card_kind != KIND_ENCRYPTED) {
+        r = read_blocks_logged(c, buf, sector, count);
+    } else {
+        r = read_blocks_logged(c, buf, sector + SDCRYPT_OFFSET, count);
+        if (r == SD_BLOCK_DEVICE_ERROR_NONE && !sdcrypt_decrypt(&cs->crypt, buf, sector, count))
+            r = SD_BLOCK_DEVICE_ERROR_UNSUPPORTED;
+    }
+    freecount_on_read(&card.state.fatfs, sector);   // a count or a FAT walk: progress (freecount.h)
     return r;
 }
 

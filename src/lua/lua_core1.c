@@ -30,6 +30,8 @@
 #include "files/partname.h"
 #include "lua/lua_bridge.h"
 #include "lua/lua_complete.h"
+#include "lua/lua_guard.h"
+#include "lua/lua_repl.h"
 #include "lua/lua_sandbox.h"
 #include "lua/lua_codec.h"
 #include "lua/lua_core1.h"
@@ -1080,6 +1082,29 @@ static int run_timers(lua_State *L) {
     }
 }
 
+// run_timers() under lua_pcall (timers_run): stack index 1 is the traceback handler. Returns the
+// message (nil if none) and run_timers()'s status.
+static int l_run_timers(lua_State *L) {
+    int r = run_timers(L);
+    if (r == LUA_OK)
+        lua_pushnil(L);
+    lua_pushinteger(L, r);
+    return 2;
+}
+
+// run_timers(), protected: the walk and the stop's message allocate, and a failed allocation
+// outside a protected call would be Lua's panic. Same return as run_timers().
+static int timers_run(lua_State *L) {
+    lua_pushcfunction(L, l_run_timers);
+    lua_pushvalue(L, 1);
+    int r = lua_pcall(L, 1, 2, 0);
+    if (r != LUA_OK)
+        return r;                                   // its message on top
+    r = (int)lua_tointeger(L, -1);
+    lua_pop(L, r == LUA_OK ? 2 : 1);
+    return r;
+}
+
 // --- sos.hash, sos.hmac (on core 0: lua_hash.c), sos.base64 (lua_codec.c) ---------------------
 
 static const char *const hash_names[] = {"sha1", "sha256", "sha384", "sha512", NULL};
@@ -1762,6 +1787,13 @@ static int load_script(lua_State *L) {
     return r;
 }
 
+// load_script() under lua_pcall (run_script): the chunk, or an error with load_script()'s message.
+static int l_load_script(lua_State *L) {
+    if (load_script(L) != LUA_OK)
+        return lua_error(L);
+    return 1;
+}
+
 // --- core 1's stack ----------------------------------------------------------------------------
 
 #define STACK_PATTERN 0x5a5aa5a5u
@@ -1789,87 +1821,8 @@ size_t lua_core1_stack_peak(void) {
 
 // --- the interactive prompt (`lua` alone) ------------------------------------------------------
 //
-// One Lua state for the whole session. Each line comes from core 0 (lua_job.repl_line). As in the
-// standard `lua` program: a first line is tried as an expression ("return <line>") so its value
-// is printed; a statement that isn't finished yet (a syntax error at "<eof>") waits for more
-// lines; errors are printed and the session goes on.
-
-// Print what a line returned (the values from `base` + 1 up), like print().
-static void repl_print(lua_State *L, int base) {
-    int n = lua_gettop(L) - base;
-    if (n <= 0)
-        return;
-    lua_pushcfunction(L, l_print);
-    lua_insert(L, base + 1);
-    if (lua_pcall(L, n, 0, 0) != LUA_OK) {          // a __tostring that fails, say
-        const char *msg = lua_tostring(L, -1);
-        sos_lua_write("error printing the result: ", 27);
-        sos_lua_write(msg ? msg : "?", msg ? strlen(msg) : 1);
-        sos_lua_write("\n", 1);
-    }
-}
-
-static void repl_error(lua_State *L) {
-    // While stopping (Ctrl-C), the "interrupted" message and its traceback aren't news.
-    if (!lua_job.cancel) {
-        size_t len;
-        const char *msg = lua_tolstring(L, -1, &len);
-        if (!msg)
-            msg = "(error object is not a string)", len = strlen(msg);
-        sos_lua_write(msg, len);
-        sos_lua_write("\n", 1);
-    }
-    lua_pop(L, 1);
-}
-
-// Run one line. Stack: 1 = traceback handler, 2 = the unfinished statement so far ("" if none).
-// Returns true if the statement continues on the next line.
-static bool repl_line(lua_State *L, const char *line) {
-    size_t plen;
-    lua_tolstring(L, 2, &plen);
-    int status;
-    if (plen == 0) {                                // try it as an expression first
-        const char *ret = lua_pushfstring(L, "return %s;", line);
-        status = luaL_loadbufferx(L, ret, strlen(ret), "=stdin", "t");
-        if (status == LUA_OK) {
-            lua_remove(L, -2);                      // the "return ..." text
-            goto run;
-        }
-        lua_pop(L, 2);
-        lua_pushstring(L, line);
-    } else {
-        lua_pushfstring(L, "%s\n%s", lua_tostring(L, 2), line);
-    }
-    size_t len;
-    const char *src = lua_tolstring(L, 3, &len);
-    status = luaL_loadbufferx(L, src, len, "=stdin", "t");
-    if (status == LUA_ERRSYNTAX) {
-        size_t mlen;
-        const char *msg = lua_tolstring(L, -1, &mlen);
-        if (mlen >= 5 && !strcmp(msg + mlen - 5, "<eof>")) {     // not finished yet
-            lua_pop(L, 1);
-            lua_replace(L, 2);                      // keep the text for the next line
-            return true;
-        }
-    }
-    lua_remove(L, 3);                               // the text
-    lua_pushliteral(L, "");
-    lua_replace(L, 2);                              // nothing unfinished any more
-    if (status != LUA_OK) {
-        repl_error(L);
-        return false;
-    }
-run:
-    {
-        int base = lua_gettop(L) - 1;
-        if (lua_pcall(L, 0, LUA_MULTRET, 1) != LUA_OK)
-            repl_error(L);
-        else
-            repl_print(L, base);
-        lua_settop(L, 2);
-    }
-    return false;
-}
+// One Lua state for the whole session. Each line comes from core 0 (lua_job.repl_line) and runs
+// by lua_repl_line() (lua/lua_repl.h).
 
 // Tab at the prompt, under lua_pcall (run_repl): the names that could finish repl_line.
 static int l_repl_complete(lua_State *L) {
@@ -1883,7 +1836,7 @@ static int l_repl_complete(lua_State *L) {
 }
 
 static void run_repl(lua_State *L) {
-    lua_pushliteral(L, "");                         // 2: unfinished statement
+    lua_pushnil(L);                                 // 2: unfinished statement (none)
     for (;;) {
         lua_beat.waiting = LUA_WAIT_LINE;
         while (!lua_job.repl_cmd && !lua_job.repl_quit)
@@ -1909,16 +1862,35 @@ static void run_repl(lua_State *L) {
         // A Ctrl-C during the last line left the hook running every instruction (interrupt()).
         lua_sethook(L, hook, LUA_MASKCOUNT, HOOK_EVERY);
         if (lua_job.repl_reset) {
-            lua_pushliteral(L, "");
+            lua_pushnil(L);
             lua_replace(L, 2);
         }
-        lua_job.repl_incomplete = repl_line(L, lua_job.repl_line);
+        lua_job.repl_incomplete = lua_repl_line(L, lua_job.repl_line, l_print, &lua_job.cancel);
         lua_settop(L, 2);
         __dmb();
         lua_job.repl_cmd = false;
         __sev();
     }
     lua_job.ok = true;
+}
+
+// The job in an opened state: the prompt, or the script and then its timers. Stack index 1 gets
+// the traceback handler. *status gets the script's status (LUA_OK at the prompt).
+static void run_script(lua_State *L, void *status) {
+    int *r = status;
+    lua_sethook(L, hook, LUA_MASKCOUNT, HOOK_EVERY);
+    lua_pushcfunction(L, traceback);                // stack index 1: message handler
+    if (lua_job.repl) {
+        run_repl(L);
+        *r = LUA_OK;
+        return;
+    }
+    lua_pushcfunction(L, l_load_script);
+    *r = lua_pcall(L, 0, 1, 0);
+    if (*r == LUA_OK)
+        *r = lua_pcall(L, 0, 0, 1);
+    if (*r == LUA_OK)
+        *r = timers_run(L);
 }
 
 static void run_job(void) {
@@ -1933,8 +1905,7 @@ static void run_job(void) {
     if (!L) {
         snprintf(lua_job.error, sizeof(lua_job.error), "not enough memory to start");
     } else if (!state_opened(L)) {
-        // Opening the libraries ran out of memory (the reserve, #710): an error here outside
-        // a protected call would be Lua's panic, which aborts.
+        // Opening the libraries ran out of memory (the reserve, #710).
         const char *msg = lua_tostring(L, -1);
         snprintf(lua_job.error, sizeof(lua_job.error), "%s", msg ? msg : "not enough memory");
         lua_close(L);
@@ -1944,20 +1915,14 @@ static void run_job(void) {
 #if SOS_HAVE_HTTP
         http_open = false;
 #endif
-        lua_sethook(L, hook, LUA_MASKCOUNT, HOOK_EVERY);
-        lua_pushcfunction(L, traceback);            // stack index 1: message handler
-        if (lua_job.repl) {
-            run_repl(L);
-            lua_close(L);
-            main_L = NULL;
-            goto done;
-        }
-        int r = load_script(L);
-        if (r == LUA_OK)
-            r = lua_pcall(L, 0, 0, 1);
-        if (r == LUA_OK)
-            r = run_timers(L);
-        if (r == LUA_OK) {
+        // Every call that can raise an error runs under lua_pcall; if one is missed, the error
+        // ends the job here (lua_guard_run) instead of in Lua's panic, which aborts.
+        int r = LUA_OK;
+        if (!lua_guard_run(L, run_script, &r, lua_job.error, sizeof(lua_job.error))) {
+            lua_job.ok = false;
+        } else if (lua_job.repl) {
+            // run_repl() set lua_job.ok
+        } else if (r == LUA_OK) {
             lua_job.ok = true;
         } else if (r == LUA_ERRERR) {
             // The message handler (traceback) failed. It's simple, so in practice this means
@@ -1966,14 +1931,13 @@ static void run_job(void) {
             snprintf(lua_job.error, sizeof(lua_job.error),
                      "C stack overflow (pcall, callbacks, metamethods or coroutines nested too deep)");
         } else {
-            const char *msg = lua_tostring(L, -1);
+            const char *msg = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
             snprintf(lua_job.error, sizeof(lua_job.error), "%s",
                      msg ? msg : "error (not a string)");
         }
         lua_close(L);
         main_L = NULL;
     }
-done:
     lua_job.mem_peak = mem.peak;
     lua_job.run_ms = (uint32_t)((time_us_64() - t0) / 1000);
 }
