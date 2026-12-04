@@ -479,6 +479,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         // or its download came after the last save of a cut sync) is adopted when the file has
         // its exact name (its current flags), never downloaded; a file under other flags is
         // downloaded again, and goes if that download fails (NO means gone): no check then.
+        // The same for a record that doesn't say the message is stored (MAIL_REC_STORED): a
+        // lost state and an over-limit size leave one with only OVERSIZED or HEADER_ONLY, and the
+        // engine keeps a file under other flags only for a stored message (#900).
         bool state_ok = !broke_state && read_state();
 
         // Who had a file before, and the server's newest `cap` (prune must keep their files).
@@ -492,7 +495,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             bool recorded = false;
             for (uint32_t k = 0; state_ok && k < st_now.n; k++)
                 recorded |= st_now.r[k].uid == srv.msgs[i].uid &&
-                            st_now.uidvalidity == srv.uidvalidity;
+                            st_now.uidvalidity == srv.uidvalidity &&
+                            (st_now.r[k].state & MAIL_REC_STORED);
             char exact[MAIL_FILE_NAME_MAX + 1];
             bool exact_file = mail_maildir_name(srv.msgs[i].uid, srv.uidvalidity,
                                                 srv.msgs[i].flags & 0x1f, exact, sizeof(exact)) &&
