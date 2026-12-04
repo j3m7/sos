@@ -472,7 +472,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 touch_cur(k, f, true);
             }
         }
-        unsigned stop_at = byte();                  // 0: never; else after this many steps
+        // 0: never; else Ctrl-C after this many steps, or with the top bit the sync's time limit
+        // (MAIL_SYNC_TIME_LIMIT_MS) up after about (stop_at & 0x7f) * 4 steps.
+        unsigned stop_at = byte();
+        bool by_limit = stop_at & 0x80;
         unsigned before = check_cur(size_cap, sz_uid, sz, nsz);  // files cur/ holds now
         snapshot_cur();
         // A listed message with a file but no record at the start (the state lost or damaged,
@@ -523,18 +526,25 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         mail_sync_opts_t o = {
             .folder = "INBOX", .folder_len = 5, .maildir = MAILDIR, .state_file = STATE,
             .cap = cap, .size_cap = size_cap, .bytes_cap = bytes_cap,
+            .deadline = by_limit, .deadline_ms = now + (stop_at & 0x7fu) * 4u * 3u,
         };
         if (!mail_sync_start(y, &sess, &o))
             FAIL("mail_sync_start() refused good options");
         mail_sync_result_t r = MAIL_SYNC_RUNNING;
         unsigned steps = 0;
+        int dl_at_limit = -1;                       // downloads when the limit came (-1: not yet)
         for (; steps < 50000 && r == MAIL_SYNC_RUNNING; steps++) {
             unsigned dl_before = mail_sync_stats(y)->downloaded;
+            if (by_limit && dl_at_limit < 0 && mail_sync_past(now, o.deadline_ms))
+                dl_at_limit = (int)dl_before;
             r = mail_sync_step(y, now);
             if (mail_sync_stats(y)->downloaded > dl_before + 1)
                 FAIL("two downloads finished in one step (one rename a step, §5a)");
+            // Past the limit, only an answer decided before it may still be saved.
+            if (dl_at_limit >= 0 && mail_sync_stats(y)->downloaded > (unsigned)dl_at_limit + 1)
+                FAIL("downloads went on past the sync's time limit");
             now += 3;
-            if (stop_at && steps + 1 == stop_at)
+            if (stop_at && !by_limit && steps + 1 == stop_at)
                 mail_sync_stop(y);
         }
         if (r == MAIL_SYNC_RUNNING)
@@ -542,6 +552,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         const mail_sync_stats_t *st = mail_sync_stats(y);
         if (st->bytes > bytes_cap)
             FAIL("past the sync's byte cap");
+        if (st->late && (!by_limit || !st->stopped))
+            FAIL("late without a time limit, or late and not stopped");
         bool finished = r == MAIL_SYNC_DONE;
         if (getenv("FMS_DEBUG"))
             fprintf(stderr, "round %u: cap %u uv %u n %u broke %d stop_at %u -> r %d stopped %d "

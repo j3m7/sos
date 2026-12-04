@@ -28,8 +28,8 @@
 //      ours but no record's (pruned, an old UIDVALIDITY's, a second copy after a lost state),
 //      and adopts a file renamed to other flags when it is its message's only one.
 //      So a cut anywhere leaves at most a file too many, never a record without its file.
-//   6. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap or a dropped connection
-//      stop it cleanly: the state written so far stays valid, and the next sync goes on (the
+//   6. Ctrl-C (mail_sync_stop()), a full card, the per-sync byte cap, the sync's time limit
+//      (MAIL_SYNC_TIME_LIMIT_MS) or a dropped connection stop it cleanly: the state written so far stays valid, and the next sync goes on (the
 //      reconcile pass then waits for a sync that completes).
 //
 // Every step is bounded: one FatFs call or one session step at a time.
@@ -52,6 +52,17 @@
                                                 // after every chunk the server took)
 #define MAIL_SYNC_BATCH      8                  // messages per UID FETCH at most (§5a, #439)
 #define MAIL_SYNC_SLACK      (16u << 10)        // bytes a message may exceed its announced size
+// One `mail sync` downloads for at most this long from its start (all folders), so a server
+// that trickles just above the session's progress floor (1 KB in 2 minutes) can't keep a
+// download, and the files hold it takes (#849), open for hours. 15 minutes: a healthy first
+// sync of a full folder (500 messages at ~0.35 s each, plus its bytes at Gmail's ~100 KB/s,
+// email-sync.md §5a) fits with room, and even P7's 50 MB at that rate takes ~8.5 minutes. Past it the batch out is cut
+// (the message under way dropped, the finished ones saved), no batch is sent, and no other
+// folder starts; the next sync goes on from there. Measured on the steady session's clock
+// (now_ms), not the wall clock: setting the time neither ends nor extends it.
+#define MAIL_SYNC_TIME_LIMIT_MS (15u * 60 * 1000)
+// Why it stopped, for the folder's line and the log alike.
+#define MAIL_SYNC_DEADLINE_WHY "the sync's time limit was reached; the next sync goes on"
 #define MAIL_SYNC_WRITE_BUF  4096               // a download's data reaches the card in blocks
                                                 // this size (in the sync's block: its heap check
                                                 // counts it)
@@ -69,6 +80,10 @@ typedef struct {
     uint32_t bytes_cap;             // what's left of the sync's MAIL_SYNC_BYTES_CAP
                                     // (mail_sync_bytes_left()); 0: all of it
     uint64_t (*clock_us)(void);     // for the timings in the stats; NULL: none kept
+    // The sync's time limit (MAIL_SYNC_TIME_LIMIT_MS): when `deadline` is set, no download goes
+    // on at or past deadline_ms, on the clock mail_sync_step() is given (now_ms).
+    bool deadline;
+    uint32_t deadline_ms;
     // The card the sync began on: card_gen() (sdcard_generation()) must still say gen before
     // each step, else the sync fails at once and writes nothing more: another card (or the same
     // one mounted again) is not where its open files and its state belong. NULL: not checked.
@@ -120,6 +135,7 @@ typedef struct {
     uint32_t adopted;               // files already in cur/ taken as their message's: under its
                                     // exact name before downloading, or renamed (reconcile)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time
+    bool late;                      // ...by the sync's time limit (MAIL_SYNC_DEADLINE_WHY)
     bool cut;                       // ...and the session was ended to stop a batch's download
                                     // (§5a): no other folder can be synced on it this time
     // Timings (with opts.clock_us): downloads from UID FETCH sent to the file in cur/, the card
@@ -134,6 +150,10 @@ typedef struct mail_sync mail_sync_t;
 // What's left of the per-sync cap (P7: one `mail sync`, however many folders) after `used`
 // bytes: the bytes_cap for the next folder, or 0 when nothing is (don't start it).
 uint32_t mail_sync_bytes_left(uint64_t used);
+
+// Whether now_ms is at or past deadline_ms (milliseconds that wrap after 49 days: the two are
+// compared as a difference, within 24 days of each other).
+bool mail_sync_past(uint32_t now_ms, uint32_t deadline_ms);
 
 // Size of a mail_sync_t for `cap` messages (the caller allocates it, so the heap tag is its).
 size_t mail_sync_size(unsigned cap);
