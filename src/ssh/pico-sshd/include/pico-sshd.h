@@ -116,6 +116,8 @@ typedef struct ssh_session_t {
 	bool sftp;                         /* the client asked for the sftp subsystem (no shell) */
 	bool busy;                         /* (app) still working on input: EOF waits for it */
 	bool output_stalled;               /* client stopped reading: writes drop until rb_out drains */
+	volatile bool output_taken;        /* (irq) the client acknowledged output since the last look
+	                                      (the sent callback; CS_CLOSING's drain limit, #902) */
 	volatile bool exit_sent;           /* CS_CLOSING: exit status and channel close sent (the
 	                                      slot may then be reclaimed by a new connection) */
 	ip_addr_t remote_ip;               /* client address (kept: `client` may be gone at close) */

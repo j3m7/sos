@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// A shell session's graceful disconnect in pico-sshd's real server.c (ssh_session_disconnect(),
+// then ssh_session_finish()), with real wolfSSH over the fake lwIP (tests/fuzz/sshd_harness.h),
+// the server starting logged in with the client's messages in the clear:
+//   - exit status, EOF and channel close go out only once the client has acknowledged everything
+//     sent before them (#901): lwIP's heap may have no room for them while earlier output is
+//     unacknowledged, whatever tcp_sndbuf() says, and wolfSSH_stream_exit() can't be resumed;
+//   - the drain limit counts from the last progress, not from the disconnect (#902): a client
+//     that reads slowly gets all of its output, one that stops reading is dropped
+//     SSH_DRAIN_TIMEOUT_US (10 s) after it last took some.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "fuzz/fake_lwip.h"
+#include "fuzz/sshd_harness.h"
+#include "pico-sshd.h"
+#include "test.h"
+
+// --- the client's messages (as tests/test_sshd_rings.c) ----------------------------------------
+
+static uint8_t msgs[4096];
+static size_t nmsgs;
+
+static uint8_t *put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+    return p + 4;
+}
+
+static uint8_t *putstr(uint8_t *p, const void *s, size_t n) {
+    p = put32(p, (uint32_t)n);
+    memcpy(p, s, n);
+    return p + n;
+}
+
+static void msg(const uint8_t *body, size_t n) {
+    msgs[nmsgs++] = (uint8_t)(n >> 8);
+    msgs[nmsgs++] = (uint8_t)n;
+    memcpy(msgs + nmsgs, body, n);
+    nmsgs += n;
+}
+
+static void shell_channel(void) {
+    uint8_t b[64], *p = b;
+    *p++ = 90;                                      // CHANNEL_OPEN "session"
+    p = putstr(p, "session", 7);
+    p = put32(p, 0);
+    p = put32(p, 0x200000);
+    p = put32(p, 0x8000);
+    msg(b, (size_t)(p - b));
+    p = b;
+    *p++ = 98;                                      // CHANNEL_REQUEST "shell"
+    p = put32(p, 0);
+    p = putstr(p, "shell", 5);
+    *p++ = 1;
+    msg(b, (size_t)(p - b));
+}
+
+static void send_all(void) {
+    static uint8_t e[4 + sizeof(msgs)];
+    static const uint8_t connect[] = {0x00, 0}, passes[] = {0x70, 15}, ack[] = {0x40, 0xff, 0xff};
+    const uint8_t *d = connect;
+    size_t n = sizeof(connect);
+    sh_event(&d, &n);
+    e[0] = 0x10;
+    e[1] = (uint8_t)(nmsgs >> 8);
+    e[2] = (uint8_t)nmsgs;
+    e[3] = 0;
+    memcpy(e + 4, msgs, nmsgs);
+    d = e;
+    n = 4 + nmsgs;
+    sh_event(&d, &n);
+    for (int i = 0; i < 4; i++) {
+        d = passes;
+        n = sizeof(passes);
+        sh_event(&d, &n);
+        d = ack;
+        n = sizeof(ack);
+        sh_event(&d, &n);
+    }
+}
+
+// --- the server's side ------------------------------------------------------------------------
+
+static uint32_t get32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+#define MSG_CHANNEL_CLOSE 97
+
+// The server sent an SSH message of this type (its packets are in the clear here).
+static bool sent(uint8_t type) {
+    size_t len;
+    const uint8_t *out = fake_conn_output(sh_conn(0), &len);
+    for (size_t off = 0; out && off + 6 <= len;) {
+        uint32_t plen = get32(out + off);
+        if (plen < 2 || off + 4 + plen > len)
+            break;
+        if (out[off + 5] == type)
+            return true;
+        off += 4 + plen;
+    }
+    return false;
+}
+
+static ssh_session_t *session0(void) {
+    return ssh_server_session(sh_server(), 0);
+}
+
+static void passes(int n) {
+    for (int i = 0; i < n; i++)
+        sh_pass();
+}
+
+// A logged-in shell session on connection 0, everything so far acknowledged.
+static ssh_session_t *logged_in(void) {
+    nmsgs = 0;
+    shell_channel();
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_LOGIN);
+    ssh_session_t *ss = session0();
+    CHECK(ss->cstate == CS_CONNECT);
+    return ss;
+}
+
+// As much output as the session takes, `rounds` times, each sent on as far as TCP allows.
+static void fill(ssh_session_t *ss, int rounds) {
+    static char x[8192];
+    memset(x, 'x', sizeof(x));
+    for (int r = 0; r < rounds; r++) {
+        int space = ssh_session_write_space(ss);
+        if (space > (int)sizeof(x))
+            space = (int)sizeof(x);
+        if (space > 0)
+            ssh_session_write(ss, x, space);
+        ssh_session_send_output(ss);
+        passes(2);
+    }
+}
+
+#define S (1000 * 1000)
+
+// --- the tests --------------------------------------------------------------------------------
+
+TEST(exit_waits_until_everything_sent_is_acknowledged) {
+    ssh_session_t *ss = logged_in();
+    static const char out[2000] = {'o'};
+    CHECK_EQ(ssh_session_write(ss, out, (int)sizeof(out)), (int)sizeof(out));
+    ssh_session_send_output(ss);
+    passes(2);
+    fake_conn_t *c = sh_conn(0);
+    CHECK(fake_conn_unacked(c) >= sizeof(out));     // sent, not acknowledged
+    CHECK(fake_conn_unacked(c) + 512 < 8 * 1460);   // tcp_sndbuf() shows room for the exit
+
+    ssh_session_disconnect(ss);
+    passes(4);
+    CHECK(ss->cstate == CS_CLOSING);
+    CHECK(!ss->exit_sent);                          // room by tcp_sndbuf(), but unacknowledged
+    CHECK(!sent(MSG_CHANNEL_CLOSE));
+
+    fake_all_ack();
+    passes(4);
+    CHECK(ss->exit_sent);
+    CHECK(sent(MSG_CHANNEL_CLOSE));
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
+TEST(a_slow_reader_gets_all_its_output) {
+    ssh_session_t *ss = logged_in();
+    fill(ss, 4);                                    // TCP's send buffer full, rb_out too
+    fake_conn_t *c = sh_conn(0);
+    CHECK(ssh_ringbuffer_used(&ss->rb_out) > 0);
+
+    ssh_session_disconnect(ss);
+    int t;
+    for (t = 0; t < 200 && !ss->exit_sent && ss->cstate == CS_CLOSING; t += 2) {
+        fake_ack(c, 500);                           // 250 bytes/s: well past the 10 s limit
+        fake_time(2 * S);
+        passes(3);
+    }
+    CHECK(t > 10);                                  // the fixed deadline would have cut it off
+    CHECK(ss->exit_sent);
+    CHECK(sent(MSG_CHANNEL_CLOSE));
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
+TEST(a_client_that_stops_reading_is_dropped_10_s_after_its_last_progress) {
+    ssh_session_t *ss = logged_in();
+    fill(ss, 4);
+    fake_conn_t *c = sh_conn(0);
+    ssh_session_disconnect(ss);
+    for (int t = 0; t < 8; t += 2) {                // 8 s of progress, then none
+        fake_ack(c, 500);
+        fake_time(2 * S);
+        passes(3);
+    }
+    CHECK(ss->cstate == CS_CLOSING);
+    fake_time(9 * S);                               // 9 s since the last progress: still on
+    passes(3);
+    CHECK(ss->cstate == CS_CLOSING);
+    fake_time(2 * S);                               // 11 s: dropped
+    passes(3);
+    CHECK(ss->cstate != CS_CLOSING);
+    CHECK(!ss->exit_sent);
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
+TEST_MAIN(
+    RUN(exit_waits_until_everything_sent_is_acknowledged);
+    RUN(a_slow_reader_gets_all_its_output);
+    RUN(a_client_that_stops_reading_is_dropped_10_s_after_its_last_progress);
+)
