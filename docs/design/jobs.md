@@ -127,6 +127,13 @@ The caps are the admission bound, not the pass bound:
   ring, then 0, and the job **pauses** as it would behind a slow terminal until its output is
   shown (the done notice, `jobs -o`, later `fg`) or another ring is freed. Nothing is dropped
   for this limit. The worst case for held output is 16 KB instead of 6 × 4 KB.
+- **A shell's first job** (the user, 2026-12-03): every shell can always run one background job,
+  whatever other shells hold. A shell with no entry in use may start one past the board's 6
+  ("too many background jobs" is said only to a shell that has one already), and a shell that
+  holds no ring may grow one by its first 1 KB step past the board's 16 KB. The board goes over
+  by one entry and one step a shell at most: with the console, 3 SSH sessions and 2 detached
+  shells, 12 entries and 22 KB. `jobs` says "(paused: the board's held output is full)" for a
+  paused job that holds nothing (other shells hold the 16 KB), and `jobs -o` says the same.
 
 A stopped job (§3.4) is not stepped. Pass time is still the resource to watch in the board run
 (§7): the main loop's pass is what keeps SSH, Wi-Fi and the SD card responsive.
@@ -385,7 +392,8 @@ pass in a dev-1 slot; merge by the owner (the standing default). The user lifted
    filter); or rename the facility flag.
 3. **File forms** (§4.2, decided as recommended): all four filters get `<file>` forms (recommended: one mechanism); or
    `tail` alone.
-4. **Caps and pacing** (§3.2, decided as recommended): 4 jobs per shell and 6 background jobs board-wide as the
+4. **Caps and pacing** (§3.2, decided as recommended; a shell's first job past the board's count,
+   the user, 2026-12-03): 4 jobs per shell and 6 background jobs board-wide as the
    admission bound, with one background step per shell per pass so a pass costs at most two
    steps per shell (recommended); or smaller caps.
 5. **Ctrl-Z on raw-mode programs** (§3.4, decided as recommended): stays a key for the program, never stops it
@@ -397,6 +405,8 @@ pass in a dev-1 slot; merge by the owner (the standing default). The user lifted
    until resumed, killed or shown.
 8. **Held output board-wide** (§3.2, the user, 2026-12-02): 16 KB across all rings, on top of
    the 4 KB per job; at the limit a job pauses (zero write space) and nothing is dropped.
+   A shell that holds no ring may still take its first 1 KB step past it (the user, 2026-12-03,
+   §3.2 "A shell's first job"): one step a shell at most.
 
 ## 9. Risks
 

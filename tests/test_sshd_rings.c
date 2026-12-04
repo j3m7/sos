@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The shell's input and output buffers (rb_in, rb_out) in pico-sshd's real server.c, with real
+// wolfSSH over the fake lwIP (tests/fuzz/sshd_harness.h), the server starting logged in with the
+// client's messages in the clear: a shell login gets them; an SFTP session, served by wolfSSH's
+// SFTP code on the channel itself, gets none, and stays SFTP when the client then asks for a
+// shell (on its channel or a second one).
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "fuzz/fake_lwip.h"
+#include "fuzz/sshd_harness.h"
+#include "pico-sshd.h"
+#include "test.h"
+
+static uint8_t msgs[4096];
+static size_t nmsgs;
+
+static uint8_t *put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+    return p + 4;
+}
+
+static uint8_t *putstr(uint8_t *p, const void *s, size_t n) {
+    p = put32(p, (uint32_t)n);
+    memcpy(p, s, n);
+    return p + n;
+}
+
+// One record for the harness: a big-endian 16-bit length and the SSH message.
+static void msg(const uint8_t *body, size_t n) {
+    msgs[nmsgs++] = (uint8_t)(n >> 8);
+    msgs[nmsgs++] = (uint8_t)n;
+    memcpy(msgs + nmsgs, body, n);
+    nmsgs += n;
+}
+
+// CHANNEL_OPEN "session" with the client's channel number `ch`.
+static void channel_open(uint32_t ch) {
+    uint8_t b[64], *p = b;
+    *p++ = 90;
+    p = putstr(p, "session", 7);
+    p = put32(p, ch);
+    p = put32(p, 0x200000);
+    p = put32(p, 0x8000);
+    msg(b, (size_t)(p - b));
+}
+
+// CHANNEL_REQUEST on the server's channel `ch`: "shell", or "subsystem" "sftp".
+static void channel_request(uint32_t ch, bool sftp) {
+    uint8_t b[64], *p = b;
+    *p++ = 98;
+    p = put32(p, ch);
+    p = sftp ? putstr(p, "subsystem", 9) : putstr(p, "shell", 5);
+    *p++ = 1;                                       // want reply
+    if (sftp)
+        p = putstr(p, "sftp", 4);
+    msg(b, (size_t)(p - b));
+}
+
+// SFTP INIT (version 3) as channel data on channel 0.
+static void sftp_init(void) {
+    uint8_t m[32], *q = m;
+    *q++ = 94;
+    q = put32(q, 0);
+    q = put32(q, 9);
+    q = put32(q, 5);
+    *q++ = 1;
+    q = put32(q, 3);
+    msg(m, (size_t)(q - m));
+}
+
+// The records as one data event on connection 0, then service passes and ACKs.
+static void send_all(void) {
+    static uint8_t e[4 + sizeof(msgs)];
+    static const uint8_t connect[] = {0x00, 0}, passes[] = {0x70, 15}, ack[] = {0x40, 0xff, 0xff};
+    const uint8_t *d = connect;
+    size_t n = sizeof(connect);
+    sh_event(&d, &n);
+    e[0] = 0x10;
+    e[1] = (uint8_t)(nmsgs >> 8);
+    e[2] = (uint8_t)nmsgs;
+    e[3] = 0;
+    memcpy(e + 4, msgs, nmsgs);
+    d = e;
+    n = 4 + nmsgs;
+    sh_event(&d, &n);
+    for (int i = 0; i < 4; i++) {
+        d = passes;
+        n = sizeof(passes);
+        sh_event(&d, &n);
+        d = ack;
+        n = sizeof(ack);
+        sh_event(&d, &n);
+    }
+}
+
+static ssh_session_t *session0(void) {
+    return ssh_server_session(sh_server(), 0);
+}
+
+TEST(a_shell_login_gets_the_shell_buffers) {
+    nmsgs = 0;
+    channel_open(0);
+    channel_request(0, false);
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_LOGIN);
+    ssh_session_t *ss = session0();
+    CHECK(!ss->sftp);
+    CHECK(ss->rb_in.buf != NULL && ss->rb_in.size == 4096);
+    CHECK(ss->rb_out.buf != NULL && ss->rb_out.size == 8192);
+    sh_end();
+}
+
+TEST(an_sftp_session_gets_none) {
+    nmsgs = 0;
+    channel_open(0);
+    channel_request(0, true);
+    sftp_init();
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    ssh_session_t *ss = session0();
+    CHECK(ss->sftp);
+    CHECK(ss->rb_in.buf == NULL && ss->rb_in.size == 0);
+    CHECK(ss->rb_out.buf == NULL && ss->rb_out.size == 0);
+    CHECK_EQ(ssh_session_write(ss, "x", 1), -1);    // no shell output to queue
+    sh_end();
+}
+
+// A shell asked for on the SFTP channel after the subsystem: the session is still served as SFTP
+// alone (logged in), without the shell's buffers.
+TEST(an_sftp_session_asking_for_a_shell_stays_sftp) {
+    nmsgs = 0;
+    channel_open(0);
+    channel_request(0, true);
+    sftp_init();
+    channel_request(0, false);
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    ssh_session_t *ss = session0();
+    CHECK_EQ((int)ss->cstate, (int)CS_CONNECT);
+    CHECK(ss->sftp);
+    CHECK(ss->rb_in.buf == NULL && ss->rb_out.buf == NULL);
+    sh_end();
+}
+
+// A second channel with a shell on an SFTP connection: the connection is closed (the SFTP code
+// serves the first channel only), so no shell ever runs on it.
+TEST(a_second_channel_on_an_sftp_connection_ends_it) {
+    nmsgs = 0;
+    channel_open(0);
+    channel_request(0, true);
+    sftp_init();
+    channel_open(1);
+    channel_request(1, false);
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    ssh_session_t *ss = session0();
+    CHECK_EQ((int)ss->cstate, (int)CS_NONE);
+    sh_end();
+}
+
+TEST_MAIN(
+    RUN(a_shell_login_gets_the_shell_buffers);
+    RUN(an_sftp_session_gets_none);
+    RUN(an_sftp_session_asking_for_a_shell_stays_sftp);
+    RUN(a_second_channel_on_an_sftp_connection_ends_it);
+)
