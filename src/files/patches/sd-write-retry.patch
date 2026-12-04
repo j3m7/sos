@@ -1,0 +1,36 @@
+SOS's change to the SD library's SPI driver (carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico v3.6.2),
+src/sd_driver/SPI/sd_card_spi.c, applied by cmake/sdcard_patch.cmake to a copy in the build
+directory. The same change as upstream PR #118 (issue #117), which is not in a release yet; drop
+this patch once a release has it.
+
+When a block of a multi-block write (CMD25) fails, send_all_blocks() stops the transfer and asks
+the card how many blocks it kept (ACMD22), and sd_write_blocks() retries the rest. Upstream sets
+the count left from the card's answer but leaves the buffer and the block address where the
+driver stopped. With the change, the retry goes on from where the card stopped: blocks the card
+kept beyond those the driver saw accepted are skipped, buffer and address moving on with them.
+An answer below what the driver saw accepted, or past the end of the request, ends the retries
+and the write fails. tests/test_sd_write_retry.c runs the patched functions against a card model.
+
+--- src/sd_driver/SPI/sd_card_spi.c
++++ src/sd_driver/SPI/sd_card_spi.c
+@@ -1082,7 +1082,19 @@
+         if (SD_BLOCK_DEVICE_ERROR_NONE == err) {
+             DBG_PRINTF("blocks_requested: %lu, NUM_WR_BLOCKS: %lu\n",
+                     n_wrt_blks_reqd, nw);
+-            *num_wrt_blks_p = n_wrt_blks_reqd - nw;
++            // Changed by SOS (src/files/patches/sd-write-retry.patch): go on from where the card
++            // stopped. `sent` is how many blocks of this CMD25 the driver saw accepted; the card
++            // says it kept `nw`. Blocks it kept past `sent` are skipped (buffer and address move
++            // on with them). A count below `sent`, or past the request, ends the retries: the
++            // write fails.
++            const uint32_t sent = n_wrt_blks_reqd - *num_wrt_blks_p;
++            if (nw >= sent && nw - sent <= *num_wrt_blks_p) {
++                *buffer_p += (nw - sent) * sd_block_size;
++                *data_address_p += nw - sent;
++                *num_wrt_blks_p = n_wrt_blks_reqd - nw;
++            } else {
++                *num_wrt_blks_p = 0;
++            }
+         }
+     }
+     return status;
