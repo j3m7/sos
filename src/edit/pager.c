@@ -620,14 +620,29 @@ static size_t find_step(pager_t *p, size_t budget) {
 }
 
 // PAGER_SCAN_STEP bytes of the scan, across its parts (a search's wrap, a count after a match):
-// a scan whose work fits ends within this call.
-void pager_step(pager_t *p) {
+// a scan whose work fits ends within this call. What the scan finds or ends with marks the
+// screen changed itself (scan_end(), show_line()).
+static void scan_step(pager_t *p) {
     size_t budget = PAGER_SCAN_STEP;
     for (int parts = 0; pager_busy(p) && budget > 0 && parts < 8; parts++) {
         size_t used = p->scan.kind == SCAN_COUNT ? count_step(p, budget) : find_step(p, budget);
         budget = used < budget ? budget - used : 0;
     }
-    changed(p);
+}
+
+void pager_step(pager_t *p, uint64_t now_us) {
+    scan_step(p);
+    if (!pager_busy(p))
+        return;
+    // The progress in the status row: the frame the key that started the scan drew showed it
+    // first, then once a PAGER_PROGRESS_US (a count after a match starts its own timing).
+    if (!p->scan.timed) {
+        p->scan.timed = true;
+        p->scan.shown_us = now_us;
+    } else if (now_us - p->scan.shown_us >= PAGER_PROGRESS_US) {
+        p->scan.shown_us = now_us;
+        changed(p);
+    }
 }
 
 // --- keys ----------------------------------------------------------------------------------------
@@ -671,7 +686,7 @@ pager_action_t pager_key(pager_t *p, int k) {
     }
     pager_action_t a = key(p, k);
     if (pager_busy(p))                      // the key started a scan: its first step now
-        pager_step(p);
+        scan_step(p);
     return a;
 }
 

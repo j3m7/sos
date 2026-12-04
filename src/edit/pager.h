@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "edit/screen.h"
 
@@ -108,6 +109,8 @@ typedef struct {
         size_t run;             // bytes since the last '\n' read (at most PAGER_LINE_MAX)
         unsigned char last;     // a count: the last byte read
         bool wrapped;           // a search: in its second part, from the start of the text
+        bool timed;             // shown_us is set: the scan has had a pager_step()
+        uint64_t shown_us;      // when the status row's progress was last redrawn
         char msg[64];           // shown when the scan ends (a count for a match: its message)
     } scan;
 
@@ -131,7 +134,12 @@ pager_action_t pager_key(pager_t *p, int key);
 // A scan is in progress: call pager_step() once a pass until it isn't.
 bool pager_busy(const pager_t *p);
 // Read up to PAGER_SCAN_STEP more bytes of the scan, and finish it when that was the last.
-void pager_step(pager_t *p);
+// `now_us`: a clock in microseconds. The status row's progress is redrawn at most every
+// PAGER_PROGRESS_US of it, not at every step: a frame renders every text row, and on a text
+// without '\n's that reads each row's PAGER_LINE_MAX part again. The end of a scan (a match,
+// the count, a stop) is drawn at once.
+#define PAGER_PROGRESS_US 1000000u
+void pager_step(pager_t *p, uint64_t now_us);
 
 // The terminal's size, from the cursor position report; clamped to screen.h's limits.
 void pager_resize(pager_t *p, int rows, int cols);
