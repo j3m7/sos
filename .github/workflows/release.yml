@@ -189,6 +189,8 @@ jobs:
     name: publish
     needs: [gate, package]
     if: needs.gate.outputs.dry == 'false'
+    # Waits for the user's approval (the environment's required reviewer) before it starts.
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
