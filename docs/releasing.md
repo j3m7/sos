@@ -295,15 +295,17 @@ gh release download "$V" -D rel
 (cd rel && sha256sum -c SHA256SUMS)
 git fetch -q origin main tag "$V"
 signers=$(mktemp) && git show origin/main:keys/allowed_signers >"$signers"
-git -c gpg.ssh.allowedSignersFile="$signers" tag -v "$V"
-commit=$(git rev-parse "$V^{commit}") && echo "$commit"
+commit=
+git -c gpg.ssh.allowedSignersFile="$signers" tag -v "$V" &&
+    commit=$(git rev-parse "$V^{commit}") && echo "$commit"
 fail=0
-for f in rel/sos-"$V"-*; do
+if [ -z "$commit" ]; then echo "NOT VERIFIED: the tag's signature didn't check"; fail=1
+else for f in rel/sos-"$V"-*; do
     if gh attestation verify "$f" --repo j3m7/sos \
         --signer-workflow j3m7/sos/.github/workflows/release.yml --source-ref "refs/tags/$V" \
         --source-digest "$commit" >/dev/null
     then echo "verified: $f"; else echo "NOT VERIFIED: $f"; fail=1; fi
-done
+done; fi
 [ $fail = 0 ] && echo 'all files verified'
 grep -aoE 'SOS-(COMMIT|VERSION)=[[:alnum:].+-]+' "rel/sos-$V-offline.bin"
 tools/release/no-wifi-check.py rel
@@ -314,7 +316,8 @@ You should see:
 - every file `OK` from `sha256sum`;
 - `Good "git" signature` for the release key from `tag -v` (against `main`'s
   `keys/allowed_signers`, as the gate checks it), then `$C` in full: the commit the signed tag
-  names. **Stop** if it isn't `$C`;
+  names. **Stop** if it isn't `$C`. If the signature doesn't check, `commit` stays empty and
+  the loop prints `NOT VERIFIED: the tag's signature didn't check` instead of checking files;
 - `verified:` for every `sos-$V-*` file, then `all files verified`. Each file has its own
   attestation, and the check pins it to `.github/workflows/release.yml` at the tag and to the
   commit the signed tag names (`--source-digest`): a file built anywhere else, from another

@@ -101,13 +101,15 @@ echo '```sh'
 echo "git clone -q https://github.com/$repo sos"
 echo "git -C sos fetch -q origin tag $tag"
 echo "git -C sos show origin/main:keys/allowed_signers >release_signers"
-echo "git -C sos -c gpg.ssh.allowedSignersFile=\"\$PWD/release_signers\" tag -v $tag"
-echo "commit=\$(git -C sos rev-parse \"$tag^{commit}\") && echo \"\$commit\""
+echo "commit="
+echo "git -C sos -c gpg.ssh.allowedSignersFile=\"\$PWD/release_signers\" tag -v $tag &&"
+echo "    commit=\$(git -C sos rev-parse \"$tag^{commit}\") && echo \"\$commit\""
 echo '```'
 echo
 echo "It should say \`Good \"git\" signature for sos-release with ED25519 key $fpr\`"
 echo "(the key \`keys/README.md\` names), then print \`$commit\`. The signers come from \`main\`,"
-echo "not from the tag, as the release workflow's own check takes them."
+echo "not from the tag, as the release workflow's own check takes them. If the signature doesn't"
+echo "check, \`commit\` stays empty and the next step verifies nothing."
 echo
 echo "Then every file's attestation: from the release workflow, at this tag, and built from that"
 echo "commit. Check each file you use, not only the checksums (SHA256SUMS is a list, not a"
@@ -115,12 +117,13 @@ echo "signature):"
 echo
 echo '```sh'
 echo "fail=0"
-echo "for f in sos-$tag-*; do"
+echo "if [ -z \"\$commit\" ]; then echo \"NOT VERIFIED: the tag's signature didn't check\"; fail=1"
+echo "else for f in sos-$tag-*; do"
 echo "    if gh attestation verify \"\$f\" --repo $repo \\"
 echo "        --signer-workflow $repo/.github/workflows/release.yml --source-ref refs/tags/$tag \\"
 echo "        --source-digest \"\$commit\" >/dev/null"
 echo "    then echo \"verified: \$f\"; else echo \"NOT VERIFIED: \$f\"; fail=1; fi"
-echo "done"
+echo "done; fi"
 echo "[ \$fail = 0 ] && echo 'all files verified'"
 echo '```'
 echo
