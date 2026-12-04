@@ -71,6 +71,16 @@ static uint32_t now_ms(void) {
     return (uint32_t)to_ms_since_boot(get_absolute_time());
 }
 
+// The send's time limit (MAIL_SEND_TIME_LIMIT_MS). A test build can shorten it, to see a board
+// send stop on it: -DSOS_TEST_MAIL_SEND_LIMIT_S=<seconds> (CMakeLists.txt).
+static uint32_t send_limit_ms(void) {
+#ifdef SOS_TEST_MAIL_SEND_LIMIT_S
+    return (uint32_t)SOS_TEST_MAIL_SEND_LIMIT_S * 1000u;
+#else
+    return MAIL_SEND_TIME_LIMIT_MS;
+#endif
+}
+
 static void fail(shell_t *sh, const char *cmd, const char *what, const char *why) {
     if (what)
         shell_eprintf(sh, "%s: %s: %s\n", cmd, what, why);
@@ -415,6 +425,7 @@ typedef struct {
     bool started, sending, settled;
     const char *why;                    // why not sent, when no server refusal says it
     uint32_t t0;
+    uint32_t read_by_ms;                // now_ms() when the open source's time is up (#941)
     const void *big;                    // its bigjob owner, from its start (shell_job_owner())
     // The copy in Sent (sent=append, §5.3): after SMTP, an IMAP session (one connection at a
     // time) that finds the folder LIST marks \Sent and APPENDs the .eml there.
@@ -745,6 +756,17 @@ static void on_list(void *ctx, unsigned attrs, char delim, const char *name, siz
 static const imap_handler_t list_handler = {.list = on_list};
 
 // The message is sent; its copy didn't reach Sent: it stays as the record.
+// The message's file still open past its time (MAIL_SEND_TIME_LIMIT_MS): logged once, as the
+// transfer stops on it.
+static bool too_slow(send_job_t *j) {
+    if (!j->src || !outbox_source_reading(j->src) || (int32_t)(now_ms() - j->read_by_ms) < 0)
+        return false;
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "mail: send %s %s: %s (%u s)", j->p->a.name,
+            j->imap ? "copy to Sent" : "message", MAIL_SEND_LIMIT_WHY,
+            (unsigned)(send_limit_ms() / 1000));
+    return true;
+}
+
 static bool append_failed(shell_t *sh, send_job_t *j, const char *why) {
     shell_eprintf(sh, "mail send: the message was sent, but no copy is in Sent: ");
     put_text(sh, why);
@@ -796,6 +818,8 @@ static bool append_step(shell_t *sh, send_job_t *j, bool cancel) {
         if (!ok)
             return append_failed(sh, j, err ? err : mail_session_error(j->imap));
     }
+    if (j->appending && too_slow(j))
+        return append_failed(sh, j, MAIL_SEND_LIMIT_WHY);
     if (tls_poll(j->tls) == TLS_FAILED) {
         if (!j->append_due) {               // the copy is in; only the logout was cut
             job_free(j);
@@ -834,6 +858,7 @@ static bool append_step(shell_t *sh, send_job_t *j, bool cancel) {
         bool ok = same_card(j->p) && outbox_source_open(j->src, &j->p->env);
         if (ok)
             src = outbox_source_literal(j->src);
+        j->read_by_ms = now_ms() + send_limit_ms();
         if (!ok || !mail_session_append(j->imap, j->sent_box, j->sent_len, "(\\Seen)",
                                         j->p->env.size, &src, now_ms()))
             return append_failed(sh, j, ok ? mail_session_error(j->imap)
@@ -901,6 +926,9 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
     if (tls_poll(j->tls) == TLS_FAILED && j->m->st != SMTP_S_DONE) {
         j->why = tls_error(j->tls);         // the connection, not a Ctrl-C
         smtp_abort(j->m);
+    } else if (j->sending && too_slow(j)) {
+        j->why = MAIL_SEND_LIMIT_WHY;       // still reading the file: no dot has gone, not sent
+        smtp_abort(j->m);
     }
     smtp_state_t st = smtp_step(j->m, now_ms());
     if (st == SMTP_S_READY && !j->sending) {
@@ -916,6 +944,7 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         bool ok = j->src && outbox_source_open(j->src, &j->p->env);
         if (ok)
             body = outbox_source_body(j->src);
+        j->read_by_ms = now_ms() + send_limit_ms();
         // The "maybe sent" mark before anything goes out (#526): a reset while the server's
         // answer is awaited (it can take minutes) leaves the warning on the draft. Settled
         // with the outcome. Not sent without it.

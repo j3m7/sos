@@ -1181,6 +1181,67 @@ def cleanup(ch, run, port, console_pw):
             pass
 
 
+SEND_LIMIT_WHY = "the server took the message too slowly (the send's time limit)"
+
+
+def send_deadline_steps(ch, run, a, cfg):
+    """#941, on an image built with -DSOS_TEST_COMMANDS=ON -DSOS_TEST_MAIL_SEND_LIMIT_S=<s> (s
+    well under the seconds a 250 KB message takes): mail send of one big draft to the test
+    account itself must stop at its time limit, not sent (no dot: nothing is delivered), say so,
+    log it once, keep the draft, and leave sd unmount working at once. If it was sent anyway (a
+    limit too long), the message is removed from INBOX and Sent by its Message-ID, as --send
+    does."""
+    print("== send deadline (mail send's time limit, #941)")
+    runid = secrets.token_hex(4)
+    user = cfg["MAIL_TEST_USER"]
+    draft = f"sostest-{runid}"
+    lines = "".join(f"line {i:05d} of run {runid}, a long message to take its time.\n"
+                    for i in range(4000))
+    text = f"To: {user}\nSubject: sos-test {runid} send-deadline\n\n{lines}"
+    msgid = None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            local = os.path.join(tmp, draft)
+            with open(local, "w", encoding="utf-8") as f:
+                f.write(text)
+            run.check("the 250 KB draft uploaded over SFTP", upload(a, local, DRAFTS, draft))
+        cmd(ch, run, f"mail send {ACCOUNT} {draft}", timeout=60, until=r"Send\? Type yes: $")
+        out = answer(ch, run, "yes", PROMPT, timeout=180)
+        cut = f"not sent: {SEND_LIMIT_WHY}" in out
+        run.check("the send stops at its time limit, not sent", cut,
+                  "" if cut else "it finished in time: a shorter limit")
+        _, worked = unmount_probe(ch, run, lambda: False, 30)
+        run.check("sd unmount works right after it", worked)
+        log = cmd(ch, run, 'grep "mail: send" /sys/log/daemon.log', timeout=60)
+        mine = [x for x in log.splitlines() if f"mail: send {ACCOUNT} message: " in x]
+        run.check("the log says it",
+                  any(x.rstrip().endswith(f"{SEND_LIMIT_WHY} ({a.send_deadline_s} s)")
+                      for x in mine[-2:]), f"limit {a.send_deadline_s} s")
+        out = cmd(ch, run, f"mail drafts {ACCOUNT}")
+        run.check("the draft is kept", draft in out)
+        if not cut:
+            out = cmd(ch, run, f'dmesg | grep "mail: {ACCOUNT}"', timeout=30)
+            m = re.findall(rf"mail: {ACCOUNT} (?:may have )?sent (<[0-9a-f]{{32}}@[^>\s]+>)", out)
+            msgid = m[-1] if m else None
+    finally:
+        try:
+            cmd(ch, run, f"rm {DRAFTS}/{draft}")
+            cmd(ch, run, f"rm {DRAFTS}/{draft}.maybe")
+            if msgid:
+                cmd(ch, run, f"rm {OUTS}/{msgid[1:33]}.eml")
+        except Exception:                           # noqa: BLE001
+            pass
+        if msgid:
+            host = HostImap(cfg, run)
+            try:
+                host.ensure_boxes()
+                time.sleep(10)                      # delivery to one's own INBOX takes seconds
+                run.check("host: the run's message removed from INBOX and Sent",
+                          host.remove_msgid(msgid, runid))
+            finally:
+                host.close()
+
+
 def main():
     ap = argparse.ArgumentParser(description="Scripted mail run on a test board.")
     ap.add_argument("--who", help="your name in the board slot (lock.sh); needed for a shared "
@@ -1230,6 +1291,10 @@ def main():
     ap.add_argument("--deadline-finish", metavar="RUNID:N",
                     help="#940 part 2, on a regular image: the next sync downloads only the "
                          "rest; the run's messages are removed from the server")
+    ap.add_argument("--send-deadline", type=int, metavar="S", dest="send_deadline_s",
+                    help="#941, on an image built with SOS_TEST_MAIL_SEND_LIMIT_S=S: mail send of "
+                         "a 250 KB draft to the test account itself stops at its time limit, "
+                         "not sent, and sd unmount works after it")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
@@ -1303,6 +1368,8 @@ def main():
                 deadline_steps(ch, run, a, cfg)
             if a.deadline_finish:
                 deadline_finish_steps(ch, run, a, cfg)
+            if a.send_deadline_s:
+                send_deadline_steps(ch, run, a, cfg)
     except Exception as e:                      # noqa: BLE001 - any error: masked, no traceback
         print(f"mail-test: {run.mask(f'{type(e).__name__}: {e}')}", file=sys.stderr)
         run.check("the run finished", False)

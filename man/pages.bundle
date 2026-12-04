@@ -2069,16 +2069,18 @@ SENDING
       may have been sent  the message went out but the server's answer
                        didn't come: look in Sent before sending again (the
                        draft is kept, and 'mail drafts' marks it).
-    Ctrl-C stops a send up to its last line: then it isn't sent. Gmail
+    Ctrl-C stops a send up to its last line: then it isn't sent. A send
+    stops the same way (not sent) when the server takes more than 10
+    minutes to read the message, and so does the copy to Sent below. Gmail
     keeps the copy in Sent itself (sent server). For other providers (sent
     append) SOS then logs in to the IMAP server and adds the same bytes,
     checked again, to the folder marked as Sent, marked read; if that
     fails the message is still sent, and its copy stays in
     /var/mail/_out/<name>/. 'mail add' picks sent server for Gmail and
     sent append for others; 'mail sent <name> server|append' changes it
-    (if both happen, you get two copies in Sent; if neither, none). A
-    send needs the clock set: the message's date
-    and the server's certificate both depend on it.
+    (if both happen, you get two copies in Sent; if neither, none). A send
+    needs the clock set: the message's date and the server's certificate
+    both depend on it.
 
 WHERE ACCOUNTS ARE KEPT
     Each account is a file, /var/conf/mail/<name>, on the SD card. Only the

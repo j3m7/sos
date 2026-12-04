@@ -18,6 +18,7 @@
 #include "ff.h"
 #include "mail/account.h"
 #include "mail/imap.h"
+#include "mail/mail_send.h"
 #include "mail/mailkey.h"
 #include "mail/reply.h"
 #include "mail/state.h"
@@ -466,6 +467,132 @@ TEST(sync_stops_at_its_time_limit) {
     stub_done();
 }
 
+// --- mail send's time limit (#941) ---------------------------------------------------------------
+
+static bool exists_file(const char *path);
+
+// A draft with a body of about `kb` KB (ASCII lines: sent as 7bit, as long on the wire).
+static void big_draft(const char *name, unsigned kb) {
+    static char text[64 << 10];
+    size_t n = (size_t)snprintf(text, sizeof(text), "To: ana@example.com\nSubject: Big\n\n");
+    for (unsigned i = 0; n + 80 < sizeof(text) && i < kb * 16; i++)
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "line %05u of the long message, "
+                              "written to take its time on the wire.\n", i);
+    char path[64];
+    snprintf(path, sizeof(path), DRAFTS "/%s", name);
+    write_file(path, text);
+}
+
+static void sent_box(void) {
+    fake_box_t *b = fake_imap_add_box(&W.imap, "Sent", false);
+    CHECK(b != NULL);
+    if (b)
+        b->sent = true;
+}
+
+// A server that takes the message at 10 B/s: the send stops at its limit, before any dot, so
+// the message isn't sent; the card is let go, one log line says why, and the draft stays to be
+// sent again, which then works.
+TEST(send_stops_at_its_time_limit) {
+    world(false);
+    big_draft("big", 20);
+    W.ms_per_step = 1000;
+    W.smtp_write_per_step = 10;
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "big"));
+    CHECK_EQ(W.smtp.messages, 0u);
+    CHECK(stub_said("not sent: " MAIL_SEND_LIMIT_WHY));
+    CHECK(stub_said("the draft is kept"));
+    CHECK_EQ(count(W.log, MAIL_SEND_LIMIT_WHY), 1u);
+    CHECK(strstr(W.log, "mail: send " ACCOUNT " message: ") != NULL);
+    // Cut at the limit: about 600 s of the message at 10 B/s (the envelope took a little).
+    CHECK(W.smtp.data_len > 5000 && W.smtp.data_len <= 6000);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_hold_leaks, 0u);
+    CHECK_EQ(W.bigjobs, 0u);
+    CHECK(exists_file(DRAFTS "/big"));
+    CHECK(!exists_file(DRAFTS "/big.maybe"));   // not sent: no "may have been sent" mark
+    CHECK_EQ(files_in(OUTDIR), 0u);             // nor its .eml
+    if (W.smtp.messages || !stub_said(MAIL_SEND_LIMIT_WHY))
+        show_output();
+    printf("  cut after %zu bytes of the message\n", W.smtp.data_len);
+
+    // At the server's usual pace: sent.
+    W.ms_per_step = 0;
+    W.smtp_write_per_step = 0;
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "big"));
+    CHECK_EQ(W.smtp.messages, 1u);
+    CHECK(strstr(W.smtp.data, "line 00319 of the long message") != NULL);
+    CHECK_EQ(stub_holders, 0);
+    stub_done();
+}
+
+// The message read to its end gives the card back at once: the wait for the answer to the dot
+// (up to SMTP_DOT_TIMEOUT_MS) holds nothing.
+TEST(send_lets_the_card_go_before_the_answer) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    W.smtp.silent_after_dot = true;
+    W.ms_per_step = 1000;
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(!MAIL_STEPS(200, "mail", "send", ACCOUNT, "hello"));     // still waiting for the 250
+    CHECK_EQ(W.smtp.messages, 1u);                  // the dot is out
+    CHECK_EQ(stub_holders, 0);
+    CHECK(stub_continue(100000));
+    CHECK(stub_said("may have been sent"));
+    CHECK_EQ(stub_holders, 0);
+    stub_done();
+}
+
+// sent=append: the copy goes to Sent whole (the fake takes APPEND's literal).
+TEST(send_copy_goes_to_sent) {
+    world(true);
+    sent_box();
+    big_draft("big", 4);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "big"));
+    CHECK_EQ(W.smtp.messages, 1u);
+    CHECK_EQ(W.imap.appends, 1u);
+    CHECK(W.imap.literal_bytes > 4000);
+    CHECK(stub_said("a copy is in Sent"));
+    CHECK_EQ(files_in(OUTDIR), 0u);
+    CHECK_EQ(stub_holders, 0);
+    if (W.imap.appends != 1)
+        show_output();
+    stub_done();
+}
+
+// ...and a Sent copy taken at 20 B/s (under that, a 512-byte piece takes more than the session's
+// 30 s of silence) stops at the limit too: the message was sent, no copy is in Sent, the .eml is
+// kept for it, the card is let go.
+TEST(send_copy_stops_at_its_time_limit) {
+    world(true);
+    sent_box();
+    big_draft("big", 20);
+    W.ms_per_step = 1000;
+    W.imap_write_per_step = 20;
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "big"));
+    CHECK_EQ(W.smtp.messages, 1u);
+    CHECK_EQ(W.imap.appends, 0u);
+    CHECK(stub_said("no copy is in Sent: " MAIL_SEND_LIMIT_WHY));
+    CHECK(W.imap.literal_bytes > 10500 && W.imap.literal_bytes <= 12000);    // ~600 s at 20 B/s
+    CHECK_EQ(count(W.log, MAIL_SEND_LIMIT_WHY), 1u);
+    CHECK(strstr(W.log, "mail: send " ACCOUNT " copy to Sent: ") != NULL);
+    CHECK_EQ(files_in(OUTDIR), 1u);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_hold_leaks, 0u);
+    if (W.imap.appends || !stub_said(MAIL_SEND_LIMIT_WHY))
+        show_output();
+    printf("  copy cut after %zu bytes\n", W.imap.literal_bytes);
+    stub_done();
+}
+
 // The card pulled and put back mid-sync: the sync ends, and its holds (the old card's) neither
 // stay counted nor take from the card mounted now (#849).
 TEST(sync_on_a_swapped_card_leaves_no_holds) {
@@ -908,6 +1035,10 @@ TEST_MAIN(
     FREED(RUN(send_append_login_refused));
     FREED(RUN(sync_two_folders_then_list_and_read));
     FREED(RUN(sync_stops_at_its_time_limit));
+    FREED(RUN(send_stops_at_its_time_limit));
+    FREED(RUN(send_lets_the_card_go_before_the_answer));
+    FREED(RUN(send_copy_goes_to_sent));
+    FREED(RUN(send_copy_stops_at_its_time_limit));
     FREED(RUN(the_folder_state_leaves_the_reserve));
     FREED(RUN(list_reads_a_long_header_whole));
     FREED(RUN(sync_cancelled_then_again));

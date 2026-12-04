@@ -119,6 +119,9 @@ typedef struct {
     char raw[2048];                         // the same as it came (for the log)
     size_t raw_len;
     size_t literal_left;                    // bytes of a literal still to come
+    size_t literal_skip;                    // ...of one too long for line[], counted, not kept
+    size_t literal_bytes;                   // bytes of such literals received (APPEND's message)
+    unsigned appends;                       // APPENDs answered OK
     size_t line_len;
     bool closed;
     unsigned commands;                      // command lines answered on this connection

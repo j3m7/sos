@@ -93,6 +93,10 @@ smtp_body_t outbox_source_body(outbox_source_t *s);
 // The same for IMAP APPEND (mail_session_append()): the same reading, hashing and check. Open a
 // fresh source for each use: the hash covers one pass over the file.
 mail_source_t outbox_source_literal(outbox_source_t *s);
+// The file is closed, and its files hold given back, as soon as a read finds its end: the check
+// needs only the hash, and the wait for the server's answer then holds nothing of the card
+// (#941). True while the file is still open: the message is still being read.
+bool outbox_source_reading(const outbox_source_t *s);
 // Closes what is open. Safe on a zeroed source never opened (allocate with heap_zalloc: a
 // failure before outbox_source_open() still ends in this close, #481) and on one already closed.
 void outbox_source_close(outbox_source_t *s);

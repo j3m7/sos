@@ -43,6 +43,8 @@ typedef struct {
     bool smtp_fail_connect;
     unsigned reads_per_step;        // tls_read() calls that get data in one step (0: no limit);
                                     // the rest find nothing yet, as on a network
+    size_t smtp_write_per_step;     // bytes each server takes from tls_write() in one step
+    size_t imap_write_per_step;     // (0: no limit): a server that reads slowly
     unsigned ms_per_step;           // the clock's move per job step (0: 10 ms)
     char log[4096];                 // log_msg()'s lines since stub_reset(), '\n' after each
     size_t log_len;
@@ -85,6 +87,10 @@ void stub_done(void);
 bool stub_mail(unsigned max_steps, int argc, const char *const *argv);
 #define MAIL(...) stub_mail(100000, (int)(sizeof((const char *[]){__VA_ARGS__}) / sizeof(char *)), \
                             (const char *[]){__VA_ARGS__})
+#define MAIL_STEPS(n, ...) stub_mail(n, (int)(sizeof((const char *[]){__VA_ARGS__}) / sizeof(char *)), \
+                                    (const char *[]){__VA_ARGS__})
+// Go on stepping a command stub_mail() left running (it returned false), as stub_mail() does.
+bool stub_continue(unsigned max_steps);
 // The same with Ctrl-C after `steps` steps of the job.
 bool stub_mail_cancel(unsigned steps, int argc, const char *const *argv);
 
