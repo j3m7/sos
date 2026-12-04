@@ -949,6 +949,110 @@ TEST(unread_directory_frees_nothing) {
     fsck_disk_free(d);
 }
 
+// A FAT32 directory whose chain runs on past the 65,536 entries FatFs reads (2 MB): the check
+// reads that far, notes it, and nothing is freed, not even a lost chain elsewhere.
+TEST(directory_past_fatfs_limit_frees_nothing) {
+    fsck_disk_t *d = fsck_disk_copy(base[0]);
+    damage_fat32_t g;
+    CHECK(damage_fat32_parse(d, &g));
+    damage_fault_t lost;
+    CHECK(damage_apply(d, &base_cat[0], &damage_fat32_kinds[DAMAGE_LOST_CHAIN], 5, &lost));
+    int i = damage_catalog_find(&base_cat[0], "/dir/sub");
+    CHECK(i >= 0);
+    if (i < 0)
+        return;
+    uint32_t chain[64];
+    bool ended;
+    uint32_t n = damage_chain(d, &g, base_cat[0].e[i].clust, chain, 64, &ended);
+    CHECK(ended && n >= 1 && n < 64);
+    // Its free entries deleted (0xE5, which FatFs skips, so it doesn't end there), and more
+    // clusters of those to 1 cluster past the 2 MB.
+    uint8_t s[512] = {0};
+    for (uint32_t j = 0; j < n; j++)
+        for (uint32_t k = 0; k < g.spc; k++) {
+            uint64_t lba = g.database + (uint64_t)(chain[j] - 2) * g.spc + k;
+            fsck_disk_get(d, lba, s);
+            for (unsigned o = 0; o < 512; o += 32)
+                if (!s[o])
+                    s[o] = 0xE5;
+            fsck_disk_put(d, lba, s);
+        }
+    uint32_t more = 65536u * 32u / (g.spc * 512u) + 1 - n, last = chain[n - 1];
+    memset(s, 0, sizeof(s));
+    for (unsigned k = 0; k < 512; k += 32)
+        s[k] = 0xE5;
+    for (uint32_t c = 2; more && c < g.count + 2; c++) {
+        if (damage_fat_get(d, &g, 0, c))
+            continue;
+        for (uint32_t k = 0; k < g.spc; k++)
+            fsck_disk_put(d, g.database + (uint64_t)(c - 2) * g.spc + k, s);
+        damage_fat_set(d, &g, DAMAGE_ALL_COPIES, last, c);
+        damage_fat_set(d, &g, DAMAGE_ALL_COPIES, c, 0x0FFFFFFF);
+        last = c;
+        more--;
+    }
+    CHECK_EQ(more, 0);
+    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
+                    .sectors = fsck_disk_sectors(d)};
+    rep_t r;
+    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
+    CHECK(has_line(&rep_check, "note: /dir/sub: more than 65536 entries: the rest isn't checked, "
+                               "and nothing is freed"));
+    CHECK(r.plan.unread);
+    CHECK(r.plan.lost_clusters >= lost.n_clusters);
+    CHECK_EQ(r.done.lost_clusters, 0);
+    for (uint32_t k = 0; k < lost.n_clusters; k++)
+        CHECK(damage_fat_get(d, &g, 0, lost.clusters[k]) != 0);
+    fsck_disk_free(d);
+}
+
+// exFAT: FatFs reads a directory up to MAX_DIR_EX (8,388,608 entries), so the check does too.
+// Files with 240-character names (18 entries each) past entry 65,536, and a subdirectory there
+// with a file in it, are walked: nothing is lost, and a repair has nothing to do. 4 KB clusters,
+// so each set FatFs adds grows the directory by at most one.
+#define LONG_DIR_FILES 3660u        // 65,880 entries
+TEST(exfat_directory_past_65536_entries) {
+    fsck_disk_t *d = fsck_disk_format(XSECTORS, FM_EXFAT, 1, 4096);
+    CHECK(d && fsck_disk_mount(d));
+    if (!d)
+        return;
+    CHECK_EQ(f_mkdir("/big"), FR_OK);
+    char path[300], tail[236];
+    memset(tail, 'x', sizeof(tail) - 1);
+    tail[sizeof(tail) - 1] = 0;
+    bool ok = true;
+    for (uint32_t k = 0; ok && k < LONG_DIR_FILES; k++) {
+        snprintf(path, sizeof(path), "/big/%05" PRIu32 "%s", k, tail);
+        ok = fsck_disk_put_file(path, 100, k);
+    }
+    CHECK(ok);
+    snprintf(path, sizeof(path), "/big/sub%s", tail);
+    CHECK_EQ(f_mkdir(path), FR_OK);
+    snprintf(path, sizeof(path), "/big/sub%s/inside.bin", tail);
+    CHECK(fsck_disk_put_file(path, 5000, 1));
+    fsck_disk_unmount();
+    chk_t *c = malloc(sizeof(*c));
+    CHECK(c != NULL);
+    if (!c)
+        return;
+    check_disk(d, c);
+    CHECK_EQ(c->status, FSCK_DONE);
+    CHECK_EQ(c->res.problems, 0);
+    CHECK_EQ(c->res.lost_clusters, 0);
+    CHECK_EQ(c->res.files, LONG_DIR_FILES + 1);
+    CHECK_EQ(c->res.dirs, 3);
+    free(c);
+    fsck_disk_snapshot(d);
+    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
+                    .sectors = fsck_disk_sectors(d)};
+    rep_t r;
+    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
+    CHECK(!r.plan.unread);
+    CHECK(!fsck_plan_writes(&r.plan));
+    CHECK_EQ(r.writes, 0);
+    fsck_disk_free(d);
+}
+
 // FSInfo already unknown before the repair: the repair doesn't invalidate it, so it doesn't set
 // it either (#558): FatFs counts it at the next mount, as before. Not in the damage catalogue,
 // whose stale-FSInfo fault refuses an FSInfo that is unknown already.
@@ -1135,6 +1239,8 @@ TEST_MAIN(
     RUN(clean_image);
     RUN(stop_at_plan);
     RUN(unread_directory_frees_nothing);
+    RUN(directory_past_fatfs_limit_frees_nothing);
+    RUN(exfat_directory_past_65536_entries);
     RUN(unknown_fsinfo_is_left_unknown);
     RUN(empty_file_with_chain);
     RUN(exfat_one_write_per_sector);
