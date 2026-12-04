@@ -30,6 +30,7 @@
 #define SECTOR              512u
 #define SECTOR_SHIFT        9
 #define MAX_EXFAT           0x7FFFFFFDu     // ff.c: FatFs's own limit on clusters
+#define MIN_EXFAT           0x100u          // ff.c (R0.16 patch 2, SOS's patch): its lower one
 #define CLUSTER_SHIFT_MAX   15              // ff.c keeps the cluster size in a WORD
 #define FAT_OFFSET_MIN      24              // the FAT comes after both boot regions
 #define BOOT_SECTORS        12              // one boot region
@@ -127,13 +128,13 @@ const char *fsck_exfat_vbr(const uint8_t sec[512], uint64_t volume_lba, uint64_t
     uint32_t count = le32(sec + BPB_NUM_CLUS);
     if (count > MAX_EXFAT)
         return "too many clusters for exFAT";
+    if (count < MIN_EXFAT)
+        return "fewer than 256 clusters for exFAT";
     uint32_t heap = le32(sec + BPB_DATA_OFS), fat = le32(sec + BPB_FAT_OFS);
     uint32_t fat_len = le32(sec + BPB_FAT_SZ);
     if (vol_sectors < (uint64_t)heap + (uint64_t)count * csize)
         return "volume smaller than its cluster heap";
     // The design note's, beyond FatFs's: what the checker can't read past.
-    if (!count)
-        return "cluster count 0";
     if (volume_lba > device_sectors || vol_sectors > device_sectors - volume_lba)
         return "volume larger than the device";
     if (fat < FAT_OFFSET_MIN)
