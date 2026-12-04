@@ -145,6 +145,29 @@ bool path_is_protected(const char *path) {
     return false;
 }
 
+bool path_is_console_only(const char *path) {
+    if (path[0] != '/')
+        return false;
+    for (const char *c = path; *c; c++)
+        if (*c == ':' || (unsigned char)*c < 0x20 || *c == 0x7f)
+            return false;                       // a name FatFs would read otherwise
+    for (int up = 0; up < 2; up++) {            // as both card formats follow ".." (above)
+        char norm[512] = {0};
+        if (!resolve("/", path, norm, sizeof(norm), up))
+            return false;
+        const char *first = norm + 1;
+        size_t first_len = strcspn(first, "/");
+        const char *second = first[first_len] ? first + first_len + 1 : "";
+        size_t second_len = strcspn(second, "/");
+        bool in_sys = name_is(first, first_len, PATH_SYS_DIR);
+        bool in_conf = name_is(first, first_len, PATH_VAR_DIR) && second_len &&
+                       name_is(second, second_len, PATH_CONF_DIR);
+        if (!in_sys && !in_conf)
+            return false;
+    }
+    return true;
+}
+
 // /sys/log/<name>, the first two components as name_is() compares them, a third non-empty one.
 static bool norm_is_in_log_dir(const char *norm) {
     const char *first = norm + 1;

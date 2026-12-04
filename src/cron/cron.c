@@ -712,15 +712,17 @@ static void next_shown(const entry_t *e, char *buf, unsigned size) {
         // A time a DST change skips runs at the change (§5.3): the first minute whose local
         // time reaches it, between the two readings.
         int64_t lo = a < t ? a : t, hi = a < t ? t : a;
+        // In whole minutes, at least one a step: a zone's change needn't be whole minutes, and a
+        // half that rounds down to none would never end (#773).
         while (hi - lo > 60) {
-            int64_t mid = lo + (hi - lo) / 120 * 60;
+            int64_t mid = lo + ((hi - lo) / 60 + 1) / 2 * 60;
             if (mid + cron_port_offset(mid) >= next)
                 hi = mid;
             else
                 lo = mid;
         }
-        t = hi;
-    }
+        t = hi;     // keeps an endpoint's seconds when an offset isn't whole minutes: shown
+    }               // to the minute, so it reads the same
     cron_port_show(t, buf, size);
 }
 
@@ -843,7 +845,8 @@ static bool saved(shell_t *sh) {
 }
 
 // The words after `--` as one line: a single word as it is (`-- 'ls | grep x'`); several joined
-// with spaces, each with spaces in it quoted again.
+// with spaces, each with a space, an operator, a quote or a backslash in it quoted again (inside
+// '...' a backslash is literal, #774).
 static const char *what_join(char **argv, int argc, char *buf, size_t size) {
     if (argc == 1) {
         snprintf(buf, size, "%s", argv[0]);
@@ -851,7 +854,7 @@ static const char *what_join(char **argv, int argc, char *buf, size_t size) {
     }
     size_t n = 0;
     for (int i = 0; i < argc; i++) {
-        bool quote = strpbrk(argv[i], " \t|>\"'&") != NULL || !*argv[i];
+        bool quote = strpbrk(argv[i], " \t|>\"'&\\") != NULL || !*argv[i];
         if (quote && strchr(argv[i], '\''))
             return "a word with a ' in it: quote the whole line instead";
         int k = snprintf(buf + n, size - n, "%s%s%s%s", i ? " " : "", quote ? "'" : "", argv[i],
@@ -881,7 +884,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
                 snprintf(why, size, "a Lua task is 'lua <file>', nothing else");
                 return why;
             }
-            if (!path_is_protected(path)) {
+            if (!path_is_console_only(path)) {
                 snprintf(why, size, "%.64s: not in a console-only path (/var/conf, /sys)",
                          w.v[1]);
                 return why;
@@ -908,7 +911,8 @@ static const char *add_check(const char *what, char *why, size_t size) {
             return why;
         }
         char path[SHELL_PATH_MAX];
-        if (!path_resolve("/", w.v[i + 1], path, sizeof(path)) || !path_is_protected(path)) {
+        if (!path_resolve("/", w.v[i + 1], path, sizeof(path)) ||
+            !path_is_console_only(path)) {
             snprintf(why, size, "%.64s: not in a console-only path (/var/conf, /sys)", w.v[i + 1]);
             return why;
         }

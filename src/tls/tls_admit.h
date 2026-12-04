@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 // Whether another TLS connection may open (tls_open()), or a plain TCP one (tls_open_plain(),
 // plain http for fetch), which shares the same slots. Pure C, host tested.
@@ -54,6 +55,13 @@ typedef enum {
                      "is in pieces: 'mem' shows the largest)"
 #define TLS_NO_BLOCK_PLAIN "not enough free memory in one piece for a connection (free " \
                            "memory is in pieces: 'mem' shows the largest)"
+// Whether a connection counts as still opening, for tls_admit()'s `opening` and for the heap's
+// reserve (core/heaptag.h's heap_reserve_opening(), #763): a TLS one (not `plain`) in its DNS
+// lookup, connect or handshake (`handshaking`), not yet past its deadline. One whose job is
+// stopped (Ctrl-Z) isn't polled, so it may stay in those states long after its deadline; it
+// fails at its next poll and no longer holds memory back meanwhile.
+bool tls_counts_as_opening(bool plain, bool handshaking, uint64_t now_us, uint64_t deadline_us);
+
 const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
                       bool plain, size_t heap_free, size_t heap_largest, size_t ring);
 
