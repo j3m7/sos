@@ -102,6 +102,43 @@ target_include_directories(test_tcpwnd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
     ${SOS_ROOT}/src)
 add_test(NAME tcpwnd COMMAND test_tcpwnd)
 
+# lwIP's tcp_receive() with src/net/patches/lwip-tcp-in-window.patch: the SDK's own lwIP, init.c
+# and tcp_in.c patched by cmake/lwip_patch.cmake as for the firmware, with config/lwipopts.h and
+# a host port header (tests/stubs/lwip_host). The SDK: PICO_SDK_PATH from local.cmake or the
+# environment (CI's setup action exports it to every job).
+if (NOT DEFINED PICO_SDK_PATH)
+    include(${SOS_ROOT}/local.cmake OPTIONAL)
+endif()
+if (NOT DEFINED PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
+    set(PICO_SDK_PATH $ENV{PICO_SDK_PATH})
+endif()
+set(LWIP_HOST_ROOT ${PICO_SDK_PATH}/lib/lwip)
+if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
+    include(${SOS_ROOT}/cmake/lwip_patch.cmake)
+    sos_lwip_patched_sources(${LWIP_HOST_ROOT} ${CMAKE_BINARY_DIR}/lwip_patched lwip_init_c
+        lwip_tcp_in_c)
+    set(LWIP_HOST_SRC ${lwip_init_c} ${lwip_tcp_in_c} ${LWIP_HOST_ROOT}/src/netif/ethernet.c)
+    foreach(f def dns inet_chksum ip mem memp netif pbuf raw stats sys tcp tcp_out timeouts udp)
+        list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/${f}.c)
+    endforeach()
+    foreach(f acd autoip dhcp etharp icmp igmp ip4_addr ip4 ip4_frag)
+        list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
+    endforeach()
+    add_library(lwip_host STATIC ${LWIP_HOST_SRC})
+    target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
+        ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
+    target_compile_options(lwip_host PRIVATE -w)    # lwIP's own code, not ours to warn about
+    # config/lwipopts.h's MEM_ALIGNMENT 4 is the board's (32-bit): on the host lwIP's pools hand
+    # out structs with 8-byte pointers 4-aligned, which UBSan stops on, in lwIP and in the test.
+    target_compile_options(lwip_host PUBLIC -fno-sanitize=alignment)
+    add_executable(test_lwip_tcp_in test_lwip_tcp_in.c)
+    target_include_directories(test_lwip_tcp_in PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lwip_tcp_in PRIVATE lwip_host)
+    add_test(NAME lwip_tcp_in COMMAND test_lwip_tcp_in)
+else()
+    message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
+endif()
+
 # src/core/version_text.c: the release tag in `git describe`, and the name `version` prints.
 add_executable(test_version test_version.c ${SOS_ROOT}/src/core/version_text.c)
 target_include_directories(test_version PRIVATE ${SOS_ROOT}/src)
