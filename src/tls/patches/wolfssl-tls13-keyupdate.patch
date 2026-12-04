@@ -1,0 +1,59 @@
+wolfSSL upstream commit ee392600 (with 3941632356 and 9150b4d05c), backported
+to v5.9.4-stable: the tls13.c part.
+
+What it changes, for TLS (not DTLS) without WOLFSSL_RW_THREADED, as RFC 8446 Section 4.6.3 has it
+("an implementation which receives multiple KeyUpdates while it is silent [responds] with a single
+update"):
+- DoTls13KeyUpdate() sends the response to an update_requested at once only while nothing else is
+  waiting in the output buffer; otherwise it leaves one response owed (options.sendKeyUpdate) for
+  the next write, however many requests arrive meanwhile;
+- SendTls13KeyUpdate() counts a KeyUpdate it sends as that owed response, even if a later
+  update_not_requested cleared keyUpdateRespond.
+The internal.c part (wolfssl-internal-keyupdate.patch) sends the owed response from SendData().
+
+Left out: the upstream SendData() rework for WOLFSSL_RW_THREADED and DTLS (SOS builds neither),
+and the tests. Drop this once SOS's wolfSSL has the commit.
+
+--- src/tls13.c
++++ src/tls13.c
+@@ -14108,6 +14108,16 @@
+ 
+     AddTls13Headers(output, OPAQUE8_LEN, key_update, ssl);
+ 
++#ifndef WOLFSSL_RW_THREADED
++    /* A TLS response left for SendData() is owed even if a later
++     * update_not_requested cleared keyUpdateRespond, and this KeyUpdate,
++     * whoever asked for it, answers it. */
++    if (!ssl->options.dtls && ssl->options.sendKeyUpdate) {
++        ssl->keys.keyUpdateRespond = 1;
++        ssl->options.sendKeyUpdate = 0;
++    }
++#endif
++
+     /* If:
+      *   1. I haven't sent a KeyUpdate requesting a response and
+      *   2. This isn't responding to peer KeyUpdate requiring a response then,
+@@ -14288,11 +14298,20 @@
+         }
+ 
+ #ifndef WOLFSSL_RW_THREADED
+-        return SendTls13KeyUpdate(ssl);
+-#else
++        /* RFC 8446 Section 4.6.3: the response is due before the next
++         * application data record, and one KeyUpdate answers every request
++         * received while we are silent. While earlier output is still waiting
++         * for the peer to read it, don't queue a response per request behind
++         * it; leave one for SendData() to send. DTLS has at most one KeyUpdate
++         * in flight, see above. */
++        if (ssl->options.dtls || ssl->buffers.outputBuffer.length == 0) {
++            /* This response answers a deferred request as well. */
++            ssl->options.sendKeyUpdate = 0;
++            return SendTls13KeyUpdate(ssl);
++        }
++#endif
+         ssl->options.sendKeyUpdate = 1;
+         return 0;
+-#endif
+     }
+ 
+     WOLFSSL_LEAVE("DoTls13KeyUpdate", ret);

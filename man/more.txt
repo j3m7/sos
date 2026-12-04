@@ -12,7 +12,9 @@ DESCRIPTION
     can be of any size: only a 16 KB window of it is in memory, read from the
     card as you move. Nothing in a file can send the terminal a sequence:
     controls, invalid UTF-8 and invisible or bidi characters show as '?', and
-    long lines scroll sideways.
+    long lines scroll sideways. A line longer than 16 KB is shown as several,
+    split at each 16 KB of the file (a character cut there shows as '?' on
+    both sides), and each part counts as a line in the line numbers below.
 
     Piped, 'more <file>' prints the file as plain text, as 'cat <file>' does,
     instead of opening the pager: 'more /log/sos.log | tail 5'.

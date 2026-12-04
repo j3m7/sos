@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Test of the release notes' upgrade facts, tools/release/notes.sh, in a scratch repository of
-# its own (a copy of the script and the release key's public half): the config schema is
+# Test of the release notes, tools/release/notes.sh, in a scratch repository of its own (a copy
+# of the script and the release key's public half): the upgrade facts (the config schema is
 # compared with the last release that isn't a candidate, and a candidate also with the one
-# before it. Exits with the number of failed checks.
+# before it), and the download check they print, run offline. Exits with the number of failed
+# checks.
 #
 # Usage: tools/test/release-notes-test.sh
 
@@ -74,6 +75,69 @@ release 13 v0.2.0
 facts "a release after its candidates (#776)" v0.2.0 "$(writes 13)" "$(lost v0.1.0 12)"
 release 13 v0.2.1
 facts "a patch release, same schema" v0.2.1 "$(writes 13)" "$(same v0.2.0)"
+
+# The download check the notes print, run as a reader would (the clone of GitHub replaced by one
+# of the scratch repository, gh by a stub that verifies a file only when --source-digest is the
+# commit $want): a tag signed with a key main's keys/allowed_signers holds checks every file
+# against its commit; one main doesn't trust checks none (the commit stays empty).
+key=$tmp/release_key
+q ssh-keygen -q -t ed25519 -N '' -C t -f "$key"
+q ssh-keygen -q -t ed25519 -N '' -C t -f "$tmp/other_key"
+signers() { echo "sos-release $(cut -d' ' -f1,2 "$1.pub")" >"$repo/keys/allowed_signers"; q g add -A; q g commit -qm "signers"; }
+signers "$key"
+q g -c gpg.format=ssh -c user.signingkey="$key" tag -s -m "SOS v0.3.0" -m "Upgrade notes: none." v0.3.0
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/gh" <<'GH'
+#!/usr/bin/env bash
+echo "$*" >>"$GH_LOG"
+while [[ $# -gt 0 ]]; do
+    [[ $1 == --source-digest ]] && [[ -n ${2:-} && $2 == "$want" ]] && exit 0
+    shift
+done
+exit 1
+GH
+chmod +x "$tmp/bin/gh"
+# check <what> <want> <pattern>...: the check in a fresh directory beside a fresh clone; every
+# pattern (grep -E) found in its output, and none of the !-prefixed ones.
+check() {
+    local what=$1 dl=$tmp/dl fence='```'
+    export want=$2 GH_LOG=$tmp/gh.log
+    shift 2
+    rm -rf "$dl" "$GH_LOG"
+    mkdir -p "$dl"
+    : >"$GH_LOG"
+    q git clone -q "$repo" "$dl/sos"
+    touch "$dl/sos-v0.3.0-a.bin" "$dl/sos-v0.3.0-b.bin"
+    "$repo/tools/release/notes.sh" v0.3.0 v0.3.0 "$tmp/deps.md" 2>/dev/null |
+        sed -n '/^Check what you downloaded/,/^### Dependencies/p' |
+        sed -n "/^${fence}sh\$/,/^${fence}\$/p" | grep -v "^$fence" | grep -v '^git clone' >"$tmp/check.sh"
+    (cd "$dl" && PATH=$tmp/bin:$PATH bash "$tmp/check.sh") >"$tmp/out" 2>&1
+    local p how
+    for p in "$@"; do
+        if [[ $p == !* ]]; then
+            grep -qE -- "${p#!}" "$tmp/out" || continue
+            how="has"
+        else
+            ! grep -qE -- "$p" "$tmp/out" || continue
+            how="lacks"
+        fi
+        echo "FAIL: $what: the output $how '${p#!}':"
+        sed 's/^/    /' "$tmp/out"
+        failed=$((failed + 1))
+    done
+}
+tagged=$(g rev-parse 'v0.3.0^{commit}')
+check "the download check, the tag signed by a key main trusts" "$tagged" \
+    '^verified: sos-v0.3.0-a.bin$' '^verified: sos-v0.3.0-b.bin$' '^all files verified$' '!NOT VERIFIED'
+check "the download check pins the tag's commit" 0000000000000000000000000000000000000000 \
+    '^NOT VERIFIED: sos-v0.3.0-a.bin$' '!all files verified'
+signers "$tmp/other_key"
+check "the download check, the tag signed by a key main doesn't trust" "$tagged" \
+    "^NOT VERIFIED: the tag's signature didn't check$" '!^verified:' '!all files verified'
+if [[ -s $tmp/gh.log ]]; then
+    echo "FAIL: the download check ran gh for a tag whose signature didn't check"
+    failed=$((failed + 1))
+fi
 
 [[ $failed -eq 0 ]] && echo "release notes: all checks passed"
 exit "$failed"

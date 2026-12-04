@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// tests/test_tls_yield.c's server side: a certificate chain and a TLS 1.3 server, both
-// OpenSSL, over memory. In a file of its own because OpenSSL's headers and wolfSSL's can't be
+// tests/test_tls_yield.c's server side (also tests/test_tls_keyupdate.c's): a certificate chain
+// and a TLS 1.3 server, both OpenSSL, over memory. In a file of its own because OpenSSL's headers and wolfSSL's can't be
 // included together.
 
 #ifndef SOS_TLS_YIELD_SERVER_H
@@ -41,6 +41,10 @@ void yield_server_step(yield_server_t *s);                         // handshake 
 int yield_server_take(yield_server_t *s, char *buf, int sz);        // bytes for the client
 int yield_server_give(yield_server_t *s, const char *buf, int sz);  // bytes from the client
 int yield_server_send(yield_server_t *s, const char *text);         // application data
+int yield_server_recv(yield_server_t *s, char *buf, int sz);        // application data read
+// A KeyUpdate asking the client for one in return (tests/test_tls_keyupdate.c): 1, or 0 if
+// OpenSSL refused.
+int yield_server_key_update(yield_server_t *s);
 void yield_server_free(yield_server_t *s);
 
 #endif

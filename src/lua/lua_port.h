@@ -19,6 +19,13 @@ void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the s
 
 #define lua_getlocaledecpoint()         '.'
 
+// Numerals to floats (luaconf.h's lua_str2number and lua_strx2number are strtod): only up to
+// LUA_NUMERAL_MAX characters (lua_numeral.h). A longer text isn't a number, and a longer numeral in
+// source code is "malformed number". stdlib.h's prototype, included after this, then declares
+// sos_lua_strtod, the same signature.
+#include "lua/lua_numeral.h"
+#define strtod                          sos_lua_strtod
+
 // The seeds' clock (state hash seed, math.random's default seed, table.sort's pivot): the
 // hardware timer, not the C library's time() (lua_seed.h). <time.h> comes first, so its prototype
 // keeps the real name; a function-like macro, so a field named time is left alone.

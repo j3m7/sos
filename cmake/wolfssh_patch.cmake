@@ -23,46 +23,13 @@ set(SOS_WOLFSSH_INTERNAL_UPSTREAM_SHA256
     81d23e67893f75022994fb4e5145e6eb70d820014ffc273283643fce9ae68649)
 set(SOS_WOLFSSH_PATCHES ${CMAKE_CURRENT_LIST_DIR}/../src/ssh/patches)
 
+include(${CMAKE_CURRENT_LIST_DIR}/patch_copy.cmake)
+
 # ${root}/src/${name}, checked against ${sha}, with the patches applied in order: the copy's path
 # in ${out_var} (caller's scope).
 function(sos_wolfssh_patch_file root name sha out_var)
-    set(in ${root}/src/${name})
-    set(patches ${ARGN})
-    file(SHA256 ${in} have)
-    if (NOT have STREQUAL sha)
-        message(FATAL_ERROR "${in} is not the one ${patches} were made for. Apply them by hand "
-            "(patch -o /tmp/${name} ${in} <patch>, in order, or an editor), regenerate each with "
-            "diff -u --label src/${name} --label src/${name} (keeping its header), and record the "
-            "new SHA-256 (sha256sum ${in}) in cmake/wolfssh_patch.cmake.")
-    endif()
-    find_program(SOS_PATCH_PROGRAM patch)
-    if (NOT SOS_PATCH_PROGRAM)
-        message(FATAL_ERROR "patch not found: it applies ${patches} (install patch, in Arch's "
-            "base-devel)")
-    endif()
-    set(out_dir ${CMAKE_BINARY_DIR}/wolfssh_patched)
-    set(out ${out_dir}/${name})
-    file(MAKE_DIRECTORY ${out_dir})
-    set(from ${in})
-    set(step 0)
-    foreach(p IN LISTS patches)
-        math(EXPR step "${step} + 1")
-        execute_process(
-            COMMAND ${SOS_PATCH_PROGRAM} --quiet --batch --no-backup-if-mismatch
-                    -o ${out}.${step} ${from} ${p}
-            RESULT_VARIABLE rc)
-        if (NOT rc EQUAL 0)
-            message(FATAL_ERROR "${p} doesn't apply to ${from}")
-        endif()
-        if (NOT from STREQUAL in)
-            file(REMOVE ${from})
-        endif()
-        set(from ${out}.${step})
-    endforeach()
-    # Only a changed copy is written, so a rerun of CMake doesn't rebuild what compiles it.
-    configure_file(${from} ${out} COPYONLY)
-    file(REMOVE ${from})
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${in} ${patches})
+    sos_patch_copy(${root}/src/${name} ${CMAKE_BINARY_DIR}/wolfssh_patched/${name} ${sha}
+        cmake/wolfssh_patch.cmake out ${ARGN})
     set(${out_var} ${out} PARENT_SCOPE)
 endfunction()
 

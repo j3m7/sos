@@ -106,7 +106,9 @@ ON AND OFF
     log says so once per entry, not at every skip). A
     task that runs finishes; 'cron off --stop' ends it as well. 'cron
     disable <n>' and 'cron enable <n>' do the same for one entry. 'cron
-    run <n>' runs an entry now, once, even when disabled or off.
+    run <n>' runs an entry once, even when disabled or off: it's queued
+    and starts a moment later (the log says when). Until it starts,
+    'cron status' shows it and 'cron stop' drops it.
 
     A task's 'reboot' is refused in the first 10 minutes after boot (the
     task fails, the log says why), so an entry can't keep the board

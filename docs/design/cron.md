@@ -299,8 +299,10 @@ card's entry of that number):
   tries it, 'cron enable 3' puts it back)` (within a log line's 160 bytes).
 
 Other entries run as usual. A power loss during a task holds nothing (it isn't the task's
-doing). `cron run <n>` runs an entry now, once, enabled or not, if no task runs: for testing an
-entry and for trying a disabled one.
+doing). `cron run <n>` runs an entry once, enabled or not, if no task runs or waits: for testing
+an entry and for trying a disabled one. It queues the entry, and the next `cron_poll()` starts it,
+so the task's command runs at the main loop's depth rather than under the typed line (or a
+script's). Until then `cron status` shows it, and `cron stop` or deleting the entry drops it.
 
 ## 9. Commands
 
