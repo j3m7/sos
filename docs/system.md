@@ -217,10 +217,11 @@ The core 0 stack is placed in the two scratch banks by the linker script overrid
 stack is discarded: a `multicore_launch_core1()`, which would use it, fails the link.
 Interrupt handlers, including lwIP/CYW43 network processing, share it. The `mem` shell command
 reports the stack high-water mark; after SSH logins it peaks at about 3.3 KB in the debug build
-and 3.8 KB in the release and minsize builds (2026-12-02). Nested scripts go deeper: a line's
-output passes up through each script level. Over SSH, `sh s1.sh | grep . > f &` with four
-scripts nested, each line piped through `grep .`, peaks at 3.3 KB in the debug build since
-#819 (4.8 KB before, 2026-12-03). The deepest chain the limits allow is longer: four nested
+and 3.8 KB in the minsize build (2026-12-02), and 3.4 KB in the release build (2026-12-04).
+Nested scripts go deeper: a line's output passes up through each script level. Over SSH,
+`sh s1.sh | grep . > f &` with four scripts nested, each line piped through `grep .`, peaks at
+3.3 KB in the debug build since #819 (4.8 KB before, 2026-12-03). The deepest chain the limits
+allow is longer: four nested
 scripts, four filters on every line (`PIPE_STAGES_MAX` counts per line), and a command that
 prints from a deep frame (`time` showing the zone). Its output reaches the SSH write at about
 5.6 KB in the release build, from the `-fstack-usage` frames summed along that path
@@ -240,12 +241,12 @@ core 1's stack.
 The heap is 387,160 bytes (378 KB) in the debug build of main f9dd129d (387,520 release, 388,348
 minsize; 2026-12-04), as `mem` shows (its last figure; it moves a little with each build's static
 data), shared by everything on both cores. These are the figures measured on dev-1 for #687 and
-#707, the SSH lines again on 2026-12-02 (KB = 1024 bytes):
+#707, the SSH lines again on 2026-12-04 (KB = 1024 bytes):
 
 | What | Heap it takes |
 |---|---|
 | A fresh boot | 11 KB in use with no SSH session, about 62 KB with one |
-| Each SSH session | about 51 KB idle (153 KB for three), up to about 100 KB while it transfers (SFTP) |
+| Each SSH session | about 47 KB idle (142 KB for three), up to about 100 KB while it transfers (SFTP) |
 | A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | `mail sync` | its own check, about 146 KB free (the sync's state and its TLS connection) |
