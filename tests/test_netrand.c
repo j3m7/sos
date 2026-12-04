@@ -14,6 +14,7 @@
 #include "lwipopts.h"
 #include "net/netrand.h"
 #include "pico/platform.h"
+#include "pico/time.h"
 #include "test.h"
 
 // --- stand-ins -----------------------------------------------------------------------------------
@@ -21,10 +22,12 @@
 static uint8_t key_byte;            // random_bytes() fills with this
 static bool random_fails;
 static size_t random_len;
+static int random_calls;
 
 bool random_bytes(void *ctx, uint8_t *out, size_t len) {
     (void)ctx;
     random_len = len;
+    random_calls++;
     if (random_fails)
         return false;
     memset(out, key_byte, len);
@@ -41,6 +44,12 @@ uint32_t save_and_disable_interrupts(void) {
 void restore_interrupts(uint32_t status) {
     CHECK_EQ(status, 0x5au);
     irq_on++;
+}
+
+static uint64_t now_us;
+
+uint64_t time_us_64(void) {
+    return now_us;
 }
 
 static jmp_buf panic_jump;
@@ -62,10 +71,21 @@ static unsigned int draw(void) {
     return sos_net_rand();
 }
 
+// sos_tcp_isn(), or 0 with panic_text set if it panicked.
+static unsigned int isn(unsigned int lip, unsigned short lport, unsigned int rip,
+                        unsigned short rport) {
+    panic_text[0] = 0;
+    if (setjmp(panic_jump))
+        return 0;
+    return sos_tcp_isn(lip, lport, rip, rport);
+}
+
 // --- tests (in this order: the key and counter are the module's own state) -----------------------
 
 TEST(no_number_before_the_key) {
     CHECK_EQ(draw(), 0u);
+    CHECK(strstr(panic_text, "before their key was drawn") != NULL);
+    CHECK_EQ(isn(1, 2, 3, 4), 0u);
     CHECK(strstr(panic_text, "before their key was drawn") != NULL);
 }
 
@@ -82,8 +102,10 @@ TEST(no_key_when_the_drbg_gives_nothing) {
 // second is block 0 under nonce 1 (the counter is the nonce), so it differs.
 TEST(the_first_number_is_chacha20_block_zero) {
     key_byte = 0;
+    random_calls = 0;
     CHECK(net_rand_init());
-    CHECK_EQ(random_len, (size_t)32);           // a 256-bit key
+    CHECK_EQ(random_calls, 2);                  // two keys: the numbers' and the ISNs'
+    CHECK_EQ(random_len, (size_t)32);           // 256 bits each
     CHECK_EQ(draw(), 0xade0b876u);
     CHECK_EQ(panic_text[0], 0);
     unsigned int second = draw();
@@ -118,7 +140,52 @@ TEST(lwip_takes_its_numbers_from_here) {
     CHECK_EQ(irq_off - off, 1);                 // one sos_net_rand() call
 }
 
+// RFC 6528: ISN = M + F(addresses and ports, key). With both keys zero, the clock at 0 and every
+// address and port 0, F's nonce is all zero too: RFC 8439 A.1's block again.
+TEST(an_isn_is_rfc_8439s_block_at_time_zero) {
+    key_byte = 0;
+    CHECK(net_rand_init());
+    now_us = 0;
+    CHECK_EQ(isn(0, 0, 0, 0), 0xade0b876u);
+    CHECK_EQ(panic_text[0], 0);
+}
+
+// The same connection's ISN rises with the 4 us clock, by exactly the ticks; F stays the same.
+TEST(an_isn_rises_with_the_clock) {
+    key_byte = 0x11;
+    CHECK(net_rand_init());
+    now_us = 5000000;
+    unsigned int a = isn(0x0201a8c0, 0x1600, 0x3201a8c0, 0x409c);
+    now_us += 1000000;                          // one second: 250000 ticks
+    unsigned int b = isn(0x0201a8c0, 0x1600, 0x3201a8c0, 0x409c);
+    CHECK_EQ(b - a, 250000u);
+    now_us += 4;
+    CHECK_EQ(isn(0x0201a8c0, 0x1600, 0x3201a8c0, 0x409c) - b, 1u);
+}
+
+// Another connection (any one of the four values different) gets an unrelated ISN, and taking
+// one draws nothing from sos_net_rand()'s counter.
+TEST(each_connection_has_its_own_isn) {
+    key_byte = 0x22;
+    CHECK(net_rand_init());
+    now_us = 123456789;
+    int off = irq_off;
+    unsigned int base = isn(0x0201a8c0, 0x1600, 0x3201a8c0, 0x409c);
+    unsigned int other[4] = {
+        isn(0x0301a8c0, 0x1600, 0x3201a8c0, 0x409c), isn(0x0201a8c0, 0x1700, 0x3201a8c0, 0x409c),
+        isn(0x0201a8c0, 0x1600, 0x3301a8c0, 0x409c), isn(0x0201a8c0, 0x1600, 0x3201a8c0, 0x419c),
+    };
+    for (int i = 0; i < 4; i++)
+        CHECK(other[i] != base);
+    CHECK_EQ(irq_off, off);                     // no counter: nothing to take with interrupts off
+    // A new key (a new boot) gives the same connection another ISN.
+    key_byte = 0x23;
+    CHECK(net_rand_init());
+    CHECK(isn(0x0201a8c0, 0x1600, 0x3201a8c0, 0x409c) != base);
+}
+
 TEST_MAIN(RUN(no_number_before_the_key); RUN(no_key_when_the_drbg_gives_nothing);
           RUN(the_first_number_is_chacha20_block_zero);
           RUN(each_number_takes_the_counter_with_interrupts_off);
-          RUN(lwip_takes_its_numbers_from_here);)
+          RUN(lwip_takes_its_numbers_from_here); RUN(an_isn_is_rfc_8439s_block_at_time_zero);
+          RUN(an_isn_rises_with_the_clock); RUN(each_connection_has_its_own_isn);)
