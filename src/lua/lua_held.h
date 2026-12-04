@@ -16,7 +16,9 @@
 // refuses to remove or rename it: FR_LOCKED, not a spliced read. So that a script that reads a
 // little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes a handle
 // unused for LUA_HELD_IDLE_US (lua_held_idle()); the place is kept, and the next request opens
-// the file again and goes on from there.
+// the file again and goes on from there. While open, the handle holds the files layer
+// (files_hold(), #849), so `sd unmount`, `sd format` and `sd check` refuse instead of cutting it:
+// for at most LUA_HELD_IDLE_US after the script's last request.
 //
 // FatFs only (no SDK), so the host tests run it on a FatFs image (tests/test_lua_held.c).
 
@@ -48,6 +50,7 @@ typedef struct {
     FILINFO carry;          // DIR: an entry read that didn't fit in the last page
     bool has_carry;
     uint32_t opens;         // f_open/f_opendir calls since boot (for the tests)
+    uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
 } lua_held_t;
 
 // The card changed under a held path: neither read nor list touches it then. FatFs's own answer

@@ -293,6 +293,32 @@ bool files_card_changed(files_card_t card) {
     return card != sdcard_generation();
 }
 
+// The files holds (files/holds.h): counted as files.c does, per card (#849).
+int stub_holders, stub_bad_releases;
+static files_card_t stub_hold_card;
+
+files_hold_t files_hold(void) {
+    if (stub_hold_card != sdcard_generation()) {
+        stub_hold_card = sdcard_generation();
+        stub_holders = 0;
+    }
+    stub_holders++;
+    return stub_hold_card;
+}
+
+void files_release(files_hold_t hold) {
+    if (stub_hold_card != sdcard_generation()) {
+        stub_hold_card = sdcard_generation();
+        stub_holders = 0;
+    }
+    if (hold != stub_hold_card)
+        return;
+    if (stub_holders > 0)
+        stub_holders--;
+    else
+        stub_bad_releases++;
+}
+
 const char *files_error(int fr) {
     static char buf[32];
     snprintf(buf, sizeof(buf), "FatFs error %d", fr);

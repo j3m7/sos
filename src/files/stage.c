@@ -12,6 +12,7 @@
 
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
+#include "files/holds.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 
@@ -100,6 +101,18 @@ static bool card_changed(const stage_t *s) {
     return !sdcard_mounted() || sdcard_generation() != s->card;
 }
 
+// Close .new if it is open, and give back the files hold taken when it opened (#849). Once only:
+// `open` goes false. On a changed card FatFs refuses the old FIL and files_release() of the old
+// card's hold changes nothing (files/holds.h).
+static FRESULT close_new(stage_t *s) {
+    if (!s->open)
+        return FR_INVALID_OBJECT;
+    FRESULT fr = f_close(&s->f);
+    s->open = false;
+    files_release(s->hold);
+    return fr;
+}
+
 FRESULT stage_open(stage_t *s, const char *target) {
     memset(s, 0, sizeof(*s));
     s->card = sdcard_generation();
@@ -124,8 +137,10 @@ FRESULT stage_open(stage_t *s, const char *target) {
             continue;
         set_path(p, sizeof(p), s->tmp, s->name, ".new");
         fr = f_open(&s->f, p, FA_WRITE | FA_CREATE_NEW);
-        if (fr == FR_OK)
+        if (fr == FR_OK) {
             s->open = true;
+            s->hold = files_hold();
+        }
         return fr;
     }
     return FR_EXIST;
@@ -138,8 +153,7 @@ void stage_new_path(const stage_t *s, char *out, size_t cap) {
 FRESULT stage_close(stage_t *s) {
     if (s->closed)
         return FR_OK;
-    FRESULT fr = s->open ? f_close(&s->f) : FR_INVALID_OBJECT;
-    s->open = false;
+    FRESULT fr = close_new(s);
     if (card_changed(s))
         return FR_INVALID_OBJECT;           // .new's name is another card's now: left alone
     if (fr != FR_OK) {
@@ -154,9 +168,8 @@ FRESULT stage_close(stage_t *s) {
 
 void stage_abort(stage_t *s) {
     char p[48];
-    if (s->open)
-        f_close(&s->f);
-    s->open = s->closed = false;
+    close_new(s);
+    s->closed = false;
     if (card_changed(s))
         return;                             // .new's name is another card's now: left alone
     set_path(p, sizeof(p), s->tmp, s->name, ".new");
@@ -168,8 +181,10 @@ static FRESULT commit(stage_t *s, bool may_replace) {
     set_path(pnew, sizeof(pnew), s->tmp, s->name, ".new");
     set_path(pdst, sizeof(pdst), s->tmp, s->name, ".dst");
     set_path(pold, sizeof(pold), s->tmp, s->name, ".old");
-    if (card_changed(s))
+    if (card_changed(s)) {
+        close_new(s);                       // the hold goes, whatever the caller does next
         return FR_INVALID_OBJECT;           // no step on another card's names
+    }
     FRESULT fr = stage_close(s);                                      // 1: .new complete
     if (fr != FR_OK)
         return fr;

@@ -16,3 +16,37 @@ __attribute__((weak)) bool sdcard_mounted(void) {
 __attribute__((weak)) uint32_t sdcard_generation(void) {
     return 1;
 }
+
+// The files holds (files/holds.h) as files.c counts them, for stage.c and lua_held.c (#849):
+// weak, so a test with its own keeps it. stub_holders: the holds that count now (taken on the
+// mounted card, not given back); stub_bad_releases: releases of a hold that counted when
+// nothing was held, i.e. given back twice (the count would have gone below 0).
+#include "files/holds.h"
+
+int stub_holders, stub_bad_releases;
+static uint32_t stub_hold_card;
+
+static void stub_follow_card(void) {
+    if (stub_hold_card != sdcard_generation()) {
+        stub_hold_card = sdcard_generation();
+        stub_holders = 0;
+    }
+    if (!sdcard_mounted())
+        stub_holders = 0;
+}
+
+__attribute__((weak)) files_hold_t files_hold(void) {
+    stub_follow_card();
+    stub_holders++;
+    return stub_hold_card;
+}
+
+__attribute__((weak)) void files_release(files_hold_t hold) {
+    stub_follow_card();
+    if (hold != stub_hold_card)
+        return;                             // an older card's: changes nothing
+    if (stub_holders > 0)
+        stub_holders--;
+    else
+        stub_bad_releases++;
+}

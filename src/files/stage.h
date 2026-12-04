@@ -43,6 +43,7 @@ typedef struct {
     char name[12];                      // <n>
     char target[STAGE_PATH_MAX];
     uint32_t card;                      // sdcard_generation() at stage_open() (#446)
+    uint32_t hold;                      // the files hold while .new is open (files/holds.h)
 } stage_t;
 
 // The staging directory for `target` (absolute, resolved), or NULL if it isn't in a staged tree.
@@ -50,7 +51,10 @@ const char *stage_dir_for(const char *target);
 
 // Step 1's start: make the staging directory if needed and open tmp/<n>.new for writing (write
 // with f_write(&s->f, ...)). A FatFs result: FR_OK, or why not (FR_INVALID_NAME: the target
-// isn't in a staged tree).
+// isn't in a staged tree). While .new is open the stage holds the files layer (files_hold(), so
+// `sd unmount`, `sd format` and `sd check` refuse, #849): taken when it opens, given back when it
+// closes, in stage_close(), stage_abort() or a commit, whatever the outcome. A stage that is
+// opened must end in one of them (as its FIL must be closed anyway).
 FRESULT stage_open(stage_t *s, const char *target);
 
 // Step 1's end without committing: close .new, for a caller that checks the complete file

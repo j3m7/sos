@@ -1057,7 +1057,8 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     add_test(NAME freecount COMMAND test_freecount)
 
     # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
-    add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c)
+    add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
     target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_held PRIVATE fatfs_host)
     add_test(NAME lua_held COMMAND test_lua_held)
