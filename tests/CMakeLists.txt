@@ -1114,6 +1114,33 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_freecount PRIVATE fatfs_host)
     add_test(NAME freecount COMMAND test_freecount)
 
+    # The SD library's multi-block write, as the firmware compiles it (the patched copy,
+    # cmake/sdcard_patch.cmake): send_all_blocks(), in_sd_write_blocks() and sd_write_blocks()
+    # are cut out of it here, each from its definition to the first line that is just '}', and
+    # tests/test_sd_write_retry.c runs them against a card model.
+    include(${SOS_ROOT}/cmake/sdcard_patch.cmake)
+    sos_sdcard_spi_patched(${SDCARD_ROOT})
+    file(READ ${SOS_SDCARD_SPI_C} sd_spi_src)
+    set(sd_write_fns "")
+    foreach(fn send_all_blocks in_sd_write_blocks sd_write_blocks)
+        string(FIND "${sd_spi_src}" "\nstatic block_dev_err_t ${fn}(" at)
+        if (at LESS 0)
+            message(FATAL_ERROR "${SOS_SDCARD_SPI_C} no longer defines ${fn}(): "
+                "tests/test_sd_write_retry.c must follow the library")
+        endif()
+        string(SUBSTRING "${sd_spi_src}" ${at} -1 rest)
+        string(FIND "${rest}" "\n}\n" end)
+        math(EXPR end "${end} + 3")
+        string(SUBSTRING "${rest}" 0 ${end} body)
+        string(APPEND sd_write_fns "${body}")
+    endforeach()
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp "${sd_write_fns}")
+    configure_file(${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp
+        ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc COPYONLY)
+    add_executable(test_sd_write_retry test_sd_write_retry.c)
+    target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
+
     # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517).
     add_executable(test_lua_held test_lua_held.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_held.c
         ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
