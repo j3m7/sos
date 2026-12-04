@@ -58,10 +58,13 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
   initializing it, without mounting; the flag is cleared once the format succeeded, so a
   refused or failed format leaves the card unmounted). `sd speed <MHz>` sets the clock for
   the next mount without mounting.
-  `files_busy()` counts only `files_hold()` holders. A file that is only read across main-loop
-  passes without a hold (Lua's held file, `sos.hashfile`, `tail -f`) is cut at the unmount:
-  FatFs refuses the stale handle at its next read, and the volume is untouched. Holds for them
-  are #849.
+  `files_busy()` counts `files_hold()` holders (files/holds.h): file commands, SFTP handles,
+  the pager, `sos.hashfile`, a staged write from `stage_open()` until its `.new` closes, and
+  Lua's held file or directory while open (at most `LUA_HELD_IDLE_US` after the last request,
+  #849). The refusal shows the count, so a hold never given back shows. `tail -f` opens the
+  file per look and holds nothing. Mail's reads and a sync's download are the rest of #849:
+  until then an unmount cuts them, FatFs refuses the stale handle at its next use, and the
+  volume is untouched.
 
 ## 2. The rule: only unmounted
 

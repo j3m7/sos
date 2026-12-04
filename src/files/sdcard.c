@@ -818,8 +818,10 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
 static bool files_in_use(shell_t *sh) {
     if (!files_busy())
         return false;
-    shell_eprintf(sh, "files are open (a cat, cp or ls running, or an SFTP transfer); "
-                      "wait for it to end\n");
+    // The count shows a hold that is never given back (#849): it would stay above 0.
+    shell_eprintf(sh, "files are open (%d holder%s: a file command, an SFTP transfer, a script's "
+                      "read or a write being saved); wait for it to end\n", files_holders(),
+                  files_holders() == 1 ? "" : "s");
     shell_job_failed(sh);
     return true;
 }

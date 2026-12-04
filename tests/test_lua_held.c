@@ -264,7 +264,65 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     fsck_disk_free(disk);
 }
 
+// The files hold (#849): held while the file or directory is open, given back at every close
+// (the end, idle, another request, an error, release), never twice.
+extern int stub_holders, stub_bad_releases;
+
+TEST(an_open_handle_holds_the_files) {
+    fsck_disk_t *disk = fsck_disk_fat32(1);
+    CHECK(disk && fsck_disk_mount(disk));
+    CHECK(fsck_disk_put_file("/a.bin", 3 * CHUNK + 10, 1));
+    CHECK(fsck_disk_put_file("/b.bin", 10, 2));
+    CHECK(f_mkdir("/d") == FR_OK);
+    char name[32];
+    for (int i = 0; i < 40; i++) {          // more than one page of entries
+        snprintf(name, sizeof(name), "/d/entry-with-a-long-name-%02d", i);
+        CHECK(fsck_disk_put_file(name, 1, 3));
+    }
+    memset(&h, 0, sizeof(h));
+    uint8_t buf[CHUNK];
+    UINT got;
+    uint64_t t = 1000000;
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(stub_holders, 1);              // open between requests
+    CHECK_EQ(lua_held_read(&h, "/a.bin", CHUNK, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(stub_holders, 1);              // the same handle, one hold
+    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    CHECK_EQ(stub_holders, 0);              // idle: closed
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 2 * CHUNK, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(stub_holders, 1);              // opened again at its place
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 3 * CHUNK, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK(got < CHUNK);
+    CHECK_EQ(stub_holders, 0);              // the end: closed
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(stub_holders, 1);
+    CHECK_EQ(lua_held_read(&h, "/b.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(stub_holders, 0);              // another file: the first closed, b read to its end
+    CHECK_EQ(lua_held_read(&h, "/none", 0, 1, t, buf, CHUNK, &got), FR_NO_FILE);
+    CHECK_EQ(stub_holders, 0);              // not opened: nothing held
+    uint32_t used;
+    int64_t count;
+    CHECK_EQ(lua_held_list(&h, "/d", 0, 1, t, buf, 256, &used, &count), FR_OK);
+    CHECK(count > 0 && count < 40);
+    CHECK_EQ(stub_holders, 1);              // a directory, between pages
+    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
+    CHECK_EQ(stub_holders, 1);              // the directory closed, the file opened
+    CHECK_EQ(lua_held_read(&h, "/a.bin", CHUNK, 2, t, buf, CHUNK, &got), LUA_HELD_CARD_CHANGED);
+    CHECK_EQ(stub_holders, 0);              // another card: let go
+    CHECK_EQ(lua_held_list(&h, "/d", 0, 1, t, buf, 256, &used, &count), FR_OK);
+    CHECK_EQ(stub_holders, 1);
+    lua_held_release(&h);
+    CHECK_EQ(stub_holders, 0);              // the job's end
+    lua_held_release(&h);
+    lua_held_idle(&h, t + 10 * LUA_HELD_IDLE_US);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
 TEST_MAIN(
+    RUN(an_open_handle_holds_the_files);
     RUN(identity_refuses_a_replaced_or_cut_file);
     RUN(a_file_is_opened_once_and_read_whole);
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);

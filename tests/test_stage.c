@@ -17,6 +17,7 @@
 #include "files/fsck.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
+#include "files/holds.h"
 #include "fsck_disk.h"
 
 #include "test.h"
@@ -320,6 +321,71 @@ TEST(a_card_change_leaves_the_staged_names_alone) {
     }
 }
 
+// The files hold (#849): taken when .new opens, given back when it closes, on every way a stage
+// ends, never twice (tests/stub_sdcard_gen.c counts as files.c does).
+extern int stub_holders, stub_bad_releases;
+
+TEST(a_stage_holds_the_files_while_open) {
+    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    CHECK(fsck_disk_mount(d));
+    stage_t st;
+    UINT w;
+    for (int how = 0; how < 5; how++) {     // close+commit; commit; abort; commit_new refused;
+        CHECK(stage_open(&st, TARGET) == FR_OK);            // close, then abort
+        CHECK_EQ(stub_holders, 1);
+        CHECK(f_write(&st.f, "x", 1, &w) == FR_OK);
+        if (how == 0) {
+            CHECK_EQ(stage_close(&st), FR_OK);
+            CHECK_EQ(stub_holders, 0);      // closed: nothing open any more
+            CHECK_EQ(stage_commit(&st), FR_OK);
+        } else if (how == 1) {
+            CHECK_EQ(stage_commit(&st), FR_OK);
+        } else if (how == 2) {
+            stage_abort(&st);
+        } else if (how == 3) {
+            CHECK_EQ(stage_commit_new(&st), FR_EXIST);      // TARGET exists
+            stage_abort(&st);               // as callers do after a failed commit
+        } else {
+            CHECK_EQ(stage_close(&st), FR_OK);
+            stage_abort(&st);
+        }
+        CHECK_EQ(stub_holders, 0);
+        stage_abort(&st);                   // a second end gives nothing back
+        CHECK_EQ(stub_holders, 0);
+    }
+    CHECK_EQ(stage_open(&st, "/home/x"), FR_INVALID_NAME);  // not opened: nothing held
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+    fsck_disk_unmount();
+    fsck_disk_free(d);
+}
+
+// A stage opened, the card pulled and one put back (#446): the old hold stops counting at the
+// new mount, giving it back later takes none of the new card's holds, and the count never goes
+// below 0.
+TEST(a_card_change_drops_the_stages_hold) {
+    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    CHECK(fsck_disk_mount(d));
+    stage_t st;
+    CHECK(stage_open(&st, TARGET) == FR_OK);
+    CHECK_EQ(stub_holders, 1);
+    fsck_disk_unmount();
+    fsck_disk_t *other = fsck_disk_copy(d);
+    CHECK(fsck_disk_mount(other));
+    card_gen++;
+    files_hold_t mine = files_hold();       // a holder on the new card
+    CHECK_EQ(stub_holders, 1);
+    CHECK_EQ(stage_commit(&st), FR_INVALID_OBJECT);
+    stage_abort(&st);
+    CHECK_EQ(stub_holders, 1);              // the new card's holder still counts
+    files_release(mine);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+    fsck_disk_unmount();
+    fsck_disk_free(other);
+    fsck_disk_free(d);
+}
+
 TEST(tree_mapping) {
     CHECK(!strcmp(stage_dir_for("/sys/man/ls.txt"), "/sys/tmp"));
     CHECK(!strcmp(stage_dir_for("/sys/tz/zones.bundle"), "/sys/tmp"));
@@ -536,6 +602,8 @@ TEST(layout_made_on_a_new_card) {
 
 TEST_MAIN(
     RUN(tree_mapping);
+    RUN(a_stage_holds_the_files_while_open);
+    RUN(a_card_change_drops_the_stages_hold);
     RUN(layout_made_on_a_new_card);
     RUN(untracked_sets_survive_the_sweep);
     RUN(a_read_error_leaves_the_directory);

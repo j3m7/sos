@@ -65,6 +65,11 @@ bool files_busy(void) {
     return holders > 0;
 }
 
+int files_holders(void) {
+    holders_follow_card();
+    return holders;
+}
+
 files_hold_t files_hold(void) {
     holders_follow_card();
     holders++;

@@ -7,14 +7,28 @@
 
 #include <string.h>
 
-void lua_held_release(lua_held_t *h) {
-    if (h->open) {
-        if (h->kind == LUA_HELD_FILE)
-            f_close(&h->f);
-        else if (h->kind == LUA_HELD_DIR)
-            f_closedir(&h->d);
-    }
+#include "files/holds.h"
+
+// The handle is open: hold the files layer until it closes (#849).
+static void opened(lua_held_t *h) {
+    h->open = true;
+    h->hold = files_hold();
+}
+
+// Close the open file or directory, if any, and give its hold back (once: `open` goes false).
+static void close_open(lua_held_t *h) {
+    if (!h->open)
+        return;
+    if (h->kind == LUA_HELD_FILE)
+        f_close(&h->f);
+    else if (h->kind == LUA_HELD_DIR)
+        f_closedir(&h->d);
     h->open = false;
+    files_release(h->hold);
+}
+
+void lua_held_release(lua_held_t *h) {
+    close_open(h);
     h->ended = false;
     h->has_carry = false;
     h->kind = LUA_HELD_NONE;
@@ -25,11 +39,7 @@ void lua_held_release(lua_held_t *h) {
 void lua_held_idle(lua_held_t *h, uint64_t now_us) {
     if (!h->open || now_us - h->used_us < LUA_HELD_IDLE_US)
         return;
-    if (h->kind == LUA_HELD_FILE)
-        f_close(&h->f);
-    else
-        f_closedir(&h->d);
-    h->open = false;
+    close_open(h);
     h->has_carry = false;               // a directory reopened skips to `pos`, this entry next
 }
 
@@ -87,7 +97,7 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
             h->kind = LUA_HELD_NONE;
             return fr;
         }
-        h->open = true;
+        opened(h);
         // The identity: the first cluster. An empty file has none (0), which reads as "no
         // check" next time; harmless, as a loop over it ends at the end with its first chunk.
         // A rewrite in place (`>` on the same name) that gets the same first cluster back goes
@@ -112,8 +122,7 @@ FRESULT lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint3
     }
     h->pos += *got;
     if (*got < cap) {                           // the end: let go of the file, keep the place
-        f_close(&h->f);
-        h->open = false;
+        close_open(h);
         h->ended = true;
     }
     return FR_OK;
@@ -156,7 +165,7 @@ FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t offset, uint32_t
             h->kind = LUA_HELD_NONE;
             return fr;
         }
-        h->open = true;
+        opened(h);
         FILINFO fi;
         while (h->pos < offset && (fr = f_readdir(&h->d, &fi)) == FR_OK && fi.fname[0])
             h->pos++;
@@ -178,8 +187,7 @@ FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t offset, uint32_t
             return fr;
         }
         if (!h->carry.fname[0]) {               // the end: let go of the directory
-            f_closedir(&h->d);
-            h->open = false;
+            close_open(h);
             h->ended = true;
             break;
         }

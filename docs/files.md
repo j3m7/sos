@@ -71,9 +71,13 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   nothing else mounts it, not a file command, SSH or SFTP, Lua, mail, a TLS connection or the
   log writer. They fail meanwhile with `the card was unmounted with 'sd unmount': 'sd mount' on
   the serial console mounts it again`; `sd` says `unmounted by hand`. `sd format` still asks,
-  and mounts the card it formatted. `sd unmount` refuses while a command or SFTP holds a file
-  open; a file a Lua script or `tail -f` is only reading is cut, as by a card pulled out (the
-  volume isn't harmed; their next read fails; #849).
+  and mounts the card it formatted. `sd unmount` (and `sd format`, `sd check`) refuses while
+  anything holds a file open: a file command, an SFTP transfer, the pager, a file a Lua script
+  is reading (for up to 2 s after its last read) or a file being saved through the staging
+  directory (a man page, the time zone bundle, a mail file). The refusal says how many holders
+  there are. `tail -f` opens the file only for each look, so it holds nothing: after the
+  unmount it ends. Mail's own reads and a sync's download in progress don't count yet (#849);
+  an unmount cuts them as a pulled card would (the volume isn't harmed).
 - **Card detect:** the PiCowbell's socket switch reaches GP15 only with solder jumper SJ1 closed
   (open from the factory; closed on dev-1). The board can't tell, so it's a per-board setting:
   `sd detect 15` on the console, or `sd_card_detect = 15` in a provisioning file. With it, a
