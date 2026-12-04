@@ -11,7 +11,6 @@
 #include <sys/time.h>
 
 #include "pico/cyw43_arch.h"
-#include "pico/rand.h"
 #include "pico/time.h"
 #include "lwip/dns.h"
 #include "lwip/udp.h"
@@ -22,6 +21,7 @@
 
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/random.h"
 #include "core/stackmon.h"
 #include "time/nts_ke.h"
 #include "time/nts_ntp.h"
@@ -284,16 +284,6 @@ static int64_t clock_now_us(void) {
     return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
 }
 
-static void random_bytes(uint8_t *out, size_t len) {
-    while (len) {
-        uint64_t r = get_rand_64();
-        size_t n = len < 8 ? len : 8;
-        memcpy(out, &r, n);
-        out += n;
-        len -= n;
-    }
-}
-
 // lwIP context.
 static void q_dns_found(const char *name, const ip_addr_t *addr, void *arg) {
     (void)name;
@@ -387,10 +377,14 @@ static void q_send(void) {
     unsigned fit = nts_ntp_max_placeholders(result.cookie_len[i], NTS_NTP_PACKET_MAX);
     if (placeholders > fit)
         placeholders = fit;
+    // The three go out in the clear: from wolfCrypt's DRBG (core/random.h), like every other
+    // random value SOS sends, not from the SDK's generator whose state seeds it.
     uint8_t nonce[NTS_NTP_NONCE_LEN];
-    random_bytes(q.uid, sizeof(q.uid));
-    random_bytes(nonce, sizeof(nonce));
-    random_bytes(q.xmt, sizeof(q.xmt));         // the real send time stays here (RFC 9109)
+    if (!random_bytes(NULL, q.uid, sizeof(q.uid)) || !random_bytes(NULL, nonce, sizeof(nonce)) ||
+        !random_bytes(NULL, q.xmt, sizeof(q.xmt))) {    // the real send time stays here (RFC 9109)
+        q_finish(false, "no random bytes for the request");     // the cookie is still unused
+        return;
+    }
     size_t len = nts_ntp_build_request(q_tx, NTS_NTP_PACKET_MAX, q.xmt, q.uid, result.cookies[i],
                                        result.cookie_len[i], placeholders, nonce, &aead_c2s);
     if (!len) {

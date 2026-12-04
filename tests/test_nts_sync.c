@@ -21,10 +21,10 @@
 #include <sys/time.h>
 
 #include "core/log.h"
+#include "core/random.h"
 #include "core/stackmon.h"
 #include "lwip/dns.h"
 #include "lwip/udp.h"
-#include "pico/rand.h"
 #include "pico/time.h"
 #include "time/nts.h"
 #include "time/nts_ke.h"
@@ -105,11 +105,28 @@ uint64_t time_us_64(void) {
     return now_us;
 }
 
-static uint64_t rand_state = 0x9e3779b97f4a7c15ULL;
+// core/random.h: bytes counting up from where the last call stopped, so a test can tell which
+// call a request's field came from; random_fail makes every call fail.
+static uint8_t random_next;
+static unsigned random_calls;
+static bool random_fail;
 
-uint64_t get_rand_64(void) {
-    rand_state = rand_state * 6364136223846793005ULL + 1442695040888963407ULL;
-    return rand_state;
+bool random_bytes(void *ctx, uint8_t *out, size_t len) {
+    (void)ctx;
+    random_calls++;
+    if (random_fail)
+        return false;
+    for (size_t i = 0; i < len; i++)
+        out[i] = random_next++;
+    return true;
+}
+
+// Whether len bytes count up by one, as one random_bytes() call fills them.
+static bool counts_up(const uint8_t *p, size_t len) {
+    for (size_t i = 1; i < len; i++)
+        if ((uint8_t)(p[i - 1] + 1) != p[i])
+            return false;
+    return true;
 }
 
 // --- stand-in AEAD (AES-SIV's interface): keyed FNV-1a tag, XOR with the first key byte ---------
@@ -341,6 +358,8 @@ static struct {
     bool silent;                    // drop every request (the queries time out)
     unsigned requests, bad_requests, replies;
     unsigned last_gen;              // the exchange the last good request's cookie came from
+    uint8_t last_uid[NTS_NTP_UID_LEN];  // the last good request's Unique Identifier
+    uint8_t last_xmt[8];            // and its transmit timestamp
     uint8_t reply[NTS_NTP_PACKET_MAX];
     size_t reply_len;               // a reply waiting to be delivered, or 0
 } srv;
@@ -396,6 +415,8 @@ static void serve(const uint8_t *req, size_t len) {
         srv.bad_requests++;
         return;
     }
+    memcpy(srv.last_uid, uid, sizeof(srv.last_uid));
+    memcpy(srv.last_xmt, req + 40, sizeof(srv.last_xmt));
     unsigned gen = cookie[0];
     uint8_t c2s[NTS_KEY_LEN], s2c[NTS_KEY_LEN];
     derive_key(gen, false, c2s);
@@ -591,6 +612,43 @@ TEST(failed_sync_keeps_unchecked_keys) {
         log_dump();
 }
 
+// A request's Unique Identifier, nonce and transmit timestamp go out in the clear: each is one
+// call to random_bytes() (wolfCrypt's DRBG on the board), three per request.
+TEST(request_fields_come_from_random_bytes) {
+    const char *error = NULL;
+    reset_server();
+    log_clear();
+    fake_dates_unchecked = false;
+    unsigned calls = random_calls;
+    CHECK_EQ(run_sync("e.example", &error), NTS_SYNC_OK);
+    CHECK_EQ(random_calls - calls, 3 * srv.requests);
+    CHECK(counts_up(srv.last_uid, sizeof(srv.last_uid)));
+    CHECK(counts_up(srv.last_xmt, sizeof(srv.last_xmt)));
+    // The xmt call follows the nonce's (16 bytes), which follows the uid's.
+    CHECK_EQ((uint8_t)(srv.last_xmt[0] - srv.last_uid[0]), NTS_NTP_UID_LEN + NTS_NTP_NONCE_LEN);
+}
+
+// No random bytes: each query ends before anything is sent, its cookie unspent, so the next
+// sync goes on with the same keys and cookies.
+TEST(no_random_bytes_sends_nothing_and_keeps_the_cookies) {
+    const char *error = NULL;
+    reset_server();
+    log_clear();
+    fake_dates_unchecked = false;
+    CHECK_EQ(run_sync("f.example", &error), NTS_SYNC_OK);    // keys and cookies
+    unsigned opens = tls_opens, requests = srv.requests;
+    random_fail = true;
+    CHECK_EQ(run_sync("f.example", &error), NTS_SYNC_FAILED);
+    random_fail = false;
+    CHECK(error && !strcmp(error, "no random bytes for the request"));
+    CHECK_EQ(srv.requests, requests);
+    CHECK_EQ(run_sync("f.example", &error), NTS_SYNC_OK);
+    CHECK_EQ(tls_opens, opens);                 // no new exchange: the cookies were kept
+    CHECK_EQ(srv.bad_requests, 0);
+    if (test_failures)
+        log_dump();
+}
+
 // #488: a key exchange refused on certificate dates alone fails the sync with
 // NTS_SYNC_DATES_REFUSED; the retry with relax_dates makes a new exchange that asks the TLS
 // connection for it, succeeds with NTS_SYNC_DATES_UNCHECKED, and its keys are dropped after it.
@@ -645,4 +703,6 @@ TEST_MAIN(
     RUN(dates_refused_then_relaxed);
     RUN(checked_keys_kept);
     RUN(failed_sync_keeps_unchecked_keys);
+    RUN(request_fields_come_from_random_bytes);
+    RUN(no_random_bytes_sends_nothing_and_keeps_the_cookies);
 )
