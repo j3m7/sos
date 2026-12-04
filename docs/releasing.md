@@ -277,8 +277,8 @@ gh run watch "$(gh run list --workflow release.yml --event push --limit 1 --json
 You should see the gate, two builds (offline and pico2) and the package job finish green. The
 publish job then waits in the `release` environment: the run shows "Waiting for review". The
 user approves it in the web UI (the run's page, "Review deployments", tick `release`, "Approve
-and deploy"); nobody else can, and no agent approves it. Then publish finishes green too, in
-about 15 minutes in all. The package and publish logs each end with
+and deploy"); only the user approves it; no agent or session does. Then publish finishes green
+too, in about 15 minutes in all. The package and publish logs each end with
 `no-wifi-check: ok: N files, none with the Wi-Fi driver`. The gate's log lists what it checked
 (`gate: ok: ...`). Until a release has gone through, the publish job (attestation and
 `gh release create`) has never run: read its log.
