@@ -85,6 +85,7 @@ void fake_imap_free(fake_imap_t *s) {
 void fake_imap_connect(fake_imap_t *s) {
     s->selected = false;
     s->in_len = s->in_pos = s->line_len = s->raw_len = s->literal_left = 0;
+    s->literal_skip = 0;
     s->raw[0] = '\0';
     s->closed = false;
     s->commands = 0;
@@ -370,6 +371,9 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
         say(s, "%s OK [CAPABILITY IMAP4rev1 LITERAL+%s%s%s] in\r\n", tag,
             (caps & FAKE_CAP_MOVE) ? " MOVE" : "", (caps & FAKE_CAP_UIDPLUS) ? " UIDPLUS" : "",
             (caps & FAKE_CAP_SPECIALUSE) ? " SPECIAL-USE" : "");
+    } else if (!strcmp(cmd, "APPEND")) {
+        s->appends++;
+        say(s, "%s OK [APPENDUID %u 1] appended\r\n", tag, (unsigned)s->uidvalidity);
     } else if (!strcmp(cmd, "LIST")) {
         say(s, "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n");
         for (unsigned i = 0; i < s->nboxes; i++) {
@@ -592,6 +596,12 @@ static int srv_write(void *ctx, const uint8_t *buf, size_t n) {
         return -1;
     for (size_t i = 0; i < n; i++) {
         char c = (char)buf[i];
+        if (s->literal_skip) {
+            s->literal_bytes++;
+            if (--s->literal_skip == 0)
+                line_put(s, '"');
+            continue;
+        }
         if (s->literal_left) {
             raw_put(s, c);
             if (c == '"' || c == '\\')
@@ -626,6 +636,16 @@ static int srv_write(void *ctx, const uint8_t *buf, size_t n) {
             if (!len)
                 line_put(s, '"');
             if (sync)
+                say(s, "+ go ahead\r\n");
+            continue;
+        }
+        // A literal too long to keep (APPEND's message): its bytes are counted and dropped, and
+        // the line goes on with it as "".
+        if (open && end != open + 1 && (!strcmp(end, "}") || !strcmp(end, "+}")) && len) {
+            s->line_len = (size_t)(open - s->line);
+            line_put(s, '"');
+            s->literal_skip = len;
+            if (!strcmp(end, "}"))
                 say(s, "+ go ahead\r\n");
             continue;
         }

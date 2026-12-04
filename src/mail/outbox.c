@@ -385,11 +385,26 @@ size_t outbox_source_size(void) {
 
 static const char *changed_text = "the message changed on the card after it was built";
 
+// The file only: the hash stays for source_check().
+static void source_close_file(outbox_source_t *s) {
+    if (s->open) {
+        f_close(&s->f);
+        files_release(s->hold);
+    }
+    s->open = false;
+}
+
 static int source_read(void *ctx, uint8_t *buf, size_t cap) {
     outbox_source_t *s = ctx;
     UINT got = 0;
+    if (!s->open)                           // read to its end already (closed there)
+        return 0;
     if (f_read(&s->f, buf, (UINT)cap, &got) != FR_OK)
         return -1;
+    if (got == 0) {
+        source_close_file(s);               // the end: nothing more is read from the card
+        return 0;
+    }
     if (got > s->env->size - s->size) {     // longer than built: not the confirmed message
         s->changed = true;
         return -1;
@@ -433,14 +448,15 @@ mail_source_t outbox_source_literal(outbox_source_t *s) {
     return src;
 }
 
+bool outbox_source_reading(const outbox_source_t *s) {
+    return s->open;
+}
+
 void outbox_source_close(outbox_source_t *s) {
-    if (s->open) {
-        f_close(&s->f);
-        files_release(s->hold);
-    }
+    source_close_file(s);
     if (s->sha_open)
         wc_Sha256Free(&s->sha);
-    s->open = s->sha_open = false;
+    s->sha_open = false;
 }
 
 // --- afterwards ----------------------------------------------------------------------------------

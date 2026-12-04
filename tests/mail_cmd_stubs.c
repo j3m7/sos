@@ -34,6 +34,7 @@
 stub_world_t W;
 static fsck_disk_t *disk;
 static unsigned reads_this_step;
+static size_t written_this_step;
 static uint64_t clock_us = 1000000;
 
 // --- the clock --------------------------------------------------------------------------------
@@ -185,6 +186,7 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
     }
     if (sh->job) {
         reads_this_step = 0;
+        written_this_step = 0;
         bool cancel = cancel_at && *steps >= cancel_at;
         shell_job_fn job = sh->job;
         void *arg = sh->job_arg;
@@ -248,6 +250,20 @@ bool stub_mail(unsigned max_steps, int argc, const char *const *argv) {
     return run(max_steps, 0, argc, argv);
 }
 
+bool stub_continue(unsigned max_steps) {
+    unsigned steps = 0;
+    while (steps < max_steps && step_once(&steps, 0))
+        ;
+    W.steps += steps;
+    bool ended = !W.sh.job && !W.sh.answer;
+    if (ended && stub_holders && sdcard_generation() == stub_hold_card) {
+        printf("  %d hold(s) left after a continued command\n", stub_holders);
+        stub_hold_leaks++;
+        stub_holders = 0;
+    }
+    return ended;
+}
+
 bool stub_mail_cancel(unsigned steps, int argc, const char *const *argv) {
     return run(100000, steps ? steps : 1, argc, argv);
 }
@@ -265,6 +281,7 @@ void stub_reset(void) {
     W.imap_opens = W.smtp_opens = 0;
     W.imap_fail_connect = W.smtp_fail_connect = false;
     W.reads_per_step = 0;
+    W.smtp_write_per_step = W.imap_write_per_step = 0;
     W.ms_per_step = 0;
     W.log_len = 0;
     W.log[0] = '\0';
@@ -506,6 +523,7 @@ struct tls_conn {
     mail_io_t io;
     bool fail;
     bool closed_by_server;
+    const size_t *write_per_step;       // W's knob for this server
     tls_stats_t stats;
 };
 
@@ -523,11 +541,13 @@ tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t
         fake_imap_connect(&W.imap);
         c->io = fake_imap_io(&W.imap);
         c->fail = W.imap_fail_connect;
+        c->write_per_step = &W.imap_write_per_step;
     } else if (port == STUB_SMTP_PORT) {
         W.smtp_opens++;
         smtp_connect();
         c->io = fake_smtp_io(&W.smtp);
         c->fail = W.smtp_fail_connect;
+        c->write_per_step = &W.smtp_write_per_step;
     } else {
         c->fail = true;
     }
@@ -555,7 +575,18 @@ int tls_read(tls_conn_t *c, void *buf, size_t len) {
 int tls_write(tls_conn_t *c, const void *buf, size_t len) {
     if (!c || c->fail)
         return -1;
-    return c->io.write(c->io.ctx, buf, len);
+    size_t most = c->write_per_step ? *c->write_per_step : 0;
+    if (most) {                             // a server that takes the bytes slowly
+        size_t room = most > written_this_step ? most - written_this_step : 0;
+        if (room == 0)
+            return 0;
+        if (len > room)
+            len = room;
+    }
+    int w = c->io.write(c->io.ctx, buf, len);
+    if (w > 0)
+        written_this_step += (size_t)w;
+    return w;
 }
 
 void tls_close(tls_conn_t *c) {

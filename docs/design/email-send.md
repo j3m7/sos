@@ -155,6 +155,16 @@ connects to the account's SMTP server with implicit TLS (port 465; D1 keeps STAR
   message the person confirmed for five recipients doesn't quietly reach three.
 - **Timeouts:** 2 minutes for each reply, and 10 minutes after the final dot (RFC 5321
   §4.5.3.2).
+- **Time limit (#941):** the `.eml` is read for at most 10 minutes per transfer
+  (`MAIL_SEND_TIME_LIMIT_MS`): over SMTP from its opening before `MAIL FROM` to its last byte,
+  and again for the `APPEND` (§5.3). The open file holds the card (`sd unmount` waits, #849), and
+  every write the server accepts resets the silence limits above, so a server that reads a
+  chunk just inside them could keep it open for most of a day. The largest message (a 256 KB
+  body in quoted-printable, about 830 KB) takes seconds at the board's 250-300 KB/s; 10 minutes
+  allows 1.4 KB/s. The file is closed as soon as its last byte is read, before the dot or the
+  literal's end is written, so the wait for the server's answer holds nothing, and the limit
+  never falls after the dot: a send it stops is **not sent**, and a copy it stops isn't in Sent.
+  A test build can shorten it: `-DSOS_TEST_MAIL_SEND_LIMIT_S=<s>` (with `SOS_TEST_COMMANDS`).
 
 ### 5.2 Sent, not sent, maybe sent
 
