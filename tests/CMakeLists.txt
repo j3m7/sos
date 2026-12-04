@@ -1643,6 +1643,11 @@ if (TARGET wolfssh_host)
     add_executable(test_sshd_rings test_sshd_rings.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_rings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_rings COMMAND test_sshd_rings)
+    # A shell session's graceful disconnect: exit after everything is acknowledged (#901), the
+    # drain limit counted from the last progress (#902).
+    add_executable(test_sshd_drain test_sshd_drain.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_drain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_drain COMMAND test_sshd_drain)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
@@ -1654,7 +1659,7 @@ if (TARGET wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
              test_sftp_readdir_wolfssh
-             test_sshd_rings)
+             test_sshd_rings test_sshd_drain)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})
