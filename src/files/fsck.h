@@ -31,7 +31,7 @@
 // - Directories: a directory whose chain loops is not entered. One whose chain breaks is read
 //   up to the break. A directory entry with start cluster 0 is read by FatFs as the root, so it
 //   is reported as a loop back to "/". Only the first 65536 entries are read (FatFs's MAX_DIR,
-//   2 MB). The stack holds the root and 63 levels below it: a directory 64 levels down is
+//   2 MB); a chain that goes on past them is noted, and repair frees nothing. The stack holds the root and 63 levels below it: a directory 64 levels down is
 //   reported and its chain counted, but its entries are not read, so what it holds shows up as
 //   lost clusters.
 // - Entries FatFs skips are skipped: deleted entries, volume labels, and entries whose name
@@ -73,8 +73,9 @@
 //   used for accounting, and bad clusters aren't counted.
 // - exFAT walk: the root is read along its FAT chain; a subdirectory for DataLength / 32
 //   entries, contiguously when NoFatChain is set, else along its chain, and at most FatFs's
-//   MAX_DIR_EX entries. A set with problems is still followed when its stream entry was read
-//   and its first cluster is in range (FatFs refuses it, but the bitmap holds its clusters).
+//   MAX_DIR_EX (256 MB, 8388608 entries); a longer one is noted, and repair frees nothing.
+//   A set with problems is still followed when its stream entry was read and its first
+//   cluster is in range (FatFs refuses it, but the bitmap holds its clusters).
 //   The chains of directories, the bitmap and the up-case table are checked against their
 //   DataLength like files'. The allocation bitmap is read as FatFs reads it, contiguously from
 //   its first cluster, so its FAT chain must run on cluster by cluster to 0xFFFFFFFF (FatFs

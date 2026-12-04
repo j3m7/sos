@@ -42,7 +42,8 @@ ssh <device-ip>
   refused keeps its place, so rotating through addresses doesn't free one. `ssh` shows how
   often either happened.
 - Keys and nonces come from wolfCrypt's Hash-DRBG, seeded from the RP2350's hardware random
-  number generator through the SDK.
+  number generator through the SDK. So do the other random values the board sends: NTS
+  requests' fields, and lwIP's DNS and DHCP ids and its ports (a keystream keyed from the DRBG).
 - `help` lists commands; `ssh` shows the active sessions (yours marked `*`) and `who` who is
   logged in; `logout` or Ctrl-D ends the session.
 

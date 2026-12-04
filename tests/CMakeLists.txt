@@ -102,6 +102,43 @@ target_include_directories(test_tcpwnd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
     ${SOS_ROOT}/src)
 add_test(NAME tcpwnd COMMAND test_tcpwnd)
 
+# lwIP's tcp_receive() with src/net/patches/lwip-tcp-in-window.patch: the SDK's own lwIP, init.c
+# and tcp_in.c patched by cmake/lwip_patch.cmake as for the firmware, with config/lwipopts.h and
+# a host port header (tests/stubs/lwip_host). The SDK: PICO_SDK_PATH from local.cmake or the
+# environment (CI's setup action exports it to every job).
+if (NOT DEFINED PICO_SDK_PATH)
+    include(${SOS_ROOT}/local.cmake OPTIONAL)
+endif()
+if (NOT DEFINED PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
+    set(PICO_SDK_PATH $ENV{PICO_SDK_PATH})
+endif()
+set(LWIP_HOST_ROOT ${PICO_SDK_PATH}/lib/lwip)
+if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
+    include(${SOS_ROOT}/cmake/lwip_patch.cmake)
+    sos_lwip_patched_sources(${LWIP_HOST_ROOT} ${CMAKE_BINARY_DIR}/lwip_patched lwip_init_c
+        lwip_tcp_in_c)
+    set(LWIP_HOST_SRC ${lwip_init_c} ${lwip_tcp_in_c} ${LWIP_HOST_ROOT}/src/netif/ethernet.c)
+    foreach(f def dns inet_chksum ip mem memp netif pbuf raw stats sys tcp tcp_out timeouts udp)
+        list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/${f}.c)
+    endforeach()
+    foreach(f acd autoip dhcp etharp icmp igmp ip4_addr ip4 ip4_frag)
+        list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
+    endforeach()
+    add_library(lwip_host STATIC ${LWIP_HOST_SRC})
+    target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
+        ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
+    target_compile_options(lwip_host PRIVATE -w)    # lwIP's own code, not ours to warn about
+    # config/lwipopts.h's MEM_ALIGNMENT 4 is the board's (32-bit): on the host lwIP's pools hand
+    # out structs with 8-byte pointers 4-aligned, which UBSan stops on, in lwIP and in the test.
+    target_compile_options(lwip_host PUBLIC -fno-sanitize=alignment)
+    add_executable(test_lwip_tcp_in test_lwip_tcp_in.c)
+    target_include_directories(test_lwip_tcp_in PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lwip_tcp_in PRIVATE lwip_host)
+    add_test(NAME lwip_tcp_in COMMAND test_lwip_tcp_in)
+else()
+    message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
+endif()
+
 # src/core/version_text.c: the release tag in `git describe`, and the name `version` prints.
 add_executable(test_version test_version.c ${SOS_ROOT}/src/core/version_text.c)
 target_include_directories(test_version PRIVATE ${SOS_ROOT}/src)
@@ -678,11 +715,20 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${WOLFSSL_ROOT}/wolfcrypt/src/sha.c ${WOLFSSL_ROOT}/wolfcrypt/src/sha512.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/ed25519.c ${WOLFSSL_ROOT}/wolfcrypt/src/curve25519.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/ge_operations.c ${WOLFSSL_ROOT}/wolfcrypt/src/fe_operations.c
-        ${WOLFSSL_ROOT}/wolfcrypt/src/random.c ${WOLFSSL_ROOT}/wolfcrypt/src/coding.c)
+        ${WOLFSSL_ROOT}/wolfcrypt/src/random.c ${WOLFSSL_ROOT}/wolfcrypt/src/coding.c
+        ${WOLFSSL_ROOT}/wolfcrypt/src/chacha.c)
     target_compile_definitions(wolfcrypt_host PUBLIC WOLFSSL_USER_SETTINGS)
     target_include_directories(wolfcrypt_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host
         ${WOLFSSL_ROOT})
     target_compile_options(wolfcrypt_host PRIVATE -w)     # third-party code: its warnings aren't ours
+
+    # src/net/netrand.c: lwIP's random numbers, a ChaCha20 keystream keyed from core/random.h,
+    # with stand-ins for the SDK's interrupt switch and panic() (tests/stubs/netrand).
+    add_executable(test_netrand test_netrand.c ${SOS_ROOT}/src/net/netrand.c)
+    target_include_directories(test_netrand BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/netrand
+        ${SOS_ROOT}/src ${SOS_ROOT}/config)
+    target_link_libraries(test_netrand PRIVATE wolfcrypt_host)
+    add_test(NAME netrand COMMAND test_netrand)
 
     # src/core/keyprov.c and rootsecret.c: keys derived from the root secret (HKDF-SHA256 from
     # wolfCrypt), the provider's lock, and the root secret's flash record. Needs only wolfCrypt.
@@ -818,7 +864,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         COMPILE_OPTIONS -fwrapv)
 
     file(GLOB WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/*.c)
-    list(REMOVE_ITEM WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/misc.c ${WOLFSSH_ROOT}/src/wolfsftp.c)
+    list(REMOVE_ITEM WOLFSSH_HOST_SRC ${WOLFSSH_ROOT}/src/misc.c ${WOLFSSH_ROOT}/src/wolfsftp.c
+        ${WOLFSSH_ROOT}/src/internal.c)
+    # internal.c patched as the firmware's (cmake/wolfssh_patch.cmake).
+    include(${SOS_ROOT}/cmake/wolfssh_patch.cmake)
+    sos_wolfssh_internal_patched(${WOLFSSH_ROOT})
+    list(APPEND WOLFSSH_HOST_SRC ${SOS_WOLFSSH_INTERNAL_C})
     add_library(wolfssh_host STATIC ${WOLFSSH_HOST_SRC})
     target_compile_definitions(wolfssh_host PUBLIC WOLFSSH_USER_IO)
     target_include_directories(wolfssh_host SYSTEM PUBLIC ${WOLFSSH_ROOT}
@@ -837,8 +888,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # check is off for wolfsftp.c alone; a copy of more than nothing from NULL still faults (ASan).
     set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS
         "-w;-fno-sanitize=nonnull-attribute")
-    # The patched wolfsftp.c (cmake/wolfsftp_patch.cmake), as the firmware's.
-    include(${SOS_ROOT}/cmake/wolfsftp_patch.cmake)
+    # The patched wolfsftp.c (cmake/wolfssh_patch.cmake), as the firmware's.
     sos_wolfsftp_patched(${WOLFSSH_ROOT})
     set_property(SOURCE ${SOS_ROOT}/src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
         SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
@@ -957,6 +1007,14 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_mem PRIVATE lua_host)
     add_test(NAME lua_mem COMMAND test_lua_mem)
+
+    # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
+    # the session goes on; an error outside any protected call ends the run instead of aborting.
+    add_executable(test_lua_repl test_lua_repl.c ${SOS_ROOT}/src/lua/lua_repl.c
+        ${SOS_ROOT}/src/lua/lua_guard.c)
+    target_include_directories(test_lua_repl PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_repl PRIVATE lua_host)
+    add_test(NAME lua_repl COMMAND test_lua_repl)
 
     # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
     add_executable(test_lua_match test_lua_match.c)
@@ -1232,15 +1290,19 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # Thousands of full checks of a 130000-cluster image: optimized, the sanitizers still on.
     target_compile_options(test_fsck_repair PRIVATE -O2)
     target_link_libraries(test_fsck_repair PRIVATE fatfs_host)
-    # Split three ways for `ctest -j` (tests/test.h): the two random-damage runs take most of
-    # the time. Each part ends with steps_within_budget, which checks the repairs it ran.
+    # Split four ways for `ctest -j` (tests/test.h): the two random-damage runs and building the
+    # long exFAT directory (FatFs creating thousands of files in one) take most of the time. Each
+    # part ends with steps_within_budget, which checks the repairs it ran.
     add_test(NAME fsck_repair_random COMMAND test_fsck_repair random_damage steps_within_budget)
     add_test(NAME fsck_repair_exfat_random
         COMMAND test_fsck_repair exfat_random_damage steps_within_budget)
-    add_test(NAME fsck_repair COMMAND test_fsck_repair --except random_damage exfat_random_damage)
+    add_test(NAME fsck_repair_exfat_long_dir
+        COMMAND test_fsck_repair exfat_directory_past_65536_entries steps_within_budget)
+    add_test(NAME fsck_repair COMMAND test_fsck_repair --except random_damage exfat_random_damage
+        exfat_directory_past_65536_entries)
     # Started first on a first run (later runs use ctest's own timings).
-    set_tests_properties(fsck_repair_random fsck_repair_exfat_random fsck_repair fsck tzrule
-        PROPERTIES COST 100)
+    set_tests_properties(fsck_repair_random fsck_repair_exfat_random fsck_repair_exfat_long_dir
+        fsck_repair fsck tzrule PROPERTIES COST 100)
 
     # src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
     # resolves it to "/") changes nothing, on FAT32 or exFAT (#296). FatFs's own headers come
@@ -1644,10 +1706,22 @@ if (TARGET wolfssh_host)
     add_executable(test_sftp_setstat_wolfssh test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_setstat_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sftp_setstat_wolfssh COMMAND test_sftp_setstat_wolfssh)
+    # READDIR's bound per reply, set small so the card in memory can hold a larger directory
+    # (the firmware's is 32, config/user_settings.h), and a failed allocation in it
+    # (tests/test_sftp_readdir_wolfssh.c).
+    add_executable(test_sftp_readdir_wolfssh test_sftp_readdir_wolfssh.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sftp_readdir_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_sftp_readdir_wolfssh PRIVATE WOLFSSH_MAX_SFTP_READDIR=5)
+    add_test(NAME sftp_readdir_wolfssh COMMAND test_sftp_readdir_wolfssh)
     # The shell's buffers: a shell login gets them, an SFTP session none, even asking for a shell.
     add_executable(test_sshd_rings test_sshd_rings.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_rings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_rings COMMAND test_sshd_rings)
+    # A shell session's graceful disconnect: exit after everything is acknowledged (#901), the
+    # drain limit counted from the last progress (#902).
+    add_executable(test_sshd_drain test_sshd_drain.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_drain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_drain COMMAND test_sshd_drain)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
@@ -1658,7 +1732,8 @@ if (TARGET wolfssh_host)
     target_link_libraries(test_sshd_authlog PRIVATE wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
-             test_sshd_rings)
+             test_sftp_readdir_wolfssh
+             test_sshd_rings test_sshd_drain)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})

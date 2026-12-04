@@ -427,6 +427,7 @@ set(SOS_SOURCES_NET
     src/net/wifi.c
     src/net/wifi_cmd.c
     src/net/wifistat.c
+    src/net/netrand.c
     src/net/net_check.c
     src/net/wifi_pick.c
     src/net/wifi_names.c
@@ -473,6 +474,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_codec.c
     src/lua/lua_complete.c
     src/lua/lua_date.c
+    src/lua/lua_guard.c
     src/lua/lua_hash.c
     src/lua/lua_health.c
     src/lua/lua_check.c
@@ -484,6 +486,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_headers.c
     src/lua/lua_held.c
     src/lua/lua_mem.c
+    src/lua/lua_repl.c
 )
 set(SOS_SOURCES_CHAT
     src/chat/chat.c
@@ -585,9 +588,9 @@ add_executable(sos ${SOS_SOURCES}
 add_dependencies(sos sos_version)
 sos_features_apply(sos)
 if (SOS_FEATURE_SSH)
-    # wolfSSH's wolfsftp.c, patched (cmake/wolfsftp_patch.cmake), with SOS file functions
+    # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
     # (third-party warnings)
-    include(cmake/wolfsftp_patch.cmake)
+    include(cmake/wolfssh_patch.cmake)
     sos_wolfsftp_patched(${WOLFSSH_ROOT})
     target_sources(sos PRIVATE src/ssh/sftp_wolf.c)
     set_property(SOURCE src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
@@ -732,9 +735,9 @@ target_link_libraries(sos
 )
 if (SOS_FEATURE_NET)
     target_link_libraries(sos pico_cyw43_arch_lwip_threadsafe_background pico_lwip_sntp)
-    # lwIP's init.c without the TCP_WND-vs-pool check (#789; the reasons are in the patch)
+    # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
     include(cmake/lwip_patch.cmake)
-    sos_lwip_init_patched()
+    sos_lwip_patched()
 endif()
 if (SOS_FEATURE_SSH)
     target_link_libraries(sos sos-ssh)
