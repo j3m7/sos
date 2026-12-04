@@ -71,8 +71,8 @@ runs SOS day to day, with secure boot on.
   - Secrets leave the board in the clear only on the USB serial console.
   - Changes to configuration and system files are allowed only from the console, not over SSH.
 - **Small:**
-  - The firmware image takes 1.4 to 1.7 MB of the 4 MB flash, depending on the build.
-  - The shared heap is about 330 KB. Each subsystem's share is shown by `mem` and documented in
+  - The firmware image takes 1.5 to 1.7 MB of the 4 MB flash, depending on the build.
+  - The shared heap is about 380 KB. Each subsystem's share is shown by `mem` and documented in
     [system.md](docs/system.md).
   - Large data lives on the card.
   - Optional parts (networking, TLS, SSH, Lua, archives) are build options, so smaller images
