@@ -240,7 +240,8 @@ add_test(NAME mail_draft COMMAND test_mail_draft)
 # src/mail/reply.c, reply_mark.c: mail reply's draft and mark (email-send.md §8).
 set(MAIL_REPLY_SOURCES ${SOS_ROOT}/src/mail/reply.c ${SOS_ROOT}/src/mail/reply_mark.c
     ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
-    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/core/heaptag.c)
 add_executable(test_mail_reply test_mail_reply.c ${MAIL_REPLY_SOURCES})
 target_include_directories(test_mail_reply PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_reply COMMAND test_mail_reply)
