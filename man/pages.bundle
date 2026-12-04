@@ -2184,7 +2184,7 @@ DESCRIPTION
     1's 32 KB stack. That stack is heap, counted under 'lua' while a script
     runs and for 30 s after; then core 1 is parked and the 32 KB come back.
 
-    The heap is about 330 KB and is shared: an SSH session uses up to ~100 KB
+    The heap is about 380 KB and is shared: an SSH session uses up to ~100 KB
     while transferring, a TLS handshake needs about 64 KB free, a Lua script
     may take 128 KB, the editor takes the file plus 32 KB of room, gunzip
     or zcat about 50 KB, and gzip about 65 KB.

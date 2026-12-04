@@ -206,8 +206,8 @@ it, never reads or writes it.
 The build checks it too (#412): after every link, `cmake/image-fits.cmake` compares the final
 `sos.bin` (sealed, as `flash` writes it) with the lowest store, the highest
 `FLASHLAYOUT_SECTOR_FROM_END(n)` in `flashlayout.h`, so a new store moves the limit. It prints
-the headroom (`image: 1617 KB of 4068 KB before the flash stores at 0x3f9000 (2450 KB free)`
-for the debug build on 2026-12-02). An image that
+the headroom (`image: 1667 KB of 4068 KB before the flash stores at 0x3f9000 (2400 KB free)`
+for the debug build on 2026-12-04). An image that
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
@@ -237,8 +237,8 @@ core 1's stack.
 
 ## What runs together in the heap
 
-The heap is 336,216 bytes (328 KB) in the debug build of main 5a1879e1 (336,576 release,
-337,436 minsize), as `mem` shows (its last figure; it moves a little with each build's static
+The heap is 387,160 bytes (378 KB) in the debug build of main f9dd129d (387,520 release, 388,348
+minsize; 2026-12-04), as `mem` shows (its last figure; it moves a little with each build's static
 data), shared by everything on both cores. These are the figures measured on dev-1 for #687 and
 #707, the SSH lines again on 2026-12-02 (KB = 1024 bytes):
 
