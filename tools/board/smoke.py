@@ -33,6 +33,7 @@ import importlib.util
 import os
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -83,6 +84,35 @@ SSH_STEPS = [
 
 # The files /smoke may hold after a run, removed before and after.
 SMOKE_FILES = ["a.txt", "r.txt", "d.log", "d.log.gz", "s.tgz", "u.bin"]
+
+
+# How long to wait for sshd after a reset: the board starts sshd only once Wi-Fi has joined,
+# and a failed first join adds seconds (#929's first run).
+SSHD_WAIT = 60
+
+
+def ssh_address(host, user):
+    """The address and port ssh itself would connect to for host (its config's HostName/Port)."""
+    target = f"{user}@{host}" if user else host
+    out = subprocess.run(["ssh", "-G", target], capture_output=True, text=True, check=True).stdout
+    conf = dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+    return conf.get("hostname", host), int(conf.get("port", "22"))
+
+
+def wait_for_sshd(addr, port, limit=SSHD_WAIT):
+    """Waits until the board's SSH port takes a TCP connection: right after a flash or reset,
+    sshd isn't listening yet. Only the port is waited for; the login itself is tried once.
+    Returns the seconds waited, or None if the port never took a connection within limit."""
+    t0 = time.monotonic()
+    while True:
+        try:
+            with socket.create_connection((addr, port), timeout=3):
+                return time.monotonic() - t0
+        except OSError:
+            pass
+        if time.monotonic() - t0 >= limit:
+            return None
+        time.sleep(1)
 
 
 class Run:
@@ -412,6 +442,13 @@ def main():
     t0 = time.monotonic()
     now = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
     print(f"smoke run on {board['name']} ({args.host}), {now}")
+    addr, port = ssh_address(args.host, args.user)
+    waited = wait_for_sshd(addr, port)
+    if waited is None:
+        print(f"smoke: sshd not reachable after {SSHD_WAIT} s ({addr} port {port}): "
+              "is the board up and on the network?", file=sys.stderr)
+        return 1
+    print(f"sshd reachable after {waited:.1f} s")
     if not args.no_console and "fs" in wanted:
         refresh_card_check(run, args.port, password)
     ssh = boardio.Ssh(args.host, args.user)
