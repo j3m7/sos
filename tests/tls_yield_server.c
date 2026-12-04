@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// tests/test_tls_yield.c's server side (tls_yield_server.h): OpenSSL only.
+// tests/test_tls_yield.c's and tests/test_tls_keyupdate.c's server side (tls_yield_server.h):
+// OpenSSL only.
 
 #include "tls_yield_server.h"
 
@@ -160,6 +161,20 @@ int yield_server_give(yield_server_t *s, const char *buf, int sz) {
 
 int yield_server_send(yield_server_t *s, const char *text) {
     return SSL_write(s->ssl, text, (int)strlen(text));
+}
+
+int yield_server_recv(yield_server_t *s, char *buf, int sz) {
+    int n = SSL_read(s->ssl, buf, sz);
+    ERR_clear_error();
+    return n;
+}
+
+int yield_server_key_update(yield_server_t *s) {
+    if (SSL_key_update(s->ssl, SSL_KEY_UPDATE_REQUESTED) != 1)
+        return 0;
+    int ok = SSL_do_handshake(s->ssl) == 1;      // sends it
+    ERR_clear_error();
+    return ok;
 }
 
 void yield_server_free(yield_server_t *s) {
