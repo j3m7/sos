@@ -238,7 +238,8 @@ static bool edit_step(shell_t *sh, void *arg, bool cancel) {
 // The most text the editor may hold now: what the heap can spare, up to EDITOR_MAX_TEXT.
 static size_t text_limit(void) {
     size_t free = heap_free();
-    size_t limit = free > HEAP_RESERVE ? free - HEAP_RESERVE : 0;
+    size_t keep = heap_reserve();                       // more while TLS connections open (#763)
+    size_t limit = free > keep ? free - keep : 0;
     return limit > EDITOR_MAX_TEXT ? EDITOR_MAX_TEXT : limit;
 }
 

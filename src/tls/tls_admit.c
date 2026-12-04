@@ -9,6 +9,10 @@
 #define STR_(x) #x
 #define STR(x) STR_(x)
 
+bool tls_counts_as_opening(bool plain, bool handshaking, uint64_t now_us, uint64_t deadline_us) {
+    return !plain && handshaking && now_us <= deadline_us;
+}
+
 const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
                       bool plain, size_t heap_free, size_t heap_largest, size_t ring) {
     if (open >= TLS_MAX_CONNS)

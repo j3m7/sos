@@ -10,6 +10,8 @@
 // directory. FatFs (FF_FS_LOCK) refuses to open, delete or rename a file another job has open.
 
 #include "files/files.h"
+#include "files/freecount.h"
+#include "files/partname.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,10 +145,17 @@ const char *files_error_at(int fr, files_op_t op, const char *path) {
     if (there && (fi.fattrib & AM_RDO))
         return "read-only";
     DWORD free_clusters;
-    FATFS *fs;
-    if (f_getfree("", &free_clusters, &fs) == FR_OK && free_clusters == 0)
+    if (!freecount_cheap(&free_clusters))
+        return "the card is full, or its directory can't take another entry";
+    if (free_clusters == 0)
         return "the card is full";
     return "its directory can't take another entry";
+}
+
+void files_part_exists(shell_t *sh, const char *cmd, const char *part) {
+    shell_eprintf(sh, "%s: ", cmd);
+    shell_ewrite(sh, part, strlen(part));
+    shell_eprintf(sh, ": exists (move or remove it)\n");
 }
 
 // Resolve an argument against the shell's working directory and make sure the card is mounted.
@@ -676,10 +685,10 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
         goto fail;
     if (!may_write(sh, "cp", j->dst_path))
         goto fail;
-    // The copy goes to <to>.part and replaces <to> only once whole (files_install_part()): an
-    // abort or a full card leaves the old <to> as it was (#556).
-    if (snprintf(j->part_path, sizeof(j->part_path), "%s.part", j->dst_path) >=
-            (int)sizeof(j->part_path)) {
+    // The copy goes to <to>.part (part_name(): a name too long for it cut first) and replaces
+    // <to> only once whole (files_install_part()): an abort or a full card leaves the old <to>
+    // as it was (#556).
+    if (!part_name(j->part_path, sizeof(j->part_path), j->dst_path)) {
         shell_eprintf(sh, "cp: path too long\n");
         shell_job_failed(sh);
         goto fail;
@@ -709,7 +718,7 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     fr = f_open(&j->dst, j->part_path, FA_WRITE | FA_CREATE_NEW);
     if (fr != FR_OK) {
         if (fr == FR_EXIST)
-            shell_eprintf(sh, "cp: %s.part exists (move or remove it)\n", b);
+            files_part_exists(sh, "cp", path_basename(j->part_path));
         else
             shell_eprintf(sh, "cp: %s: %s\n", b, files_error_at(fr, FILES_CREATE, j->part_path));
         shell_job_failed(sh);

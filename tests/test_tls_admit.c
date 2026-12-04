@@ -183,6 +183,17 @@ TEST(the_roots_file_counts_at_setup) {
     CHECK(why && strstr(why, "not enough free memory for a TLS connection"));
 }
 
+// What counts as still opening (#763): a TLS connection before it is ready, up to its deadline.
+// Past it (a stopped job doesn't poll its connection, so it isn't failed yet) it no longer holds
+// the heap's reserve up; nor does a plain connection, or one that is ready.
+TEST(an_opening_connection_past_its_deadline_doesnt_count) {
+    CHECK(tls_counts_as_opening(false, true, 1000, 5000));
+    CHECK(tls_counts_as_opening(false, true, 5000, 5000));
+    CHECK(!tls_counts_as_opening(false, true, 5001, 5000));
+    CHECK(!tls_counts_as_opening(true, true, 1000, 5000));
+    CHECK(!tls_counts_as_opening(false, false, 1000, 5000));
+}
+
 TEST_MAIN(
     RUN(the_roots_file_counts_at_setup);
     RUN(holes_refuse_what_the_total_admits);
@@ -201,4 +212,5 @@ TEST_MAIN(
     RUN(plain_connections_need_less_heap);
     RUN(clock_not_set);
     RUN(ip_literal_hosts);
+    RUN(an_opening_connection_past_its_deadline_doesnt_count);
 )

@@ -204,74 +204,78 @@ static void tls_failed(shell_t *sh, login_job_t *j) {
 // server. So `mail add` stamps the state directory with the server and the login (`owner`), and a
 // stamp for another mailbox has the old states removed first, their pending changes counted.
 
+// claim_state()'s working space: on the heap for the call only.
+typedef struct {
+    char dir[MAIL_SYNC_PATH_MAX], have[MAIL_HOST_MAX + MAIL_USER_MAX + 4];
+    char path[MAIL_SYNC_PATH_MAX + 264];    // dir, '/' and a long file name
+    FILINFO fi;
+    DIR d;
+    FIL f;                                  // the owner stamp, then each state file
+} claim_work_t;
+
 // The local changes not yet sent in the state file at path (0 if it can't be read).
-static uint32_t state_pending(const char *path) {
-    static FIL f;
+static uint32_t state_pending(const char *path, FIL *f) {
     uint8_t buf[MAIL_STATE_HEADER];
     UINT got = 0;
-    if (f_open(&f, path, FA_READ) != FR_OK)
+    if (f_open(f, path, FA_READ) != FR_OK)
         return 0;
     mail_fstate_t st = {0};
     uint32_t count = 0, pending = 0, last = 0;
-    if (f_read(&f, buf, MAIL_STATE_HEADER, &got) == FR_OK && got == MAIL_STATE_HEADER &&
+    if (f_read(f, buf, MAIL_STATE_HEADER, &got) == FR_OK && got == MAIL_STATE_HEADER &&
         !mail_fstate_header(buf, &st, &count)) {
         for (uint32_t i = 0; i < count; i++) {
             mail_rec_t r;
-            if (f_read(&f, buf, MAIL_STATE_RECORD, &got) != FR_OK || got != MAIL_STATE_RECORD ||
+            if (f_read(f, buf, MAIL_STATE_RECORD, &got) != FR_OK || got != MAIL_STATE_RECORD ||
                 mail_fstate_record(buf, &st, last, &r))
                 break;
             last = r.uid;
             pending += mail_rec_pending(&r);
         }
     }
-    f_close(&f);
+    f_close(f);
     return pending;
 }
 
-static void claim_state(shell_t *sh, const mail_account_t *a) {
-    static char dir[MAIL_SYNC_PATH_MAX], have[MAIL_HOST_MAX + MAIL_USER_MAX + 4];
-    static char path[MAIL_SYNC_PATH_MAX + 264];     // dir, '/' and a long file name
-    static FILINFO fi;
-    static DIR d;
+static void claim_state(shell_t *sh, const mail_account_t *a, claim_work_t *w) {
     char want[MAIL_HOST_MAX + MAIL_USER_MAX + 4];
     int wn = snprintf(want, sizeof(want), "%s\n%s\n", a->host, a->user);
-    snprintf(dir, sizeof(dir), "%s/%s", MAIL_STATE_DIR, a->name);
-    snprintf(path, sizeof(path), "%s/owner", dir);
-    FIL f;
+    snprintf(w->dir, sizeof(w->dir), "%s/%s", MAIL_STATE_DIR, a->name);
+    snprintf(w->path, sizeof(w->path), "%s/owner", w->dir);
     UINT got = 0;
-    bool stamped = f_open(&f, path, FA_READ) == FR_OK;
+    bool stamped = f_open(&w->f, w->path, FA_READ) == FR_OK;
     if (stamped) {
-        f_read(&f, have, sizeof(have) - 1, &got);
-        f_close(&f);
-        have[got] = '\0';
+        f_read(&w->f, w->have, sizeof(w->have) - 1, &got);
+        f_close(&w->f);
+        w->have[got] = '\0';
     }
-    if (stamped && strcmp(have, want) != 0 && f_opendir(&d, dir) == FR_OK) {
+    if (stamped && strcmp(w->have, want) != 0 && f_opendir(&w->d, w->dir) == FR_OK) {
         uint32_t states = 0, pending = 0;
-        while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-            size_t n = strlen(fi.fname);
-            bool state = n > 6 && !strcmp(fi.fname + n - 6, ".state");
-            if ((fi.fattrib & AM_DIR) || !(state || !strcmp(fi.fname, "folders")))
+        while (f_readdir(&w->d, &w->fi) == FR_OK && w->fi.fname[0]) {
+            const char *name = w->fi.fname;
+            size_t n = strlen(name);
+            bool state = n > 6 && !strcmp(name + n - 6, ".state");
+            if ((w->fi.fattrib & AM_DIR) || !(state || !strcmp(name, "folders")))
                 continue;
-            int pn = snprintf(path, sizeof(path), "%s/%s", dir, fi.fname);
-            if (pn < 0 || (size_t)pn >= sizeof(path))
+            int pn = snprintf(w->path, sizeof(w->path), "%s/%s", w->dir, name);
+            if (pn < 0 || (size_t)pn >= sizeof(w->path))
                 continue;
             if (state)
-                pending += state_pending(path);
-            if (f_unlink(path) == FR_OK)
+                pending += state_pending(w->path, &w->f);
+            if (f_unlink(w->path) == FR_OK)
                 states += state;
         }
-        f_closedir(&d);
+        f_closedir(&w->d);
         shell_printf(sh, "mail add: '%s' was another mailbox before: its sync state here (%u "
                          "folder(s), %u local change(s) not sent) was removed\n",
                      a->name, (unsigned)states, (unsigned)pending);
-        snprintf(path, sizeof(path), "%s/owner", dir);
+        snprintf(w->path, sizeof(w->path), "%s/owner", w->dir);
     }
     f_mkdir(MAIL_STATE_DIR);
-    f_mkdir(dir);
-    if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
-        UINT w = 0;
-        f_write(&f, want, (UINT)wn, &w);
-        f_close(&f);
+    f_mkdir(w->dir);
+    if (f_open(&w->f, w->path, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
+        UINT wr = 0;
+        f_write(&w->f, want, (UINT)wn, &wr);
+        f_close(&w->f);
     }
 }
 
@@ -284,15 +288,19 @@ static void logged_in(shell_t *sh, login_job_t *j) {
                      j->a.name, j->a.host, j->a.smtp, j->a.user, (unsigned)ms);
         return;
     }
-    const char *err = mail_store_add(&j->a);
+    // The state stamp's working space first: an account saved is an account claimed.
+    claim_work_t *cw = heap_alloc_reserved(HEAP_MAIL, sizeof(*cw));
+    const char *err = cw ? mail_store_add(&j->a) : "out of memory";
     if (err) {
+        heap_release(HEAP_MAIL, cw);
         fail(sh, "mail add", j->a.name, err);
         shell_eprintf(sh, "mail add: the account isn't saved\n");
         return;
     }
     shell_printf(sh, "mail: account '%s' added: logged in to %s and %s as %s (%u ms)\n",
                  j->a.name, j->a.host, j->a.smtp, j->a.user, (unsigned)ms);
-    claim_state(sh, &j->a);
+    claim_state(sh, &j->a, cw);
+    heap_release(HEAP_MAIL, cw);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s added (%s, user %s)", j->a.name,
             j->a.host, j->a.user);
 }
@@ -1096,24 +1104,32 @@ static __attribute__((noinline)) int read_targets(const char *account, char *tex
 }
 
 // The Trash (the folder LIST marks \Trash, else one named Trash or [Gmail]/Trash) and the move
-// targets that are in this LIST.
-// LIST's folders as mail_folder_pick() takes them (over the packed names, by length).
-static mail_list_entry_t pick_list[FOLDERS_MAX];
+// targets that are in this LIST: mail_folder_pick()'s input and output, on the heap for the
+// call only.
+typedef struct {
+    mail_list_entry_t list[FOLDERS_MAX];    // LIST's folders (over the packed names, by length)
+    int idx[MAIL_TARGETS_MAX];
+} pick_work_t;
 
-static unsigned pick_entries(const folders_t *fs) {
+static unsigned pick_entries(const folders_t *fs, mail_list_entry_t *list) {
     for (unsigned i = 0; i < fs->n; i++) {
-        pick_list[i].name = fs->names + fs->f[i].off;
-        pick_list[i].len = fs->f[i].len;
-        pick_list[i].attrs = fs->f[i].attrs;
+        list[i].name = fs->names + fs->f[i].off;
+        list[i].len = fs->f[i].len;
+        list[i].attrs = fs->f[i].attrs;
     }
     return fs->n;
 }
 
-// The Trash and the move targets of this sync, from this LIST only (mail_folder_pick()).
-static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) {
+// The Trash and the move targets of this sync, from this LIST only (mail_folder_pick()). False,
+// said, without the memory for it.
+static bool sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) {
     folders_t *fs = w->fs;
-    static const char *names[MAIL_TARGETS_MAX];     // the main loop's, off the stack
-    static int idx[MAIL_TARGETS_MAX];
+    pick_work_t *pw = heap_alloc_reserved(HEAP_MAIL, sizeof(*pw));
+    if (!pw) {
+        fail(sh, "mail sync", j->a.name, "out of memory");
+        return false;
+    }
+    const char **names = w->targets;        // the file's names, then those LIST has (or NULL)
     int n = read_targets(j->a.name, w->targets_text, names);
     w->targets_bad = n < 0;
     w->ntargets = n > 0 ? (unsigned)n : 0;
@@ -1121,13 +1137,16 @@ static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) 
         shell_eprintf(sh, "mail sync: %s's move targets file isn't valid: no move is sent this "
                           "time\n", j->a.name);
     int trash;
-    mail_folder_pick(pick_list, pick_entries(fs), names, w->ntargets, &trash, &w->trash_marked,
-                     idx);
+    mail_folder_pick(pw->list, pick_entries(fs, pw->list), names, w->ntargets, &trash,
+                     &w->trash_marked, pw->idx);
     w->trash[0] = '\0';
     if (trash >= 0)
         folder_name(fs, (unsigned)trash, w->trash, sizeof(w->trash));
     for (unsigned i = 0; i < w->ntargets; i++)      // the file's copy: the same bytes as LIST's
-        w->targets[i] = idx[i] >= 0 ? names[i] : NULL;
+        if (pw->idx[i] < 0)
+            w->targets[i] = NULL;
+    heap_release(HEAP_MAIL, pw);
+    return true;
 }
 
 // Whether `sync <folder>` names this folder: its server name, its shown name, or INBOX.
@@ -1334,7 +1353,8 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
             fail(sh, "mail sync", j->a.name, "the card changed during the sync");
             return true;
         }
-        sync_trash_and_targets(sh, j, w);
+        if (!sync_trash_and_targets(sh, j, w))
+            return true;
         sync_choose(sh, j, w);
         if (w->failed)
             return true;
@@ -1379,8 +1399,8 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     if (!err && folder && strlen(folder) > IMAP_TOKEN_MAX)
         err = "the folder name is too long";
     // What a sync holds at once (email-sync.md §3), and the TLS connection still to come.
-    size_t need = sizeof(sync_work_t) + sizeof(folders_t) + mail_sync_size(j->a.cap) +
-                  TLS_HEAP_NEEDED + MAIL_HEAP_KEEP;
+    size_t need = sizeof(sync_work_t) + sizeof(folders_t) + sizeof(pick_work_t) +
+                  mail_sync_size(j->a.cap) + TLS_HEAP_NEEDED + MAIL_HEAP_KEEP;
     char why[96];
     if (!err && heap_free() < need) {
         snprintf(why, sizeof(why), "not enough free memory for a sync (%u KB needed, %u KB free)",

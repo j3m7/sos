@@ -117,8 +117,7 @@ DESCRIPTION
     The slow checks run only on 'health full' or 'health run <name>':
         ram         a march test (March C-, six data patterns) over free heap,
                     taken a 4 KB block at a time while about 96 KB stays
-                    free, and over the free 4 KB scratch bank, put back as it
-                    was. A wrong read is tested again: WARN if it doesn't come
+                    free. A wrong read is tested again: WARN if it doesn't come
                     back, FAIL if the same address is wrong twice (power-cycle;
                     keys and seals are refused until a reset). Each wrong read
                     is logged with its address. Memory in use isn't tested
@@ -131,7 +130,7 @@ DESCRIPTION
                     on problems, FAIL on clusters two files share or that are
                     used but marked free (the next write can overwrite a file;
                     'sd check fix' first). SKIP on a mounted card. The card
-                    stays unmounted; any file command mounts it again
+                    stays unmounted; 'sd mount' mounts it again
 
     A change of status is logged (facility kern): a FAIL at err, a WARN at
     warning, the way back to PASS at notice. A board that stays healthy logs

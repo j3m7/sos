@@ -1,0 +1,98 @@
+# SOS patch to lwIP's src/core/init.c (#789): remove ONE compile-time sanity check, the one that
+# wants TCP_WND to fit in the packet pool. Applied at configure time by cmake/lwip_patch.cmake,
+# which refuses to build if init.c is not the exact file this was made against. Every other lwIP
+# sanity check is kept; LWIP_DISABLE_TCP_SANITY_CHECKS stays 0.
+#
+# 1. What the check protects against
+#    lwIP lets an application keep the pbufs it is handed: a receive callback may hold them, or
+#    return ERR_MEM so that lwIP keeps them as refused data. Received frames are allocated from
+#    PBUF_POOL, so such an application can have a whole TCP window sitting in the pool. If the
+#    pool is smaller than one window, the next frames find it empty and are dropped, and the
+#    connection stalls on resends. The check (TCP_WND > PBUF_POOL_SIZE x (PBUF_POOL_BUFSIZE -
+#    headers)) enforces "one window fits in the pool".
+#
+# 2. Why it doesn't apply to SOS (line numbers as of this patch)
+#    - The Wi-Fi driver takes one pool pbuf per received frame and hands it to lwIP at once:
+#      cyw43_cb_process_ethernet(), pico-sdk lib/cyw43-driver/src/cyw43_lwip.c:272-289
+#      (pbuf_alloc(PBUF_RAW, len, PBUF_POOL), then netif->input = ethernet_input, synchronous
+#      with NO_SYS 1). A frame the pool can't hold is dropped there.
+#    - TLS (fetch, http, mail, NTS-KE, tls): tcp_recv_cb(), src/tls/tls.c:244-264, copies the
+#      chain into c->rx, a ring sized to the connection's whole receive window (rx_window,
+#      tls.c:619), and frees it. It returns ERR_MEM only if the ring is full, which the window
+#      (reopened only as wolfSSL takes data) should not allow.
+#    - SSH: ssh_server_recv(), src/ssh/pico-sshd/server.c:285-340, does the same into
+#      rb_tcp_in, at least the session's window (PICO_SSHD_TCP_WND); busy_recv() (:619-628)
+#      discards. The one case that holds pbufs: frames that arrive before ssh_session_setup()
+#      has allocated the session's buffers (rx_held, :314-325) are kept until the next pass of
+#      the main loop; bounded by the 8-segment session window, in practice the client's first
+#      one to three frames.
+#    - UDP and raw: q_udp_recv() (src/time/nts.c:309, frees at :322) and ping's recv_cb()
+#      (src/net/ping.c:105, frees at :124); lwIP's own DNS and SNTP free what they read.
+#    So in-order data never waits in the pool.
+#
+# 3. What can still pin pool buffers
+#    - Out-of-order segments after a loss: at most TCP_OOSEQ_MAX_PBUFS (6, config/lwipopts.h)
+#      per connection.
+#    - refused_data: at most one chain per connection, only after an ERR_MEM above.
+#    - rx_held above, for a new SSH session, until the next main-loop pass.
+#
+# 4. Several connections at once
+#    Fetch plus three SSH sessions could, all losing packets at the same moment, want more
+#    out-of-order buffers between them (4 x 6 = 24) than the pool holds. The removed check never
+#    covered this either: it compares ONE window with the whole pool. What happens then: lwIP's
+#    PBUF_POOL_FREE_OOSEQ (default 1 in lwip/pbuf.h, not overridden in config/lwipopts.h) marks
+#    the pool empty, and PBUF_CHECK_FREE_OOSEQ() in sys_check_timeouts() (pico-sdk
+#    pico_lwip/lwip_nosys.c) frees a connection's out-of-order queue. The cost is drops and
+#    resends, never corruption or deadlock. `wifi stats` shows it: "packets n/12 in use (most m,
+#    k failures)", where failures counts every time the pool was found empty.
+#
+# 5. Evidence (dev-1, 2026-12-03; PR #837)
+#    - Before (#789): after a 2 MB sftp put and get plus an 89 KB https fetch, the pool's peak
+#      was 2 of 16, with 0 failures.
+#    - A/B: main 1ed32293 (pool 16) against this patch (93cf8d8d, pool 12), the same 10,950,833
+#      byte bash-5.2.tar.gz, each run in turn on one board, KB/s:
+#
+#        fetch           main (16)    pool 12
+#        gnu to card     192, 182     190, 181
+#        gnu to pipe     210, 208     207, 207
+#        ocf to card     307, 312     337, 308
+#        ocf to pipe     439, 430     458, 455
+#        gnu to pipe,    203          207
+#          3 SSH open
+#
+#      Pool after the 8 fetches: most 7 of 16 on main, most 7 of 12 with the patch, 0 failures
+#      on both; 0 segments resent on both. A peak of 7 fits one connection's out-of-order cap
+#      (6) and a frame in flight. mem with 3 SSH sessions open mid-fetch: 219,144 B in use on
+#      both, of 336,200 (main) and 342,328 (patch); the largest free block 98,276 and 106,468.
+#      A full smoke run (87 checks) passed on the patched image, with 0 pool failures after it.
+#    - Window history: #678 (fetch's 16-segment window, about 2x the 8-segment rate), #704
+#      (the pool raised from 12 to 16 only to satisfy this check).
+#
+# 6. Why not raise the pool or shrink the window instead
+#    Four more pool buffers cost 6,128 bytes of RAM (16 vs 12 x 1,532) for frames that are
+#    never held. A 12-segment fetch window would pass the check honestly, but #678's runs show
+#    it 25-35% slower than 16 segments wherever the window is the limit.
+#
+# 7. When to revisit (and drop this patch, or raise PBUF_POOL_SIZE)
+#    - A receive path starts keeping pbufs: a zero-copy change, or a callback that returns
+#      ERR_MEM as a matter of course.
+#    - TCP_OOSEQ_MAX_PBUFS, the windows (TCP_WND, SOS_TCP_WND_SMALL, PICO_SSHD_TCP_WND) or the
+#      number of connections change.
+#    - lwIP is updated: cmake/lwip_patch.cmake stops the build until the patch is remade.
+#    config/lwipopts.h points here next to PBUF_POOL_SIZE.
+#
+--- src/core/init.c
++++ src/core/init.c
+@@ -324,9 +324,9 @@
+ #if !MEMP_MEM_MALLOC && PBUF_POOL_SIZE && (PBUF_POOL_BUFSIZE <= (PBUF_LINK_ENCAPSULATION_HLEN + PBUF_LINK_HLEN + PBUF_IP_HLEN + PBUF_TRANSPORT_HLEN))
+ #error "lwip_sanity_check: WARNING: PBUF_POOL_BUFSIZE does not provide enough space for protocol headers. If you know what you are doing, define LWIP_DISABLE_TCP_SANITY_CHECKS to 1 to disable this error."
+ #endif
+-#if !MEMP_MEM_MALLOC && PBUF_POOL_SIZE && (TCP_WND > (PBUF_POOL_SIZE * (PBUF_POOL_BUFSIZE - (PBUF_LINK_ENCAPSULATION_HLEN + PBUF_LINK_HLEN + PBUF_IP_HLEN + PBUF_TRANSPORT_HLEN))))
+-#error "lwip_sanity_check: WARNING: TCP_WND is larger than space provided by PBUF_POOL_SIZE * (PBUF_POOL_BUFSIZE - protocol headers). If you know what you are doing, define LWIP_DISABLE_TCP_SANITY_CHECKS to 1 to disable this error."
+-#endif
++/* Removed by SOS: the check that TCP_WND fits in PBUF_POOL_SIZE pool buffers. SOS's receive
++   paths copy every frame out and free it, so a window never sits in the pool; why, and when to
++   revisit it: src/net/patches/lwip-init-pool-check.patch (#789). */
+ #if TCP_WND < TCP_MSS
+ #error "lwip_sanity_check: WARNING: TCP_WND is smaller than MSS. If you know what you are doing, define LWIP_DISABLE_TCP_SANITY_CHECKS to 1 to disable this error."
+ #endif

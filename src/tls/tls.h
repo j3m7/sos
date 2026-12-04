@@ -122,6 +122,10 @@ bool tls_is_plain(const tls_conn_t *c);
 // Advance the connection; returns its state.
 tls_state_t tls_poll(tls_conn_t *c);
 
+// The main loop, every pass: counts the connections still opening again for the heap's reserve
+// (#763), so one whose job is stopped stops counting once its deadline has passed.
+void tls_tick(void);
+
 // Read up to len bytes. Returns the number read, 0 if nothing is available yet, or -1 when the
 // connection is closed or failed (then see tls_poll()).
 int tls_read(tls_conn_t *c, void *buf, size_t len);

@@ -20,10 +20,10 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   while the clock isn't set), and each boot starts a file with a `--- boot: SOS <commit>, last
   reset: <why> ---` line. Warnings and errors are written at once, the rest within 5 s. The card
   is mounted for this at boot; without one, messages wait in the 4 KB history, a mount is tried
-  quietly every minute (not after `sd unmount`, until something mounts the card again), and
+  quietly every minute (not after `sd unmount`, until `sd mount`), and
   once one is in they're written, with a line saying how many were dropped meanwhile.
   Encrypted or plain, whichever card is in. A failed write stops the files until the card is
-  mounted again (with the card still mounted: `sd unmount`, then `sd`). One that fails only for
+  mounted again (with the card still mounted: `sd unmount`, then `sd mount`). One that fails only for
   a while is tried again every 5 s by itself: memory short, a log file open in a reader (an SFTP
   get of `auth.log`, `more`), every FatFs file handle in use, or the card full (until space is
   freed). `log` shows the state; `log file <level>` sets what's written (default `info`).
@@ -189,9 +189,8 @@ without `temp cal` still reads the configuration (and ignores it).
 
 | Region | Use |
 |---|---|
-| Main RAM (512 KB) | data, heap, and the core 0 stack (top 8 KB, `SOS_CORE0_STACK_SIZE`) |
-| SCRATCH_X (4 KB) | core 1 stack (`PICO_CORE1_STACK_SIZE`), as in the SDK default; while Lua runs, core 1 uses a 32 KB stack from the heap instead |
-| SCRATCH_Y (4 KB) | free |
+| Main RAM (512 KB) | data and heap, to its end |
+| SCRATCH_X + SCRATCH_Y (2 x 4 KB) | the core 0 stack (8 KB, `SOS_CORE0_STACK_SIZE`), since #787; nothing else may be placed there (the linker script asserts it). Core 1 has no stack of its own: while Lua runs it uses a 32 KB stack from the heap |
 | Flash, last 4 KB sector | keys: SSH host key, first copy (page 0); page 1 held the SD cards' device key of older firmware, wiped at boot since #409 |
 | Flash, 2 sectors below it | configuration (A/B records) |
 | Flash, the sector below those | the board's root secret (open boards; the configuration, host key, console password verifier and SD card keys are sealed under keys derived from it), see [`src/core/README.md`](../src/core/README.md) |
@@ -212,11 +211,17 @@ for the debug build on 2026-12-02). An image that
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
-The core 0 stack is moved out of SCRATCH_Y by the linker script overrides in `config/ld/`.
+The core 0 stack is placed in the two scratch banks by the linker script overrides in
+`config/ld/` (#787), so the heap runs to the end of main RAM, straight under the stack. MSPLIM
+(`PICO_USE_STACK_GUARDS`) faults an overflow before it reaches the heap. The SDK's own core 1
+stack is discarded: a `multicore_launch_core1()`, which would use it, fails the link.
 Interrupt handlers, including lwIP/CYW43 network processing, share it. The `mem` shell command
 reports the stack high-water mark; after SSH logins it peaks at about 3.3 KB in the debug build
-and 3.8 KB in the release and minsize builds (2026-12-02). It also shows how deep the
-last Lua script went into core 1's stack.
+and 3.8 KB in the release and minsize builds (2026-12-02). Nested scripts go deeper: a line's
+output passes up through each script level. Over SSH, `sh s1.sh | grep . > f &` with four
+scripts nested, each line piped through `grep .`, peaks at 3.3 KB in the debug build since
+#819 (4.8 KB before, 2026-12-03). It also shows how deep the last Lua script went into core 1's
+stack.
 
 ## What runs together in the heap
 
@@ -234,7 +239,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 | `mail sync` | its own check, about 146 KB free (the sync's state and its TLS connection) |
 | A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a FatFs file object (about 600 bytes) for the moment it reads each line |
 | Scheduled tasks (`cron`) | 0.5 KB static for the 16 entries, and their command lines (each at its own length); while a task runs, its runner (a shell and its line, about 5 KB) and what the command itself takes, as typed |
-| A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. It starts only if core 1's stack (when parked, in one block), 6 KB of buffers and 24 KB for its state fit above the 64 KB reserve ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710) |
+| A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. It starts only if core 1's stack (when parked, in one block), 6 KB of buffers and 24 KB for its state fit above the 64 KB reserve ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710; 64 KB more for each TLS connection still opening, #763) |
 
 During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
 259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`

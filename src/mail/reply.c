@@ -9,6 +9,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "core/heaptag.h"
 #include "mail/mime.h"
 
 // --- addresses -----------------------------------------------------------------------------------
@@ -181,7 +182,6 @@ static void clean_name(const char *raw, char *out, size_t cap) {
 }
 
 bool mail_addr_next(const char **p, mail_addr_t *a) {
-    static char raw[512];
     const char *s = *p, *e = s + strlen(s);
     while (true) {
         while (s < e && (blank(*s) || *s == ',' || *s == ';'))
@@ -198,7 +198,7 @@ bool mail_addr_next(const char **p, mail_addr_t *a) {
         const char *next = end < e ? end + 1 : e;
         const char *lt = find_top(s, end, "<", true);
         memset(a, 0, sizeof(*a));
-        buf_t b = {raw, sizeof(raw), 0};
+        buf_t b = {a->raw, sizeof(a->raw), 0};
         if (lt < end) {
             const char *gt = lt + 1;
             while (gt < end && *gt != '>')
@@ -212,7 +212,7 @@ bool mail_addr_next(const char **p, mail_addr_t *a) {
         s = next;
         if (!a->addr[0])
             continue;                           // "Undisclosed recipients:;" and the like
-        clean_name(raw, a->name, sizeof(a->name));
+        clean_name(a->raw, a->name, sizeof(a->name));
         if (!strcasecmp(a->name, a->addr))
             a->name[0] = '\0';
         a->ok = draft_addr_ok(a->addr, strlen(a->addr));
@@ -279,6 +279,7 @@ typedef struct {
     buf_t line;                             // the To or Cc line being made
     size_t room;                            // bytes the To and Cc lines may still take
     bool first;
+    mail_addr_t a;                          // the address being looked at
 } rcpt_t;
 
 static void left_out(rcpt_t *r, const char *addr) {
@@ -290,59 +291,58 @@ static void left_out(rcpt_t *r, const char *addr) {
 static void add_list(rcpt_t *r, const char *list, bool skip_self) {
     if (!has_text(list))
         return;
-    static mail_addr_t a;
+    mail_addr_t *a = &r->a;
     const char *p = list;
-    while (mail_addr_next(&p, &a)) {
-        if (!a.ok) {
-            left_out(r, a.addr);
+    while (mail_addr_next(&p, a)) {
+        if (!a->ok) {
+            left_out(r, a->addr);
             continue;
         }
-        if (skip_self && is_self(r->src, a.addr))
+        if (skip_self && is_self(r->src, a->addr))
             continue;
         bool dup = false;
         for (unsigned i = 0; i < r->info->taken && !dup; i++)
-            dup = !strcasecmp(r->taken[i], a.addr);
+            dup = !strcasecmp(r->taken[i], a->addr);
         if (dup)
             continue;
-        size_t cost = (r->first ? 0 : 2) + strlen(a.addr) + (a.name[0] ? strlen(a.name) + 3 : 0);
+        size_t cost = (r->first ? 0 : 2) + strlen(a->addr) +
+                      (a->name[0] ? strlen(a->name) + 3 : 0);
         if (r->info->taken >= DRAFT_RCPT_MAX || cost > r->room) {
-            left_out(r, a.addr);
+            left_out(r, a->addr);
             continue;
         }
         if (!r->first)
             puts_(&r->line, ", ");
-        if (a.name[0]) {
-            puts_(&r->line, a.name);
+        if (a->name[0]) {
+            puts_(&r->line, a->name);
             puts_(&r->line, " <");
-            puts_(&r->line, a.addr);
+            puts_(&r->line, a->addr);
             puts_(&r->line, ">");
         } else {
-            puts_(&r->line, a.addr);
+            puts_(&r->line, a->addr);
         }
         r->room -= cost;
         r->first = false;
-        snprintf(r->taken[r->info->taken++], DRAFT_ADDR_MAX + 1, "%s", a.addr);
+        snprintf(r->taken[r->info->taken++], DRAFT_ADDR_MAX + 1, "%s", a->addr);
     }
 }
 
 // True if every address of list is one of self (and there is at least one).
-static bool all_self(const mail_reply_src_t *src, const char *list) {
-    static mail_addr_t a;
+static bool all_self(const mail_reply_src_t *src, const char *list, mail_addr_t *a) {
     const char *p = list;
     unsigned n = 0;
-    while (mail_addr_next(&p, &a)) {
-        if (!is_self(src, a.addr))
+    while (mail_addr_next(&p, a)) {
+        if (!is_self(src, a->addr))
             return false;
         n++;
     }
     return n > 0;
 }
 
-static bool any_ok(const char *list) {
-    static mail_addr_t a;
+static bool any_ok(const char *list, mail_addr_t *a) {
     const char *p = list;
-    while (mail_addr_next(&p, &a))
-        if (a.ok)
+    while (mail_addr_next(&p, a))
+        if (a->ok)
             return true;
     return false;
 }
@@ -407,19 +407,43 @@ static void references_of(const char *refs, const char *msgid, buf_t *b) {
     puts_(b, msgid);
 }
 
+// mail_reply_head()'s working space: on the heap for the call only, not in .bss for good.
+typedef struct {
+    char subject[DRAFT_SUBJECT_MAX + 1], refs[DRAFT_IDS_MAX + 2];
+    rcpt_t r;
+    char to_line[DRAFT_HEADER_MAX], cc_line[DRAFT_HEADER_MAX];
+    char who[DRAFT_NAME_MAX + 1], date[80];
+} head_work_t;
+
+static void head_write(const mail_reply_src_t *src, buf_t *b, mail_reply_info_t *info,
+                       head_work_t *w);
+
 size_t mail_reply_head(const mail_reply_src_t *src, char *out, size_t cap,
                        mail_reply_info_t *info) {
     memset(info, 0, sizeof(*info));
     if (cap < MAIL_REPLY_HEAD_MAX)
         return 0;
-    static char subject[DRAFT_SUBJECT_MAX + 1], refs[DRAFT_IDS_MAX + 2];
+    head_work_t *w = heap_alloc_reserved(HEAP_MAIL, sizeof(*w));
+    if (!w) {
+        info->oom = true;
+        return 0;
+    }
+    buf_t b = {out, cap, 0};
+    head_write(src, &b, info, w);
+    heap_release(HEAP_MAIL, w);
+    return b.len < cap ? b.len : 0;
+}
+
+static void head_write(const mail_reply_src_t *src, buf_t *b, mail_reply_info_t *info,
+                       head_work_t *w) {
+    char *subject = w->subject, *refs = w->refs;
     subject_of(src->subject, subject);
     const char *p = has_text(src->message_id) ? src->message_id : "", *id;
     size_t idn;
     if (next_id(&p, &id, &idn))
         snprintf(info->message_id, sizeof(info->message_id), "%.*s", (int)idn, id);
     info->no_id = !info->message_id[0];
-    buf_t rb = {refs, sizeof(refs), 0};
+    buf_t rb = {refs, sizeof(w->refs), 0};
     refs[0] = '\0';
     if (!info->no_id)
         references_of(src->references, info->message_id, &rb);
@@ -429,68 +453,65 @@ size_t mail_reply_head(const mail_reply_src_t *src, char *out, size_t cap,
     if (!info->no_id)
         fixed += strlen("In-Reply-To: \n") + strlen(info->message_id) + strlen("References: \n") +
                  strlen(refs);
-    static rcpt_t r;
-    memset(&r, 0, sizeof(r));
-    r.src = src;
-    r.info = info;
-    r.room = DRAFT_HEADER_MAX - 1 - fixed;      // fixed is at most ~2.2 KB
-    static char to_line[DRAFT_HEADER_MAX], cc_line[DRAFT_HEADER_MAX];
+    rcpt_t *r = &w->r;
+    memset(r, 0, sizeof(*r));
+    r->src = src;
+    r->info = info;
+    r->room = DRAFT_HEADER_MAX - 1 - fixed;     // fixed is at most ~2.2 KB
 
-    const char *primary = has_text(src->reply_to) && any_ok(src->reply_to) ? src->reply_to
-                                                                           : src->from;
-    bool own = primary == src->from && has_text(src->from) && all_self(src, src->from);
+    const char *primary = has_text(src->reply_to) && any_ok(src->reply_to, &r->a)
+                              ? src->reply_to : src->from;
+    bool own = primary == src->from && has_text(src->from) && all_self(src, src->from, &r->a);
     if (own)
         primary = src->to;                      // a message the account sent: to its To again
-    r.line = (buf_t){to_line, sizeof(to_line), 0};
-    to_line[0] = '\0';
-    r.first = true;
-    add_list(&r, primary, false);
-    r.line = (buf_t){cc_line, sizeof(cc_line), 0};
-    cc_line[0] = '\0';
-    r.first = true;
+    r->line = (buf_t){w->to_line, sizeof(w->to_line), 0};
+    w->to_line[0] = '\0';
+    r->first = true;
+    add_list(r, primary, false);
+    r->line = (buf_t){w->cc_line, sizeof(w->cc_line), 0};
+    w->cc_line[0] = '\0';
+    r->first = true;
     if (src->all) {
         if (!own)
-            add_list(&r, src->to, true);
-        add_list(&r, src->cc, true);
+            add_list(r, src->to, true);
+        add_list(r, src->cc, true);
     }
 
-    buf_t b = {out, cap, 0};
-    puts_(&b, "To: ");
-    puts_(&b, to_line);
-    puts_(&b, "\nCc: ");
-    puts_(&b, cc_line);
-    puts_(&b, "\nBcc: \nSubject: ");
-    puts_(&b, subject);
-    puts_(&b, "\n");
+    puts_(b, "To: ");
+    puts_(b, w->to_line);
+    puts_(b, "\nCc: ");
+    puts_(b, w->cc_line);
+    puts_(b, "\nBcc: \nSubject: ");
+    puts_(b, subject);
+    puts_(b, "\n");
     if (!info->no_id) {
-        puts_(&b, "In-Reply-To: ");
-        puts_(&b, info->message_id);
-        puts_(&b, "\nReferences: ");
-        puts_(&b, refs);
-        puts_(&b, "\n");
+        puts_(b, "In-Reply-To: ");
+        puts_(b, info->message_id);
+        puts_(b, "\nReferences: ");
+        puts_(b, refs);
+        puts_(b, "\n");
     }
-    puts_(&b, "\n\n\n");                         // the block's end, a line to write on, a blank
+    puts_(b, "\n\n\n");                         // the block's end, a line to write on, a blank
 
     // The attribution: the sender's name (or address) and the date as the original has them.
-    static char who[DRAFT_NAME_MAX + 1], date[80];
-    static mail_addr_t a;
+    char *who = w->who, *date = w->date;
+    mail_addr_t *a = &r->a;
     const char *fp = has_text(src->from) ? src->from : "";
     who[0] = '\0';
-    if (mail_addr_next(&fp, &a)) {
-        if (a.name[0])
-            snprintf(who, sizeof(who), "%s", a.name);   // decoded and made safe already
+    if (mail_addr_next(&fp, a)) {
+        if (a->name[0])
+            snprintf(who, sizeof(w->who), "%s", a->name);   // decoded and made safe already
         else
-            mime_hdr_decode(a.addr, who, sizeof(who));  // someone else's bytes: made safe
+            mime_hdr_decode(a->addr, who, sizeof(w->who));  // someone else's bytes: made safe
     }
-    mime_hdr_decode(has_text(src->date) ? src->date : "", date, sizeof(date));
+    mime_hdr_decode(has_text(src->date) ? src->date : "", date, sizeof(w->date));
     if (date[0]) {
-        puts_(&b, "On ");
-        puts_(&b, date);
-        puts_(&b, ", ");
+        puts_(b, "On ");
+        puts_(b, date);
+        puts_(b, ", ");
     }
-    puts_(&b, who[0] ? who : "someone");
-    puts_(&b, " wrote:\n");
-    return b.len < cap ? b.len : 0;
+    puts_(b, who[0] ? who : "someone");
+    puts_(b, " wrote:\n");
 }
 
 // --- the quote -----------------------------------------------------------------------------------

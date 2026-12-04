@@ -481,6 +481,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "                  erase and format the SD card: encrypted unless plain,\n");
         shell_printf(sh, "                  showing the card's key once, to store offline\n");
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
+        shell_printf(sh, "sd mount          mount it again after sd unmount\n");
 #if SOS_HAVE_FSCK
         shell_printf(sh, "sd check          check the unmounted card's file system (reads only)\n");
 #endif
@@ -835,7 +836,10 @@ static bool dmesg_follow_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     char line[LOG_LINE_MAX + 1];
-    for (int i = 0; i < 16 && shell_write_space(sh) > 2 * (LOG_LINE_MAX + 2); i++) {
+    // Held in the background, it keeps up with the log whatever the room: what it keeps is the
+    // newest (jobs.md §3.3), not the first few KB and then a pause.
+    bool held = shell_output_held(sh);
+    for (int i = 0; i < 16 && (held || shell_write_space(sh) > 2 * (LOG_LINE_MAX + 2)); i++) {
         int priority;
         bool lost;
         if (!log_history_follow(&d->cursor, line, sizeof(line), &priority, &lost))
@@ -1033,7 +1037,7 @@ static void cmd_log(shell_t *sh, char *args) {
             shell_printf(sh, "files:   stopped: writing %s failed (%s); %s\n",
                          st.error_path, st.error,
                          st.card_mounted ? "to start them, unmount the card and mount it again "
-                                           "(`sd unmount`, then any file command)"
+                                           "(`sd unmount`, then `sd mount`)"
                          : sdcard_detect_gpio() >= 0 ? "they start again when a card is put in "
                                                        "(card detect)"
                                                      : "they start again when the card answers "
@@ -2368,6 +2372,7 @@ static const shell_word_t sd_words[] = {
     W("speed"),
     {"test", NULL, SHELL_ADMIN},
     {"format", (const shell_word_t[]){W("exfat"), W("fat32"), W("plain"), END}, SHELL_ADMIN},
+    {"mount", NULL, SHELL_ADMIN},
     {"unmount", NULL, SHELL_ADMIN},
 #if SOS_HAVE_FSCK
     {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ADMIN},
