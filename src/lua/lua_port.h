@@ -19,6 +19,12 @@ void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the s
 
 #define lua_getlocaledecpoint()         '.'
 
+// The seeds' clock (state hash seed, math.random's default seed, table.sort's pivot): the
+// hardware timer, not the C library's time() (lua_seed.h). <time.h> comes first, so its prototype
+// keeps the real name; a function-like macro, so a field named time is left alone.
+#include "lua/lua_seed.h"
+#define time(t)                         sos_lua_time(t)
+
 // Nested C calls: each pcall, callback from C (string.gsub, table.sort, load), metamethod,
 // coroutine and parser nesting level uses core 1's C stack (32 KB, LUA_CORE1_STACK). Plain
 // Lua-to-Lua calls don't count. Measured per level on the board (`mem` after a script):
