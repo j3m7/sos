@@ -781,6 +781,11 @@ static void bad_fatsize(vol_t *v) {
     wr32(b, 100);
     sector_patch(v, v->vol, 36, b, 4);
 }
+static void huge_fatsize(vol_t *v) {
+    uint8_t b[4];
+    wr32(b, 0x200000);                  // FatFs refuses this long a FAT (R0.16 patch 2)
+    sector_patch(v, v->vol, 36, b, 4);
+}
 static void bad_root(vol_t *v) {
     uint8_t b[4];
     wr32(b, v->count + 2);
@@ -794,6 +799,7 @@ TEST(boot_sector_refusals) {
     refused_with(bad_rsv, "reserved sectors 0");
     refused_with(bad_fsver, "FAT32 version not 0.0");
     refused_with(bad_fatsize, "FAT too small for the cluster count");
+    refused_with(huge_fatsize, "FAT of 0x200000 sectors or more");
     refused_with(bad_root, "root directory cluster out of range");
 }
 

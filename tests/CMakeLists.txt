@@ -135,6 +135,10 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_lwip_tcp_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lwip_tcp_in PRIVATE lwip_host)
     add_test(NAME lwip_tcp_in COMMAND test_lwip_tcp_in)
+    # SOF_REUSEADDR on the SSH server's listener (#903): a restart binds through TIME_WAIT.
+    add_executable(test_lwip_reuse test_lwip_reuse.c)
+    target_link_libraries(test_lwip_reuse PRIVATE lwip_host)
+    add_test(NAME lwip_reuse COMMAND test_lwip_reuse)
 else()
     message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
 endif()
@@ -1083,7 +1087,10 @@ if (NOT DEFINED SDCARD_ROOT)
 endif()
 set(FATFS_DIR ${SDCARD_ROOT}/src/ff15/source)
 if (EXISTS ${FATFS_DIR}/ff.c)
-    add_library(fatfs_host STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
+    # ff.c: the patched copy, as the firmware's (cmake/fatfs_patch.cmake).
+    include(${SOS_ROOT}/cmake/fatfs_patch.cmake)
+    sos_fatfs_patched(${SDCARD_ROOT})
+    add_library(fatfs_host STATIC ${SOS_FATFS_FF_C} ${FATFS_DIR}/ffunicode.c)
     # config/fatfs first, as in the firmware (FF_USE_CHMOD 1: f_utime(), FILINFO's layout).
     target_include_directories(fatfs_host PUBLIC ${SOS_ROOT}/config/fatfs ${FATFS_DIR}
         ${SDCARD_ROOT}/src/include)
