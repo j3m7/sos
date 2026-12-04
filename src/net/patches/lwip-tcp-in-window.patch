@@ -1,0 +1,60 @@
+# SOS patch to lwIP's src/core/tcp_in.c: two fixes from lwIP's master branch, made after the 2.2.1
+# release that pico-sdk 2.3.1 pins, carried here as upstream committed them until an lwIP release,
+# and an SDK that ships it, has both. Applied at configure time by cmake/lwip_patch.cmake, which
+# refuses to build if tcp_in.c is not the exact file this was made against.
+#
+#   3b94c1abb752ae416be47452b9c8c4a62a7eba22 (2026-11-16): an out-of-order segment is trimmed
+#     to the receive window before it is queued (a FIN past the window's edge is dropped from
+#     it), as segments added behind it already were.
+#   777e6d40d510a3de4357a268532f6b5bcc039037 (2026-11-17): a FIN queued out of order is not
+#     merged into an in-order segment that already fills the receive window; it stays queued
+#     until the window has moved on.
+#
+# Both hunks are upstream's code unchanged; only their line numbers differ from the commits
+# (the pinned file is 21 lines shorter above them). Upstream's tests for them are in its
+# test/unit/tcp/test_tcp_oos.c; SOS's are in tests/test_lwip_tcp_in.c, on the real lwIP with
+# config/lwipopts.h and the window SOS holds connections to (src/net/tcpwnd.h).
+#
+# When the SDK's lwIP has both commits: delete this file and its entry in cmake/lwip_patch.cmake
+# (the SHA-256 check there stops the build when tcp_in.c changes, so it can't be forgotten).
+#
+--- src/core/tcp_in.c
++++ src/core/tcp_in.c
+@@ -1516,6 +1516,14 @@
+               /* inseg cannot have FIN here (already processed above) */
+               if ((TCPH_FLAGS(next->tcphdr) & TCP_FIN) != 0 &&
+                   (TCPH_FLAGS(inseg.tcphdr) & TCP_SYN) == 0) {
++                /* Copying the FIN consumes one more sequence number. If inseg
++                   was already trimmed to fill the receive window, that extra
++                   byte would push tcplen past rcv_wnd and underflow the window
++                   update below. Leave the FIN segment on ooseq to be processed
++                   once the window has advanced. */
++                if (tcplen >= pcb->rcv_wnd) {
++                  break;
++                }
+                 TCPH_SET_FLAG(inseg.tcphdr, TCP_FIN);
+                 tcplen = TCP_TCPLEN(&inseg);
+               }
+@@ -1651,7 +1659,21 @@
+         /* We get here if the incoming segment is out-of-sequence. */
+ 
+ #if TCP_QUEUE_OOSEQ
+-        /* We queue the segment on the ->ooseq queue. */
++        /* The segment start was checked against the receive window, but its
++         * right edge may still extend beyond it. Trim before queuing so that
++         * dequeuing the segment cannot consume more than the remaining window. */
++         right_wnd_edge = pcb->rcv_nxt + pcb->rcv_wnd - seqno;
++         if ((TCPH_FLAGS(inseg.tcphdr) & TCP_FIN) && (inseg.len >= right_wnd_edge)) {
++           /* FIN consumes one sequence number after the payload. */
++           TCPH_FLAGS_SET(inseg.tcphdr, TCPH_FLAGS(inseg.tcphdr) & ~(unsigned int)TCP_FIN);
++         }
++         if (inseg.len > right_wnd_edge) {
++           inseg.len = (u16_t)right_wnd_edge;
++           pbuf_realloc(inseg.p, inseg.len);
++         }
++         tcplen = TCP_TCPLEN(&inseg);
++
++         /* We queue the segment on the ->ooseq queue. */
+         if (pcb->ooseq == NULL) {
+           pcb->ooseq = tcp_seg_copy(&inseg);
+ #if LWIP_TCP_SACK_OUT
