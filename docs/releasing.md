@@ -293,10 +293,15 @@ images again, into workflow artifacts any signed-in user can download.
 ```sh
 gh release download "$V" -D rel
 (cd rel && sha256sum -c SHA256SUMS)
+git fetch -q origin main tag "$V"
+signers=$(mktemp) && git show origin/main:keys/allowed_signers >"$signers"
+git -c gpg.ssh.allowedSignersFile="$signers" tag -v "$V"
+commit=$(git rev-parse "$V^{commit}") && echo "$commit"
 fail=0
 for f in rel/sos-"$V"-*; do
     if gh attestation verify "$f" --repo j3m7/sos \
-        --signer-workflow j3m7/sos/.github/workflows/release.yml --source-ref "refs/tags/$V" >/dev/null
+        --signer-workflow j3m7/sos/.github/workflows/release.yml --source-ref "refs/tags/$V" \
+        --source-digest "$commit" >/dev/null
     then echo "verified: $f"; else echo "NOT VERIFIED: $f"; fail=1; fi
 done
 [ $fail = 0 ] && echo 'all files verified'
@@ -307,11 +312,15 @@ tools/release/no-wifi-check.py rel
 You should see:
 
 - every file `OK` from `sha256sum`;
+- `Good "git" signature` for the release key from `tag -v` (against `main`'s
+  `keys/allowed_signers`, as the gate checks it), then `$C` in full: the commit the signed tag
+  names. **Stop** if it isn't `$C`;
 - `verified:` for every `sos-$V-*` file, then `all files verified`. Each file has its own
-  attestation, and the check pins it to `.github/workflows/release.yml` at the tag: a file built
-  anywhere else, or added by hand, prints `NOT VERIFIED`. `SHA256SUMS` is only the list of
-  hashes, not signed, so its `OK` lines alone don't prove where a file came from. The release
-  notes print the same loop for anyone who downloads;
+  attestation, and the check pins it to `.github/workflows/release.yml` at the tag and to the
+  commit the signed tag names (`--source-digest`): a file built anywhere else, from another
+  commit, or added by hand, prints `NOT VERIFIED`. `SHA256SUMS` is only the list of hashes, not
+  signed, so its `OK` lines alone don't prove where a file came from. The release notes print
+  the same checks for anyone who downloads;
 - `SOS-COMMIT=<first 12 digits of $C>` and `SOS-VERSION=$V`.
 - `no-wifi-check: ok`: only `offline` and `pico2` images, none with the Wi-Fi driver.
 

@@ -11,8 +11,9 @@
 #     release's that isn't a candidate (and, for a candidate, the candidate before it): a
 #     downgrade past a schema bump loses the configuration. A board's
 #     minimum image is the machine's (boards.conf, docs/development.md), not the release's.
-#   - Which image is which, and how to check them: every file's attestation, pinned to the
-#     release workflow at the tag, and the tag's signature.
+#   - Which image is which, and how to check them: the tag's signature (against main's
+#     keys/allowed_signers, as the gate takes them), then every file's attestation, pinned to
+#     the release workflow at the tag and to the commit the signed tag names.
 #   - The dependency table (tools/release/deps.sh's output, DEPS).
 #
 #   tools/release/notes.sh TAG COMMIT DEPS > notes.md
@@ -92,30 +93,39 @@ echo "- \`sos-$tag-tools.tar.gz\`: flash.sh, provision.sh, seal.sh, tools/board/
 echo "- \`sos-$tag-licenses.tar.gz\`: SOS's license, THIRD_PARTY.md and the license of each library"
 echo "  the images are built from. They come with the images: keep them with any copy you pass on."
 echo
-echo "Check what you downloaded. Every file has its own attestation from the release workflow at"
-echo "this tag; check each one you use, not only the checksums (SHA256SUMS is a list, not a"
+echo "Check what you downloaded, in the directory with the files. First the tag: it is signed with"
+echo "the release key, and it names the commit this release was built from. With a clone of the"
+echo "repository beside the files (\`sos\`):"
+echo
+echo '```sh'
+echo "git clone -q https://github.com/$repo sos"
+echo "git -C sos fetch -q origin tag $tag"
+echo "git -C sos show origin/main:keys/allowed_signers >release_signers"
+echo "git -C sos -c gpg.ssh.allowedSignersFile=\"\$PWD/release_signers\" tag -v $tag"
+echo "commit=\$(git -C sos rev-parse \"$tag^{commit}\") && echo \"\$commit\""
+echo '```'
+echo
+echo "It should say \`Good \"git\" signature for sos-release with ED25519 key $fpr\`"
+echo "(the key \`keys/README.md\` names), then print \`$commit\`. The signers come from \`main\`,"
+echo "not from the tag, as the release workflow's own check takes them."
+echo
+echo "Then every file's attestation: from the release workflow, at this tag, and built from that"
+echo "commit. Check each file you use, not only the checksums (SHA256SUMS is a list, not a"
 echo "signature):"
 echo
 echo '```sh'
 echo "fail=0"
 echo "for f in sos-$tag-*; do"
 echo "    if gh attestation verify \"\$f\" --repo $repo \\"
-echo "        --signer-workflow $repo/.github/workflows/release.yml --source-ref refs/tags/$tag >/dev/null"
+echo "        --signer-workflow $repo/.github/workflows/release.yml --source-ref refs/tags/$tag \\"
+echo "        --source-digest \"\$commit\" >/dev/null"
 echo "    then echo \"verified: \$f\"; else echo \"NOT VERIFIED: \$f\"; fail=1; fi"
 echo "done"
 echo "[ \$fail = 0 ] && echo 'all files verified'"
 echo '```'
 echo
-echo "Any \`NOT VERIFIED\` line means that file is not the one the release workflow built: don't use"
-echo "it. The tag itself is signed with the release key; in a clone of the repository:"
-echo
-echo '```sh'
-echo "git fetch origin tag $tag"
-echo "git -c gpg.ssh.allowedSignersFile=keys/allowed_signers tag -v $tag"
-echo '```'
-echo
-echo "It should say \`Good \"git\" signature for sos-release with ED25519 key $fpr\`, the key"
-echo "\`keys/README.md\` names."
+echo "Any \`NOT VERIFIED\` line means that file is not the one the release workflow built from the"
+echo "signed tag's commit: don't use it."
 echo
 echo "### Dependencies"
 echo
