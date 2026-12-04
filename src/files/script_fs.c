@@ -46,7 +46,8 @@ static int script_read_at(const char *path, uint32_t off, char *buf, size_t len,
     }
     id->card = files_card();
     id->cluster = (uint32_t)f->obj.sclust;
-    id->size = (uint32_t)f_size(f);
+    FSIZE_t size = f_size(f);                   // 64-bit on exFAT: past 4 GiB, said as
+    id->size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;    // the most (over the cap)
     id->date = (uint32_t)fi.fdate << 16 | fi.ftime;
     UINT br = 0;
     fr = f_lseek(f, off);

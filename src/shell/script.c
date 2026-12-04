@@ -12,7 +12,10 @@
 
 #define READ_LEN (SHELL_LINE_MAX + 2)   // a whole line, its "\r\n" and nothing more
 
-typedef struct {
+typedef struct script script_t;
+struct script {
+    script_t *live_next;        // the scripts running now (script_cwd_nth())
+    const shell_t *owner;       // the shell it runs in
     shell_sub_t sub;            // the line running
     const script_fs_t *fs;
     script_id_t id;             // the file, as the first read saw it
@@ -27,7 +30,20 @@ typedef struct {
     char cmd[24];               // the running line's command, for messages
     char path[SCRIPT_PATH_MAX];
     char name[64];              // the file as typed, for messages
-} script_t;
+};
+
+// Every script running now, in any shell, nested ones included: their working directories are
+// in use, even between steps, when a shell's own cwd is the prompt's (#784).
+static script_t *live;
+
+const char *script_cwd_nth(unsigned i, const shell_t **sh) {
+    for (script_t *j = live; j; j = j->live_next)
+        if (!i--) {
+            *sh = j->owner;
+            return j->cwd;      // while a line steps, the shell's own (swapped): in use too
+        }
+    return NULL;
+}
 
 // A line read: its text (NUL-terminated in `buf`), or why not: about the file (LINE_ERROR), or
 // about this line (LINE_BAD: too long).
@@ -122,6 +138,11 @@ static void cwd_swap(shell_t *sh, script_t *j) {
 static bool script_end(shell_t *sh, script_t *j, bool failed) {
     if (failed)
         shell_job_failed(sh);
+    for (script_t **p = &live; *p; p = &(*p)->live_next)
+        if (*p == j) {
+            *p = j->live_next;
+            break;
+        }
     heap_release(HEAP_SHELL, j);
     return false;
 }
@@ -273,5 +294,8 @@ void script_command(shell_t *sh, int argc, char **argv, const script_fs_t *fs) {
     j->next = 1;
     memcpy(j->cwd, sh->cwd, sizeof(j->cwd));
     snprintf(j->name, sizeof(j->name), "%s", argv[1]);
+    j->owner = sh;
+    j->live_next = live;
+    live = j;
     shell_run_job(sh, script_step, j);
 }

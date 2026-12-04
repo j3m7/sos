@@ -35,6 +35,7 @@
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "files/walk.h"
+#include "shell/script.h"
 
 #define PATH_LEN  WALK_PATH_LEN
 #define STEP_US   20000         // work per job step before letting the main loop run
@@ -74,7 +75,10 @@ typedef struct {
 
 // The rm -r jobs running, one per shell at most: two on overlapping trees would delete
 // directories the other has open (walk.h: FatFs doesn't lock an open directory).
-static rmr_job_t *running[SHELL_MAX_SHELLS];
+// As many rm -r jobs as can run at once: a foreground one in each shell, the background ones the
+// board allows, and cron's task (#784: 8 slots turned the 9th away as "out of memory").
+#define RM_RUNNING_MAX (SHELL_MAX_SHELLS + SOS_JOBS_BG_MAX + 1)
+static rmr_job_t *running[RM_RUNNING_MAX];
 
 static void plural(char *buf, size_t n, unsigned count, const char *one, const char *many) {
     snprintf(buf, n, "%u %s", count, count == 1 ? one : many);
@@ -92,7 +96,7 @@ static void counts(const rmr_job_t *j, char *buf, size_t n) {
 
 static bool rmr_end(shell_t *sh, rmr_job_t *j, const char *stopped) {
     walk_stop(&j->walk);
-    for (int i = 0; i < SHELL_MAX_SHELLS; i++)
+    for (int i = 0; i < RM_RUNNING_MAX; i++)
         if (running[i] == j)
             running[i] = NULL;
     char c[96];
@@ -210,7 +214,17 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, const 
             return "another shell's working directory is in it";
         }
     }
-    for (int i = 0; i < SHELL_MAX_SHELLS; i++)
+    for (unsigned i = 0;; i++) {            // a directory a script works in (#784)
+        const shell_t *owner;
+        const char *cwd = script_cwd_nth(i, &owner);
+        if (!cwd)
+            break;
+        if (within(path, cwd)) {
+            *who = owner && owner->io ? owner->io->name : "?";
+            return "a running script's working directory is in it";
+        }
+    }
+    for (int i = 0; i < RM_RUNNING_MAX; i++)
         if (running[i] && (within(path, running[i]->top) || within(running[i]->top, path)))
             return "another rm -r is deleting it, or a tree around it";
     return NULL;
@@ -237,7 +251,7 @@ static void rm_path(shell_t *sh, const char *arg, bool recursive, bool verbose) 
     FRESULT fr = f_stat(path, &fi);
     if (fr == FR_OK && (fi.fattrib & AM_DIR) && recursive) {
         int slot = -1;
-        for (int i = 0; i < SHELL_MAX_SHELLS && slot < 0; i++)
+        for (int i = 0; i < RM_RUNNING_MAX && slot < 0; i++)
             if (!running[i])
                 slot = i;
         rmr_job_t *j = slot < 0 ? NULL : heap_zalloc(HEAP_FILES, sizeof(*j));

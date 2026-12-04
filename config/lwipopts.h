@@ -29,19 +29,27 @@
 #define TCP_LISTEN_BACKLOG          1
 #define MEMP_NUM_ARP_QUEUE          10
 // Buffers for received frames, about 1.5 KB each. A frame is copied out of its buffer and the
-// buffer freed as soon as it is delivered, so few are in use at once: under the SSH and SFTP
-// hardware tests on dev-1 the most was 3 (`wifi stats` shows it). They pile up only when lwIP
-// must hold segments: ones that arrived out of order after a loss, up to one window (8 segments
-// on most connections, SOS_TCP_WND_FETCH_SEGS on fetch's) on a connection. 12 covers an
-// 8-segment connection in that state and the rest in passing. When the pool is empty a received
-// frame is dropped and TCP sends it again. lwIP's sanity check also wants a buffer per segment
-// of TCP_WND, so a fetch window past 12 segments grows the pool to match (about 1.5 KB each).
-#define PBUF_POOL_SIZE              (SOS_TCP_WND_FETCH_SEGS > 12 ? SOS_TCP_WND_FETCH_SEGS : 12)
+// buffer freed as soon as it is delivered, so few are in use at once: 2 or 3 under SSH and SFTP
+// tests on dev-1, 7 during 10 MB fetches (`wifi stats` shows it). They pile up only when lwIP
+// must hold segments that arrived out of order, capped below at 6 per connection (the fetch
+// peak fits that cap and a frame in flight). 12 covers it with room for the rest in passing;
+// when the pool is empty a received frame is dropped and TCP sends it again (`wifi stats`
+// counts it as a failure).
+// lwIP's own sanity check wants a buffer per segment of TCP_WND (fetch's 16), which SOS's
+// copy-out receive paths don't need: SOS removes that one check from lwIP's init.c,
+// src/net/patches/lwip-init-pool-check.patch (#789), whose comment says why and when to revisit
+// it, e.g. if a receive path starts keeping pbufs or the windows or the cap below change.
+#define PBUF_POOL_SIZE              12
 // Two things that could otherwise pin most of the pool:
 // - Segments queued out of order are capped per connection, so several connections losing
 //   packets at once can't take every buffer between them. Past the cap a segment is dropped
 //   and sent again, which a loss needs anyway.
 #define TCP_OOSEQ_MAX_PBUFS         6
+// What the removed lwIP check is traded for (src/net/patches/lwip-init-pool-check.patch, #789):
+// out-of-order segments capped, and one connection's cap within half the pool.
+#if TCP_OOSEQ_MAX_PBUFS == 0 || 2 * TCP_OOSEQ_MAX_PBUFS > PBUF_POOL_SIZE
+#error "the packet pool no longer covers out-of-order segments: revisit lwip-init-pool-check.patch"
+#endif
 // - No IP fragments, in or out. Pieces of an unfinished fragmented datagram are held in pool
 //   buffers for up to 15 s (lwIP's default allows 10), and anyone on the network can send
 //   one. Nothing here needs fragments: SSH and TLS are TCP, and DNS, NTP and ping fit a frame.

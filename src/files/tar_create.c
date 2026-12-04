@@ -50,6 +50,7 @@
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/gzw.h"
+#include "files/partname.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
@@ -646,7 +647,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     }
     char part[PATH_LEN + sizeof(PART)] = "";
     if (!to_out)
-        snprintf(part, sizeof(part), "%s%s", arc, PART);
+        part_name(part, sizeof(part), arc);     // fits: arc is at most PATH_LEN
     if (to_out) {
         // no archive on the card: nothing to check, replace or protect
     } else if (!strcmp(arc, "/") || !files_write_allowed(sh, arc) ||
@@ -700,9 +701,11 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     else if (!to_out)
         fr = f_open(&j->out, part, FA_WRITE | FA_CREATE_NEW);   // never someone's .part (#556)
     if (fr != FR_OK) {
-        shell_eprintf(sh, "tar: %s: %s\n", path_basename(part),
-                      fr == FR_EXIST ? "exists (move or remove it)"
-                                     : files_error_at((int)fr, FILES_CREATE, part));
+        if (fr == FR_EXIST)
+            files_part_exists(sh, "tar", path_basename(part));
+        else
+            shell_eprintf(sh, "tar: %s: %s\n", path_basename(part),
+                          files_error_at((int)fr, FILES_CREATE, part));
         shell_job_failed(sh);
         if (gz)
             gzw_end(&j->gzw);

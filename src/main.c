@@ -10,6 +10,7 @@
 #endif
 #include "pico/stdio/driver.h"
 #include "pico/stdlib.h"
+#include "tusb.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/wc_port.h>
@@ -204,6 +205,13 @@ static void log_last_reset(void) {
 
 // --- main ----------------------------------------------------------------------------------------
 
+// The USB device configured or unconfigured by a host (TinyUSB's callbacks, from its task; the
+// SDK's stdio_usb defines neither). A pulled cable isn't seen by itself (VBUS detection is forced
+// on), but the next host's enumeration is: the main loop locks an open console on each change.
+static volatile uint32_t usb_link_events;
+void tud_mount_cb(void) { usb_link_events++; }
+void tud_umount_cb(void) { usb_link_events++; }
+
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
@@ -313,6 +321,7 @@ int main(void) {
     absolute_time_t sshd_retry_at = nil_time;
 #endif
     bool usb_was = stdio_usb_connected();
+    uint32_t link_was = usb_link_events;
     bool locked_was = login_locked();
     absolute_time_t next_blink = get_absolute_time();
     bool led = true;                    // on since board_led_init()
@@ -356,6 +365,9 @@ int main(void) {
 #if SOS_HAVE_NTS
         nts_poll();
 #endif
+#if SOS_HAVE_TLS
+        tls_tick();                     // connections still opening, for the heap's reserve
+#endif
         shell_poll(&console_shell);
         console_hold_poll();            // the password shell, while a command is held (#701)
         // The console locks itself when the USB terminal goes away (for a second: shorter drops
@@ -364,6 +376,14 @@ int main(void) {
         // only the idle lock.) Each change of the line state is logged at debug level, which
         // `log history debug` keeps, to see what a host does.
         bool usb = stdio_usb_connected();
+        uint32_t link = usb_link_events;
+        if (link != link_was) {             // a (re)enumeration: maybe another host (login.h)
+            link_was = link;
+            // The state now, not at each event: several between two passes show as one line.
+            log_msg(SOS_LOG_AUTH | SOS_LOG_DEBUG, "console: USB link changed (now %s)",
+                    tud_mounted() ? "configured" : "unconfigured");
+            login_link_reset(&console_shell);
+        }
         if (usb != usb_was) {
             usb_was = usb;
             log_msg(SOS_LOG_AUTH | SOS_LOG_DEBUG, "console: terminal %s",

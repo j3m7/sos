@@ -22,6 +22,7 @@
 #include "shell/complete.h"
 #include "shell/login.h"
 #include "shell/shell.h"
+#include "shell/words.h"
 #include "test.h"
 #include "time/timeconv.h"
 
@@ -115,9 +116,10 @@ bool cron_port_clock_checked(void) {
 int64_t cron_port_now(void) {
     return now_t;
 }
-static int64_t dst_at;               // non-zero: an hour more from then on (a DST change)
+static int64_t dst_at;               // non-zero: dst_step more from then on (a DST change)
+static int32_t dst_step = 3600;
 int32_t cron_port_offset(int64_t t) {
-    return zone_offset + (dst_at && t >= dst_at ? 3600 : 0);
+    return zone_offset + (dst_at && t >= dst_at ? dst_step : 0);
 }
 void cron_port_show(int64_t t, char *buf, unsigned len) {
     timeconv_cal_t c;
@@ -464,6 +466,7 @@ static void fresh(void) {
     fs_ops_left = -1;
     zone_id = 0;
     dst_at = 0;
+    dst_step = 3600;
     tab_write_fails = NULL;
     read_fails = NULL;
     tab_writes = 0;
@@ -493,6 +496,18 @@ static void pass(int secs) {
 }
 
 // --- tests -------------------------------------------------------------------------------------
+
+// A word with a backslash is stored quoted, so the line splits back into the words typed (#774):
+// `say a\\b c\\` is the words a\b and c\, not "ab" and a backslash that joins the next word.
+TEST(a_backslash_is_kept) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add at boot -- say a\\\\b c\\\\ d", "cron: entry 1 added"));
+    CHECK(!strcmp(tab_file, "1 at boot on say 'a\\b' 'c\\' d\n"));
+    char line[64] = "say 'a\\b' 'c\\' d";
+    words_t w;
+    CHECK(!words_split(line, &w));
+    CHECK(w.n == 4 && !strcmp(w.v[1], "a\\b") && !strcmp(w.v[2], "c\\") && !strcmp(w.v[3], "d"));
+}
 
 TEST(add_list_and_file) {
     fresh();
@@ -569,6 +584,11 @@ TEST(add_checks) {
          "cron: /var/lua/x.sh: not in a console-only path (/var/conf, /sys)"},
         {"cron add every 1m -- sh x.sh", "cron: x.sh: not in a console-only path"},
         {"cron add every 1m -- sh /var/conf/../lua/x.sh", "not in a console-only path"},
+        {"cron add every 1m -- sh 0:/tmp/x.sh", "not in a console-only path"},
+        {"cron add every 1m -- sh /tmp/a:b.sh", "not in a console-only path"},
+        {"cron add every 1m -- sh /var", "cron: /var: not in a console-only path"},
+        {"cron add every 1m -- lua /tmp/a:b.lua", "not in a console-only path"},
+        {"cron add every 1m -- lua /var", "cron: /var: not in a console-only path"},
         {"cron add every 1m -- sh", "cron: sh needs a file"},
         {"cron add every 1m -- 'say a | sh /tmp/x'", "cron: /tmp/x: not in a console-only path"},
         {"cron add weekly -- say a", "cron: unknown schedule 'weekly'"},
@@ -1322,10 +1342,25 @@ TEST(a_time_in_a_dst_gap_shows_the_change) {
     CHECK(says(&con, &con_chan, "cron add at 03:30 -- say after", "next run 2027-03-14 03:30 CET"));
     CHECK(says(&con, &con_chan, "cron add at 01:30 -- say before", "next run 2027-03-14 01:30 CET"));
     cron_reset();
+    // A change that isn't whole minutes (a rule with seconds, #773): the search still ends.
+    fresh();
+    zone_offset = -8 * 3600;
+    dst_at = at(2027, 3, 14, 10, 0);
+    dst_step = 3645;
+    now_t = at(2027, 3, 14, 9, 0) + 5;
+    for (int m = 0; m < 60; m++) {
+        char line[64];
+        snprintf(line, sizeof(line), "cron add at 02:%02d -- say gap", m);
+        CHECK(says(&con, &con_chan, line, "next run 2027-03-14 03:0"));
+        CHECK(says(&con, &con_chan, "cron del 1", "deleted"));
+    }
+    dst_step = 3600;
+    cron_reset();
 }
 
 TEST_MAIN(
     RUN(add_list_and_file);
+    RUN(a_backslash_is_kept);
     RUN(add_checks);
     RUN(a_due_entry_runs_with_its_output_in_the_log);
     RUN(one_task_at_a_time);

@@ -245,8 +245,9 @@ ssh_server_t* ssh_server_new(unsigned max_sessions, size_t rxbuf_size, size_t tx
 	st->rxbuf_size = rxbuf_size;
 	st->txbuf_size = txbuf_size;
 
-	/* Session buffers (about tcp_in_size + rxbuf_size + txbuf_size per session) are allocated
-	   when a connection is set up and freed when it closes, so idle slots cost no heap. The
+	/* Session buffers (about tcp_in_size per connection, and rxbuf_size + txbuf_size more for a
+	   shell login) are allocated when a connection is set up and logs in, and freed when it
+	   closes, so idle slots cost no heap. The
 	   zeroed ring buffers from heap_zalloc() are valid empty buffers until then. */
 	for (unsigned i = 0; i < max_sessions; i++) {
 		ssh_session_t *ss = &st->sessions[i];
@@ -1288,12 +1289,22 @@ static int term_resize_cb(WOLFSSH *ssh, word32 columns, word32 rows, word32 widt
 
 /* Create the wolfSSH session for a newly accepted connection (deferred from ssh_server_accept,
    which runs in interrupt context). Also frees the session left behind by a reclaimed slot. */
-/* The shell's input and output buffers, at login (thread context; they're used only there).
-   A slot reclaimed from a closing session may still have them. False if out of memory. */
+/* The shell's input and output buffers, at login (thread context; they're used only there),
+   once the session is known to be a shell or SFTP (ss->sftp, set by channel_req_subsys_cb()
+   before wolfSSH_accept() returns). An SFTP session is served by wolfSSH's SFTP code on the
+   channel itself and never uses them: it gets none. A slot reclaimed from a closing session may
+   still have the last session's (they are freed only in thread context, and a reclaim runs in
+   interrupt context): a shell reuses them, an SFTP session frees them here. False if out of
+   memory. */
 static bool ssh_session_login_buffers(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
 
+	if (ss->sftp) {
+		ssh_ringbuffer_destroy(&ss->rb_in);
+		ssh_ringbuffer_destroy(&ss->rb_out);
+		return true;
+	}
 	if (!ss->rb_in.buf && ssh_ringbuffer_init(&ss->rb_in, NULL, st->rxbuf_size))
 		return false;
 	if (!ss->rb_out.buf && ssh_ringbuffer_init(&ss->rb_out, NULL, st->txbuf_size))
@@ -1757,6 +1768,8 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 
 	if (!ss || ss->cstate != CS_CONNECT)
 		return -1;
+	if (!ss->rb_out.buf)
+		return -1;	/* an SFTP session: no shell output (ssh_session_login_buffers()) */
 
 	/* rb_out is only used in thread context; send_cb takes the lwIP lock itself. */
 	uint64_t deadline = 0;

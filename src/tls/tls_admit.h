@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 // Whether another TLS connection may open (tls_open()), or a plain TCP one (tls_open_plain(),
 // plain http for fetch), which shares the same slots. Pure C, host tested.
@@ -54,8 +55,24 @@ typedef enum {
                      "is in pieces: 'mem' shows the largest)"
 #define TLS_NO_BLOCK_PLAIN "not enough free memory in one piece for a connection (free " \
                            "memory is in pieces: 'mem' shows the largest)"
+// Whether a connection counts as still opening, for tls_admit()'s `opening` and for the heap's
+// reserve (core/heaptag.h's heap_reserve_opening(), #763): a TLS one (not `plain`) in its DNS
+// lookup, connect or handshake (`handshaking`), not yet past its deadline. One whose job is
+// stopped (Ctrl-Z) isn't polled, so it may stay in those states long after its deadline; it
+// fails at its next poll and no longer holds memory back meanwhile.
+bool tls_counts_as_opening(bool plain, bool handshaking, uint64_t now_us, uint64_t deadline_us);
+
 const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
                       bool plain, size_t heap_free, size_t heap_largest, size_t ring);
+
+// The session's setup loads the approved roots file from the card (tls/certstore.c): the file
+// in one block of its size, `setup` bytes (0: none), with the context and the roots loaded into
+// it beside it, TLS_SETUP_MARGIN at most (7.6 KB measured for 32 roots). It is freed before the
+// handshake, so it needs the larger of that and TLS_HEAP_NEEDED, not both. NULL if it fits after
+// what `opening` connections still need (as tls_admit()), otherwise why not (#760).
+#define TLS_SETUP_MARGIN (16 * 1024)
+const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t heap_free,
+                            size_t heap_largest);
 
 // While the clock isn't set, a certificate's dates can't be checked. The system's own connection
 // (NTS-KE, the one that sets the clock) goes ahead with dates waived (tls_dates_waived()); a
