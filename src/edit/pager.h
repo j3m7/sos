@@ -29,6 +29,14 @@
 // around to the start. The line holding the match goes to the top (or the last screenful is
 // shown), every match on screen is shown in reverse video, and the status row says the match's
 // line number. A search with no capital letter ignores ASCII case, as less -i does.
+//
+// A line longer than PAGER_LINE_MAX is shown as several: a line also starts at each multiple of
+// PAGER_LINE_MAX (inside the text, not at 0) that has no '\n' in the PAGER_LINE_MAX bytes before
+// it. Only lines longer than that are split, and the parts count as lines everywhere (moving,
+// the line numbers, the total, a search's "found on line N"). So finding where a line starts or
+// ends reads at most two PAGER_LINE_MAX, and drawing a frame or moving a line reads a bounded
+// amount however long a run without '\n' is (a disk image, a file of zeros). A split may fall
+// inside a multibyte character: each side shows its bytes as invalid ones.
 
 #define PAGER_WINDOW   (16 * 1024)      // of the text in RAM at a time
 #define PAGER_FIND_MAX 64
@@ -36,6 +44,8 @@
 // per pager_step(), so a large file on the card doesn't hold the main loop (and the watchdog)
 // for its whole length (#540): the first step runs in pager_key(), the rest one per pass.
 #define PAGER_SCAN_STEP (32 * 1024)
+// The longest line shown as one (above): one window.
+#define PAGER_LINE_MAX PAGER_WINDOW
 
 typedef struct {
     // Copy up to n bytes from off into buf; the count copied, fewer than asked only at the end of
@@ -93,7 +103,9 @@ typedef struct {
         size_t off, stop;       // the part still to read: [off, stop)
         size_t from;            // a search: where it started
         long from_line;         // ...and that line's number
-        long n;                 // '\n's so far (from the start, or from where this part began)
+        long n;                 // lines started so far: '\n's and splits (from the start, or
+                                // from where this part began)
+        size_t run;             // bytes since the last '\n' read (at most PAGER_LINE_MAX)
         unsigned char last;     // a count: the last byte read
         bool wrapped;           // a search: in its second part, from the start of the text
         char msg[64];           // shown when the scan ends (a count for a match: its message)
