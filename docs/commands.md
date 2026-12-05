@@ -238,7 +238,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `man`<br>`man <topic>`<br>`man install`<br>`man install --from <file>` *(console only)* | any (marked forms: console only) | the manual: list the pages, read one, or install them ([page](../man/man.txt)) |
+| `man`<br>`man <topic>`<br>`man install [--clean]               (--clean: console only)`<br>`man install [--clean] --from <file>` *(console only)* | any (marked forms: console only) | the manual: list the pages, read one, or install them ([page](../man/man.txt)) |
 
 ## Lua
 

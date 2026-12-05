@@ -4,14 +4,15 @@ NAME
 SYNOPSIS
     man
     man <topic>
-    man install
-    man install --from <file>           (console only)
+    man install [--clean]               (--clean: console only)
+    man install [--clean] --from <file> (console only)
 
 DESCRIPTION
-    'man' lists the pages on the card with a line on each; 'man <topic>' shows
-    one in the pager (q quits, h lists the keys, / searches). A topic is a
-    command name ('man wifi'); 'man intro' is a place to start. Tab after
-    'man' completes the topics of the pages on the card.
+    'man' lists the pages on the card with a line on each, your own pages
+    (below) in a section of their own; 'man <topic>' shows one in the pager
+    (q quits, h lists the keys, / searches). A topic is a command name
+    ('man wifi'); 'man intro' is a place to start. Tab after 'man' completes
+    the topics of the pages on the card.
 
     Piped, 'man <topic>' prints the page as plain text instead of opening the
     pager, like 'cat': 'man wifi | head 12', 'man wifi | grep -n channel'.
@@ -32,25 +33,53 @@ DESCRIPTION
     otherwise changed only on the console, but the source is fixed in the
     firmware, so the caller can't choose what is written.
 
-    Old pages: after an install that completed with no page skipped, each
-    /sys/man/<topic>.txt the bundle didn't have (a command removed or
-    renamed since) is removed and named: 'removed 2 old pages: foo, bar'.
-    Nothing is removed after a partial install (a failed download, Ctrl-C,
-    a card change, a page skipped) or when the file wasn't a bundle. Other
-    files and directories in /sys/man stay. The pages go only once all the
-    new ones are in place, so a power cut can leave old pages behind but
-    never take new ones; the next install removes them. A bundle is taken
-    as the whole set of pages: one that holds only some of them (a
-    hand-made --from bundle) removes the rest.
+    The bundle is kept: after an install that completed with no page
+    skipped, it is on the card as /sys/man.bundle, a plain text file, so the
+    card records what the last install brought; 'man install --from
+    /sys/man.bundle' installs it again. A partial install keeps the bundle
+    that was there.
+
+    Old pages: an install removes no page. After a complete install it
+    counts the pages in /sys/man the bundle doesn't have (a command removed
+    or renamed since) and says so: '3 pages in /sys/man not in this bundle:
+    'man install --clean' removes them'. A bundle is taken as the whole set
+    of pages, so after a hand-made bundle with only some pages, the others
+    count as old.
+
+    'man install --clean' (console only, as it removes pages from /sys)
+    installs, then lists those pages and asks 'Remove these? Type 'yes''.
+    Only 'yes' removes them; any other answer, or Ctrl-C, removes none. It
+    lists at most 64 at a time: run it again for the rest. Nothing is listed
+    or removed after a partial install (a failed download, Ctrl-C, a card
+    change, a page skipped) or when the file wasn't a bundle, and only
+    /sys/man/<topic>.txt files are touched: other files and directories
+    stay. Ctrl-C or a card change during the removal stops it and says which
+    went; the next --clean removes the rest. From SSH, --clean is refused
+    and the install goes on without it.
 
     'man install --from <file>' installs a pages bundle that is already on
-    the card, such as /var/inbox/man.bundle, into /sys/man, and removes the
-    file when done. Console only: it names the source of the pages. The
-    way to get the bundle there is tools/man-install.sh <host> on the
-    development machine, which copies man/pages.bundle over SFTP to
-    /var/inbox/man.bundle; then, on the console:
+    the card, such as /var/inbox/man.bundle, into /sys/man; the file stays.
+    Console only: it names the source of the pages. The way to get the
+    bundle there is tools/man-install.sh <host> on the development machine,
+    which copies man/pages.bundle over SFTP to /var/inbox/man.bundle; then,
+    on the console:
 
         man install --from /var/inbox/man.bundle
+
+YOUR OWN PAGES
+    Pages you write go in /var/man/<topic>.txt (make the directory with
+    'mkdir /var/man'; it is writable from any shell, SFTP included).
+    'man <topic>' looks in /sys/man first, then /var/man, so an installed
+    page wins over yours of the same name. 'man' lists yours under 'local
+    pages (/var/man)'. No install, --clean included, reads, writes or
+    removes anything in /var/man. A page is plain text; the line after NAME
+    ('    <topic> - what it is') is what the list shows.
+
+FILES
+    /sys/man/<topic>.txt   the installed pages
+    /sys/man.bundle        the bundle of the last complete install
+    /var/man/<topic>.txt   your own pages
+    /var/inbox/man.bundle  where tools/man-install.sh puts a bundle
 
 SEE ALSO
     help, more, intro

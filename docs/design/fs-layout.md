@@ -55,6 +55,7 @@ What this note fixes:
 ├── sys/                     system data: SOS manages it
 │   ├── log/                 syslog, kern.log, auth.log, daemon.log, user.log (+ .1), .rotated
 │   ├── man/                 <topic>.txt
+│   ├── man.bundle           the last complete `man install`'s bundle (#979)
 │   ├── tz/                  zones.bundle
 │   └── tmp/                 staging for /sys
 ├── var/                     the owner's settings and data
@@ -71,6 +72,7 @@ What this note fixes:
 │   ├── lua/
 │   │   ├── lib/             modules (package.path)
 │   │   └── autorun.lua
+│   ├── man/                 the user's own manual pages, <topic>.txt (#979)
 │   ├── inbox/               files uploaded for a console install (man.bundle, zones.bundle)
 │   └── tmp/                 staging for /var/mail and /var/lua
 └── everything else          the user's own files
@@ -119,8 +121,8 @@ Three rules replace the list:
 | `/var` itself | renaming or removing `/var` | console only |
 | `/var/conf` and everything below | roots, mail accounts, `/var/conf/tmp` | console only |
 
-`/var/mail/**`, `/var/lua/**`, `/var/inbox` and `/var/tmp` stay writable from any shell, SFTP
-and Lua.
+`/var/mail/**`, `/var/lua/**`, `/var/man/**` (the user's own pages, #979), `/var/inbox` and
+`/var/tmp` stay writable from any shell, SFTP and Lua.
 `files_write_allowed()` keeps its meaning. `path_is_protected()` matches `sys` as the first
 component, `var` with no second component, and `var` + `conf`. The existing rules for `\`, `.`,
 `..`, case and trailing dots and spaces stay, and so do the fuzz model and `test_path_fatfs`.
