@@ -1091,8 +1091,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 
 1. **[host]** `just features`
    You should see: `cache ok`, 28 combinations built into `build-features/<name>`, no
-   warnings, and their sizes (main f9dd129d on 2026-12-04): about 1.64 MB of code for the full
-   image, 1.24 MB headless, 712 KB offline, 394 KB minimal (39 KB of static RAM). It takes a
+   warnings, and their sizes (main 212d2bc2 on 2026-12-05): about 1.64 MB of code for the full
+   image, 1.24 MB headless, 709 KB offline, 394 KB minimal (39 KB of static RAM). It takes a
    while.
 2. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_NET=OFF -DSOS_FEATURE_SSH=ON`
    You should see: the configure stops with `SOS_FEATURE_SSH needs SOS_FEATURE_NET: turn it off
