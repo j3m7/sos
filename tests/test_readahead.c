@@ -151,6 +151,9 @@ TEST(a_failed_read_ahead_falls_back_and_stops_reading_ahead) {
     CHECK_EQ(fake.commands, before + 2);    // a sector a command now
     CHECK_EQ(fake.last_count, 1u);
     CHECK(!read1(&ra, 64, out));            // the bad sector itself still fails
+    // The failed fetch left nothing behind: the buffer may have held decrypted sectors.
+    static const uint8_t zero[READAHEAD_BYTES];
+    CHECK(!memcmp(ra_buf, zero, sizeof(zero)));
     readahead_drop(&ra);
     CHECK(ra.failed);                       // a drop doesn't clear it; the next mount does
     readahead_init(&ra);
@@ -259,6 +262,106 @@ TEST(random_reads_and_writes_always_read_what_the_card_holds) {
     }
 }
 
+// After Reviewer's stress test for #1009: small volumes (down to 2 sectors), writes of 1-20
+// sectors over and around the held run, writes that fail part-way (the card has part of the new
+// data; the layer drops), fetches that fail at random after scribbling on the buffer, and drops.
+// Every read that succeeds must give what the card holds; nothing is ever read past the volume.
+static struct {
+    uint32_t seed, limit;
+    unsigned failp;                         // a fetch fails 1 in failp times (0: never)
+    bool past_limit;
+} st;
+
+static uint32_t st_rnd(void) {
+    st.seed = st.seed * 1103515245u + 12345u;
+    return st.seed >> 8;
+}
+
+static bool st_fetch(void *ctx, uint8_t *buf, uint32_t sector, uint32_t count) {
+    (void)ctx;
+    if ((uint64_t)sector + count > st.limit) {
+        st.past_limit = true;
+        return false;
+    }
+    if (st.failp && st_rnd() % st.failp == 0) {
+        memset(buf, 0xee, (size_t)count * READAHEAD_SECTOR / 2);   // a transfer cut short
+        return false;
+    }
+    memcpy(buf, card[sector], (size_t)count * READAHEAD_SECTOR);
+    return true;
+}
+
+TEST(stress_writes_across_the_run_failed_writes_and_failed_fetches) {
+    readahead_t ra;
+    st.seed = 1;
+    for (int round = 0; round < 4000; round++) {   // Reviewer ran 20,000 under ASan/UBSan
+        readahead_init(&ra);
+        ra.buf = ra_buf;
+        st.limit = 2 + st_rnd() % 62;       // sectors 0-63 of the fake card
+        ra.limit = st.limit;
+        st.failp = st_rnd() % 4 ? 0 : 3 + st_rnd() % 10;
+        for (uint32_t s = 0; s < 64; s++)
+            memset(card[s], (int)st_rnd(), READAHEAD_SECTOR);
+        uint32_t at = 0;
+        for (int op = 0; op < 300; op++) {
+            uint32_t k = st_rnd() % 10;
+            if (k < 5)
+                at = (at + 1) % st.limit;
+            else if (k < 7)
+                at = st_rnd() % st.limit;
+            if (k == 7) {                   // a write, maybe failing part-way
+                uint32_t n = 1 + st_rnd() % 20;
+                if (n > st.limit)
+                    n = st.limit;
+                uint32_t s = st_rnd() % (st.limit - n + 1);
+                uint8_t d[20 * READAHEAD_SECTOR];
+                for (size_t i = 0; i < (size_t)n * READAHEAD_SECTOR; i++)
+                    d[i] = (uint8_t)st_rnd();
+                if (st.failp && st_rnd() % 3 == 0) {
+                    memcpy(card[s], d, (size_t)(st_rnd() % n) * READAHEAD_SECTOR);
+                    readahead_drop(&ra);
+                } else {
+                    memcpy(card[s], d, (size_t)n * READAHEAD_SECTOR);
+                    readahead_wrote(&ra, d, s, n);
+                }
+                continue;
+            }
+            if (k == 8) {                   // a multi-sector read
+                uint32_t n = 1 + st_rnd() % 8;
+                if (n > st.limit)
+                    n = st.limit;
+                uint32_t s = st_rnd() % (st.limit - n + 1);
+                uint8_t o[8 * READAHEAD_SECTOR];
+                if (readahead_read(&ra, o, s, n, st_fetch, NULL) &&
+                    memcmp(o, card[s], (size_t)n * READAHEAD_SECTOR)) {
+                    fprintf(stderr, "round %d op %d: %u sectors at %u read stale\n", round, op,
+                            n, s);
+                    CHECK(0);
+                    return;
+                }
+                continue;
+            }
+            if (k == 9) {
+                readahead_drop(&ra);
+                continue;
+            }
+            uint8_t o[READAHEAD_SECTOR];
+            if (readahead_read(&ra, o, at, 1, st_fetch, NULL) &&
+                memcmp(o, card[at], READAHEAD_SECTOR)) {
+                fprintf(stderr, "round %d op %d: sector %u read stale\n", round, op, at);
+                CHECK(0);
+                return;
+            }
+        }
+        if (st.past_limit) {
+            fprintf(stderr, "round %d: a fetch went past the volume\n", round);
+            CHECK(0);
+            return;
+        }
+    }
+    CHECK(1);
+}
+
 TEST_MAIN(
     RUN(a_scan_reads_eight_sectors_per_command_after_the_first);
     RUN(random_single_reads_read_one_sector_each);
@@ -270,4 +373,5 @@ TEST_MAIN(
     RUN(writes_update_what_is_held);
     RUN(without_a_buffer_every_read_goes_to_the_card);
     RUN(random_reads_and_writes_always_read_what_the_card_holds);
+    RUN(stress_writes_across_the_run_failed_writes_and_failed_fetches);
 )

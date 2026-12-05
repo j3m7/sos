@@ -7,6 +7,13 @@
 
 #include <string.h>
 
+// Cleared so the compiler can't leave it out: the buffer can hold decrypted card sectors.
+static void wipe(uint8_t *p, size_t n) {
+    volatile uint8_t *v = p;
+    while (n--)
+        *v++ = 0;
+}
+
 void readahead_init(readahead_t *ra) {
     memset(ra, 0, sizeof(*ra));
     ra->next = UINT32_MAX;
@@ -49,7 +56,10 @@ bool readahead_read(readahead_t *ra, uint8_t *out, uint32_t sector, uint32_t cou
             ra->next = sector + 1;
             return true;
         }
-        // A bad sector past the one asked for, say: that one may still read.
+        // A bad sector past the one asked for, say: that one may still read. The buffer holds
+        // part of this fetch, or the run before it: nothing in it is used again, so it doesn't
+        // keep decrypted sectors either.
+        wipe(ra->buf, READAHEAD_BYTES);
         ra->failed = true;
     }
     if (!fetch(ctx, out, sector, count)) {

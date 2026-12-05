@@ -133,11 +133,21 @@ together (#357, #1007).
 - **Above decryption:** it holds what the volume's sectors read as. Every write through the
   layer updates the copies it holds; a failed write, or any write from outside the layer (an
   encryption header), drops them. It starts over when the card's kind or the mount changes.
-- **Memory:** 4 KB from HEAP_FILES (`heap_alloc_reserved`, so not the heap's reserve), taken at
-  the first read that would use it and given back with the layer's own (`crypt_off()`). Without
-  it, every read goes to the card as before.
+- **Sync:** a write can stay open on the card (CMD25) after the layer was told it worked, and the
+  copies held already have its new sectors; every sync goes through `card_sync()`, which drops
+  them if the sync fails, so the next read asks the card.
+- **Memory:** 4 KB from HEAP_FILES (`heap_alloc_reserved`, so not the heap's reserve), taken when
+  the card is mounted and given back, wiped (it holds decrypted sectors), with the layer's own
+  (`crypt_off()`). Without it, every read goes to the card as before. Reads while the card is
+  unmounted (`sd check`) don't use it.
 - **Errors:** a read-ahead that fails (a bad sector further on) reads the one sector asked for
-  alone, and no read-ahead is tried again until the next mount.
+  alone, and no read-ahead is tried again until the next mount. The failed read-ahead still
+  counts and logs as a failed read (`sd-bus` health), like any other.
+- **Counters:** the card's read counters (`sd info`, `health state-dump`) include the sectors read
+  ahead that FatFs never asked for, and count a read-ahead as one read.
+- **`sd fault read <n>`** (test builds) fires at the layer, per read request (FatFs's or
+  `sd check`'s), before the read-ahead: the request fails whether or not its sector is held, and
+  the read-ahead is left as it was.
 - **Tests:** `tests/test_readahead.c` against a fake card: commands per scan, the volume's end,
   failures, and random reads and writes checked against the card's contents.
 

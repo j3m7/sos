@@ -33,7 +33,7 @@ typedef struct {
     uint32_t next;          // the sector after the last single-sector read (UINT32_MAX: none)
     uint32_t limit;         // the volume's sectors: nothing at or past it is read ahead
     uint32_t hits, fetches; // reads answered from the buffer; read-aheads made
-    bool failed;            // a read-ahead failed: none until readahead_init() (the next mount)
+    bool failed;            // a read-ahead failed: none until the next mount (the caller clears it)
 } readahead_t;
 
 // Starts empty, with no buffer and no reads seen.
@@ -50,8 +50,9 @@ bool readahead_would_fetch(const readahead_t *ra, uint32_t sector);
 // doesn't hold reads only what was asked for, unless it is a single sector that follows on from
 // the last one: then up to READAHEAD_SECTORS are read in one fetch (fewer near `limit`), and if
 // that fetch fails, the one sector is read alone, so a read-ahead never makes a read fail that
-// would have worked, and no read-ahead is tried again until readahead_init(): a card with a bad
-// sector isn't asked for it at every read that follows. False if the sectors couldn't be read;
+// would have worked, and no read-ahead is tried again until `failed` is cleared (the layer does at
+// the next mount): a card with a bad sector isn't asked for it at every read that follows. The
+// buffer is wiped then (it may hold decrypted sectors). False if the sectors couldn't be read;
 // nothing is held then.
 bool readahead_read(readahead_t *ra, uint8_t *out, uint32_t sector, uint32_t count,
                     readahead_fetch_t fetch, void *ctx);

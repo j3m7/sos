@@ -125,6 +125,19 @@ static block_dev_err_t (*lib_write_blocks)(sd_card_t *, const uint8_t *, uint32_
 static block_dev_err_t (*lib_read_blocks)(sd_card_t *, uint8_t *, uint32_t, uint32_t);
 static uint32_t (*lib_get_num_sectors)(sd_card_t *);
 
+static readahead_t ra;                  // the layer's read-ahead (#1007), below
+
+// The driver's sync: closes a multi-block write it left open (CMD25) and waits for the card. A
+// write the layer was told worked may only be on the card once this succeeds (#247, #494), and
+// the read-ahead already holds its new sectors: if the sync fails, the card may still have the
+// old ones, so the held copies are dropped and the next read asks the card.
+static block_dev_err_t card_sync(sd_card_t *c) {
+    block_dev_err_t r = c->sync(c);
+    if (r != SD_BLOCK_DEVICE_ERROR_NONE)
+        readahead_drop(&ra);
+    return r;
+}
+
 // The card's size, from what init stored: it can't change while the card stays initialized, and
 // asking the card again isn't safe. The driver leaves a multi-block write (CMD25) open between
 // calls so that contiguous writes can go on; its size query (CMD9) doesn't close it first, so a
@@ -135,7 +148,7 @@ static uint32_t (*lib_get_num_sectors)(sd_card_t *);
 static uint32_t get_num_sectors_cached(sd_card_t *c) {
     if (c->state.sectors)
         return c->state.sectors;
-    c->sync(c);
+    card_sync(c);
     return lib_get_num_sectors(c);
 }
 
@@ -152,7 +165,7 @@ DRESULT __wrap_disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {
     sd_card_t *c = sd_get_by_num(pdrv);
     if (!c)
         return RES_PARERR;
-    return c->sync(c) == SD_BLOCK_DEVICE_ERROR_NONE ? RES_OK : RES_ERROR;
+    return card_sync(c) == SD_BLOCK_DEVICE_ERROR_NONE ? RES_OK : RES_ERROR;
 }
 
 static struct { uint32_t writes, reads, sectors, last_sector, last_count; } io_stats;
@@ -182,16 +195,7 @@ static void note_failure(block_dev_err_t r) {
 
 static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t sector,
                                           uint32_t count) {
-    block_dev_err_t r;
-#ifdef SOS_TEST_COMMANDS
-    if (sdfault_read()) {                           // `sd fault read`: test builds only
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: fault: reading %lu sectors at %lu failed "
-                "on purpose, the card not read (sd fault)", (unsigned long)count,
-                (unsigned long)sector);
-        r = SD_BLOCK_DEVICE_ERROR_CRC;
-    } else
-#endif
-    r = lib_read_blocks(c, buf, sector, count);
+    block_dev_err_t r = lib_read_blocks(c, buf, sector, count);
     io_stats.reads++;
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         SDSTAT_COUNT(sectors_read, count);
@@ -211,7 +215,6 @@ static block_dev_err_t fault_fire(sd_card_t *c, sdfault_action_t a, uint32_t sec
                                   uint32_t count);
 #endif
 
-static readahead_t ra;                  // the layer's read-ahead (#1007), below
 static bool layer_writing;              // write_blocks_layer() is writing: it updates `ra` itself
 
 static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32_t sector,
@@ -293,10 +296,11 @@ static bool repair_header;      // opened from the backup: rewrite sector 0 once
 
 // --- read-ahead (files/readahead.h, #1007) ------------------------------------------------------
 //
-// Above decryption: it holds what the volume's sectors read as. Its 4 KB come from HEAP_FILES at
-// the first read that would use them (leaving the heap's reserve), and go back with the layer's
-// own memory (crypt_off(): unmount, card lost, format). It starts over whenever the card's kind or
-// the mount changes, so no other card's or mount's sectors are ever answered.
+// Above decryption: it holds what the volume's sectors read as. Its 4 KB come from HEAP_FILES when
+// the card is mounted (ra_mounted(), leaving the heap's reserve), and go back, wiped, with the
+// layer's own memory (crypt_off(): unmount, card lost, format, a refused card). It starts over
+// whenever the card's kind or the mount changes, so no other card's or mount's sectors are ever
+// answered. Reads while unmounted (`sd check`) go a sector at a time, as before.
 
 static uint32_t mount_generation;   // counts mounts, for sdcard_generation()
 static int ra_kind = -1;            // the card_kind and mount `ra` holds sectors of
@@ -304,9 +308,18 @@ static uint32_t ra_generation;
 static block_dev_err_t ra_err;      // the last fetch's error, for read_blocks_layer()
 
 static void ra_off(void) {
+    if (ra.buf)
+        sdcrypt_wipe(ra.buf, READAHEAD_BYTES);  // decrypted sectors, on an encrypted card
     heap_release(HEAP_FILES, ra.buf);
     readahead_init(&ra);
     ra_kind = -1;
+}
+
+// The card was mounted: the buffer, taken now rather than at the first scan so it doesn't pin the
+// middle of the heap later. Without the memory, reads go a sector at a time.
+static void ra_mounted(void) {
+    if (!ra.buf)
+        ra.buf = heap_alloc_reserved(HEAP_FILES, READAHEAD_BYTES);
 }
 
 static void crypt_off(void) {
@@ -338,15 +351,27 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
                                          uint32_t count) {
     if (card_kind == KIND_LOCKED || card_kind == KIND_UNSUPPORTED)
         return SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
+#ifdef SOS_TEST_COMMANDS
+    // `sd fault read`: the nth read request FatFs (or `sd check`) makes fails, as asked, whether
+    // or not the read-ahead holds it, and the card isn't read: what the caller sees (health.md
+    // §9.9). The read-ahead isn't touched, so the reads after it behave as they would have.
+    if (sdfault_read()) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: fault: reading %lu sectors at %lu failed "
+                "on purpose, the card not read (sd fault)", (unsigned long)count,
+                (unsigned long)sector);
+        SDSTAT_COUNT(failed_reads, 1);
+        sdstat.last_error = (int)SD_BLOCK_DEVICE_ERROR_CRC;
+        return SD_BLOCK_DEVICE_ERROR_CRC;
+    }
+#endif
     if (ra_kind != (int)card_kind || ra_generation != mount_generation) {
         readahead_drop(&ra);
+        ra.failed = false;                  // a new mount tries read-ahead again
         ra_kind = (int)card_kind;
         ra_generation = mount_generation;
     }
     uint32_t off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
     ra.limit = c->state.sectors > off ? c->state.sectors - off : 0;
-    if (!ra.buf && count == 1 && readahead_would_fetch(&ra, sector))
-        ra.buf = heap_alloc_reserved(HEAP_FILES, READAHEAD_BYTES);   // none: a sector at a time
     ra_err = SD_BLOCK_DEVICE_ERROR_NONE;
     bool ok = readahead_read(&ra, buf, sector, count, ra_fetch, c);
     freecount_on_read();                            // a count: progress (freecount.h)
@@ -765,6 +790,7 @@ static bool mount(shell_t *sh) {
     }
     card.state.mounted = true;
     mount_generation++;
+    ra_mounted();
     if (card_kind == KIND_ENCRYPTED)
         repair_after_mount();
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
@@ -966,7 +992,7 @@ static void settle_lost(void) {
     card_lost = false;
     if (!card.state.mounted)
         return;
-    card.sync(&card);
+    card_sync(&card);
     if (card.sd_test_com(&card)) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: a read or write failed but the card "
                 "answers: kept mounted");
@@ -1620,7 +1646,7 @@ static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, 
         // card may be taken out. If that fails, the last sectors written may not be on the card,
         // whatever the repair said (#494).
         if (j->written && !(card.state.m_Status & STA_NOINIT) &&
-            card.sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE) {
+            card_sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE) {
             size_t n = strlen(line);
             snprintf(line + n, sizeof(line) - n, "; but the card refused the last write (its "
                      "final sync failed): run sd check again");
@@ -2021,7 +2047,7 @@ static block_dev_err_t fault_fire(sd_card_t *c, sdfault_action_t a, uint32_t sec
         // still powered, across the reset. Each driver call waits for its own SPI transfers, so
         // nothing else is in flight. Nothing is logged: the log files are on this card. The
         // next boot says why it reset (fault_last()).
-        c->sync(c);
+        card_sync(c);
         fault_test_reset(n);
     }
     log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
