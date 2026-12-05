@@ -849,9 +849,13 @@ self-check's error line; there must be none. Times from that run are not compare
    pressure drop in `sdcard_poll()`, the `HEAP_DIRTABLE` tag, the pressure flag in
    `heap_alloc_reserved()`, `tls.c` and `lua_mem.c`), `src/files/README.md`, then the board runs of
    §9.5 (Release, then Debug with the self-check). Needs #1007 merged for the combined figures.
-5. **On by default** once the board runs of §9.5 and a soak on dev-1 pass (§12, decision 9); #357,
+5. **On by default** once the board runs of §9.5 and a soak on dev-1 pass (§12, decisions 9 and
+   13: 24 h of normal use plus a scripted create/mv/rm loop in a 2,000-file directory); #357,
    [email-sync.md](email-sync.md)'s cost text (§5: "a rename takes about 0.7 s") and the mail cap's
-   reasoning updated.
+   reasoning updated (the cap itself stays at 2,000 for v0.2.0, revisited with the soak's data).
+   If the soak isn't done when v0.2.0 is released, v0.2.0 ships with `SOS_FEATURE_DIRTABLE` built
+   but off (decision 14). Phase 4 adds a test-builds-only `sd dirtable on|off|stats` for A/B
+   timing on the board (decision 15).
 
 Carrying the patch: ~80 lines in about ten places of ff.c, inside `#if SOS_HAVE_DIRTABLE`. A
 FatFs update (R0.16, say) means making the patch again (the file's lines end in CR LF, as the
@@ -897,3 +901,13 @@ the issue comments use them.
 12. **Fewer lookups in `mv` and `rm`: yes, as its own issue,
     [#1011](https://github.com/j3m7/sos/issues/1011)** (§10). It divides today's cost by a
     constant whether or not the table lands.
+
+Added by the user on 2026-12-05, after phase 2's decision scan (#1008 comment):
+
+13. **The soak: 24 h on dev-1** with normal use plus a scripted create/mv/rm loop in a 2,000-file
+    directory. Shorter than the 72 h proposed, since dev-1 is the only shared board; if it finds
+    anything, the soak is extended after the fix.
+14. **v0.2.0 doesn't wait for phase 5:** if the soak isn't done at release time, v0.2.0 ships with
+    `SOS_FEATURE_DIRTABLE` built but off.
+15. **A switch in test builds only:** `sd dirtable on|off|stats` (`SOS_TEST_COMMANDS`), for A/B
+    timing and debugging. No setting in Release images unless the soak finds a reason for one.
