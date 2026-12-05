@@ -50,8 +50,8 @@ cron.tab.old read`); the next save puts things right. The host tests cut the pow
 step. A table that can't be read at all (a card error, a file over the limit, no memory for the
 buffer, an entry or the lines that didn't load, #889) leaves no entries, is logged once and is
 read again every 10 s; until a read works, saves are refused (`cron` and every change say so),
-since a save would write the entries in RAM, none, over the file (#770). `at boot` entries and the crash marker (§8) wait for that read. One
-line per entry:
+since a save would write the entries in RAM, none, over the file (#770). `at boot` entries and
+the crash marker (§8) wait for that read. One line per entry:
 
 ```
 3 at 03:15 mon,thu limit=20 on sh /var/conf/scripts/refresh.sh
@@ -79,9 +79,9 @@ under 1 KB in all.
 Three kinds, told apart by the first word:
 
 - `sh <file>`: a shell script (#685). The file's path must be console-only
-  (`path_is_console_only()`: under /var/conf or /sys, #820) when added. Its contents are checked when it runs, by the script's own check
-  (`man sh`), on the runner's non-admin shell, so an admin-only line found then refuses the whole
-  script before anything runs.
+  (`path_is_console_only()`: under /var/conf or /sys, #820) when added. Its contents are checked
+  when it runs, by the script's own check (`man sh`), on the runner's non-admin shell, so an
+  admin-only line found then refuses the whole script before anything runs.
 - `lua <file>`: a Lua script, run as `lua -b` runs one (output to the log), but tracked to its
   end (§6.2). The path must be console-only, as for `sh`.
 - anything else: one command line, as typed at an SSH prompt. When added it gets the checks
@@ -291,9 +291,9 @@ ends. cron's first poll of each boot reads the register into RAM and clears it, 
 marker a `reboot` or a boot without a card left can't wait for a later crash (#772). The hash
 is of the line as held in RAM, which `cron add` keeps as a reload reads it (spaces before a
 single quoted word dropped, #890), so it matches after the reset. When the first table is read
-in full (§3.1: not while it counts as unread), if the reset was a crash or watchdog reset (`wdog_caused_reset()`, the
-fault record) and the marker names an entry the table has with the same line (not another
-card's entry of that number):
+in full (§3.1: not while it counts as unread), if the reset was a crash or watchdog reset
+(`wdog_caused_reset()`, the fault record) and the marker names an entry the table has with the
+same line (not another card's entry of that number):
 
 - that entry is disabled (`off` in the file), so a task that brings the board down doesn't do it
   every time it is due;
