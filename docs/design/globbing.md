@@ -94,7 +94,7 @@ This is §8, 1. POSIX expands every unquoted word of every command, which would 
 
 - **A pattern that matches nothing is passed on unchanged, as a plain word, as POSIX `sh`
   does.** The rest of the line runs. No name can contain `*` or `?`, so the command reports it as
-  a missing file and fails as it would for any missing file (`&&` doesn't go on):
+  a missing file and fails as it would for any missing file (`shell_job_failed()`):
   `rm *.tmp` with no `.tmp` files gives `rm`'s own error for `*.tmp`, and `cat a.txt *.log`
   prints `a.txt`, then the error for `*.log`. A redirect or `tee` path that matches nothing
   reaches the file layer as typed, which refuses it as an invalid name.
@@ -120,7 +120,9 @@ in §3.4. The split is still in place, still without heap, and still fuzzed (`te
 `words_at()` doesn't change.
 
 Everything that tests `kind[i] == WORD_PLAIN` either masks the bit off or goes through a helper,
-`word_kind(w, i)`. There are five such tests, in `shell_core.c`, `fileform.c` and `complete.c`.
+`word_kind(w, i)`. There are three such tests: `complete.c` (one) and `shell_core.c` (two).
+The assignments of `WORD_PLAIN` in `fileform.c` stay correct as they are. `WORD_GLOB` is a bit
+above the enum's values (`word_kind_t` runs 0..3), and no `switch` on `kind[i]` exists today.
 Tests against the operators (`== WORD_PIPE` and so on, in `cron.c` too) are unaffected, because
 the bit is only set on plain words.
 

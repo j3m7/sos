@@ -46,7 +46,7 @@ mount FAT32, the code that exists only for it is deleted.
 ### 3.1 Mount
 
 In `mount()` (`src/files/sdcard.c`), after `f_mount()` succeeds and before `mounted` is set, the
-sweep runs or anything is written:
+sweep runs, or anything is written:
 
 - If `card.state.fatfs.fs_type != FS_EXFAT`: call `f_unmount()` (so no later path call can use
   the volume behind SOS's back, the same concern as the existing comment about `CARD_NONE`) and
