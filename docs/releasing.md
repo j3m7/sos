@@ -66,10 +66,19 @@ stack, heap) wait for the candidate: step 4 takes them.
       `gh api "repos/j3m7/sos/commits/$C/check-runs" -q '.check_runs[] | "\(.name) \(.conclusion)"'`
       lists 8 lines ending in `success`. If one is missing or still running, wait for it.
 - [ ] The tag doesn't exist yet: `git ls-remote --tags origin "$V"` prints nothing.
-- [ ] `$C` has the release workflow that builds only the images without Wi-Fi (#733,
-      `ee1a5413`): `git merge-base --is-ancestor ee1a5413 "$C" && echo ok` prints `ok`. A tag
-      runs the release.yml of its own commit, and older commits on `main` still build and
-      publish the Wi-Fi and dev-key-signed images. **Stop** if it prints nothing.
+- [ ] `$C` has the newest release-pipeline fix (#939, `eae5231e`: the publish job waits for
+      the user's approval of the `release` environment):
+      `git merge-base --is-ancestor eae5231e "$C" && echo ok` prints `ok`. A tag runs the
+      release.yml, tools/release and setup action of its own commit, so an older commit on
+      `main` releases with the older pipeline: before #733 (`ee1a5413`) it still built and
+      published the Wi-Fi and dev-key-signed images. **Stop** if it prints nothing. For a
+      patch release from `release/vX.Y` ("Patch an older release"), check instead that
+      `git diff "$C" origin/main -- .github/workflows/release.yml tools/release .github/actions/setup`
+      prints nothing.
+
+      Whoever changes `.github/workflows/release.yml`, `tools/release/` or
+      `.github/actions/setup/` updates this commit to their merge, in a docs pull request after
+      it lands.
 
 ### Which number
 
@@ -408,6 +417,11 @@ Development is trunk-based: every change merges to `main`, and every release is 
 Only for a fix that can't wait for the next release from `main`, to a line `main` has moved
 past (say `main` is at `v0.3.x` and boards in use run `v0.2.x`).
 
+The tag runs the release tooling of its own commit (`.github/workflows/release.yml`,
+`tools/release/`, `.github/actions/setup/`), and a `release/vX.Y` branch made from an old
+release has that release's tooling, without the fixes made since. So the branch's tooling is
+brought up to `main`'s first, in step 3, before anything is released from it.
+
 1. Create the branch from the line's first release, once per line:
 
    ```sh
@@ -421,10 +435,24 @@ past (say `main` is at `v0.3.x` and boards in use run `v0.2.x`).
    because of that rule: without it, anyone with push access could put an unchecked commit
    there. The gate refuses a patch release from a branch GitHub doesn't report as protected.
    **Stop** until the user confirms the rule is in place.
-3. Fix it on `main` first, then cherry-pick the fix into a pull request against
+3. Bring the branch's release tooling up to `main`'s, in a pull request against
+   `release/v0.2`:
+
+   ```sh
+   git switch -c release-tooling-v0.2 origin/release/v0.2
+   git checkout origin/main -- .github/workflows/release.yml tools/release .github/actions/setup
+   git commit -m "release: tooling from main"
+   ```
+
+   Then check `git diff origin/main -- .github/workflows/release.yml tools/release
+   .github/actions/setup` prints nothing. If the new tooling needs files the old line doesn't
+   have (a license text, a preset), bring those in the same pull request. Every patch release
+   from the branch needs its tooling at `main`'s current one: repeat this step whenever `main`
+   changes it ("Before you start" names the newest such commit).
+4. Fix it on `main` first, then cherry-pick the fix into a pull request against
    `release/v0.2`. CI runs on the pull request, and again on the branch after the merge
    (ci.yml runs on pushes to `release/**`).
-4. Release from the branch with this runbook, with `$C` the merge commit on `release/v0.2` and
+5. Release from the branch with this runbook, with `$C` the merge commit on `release/v0.2` and
    `$V` the next patch, `v0.2.1`. The gate accepts a commit on `release/vX.Y` only for a patch
    release `vX.Y.Z` with `Z` above 0, and only if the commit descends from the line's release
    `vX.Y.0` (an annotated tag on `main`). A `.0` release or a candidate must come from `main`.
