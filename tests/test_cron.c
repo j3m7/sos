@@ -217,12 +217,14 @@ void cron_port_set_marker(uint32_t v) {
     marker = v;
 }
 
-// heap_alloc() wrapped (-Wl,--wrap=heap_alloc): while set, every allocation smaller than the
-// table's read buffer fails, as on a board with just enough free heap for that buffer (#889).
-static bool small_allocs_fail;
+// heap_alloc() wrapped (-Wl,--wrap=heap_alloc): allocations of allocs_fail_from bytes up to
+// (not including) allocs_fail_below fail, as on a board with just enough free heap for the
+// table's read buffer and maybe some small blocks (#889); allocs_fail_below 0: none fails.
+static size_t allocs_fail_from, allocs_fail_below;
 void *__real_heap_alloc(heap_tag_t tag, size_t n);
+void *__wrap_heap_alloc(heap_tag_t tag, size_t n);
 void *__wrap_heap_alloc(heap_tag_t tag, size_t n) {
-    if (small_allocs_fail && n < 1024)
+    if (n >= allocs_fail_from && n < allocs_fail_below)
         return NULL;
     return __real_heap_alloc(tag, n);
 }
@@ -493,7 +495,7 @@ static void fresh(void) {
     off = off_save_fails = false;
     marker = 0;
     crash = NULL;
-    small_allocs_fail = false;
+    allocs_fail_from = allocs_fail_below = 0;
     slow_steps = 0;
     lua_refuse = NULL;
     lua_path[0] = lua_tag[0] = 0;
@@ -1038,11 +1040,11 @@ TEST(a_table_that_cant_be_read) {
     cron_reset();
 }
 
-// A table read while memory is short for its entries and then for keeping the lines that didn't
-// load (#889): unread as when the buffer fails, so no save (the crash's, the console's) writes
-// the partial table over the file, and a later try loads every entry.
-TEST(a_table_loaded_short_of_memory) {
-    fresh();
+// A table read while memory is short for its entries (#889): unread as when the buffer fails,
+// whether the lines that didn't load can be kept or not, so no entry waits for a reboot to run
+// and no save (the crash's, the console's) writes the partial table over the file; a later try
+// loads every entry.
+static void short_load(size_t fail_below, const char *why) {
     CHECK(says(&con, &con_chan, "cron add every 15m -- say one", "entry 1 added"));
     CHECK(says(&con, &con_chan, "cron add every 15m -- say two", "entry 2 added"));
     CHECK(says(&con, &con_chan, "cron add every 15m -- say three", "entry 3 added"));
@@ -1051,18 +1053,21 @@ TEST(a_table_loaded_short_of_memory) {
     cron_reset();                               // a boot
     marker = marker_for(2, "say two");          // entry 2 was running at a crash
     crash = "fault";
-    small_allocs_fail = true;
+    allocs_fail_below = fail_below;
     log_clear();
     tab_writes = 0;
     cron_poll();
-    small_allocs_fail = false;
+    allocs_fail_below = 0;
     CHECK(in_log("cron: /var/conf/cron.tab:1: not enough memory; not loaded"));
-    CHECK(in_log("cron: /var/conf/cron.tab: not enough memory to keep the lines that didn't "
-                 "load; no entries until it can be read"));
+    char want[160];
+    snprintf(want, sizeof(want), "cron: /var/conf/cron.tab: %s; no entries until it can be read",
+             why);
+    CHECK(in_log(want));
     CHECK(!in_log("entries loaded"));
     CHECK(!in_log("at the crash"));             // not checked against a partial table
     CHECK_EQ(tab_writes, 0);
-    CHECK(says(&con, &con_chan, "cron", "couldn't be read (not enough memory to keep"));
+    snprintf(want, sizeof(want), "couldn't be read (%s)", why);
+    CHECK(says(&con, &con_chan, "cron", want));
     CHECK(says(&con, &con_chan, "cron add every 1h -- say new",
                "cron: /var/conf/cron.tab not written: the table on the card couldn't be read"));
     CHECK(says(&con, &con_chan, "cron del 1", "cron: no entry 1"));
@@ -1070,6 +1075,13 @@ TEST(a_table_loaded_short_of_memory) {
     CHECK_EQ(tab_writes, 0);
     CHECK(!strcmp(tab_file, kept));
     CHECK_EQ(marker, 0);                        // latched at the boot's first poll
+    // Still short at the retry: tried again, its lines not logged again.
+    log_clear();
+    allocs_fail_below = fail_below;
+    pass(10);
+    allocs_fail_below = 0;
+    CHECK(!in_log("cron.tab"));
+    CHECK_EQ(tab_writes, 0);
     log_clear();
     pass(10);                                   // the retry, with memory back
     CHECK(in_log("cron: /var/conf/cron.tab read on a later try"));
@@ -1077,7 +1089,42 @@ TEST(a_table_loaded_short_of_memory) {
     CHECK(in_log("cron: entry 2 was running at the crash (fault): disabled"));
     CHECK(!strcmp(tab_file, "1 every 15m on say one\n2 every 15m off say two\n"
                             "3 every 15m on say three\n"));
+    CHECK(says(&con, &con_chan, "cron", "3 every 15m on say three\n"));
+    CHECK(!strstr(type(&con, &con_chan, "cron"), "not loaded, kept"));
     crash = NULL;
+    cron_reset();
+}
+
+TEST(a_table_loaded_short_of_memory) {
+    // The entries' lines (8-10 bytes) fail; the kept lines (70 bytes) would fit.
+    fresh();
+    short_load(16, "not enough memory for its entries");
+    // Everything but the read buffer fails: the same, said for the entries.
+    fresh();
+    short_load(1024, "not enough memory for its entries");
+
+    // The entries fit, but not the bad line kept beside them: the next save would drop it.
+    fresh();
+    const char *file = "1 every 15m on say one\n2 weekly on say a line that doesn't load\n";
+    snprintf(tab_file, sizeof(tab_file), "%s", file);
+    tab_len = (int)strlen(tab_file);
+    cron_reset();
+    allocs_fail_from = 32;
+    allocs_fail_below = 1024;
+    log_clear();
+    cron_poll();
+    allocs_fail_from = allocs_fail_below = 0;
+    CHECK(in_log("cron: /var/conf/cron.tab:2: unknown schedule 'weekly'"));
+    CHECK(in_log("cron: /var/conf/cron.tab: not enough memory to keep the lines that didn't load; "
+                 "no entries until it can be read"));
+    CHECK(says(&con, &con_chan, "cron disable 1", "cron: no entry 1"));
+    CHECK(!strcmp(tab_file, file));
+    log_clear();
+    pass(10);
+    CHECK(in_log("cron: /var/conf/cron.tab read on a later try"));
+    CHECK(in_log("cron: 1 entry loaded"));
+    CHECK(says(&con, &con_chan, "cron disable 1", "disabled"));
+    CHECK(!strcmp(tab_file, "1 every 15m off say one\n2 weekly on say a line that doesn't load\n"));
     cron_reset();
 }
 
@@ -1087,6 +1134,9 @@ TEST(a_line_with_leading_spaces_keeps_its_marker) {
     fresh();
     CHECK(says(&con, &con_chan, "cron add every 1m -- ' slow'", "entry 1 added"));
     CHECK(strstr(tab_file, "1 every 1m on slow\n"));
+    // Nothing but spaces is no line.
+    CHECK(says(&con, &con_chan, "cron add every 1m -- '   '", "cron: no command"));
+    CHECK(!strstr(type(&con, &con_chan, "cron"), "say"));
     log_clear();
     pass(55);                                   // 10:01: entry 1 starts
     CHECK(cron_task_running());
