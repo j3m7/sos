@@ -206,8 +206,8 @@ it, never reads or writes it.
 The build checks it too (#412): after every link, `cmake/image-fits.cmake` compares the final
 `sos.bin` (sealed, as `flash` writes it) with the lowest store, the highest
 `FLASHLAYOUT_SECTOR_FROM_END(n)` in `flashlayout.h`, so a new store moves the limit. It prints
-the headroom (`image: 1667 KB of 4068 KB before the flash stores at 0x3f9000 (2400 KB free)`
-for the debug build on 2026-12-04). An image that
+the headroom (`image: 1665 KB of 4068 KB before the flash stores at 0x3f9000 (2402 KB free)`
+for the debug build on 2026-12-05). An image that
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
