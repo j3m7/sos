@@ -68,15 +68,16 @@ cmake --build --preset debug  # produces build/sos.uf2 and build/sos.elf
 ```
 
 The three presets differ in how the compiler optimises (`build/`, `build-release/` and
-`build-minsize/`). The images measured on 2026-12-05 on main 212d2bc2, and the `release` row's
-board figures on 2026-12-04 on main b1b4473d (the v0.1.0-rc.2 candidate); the rest on 2026-12-02
-on main 5a1879e1, each image signed with the development key and run on dev-1:
+`build-minsize/`). The images measured on 2026-12-05 on main 212d2bc2, the `release` row's
+stack peak on 2026-12-05 on main e509709e (the v0.1.0 candidate) and its handshakes on 2026-12-04
+on main b1b4473d (the v0.1.0-rc.2 candidate); the rest on 2026-12-02 on main 5a1879e1, each
+image signed with the development key and run on dev-1:
 
 | Preset | Compiler | Image | SSH login handshake | TLS handshake | Stack peak |
 |---|---|---|---|---|---|
 | `debug` (the default) | `-Og` | 1,665 KB | 155 to 181 ms (one 360) | 283 to 293 ms | 3,368 B |
 | `minsize` | `-Os` | 1,493 KB | 145 to 177 ms | 286 to 295 ms | 3,784 B |
-| `release` | `-O2` (`-O3` until v0.1.0-rc.1) | 1,716 KB | 136 to 196 ms (one 574, one 1,324) | 284 to 293 ms | 3,456 B |
+| `release` | `-O2` (`-O3` until v0.1.0-rc.1) | 1,716 KB | 136 to 196 ms (one 574, one 1,324) | 284 to 293 ms | 3,744 B |
 
 The image is `sos.bin` as the build's size check prints it. The SSH figure is the board's `ssh`
 command ("last handshake") after each of five logins, the TLS one is `nts` after each of three
