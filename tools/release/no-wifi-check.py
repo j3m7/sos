@@ -16,12 +16,15 @@
 #     bundles, provision.conf.example, the licenses and tools tarballs, and SHA256SUMS. Any
 #     other file, a preset with Wi-Fi (release, release-dev-INSECURE, minsize, headless) or a
 #     container or format the content check below doesn't open (.zip, .hex, ...), is refused;
-#   - an image (.uf2, .bin, .elf) holds the driver: its symbol and log names ("cyw43");
+#   - an image holds the driver: its symbol and log names ("cyw43"). An image is a file or
+#     member named .uf2, .bin or .elf in any case (x.BIN, x.UF2, and x.bin.gz's content), one
+#     that is an ELF or UF2 file whatever its name, and the payload a UF2 carries (#893);
 #   - any file holds the blob: its version line ("43439a0-roml") or its NVRAM ("wl0id=").
 #     Every marker matches in any case ("CYW43" log lines and macros as well).
-#     A .uf2 is checked on the image it carries (its payloads joined), so a marker split across
-#     two blocks is still found; a .tar.gz, .tgz, .tar or .gz is checked on what it holds, and
-#     so on inside it (a tarball in a tarball, a .gz member); a member in another compressed
+#     A UF2 file (by name or content) is checked on the image it carries (its payloads joined),
+#     at any depth, so a marker split across two blocks is still found; a .tar.gz, .tgz, .tar
+#     or .gz is checked on what it holds, and so on inside it (a tarball in a tarball, a .gz
+#     member); a member in another compressed
 #     format (.zip, .xz, .bz2, .zst) is refused, as it can't be read. (The tools tarball's
 #     sources may name cyw43 in a comment: only images are checked for the name.)
 # tools/release/package.sh runs it on what it packaged, and the publish job of
@@ -62,19 +65,26 @@ def uf2_payload(data):
     return out.getvalue()
 
 
-def contents(path, data, depth=0):
-    """The byte strings to search in a file: the file itself, plus what it wraps, and what
-    that wraps in turn; None for a reason it can't be read."""
-    yield path, data
+def is_uf2(data):
+    """Whether data starts like a UF2 file (its first block's two magic words)."""
+    return len(data) >= 512 and struct.unpack_from("<2I", data) == UF2_MAGIC
+
+
+def contents(path, data, depth=0, image=False):
+    """The byte strings to search in a file, each with whether it is an image (to search for
+    the driver's name too): the file itself, plus what it wraps, and what that wraps in turn;
+    None for a reason it can't be read. image: what holds it is an image (a .gz of one)."""
     low = path.lower()
+    image = image or low.endswith(IMAGE_EXT) or data[:4] == b"\x7fELF" or is_uf2(data)
+    yield path, data, image
     if depth > MAX_DEPTH:
-        yield path + " (nested too deep to check)", None
-    elif low.endswith(".uf2"):
+        yield path + " (nested too deep to check)", None, image
+    elif low.endswith(".uf2") or is_uf2(data):
         payload = uf2_payload(data)
         if payload is None:
-            yield path + " (not a UF2 file)", None
+            yield path + " (not a UF2 file)", None, image
         else:
-            yield path + " (UF2 payload)", payload
+            yield path + " (UF2 payload)", payload, True
     elif low.endswith((".tar.gz", ".tgz", ".tar")):
         try:
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
@@ -84,14 +94,14 @@ def contents(path, data, depth=0):
                         yield from contents(f"{path}:{m.name}", f.read() if f else b"",
                                             depth + 1)
         except (tarfile.TarError, OSError, EOFError) as e:
-            yield f"{path} (not a readable tarball: {e})", None
+            yield f"{path} (not a readable tarball: {e})", None, image
     elif low.endswith(".gz"):
         try:
-            yield from contents(path[:-3], gzip.decompress(data), depth + 1)
+            yield from contents(path[:-3], gzip.decompress(data), depth + 1, image)
         except (OSError, EOFError) as e:
-            yield f"{path} (not a readable .gz: {e})", None
+            yield f"{path} (not a readable .gz: {e})", None, image
     elif depth > 0 and low.endswith(UNREADABLE):
-        yield path + " (a compressed member this check can't read)", None
+        yield path + " (a compressed member this check can't read)", None, image
 
 
 def check(path, tags):
@@ -107,14 +117,12 @@ def check(path, tags):
         tags.add(m.group("tag"))
     with open(path, "rb") as f:
         data = f.read()
-    for where, blob in contents(path, data):
+    for where, blob, image in contents(path, data):
         if blob is None:
             why.append(where)
             continue
         low = blob.lower()
-        markers = BLOB_MARKERS + ((DRIVER_MARKER,) if where.endswith(IMAGE_EXT) or
-                                  where == path + " (UF2 payload)" or
-                                  path.endswith(IMAGE_EXT) else ())
+        markers = BLOB_MARKERS + ((DRIVER_MARKER,) if image else ())
         for marker in markers:
             if marker in low:
                 inside = "" if where == path else where[len(path):].lstrip(":") + ": "
