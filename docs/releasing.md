@@ -66,19 +66,20 @@ stack, heap) wait for the candidate: step 4 takes them.
       `gh api "repos/j3m7/sos/commits/$C/check-runs" -q '.check_runs[] | "\(.name) \(.conclusion)"'`
       lists 8 lines ending in `success`. If one is missing or still running, wait for it.
 - [ ] The tag doesn't exist yet: `git ls-remote --tags origin "$V"` prints nothing.
-- [ ] `$C` has the newest release-pipeline fix (#939, `eae5231e`: the publish job waits for
-      the user's approval of the `release` environment):
-      `git merge-base --is-ancestor eae5231e "$C" && echo ok` prints `ok`. A tag runs the
-      release.yml, tools/release and setup action of its own commit, so an older commit on
-      `main` releases with the older pipeline: before #733 (`ee1a5413`) it still built and
-      published the Wi-Fi and dev-key-signed images. **Stop** if it prints nothing. For a
-      patch release from `release/vX.Y` ("Patch an older release"), check instead that
+- [ ] `$C` has the newest release pipeline on `main` (the last change to
+      `.github/workflows/release.yml`, `tools/release/` or `.github/actions/setup/`):
+
+      ```sh
+      A=$(git log -1 --first-parent --format=%H origin/main -- .github/workflows/release.yml tools/release .github/actions/setup)
+      git merge-base --is-ancestor "$A" "$C" && echo ok
+      ```
+
+      prints `ok`. A tag runs the pipeline of its own commit, so an older commit releases with
+      an older pipeline: before #733 (`ee1a5413`) one still built and published the Wi-Fi and
+      dev-key-signed images. **Stop** if it prints nothing. For a patch release from
+      `release/vX.Y` ("Patch an older release"), check instead that
       `git diff "$C" origin/main -- .github/workflows/release.yml tools/release .github/actions/setup`
       prints nothing.
-
-      Whoever changes `.github/workflows/release.yml`, `tools/release/` or
-      `.github/actions/setup/` updates this commit to their merge, in a docs pull request after
-      it lands.
 
 ### Which number
 
@@ -448,7 +449,7 @@ brought up to `main`'s first, in step 3, before anything is released from it.
    .github/actions/setup` prints nothing. If the new tooling needs files the old line doesn't
    have (a license text, a preset), bring those in the same pull request. Every patch release
    from the branch needs its tooling at `main`'s current one: repeat this step whenever `main`
-   changes it ("Before you start" names the newest such commit).
+   changes it.
 4. Fix it on `main` first, then cherry-pick the fix into a pull request against
    `release/v0.2`. CI runs on the pull request, and again on the branch after the merge
    (ci.yml runs on pushes to `release/**`).
