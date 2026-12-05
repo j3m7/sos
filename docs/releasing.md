@@ -64,9 +64,10 @@ stack, heap) wait for the candidate: step 4 takes them.
       You should see no output from `git status`.
 - [ ] `main`'s 9 CI checks passed on `$C`:
       `gh api "repos/j3m7/sos/commits/$C/check-runs?per_page=100" -q '.check_runs[] | "\(.name) \(.conclusion)"'`
-      lists the 9 CI checks (`clang-tidy`, `features 1/6` to `6/6`, the two `host tests`), each
-      ending in `success`. A fuzz run on the commit adds lines of its own. If a CI check is
-      missing or still running, wait for it.
+      lists the 9 CI checks (`clang-tidy`, `features 1/6` to `6/6`, `host tests and lint`,
+      `host tests (Fortify)`), each ending in `success`. Other runs on the commit (fuzz, a
+      candidate's release workflow, a nightly CI rerun) add lines of their own. If one of the 9
+      is missing or still running, wait for it.
 - [ ] The tag doesn't exist yet: `git ls-remote --tags origin "$V"` prints nothing.
 - [ ] `$C` has the newest release pipeline on `main` (the last change to
       `.github/workflows/release.yml`, `tools/release/` or `.github/actions/setup/`):

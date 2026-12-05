@@ -852,8 +852,8 @@ docs/releasing.md has the whole process). It runs in four jobs:
 1. **gate:** `tools/release/gate.sh`. The tag must be a release name (`vMAJOR.MINOR.PATCH` or
    `-rc.N`), annotated, signed by a key in `main`'s `keys/allowed_signers` and with a message.
    It must name a commit on `main` (or, for a patch release, on a protected `release/vX.Y`
-   descending from `vX.Y.0`), and that commit's checks must be green: the 8 in `REQUIRED`
-   (every required check above but host tests (Fortify), which `main`'s rule requires too).
+   descending from `vX.Y.0`), and that commit's checks must be green: the 8 in `REQUIRED`,
+   every check above except host tests (Fortify) (#997).
 2. **build:** `tools/release/build.sh` builds the published presets, `offline` and `pico2`, from
    scratch, unsigned, without ccache and without a warning, as Release. It uses no Actions
    cache (the setup action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and
@@ -909,8 +909,8 @@ doesn't.
 Pushes to `release/**` branches run the same jobs: a branch for patching an older release
 (docs/releasing.md, "Patch an older release") needs its commits checked for the release gate.
 
-`main` is protected: a pull request merges (`gh pr merge N --merge`) only when the 8 required
-checks above (all but Fortify) are green, documentation-only ones included. Wait for them; don't try to get around it.
+`main` is protected: a pull request merges (`gh pr merge N --merge`) only when the 9 required
+checks above are green, documentation-only ones included. Wait for them; don't try to get around it.
 GitHub deletes a pull request's branch on merge, so after a merge delete only your local branch
 (`git branch -D <branch>`), with the worktree (`git worktree remove`).
 
