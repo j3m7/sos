@@ -138,6 +138,18 @@ stand_in
 printf '#define LUA_VERSION 5\n' > "$tmp/src/lua/lua.h"
 refused "lua.h without its license comment" "$tmp/out-nolua"
 
+# package.sh refuses a bundle without each text it lists: the list is this bundle's, so a text
+# added to licenses.sh is required there too (#895).
+required=$(sed -n '/^for want in /,/; do$/p' "$root/tools/release/package.sh" |
+           sed -e 's/^for want in //' -e 's/; do$//' -e 's/\\$//' | tr -s ' \n' '\n' |
+           grep -v '^$' | sort)
+if [[ $required == "$(printf '%s\n' "${ENTRIES[@]}" | sort)" ]]; then
+    ok "package.sh requires every entry of the bundle"
+else
+    fail "package.sh's required list differs from the bundle's entries"
+    diff <(printf '%s\n' "${ENTRIES[@]}" | sort) <(echo "$required") | sed 's/^/  /'
+fi
+
 # Bad usage.
 "$licenses" "$T" >/dev/null 2>&1; got=$?
 if [[ $got == 2 ]]; then ok "one argument: usage, exit 2"; else fail "one argument: exit $got"; fi
