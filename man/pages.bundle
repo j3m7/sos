@@ -2686,7 +2686,7 @@ SYNOPSIS
     sd check                              (console only)
     sd check fix                          (console only)
     sd test [<KB> [keep]]                 (console only)
-    sd format [exfat | fat32] [plain]     (console only)
+    sd format [plain]                     (console only)
     sd detect [<gpio> | off]              (change: console only)
 
 DESCRIPTION
@@ -2718,7 +2718,7 @@ DESCRIPTION
     refusal says how many there are. 'tail -f' opens the file only to
     look, so it holds nothing and ends at the unmount.
 
-    'sd check' checks the card's file system (exFAT or FAT32) for damage,
+    'sd check' checks the card's exFAT file system for damage,
     such as a power cut during a write leaves: lost clusters, files whose
     size doesn't match their clusters, clusters two files share, broken
     directory entries. It runs only on an unmounted card: run 'sd unmount'
@@ -2759,11 +2759,8 @@ DESCRIPTION
     'sd check fix' checks the same way, then repairs what can be repaired
     without losing data a file still reaches: lost clusters are freed,
     chains longer than their file are cut to the file's size (the rest
-    freed), a second FAT that differs from the first gets the first's
-    sectors, and FSInfo's free count is set to unknown while it works,
-    then to the free space counted after it. On exFAT the allocation
-    bitmap is what's repaired: bits of lost clusters are cleared, and
-    clusters a file uses but the bitmap calls free are marked in use. It
+    freed), and clusters a file uses but the allocation bitmap calls free
+    are marked in use. Freeing clears a cluster's bit in the bitmap. It
     never touches cross-linked files, broken or short chains, damaged
     directory entries or names, the boot sector or the partition table:
     each of those means choosing whose
@@ -2800,7 +2797,7 @@ DESCRIPTION
     directories are emptied at mount).
 
     'sd format' erases the whole card (all partitions) and formats it with
-    one partition, exFAT by default, after you type 'yes'. The card is
+    one exFAT partition, after you type 'yes'. The card is
     ENCRYPTED (XTS-AES-128, with a new key this board keeps) unless 'plain'
     is given; a PC sees an encrypted card as unformatted. When an encrypted
     format finishes it shows the card's id and data key, ONCE: store the key

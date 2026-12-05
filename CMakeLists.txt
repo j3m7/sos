@@ -389,6 +389,7 @@ set(SOS_SOURCES
     src/shell/progline.c
     src/files/sd_stubs.c
     src/files/sdcard.c
+    src/files/cardfs.c
     src/files/fclose_wrap.c
     src/files/logreaders.c
     src/files/fattime.c
