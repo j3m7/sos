@@ -172,6 +172,12 @@ add_executable(test_cardid test_cardid.c ${SOS_ROOT}/src/files/cardid.c)
 target_include_directories(test_cardid PRIVATE ${SOS_ROOT}/src)
 add_test(NAME cardid COMMAND test_cardid)
 
+# src/files/readahead.c (#1007): the card layer's read-ahead, against a fake card: commands per
+# scan, the volume's end, failed reads, and random reads and writes checked against the card.
+add_executable(test_readahead test_readahead.c ${SOS_ROOT}/src/files/readahead.c)
+target_include_directories(test_readahead PRIVATE ${SOS_ROOT}/src)
+add_test(NAME readahead COMMAND test_readahead)
+
 # src/core/decimal.c: command-line decimals without the C library's floats (#512).
 add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
 target_include_directories(test_decimal PRIVATE ${SOS_ROOT}/src)

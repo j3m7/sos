@@ -2445,7 +2445,8 @@ question; if they don't, only the packet pool is judged.
   the board; the driver's own calls are checked at build time (the guard above) and by the
   symbols (board run, step 1).
 - **`sd fault read <n>`** (an addition to `sd fault`, `files/sdfault.h`): the nth read request
-  from now returns `SD_BLOCK_DEVICE_ERROR_CRC` without reaching the card. A read changes
+  from now (FatFs's or `sd check`'s, counted in the card layer before its read-ahead, #1007)
+  returns `SD_BLOCK_DEVICE_ERROR_CRC` without reaching the card. A read changes
   nothing, so this moves the failed-read counter with nothing to repair afterwards.
 
 **Host tests:** `countcheck.c`'s rules at and around each figure; the windows (samples at
