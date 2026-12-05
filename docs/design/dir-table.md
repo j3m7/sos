@@ -396,7 +396,8 @@ next to nothing today, and past ~7,500 files more than the watchdog's 8 s, possi
 `f_rename()`'s critical section. With them, such a directory costs what it costs today.
 
 Not built from `f_readdir()`: a listing spreads over many calls, with other calls in between.
-Possible later (§12, question 11).
+Decided by the user (§12, question 11): not in the first version; evaluated once the table is
+built and stable ([#1008 comment](https://github.com/j3m7/sos/issues/1008#issuecomment-7446804723)).
 
 ## 5. Correctness
 
@@ -889,10 +890,11 @@ change shape, the hooks move with them.
 10. **Self-check on the board (§9.4).** The self-check repeats every table answer with a real
     scan. Options: (a) host tests only; (b) also on in Debug board images, where every directory
     operation then costs what it costs today.
-11. **Building from listings.** A complete `f_readdir()` pass (`ls`, the `rm -r` walk) reads the
-    whole directory over many calls. Options: (a) not now (as proposed); (b) later, letting such a
-    pass build a table if no other call changed the directory in between, which needs a change
-    counter per directory.
+11. **Building from listings. Decided (the user, 2026-12-05):** not in the first version. Once the
+    table is built and stable, evaluate letting a complete `f_readdir()` pass (`ls`, the `rm -r`
+    walk) build a table, for directories that fail §4.6's size check (the 5,000-file `rm -r` of
+    §8.3). Measure on the board first, then decide whether it becomes its own issue. The follow-up
+    is noted on [#1008](https://github.com/j3m7/sos/issues/1008#issuecomment-7446804723).
 12. **Fewer lookups in `mv` and `rm` (§10).** `mv` looks up its source three times and its target
     three times before allocating; `rm` looks up its file four times. Cutting those is a separate
     change that divides today's cost by a constant whether or not the table lands. The reviewer
