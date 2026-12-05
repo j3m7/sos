@@ -162,7 +162,6 @@ void fsck_done_line(const fsck_plan_t *d, uint32_t cluster_bytes, uint32_t write
     if (d->reached_free) {
         add(out, n, "%smarked %" PRIu32 " cluster%s in use", sep, d->reached_free,
             plural(d->reached_free, "", "s"));
-        sep = ", ";
     }
     add(out, n, "%s%" PRIu32 " sector%s written", *out ? "; " : "", writes,
         plural(writes, "", "s"));
