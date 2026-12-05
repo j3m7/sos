@@ -55,8 +55,8 @@ chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH" RUNS=$tmp/runs
 green() {
     : >"$tmp/runs"
-    for n in "host tests and lint" "clang-tidy" "features 1/6" "features 2/6" "features 3/6" \
-             "features 4/6" "features 5/6" "features 6/6"; do
+    for n in "host tests and lint" "host tests (Fortify)" "clang-tidy" "features 1/6" \
+             "features 2/6" "features 3/6" "features 4/6" "features 5/6" "features 6/6"; do
         printf '%s\tcompleted\tsuccess\n' "$n" >>"$tmp/runs"
     done
 }
@@ -246,6 +246,10 @@ green
 sed -i '/clang-tidy/d' "$tmp/runs"
 check "a check that never ran" 1 --dry-run v0.2.0 "$c2"
 says "a check that never ran" "\"clang-tidy\" never ran"
+green
+sed -i '/^host tests (Fortify)\t/d' "$tmp/runs"
+check "Fortify never ran" 1 --dry-run v0.2.0 "$c2"
+says "Fortify never ran" "\"host tests (Fortify)\" never ran"
 green
 sed -i 's/^features 3\/6\tcompleted\tsuccess$/features 3\/6\tcompleted\tfailure/' "$tmp/runs"
 check "a failed check" 1 --dry-run v0.2.0 "$c2"
