@@ -1211,9 +1211,42 @@ static bool xenter_dir(fsck_t *f, const fsck_exfat_set_t *s) {
     return true;
 }
 
+// A file of size 0 whose first cluster is still set (and in range): FatFs's f_write at offset 0
+// writes into that cluster without asking the bitmap, and a FAT-chained one's later clusters
+// (its f_write, its f_unlink) follow the FAT from there. So its clusters are the entry's, not
+// lost: freeing them would let another file take them while the entry still points there
+// (#983). A NoFatChain one owns its first cluster (FatFs takes the next from the bitmap). The
+// entry is never changed (docs/files.md): it is reported, and counted in empty_chains.
+static bool xempty_chain(const fsck_t *f, const fsck_exfat_set_t *s) {
+    return s->kind == FSCK_EXFAT_FILE && !s->dir && !s->length && s->first_cluster >= 2
+           && s->first_cluster <= f->count + 1;
+}
+
+// xentry_set() for xempty_chain()'s files. True when the walk moved on.
+static bool xentry_empty(fsck_t *f, const fsck_exfat_set_t *s) {
+    if (s->no_fat_chain) {
+        if (f->pass == 1)
+            (void)fsck_fix_trim(f->fix, 0, 1);  // need 0: counted, never trimmed
+        if (!xmark_run(f, s->first_cluster, 1))
+            return true;
+        path_cut(f, top(f)->path_len);
+        return false;
+    }
+    f->x_len = 0;
+    f->x_enter = false;
+    f->x_sized = true;
+    chain_start(f, s->first_cluster, 0);
+    f->wk = WK_XCHAIN;
+    return true;
+}
+
 // Every pass: the clusters of the set just read. True when the walk moved on.
 static bool xentry_set(fsck_t *f) {
     const fsck_exfat_set_t *s = &f->xd.set;
+    if (s->usable && xempty_chain(f, s)) {
+        xpath_add(f, s);
+        return xentry_empty(f, s);
+    }
     if (!s->usable || (s->problems & FSCK_EXFAT_S_FIRST_CLUSTER) || !s->length
             || s->kind == FSCK_EXFAT_LABEL)
         return false;
@@ -1282,7 +1315,8 @@ static int wk_xchain(fsck_t *f) {
         return r;
     if (f->pass == 1) {
         report_chain(f);
-        if (ch->status == CH_EOC && f->depth && f->x_sized)
+        // A size-0 file's chain (xempty_chain()): its set's "size 0 but first cluster" says it.
+        if (ch->status == CH_EOC && f->depth && f->x_sized && f->x_len)
             xreport_size(f, f->x_len, ch->n);
         if (f->depth && f->xd.set.kind == FSCK_EXFAT_FILE && !f->xd.set.dir) {
             f->res.fat_chained++;
