@@ -73,10 +73,34 @@ TEST(it_says_when_the_name_does_not_fit) {
     CHECK(part_name(nine, sizeof(nine), "/abc") && !strcmp(nine, "/abc.part"));
 }
 
+// "<path>.old" (#883): cut to 251 units the same way.
+TEST(old_name_is_cut_like_part) {
+    char p[600], w[600];
+    CHECK(old_name(out, sizeof(out), "/a/b") && !strcmp(out, "/a/b.old"));
+    CHECK(old_name(out, sizeof(out), rep(p, "/d/", "x", 251)) &&
+          !strcmp(out, strcat(rep(w, "/d/", "x", 251), ".old")));          // 255 units: room
+    CHECK(old_name(out, sizeof(out), rep(p, "/d/", "x", 254)) &&
+          !strcmp(out, strcat(rep(w, "/d/", "x", 251), ".old")));
+    CHECK(old_name(out, sizeof(out), rep(p, "/", GRIN, 126)) &&
+          !strcmp(out, strcat(rep(w, "/", GRIN, 125), ".old")));         // 252 units: 250 kept
+}
+
+// A 255-unit name that ends in the suffix would be cut to itself: one unit more is cut, so the
+// temporary is never the file (FAT folds ASCII case, so ".OLD" counts too).
+TEST(a_cut_name_is_never_the_name_itself) {
+    char p[600], w[600];
+    strcat(rep(p, "/d/", "x", 251), ".OLD");                                 // 255 units
+    CHECK(old_name(out, sizeof(out), p) && !strcmp(out, strcat(rep(w, "/d/", "x", 250), ".old")));
+    strcat(rep(p, "/d/", "x", 250), ".part");
+    CHECK(is(p, strcat(rep(w, "/d/", "x", 249), ".part")));
+}
+
 TEST_MAIN(
     RUN(a_name_with_room_gets_dot_part);
     RUN(a_long_ascii_name_is_cut_to_250);
     RUN(a_cut_never_splits_a_character);
     RUN(only_the_last_component_is_cut);
     RUN(it_says_when_the_name_does_not_fit);
+    RUN(old_name_is_cut_like_part);
+    RUN(a_cut_name_is_never_the_name_itself);
 )
