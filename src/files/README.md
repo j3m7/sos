@@ -120,6 +120,37 @@ FatFs ──► sdcard.c layer ──► driver          physical sector 0     h
   the key shown when the card was formatted, kept in a file; `tests/test_sdcrypt.c` checks the device code against
   it and decrypts a test image with it.
 
+## `readahead.c`: read-ahead in the card layer (pure C, host tested)
+
+FatFs reads directories, the FAT and the allocation bitmap one sector per call, and each call
+was one card command: 0.78 ms a sector on dev-1 (encrypted), against 0.46 ms each for 8 read
+together (#357, #1007).
+
+- **When:** a single-sector read of the sector after the last one, or just past the run held,
+  reads the next 8 in one command and keeps them; the reads that follow come from RAM. A read
+  that doesn't follow on (a FAT lookup) reads only its sector, so random access costs what it
+  did. Multi-sector reads (file data) go through untouched.
+- **Above decryption:** it holds what the volume's sectors read as. Every write through the
+  layer updates the copies it holds; a failed write, or any write from outside the layer (an
+  encryption header), drops them. It starts over when the card's kind or the mount changes.
+- **Sync:** a write can stay open on the card (CMD25) after the layer was told it worked, and the
+  copies held already have its new sectors; every sync goes through `card_sync()`, which drops
+  them if the sync fails, so the next read asks the card.
+- **Memory:** 4 KB from HEAP_FILES (`heap_alloc_reserved`, so not the heap's reserve), taken when
+  the card is mounted and given back, wiped (it holds decrypted sectors), with the layer's own
+  (`crypt_off()`). Without it, every read goes to the card as before. Reads while the card is
+  unmounted (`sd check`) don't use it.
+- **Errors:** a read-ahead that fails (a bad sector further on) reads the one sector asked for
+  alone, and no read-ahead is tried again until the next mount. The failed read-ahead still
+  counts and logs as a failed read (`sd-bus` health), like any other.
+- **Counters:** the card's read counters (`sd info`, `health state-dump`) include the sectors read
+  ahead that FatFs never asked for, and count a read-ahead as one read.
+- **`sd fault read <n>`** (test builds) fires at the layer, per read request (FatFs's or
+  `sd check`'s), before the read-ahead: the request fails whether or not its sector is held, and
+  the read-ahead is left as it was.
+- **Tests:** `tests/test_readahead.c` against a fake card: commands per scan, the volume's end,
+  failures, and random reads and writes checked against the card's contents.
+
 ## `files.c`: the file commands
 
 `ls`, `cd`, `pwd`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `echo`, in any shell (`> file` is the

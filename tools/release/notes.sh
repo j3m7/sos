@@ -17,6 +17,9 @@
 #   - The dependency table (tools/release/deps.sh's output, DEPS).
 #
 #   tools/release/notes.sh TAG COMMIT DEPS > notes.md
+#
+# COMMIT is any revision (the workflow passes HEAD, the tag checked out); the notes print it as
+# the full hash a reader's `tag -v` check prints. With a real tag it must be the tag's commit.
 
 set -euo pipefail
 usage='tools/release/notes.sh TAG COMMIT DEPS > notes.md'
@@ -27,6 +30,13 @@ if [[ $# -ne 3 ]]; then
     exit 2
 fi
 tag=$1 commit=$2 deps=$3
+commit=$(git rev-parse --verify --quiet "$commit^{commit}") ||
+    { echo "notes: no commit $2" >&2; exit 1; }
+tagged=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)
+if [[ -n $tagged && $tagged != "$commit" ]]; then
+    echo "notes: $tag names ${tagged:0:12}, not ${commit:0:12}" >&2
+    exit 1
+fi
 repo=${GITHUB_REPOSITORY:-j3m7/sos}
 # The release signing key's fingerprint, for the tag check the notes print.
 fpr=$(ssh-keygen -lf keys/release-signing.pub | awk '{print $2}')
