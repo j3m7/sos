@@ -49,7 +49,8 @@ tar xf pkg-1.2.tar.gz -C /apps
   (`files_hold()`/`files_release()`, so the card can't be unmounted or formatted under them),
   check every change with `files_write_allowed()`, and sync files being written once a second
   (`files_sync_if_due()`).
-- **FatFs:** long names (`FF_MAX_LFN` 255), exFAT and FAT32, `FF_FS_LOCK` 16, and
+- **FatFs:** long names (`FF_MAX_LFN` 255), exFAT and FAT32 (since exfat-only.md SOS mounts
+  exFAT only), `FF_FS_LOCK` 16, and
   `FF_USE_CHMOD 0`: no `f_utime()`, so a file's date can't be set (§6.5; since phase 5 SOS
   builds FatFs with `FF_USE_CHMOD 1`).
 - **The heap:** about 345 KB, shared (`heap_free()`). A TLS handshake needs ~64 KB free; an SSH
@@ -426,7 +427,7 @@ continues.
   of flash; `f_chmod`, unused, is dropped by the linker). Most host tests use their own `ff.h`
   stub; the host-compiled FatFs (`fatfs_host` in `tests/CMakeLists.txt`) has `config/fatfs`
   first as the firmware does, and `test_tar_fatfs` checks there that `tar xf` dates files and
-  directories through the real `f_utime()` on FAT32 and exFAT (#557).
+  directories through the real `f_utime()` on exFAT (#557; on FAT32 too until exfat-only.md).
 - **Since #681 a file is dated as its `.part` closes, not with `f_utime()`**, which looked the
   name up again: a full scan of the directory, FatFs having no index. FatFs writes a file's
   directory entry, with the date from `get_fattime()`, when it closes it; `src/files/fattime.c`
