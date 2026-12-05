@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The manual pages: plain text files on the card, /man/<topic>.txt, one per command, written in
+// The manual pages: plain text files on the card, /sys/man/<topic>.txt, one per command, written in
 // the repository (man/) and copied to the card either over SFTP (tools/man-install.sh) or by
 // `man install`, which downloads them from GitHub over HTTPS. The firmware holds no page.
 //
@@ -10,7 +10,8 @@
 // prints the page as `cat` does instead (files_cat, a job). `man` alone lists the pages: a job
 // (shell/shell.h) that reads the directory, sorts the names and prints each page's one-line
 // description from its NAME section, a few pages per pass. Without any pages, both offer to
-// download them.
+// download them. The user's own pages live in /var/man (#979): `man <topic>` looks there after
+// /sys/man, the list shows them in a section of their own, and no install touches them.
 //
 // `man install` fetches one file, man/pages.bundle, built from the repository's pages by
 // tools/man-bundle.sh: a line "@@ <topic>" starts each page. It is taken from the commit the
@@ -19,8 +20,10 @@
 // moved into place when it is complete (files/stage.h), so a download that fails midway leaves
 // the pages before it whole and drops the one it was on, and a power cut leaves each page old or
 // new; /sys/man is made at the first page, so a download that fails before any leaves nothing.
-// After an install that completed with no page skipped, a page the bundle didn't have (a command
-// removed or renamed since) is removed (#747): only then, so a partial bundle never costs a page.
+// An install that completed with no page skipped keeps the bundle as /sys/man.bundle and counts
+// the pages in /sys/man the bundle didn't have (a command removed or renamed since, #747). It
+// removes none (#979): `man install --clean`, on the console, lists them and removes them once
+// the answer is 'yes'. A partial install neither keeps the bundle nor counts or removes anything.
 
 #include "man/man.h"
 
@@ -49,7 +52,9 @@
 #include "shell/termtext.h"
 
 #define MAN_DIR         CARD_MAN_DIR
-#define MAN_PAGES_MAX   96              // pages the listing can sort
+#define MAN_USER_DIR    CARD_USER_MAN   // the user's own pages (#979)
+#define MAN_KEPT        CARD_MAN_BUNDLE // the last complete install's bundle (#979)
+#define MAN_PAGES_MAX   128             // pages the listing can sort (both directories)
 #define MAN_HEAD_BYTES  256             // the start of a page: NAME and its description line
 #define MAN_DESC_MAX    64              // description shown in the listing
 // A listing line: 2 spaces, the name, a space, the description (the filter may grow it by a
@@ -61,6 +66,7 @@
 #define MAN_STEP_US     20000           // most of a main-loop pass the install job takes
 #define MAN_KEEP_MAX    192             // topics an install remembers (75 pages today)
 #define MAN_GONE_TEXT   160             // the names `removed N old pages:` lists
+#define MAN_CLEAN_MAX   64              // pages one `man install --clean` question lists
 
 #define MAN_FROM_INBOX                                                                         \
     "tools/man-install.sh <host> puts the bundle on the card from the repository, then\n"     \
@@ -76,15 +82,15 @@
 #endif
 
 
-static void page_path(char *out, size_t cap, const char *topic, const char *ext) {
-    snprintf(out, cap, MAN_DIR "/%s%s", topic, ext);
+static void page_path(char *out, size_t cap, const char *dir, const char *topic) {
+    snprintf(out, cap, "%s/%s" MAN_EXT, dir, topic);
 }
 
-// Is there at least one page on the card? (A /man directory left empty by a failed download
-// counts as no pages, so the offer to download comes again.)
-static bool have_pages(void) {
+// Is there at least one page in `dir`? (A /sys/man left empty by a failed download counts as no
+// pages, so the offer to download comes again.)
+static bool have_pages(const char *dir) {
     DIR d;
-    if (f_opendir(&d, MAN_DIR) != FR_OK)
+    if (f_opendir(&d, dir) != FR_OK)
         return false;
     FILINFO fi;
     bool found = false;
@@ -122,19 +128,22 @@ typedef struct {
     stage_t st;                             // the page being written, staged in /sys/tmp
     bool f_open;
     char topic[MAN_TOPIC_MAX + 1];          // the page being written
+    // The bundle as it comes in, staged for MAN_KEPT (#979); not when it is MAN_KEPT itself.
+    stage_t kept;
+    bool kept_open;
     unsigned pages, skipped;
     bool failed;
-    // The topics installed, for the old pages' removal at the end (#747): a hash each
+    bool clean;                             // --clean (the console's): ask to remove old pages
+    uint32_t seq;                           // asked.seq when it started (forget_question())
+    // The topics installed, for finding the old pages at the end (#747): a hash each
     // (topic_hash()). Two topics with one hash only keep an old page, never remove a new one.
     uint32_t keep[MAN_KEEP_MAX];
-    unsigned kept;
-    bool keep_full;                         // more than MAN_KEEP_MAX: no removal
-    // Then the removal, a few entries a step (clean_step()).
-    bool cleaning;
+    unsigned nkeep;
+    bool keep_full;                         // more than MAN_KEEP_MAX: old pages not looked for
+    // Then the old pages: counted (or listed, for --clean) a few entries a step (scan_step()).
+    bool scanning;
     DIR dir;
-    unsigned gone;
-    char gone_text[MAN_GONE_TEXT];          // ", a, b" (the first names that fit)
-    bool gone_more;
+    unsigned stale;
     files_hold_t hold;              // the files hold (files.h), given back at the end
 } install_job_t;
 
@@ -148,7 +157,7 @@ static uint32_t topic_hash(const char *t) {
 
 static bool topic_kept(const install_job_t *j, const char *topic) {
     uint32_t h = topic_hash(topic);
-    for (unsigned i = 0; i < j->kept; i++)
+    for (unsigned i = 0; i < j->nkeep; i++)
         if (j->keep[i] == h)
             return true;
     return false;
@@ -204,8 +213,8 @@ static void finish_page(shell_t *sh, install_job_t *j) {
         j->skipped++;
     } else {
         j->pages++;
-        if (j->kept < MAN_KEEP_MAX)
-            j->keep[j->kept++] = topic_hash(j->topic);
+        if (j->nkeep < MAN_KEEP_MAX)
+            j->keep[j->nkeep++] = topic_hash(j->topic);
         else
             j->keep_full = true;
     }
@@ -221,7 +230,7 @@ static void start_page(shell_t *sh, install_job_t *j, char *topic) {
     }
     char final[sizeof(MAN_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
     snprintf(j->topic, sizeof(j->topic), "%s", topic);
-    page_path(final, sizeof(final), topic, MAN_EXT);
+    page_path(final, sizeof(final), MAN_DIR, topic);
     if (!j->dir_made) {
         // /sys is written by SOS from any shell, but only from the fixed source (the firmware's
         // own commit; docs/design/fs-layout.md §3.1), so there is no files_write_allowed() here.
@@ -262,6 +271,16 @@ static void write_text(shell_t *sh, install_job_t *j, const char *s, size_t n) {
 // Take n bytes of the bundle: text goes to the page being written, a line "@@ <topic>" starts
 // the next page. A line that begins with '@' is held until its end shows what it is.
 static void take(shell_t *sh, install_job_t *j, const char *s, size_t n) {
+    if (j->kept_open) {                     // the copy kept at the end (#979)
+        UINT wrote;
+        FRESULT fr = man_kept_write(&j->kept.f, s, (UINT)n, &wrote);
+        if (fr != FR_OK || wrote != n) {    // as if it never opened: the pages go on
+            shell_eprintf(sh, "man install: writing " MAN_KEPT ": %s (the bundle won't be "
+                              "kept)\n", fr != FR_OK ? files_error(fr) : "card full");
+            stage_abort(&j->kept);
+            j->kept_open = false;
+        }
+    }
     size_t from = 0;                        // text not written yet starts here
     for (size_t i = 0; i < n && !j->failed; i++) {
         char c = s[i];
@@ -309,46 +328,111 @@ static void take(shell_t *sh, install_job_t *j, const char *s, size_t n) {
         write_text(sh, j, s + from, n - from);
 }
 
+__attribute__((weak)) FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote) {
+    return f_write(f, buf, n, wrote);
+}
+
+// The bundle is copied as it comes in, to be kept as MAN_KEPT once the install is complete
+// (#979): what the last install brought, and `man install --from /sys/man.bundle` reinstalls it.
+// Without the copy (a stage that can't open, or a write to it that fails) the install goes on
+// and keeps nothing: the pages come first. Old pages are still counted (and --clean asks): they
+// come from the topics this install wrote, not from the kept file.
+static void keep_bundle(shell_t *sh, install_job_t *j) {
+    FRESULT fr = stage_open(&j->kept, MAN_KEPT);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "man install: " MAN_KEPT ": %s (the bundle won't be kept)\n",
+                      files_error(fr));
+        return;
+    }
+    j->kept_open = true;
+}
+
 static bool job_free(install_job_t *j) {
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
 }
 
-// The old pages' removal ends (or stops): what went is said.
-static bool clean_end(shell_t *sh, install_job_t *j, const char *stopped) {
-    f_closedir(&j->dir);
-    if (j->gone)
-        shell_eprintf(sh, "man install: removed %u old page%s: %s%s\n", j->gone,
-                      j->gone == 1 ? "" : "s", j->gone_text + 2, j->gone_more ? ", ..." : "");
-    if (stopped) {
-        shell_eprintf(sh, "man install: %s: old pages may be left (the next install removes "
-                          "them)\n", stopped);
-        shell_job_failed(sh);
-    }
-    return job_free(j);
+// The question `man install --clean` asks: the pages it listed, by topic hash (topic_hash());
+// the removal takes only those. The console's alone (--clean is console only), so one at a time.
+// Static, not on the heap: a session that ends unanswered drops the question without calling it
+// (shell_core.c), and nothing is left to free.
+static struct {
+    uint32_t seq;                           // the question's number: an older one's answer is void
+    files_card_t card;                      // the card the pages were listed on
+    unsigned n;
+    uint32_t h[MAN_CLEAN_MAX];
+} asked;
+
+// Any install that starts voids an open question: it may write a page the question listed (an
+// install from SSH while the console's question waits).
+static void forget_question(void) {
+    asked.seq++;
+    asked.n = 0;
 }
 
-// A few entries of MAN_DIR a step: a page whose topic the bundle didn't have is removed. Only
-// "<topic>.txt" names (man_topic_of()): any other file, and directories, stay.
-static bool clean_step(shell_t *sh, install_job_t *j, bool cancel) {
+static bool was_asked(uint32_t h) {
+    for (unsigned i = 0; i < asked.n; i++)
+        if (asked.h[i] == h)
+            return true;
+    return false;
+}
+
+// The removal of the pages listed, after 'yes': a few entries of MAN_DIR a step.
+typedef struct {
+    DIR dir;
+    unsigned n;
+    uint32_t h[MAN_CLEAN_MAX];              // the question's list, copied
+    unsigned gone;
+    char gone_text[MAN_GONE_TEXT];          // ", a, b" (the first names that fit)
+    bool gone_more;
+    files_hold_t hold;
+} clean_job_t;
+
+static bool clean_listed(const clean_job_t *c, uint32_t h) {
+    for (unsigned i = 0; i < c->n; i++)
+        if (c->h[i] == h)
+            return true;
+    return false;
+}
+
+// The removal ends (or stops): what went is said.
+static bool clean_end(shell_t *sh, clean_job_t *c, const char *stopped) {
+    f_closedir(&c->dir);
+    if (c->gone)
+        shell_eprintf(sh, "man install: removed %u old page%s: %s%s\n", c->gone,
+                      c->gone == 1 ? "" : "s", c->gone_text + 2, c->gone_more ? ", ..." : "");
+    if (stopped) {
+        shell_eprintf(sh, "man install: %s: old pages may be left ('man install --clean' "
+                          "again removes them)\n", stopped);
+        shell_job_failed(sh);
+    }
+    files_release(c->hold);
+    heap_release(HEAP_FILES, c);
+    return false;
+}
+
+// Only "<topic>.txt" names (man_topic_of()) that were listed: any other file, and directories,
+// stay.
+static bool clean_step(shell_t *sh, void *arg, bool cancel) {
+    clean_job_t *c = arg;
     if (cancel)
-        return clean_end(sh, j, "stopped");
-    if (files_card_changed(j->hold))
-        return clean_end(sh, j, FILES_CARD_CHANGED);
+        return clean_end(sh, c, "stopped");
+    if (files_card_changed(c->hold))
+        return clean_end(sh, c, FILES_CARD_CHANGED);
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < MAN_STEP_US) {
         FILINFO fi;
-        FRESULT fr = f_readdir(&j->dir, &fi);
+        FRESULT fr = f_readdir(&c->dir, &fi);
         if (fr != FR_OK) {
             shell_eprintf(sh, "man install: %s: %s\n", MAN_DIR, files_error(fr));
-            return clean_end(sh, j, "reading the pages failed");
+            return clean_end(sh, c, "reading the pages failed");
         }
         if (!fi.fname[0])
-            return clean_end(sh, j, NULL);
+            return clean_end(sh, c, NULL);
         char topic[MAN_TOPIC_MAX + 1];
         if ((fi.fattrib & AM_DIR) || !man_topic_of(fi.fname, topic, sizeof(topic)) ||
-            topic_kept(j, topic))
+            !clean_listed(c, topic_hash(topic)))
             continue;
         char path[sizeof(MAN_DIR) + sizeof(fi.fname) + 1];
         snprintf(path, sizeof(path), MAN_DIR "/%s", fi.fname);
@@ -359,22 +443,139 @@ static bool clean_step(shell_t *sh, install_job_t *j, bool cancel) {
             shell_job_failed(sh);
             continue;
         }
-        j->gone++;
-        size_t len = strlen(j->gone_text);
-        if (!j->gone_more && len + 2 + strlen(topic) < sizeof(j->gone_text))
-            snprintf(j->gone_text + len, sizeof(j->gone_text) - len, ", %s", topic);
+        c->gone++;
+        size_t len = strlen(c->gone_text);
+        if (!c->gone_more && len + 2 + strlen(topic) < sizeof(c->gone_text))
+            snprintf(c->gone_text + len, sizeof(c->gone_text) - len, ", %s", topic);
         else
-            j->gone_more = true;
+            c->gone_more = true;
     }
     return true;
 }
 
-// After an install that completed with every page of the bundle in place: the old pages go,
-// as the job's last phase (true: started). Not after a partial install (a failure, a stop, a
-// card change, a skipped page), nor when the bundle gave no page.
-static bool clean_start(shell_t *sh, install_job_t *j) {
-    if (!j->pages || j->skipped || j->failed)
-        return false;
+// The answer to "Remove these?": exactly 'yes' removes the pages listed, anything else none.
+static void on_clean_answer(shell_t *sh, char *answer, void *arg) {
+    bool current = (uint32_t)(uintptr_t)arg == asked.seq && asked.n;
+    unsigned n = asked.n;
+    asked.n = 0;                            // answered: the list is the removal's now
+    if (!current) {
+        shell_eprintf(sh, "man install --clean: another install ran since the list: nothing "
+                          "removed\n");
+        return;
+    }
+    if (!answer || strcmp(answer, "yes") != 0) {
+        shell_eprintf(sh, "man install --clean: nothing removed\n");
+        return;
+    }
+    if (files_card_changed(asked.card)) {   // a card pulled while the question waited (#446)
+        shell_eprintf(sh, "man install --clean: " FILES_CARD_CHANGED ": nothing removed\n");
+        shell_job_failed(sh);
+        return;
+    }
+    clean_job_t *c = heap_zalloc(HEAP_FILES, sizeof(*c));
+    if (!c) {
+        shell_eprintf(sh, "man install --clean: out of memory: nothing removed\n");
+        shell_job_failed(sh);
+        return;
+    }
+    c->n = n;
+    memcpy(c->h, asked.h, n * sizeof(c->h[0]));
+    FRESULT fr = f_opendir(&c->dir, MAN_DIR);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "man install --clean: %s: %s: nothing removed\n", MAN_DIR,
+                      files_error(fr));
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, c);
+        return;
+    }
+    c->hold = files_hold();
+    shell_run_job(sh, clean_step, c);
+}
+
+// The old pages counted (or, for --clean, listed): what comes next is said.
+static bool scan_end(shell_t *sh, install_job_t *j) {
+    f_closedir(&j->dir);
+    if (!j->clean) {
+        if (j->stale)
+            shell_eprintf(sh, "man install: %u page%s in " MAN_DIR " not in this bundle: "
+                              "'man install --clean'%s removes them\n", j->stale,
+                          j->stale == 1 ? "" : "s", sh->io->admin ? "" : " on the console");
+        return job_free(j);
+    }
+    if (!j->stale) {
+        shell_eprintf(sh, "man install: no old pages: every page in " MAN_DIR " is in this "
+                          "bundle\n");
+        return job_free(j);
+    }
+    if (asked.seq != j->seq) {              // another install started meanwhile (from SSH)
+        shell_eprintf(sh, "man install --clean: another install ran meanwhile: nothing "
+                          "removed ('man install --clean' again asks)\n");
+        return job_free(j);
+    }
+    if (j->stale > asked.n)
+        shell_eprintf(sh, "  ... and %u more ('man install --clean' again lists them)\n",
+                      j->stale - asked.n);
+    asked.card = j->hold;
+    // What was typed while the install ran must not answer: the list hadn't been shown.
+    if (!shell_in_background(sh)) {
+        memset(sh->ahead, 0, sizeof(sh->ahead));
+        sh->ahead_len = 0;
+    }
+    // Bound by its number: an answer to an older question removes nothing.
+    shell_ask(sh, "Remove these? Type 'yes': ", false, on_clean_answer,
+              (void *)(uintptr_t)asked.seq);
+    return job_free(j);
+}
+
+// A few entries of MAN_DIR a step: a page whose topic the bundle didn't have is counted, and
+// for --clean listed (the first MAN_CLEAN_MAX). Only "<topic>.txt" names (man_topic_of()).
+// Nothing is removed here.
+static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
+    if (cancel) {
+        f_closedir(&j->dir);
+        return job_free(j);
+    }
+    if (files_card_changed(j->hold)) {
+        f_closedir(&j->dir);
+        shell_eprintf(sh, "man install: stopped: " FILES_CARD_CHANGED "\n");
+        shell_job_failed(sh);
+        return job_free(j);
+    }
+    uint64_t t0 = time_us_64();
+    while (time_us_64() - t0 < MAN_STEP_US) {
+        if (j->clean && shell_write_space(sh) < MAN_TOPIC_MAX + 48)
+            return true;                    // wait for the client to read the list
+        FILINFO fi;
+        FRESULT fr = f_readdir(&j->dir, &fi);
+        if (fr != FR_OK) {
+            f_closedir(&j->dir);
+            shell_eprintf(sh, "man install: %s: %s (old pages not looked for)\n", MAN_DIR,
+                          files_error(fr));
+            shell_job_failed(sh);
+            return job_free(j);
+        }
+        if (!fi.fname[0])
+            return scan_end(sh, j);
+        char topic[MAN_TOPIC_MAX + 1];
+        if ((fi.fattrib & AM_DIR) || !man_topic_of(fi.fname, topic, sizeof(topic)) ||
+            topic_kept(j, topic))
+            continue;
+        if (j->clean && !j->stale)
+            shell_eprintf(sh, "pages in " MAN_DIR " not in this bundle:\n");
+        j->stale++;
+        uint32_t h = topic_hash(topic);
+        if (j->clean && asked.seq == j->seq && asked.n < MAN_CLEAN_MAX && !was_asked(h)) {
+            asked.h[asked.n++] = h;
+            shell_eprintf(sh, "  %s\n", topic);
+        }
+    }
+    return true;
+}
+
+// After an install that completed with every page of the bundle in place: the old pages are
+// looked for, as the job's last phase (true: started). Not after a partial install (a failure,
+// a stop, a card change, a skipped page), nor when the bundle gave no page.
+static bool scan_start(shell_t *sh, install_job_t *j) {
     if (j->keep_full) {
         shell_eprintf(sh, "man install: over %u pages: old pages not looked for\n",
                       MAN_KEEP_MAX);
@@ -382,12 +583,12 @@ static bool clean_start(shell_t *sh, install_job_t *j) {
     }
     FRESULT fr = f_opendir(&j->dir, MAN_DIR);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: %s: %s (old pages not removed)\n", MAN_DIR,
+        shell_eprintf(sh, "man install: %s: %s (old pages not looked for)\n", MAN_DIR,
                       files_error(fr));
         shell_job_failed(sh);
         return false;
     }
-    j->cleaning = true;
+    j->scanning = true;
     return true;
 }
 
@@ -399,23 +600,36 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
 #if SOS_HAVE_HTTP
     http_close(j->req);
 #endif
+    bool from = j->src_open;
     if (j->src_open)
-        f_close(&j->src);
+        f_close(&j->src);                   // the source stays on the card (#979)
+    j->src_open = false;
+    bool complete = ok && j->pages && !j->skipped && !j->failed;
+    if (j->kept_open) {
+        j->kept_open = false;
+        if (!complete) {
+            stage_abort(&j->kept);          // only a complete install's bundle is kept
+        } else {
+            FRESULT fr = stage_commit(&j->kept);
+            if (fr != FR_OK) {
+                shell_eprintf(sh, "man install: " MAN_KEPT ": %s (the bundle isn't kept)\n",
+                              files_error(fr));
+                shell_job_failed(sh);
+            }
+        }
+    }
     if (ok) {
         shell_eprintf(sh, "man install: %u page%s installed in " MAN_DIR "%s\n", j->pages,
                      j->pages == 1 ? "" : "s", j->skipped ? " (some skipped, see above)" : "");
         if (j->pages)
             shell_eprintf(sh, "'man' lists them, 'man <topic>' shows one\n");
-        // The source goes only if it was a bundle: a file with no "@@ <topic>" line gave no page
-        // and is kept (#498, F176).
-        if (j->src_open && !j->pages && !j->skipped)
-            shell_eprintf(sh, "%s: not a page bundle (no \"@@ <topic>\" line): kept\n",
-                          j->src_path);
-        else if (j->src_open && f_unlink(j->src_path) == FR_OK)
-            shell_eprintf(sh, "removed %s\n", j->src_path);
-        j->src_open = false;
-        if (clean_start(sh, j))
+        // A file with no "@@ <topic>" line gave no page (#498, F176).
+        if (from && !j->pages && !j->skipped)
+            shell_eprintf(sh, "%s: not a page bundle (no \"@@ <topic>\" line)\n", j->src_path);
+        if (complete && scan_start(sh, j))
             return true;
+        if (j->clean && !complete)
+            shell_eprintf(sh, "man install: not complete: no old pages looked for\n");
     }
     return job_free(j);
 }
@@ -433,8 +647,8 @@ static bool card_changed(shell_t *sh, install_job_t *j) {
 
 static bool install_file_step(shell_t *sh, void *arg, bool cancel) {
     install_job_t *j = arg;
-    if (j->cleaning)
-        return clean_step(sh, j, cancel);
+    if (j->scanning)
+        return scan_step(sh, j, cancel);
     if (cancel || card_changed(sh, j))
         return install_end(sh, j, false);
     uint64_t t0 = time_us_64();
@@ -455,7 +669,7 @@ static bool install_file_step(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
-static void install_from(shell_t *sh, const char *arg) {
+static void install_from(shell_t *sh, const char *arg, bool clean) {
     if (!sh->io->admin) {
         shell_eprintf(sh, "man install --from: console only (it names the source of the pages)\n");
         shell_job_failed(sh);
@@ -463,7 +677,7 @@ static void install_from(shell_t *sh, const char *arg) {
     }
     char src[sizeof(((install_job_t *)0)->src_path)];
     if (!*arg || !path_resolve(sh->cwd, arg, src, sizeof(src))) {
-        shell_eprintf(sh, "usage: man install --from <file>\n");
+        shell_eprintf(sh, "usage: man install [--clean] --from <file>\n");
         shell_job_failed(sh);
         return;
     }
@@ -485,7 +699,12 @@ static void install_from(shell_t *sh, const char *arg) {
     }
     j->src_open = true;
     j->at_line_start = true;
+    j->clean = clean;
     shell_eprintf(sh, "installing from %s\n", j->src_path);
+    if (strcasecmp(j->src_path, MAN_KEPT) != 0)    // a reinstall from the kept copy keeps it
+        keep_bundle(sh, j);
+    forget_question();
+    j->seq = asked.seq;
     j->hold = files_hold();
     shell_run_job(sh, install_file_step, j);
 }
@@ -493,8 +712,8 @@ static void install_from(shell_t *sh, const char *arg) {
 #if SOS_HAVE_HTTP
 static bool install_step(shell_t *sh, void *arg, bool cancel) {
     install_job_t *j = arg;
-    if (j->cleaning)
-        return clean_step(sh, j, cancel);
+    if (j->scanning)
+        return scan_step(sh, j, cancel);
     if (cancel || card_changed(sh, j))
         return install_end(sh, j, false);
     uint64_t t0 = time_us_64();
@@ -546,7 +765,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
-static void install(shell_t *sh) {
+static void install(shell_t *sh, bool clean) {
     if (!sdcard_mount(sh))
         return;
     install_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
@@ -561,10 +780,14 @@ static void install(shell_t *sh) {
         return;
     }
     j->at_line_start = true;
+    j->clean = clean;
     if (!install_start(sh, j)) {
         heap_release(HEAP_FILES, j);
         return;
     }
+    keep_bundle(sh, j);
+    forget_question();
+    j->seq = asked.seq;
     j->hold = files_hold();
     shell_run_job(sh, install_step, j);
 }
@@ -573,7 +796,7 @@ static void install(shell_t *sh) {
 static void on_install_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (answer && (!strcasecmp(answer, "y") || !strcasecmp(answer, "yes")))
-        install(sh);
+        install(sh, false);
     else
         shell_eprintf(sh, MAN_HOW_TO_INSTALL);
 }
@@ -595,7 +818,8 @@ static void offer_install(shell_t *sh) {
 }
 #else
 // No HTTP client in this image (SOS_FEATURE_HTTP off): the pages come over SFTP or by hand.
-static void install(shell_t *sh) {
+static void install(shell_t *sh, bool clean) {
+    (void)clean;
     shell_eprintf(sh, "man install: not in this build (no HTTP client); " MAN_HOW_TO_INSTALL);
     shell_job_failed(sh);
 }
@@ -609,19 +833,30 @@ static void offer_install(shell_t *sh) {
 // --- the listing ---------------------------------------------------------------------------------
 
 typedef struct {
+    char name[MAN_TOPIC_MAX + 1];
+    bool local;                             // in MAN_USER_DIR, the user's own (#979)
+} list_entry_t;
+
+typedef struct {
     DIR dir;
     bool dir_open;
+    bool reading_local;                     // phase 1 is in MAN_USER_DIR now
     bool more;                              // more pages than fit the list
+    bool local_shown;                       // the local pages' heading is out
     unsigned count, next;
-    char names[MAN_PAGES_MAX][MAN_TOPIC_MAX + 1];
+    list_entry_t names[MAN_PAGES_MAX];
     char head[MAN_HEAD_BYTES + 1];
     char desc[MAN_DESC_MAX * 2 + 8];        // filtered: a replaced byte may grow to '.'
     FIL f;
     files_hold_t hold;              // the files hold (files.h), given back at the end
 } list_job_t;
 
+// The installed pages first, then the user's own: each by name.
 static int by_name(const void *a, const void *b) {
-    return strcmp(a, b);
+    const list_entry_t *x = a, *y = b;
+    if (x->local != y->local)
+        return x->local ? 1 : -1;
+    return strcmp(x->name, y->name);
 }
 
 // The description from the start of a page: the first non-empty line after NAME, without its
@@ -678,6 +913,10 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
             if (!fi.fname[0]) {
                 f_closedir(&j->dir);
                 j->dir_open = false;
+                if (!j->reading_local && f_opendir(&j->dir, MAN_USER_DIR) == FR_OK) {
+                    j->dir_open = j->reading_local = true;
+                    return true;            // then the user's own pages
+                }
                 if (!j->count) {            // (have_pages() saw some: gone meanwhile)
                     shell_eprintf(sh, MAN_HOW_TO_INSTALL);
                     return list_done(sh, j);
@@ -694,7 +933,8 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
                 j->more = true;
                 continue;
             }
-            strcpy(j->names[j->count++], topic);
+            strcpy(j->names[j->count].name, topic);
+            j->names[j->count++].local = j->reading_local;
         }
         return true;
     }
@@ -707,9 +947,14 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
                 shell_eprintf(sh, "... and more: only %u are listed\n", MAN_PAGES_MAX);
             return list_done(sh, j);
         }
-        const char *name = j->names[j->next++];
-        char path[sizeof(MAN_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
-        page_path(path, sizeof(path), name, MAN_EXT);
+        const list_entry_t *e = &j->names[j->next++];
+        const char *name = e->name;
+        if (e->local && !j->local_shown) {
+            j->local_shown = true;
+            shell_printf(sh, "local pages (" MAN_USER_DIR "):\n");
+        }
+        char path[sizeof(MAN_USER_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
+        page_path(path, sizeof(path), e->local ? MAN_USER_DIR : MAN_DIR, name);
         UINT got = 0;
         if (f_open(&j->f, path, FA_READ) == FR_OK) {
             f_read(&j->f, j->head, MAN_HEAD_BYTES, &got);
@@ -723,7 +968,8 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
 static void list_pages(shell_t *sh) {
     if (!sdcard_mount(sh))
         return;
-    if (!have_pages()) {
+    bool installed = have_pages(MAN_DIR);
+    if (!installed && !have_pages(MAN_USER_DIR)) {
         offer_install(sh);
         return;
     }
@@ -733,29 +979,37 @@ static void list_pages(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
-    FRESULT fr = f_opendir(&j->dir, MAN_DIR);
+    // Only the user's own pages: phase 1 starts in MAN_USER_DIR.
+    const char *first = installed ? MAN_DIR : MAN_USER_DIR;
+    FRESULT fr = f_opendir(&j->dir, first);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "man: %s: %s\n", MAN_DIR, files_error(fr));
+        shell_eprintf(sh, "man: %s: %s\n", first, files_error(fr));
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
     }
     j->dir_open = true;
+    j->reading_local = !installed;
     j->hold = files_hold();
     shell_run_job(sh, list_step, j);
 }
 
 // --- a page --------------------------------------------------------------------------------------
 
+// The page for `topic`: the installed one in /sys/man, else the user's own in /var/man (#979).
 static void show_page(shell_t *sh, const char *topic) {
-    char path[sizeof(MAN_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
-    page_path(path, sizeof(path), topic, MAN_EXT);
+    char path[sizeof(MAN_USER_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
+    page_path(path, sizeof(path), MAN_DIR, topic);
     if (!sdcard_mount(sh))
         return;
     FILINFO fi;
     FRESULT fr = f_stat(path, &fi);
     if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
-        if (!have_pages()) {
+        page_path(path, sizeof(path), MAN_USER_DIR, topic);
+        fr = f_stat(path, &fi);
+    }
+    if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
+        if (!have_pages(MAN_DIR) && !have_pages(MAN_USER_DIR)) {
             offer_install(sh);
             return;
         }
@@ -783,8 +1037,9 @@ static void show_page(shell_t *sh, const char *topic) {
     edit_view_file(sh, path, name);
 }
 
-// Tab after `man`: `install`, and the topics of the pages on the card. They come through the
-// file lister (files.c): only while the card is mounted, at most 256 entries.
+// Tab after `man`: `install`, and the topics of the pages on the card, installed and the user's
+// own. They come through the file lister (files.c): only while the card is mounted, at most 256
+// entries a directory.
 typedef struct {
     shell_value_fn fn;
     void *arg;
@@ -802,6 +1057,27 @@ void man_tab_topics(shell_t *sh, shell_value_fn fn, void *arg) {
         fn("install", NULL, arg);
     man_tab_t t = {fn, arg};
     shell_list_dir(sh, MAN_DIR, man_tab_entry, &t);
+    shell_list_dir(sh, MAN_USER_DIR, man_tab_entry, &t);
+}
+
+// "--clean" at the start of `s` as a word of its own: skipped (with the spaces after it).
+static bool take_clean(const char **s) {
+    if (strncmp(*s, "--clean", 7) || ((*s)[7] && (*s)[7] != ' '))
+        return false;
+    *s += 7;
+    while (**s == ' ')
+        (*s)++;
+    return true;
+}
+
+static void install_usage(shell_t *sh) {
+    shell_eprintf(sh, "usage: man [<topic>]   a topic is a command name, like 'man wifi'\n"
+                      "       man install [--clean]   download the pages from GitHub\n");
+    shell_eprintf(sh, "       man install [--clean] --from <file>   install a bundle on the "
+                      "card (console)\n"
+                      "       --clean: then remove the pages the bundle doesn't have, after a "
+                      "question (console)\n");
+    shell_job_failed(sh);
 }
 
 void man_command(shell_t *sh, char *args) {
@@ -809,23 +1085,43 @@ void man_command(shell_t *sh, char *args) {
         list_pages(sh);
         return;
     }
-    if (!strcmp(args, "install")) {
-        install(sh);
-        return;
-    }
-    if (!strncmp(args, "install --from", 14) && (args[14] == ' ' || !args[14])) {
-        const char *f = args + 14;
-        while (*f == ' ')
-            f++;
-        install_from(sh, f);
+    if (!strncmp(args, "install", 7) && (args[7] == ' ' || !args[7])) {
+        // man install [--clean] [--from <file>], or --clean after the file.
+        const char *a = args + 7;
+        while (*a == ' ')
+            a++;
+        bool clean = take_clean(&a);
+        bool from = !strncmp(a, "--from", 6) && (a[6] == ' ' || !a[6]);
+        if (*a && !from) {
+            install_usage(sh);
+            return;
+        }
+        char file[256] = "";
+        if (from) {
+            a += 6;
+            while (*a == ' ')
+                a++;
+            snprintf(file, sizeof(file), "%s", a);
+            size_t n = strlen(file);
+            if (n >= 8 && !strcmp(file + n - 8, " --clean")) {
+                clean = true;
+                file[n - 8] = '\0';
+                for (n -= 8; n && file[n - 1] == ' '; n--)
+                    file[n - 1] = '\0';
+            }
+        }
+        if (clean && !sh->io->admin) {      // it removes pages from /sys
+            shell_eprintf(sh, "man install: --clean is console only: installing without it\n");
+            clean = false;
+        }
+        if (from)
+            install_from(sh, file, clean);
+        else
+            install(sh, clean);
         return;
     }
     if (strchr(args, ' ') || !man_topic_ok(args)) {
-        shell_eprintf(sh, "usage: man [<topic>]   a topic is a command name, like 'man wifi'\n"
-                         "       man install     download the pages from GitHub\n"
-                         "       man install --from <file>   install a bundle on the card "
-                         "(console)\n");
-        shell_job_failed(sh);
+        install_usage(sh);
         return;
     }
     show_page(sh, args);

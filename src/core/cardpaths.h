@@ -21,6 +21,7 @@
 #define CARD_SYS            "/sys"
 #define CARD_LOG_DIR        CARD_SYS "/log"         // syslog, kern.log, ... (core/logfile.h)
 #define CARD_MAN_DIR        CARD_SYS "/man"         // <topic>.txt (man/man.c)
+#define CARD_MAN_BUNDLE     CARD_SYS "/man.bundle"  // the last complete install's bundle (#979)
 #define CARD_TZ_DIR         CARD_SYS "/tz"          // zones.bundle (time/tzzone.h)
 #define CARD_SYS_TMP        CARD_SYS "/tmp"         // staging for /sys
 #define CARD_SD_TEST_FILE   CARD_SYS_TMP "/sd-test" // `sd test`'s file (files/sdcard.c)
@@ -41,6 +42,7 @@
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)
 #define CARD_INBOX          CARD_VAR "/inbox"       // uploads for a console install (--from)
+#define CARD_USER_MAN       CARD_VAR "/man"         // the user's own pages (man/man.c, #979)
 #define CARD_VAR_TMP        CARD_VAR "/tmp"         // staging for /var/mail and /var/lua
 
 #endif
