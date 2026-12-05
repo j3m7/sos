@@ -2056,7 +2056,9 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
 // Reads only. Times the same sectors read one per card command (CMD17, as FatFs's directory scan
 // does) and k per command (CMD18 + CMD12), on the card alone and through the decrypting layer
 // FatFs reads through; then decryption alone. `sd rbench dir PATH` times a real lookup scan:
-// f_stat of a name that isn't in PATH, which reads the whole directory.
+// f_stat of a name that isn't in PATH, which reads the whole directory in one FatFs call that
+// can't feed the watchdog: PATH must be small enough to scan within SOS_WATCHDOG_MS (not a
+// maildir with thousands of entries; #357 puts the limit near 24,000 entries on dev-1).
 
 #define RBENCH_MAX_K 64                     // sectors per command at most (32 KB buffer)
 
@@ -2068,10 +2070,9 @@ static uint64_t rbench_pass(uint8_t *buf, uint32_t start, uint32_t n, uint32_t k
         block_dev_err_t r = layer ? read_blocks_layer(&card, buf, start + s, k)
                                   : read_blocks_logged(&card, buf, start + s + raw_off, k);
         *ok = r == SD_BLOCK_DEVICE_ERROR_NONE;
+        wdog_feed();                        // 4096 commands can outlast SOS_WATCHDOG_MS
     }
-    uint64_t us = time_us_64() - t0;
-    wdog_feed();
-    return us;
+    return time_us_64() - t0;
 }
 
 static void rbench_us_per_sector(shell_t *sh, uint64_t us, uint32_t n) {
@@ -2124,7 +2125,8 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
     }
     if (arg && !strcmp(arg, "dir")) {
         if (!arg2 || strtok(NULL, " ")) {
-            shell_eprintf(sh, "usage: sd rbench dir <path>\n");
+            shell_eprintf(sh, "usage: sd rbench dir <path>  (a directory small enough to scan "
+                              "within the watchdog)\n");
             shell_job_failed(sh);
             return;
         }
@@ -2138,7 +2140,9 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
         shell_job_failed(sh);
         return;
     }
-    // From the root directory's first sector: directory sectors, as a scan reads them.
+    // Contiguous sectors starting at the root directory's first sector. The root directory is
+    // one cluster (64 sectors with 32 KB clusters), so most of them are other data: the timing
+    // is the same, but the numbers aren't of directory sectors only.
     FATFS *fs = &card.state.fatfs;
     uint32_t start = (uint32_t)(fs->database + (LBA_t)(fs->dirbase - 2) * fs->csize);
     uint32_t raw_off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
@@ -2172,8 +2176,10 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
     shell_printf(sh, "\n");
     if (ok && card_kind == KIND_ENCRYPTED) {
         uint64_t t0 = time_us_64();
-        for (uint32_t s = 0; s < n && ok; s += RBENCH_MAX_K)
+        for (uint32_t s = 0; s < n && ok; s += RBENCH_MAX_K) {
             ok = sdcrypt_decrypt(&cs->crypt, buf, start + s, RBENCH_MAX_K);
+            wdog_feed();
+        }
         uint64_t us = time_us_64() - t0;
         shell_printf(sh, "decryption alone:");
         rbench_us_per_sector(sh, us, n);
