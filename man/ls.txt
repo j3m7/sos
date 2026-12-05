@@ -12,12 +12,11 @@ DESCRIPTION
     with its name ('14:03 CET'; 'UTC' with no zone set, see 'time zone'). A
     file that is still being written ('tee', '>', 'cp', an SFTP upload) and
     hasn't been synced yet shows size 0, with 'being written' in place of the
-    date (on an exFAT card) or the time it was opened (FAT32 stores that at
-    once); after a sync, the size and date as of that sync.
+    date; after a sync, the size and date as of that sync.
 
-    Cards over 2 GB with exFAT or FAT32 work; the card is mounted when first
-    used. Paths are relative to the shell's working directory unless they
-    start with '/'. A name with spaces is quoted: ls 'my dir'.
+    SOS uses exFAT cards only ('sd format' makes one); the card is mounted
+    when first used. Paths are relative to the shell's working directory
+    unless they start with '/'. A name with spaces is quoted: ls 'my dir'.
 
 SEE ALSO
     cd, cat, sd, intro

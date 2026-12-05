@@ -91,7 +91,8 @@ typedef enum {
 // files_error(fr), but for FR_DENIED a look at `path` and the card says which cause it was:
 // deleting, "read-only" or "directory not empty"; creating, "is a directory", "read-only", "the
 // card is full" or "its directory can't take another entry" (both, when the card's free space
-// isn't known and counting it would take a whole FAT32 FAT: never a long scan for a message).
+// isn't known and counting it would read more than FREECOUNT_CHEAP_SECTORS: never a long scan
+// for a message).
 // Core 0, the card mounted.
 const char *files_error_at(int fr, files_op_t op, const char *path);
 

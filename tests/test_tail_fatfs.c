@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // `tail [-f] [<n>] <file>` (src/files/tail.c, #715) on real FatFs: the host-compiled ff.c with
-// the firmware's ffconf.h (FF_FS_LOCK on), over a RAM disk (tests/fsck_disk.c), FAT32 and exFAT.
+// the firmware's ffconf.h (FF_FS_LOCK on), over an exFAT RAM disk (tests/fsck_disk.c).
 // The last lines of a small and of a big file (only its end is read); -f printing what is
 // appended, a truncated file started again, a file that's gone, a card that changed, a file
 // another writer holds open (FR_LOCKED: tried again), and above all that -f never keeps the file
@@ -45,7 +45,6 @@ static bool mounted = true;
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return mounted; }
 uint32_t sdcard_generation(void) { return gen; }
-bool sdcard_exfat(void) { return false; }
 uint32_t sdcard_cluster_bytes(void) { return 512; }
 
 static char out[1 << 16];
@@ -352,7 +351,6 @@ static void ends_when_gone(BYTE fmt) {
 }
 
 static void each_format(void (*t)(BYTE)) {
-    t(FM_FAT32);
     t(FM_EXFAT);
 }
 

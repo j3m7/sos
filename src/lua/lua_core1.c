@@ -459,7 +459,7 @@ static void remove_quietly(const char *path) {
 }
 
 // 1 if `a` and `b` name one entry on the card, as FatFs resolves them on core 0 (another case,
-// an 8.3 alias, a trailing dot: #492); 0 if not; -1 and lua_req.error if core 0 can't tell.
+// a trailing dot: #492); 0 if not; -1 and lua_req.error if core 0 can't tell.
 static int same_file(const char *a, const char *b) {
     memcpy(lua_req.path, a, strlen(a) + 1);
     memcpy(lua_req.data, b, strlen(b) + 1);

@@ -60,7 +60,7 @@ static void fresh(void) {
         fsck_disk_unmount();
         fsck_disk_free(disk);
     }
-    disk = fsck_disk_fat32(1);
+    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(fsck_disk_mount(disk));
     fake_imap_free(&srv);
     fake_imap_init(&srv);

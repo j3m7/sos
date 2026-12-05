@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // SFTP SETSTAT and FSETSTAT's times and sizes (src/ssh/sftp_fs.c, #676) over real FatFs (ff.c,
-// built for the host) on a RAM disk, FAT32 and exFAT. What matters is the order scp uses: write,
+// built for the host) on an exFAT RAM disk. What matters is the order scp uses: write,
 // FSETSTAT with the source's time, close. FatFs stamps a modified file with the current time when
 // it is synced or closed, so the time set must survive the close; a write after it stamps the file
 // again, as on Unix.
@@ -126,14 +126,10 @@ static void sizes(BYTE fmt) {
     fsck_disk_free(d);
 }
 
-TEST(fat32_scp_upload_keeps_the_time) { scp_upload_keeps_the_time(FM_FAT32); }
 TEST(exfat_scp_upload_keeps_the_time) { scp_upload_keeps_the_time(FM_EXFAT); }
-TEST(fat32_sizes) { sizes(FM_FAT32); }
 TEST(exfat_sizes) { sizes(FM_EXFAT); }
 
 TEST_MAIN(
-    RUN(fat32_scp_upload_keeps_the_time);
     RUN(exfat_scp_upload_keeps_the_time);
-    RUN(fat32_sizes);
     RUN(exfat_sizes);
 )

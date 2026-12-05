@@ -85,8 +85,7 @@ WRITING
     archive stops it with the counts so far, then 'stopped: <why>': the
     current .part is removed and what was extracted stays.
     An archive that ends without its two end blocks stops with 'archive
-    ends early'. A file over 4 GB minus 1 byte is skipped on a FAT32 card
-    ('too large for FAT32'); exFAT takes it.
+    ends early'.
 
 PIPES
     After a '|', 'tar t' and 'tar x' (without f, or with 'f -') read the

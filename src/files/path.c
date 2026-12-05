@@ -64,43 +64,25 @@ const char *path_basename(const char *path) {
 // FatFs (ff.c create_name) splits on '/' and '\', recognises "." and ".." only exactly, strips
 // trailing spaces and dots from each name, and compares names case-insensitively. It also takes
 // any control character (< 0x20) as the end of the path.
-// A name is matched two ways. The long name (and every exFAT name) is compared through
-// ff_wtoupper(), which folds no non-ASCII character to ASCII. On FAT32 the short (8.3) name is
-// compared too: FatFs builds it from the name looked up through the code page (437) and its
-// upper-case table, which maps some non-ASCII letters (U+00E0..U+00FF) to ASCII ones, and finds
-// the entry whose short name equals the result. The fold below is that
-// table's: every BMP character whose 8.3 form is ASCII (tests/test_path_fatfs.c checks it
-// against FatFs).
-static char fold_83(const char *c, size_t n, size_t *used) {
-    static const char latin[32] = {         // U+00E0..U+00FF (UTF-8 C3 A0..C3 BF); 0: none
-        'a', 'a', 'a', 0, 0, 0, 0, 0, 'e', 'e', 'e', 'e', 'i', 'i', 'i', 'i',
-        0, 0, 'o', 'o', 'o', 0, 0, 0, 0, 'u', 'u', 'u', 0, 0, 0, 'y'};
-    unsigned char a = (unsigned char)c[0];
-    *used = 1;
-    if (a >= 'A' && a <= 'Z')
-        return (char)(a - 'A' + 'a');
-    if (a < 0x80)
-        return (char)a;
-    if (a == 0xC3 && n >= 2 && (unsigned char)c[1] >= 0xA0 && (unsigned char)c[1] <= 0xBF) {
-        *used = 2;
-        return latin[(unsigned char)c[1] - 0xA0];
-    }
-    return 0;                               // any other non-ASCII byte: matches no ASCII name
-}
+// On exFAT, the only format SOS mounts (docs/design/exfat-only.md), dir_find() compares names
+// through ff_wtoupper()'s own table (ffunicode.c; FatFs never loads the volume's up-case table),
+// which folds no non-ASCII character to ASCII: an ASCII name matches only itself, in any case
+// (tests/test_path_fatfs.c checks it against FatFs).
 
 // Is the component c[0..n) the name `want` (lower case ASCII) as FatFs may match them: without
-// trailing spaces and dots, folded as above?
+// trailing spaces and dots, in any case?
 static bool name_is(const char *c, size_t n, const char *want) {
     while (n > 0 && (c[n - 1] == ' ' || c[n - 1] == '.'))
         n--;
     size_t i = 0;
-    for (; *want; want++) {
+    for (; *want; want++, i++) {
         if (i >= n)
             return false;
-        size_t used;
-        if (fold_83(c + i, n - i, &used) != *want)
+        unsigned char a = (unsigned char)c[i];
+        if (a >= 'A' && a <= 'Z')
+            a = (unsigned char)(a - 'A' + 'a');
+        if (a != (unsigned char)*want)
             return false;
-        i += used;
     }
     return i == n;
 }
@@ -131,9 +113,10 @@ bool path_is_protected(const char *path) {
         if ((unsigned char)c < 0x20 || c == 0x7f)
             return true;
     }
-    // ".." as FatFs follows it on a FAT32 card (to the parent) and on an exFAT one (it stays:
-    // "/var/conf/../x" is /var/conf/x there). A caller that resolved the path first has no ".."
-    // left; one that didn't is still checked against what FatFs will do (#299).
+    // ".." both ways: as path_resolve() follows it (to the parent) and as FatFs does on exFAT,
+    // whose directories have no ".." entry (it stays: "/var/conf/../x" is /var/conf/x there). A
+    // caller that resolved the path first has no ".." left; one that didn't is checked against
+    // what FatFs will do, and against what a later path_resolve() would make of it (#299).
     for (int up = 0; up < 2; up++) {
         // norm zeroed: what's read always ends in a NUL, whatever resolve() leaves.
         char norm[512] = {0};
@@ -151,7 +134,7 @@ bool path_is_console_only(const char *path) {
     for (const char *c = path; *c; c++)
         if (*c == ':' || (unsigned char)*c < 0x20 || *c == 0x7f)
             return false;                       // a name FatFs would read otherwise
-    for (int up = 0; up < 2; up++) {            // as both card formats follow ".." (above)
+    for (int up = 0; up < 2; up++) {            // ".." both ways (above)
         char norm[512] = {0};
         if (!resolve("/", path, norm, sizeof(norm), up))
             return false;
@@ -182,7 +165,7 @@ static bool norm_is_in_log_dir(const char *norm) {
 }
 
 bool path_is_in_log_dir(const char *path) {
-    for (int up = 0; up < 2; up++) {        // ".." as FAT32 and exFAT follow it (path_is_protected)
+    for (int up = 0; up < 2; up++) {        // ".." both ways (path_is_protected)
         char norm[512] = {0};
         if (!resolve("/", path, norm, sizeof(norm), up))
             return false;

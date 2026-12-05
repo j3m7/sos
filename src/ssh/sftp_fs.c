@@ -123,8 +123,8 @@ static bool offset_of(const unsigned int *ofst, FSIZE_t *pos) {
     return true;
 }
 
-// Positioned exactly there: f_lseek() returns FR_OK short of the request when it clips (4 GiB-1
-// on FAT32) or runs out of clusters on a full card, and the write would land elsewhere (#521,
+// Positioned exactly there: f_lseek() returns FR_OK short of the request when it runs out of
+// clusters on a full card, and the write would land elsewhere (#521,
 // audit F115).
 static bool seek(FIL *f, FSIZE_t pos) {
     return f_tell(f) == pos || (f_lseek(f, pos) == FR_OK && f_tell(f) == pos);

@@ -402,7 +402,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
     debug = getenv("FMS_DEBUG") != NULL;
-    if (!base && !(base = fsck_disk_fat32(1)))
+    if (!base && !(base = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0)))
         FAIL("no card image");
     fsck_disk_t *disk = fsck_disk_copy(base);
     if (!disk || !fsck_disk_mount(disk))

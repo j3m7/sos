@@ -296,7 +296,7 @@ void stub_reset(void) {
     fake_imap_free(&W.imap);
     fake_imap_init(&W.imap);
     fake_smtp_init(&W.smtp);
-    disk = fsck_disk_fat32(1);
+    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     if (disk)
         fsck_disk_mount(disk);
 }

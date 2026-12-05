@@ -2,11 +2,11 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Moving a directory into itself (#492, audit F058/F059/F078), on real FatFs (ff.c built for the
-// host) over a RAM disk, FAT32 and exFAT. FatFs's f_rename("/a", "/a/b") returns FR_OK and loses
-// the tree; src/files/samepath.c compares paths by the names the card stores (case, 8.3 aliases,
-// trailing dots), and mv (src/files/files.c) and SFTP rename (src/ssh/sftp_fs.c), run here for
-// real, refuse it before FatFs sees it. sos.rename (src/lua/lua_host.c, core 0) asks the same
-// samepath_move(); it has no host build.
+// host) over an exFAT RAM disk. FatFs's f_rename("/a", "/a/b") returns FR_OK and loses the tree;
+// src/files/samepath.c compares paths by the names the card stores (case, trailing dots), and mv
+// (src/files/files.c) and SFTP rename (src/ssh/sftp_fs.c), run here for real, refuse it before
+// FatFs sees it. sos.rename (src/lua/lua_host.c, core 0) asks the same samepath_move(); it has
+// no host build.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -109,15 +109,14 @@ static bool exists(const char *path) {
 }
 
 // The name the card stores for the entry in the root named `name` in any spelling, as a listing
-// shows it (f_stat()'s fname is the name its lookup matched: on FAT32 "/docs" can match the 8.3
-// entry and give "docs" whatever the long name is).
+// shows it.
 static const char *stored(const char *name) {
     static FILINFO fi;
     DIR d;
     if (f_opendir(&d, "/") != FR_OK)
         return "(none)";
     while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
-        if (!strcasecmp(fi.fname, name) || !strcasecmp(fi.altname, name)) {
+        if (!strcasecmp(fi.fname, name)) {
             f_closedir(&d);
             return fi.fname;
         }
@@ -211,15 +210,7 @@ static void samepath_cases(BYTE fmt) {
     CHECK(samepath_stored("/", st, sizeof(st)) && !strcmp(st, "/"));
     FILINFO fi;
     CHECK(f_stat("/LongDirectoryName", &fi) == FR_OK);
-    if (fi.altname[0] && strcmp(fi.altname, fi.fname)) {                // FAT32: an 8.3 alias
-        char alias[64];
-        snprintf(alias, sizeof(alias), "/%s/z", fi.altname);
-        CHECK_EQ(samepath_move("/LongDirectoryName", alias), SAMEPATH_INSIDE);
-        snprintf(alias, sizeof(alias), "/%s", fi.altname);
-        CHECK_EQ(samepath_move("/LongDirectoryName", alias), SAMEPATH_RESPELLED);
-    } else {
-        CHECK(fmt == FM_EXFAT);                                     // exFAT keeps no 8.3 names
-    }
+    CHECK(fi.altname[0] == '\0');                                  // exFAT keeps no 8.3 names
     CHECK(tree_intact());
     fsck_disk_unmount();
     fsck_disk_free(d);
@@ -272,22 +263,18 @@ static void sftp_rename(BYTE fmt) {
 }
 
 TEST(fatfs_itself_loses_the_tree) {
-    fatfs_loses_the_tree(FM_FAT32);
     fatfs_loses_the_tree(FM_EXFAT);
 }
 
 TEST(paths_compared_as_stored) {
-    samepath_cases(FM_FAT32);
     samepath_cases(FM_EXFAT);
 }
 
 TEST(mv_and_cp) {
-    mv_refuses_and_renames_in_place(FM_FAT32);
     mv_refuses_and_renames_in_place(FM_EXFAT);
 }
 
 TEST(sftp_rename_refuses_into_itself) {
-    sftp_rename(FM_FAT32);
     sftp_rename(FM_EXFAT);
 }
 

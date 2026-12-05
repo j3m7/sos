@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A card in memory (memcard.h). Entries are kept by the path fat_path() gives on FAT32 ("/a/b",
+// A card in memory (memcard.h). Entries are kept by the path fat_path() gives ("/a/b",
 // lower case); the root is always there and is no entry. Like FatFs with FF_FS_LOCK: a file
 // open for writing is open once, and an open file can't be removed or renamed.
 
@@ -55,7 +55,7 @@ static void guard(const char *what, const char *path, bool new_name) {
 
 // The card path for p, or false (FR_INVALID_NAME) where FatFs fails on it.
 static bool canon(const char *p, bool new_name, char out[CARD_PATH]) {
-    return fat_path(p, FAT_FAT32, new_name, out, CARD_PATH);
+    return fat_path(p, new_name, out, CARD_PATH);
 }
 
 static int find(const char *cp) {
@@ -297,8 +297,8 @@ FRESULT f_stat(const char *path, FILINFO *fno) {
 
 FRESULT f_opendir(DIR *dp, const char *path) {
     dp->next = -1;
-    // f_opendir names the directory itself, so a last "." or ".." is fine ("/x/.." on FAT32 is
-    // the root): read the path of a name inside it, then drop that name.
+    // f_opendir names the directory itself, so a last "." or ".." is fine ("/x/.." is /x on
+    // exFAT): read the path of a name inside it, then drop that name.
     char inside[CARD_PATH + 3], cp[CARD_PATH];
     if ((size_t)snprintf(inside, sizeof(inside), "%s/_", path) >= sizeof(inside) ||
         !canon(inside, false, cp))

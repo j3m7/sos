@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // tar xf on real FatFs (#557, F077): the host-compiled ff.c, built with config/fatfs/ffconf.h as
-// the firmware is (FF_USE_CHMOD 1), over a RAM disk (tests/fsck_disk.c), FAT32 and exFAT. The
+// the firmware is (FF_USE_CHMOD 1), over an exFAT RAM disk (tests/fsck_disk.c). The
 // extracted directories carry the archive's dates through f_utime(), the files through the date
 // pinned as their .part closes (src/files/fattime.c, #681), and the gzipped archive's trailer is
 // checked on the way. tests/test_tar.c covers the rest of tar on
@@ -56,12 +56,6 @@ bool sdcard_mounted(void) {
 
 uint32_t sdcard_generation(void) {
     return 1;
-}
-
-static bool exfat;
-
-bool sdcard_exfat(void) {
-    return exfat;
 }
 
 size_t heap_free(void) {
@@ -230,7 +224,6 @@ static void extract_dated(BYTE fmt, const char *fixture, const char *archive) {
     if (!disk)
         return;
     CHECK(fsck_disk_mount(disk));
-    exfat = fmt == FM_EXFAT;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -257,23 +250,18 @@ static void extract_dated(BYTE fmt, const char *fixture, const char *archive) {
     fsck_disk_free(disk);
 }
 
-TEST(xf_dates_files_and_directories_on_fat32) {
-    extract_dated(FM_FAT32, "tar/gnu.tar", "/g.tar");
-}
-
 TEST(xf_dates_files_and_directories_on_exfat) {
     extract_dated(FM_EXFAT, "tar/gnu.tar", "/g.tar");
 }
 
 TEST(xf_of_a_gzipped_archive_dates_them_too) {
-    extract_dated(FM_FAT32, "tar/gnu.tar.gz", "/g.tgz");
+    extract_dated(FM_EXFAT, "tar/gnu.tar.gz", "/g.tgz");
 }
 
 // Every write followed by a sync (files_sync_if_due(), once a second: the clock here jumps 2 s a
 // call), so the close has nothing new to write: the file is dated all the same (#681).
 TEST(xf_dates_a_file_synced_just_before_its_close) {
     tick = 2000000;
-    extract_dated(FM_FAT32, "tar/gnu.tar", "/g.tar");
     extract_dated(FM_EXFAT, "tar/gnu.tar", "/g.tar");
     tick = 1000;
 }
@@ -287,7 +275,6 @@ static void long_name_round_trip(BYTE fmt) {
     if (!disk)
         return;
     CHECK(fsck_disk_mount(disk));
-    exfat = fmt == FM_EXFAT;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -349,13 +336,11 @@ static void long_name_round_trip(BYTE fmt) {
 }
 
 TEST(a_254_character_name_round_trips_through_tar) {
-    long_name_round_trip(FM_FAT32);
     long_name_round_trip(FM_EXFAT);
 }
 
 TEST_MAIN(
     RUN(a_254_character_name_round_trips_through_tar);
-    RUN(xf_dates_files_and_directories_on_fat32);
     RUN(xf_dates_files_and_directories_on_exfat);
     RUN(xf_of_a_gzipped_archive_dates_them_too);
     RUN(xf_dates_a_file_synced_just_before_its_close);

@@ -6,7 +6,7 @@
 // sftp_fs_rmdir("/") or sftp_fs_remove("/") (test_wolfssh_host checks that resolution). Upstream
 // wolfSSH on a POSIX filesystem removes its (empty) start directory for RMDIR "" (#296). Here
 // the real src/ssh/sftp_fs.c and src/files/files.c run over real FatFs (ff.c, built for the host)
-// on a RAM disk, FAT32 and exFAT: both calls must fail and leave the card as it was. "/" is not a
+// on an exFAT RAM disk: both calls must fail and leave the card as it was. "/" is not a
 // protected path, so the guard is FatFs itself (f_unlink() refuses the root: FR_INVALID_NAME).
 
 #include <stdarg.h>
@@ -115,14 +115,10 @@ static void empty_card(BYTE fmt) {
     fsck_disk_free(d);
 }
 
-TEST(fat32_empty_path_changes_nothing) { empty_path_changes_nothing(FM_FAT32); }
 TEST(exfat_empty_path_changes_nothing) { empty_path_changes_nothing(FM_EXFAT); }
-TEST(fat32_empty_card_root_stays) { empty_card(FM_FAT32); }
 TEST(exfat_empty_card_root_stays) { empty_card(FM_EXFAT); }
 
 TEST_MAIN(
-    RUN(fat32_empty_path_changes_nothing);
     RUN(exfat_empty_path_changes_nothing);
-    RUN(fat32_empty_card_root_stays);
     RUN(exfat_empty_card_root_stays);
 )

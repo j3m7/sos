@@ -172,7 +172,7 @@ static void fresh_card(void) {
         fsck_disk_unmount();
         fsck_disk_free(disk);
     }
-    disk = fsck_disk_fat32(1);
+    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(fsck_disk_mount(disk));
     srv.n = 0;
     srv.uidvalidity = 1000;

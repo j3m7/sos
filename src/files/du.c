@@ -8,10 +8,8 @@
 // Two figures per line: the bytes in the files, and the space they take on the card (each file
 // rounded up to whole clusters, plus each directory's own clusters). The second is what `sd`'s
 // free space goes by: with 32 KB clusters, thousands of small files take far more than their
-// bytes. A directory's own space is its recorded size on exFAT; FAT32 records none, so there it is
-// counted from the entries it holds (32 bytes each, long names taking more), rounded up to
-// clusters: deleted entries still take room, so it can be more. The root directory's own space
-// isn't counted.
+// bytes. A directory's own space is its recorded size (exFAT records one), rounded up to
+// clusters. The root directory's own space isn't counted.
 
 #include "files/du.h"
 
@@ -39,8 +37,7 @@
 typedef struct {
     uint64_t bytes, used;       // the files below it, and what they and the directories below
                                 // it take on the card
-    uint32_t slots;             // its own entries, in 32-byte slots (FAT32)
-    uint64_t own;               // its own size as recorded (exFAT), 0 if none
+    uint64_t own;               // its own size as recorded
 } du_level_t;
 
 typedef struct {
@@ -49,7 +46,7 @@ typedef struct {
     char path[ARGS_MAX][PATH_LEN];  // resolved
     char arg[ARGS_MAX][PATH_LEN];   // as typed, for messages
     int nargs, cur;
-    bool summary, exact, exfat, failed;
+    bool summary, exact, failed;
     bool shown;                 // this argument's own line is out
     uint32_t cluster;
     unsigned files, dirs, unread;   // this argument's
@@ -60,27 +57,11 @@ static uint64_t round_up(uint64_t n, uint32_t cluster) {
     return cluster ? (n + cluster - 1) / cluster * cluster : n;
 }
 
-// The 32-byte slots an entry takes in its directory: on exFAT a file and a stream entry and one
-// per 15 UTF-16 characters of the name; on FAT one, and one per 13 characters of a long name.
-static uint32_t entry_slots(const du_job_t *j, const FILINFO *fi) {
-    uint32_t units = 0;                     // UTF-16 code units of the name
-    for (const unsigned char *p = (const unsigned char *)fi->fname; *p; p++)
-        if ((*p & 0xC0) != 0x80)
-            units += *p >= 0xF0 ? 2 : 1;
-    if (j->exfat)
-        return 2 + (units + 14) / 15;
-    bool lfn = fi->altname[0] && strcasecmp(fi->fname, fi->altname) != 0;
-    return 1 + (lfn ? (units + 12) / 13 : 0);
-}
-
-// A directory's own space: as recorded (exFAT), or from its entries ("." and ".." too, but for
-// the root), at least one cluster; none for the root.
+// A directory's own space: as recorded, at least one cluster; none for the root.
 static uint64_t dir_own(const du_job_t *j, const du_level_t *l, bool root) {
     if (root)
         return 0;
-    if (l->own)
-        return round_up(l->own, j->cluster);
-    uint64_t n = round_up((uint64_t)(l->slots + 2) * 32, j->cluster);
+    uint64_t n = round_up(l->own, j->cluster);
     return n ? n : j->cluster;
 }
 
@@ -171,17 +152,14 @@ static void on_file(du_job_t *j, const FILINFO *fi) {
     du_level_t *l = &j->level[d - 1];
     l->bytes += fi->fsize;
     l->used += round_up(fi->fsize, j->cluster);
-    l->slots += entry_slots(j, fi);
 }
 
-static void on_enter(du_job_t *j, const FILINFO *fi) {
+static void on_enter(du_job_t *j) {
     int d = walk_depth(&j->walk);           // the new level is d - 1
     j->dirs++;
     du_level_t *l = &j->level[d - 1];
     memset(l, 0, sizeof(*l));
-    l->own = j->exfat ? walk_dir_size(&j->walk) : 0;   // FILINFO's is 0 for a directory
-    if (d >= 2)
-        j->level[d - 2].slots += entry_slots(j, fi);
+    l->own = walk_dir_size(&j->walk);      // FILINFO's is 0 for a directory
 }
 
 // The directory just left (level d, now off the walk): its line, and its sums into its parent's.
@@ -241,7 +219,7 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
             }
             break;
         case WALK_ENTER:
-            on_enter(j, &fi);
+            on_enter(j);
             break;
         case WALK_LEAVE:
             on_leave(sh, j);
@@ -324,7 +302,6 @@ static void run_du(shell_t *sh, int argc, char **argv) {
     }
     j->summary = summary;
     j->exact = exact;
-    j->exfat = sdcard_exfat();
     j->cluster = sdcard_cluster_bytes();
     j->cur = 0;
     walk_start(&j->walk, j->path[0]);

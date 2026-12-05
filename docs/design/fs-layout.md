@@ -127,14 +127,11 @@ Three rules replace the list:
 component, `var` with no second component, and `var` + `conf`. The existing rules for `\`, `.`,
 `..`, case and trailing dots and spaces stay, and so do the fuzz model and `test_path_fatfs`.
 
-- **8.3 names only.** Every protected component (`sys`, `var`, `conf`) is a valid 8.3 name, so
-  FatFs gives it no short alias that would get past the check (the trap #400 hit with
-  `.accounts` → `~1.ACC`). Names below a protected directory may be long: the rule covers
-  everything under it, aliases included (Email Support).
-- **8.3 folding.** On FAT32 FatFs also matches a looked-up name by its 8.3 form, made through
-  code page 437 and its upper-case table, which maps some non-ASCII letters to ASCII ones.
-  `path_is_protected()` compares names folded the same way; `test_path_fatfs` checks every
-  one-letter spelling FatFs resolves to a protected directory.
+- **No 8.3 aliases.** SOS mounts exFAT cards only ([exfat-only.md](exfat-only.md)), whose
+  entries have one name each: no short alias can get past the check (the trap #400 hit on
+  FAT32 with `.accounts` → `~1.ACC`), and no non-ASCII letter folds to an ASCII one when FatFs
+  compares names. `test_path_fatfs` checks on a real exFAT image that no one-letter non-ASCII
+  spelling opens a protected directory.
 - **What reading allows:** anyone may read `/sys` and `/var`, as today. Mail accounts hold their
   password sealed; host, user and From are readable, and on a plain card readable on a PC too.
 
@@ -230,9 +227,9 @@ Two rows came out of building it (phase 3):
   FatFs writes a file's data before the size in its entry, so a record with a size is whole,
   and an empty one with no `.old` means nothing was moved yet.
 
-`tests/test_stage.c` checks every row on FAT32 and exFAT images. It cuts power after each
-sector of a commit, so after each step and inside each rename, unlink and close: 19 points for
-a replace and 14 for a new file on FAT32, 15 and 11 on exFAT. It also cuts each sweep after each
+`tests/test_stage.c` checks every row on exFAT images. It cuts power after each sector of a
+commit, so after each step and inside each rename, unlink and close: 15 points for a replace
+and 11 for a new file. It also cuts each sweep after each
 of its writes, then sweeps again. After each sweep the target must read as the whole old file
 or the whole new one, the staging directory must be empty unless a set was left, and a second
 sweep must change nothing. sd check must find shared clusters exactly where a set was left,
@@ -389,7 +386,8 @@ own.
    - every store at its new path;
    - SFTP and an SSH shell refused under `/sys` and `/var/conf`, and allowed under `/var/mail`
      and `/var/lua`;
-   - the 8.3 names on FAT32 and exFAT.
+   - the 8.3 names on FAT32 and exFAT (since [exfat-only.md](exfat-only.md), exFAT only: no
+     8.3 names).
 3. **Staging and the sweep:** §4. Tests cut power at each step of the replace on the fake disk.
    The board run checks a replace under each tree, and the sweep after a reset in the middle of
    `man install`.

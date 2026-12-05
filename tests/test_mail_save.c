@@ -125,7 +125,7 @@ static shell_t sh;
 
 static void card(void) {
     if (!disk) {
-        disk = fsck_disk_fat32(1);
+        disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
         CHECK(disk != NULL);
         CHECK(fsck_disk_mount(disk));
         CHECK(stage_make_layout(NULL) == FR_OK);

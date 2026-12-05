@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // du (src/files/du.c, #680) over the tree walker on real FatFs: the host-compiled ff.c with the
-// firmware's ffconf.h, over a RAM disk (tests/fsck_disk.c), FAT32 and exFAT. The space-used figure
-// is checked against what the card itself lost (f_getfree() before and after the tree was made):
+// firmware's ffconf.h, over an exFAT RAM disk (tests/fsck_disk.c). The space-used figure is
+// checked against what the card itself lost (f_getfree() before and after the tree was made):
 // files rounded up to clusters, and directories' own clusters, long names included. Also: per
 // directory lines and -s, -b, a file and several paths as arguments, a missing path, a name whose
 // path is too long, a directory bigger than one step, a slow client, Ctrl-C and a card change.
@@ -47,7 +47,6 @@ static BYTE fs_fmt;
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return gen; }
-bool sdcard_exfat(void) { return fs_fmt == FM_EXFAT; }
 uint32_t sdcard_cluster_bytes(void) { return (uint32_t)fsck_disk_fs()->csize * FF_MIN_SS; }
 
 static char out[1 << 17];
@@ -267,7 +266,6 @@ static void used_is_what_the_card_lost(BYTE fmt) {
 }
 
 TEST(du_used_is_what_the_card_lost) {
-    used_is_what_the_card_lost(FM_FAT32);
     used_is_what_the_card_lost(FM_EXFAT);
 }
 
@@ -333,7 +331,6 @@ static void lines(BYTE fmt) {
 }
 
 TEST(du_lines_and_arguments) {
-    lines(FM_FAT32);
     lines(FM_EXFAT);
 }
 
@@ -361,7 +358,6 @@ static void too_long(BYTE fmt) {
 }
 
 TEST(du_reports_what_it_cannot_read) {
-    too_long(FM_FAT32);
     too_long(FM_EXFAT);
 }
 
@@ -393,7 +389,6 @@ static void big_and_stopped(BYTE fmt) {
 }
 
 TEST(du_big_slow_and_stopped) {
-    big_and_stopped(FM_FAT32);
     big_and_stopped(FM_EXFAT);
 }
 

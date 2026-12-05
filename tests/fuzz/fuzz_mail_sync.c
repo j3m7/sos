@@ -397,7 +397,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
     if (!base) {
-        base = fsck_disk_fat32(1);
+        base = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
         if (!base)
             FAIL("no card image");
     }

@@ -10,10 +10,10 @@
 // op byte mkdir and SETSTAT/FSETSTAT's: setstat_check, settime, truncate by path; ftruncate,
 // fsettime, fsetstat_check by handle, #676), each a byte and its arguments from the input, run against a card in memory behind FatFs's functions
 // (tests/stubs/ff.h), with the real src/files/files.c and path.c behind sftp_fs.c. Checked:
-//   - nothing that changes the card reaches FatFs with a protected path, on a FAT32 card or an
-//     exFAT one. The check (tests/fuzz/fat_model.h) is written apart from src/files/path.c,
+//   - nothing that changes the card reaches FatFs with a protected path on the exFAT card. The
+//     check (tests/fuzz/fat_model.h) is written apart from src/files/path.c,
 //     from how FatFs itself reads a path: a drive prefix, '\' as '/', the end at a control
-//     character, "." and ".." (which differ between FAT32 and exFAT), trailing spaces and dots
+//     character, "." and ".." (no dot entries on exFAT), trailing spaces and dots
 //     dropped, ASCII case folded. Paths arrive as wolfSSH passes them on (take_path());
 //   - every buffer stays in bounds (each is allocated at its exact size) and results are in
 //     range: a handle 0..7 or -1, no more bytes than asked for;
@@ -38,19 +38,17 @@
 
 // --- how FatFs reads a path (fat_model.h) --------------------------------------------------------
 
-// Nothing that changes the card may reach FatFs with a protected path, on FAT32 or exFAT.
+// Nothing that changes the card may reach FatFs with a protected path.
 static void check_unprotected(const char *path, bool new_name) {
     if (fat_path_protected(path, new_name))
         abort();                          // a client changed a protected path
 }
 
-// What the card stand-in files a path under: as FatFs reads it on the board's exFAT card. (After
-// wolfSSH, a "." or ".." the two kinds could differ on is left only where a control character
-// ends the path, "/a/..\x01b", and FatFs refuses that as the last name on both.)
+// What the card stand-in files a path under: as FatFs reads it on the board's exFAT card.
 #define CARD_PATH 256
 
 static bool card_path(const char *path, bool new_name, char out[CARD_PATH]) {
-    return fat_path(path, FAT_EXFAT, new_name, out, CARD_PATH) && strcmp(out, "/");
+    return fat_path(path, new_name, out, CARD_PATH) && strcmp(out, "/");
 }
 
 // --- a card in memory, behind FatFs's functions ------------------------------------------------

@@ -15,7 +15,7 @@
 #include "test.h"
 
 TEST(a_failed_sync_fails_f_sync_and_f_close) {
-    fsck_disk_t *disk = fsck_disk_fat32(1);
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk != NULL);
     CHECK(fsck_disk_mount(disk));
     FIL f;

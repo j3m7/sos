@@ -36,7 +36,7 @@ static size_t read_all(const char *path, uint32_t card, uint8_t *out, size_t cap
 }
 
 TEST(a_file_is_opened_once_and_read_whole) {
-    fsck_disk_t *disk = fsck_disk_fat32(1);
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && fsck_disk_mount(disk));
     CHECK(fsck_disk_put_file("/big.bin", 100000, 7));   // 25 chunks
     memset(&h, 0, sizeof(h));
@@ -66,7 +66,7 @@ TEST(a_file_is_opened_once_and_read_whole) {
 }
 
 TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
-    fsck_disk_t *disk = fsck_disk_fat32(1);
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && fsck_disk_mount(disk));
     CHECK(fsck_disk_put_file("/m.lua", 20000, 3));
     memset(&h, 0, sizeof(h));
@@ -90,7 +90,7 @@ TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
 
 // sos.list's loop (lua_core1.c l_list): pages from the running count until one is empty.
 TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
-    fsck_disk_t *disk = fsck_disk_fat32(1);
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && fsck_disk_mount(disk));
     CHECK_EQ(f_mkdir("/d"), FR_OK);
     enum { N = 600 };                                   // long names: several pages
@@ -145,7 +145,7 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
 // LUA_HELD_IDLE_US the handle is closed, the file can go, and the next chunk opens it again at
 // the right place (or says it's gone).
 TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
-    fsck_disk_t *disk = fsck_disk_fat32(1);
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && fsck_disk_mount(disk));
     CHECK(fsck_disk_put_file("/w.bin", 20000, 9));
     memset(&h, 0, sizeof(h));
@@ -210,7 +210,7 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
 // again by name each time. The identity from the first chunk refuses a replaced file and a cut
 // one (no splice); an appended one is read on.
 TEST(identity_refuses_a_replaced_or_cut_file) {
-    fsck_disk_t *disk = fsck_disk_fat32(1);
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && fsck_disk_mount(disk));
     CHECK(fsck_disk_put_file("/l.txt", 20000, 3));
     CHECK(fsck_disk_put_file("/other", 20000, 4));
@@ -269,7 +269,7 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
 extern int stub_holders, stub_bad_releases;
 
 TEST(an_open_handle_holds_the_files) {
-    fsck_disk_t *disk = fsck_disk_fat32(1);
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
     CHECK(disk && fsck_disk_mount(disk));
     CHECK(fsck_disk_put_file("/a.bin", 3 * CHUNK + 10, 1));
     CHECK(fsck_disk_put_file("/b.bin", 10, 2));

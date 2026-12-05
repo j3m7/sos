@@ -5,7 +5,8 @@
 // fuzz_path.c, and memcard.c, the SFTP targets' card). Written apart from src/files/path.c,
 // from ff.c itself (get_ldnumber, follow_path, create_name, dir_find) with SOS's
 // config/fatfs/ffconf.h: 4 volumes, numeric drive prefixes only (FF_STR_VOLUME_ID 0), relative
-// paths (FF_FS_RPATH 2), long names, exFAT.
+// paths (FF_FS_RPATH 2), long names, exFAT: the only format SOS mounts
+// (docs/design/exfat-only.md).
 //
 //   - a drive prefix "N:" (N one digit, the ':' before the end) picks volume N; an f_rename's
 //     new name has it cut off and lives on the old name's volume;
@@ -14,14 +15,11 @@
 //   - "." and ".." count only as exactly that; other names lose trailing spaces and dots (a
 //     name of only those is invalid), and compare with ASCII letters folded (ff_wtoupper folds
 //     nothing outside ASCII into ASCII);
-//   - "." stays where it is. ".." depends on the volume: on FAT32 a subdirectory has real "."
-//     and ".." entries, so ".." goes to the parent, and at the root (no dot entries) it stays;
-//     exFAT directories have no dot entries at all, and follow_path (FF_FS_RPATH) takes a dot
-//     name it can't find as "stay here", so ".." never goes up ("/var/log/../x" is /var/log/x);
+//   - "." and ".." stay where they are: exFAT directories have no dot entries, and follow_path
+//     (FF_FS_RPATH) takes a dot name it can't find as "stay here", so ".." never goes up
+//     ("/var/log/../x" is /var/log/x);
 //   - a path whose last name is "." or ".." names nothing FatFs will change: f_open, f_unlink,
 //     f_rename and f_mkdir all refuse it (NS_DOT or NS_NONAME, or FR_EXIST).
-// The model is lexical: it doesn't know which directories exist, so on FAT32 it takes every
-// ".." below the root as going up, as it does when the directory is there.
 
 #ifndef SOS_FAT_MODEL_H
 #define SOS_FAT_MODEL_H
@@ -31,8 +29,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef enum { FAT_FAT32, FAT_EXFAT } fat_fs_t;
-
 static inline bool fat_sep(char c) {
     return c == '/' || c == '\\';
 }
@@ -41,7 +37,7 @@ static inline bool fat_sep(char c) {
 // suffices) as "/a/b" with names lower case and trimmed, "/" for the root. False where FatFs
 // would fail: another or no such volume, an invalid name, a last name "." or "..", or out too
 // small. new_name: p is f_rename's new name (any valid drive prefix is cut off).
-static inline bool fat_path(const char *p, fat_fs_t fs, bool new_name, char *out, size_t n) {
+static inline bool fat_path(const char *p, bool new_name, char *out, size_t n) {
     if (n < 2)
         return false;
     // get_ldnumber(): a ':' before the end (a character < ' ') ends a drive prefix.
@@ -75,13 +71,7 @@ static inline bool fat_path(const char *p, fat_fs_t fs, bool new_name, char *out
         if ((nlen == 1 && name[0] == '.') || (nlen == 2 && name[0] == '.' && name[1] == '.')) {
             if (last)
                 return false;             // names the directory itself: nothing to change
-            if (nlen == 2 && fs == FAT_FAT32) {
-                while (len > 0 && out[len - 1] != '/')
-                    len--;                // the ".." entry: the parent (at the root, no entry)
-                if (len > 0)
-                    len--;
-            }
-            continue;                     // exFAT ".." and any ".": not found, stay
+            continue;                     // "." and "..": not found, stay
         }
         while (nlen && (name[nlen - 1] == ' ' || name[nlen - 1] == '.'))
             nlen--;
@@ -113,16 +103,13 @@ static inline bool fat_protected(const char *fp) {
     return !strncmp(first + 4, "conf", 4) && (first[8] == '\0' || first[8] == '/');
 }
 
-// Would FatFs change a protected path for p on a FAT32 card or on an exFAT one? SOS cards may
-// be either.
+// Would FatFs change a protected path for p?
 static inline bool fat_path_protected(const char *p, bool new_name) {
     size_t n = strlen(p) + 2;             // all fat_path() ever needs
     char *fp = malloc(n);
     if (!fp)
         abort();
-    bool hit = false;
-    for (int fs = FAT_FAT32; fs <= FAT_EXFAT && !hit; fs++)
-        hit = fat_path(p, (fat_fs_t)fs, new_name, fp, n) && fat_protected(fp);
+    bool hit = fat_path(p, new_name, fp, n) && fat_protected(fp);
     free(fp);
     return hit;
 }

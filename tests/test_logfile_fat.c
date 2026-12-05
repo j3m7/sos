@@ -187,12 +187,6 @@ static void spellings(BYTE fmt) {
     };
     for (size_t i = 0; i < sizeof(any) / sizeof(any[0]); i++)
         any_spelling(fmt, any[i], auth_log, SOS_LOG_AUTH);
-    if (fmt == FM_FAT32) {
-        // ".." (exFAT has no such entries: FatFs finds no path there), and a letter that folds
-        // to its 8.3 form.
-        any_spelling(fmt, "/sys/log/../log/auth.log", auth_log, SOS_LOG_AUTH);
-        any_spelling(fmt, "/s\xc3\xbfs/log/auth.log", auth_log, SOS_LOG_AUTH);
-    }
 }
 
 // A reader released by an append holds no slot, so FatFs keeps no lock for the file. With every
@@ -227,32 +221,6 @@ static void rotation_with_every_slot_taken(BYTE fmt) {
     CHECK(f_read(&reader, buf, sizeof(buf), &n) == FILES_ROTATED);
     for (int i = 0; i < held; i++)
         f_closedir(&dirs[i]);
-    CHECK(f_close(&reader) == FR_OK);
-    CHECK_EQ(logreaders_count(), 0);
-    finish();
-}
-
-// A rotated file's 8.3 alias (auth.log.1 has one, ~N): its reader is found and ended when the
-// next rotation removes the file.
-static void alias_spelling(void) {
-    start(FM_FAT32, SECTORS);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "first");
-    settle();
-    const char *why = NULL;
-    CHECK(logfile_fat_rotate_file(auth_log, &why));
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "second");
-    settle();
-    FILINFO fi;
-    CHECK(f_stat(LOGFILE_DIR "/auth.log.1", &fi) == FR_OK);
-    CHECK(strchr(fi.altname, '~') != NULL);
-    char alias[64];
-    snprintf(alias, sizeof(alias), LOGFILE_DIR "/%s", fi.altname);
-    FIL reader;
-    CHECK(f_open(&reader, alias, FA_READ) == FR_OK);
-    CHECK_EQ(logreaders_holding(), 1);
-    CHECK(logfile_fat_rotate_file(auth_log, &why));         // removes it, renames auth.log
-    CHECK(logreaders_rotated(&reader));
-    CHECK(file_has(LOGFILE_DIR "/auth.log.1", "second"));
     CHECK(f_close(&reader) == FR_OK);
     CHECK_EQ(logreaders_count(), 0);
     finish();
@@ -556,58 +524,46 @@ TEST(a_logger_flood_from_three_shells_keeps_the_login) {
 }
 
 TEST(a_reader_holds_no_slot_and_the_files_are_written) {
-    reader_open_at_flush(FM_FAT32);
     reader_open_at_flush(FM_EXFAT);
 }
 
 TEST(a_reader_is_found_however_it_spells_the_file) {
-    spellings(FM_FAT32);
     spellings(FM_EXFAT);
-    alias_spelling();
 }
 
 TEST(a_rotation_with_every_slot_taken_ends_released_readers) {
-    rotation_with_every_slot_taken(FM_FAT32);
     rotation_with_every_slot_taken(FM_EXFAT);
 }
 
 TEST(a_rotation_ends_the_readers_of_what_it_moves) {
-    rotation_ends_readers(FM_FAT32);
     rotation_ends_readers(FM_EXFAT);
 }
 
 TEST(the_size_cap_rotates_with_a_reader_on_dot_one) {
-    size_cap_with_reader(FM_FAT32);
     size_cap_with_reader(FM_EXFAT);
 }
 
 TEST(rewriting_truncating_removing_or_renaming_ends_readers) {
-    other_changes_end_readers(FM_FAT32);
     other_changes_end_readers(FM_EXFAT);
 }
 
 TEST(a_full_readers_table_refuses_and_a_remount_frees_it) {
-    readers_table_full_and_remount(FM_FAT32);
     readers_table_full_and_remount(FM_EXFAT);
 }
 
 TEST(flush_before_a_reset_tries_when_paused) {
-    flush_tries_when_paused(FM_FAT32);
     flush_tries_when_paused(FM_EXFAT);
 }
 
 TEST(every_lock_entry_held_pauses_the_files) {
-    lock_entries_full(FM_FAT32);
     lock_entries_full(FM_EXFAT);
 }
 
 TEST(a_full_card_pauses_the_files) {
-    card_full(FM_FAT32);
     card_full(FM_EXFAT);
 }
 
 TEST(a_file_at_the_size_cap_goes_to_dot_one) {
-    size_cap(FM_FAT32);
     size_cap(FM_EXFAT);
 }
 
