@@ -2140,12 +2140,13 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
 
 // --- `sd rbench`: where a directory sector's read time goes (#357 option 1), test builds only ---
 //
-// Reads only. Times the same sectors read one per card command (CMD17, as FatFs's directory scan
-// does) and k per command (CMD18 + CMD12), on the card alone and through the decrypting layer
-// FatFs reads through; then decryption alone. `sd rbench dir PATH` times a real lookup scan:
-// f_stat of a name that isn't in PATH, which reads the whole directory in one FatFs call that
-// can't feed the watchdog: PATH must be small enough to scan within SOS_WATCHDOG_MS (not a
-// maildir with thousands of entries; #357 puts the limit near 24,000 entries on dev-1).
+// Reads only. Times the same sectors read one per card command (CMD17) and k per command (CMD18 +
+// CMD12), on the card alone and decrypted (read_volume(): the layer's read without its read-ahead,
+// #1007, so the rows measure the card and decryption as #357 did); then decryption alone.
+// `sd rbench dir PATH` times a real lookup scan: f_stat of a name that isn't in PATH, which reads
+// the whole directory through FatFs and the full layer, read-ahead included ("N sectors in M
+// reads": M card commands). That is one FatFs call that can't feed the watchdog: PATH must be
+// small enough to scan within SOS_WATCHDOG_MS (not a maildir with thousands of entries; #357).
 
 #define RBENCH_MAX_K 64                     // sectors per command at most (32 KB buffer)
 
@@ -2154,7 +2155,7 @@ static uint64_t rbench_pass(uint8_t *buf, uint32_t start, uint32_t n, uint32_t k
     uint32_t raw_off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;   // the same sectors
     uint64_t t0 = time_us_64();
     for (uint32_t s = 0; s < n && *ok; s += k) {
-        block_dev_err_t r = layer ? read_blocks_layer(&card, buf, start + s, k)
+        block_dev_err_t r = layer ? read_volume(&card, buf, start + s, k)
                                   : read_blocks_logged(&card, buf, start + s + raw_off, k);
         *ok = r == SD_BLOCK_DEVICE_ERROR_NONE;
         wdog_feed();                        // 4096 commands can outlast SOS_WATCHDOG_MS
