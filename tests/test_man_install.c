@@ -165,6 +165,18 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
     snprintf(shown, sizeof(shown), "%s", path);
 }
 
+// The kept copy's writes (man.c's weak man_kept_write()): the kept_writes_ok'th and later fail
+// (-1: none fail).
+static int kept_writes_ok = -1, kept_writes;
+
+FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote) {
+    if (kept_writes_ok >= 0 && kept_writes++ >= kept_writes_ok) {
+        *wrote = 0;
+        return FR_DISK_ERR;
+    }
+    return f_write(f, buf, n, wrote);
+}
+
 // --- a scripted HTTP client (net/http.h) -------------------------------------------------------------
 
 struct http_req {
@@ -236,6 +248,8 @@ static void start(void) {
     answer_body = "";
     answer_len = 0;
     cancel_at = card_change_at = card_checks = 0;
+    kept_writes_ok = -1;
+    kept_writes = 0;
     ask_prompt = NULL;
     ask_fn = NULL;
     ask_arg = NULL;
@@ -450,6 +464,39 @@ TEST(an_install_keeps_the_bundle) {
     man("install");
     CHECK(!strcmp(file_text(CARD_MAN_BUNDLE), other));
     finish();
+}
+
+// The kept copy's write fails partway through the bundle: the copy is dropped (an older kept
+// bundle stays as it was), every page still installs, and the old pages are still counted, from
+// the topics installed rather than the kept file.
+TEST(a_failed_kept_copy_doesnt_stop_the_install) {
+    size_t big = 4 * 1024;                              // several chunks of the download
+    char *body = malloc(big + sizeof(bundle));
+    CHECK(body != NULL);
+    memcpy(body, "@@ long\n", 8);
+    memset(body + 8, 'x', big - 8);
+    body[big - 1] = '\n';
+    memcpy(body + big, bundle, sizeof(bundle));         // ls and cat after it, NUL-ended
+    for (int had = 0; had < 2; had++) {
+        start();
+        old_pages();
+        if (had)
+            write_file(CARD_MAN_BUNDLE, "older\n");
+        serve(body);
+        kept_writes_ok = 1;                             // the second chunk's write fails
+        man("install");
+        CHECK(strstr(out, "writing " CARD_MAN_BUNDLE ": ") != NULL);
+        CHECK(strstr(out, "(the bundle won't be kept)") != NULL);
+        CHECK(strstr(out, "3 pages installed") != NULL);
+        CHECK(exists(CARD_MAN_DIR "/long.txt") && exists(CARD_MAN_DIR "/ls.txt") &&
+              exists(CARD_MAN_DIR "/cat.txt"));
+        CHECK(!strcmp(file_text(CARD_MAN_BUNDLE), had ? "older\n" : ""));
+        CHECK(strstr(out, "2 pages in " CARD_MAN_DIR " not in this bundle") != NULL);
+        CHECK(old_kept() && others_kept());
+        CHECK_EQ(failed_calls, 0);
+        finish();
+    }
+    free(body);
 }
 
 // A plain install removes nothing and counts the pages the bundle didn't have; with none, says
@@ -735,6 +782,7 @@ TEST_MAIN(
     RUN(a_download_past_the_cap_stops);
     RUN(from_a_file_that_is_not_a_bundle);
     RUN(an_install_keeps_the_bundle);
+    RUN(a_failed_kept_copy_doesnt_stop_the_install);
     RUN(a_plain_install_removes_nothing);
     RUN(clean_asks_then_removes_the_listed_pages);
     RUN(clean_answers_only_its_own_question_on_its_card);

@@ -273,13 +273,12 @@ static void write_text(shell_t *sh, install_job_t *j, const char *s, size_t n) {
 static void take(shell_t *sh, install_job_t *j, const char *s, size_t n) {
     if (j->kept_open) {                     // the copy kept at the end (#979)
         UINT wrote;
-        FRESULT fr = f_write(&j->kept.f, s, (UINT)n, &wrote);
-        if (fr != FR_OK || wrote != n) {
-            shell_eprintf(sh, "man install: writing " MAN_KEPT ": %s\n",
-                          fr != FR_OK ? files_error(fr) : "card full");
-            shell_job_failed(sh);
-            j->failed = true;
-            return;
+        FRESULT fr = man_kept_write(&j->kept.f, s, (UINT)n, &wrote);
+        if (fr != FR_OK || wrote != n) {    // as if it never opened: the pages go on
+            shell_eprintf(sh, "man install: writing " MAN_KEPT ": %s (the bundle won't be "
+                              "kept)\n", fr != FR_OK ? files_error(fr) : "card full");
+            stage_abort(&j->kept);
+            j->kept_open = false;
         }
     }
     size_t from = 0;                        // text not written yet starts here
@@ -329,9 +328,15 @@ static void take(shell_t *sh, install_job_t *j, const char *s, size_t n) {
         write_text(sh, j, s + from, n - from);
 }
 
+__attribute__((weak)) FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote) {
+    return f_write(f, buf, n, wrote);
+}
+
 // The bundle is copied as it comes in, to be kept as MAN_KEPT once the install is complete
 // (#979): what the last install brought, and `man install --from /sys/man.bundle` reinstalls it.
-// Without a staged copy (a card that can't take one) the install goes on and keeps nothing.
+// Without the copy (a stage that can't open, or a write to it that fails) the install goes on
+// and keeps nothing: the pages come first. Old pages are still counted (and --clean asks): they
+// come from the topics this install wrote, not from the kept file.
 static void keep_bundle(shell_t *sh, install_job_t *j) {
     FRESULT fr = stage_open(&j->kept, MAN_KEPT);
     if (fr != FR_OK) {
