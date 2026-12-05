@@ -75,8 +75,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   before taking a card out anyway: nothing is cut mid-write.
 - **After `sd unmount`** the card stays unmounted until `sd mount` on the console (#766):
   nothing else mounts it, not a file command, SSH or SFTP, Lua, mail, a TLS connection or the
-  log writer. They fail meanwhile with `the card was unmounted with 'sd unmount': 'sd mount' on
-  the serial console mounts it again`; `sd` says `unmounted by hand`. `sd format` still asks,
+  log writer. They fail meanwhile with `the card was unmounted by 'sd unmount': 'sd mount' on the
+  serial console mounts it again` (`by 'sd check'` after a check); `sd` says `unmounted by hand`. `sd format` still asks,
   and mounts the card it formatted. `sd unmount` (and `sd format`, `sd check`) refuses while
   anything holds a file open: a file command, an SFTP transfer, the pager, a file a Lua script
   is reading (for up to 2 s after its last read) or a file being saved through the staging
