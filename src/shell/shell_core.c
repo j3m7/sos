@@ -1347,11 +1347,16 @@ static void run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
             // The command asked: a background chain checks its own entry's question, the
             // foreground its own fields.
             shell_eprintf(sh, "%s: not in a pipeline\n", m->name);
+            // What the callback says goes to the terminal: the line's stages are open already,
+            // and its `> file` must stay as it was, the line having done nothing (#878).
+            bool aside = sh->pipe.aside;
+            sh->pipe.aside = true;
             if (sh->cur)
                 bg_unask(sh, sh->cur);
             else if (sh->answer)
                 unask_aside(sh);            // told, then all of it dropped: a secret question
                                             // turns echo off (#537)
+            sh->pipe.aside = aside;
             ok = false;
         } else if (!m->running && (k > 0 || m->failed)) {
             ok = false;                     // it refused (it said why): the readers are stopped
