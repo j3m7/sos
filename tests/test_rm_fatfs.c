@@ -28,6 +28,7 @@
 #include "files/rm.h"
 #include "files/sdcard.h"
 #include "files/walk.h"
+#include "lua/lua_host.h"
 #include "shell/pipe.h"
 #include "shell/script.h"
 #include "core/log.h"
@@ -185,6 +186,15 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
     return script_cwd;
 }
 
+// The running Lua script's (lua_host.c's lua_host_cwd()): its working directory, its shell.
+static const char *lua_cwd;     // NULL: none runs
+static const shell_t *lua_sh;
+
+const char *lua_host_cwd(const shell_t **s) {
+    *s = lua_sh;
+    return lua_cwd;
+}
+
 static void run(const char *line) {
     char buf[512];
     char *argv[8];
@@ -250,6 +260,8 @@ static void card(BYTE fmt) {
     gen = 1;
     others[0] = others[1] = NULL;
     script_cwd = NULL;
+    lua_cwd = NULL;
+    lua_sh = NULL;
 }
 
 static void card_end(void) {
@@ -774,6 +786,29 @@ TEST(rm_r_refuses_a_running_scripts_working_directory) {
     card_end();
 }
 
+// A Lua script resolves its relative paths against the directory it started in, for as long as
+// it runs (#881): `lua -b` (no shell) or a script sent to this shell's background, after a cd.
+TEST(rm_r_refuses_a_running_lua_scripts_working_directory) {
+    card(FM_FAT32);
+    deep(2);
+    strcpy(sh.cwd, "/");
+    lua_cwd = "/t/d0";
+    lua_sh = NULL;                      // lua -b
+    run("rm -r /T");
+    CHECK_OUT("rm: /T: a running Lua script's working directory is in it (lua -b)\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/t/d0/before"));
+    lua_sh = &sh;                       // lua x.lua &, this shell now in /
+    run("rm -r /t/D0");
+    CHECK_OUT("rm: /t/D0: a running Lua script's working directory is in it (console)\n");
+    run("rm -r /t/d0/d1");              // below it: not in use
+    CHECK(!exists("/t/d0/d1") && exists("/t/d0/before"));
+    lua_cwd = NULL;                     // the script ended
+    run("rm -r /t");
+    CHECK(!exists("/t"));
+    card_end();
+}
+
 static shell_t second;
 
 static void overlapping(int ask) {
@@ -1001,11 +1036,13 @@ TEST(a_full_directory_says_so) {
 
 // cp to a name of 254 characters (the longest a path under "/" holds): its "<name>.part" would
 // be past FatFs's 255, so the copy goes to the name cut to 250 + ".part" (files/partname.h) and
-// is put in place; one already there is someone's: refused, named.
+// is put in place; one already there is someone's: refused, named. Copied again over the name
+// that now exists, the old file goes aside to the name cut to 251 + ".old" while the new one
+// takes its place (#883: "<name>.old" was refused as too long, after the whole copy).
 static void cp_long_name(BYTE fmt) {
     card(fmt);
     put("/small");
-    char to[300] = "/", line[600], temp[300] = "/";
+    char to[300] = "/", line[600], temp[300] = "/", old[300] = "/";
     memset(to + 1, 'c', 254);
     to[255] = '\0';
     snprintf(line, sizeof(line), "cp /small %s", to);
@@ -1015,6 +1052,22 @@ static void cp_long_name(BYTE fmt) {
     memset(temp + 1, 'c', 250);
     strcpy(temp + 251, ".part");
     CHECK(!exists(temp));
+    FIL f;
+    UINT bw;
+    CHECK(f_open(&f, "/big", FA_WRITE | FA_CREATE_NEW) == FR_OK);
+    static char fill[300];
+    memset(fill, 'b', sizeof(fill));
+    CHECK(f_write(&f, fill, sizeof(fill), &bw) == FR_OK && bw == sizeof(fill));
+    CHECK(f_close(&f) == FR_OK);
+    snprintf(line, sizeof(line), "cp /big %s", to);
+    run(line);
+    CHECK_HAS("copied 300 bytes");
+    FILINFO fi;
+    CHECK(f_stat(to, &fi) == FR_OK && fi.fsize == 300);
+    memset(old + 1, 'c', 251);
+    strcpy(old + 252, ".old");
+    CHECK(!exists(old) && !exists(temp));
+    snprintf(line, sizeof(line), "cp /small %s", to);
     CHECK(f_unlink(to) == FR_OK);
     put(temp);                              // someone's
     run(line);
@@ -1085,6 +1138,7 @@ TEST_MAIN(
     RUN(rm_r_with_the_lock_table_full);
     RUN(rm_r_refuses_a_working_directory_however_spelled);
     RUN(rm_r_refuses_a_running_scripts_working_directory);
+    RUN(rm_r_refuses_a_running_lua_scripts_working_directory);
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);

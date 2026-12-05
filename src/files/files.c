@@ -263,9 +263,10 @@ int files_make_dirs(const char *path, bool self) {
 
 // Replacing a file (`replace`, and `dest` exists) moves it aside first, so that whichever step
 // fails, neither the old file nor the new one is lost:
-//   1. dest -> dest.old. An existing dest.old is never overwritten: FatFs refuses to rename onto
-//      it (FR_EXIST), and that is a failure of this step. On failure the new file stays in the
-//      .part, and both names are printed (FILES_KEPT).
+//   1. dest -> dest.old (old_name(): a long name is cut like the .part's, #883). An existing
+//      dest.old is never overwritten: FatFs refuses to rename onto it (FR_EXIST), and that is a
+//      failure of this step. On failure the new file stays in the .part, and both names are
+//      printed (FILES_KEPT).
 //   2. part -> dest. On failure dest.old is renamed back to dest (FILES_NOT_INSTALLED, the
 //      caller deletes the .part); if even that fails, the old file is at dest.old and the new
 //      one in the .part, and both are printed (FILES_KEPT).
@@ -275,7 +276,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
                                    const char *part, const char *dest, bool replace,
                                    const char **why) {
     FILINFO fi;
-    char old[PATH_LEN];
+    char old[PATH_LEN + 8];     // <dest>.old (old_name(): a name too long for it cut first)
     bool aside = false;
     FRESULT fr;
     if (f_stat(dest, &fi) == FR_OK) {
@@ -287,7 +288,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
             *why = "exists (-f replaces it)";
             return FILES_NOT_INSTALLED;
         }
-        if (snprintf(old, sizeof(old), "%s.old", dest) >= (int)sizeof(old)) {
+        if (!old_name(old, sizeof(old), dest)) {
             *why = "path too long";
             return FILES_NOT_INSTALLED;
         }

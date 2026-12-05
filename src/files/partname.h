@@ -8,6 +8,8 @@
 // the temporary goes beside the file all the same. Every writer (cp, gzip/gunzip, tar x, tar c's
 // archive, fetch, sos.http.download) takes its name from here and keeps it for its cleanup, and
 // opens it with FA_CREATE_NEW: one already there, a long name's cut one too, is someone's file.
+// The name an existing file is moved aside to while the new one takes its place, "<path>.old",
+// is cut the same way (old_name(), #883).
 // Header-only: no FatFs, so it builds wherever its writers do.
 
 #ifndef SOS_PARTNAME_H
@@ -25,12 +27,13 @@ static inline size_t partname_seq(unsigned char c) {
     return c >= 0xF0 && c < 0xF8 ? 4 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xC0 && c < 0xE0 ? 2 : 1;
 }
 
-// The temporary name for `path` into out[cap]: false if it doesn't fit.
-static inline bool part_name(char *out, size_t cap, const char *path) {
+// `path` with `suffix` after it into out[cap], its last component first cut on a character
+// boundary to `room` units if longer. False if it doesn't fit.
+static inline bool partname_with(char *out, size_t cap, const char *path, const char *suffix,
+                                 size_t room) {
     const char *slash = strrchr(path, '/');
     const char *base = slash ? slash + 1 : path;
-    const size_t room = PARTNAME_UNITS - (sizeof(PARTNAME_SUFFIX) - 1);    // 250
-    size_t units = 0, keep = strlen(path);
+    size_t units = 0, keep = strlen(path), slen = strlen(suffix);
     const char *cut = NULL;
     for (const char *p = base; *p;) {
         size_t n = partname_seq((unsigned char)*p), k = 1;
@@ -44,11 +47,47 @@ static inline bool part_name(char *out, size_t cap, const char *path) {
     }
     if (units > room)
         keep = (size_t)(cut - path);
-    if (keep + sizeof(PARTNAME_SUFFIX) > cap)
+    if (keep + slen + 1 > cap)
         return false;
     memcpy(out, path, keep);
-    memcpy(out + keep, PARTNAME_SUFFIX, sizeof(PARTNAME_SUFFIX));
+    memcpy(out + keep, suffix, slen + 1);
     return true;
+}
+
+// ASCII case folded, as FAT compares names: `a` and `b` name the same file.
+static inline bool partname_same(const char *a, const char *b) {
+    for (;; a++, b++) {
+        unsigned char x = (unsigned char)*a, y = (unsigned char)*b;
+        if (x >= 'a' && x <= 'z')
+            x -= 32;
+        if (y >= 'a' && y <= 'z')
+            y -= 32;
+        if (x != y)
+            return false;
+        if (!x)
+            return true;
+    }
+}
+
+// `path` + `suffix`, cut to fit in FatFs's 255 units. A cut name can come out as `path` itself
+// (a 255-unit name ending in the suffix): then it is cut one unit more, which makes it shorter
+// than `path` and so a different name.
+static inline bool partname_side(char *out, size_t cap, const char *path, const char *suffix) {
+    size_t room = PARTNAME_UNITS - strlen(suffix);
+    if (!partname_with(out, cap, path, suffix, room))
+        return false;
+    return !partname_same(out, path) || partname_with(out, cap, path, suffix, room - 1);
+}
+
+// The temporary name for `path` into out[cap]: false if it doesn't fit.
+static inline bool part_name(char *out, size_t cap, const char *path) {
+    return partname_side(out, cap, path, PARTNAME_SUFFIX);
+}
+
+// Where files_install_part() moves an existing `path` aside while the new file takes its place:
+// "<path>.old", cut like the temporary (#883). False if it doesn't fit.
+static inline bool old_name(char *out, size_t cap, const char *path) {
+    return partname_side(out, cap, path, ".old");
 }
 
 #endif

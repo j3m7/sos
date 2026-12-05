@@ -326,6 +326,24 @@ static void long_name_round_trip(BYTE fmt) {
     f_closedir(&d);
     CHECK_EQ(n, 2);
 
+    // Over the file that is there now, -f: it goes aside to the name cut to 251 + ".old" while
+    // the new one takes its place (#883: refused as too long, after the whole extraction).
+    CHECK(f_open(&f, name, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+    CHECK(f_write(&f, "older and longer\n", 17, &bw) == FR_OK && bw == 17);
+    CHECK(f_close(&f) == FR_OK);
+    run("tar xf /a.tar -f");
+    CHECK(strstr(out, "1 files, 0 directories, 0 skipped") != NULL);
+    if (!strstr(out, "0 skipped"))
+        fprintf(stderr, "  output: \"%s\"\n", out);
+    FILINFO st;
+    CHECK(f_stat(name, &st) == FR_OK && st.fsize == 5);
+    n = 0;
+    CHECK(f_opendir(&d, "/") == FR_OK);
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+        n++;
+    f_closedir(&d);
+    CHECK_EQ(n, 2);
+
     fsck_disk_unmount();
     fsck_disk_free(disk);
 }

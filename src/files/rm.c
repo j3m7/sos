@@ -35,6 +35,9 @@
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "files/walk.h"
+#if SOS_HAVE_LUA
+#include "lua/lua_host.h"
+#endif
 #include "shell/script.h"
 
 #define PATH_LEN  WALK_PATH_LEN
@@ -224,6 +227,14 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, const 
             return "a running script's working directory is in it";
         }
     }
+#if SOS_HAVE_LUA
+    const shell_t *lua_owner;               // and a Lua script's, kept apart the same way (#881)
+    const char *lua_cwd = lua_host_cwd(&lua_owner);
+    if (lua_cwd && within(path, lua_cwd)) {
+        *who = lua_owner && lua_owner->io ? lua_owner->io->name : "lua -b";
+        return "a running Lua script's working directory is in it";
+    }
+#endif
     for (int i = 0; i < RM_RUNNING_MAX; i++)
         if (running[i] && (within(path, running[i]->top) || within(running[i]->top, path)))
             return "another rm -r is deleting it, or a tree around it";
