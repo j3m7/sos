@@ -5,8 +5,9 @@
 // src/net/http.c (#498): the bundle comes from the firmware's own commit and nothing else (no
 // second request to main on a 404, none at all for a build that isn't a commit); a download past
 // MAN_BUNDLE_MAX stops with no page from it in /sys/man (F177); a --from file that holds no page
-// is kept (F176); after a complete install the pages the bundle didn't have are removed, and after
-// a partial one nothing is (#747). src/core/repo_url.c builds the URL.
+// is kept (F176); a complete install keeps its bundle as /sys/man.bundle and counts the pages the
+// bundle didn't have, removing them only for --clean on the console after 'yes' (#747, #979);
+// user pages in /var/man are found and listed, never touched. src/core/repo_url.c builds the URL.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -106,8 +107,18 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         }
 }
 
+// The question asked last (man install --clean's), answered by answer().
+static const char *ask_prompt;
+static shell_answer_fn ask_fn;
+static void *ask_arg;
+static int asks;
+
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn fn, void *arg) {
-    (void)sh, (void)prompt, (void)secret, (void)fn, (void)arg;
+    (void)sh, (void)secret;
+    ask_prompt = prompt;
+    ask_fn = fn;
+    ask_arg = arg;
+    asks++;
 }
 
 complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn, void *arg) {
@@ -131,6 +142,7 @@ bool files_card_changed(files_hold_t hold) {
     return card_change_at && ++card_checks >= card_change_at;
 }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh, (void)path; return true; }
+static char shown[256];                 // the page edit_view_file() was given
 void files_cat(shell_t *sh, const char *who, const char *arg) { (void)sh, (void)who, (void)arg; }
 
 int files_make_dirs(const char *path, bool self) {
@@ -149,7 +161,8 @@ int files_make_dirs(const char *path, bool self) {
 }
 
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
-    (void)sh, (void)path, (void)name;
+    (void)sh, (void)name;
+    snprintf(shown, sizeof(shown), "%s", path);
 }
 
 // --- a scripted HTTP client (net/http.h) -------------------------------------------------------------
@@ -223,6 +236,11 @@ static void start(void) {
     answer_body = "";
     answer_len = 0;
     cancel_at = card_change_at = card_checks = 0;
+    ask_prompt = NULL;
+    ask_fn = NULL;
+    ask_arg = NULL;
+    asks = 0;
+    shown[0] = '\0';
     snprintf(version, sizeof(version), "0123456789ab");
 }
 
@@ -327,24 +345,54 @@ TEST(a_download_past_the_cap_stops) {
 }
 
 // F176: --from a file with no "@@ <topic>" line: no page, and the file is kept; a real bundle
-// --from is removed after.
+// --from is kept too now (#979).
 TEST(from_a_file_that_is_not_a_bundle) {
     start();
     write_file(CARD_INBOX "/notes.txt", "my notes\nnothing like a page\n");
     man("install --from " CARD_INBOX "/notes.txt");
     CHECK(strstr(out, "0 pages installed") != NULL);
-    CHECK(strstr(out, "not a page bundle") != NULL && strstr(out, "kept") != NULL);
+    CHECK(strstr(out, "not a page bundle") != NULL);
     CHECK(exists(CARD_INBOX "/notes.txt"));
+    CHECK(!exists(CARD_MAN_BUNDLE));                    // no page: nothing kept
     write_file(CARD_INBOX "/man.bundle", bundle);
     man("install --from " CARD_INBOX "/man.bundle");
     CHECK(strstr(out, "2 pages installed") != NULL);
-    CHECK(strstr(out, "removed") != NULL);
-    CHECK(!exists(CARD_INBOX "/man.bundle"));
+    CHECK(exists(CARD_INBOX "/man.bundle"));            // the source stays (#979)
     CHECK_EQ(http_starts, 0);
     finish();
 }
 
-// Old pages in /sys/man: two the bundle doesn't have, and things that aren't pages.
+static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+
+static void answer(const char *text) {
+    out_len = 0;
+    out[0] = '\0';
+    shell_answer_fn fn = ask_fn;
+    ask_fn = NULL;
+    CHECK(fn != NULL);
+    if (!fn)
+        return;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%s", text ? text : "");
+    fn(&sh, text ? buf : NULL, ask_arg);
+}
+
+// The whole of a file, or "" (at most 4 KB here).
+static const char *file_text(const char *path) {
+    static char text[4096];
+    text[0] = '\0';
+    FIL f;
+    UINT got = 0;
+    if (f_open(&f, path, FA_READ) == FR_OK) {
+        f_read(&f, text, sizeof(text) - 1, &got);
+        f_close(&f);
+    }
+    text[got] = '\0';
+    return text;
+}
+
+// Old pages in /sys/man: two the bundle doesn't have, and things that aren't pages; and a user
+// page in /var/man.
 static void old_pages(void) {
     files_make_dirs(CARD_MAN_DIR, true);
     write_file(CARD_MAN_DIR "/zz-old.txt", "NAME\n    zz-old - gone\n");
@@ -353,65 +401,171 @@ static void old_pages(void) {
     write_file(CARD_MAN_DIR "/my notes.txt", "mine\n");              // not a topic
     f_mkdir(CARD_MAN_DIR "/sub.txt");                                 // a directory
     write_file(CARD_MAN_DIR "/LS.txt", "old ls\n");                  // the bundle's, any case
+    files_make_dirs(CARD_USER_MAN, true);
+    write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - my own page\n");
 }
 
 static bool others_kept(void) {
     return exists(CARD_MAN_DIR "/notes.md") && exists(CARD_MAN_DIR "/my notes.txt") &&
-           exists(CARD_MAN_DIR "/sub.txt");
+           exists(CARD_MAN_DIR "/sub.txt") && exists(CARD_USER_MAN "/mine.txt");
 }
 
-// #747: a complete install removes the pages the bundle didn't have, says which, and leaves
-// everything else; from GitHub and --from alike.
-TEST(a_complete_install_removes_old_pages) {
-    for (int from = 0; from < 2; from++) {
+static bool old_kept(void) {
+    return exists(CARD_MAN_DIR "/zz-old.txt") && exists(CARD_MAN_DIR "/renamed.txt");
+}
+
+static void serve(const char *body) {
+    answer_body = body;
+    answer_len = strlen(body);
+}
+
+// #979: a complete install keeps its bundle as /sys/man.bundle, from GitHub and --from alike;
+// --from the kept copy reinstalls and keeps it; a partial install leaves the kept one alone.
+TEST(an_install_keeps_the_bundle) {
+    start();
+    serve(bundle);
+    man("install");
+    CHECK(!strcmp(file_text(CARD_MAN_BUNDLE), bundle));
+    static const char other[] = "@@ ls\nNAME\n    ls - other\n";
+    write_file(CARD_INBOX "/man.bundle", other);
+    man("install --from " CARD_INBOX "/man.bundle");
+    CHECK(!strcmp(file_text(CARD_MAN_BUNDLE), other));
+    CHECK(exists(CARD_INBOX "/man.bundle"));
+    man("install --from " CARD_MAN_BUNDLE);
+    CHECK(strstr(out, "1 page installed") != NULL);
+    CHECK(!strcmp(file_text(CARD_MAN_BUNDLE), other));
+    CHECK_EQ(failed_calls, 0);
+    size_t big = 600 * 1024;                            // past the cap: nothing kept
+    char *body = malloc(big);
+    CHECK(body != NULL);
+    memcpy(body, bundle, sizeof(bundle) - 1);
+    memset(body + sizeof(bundle) - 1, 'x', big - (sizeof(bundle) - 1));
+    answer_body = body;
+    answer_len = big;
+    man("install");
+    CHECK(!strcmp(file_text(CARD_MAN_BUNDLE), other));
+    free(body);
+    static const char skips[] = "@@ ls\nNAME\n    ls\n@@ Not/A-topic\ntext\n";
+    serve(skips);                                       // a page skipped: nothing kept
+    man("install");
+    CHECK(!strcmp(file_text(CARD_MAN_BUNDLE), other));
+    finish();
+}
+
+// A plain install removes nothing and counts the pages the bundle didn't have; with none, says
+// nothing about them.
+TEST(a_plain_install_removes_nothing) {
+    start();
+    old_pages();
+    serve(bundle);
+    man("install");
+    CHECK(strstr(out, "2 pages installed") != NULL);
+    CHECK(strstr(out, "man install: 2 pages in " CARD_MAN_DIR " not in this bundle: "
+                      "'man install --clean' removes them\n") != NULL);
+    CHECK(old_kept() && others_kept());
+    CHECK_EQ(asks, 0);
+    CHECK_EQ(failed_calls, 0);
+    f_unlink(CARD_MAN_DIR "/zz-old.txt");
+    f_unlink(CARD_MAN_DIR "/renamed.txt");
+    man("install");
+    CHECK(strstr(out, "not in this bundle") == NULL);
+    finish();
+}
+
+// --clean lists the old pages and asks: anything but 'yes' (or Ctrl-C) removes none; 'yes'
+// removes exactly those, from GitHub and --from (either order) alike.
+TEST(clean_asks_then_removes_the_listed_pages) {
+    static const char *const ways[] = {"install --clean",
+                                       "install --clean --from " CARD_INBOX "/man.bundle",
+                                       "install --from " CARD_INBOX "/man.bundle --clean"};
+    for (int w = 0; w < 3; w++) {
         start();
         old_pages();
-        answer_body = bundle;
-        answer_len = strlen(bundle);
-        if (from) {
-            write_file(CARD_INBOX "/man.bundle", bundle);
-            man("install --from " CARD_INBOX "/man.bundle");
-        } else {
-            man("install");
-        }
+        serve(bundle);
+        write_file(CARD_INBOX "/man.bundle", bundle);
+        man(ways[w]);
         CHECK(strstr(out, "2 pages installed") != NULL);
-        CHECK(!exists(CARD_MAN_DIR "/zz-old.txt") && !exists(CARD_MAN_DIR "/renamed.txt"));
+        CHECK(strstr(out, "pages in " CARD_MAN_DIR " not in this bundle:\n") != NULL);
+        CHECK(strstr(out, "  zz-old\n") != NULL && strstr(out, "  renamed\n") != NULL);
+        CHECK(strstr(out, "  mine") == NULL && strstr(out, "  ls\n") == NULL);
+        CHECK(ask_prompt && !strcmp(ask_prompt, "Remove these? Type 'yes': "));
+        answer("no");
+        CHECK(strstr(out, "nothing removed") != NULL);
+        CHECK(old_kept() && others_kept());
+        man(ways[w]);
+        answer(NULL);                                   // Ctrl-C at the question
+        CHECK(strstr(out, "nothing removed") != NULL);
+        CHECK(old_kept());
+        man(ways[w]);
+        answer("YES");                                  // exactly 'yes'
+        CHECK(old_kept());
+        man(ways[w]);
+        answer("yes");
         CHECK(strstr(out, "man install: removed 2 old pages: ") != NULL);
-        CHECK(strstr(out, "zz-old") != NULL && strstr(out, "renamed") != NULL);
+        CHECK(!exists(CARD_MAN_DIR "/zz-old.txt") && !exists(CARD_MAN_DIR "/renamed.txt"));
         CHECK(exists(CARD_MAN_DIR "/ls.txt") && exists(CARD_MAN_DIR "/cat.txt"));
         CHECK(others_kept());
         CHECK_EQ(failed_calls, 0);
-        man("install --from " CARD_INBOX "/man.bundle");       // gone: no bundle, nothing said
-        out_len = 0;
-        write_file(CARD_INBOX "/man.bundle", bundle);
-        man("install --from " CARD_INBOX "/man.bundle");       // nothing old: nothing said
-        CHECK(strstr(out, "old page") == NULL);
+        man(ways[w]);                                   // nothing old: no question
+        CHECK(strstr(out, "no old pages") != NULL);
+        CHECK(ask_fn == NULL);
         finish();
     }
 }
 
-// Many old pages: removed over several steps, the list cut short with "...".
-TEST(many_old_pages_go_over_several_steps) {
+// An answer to a question that another install (a newer --clean, or a plain one from SSH)
+// followed removes nothing; a card change while the question waits removes nothing.
+TEST(clean_answers_only_its_own_question_on_its_card) {
     start();
-    files_make_dirs(CARD_MAN_DIR, true);
-    char path[64];
-    for (int i = 0; i < 60; i++) {
-        snprintf(path, sizeof(path), CARD_MAN_DIR "/old-page-%02d.txt", i);
-        write_file(path, "x\n");
-    }
-    answer_body = bundle;
-    answer_len = strlen(bundle);
+    old_pages();
+    serve(bundle);
+    man("install --clean");
+    shell_answer_fn first_fn = ask_fn;
+    void *first_arg = ask_arg;
+    man("install --clean");
+    ask_fn = first_fn;                                  // the first question's answer, late
+    ask_arg = first_arg;
+    answer("yes");
+    CHECK(strstr(out, "another install ran since the list: nothing removed") != NULL);
+    CHECK(old_kept());
+    man("install --clean");                             // a plain install from SSH meanwhile
+    sh.io = &io_ssh;
+    shell_answer_fn fn = ask_fn;
+    void *arg = ask_arg;
     man("install");
-    CHECK(strstr(out, "removed 60 old pages: ") != NULL);
-    CHECK(strstr(out, ", ...\n") != NULL);
-    CHECK(!exists(CARD_MAN_DIR "/old-page-00.txt") && !exists(CARD_MAN_DIR "/old-page-59.txt"));
-    CHECK(exists(CARD_MAN_DIR "/ls.txt"));
+    sh.io = &io_console;
+    ask_fn = fn;
+    ask_arg = arg;
+    answer("yes");
+    CHECK(strstr(out, "another install ran since the list: nothing removed") != NULL);
+    CHECK(old_kept());
+    man("install --clean");
+    card_change_at = card_checks + 1;                   // the next check sees another card
+    answer("yes");
+    CHECK(strstr(out, "the card changed: nothing removed") != NULL);
+    CHECK(old_kept());
     finish();
 }
 
-// A partial install removes nothing: a failed download, a skipped page, a file that isn't a
+// From SSH, --clean installs without the clean part: no question, nothing removed, and the
+// count says the console removes them.
+TEST(clean_from_ssh_installs_without_it) {
+    start();
+    old_pages();
+    sh.io = &io_ssh;
+    serve(bundle);
+    man("install --clean");
+    CHECK(strstr(out, "--clean is console only: installing without it") != NULL);
+    CHECK(strstr(out, "2 pages installed") != NULL);
+    CHECK(strstr(out, "'man install --clean' on the console removes them") != NULL);
+    CHECK_EQ(asks, 0);
+    CHECK(old_kept() && others_kept());
+    finish();
+}
+
+// A partial install neither counts nor asks: past the cap, a skipped page, a file that isn't a
 // bundle, a 404.
-TEST(a_partial_install_removes_nothing) {
+TEST(a_partial_install_never_cleans) {
     start();
     old_pages();
     size_t big = 600 * 1024;                            // past the cap: stopped
@@ -421,31 +575,59 @@ TEST(a_partial_install_removes_nothing) {
     memset(body + sizeof(bundle) - 1, 'x', big - (sizeof(bundle) - 1));
     answer_body = body;
     answer_len = big;
-    man("install");
+    man("install --clean");
     CHECK(strstr(out, "not a page bundle") != NULL);
-    CHECK(exists(CARD_MAN_DIR "/zz-old.txt") && exists(CARD_MAN_DIR "/renamed.txt"));
     free(body);
     static const char skips[] = "@@ ls\nNAME\n    ls\n@@ Not/A-topic\ntext\n@@ cat\nNAME\n";
-    answer_body = skips;                                // a page skipped
-    answer_len = strlen(skips);
-    man("install");
+    serve(skips);                                       // a page skipped
+    man("install --clean");
     CHECK(strstr(out, "2 pages installed in " CARD_MAN_DIR " (some skipped") != NULL);
-    CHECK(exists(CARD_MAN_DIR "/zz-old.txt") && exists(CARD_MAN_DIR "/renamed.txt"));
+    CHECK(strstr(out, "not complete: no old pages looked for") != NULL);
+    CHECK(strstr(out, "not in this bundle") == NULL);
     write_file(CARD_INBOX "/notes.txt", "my notes\n");  // not a bundle
-    man("install --from " CARD_INBOX "/notes.txt");
+    man("install --clean --from " CARD_INBOX "/notes.txt");
     CHECK(strstr(out, "not a page bundle") != NULL);
-    CHECK(exists(CARD_MAN_DIR "/zz-old.txt") && exists(CARD_MAN_DIR "/renamed.txt"));
     answer_status = 404;
-    man("install");
-    CHECK(exists(CARD_MAN_DIR "/zz-old.txt") && exists(CARD_MAN_DIR "/renamed.txt"));
-    CHECK(strstr(out, "old page") == NULL);
-    CHECK(others_kept());
+    man("install --clean");
+    CHECK_EQ(asks, 0);
+    CHECK(old_kept() && others_kept());
     finish();
 }
 
-// Ctrl-C or a card change while the bundle comes in: nothing removed. During the removal: it
-// stops there, with what went named and the rest left for the next install.
-TEST(a_stop_or_card_change_removes_nothing_or_stops) {
+// More old pages than one question lists: the first MAN_CLEAN_MAX (64), "... and N more"; 'yes'
+// removes those only, and the next --clean the rest.
+TEST(many_old_pages_over_two_questions) {
+    start();
+    files_make_dirs(CARD_MAN_DIR, true);
+    char path[64];
+    for (int i = 0; i < 70; i++) {
+        snprintf(path, sizeof(path), CARD_MAN_DIR "/old-page-%02d.txt", i);
+        write_file(path, "x\n");
+    }
+    serve(bundle);
+    man("install");
+    CHECK(strstr(out, "70 pages in " CARD_MAN_DIR " not in this bundle") != NULL);
+    man("install --clean");
+    CHECK(strstr(out, "  ... and 6 more") != NULL);
+    answer("yes");
+    CHECK(strstr(out, "removed 64 old pages: ") != NULL && strstr(out, ", ...\n") != NULL);
+    int left = 0;
+    for (int i = 0; i < 70; i++) {
+        snprintf(path, sizeof(path), CARD_MAN_DIR "/old-page-%02d.txt", i);
+        left += exists(path);
+    }
+    CHECK_EQ(left, 6);
+    man("install --clean");
+    answer("yes");
+    CHECK(strstr(out, "removed 6 old pages: ") != NULL);
+    CHECK(!exists(CARD_MAN_DIR "/old-page-00.txt") && !exists(CARD_MAN_DIR "/old-page-69.txt"));
+    CHECK(exists(CARD_MAN_DIR "/ls.txt"));
+    finish();
+}
+
+// Ctrl-C or a card change while the bundle comes in: no count, no question. During the removal
+// after 'yes': it stops there, with what went named and the rest left for the next --clean.
+TEST(a_stop_or_card_change_stops_the_clean) {
     size_t big = 60 * 1024;                             // three steps' worth of download
     char *body = malloc(big + sizeof(bundle));
     CHECK(body != NULL);
@@ -462,12 +644,13 @@ TEST(a_stop_or_card_change_removes_nothing_or_stops) {
             card_change_at = 2;                         // the download's second step
         else
             cancel_at = 2;
-        man("install");
+        man("install --clean");
         CHECK(strstr(out, "pages installed") == NULL);
-        CHECK(exists(CARD_MAN_DIR "/zz-old.txt") && exists(CARD_MAN_DIR "/renamed.txt"));
         CHECK(!exists(CARD_MAN_DIR "/long.txt"));
-        CHECK(strstr(out, "old page") == NULL);
-        CHECK_EQ(failed_calls, how);                     // Ctrl-C isn't a failure
+        CHECK(strstr(out, "not in this bundle") == NULL);
+        CHECK_EQ(asks, 0);
+        CHECK(old_kept());
+        CHECK_EQ(failed_calls, how);                    // Ctrl-C isn't a failure
         finish();
     }
     free(body);
@@ -479,16 +662,18 @@ TEST(a_stop_or_card_change_removes_nothing_or_stops) {
             snprintf(path, sizeof(path), CARD_MAN_DIR "/old-page-%02d.txt", i);
             write_file(path, "x\n");
         }
-        answer_body = bundle;                           // installed in step 1; removal from 2
-        answer_len = strlen(bundle);
+        serve(bundle);
+        man("install --clean");
+        CHECK(strstr(out, "  old-page-59\n") != NULL);
+        card_checks = 0;
         if (how)
-            card_change_at = 3;                         // checks: install step 1, removal 2, 3
+            card_change_at = 3;                         // checks: the answer, removal 1, 2
         else
-            cancel_at = 3;
-        man("install");
-        CHECK(strstr(out, "2 pages installed") != NULL);
+            cancel_at = 2;                              // the removal's second step
+        answer("yes");
         CHECK(strstr(out, how ? "card" : "stopped") != NULL);
-        CHECK(strstr(out, "old pages may be left (the next install removes them)") != NULL);
+        CHECK(strstr(out, "old pages may be left ('man install --clean' again removes them)")
+              != NULL);
         int left = 0;
         for (int i = 0; i < 60; i++) {
             snprintf(path, sizeof(path), CARD_MAN_DIR "/old-page-%02d.txt", i);
@@ -500,13 +685,46 @@ TEST(a_stop_or_card_change_removes_nothing_or_stops) {
         CHECK(strstr(out, said) != NULL);
         CHECK(exists(CARD_MAN_DIR "/ls.txt") && exists(CARD_MAN_DIR "/cat.txt"));
         CHECK_EQ(failed_calls, 1);
-        card_change_at = cancel_at = 0;                 // the next install finishes the job
-        man("install");
+        card_change_at = cancel_at = 0;                 // the next --clean finishes the job
+        man("install --clean");
+        answer("yes");
         snprintf(said, sizeof(said), "removed %d old pages: ", left);
         CHECK(strstr(out, said) != NULL);
         CHECK(!exists(CARD_MAN_DIR "/old-page-00.txt") && !exists(CARD_MAN_DIR "/old-page-59.txt"));
         finish();
     }
+}
+
+// The user's pages in /var/man: `man <topic>` finds one there, /sys/man wins on a name both
+// have, and the list shows both, the user's under a heading of their own.
+TEST(user_pages_in_var_man) {
+    start();
+    files_make_dirs(CARD_USER_MAN, true);
+    write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - my own page\n");
+    man("mine");                                        // only user pages: still found
+    CHECK(!strcmp(shown, CARD_USER_MAN "/mine.txt"));
+    man("");
+    CHECK(strstr(out, "local pages (" CARD_USER_MAN "):\n  mine") != NULL);
+    serve(bundle);
+    man("install");
+    write_file(CARD_USER_MAN "/ls.txt", "NAME\n    ls - my ls notes\n");
+    man("ls");
+    CHECK(!strcmp(shown, CARD_MAN_DIR "/ls.txt"));
+    man("mine");
+    CHECK(!strcmp(shown, CARD_USER_MAN "/mine.txt"));
+    man("nothing");
+    CHECK(strstr(out, "no page for 'nothing'") != NULL);
+    man("");
+    const char *sys_ls = strstr(out, "  ls ");
+    const char *local = strstr(out, "local pages (" CARD_USER_MAN "):\n");
+    CHECK(sys_ls && local && sys_ls < local);
+    CHECK(local && strstr(local, "  ls ") && strstr(local, "my ls notes"));
+    CHECK(local && strstr(local, "  mine ") && strstr(local, "my own page"));
+    CHECK(strstr(out, "  cat ") && strstr(out, "  cat ") < local);
+    man("install --clean");                             // never looks in /var/man
+    CHECK(strstr(out, "no old pages") != NULL);
+    CHECK(exists(CARD_USER_MAN "/mine.txt") && exists(CARD_USER_MAN "/ls.txt"));
+    finish();
 }
 
 TEST_MAIN(
@@ -516,8 +734,13 @@ TEST_MAIN(
     RUN(a_dirty_build_asks_nothing);
     RUN(a_download_past_the_cap_stops);
     RUN(from_a_file_that_is_not_a_bundle);
-    RUN(a_complete_install_removes_old_pages);
-    RUN(many_old_pages_go_over_several_steps);
-    RUN(a_partial_install_removes_nothing);
-    RUN(a_stop_or_card_change_removes_nothing_or_stops);
+    RUN(an_install_keeps_the_bundle);
+    RUN(a_plain_install_removes_nothing);
+    RUN(clean_asks_then_removes_the_listed_pages);
+    RUN(clean_answers_only_its_own_question_on_its_card);
+    RUN(clean_from_ssh_installs_without_it);
+    RUN(a_partial_install_never_cleans);
+    RUN(many_old_pages_over_two_questions);
+    RUN(a_stop_or_card_change_stops_the_clean);
+    RUN(user_pages_in_var_man);
 )
