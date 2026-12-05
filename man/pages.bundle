@@ -2157,7 +2157,9 @@ DESCRIPTION
     a card change, a page skipped) or when the file wasn't a bundle. Other
     files and directories in /sys/man stay. The pages go only once all the
     new ones are in place, so a power cut can leave old pages behind but
-    never take new ones; the next install removes them.
+    never take new ones; the next install removes them. A bundle is taken
+    as the whole set of pages: one that holds only some of them (a
+    hand-made --from bundle) removes the rest.
 
     'man install --from <file>' installs a pages bundle that is already on
     the card, such as /var/inbox/man.bundle, into /sys/man, and removes the
