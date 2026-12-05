@@ -5422,7 +5422,7 @@ static void idle(int passes) {
 // A question refused in a chain (a_question_refused_in_a_chain_hears_cancel): what its callback
 // says then goes to the terminal, not into the line's stages. A `>` or `>>` file of a line that
 // did nothing is never opened (#878: it was truncated to the callback's "answered
-// <(cancelled)>"), in the foreground and in the background.
+// <(cancelled)>"), in the foreground, in the background and in a script's line, chain or not.
 TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
     static const char *const lines[] = {"ask | rd > /keep.txt\r", "ask | rd >> /keep.txt\r",
                                         "ask | rd | rd > /keep.txt\r", "ask | rd > /keep.txt &\r"};
@@ -5448,7 +5448,7 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
     }
     start(&io_plain);                               // a script's line, the same
     ff_reset();
-    ff_put("/x.sh", "ask | rd > /keep.txt\nsay after\n");
+    ff_put("/x.sh", "ask | rd > /keep.txt\n");
     strcpy(tee_card, "PRECIOUS");
     tee_len = strlen(tee_card);
     tee_path[0] = '\0';
@@ -5459,6 +5459,20 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
     idle(60);
     CHECK(strstr(fake.out, "ask: not in a pipeline") != NULL);
     CHECK(tee_path[0] == '\0' && !strcmp(tee_card, "PRECIOUS"));
+    shell_end(&sh);
+    // A script's line that is the question alone (sub_settle()): what the command printed
+    // before it asked is the file's, the cancelled callback's text is not.
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "ask > /keep.txt\n");
+    job_steps = 3;
+    job_partial = false;
+    job_ask_step = 0;
+    type("sh x.sh\r");
+    idle(60);
+    CHECK(strstr(fake.out, "asks a question; stopped") != NULL);
+    CHECK(!strcmp(tee_card, "before the question\n"));
+    CHECK(strstr(fake.out, "answered <(cancelled)>") != NULL);
     tee_len = 0;
     tee_card[0] = '\0';
     shell_end(&sh);
