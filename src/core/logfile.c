@@ -83,16 +83,27 @@ void logfile_set_level(int level) {
 }
 
 // Before a reset (wdog_reboot(), the crash tests). Paused for a while (a temporary failure), it
-// tries once anyway: the cause may be gone, and the reset would lose what waits in RAM.
+// tries once anyway: the cause may be gone, and the reset would lose what waits in RAM. A write
+// that works there ends the pause, as logfile_poll() would: the reset may not come (a crash test
+// that doesn't reset), and flush() has already taken stopped_temporary away (#888).
 void logfile_flush(void) {
     if (!hooks || !hooks->card_ready())
         return;
     if (state == LOGFILE_STOPPED && !stopped_temporary)
         return;
     take();
-    for (int f = 0; f < SOS_LOG_FACILITIES; f++)
-        if (bufs[f].len && !flush(f))
+    bool wrote = false;
+    for (int f = 0; f < SOS_LOG_FACILITIES; f++) {
+        if (!bufs[f].len)
+            continue;
+        if (!flush(f))
             return;
+        wrote = true;
+    }
+    if (wrote && state == LOGFILE_STOPPED) {
+        state = LOGFILE_WRITING;
+        error = error_path = NULL;
+    }
 }
 
 int logfile_level(void) { return file_level; }

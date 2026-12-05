@@ -36,6 +36,8 @@ mkdir -p "$repo/keys"
 echo "sos-release namespaces=\"git\" $(cut -d' ' -f1,2 "$tmp/release.pub")" >"$repo/keys/allowed_signers"
 g() { git -C "$repo" "$@"; }
 commit() { echo "$1" >>"$repo/f"; q g add -A; q g commit -qm "$1"; g rev-parse HEAD; }
+# commit_own <name>: a commit to a file of its own, so that branches made with it merge cleanly.
+commit_own() { echo "$1" >"$repo/$1"; q g add -A; q g commit -qm "$1"; g rev-parse HEAD; }
 
 # gh: a branch's "protected" from $RUNS.protected (true unless that file says otherwise);
 # otherwise the check runs of a commit, from $tmp/runs (name<TAB>status<TAB>conclusion per
@@ -167,6 +169,20 @@ check "a commit not on main" 1 --dry-run v0.2.0 "$c3"
 says "a commit not on main" "is not on main"
 check "an older main commit" 0 --dry-run v0.2.0 "$c1"
 
+# A pull request's own commit, merged with --no-ff: in main's history, never its tip (#892).
+q g checkout -qb pr
+cp_head=$(commit_own pr-head)
+q g checkout -q main
+cm_other=$(commit_own main-moved-on)
+g merge -q --no-ff -m "Merge pull request" pr >/dev/null || { echo "merge failed"; exit 1; }
+cmerge=$(g rev-parse HEAD)
+g update-ref refs/remotes/origin/main "$cmerge"
+check "a pull request's head commit" 1 --dry-run v0.2.0 "$cp_head"
+says "a pull request's head commit" "is in the history of main but was never its tip"
+check "the merge of that pull request" 0 --dry-run v0.2.0 "$cmerge"
+check "main's commit before the merge" 0 --dry-run v0.2.0 "$cm_other"
+g update-ref refs/remotes/origin/main "$c2"
+
 # A patch release from release/vX.Y: c3 is on side, not main.
 g update-ref refs/remotes/origin/release/v0.1 "$c3"
 check "a patch release on its release branch" 0 --dry-run v0.1.1 "$c3"
@@ -177,6 +193,19 @@ echo false >"$tmp/runs.protected"
 check "a patch release on an unprotected branch" 1 --dry-run v0.1.1 "$c3"
 says "a patch release on an unprotected branch" "release/v0.1 is not a protected branch"
 rm "$tmp/runs.protected"
+# A pull request's own commit on the release branch: refused as on main (#892).
+q g checkout -q side
+q g checkout -qb fix
+cf_head=$(commit_own fix-head)
+q g checkout -q side
+g merge -q --no-ff -m "Merge fix" fix >/dev/null || { echo "merge failed"; exit 1; }
+cf_merge=$(g rev-parse HEAD)
+q g checkout -q main
+g update-ref refs/remotes/origin/release/v0.1 "$cf_merge"
+check "a pull request's head commit on the release branch" 1 --dry-run v0.1.1 "$cf_head"
+says "a pull request's head commit on the release branch" "is in the history of release/v0.1 or main but was never its tip"
+check "the merge on the release branch" 0 --dry-run v0.1.1 "$cf_merge"
+g update-ref refs/remotes/origin/release/v0.1 "$c3"
 q g tag -d v0.1.0
 check "a patch release with no .0 release" 1 --dry-run v0.1.1 "$c3"
 says "a patch release with no .0 release" "has no release v0.1.0"
