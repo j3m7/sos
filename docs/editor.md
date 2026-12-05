@@ -64,5 +64,7 @@ written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topi
 without them is offered a download: `man install` fetches them from this repository on GitHub over
 HTTPS, matching the firmware's commit, from any shell. Without the network,
 `tools/man-install.sh <host>` copies the bundle over SFTP to `/var/inbox/man.bundle`, and
-`man install --from /var/inbox/man.bundle` on the console installs it. See
-[man/README.md](../man/README.md) and [man/man.txt](../man/man.txt).
+`man install --from /var/inbox/man.bundle` on the console installs it. An install that completes
+with no page skipped also removes the pages its bundle no longer has (a command removed or
+renamed), and names them; a partial one removes nothing. See [man/README.md](../man/README.md)
+and [man/man.txt](../man/man.txt).

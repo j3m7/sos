@@ -28,10 +28,18 @@ DESCRIPTION
     larger than 512 KB aren't a page bundle and stop. Each page is staged in
     /sys/tmp and moved into place when complete, so a download that fails
     midway leaves the earlier pages whole, and a power cut leaves each page
-    whole, old or new. It works from
-    any shell, SSH included: /sys is otherwise changed only on the console,
-    but the source is fixed in the firmware, so the caller can't choose what
-    is written.
+    whole, old or new. It works from any shell, SSH included: /sys is
+    otherwise changed only on the console, but the source is fixed in the
+    firmware, so the caller can't choose what is written.
+
+    Old pages: after an install that completed with no page skipped, each
+    /sys/man/<topic>.txt the bundle didn't have (a command removed or
+    renamed since) is removed and named: 'removed 2 old pages: foo, bar'.
+    Nothing is removed after a partial install (a failed download, Ctrl-C,
+    a card change, a page skipped) or when the file wasn't a bundle. Other
+    files and directories in /sys/man stay. The pages go only once all the
+    new ones are in place, so a power cut can leave old pages behind but
+    never take new ones; the next install removes them.
 
     'man install --from <file>' installs a pages bundle that is already on
     the card, such as /var/inbox/man.bundle, into /sys/man, and removes the
