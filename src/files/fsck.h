@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// fsck: a consistency checker for the card's FAT32 or exFAT volume, run on an unmounted card.
+// fsck: a consistency checker for the card's exFAT volume, run on an unmounted card.
 // Pure C: it knows nothing of SPI, FatFs or the shell. It reads sectors through a callback and
 // reports problems as text lines, so the same code runs on the board and on image files in
 // tests/test_fsck.c. docs/design/sd-check.md has the design; the rules it leaves open are
@@ -12,66 +12,41 @@
 // reads at a time (fsck_step()), so the board's main loop keeps running during a check.
 //
 // Rules decided here (the design note leaves them open):
-// - Volume: found as FatFs's find_volume() finds it (no partition table, GPT, then MBR). The
-//   boot sector is refused for what FatFs's mount_volume() refuses, plus two things it can't
-//   check without them: a volume that runs past the end of the device, and a root directory
-//   cluster out of range.
-// - Backup boot sector: the one BPB_BkBootSec names, compared with the boot sector when it is
-//   inside the reserved area and isn't the FSInfo sector; 0 means there is none.
-// - FSInfo: read only when BPB_FSInfo32 is 1, as FatFs reads it. Wrong signatures are a
-//   problem; a free count that isn't 0xFFFFFFFF and differs from the clusters counted free is
-//   a note.
-// - FAT entries: on FAT32 the upper 4 bits are ignored, as FatFs ignores them. A chain ends at
-//   0x0FFFFFF8 or above (exFAT: 0xFFFFFFF8 or above, all 32 bits read). 0 (free) and the bad
-//   mark (0x0FFFFFF7, exFAT 0xFFFFFFF7) break it, as does a value below 2 or above the cluster
-//   count + 1. A cluster whose entry is free or bad is not counted in the chain, so it is
-//   reported once, as the break, and never as "reached but free".
+// - Volume: found as FatFs's find_volume() finds it (no partition table, GPT, then MBR). SOS
+//   uses exFAT cards only (docs/design/exfat-only.md): a FAT boot sector is refused, with its
+//   type as FatFs would tell it by the cluster count (fsck_result_t's not_exfat). An exFAT boot
+//   sector is refused for what FatFs's mount_volume() refuses, plus two things it can't check
+//   without them: a volume that runs past the end of its partition or the device, and a root
+//   directory cluster out of range.
+// - FAT entries: all 32 bits are read. A chain ends at 0xFFFFFFF8 or above. 0 (free) and the
+//   bad mark (0xFFFFFFF7) break it, as does a value below 2 or above the cluster count + 1. A
+//   cluster whose entry is free or bad is not counted in the chain, so it is reported once, as
+//   the break, and never as "reached but free".
 // - Sizes are compared only for chains that end properly; a broken chain is reported as
 //   broken, not also as too short.
 // - Directories: a directory whose chain loops is not entered. One whose chain breaks is read
-//   up to the break. A directory entry with start cluster 0 is read by FatFs as the root, so it
-//   is reported as a loop back to "/". Only the first 65536 entries are read (FatFs's MAX_DIR,
-//   2 MB); a chain that goes on past them is noted, and repair frees nothing. The stack holds the root and 63 levels below it: a directory 64 levels down is
-//   reported and its chain counted, but its entries are not read, so what it holds shows up as
-//   lost clusters.
-// - Entries FatFs skips are skipped: deleted entries, volume labels, and entries whose name
-//   starts with '.' other than the "." and ".." entries (those are reported as bad names).
-// - "." and "..": in a subdirectory entries 0 and 1 must be "." (the directory's own cluster)
-//   and ".." (the parent's, 0 for the root; the root's own cluster number is accepted too, as
-//   FatFs accepts it). Anywhere else, and anywhere in the root, they are reported.
-// - Case on exFAT: name hashes are computed, and names compared, with io->upcase, which the
-//   board sets to FatFs's ff_wtoupper(). NULL means fsck_upcase() below, a subset: then names
-//   with letters outside it get a hash FatFs computes differently (reported as wrong), and the
-//   volume's up-case table is noted as differing from it. FAT32 always uses fsck_upcase().
-// - Names: a long name with a character FatFs refuses (controls, 0x7F, "*/:<>?\|) is reported;
-//   so is a short name with a control (other than 0x05 first), 0x7F, a space first, or one of
-//   "*+,./:;<=>?[\]|, which FatFs never writes into a short name.
-// - Repeated names: two entries in a directory with the same short name, or with the same long
-//   name (a short name stands in for a missing long one) compared case-insensitively. Case is
-//   folded for ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic exactly as FatFs folds it
-//   (fsck_upcase()); other letters compare as they are, so a repeat that differs only in case
-//   in another script isn't seen. That keeps FatFs's 1 KB case table out of this file. exFAT:
-//   two File entry sets with the same name, compared unit by unit after io->upcase, as FatFs's
-//   dir_find() compares them. In pass 1 each directory is read once more before its entries are
-//   followed: a Bloom filter of the names seen so far picks candidates, and a rescan of the
-//   directory up to the entry confirms each one. Rescans stop, with a note, once they have read
-//   four times the directory's size.
-// - Cross-links: reported once for each entry that reaches a cluster an earlier entry (in walk
-//   order) already uses, naming that entry only. With one successor per FAT entry, chains that
-//   share any cluster share their last one, so the line is printed in the pass whose window holds
-//   that last cluster: the same lines whatever the window size. Cross-linked clusters are
-//   counted one by one. A chain that loops is reported as looping and not as cross-linked.
-// - exFAT cross-links: a NoFatChain run can share any part of another entry's clusters, so
-//   the FAT32 reasoning doesn't hold. An entry is named when its last cluster (of its run, or
+//   up to the break. The stack holds the root and 63 levels below it: a directory 64 levels
+//   down is reported and its chain counted, but its entries are not read, so what it holds
+//   shows up as lost clusters.
+// - Case: name hashes are computed, and names compared, with io->upcase, which the board sets
+//   to FatFs's ff_wtoupper(). NULL means fsck_upcase() below, a subset: then names with letters
+//   outside it get a hash FatFs computes differently (reported as wrong), and the volume's
+//   up-case table is noted as differing from it.
+// - Repeated names: two File entry sets in a directory with the same name, compared unit by unit
+//   after io->upcase, as FatFs's dir_find() compares them. In pass 1 each directory is read once
+//   more before its entries are followed: a Bloom filter of the names seen so far picks
+//   candidates, and a rescan of the directory up to the entry confirms each one. Rescans stop,
+//   with a note, once they have read four times the directory's size.
+// - Cross-links: a NoFatChain run can share any part of another entry's clusters. An entry is
+//   named when its last cluster (of its run, or
 //   the last its chain reaches) was already used by an earlier entry, in the pass whose window
 //   holds that cluster. Every re-used cluster is counted in cross_linked; if some are and no
 //   entry was named, one line gives their number. The lines stay the same whatever the window.
-// - Lost clusters (FAT32: used in the FAT, reached by nothing, not marked bad; exFAT: set in the
-//   allocation bitmap and reached by nothing) are reported as runs of consecutive cluster
-//   numbers; a run that crosses a window boundary is still one line. On exFAT, clusters reached
-//   and clear in the bitmap are reported the same way, as "reached but free"; the FAT isn't
-//   used for accounting, and bad clusters aren't counted.
-// - exFAT walk: the root is read along its FAT chain; a subdirectory for DataLength / 32
+// - Lost clusters (set in the allocation bitmap and reached by nothing) are reported as runs of
+//   consecutive cluster numbers; a run that crosses a window boundary is still one line.
+//   Clusters reached and clear in the bitmap are reported the same way, as "reached but free";
+//   the FAT isn't used for accounting, and bad clusters aren't counted.
+// - The walk: the root is read along its FAT chain; a subdirectory for DataLength / 32
 //   entries, contiguously when NoFatChain is set, else along its chain, and at most FatFs's
 //   MAX_DIR_EX (256 MB, 8388608 entries); a longer one is noted, and repair frees nothing. So is
 //   a FAT-chained one whose chain is longer than its DataLength: FatFs reads such a directory
@@ -84,18 +59,16 @@
 //   refuses the volume otherwise: a problem); without a usable bitmap entry the clusters are
 //   not compared at all. The up-case table is read once, in pass 1.
 // - Notes are report lines too, starting "note: ". They share the FSCK_REPORT_MAX limit with the
-//   problems but are counted apart, and they don't make "no problems" false. They are: a stale
-//   FSInfo free count, a chain longer than its file (also counted in long_chains, the clusters
-//   repair trims), FAT entry 0 not matching the media byte, the dirty and disk-error bits of
-//   FAT entry 1 or of exFAT's VolumeFlags, an up-case table that maps characters unlike
+//   problems but are counted apart, and they don't make "no problems" false. They are: a chain
+//   longer than its file (also counted in long_chains, the clusters repair trims), the dirty
+//   and disk-error bits of VolumeFlags, an up-case table that maps characters unlike
 //   io->upcase, and rescans for repeated names cut short.
 // - Work: in each pass, after following 4 * clusters + 64 chain steps (a NoFatChain run counts
 //   its clusters) the walk stops with a
 //   problem saying the result is incomplete. A volume whose chains don't overlap can't get
 //   there; this bounds the work on a hostile or badly damaged card.
-// - Summary: "no problems" or "N problems; <size> lost, <n> cross-linked", then "; <n> bad
-//   clusters" when there are any and "; volume flagged dirty" when FAT entry 1 or VolumeFlags
-//   says so.
+// - Summary: "no problems" or "N problems; <size> lost, <n> cross-linked", then "; volume
+//   flagged dirty" when VolumeFlags says so.
 
 #ifndef SOS_FSCK_H
 #define SOS_FSCK_H
@@ -126,11 +99,13 @@ typedef struct {
     uint32_t (*upcase)(uint32_t c);
 } fsck_io_t;
 
-typedef enum { FSCK_KIND_NONE, FSCK_KIND_FAT32, FSCK_KIND_EXFAT } fsck_kind_t;
+typedef enum { FSCK_KIND_NONE, FSCK_KIND_EXFAT } fsck_kind_t;
 
 typedef struct {
     const char *why;            // FSCK_FAILED: why the check couldn't go on; else NULL
     fsck_kind_t kind;           // known once the volume is found
+    const char *not_exfat;      // a FAT volume was found instead, and refused: "FAT12", "FAT16",
+                                // "FAT32" or "FAT" (its count makes no sense); else NULL
     uint64_t volume_lba;        // where the volume starts on the device
     uint64_t volume_sectors;
     uint32_t clusters;          // cluster count
@@ -142,9 +117,8 @@ typedef struct {
     uint32_t long_chains;       // notes for chains longer than their file (repair trims them)
     uint32_t reported;          // lines given to report()
     uint32_t files, dirs;       // entries walked (the root counts as a directory)
-    uint32_t free_clusters;     // FAT entries 0; exFAT: clear in the allocation bitmap
-    uint32_t bad_clusters;      // FAT32's entries 0x0FFFFFF7
-    uint32_t lost_clusters;     // used in the FAT (exFAT: the bitmap), reached by nothing
+    uint32_t free_clusters;     // clear in the allocation bitmap
+    uint32_t lost_clusters;     // set in the bitmap, reached by nothing
     uint32_t reached_free;      // exFAT: reached, but clear in the allocation bitmap
     uint32_t cross_linked;      // clusters reached by a second entry
     // Fragmentation (#694), files only, counted in pass 1 from chains that end properly: a
@@ -152,7 +126,7 @@ typedef struct {
     uint32_t fragmented;        // files in more than one fragment
     uint32_t max_fragments;     // the most fragments in one file (0: no file has clusters)
     uint32_t fat_chained;       // exFAT: files without NoFatChain (FatFs reads their FAT)
-    bool dirty;                 // FAT entry 1's clean-shutdown bit clear, or exFAT's dirty flag
+    bool dirty;                 // VolumeFlags' dirty bit set
     char summary[FSCK_SUMMARY_MAX];  // once FSCK_DONE: "no problems" or "N problems; ..."
 } fsck_result_t;
 

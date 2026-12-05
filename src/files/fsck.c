@@ -7,11 +7,12 @@
 //
 // The order of the work:
 //   1. find the volume (sector 0, GPT or MBR) as FatFs's find_volume() does, then read and
-//      check the boot sector as its mount_volume() does;
-//   2. the boot region checks of pass 1: backup boot sector, FSInfo, FAT entries 0 and 1, and
-//      the two FATs compared when there are two;
+//      check the boot sector as its mount_volume() does. SOS uses exFAT cards only
+//      (docs/design/exfat-only.md): a FAT boot sector is refused, its type named;
+//   2. exFAT's boot region (fsck_exfat.c): the boot checksum, then in pass 1 the allocation
+//      bitmap and the up-case table;
 //   3. one pass per window of clusters: walk the directory tree, following every chain and
-//      marking the clusters it reaches in the window, then compare the window with the FAT;
+//      marking the clusters it reaches in the window, then compare the window with the bitmap;
 //   4. the summary.
 // Per-entry problems are reported in pass 1 only; the later passes walk the same tree again
 // and only mark clusters.
@@ -30,13 +31,8 @@
 #define DIRENT            32u
 #define ENTRIES_PER_SEC   (SECTOR / DIRENT)
 #define FAT_PER_SEC       (SECTOR / 4u)
-#define FAT32_MASK        0x0FFFFFFFu   // FatFs ignores the top 4 bits of an entry
-#define FAT32_BAD         0x0FFFFFF7u
-#define FAT32_EOC         0x0FFFFFF8u   // this or above ends a chain
+#define MAX_FAT12         4085u         // ff.c: more clusters than this is FAT16
 #define MAX_FAT16         65525u        // ff.c: more clusters than this is FAT32
-#define MAX_FAT32         0x0FFFFFF5u
-#define FAT_SECTORS_MAX   0x200000u     // ff.c (R0.16 patch 2, SOS's patch): a FAT this long is refused
-#define DIR_ENTRIES_MAX   65536u        // ff.c's MAX_DIR (2 MB) in entries: FatFs reads no further
 #define BLOOM_BITS        4096u
 #define NAME_UNITS        256u          // FF_MAX_LFN + 1: a long name and its terminator
 #define PATH_LEN          256u
@@ -47,26 +43,18 @@
 #define DIR_ENTRIES_MAX_EX (0x10000000u / DIRENT) // ff.c's MAX_DIR_EX (256 MB) in entries
 #define BITMAP_PER_SEC    (SECTOR * 8u) // clusters an allocation bitmap sector covers
 
-// FAT boot sector, FSInfo, MBR and GPT offsets (the names of ff.c's).
+// FAT boot sector (to name a refused one), MBR and GPT offsets (the names of ff.c's).
 #define BPB_BytsPerSec    11
 #define BPB_SecPerClus    13
 #define BPB_RsvdSecCnt    14
 #define BPB_NumFATs       16
 #define BPB_RootEntCnt    17
 #define BPB_TotSec16      19
-#define BPB_Media         21
 #define BPB_FATSz16       22
 #define BPB_TotSec32      32
 #define BPB_FATSz32       36
-#define BPB_FSVer32       42
-#define BPB_RootClus32    44
-#define BPB_FSInfo32      48
-#define BPB_BkBootSec32   50
 #define BS_FilSysType32   82
 #define BS_55AA           510
-#define FSI_LeadSig       0
-#define FSI_StrucSig      484
-#define FSI_Free_Count    488
 #define MBR_Table         446
 #define GPTH_Size         12
 #define GPTH_Bcc          16
@@ -79,19 +67,6 @@
 #define SZ_GPTE           128u
 
 // Directory entry fields.
-#define DIR_Attr          11
-#define DIR_NTres         12
-#define DIR_FstClusHI     20
-#define DIR_FstClusLO     26
-#define DIR_FileSize      28
-#define LDIR_Chksum       13
-#define AM_VOL            0x08
-#define AM_DIR            0x10
-#define AM_ARC            0x20
-#define AM_LFN            0x0F
-#define LLEF              0x40          // last (first stored) long-name entry of a name
-#define DDEM              0xE5          // deleted entry
-#define RDDEM             0x05          // stands for 0xE5 as a name's first byte
 
 static const uint8_t guid_ms_basic[16] = {0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
                                           0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7};
@@ -101,25 +76,18 @@ enum { R_OK, R_YIELD, R_FAIL, R_END };
 
 enum {
     ST_FIND0, ST_GPT_HEADER, ST_GPT_CRC, ST_GPT_SCAN, ST_MBR, ST_BPB,
-    ST_BACKUP, ST_FSINFO, ST_FAT01, ST_FATCMP,
-    ST_PASS, ST_WALK, ST_COMPARE, ST_FINISH, ST_DONE, ST_FAILED,
+    ST_PASS, ST_WALK, ST_FINISH, ST_DONE, ST_FAILED,
     ST_XBOOT, ST_XBITMAP, ST_XUPCASE, ST_XCOMPARE,
 };
 
 // The directory walk's states.
 enum {
-    WK_ROOT, WK_DIRCHAIN, WK_SCAN, WK_RESCAN, WK_ENTRY, WK_FILECHAIN, WK_POP, WK_END,
+    WK_ROOT, WK_END,
     WK_XSCAN, WK_XRESCAN, WK_XENTRY, WK_XCHAIN, WK_XPOP,
 };
 
 // How a chain ended (CH_RUN: not yet).
 enum { CH_RUN, CH_EOC, CH_FREE, CH_BAD, CH_RANGE, CH_START_RANGE, CH_LOOP, CH_STOPPED };
-
-// What an entry is to the walk (lfn_feed()).
-enum { K_SKIP, K_LFN, K_DOT, K_ITEM };
-
-// The kind of entry whose chain is being followed.
-enum { ENT_FILE, ENT_DEEP_DIR };
 
 // One chain being followed through the FAT. Loops are caught without memory: up to the length
 // the entry needs the chain is just counted, and beyond it Brent's cycle detection runs (a
@@ -161,19 +129,13 @@ typedef struct {
 #define FR_CONTIG   0x1u        // exFAT: NoFatChain, the clusters follow each other
 #define FR_ENDED    0x2u        // exFAT: fsck_exfat_dir_end() was called
 
-// FatFs's dir_read() state for long names, and the pending entries of a sequence.
-typedef struct {
-    uint8_t ord, sum;
-    uint32_t pstart, plen;
-} lfn_t;
-
 struct fsck {
     fsck_io_t io;
     fsck_fix_t *fix;            // repair's hooks (fsck_repair.h); NULL for a check
     fsck_result_t res;
     uint32_t budget;            // reads left in this step
     uint64_t reads;             // sectors read in all
-    uint8_t state, wk, sub;
+    uint8_t state, wk;
     char why[48];
 
     // Finding the volume.
@@ -186,15 +148,11 @@ struct fsck {
     uint64_t err_lba;
 
     // The volume.
-    uint64_t vol_lba, fat_lba, data_lba, tsect;
-    uint64_t part_end;                  // the end (exclusive) of the volume's partition, or the device
-    uint32_t fsize, count, csize, cbytes, epc, root, dir_expected;
+    uint64_t vol_lba, fat_lba, data_lba;
+    uint64_t part_end;                  // the end (exclusive) of the volume's partition, or of
+                                        // the device
+    uint32_t count, csize, cbytes, epc, root, dir_expected;
     uint32_t dir_max;                   // entries FatFs reads in a directory (MAX_DIR, MAX_DIR_EX)
-    uint16_t nrsv, fsinfo, bkboot;
-    uint8_t nfats, media;
-    bool fsi_valid;
-    uint32_t fsi_free;
-    uint32_t diff_n, diff_first;
 
     // Sector buffers and the sector each holds.
     uint8_t fatbuf[SECTOR], dirbuf[SECTOR], aux[SECTOR];
@@ -204,34 +162,25 @@ struct fsck {
     uint8_t *win;
     uint32_t win_bits;          // clusters per window
     uint32_t pass, win_lo, win_hi;
-    uint32_t cmp_next, run_start, run_len;
+    uint32_t run_start, run_len;
     uint32_t steps, steps_max;
 
     // The walk.
     frame_t stack[FSCK_DEPTH_MAX];
     uint32_t depth;
     chain_t ch;
-    uint32_t ent_size;
-    uint8_t ent_kind;
-    lfn_t lf, rl;               // the scan's long names, the rescan's
     uint16_t lfn[NAME_UNITS];   // the scan's long name, then the entry's key (upcased)
-    uint16_t rlfn[NAME_UNITS];  // the rescan's long name, then its key
-    uint8_t key_sfn[11];
     uint8_t bloom[BLOOM_BITS / 8];
     dirpos_t rpos;
     uint64_t rescan_max;        // sectors rescans may read in this directory
     uint64_t rescan_used;       // sectors they read before the one running
     uint64_t rescan_from;       // f->reads when the one running started
     bool dup_off;
-    bool seen_dot, seen_dotdot;
-    uint32_t orph_start, orph_len;
     char path[PATH_LEN];
     char frag_path[PATH_LEN];   // the most fragmented file (#694)
     uint16_t path_len;
     char line[FSCK_LINE_MAX];
 
-    // FAT entries: what is read, and the marks (FAT32's unless the volume is exFAT).
-    uint32_t fat_mask, fat_bad, fat_eoc;
 
     // exFAT: the pieces of fsck_exfat.c, and what the walk keeps between directories.
     fsck_exfat_upcase_fn upcase;
@@ -369,7 +318,7 @@ static int fat_get(fsck_t *f, uint32_t c, uint32_t *v) {
         }
         f->fat_buf_lba = lba;
     }
-    *v = le32(f->fatbuf + (c % FAT_PER_SEC) * 4) & f->fat_mask;
+    *v = le32(f->fatbuf + (c % FAT_PER_SEC) * 4);
     return R_OK;
 }
 
@@ -575,198 +524,34 @@ static int st_mbr(fsck_t *f) {
 
 static int st_xbpb(fsck_t *f);
 
-// The boot sector (in aux), refused for what mount_volume() refuses, in its order.
-static int st_bpb(fsck_t *f) {
-    const uint8_t *b = f->aux;
-    f->res.volume_lba = f->vol_lba;
-    if (f->vf_fmt == 1)
-        return st_xbpb(f);
-    if (le16(b + BPB_BytsPerSec) != SECTOR) {
-        refuse(f, "bytes per sector not 512");
-        return R_OK;
-    }
+// A FAT boot sector's type as FatFs's mount_volume() tells it, by the cluster count: what the
+// refusal names (SOS uses exFAT cards only, docs/design/exfat-only.md). "FAT" when the count
+// can't be worked out.
+static const char *fat_name(const uint8_t *b) {
     uint32_t fasize = le16(b + BPB_FATSz16);
     if (!fasize)
         fasize = le32(b + BPB_FATSz32);
-    if (fasize >= FAT_SECTORS_MAX) {
-        refuse(f, "FAT of 0x200000 sectors or more");
-        return R_OK;
-    }
-    uint8_t nfats = b[BPB_NumFATs], csize = b[BPB_SecPerClus];
-    uint16_t nroot = le16(b + BPB_RootEntCnt), nrsv = le16(b + BPB_RsvdSecCnt);
     uint32_t tsect = le16(b + BPB_TotSec16);
     if (!tsect)
         tsect = le32(b + BPB_TotSec32);
-    if (nfats != 1 && nfats != 2) {
-        refuse(f, "number of FATs not 1 or 2");
-        return R_OK;
-    }
-    if (!is_pow2(csize)) {
-        refuse(f, "sectors per cluster 0 or not a power of two");
-        return R_OK;
-    }
-    if (nroot % ENTRIES_PER_SEC) {
-        refuse(f, "root directory entries not a whole sector");
-        return R_OK;
-    }
-    if (!nrsv) {
-        refuse(f, "reserved sectors 0");
-        return R_OK;
-    }
-    uint64_t sysect = nrsv + (uint64_t)fasize * nfats + nroot / ENTRIES_PER_SEC;
-    if (tsect < sysect) {
-        refuse(f, "volume smaller than its reserved sectors and FATs");
-        return R_OK;
-    }
+    uint8_t csize = b[BPB_SecPerClus];
+    uint64_t sysect = le16(b + BPB_RsvdSecCnt) + (uint64_t)fasize * b[BPB_NumFATs]
+                    + le16(b + BPB_RootEntCnt) / ENTRIES_PER_SEC;
+    if (!csize || tsect < sysect)
+        return "FAT";
     uint64_t nclst = (tsect - sysect) / csize;
-    if (!nclst) {
-        refuse(f, "cluster count 0");
-        return R_OK;
-    }
-    if (nclst <= MAX_FAT16) {
-        // FAT12 or FAT16: FatFs would mount it, but SOS never makes one.
-        refuse(f, "not FAT32 or exFAT");
-        return R_OK;
-    }
-    if (nclst > MAX_FAT32) {
-        refuse(f, "too many clusters for FAT32");
-        return R_OK;
-    }
-    if (le16(b + BPB_FSVer32) != 0) {
-        refuse(f, "FAT32 version not 0.0");
-        return R_OK;
-    }
-    if (nroot) {
-        refuse(f, "root directory entries set on FAT32");
-        return R_OK;
-    }
-    if (fasize < ((nclst + 2) * 4 + SECTOR - 1) / SECTOR) {
-        refuse(f, "FAT too small for the cluster count");
-        return R_OK;
-    }
-    // Not mount_volume()'s, but the checker can't read what isn't there, and a repair mustn't
-    // write into the next partition (#558).
-    if (f->vol_lba + tsect > f->part_end) {
-        refuse(f, f->part_end < f->io.sectors ? "volume larger than its partition"
-                                              : "volume larger than the device");
-        return R_OK;
-    }
-    f->count = (uint32_t)nclst;
-    f->root = le32(b + BPB_RootClus32);
-    if (f->root < 2 || f->root > f->count + 1) {
-        refuse(f, "root directory cluster out of range");
-        return R_OK;
-    }
-    f->nfats = nfats;
-    f->csize = csize;
-    f->cbytes = csize * SECTOR;
-    f->epc = csize * ENTRIES_PER_SEC;
-    f->fsize = fasize;
-    f->nrsv = nrsv;
-    f->tsect = tsect;
-    f->media = b[BPB_Media];
-    f->fsinfo = le16(b + BPB_FSInfo32);
-    f->bkboot = le16(b + BPB_BkBootSec32);
-    f->fat_lba = f->vol_lba + nrsv;
-    f->data_lba = f->vol_lba + sysect;
-    f->dir_max = DIR_ENTRIES_MAX;
-    f->dir_expected = DIR_ENTRIES_MAX * DIRENT / f->cbytes;
-    f->steps_max = 4 * f->count + 64;
-    f->res.kind = FSCK_KIND_FAT32;
-    f->res.volume_sectors = tsect;
-    f->res.clusters = f->count;
-    f->res.cluster_bytes = f->cbytes;
-    f->res.passes = (f->count - 1) / f->win_bits + 1;
-    fsck_fix_volume(f->fix, FSCK_KIND_FAT32, f->fat_lba, f->fsize, f->nfats, f->nrsv,
-                    f->vol_lba + tsect, &f->res.passes);
-    f->state = ST_BACKUP;
-    return R_OK;
+    return nclst <= MAX_FAT12 ? "FAT12" : nclst <= MAX_FAT16 ? "FAT16" : "FAT32";
 }
 
-// --- pass 1's boot region checks -------------------------------------------------------------
-
-// The backup boot sector against the boot sector, still in aux.
-static int st_backup(fsck_t *f) {
-    bool fsinfo_there = f->fsinfo == 1;
-    if (f->bkboot && f->bkboot < f->nrsv && !(fsinfo_there && f->bkboot == 1)) {
-        int r = rd(f, f->vol_lba + f->bkboot, f->dirbuf);
-        if (r != R_OK)
-            return r;
-        if (memcmp(f->dirbuf, f->aux, SECTOR))
-            emit(f, false, "the backup boot sector (sector %u) differs from the boot sector",
-                 f->bkboot);
-    }
-    f->state = ST_FSINFO;
-    return R_OK;
-}
-
-static int st_fsinfo(fsck_t *f) {
-    if (f->fsinfo == 1) {
-        int r = rd(f, f->vol_lba + 1, f->dirbuf);
-        if (r != R_OK)
-            return r;
-        if (le16(f->dirbuf + BS_55AA) == 0xAA55 && le32(f->dirbuf + FSI_LeadSig) == 0x41615252
-                && le32(f->dirbuf + FSI_StrucSig) == 0x61417272) {
-            f->fsi_valid = true;
-            f->fsi_free = le32(f->dirbuf + FSI_Free_Count);
-            if (fixed(f, fsck_fix_fsinfo(f->fix, f->vol_lba + 1, f->dirbuf)) != R_OK)
-                return R_FAIL;
-        } else {
-            emit(f, false, "the FSInfo sector's signatures are wrong");
-        }
-    }
-    f->state = ST_FAT01;
-    return R_OK;
-}
-
-// FAT entry 0 holds the media byte; entry 1's top bits say whether the volume was unmounted
-// cleanly and whether it had a disk error. FatFs never clears either bit, so on a card only
-// SOS writes they only show what a PC or camera did: notes, not problems.
-static int st_fat01(fsck_t *f) {
-    uint32_t v;
-    int r = fat_get(f, 0, &v);
-    if (r != R_OK)
-        return r;
-    uint32_t e0 = le32(f->fatbuf), e1 = le32(f->fatbuf + 4);
-    if ((e0 & 0xFF) != f->media)
-        emit(f, true, "FAT entry 0 doesn't match the media byte (%02X, boot sector %02X)",
-             (unsigned)(e0 & 0xFF), f->media);
-    if (!(e1 & 0x08000000u)) {
-        f->res.dirty = true;
-        emit(f, true, "the volume is flagged dirty (not unmounted cleanly)");
-    }
-    if (!(e1 & 0x04000000u))
-        emit(f, true, "the volume is flagged as having had a disk error");
-    f->vf_i = 0;
-    f->sub = 0;
-    f->diff_n = 0;
-    f->state = f->nfats == 2 ? ST_FATCMP : ST_PASS;
-    return R_OK;
-}
-
-// The two FATs, sector by sector.
-static int st_fatcmp(fsck_t *f) {
-    while (f->vf_i < f->fsize) {
-        if (!f->sub) {
-            int r = rd(f, f->fat_lba + f->vf_i, f->aux);
-            if (r != R_OK)
-                return r;
-            f->sub = 1;
-        }
-        int r = rd(f, f->fat_lba + f->fsize + f->vf_i, f->dirbuf);
-        if (r != R_OK)
-            return r;
-        if (memcmp(f->aux, f->dirbuf, SECTOR) && !f->diff_n++)
-            f->diff_first = f->vf_i;
-        if (fixed(f, fsck_fix_fat_copy(f->fix, f->vf_i, f->aux, f->dirbuf)) != R_OK)
-            return R_FAIL;
-        f->sub = 0;
-        f->vf_i++;
-    }
-    if (f->diff_n)
-        emit(f, false, "the two FATs differ in %" PRIu32 " %s (first: FAT sector %" PRIu32 ")",
-             f->diff_n, plural(f->diff_n, "sector", "sectors"), f->diff_first);
-    f->state = ST_PASS;
+// The boot sector (in aux): exFAT's is checked (st_xbpb()); a FAT one is refused, named.
+static int st_bpb(fsck_t *f) {
+    f->res.volume_lba = f->vol_lba;
+    if (f->vf_fmt == 1)
+        return st_xbpb(f);
+    f->res.not_exfat = fat_name(f->aux);
+    snprintf(f->why, sizeof(f->why), "the card is %s; SOS uses exFAT cards only",
+             f->res.not_exfat);
+    refuse(f, f->why);
     return R_OK;
 }
 
@@ -796,7 +581,7 @@ static int chain_run(fsck_t *f) {
         if (r != R_OK)
             return r;
         f->steps++;
-        if (v == 0 || v == f->fat_bad) {        // c isn't in use: the chain is broken before it
+        if (v == 0 || v == EXFAT_BAD) {        // c isn't in use: the chain is broken before it
             ch->status = v ? CH_BAD : CH_FREE;
             ch->bad = c;
             break;
@@ -813,7 +598,7 @@ static int chain_run(fsck_t *f) {
             ch->hits++;
             f->res.cross_linked++;
         }
-        if (v >= f->fat_eoc) {
+        if (v >= EXFAT_EOC) {
             ch->status = CH_EOC;
             break;
         }
@@ -896,16 +681,6 @@ static void report_cross_link(fsck_t *f) {
              path(f), ch->last);
 }
 
-// Pass 1: a file's size against its chain (a chain that ended properly).
-static void report_size(fsck_t *f, uint32_t size, uint32_t n) {
-    uint32_t need = size ? (size - 1) / f->cbytes + 1 : 0;
-    if (n > need)
-        f->res.long_chains++;
-    if (need != n)
-        emit(f, n > need, "%s: %" PRIu32 " %s for %" PRIu32 " bytes, chain has %" PRIu32, path(f),
-             need, plural(need, "cluster", "clusters"), size, n);
-}
-
 // --- directory entries and names ------------------------------------------------------------
 
 // Case folding: the blocks of FatFs's ff_wtoupper() table (ffunicode.c) for the ranges in
@@ -947,149 +722,6 @@ uint16_t fsck_upcase(uint16_t c) {
     return c;
 }
 
-static uint32_t entry_cluster(const uint8_t *e) {
-    return (uint32_t)le16(e + DIR_FstClusHI) << 16 | le16(e + DIR_FstClusLO);
-}
-
-// ff.c's sum_sfn(): the checksum long-name entries carry of their short name.
-static uint8_t sum_sfn(const uint8_t *e) {
-    uint8_t sum = 0;
-    for (int i = 0; i < 11; i++)
-        sum = (uint8_t)((sum >> 1) + (sum << 7) + e[i]);
-    return sum;
-}
-
-// ff.c's pick_lfn(): one long-name entry's characters into `buf`, false if FatFs rejects it.
-static bool pick_lfn(uint16_t *buf, const uint8_t *e) {
-    static const uint8_t ofs[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
-    if (le16(e + DIR_FstClusLO) != 0)
-        return false;
-    uint32_t i = ((uint32_t)(e[0] & ~LLEF) - 1u) * 13u;
-    uint16_t wc = 1;
-    for (int s = 0; s < 13; s++) {
-        uint16_t uc = le16(e + ofs[s]);
-        if (wc) {
-            if (i >= NAME_UNITS)
-                return false;
-            buf[i++] = wc = uc;
-        } else if (uc != 0xFFFF) {
-            return false;
-        }
-    }
-    if ((e[0] & LLEF) && wc) {
-        if (i >= NAME_UNITS)
-            return false;
-        buf[i] = 0;
-    }
-    return true;
-}
-
-// Orphaned long-name entries of the scan, merged into runs of neighbours before reporting.
-static void orphan_flush(fsck_t *f) {
-    if (!f->orph_len)
-        return;
-    if (f->orph_len == 1)
-        emit(f, false, "%s: orphaned long-name entry at entry %" PRIu32, path(f), f->orph_start);
-    else
-        emit(f, false, "%s: %" PRIu32 " orphaned long-name entries from entry %" PRIu32, path(f),
-             f->orph_len, f->orph_start);
-    f->orph_len = 0;
-}
-
-static void orphan_add(fsck_t *f, bool report, uint32_t start, uint32_t n) {
-    if (!report || !n)
-        return;
-    if (f->orph_len && f->orph_start + f->orph_len == start) {
-        f->orph_len += n;
-        return;
-    }
-    orphan_flush(f);
-    f->orph_start = start;
-    f->orph_len = n;
-}
-
-static void lfn_reset(lfn_t *l) {
-    l->ord = l->sum = 0xFF;
-    l->plen = 0;
-}
-
-static void lfn_drop(fsck_t *f, lfn_t *l, bool report) {
-    orphan_add(f, report, l->pstart, l->plen);
-    l->plen = 0;
-}
-
-// One entry (not the end mark) through ff.c's dir_read() rules for long names. K_ITEM: a short
-// entry FatFs lists, with *attached telling whether the long name in `buf` is its own. With
-// `report`, long-name entries FatFs would discard are collected as orphans.
-static int lfn_feed(fsck_t *f, lfn_t *l, uint16_t *buf, const uint8_t *e, uint32_t idx,
-                    bool report, bool *attached) {
-    uint8_t c = e[0], a = e[DIR_Attr] & 0x3F;
-    *attached = false;
-    if (c == DDEM || c == '.' || (a & ~AM_ARC) == AM_VOL) {
-        lfn_drop(f, l, report);
-        l->ord = 0xFF;
-        if (c == '.' && a == AM_LFN) {          // a long-name entry FatFs can't use
-            orphan_add(f, report, idx, 1);
-            return K_SKIP;
-        }
-        return c == '.' ? K_DOT : K_SKIP;
-    }
-    if (a == AM_LFN) {
-        if (c & LLEF) {                         // the first entry of a name (its last part)
-            lfn_drop(f, l, report);
-            l->sum = e[LDIR_Chksum];
-            c &= (uint8_t)~LLEF;
-            l->ord = c;
-            l->pstart = idx;
-        }
-        if (c == l->ord && l->sum == e[LDIR_Chksum] && pick_lfn(buf, e)) {
-            l->ord--;
-            l->plen++;
-        } else {
-            lfn_drop(f, l, report);
-            orphan_add(f, report, idx, 1);
-            l->ord = 0xFF;
-        }
-        return K_LFN;
-    }
-    *attached = l->plen && l->ord == 0 && l->sum == sum_sfn(e);
-    if (!*attached)
-        lfn_drop(f, l, report);
-    l->plen = 0;
-    l->ord = 0xFF;
-    return K_ITEM;
-}
-
-// The short name as FatFs shows it ("README.TXT", "readme.txt" with the NT case bits), into
-// `out` (13 bytes); its length.
-static size_t sfn_name(const uint8_t *e, uint8_t *out) {
-    size_t n = 0;
-    int base = 8, ext = 3;
-    while (base && e[base - 1] == ' ')
-        base--;
-    while (ext && e[8 + ext - 1] == ' ')
-        ext--;
-    for (int i = 0; i < base; i++) {
-        uint8_t c = (i == 0 && e[0] == RDDEM) ? DDEM : e[i];
-        if ((e[DIR_NTres] & 0x08) && c >= 'A' && c <= 'Z')
-            c = (uint8_t)(c + 32);
-        out[n++] = c;
-    }
-    if (ext)
-        out[n++] = '.';
-    for (int i = 0; i < ext; i++) {
-        uint8_t c = e[8 + i];
-        if ((e[DIR_NTres] & 0x10) && c >= 'A' && c <= 'Z')
-            c = (uint8_t)(c + 32);
-        out[n++] = c;
-    }
-    return n;
-}
-
-static bool lfn_name(const uint16_t *buf, bool attached) {
-    return attached && buf[0];
-}
-
 // One code point onto the path as UTF-8; false (and "..." added) when the path is full.
 static bool path_put(fsck_t *f, uint32_t cp) {
     if (cp < 0x20 || cp == 0x7F || (cp >= 0xD800 && cp < 0xE000))
@@ -1129,79 +761,9 @@ static bool path_put(fsck_t *f, uint32_t cp) {
     return true;
 }
 
-// "/<name>" onto the path: the long name when the entry has one, else the short name.
-static void path_add(fsck_t *f, const uint16_t *buf, bool attached, const uint8_t *e) {
-    if (!path_put(f, '/'))
-        return;
-    if (lfn_name(buf, attached)) {
-        for (uint32_t i = 0; i < NAME_UNITS && buf[i]; i++) {
-            uint32_t cp = buf[i];
-            if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < NAME_UNITS && buf[i + 1] >= 0xDC00
-                    && buf[i + 1] < 0xE000) {
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (buf[i + 1] - 0xDC00u);
-                i++;
-            }
-            if (!path_put(f, cp))
-                return;
-        }
-        return;
-    }
-    uint8_t s[13];
-    size_t n = sfn_name(e, s);
-    for (size_t i = 0; i < n; i++)
-        if (!path_put(f, s[i] < 0x80 ? s[i] : '?'))
-            return;
-}
-
 static void path_cut(fsck_t *f, uint16_t len) {
     f->path_len = len;
     f->path[len] = 0;
-}
-
-// Names FatFs refuses (fsck.h).
-static bool name_bad(const uint16_t *buf, bool attached, const uint8_t *e) {
-    if (lfn_name(buf, attached))
-        for (uint32_t i = 0; i < NAME_UNITS && buf[i]; i++)
-            if (buf[i] < 0x20 || buf[i] == 0x7F || (buf[i] < 0x80 && strchr("\"*/:<>?\\|", buf[i])))
-                return true;
-    if (e[0] == ' ')
-        return true;
-    for (int i = 0; i < 11; i++) {
-        uint8_t c = e[i];
-        if (i == 0 && c == RDDEM)
-            continue;
-        if (c < 0x20 || c == 0x7F || strchr("\"*+,./:;<=>?[\\]|", c))
-            return true;
-    }
-    return false;
-}
-
-// An entry's keys for repeated names: the long name upcased into `buf` (in place, or built
-// from the short name), and the 11 bytes of the short name.
-static void make_keys(uint16_t *buf, bool attached, const uint8_t *e, uint8_t *sk) {
-    if (lfn_name(buf, attached)) {
-        for (uint32_t i = 0; i < NAME_UNITS && buf[i]; i++)
-            buf[i] = fsck_upcase(buf[i]);
-    } else {
-        uint8_t s[13];
-        size_t n = sfn_name(e, s);
-        for (size_t i = 0; i < n; i++)
-            buf[i] = fsck_upcase(s[i]);
-        buf[n] = 0;
-    }
-    memcpy(sk, e, 11);
-    if (sk[0] == RDDEM)
-        sk[0] = DDEM;
-}
-
-static bool key_eq(const uint16_t *a, const uint16_t *b) {
-    for (uint32_t i = 0; i < NAME_UNITS; i++) {
-        if (a[i] != b[i])
-            return false;
-        if (!a[i])
-            return true;
-    }
-    return true;
 }
 
 // Add a key to the Bloom filter (three bits of its FNV-1a hash); true if all were set already.
@@ -1275,180 +837,11 @@ static void stop_walk(fsck_t *f) {
     f->wk = WK_END;
 }
 
-// Back to the directory being read, after one of its entries.
-static void entry_done(fsck_t *f) {
-    path_cut(f, top(f)->path_len);
-    f->wk = WK_ENTRY;
-}
-
-static void start_dir(fsck_t *f) {
-    frame_t *fr = top(f);
-    fr->pos = (dirpos_t){fr->start, 0, 0};
-    lfn_reset(&f->lf);
-    if (f->pass == 1) {
-        memset(f->bloom, 0, sizeof(f->bloom));
-        f->rescan_max = 4 * (uint64_t)fr->nclus * f->csize + 16;
-        f->rescan_used = 0;
-        f->dup_off = false;
-        f->seen_dot = f->seen_dotdot = false;
-        f->orph_len = 0;
-        f->wk = WK_SCAN;
-    } else {
-        f->wk = WK_ENTRY;
-    }
-}
-
-static int wk_dirchain(fsck_t *f) {
-    int r = chain_run(f);
-    if (r != R_OK)
-        return r;
-    const chain_t *ch = &f->ch;
-    if (ch->status == CH_STOPPED) {
-        stop_walk(f);
-        return R_OK;
-    }
-    if (f->pass == 1)
-        report_chain(f);
-    report_cross_link(f);
-    if (ch->status == CH_LOOP || ch->status == CH_FREE || ch->status == CH_BAD)
-        fsck_fix_unread(f->fix);                // FatFs reads entries this walk doesn't
-    if (ch->status == CH_LOOP || ch->status == CH_START_RANGE || !ch->n) {
-        if (!f->depth)
-            f->wk = WK_END;                     // the root can't be read
-        else
-            entry_done(f);
-        return R_OK;
-    }
-    f->stack[f->depth++] = (frame_t){.start = ch->start, .nclus = ch->n, .path_len = f->path_len};
-    start_dir(f);
-    return R_OK;
-}
-
-// A "." or ".." entry, or another name starting with '.', during the scan.
-static void scan_dot(fsck_t *f, const uint8_t *e, uint32_t idx) {
-    const frame_t *fr = top(f);
-    bool dot = !memcmp(e, ".          ", 11), dotdot = !memcmp(e, "..         ", 11);
-    uint32_t cl = entry_cluster(e);
-    if (!dot && !dotdot) {
-        path_add(f, NULL, false, e);
-        emit(f, false, "%s: name has characters FatFs refuses", path(f));
-        path_cut(f, fr->path_len);
-    } else if (f->depth > 1 && idx == 0 && dot) {
-        f->seen_dot = true;
-        if (cl != fr->start)
-            emit(f, false, "%s: '.' points at cluster %" PRIu32 ", not %" PRIu32, path(f), cl,
-                 fr->start);
-    } else if (f->depth > 1 && idx == 1 && dotdot) {
-        f->seen_dotdot = true;
-        uint32_t parent = f->depth == 2 ? 0 : f->stack[f->depth - 2].start;
-        if (cl != parent && !(f->depth == 2 && cl == f->root))
-            emit(f, false, "%s: '..' points at cluster %" PRIu32 ", not %" PRIu32, path(f), cl,
-                 parent);
-    } else {
-        emit(f, false, "%s: '%s' entry where it doesn't belong (entry %" PRIu32 ")", path(f),
-             dot ? "." : "..", idx);
-    }
-}
-
 // Pass 1: the top directory goes on past the entries FatFs reads; dir_get() stopped there.
 static void note_cut(fsck_t *f) {
     path_cut(f, top(f)->path_len);
     emit(f, true, "%s: more than %" PRIu32 " entries: the rest isn't checked, and nothing "
          "is freed", path(f), f->dir_max);
-}
-
-static void scan_end(fsck_t *f) {
-    orphan_flush(f);
-    if (f->depth > 1 && !f->seen_dot)
-        emit(f, false, "%s: no '.' entry", path(f));
-    if (f->depth > 1 && !f->seen_dotdot)
-        emit(f, false, "%s: no '..' entry", path(f));
-    frame_t *fr = top(f);
-    fr->pos = (dirpos_t){fr->start, 0, 0};
-    lfn_reset(&f->lf);
-    f->wk = WK_ENTRY;
-}
-
-// Pass 1, before a directory's entries are followed: names, long-name sequences, "." and "..",
-// and repeated names. Reads the directory once more than the other passes do.
-static int wk_scan(fsck_t *f) {
-    frame_t *fr = top(f);
-    for (;;) {
-        const uint8_t *e;
-        int r = dir_get(f, fr->nclus, &fr->pos, f->dirbuf, &f->dir_lba, &e);
-        if (r == R_END || (r == R_OK && !e[0])) {
-            if (r == R_END && fr->pos.ord >= f->dir_max && fr->pos.ord / f->epc < fr->nclus)
-                note_cut(f);
-            lfn_drop(f, &f->lf, true);
-            scan_end(f);
-            return R_OK;
-        }
-        if (r != R_OK)
-            return r;
-        uint32_t idx = fr->pos.ord;
-        bool att;
-        int kind = lfn_feed(f, &f->lf, f->lfn, e, idx, true, &att);
-        if (kind == K_DOT) {
-            scan_dot(f, e, idx);
-        } else if (kind == K_ITEM) {
-            path_add(f, f->lfn, att, e);
-            if (name_bad(f->lfn, att, e))
-                emit(f, false, "%s: name has characters FatFs refuses", path(f));
-            if (!f->dup_off) {
-                make_keys(f->lfn, att, e, f->key_sfn);
-                bool l = bloom_add(f, 1, f->lfn, NULL), s = bloom_add(f, 2, NULL, f->key_sfn);
-                if (l || s) {                   // maybe seen before: confirm by a rescan
-                    f->rpos = (dirpos_t){fr->start, 0, 0};
-                    f->rescan_from = f->reads;
-                    lfn_reset(&f->rl);
-                    f->wk = WK_RESCAN;
-                    return R_OK;
-                }
-            }
-            path_cut(f, fr->path_len);
-        }
-        fr->pos.ord++;
-    }
-}
-
-static void rescan_done(fsck_t *f) {
-    frame_t *fr = top(f);
-    f->rescan_used += f->reads - f->rescan_from;
-    path_cut(f, fr->path_len);
-    fr->pos.ord++;
-    f->wk = WK_SCAN;
-}
-
-// The directory from its start up to the scan's entry, looking for the entry's name.
-static int wk_rescan(fsck_t *f) {
-    frame_t *fr = top(f);
-    while (f->rpos.ord < fr->pos.ord) {
-        const uint8_t *e;
-        int r = dir_get(f, fr->nclus, &f->rpos, f->aux, &f->aux_lba, &e);
-        if (r == R_END)
-            break;
-        if (r != R_OK)
-            return r;
-        // Counted in reads, not calls, so the limit falls in the same place whatever the budget.
-        if (f->rescan_used + (f->reads - f->rescan_from) > f->rescan_max) {
-            f->dup_off = true;
-            path_cut(f, fr->path_len);
-            emit(f, true, "%s: too many names to check them all for repeats", path(f));
-            break;
-        }
-        bool att;
-        if (e[0] && lfn_feed(f, &f->rl, f->rlfn, e, f->rpos.ord, false, &att) == K_ITEM) {
-            uint8_t sk[11];
-            make_keys(f->rlfn, att, e, sk);
-            if (key_eq(f->rlfn, f->lfn) || !memcmp(sk, f->key_sfn, 11)) {
-                emit(f, false, "%s: name repeated in the directory", path(f));
-                break;
-            }
-        }
-        f->rpos.ord++;
-    }
-    rescan_done(f);
-    return R_OK;
 }
 
 // The stack index of the directory starting at `start` (0, FatFs's root, is the root), or -1.
@@ -1459,71 +852,6 @@ static int on_stack(const fsck_t *f, uint32_t start) {
         if (f->stack[i].start == start)
             return (int)i;
     return -1;
-}
-
-static void entry_dir(fsck_t *f, uint32_t start) {
-    int anc = on_stack(f, start);
-    if (anc >= 0) {
-        if (f->pass == 1) {
-            uint16_t alen = f->stack[anc].path_len;
-            emit(f, false, "%s: directory loops back to %.*s", path(f), alen ? (int)alen : 1,
-                 alen ? f->path : "/");
-        }
-        entry_done(f);
-        return;
-    }
-    chain_start(f, start, f->dir_expected);
-    if (f->depth >= FSCK_DEPTH_MAX) {
-        if (f->pass == 1)
-            emit(f, false, "%s: nested more than %d levels deep: not read", path(f),
-                 FSCK_DEPTH_MAX - 1);
-        fsck_fix_unread(f->fix);
-        f->ent_kind = ENT_DEEP_DIR;
-        f->wk = WK_FILECHAIN;
-    } else {
-        f->wk = WK_DIRCHAIN;
-    }
-}
-
-// Every pass: each entry's chain is followed, and directories are entered.
-static int wk_entry(fsck_t *f) {
-    frame_t *fr = top(f);
-    for (;;) {
-        const uint8_t *e;
-        int r = dir_get(f, fr->nclus, &fr->pos, f->dirbuf, &f->dir_lba, &e);
-        if (r == R_END || (r == R_OK && !e[0])) {
-            f->wk = WK_POP;
-            return R_OK;
-        }
-        if (r != R_OK)
-            return r;
-        bool att;
-        int kind = lfn_feed(f, &f->lf, f->lfn, e, fr->pos.ord, false, &att);
-        fr->pos.ord++;
-        if (kind != K_ITEM)
-            continue;
-        path_add(f, f->lfn, att, e);
-        uint32_t start = entry_cluster(e), size = le32(e + DIR_FileSize);
-        if (e[DIR_Attr] & AM_DIR) {
-            if (f->pass == 1)
-                f->res.dirs++;
-            entry_dir(f, start);                // FAT32 directories have no size to check
-            return R_OK;
-        }
-        if (f->pass == 1)
-            f->res.files++;
-        if (!start) {
-            if (f->pass == 1)
-                report_size(f, size, 0);
-            path_cut(f, fr->path_len);
-            continue;
-        }
-        f->ent_kind = ENT_FILE;
-        f->ent_size = size;
-        chain_start(f, start, size ? (size - 1) / f->cbytes + 1 : 0);
-        f->wk = WK_FILECHAIN;
-        return R_OK;
-    }
 }
 
 // Repair, pass 1: a file's chain longer than the file (of `size` bytes) gets an end mark at the
@@ -1554,34 +882,11 @@ static void count_fragments(fsck_t *f) {
     }
 }
 
-static int wk_filechain(fsck_t *f) {
-    int r = chain_run(f);
-    if (r != R_OK)
-        return r;
-    if (f->ch.status == CH_STOPPED) {
-        stop_walk(f);
-        return R_OK;
-    }
-    if (f->pass == 1 && f->ent_kind == ENT_FILE && f->ch.status == CH_EOC
-            && (r = fix_trim(f, f->ent_size)) != R_OK)
-        return r;
-    if (f->pass == 1) {
-        report_chain(f);
-        if (f->ent_kind == ENT_FILE && f->ch.status == CH_EOC)
-            report_size(f, f->ent_size, f->ch.n);
-        if (f->ent_kind == ENT_FILE)
-            count_fragments(f);
-    }
-    report_cross_link(f);
-    entry_done(f);
-    return R_OK;
-}
-
 // --- the exFAT walk -------------------------------------------------------------------------
 //
-// The same shape as FAT32's: in pass 1 each directory is scanned first (every entry through
-// fsck_exfat.c's reader, its problems reported, repeated names looked for), then read again for
-// its entries' clusters, entering directories as they come; later passes only do the second.
+// In pass 1 each directory is scanned first (every entry through fsck_exfat.c's reader, its
+// problems reported, repeated names looked for), then read again for its entries' clusters,
+// entering directories as they come; later passes only do the second.
 // There is one reader (f->xd, about 600 bytes) for the whole walk. While a subdirectory is
 // read, its parent's reader is gone; when the walk comes back, a fresh reader picks the parent
 // up at the entry after the directory's set (frame pos.ord), which is all the clusters need: a
@@ -1590,7 +895,6 @@ static int wk_filechain(fsck_t *f) {
 // through dir_get() or chain_run(), which give up for lack of budget before anything changes,
 // and an entry is fed to the reader only once it is in memory, so a step can stop anywhere: a
 // set handed back stays in the reader until its clusters are followed.
-
 
 // The set's name onto the path ("/<name>"), or for one without a name (a set whose name
 // wasn't read, or one of the root's critical entries) ": <kind> entry <n>", as fsck_exfat.c's
@@ -2068,40 +1372,7 @@ static int walk(fsck_t *f) {
         int r = R_OK;
         switch (f->wk) {
         case WK_ROOT:
-            if (f->res.kind == FSCK_KIND_EXFAT) {
-                xroot(f);
-                break;
-            }
-            path_cut(f, 0);
-            f->depth = 0;
-            if (f->pass == 1)
-                f->res.dirs++;
-            chain_start(f, f->root, f->dir_expected);
-            f->wk = WK_DIRCHAIN;
-            break;
-        case WK_DIRCHAIN:
-            r = wk_dirchain(f);
-            break;
-        case WK_SCAN:
-            r = wk_scan(f);
-            break;
-        case WK_RESCAN:
-            r = wk_rescan(f);
-            break;
-        case WK_ENTRY:
-            r = wk_entry(f);
-            break;
-        case WK_FILECHAIN:
-            r = wk_filechain(f);
-            break;
-        case WK_POP:
-            f->depth--;
-            if (!f->depth) {
-                f->wk = WK_END;
-                break;
-            }
-            lfn_reset(&f->lf);
-            entry_done(f);
+            xroot(f);
             break;
         case WK_XSCAN:
             r = wk_xscan(f);
@@ -2157,43 +1428,6 @@ static void lost_flush(fsck_t *f) {
     f->run_len = 0;
 }
 
-// The window against the FAT: used but not reached is lost. A run of lost clusters can go on
-// into the next window, so it is kept until it ends.
-static int st_compare(fsck_t *f) {
-    while (f->cmp_next < f->win_hi) {
-        uint32_t c = f->cmp_next, v;
-        int r = fixed(f, fsck_fix_flush(f->fix, f->fatbuf, f->fat_lba + c / FAT_PER_SEC));
-        if (r != R_OK)
-            return r;
-        r = fat_get(f, c, &v);
-        if (r != R_OK)
-            return r;
-        if (v == 0) {
-            f->res.free_clusters++;
-            lost_flush(f);
-        } else if (v == FAT32_BAD) {
-            f->res.bad_clusters++;              // never lost, never to be freed
-            lost_flush(f);
-        } else if (marked(f, c)) {
-            lost_flush(f);
-        } else if (f->run_len && f->run_start + f->run_len == c) {
-            f->run_len++;
-            fsck_fix_lost(f->fix, f->fatbuf, f->fat_buf_lba, c);
-        } else {
-            lost_flush(f);
-            f->run_start = c;
-            f->run_len = 1;
-            fsck_fix_lost(f->fix, f->fatbuf, f->fat_buf_lba, c);
-        }
-        f->cmp_next++;
-    }
-    int r = fixed(f, fsck_fix_flush(f->fix, f->fatbuf, NO_LBA));
-    if (r != R_OK)
-        return r;
-    f->state = f->pass < f->res.passes ? ST_PASS : ST_FINISH;
-    return R_OK;
-}
-
 // --- exFAT: the boot region, the bitmap, the up-case table ----------------------------------
 
 static uint32_t upcase_subset(uint32_t c) {
@@ -2219,10 +1453,6 @@ static int st_xbpb(fsck_t *f) {
     f->epc = f->csize * ENTRIES_PER_SEC;
     f->fat_lba = f->vol_lba + g->fat_offset;
     f->data_lba = f->vol_lba + g->heap_offset;
-    f->tsect = g->volume_sectors;
-    f->fat_mask = 0xFFFFFFFFu;
-    f->fat_bad = EXFAT_BAD;
-    f->fat_eoc = EXFAT_EOC;
     f->dir_max = DIR_ENTRIES_MAX_EX;
     f->dir_expected = (uint32_t)((uint64_t)DIR_ENTRIES_MAX_EX * DIRENT / f->cbytes);
     uint64_t steps = 4 * (uint64_t)f->count + 64;
@@ -2231,9 +1461,9 @@ static int st_xbpb(fsck_t *f) {
     f->res.clusters = f->count;
     f->res.cluster_bytes = f->cbytes;
     f->res.passes = (f->count - 1) / f->win_bits + 1;
-    fsck_fix_volume(f->fix, FSCK_KIND_EXFAT, f->fat_lba, g->fat_sectors, 1, 0,
-                    f->vol_lba + g->volume_sectors, &f->res.passes);
-    // VolumeFlags: as FAT32's entry 1, only what another system left behind.
+    fsck_fix_volume(f->fix, FSCK_KIND_EXFAT, f->fat_lba, f->vol_lba + g->volume_sectors,
+                    &f->res.passes);
+    // VolumeFlags: only what another system left behind.
     if (g->volume_flags & FSCK_EXFAT_FLAG_DIRTY) {
         f->res.dirty = true;
         emit(f, true, "the volume is flagged dirty (not unmounted cleanly)");
@@ -2271,10 +1501,7 @@ static void xcompare_start(fsck_t *f) {
 }
 
 static void walk_done(fsck_t *f) {
-    if (f->res.kind != FSCK_KIND_EXFAT) {
-        f->cmp_next = f->win_lo;
-        f->state = ST_COMPARE;
-    } else if (f->pass == 1) {
+    if (f->pass == 1) {
         f->x_clus = f->bm_first;
         f->state = ST_XBITMAP;
     } else {
@@ -2407,12 +1634,9 @@ static int st_xcompare(fsck_t *f) {
 static void st_finish(fsck_t *f) {
     lost_flush(f);
     fsck_result_t *res = &f->res;
-    if (res->kind == FSCK_KIND_EXFAT && res->cross_linked && !f->x_cross_lines)
+    if (res->cross_linked && !f->x_cross_lines)
         emit(f, false, "%" PRIu32 " %s used by more than one entry", res->cross_linked,
              plural(res->cross_linked, "cluster", "clusters"));
-    if (f->fsi_valid && f->fsi_free != 0xFFFFFFFFu && f->fsi_free != res->free_clusters)
-        emit(f, true, "the FSInfo free count is %" PRIu32 ", counted %" PRIu32, f->fsi_free,
-             res->free_clusters);
     size_t n;
     if (res->problems)
         n = (size_t)snprintf(res->summary, sizeof(res->summary), "%" PRIu32 " %s", res->problems,
@@ -2425,9 +1649,6 @@ static void st_finish(fsck_t *f) {
         n += (size_t)snprintf(res->summary + n, sizeof(res->summary) - n,
                               "; %s lost, %" PRIu32 " cross-linked", size, res->cross_linked);
     }
-    if (res->bad_clusters && n < sizeof(res->summary))
-        n += (size_t)snprintf(res->summary + n, sizeof(res->summary) - n, "; %" PRIu32 " bad %s",
-                              res->bad_clusters, plural(res->bad_clusters, "cluster", "clusters"));
     if (res->dirty && n < sizeof(res->summary))
         snprintf(res->summary + n, sizeof(res->summary) - n, "; volume flagged dirty");
     f->state = ST_DONE;
@@ -2450,13 +1671,10 @@ fsck_t *fsck_new(const fsck_io_t *io, void *mem, size_t mem_len) {
     f->io = *io;
     f->win = (uint8_t *)f + fsck_state_size();
     size_t win = mem_len - pad - fsck_state_size();
-    if (win > 0x10000000)                       // 2^31 clusters: more than FAT32 can have
+    if (win > 0x10000000)                       // 2^31 clusters: more than a card has
         win = 0x10000000;
     f->win_bits = (uint32_t)(win * 8);
     f->fat_buf_lba = f->dir_lba = f->aux_lba = NO_LBA;
-    f->fat_mask = FAT32_MASK;
-    f->fat_bad = FAT32_BAD;
-    f->fat_eoc = FAT32_EOC;
     f->upcase = io->upcase ? io->upcase : upcase_subset;
     f->state = ST_FIND0;
     return f;
@@ -2473,10 +1691,6 @@ int fsck_step(fsck_t *f, uint32_t budget) {
         case ST_GPT_SCAN:   r = st_gpt_scan(f); break;
         case ST_MBR:        r = st_mbr(f); break;
         case ST_BPB:        r = st_bpb(f); break;
-        case ST_BACKUP:     r = st_backup(f); break;
-        case ST_FSINFO:     r = st_fsinfo(f); break;
-        case ST_FAT01:      r = st_fat01(f); break;
-        case ST_FATCMP:     r = st_fatcmp(f); break;
         case ST_PASS:       st_pass(f); break;
         case ST_WALK:
             r = walk(f);
@@ -2485,7 +1699,6 @@ int fsck_step(fsck_t *f, uint32_t budget) {
                 r = R_OK;
             }
             break;
-        case ST_COMPARE:    r = st_compare(f); break;
         case ST_FINISH:     st_finish(f); break;
         case ST_XBOOT:      r = st_xboot(f); break;
         case ST_XBITMAP:    r = st_xbitmap(f); break;

@@ -81,8 +81,9 @@ FATFS *fsck_disk_fs(void);
 // The disk is left unmounted.
 fsck_disk_t *fsck_disk_format(uint64_t sectors, BYTE fmt, BYTE n_fat, DWORD au);
 
-// The images the fault tests use: 128 MB, FAT32, 1 KB clusters (about 130000, above FAT32's
-// 65526 minimum), MBR; one FAT as `sd format` makes it, or two as a PC might.
+// A FAT32 image, for the tests of refusing one (SOS uses exFAT cards only): 128 MB, 1 KB
+// clusters (about 130000, above FAT32's 65526 minimum), MBR; one FAT, or two as a PC might.
+// FSCK_DISK_SMALL_SECTORS is the size most host tests' images take too.
 #define FSCK_DISK_SMALL_SECTORS (1u << 18)
 fsck_disk_t *fsck_disk_fat32(BYTE n_fat);
 

@@ -6,8 +6,8 @@
 // prints and logs the lines, tests/test_fsck_plan.c checks them.
 //
 // What is said follows fsck_plan_writes()'s rules: lost clusters are freed unless part of the
-// tree wasn't read (`unread`), chains are trimmed unless that or a cross-link stops them, FAT
-// copies and FSInfo are always written when the plan has them.
+// tree wasn't read (`unread`), chains are trimmed unless that or a cross-link stops them, bits
+// of clusters reached but free are always set.
 
 #ifndef SOS_FSCK_PLAN_H
 #define SOS_FSCK_PLAN_H
@@ -28,12 +28,12 @@
 void fsck_plan_show(const fsck_plan_t *p, uint32_t cluster_bytes, bool problems,
                     void (*line)(void *ctx, const char *s), void *ctx);
 
-// The plan on one line, for the log: "free 16 lost clusters, trim 2 chains (5 clusters), copy 3
-// FAT sectors, FSInfo; skipped: trims (cross-links)", or "nothing".
+// The plan on one line, for the log: "free 16 lost clusters, trim 2 chains (5 clusters), mark 3
+// clusters in use; skipped: trims (cross-links)", or "nothing".
 void fsck_plan_brief(const fsck_plan_t *p, char *out, size_t n);
 
 // What a finished repair did (fsck_repair_done()): "freed 21 clusters (672 KB), trimmed 2
-// chains, copied 3 FAT sectors, FSInfo's free count set to unknown; 9 sectors written", or
+// chains, marked 3 clusters in use; 9 sectors written", or
 // "nothing written".
 void fsck_done_line(const fsck_plan_t *d, uint32_t cluster_bytes, uint32_t writes, char *out,
                     size_t n);

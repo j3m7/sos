@@ -73,14 +73,6 @@ void fsck_plan_show(const fsck_plan_t *p, uint32_t cluster_bytes, bool problems,
                      plural(p->reached_free, "", "s"), plural(p->reached_free, "it", "them"));
             line(ctx, s);
         }
-        if (p->fat_sectors) {
-            snprintf(s, sizeof(s), "  copy %" PRIu32 " sector%s of the first FAT over the second",
-                     p->fat_sectors, plural(p->fat_sectors, "", "s"));
-            line(ctx, s);
-        }
-        if (p->fsinfo)
-            line(ctx, "  set FSInfo's free count to unknown first, then to the count after the "
-                      "repair");
     }
     bool skip_unread = p->unread && (p->lost_clusters || p->trims);
     bool skip_cross = !p->unread && p->cross_links && p->trims;
@@ -132,15 +124,6 @@ void fsck_plan_brief(const fsck_plan_t *p, char *out, size_t n) {
             plural(p->reached_free, "", "s"));
         sep = ", ";
     }
-    if (p->fat_sectors) {
-        add(out, n, "%scopy %" PRIu32 " FAT sector%s", sep, p->fat_sectors,
-            plural(p->fat_sectors, "", "s"));
-        sep = ", ";
-    }
-    if (p->fsinfo) {
-        add(out, n, "%sFSInfo", sep);
-        sep = ", ";
-    }
     if (!*sep)
         add(out, n, "nothing");
     bool skip_unread = p->unread && (p->lost_clusters || p->trims);
@@ -179,15 +162,7 @@ void fsck_done_line(const fsck_plan_t *d, uint32_t cluster_bytes, uint32_t write
     if (d->reached_free) {
         add(out, n, "%smarked %" PRIu32 " cluster%s in use", sep, d->reached_free,
             plural(d->reached_free, "", "s"));
-        sep = ", ";
     }
-    if (d->fat_sectors) {
-        add(out, n, "%scopied %" PRIu32 " FAT sector%s", sep, d->fat_sectors,
-            plural(d->fat_sectors, "", "s"));
-        sep = ", ";
-    }
-    if (d->fsinfo)
-        add(out, n, "%sFSInfo's free count set", sep);
     add(out, n, "%s%" PRIu32 " sector%s written", *out ? "; " : "", writes,
         plural(writes, "", "s"));
 }

@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/files/fsck_repair.c: `sd check fix`'s FAT32 and exFAT repairs (docs/design/sd-check.md
-// §10), on images host FatFs made, damaged by tests/fsck_damage.c, with the faults of
-// tests/fsck_faults.c (§10.4). The properties, for every case and both kinds of volume:
+// src/files/fsck_repair.c: `sd check fix`'s exFAT repairs (docs/design/sd-check.md §10), on
+// images host FatFs made, damaged by tests/fsck_damage.c, with the faults of tests/fsck_faults.c
+// (§10.4). SOS uses exFAT cards only: a FAT32 card is refused by the first check, and nothing
+// is written. The properties, for every case:
 // - the plan (the first check) counts what the damage records say;
 // - after repair, no problem of a repaired kind is left (unless the plan said it is skipped),
 //   no new problem appears, every file reads the same bytes as before the repair, files the
 //   damage didn't touch read as before the damage, and host FatFs writes a new file;
 // - stopped after any write (cut, failed write, failed read), the volume is no worse: every
 //   file reads the same, and a check reports a subset of the first check's problems (lost and
-//   reached-but-free clusters counted one by one), plus "the two FATs differ" and lost clusters
-//   that are tails of chains being trimmed (§10.2); repair run again then finishes clean;
+//   reached-but-free clusters counted one by one), plus lost clusters that are tails of chains
+//   being trimmed (§10.2); repair run again then finishes clean;
 // - a repair with a tiny window and a one-sector budget ends in the same image as one with the
 //   board's 16 KB window;
-// - no step reads more than its budget or transfers more than budget + 2 sectors, and every
+// - no step reads more than its budget or transfers more than budget + 1 sectors, and every
 //   write is one sector.
 
 #include <inttypes.h>
@@ -30,17 +31,14 @@
 
 #define SECTOR        512u
 #define WINDOW_BIG    16384u        // the board's window: the test images fit in one pass
-#define WINDOW_TINY   64u           // 512 clusters a pass: 133 passes on the small images
-#define WINDOW_MID    384u          // exFAT: 3072 clusters a pass, so windows end inside sectors
+#define WINDOW_TINY   64u           // 512 clusters a pass: 112 passes on the images
+#define WINDOW_MID    384u          // 3072 clusters a pass, so windows end inside bitmap sectors
 #define LINES_MAX     64u
 #define TAILS_MAX     64u
-#define SEEDS         300u          // random damage, repaired and checked
-#define FAULT_SEEDS   8u            // random damage, also through fault_run_all()
-#define XSEEDS        300u          // the same on exFAT
-#define XFAULT_SEEDS  8u
+#define XSEEDS        300u          // random damage, repaired and checked
+#define XFAULT_SEEDS  8u            // random damage, also through fault_run_all()
 #define XMID_SEEDS    2u            // of those, also cut and failed writes with WINDOW_MID
-#define XREAD_STRIDE  150u          // exFAT repairs read far fewer sectors (no whole FAT)
-#define READ_STRIDE   500u          // fail read: every 500th read, and those around each write
+#define XREAD_STRIDE  150u          // fail read: every 150th read, and those around each write
 
 // --- running a repair -----------------------------------------------------------------------
 
@@ -116,7 +114,7 @@ static int repair_with(const fsck_io_t *io, size_t window, uint32_t budget, rep_
                                                                                   : NULL;
         int st = fsck_repair_step(r, budget);
         uint32_t b = budget ? budget : 1;
-        if (w.reads > b || w.reads + w.writes > b + 2)
+        if (w.reads > b || w.reads + w.writes > b + 1)
             step_violations++;
         if (st == FSCK_PLAN) {
             out->plan = *fsck_repair_plan(r);
@@ -186,14 +184,6 @@ static bool is_reached_free(const char *l) {
     return starts(l, "reached but free: ");
 }
 
-static bool is_fat_diff(const char *l) {
-    return starts(l, "the two FATs differ");
-}
-
-static bool is_stale_fsinfo(const char *l) {
-    return starts(l, "note: the FSInfo free count");
-}
-
 // "note: <path>: N clusters for M bytes, chain has K" with N >= 1: a chain repair trims.
 static bool is_trimmable(const char *l) {
     const char *p = strrchr(l, ':');
@@ -235,8 +225,6 @@ typedef struct {
     uint64_t seed;
     fsck_disk_t *d;                 // damaged; the runner keeps its snapshot
     damage_t dm;
-    bool exfat;
-    damage_fat32_t g;
     damage_exfat_t xg;
     const fsck_fp_t *base_fp;       // before the damage
     fsck_fp_t dmg_fp;               // damaged, before repair
@@ -275,9 +263,11 @@ static void add_tails(case_t *c, const damage_fault_t *f) {
         c->tails[c->n_tails++] = f->clusters[k];
 }
 
-// The exFAT plan the damage predicts.
-static void predict_exfat(case_t *c) {
+// The plan the damage predicts (fsck_damage.h says what each kind records).
+static void predict(case_t *c) {
     fsck_plan_t *p = &c->want;
+    memset(p, 0, sizeof(*p));
+    c->n_tails = 0;
     for (unsigned i = 0; i < c->dm.n; i++) {
         const damage_fault_t *f = &c->dm.f[i];
         switch ((unsigned)(f->kind - damage_exfat_kinds)) {
@@ -315,65 +305,6 @@ static void predict_exfat(case_t *c) {
     }
 }
 
-// The plan the damage predicts (fsck_damage.h says what each kind records).
-static void predict(case_t *c) {
-    fsck_plan_t *p = &c->want;
-    memset(p, 0, sizeof(*p));
-    c->n_tails = 0;
-    if (c->exfat) {
-        predict_exfat(c);
-        return;
-    }
-    uint64_t fat_secs[DAMAGE_FAULTS_MAX];
-    unsigned n_secs = 0;
-    bool stale = false;
-    for (unsigned i = 0; i < c->dm.n; i++) {
-        const damage_fault_t *f = &c->dm.f[i];
-        unsigned kind = (unsigned)(f->kind - damage_fat32_kinds);
-        switch (kind) {
-        case DAMAGE_LOST_CHAIN:
-            p->lost_clusters += f->n_clusters;
-            break;
-        case DAMAGE_BROKEN_CHAIN:
-            p->lost_clusters += f->value[0];
-            break;
-        case DAMAGE_OVERLONG:
-            p->trims++;
-            p->trim_clusters += f->value[1];
-            add_tails(c, f);
-            break;
-        case DAMAGE_OVERLONG_XLINK:
-            p->trims++;
-            p->trim_clusters += f->value[1];
-            p->cross_links = true;
-            break;
-        case DAMAGE_CROSS_LINK:
-            p->cross_links = true;
-            if (f->value[0] > f->value[1]) {
-                p->trims++;
-                p->trim_clusters += f->value[0] - f->value[1];
-            }
-            break;
-        case DAMAGE_STALE_FSINFO:
-            stale = true;
-            break;
-        case DAMAGE_FAT_COPIES: {
-            uint64_t s = f->clusters[0] / 128;
-            bool seen = false;
-            for (unsigned k = 0; k < n_secs; k++)
-                seen |= fat_secs[k] == s;
-            if (!seen)
-                fat_secs[n_secs++] = s;
-            break;
-        }
-        default:                        // DAMAGE_SIZE_LARGER: nothing to repair
-            break;
-        }
-    }
-    p->fat_sectors = n_secs;
-    p->fsinfo = stale || fsck_plan_writes(p);
-}
-
 static void case_free(case_t *c) {
     fsck_fp_free(&c->dmg_fp);
 }
@@ -381,8 +312,7 @@ static void case_free(case_t *c) {
 // Set up a case on the damaged image `c->d` (damage in c->dm).
 static void case_setup(case_t *c, const damage_catalog_t *cat, const fsck_fp_t *base_fp) {
     c->base_fp = base_fp;
-    c->exfat = !damage_fat32_parse(c->d, &c->g);
-    CHECK(!c->exfat || damage_exfat_parse(c->d, &c->xg));
+    CHECK(damage_exfat_parse(c->d, &c->xg));
     CHECK(fsck_fp_take(c->d, &c->dmg_fp));
     c->n_broken = damage_broken_paths(&c->dm, cat, c->broken, 2 * DAMAGE_FAULTS_MAX);
     predict(c);
@@ -440,8 +370,8 @@ static bool files_as(fsck_disk_t *d, const fsck_fp_t *fp, const char *const *ex,
     return diffs == 0;
 }
 
-// The problems `now` reports are the first check's, but for FAT copies differing and lost
-// clusters that were lost before or are tails of chains being trimmed (allow_tails).
+// The problems `now` reports are the first check's, but for lost clusters that were lost
+// before or are tails of chains being trimmed (allow_tails).
 static bool subset(const case_t *c, const chk_t *now, bool allow_tails, FILE *out) {
     if (now->status != FSCK_DONE || now->res.reported != now->res.problems + now->res.notes) {
         say(out, c, "%s", "the check failed or its lines were cut short");
@@ -449,7 +379,7 @@ static bool subset(const case_t *c, const chk_t *now, bool allow_tails, FILE *ou
     }
     for (unsigned i = 0; i < now->n; i++) {
         const char *l = now->lines[i];
-        if (is_note(l) || is_fat_diff(l))
+        if (is_note(l))
             continue;
         uint32_t a, b;
         if (is_lost(l) && lost_range(l, &a, &b)) {
@@ -492,19 +422,6 @@ static bool no_worse(fsck_disk_t *d, void *ctx, FILE *out) {
         say(out, c, "%s", "the first check failed, yet something was written");
         return false;
     }
-    // §10.2: FSInfo first. Once a FAT sector has changed, FSInfo's free count is unknown (or
-    // still true).
-    static uint64_t lbas[4096];
-    size_t n = c->exfat ? 0 : fsck_disk_changed(d, lbas, 4096);   // exFAT has no FSInfo
-    uint64_t fat_end = c->g.fatbase + (uint64_t)c->g.nfats * c->g.fatsz;
-    bool fat_changed = false;
-    for (size_t i = 0; i < n && i < 4096; i++)
-        fat_changed |= lbas[i] >= c->g.fatbase && lbas[i] < fat_end;
-    uint32_t fsi = fat_changed ? damage_fsinfo_free(d, &c->g) : UINT32_MAX;
-    if (fsi != UINT32_MAX && fsi != damage_count_free(d, &c->g)) {
-        say(out, c, "%s", "the FAT changed before FSInfo was invalidated");
-        return false;
-    }
     // A repair that finished (a cut) checked what it left; else check it here.
     static chk_t now;
     const chk_t *seen = &rep_final;
@@ -538,8 +455,7 @@ static bool clean(fsck_disk_t *d, void *ctx, FILE *out) {
     bool frees = !c->want.unread, trims = frees && !c->want.cross_links;
     for (unsigned i = 0; i < now->n; i++) {
         const char *l = now->lines[i];
-        if ((frees && is_lost(l)) || is_reached_free(l) || is_fat_diff(l) ||
-            is_stale_fsinfo(l) || (trims && is_trimmable(l))) {
+        if ((frees && is_lost(l)) || is_reached_free(l) || (trims && is_trimmable(l))) {
             say(out, c, "left after repair: %s", l);
             return false;
         }
@@ -548,11 +464,6 @@ static bool clean(fsck_disk_t *d, void *ctx, FILE *out) {
         now->res.reached_free ||
         now->res.long_chains != (trims ? 0 : c->before.res.long_chains)) {
         say(out, c, "%s", "lost, reached-but-free clusters or long chains left after repair");
-        return false;
-    }
-    uint32_t fsi = c->exfat ? UINT32_MAX : damage_fsinfo_free(d, &c->g);
-    if (fsi != UINT32_MAX && fsi != damage_count_free(d, &c->g)) {
-        say(out, c, "%s", "the FSInfo free count is stale");
         return false;
     }
     if (!files_as(d, &c->dmg_fp, NULL, 0, out) ||
@@ -576,12 +487,11 @@ static bool plan_is(const case_t *c, const fsck_plan_t *p) {
     const fsck_plan_t *w = &c->want;
     return p->lost_clusters == w->lost_clusters && p->reached_free == w->reached_free &&
            p->trims == w->trims && p->trim_clusters == w->trim_clusters &&
-           p->fat_sectors == w->fat_sectors && p->fsinfo == w->fsinfo &&
            p->cross_links == w->cross_links && p->unread == w->unread && !p->empty_chains;
 }
 
-// Repair once to the end and hold it to the properties; then, with `faults`, every fault (exFAT,
-// with `mid`, cuts and failed writes with WINDOW_MID too).
+// Repair once to the end and hold it to the properties; then, with `faults`, every fault (with
+// `mid`, cuts and failed writes with WINDOW_MID too).
 static uint32_t fault_cases, fault_runs, cut_points, mid_cuts;
 
 static void repair_case(case_t *c, bool faults, bool mid) {
@@ -600,8 +510,6 @@ static void repair_case(case_t *c, bool faults, bool mid) {
     CHECK_EQ(dn->trims, trims ? p->trims : 0);
     CHECK_EQ(dn->lost_clusters, frees ? p->lost_clusters + (trims ? p->trim_clusters : 0) : 0);
     CHECK_EQ(dn->reached_free, p->reached_free);
-    CHECK_EQ(dn->fat_sectors, p->fat_sectors);
-    CHECK_EQ(dn->fsinfo, p->fsinfo);
     CHECK_EQ(c->rep.writes > 0, fsck_plan_writes(p));
     bool ok = clean(c->d, c, stderr);
     CHECK(ok);
@@ -633,14 +541,14 @@ static void repair_case(case_t *c, bool faults, bool mid) {
 
     fault_run_t r = {.name = c->name, .seed = c->seed, .disk = c->d, .repair = run_repair,
                      .repair_ctx = c, .after = no_worse, .clean = clean, .prop_ctx = c,
-                     .read_stride = c->exfat ? XREAD_STRIDE : READ_STRIDE};
+                     .read_stride = XREAD_STRIDE};
     fault_result_t res;
     uint32_t failures = fault_run_all(&r, &res);
     CHECK_EQ(failures, 0);
     fault_cases += res.cases;
     fault_runs++;
     cut_points += res.total_writes + 1;         // cut after 0 … total writes
-    if (c->exfat && mid) {
+    if (mid) {
         // A bitmap sector is written in each pass whose window covers part of it.
         c->window = WINDOW_MID;
         c->budget = 3;
@@ -658,22 +566,15 @@ static void repair_case(case_t *c, bool faults, bool mid) {
 
 // --- the base images ------------------------------------------------------------------------
 
-// Populated FAT32 images, one FAT and two: 0 and 1 small (512-byte clusters, 67808 of them, the
-// fewest FAT32 allows at this size), 2 and 3 the harness's (1 KB clusters, about 130000). A
-// repair reads the whole FAT three or four times, so the many repairs of the fault runs and the
-// random seeds use the small ones; the catalogue runs on all four.
-//
-// Then exFAT images, XBASES of them from base[XBASE] on, as `sd format` makes them (n_fat 1,
-// align 8192), with and without a partition table (FM_SFD): 32 MB with 512-byte clusters, about
-// 57000 of them (14 bitmap sectors), the same tree plus FAT-chained files.
-#define BASES          4
-#define XBASE          BASES
+// exFAT images, XBASES of them from base[XBASE] on, as `sd format` makes them (n_fat 1, align
+// 8192), with and without a partition table (FM_SFD): 32 MB with 512-byte clusters, about 57000
+// of them (14 bitmap sectors), the populated tree plus FAT-chained files.
+#define XBASE          0
 #define XBASES         2
-#define SMALL_SECTORS  76000u
 #define XSECTORS       65536u
-static fsck_disk_t *base[BASES + XBASES];
-static fsck_fp_t base_fp[BASES + XBASES];
-static damage_catalog_t base_cat[BASES + XBASES];
+static fsck_disk_t *base[XBASE + XBASES];
+static fsck_fp_t base_fp[XBASE + XBASES];
+static damage_catalog_t base_cat[XBASE + XBASES];
 
 // Append `size` bytes of the pattern to `path`.
 static bool append(const char *path, uint32_t size) {
@@ -692,7 +593,7 @@ static bool append(const char *path, uint32_t size) {
     return f_close(&fp) == FR_OK && ok;
 }
 
-// exFAT: files grown in turns, so FatFs gives each several fragments and a FAT chain (the
+// Files grown in turns, so FatFs gives each several fragments and a FAT chain (the
 // populated tree's files, each written at once, are NoFatChain); and NoFatChain files with
 // free clusters after them (a file between them deleted).
 static bool fragment(void) {
@@ -720,16 +621,9 @@ static bool fragment(void) {
 }
 
 static void setup(void) {
-    for (int k = 0; k < BASES + XBASES; k++) {
-        BYTE n_fat = (BYTE)(k % 2 + 1);
-        if (k >= XBASE)
-            base[k] = fsck_disk_format(XSECTORS, (BYTE)(FM_EXFAT | (k % 2 ? FM_SFD : 0)), 1,
-                                       SECTOR);
-        else
-            base[k] = k < 2 ? fsck_disk_format(SMALL_SECTORS, FM_FAT32, n_fat, SECTOR)
-                            : fsck_disk_fat32(n_fat);
-        if (!base[k] || !fsck_disk_mount(base[k]) || !fsck_disk_populate() ||
-            (k >= XBASE && !fragment()))
+    for (int k = XBASE; k < XBASE + XBASES; k++) {
+        base[k] = fsck_disk_format(XSECTORS, (BYTE)(FM_EXFAT | (k % 2 ? FM_SFD : 0)), 1, SECTOR);
+        if (!base[k] || !fsck_disk_mount(base[k]) || !fsck_disk_populate() || !fragment())
             abort();
         fsck_disk_unmount();
         CHECK(fsck_fp_take(base[k], &base_fp[k]));
@@ -738,7 +632,7 @@ static void setup(void) {
 }
 
 static void teardown(void) {
-    for (int k = 0; k < BASES + XBASES; k++) {
+    for (int k = XBASE; k < XBASE + XBASES; k++) {
         fsck_fp_free(&base_fp[k]);
         damage_catalog_free(&base_cat[k]);
         fsck_disk_free(base[k]);
@@ -749,7 +643,7 @@ static void teardown(void) {
 
 TEST(clean_image) {
     // Nothing to repair: the plan is empty and nothing is written.
-    for (int k = 0; k < BASES + XBASES; k++) {
+    for (int k = XBASE; k < XBASE + XBASES; k++) {
         fsck_disk_t *d = fsck_disk_copy(base[k]);
         fsck_disk_snapshot(d);
         fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
@@ -773,42 +667,6 @@ TEST(new_refuses) {
     CHECK(fsck_repair_new(&io, mem, fsck_repair_state_size() + FSCK_WINDOW_MIN + 8) != NULL);
 }
 
-// Every kind, alone, on each base image it applies to; on the small ones, then through every
-// fault.
-TEST(damage_catalogue) {
-    static case_t c;
-    unsigned cases = 0;
-    for (int k = 0; k < BASES; k++) {
-        for (unsigned kind = 0; kind < DAMAGE_FAT32_KINDS; kind++) {
-            if (kind == DAMAGE_FAT_COPIES && k % 2 == 0)
-                continue;                       // needs two FATs
-            for (uint64_t seed = 1; seed <= 2; seed++) {
-                memset(&c, 0, sizeof(c));
-                c.name = damage_fat32_kinds[kind].name;
-                c.seed = seed * 1000 + kind;
-                c.d = fsck_disk_copy(base[k]);
-                c.dm.seed = c.seed;
-                c.dm.n = 1;
-                CHECK(damage_apply(c.d, &base_cat[k], &damage_fat32_kinds[kind], c.seed,
-                                   &c.dm.f[0]));
-                case_setup(&c, &base_cat[k], &base_fp[k]);
-                if (kind == DAMAGE_OVERLONG_XLINK) {
-                    // §10.4: the trim is skipped, and both files read the same.
-                    CHECK(c.want.cross_links && c.want.trims == 1);
-                    CHECK_EQ(fsck_fp_diff(&base_fp[k], &c.dmg_fp, NULL, 0, stderr), 0);
-                }
-                repair_case(&c, seed == 1 && k < 2, false);
-                if (kind == DAMAGE_OVERLONG_XLINK)
-                    CHECK(c.rep.done.trims == 0 && c.rep.plan.cross_links);
-                cases++;
-                case_free(&c);
-                fsck_disk_free(c.d);
-            }
-        }
-    }
-    CHECK_EQ(cases, 2 * 2 * (2 * DAMAGE_FAT32_KINDS - 1));
-}
-
 // The exFAT kinds, alone, on both exFAT images; on the first, then through every fault.
 TEST(exfat_damage_catalogue) {
     static case_t c;
@@ -830,7 +688,6 @@ TEST(exfat_damage_catalogue) {
                 CHECK(damage_apply(c.d, &base_cat[k], &damage_exfat_kinds[kind], c.seed,
                                    &c.dm.f[0]));
                 case_setup(&c, &base_cat[k], &base_fp[k]);
-                CHECK(c.exfat);
                 if (kind == DAMAGE_X_OVERLONG_XLINK) {
                     // §10.4: the trim is skipped, and both files read the same.
                     CHECK(c.want.cross_links && c.want.trims == 1);
@@ -850,35 +707,6 @@ TEST(exfat_damage_catalogue) {
 }
 
 // One to four faults of every kind, the first repairable, over many seeds.
-TEST(random_damage) {
-    static case_t c;
-    unsigned kinds_seen[DAMAGE_FAT32_KINDS] = {0};
-    uint32_t runs0 = fault_runs, cases0 = fault_cases, cuts0 = cut_points;
-    for (uint64_t seed = 1; seed <= SEEDS; seed++) {
-        int k = (int)(seed % 2);
-        memset(&c, 0, sizeof(c));
-        c.name = "random damage";
-        c.seed = seed;
-        c.d = fsck_disk_copy(base[k]);
-        CHECK(damage_random(c.d, &base_cat[k], damage_fat32_kinds, DAMAGE_FAT32_KINDS, seed,
-                            &c.dm));
-        for (unsigned i = 0; i < c.dm.n; i++)
-            kinds_seen[c.dm.f[i].kind - damage_fat32_kinds]++;
-        case_setup(&c, &base_cat[k], &base_fp[k]);
-        repair_case(&c, seed <= FAULT_SEEDS, false);
-        case_free(&c);
-        fsck_disk_free(c.d);
-    }
-    for (unsigned kind = 0; kind < DAMAGE_FAT32_KINDS; kind++)
-        CHECK(kinds_seen[kind] > 0);
-    uint32_t runs = fault_runs - runs0, cases = fault_cases - cases0, cuts = cut_points - cuts0;
-    printf("random damage: %u seeds, %u through every fault; fault runs: %" PRIu32 " cases, %" PRIu32
-           " faulted repairs (%" PRIu32 " cuts, %" PRIu32 " failed writes, %" PRIu32
-           " failed reads)\n", SEEDS, FAULT_SEEDS, runs, cases, cuts, cuts - runs,
-           cases - 2 * cuts + runs);
-}
-
-// The same on exFAT.
 TEST(exfat_random_damage) {
     static case_t c;
     unsigned kinds_seen[DAMAGE_EXFAT_KINDS] = {0};
@@ -907,103 +735,6 @@ TEST(exfat_random_damage) {
            PRIu32 " failed reads); %u also with WINDOW_MID: %" PRIu32 " cuts, %" PRIu32
            " failed writes\n", XSEEDS, XFAULT_SEEDS, runs, cases, cuts, cuts - runs,
            cases - 2 * cuts + runs, XMID_SEEDS, mid, mid - XMID_SEEDS);
-}
-
-// A directory whose chain breaks: FatFs still reads entries the walk can't, so nothing is
-// freed or trimmed, even with a lost chain and an over-long file elsewhere.
-TEST(unread_directory_frees_nothing) {
-    fsck_disk_t *d = fsck_disk_copy(base[0]);
-    damage_fat32_t g;
-    CHECK(damage_fat32_parse(d, &g));
-    damage_fault_t lost, longer;
-    CHECK(damage_apply(d, &base_cat[0], &damage_fat32_kinds[DAMAGE_LOST_CHAIN], 5, &lost));
-    CHECK(damage_apply(d, &base_cat[0], &damage_fat32_kinds[DAMAGE_OVERLONG], 6, &longer));
-    int i = damage_catalog_find(&base_cat[0], "/dir/sub");
-    CHECK(i >= 0);
-    if (i < 0)
-        return;
-    uint32_t cl = base_cat[0].e[i].clust;
-    damage_fat_set(d, &g, DAMAGE_ALL_COPIES, cl, 0);           // its first cluster: free
-    fsck_disk_snapshot(d);
-    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
-                    .sectors = fsck_disk_sectors(d)};
-    rep_t r;
-    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
-    CHECK(r.plan.unread);
-    CHECK(r.plan.lost_clusters >= lost.n_clusters);
-    CHECK_EQ(r.plan.trims, 1);
-    // Freeing the directory's cluster made FSInfo stale: that is all that is written. It is
-    // set unknown first, then to the final check's count (#558), which is what the FAT says:
-    // two writes, of the one sector.
-    CHECK(r.plan.fsinfo);
-    CHECK_EQ(r.writes, 2);
-    CHECK_EQ(r.done.lost_clusters + r.done.trims, 0);
-    uint64_t lba[2];
-    CHECK_EQ(fsck_disk_changed(d, lba, 2), 1);
-    CHECK_EQ(lba[0], g.vol + g.fsinfo);
-    uint32_t fsi = damage_fsinfo_free(d, &g);
-    CHECK(fsi != UINT32_MAX);
-    CHECK_EQ(fsi, damage_count_free(d, &g));
-    CHECK_EQ(fsi, rep_final.res.free_clusters);
-    CHECK(r.left.unread && r.left.lost_clusters == r.plan.lost_clusters);
-    fsck_disk_free(d);
-}
-
-// A FAT32 directory whose chain runs on past the 65,536 entries FatFs reads (2 MB): the check
-// reads that far, notes it, and nothing is freed, not even a lost chain elsewhere.
-TEST(directory_past_fatfs_limit_frees_nothing) {
-    fsck_disk_t *d = fsck_disk_copy(base[0]);
-    damage_fat32_t g;
-    CHECK(damage_fat32_parse(d, &g));
-    damage_fault_t lost;
-    CHECK(damage_apply(d, &base_cat[0], &damage_fat32_kinds[DAMAGE_LOST_CHAIN], 5, &lost));
-    int i = damage_catalog_find(&base_cat[0], "/dir/sub");
-    CHECK(i >= 0);
-    if (i < 0)
-        return;
-    uint32_t chain[64];
-    bool ended;
-    uint32_t n = damage_chain(d, &g, base_cat[0].e[i].clust, chain, 64, &ended);
-    CHECK(ended && n >= 1 && n < 64);
-    // Its free entries deleted (0xE5, which FatFs skips, so it doesn't end there), and more
-    // clusters of those to 1 cluster past the 2 MB.
-    uint8_t s[512] = {0};
-    for (uint32_t j = 0; j < n; j++)
-        for (uint32_t k = 0; k < g.spc; k++) {
-            uint64_t lba = g.database + (uint64_t)(chain[j] - 2) * g.spc + k;
-            fsck_disk_get(d, lba, s);
-            for (unsigned o = 0; o < 512; o += 32)
-                if (!s[o])
-                    s[o] = 0xE5;
-            fsck_disk_put(d, lba, s);
-        }
-    uint32_t more = 65536u * 32u / (g.spc * 512u) + 1 - n, last = chain[n - 1];
-    memset(s, 0, sizeof(s));
-    for (unsigned k = 0; k < 512; k += 32)
-        s[k] = 0xE5;
-    for (uint32_t c = 2; more && c < g.count + 2; c++) {
-        if (damage_fat_get(d, &g, 0, c))
-            continue;
-        for (uint32_t k = 0; k < g.spc; k++)
-            fsck_disk_put(d, g.database + (uint64_t)(c - 2) * g.spc + k, s);
-        damage_fat_set(d, &g, DAMAGE_ALL_COPIES, last, c);
-        damage_fat_set(d, &g, DAMAGE_ALL_COPIES, c, 0x0FFFFFFF);
-        last = c;
-        more--;
-    }
-    CHECK_EQ(more, 0);
-    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
-                    .sectors = fsck_disk_sectors(d)};
-    rep_t r;
-    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
-    CHECK(has_line(&rep_check, "note: /dir/sub: more than 65536 entries: the rest isn't checked, "
-                               "and nothing is freed"));
-    CHECK(r.plan.unread);
-    CHECK(r.plan.lost_clusters >= lost.n_clusters);
-    CHECK_EQ(r.done.lost_clusters, 0);
-    for (uint32_t k = 0; k < lost.n_clusters; k++)
-        CHECK(damage_fat_get(d, &g, 0, lost.clusters[k]) != 0);
-    fsck_disk_free(d);
 }
 
 // exFAT: FatFs reads a directory up to MAX_DIR_EX (8,388,608 entries), so the check does too.
@@ -1207,8 +938,7 @@ TEST(exfat_directory_past_fatfs_limit_frees_nothing) {
 
 // The mount checks SOS's FatFs carries from R0.16 patch 2 (src/files/patches/
 // fatfs-mount-checks.patch): FatFs refuses each volume, and the checker refuses it with its
-// reason. Each is one the unpatched FatFs mounts: 0x80000001 sectors per FAT times two FATs is
-// 2 in 32 bits, and 255 clusters pass every other exFAT check.
+// reason. It is one the unpatched FatFs mounts: 255 clusters pass every other exFAT check.
 static bool checker_refuses(fsck_disk_t *d, const char *why) {
     chk_t *c = malloc(sizeof(*c));
     if (!c)
@@ -1221,26 +951,40 @@ static bool checker_refuses(fsck_disk_t *d, const char *why) {
     return ok;
 }
 
+// SOS uses exFAT cards only: on a FAT32 card the first check refuses the volume, the repair
+// stops there, and nothing is written.
+TEST(fat32_refused) {
+    fsck_disk_t *d = fsck_disk_fat32(1);
+    CHECK(d && fsck_disk_mount(d));
+    if (!d)
+        return;
+    CHECK(fsck_disk_populate());
+    fsck_disk_unmount();
+    fsck_disk_snapshot(d);
+    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
+                    .sectors = fsck_disk_sectors(d)};
+    rep_t r;
+    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 1);
+    CHECK_EQ(r.status, FSCK_FAILED);
+    CHECK_EQ(r.failed_in, FSCK_PHASE_CHECK);
+    CHECK(r.final.why && !strcmp(r.final.why, "the card is FAT32; SOS uses exFAT cards only"));
+    CHECK(r.final.not_exfat && !strcmp(r.final.not_exfat, "FAT32"));
+    CHECK_EQ(r.final.kind, FSCK_KIND_NONE);
+    CHECK_EQ(r.final.passes, 0);
+    CHECK_EQ(rep_check.n, 0);                                   // nothing reported
+    CHECK_EQ(r.writes, 0);
+    uint64_t lba;
+    CHECK_EQ(fsck_disk_changed(d, &lba, 1), 0);
+    fsck_disk_free(d);
+}
+
 TEST(fatfs_refuses_what_r016p2_refuses) {
     uint8_t s[512];
-    fsck_disk_t *d = fsck_disk_copy(base[1]);                   // FAT32, two FATs
-    damage_fat32_t g;
-    CHECK(damage_fat32_parse(d, &g));
-    CHECK_EQ(g.nfats, 2);
-    fsck_disk_get(d, g.vol, s);
-    uint32_t v = 0x80000001u;
-    memcpy(s + 36, &v, 4);                                      // BPB_FATSz32, little-endian
-    fsck_disk_put(d, g.vol, s);
-    CHECK(!fsck_disk_mount(d));
-    fsck_disk_unmount();
-    CHECK(checker_refuses(d, "FAT of 0x200000 sectors or more"));
-    fsck_disk_free(d);
-
-    d = fsck_disk_copy(base[XBASE]);                            // exFAT
+    fsck_disk_t *d = fsck_disk_copy(base[XBASE]);               // exFAT
     damage_exfat_t x;
     CHECK(damage_exfat_parse(d, &x));
     fsck_disk_get(d, x.vol, s);
-    v = 255;
+    uint32_t v = 255;
     memcpy(s + 92, &v, 4);                                      // ClusterCount
     fsck_disk_put(d, x.vol, s);
     CHECK(!fsck_disk_mount(d));
@@ -1294,58 +1038,6 @@ TEST(exfat_directory_chain_past_its_size_frees_nothing) {
     CHECK_EQ(f_stat(path, &fi), FR_OK);
     CHECK_EQ(fi.fsize, 5000);
     fsck_disk_unmount();
-    fsck_disk_free(d);
-}
-
-// FSInfo already unknown before the repair: the repair doesn't invalidate it, so it doesn't set
-// it either (#558): FatFs counts it at the next mount, as before. Not in the damage catalogue,
-// whose stale-FSInfo fault refuses an FSInfo that is unknown already.
-TEST(unknown_fsinfo_is_left_unknown) {
-    fsck_disk_t *d = fsck_disk_copy(base[0]);
-    damage_fat32_t g;
-    CHECK(damage_fat32_parse(d, &g));
-    uint8_t s[512];
-    fsck_disk_get(d, g.vol + g.fsinfo, s);
-    memset(s + 488, 0xff, 4);
-    fsck_disk_put(d, g.vol + g.fsinfo, s);
-    damage_fault_t lost;
-    CHECK(damage_apply(d, &base_cat[0], &damage_fat32_kinds[DAMAGE_LOST_CHAIN], 7, &lost));
-    fsck_disk_snapshot(d);
-    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
-                    .sectors = fsck_disk_sectors(d)};
-    rep_t r;
-    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
-    CHECK(r.plan.lost_clusters >= lost.n_clusters);
-    CHECK(!r.plan.fsinfo);
-    CHECK_EQ(damage_fsinfo_free(d, &g), UINT32_MAX);
-    static uint64_t lba[64];
-    size_t n = fsck_disk_changed(d, lba, 64);
-    CHECK(n > 0);
-    for (size_t i = 0; i < n && i < 64; i++)
-        CHECK(lba[i] != g.vol + g.fsinfo);
-    fsck_disk_free(d);
-}
-
-// An empty file with a chain isn't trimmed: its entry would have to change.
-TEST(empty_file_with_chain) {
-    fsck_disk_t *d = fsck_disk_copy(base[0]);
-    int i = damage_catalog_find(&base_cat[0], "/var/log/messages");
-    CHECK(i >= 0);
-    if (i < 0)
-        return;
-    const damage_entry_t *e = &base_cat[0].e[i];
-    uint8_t s[SECTOR];
-    fsck_disk_get(d, e->dir_lba, s);
-    memset(s + e->dir_ofs + 28, 0, 4);                          // size 0, chain kept
-    fsck_disk_put(d, e->dir_lba, s);
-    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
-                    .sectors = fsck_disk_sectors(d)};
-    rep_t r;
-    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
-    CHECK_EQ(r.plan.empty_chains, 1);
-    CHECK_EQ(r.plan.trims, 0);
-    CHECK(!fsck_plan_writes(&r.plan));
-    CHECK_EQ(r.left.empty_chains, 1);
     fsck_disk_free(d);
 }
 
@@ -1411,9 +1103,9 @@ TEST(exfat_broken_chain_frees_nothing) {
 
 // Stopping at the plan writes nothing.
 TEST(stop_at_plan) {
-    fsck_disk_t *d = fsck_disk_copy(base[1]);
+    fsck_disk_t *d = fsck_disk_copy(base[XBASE]);
     damage_fault_t f;
-    CHECK(damage_apply(d, &base_cat[1], &damage_fat32_kinds[DAMAGE_LOST_CHAIN], 9, &f));
+    CHECK(damage_apply(d, &base_cat[XBASE], &damage_exfat_kinds[DAMAGE_X_LOST_RUN], 9, &f));
     fsck_disk_snapshot(d);
     fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
                     .sectors = fsck_disk_sectors(d)};
@@ -1427,7 +1119,7 @@ TEST(stop_at_plan) {
     CHECK_EQ(st, FSCK_PLAN);
     CHECK_EQ(fsck_repair_phase(r), FSCK_PHASE_PLAN);
     CHECK_EQ(fsck_repair_plan(r)->lost_clusters, f.n_clusters);
-    CHECK(fsck_repair_plan(r)->fsinfo);
+    CHECK(fsck_plan_writes(fsck_repair_plan(r)));
     CHECK_EQ(fsck_repair_step(r, 8), FSCK_PLAN);              // waits
     CHECK_EQ(fsck_repair_writes(r), 0);
     uint64_t lba;
@@ -1481,22 +1173,17 @@ TEST_MAIN(
     setup();
     RUN(new_refuses);
     RUN(clean_image);
+    RUN(fat32_refused);
     RUN(fatfs_refuses_what_r016p2_refuses);
     RUN(exfat_empty_file_with_chain);
     RUN(stop_at_plan);
-    RUN(unread_directory_frees_nothing);
-    RUN(directory_past_fatfs_limit_frees_nothing);
     RUN(exfat_directory_past_65536_entries);
     RUN(exfat_directory_past_fatfs_limit_frees_nothing);
     RUN(exfat_directory_chain_past_its_size_frees_nothing);
-    RUN(unknown_fsinfo_is_left_unknown);
-    RUN(empty_file_with_chain);
     RUN(exfat_one_write_per_sector);
     RUN(exfat_broken_chain_frees_nothing);
     RUN(exfat_fuzz_seeds);
-    RUN(damage_catalogue);
     RUN(exfat_damage_catalogue);
-    RUN(random_damage);
     RUN(exfat_random_damage);
     RUN(steps_within_budget);
     teardown();

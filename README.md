@@ -30,7 +30,7 @@ runs SOS day to day, with secure boot on.
   - `gzip`, `gunzip`, `zcat` and `tar`, extracting into the card.
 
   The card is encrypted with XTS-AES-128 under a key derived from the board's root secret.
-  Both exFAT and FAT32 work. The board formats the card itself (`sd format`, encrypted or
+  SOS uses exFAT cards. The board formats the card itself (`sd format`, encrypted or
   plain), and `sd check` checks the file system and repairs it, with no computer needed.
 - **HTTPS:** a TLS 1.3 client that checks certificates against a small list of trusted roots,
   to which you can add your own. `fetch` downloads to the card or into a pipe, and `http`
