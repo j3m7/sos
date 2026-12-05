@@ -1053,10 +1053,12 @@ TEST(exfat_directory_past_65536_entries) {
     fsck_disk_free(d);
 }
 
-// exFAT: /d's stream entry (in the root's first cluster: file entry, stream entry, one name
-// entry) given DataLength and ValidDataLength `len`, NoFatChain set or not, and the set's
-// checksum made again. False if the set isn't there.
-static bool set_d_length(fsck_disk_t *d, const damage_exfat_t *g, uint64_t len, bool no_fat) {
+// exFAT: the stream entry of the root's one-character file or directory `name` (in the root's
+// first cluster: file entry, stream entry, one name entry) given DataLength and ValidDataLength
+// `len`, NoFatChain set (1), clear (0) or kept (-1), and the set's checksum made again. False if
+// the set isn't there.
+static bool set_root_length(fsck_disk_t *d, const damage_exfat_t *g, char name, uint64_t len,
+                            int no_fat) {
     uint64_t lba = g->heap + (uint64_t)(g->root - 2) * g->spc;
     uint8_t set[3 * 32];
     for (uint32_t k = 0; k < g->spc; k++) {
@@ -1064,10 +1066,11 @@ static bool set_d_length(fsck_disk_t *d, const damage_exfat_t *g, uint64_t len, 
         fsck_disk_get(d, lba + k, s);
         for (unsigned o = 0; o + sizeof(set) <= 512; o += 32) {
             if (s[o] != 0x85 || s[o + 1] != 2 || s[o + 32] != 0xC0 || s[o + 64] != 0xC1 ||
-                    s[o + 32 + 3] != 1 || s[o + 66] != 'd')
+                    s[o + 32 + 3] != 1 || s[o + 66] != name)
                 continue;
             memcpy(set, s + o, sizeof(set));
-            set[32 + 1] = (uint8_t)(no_fat ? set[32 + 1] | 0x02 : set[32 + 1] & ~0x02);
+            if (no_fat >= 0)
+                set[32 + 1] = (uint8_t)(no_fat ? set[32 + 1] | 0x02 : set[32 + 1] & ~0x02);
             for (int b = 0; b < 8; b++)
                 set[32 + 8 + b] = set[32 + 24 + b] = (uint8_t)(len >> (8 * b));
             uint16_t sum = 0;
@@ -1082,6 +1085,95 @@ static bool set_d_length(fsck_disk_t *d, const damage_exfat_t *g, uint64_t len, 
         }
     }
     return false;
+}
+
+// exFAT: /d's stream entry, as set_root_length() makes it.
+static bool set_d_length(fsck_disk_t *d, const damage_exfat_t *g, uint64_t len, bool no_fat) {
+    return set_root_length(d, g, 'd', len, no_fat ? 1 : 0);
+}
+
+// exFAT: a FAT chain from `c` to its end mark (at most `max`, -1 if it doesn't end properly).
+static int xfat_chain(const fsck_disk_t *d, const damage_exfat_t *g, uint32_t c, uint32_t *out,
+                      int max) {
+    for (int n = 0; n < max; n++) {
+        if (c < 2 || c > g->count + 1)
+            return -1;
+        out[n] = c;
+        c = damage_xfat_get(d, g, c);
+        if (c >= 0xFFFFFFF8u)
+            return n + 1;
+    }
+    return -1;
+}
+
+// exFAT: a file of size 0 that still has its first cluster (a power cut in a write or a
+// truncate), FAT-chained (/a) and NoFatChain (/c) (#983). FatFs's next write at offset 0 goes
+// into that cluster without asking the bitmap, and /a's chain is followed through the FAT (its
+// write, its f_unlink), so those clusters are the entry's: never freed. The entries are left
+// alone (counted in empty_chains, reported); /c's clusters past its first are lost, as FatFs
+// takes the next from the bitmap. A cleared bit in /a's chain is set again. After the repair,
+// FatFs writes /a and a new file, and no two files share a cluster.
+TEST(exfat_empty_file_with_chain) {
+    fsck_disk_t *d = fsck_disk_format(XSECTORS, FM_EXFAT, 1, SECTOR);
+    CHECK(d && fsck_disk_mount(d));
+    if (!d)
+        return;
+    for (unsigned round = 0; round < 4; round++)             // /a and /b grown in turns
+        CHECK(append("/a", 1500) && append("/b", 1500));
+    CHECK(fsck_disk_put_file("/c", 6000, 0));                   // written at once: NoFatChain
+    fsck_disk_unmount();
+    damage_catalog_t cat;
+    CHECK(damage_catalog(d, &cat));
+    int ia = damage_catalog_find(&cat, "/a"), ic = damage_catalog_find(&cat, "/c");
+    CHECK(ia >= 0 && ic >= 0);
+    if (ia < 0 || ic < 0)
+        return;
+    CHECK(!cat.e[ia].contig && cat.e[ic].contig);
+    uint32_t a_first = cat.e[ia].clust, c_first = cat.e[ic].clust;
+    damage_catalog_free(&cat);
+    damage_exfat_t g;
+    CHECK(damage_exfat_parse(d, &g));
+    uint32_t a_chain[64];
+    int a_n = xfat_chain(d, &g, a_first, a_chain, 64);
+    CHECK_EQ(a_n, 12);                                          // 6000 bytes, 512-byte clusters
+    if (a_n < 2)
+        return;
+    CHECK(set_root_length(d, &g, 'a', 0, -1));
+    CHECK(set_root_length(d, &g, 'c', 0, -1));
+    damage_bit_set(d, &g, a_chain[1], false);                   // reached, but free
+    fsck_io_t io = {.read = fsck_disk_read, .write = fsck_disk_write, .ctx = d,
+                    .sectors = fsck_disk_sectors(d)};
+    rep_t r;
+    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
+    char want[80];
+    snprintf(want, sizeof(want), "/a: size 0 but first cluster %" PRIu32, a_first);
+    CHECK(has_line(&rep_check, want));
+    snprintf(want, sizeof(want), "/c: size 0 but first cluster %" PRIu32, c_first);
+    CHECK(has_line(&rep_check, want));
+    CHECK_EQ(r.plan.empty_chains, 2);
+    CHECK_EQ(r.plan.trims, 0);
+    CHECK_EQ(r.plan.lost_clusters, 11);                         // /c's run past its first
+    CHECK_EQ(r.plan.reached_free, 1);
+    CHECK_EQ(r.check.cross_linked, 0);
+    CHECK_EQ(r.left.empty_chains, 2);
+    CHECK_EQ(r.left.lost_clusters, 0);
+    CHECK_EQ(r.left.reached_free, 0);
+    for (int i = 0; i < a_n; i++)
+        CHECK(damage_bit_get(d, &g, a_chain[i]));
+    CHECK(damage_bit_get(d, &g, c_first));
+    CHECK(!damage_bit_get(d, &g, c_first + 1));
+
+    // FatFs on the repaired volume: a new file first, then /a written from offset 0.
+    CHECK(fsck_disk_mount(d));
+    CHECK(fsck_disk_put_file("/n", 20000, 1));
+    CHECK(append("/a", 6000));
+    CHECK(append("/c", 1500));
+    fsck_disk_unmount();
+    CHECK_EQ(repair_with(&io, WINDOW_BIG, 64, &r), 0);
+    CHECK_EQ(r.check.cross_linked, 0);
+    CHECK_EQ(r.check.problems, 0);
+    CHECK_EQ(r.plan.empty_chains, 0);
+    fsck_disk_free(d);
 }
 
 // exFAT: a subdirectory whose DataLength is more than FatFs reads (MAX_DIR_EX, 256 MB): read
@@ -1390,6 +1482,7 @@ TEST_MAIN(
     RUN(new_refuses);
     RUN(clean_image);
     RUN(fatfs_refuses_what_r016p2_refuses);
+    RUN(exfat_empty_file_with_chain);
     RUN(stop_at_plan);
     RUN(unread_directory_frees_nothing);
     RUN(directory_past_fatfs_limit_frees_nothing);

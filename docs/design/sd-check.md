@@ -461,7 +461,12 @@ Left alone, though §10.1 would otherwise repair them:
   so it looks lost; on FAT32 that cluster is already free or marked bad, but on exFAT its bit
   is what keeps FatFs from handing it to another file.
 - **An empty file with a chain** (size 0, a start cluster) isn't trimmed: trimming it to no
-  clusters would mean writing its directory entry. It stays a note.
+  clusters would mean writing its directory entry. It stays a note. On exFAT its clusters are
+  still the entry's (#983): FatFs's next write at offset 0 goes into the first cluster without
+  asking the bitmap, and a FAT-chained file's later clusters (its writes, its `f_unlink`) follow
+  the FAT from there. So the check follows the chain (a NoFatChain file: its first cluster
+  only, as FatFs takes the next from the bitmap), those clusters are never lost or freed, and a
+  clear bit among them is set like any reached cluster's.
 - **FSInfo** is written only when it is valid, lies inside the reserved area (else it is a FAT
   sector too), isn't already `0xFFFFFFFF`, and is either stale or the repair writes anything
   else.
