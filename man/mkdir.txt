@@ -10,8 +10,8 @@ DESCRIPTION
     the extra TLS root certificates, mail accounts), or /var itself.
 
     A refusal says why: 'already exists', 'the card is full', or 'its
-    directory can't take another entry' (a FAT12 or FAT16 card's root
-    directory holds a fixed number of names).
+    directory can't take another entry' (an exFAT directory holds at most
+    256 MB of entries: millions of names).
 
 SEE ALSO
     rm, ls, tls

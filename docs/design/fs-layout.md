@@ -334,7 +334,8 @@ The PR that lands the move says so.
 - `src/files/path.h` and `path.c`: the three rules replace `PATH_PROTECTED_DIR`,
   `PATH_LOG_*` and `PATH_MAIL_*`. Also `tests/fuzz/fat_model.h`, `tests/test_path.c` and
   `tests/test_path_fatfs.c`, which checks each protected directory by its 8.3 name on a real
-  FAT32 image.
+  FAT32 image (since [exfat-only.md](exfat-only.md), on a real exFAT image, which has no 8.3
+  names).
 - **One header of card paths** (`src/files/cardpaths.h`, name open), used by:
   - `LOGFILE_DIR` (`core/logfile.h`);
   - `CERTSTORE_FILE` and the `"/certs"` strings in `tls/certadd.c` and `files/card_check.c`;

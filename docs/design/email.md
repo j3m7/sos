@@ -241,7 +241,8 @@ redirect through a browser on another machine.
      to check that the board's wolfSSL accepts the chain. Login needs a real account (D6).
    - A FatFs test: create, then rename (a flag change), about 5000 message-sized files in one
      directory, on FAT32 and on exFAT; time each, and a full listing. The answer may be
-     "recommend exFAT" or a first-sync limit (§9.2).
+     "recommend exFAT" or a first-sync limit (§9.2). (Measured in #342, results in #357;
+     since [exfat-only.md](exfat-only.md) SOS mounts exFAT only.)
 1. **IMAP parser** (pure C, host tests, fuzz target), in two parts (#374): **1a** the lexer,
    status/continuation/CAPABILITY/EXISTS/LIST/SEARCH/STATUS responses, the command builder and
    modified UTF-7 (src/mail/, #375, merged); **1b** FETCH: FLAGS, UID, ENVELOPE, BODYSTRUCTURE
@@ -341,7 +342,8 @@ separator problem were solved) uses its default `maildir:` location.
 
 Phase 0 measures create and rename of about 5000 messages in one directory on both (§7). The
 answer may be to recommend exFAT for mail, or a limit on the first sync (only the last N
-messages, or the last N days).
+messages, or the last N days). Since [exfat-only.md](exfat-only.md) SOS mounts exFAT only, so
+only the lookup scan is left (#357).
 
 ### 9.3 Several accounts
 

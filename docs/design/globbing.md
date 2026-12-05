@@ -238,7 +238,8 @@ About two days in all. The order across the related changes (§8, 6):
 3. globbing;
 4. multi-file `rm`, `mkdir`, `cp` and `mv`.
 
-exfat-only.md's phase 2 (deleting the FAT32 code) can come anywhere after step 1. Step 2 gives
+exfat-only.md's phase 2 (deleting the FAT32 code) can come anywhere after step 1. (Both
+exfat-only.md phases are done: #973, then #981 and #984.) Step 2 gives
 `*.log` somewhere to go. Putting the destructive commands last lets the matching rules be tested
 by the read-only commands first.
 
