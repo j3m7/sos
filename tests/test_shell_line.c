@@ -5419,6 +5419,51 @@ static void idle(int passes) {
         feed("");
 }
 
+// A question refused in a chain (a_question_refused_in_a_chain_hears_cancel): what its callback
+// says then goes to the terminal, not into the line's stages. A `>` or `>>` file of a line that
+// did nothing is never opened (#878: it was truncated to the callback's "answered
+// <(cancelled)>"), in the foreground and in the background.
+TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
+    static const char *const lines[] = {"ask | rd > /keep.txt\r", "ask | rd >> /keep.txt\r",
+                                        "ask | rd | rd > /keep.txt\r", "ask | rd > /keep.txt &\r"};
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        start(&io_plain);
+        strcpy(tee_card, "PRECIOUS");
+        tee_len = strlen(tee_card);
+        tee_path[0] = '\0';
+        fake_answer_cancels = 0;
+        type_n(lines[i], strlen(lines[i]));
+        idle(3);
+        CHECK(strstr(fake.out, "ask: not in a pipeline") != NULL);
+        CHECK_EQ(fake_answer_cancels, 1);
+        CHECK(tee_path[0] == '\0' && !tee_open_now);          // never opened
+        CHECK(!strcmp(tee_card, "PRECIOUS"));
+        CHECK(strstr(fake.out, "incomplete") == NULL);
+        if (i < 3)
+            CHECK(strstr(fake.out, "answered <(cancelled)>") != NULL);   // said on the terminal
+        CHECK(sh.answer == NULL && sh.job == NULL);
+        tee_len = 0;
+        tee_card[0] = '\0';
+        shell_end(&sh);
+    }
+    start(&io_plain);                               // a script's line, the same
+    ff_reset();
+    ff_put("/x.sh", "ask | rd > /keep.txt\nsay after\n");
+    strcpy(tee_card, "PRECIOUS");
+    tee_len = strlen(tee_card);
+    tee_path[0] = '\0';
+    job_steps = 3;
+    job_partial = false;
+    job_ask_step = 0;
+    type("sh x.sh\r");
+    idle(60);
+    CHECK(strstr(fake.out, "ask: not in a pipeline") != NULL);
+    CHECK(tee_path[0] == '\0' && !strcmp(tee_card, "PRECIOUS"));
+    tee_len = 0;
+    tee_card[0] = '\0';
+    shell_end(&sh);
+}
+
 static int bg_used(const shell_t *s) {
     int n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
@@ -7245,6 +7290,7 @@ TEST_MAIN(
     RUN(question_history_needs_a_terminal);
     RUN(a_secret_question_refused_in_a_chain_leaves_echo_on);
     RUN(a_question_refused_in_a_chain_hears_cancel);
+    RUN(a_question_refused_in_a_chain_leaves_the_lines_file_alone);
     RUN(shells_are_listed_until_forgotten);
     RUN(the_end_of_a_session_wipes_what_was_typed);
     RUN(a_background_job_is_held_until_its_notice);
