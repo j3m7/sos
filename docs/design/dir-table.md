@@ -2,7 +2,7 @@
 
 Status (2026-12-05): design only, nothing built. Issue #1008 (#357 option 2). It assumes the
 read-ahead change #1007 (#357 option 1) lands first; §7 and §8 give figures with and without it.
-The questions in §12 are for the reviewer and the user.
+The open questions were answered by the user on 2026-12-05; §12 records the decisions.
 
 Goal: in a large directory, a lookup, create, rename or delete reads a few sectors instead of
 scanning the whole directory. A table in RAM, one per large directory, holds a hash of every
@@ -125,15 +125,16 @@ take 4 entries: the records are the same, the bitmap a fifth smaller.
   The directory's recorded size (`objsize`) can't decide it: SOS's `sd format` lets FatFs pick the
   cluster size, which is 128 KB on cards of 32 GB and more (ff.c:6041), so there every directory
   is at least 128 KB. The decision is made at the end of the scan, from what it read (§4.6).
-- **At most 4 tables** (`DT_MAX`) and **32 KB in all** (`DT_BUDGET`, headers included), from
-  `HEAP_FILES`. 32 KB holds one 5,000-file directory, or two at mail's 2,000 maximum (P1 in
-  [email-sync.md](email-sync.md) §8) with room to spare. Larger directories get no table and
-  behave as today. **The total never passes the budget, not even during a build** (§4.6).
+- **At most 4 tables** (`DT_MAX`) and **32 KB in all** (`DT_BUDGET`, headers included), under a heap
+  tag of their own, `HEAP_DIRTABLE` (named "dirtable" in `mem`; §12, decision 1). 32 KB holds one
+  5,000-file directory, or two at mail's 2,000 maximum (P1 in [email-sync.md](email-sync.md) §8)
+  with room to spare. Larger directories get no table and behave as today. **The total never passes
+  the budget, not even during a build** (§4.6).
 - **Eviction:** least recently used, whole tables. A build that needs a chunk when the budget is
   used up evicts the least recently used other table; a finished build that would make a fifth
   table evicts one too, so there are never more than `DT_MAX`.
 - **Idle release:** a table unused for 10 minutes is freed, from `sdcard_poll()` (main loop,
-  outside any FatFs call). §12, question 4.
+  outside any FatFs call). §12, decision 4.
 - **Marks: a directory where a build failed.** A failed build leaves a mark (`fs->id`, start
   cluster, kind). While it is marked, no build is tried there, so it behaves exactly as today.
   Three kinds, which go at different times:
@@ -149,16 +150,17 @@ take 4 entries: the records are the same, the bitmap a fifth smaller.
     mark keeps the new count.
   - **no memory:** a chunk couldn't be had (§3.5's rules). Goes at the next mount, when
     `sdcard_poll()` finds the pressure gone (no pressure flag pending, and `heap_largest_free()`
-    at least `heap_reserve()` + 4 KB), or after 10 minutes, whichever comes first. So a
+    at least `heap_reserve()` + 20 KB: §3.5's 16 KB margin plus 4 KB, so a cleared mark isn't
+    met again at the first chunk), or after 10 minutes, whichever comes first. So a
     directory that is mostly read (`/sys/man`, a mail folder without expunges) isn't left without
     a table for weeks because one build met a TLS handshake.
   - **off-spec:** an in-use entry after the end-of-directory entry (§4.3). Goes at the next mount
     (`sd check fix` unmounts, so a repaired card starts clean).
 
   Up to 8 marks (~16 B each), the oldest replaced; losing one costs at most a build attempt,
-  which §4.6 bounds. §12, question 2.
-- `mem` shows the tables under the files tag (§12, question 1 asks whether they deserve a tag
-  of their own).
+  which §4.6 bounds. §12, decision 2.
+- `mem` and the health checks show the tables on their own line (`HEAP_DIRTABLE`), so the cache
+  is never mistaken for `ls`'s or `cat`'s buffers (§12, decision 1).
 
 ### 3.4 Memory running out
 
@@ -185,17 +187,18 @@ Dropping a table is always safe: every operation falls back to today's scan.
 
 The tables are a cache that the rest of SOS can't see, so they must never be the reason
 something else fails:
-- **A chunk is taken only if the heap keeps its reserve afterwards.** The tables allocate through
-  their own entry point, `dirtable_chunk_alloc()`, which calls `heap_alloc_reserved()` (total free
-  stays at least `heap_reserve()`), and only if `heap_largest_free()` is at least `heap_reserve()`
-  + 512 B before taking it, so that a table never eats into the one large block a TLS handshake
-  needs. `heap_largest_free()` costs a few microseconds; a chunk is taken at most once per 102
-  records.
+- **A chunk is taken only if the heap keeps its reserve plus a 16 KB margin afterwards** (§12,
+  decision 5), so the tables stop growing before anything else feels the pressure. The tables
+  allocate through their own entry point, `dirtable_chunk_alloc()`, which takes a chunk only if
+  `heap_largest_free()` is at least `heap_reserve()` + 16 KB + 512 B before taking it, and then
+  calls `heap_alloc_reserved(HEAP_DIRTABLE, 512)`. The one check covers both measures: total free
+  is never less than the largest free block, so after the chunk both the largest block (what a
+  TLS handshake needs) and total free (what `heap_alloc_reserved()` and Lua's `may_grow()`
+  check) stay at least the reserve + 16 KB. `heap_largest_free()` costs a few microseconds; a
+  chunk is taken at most once per 102 records.
 - **Pressure elsewhere drops the tables.** These raise a pressure flag:
-  - a failed `heap_alloc_reserved()` or `heap_realloc_reserved()` from anyone but the tables.
-    The tag can't tell them apart (`HEAP_FILES` is also `ls`'s, `cat`'s, `pipe_file_open()`'s),
-    so `dirtable_chunk_alloc()` sets a flag of its own around its call, and the heap code raises
-    the pressure flag only when that flag isn't set (core 0 only, so no race);
+  - a failed `heap_alloc_reserved()` or `heap_realloc_reserved()` from anyone but the tables:
+    the heap code raises the flag for any tag except `HEAP_DIRTABLE`;
   - TLS admission refusing a connection for heap (`tls_admit_setup()` in
     `src/tls/tls_admit.c`, from `tls.c`);
   - a Lua script refused memory on core 1. Lua's allocator checks the heap itself
@@ -206,8 +209,8 @@ something else fails:
   Soft failures count too: a refused `heap_alloc_reserved()` that its caller gets by without
   (`bg_put()` growing a background job's ring, `src/shell/shell_core.c`:1846-1851) also raises
   the flag, so a chatty background job near the reserve drops the tables on every pass. That is
-  harmless: near the reserve, the first rule above refuses the chunks and the "no memory" marks stop
-  further builds until the pressure is gone.
+  harmless: near the reserve, the first rule above refuses the chunks and the "no memory" marks
+  stop further builds until the pressure is gone.
 
   The main loop (`sdcard_poll()`) reads and clears the flag with one atomic exchange
   (`atomic_exchange()` from `<stdatomic.h>`), so a flag raised on core 1 meanwhile is never lost,
@@ -216,8 +219,8 @@ something else fails:
   one finds the memory. This is part of the design, not an option: without it, a table could be
   the reason a script or a connection fails.
 - Together with the budget, which holds during builds too (§4.6), this bounds the cost to the
-  rest of SOS at 32 KB of heap that is given back as soon as anything else is short. §12,
-  question 5.
+  rest of SOS at 32 KB of heap, taken only while 16 KB more than the reserve stays free, and
+  given back as soon as anything else is short. §12, decision 5.
 
 ## 4. Hooks in ff.c
 
@@ -369,7 +372,7 @@ A table is built from a full scan of the directory:
     sectors), so the caller sees exactly the state of a plain hit.
 
   Without builds on hits, a workload made only of hits never gets a table: `rm -r` deletes in
-  directory order, so each `f_unlink()` finds its file before the end. §12, question 3.
+  directory order, so each `f_unlink()` finds its file before the end. §12, decision 3.
 - **A build stays inside the budget.** Its chunks count against `DT_BUDGET` with the existing
   tables from the first one. When it needs a chunk and the budget is used up, it evicts the least
   recently used other table and takes the chunk; with no other table left, the build ends with a
@@ -396,7 +399,7 @@ next to nothing today, and past ~7,500 files more than the watchdog's 8 s, possi
 `f_rename()`'s critical section. With them, such a directory costs what it costs today.
 
 Not built from `f_readdir()`: a listing spreads over many calls, with other calls in between.
-Decided by the user (§12, question 11): not in the first version; evaluated once the table is
+Decided by the user (§12, decision 11): not in the first version; evaluated once the table is
 built and stable ([#1008 comment](https://github.com/j3m7/sos/issues/1008#issuecomment-7446804723)).
 
 ## 5. Correctness
@@ -559,7 +562,8 @@ on the hit path, as the scan tests it. The key costs CPU: about 37 `ff_wtoupper(
 name, during the build (tens of ms at 5,000 files, against a 1.36 s scan) and once per lookup.
 With a uniform key, the chance that a name not in the directory meets a record anyway is
 1 − (1 − 1/65,536)^N: 0.8 % at 500 files, 3.0 % at 2,000, 7.3 % at 5,000, 26 % at 20,000. A
-24-bit key would cut that about 256 times for 1 B more per record (§12, question 6).
+24-bit key would cut that about 256 times for 1 B more per record; the user chose 16 bits (§12,
+decision 6).
 
 ## 7. The watchdog
 
@@ -591,7 +595,7 @@ bracket those figures: where the ceiling is depends on the command and on where 
   A larger directory gets no table and keeps today's limits (the first two rows). It must also
   cost no more than today: without the mark and the size check of §4.6, every hit there would
   pay a full scan for a table that can't be kept, and at ~7,500 files an `rm` would pass 8 s.
-  With them, the proposed budget moves the practical ceiling from ~4,000-7,000 files (depending
+  With them, the 32 KB budget moves the practical ceiling from ~4,000-7,000 files (depending
   on the command) to "anything under ~5,700 files is fast, and above that it's today's
   behaviour". Raising the ceiling further means a larger budget, not a different design.
 
@@ -692,7 +696,7 @@ directory work is delivery, expunge (delete) and adoption checks (`f_stat()` mis
   instead of ~1.6 ms. Across `rm -r` of 2,000 files, ~500 such reads add ~1.5 s to ~26 s. Not
   worth a special case at first; if the prototype shows it matters, #1007 could start reading
   ahead at the third sequential read instead of the second (a scan loses 2 sectors of benefit).
-  That is #1007's to decide (§12, question 8).
+  That is #1007's to decide (§12, decision 8: #1007 stays as it is for now).
 - **Coherence: the table relies on #1007's.** #1007 caches below FatFs and drops on any
   overlapping write and at `crypt_off()`; the table sits above FatFs and is kept by FatFs's own
   hooks. #1007 doesn't rely on the table, but the table does rely on #1007: a stale sector served
@@ -712,14 +716,16 @@ index), lookup by key with duplicates in position order, the first-fit hint over
 `end`, the chunked array (appending, the in-place sort at the end of a build, shifting across chunk
 boundaries, freeing an emptied chunk), the budget and LRU eviction across several tables (the total
 never above `DT_BUDGET`, a build evicting others as it grows, never more than `DT_MAX` tables),
-marks of each kind (set, matched, cleared by a mount, by the pressure going or by time; a "too big"
-mark's count following removes and inserts and clearing at the margin; the oldest replaced), an
-insert at a full budget evicting others or marking "too big", a build never evicting itself, the
-pressure flag from each source (including one raised from another thread, standing in for core 1)
-and its deferred drop, the tables' own failed allocations not raising it, the "busy" rule for drops
-(§5.4), and every allocation failing in turn (the host's `heap_alloc_reserved()` and
-`heap_largest_free()` stubs made to fail or report little at the n-th call). Fuzzed against a naive
-model (a plain array of (key, position, length) scanned linearly) with random operation sequences.
+marks of each kind (set, matched, cleared by a mount, by the pressure going (largest free block at
+the reserve + 20 KB) or by time; a "too big" mark's count following removes and inserts and clearing
+at the margin; the oldest replaced), an insert at a full budget evicting others or marking "too
+big", the 16 KB margin (a chunk refused with the largest free block one byte under the
+reserve + 16 KB + 512 B, taken at it), a build never evicting itself, the pressure flag from each
+source (including one raised from another thread, standing in for core 1) and its deferred drop,
+the tables' own failed allocations not raising it, the "busy" rule for drops (§5.4), and every
+allocation failing in turn (the host's `heap_alloc_reserved()` and `heap_largest_free()` stubs
+made to fail or report little at the n-th call). Fuzzed against a naive model (a plain array of
+(key, position, length) scanned linearly) with random operation sequences.
 
 ### 9.2 The prototype in host FatFs: sector counts
 
@@ -773,13 +779,16 @@ as `mail_sync`'s).
 
 ### 9.4 Self-check mode
 
-`SOS_DIRTABLE_VERIFY` (on in the host tests; available on the board in a debug image): every
-table answer is repeated with the original scan code before it is used. "Absent" must match a
-scan's `FR_NO_FILE`; a hit must match the scan's position; a hint must match the first free run
-from entry 0. A mismatch fails the host test with the operation and the name; on the board it
-logs an error line, drops all tables and uses the scan's answer. Every operation then costs what
-it costs today, so it is a test mode, not a default. It also runs with #1007's read-ahead module
-between FatFs and the RAM disk, since the table keeps whatever a build reads (§8.4).
+`SOS_DIRTABLE_VERIFY` (on in the host tests and in Debug board images, off in Release images; §12,
+decision 10): every table answer is repeated with the original scan code before it is used. "Absent"
+must match a scan's `FR_NO_FILE`; a hit must match the scan's position; a hint must match the first
+free run from entry 0. A mismatch fails the host test with the operation and the name; on the board
+it logs an error line, drops all tables and uses the scan's answer. Every checked operation then
+costs what it costs today plus the table's own work, so a Debug image gets the table's correctness
+checked on every directory operation but none of its speed: large directories on a Debug image are
+as slow as without the table, and timings (§9.5) come only from Release images. It also runs with
+#1007's read-ahead module between FatFs and the RAM disk, since the table keeps whatever a build
+reads (§8.4).
 
 ### 9.5 On dev-1
 
@@ -793,8 +802,10 @@ branch):
 5. `mem` during step 3 (the table's size), `sd unmount`, `sd check` (no damage), `sd mount`,
    smoke.
 
-The self-check mode runs once on the host's 5,000-file differential case rather than on the
-board, where it would be as slow as today.
+The self-check also runs on the board, in a second slot on a Debug image: steps 1, 3 and 4 with
+a 500-file tar (a 2,000-file `rm -r` would take today's ~565 s), then `grep` the log for the
+self-check's error line; there must be none. Times from that run are not compared. The host's
+5,000-file differential case runs it as well.
 
 ## 10. Alternatives considered
 
@@ -816,6 +827,7 @@ board, where it would be as slow as today.
 - **Fewer lookups in SOS's commands.** `mv` looks up the source three times and the target three
   times before its allocation (§7), `rm` the file four times. That is a separate, cheap change worth
   making whatever happens here, but it divides the cost by a constant; it doesn't remove the scans.
+  It is its own issue, [#1011](https://github.com/j3m7/sos/issues/1011) (§12, decision 12).
 
 ## 11. Phases
 
@@ -828,12 +840,14 @@ board, where it would be as slow as today.
    test, the fuzz target, the self-check mode). The
    sector counts go on #1008. **Gate:** the numbers in §9.2 and a clean differential run before
    any board work.
-4. **Firmware behind a build option** (`SOS_FEATURE_DIRTABLE`, off by default at first): the
-   SOS-side calls (`crypt_off()`, the idle release and pressure drop in `sdcard_poll()`, the
-   pressure flag in `heap_alloc_reserved()` and `tls.c`), `src/files/README.md`,
-   then the board run of §9.5. Needs #1007 merged for the combined figures.
-5. **On by default** after a soak on dev-1; #357, [email-sync.md](email-sync.md)'s cost text
-   (§5: "a rename takes about 0.7 s") and the mail cap's reasoning updated.
+4. **Firmware behind a build option** (`SOS_FEATURE_DIRTABLE`, off by default until phase 5; the
+   self-check on in Debug images, §9.4): the SOS-side calls (`crypt_off()`, the idle release and
+   pressure drop in `sdcard_poll()`, the `HEAP_DIRTABLE` tag, the pressure flag in
+   `heap_alloc_reserved()`, `tls.c` and `lua_mem.c`), `src/files/README.md`, then the board runs of
+   §9.5 (Release, then Debug with the self-check). Needs #1007 merged for the combined figures.
+5. **On by default** once the board runs of §9.5 and a soak on dev-1 pass (§12, decision 9); #357,
+   [email-sync.md](email-sync.md)'s cost text (§5: "a rename takes about 0.7 s") and the mail cap's
+   reasoning updated.
 
 Carrying the patch: ~80 lines in about ten places of ff.c, inside `#if SOS_HAVE_DIRTABLE`. A
 FatFs update (R0.16, say) means making the patch again (the file's lines end in CR LF, as the
@@ -841,61 +855,41 @@ mount-checks patch notes); the differential test is what shows the result still 
 plain FatFs. If upstream's `dir_find()`, `dir_alloc()`, `dir_register()` or `dir_remove()`
 change shape, the hooks move with them.
 
-## 12. Open questions
+## 12. Decisions
 
-1. **Budget and heap tag.** The tables take at most 32 KB and at most 4 tables, and the total
-   never passes 32 KB, not even for a moment during a build: a build that needs room evicts the
-   least recently used table instead (§3.3, §4.6). 32 KB holds one 5,000-file directory or two at
-   mail's 2,000 maximum; a larger budget would raise the ~5,700-file ceiling (§7) at the cost of
-   heap. Question: (a) count the tables under `HEAP_FILES`, so `mem` shows them together with
-   `ls`, `cat` and `sd check`; or (b) give them a tag of their own, so `mem` and the health checks
-   show the cache separately. And is 32 KB the right size?
-2. **The margin for a "too big" mark (§3.3).** The mark keeps the failed build's record count,
-   follows deletes and creates, and goes at the next mount or when the count fits in three
-   quarters of the budget, so a retry, and the evictions it costs, comes only after a quarter of
-   the budget's worth of deletes. Left to decide is only the margin: (a) as proposed, three
-   quarters (about 4,300 files); (b) a smaller fraction, fewer retries in a directory hovering
-   near the ceiling but a later table for one being emptied; (c) no clearing by count, only at
-   the next mount.
-3. **Building a table on a lookup that finds its file (§4.6).** Such a lookup has read only part
-   of the directory. Options: (a) as proposed, read the rest once to build the table, at most
-   ~0.94 s, only in directories whose recorded size is under ~569 KB (about 3,600 files of 37
-   characters, or 4,400 mail names) and that aren't marked. Directories never shrink their
-   recorded size, so one that was ever that big never builds this way again; (b) build only on
-   lookups that miss, which read the whole directory anyway. With (b), work made only of finds
-   (`rm -r`, many `cat`s) never gets a table: `rm -r` of 2,000 files stays at ~565 s instead of
-   ~26 s.
-4. **Idle timeout.** Options: (a) as proposed, free a table nobody has used for 10 minutes; (b)
-   keep tables until unmount, eviction or memory pressure. Tables are always dropped when
-   something else in SOS is refused memory (§3.5); that part isn't optional.
-5. **Margin above the reserve (§3.5).** A table chunk is taken only if the heap keeps its reserve
-   (64 KB, more while TLS connections open) both in total and in its largest free block.
-   Options: (a) as proposed, the reserve plus the 512 B chunk; (b) a larger margin (say 16 KB),
-   so tables stop growing a little before anything else feels the pressure.
-6. **The key (§6).** exFAT's own name hash clusters on numbered names, so the table uses its own
-   hash of the up-cased name. Options: (a) 16 bits, 5 B per record; a name not in a 2,000-file
-   directory meets a record 3 % of the time, at a cost of ~1.25 sector reads; (b) 24 bits, 6 B
-   per record (~20 % more RAM, the ceiling down from ~5,700 to ~4,800 files) and ~256 times
-   fewer collisions. The reviewer leans to (a), 16 bits.
-7. **Threshold.** A table is kept for a directory whose scan moved over at least 32 sectors
-   (~100 files of 37 characters, a ~27 ms scan today). Options: (a) 32; (b) 64 (fewer, larger
-   tables); (c) 16 (small directories too, more churn).
-8. **#1007's read-ahead trigger (§8.4).** A table's hit reads 1-2 sectors; two in a row look
-   sequential to #1007, which then fetches 8 (~3.7 ms more). Options: (a) leave #1007 as it is
-   (~1.5 s more across `rm -r` of 2,000 files, out of ~26 s); (b) #1007 reads ahead from the third
-   sequential read, losing 2 sectors of benefit per scan. The reviewer's view: this belongs to
-   #1007, decided there with its own measurements.
-9. **On by default?** Options: (a) on by default once the board run and a soak pass (phase 5),
-   off before that; (b) off by default until mail needs it.
-10. **Self-check on the board (§9.4).** The self-check repeats every table answer with a real
-    scan. Options: (a) host tests only; (b) also on in Debug board images, where every directory
-    operation then costs what it costs today.
-11. **Building from listings. Decided (the user, 2026-12-05):** not in the first version. Once the
-    table is built and stable, evaluate letting a complete `f_readdir()` pass (`ls`, the `rm -r`
-    walk) build a table, for directories that fail §4.6's size check (the 5,000-file `rm -r` of
-    §8.3). Measure on the board first, then decide whether it becomes its own issue. The follow-up
-    is noted on [#1008](https://github.com/j3m7/sos/issues/1008#issuecomment-7446804723).
-12. **Fewer lookups in `mv` and `rm` (§10).** `mv` looks up its source three times and its target
-    three times before allocating; `rm` looks up its file four times. Cutting those is a separate
-    change that divides today's cost by a constant whether or not the table lands. The reviewer
-    leans to yes, as an issue of its own.
+The user answered the open questions on 2026-12-05. The numbers are the questions' numbers, as
+the issue comments use them.
+
+1. **Heap tag: a tag of its own, `HEAP_DIRTABLE`; the budget stays 32 KB** (§3.3, §3.5). `mem`
+   and the health checks show the cache apart from the files commands' buffers.
+2. **A "too big" mark clears at three quarters of the budget** (about 4,300 files; §3.3). A
+   retry, with the evictions it costs, comes only after a quarter of the budget's worth of
+   deletes.
+3. **Build on a hit, as proposed** (§4.6: size-checked, at most ~0.94 s once). Without it, work
+   made only of finds (`rm -r`, many `cat`s) never gets a table: `rm -r` of 2,000 files would
+   stay at ~565 s instead of ~26 s.
+4. **Idle timeout: a table unused for 10 minutes is freed** (§3.3). Heap held by a directory
+   nobody uses goes back without waiting for pressure.
+5. **A 16 KB margin above the reserve** (§3.5): a chunk is taken only if the largest free block,
+   and so total free, stays at least the reserve + 16 KB; a "no memory" mark clears at the
+   reserve + 20 KB. The tables stop growing before anything else feels it.
+6. **A 16-bit key** (§6): 5 B per record and the ~5,700-file ceiling; a name not in a 2,000-file
+   directory meets a record 3 % of the time, at ~1.25 sector reads.
+7. **A 32-sector threshold** (§3.3): directories of ~100 files and more, where a scan costs
+   ~27 ms today.
+8. **#1007 stays as it is** (§8.4): ~1.5 s more across `rm -r` of 2,000 files, out of ~26 s, is
+   left to #1007 to revisit with its own measurements if it matters.
+9. **On by default once the board runs and a soak pass (phase 5); off before that** (§11). The
+   table changes how every large-directory operation runs, so it ships only once proven on the
+   board.
+10. **The self-check runs in Debug board images as well as in host tests** (§9.4, §9.5). Debug
+    images check every table answer against a scan, at today's speed; Release images are the
+    fast ones.
+11. **Building from listings: not in the first version.** Once the table is built and stable,
+    evaluate letting a complete `f_readdir()` pass (`ls`, the `rm -r` walk) build a table, for
+    directories that fail §4.6's size check (the 5,000-file `rm -r` of §8.3). Measure on the board
+    first, then decide whether it becomes its own issue. The follow-up is noted on
+    [#1008](https://github.com/j3m7/sos/issues/1008#issuecomment-7446804723).
+12. **Fewer lookups in `mv` and `rm`: yes, as its own issue,
+    [#1011](https://github.com/j3m7/sos/issues/1011)** (§10). It divides today's cost by a
+    constant whether or not the table lands.
