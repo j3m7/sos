@@ -21,6 +21,7 @@
 #include "files/files.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
+#include "lua/lua_host.h"
 #include "shell/complete.h"
 #include "shell/script.h"
 #include "shell/shell.h"
@@ -359,6 +360,12 @@ shell_t *shell_nth(unsigned i) {
 const char *script_cwd_nth(unsigned i, const shell_t **s) {
     (void)i;
     (void)s;
+    return NULL;
+}
+
+// ... nor a Lua script's (lua_host.c).
+const char *lua_host_cwd(const shell_t **s) {
+    *s = NULL;
     return NULL;
 }
 
