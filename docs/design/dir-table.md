@@ -1,6 +1,6 @@
 # Directory table: design note for an in-RAM index of large exFAT directories
 
-Status (2026-12-05): design only, nothing built. Issue #1008 (#357 option 2). It assumes the
+Status (2026-12-05): phase 2 (the module, `src/files/dirtable.c`, §11) in review; nothing in FatFs yet. Issue #1008 (#357 option 2). It assumes the
 read-ahead change #1007 (#357 option 1) lands first; §7 and §8 give figures with and without it.
 The open questions were answered by the user on 2026-12-05; §12 records the decisions.
 
@@ -188,10 +188,10 @@ Dropping a table is always safe: every operation falls back to today's scan.
 The tables are a cache that the rest of SOS can't see, so they must never be the reason
 something else fails:
 - **A chunk is taken only if the heap keeps its reserve plus a 16 KB margin afterwards** (§12,
-  decision 5), so the tables stop growing before anything else feels the pressure. The tables
-  allocate through their own entry point, `dirtable_chunk_alloc()`, which takes a chunk only if
-  `heap_largest_free()` is at least `heap_reserve()` + 16 KB + 512 B before taking it, and then
-  calls `heap_alloc_reserved(HEAP_DIRTABLE, 512)`. The one check covers both measures: total free
+  decision 5), so the tables stop growing before anything else feels the pressure. Before every block
+  it takes (a chunk, or a table's header, under 512 B on the board), the module checks that
+  `heap_largest_free()` is at least `heap_reserve()` + 16 KB + 512 B, and then calls the allocator
+  SOS gives it (`dirtable_env_t`: `heap_alloc_reserved(HEAP_DIRTABLE, n)`). The one check covers both measures: total free
   is never less than the largest free block, so after the chunk both the largest block (what a
   TLS handshake needs) and total free (what `heap_alloc_reserved()` and Lua's `may_grow()`
   check) stay at least the reserve + 16 KB. `heap_largest_free()` costs a few microseconds; a
@@ -214,7 +214,9 @@ something else fails:
 
   The main loop (`sdcard_poll()`) reads and clears the flag with one atomic exchange
   (`atomic_exchange()` from `<stdatomic.h>`), so a flag raised on core 1 meanwhile is never lost,
-  and if it was set calls `dirtable_drop_all()`. Never from inside a FatFs hook, and never
+  and if it was set drops every table (not the marks: a "too big" mark cleared by pressure would
+  let its directory retry the build, and evict the other tables, as soon as memory came back).
+  Never from inside a FatFs hook, and never
   inside a FatFs call (§5.4's rule). The refused request isn't retried for its caller; the next
   one finds the memory. This is part of the design, not an option: without it, a table could be
   the reason a script or a connection fails.
@@ -336,8 +338,8 @@ Finding the record: a remove nearly always follows a lookup of the same set in t
 position first; in `f_rename()` an insert came in between, which moves it by at most one, so the
 record next to it is checked too. Otherwise a linear search over the positions: at 5,000 records
 about 25 KB read from RAM, ~0.3 ms. If no record has that position, or a bitmap bit of the set was
-already clear, the table didn't match the card: drop it. A delete in a directory with a mark
-(§3.3) clears the mark, with or without a table.
+already clear, the table didn't match the card: drop it. A delete in a directory with a "too big"
+mark lowers the mark's count, with or without a table (§3.3); it leaves the other marks alone.
 
 ### 4.6 Building a table
 
@@ -362,8 +364,9 @@ A table is built from a full scan of the directory:
     per entry with the chunks' overhead) can't fit in the budget, there is no build and the hit
     returns as today. The check costs nothing (`objsize` is in `dp->obj`), so it sets no mark: a
     later miss, whose scan is paid for anyway, may still build the table. The check also caps the
-    extra scan: a directory that passes it is at most ~569 KB (~17,800 entries, ~1,110 sectors), so
-    ~0.94 s of extra reading at 0.85 ms per sector, once. It is pessimistic (a 5,000-file directory
+    extra scan: a directory that passes it is at most ~545 KB (~17,400 entries, ~1,090 sectors, by
+    the module's count of headers and 520-byte chunks on the board; `dirtable_fits()`), so ~0.93 s
+    of extra reading at 0.85 ms per sector, once. It is pessimistic (a 5,000-file directory
     of 37-character names, ~800 KB, fails it), which is why misses still build.
   - **Then the rest of the scan**, on a copy of the `DIR`, feeding the build as above. If a chunk
     can't be had with nothing left to evict, the extra scan stops at once and the directory is
@@ -388,7 +391,7 @@ A table is built from a full scan of the directory:
   every case.
 
 **`objsize` never shrinks.** FatFs never truncates a directory, so a directory that once grew
-past ~569 KB (about 3,600 files of 37 characters, or 4,400 mail names) and was emptied to 100
+past ~545 KB (about 3,500 files of 37 characters, or 4,350 mail names) and was emptied to 100
 files still fails the size check: from then on only misses build its table, and a hit-only
 workload there (`rm -r`, many `cat`s) gets none. Recreating the directory resets it.
 
@@ -556,7 +559,8 @@ Consequences:
   ~1.3.
 
 **Decision: the table keys on its own 16-bit hash of the up-cased name** (FNV-1a over the
-`ff_wtoupper()` UTF-16 units, folded to 16 bits). Completeness (§5) holds for any function of the
+`ff_wtoupper()` UTF-16 units, folded to 16 bits; the 32-bit hash is `src/files/namehash.c`,
+shared with `sd check`'s repeated-name check, #999). Completeness (§5) holds for any function of the
 up-cased units, because the scan's match implies equal up-cased units. NameHash is still tested
 on the hit path, as the scan tests it. The key costs CPU: about 37 `ff_wtoupper()` calls per
 name, during the build (tens of ms at 5,000 files, against a 1.36 s scan) and once per lookup.
@@ -590,7 +594,7 @@ bracket those figures: where the ceiling is depends on the command and on where 
 
 - **With a table, the worst pass is the build:** one scan, once per mount or eviction. Every
   later pass is a few sectors per lookup. A build started by a hit adds the rest of the scan to
-  that hit, at most ~0.94 s (§4.6's size check), once.
+  that hit, at most ~0.93 s (§4.6's size check), once.
 - **But the budget comes first:** 32 KB holds a table for about 5,700 files (5.7 B each, §3.2).
   A larger directory gets no table and keeps today's limits (the first two rows). It must also
   cost no more than today: without the mark and the size check of §4.6, every hit there would
@@ -865,7 +869,7 @@ the issue comments use them.
 2. **A "too big" mark clears at three quarters of the budget** (about 4,300 files; §3.3). A
    retry, with the evictions it costs, comes only after a quarter of the budget's worth of
    deletes.
-3. **Build on a hit, as proposed** (§4.6: size-checked, at most ~0.94 s once). Without it, work
+3. **Build on a hit, as proposed** (§4.6: size-checked, at most ~0.93 s once). Without it, work
    made only of finds (`rm -r`, many `cat`s) never gets a table: `rm -r` of 2,000 files would
    stay at ~565 s instead of ~26 s.
 4. **Idle timeout: a table unused for 10 minutes is freed** (§3.3). Heap held by a directory
