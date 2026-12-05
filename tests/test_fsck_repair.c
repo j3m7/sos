@@ -10,7 +10,7 @@
 //   no new problem appears, every file reads the same bytes as before the repair, files the
 //   damage didn't touch read as before the damage, and host FatFs writes a new file;
 // - a file of size 0 that keeps its first cluster (#983) is left alone, stopped part way or
-//   not: its entry's sectors are never written and the clusters it owns keep their bits;
+//   not: its File and stream entries are never changed and the clusters it owns keep their bits;
 // - stopped after any write (cut, failed write, failed read), the volume is no worse: every
 //   file reads the same, and a check reports a subset of the first check's problems (lost and
 //   reached-but-free clusters counted one by one), plus lost clusters that are tails of chains
@@ -418,24 +418,23 @@ static bool subset(const case_t *c, const chk_t *now, bool allow_tails, FILE *ou
     return true;
 }
 
-// #983: after a repair (stopped part way or not), a size-0 file's entry was never written, and
-// the clusters it still owns are still set in the bitmap.
+// #983: after a repair (stopped part way or not), a size-0 file's File and stream entries hold
+// what the damage left (their sectors may be written for other entries), and the clusters it
+// still owns are still set in the bitmap.
 static bool empty_chains_kept(const fsck_disk_t *d, const case_t *c, FILE *out) {
-    static uint64_t lbas[4096];
-    size_t n = fsck_disk_changed(d, lbas, 4096);
-    if (n > 4096) {
-        say(out, c, "%s", "too many sectors written");
-        return false;
-    }
     for (unsigned i = 0; i < c->dm.n; i++) {
         const damage_fault_t *f = &c->dm.f[i];
         if (f->kind != &damage_exfat_kinds[DAMAGE_X_EMPTY_CHAIN])
             continue;
-        for (size_t k = 0; k < n; k++)
-            if (lbas[k] == f->entry_lba[0] || lbas[k] == f->entry_lba[1]) {
-                say(out, c, "the size-0 file's entry sector %" PRIu64 " was written", lbas[k]);
+        for (unsigned k = 0; k < 2; k++) {
+            uint8_t s[SECTOR];
+            fsck_disk_get(d, f->entry_lba[k], s);
+            if (memcmp(s + f->entry_off[k], f->entry[k], 32)) {
+                say(out, c, "the size-0 file's %s entry (sector %" PRIu64 ") was changed",
+                    k ? "stream" : "File", f->entry_lba[k]);
                 return false;
             }
+        }
         for (uint32_t k = 0; k < f->n_clusters; k++)
             if (!damage_bit_get(d, &c->xg, f->clusters[k])) {
                 say(out, c, "cluster %" PRIu32 " of a size-0 file was freed", f->clusters[k]);

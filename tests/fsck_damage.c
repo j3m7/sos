@@ -527,11 +527,15 @@ static bool size_larger(damage_ctx_t *c, damage_fault_t *f) {
     return x_size_larger(c, f, a, size);
 }
 
-// The sector of xc's that holds `p`.
-static uint64_t xcache_lba(const xcache_t *xc, const uint8_t *p) {
+// The entry at `p` in xc's sectors into f's entry slot `k`: its sector, offset and bytes.
+static void xcache_entry(const xcache_t *xc, const uint8_t *p, damage_fault_t *f, unsigned k) {
     for (unsigned i = 0; i < xc->n; i++)
-        if (p >= xc->data[i] && p < xc->data[i] + SECTOR)
-            return xc->lba[i];
+        if (p >= xc->data[i] && p < xc->data[i] + SECTOR) {
+            f->entry_lba[k] = xc->lba[i];
+            f->entry_off[k] = (uint16_t)(p - xc->data[i]);
+            memcpy(f->entry[k], p, 32);
+            return;
+        }
     abort();
 }
 
@@ -541,6 +545,7 @@ static bool empty_chain(damage_ctx_t *c, damage_fault_t *f) {
     static uint32_t ca[CHAIN_MAX];
     uint32_t la = 0;
     int contig = (int)rng_below(c, 2), a = -1;
+    // The for's increment flips `contig` after a pick too: flipped back below.
     for (int k = 0; k < 2 && a < 0; k++, contig = !contig)
         a = pick_file(c, 1, -1, contig, ca, contig ? CHAIN_MAX : DAMAGE_CLUSTERS_MAX, &la);
     if (a < 0)
@@ -560,8 +565,8 @@ static bool empty_chain(damage_ctx_t *c, damage_fault_t *f) {
         exd_put64(s + 8, 0);                // ValidDataLength
         exd_put64(s + 24, 0);               // DataLength
         exd_resum(&x, &loc);
-        f->entry_lba[0] = xcache_lba(xc, exd_set_entry(&x, &loc, 0));
-        f->entry_lba[1] = xcache_lba(xc, s);
+        xcache_entry(xc, exd_set_entry(&x, &loc, 0), f, 0);
+        xcache_entry(xc, s, f, 1);
         for (unsigned i = 0; i < xc->n; i++)
             fsck_disk_put(c->disk, xc->lba[i], xc->data[i]);
         use(c, f, 0, a, true);
