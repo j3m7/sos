@@ -3,8 +3,8 @@
 //
 // path_is_protected() against the names FatFs itself matches on an exFAT card, the only format
 // SOS mounts (docs/design/exfat-only.md): every name FatFs reports for a protected directory is
-// protected, and no spelling with a non-ASCII letter opens one (exFAT compares names through its
-// up-case table, which folds nothing to ASCII), so path.c's plain ASCII comparison misses none.
+// protected, and no spelling with a non-ASCII letter opens one (FatFs compares exFAT names
+// through ff_wtoupper(), which folds nothing to ASCII), so path.c's ASCII comparison misses none.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -103,8 +103,8 @@ static int every_respelling_protected(void) {
     return found;
 }
 
-// No one-letter non-ASCII spelling of a protected name opens it on exFAT, which compares names
-// through its up-case table (no non-ASCII letter folds to ASCII): path.c's ASCII-only comparison
+// No one-letter non-ASCII spelling of a protected name opens it on exFAT, where FatFs compares
+// names through ff_wtoupper() (no non-ASCII letter folds to ASCII): path.c's ASCII-only comparison
 // misses nothing. A directory made by such a spelling is another directory, not protected.
 TEST(no_non_ascii_spelling_opens_a_protected_directory) {
     fsck_disk_t *disk = fsck_disk_format(64 * 2048, FM_EXFAT, 1, 0);

@@ -64,9 +64,10 @@ const char *path_basename(const char *path) {
 // FatFs (ff.c create_name) splits on '/' and '\', recognises "." and ".." only exactly, strips
 // trailing spaces and dots from each name, and compares names case-insensitively. It also takes
 // any control character (< 0x20) as the end of the path.
-// On exFAT, the only format SOS mounts (docs/design/exfat-only.md), a name is compared through
-// ff_wtoupper() (the volume's up-case table), which folds no non-ASCII character to ASCII: an
-// ASCII name matches only itself, in any case (tests/test_path_fatfs.c checks it against FatFs).
+// On exFAT, the only format SOS mounts (docs/design/exfat-only.md), dir_find() compares names
+// through ff_wtoupper()'s own table (ffunicode.c; FatFs never loads the volume's up-case table),
+// which folds no non-ASCII character to ASCII: an ASCII name matches only itself, in any case
+// (tests/test_path_fatfs.c checks it against FatFs).
 
 // Is the component c[0..n) the name `want` (lower case ASCII) as FatFs may match them: without
 // trailing spaces and dots, in any case?

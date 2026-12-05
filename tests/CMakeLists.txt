@@ -1130,15 +1130,15 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_fsck_faults PRIVATE fatfs_host)
     add_test(NAME fsck_faults COMMAND test_fsck_faults)
 
-    # src/files/path.c: the protected directories on a real FAT32 image, by every name FatFs
-    # keeps for them (long and 8.3: a short alias must not get past path_is_protected()).
+    # src/files/path.c: the protected directories on a real exFAT image, by the name FatFs keeps
+    # for them, and no non-ASCII respelling opens one.
     add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c)
     target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
     add_test(NAME path_fatfs COMMAND test_path_fatfs)
 
-    # src/files/freecount.c: a free-space count feeds the watchdog at each read (a whole FAT32 FAT
-    # on a 64 GB image), and only while it counts.
+    # src/files/freecount.c: a free-space count feeds the watchdog at each read (the exFAT bitmap
+    # of a 64 GB image), and only while it counts.
     add_executable(test_freecount test_freecount.c fsck_disk.c ${SOS_ROOT}/src/files/freecount.c)
     target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_freecount PRIVATE fatfs_host)
@@ -1198,7 +1198,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
 
 
     # src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
-    # FAT32 and exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
+    # exFAT; the rest of tar is test_tar's, on the in-memory card of tests/stubs.
     add_executable(test_tar_fatfs test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
         ${SOS_ROOT}/src/files/fattime.c
         ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
@@ -1223,7 +1223,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     add_test(NAME tar_fatfs COMMAND test_tar_fatfs)
 
     # src/mail/folder.c: folder names on the card; case folding is FatFs's own (ffunicode.c), and
-    # test_mail_folder_fatfs checks it against real FAT32 and exFAT images.
+    # test_mail_folder_fatfs checks it against a real exFAT image.
     add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
         ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
     target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
@@ -1291,7 +1291,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
     add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
     # src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
-    # (docs/design/fs-layout.md §4), on FAT32 and exFAT images.
+    # (docs/design/fs-layout.md §4), on exFAT images.
     # src/mail/mime_view.c: the render job, over FatFs on a card in RAM, with the MIME fixtures.
     add_executable(test_mime_view test_mime_view.c fsck_disk.c ${SOS_ROOT}/src/mail/mime_view.c
         ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
@@ -1342,7 +1342,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         fsck_repair fsck tzrule PROPERTIES COST 100)
 
     # src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
-    # resolves it to "/") changes nothing, on FAT32 or exFAT (#296). FatFs's own headers come
+    # resolves it to "/") changes nothing, on exFAT (#296). FatFs's own headers come
     # before tests/stubs, whose ff.h is test_sftp_fs's stand-in.
     add_executable(test_sftp_empty_path test_sftp_empty_path.c fsck_disk.c
         ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
@@ -1371,7 +1371,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
     add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
     # src/ssh/sftp_fs.c's SETSTAT and FSETSTAT over real FatFs: the time scp sets survives the
-    # close, sizes cut and extend, FAT32 and exFAT (#676).
+    # close, sizes cut and extend, on exFAT (#676).
     add_executable(test_sftp_setstat_fatfs test_sftp_setstat_fatfs.c fsck_disk.c
         ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -1397,7 +1397,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
     # directory however spelled, another shell's, another rm -r's tree); what can't go stays with
     # its parents (a full lock table too); a card change, a slow client, Ctrl-C and a session
-    # ending close everything. FAT32 and exFAT.
+    # ending close everything. exFAT.
     add_executable(test_rm_fatfs test_rm_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/rm.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -1410,7 +1410,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     # src/files/du.c on the walker, on real FatFs (#680): the space used is what the card lost
     # making the tree (files rounded to clusters, directories' own clusters); per directory and
     # -s lines, -b, arguments, an unreadable name, a directory bigger than a step, a slow client,
-    # Ctrl-C and a card change. FAT32 and exFAT.
+    # Ctrl-C and a card change. exFAT.
     add_executable(test_du_fatfs test_du_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/du.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -1433,7 +1433,7 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_tail_fatfs PRIVATE fatfs_host)
     add_test(NAME tail_fatfs COMMAND test_tail_fatfs)
     # src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
-    # over real FatFs (which takes the rename and loses the tree), FAT32 and exFAT.
+    # over real FatFs (which takes the rename and loses the tree), on exFAT.
     add_executable(test_samepath_fatfs test_samepath_fatfs.c fsck_disk.c
         ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/samepath.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -1675,7 +1675,7 @@ sos_fuzz(sftp_fs ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c $
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
 # The shell's paths: path_resolve() and path_is_protected() against how FatFs reads the result
-# on FAT32 and exFAT (tests/fuzz/fat_model.h).
+# on exFAT (tests/fuzz/fat_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)
 if (TARGET wolfcrypt_host)
     # The host key's record from flash (a fake sealer: the target is the layout, not AES-GCM);

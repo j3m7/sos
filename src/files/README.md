@@ -365,10 +365,11 @@ sd check on every image.
   resolved against the working directory.
 - **`path_is_protected()`** decides whether a path is protected (`/sys` and what's in it,
   `/var` itself, `/var/conf` and what's in it) the way FatFs would read it. `\` separates like
-  `/`, names match case-insensitively (ASCII only, as FatFs folds them), and trailing spaces and
-  dots are ignored. So `/SYS.`, `\var\conf\x` and `/docs/../sys/x` are all protected. `..` is
-  read both ways: as `path_resolve()` goes up and as FatFs stays put on exFAT, which has no `..`
-  entries. exFAT keeps no 8.3 aliases, so there are no other names to check.
+  `/`, names match case-insensitively (FatFs folds all of Unicode, but nothing into ASCII, so
+  ASCII folding is enough for the protected names), and trailing spaces and dots are ignored.
+  So `/SYS.`, `\var\conf\x` and `/docs/../sys/x` are all protected. `..` is read both ways: as
+  `path_resolve()` goes up and as FatFs stays put on exFAT, which has no `..` entries. exFAT
+  keeps no 8.3 aliases, so there are no other names to check.
 - **Fails closed:** a path too long to check, or one with a drive prefix (`:`), counts as
   protected.
 - **`path_name_check()`** checks one name that came from outside (the name a download's URL
