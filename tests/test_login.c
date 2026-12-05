@@ -1722,6 +1722,39 @@ TEST(logout_in_a_pipeline_is_refused) {
     CHECK(login_locked());
 }
 
+// #887: `logout &` is refused as `logout` in a chain is: the login would ask from the background
+// job's entry and park there. Nothing is left in the background, also within a wrong answer's
+// delay, and `logout` alone still locks.
+static int bg_count_of(const shell_t *s) {
+    int n = 0;
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        n += s->bg[i].state != SHELL_BG_FREE;
+    return n;
+}
+
+TEST(logout_in_the_background_is_refused) {
+    open_console();
+    type("logout &\r");
+    run_ms(200);
+    CHECK(shown("logout: not in the background"));
+    CHECK(shown("[1] failed: logout"));
+    CHECK(!login_locked());
+    CHECK(!shown("console locked"));
+    CHECK_EQ(bg_count_of(&sh), 0);
+    shell_end(&sh);
+    open_with_a_delay();
+    type("logout &\r");
+    run_ms(200);
+    CHECK(shown("logout: not in the background"));
+    CHECK(!login_locked());
+    CHECK_EQ(bg_count_of(&sh), 0);
+    clear_out();
+    type("logout\r");
+    run_ms(50);
+    CHECK(shown("console locked\n"));
+    CHECK(login_locked());
+}
+
 // The question gone from a locked console with nothing running: put back at the next poll, and
 // what is typed meanwhile is never shown.
 TEST(a_dropped_question_is_put_back) {
@@ -1967,6 +2000,7 @@ TEST_MAIN(
     RUN(logout_within_the_delay_holds_the_question);
     RUN(ctrl_d_within_the_delay_holds_the_question);
     RUN(logout_in_a_pipeline_is_refused);
+    RUN(logout_in_the_background_is_refused);
     RUN(a_dropped_question_is_put_back);
     RUN(auto_lock_within_the_delay_holds_the_question);
     RUN(gate_within_the_delay_holds_the_question);
