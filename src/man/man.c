@@ -13,17 +13,19 @@
 // download them. The user's own pages live in /var/man (#979): `man <topic>` looks there after
 // /sys/man, the list shows them in a section of their own, and no install touches them.
 //
-// `man install` fetches one file, man/pages.bundle, built from the repository's pages by
-// tools/man-bundle.sh: a line "@@ <topic>" starts each page. It is taken from the commit the
-// firmware was built from, so the pages match the running firmware, or from main if the build
-// isn't a pushed commit (or the commit has no pages yet). Each page is staged in /sys/tmp and
-// moved into place when it is complete (files/stage.h), so a download that fails midway leaves
-// the pages before it whole and drops the one it was on, and a power cut leaves each page old or
-// new; /sys/man is made at the first page, so a download that fails before any leaves nothing.
-// An install that completed with no page skipped keeps the bundle as /sys/man.bundle and counts
-// the pages in /sys/man the bundle didn't have (a command removed or renamed since, #747). It
-// removes none (#979): `man install --clean`, on the console, lists them and removes them once
-// the answer is 'yes'. A partial install neither keeps the bundle nor counts or removes anything.
+// `man install` fetches one file, man/pages.tar.gz, built from the repository's pages by
+// tools/man-bundle.sh: a gzipped tar of <topic>.txt files (#991). It is taken from the commit the
+// firmware was built from, so the pages match the running firmware; a build that isn't a pushed
+// commit has none to download. The download goes to the card first, and nothing is installed from
+// it until it is complete and the connection is closed: then it is read twice, once to check all
+// of it (gzip's CRC, the tar, each entry against a whitelist) and once to install the pages. A
+// download or an archive that fails installs nothing. Each page is staged in /sys/tmp and moved
+// into place when it is complete (files/stage.h), so a card error or Ctrl-C while the pages are
+// written leaves those before it new and the rest old, and a power cut leaves each page old or
+// new. A complete install keeps the archive as /sys/man.tgz and counts the pages in /sys/man the
+// archive didn't have (a command removed or renamed since, #747). It removes none (#979): `man
+// install --clean`, on the console, lists them and removes them once the answer is 'yes'. A
+// partial install neither keeps the archive nor counts or removes anything.
 
 #include "man/man.h"
 
@@ -36,6 +38,7 @@
 #include "ff.h"
 
 #include "core/cardpaths.h"
+#include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/repo_url.h"
 #include "core/version.h"
@@ -44,16 +47,28 @@
 #include "files/path.h"
 #include "files/stage.h"
 #include "files/sdcard.h"
+#if SOS_HAVE_ARCHIVE
+#include "files/bigjob.h"
+#include "files/gz.h"
+#include "files/tar_parse.h"
+#endif
 #include "man/man_topic.h"
 #if SOS_HAVE_HTTP
 #include "net/http.h"
+#endif
+#if SOS_HAVE_HTTP && SOS_HAVE_ARCHIVE
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/sha256.h>
+
+#include "sos_bundle_hashes.h"      // generated: cmake/bundle_hashes.cmake
 #endif
 #include "shell/complete.h"
 #include "shell/termtext.h"
 
 #define MAN_DIR         CARD_MAN_DIR
 #define MAN_USER_DIR    CARD_USER_MAN   // the user's own pages (#979)
-#define MAN_KEPT        CARD_MAN_BUNDLE // the last complete install's bundle (#979)
+#define MAN_KEPT        CARD_MAN_ARCHIVE // the last complete install's archive (#979, #991)
+#define MAN_OLD_KEPT    CARD_SYS "/man.bundle" // the same before #991: removed by an install
 #define MAN_PAGES_MAX   128             // pages the listing can sort (both directories)
 #define MAN_HEAD_BYTES  256             // the start of a page: NAME and its description line
 #define MAN_DESC_MAX    64              // description shown in the listing
@@ -61,17 +76,25 @@
 // few bytes), CRLF.
 #define MAN_LIST_LINE   (MAN_TOPIC_MAX + MAN_DESC_MAX + 16)
 #define MAN_PER_PASS    4               // pages opened per job step
-#define MAN_BUNDLE_PATH "man/pages.bundle"       // in the repository (core/repo_url.h)
-#define MAN_BUNDLE_MAX  (512u * 1024)           // a download larger isn't a page bundle (~143 KB)
+#define MAN_ARCHIVE_PATH "man/pages.tar.gz"     // in the repository (core/repo_url.h)
+// The download's cap: the archive is ~72 KB (74 pages, 2026-12), so 256 KB leaves the pages room
+// to grow 3.5 times. Pages past that need a larger cap here; a download over it isn't the archive.
+#define MAN_ARCHIVE_MAX (256u * 1024)
+#define MAN_PAGE_MAX    (64u * 1024)            // one page (the longest, mail.txt, is 13.6 KB)
+#define MAN_INFLATED_MAX (1024u * 1024)         // the tar inflated (~270 KB today): no zip bomb
 #define MAN_STEP_US     20000           // most of a main-loop pass the install job takes
-#define MAN_KEEP_MAX    192             // topics an install remembers (75 pages today)
+#define MAN_KEEP_MAX    192             // pages an archive may have (74 today)
 #define MAN_GONE_TEXT   160             // the names `removed N old pages:` lists
 #define MAN_CLEAN_MAX   64              // pages one `man install --clean` question lists
 
 #define MAN_FROM_INBOX                                                                         \
-    "tools/man-install.sh <host> puts the bundle on the card from the repository, then\n"     \
-    "'man install --from " CARD_INBOX "/man.bundle' on the console installs it\n"
-#if SOS_HAVE_HTTP
+    "tools/man-install.sh <host> puts the archive on the card from the repository, then\n"    \
+    "'man install --from " CARD_INBOX "/man.tgz' on the console installs it\n"
+#if !SOS_HAVE_ARCHIVE
+#define MAN_HOW_TO_INSTALL                                                                     \
+    "no manual pages on the card (this image can't unpack them: 'man install' needs the\n"     \
+    "ARCHIVE feature)\n"
+#elif SOS_HAVE_HTTP
 #define MAN_HOW_TO_INSTALL                                                                     \
     "no manual pages on the card: 'man install' downloads them from GitHub (the board needs\n" \
     "the network); or " MAN_FROM_INBOX
@@ -101,36 +124,66 @@ static bool have_pages(const char *dir) {
     return found;
 }
 
+#if SOS_HAVE_ARCHIVE    // the archive is gzipped tar: files/gz.h and files/tar_parse.h
 // --- installing ----------------------------------------------------------------------------------
 //
-// The bundle comes from GitHub (`man install`, any shell: a fixed source, the firmware's own
-// commit and nothing else, #498) or from a file on the card (`man install --from <file>`, console only: the only shell
-// that may name the source of a /sys file; docs/design/fs-layout.md §3.1).
+// The archive comes from GitHub (`man install`, any shell: a fixed source, the firmware's own
+// commit and nothing else, #498) or from a file on the card (`man install --from <file>`, console
+// only: the only shell that may name the source of a /sys file; docs/design/fs-layout.md §3.1).
+//
+// One job, in phases (#991):
+//   download  GitHub only: the body into a stage of MAN_KEPT (/sys/tmp/<n>.new), nothing else
+//             written; then the connection closes, so TLS's heap is free before zlib's is taken.
+//   verify    the archive read whole, inflated and parsed, writing nothing: gzip's CRC, the tar's
+//             end, and every entry through the whitelist (page_entry()). Anything wrong, or any
+//             entry refused, ends the install here, with no page touched.
+//   write     the same again from the start, each page staged and moved into place.
+//   scan      after a complete install: the old pages counted, or listed for --clean.
+// --from reads its file in place, copying it into the stage of MAN_KEPT as the verify pass reads
+// it (not when the file is MAN_KEPT itself). Only a complete install commits that stage.
+
+// The unpacking, taken once the download is over: zlib's decoder (GZ_HEAP of its own), the tar
+// parser (~8 KB: its pax and name buffers) and a buffer of inflated bytes. Freed at the end.
+typedef struct {
+    gz_t gz;
+    tar_t tar;
+    uint8_t out[1024];                      // inflated bytes, given to the parser
+    const uint8_t *cur;                     // the part of `out` the parser hasn't taken
+    size_t cur_len;
+    size_t in_pos, in_len;                  // the job's buf: read, not yet inflated
+    bool eof;                               // the source is read to its end
+    bool tar_ended;                         // the tar's end came: the rest only checks the CRC
+    bool page;                              // the entry being read is a page this pass takes
+    uint32_t seen[MAN_KEEP_MAX];            // the pages met in this pass, by topic_hash()
+    unsigned nseen;
+} unpack_t;
+
+typedef enum { PHASE_DOWNLOAD, PHASE_VERIFY, PHASE_WRITE, PHASE_SCAN } install_phase_t;
 
 typedef struct {
+    install_phase_t phase;
 #if SOS_HAVE_HTTP
     http_req_t *req;
     bool shown;                             // the status line was handled
     char url[128];
-    uint32_t got;                           // bytes downloaded (MAN_BUNDLE_MAX)
+    uint32_t got;                           // bytes downloaded (MAN_ARCHIVE_MAX)
+    wc_Sha256 sha;                          // of the download, as it is written
+    bool sha_on;                            // sha initialised, not yet freed
 #endif
-    FIL src;                                // --from: the file read
+    FIL src;                                // what the passes read: --from's file, or the download
     bool src_open;
     char src_path[256];
     char buf[1024];
-    // The bundle, a byte at a time: a line "@@ <topic>" starts a page.
-    bool at_line_start;
-    char hdr[MAN_TOPIC_MAX + 8];            // a line that may be a header, while it comes in
-    size_t hdr_len;
-    bool in_hdr;
-    bool skip_line;                         // a '@' line too long for hdr: not a page, dropped
-    bool dir_made;                          // MAN_DIR exists (made at the first page)
+    unpack_t *u;                            // the verify and write passes'
     stage_t st;                             // the page being written, staged in /sys/tmp
     bool f_open;
+    bool dir_made;                          // MAN_DIR exists (made at the first page)
     char topic[MAN_TOPIC_MAX + 1];          // the page being written
-    // The bundle as it comes in, staged for MAN_KEPT (#979); not when it is MAN_KEPT itself.
+    // The archive, staged for MAN_KEPT (#979): the download itself, or --from's file copied as
+    // the first pass reads it (copying). Not when --from names MAN_KEPT.
     stage_t kept;
     bool kept_open;
+    bool copying;
     unsigned pages, skipped;
     bool failed;
     bool clean;                             // --clean (the console's): ask to remove old pages
@@ -139,11 +192,10 @@ typedef struct {
     // (topic_hash()). Two topics with one hash only keep an old page, never remove a new one.
     uint32_t keep[MAN_KEEP_MAX];
     unsigned nkeep;
-    bool keep_full;                         // more than MAN_KEEP_MAX: old pages not looked for
     // Then the old pages: counted (or listed, for --clean) a few entries a step (scan_step()).
-    bool scanning;
     DIR dir;
     unsigned stale;
+    const void *big;                        // the archive job slot (files/bigjob.h), or NULL
     files_hold_t hold;              // the files hold (files.h), given back at the end
 } install_job_t;
 
@@ -164,10 +216,10 @@ static bool topic_kept(const install_job_t *j, const char *topic) {
 }
 
 #if SOS_HAVE_HTTP
-// Where the bundle is fetched from: the commit this firmware was built from, and only that
+// Where the archive is fetched from: the commit this firmware was built from, and only that
 // (#498: no fallback to main, a moving target). False for a build that isn't a commit.
-static bool bundle_url(char *url, size_t url_cap) {
-    return repo_url(sos_version, MAN_BUNDLE_PATH, url, url_cap);
+static bool archive_url(char *url, size_t url_cap) {
+    return repo_url(sos_version, MAN_ARCHIVE_PATH, url, url_cap);
 }
 
 // No pages to download for this firmware: a build from a dirty tree, or a commit not on GitHub.
@@ -178,22 +230,9 @@ static void no_pages_for_this_build(shell_t *sh) {
     shell_eprintf(sh, MAN_FROM_INBOX);
     shell_job_failed(sh);
 }
-
-static bool install_start(shell_t *sh, install_job_t *j) {
-    http_opts_t o = { .method = "GET", .url = j->url };
-    const char *err;
-    j->req = http_start(&o, &err);
-    if (!j->req) {
-        shell_eprintf(sh, "man install: %s\n", err);
-        shell_job_failed(sh);
-        return false;
-    }
-    j->shown = false;
-    return true;
-}
 #endif
 
-// The page being written is cut short (the download failed or was stopped): dropped.
+// The page being written is cut short (the install failed or was stopped): dropped.
 static void drop_page(install_job_t *j) {
     if (!j->f_open)
         return;
@@ -213,21 +252,13 @@ static void finish_page(shell_t *sh, install_job_t *j) {
         j->skipped++;
     } else {
         j->pages++;
-        if (j->nkeep < MAN_KEEP_MAX)
+        if (j->nkeep < MAN_KEEP_MAX)        // (the whitelist takes no more pages than this)
             j->keep[j->nkeep++] = topic_hash(j->topic);
-        else
-            j->keep_full = true;
     }
 }
 
-// A header line came in: start its page (an unusable topic is skipped: its text goes nowhere).
-// The directory is made at the first page, so a download that fails before any leaves none.
-static void start_page(shell_t *sh, install_job_t *j, char *topic) {
-    finish_page(sh, j);
-    if (!man_topic_ok(topic)) {
-        j->skipped++;
-        return;
-    }
+// A page starts (the write pass). The directory is made at the first page.
+static void start_page(shell_t *sh, install_job_t *j, const char *topic) {
     char final[sizeof(MAN_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
     snprintf(j->topic, sizeof(j->topic), "%s", topic);
     page_path(final, sizeof(final), MAN_DIR, topic);
@@ -253,7 +284,7 @@ static void start_page(shell_t *sh, install_job_t *j, char *topic) {
     j->f_open = true;
 }
 
-static void write_text(shell_t *sh, install_job_t *j, const char *s, size_t n) {
+static void write_text(shell_t *sh, install_job_t *j, const uint8_t *s, size_t n) {
     if (!j->f_open || !n)
         return;
     UINT wrote;
@@ -268,86 +299,51 @@ static void write_text(shell_t *sh, install_job_t *j, const char *s, size_t n) {
     }
 }
 
-// Take n bytes of the bundle: text goes to the page being written, a line "@@ <topic>" starts
-// the next page. A line that begins with '@' is held until its end shows what it is.
-static void take(shell_t *sh, install_job_t *j, const char *s, size_t n) {
-    if (j->kept_open) {                     // the copy kept at the end (#979)
-        UINT wrote;
-        FRESULT fr = man_kept_write(&j->kept.f, s, (UINT)n, &wrote);
-        if (fr != FR_OK || wrote != n) {    // as if it never opened: the pages go on
-            shell_eprintf(sh, "man install: writing " MAN_KEPT ": %s (the bundle won't be "
-                              "kept)\n", fr != FR_OK ? files_error(fr) : "card full");
-            stage_abort(&j->kept);
-            j->kept_open = false;
-        }
-    }
-    size_t from = 0;                        // text not written yet starts here
-    for (size_t i = 0; i < n && !j->failed; i++) {
-        char c = s[i];
-        if (j->skip_line) {                 // the rest of a '@' line too long to be a header
-            if (c == '\n') {
-                j->skip_line = false;
-                j->at_line_start = true;
-                from = i + 1;
-            }
-            continue;
-        }
-        if (j->in_hdr) {
-            if (c != '\n' && j->hdr_len < sizeof(j->hdr) - 1) {
-                j->hdr[j->hdr_len++] = c;
-                continue;
-            }
-            j->in_hdr = false;
-            j->hdr[j->hdr_len] = '\0';
-            if (c != '\n') {               // too long for a topic: not a page of ours
-                finish_page(sh, j);        // whatever follows isn't the previous page's either
-                j->skipped++;
-                j->skip_line = true;
-                continue;
-            }
-            if (!strncmp(j->hdr, "@@ ", 3)) {
-                start_page(sh, j, j->hdr + 3);
-                j->at_line_start = true;
-                from = i + 1;
-                continue;
-            }
-            write_text(sh, j, j->hdr, j->hdr_len);     // not a header: text, and so is c
-            from = i;
-        }
-        if (j->at_line_start && c == '@') {
-            write_text(sh, j, s + from, i - from);
-            j->in_hdr = true;
-            j->hdr_len = 1;
-            j->hdr[0] = '@';
-            j->at_line_start = false;
-            continue;
-        }
-        j->at_line_start = c == '\n';
-    }
-    if (!j->in_hdr && !j->skip_line && from < n && !j->failed)
-        write_text(sh, j, s + from, n - from);
-}
-
 __attribute__((weak)) FRESULT man_kept_write(FIL *f, const void *buf, UINT n, UINT *wrote) {
     return f_write(f, buf, n, wrote);
 }
 
-// The bundle is copied as it comes in, to be kept as MAN_KEPT once the install is complete
-// (#979): what the last install brought, and `man install --from /sys/man.bundle` reinstalls it.
-// Without the copy (a stage that can't open, or a write to it that fails) the install goes on
-// and keeps nothing: the pages come first. Old pages are still counted (and --clean asks): they
-// come from the topics this install wrote, not from the kept file.
-static void keep_bundle(shell_t *sh, install_job_t *j) {
+// Open the stage of MAN_KEPT. For --from, a failure only means nothing is kept (the pages come
+// first); for a download it ends the install (the caller says so).
+static bool keep_open(shell_t *sh, install_job_t *j) {
     FRESULT fr = stage_open(&j->kept, MAN_KEPT);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "man install: " MAN_KEPT ": %s (the bundle won't be kept)\n",
-                      files_error(fr));
-        return;
+        shell_eprintf(sh, "man install: " MAN_KEPT ": %s%s\n", files_error(fr),
+                      j->copying ? " (the archive won't be kept)" : "");
+        return false;
     }
     j->kept_open = true;
+    return true;
+}
+
+// n bytes of the archive into the stage of MAN_KEPT. False if the write failed: the stage is
+// dropped (and for --from the install goes on, keeping nothing).
+static bool keep_write(shell_t *sh, install_job_t *j, const void *s, size_t n) {
+    UINT wrote;
+    FRESULT fr = man_kept_write(&j->kept.f, s, (UINT)n, &wrote);
+    if (fr == FR_OK && wrote == n)
+        return true;
+    shell_eprintf(sh, "man install: writing " MAN_KEPT ": %s%s\n",
+                  fr != FR_OK ? files_error(fr) : "card full",
+                  j->copying ? " (the archive won't be kept)" : "");
+    stage_abort(&j->kept);
+    j->kept_open = false;
+    j->copying = false;
+    return false;
+}
+
+static void unpack_free(install_job_t *j) {
+    if (!j->u)
+        return;
+    gz_end(&j->u->gz);
+    heap_release(HEAP_FILES, j->u);
+    j->u = NULL;
 }
 
 static bool job_free(install_job_t *j) {
+    unpack_free(j);
+    if (j->big)
+        bigjob_end(j->big);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
@@ -497,14 +493,14 @@ static bool scan_end(shell_t *sh, install_job_t *j) {
     f_closedir(&j->dir);
     if (!j->clean) {
         if (j->stale)
-            shell_eprintf(sh, "man install: %u page%s in " MAN_DIR " not in this bundle: "
+            shell_eprintf(sh, "man install: %u page%s in " MAN_DIR " not in this archive: "
                               "'man install --clean'%s removes them\n", j->stale,
                           j->stale == 1 ? "" : "s", sh->io->admin ? "" : " on the console");
         return job_free(j);
     }
     if (!j->stale) {
         shell_eprintf(sh, "man install: no old pages: every page in " MAN_DIR " is in this "
-                          "bundle\n");
+                          "archive\n");
         return job_free(j);
     }
     if (asked.seq != j->seq) {              // another install started meanwhile (from SSH)
@@ -527,7 +523,7 @@ static bool scan_end(shell_t *sh, install_job_t *j) {
     return job_free(j);
 }
 
-// A few entries of MAN_DIR a step: a page whose topic the bundle didn't have is counted, and
+// A few entries of MAN_DIR a step: a page whose topic the archive didn't have is counted, and
 // for --clean listed (the first MAN_CLEAN_MAX). Only "<topic>.txt" names (man_topic_of()).
 // Nothing is removed here.
 static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
@@ -561,7 +557,7 @@ static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
             topic_kept(j, topic))
             continue;
         if (j->clean && !j->stale)
-            shell_eprintf(sh, "pages in " MAN_DIR " not in this bundle:\n");
+            shell_eprintf(sh, "pages in " MAN_DIR " not in this archive:\n");
         j->stale++;
         uint32_t h = topic_hash(topic);
         if (j->clean && asked.seq == j->seq && asked.n < MAN_CLEAN_MAX && !was_asked(h)) {
@@ -572,15 +568,10 @@ static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
     return true;
 }
 
-// After an install that completed with every page of the bundle in place: the old pages are
+// After an install that completed with every page of the archive in place: the old pages are
 // looked for, as the job's last phase (true: started). Not after a partial install (a failure,
-// a stop, a card change, a skipped page), nor when the bundle gave no page.
+// a stop, a card change, a skipped page).
 static bool scan_start(shell_t *sh, install_job_t *j) {
-    if (j->keep_full) {
-        shell_eprintf(sh, "man install: over %u pages: old pages not looked for\n",
-                      MAN_KEEP_MAX);
-        return false;
-    }
     FRESULT fr = f_opendir(&j->dir, MAN_DIR);
     if (fr != FR_OK) {
         shell_eprintf(sh, "man install: %s: %s (old pages not looked for)\n", MAN_DIR,
@@ -588,7 +579,7 @@ static bool scan_start(shell_t *sh, install_job_t *j) {
         shell_job_failed(sh);
         return false;
     }
-    j->scanning = true;
+    j->phase = PHASE_SCAN;
     return true;
 }
 
@@ -599,33 +590,40 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
         drop_page(j);                       // cut short: the pages before it stay whole
 #if SOS_HAVE_HTTP
     http_close(j->req);
+    j->req = NULL;
+    if (j->sha_on)
+        wc_Sha256Free(&j->sha);
+    j->sha_on = false;
 #endif
-    bool from = j->src_open;
     if (j->src_open)
-        f_close(&j->src);                   // the source stays on the card (#979)
+        f_close(&j->src);                   // --from's file stays on the card (#979)
     j->src_open = false;
+    unpack_free(j);
+    if (j->big) {                           // what's left (the scan) needs no big buffers
+        bigjob_end(j->big);
+        j->big = NULL;
+    }
     bool complete = ok && j->pages && !j->skipped && !j->failed;
     if (j->kept_open) {
         j->kept_open = false;
         if (!complete) {
-            stage_abort(&j->kept);          // only a complete install's bundle is kept
+            stage_abort(&j->kept);          // only a complete install's archive is kept
         } else {
             FRESULT fr = stage_commit(&j->kept);
             if (fr != FR_OK) {
-                shell_eprintf(sh, "man install: " MAN_KEPT ": %s (the bundle isn't kept)\n",
+                shell_eprintf(sh, "man install: " MAN_KEPT ": %s (the archive isn't kept)\n",
                               files_error(fr));
                 shell_job_failed(sh);
             }
         }
     }
+    if (complete)
+        f_unlink(MAN_OLD_KEPT);             // the bundle kept before #991: nothing reads it now
     if (ok) {
         shell_eprintf(sh, "man install: %u page%s installed in " MAN_DIR "%s\n", j->pages,
                      j->pages == 1 ? "" : "s", j->skipped ? " (some skipped, see above)" : "");
         if (j->pages)
             shell_eprintf(sh, "'man' lists them, 'man <topic>' shows one\n");
-        // A file with no "@@ <topic>" line gave no page (#498, F176).
-        if (from && !j->pages && !j->skipped)
-            shell_eprintf(sh, "%s: not a page bundle (no \"@@ <topic>\" line)\n", j->src_path);
         if (complete && scan_start(sh, j))
             return true;
         if (j->clean && !complete)
@@ -634,8 +632,7 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
     return job_free(j);
 }
 
-// --from: the bundle from the card, a buffer at a time.
-// A card pulled and put back since the start (#446): the pages and the bundle are names on
+// A card pulled and put back since the start (#446): the pages and the archive are names on
 // another card. Stopped, with nothing more written or removed.
 static bool card_changed(shell_t *sh, install_job_t *j) {
     if (!files_card_changed(j->hold))
@@ -645,27 +642,267 @@ static bool card_changed(shell_t *sh, install_job_t *j) {
     return true;
 }
 
-static bool install_file_step(shell_t *sh, void *arg, bool cancel) {
-    install_job_t *j = arg;
-    if (j->scanning)
-        return scan_step(sh, j, cancel);
-    if (cancel || card_changed(sh, j))
+// --- the archive: the verify and write passes ----------------------------------------------------
+
+// An entry the archive has, as a page (the archive is untrusted: a whitelist, not `tar x`). NULL
+// and its topic in `topic` if it is one; else why not. Only a regular file named <topic>.txt at
+// the top level (man_topic_of(): no '/', no "..", nothing but a topic's characters), under
+// MAN_PAGE_MAX, each topic once, and at most MAN_KEEP_MAX of them.
+static const char *page_entry(const unpack_t *u, const tar_entry_t *e, char *topic, size_t cap,
+                              char *kind, size_t kind_cap) {
+    if (e->refused)
+        return e->refused;
+    if (e->kind == TAR_DIR)
+        return "directory skipped";
+    if (e->kind != TAR_FILE)
+        return tar_kind_skipped(e->kind, e->type, kind, kind_cap);
+    if (!man_topic_of(e->name, topic, cap))
+        return "not <topic>" MAN_EXT " at the top level";
+    if (e->size > MAN_PAGE_MAX)
+        return "over 64 KB: not a page";
+    uint32_t h = topic_hash(topic);
+    for (unsigned i = 0; i < u->nseen; i++)
+        if (u->seen[i] == h)
+            return "a second copy of a page";
+    if (u->nseen == MAN_KEEP_MAX)
+        return "too many pages";
+    return NULL;
+}
+
+// An entry skipped, its name as the archive gives it (filtered for the terminal, cut short), or
+// where it starts when the parser couldn't take its name.
+static void skip(shell_t *sh, install_job_t *j, const tar_entry_t *e, const char *why) {
+    j->skipped++;
+    if (!e->name[0]) {
+        shell_eprintf(sh, "man install: the entry at byte %llu: %s\n",
+                      (unsigned long long)e->offset, why);
+        return;
+    }
+    char shown[64 * 2 + 8];                 // a replaced byte may grow (termtext.h)
+    size_t n = strnlen(e->name, 64);
+    termtext_t t = TERMTEXT_INIT;
+    size_t o = termtext_filter(&t, (const uint8_t *)e->name, n, shown);
+    o += termtext_flush(&t, shown + o);
+    shown[o] = '\0';
+    shell_eprintf(sh, "man install: %s%s: %s\n", shown, e->name[n] ? "..." : "", why);
+}
+
+static void entry_start(shell_t *sh, install_job_t *j) {
+    unpack_t *u = j->u;
+    const tar_entry_t *e = &u->tar.entry;
+    char topic[MAN_TOPIC_MAX + 1], kind[24];
+    u->page = false;
+    const char *why = page_entry(u, e, topic, sizeof(topic), kind, sizeof(kind));
+    if (why) {
+        skip(sh, j, e, why);
+        return;
+    }
+    u->seen[u->nseen++] = topic_hash(topic);
+    u->page = true;
+    if (j->phase == PHASE_WRITE)
+        start_page(sh, j, topic);
+}
+
+// The archive, as messages name it: the URL it came from (not its staged name), or --from's file.
+static const char *archive_name(const install_job_t *j) {
+#if SOS_HAVE_HTTP
+    if (j->url[0])
+        return j->url;
+#endif
+    return j->src_path;
+}
+
+// What's wrong with the archive: said, and the install ends (in the verify pass, untouched).
+static bool bad_archive(shell_t *sh, install_job_t *j, const char *why) {
+    shell_eprintf(sh, "man install: %s: %s%s\n", archive_name(j), why,
+                  j->phase == PHASE_VERIFY ? ": nothing installed" : "");
+    shell_job_failed(sh);
+    j->failed = true;
+    return install_end(sh, j, false);
+}
+
+// More inflated bytes into u->cur: a decode, or a read of the source. 1: go on; 0: the pass is
+// over, the archive whole; -1: the job ended.
+static int refill(shell_t *sh, install_job_t *j) {
+    unpack_t *u = j->u;
+    if (u->in_pos < u->in_len || gz_pending(&u->gz)) {
+        const uint8_t *in = (const uint8_t *)j->buf + u->in_pos;
+        size_t left = u->in_len - u->in_pos;
+        bool ok = gz_feed(&u->gz, &in, &left, u->out, sizeof(u->out), &u->cur_len);
+        u->in_pos = u->in_len - left;
+        u->cur = u->out;
+        if (u->gz.out_total > MAN_INFLATED_MAX) {
+            bad_archive(sh, j, "over 1 MB inflated: not a page archive");
+            return -1;
+        }
+        if (!ok && !u->cur_len) {
+            bad_archive(sh, j, u->gz.error);
+            return -1;
+        }
+        return 1;
+    }
+    if (u->gz.state == GZ_FAILED) {         // after the output made before the error
+        bad_archive(sh, j, u->gz.error);
+        return -1;
+    }
+    if (u->eof) {
+        if (!gz_finish(&u->gz)) {
+            bad_archive(sh, j, u->gz.error);
+            return -1;
+        }
+        if (!u->tar_ended && !tar_finish(&u->tar)) {
+            bad_archive(sh, j, u->tar.error);
+            return -1;
+        }
+        return 0;
+    }
+    UINT br = 0;
+    FRESULT fr = f_read(&j->src, j->buf, sizeof(j->buf), &br);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", archive_name(j), files_error(fr));
+        shell_job_failed(sh);
+        install_end(sh, j, false);
+        return -1;
+    }
+    if (j->copying && br)
+        keep_write(sh, j, j->buf, br);
+    u->eof = br == 0;
+    u->in_pos = 0;
+    u->in_len = br;
+    return 1;
+}
+
+// A pass from the archive's first byte.
+static void pass_begin(install_job_t *j, install_phase_t phase) {
+    unpack_t *u = j->u;
+    j->phase = phase;
+    u->cur_len = u->in_pos = u->in_len = 0;
+    u->eof = u->tar_ended = u->page = false;
+    u->nseen = 0;
+    tar_init(&u->tar);
+}
+
+// A pass read the whole archive. After the verify pass: anything refused, or no page at all,
+// ends the install untouched; else the write pass starts over from the first byte.
+static bool pass_end(shell_t *sh, install_job_t *j) {
+    unpack_t *u = j->u;
+    if (j->phase == PHASE_WRITE)
+        return install_end(sh, j, !j->failed);
+    if (j->skipped) {
+        shell_eprintf(sh, "man install: %s: %u entr%s refused: nothing installed\n",
+                      archive_name(j), j->skipped, j->skipped == 1 ? "y" : "ies");
+        shell_job_failed(sh);
         return install_end(sh, j, false);
+    }
+    if (!u->nseen) {
+        shell_eprintf(sh, "man install: %s: no <topic>" MAN_EXT " in it: not a page archive\n",
+                      archive_name(j));
+        shell_job_failed(sh);
+        return install_end(sh, j, false);
+    }
+    j->copying = false;                     // the copy is whole now
+    FRESULT fr = f_lseek(&j->src, 0);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", archive_name(j), files_error(fr));
+        shell_job_failed(sh);
+        return install_end(sh, j, false);
+    }
+    gz_reset(&u->gz);
+    shell_eprintf(sh, "%u page%s checked; installing\n", u->nseen, u->nseen == 1 ? "" : "s");
+    pass_begin(j, PHASE_WRITE);
+    return true;
+}
+
+// The verify or write pass: a buffer at a time, for at most MAN_STEP_US a step (the main loop
+// feeds the watchdog between steps, core/wdog.h). False when the job is over.
+static bool unpack_step(shell_t *sh, install_job_t *j) {
+    unpack_t *u = j->u;
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < MAN_STEP_US) {
-        UINT n = 0;
-        FRESULT fr = f_read(&j->src, j->buf, sizeof(j->buf), &n);
-        if (fr != FR_OK) {
-            shell_eprintf(sh, "man install: %s: %s\n", j->src_path, files_error(fr));
-            shell_job_failed(sh);
-            return install_end(sh, j, false);
+        if (u->tar_ended)
+            u->cur_len = 0;                 // after the tar's end: inflated for the CRC, dropped
+        if (!u->cur_len) {
+            int r = refill(sh, j);
+            if (r < 0)
+                return false;
+            if (r == 0)
+                return pass_end(sh, j);
+            continue;
         }
-        if (!n)
-            return install_end(sh, j, !j->failed);
-        take(sh, j, j->buf, n);
+        switch (tar_feed(&u->tar, &u->cur, &u->cur_len)) {
+        case TAR_MORE:
+            break;
+        case TAR_HEADER:
+            entry_start(sh, j);
+            if (u->page && tar_entry_done(&u->tar))
+                finish_page(sh, j);         // an empty page
+            break;
+        case TAR_DATA:
+            if (u->page && j->phase == PHASE_WRITE) {
+                write_text(sh, j, u->tar.data, u->tar.data_len);
+                if (tar_entry_done(&u->tar))
+                    finish_page(sh, j);
+            }
+            break;
+        case TAR_END:
+            u->tar_ended = true;
+            break;
+        case TAR_ERROR:
+            return bad_archive(sh, j, u->tar.error);
+        }
         if (j->failed)
             return install_end(sh, j, false);
     }
+    return true;
+}
+
+// The passes' memory, once nothing else big is held (the download's TLS is gone): refused when
+// it would leave less than HEAP_RESERVE free, as tar does (files/tar.c checks the total free, not
+// the largest block; so does this).
+static bool unpack_begin(shell_t *sh, install_job_t *j) {
+    size_t need = sizeof(unpack_t) + GZ_HEAP, free_now = heap_free();
+    if (free_now < need + HEAP_RESERVE) {
+        shell_eprintf(sh, "man install: not enough memory to unpack: needs %u KB and keeps %u KB "
+                          "free; %u KB free\n", (unsigned)(need / 1024),
+                      (unsigned)(HEAP_RESERVE / 1024), (unsigned)(free_now / 1024));
+        shell_job_failed(sh);
+        return false;
+    }
+    j->u = heap_zalloc(HEAP_FILES, sizeof(unpack_t));
+    if (!j->u || !gz_init(&j->u->gz)) {
+        shell_eprintf(sh, "man install: out of memory\n");
+        shell_job_failed(sh);
+        unpack_free(j);
+        return false;
+    }
+    pass_begin(j, PHASE_VERIFY);
+    return true;
+}
+
+static bool install_file_step(shell_t *sh, void *arg, bool cancel) {
+    install_job_t *j = arg;
+    if (j->phase == PHASE_SCAN)
+        return scan_step(sh, j, cancel);
+    if (cancel || card_changed(sh, j))
+        return install_end(sh, j, false);
+    return unpack_step(sh, j);
+}
+
+// Start the job: the archive slot (files/bigjob.h: one big job at a time across the shells), the
+// files hold, and an open question voided. False (and j freed) if another shell's job runs.
+static bool install_begin(shell_t *sh, install_job_t *j, bool clean) {
+    const char *other = bigjob_try_begin("man install", shell_job_owner(sh));
+    if (other) {
+        shell_bigjob_busy(sh, "man install: ", other);
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        return false;
+    }
+    j->big = shell_job_owner(sh);
+    j->clean = clean;
+    j->hold = files_hold();
+    forget_question();
+    j->seq = asked.seq;
     return true;
 }
 
@@ -689,33 +926,78 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
         shell_job_failed(sh);
         return;
     }
+    if (!install_begin(sh, j, clean))
+        return;
     snprintf(j->src_path, sizeof(j->src_path), "%s", src);
     FRESULT fr = f_open(&j->src, j->src_path, FA_READ);
     if (fr != FR_OK) {
         shell_eprintf(sh, "man install: %s: %s\n", j->src_path, files_error(fr));
         shell_job_failed(sh);
-        heap_release(HEAP_FILES, j);
+        job_free(j);
         return;
     }
     j->src_open = true;
-    j->at_line_start = true;
-    j->clean = clean;
-    shell_eprintf(sh, "installing from %s\n", j->src_path);
-    if (strcasecmp(j->src_path, MAN_KEPT) != 0)    // a reinstall from the kept copy keeps it
-        keep_bundle(sh, j);
-    forget_question();
-    j->seq = asked.seq;
-    j->hold = files_hold();
+    if (!unpack_begin(sh, j)) {
+        f_close(&j->src);
+        job_free(j);
+        return;
+    }
+    shell_eprintf(sh, "checking %s\n", j->src_path);
+    if (strcasecmp(j->src_path, MAN_KEPT) != 0) {  // a reinstall from the kept copy keeps it
+        j->copying = true;
+        if (!keep_open(sh, j))
+            j->copying = false;
+    }
     shell_run_job(sh, install_file_step, j);
 }
 
 #if SOS_HAVE_HTTP
-static bool install_step(shell_t *sh, void *arg, bool cancel) {
-    install_job_t *j = arg;
-    if (j->scanning)
-        return scan_step(sh, j, cancel);
-    if (cancel || card_changed(sh, j))
+// The SHA-256 of man/pages.tar.gz at the commit this firmware was built from, which is where the
+// download comes from (cmake/bundle_hashes.cmake). Weak, so a host test can serve archives of
+// its own.
+__attribute__((weak)) const uint8_t *man_archive_sha256(void) {
+    static const uint8_t hash[WC_SHA256_DIGEST_SIZE] = SOS_MAN_ARCHIVE_SHA256;
+    return hash;
+}
+
+// The download is complete in the stage: the connection closes, then, if it is the archive of
+// this firmware's commit byte for byte, the passes read the staged file.
+static bool download_done(shell_t *sh, install_job_t *j) {
+    http_close(j->req);
+    j->req = NULL;
+    uint8_t digest[WC_SHA256_DIGEST_SIZE];
+    bool same = wc_Sha256Final(&j->sha, digest) == 0 &&
+                !memcmp(digest, man_archive_sha256(), sizeof(digest));
+    if (!same) {
+        shell_eprintf(sh, "man install: %s: not this firmware's page archive (its SHA-256 "
+                          "differs): nothing installed\n", j->url);
+        shell_job_failed(sh);
         return install_end(sh, j, false);
+    }
+    FRESULT fr = stage_close(&j->kept);    // (removes the staged file if it fails)
+    if (fr != FR_OK) {
+        j->kept_open = false;
+        shell_eprintf(sh, "man install: writing " MAN_KEPT ": %s: nothing installed\n",
+                      files_error(fr));
+        shell_job_failed(sh);
+        return install_end(sh, j, false);
+    }
+    stage_new_path(&j->kept, j->src_path, sizeof(j->src_path));
+    fr = f_open(&j->src, j->src_path, FA_READ);
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "man install: %s: %s\n", j->src_path, files_error(fr));
+        shell_job_failed(sh);
+        return install_end(sh, j, false);
+    }
+    j->src_open = true;
+    if (!unpack_begin(sh, j))
+        return install_end(sh, j, false);
+    shell_eprintf(sh, "downloaded %u KB; checking\n", (unsigned)((j->got + 1023) / 1024));
+    return true;
+}
+
+// The download: the body into the stage of MAN_KEPT, nothing else written.
+static bool download_step(shell_t *sh, install_job_t *j) {
     uint64_t t0 = time_us_64();
     while (time_us_64() - t0 < MAN_STEP_US) {
         http_state_t s = http_poll(j->req);
@@ -747,22 +1029,36 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
                 shell_job_failed(sh);
                 return install_end(sh, j, false);
             }
-            return install_end(sh, j, !j->failed);
+            return download_done(sh, j);
         }
         if (n == 0)
             return true;                    // nothing more yet
         j->got += (uint32_t)n;
-        if (j->got > MAN_BUNDLE_MAX) {      // not a page bundle (#498, F177): the page under
-            shell_eprintf(sh, "man install: %s: over %u KB: not a page bundle\n", j->url,
-                          MAN_BUNDLE_MAX / 1024);       // way is dropped, those before kept
+        if (j->got > MAN_ARCHIVE_MAX) {     // not the page archive (#498, F177)
+            shell_eprintf(sh, "man install: %s: over %u KB: not the page archive\n", j->url,
+                          MAN_ARCHIVE_MAX / 1024);
             shell_job_failed(sh);
             return install_end(sh, j, false);
         }
-        take(sh, j, j->buf, (size_t)n);
-        if (j->failed)
+        if (!keep_write(sh, j, j->buf, (size_t)n)) {
+            shell_eprintf(sh, "man install: nothing installed\n");
+            shell_job_failed(sh);
             return install_end(sh, j, false);
+        }
+        wc_Sha256Update(&j->sha, (const byte *)j->buf, (word32)n);
     }
     return true;
+}
+
+static bool install_step(shell_t *sh, void *arg, bool cancel) {
+    install_job_t *j = arg;
+    if (j->phase == PHASE_SCAN)
+        return scan_step(sh, j, cancel);
+    if (cancel || card_changed(sh, j))
+        return install_end(sh, j, false);
+    if (j->phase == PHASE_DOWNLOAD)
+        return download_step(sh, j);
+    return unpack_step(sh, j);
 }
 
 static void install(shell_t *sh, bool clean) {
@@ -774,24 +1070,41 @@ static void install(shell_t *sh, bool clean) {
         shell_job_failed(sh);
         return;
     }
-    if (!bundle_url(j->url, sizeof(j->url))) {
+    if (!archive_url(j->url, sizeof(j->url))) {
         no_pages_for_this_build(sh);
         heap_release(HEAP_FILES, j);
         return;
     }
-    j->at_line_start = true;
-    j->clean = clean;
-    if (!install_start(sh, j)) {
-        heap_release(HEAP_FILES, j);
+    if (!install_begin(sh, j, clean))
+        return;
+    if (!keep_open(sh, j)) {                // nowhere to put the download
+        shell_eprintf(sh, "man install: nothing installed\n");
+        shell_job_failed(sh);
+        job_free(j);
         return;
     }
-    keep_bundle(sh, j);
-    forget_question();
-    j->seq = asked.seq;
-    j->hold = files_hold();
+    if (wc_InitSha256(&j->sha) != 0) {
+        shell_eprintf(sh, "man install: SHA-256 failed to start: nothing installed\n");
+        shell_job_failed(sh);
+        stage_abort(&j->kept);
+        job_free(j);
+        return;
+    }
+    j->sha_on = true;
+    http_opts_t o = { .method = "GET", .url = j->url };
+    const char *err;
+    j->req = http_start(&o, &err);
+    if (!j->req) {
+        shell_eprintf(sh, "man install: %s\n", err);
+        shell_job_failed(sh);
+        stage_abort(&j->kept);
+        wc_Sha256Free(&j->sha);
+        job_free(j);
+        return;
+    }
+    j->phase = PHASE_DOWNLOAD;
     shell_run_job(sh, install_step, j);
 }
-
 // No pages on the card: offer the download.
 static void on_install_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
@@ -808,7 +1121,7 @@ static void offer_install(shell_t *sh) {
         return;
     }
     char url[128];
-    if (!bundle_url(url, sizeof(url))) {    // nothing to download for this build
+    if (!archive_url(url, sizeof(url))) {    // nothing to download for this build
         shell_eprintf(sh, MAN_HOW_TO_INSTALL);
         shell_job_failed(sh);
         return;
@@ -822,6 +1135,25 @@ static void install(shell_t *sh, bool clean) {
     (void)clean;
     shell_eprintf(sh, "man install: not in this build (no HTTP client); " MAN_HOW_TO_INSTALL);
     shell_job_failed(sh);
+}
+
+static void offer_install(shell_t *sh) {
+    shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+    shell_job_failed(sh);
+}
+#endif
+
+#else
+// No gzip or tar in this image (SOS_FEATURE_ARCHIVE off): nothing can unpack the archive.
+static void install(shell_t *sh, bool clean) {
+    (void)clean;
+    shell_eprintf(sh, "man install: not in this build (no ARCHIVE feature to unpack the pages)\n");
+    shell_job_failed(sh);
+}
+
+static void install_from(shell_t *sh, const char *arg, bool clean) {
+    (void)arg;
+    install(sh, clean);
 }
 
 static void offer_install(shell_t *sh) {
@@ -1053,7 +1385,8 @@ static void man_tab_entry(const char *name, bool is_dir, void *arg) {
 }
 
 void man_tab_topics(shell_t *sh, shell_value_fn fn, void *arg) {
-    if (SOS_HAVE_HTTP || sh->io->admin)     // without HTTP, only the console's --from installs
+    // Without ARCHIVE nothing installs; without HTTP, only the console's --from does.
+    if (SOS_HAVE_ARCHIVE && (SOS_HAVE_HTTP || sh->io->admin))
         fn("install", NULL, arg);
     man_tab_t t = {fn, arg};
     shell_list_dir(sh, MAN_DIR, man_tab_entry, &t);
@@ -1073,9 +1406,9 @@ static bool take_clean(const char **s) {
 static void install_usage(shell_t *sh) {
     shell_eprintf(sh, "usage: man [<topic>]   a topic is a command name, like 'man wifi'\n"
                       "       man install [--clean]   download the pages from GitHub\n");
-    shell_eprintf(sh, "       man install [--clean] --from <file>   install a bundle on the "
+    shell_eprintf(sh, "       man install [--clean] --from <file>   install an archive on the "
                       "card (console)\n"
-                      "       --clean: then remove the pages the bundle doesn't have, after a "
+                      "       --clean: then remove the pages the archive doesn't have, after a "
                       "question (console)\n");
     shell_job_failed(sh);
 }

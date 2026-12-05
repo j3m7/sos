@@ -70,6 +70,10 @@ bool gz_pending(const gz_t *g);
 // false with g->error set if not (in the middle of a member, an empty file, or an earlier error).
 bool gz_finish(gz_t *g);
 
+// Start again at the beginning of a new input, keeping the heap gz_init() took (a second pass over
+// the same file, #991). False, with nothing changed, if the decoder was never started.
+bool gz_reset(gz_t *g);
+
 // Free zlib's state. Safe after a failed gz_init() and more than once.
 void gz_end(gz_t *g);
 

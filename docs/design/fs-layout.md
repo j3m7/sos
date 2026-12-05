@@ -55,7 +55,7 @@ What this note fixes:
 ├── sys/                     system data: SOS manages it
 │   ├── log/                 syslog, kern.log, auth.log, daemon.log, user.log (+ .1), .rotated
 │   ├── man/                 <topic>.txt
-│   ├── man.bundle           the last complete `man install`'s bundle (#979)
+│   ├── man.tgz              the last complete `man install`'s archive (#979, #991)
 │   ├── tz/                  zones.bundle
 │   └── tmp/                 staging for /sys
 ├── var/                     the owner's settings and data
@@ -145,10 +145,12 @@ be made to write something the caller chose:
 - **Installs** take their content from a fixed, trusted source the caller can't choose: a URL
   compiled into the firmware, fetched over TLS against the trust store. Neither install command
   takes an argument (`man install`, `time zone install`). Both URLs are the repository at the
-  firmware's own commit (`repo_url()`, `src/core/repo_url.c`): `man/pages.bundle` and
+  firmware's own commit (`repo_url()`, `src/core/repo_url.c`): `man/pages.tar.gz` and
   `tz/zones.bundle`. Nothing else is tried: no fallback to `main` on a 404, and a firmware
   that isn't a commit (a changed tree) downloads nothing (#498). That makes the source fixed
-  in content as well as in place.
+  in content as well as in place. Since #991 the image also carries the SHA-256 of the page
+  archive at its commit (`cmake/bundle_hashes.cmake`), and `man install` refuses a download
+  that differs.
 - **The logger** writes caller-influenced text (`logger <msg>`) into files whose names the
   caller doesn't choose. That's fine: it is log content, not a file the caller names.
 - **A `/sys` writer never takes a source the caller supplies** (a URL, a path, a card file) from
@@ -350,16 +352,17 @@ The PR that lands the move says so.
   - **The host tools stay, through an inbox.** `tools/man-install.sh` and `tools/tz-install.sh`
     serve boards without internet, or with a commit not yet pushed, so a route from the
     development machine stays useful. `/sys` refuses SFTP, so the scripts change:
-    1. Upload the bundle over SFTP into `/var/inbox` (SSH-writable, made by the skeleton):
-       `man/pages.bundle` → `/var/inbox/man.bundle`, `tz/zones.bundle` →
+    1. Upload the file over SFTP into `/var/inbox` (SSH-writable, made by the skeleton):
+       `man/pages.tar.gz` → `/var/inbox/man.tgz`, `tz/zones.bundle` →
        `/var/inbox/zones.bundle`.
-    2. Print the console command to finish: `man install --from /var/inbox/man.bundle`, or
+    2. Print the console command to finish: `man install --from /var/inbox/man.tgz`, or
        `time zone install --from /var/inbox/zones.bundle`.
 
     The `--from` forms are console-only (§3.1). They check the file exactly as a download is
     checked, install it through `/sys/tmp`, and delete the inbox file. `/var/inbox` gets a
-    line in §2's tree. Pages then always arrive as the bundle; `man-install.sh` no longer copies
-    single `.txt` files.
+    line in §2's tree. Pages then always arrive as the one file (the gzipped tar since #991);
+    `man-install.sh` no longer copies single `.txt` files. (Since #979 `man install --from`
+    leaves the inbox file in place.)
   - `tools/board/smoke.py`.
 - **Docs and man pages that name the paths:**
   - docs/files.md, docs/system.md (and its stale line 135: "nothing is stored under it yet"
