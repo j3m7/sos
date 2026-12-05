@@ -217,7 +217,7 @@ The core 0 stack is placed in the two scratch banks by the linker script overrid
 stack is discarded: a `multicore_launch_core1()`, which would use it, fails the link.
 Interrupt handlers, including lwIP/CYW43 network processing, share it. The `mem` shell command
 reports the stack high-water mark; after SSH logins it peaks at about 3.3 KB in the debug build
-and 3.8 KB in the minsize build (2026-12-02), and 3.4 KB in the release build (2026-12-04).
+and 3.8 KB in the minsize build (2026-12-02), and 3.7 KB in the release build (2026-12-05).
 Nested scripts go deeper: a line's output passes up through each script level. Over SSH,
 `sh s1.sh | grep . > f &` with four scripts nested, each line piped through `grep .`, peaks at
 3.3 KB in the debug build since #819 (4.8 KB before, 2026-12-03). The deepest chain the limits
@@ -238,10 +238,10 @@ core 1's stack.
 
 ## What runs together in the heap
 
-The heap is 387,160 bytes (378 KB) in the debug build of main f9dd129d (387,520 release, 388,348
-minsize; 2026-12-04), as `mem` shows (its last figure; it moves a little with each build's static
+The heap is 386,824 bytes (378 KB) in the debug build of main 212d2bc2 (387,184 release, 388,020
+minsize; 2026-12-05), as `mem` shows (its last figure; it moves a little with each build's static
 data), shared by everything on both cores. These are the figures measured on dev-1 for #687 and
-#707, the SSH lines again on 2026-12-04 (KB = 1024 bytes):
+#707, the fresh boot and SSH lines again on 2026-12-05 (KB = 1024 bytes):
 
 | What | Heap it takes |
 |---|---|
