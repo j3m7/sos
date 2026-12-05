@@ -527,6 +527,61 @@ static bool size_larger(damage_ctx_t *c, damage_fault_t *f) {
     return x_size_larger(c, f, a, size);
 }
 
+// The sector of xc's that holds `p`.
+static uint64_t xcache_lba(const xcache_t *xc, const uint8_t *p) {
+    for (unsigned i = 0; i < xc->n; i++)
+        if (p >= xc->data[i] && p < xc->data[i] + SECTOR)
+            return xc->lba[i];
+    abort();
+}
+
+// #983: a file of size 0 that still has its first cluster, as a power cut in a write or a
+// truncate leaves it. FAT-chained or NoFatChain, chosen at random (the other if none is left).
+static bool empty_chain(damage_ctx_t *c, damage_fault_t *f) {
+    static uint32_t ca[CHAIN_MAX];
+    uint32_t la = 0;
+    int contig = (int)rng_below(c, 2), a = -1;
+    for (int k = 0; k < 2 && a < 0; k++, contig = !contig)
+        a = pick_file(c, 1, -1, contig, ca, contig ? CHAIN_MAX : DAMAGE_CLUSTERS_MAX, &la);
+    if (a < 0)
+        return false;
+    contig = !contig;                       // the one that was picked
+    const damage_entry_t *e = &c->cat->e[a];
+    xcache_t *xc = calloc(1, sizeof(*xc));
+    if (!xc)
+        return false;
+    xc->disk = c->disk;
+    exd_t x;
+    exd_loc_t loc;
+    bool ok = exd_open(&x, xcache_sector, xc, c->ex.vol, fsck_disk_sectors(c->disk)) &&
+              exd_find(&x, e->path + 1, &loc) && loc.set.length == e->size;
+    if (ok) {
+        uint8_t *s = exd_set_entry(&x, &loc, 1);
+        exd_put64(s + 8, 0);                // ValidDataLength
+        exd_put64(s + 24, 0);               // DataLength
+        exd_resum(&x, &loc);
+        f->entry_lba[0] = xcache_lba(xc, exd_set_entry(&x, &loc, 0));
+        f->entry_lba[1] = xcache_lba(xc, s);
+        for (unsigned i = 0; i < xc->n; i++)
+            fsck_disk_put(c->disk, xc->lba[i], xc->data[i]);
+        use(c, f, 0, a, true);
+        uint32_t owned = contig ? 1 : la;
+        for (uint32_t i = 0; i < owned; i++) {
+            reserve(c, ca[i]);
+            add_cluster(f, ca[i]);
+        }
+        for (uint32_t i = owned; i < la; i++)
+            reserve(c, ca[i]);              // lost: no other fault reuses them
+        f->value[0] = la - owned;
+        f->value[1] = (uint32_t)contig;
+        snprintf(f->what, sizeof(f->what), "%.60s: size %" PRIu64 " written as 0, %s first"
+                 " cluster %" PRIu32 " kept (%" PRIu32 " clusters)", path_of(c, a), e->size,
+                 contig ? "NoFatChain," : "FAT-chained,", ca[0], la);
+    }
+    free(xc);
+    return ok;
+}
+
 const damage_kind_t damage_exfat_kinds[DAMAGE_EXFAT_KINDS] = {
     [DAMAGE_X_LOST_RUN] = {"bits set for nothing", true, x_lost_run},
     [DAMAGE_X_REACHED_FREE] = {"bits cleared under a file", true, x_reached_free},
@@ -536,6 +591,7 @@ const damage_kind_t damage_exfat_kinds[DAMAGE_EXFAT_KINDS] = {
     [DAMAGE_X_BROKEN_CHAIN] = {"chain into a free entry", false, broken_chain},
     [DAMAGE_X_SIZE_LARGER] = {"size larger than chain", false, size_larger},
     [DAMAGE_X_OVERLONG_XLINK] = {"over-long chain cross-linked", false, overlong_xlink},
+    [DAMAGE_X_EMPTY_CHAIN] = {"size 0, chain kept", false, empty_chain},
 };
 
 // --- applying -------------------------------------------------------------------------------
