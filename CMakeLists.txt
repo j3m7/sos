@@ -398,6 +398,7 @@ set(SOS_SOURCES
     src/files/bigjob.c
     src/files/files.c
     src/files/freecount.c
+    src/files/readahead.c
     src/files/script_fs.c
     src/cron/cron.c
     src/cron/cron_sched.c

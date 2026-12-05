@@ -120,6 +120,27 @@ FatFs ──► sdcard.c layer ──► driver          physical sector 0     h
   the key shown when the card was formatted, kept in a file; `tests/test_sdcrypt.c` checks the device code against
   it and decrypts a test image with it.
 
+## `readahead.c`: read-ahead in the card layer (pure C, host tested)
+
+FatFs reads directories, the FAT and the allocation bitmap one sector per call, and each call
+was one card command: 0.78 ms a sector on dev-1 (encrypted), against 0.46 ms each for 8 read
+together (#357, #1007).
+
+- **When:** a single-sector read of the sector after the last one, or just past the run held,
+  reads the next 8 in one command and keeps them; the reads that follow come from RAM. A read
+  that doesn't follow on (a FAT lookup) reads only its sector, so random access costs what it
+  did. Multi-sector reads (file data) go through untouched.
+- **Above decryption:** it holds what the volume's sectors read as. Every write through the
+  layer updates the copies it holds; a failed write, or any write from outside the layer (an
+  encryption header), drops them. It starts over when the card's kind or the mount changes.
+- **Memory:** 4 KB from HEAP_FILES (`heap_alloc_reserved`, so not the heap's reserve), taken at
+  the first read that would use it and given back with the layer's own (`crypt_off()`). Without
+  it, every read goes to the card as before.
+- **Errors:** a read-ahead that fails (a bad sector further on) reads the one sector asked for
+  alone, and no read-ahead is tried again until the next mount.
+- **Tests:** `tests/test_readahead.c` against a fake card: commands per scan, the volume's end,
+  failures, and random reads and writes checked against the card's contents.
+
 ## `files.c`: the file commands
 
 `ls`, `cd`, `pwd`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `echo`, in any shell (`> file` is the

@@ -46,6 +46,7 @@
 #include "files/fsck.h"
 #include "files/fsck_plan.h"
 #include "files/fsck_repair.h"
+#include "files/readahead.h"
 #include "files/stage.h"
 #include "files/sdcrypt.h"
 #ifdef SOS_TEST_COMMANDS
@@ -210,8 +211,15 @@ static block_dev_err_t fault_fire(sd_card_t *c, sdfault_action_t a, uint32_t sec
                                   uint32_t count);
 #endif
 
+static readahead_t ra;                  // the layer's read-ahead (#1007), below
+static bool layer_writing;              // write_blocks_layer() is writing: it updates `ra` itself
+
 static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32_t sector,
                                         uint32_t count) {
+    // A write from outside the layer (an encryption header, a format's first sectors): the
+    // read-ahead can't tell which volume sectors it changed, so it forgets them all.
+    if (!layer_writing)
+        readahead_drop(&ra);
 #ifdef SOS_TEST_COMMANDS
     sdfault_action_t fault = sdfault_write();      // `sd fault`: test builds only
     if (fault != SDFAULT_PASS) {
@@ -283,16 +291,33 @@ static void crypt_free(void) {
 
 static bool repair_header;      // opened from the backup: rewrite sector 0 once the volume mounts
 
+// --- read-ahead (files/readahead.h, #1007) ------------------------------------------------------
+//
+// Above decryption: it holds what the volume's sectors read as. Its 4 KB come from HEAP_FILES at
+// the first read that would use them (leaving the heap's reserve), and go back with the layer's
+// own memory (crypt_off(): unmount, card lost, format). It starts over whenever the card's kind or
+// the mount changes, so no other card's or mount's sectors are ever answered.
+
+static uint32_t mount_generation;   // counts mounts, for sdcard_generation()
+static int ra_kind = -1;            // the card_kind and mount `ra` holds sectors of
+static uint32_t ra_generation;
+static block_dev_err_t ra_err;      // the last fetch's error, for read_blocks_layer()
+
+static void ra_off(void) {
+    heap_release(HEAP_FILES, ra.buf);
+    readahead_init(&ra);
+    ra_kind = -1;
+}
+
 static void crypt_off(void) {
+    ra_off();
     crypt_free();
     card_kind = KIND_UNKNOWN;
     repair_header = false;
 }
 
-static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t sector,
-                                         uint32_t count) {
-    if (card_kind == KIND_LOCKED || card_kind == KIND_UNSUPPORTED)
-        return SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
+// The volume's sectors, read from the card and decrypted on an encrypted card.
+static block_dev_err_t read_volume(sd_card_t *c, uint8_t *buf, uint32_t sector, uint32_t count) {
     block_dev_err_t r;
     if (card_kind != KIND_ENCRYPTED) {
         r = read_blocks_logged(c, buf, sector, count);
@@ -301,14 +326,38 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
         if (r == SD_BLOCK_DEVICE_ERROR_NONE && !sdcrypt_decrypt(&cs->crypt, buf, sector, count))
             r = SD_BLOCK_DEVICE_ERROR_UNSUPPORTED;
     }
-    freecount_on_read();                            // a count: progress (freecount.h)
     return r;
 }
 
-static block_dev_err_t write_blocks_layer(sd_card_t *c, const uint8_t *buf, uint32_t sector,
-                                          uint32_t count) {
+static bool ra_fetch(void *ctx, uint8_t *buf, uint32_t sector, uint32_t count) {
+    ra_err = read_volume(ctx, buf, sector, count);
+    return ra_err == SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t sector,
+                                         uint32_t count) {
     if (card_kind == KIND_LOCKED || card_kind == KIND_UNSUPPORTED)
         return SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
+    if (ra_kind != (int)card_kind || ra_generation != mount_generation) {
+        readahead_drop(&ra);
+        ra_kind = (int)card_kind;
+        ra_generation = mount_generation;
+    }
+    uint32_t off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
+    ra.limit = c->state.sectors > off ? c->state.sectors - off : 0;
+    if (!ra.buf && count == 1 && readahead_would_fetch(&ra, sector))
+        ra.buf = heap_alloc_reserved(HEAP_FILES, READAHEAD_BYTES);   // none: a sector at a time
+    ra_err = SD_BLOCK_DEVICE_ERROR_NONE;
+    bool ok = readahead_read(&ra, buf, sector, count, ra_fetch, c);
+    freecount_on_read();                            // a count: progress (freecount.h)
+    if (ok)
+        return SD_BLOCK_DEVICE_ERROR_NONE;
+    return ra_err != SD_BLOCK_DEVICE_ERROR_NONE ? ra_err : SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
+}
+
+// The volume's sectors, encrypted on an encrypted card.
+static block_dev_err_t write_volume(sd_card_t *c, const uint8_t *buf, uint32_t sector,
+                                    uint32_t count) {
     if (card_kind != KIND_ENCRYPTED)
         return write_blocks_fed(c, buf, sector, count);
     // The caller's buffer (FatFs's window, or the caller's data) must not change: encrypt into
@@ -326,6 +375,20 @@ static block_dev_err_t write_blocks_layer(sd_card_t *c, const uint8_t *buf, uint
         count -= n;
     }
     return SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+static block_dev_err_t write_blocks_layer(sd_card_t *c, const uint8_t *buf, uint32_t sector,
+                                          uint32_t count) {
+    if (card_kind == KIND_LOCKED || card_kind == KIND_UNSUPPORTED)
+        return SD_BLOCK_DEVICE_ERROR_NO_DEVICE;
+    layer_writing = true;
+    block_dev_err_t r = write_volume(c, buf, sector, count);
+    layer_writing = false;
+    if (r == SD_BLOCK_DEVICE_ERROR_NONE)
+        readahead_wrote(&ra, buf, sector, count);   // held copies read as the card does now
+    else
+        readahead_drop(&ra);                        // the card may hold the old or the new
+    return r;
 }
 
 static uint32_t get_num_sectors_layer(sd_card_t *c) {
@@ -555,8 +618,6 @@ static void say_card(shell_t *sh, int how, bool opened) {
 static const char *fs_type(BYTE t) {
     return cardfs_name(t);
 }
-
-static uint32_t mount_generation;   // counts mounts, for sdcard_generation()
 
 static void sweep_say(const char *line, void *arg) {
     (void)arg;
