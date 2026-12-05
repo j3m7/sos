@@ -2695,8 +2695,9 @@ DESCRIPTION
     file is open. The card then stays unmounted until 'sd mount' (console
     only) mounts it again: nothing else does, not a file command, SSH or
     SFTP, a Lua script, mail, a TLS connection or the log files. They fail
-    meanwhile with 'the card was unmounted with 'sd unmount': 'sd mount' on
-    the serial console mounts it again', and 'sd' says 'unmounted by hand'.
+    meanwhile with 'the card was unmounted by 'sd unmount': 'sd mount' on
+    the serial console mounts it again' ('by 'sd check'' after a check),
+    and 'sd' says 'unmounted by hand'.
     'sd speed <MHz>' sets the clock for the next mount; 'sd format' still
     asks, and mounts the card it formatted. No card-detect switch is wired
     by default, so the board doesn't notice a swap: unmount, swap, then

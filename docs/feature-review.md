@@ -1010,8 +1010,8 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    (`no problems`, or the counts), and `the card stays unmounted: 'sd mount' mounts it again`.
    It only reads.
 7. `ls /`, then `sd`
-   You should see: `ls` refused with `the card was unmounted with 'sd unmount': 'sd mount' on
-   the serial console mounts it again`, and `sd` saying `card:   unmounted by hand ('sd mount'
+   You should see: `ls` refused with `the card was unmounted by 'sd check': 'sd mount' on the
+   serial console mounts it again`, and `sd` saying `card:   unmounted by hand ('sd mount'
    mounts it again)`. Nothing in `dmesg` says `sd: mounted`.
 8. `sd mount`, then `ls /`
    You should see: the card's information (as `sd` shows it), then the listing.

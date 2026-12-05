@@ -624,8 +624,19 @@ static bool last_mount_no_card;         // the last mount found no card (sdcard_
 // Cleared only by an act on the card in the socket: `sd mount`, a card put in (card
 // detect), or a confirmed `sd format`.
 static bool unmounted_by_hand;
-#define BY_HAND_MSG "the card was unmounted with 'sd unmount': 'sd mount' on the serial " \
-                    "console mounts it again"
+// What set it, for the refusal: "sd unmount", "sd check" or "sd check fix".
+static const char *by_hand_cause = "sd unmount";
+#define BY_HAND_FMT "the card was unmounted by '%s': 'sd mount' on the serial console mounts " \
+                    "it again"
+
+// Leave the unmounted card as `sd unmount` does: its key forgotten, and initialized afresh at
+// the next mount, so that a card reseated or swapped meanwhile is read again (its CID, its kind).
+// The volume must already be unregistered (f_unmount) and `mounted` false.
+static void forget_card(void) {
+    crypt_off();
+    card.state.m_Status |= STA_NOINIT;
+    card.state.sectors = 0;
+}
 
 bool sdcard_last_mount_no_card(void) {
     return last_mount_no_card;
@@ -638,7 +649,7 @@ static bool mount(shell_t *sh) {
         return false;
     if (unmounted_by_hand) {
         if (sh)
-            shell_eprintf(sh, BY_HAND_MSG "\n");
+            shell_eprintf(sh, BY_HAND_FMT "\n", by_hand_cause);
         return false;
     }
     uint64_t t0 = time_us_64();
@@ -1205,8 +1216,7 @@ static void show_new_key(shell_t *sh) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: the new card's key was shown on the console");
 }
 
-static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
-    (void)arg;
+static void format_answered(shell_t *sh, const char *answer) {
     if (!answer || strcmp(answer, "yes")) {
         shell_printf(sh, "not formatted\n");
         return;
@@ -1296,6 +1306,17 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
     }
     if (!format_plain)
         show_new_key(sh);
+}
+
+// The answer to `sd format`'s question. On a card unmounted by hand the question initialized
+// the card to name it, and detect() opened an encrypted one with its key: unless the card was
+// formatted (and mounted, which clears the flag), it is left as `sd unmount` leaves it (#885).
+// Not while `sd check` owns the card.
+static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    format_answered(sh, answer);
+    if (unmounted_by_hand && !card.state.mounted && !checking)
+        forget_card();
 }
 
 static void cmd_format(shell_t *sh, const char *type, const char *mode) {
@@ -1546,12 +1567,11 @@ static bool check_finish(shell_t *sh, check_job_t *j, bool ok, const char *fmt, 
         heap_release(HEAP_FILES, j);
     }
     fix_asking = NULL;
-    crypt_off();
-    card.state.m_Status |= STA_NOINIT;
-    card.state.sectors = 0;                 // the card may be taken out now
+    forget_card();                          // the card may be taken out now
     checking = false;
     check_stop = false;
     unmounted_by_hand = true;
+    by_hand_cause = check_fix ? "sd check fix" : "sd check";
     if (sh && ok) {
         shell_printf(sh, "%s\n", line);
     } else if (sh) {
@@ -2161,6 +2181,7 @@ void sdcard_command(shell_t *sh, char *args) {
             return;
         }
         unmounted_by_hand = true;           // no quiet remount (sdcard_mount_retry) under the hand
+        by_hand_cause = "sd unmount";
         card_lost = false;
         drop_card("sd unmount");
         shell_printf(sh, "unmounted; safe to remove the card\n");

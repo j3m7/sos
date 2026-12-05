@@ -51,8 +51,9 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
   `unmounted_by_hand`, forgets the key (`crypt_off()`) and sets `STA_NOINIT`. **While
   `unmounted_by_hand` is set, `mount()` refuses** (#766), so none of the callers above mounts
   the card, nor `sd`/`sd info`, `sd test` or the log writer's once-a-minute retry
-  (`sdcard_mount_retry()`). With a shell it says `the card was unmounted with 'sd unmount':
-  'sd mount' on the serial console mounts it again`; `sd` says `unmounted by hand`. Only an act
+  (`sdcard_mount_retry()`). With a shell it says `the card was unmounted by 'sd unmount':
+  'sd mount' on the serial console mounts it again` (`by 'sd check'` or `by 'sd check fix'` after
+  a check); `sd` says `unmounted by hand`. Only an act
   on the card in the socket clears the flag: `sd mount` (console only), a card put in
   (card detect: out, then in), or a confirmed `sd format` (its question names the card by
   initializing it, without mounting; the flag is cleared once the format succeeded, so a
