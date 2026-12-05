@@ -68,7 +68,7 @@ SSH_STEPS = [
     # A name (DNS) for a host that answers pings: letsencrypt.org's don't, every day.
     ("ping by name", "ping one.one.one.one 2",
      [r"^ping one\.one\.one\.one \(\d+\.\d+\.\d+\.\d+\)", r"\d+ sent, [1-9]\d* received"]),
-    ("sd", "sd", [r"^volume: +(exFAT|FAT32)", r"since boot 0 failed"]),
+    ("sd", "sd", [r"^volume: +exFAT", r"since boot 0 failed"]),
     ("dmesg", "dmesg | tail 3", [r"^\[ *\d+\.\d+\] "]),
     ("log", "log", [r"^files: +writing"]),
     ("who", "who", [r"^\* +\d+ +\S+ +ssh "]),

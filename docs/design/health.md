@@ -1898,7 +1898,8 @@ and both wait for room in the shell's output. Phase 5 splits it:
   `health full`'s table, only counted, and the header and the summary are logged as for
   `sd check`. The text points at `sd check` for the list.
 
-`fsck.c` checks FAT32 and exFAT (phases 1 and 2 of sd-check.md; repair since #238 and #249), so
+`fsck.c` checks exFAT (phase 2 of sd-check.md; repair since #238 and #249; FAT32 is refused since
+#969), so
 dev-1's encrypted exFAT card is checked as `sd check` checks it, through the decrypting layer.
 
 **The first step opens the card** (`card_open()`: `disk_initialize()`, the encrypted card's

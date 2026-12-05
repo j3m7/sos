@@ -321,7 +321,8 @@ tar czf <archive> [-C <dir>] <path>...
 - The header checksum is checked (unsigned sum; signed accepted as GNU does). A mismatch stops:
   `bad header at <offset>`.
 - Sizes: octal, and GNU base-256 for large sizes. Over 4 GB minus 1 on FAT32: refused
-  (`<name>: too large for FAT32`); exFAT takes it.
+  (`<name>: too large for FAT32`); exFAT takes it. (Since exfat-only.md, SOS mounts exFAT only
+  and the refusal is gone.)
 - **Long names:** GNU `L` (and `K`, link names, read to skip the link) and pax `x` headers:
   `path`, `size`, `linkpath` used, other keys ignored. pax `g` (global) headers: `path` and `size`
   ignored there as GNU does, others ignored. The ustar `prefix` field is joined to the name.

@@ -13,10 +13,6 @@
 
 #define SECTOR 512u
 
-static uint32_t rd16(const uint8_t *p) {
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8;
-}
-
 static uint32_t rd32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
@@ -27,115 +23,6 @@ static void wr32(uint8_t *p, uint32_t v) {
 }
 
 // --- the volume -----------------------------------------------------------------------------
-
-static bool is_fat32_vbr(const uint8_t *s) {
-    return (s[0] == 0xEB || s[0] == 0xE9 || s[0] == 0xE8) && s[510] == 0x55 && s[511] == 0xAA &&
-           !memcmp(s + 82, "FAT32   ", 8);
-}
-
-bool damage_fat32_parse(const fsck_disk_t *d, damage_fat32_t *g) {
-    uint8_t s[SECTOR];
-    memset(g, 0, sizeof(*g));
-    fsck_disk_get(d, 0, s);
-    if (!is_fat32_vbr(s)) {
-        if (s[510] != 0x55 || s[511] != 0xAA || s[446 + 4] == 0xEE)
-            return false;
-        g->vol = rd32(s + 446 + 8);
-        fsck_disk_get(d, g->vol, s);
-        if (!is_fat32_vbr(s))
-            return false;
-    }
-    uint32_t bps = rd16(s + 11), reserved = rd16(s + 14), total = rd32(s + 32);
-    g->spc = s[13];
-    g->nfats = s[16];
-    g->fatsz = rd32(s + 36);
-    g->root = rd32(s + 44);
-    g->fsinfo = rd16(s + 48);
-    if (bps != SECTOR || !g->spc || (g->spc & (g->spc - 1)) || !reserved || !g->nfats ||
-        g->nfats > 2 || !g->fatsz)
-        return false;
-    uint64_t meta = reserved + (uint64_t)g->nfats * g->fatsz;
-    if (total <= meta)
-        return false;
-    g->fatbase = g->vol + reserved;
-    g->database = g->vol + meta;
-    g->count = (uint32_t)((total - meta) / g->spc);
-    if (g->count > ((uint64_t)g->fatsz * 128) - 2)
-        return false;
-    return g->count > 65525;
-}
-
-uint32_t damage_fat_get(const fsck_disk_t *d, const damage_fat32_t *g, uint32_t copy,
-                        uint32_t c) {
-    uint8_t s[SECTOR];
-    fsck_disk_get(d, g->fatbase + (uint64_t)copy * g->fatsz + c / 128, s);
-    return rd32(s + 4 * (c % 128)) & 0x0FFFFFFFu;
-}
-
-void damage_fat_set(fsck_disk_t *d, const damage_fat32_t *g, uint32_t copy, uint32_t c,
-                    uint32_t v) {
-    uint8_t s[SECTOR];
-    for (uint32_t k = 0; k < g->nfats; k++) {
-        if (copy != DAMAGE_ALL_COPIES && copy != k)
-            continue;
-        uint64_t lba = g->fatbase + (uint64_t)k * g->fatsz + c / 128;
-        fsck_disk_get(d, lba, s);
-        uint8_t *e = s + 4 * (c % 128);
-        wr32(e, (rd32(e) & 0xF0000000u) | (v & 0x0FFFFFFFu));
-        fsck_disk_put(d, lba, s);
-    }
-}
-
-uint32_t damage_chain(const fsck_disk_t *d, const damage_fat32_t *g, uint32_t first,
-                      uint32_t *out, uint32_t max, bool *ended) {
-    uint32_t n = 0, c = first;
-    *ended = false;
-    while (c >= 2 && c <= g->count + 1 && n <= g->count) {
-        if (out && n < max)
-            out[n] = c;
-        n++;
-        uint32_t next = damage_fat_get(d, g, 0, c);
-        if (next >= 0x0FFFFFF8u) {
-            *ended = true;
-            break;
-        }
-        c = next;
-        if (c < 2 || c > g->count + 1)   // free (0), bad (0x0FFFFFF7) or out of range
-            break;
-    }
-    return n;
-}
-
-uint32_t damage_fsinfo_free(const fsck_disk_t *d, const damage_fat32_t *g) {
-    uint8_t s[SECTOR];
-    if (!g->fsinfo)
-        return UINT32_MAX;
-    fsck_disk_get(d, g->vol + g->fsinfo, s);
-    if (rd32(s) != 0x41615252u || rd32(s + 484) != 0x61417272u || rd32(s + 508) != 0xAA550000u)
-        return UINT32_MAX;
-    return rd32(s + 488);
-}
-
-static void fsinfo_write(fsck_disk_t *d, const damage_fat32_t *g, uint32_t v) {
-    uint8_t s[SECTOR];
-    fsck_disk_get(d, g->vol + g->fsinfo, s);
-    wr32(s + 488, v);
-    fsck_disk_put(d, g->vol + g->fsinfo, s);
-}
-
-uint32_t damage_count_free(const fsck_disk_t *d, const damage_fat32_t *g) {
-    uint8_t s[SECTOR];
-    uint32_t n = 0;
-    for (uint32_t c = 2; c <= g->count + 1; c++) {
-        if (c == 2 || c % 128 == 0)
-            fsck_disk_get(d, g->fatbase + c / 128, s);
-        if (!(rd32(s + 4 * (c % 128)) & 0x0FFFFFFFu))
-            n++;
-    }
-    return n;
-}
-
-// --- exFAT ----------------------------------------------------------------------------------
 
 static bool is_exfat_vbr(const uint8_t *s) {
     return s[0] == 0xEB && !memcmp(s + 3, "EXFAT   ", 8) && s[510] == 0x55 && s[511] == 0xAA;
@@ -208,11 +95,6 @@ void damage_bit_set(fsck_disk_t *d, const damage_exfat_t *g, uint32_t c, bool se
     fsck_disk_put(d, g->bitmap + bit / 4096, s);
 }
 
-uint32_t damage_needed(const damage_fat32_t *g, uint64_t size) {
-    uint64_t cs = (uint64_t)g->spc * SECTOR;
-    return (uint32_t)((size + cs - 1) / cs);
-}
-
 // --- the catalogue --------------------------------------------------------------------------
 
 static bool cat_visit(const char *path, const FILINFO *info, FIL *fp, void *ctx) {
@@ -228,16 +110,14 @@ static bool cat_visit(const char *path, const FILINFO *info, FIL *fp, void *ctx)
     if (fp) {
         e->clust = fp->obj.sclust;
         e->size = fp->obj.objsize;
-        e->dir_lba = fp->dir_sect;
-        e->dir_ofs = (uint32_t)(fp->dir_ptr - fp->obj.fs->win);
-        e->contig = fp->obj.fs->fs_type == FS_EXFAT && (fp->obj.stat & 3) == 2;
+        e->contig = (fp->obj.stat & 3) == 2;
     } else {
-        // A directory's first cluster, from its entry (FAT32: high word at 20, low at 26).
+        // A directory's first cluster, from its entry.
         DIR dj;
         if (f_opendir(&dj, path) != FR_OK)
             return false;
         e->clust = dj.obj.sclust;
-        e->contig = dj.obj.fs->fs_type == FS_EXFAT && (dj.obj.stat & 3) == 2;
+        e->contig = (dj.obj.stat & 3) == 2;
         f_closedir(&dj);
     }
     (void)info;
@@ -290,35 +170,24 @@ static void reserve(damage_ctx_t *c, uint32_t cl) {
         c->reserved[c->n_reserved++] = cl;
 }
 
-static uint32_t clusters_of(const damage_ctx_t *c) {
-    return c->exfat ? c->ex.count : c->fat.count;
-}
-
 static uint32_t needed(const damage_ctx_t *c, uint64_t size) {
-    uint64_t cs = (uint64_t)(c->exfat ? c->ex.spc : c->fat.spc) * SECTOR;
+    uint64_t cs = (uint64_t)c->ex.spc * SECTOR;
     return (uint32_t)((size + cs - 1) / cs);
 }
 
-// Free: FAT32's entry 0, exFAT's bit clear.
+// Free: its bit clear.
 static bool is_free(const damage_ctx_t *c, uint32_t cl) {
-    return c->exfat ? !damage_bit_get(c->disk, &c->ex, cl)
-                    : damage_fat_get(c->disk, &c->fat, 0, cl) == 0;
+    return !damage_bit_get(c->disk, &c->ex, cl);
 }
 
-// Cluster `cl`'s FAT entry set to `v`, in every copy.
+// Cluster `cl`'s FAT entry set to `v`.
 static void set_next(damage_ctx_t *c, uint32_t cl, uint32_t v) {
-    if (c->exfat)
-        damage_xfat_set(c->disk, &c->ex, cl, v);
-    else
-        damage_fat_set(c->disk, &c->fat, DAMAGE_ALL_COPIES, cl, v);
+    damage_xfat_set(c->disk, &c->ex, cl, v);
 }
 
-// Cluster `cl` freed as FatFs would free it: FAT32's entry 0, exFAT's bit cleared.
+// Cluster `cl` freed as FatFs would free it: its bit cleared.
 static void release(damage_ctx_t *c, uint32_t cl) {
-    if (c->exfat)
-        damage_bit_set(c->disk, &c->ex, cl, false);
-    else
-        damage_fat_set(c->disk, &c->fat, DAMAGE_ALL_COPIES, cl, 0);
+    damage_bit_set(c->disk, &c->ex, cl, false);
 }
 
 static void add_cluster(damage_fault_t *f, uint32_t cl) {
@@ -326,19 +195,10 @@ static void add_cluster(damage_fault_t *f, uint32_t cl) {
         f->clusters[f->n_clusters++] = cl;
 }
 
-// Keep FSInfo's free count true after `delta` clusters were freed (+) or allocated (-).
-static void fsinfo_adjust(damage_ctx_t *c, int32_t delta) {
-    if (c->exfat)
-        return;
-    uint32_t v = damage_fsinfo_free(c->disk, &c->fat);
-    if (v != UINT32_MAX)
-        fsinfo_write(c->disk, &c->fat, (uint32_t)((int64_t)v + delta));
-}
-
 // A run of `k` consecutive free clusters from a random place (wrapping once), none of them
 // reserved. Returns its first cluster, or 0.
 static uint32_t free_run(damage_ctx_t *c, uint32_t k) {
-    uint32_t count = clusters_of(c);
+    uint32_t count = c->ex.count;
     uint32_t start = 2 + rng_below(c, count);
     for (uint32_t tried = 0; tried < count; tried++) {
         uint32_t first = 2 + (start - 2 + tried) % count;
@@ -354,20 +214,17 @@ static uint32_t free_run(damage_ctx_t *c, uint32_t k) {
     return 0;
 }
 
-// Link `k` clusters from `first`, ending the chain, in every FAT copy (exFAT: their bits set
-// too); reserve them.
+// Link `k` clusters from `first`, ending the chain, and set their bits; reserve them.
 static void link_run(damage_ctx_t *c, uint32_t first, uint32_t k, damage_fault_t *f) {
     for (uint32_t i = 0; i < k; i++) {
-        set_next(c, first + i, i + 1 < k ? first + i + 1 : c->exfat ? DAMAGE_EXFAT_EOC : DAMAGE_EOC);
-        if (c->exfat)
-            damage_bit_set(c->disk, &c->ex, first + i, true);
+        set_next(c, first + i, i + 1 < k ? first + i + 1 : DAMAGE_EXFAT_EOC);
+        damage_bit_set(c->disk, &c->ex, first + i, true);
         reserve(c, first + i);
         add_cluster(f, first + i);
     }
-    fsinfo_adjust(c, -(int32_t)k);
 }
 
-// An exFAT file's clusters: its run (NoFatChain), or its chain through the 32-bit FAT.
+// A file's clusters: its run (NoFatChain), or its chain through the 32-bit FAT.
 static uint32_t xchain(const damage_ctx_t *c, const damage_entry_t *e, uint32_t *out,
                        uint32_t max, bool *ended) {
     const damage_exfat_t *g = &c->ex;
@@ -396,8 +253,8 @@ static uint32_t xchain(const damage_ctx_t *c, const damage_entry_t *e, uint32_t 
 }
 
 // A random file no fault involves yet, whose chain ends properly and has at least `min_len`
-// clusters (and matches its size), after entry `after` (-1: anywhere); `contig`: on exFAT, 1
-// for a NoFatChain file only, 0 for a FAT-chained one only, -1 either. Its chain goes to
+// clusters (and matches its size), after entry `after` (-1: anywhere); `contig`: 1 for a
+// NoFatChain file only, 0 for a FAT-chained one only, -1 either. Its chain goes to
 // `chain` (up to `max`). Returns its entry, or -1.
 static int pick_file(damage_ctx_t *c, uint32_t min_len, int after, int contig, uint32_t *chain,
                      uint32_t max, uint32_t *len) {
@@ -412,8 +269,7 @@ static int pick_file(damage_ctx_t *c, uint32_t min_len, int after, int contig, u
                 || (contig >= 0 && e->contig != (contig > 0)))
             continue;
         bool ended;
-        uint32_t l = c->exfat ? xchain(c, e, chain, max, &ended)
-                              : damage_chain(c->disk, &c->fat, e->clust, chain, max, &ended);
+        uint32_t l = xchain(c, e, chain, max, &ended);
         if (!ended || l < min_len || l != needed(c, e->size) || l > max)
             continue;
         *len = l;
@@ -434,28 +290,15 @@ static const char *path_of(const damage_ctx_t *c, int file) {
 
 #define CHAIN_MAX 512u              // longest chain a kind works on (150 KB files at 1 KB)
 
-// The files the shared kinds change the chain of: any on FAT32, FAT-chained ones on exFAT.
-static int chained(const damage_ctx_t *c) {
-    return c->exfat ? 0 : -1;
-}
+// pick_file()'s `contig` for the kinds that change a chain: FAT-chained files only.
+#define CHAINED 0
 
-// --- the FAT32 kinds ------------------------------------------------------------------------
-
-static bool lost_chain(damage_ctx_t *c, damage_fault_t *f) {
-    uint32_t k = 1 + rng_below(c, 4);
-    uint32_t first = free_run(c, k);
-    if (!first)
-        return false;
-    link_run(c, first, k, f);
-    snprintf(f->what, sizeof(f->what), "lost chain: clusters %" PRIu32 "-%" PRIu32, first,
-             first + k - 1);
-    return true;
-}
+// --- the kinds ------------------------------------------------------------------------------
 
 static bool overlong(damage_ctx_t *c, damage_fault_t *f) {
     static uint32_t chain[CHAIN_MAX];
     uint32_t len;
-    int a = pick_file(c, 1, -1, chained(c), chain, CHAIN_MAX, &len);
+    int a = pick_file(c, 1, -1, CHAINED, chain, CHAIN_MAX, &len);
     if (a < 0)
         return false;
     uint32_t k = 1 + rng_below(c, 3);
@@ -474,43 +317,14 @@ static bool overlong(damage_ctx_t *c, damage_fault_t *f) {
     return true;
 }
 
-static bool stale_fsinfo(damage_ctx_t *c, damage_fault_t *f) {
-    uint32_t v = damage_fsinfo_free(c->disk, &c->fat);
-    if (c->fsinfo_stale || v == UINT32_MAX || v > c->fat.count)
-        return false;
-    uint32_t delta = 1 + rng_below(c, 1000);
-    uint32_t stale = (rng_below(c, 2) && v >= delta) || v + delta > c->fat.count ? v - delta
-                                                                                 : v + delta;
-    fsinfo_write(c->disk, &c->fat, stale);
-    c->fsinfo_stale = true;
-    f->value[0] = v;
-    f->value[1] = stale;
-    snprintf(f->what, sizeof(f->what), "FSInfo free count %" PRIu32 " written as %" PRIu32, v,
-             stale);
-    return true;
-}
-
-static bool fat_copies(damage_ctx_t *c, damage_fault_t *f) {
-    if (c->fat.nfats < 2)
-        return false;
-    uint32_t x = free_run(c, 1);
-    if (!x)
-        return false;
-    damage_fat_set(c->disk, &c->fat, 1, x, DAMAGE_EOC);
-    reserve(c, x);
-    add_cluster(f, x);
-    snprintf(f->what, sizeof(f->what), "FAT copy 1: free cluster %" PRIu32 " marked used", x);
-    return true;
-}
-
 static bool cross_link(damage_ctx_t *c, damage_fault_t *f) {
     static uint32_t ca[CHAIN_MAX], cb[CHAIN_MAX];
     uint32_t la, lb;
-    int a = pick_file(c, 2, -1, chained(c), ca, CHAIN_MAX, &la);
+    int a = pick_file(c, 2, -1, CHAINED, ca, CHAIN_MAX, &la);
     if (a < 0)
         return false;
     c->used[a] = true;                  // so B isn't A
-    int b = pick_file(c, 1, -1, chained(c), cb, CHAIN_MAX, &lb);
+    int b = pick_file(c, 1, -1, CHAINED, cb, CHAIN_MAX, &lb);
     c->used[a] = false;
     if (b < 0 || la < 2 || la > CHAIN_MAX || !lb || lb > CHAIN_MAX)
         return false;
@@ -528,7 +342,6 @@ static bool cross_link(damage_ctx_t *c, damage_fault_t *f) {
         reserve(c, ca[k]);
         add_cluster(f, ca[k]);
     }
-    fsinfo_adjust(c, (int32_t)(la - 1 - i));
     f->value[0] = i + 1 + lb - j;
     f->value[1] = la;
     snprintf(f->what, sizeof(f->what), "%.60s: cluster %" PRIu32 " now points into %.60s at %"
@@ -537,54 +350,23 @@ static bool cross_link(damage_ctx_t *c, damage_fault_t *f) {
     return true;
 }
 
-// FAT32: the cluster is free then, and those after it lost. exFAT: its bit stays set, so it is
-// lost too.
+// The cluster's FAT entry is 0, its bit kept: it is lost, with those after it.
 static bool broken_chain(damage_ctx_t *c, damage_fault_t *f) {
     static uint32_t ca[CHAIN_MAX];
     uint32_t la;
-    int a = pick_file(c, 1, -1, chained(c), ca, CHAIN_MAX, &la);
+    int a = pick_file(c, 1, -1, CHAINED, ca, CHAIN_MAX, &la);
     if (a < 0)
         return false;
     uint32_t i = rng_below(c, la);
     use(c, f, 0, a, true);
     set_next(c, ca[i], 0);
-    fsinfo_adjust(c, 1);
     reserve(c, ca[i]);
     for (uint32_t k = i; k < la; k++)
         add_cluster(f, ca[k]);
-    f->value[0] = la - 1 - i + (c->exfat ? 1 : 0);
+    f->value[0] = la - i;
     snprintf(f->what, sizeof(f->what), "%.60s: cluster %" PRIu32 " (%" PRIu32 " of %" PRIu32
              ") marked free, %" PRIu32 " after it lost", path_of(c, a), ca[i], i + 1, la,
              f->value[0]);
-    return true;
-}
-
-static bool x_size_larger(damage_ctx_t *c, damage_fault_t *f, int a, uint64_t size);
-
-static bool size_larger(damage_ctx_t *c, damage_fault_t *f) {
-    static uint32_t ca[CHAIN_MAX];
-    uint32_t la;
-    int a = pick_file(c, 1, -1, chained(c), ca, CHAIN_MAX, &la);
-    if (a < 0)
-        return false;
-    const damage_entry_t *e = &c->cat->e[a];
-    uint32_t cs = (c->exfat ? c->ex.spc : c->fat.spc) * SECTOR;
-    uint64_t size = (uint64_t)la * cs + 1 + rng_below(c, 2 * cs);
-    if (size > UINT32_MAX)
-        return false;
-    if (c->exfat)
-        return x_size_larger(c, f, a, size);
-    uint8_t s[SECTOR];
-    fsck_disk_get(c->disk, e->dir_lba, s);
-    if (e->dir_ofs > SECTOR - 32 || rd32(s + e->dir_ofs + 28) != e->size)
-        return false;
-    use(c, f, 0, a, true);
-    wr32(s + e->dir_ofs + 28, (uint32_t)size);
-    fsck_disk_put(c->disk, e->dir_lba, s);
-    f->value[0] = (uint32_t)e->size;
-    f->value[1] = (uint32_t)size;
-    snprintf(f->what, sizeof(f->what), "%.60s: size %" PRIu64 " written as %" PRIu64
-             " (chain holds %" PRIu64 ")", path_of(c, a), e->size, size, (uint64_t)la * cs);
     return true;
 }
 
@@ -594,10 +376,10 @@ static bool overlong_xlink(damage_ctx_t *c, damage_fault_t *f) {
     int a = -1, b = -1;
     // A must have a later file B: try a few starting points.
     for (int tries = 0; tries < 8 && b < 0; tries++) {
-        a = pick_file(c, 1, -1, chained(c), ca, CHAIN_MAX, &la);
+        a = pick_file(c, 1, -1, CHAINED, ca, CHAIN_MAX, &la);
         if (a < 0)
             return false;
-        b = pick_file(c, 1, a, chained(c), cb, CHAIN_MAX, &lb);
+        b = pick_file(c, 1, a, CHAINED, cb, CHAIN_MAX, &lb);
     }
     if (b < 0)
         return false;
@@ -615,19 +397,6 @@ static bool overlong_xlink(damage_ctx_t *c, damage_fault_t *f) {
              lb - j);
     return true;
 }
-
-const damage_kind_t damage_fat32_kinds[DAMAGE_FAT32_KINDS] = {
-    [DAMAGE_LOST_CHAIN] = {"lost chain", true, lost_chain},
-    [DAMAGE_OVERLONG] = {"over-long chain", true, overlong},
-    [DAMAGE_STALE_FSINFO] = {"stale FSInfo", true, stale_fsinfo},
-    [DAMAGE_FAT_COPIES] = {"FAT copies differ", true, fat_copies},
-    [DAMAGE_CROSS_LINK] = {"cross-link", false, cross_link},
-    [DAMAGE_BROKEN_CHAIN] = {"chain into a free entry", false, broken_chain},
-    [DAMAGE_SIZE_LARGER] = {"size larger than chain", false, size_larger},
-    [DAMAGE_OVERLONG_XLINK] = {"over-long chain cross-linked", false, overlong_xlink},
-};
-
-// --- the exFAT kinds ------------------------------------------------------------------------
 
 static bool x_lost_run(damage_ctx_t *c, damage_fault_t *f) {
     uint32_t k = 1 + rng_below(c, 4);
@@ -697,7 +466,7 @@ static bool x_past_run(damage_ctx_t *c, damage_fault_t *f) {
     return true;
 }
 
-// exFAT entry sets are reached through exfat_damage.h, which wants writable sectors: a cache
+// Entry sets are reached through exfat_damage.h, which wants writable sectors: a cache
 // over the disk, written back when the fault is done.
 #define XCACHE_MAX 256u
 
@@ -745,6 +514,19 @@ static bool x_size_larger(damage_ctx_t *c, damage_fault_t *f, int a, uint64_t si
     return ok;
 }
 
+static bool size_larger(damage_ctx_t *c, damage_fault_t *f) {
+    static uint32_t ca[CHAIN_MAX];
+    uint32_t la;
+    int a = pick_file(c, 1, -1, CHAINED, ca, CHAIN_MAX, &la);
+    if (a < 0)
+        return false;
+    uint32_t cs = c->ex.spc * SECTOR;
+    uint64_t size = (uint64_t)la * cs + 1 + rng_below(c, 2 * cs);
+    if (size > UINT32_MAX)
+        return false;
+    return x_size_larger(c, f, a, size);
+}
+
 const damage_kind_t damage_exfat_kinds[DAMAGE_EXFAT_KINDS] = {
     [DAMAGE_X_LOST_RUN] = {"bits set for nothing", true, x_lost_run},
     [DAMAGE_X_REACHED_FREE] = {"bits cleared under a file", true, x_reached_free},
@@ -767,10 +549,7 @@ static damage_ctx_t *ctx_new(fsck_disk_t *d, const damage_catalog_t *cat, uint64
     c->cat = cat;
     c->rng = seed;
     c->used = calloc(cat->n ? cat->n : 1, sizeof(bool));
-    bool fat32 = c->used && damage_fat32_parse(d, &c->fat);
-    if (c->used && !fat32)
-        c->exfat = damage_exfat_parse(d, &c->ex);
-    if (!fat32 && !c->exfat) {
+    if (!c->used || !damage_exfat_parse(d, &c->ex)) {
         free(c->used);
         free(c);
         return NULL;

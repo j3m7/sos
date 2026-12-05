@@ -80,8 +80,8 @@ void fsck_check_judge(const fsck_check_in_t *in, health_result_t *out) {
     }
     uint64_t tenths = r->volume_sectors * 10 / (2 * 1024 * 1024);          // GB, one decimal
     unsigned long passes = (unsigned long)r->passes;
-    set(out, HEALTH_PASS, "%s%s %llu.%llu GB: no problems, %lu pass%s in %lu.%lu s",
-        r->kind == FSCK_KIND_EXFAT ? "exFAT" : "FAT32", in->encrypted ? " encrypted" : "",
+    set(out, HEALTH_PASS, "exFAT%s %llu.%llu GB: no problems, %lu pass%s in %lu.%lu s",
+        in->encrypted ? " encrypted" : "",
         (unsigned long long)(tenths / 10), (unsigned long long)(tenths % 10), passes,
         passes == 1 ? "" : "es", (unsigned long)(in->ms / 1000),
         (unsigned long)(in->ms % 1000 / 100));

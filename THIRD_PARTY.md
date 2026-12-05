@@ -188,8 +188,8 @@ reported upstream unless an item says so.
 
    Upstream on a POSIX filesystem also resolves the empty path to the session's start directory,
    so RMDIR `""` removes that directory when it is empty. On SOS the start path is `/`, and
-   FatFs won't unlink the root. RMDIR `""` and REMOVE `""` change nothing on the card, FAT32 or
-   exFAT (`tests/test_sftp_empty_path.c`; `test_wolfssh_host` checks that `""` resolves to `/`).
+   FatFs won't unlink the root. RMDIR `""` and REMOVE `""` change nothing on the card
+   (`tests/test_sftp_empty_path.c`; `test_wolfssh_host` checks that `""` resolves to `/`).
    Reported upstream as wolfSSL/wolfssh#1400.
 10. `wolfsftp.c`: SETSTAT and FSETSTAT are compiled out under `WOLFSSH_FATFS` (the dispatch in
     `wolfSSH_SFTP_read()` and `SFTP_SetFileAttributes*()`), so the server answers every attribute change

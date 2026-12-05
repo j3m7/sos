@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A sparse disk image small enough to be a fuzz input, for fuzz_fsck.c and the seed check in
-// test_fsck.c. A FAT32 volume needs 65526 clusters, so a whole image is far bigger than a fuzz
-// input; but nearly all of it is zeros. The input lists only the non-zero bytes:
+// test_fsck.c and test_fsck_repair.c. A whole image is far bigger than a fuzz input, but nearly
+// all of it is zeros. The input lists only the non-zero bytes:
 //
 //   [sectors: u32]                         the device's size (capped at FSCK_IMAGE_DEVICE_MAX)
 //   then records, to the end:
@@ -22,7 +22,7 @@
 #include <string.h>
 
 #define FSCK_IMAGE_SECTORS    128
-#define FSCK_IMAGE_DEVICE_MAX (1u << 17)    // 64 MB: enough for FAT32 with 1-sector clusters
+#define FSCK_IMAGE_DEVICE_MAX (1u << 17)    // 64 MB: the seeds' exFAT volumes
 
 typedef struct {
     uint64_t sectors;

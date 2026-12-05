@@ -395,14 +395,14 @@ while the card is unmounted (see `sdcard.c` above).
   nothing of SPI, FatFs or the shell. All its memory is a buffer the caller gives it (about
   7 KB plus the cluster window), and `fsck_step()` does at most a given number of sector
   reads, so a check can run as a shell job a slice at a time.
-- **What it checks, FAT32:** the volume is found and its boot sector judged as FatFs finds and
-  mounts it; then the backup boot sector, FSInfo, the FAT copies, every chain (range, loops,
-  end mark, size against chain), the directory tree (depth, loops, "." and "..", long-name
-  sequences, names FatFs refuses, repeated names), and the clusters: cross-linked, lost, bad.
-  `fsck.h` lists the rules the design note left open.
-- **exFAT:** the same walk, with `fsck_exfat.c`'s pieces: the boot regions, every entry set,
-  the up-case table, NoFatChain runs as well as FAT chains, and the clusters reached against
-  the allocation bitmap (lost, reached but free). Names are hashed with the `upcase` function
+- **What it checks:** the volume is found as FatFs finds it. SOS uses exFAT cards only
+  ([exfat-only.md](../../docs/design/exfat-only.md)): a FAT boot sector is refused, its type
+  named (FAT12, FAT16 or FAT32), before any pass. An exFAT volume's boot sector is judged as
+  FatFs mounts it; then, with `fsck_exfat.c`'s pieces, the boot regions, every entry set, the
+  up-case table, every chain (range, loops, end mark, size against chain; NoFatChain runs as
+  well as FAT chains), the directory tree (depth, loops, names FatFs refuses, repeated names),
+  and the clusters reached against the allocation bitmap (cross-linked, lost, reached but
+  free). `fsck.h` lists the rules the design note left open. Names are hashed with the `upcase` function
   the caller passes (FatFs's `ff_wtoupper()` on the board). One entry set reader serves the
   whole walk: coming back from a subdirectory, a fresh one picks the parent up after the
   directory's set.
@@ -410,10 +410,10 @@ while the card is unmounted (see `sdcard.c` above).
   clusters are accounted a window at a time, one pass over the tree per window. The report is
   the same whatever the window size; the tests check that.
 - **Tests:** `tests/test_fsck.c` builds FatFs for the host over a RAM disk and makes its images
-  with `f_mkfs` as `sd format` does (FAT32 and exFAT; MBR, no partition table, two FATs, 128 GB
-  GPT images held sparse), then breaks one thing per case (exFAT's with
-  `tests/fuzz/exfat_damage.h`) and expects the exact lines. `tests/fuzz/fuzz_fsck.c` checks
-  mutated images of both kinds twice with different windows and requires the same answer.
+  with `f_mkfs` as `sd format` does (exFAT; MBR, no partition table, 128 GB GPT images held
+  sparse), then breaks one thing per case (with `tests/fuzz/exfat_damage.h`) and expects the
+  exact lines; FAT images only to see them refused. `tests/fuzz/fuzz_fsck.c` checks mutated
+  images twice with different windows and requires the same answer.
 
 ## `fsck_exfat.c`: the card checker's exFAT parts (pure C, host tested)
 
@@ -451,18 +451,16 @@ The repairs behind `sd check fix` ([design](../../docs/design/sd-check.md) §10)
   check. `fsck_repair_step()` takes the same budget as `fsck_step()`, writes counted in it.
   The hooks reach `fsck.c` through a table, so a plain check links without this file.
 - **What it repairs:** lost clusters are freed, and chains longer than their file are ended at
-  the file's last cluster (their tail is then freed as lost). On FAT32, FSInfo's free count is
-  set to unknown before anything else, and the second FAT gets every change after the first
-  (and the first's bytes where it differs). On exFAT, freeing clears bits in the allocation
-  bitmap, clusters reached but clear in it get their bit set, the end mark is 0xFFFFFFFF, and a
-  NoFatChain file's clusters past its run are simply lost clusters. Nothing else is changed.
-  Trims are skipped when anything is cross-linked; nothing is freed or trimmed when part of the
-  tree couldn't be walked (on exFAT also when a chain breaks on a free or bad entry).
+  the file's last cluster (their tail is then freed as lost). Freeing clears bits in the
+  allocation bitmap, clusters reached but clear in it get their bit set, the end mark is
+  0xFFFFFFFF, and a NoFatChain file's clusters past its run are simply lost clusters. Nothing
+  else is changed. Trims are skipped when anything is cross-linked; nothing is freed or trimmed
+  when part of the tree couldn't be walked, or when a chain breaks on a free or bad entry.
   `fsck_repair.h` lists the rules.
 - **Writes:** one sector each, ordered so that stopping after any of them leaves every file
-  reading the same bytes and the volume no worse; a failed read or write stops it at once. An
-  exFAT bitmap sector's sets and clears go in one write.
-- **Tests:** `tests/test_fsck_repair.c` repairs FatFs-made FAT32 and exFAT images damaged by
+  reading the same bytes and the volume no worse; a failed read or write stops it at once. A
+  bitmap sector's sets and clears go in one write.
+- **Tests:** `tests/test_fsck_repair.c` repairs FatFs-made exFAT images damaged by
   `tests/fsck_damage.c`, one kind at a time and in seeded random mixes, and runs the fault
   harness (`tests/fsck_faults.c`) over them: a power cut after every write, every write failing,
   and reads failing. It checks the plan against the damage, what the volume and its files look

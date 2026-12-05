@@ -1442,7 +1442,7 @@ typedef struct {
     uint32_t written;           // sd check fix: sectors written (a failed write isn't)
     uint8_t cid[CARDID_LEN];    // the card checked: the repair writes only to it (#559)
     size_t mem_len;             // bytes in `mem`: the checker's state and the cluster window
-    bool not_exfat;             // the volume found is FAT32: refused (exfat-only.md §7, 2)
+    const char *not_exfat;      // a FAT volume found ("FAT32", ...): refused (exfat-only.md §7, 2)
     uint8_t mem[];
 } check_job_t;
 
@@ -1515,8 +1515,7 @@ static void check_progress(check_job_t *j) {
                      (unsigned long)res->passes, es);
         else
             snprintf(head, sizeof(head),
-                     "checking %s, %llu.%llu GB, %lu clusters of %lu %s, %s (%lu pass%s)",
-                     res->kind == FSCK_KIND_EXFAT ? "exFAT" : "FAT32",
+                     "checking exFAT, %llu.%llu GB, %lu clusters of %lu %s, %s (%lu pass%s)",
                      (unsigned long long)(tenths / 10), (unsigned long long)(tenths % 10),
                      (unsigned long)res->clusters,
                      (unsigned long)(ckb ? ckb : res->cluster_bytes), ckb ? "KB" : "bytes",
@@ -1648,10 +1647,6 @@ static bool fix_next(shell_t *sh, check_job_t *j, int r) {
         if (j->ran == FSCK_PHASE_CHECK)     // as sd check's
             return check_end(sh, j, "%s: %s",
                              fsck_repair_result(j->r)->passes ? "failed" : "not checked", why);
-        if (j->ran == FSCK_PHASE_FINAL && fsck_repair_fsinfo_failed(j->r))
-            return check_end(sh, j, "the repair is done and checked (%lu sector%s written), but "
-                             "setting FSInfo's free count failed: %s; it stays unknown, counted "
-                             "at the next mount", w, w == 1 ? "" : "s", why);
         if (j->ran == FSCK_PHASE_FINAL)
             return check_end(sh, j, "the repair is done (%lu sector%s written), but the final "
                              "check failed: %s", w, w == 1 ? "" : "s", why);
@@ -1686,11 +1681,11 @@ static int check_work(check_job_t *j) {
     } else {
         r = fsck_step(j->f, j->budget);
     }
-    // SOS uses exFAT cards only: a FAT32 volume is refused as soon as it is found, before its
+    // SOS uses exFAT cards only: fsck refuses a FAT volume as soon as it finds it, before a
     // first pass is announced (and before `sd check fix` can plan anything for it).
     const fsck_result_t *found = j->r ? fsck_repair_result(j->r) : fsck_result(j->f);
-    if (found->kind == FSCK_KIND_FAT32) {
-        j->not_exfat = true;
+    if (found->not_exfat) {
+        j->not_exfat = found->not_exfat;
         return FSCK_FAILED;
     }
     uint64_t us = time_us_64() - t0;
@@ -1715,7 +1710,7 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
     if (r == FSCK_MORE)
         return true;
     if (j->not_exfat)
-        return check_end(sh, j, CARDFS_REFUSED_FMT, "FAT32");
+        return check_end(sh, j, CARDFS_REFUSED_FMT, j->not_exfat);
     if (j->r)
         return fix_next(sh, j, r);
     const fsck_result_t *res = fsck_result(j->f);
@@ -1904,9 +1899,11 @@ int sdcard_check_health_step(bool cancel, fsck_result_t *res, bool *encrypted) {
     *encrypted = card_kind == KIND_ENCRYPTED;
     health_check_job = NULL;
     if (j->not_exfat) {
-        res->why = "the card is FAT32; SOS uses exFAT cards only";
+        static char why[64];                // res->why outlives the job's memory: core 0 only
+        snprintf(why, sizeof(why), "the card is %s; SOS uses exFAT cards only", j->not_exfat);
+        res->why = why;
         res->passes = 0;
-        check_end(NULL, j, CARDFS_REFUSED_FMT, "FAT32");
+        check_end(NULL, j, CARDFS_REFUSED_FMT, j->not_exfat);
         return FSCK_FAILED;
     }
     if (check_stop) {                       // the layer is off (sdcard_owner_gone())

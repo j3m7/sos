@@ -57,30 +57,30 @@ TEST(nothing_at_all) {
 }
 
 TEST(everything_repaired) {
-    fsck_plan_t p = {.lost_clusters = 16, .trims = 2, .trim_clusters = 5, .fat_sectors = 3,
-                     .fsinfo = true};
+    fsck_plan_t p = {.lost_clusters = 16, .trims = 2, .trim_clusters = 5, .reached_free = 3};
     CHECK_STR(show(&p, true),
               "to repair:\n"
               "  free 16 lost clusters (512 KB)\n"
               "  trim 2 chains longer than their files, freeing 5 clusters (160 KB)\n"
-              "  copy 3 sectors of the first FAT over the second\n"
-              "  set FSInfo's free count to unknown first, then to the count after the repair\n"
+              "  mark 3 clusters in use in the allocation bitmap (files use them, the bitmap "
+              "says free)\n"
               "Cross-links, broken or short chains and damaged entries are only reported.\n");
-    CHECK_STR(brief(&p), "free 16 lost clusters, trim 2 chains (5 clusters), copy 3 FAT "
-                         "sectors, FSInfo");
+    CHECK_STR(brief(&p), "free 16 lost clusters, trim 2 chains (5 clusters), mark 3 clusters "
+                         "in use");
 }
 
 TEST(singular) {
-    fsck_plan_t p = {.lost_clusters = 1, .trims = 1, .trim_clusters = 1, .fat_sectors = 1,
+    fsck_plan_t p = {.lost_clusters = 1, .trims = 1, .trim_clusters = 1, .reached_free = 1,
                      .empty_chains = 1};
     CHECK_STR(show(&p, false),
               "to repair:\n"
               "  free 1 lost cluster (32 KB)\n"
               "  trim 1 chain longer than its file, freeing 1 cluster (32 KB)\n"
-              "  copy 1 sector of the first FAT over the second\n"
+              "  mark 1 cluster in use in the allocation bitmap (files use it, the bitmap says "
+              "free)\n"
               "left alone:\n"
               "  1 empty file with clusters (its entry would have to change)\n");
-    CHECK_STR(brief(&p), "free 1 lost cluster, trim 1 chain (1 cluster), copy 1 FAT sector; "
+    CHECK_STR(brief(&p), "free 1 lost cluster, trim 1 chain (1 cluster), mark 1 cluster in use; "
                          "left: 1 empty file with clusters");
 }
 
@@ -105,17 +105,18 @@ TEST(cross_links_skip_trims) {
 
 TEST(unread_tree_skips_frees_and_trims) {
     fsck_plan_t p = {.lost_clusters = 9, .trims = 1, .trim_clusters = 2, .unread = true,
-                     .fsinfo = true};
+                     .reached_free = 2};
     CHECK(fsck_plan_writes(&p));
     CHECK_STR(show(&p, true),
               "to repair:\n"
-              "  set FSInfo's free count to unknown first, then to the count after the repair\n"
+              "  mark 2 clusters in use in the allocation bitmap (files use them, the bitmap "
+              "says free)\n"
               "left alone:\n"
               "  frees and trims skipped: part of the tree wasn't read, so what it holds\n"
               "  looks lost (9 clusters, 1 chain to trim): fix the directories above on a PC "
               "first\n"
               "Cross-links, broken or short chains and damaged entries are only reported.\n");
-    CHECK_STR(brief(&p), "FSInfo; skipped: 9 lost, 1 trims (tree not all read)");
+    CHECK_STR(brief(&p), "mark 2 clusters in use; skipped: 9 lost, 1 trims (tree not all read)");
     // Nothing to write at all: only what is left alone.
     fsck_plan_t q = {.lost_clusters = 9, .unread = true};
     CHECK(!fsck_plan_writes(&q));
@@ -152,14 +153,13 @@ TEST(exfat_bits_set) {
 
 TEST(done_lines) {
     char out[256];
-    fsck_plan_t d = {.lost_clusters = 21, .trims = 2, .trim_clusters = 5, .fat_sectors = 3,
-                     .fsinfo = true};
+    fsck_plan_t d = {.lost_clusters = 21, .trims = 2, .trim_clusters = 5, .reached_free = 3};
     fsck_done_line(&d, 32768, 9, out, sizeof(out));
-    CHECK_STR(out, "freed 21 clusters (672 KB), trimmed 2 chains, copied 3 FAT sectors, "
-                   "FSInfo's free count set; 9 sectors written");
-    fsck_plan_t f = {.fsinfo = true};
+    CHECK_STR(out, "freed 21 clusters (672 KB), trimmed 2 chains, marked 3 clusters in use; 9 "
+                   "sectors written");
+    fsck_plan_t f = {.reached_free = 1};
     fsck_done_line(&f, 32768, 1, out, sizeof(out));
-    CHECK_STR(out, "FSInfo's free count set; 1 sector written");
+    CHECK_STR(out, "marked 1 cluster in use; 1 sector written");
     fsck_plan_t none = {0};
     fsck_done_line(&none, 32768, 0, out, sizeof(out));
     CHECK_STR(out, "nothing written");
@@ -172,19 +172,15 @@ TEST(done_lines) {
 TEST(largest_counts_fit) {
     fsck_plan_t p = {.lost_clusters = UINT32_MAX, .trims = UINT32_MAX,
                      .trim_clusters = UINT32_MAX, .empty_chains = UINT32_MAX,
-                     .fat_sectors = UINT32_MAX, .fsinfo = true};
+                     .reached_free = UINT32_MAX};
     show(&p, true);                         // collect() checks every line's length
+    CHECK(strlen(brief(&p)) < 160);         // one log line (LOG_LINE_MAX)
     p.cross_links = true;
     show(&p, true);
+    CHECK(strlen(brief(&p)) < 160);
     p.unread = true;
     show(&p, true);
-    CHECK(strlen(brief(&p)) < 160);         // one log line (LOG_LINE_MAX)
-    // exFAT: bits set instead of FAT copies and FSInfo (the two never come together).
-    fsck_plan_t x = {.lost_clusters = UINT32_MAX, .trims = UINT32_MAX,
-                     .trim_clusters = UINT32_MAX, .empty_chains = UINT32_MAX,
-                     .reached_free = UINT32_MAX};
-    show(&x, true);
-    CHECK(strlen(brief(&x)) < 160);
+    CHECK(strlen(brief(&p)) < 160);
 }
 
 TEST_MAIN(

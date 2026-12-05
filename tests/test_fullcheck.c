@@ -212,12 +212,11 @@ TEST(sd_pass) {
     fsck_check_judge(&in, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
     CHECK(is("exFAT encrypted 7.5 GB: no problems, 2 passes in 0.5 s"));
-    res.kind = FSCK_KIND_FAT32;
     res.passes = 1;
     res.notes = 3;                          // notes aren't problems
     in.encrypted = false;
     fsck_check_judge(&in, &r);
-    CHECK(is("FAT32 7.5 GB: no problems, 1 pass in 0.5 s"));
+    CHECK(is("exFAT 7.5 GB: no problems, 1 pass in 0.5 s"));
 }
 
 TEST(sd_warn) {
