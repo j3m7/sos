@@ -81,6 +81,7 @@ SOS_BOARD_LOCK_NOW=$((start + 100 * 60)) expect 3 "(1 h 40 min of 1 h 30 min exp
 SOS_BOARD_LOCK_NOW=$((start + 30 * 60)) "$lock" status | grep -q OVERDUE && fail "not overdue at 30 min"
 expect 4 "not yours" "B can't release it" -- release --who B
 expect 0 "dev-2: free" "another board is separate" -- status --board dev-2
+expect 2 "release takes no --note" "release refuses --note" -- release --who A --note x
 expect 0 "released by A" "A releases it" -- release --who A
 expect 0 "already free" "releasing a free board" -- release --who A
 expect 2 "bad board name" "a board name with a slash" -- status --board ../x

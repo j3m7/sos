@@ -85,6 +85,11 @@ if [[ -z $board ]] && ! board=$("$(dirname "$0")/boards.sh" default); then
 fi
 [[ $board =~ ^[A-Za-z0-9._-]+$ ]] || { echo "lock: bad board name: $board" >&2; exit 2; }
 [[ $count =~ ^[0-9]+$ ]] || { echo "lock: -n wants a number" >&2; exit 2; }
+if [[ $cmd == release ]] && $note_given; then   # the history keeps the note given at take
+    echo "lock: release takes no --note: the history keeps the slot's note; change it before" >&2
+    echo "  releasing with: lock.sh extend --who NAME --expect TIME --note TEXT" >&2
+    exit 2
+fi
 # The queue and the log keep a record per line, its fields separated by US (0x1f, which read
 # splits on without merging empty fields, as it would tabs): none in the fields, no newlines.
 US=$'\x1f'
