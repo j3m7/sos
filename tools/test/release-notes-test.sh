@@ -86,6 +86,20 @@ q ssh-keygen -q -t ed25519 -N '' -C t -f "$tmp/other_key"
 signers() { echo "sos-release $(cut -d' ' -f1,2 "$1.pub")" >"$repo/keys/allowed_signers"; q g add -A; q g commit -qm "signers"; }
 signers "$key"
 q g -c gpg.format=ssh -c user.signingkey="$key" tag -s -m "SOS v0.3.0" -m "Upgrade notes: none." v0.3.0
+# The commit the reader's check should print: the full hash, as the workflow's HEAD resolves.
+tagged=$(g rev-parse 'v0.3.0^{commit}')
+for rev in HEAD v0.3.0 "${tagged:0:12}"; do
+    line=$("$repo/tools/release/notes.sh" v0.3.0 "$rev" "$tmp/deps.md" 2>&1 |
+           grep -F 'then print `' || true)
+    if [[ $line != *"then print \`$tagged\`."* ]]; then
+        echo "FAIL: the notes given $rev print another commit: $line"
+        failed=$((failed + 1))
+    fi
+done
+if "$repo/tools/release/notes.sh" v0.3.0 HEAD^ "$tmp/deps.md" >/dev/null 2>&1; then
+    echo "FAIL: the notes take a commit that isn't the tag's"
+    failed=$((failed + 1))
+fi
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -126,7 +140,6 @@ check() {
         failed=$((failed + 1))
     done
 }
-tagged=$(g rev-parse 'v0.3.0^{commit}')
 check "the download check, the tag signed by a key main trusts" "$tagged" \
     '^verified: sos-v0.3.0-a.bin$' '^verified: sos-v0.3.0-b.bin$' '^all files verified$' '!NOT VERIFIED'
 check "the download check pins the tag's commit" 0000000000000000000000000000000000000000 \
