@@ -470,6 +470,39 @@ TEST(rotate_by_hand_during_a_temporary_pause_tries_now) {
     CHECK_EQ(st.state, LOGFILE_WRITING);
 }
 
+// A flush before a reset during a temporary pause that works ends the pause (#888): if the reset
+// doesn't come (a crash test that doesn't reset), the files go on, the old error gone.
+TEST(a_flush_that_works_during_a_temporary_pause_resumes) {
+    reset();
+    logfile_poll();
+    fail_writes = fail_temporary = true;
+    log_msg(SOS_LOG_USER | SOS_LOG_ERR, "x");
+    logfile_poll();
+    logfile_status_t st;
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_STOPPED);
+    fail_writes = fail_temporary = false;
+    logfile_flush();
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_WRITING);
+    CHECK(!st.temporary && !st.error);
+    CHECK(strstr(file("/sys/log/user.log"), "err x"));
+    log_msg(SOS_LOG_USER | SOS_LOG_ERR, "after");      // and later lines are written too
+    settle();
+    CHECK(strstr(file("/sys/log/user.log"), "err after"));
+    // A flush that fails again keeps the pause, and its retry.
+    fail_writes = fail_temporary = true;
+    log_msg(SOS_LOG_USER | SOS_LOG_ERR, "y");
+    logfile_poll();
+    logfile_flush();
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_STOPPED);
+    CHECK(st.temporary);
+    fail_writes = fail_temporary = false;
+    settle();
+    CHECK(strstr(file("/sys/log/user.log"), "err y"));
+}
+
 TEST(file_level_filters) {
     reset();
     logfile_set_level(SOS_LOG_NOTICE);
@@ -772,6 +805,7 @@ TEST_MAIN(
     RUN(a_temporary_failure_is_tried_again_without_a_mount);
     RUN(a_card_error_while_retrying_stops_until_a_mount);
     RUN(rotate_by_hand_during_a_temporary_pause_tries_now);
+    RUN(a_flush_that_works_during_a_temporary_pause_resumes);
     RUN(file_level_filters);
     RUN(raising_the_file_level_keeps_its_own_record);
     RUN(rotation_count_starts_at_the_first_mount);
