@@ -116,6 +116,31 @@ rm -rf "$tmp/t3"; mkdir -p "$tmp/t3/d"; printf ':10000000CYW43...\n' > "$tmp/t3/
 tar -czf "$tmp/sos-$T-tools.tar.gz" -C "$tmp/t3" d
 expect 1 "an image inside the tools tarball holding the driver's name is refused" "$tmp/sos-$T-tools.tar.gz"
 
+# Images inside the tools tarball by any name (#893): the driver's name is searched in a member
+# named .UF2/.BIN in capitals, in a .BIN.gz's content, in a UF2's joined payload (split across
+# two blocks), and in an ELF named as something else.
+{ head -c 254 /dev/zero | tr '\0' 'x'; printf 'cyw43_arch_init'; head -c 600 /dev/zero | tr '\0' 'x'; } > "$tmp/split-drv.img"
+nested() {                              # nested <description> <member name> <file>
+    rm -rf "$tmp/t3"; mkdir -p "$tmp/t3/tools/board"; cp "$3" "$tmp/t3/tools/board/$2"
+    tar -czf "$tmp/sos-$T-tools.tar.gz" -C "$tmp/t3" tools
+    expect 1 "$1" "$tmp/sos-$T-tools.tar.gz"
+}
+uf2 "$tmp/split-drv.uf2" "$tmp/split-drv.img"
+nested "a UF2 in the tools tarball with the driver's name split across two blocks is refused" \
+    x.uf2 "$tmp/split-drv.uf2"
+nested "a member named x.UF2 holding the driver is refused" x.UF2 "$tmp/split-drv.uf2"
+nested "a UF2 under a name that isn't an image's is refused" fw.dat "$tmp/split-drv.uf2"
+{ head -c 100 /dev/zero; printf 'cyw43_arch_init'; } > "$tmp/drv.raw"
+nested "a member named X.BIN holding the driver is refused" X.BIN "$tmp/drv.raw"
+gzip -c "$tmp/drv.raw" > "$tmp/drv.raw.gz"
+nested "a member named x.BIN.gz holding the driver is refused" x.BIN.gz "$tmp/drv.raw.gz"
+{ printf '\x7fELF'; head -c 100 /dev/zero; printf 'cyw43_arch_init'; } > "$tmp/drv.elfdata"
+nested "an ELF named as something else holding the driver is refused" helper "$tmp/drv.elfdata"
+rm -rf "$tmp/t3"; mkdir -p "$tmp/t3/tools/board"; cp "$tmp/drv.raw" "$tmp/t3/tools/board/notes.txt"
+tar -czf "$tmp/sos-$T-tools.tar.gz" -C "$tmp/t3" tools
+expect 0 "a text member naming cyw43 still passes (only images are checked for the name)" \
+    "$tmp/sos-$T-tools.tar.gz"
+
 expect 2 "no arguments is a usage error"
 expect 2 "a missing path is a usage error" "$tmp/nothing-here"
 
