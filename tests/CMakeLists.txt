@@ -619,6 +619,8 @@ add_executable(test_cron test_cron.c stub_version.c ${SOS_ROOT}/src/core/version
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_cron PRIVATE ${SOS_ROOT}/src)
+# heap_alloc() wrapped: the table loaded while small allocations fail (#889).
+target_link_options(test_cron PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron COMMAND test_cron)
 
 # src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
