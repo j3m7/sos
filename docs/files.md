@@ -48,7 +48,9 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
 - **A name too long to take `.part`** (FatFs allows 255 characters: 251 and more) is written
   to its name cut to 250 characters + `.part`, in the same directory, by all of them
-  (`src/files/partname.h`); the cut never splits a character.
+  (`src/files/partname.h`); the cut never splits a character. Replacing an existing file whose
+  name is too long to take `.old` (252 and more) moves it aside to its name cut to 251
+  characters + `.old` the same way.
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
