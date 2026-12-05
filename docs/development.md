@@ -837,14 +837,14 @@ It is not a required check. Locally:
 ```sh
 tools/build-dir.sh build-msan
 CC=clang cmake -S tests -B build-msan -G Ninja -DSOS_TEST_SANITIZE=OFF -DSOS_TEST_MSAN=ON
-cmake --build build-msan && ctest --test-dir build-msan -j8 -E '^(sdcrypt|seal|tls_yield)$'
+cmake --build build-msan && ctest --test-dir build-msan -j8 -E '^(sdcrypt|seal|tls_yield|tls_keyupdate)$'
 ```
 
-It leaves out `sdcrypt`, `seal` and `tls_yield`, the tests that link the system's OpenSSL: MSan
-needs every library instrumented, and to it whatever an uninstrumented libcrypto writes looks
-uninitialized. Everything else is built from source and instrumented. Known reports in
-third-party code (two in FatFs, benign) are in `tests/msan.supp`, each with its reason; a new
-report is a bug to fix, not a line to add there.
+It leaves out `sdcrypt`, `seal`, `tls_yield` and `tls_keyupdate`, the tests that link the
+system's OpenSSL: MSan needs every library instrumented, and to it whatever an uninstrumented
+libcrypto writes looks uninitialized. Everything else is built from source and instrumented.
+Known reports in third-party code (two in FatFs, benign) are in `tests/msan.supp`, each with its
+reason; a new report is a bug to fix, not a line to add there.
 
 A third, `.github/workflows/release.yml`, makes a release from a tag `v*` (issue #658;
 docs/releasing.md has the whole process). It runs in four jobs:
