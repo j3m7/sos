@@ -45,7 +45,7 @@ bool fileform_rewrite(words_t *w, int *argc) {
         file = n - grep_options(w->v, n) == 2;
     else
         return false;
-    if (!file || w->n + 2 > SHELL_WORDS_MAX)
+    if (!file || w->n + 2 > w->cap)
         return false;
     // <filter words> <file> <rest>  ->  cat <file> | <filter words> <rest>, where the rest is
     // empty or starts with an operator.

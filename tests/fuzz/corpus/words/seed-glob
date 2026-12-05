@@ -1,0 +1,1 @@
+cat /sys/log/*.log b?t '*.q' x\* "y?"* café* .*
