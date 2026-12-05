@@ -62,9 +62,12 @@ stack, heap) wait for the candidate: step 4 takes them.
       ```
 
       You should see no output from `git status`.
-- [ ] `main`'s 8 CI checks passed on `$C`:
-      `gh api "repos/j3m7/sos/commits/$C/check-runs" -q '.check_runs[] | "\(.name) \(.conclusion)"'`
-      lists 8 lines ending in `success`. If one is missing or still running, wait for it.
+- [ ] `main`'s 9 CI checks passed on `$C`:
+      `gh api "repos/j3m7/sos/commits/$C/check-runs?per_page=100" -q '.check_runs[] | "\(.name) \(.conclusion)"'`
+      lists the 9 CI checks (`clang-tidy`, `features 1/6` to `6/6`, `host tests and lint`,
+      `host tests (Fortify)`), each ending in `success`. Other runs on the commit (fuzz, a
+      candidate's release workflow, a nightly CI rerun) add lines of their own. If one of the 9
+      is missing or still running, wait for it.
 - [ ] The tag doesn't exist yet: `git ls-remote --tags origin "$V"` prints nothing.
 - [ ] `$C` has the newest release pipeline on `main` (the last change to
       `.github/workflows/release.yml`, `tools/release/` or `.github/actions/setup/`):
@@ -160,7 +163,7 @@ Still on the board:
 SOS_CONSOLE_PASSWORD=<dev-1's console password> tools/board/smoke.py --who "<your name>"
 ```
 
-You should see every check pass (`smoke: N/N passed`). While you still hold the board, take
+You should see every check pass (`N of N passed in S s`). While you still hold the board, take
 the memory figures step 6 needs: on the console, `mem`; then open three SSH sessions
 (`ssh sos` in three terminals) and `mem` on the console again. Keep both outputs. Then on this
 machine:
@@ -202,7 +205,7 @@ If nothing changed, go on to the message. If a figure changed, it goes to `main`
 docs-only pull request (the man pages ship in the release's `man.bundle`, so the tag must
 contain them), and its merge is the new `$C`:
 
-1. Set `C` to the merge and check its 8 CI checks ("Before you start").
+1. Set `C` to the merge and check its 9 CI checks ("Before you start").
 2. Build step 1 again from it. The image differs from the one you tested only in its embedded
    commit. Check that with `arm-none-eabi-size` on the old and the new `.elf`:
 
@@ -431,7 +434,7 @@ brought up to `main`'s first, in step 3, before anything is released from it.
 
    You should see the branch created on GitHub.
 2. **Before anything merges into it,** the branch needs the same protection as `main`: a
-   `release/*` branch rule in the repository settings that requires the same 8 CI checks. The
+   `release/*` branch rule in the repository settings that requires the same 9 CI checks. The
    user sets this. The release gate trusts "on `release/vX.Y` with its checks green" only
    because of that rule: without it, anyone with push access could put an unchecked commit
    there. The gate refuses a patch release from a branch GitHub doesn't report as protected.
