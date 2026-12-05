@@ -2136,7 +2136,150 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
             what, (unsigned long)n);
 }
-#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|off]"
+#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|off]|rbench [N|dir PATH]"
+
+// --- `sd rbench`: where a directory sector's read time goes (#357 option 1), test builds only ---
+//
+// Reads only. Times the same sectors read one per card command (CMD17) and k per command (CMD18 +
+// CMD12), on the card alone and decrypted (read_volume(): the layer's read without its read-ahead,
+// #1007, so the rows measure the card and decryption as #357 did); then decryption alone.
+// `sd rbench dir PATH` times a real lookup scan: f_stat of a name that isn't in PATH, which reads
+// the whole directory through FatFs and the full layer, read-ahead included ("N sectors in M
+// reads": M card commands). That is one FatFs call that can't feed the watchdog: PATH must be
+// small enough to scan within SOS_WATCHDOG_MS (not a maildir with thousands of entries; #357).
+
+#define RBENCH_MAX_K 64                     // sectors per command at most (32 KB buffer)
+
+static uint64_t rbench_pass(uint8_t *buf, uint32_t start, uint32_t n, uint32_t k, bool layer,
+                            bool *ok) {
+    uint32_t raw_off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;   // the same sectors
+    uint64_t t0 = time_us_64();
+    for (uint32_t s = 0; s < n && *ok; s += k) {
+        block_dev_err_t r = layer ? read_volume(&card, buf, start + s, k)
+                                  : read_blocks_logged(&card, buf, start + s + raw_off, k);
+        *ok = r == SD_BLOCK_DEVICE_ERROR_NONE;
+        wdog_feed();                        // 4096 commands can outlast SOS_WATCHDOG_MS
+    }
+    return time_us_64() - t0;
+}
+
+static void rbench_us_per_sector(shell_t *sh, uint64_t us, uint32_t n) {
+    uint64_t ns = us * 1000 / n;            // per sector, in ns
+    shell_printf(sh, "  %4llu.%03llu", ns / 1000000, (ns / 1000) % 1000);
+}
+
+static void rbench_dir(shell_t *sh, const char *dir) {
+    char path[FF_MAX_LFN + 1];
+    int len = snprintf(path, sizeof(path), "%s/rbench-no-such-name-7f3a", dir);
+    if (len < 0 || (size_t)len >= sizeof(path)) {
+        shell_eprintf(sh, "sd rbench: path too long\n");
+        shell_job_failed(sh);
+        return;
+    }
+    FILINFO fi;
+    for (int i = 0; i < 2; i++) {           // the second run: the same scan with the card warm
+        uint64_t s0 = sdstat.since_boot.sectors_read;
+        uint32_t c0 = io_stats.reads;
+        uint64_t t0 = time_us_64();
+        FRESULT fr = f_stat(path, &fi);
+        uint64_t us = time_us_64() - t0;
+        uint64_t sectors = sdstat.since_boot.sectors_read - s0;
+        uint32_t cmds = io_stats.reads - c0;
+        wdog_feed();
+        if (fr != FR_NO_FILE) {
+            shell_eprintf(sh, "sd rbench: f_stat in %s gave %d, not \"no file\" (is it a "
+                              "directory?)\n", dir, (int)fr);
+            shell_job_failed(sh);
+            return;
+        }
+        shell_printf(sh, "dir scan %d: %llu sectors in %lu reads, %llu.%03llu ms", i + 1,
+                     sectors, (unsigned long)cmds, us / 1000, us % 1000);
+        if (sectors)
+            shell_printf(sh, ", %llu.%03llu ms/sector", us / sectors / 1000,
+                         us / sectors % 1000);
+        shell_printf(sh, "\n");
+    }
+}
+
+static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
+    if (!sh->io->admin) {
+        shell_eprintf(sh, "sd rbench works only on the serial console\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!mount(sh)) {
+        shell_job_failed(sh);
+        return;
+    }
+    if (arg && !strcmp(arg, "dir")) {
+        if (!arg2 || strtok(NULL, " ")) {
+            shell_eprintf(sh, "usage: sd rbench dir <path>  (a directory small enough to scan "
+                              "within the watchdog)\n");
+            shell_job_failed(sh);
+            return;
+        }
+        rbench_dir(sh, arg2);
+        return;
+    }
+    uint32_t n = arg ? (uint32_t)strtoul(arg, NULL, 10) : 256;
+    if (arg2 || n < RBENCH_MAX_K || n > 4096 || n % RBENCH_MAX_K) {
+        shell_eprintf(sh, "usage: sd rbench [N]  (N sectors, a multiple of %d up to 4096; "
+                          "default 256) | sd rbench dir <path>\n", RBENCH_MAX_K);
+        shell_job_failed(sh);
+        return;
+    }
+    // Contiguous sectors starting at the root directory's first sector. The root directory is
+    // one cluster (64 sectors with 32 KB clusters), so most of them are other data: the timing
+    // is the same, but the numbers aren't of directory sectors only.
+    FATFS *fs = &card.state.fatfs;
+    uint32_t start = (uint32_t)(fs->database + (LBA_t)(fs->dirbase - 2) * fs->csize);
+    uint32_t raw_off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
+    if ((uint64_t)start + n + raw_off > card.state.sectors) {
+        shell_eprintf(sh, "sd rbench: %lu sectors from %lu run past the card\n",
+                      (unsigned long)n, (unsigned long)start);
+        shell_job_failed(sh);
+        return;
+    }
+    uint8_t *buf = heap_alloc(HEAP_FILES, RBENCH_MAX_K * 512);
+    if (!buf) {
+        shell_eprintf(sh, "sd rbench: out of memory (needs %d KB)\n", RBENCH_MAX_K / 2);
+        shell_job_failed(sh);
+        return;
+    }
+    shell_printf(sh, "%lu sectors from %lu (root directory), %s card, SPI %lu kHz\n",
+                 (unsigned long)n, (unsigned long)start,
+                 card_kind == KIND_ENCRYPTED ? "encrypted" : "plain",
+                 (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));
+    bool ok = true;
+    rbench_pass(buf, start, n, 1, false, &ok);          // warm-up: the card's own caching
+    shell_printf(sh, "ms per sector, by sectors per command:\n           ");
+    static const uint8_t ks[] = {1, 2, 4, 8, 16, 32, 64};
+    for (size_t i = 0; i < sizeof(ks); i++)
+        shell_printf(sh, "  %8u", ks[i]);
+    for (int layer = 0; layer < 2 && ok; layer++) {
+        shell_printf(sh, "\n%-11s", layer ? "decrypting" : "card only");
+        for (size_t i = 0; i < sizeof(ks) && ok; i++)
+            rbench_us_per_sector(sh, rbench_pass(buf, start, n, ks[i], layer, &ok), n);
+    }
+    shell_printf(sh, "\n");
+    if (ok && card_kind == KIND_ENCRYPTED) {
+        uint64_t t0 = time_us_64();
+        for (uint32_t s = 0; s < n && ok; s += RBENCH_MAX_K) {
+            ok = sdcrypt_decrypt(&cs->crypt, buf, start + s, RBENCH_MAX_K);
+            wdog_feed();
+        }
+        uint64_t us = time_us_64() - t0;
+        shell_printf(sh, "decryption alone:");
+        rbench_us_per_sector(sh, us, n);
+        shell_printf(sh, "\n");
+    }
+    sdcrypt_wipe(buf, RBENCH_MAX_K * 512);  // decrypted card data
+    heap_release(HEAP_FILES, buf);
+    if (!ok) {
+        shell_eprintf(sh, "sd rbench: a read failed (see the log)\n");
+        shell_job_failed(sh);
+    }
+}
 #else
 #define SD_USAGE_FAULT ""
 #endif
@@ -2261,6 +2404,8 @@ void sdcard_command(shell_t *sh, char *args) {
 #ifdef SOS_TEST_COMMANDS
     else if (!strcmp(sub, "fault"))
         cmd_fault(sh, arg, arg2);
+    else if (!strcmp(sub, "rbench"))
+        cmd_rbench(sh, arg, arg2);
 #endif
     else if (!strcmp(sub, "mount")) {
         // The way back after `sd unmount` (#766): only a person at the device asks for it.
