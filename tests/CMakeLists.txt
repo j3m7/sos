@@ -1142,6 +1142,13 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_link_libraries(test_freecount PRIVATE fatfs_host)
     add_test(NAME freecount COMMAND test_freecount)
 
+    # src/files/cardfs.c (#969): exFAT cards only. A FAT32 (or FAT16) image mounts in FatFs but is
+    # refused, with nothing written; `sd format`'s parameters make it an exFAT card that is used.
+    add_executable(test_cardfs test_cardfs.c fsck_disk.c ${SOS_ROOT}/src/files/cardfs.c)
+    target_include_directories(test_cardfs PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_cardfs PRIVATE fatfs_host)
+    add_test(NAME cardfs COMMAND test_cardfs)
+
     # The SD library's multi-block write, as the firmware compiles it (the patched copy,
     # cmake/sdcard_patch.cmake): send_all_blocks(), in_sd_write_blocks() and sd_write_blocks()
     # are cut out of it here, each from its definition to the first line that is just '}', and

@@ -21,7 +21,7 @@
 
 #include "ff.h"
 
-#define FSCK_DISK_ALIGN 8192u   // f_mkfs's align, as `sd format` passes it (FORMAT_ALIGN_SECTORS)
+#define FSCK_DISK_ALIGN 8192u   // f_mkfs's align, as `sd format` passes it (CARDFS_ALIGN_SECTORS, files/cardfs.h)
 
 typedef struct fsck_disk fsck_disk_t;
 

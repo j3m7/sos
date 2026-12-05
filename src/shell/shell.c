@@ -477,9 +477,9 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "pin [<n> [in [up|down|none] | out 0|1 | toggle | watch]]  read and set GPIO pins\n");
         shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
-        shell_printf(sh, "sd format [exfat|fat32] [plain]\n");
-        shell_printf(sh, "                  erase and format the SD card: encrypted unless plain,\n");
-        shell_printf(sh, "                  showing the card's key once, to store offline\n");
+        shell_printf(sh, "sd format [plain] erase and format the SD card as exFAT: encrypted\n");
+        shell_printf(sh, "                  unless plain, showing the card's key once, to store\n");
+        shell_printf(sh, "                  offline\n");
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
 #if SOS_HAVE_FSCK
@@ -2371,7 +2371,7 @@ static const shell_word_t sd_words[] = {
     W("info"),
     W("speed"),
     {"test", NULL, SHELL_ADMIN},
-    {"format", (const shell_word_t[]){W("exfat"), W("fat32"), W("plain"), END}, SHELL_ADMIN},
+    {"format", (const shell_word_t[]){W("plain"), END}, SHELL_ADMIN},
     {"mount", NULL, SHELL_ADMIN},
     {"unmount", NULL, SHELL_ADMIN},
 #if SOS_HAVE_FSCK

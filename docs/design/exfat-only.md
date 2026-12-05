@@ -1,6 +1,6 @@
 # exFAT only: design note
 
-Status (2026-12-04): design only, nothing built. Issue #969. The user made the decisions in §7
+Status (2026-12-04): phase 1 (§3) built; phase 2 (§4) not yet. Issue #969. The user made the decisions in §7
 on 2026-12-04.
 
 Proposal: **SOS mounts only exFAT cards.** It refuses a FAT32 card, and FAT12/16 with it, at mount

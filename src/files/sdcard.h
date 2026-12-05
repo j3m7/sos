@@ -14,7 +14,7 @@
 #include "files/sdstat.h"
 #include "shell/shell.h"
 
-// `sd [info|test [KB [keep]]|speed [MHz]|format [exfat|fat32] [plain]|mount|unmount|check [fix]]`;
+// `sd [info|test [KB [keep]]|speed [MHz]|format [plain]|mount|unmount|check [fix]]`;
 // test, speed <MHz>, format, mount, unmount and check need an admin channel. While `sd check` or
 // `sd check fix` runs (docs/design/sd-check.md), its question included, the others refuse.
 void sdcard_command(shell_t *sh, char *args);

@@ -1,8 +1,12 @@
 # Files (SD card)
 
 The Adalogger's microSD slot (SPI0: SCK GP18, MOSI GP19, MISO GP16, CS GP17, at 25 MHz) holds
-the device's files. Cards over 2 GB (SDHC/SDXC) with exFAT or FAT32 work; the card is mounted
-when first used. The file commands work in every shell, SSH included, and each shell has its own
+the device's files. Cards over 2 GB (SDHC/SDXC) formatted as exFAT work; the card is mounted when first used. SOS
+uses exFAT cards only: a FAT32 card (as most cards of 32 GB or less ship) is refused at mount with
+`sd: the card is FAT32; SOS uses exFAT cards only: 'sd format' on the console erases and formats
+it, or format it as exFAT on a computer`, and nothing is written to it. `sd info` still names it
+(`volume: FAT32 (not used: exFAT only)`), `sd check` refuses it with the same sentence, and
+`sd format` formats it. The file commands work in every shell, SSH included, and each shell has its own
 working directory:
 
 | Command | |
@@ -21,11 +25,11 @@ working directory:
 | `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-f]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
-| `sd format [exfat\|fat32] [plain]` | console only: erase the card and format it (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
+| `sd format [plain]` | console only: erase the card and format it as exFAT (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
 | `sd test [KB [keep]]`, `sd speed [MHz]` | console only: write/read benchmark (everything else waits meanwhile); SPI clock |
 | `sd unmount` | console only: unmount the card, to remove it; it stays unmounted until `sd mount` |
 | `sd mount` | console only: mount the card again after `sd unmount` or `sd check` |
-| `sd check` | console only, on an unmounted card: check its file system (exFAT or FAT32), reporting problems without writing |
+| `sd check` | console only, on an unmounted card: check its exFAT file system, reporting problems without writing |
 | `sd check fix` | console only, on an unmounted card: check, show what it would repair, and after `yes` repair what loses no data (FAT32 for now) |
 
 Several of these also work in a pipe, on bytes: `fetch <url> -`, `gzip -c` and `gunzip -c` write

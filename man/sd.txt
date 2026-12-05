@@ -10,7 +10,7 @@ SYNOPSIS
     sd check                              (console only)
     sd check fix                          (console only)
     sd test [<KB> [keep]]                 (console only)
-    sd format [exfat | fat32] [plain]     (console only)
+    sd format [plain]                     (console only)
     sd detect [<gpio> | off]              (change: console only)
 
 DESCRIPTION
@@ -42,7 +42,7 @@ DESCRIPTION
     refusal says how many there are. 'tail -f' opens the file only to
     look, so it holds nothing and ends at the unmount.
 
-    'sd check' checks the card's file system (exFAT or FAT32) for damage,
+    'sd check' checks the card's exFAT file system for damage,
     such as a power cut during a write leaves: lost clusters, files whose
     size doesn't match their clusters, clusters two files share, broken
     directory entries. It runs only on an unmounted card: run 'sd unmount'
@@ -124,7 +124,7 @@ DESCRIPTION
     directories are emptied at mount).
 
     'sd format' erases the whole card (all partitions) and formats it with
-    one partition, exFAT by default, after you type 'yes'. The card is
+    one exFAT partition, after you type 'yes'. The card is
     ENCRYPTED (XTS-AES-128, with a new key this board keeps) unless 'plain'
     is given; a PC sees an encrypted card as unformatted. When an encrypted
     format finishes it shows the card's id and data key, ONCE: store the key
