@@ -214,7 +214,7 @@ pasted are left out.
 | `zcat <file>`<br>`<command> \| zcat [-]` | any | print a gzip file decompressed ([page](../man/zcat.txt)) |
 | `gzip [-k] [-f] [-1..-9] <file>...`<br>`gzip -c [-1..-9] <file>... > <file>`<br>`<command> \| gzip [-1..-9] [-] > <file>` | any | compress files on the card ([page](../man/gzip.txt)) |
 | `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-f]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...`<br>`<command> \| tar t\|x [-C <dir>] [-f]`<br>`tar c\|cz [-C <dir>] <path>... \| <command>` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
-| `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(console only to change)*<br>`sd unmount` *(console only)*<br>`sd mount` *(console only)*<br>`sd check` *(console only)*<br>`sd check fix` *(console only)*<br>`sd test [<KB> [keep]]` *(console only)*<br>`sd format [exfat \| fat32] [plain]` *(console only)*<br>`sd detect [<gpio> \| off]` *(console only to change)* | any (marked forms: console only) | the SD card: information, speed, unmounting, checks, benchmark, format ([page](../man/sd.txt)) |
+| `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(console only to change)*<br>`sd unmount` *(console only)*<br>`sd mount` *(console only)*<br>`sd check` *(console only)*<br>`sd check fix` *(console only)*<br>`sd test [<KB> [keep]]` *(console only)*<br>`sd format [plain]` *(console only)*<br>`sd detect [<gpio> \| off]` *(console only to change)* | any (marked forms: console only) | the SD card: information, speed, unmounting, checks, benchmark, format ([page](../man/sd.txt)) |
 
 ## Editor
 

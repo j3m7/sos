@@ -619,6 +619,8 @@ add_executable(test_cron test_cron.c stub_version.c ${SOS_ROOT}/src/core/version
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_cron PRIVATE ${SOS_ROOT}/src)
+# heap_alloc() wrapped: the table loaded while small allocations fail (#889).
+target_link_options(test_cron PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron COMMAND test_cron)
 
 # src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
@@ -1141,6 +1143,13 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_freecount PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_freecount PRIVATE fatfs_host)
     add_test(NAME freecount COMMAND test_freecount)
+
+    # src/files/cardfs.c (#969): exFAT cards only. A FAT32 (or FAT16) image mounts in FatFs but is
+    # refused, with nothing written; `sd format`'s parameters make it an exFAT card that is used.
+    add_executable(test_cardfs test_cardfs.c fsck_disk.c ${SOS_ROOT}/src/files/cardfs.c)
+    target_include_directories(test_cardfs PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_cardfs PRIVATE fatfs_host)
+    add_test(NAME cardfs COMMAND test_cardfs)
 
     # The SD library's multi-block write, as the firmware compiles it (the patched copy,
     # cmake/sdcard_patch.cmake): send_all_blocks(), in_sd_write_blocks() and sd_write_blocks()

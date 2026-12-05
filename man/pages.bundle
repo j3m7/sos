@@ -2146,10 +2146,20 @@ DESCRIPTION
     larger than 512 KB aren't a page bundle and stop. Each page is staged in
     /sys/tmp and moved into place when complete, so a download that fails
     midway leaves the earlier pages whole, and a power cut leaves each page
-    whole, old or new. It works from
-    any shell, SSH included: /sys is otherwise changed only on the console,
-    but the source is fixed in the firmware, so the caller can't choose what
-    is written.
+    whole, old or new. It works from any shell, SSH included: /sys is
+    otherwise changed only on the console, but the source is fixed in the
+    firmware, so the caller can't choose what is written.
+
+    Old pages: after an install that completed with no page skipped, each
+    /sys/man/<topic>.txt the bundle didn't have (a command removed or
+    renamed since) is removed and named: 'removed 2 old pages: foo, bar'.
+    Nothing is removed after a partial install (a failed download, Ctrl-C,
+    a card change, a page skipped) or when the file wasn't a bundle. Other
+    files and directories in /sys/man stay. The pages go only once all the
+    new ones are in place, so a power cut can leave old pages behind but
+    never take new ones; the next install removes them. A bundle is taken
+    as the whole set of pages: one that holds only some of them (a
+    hand-made --from bundle) removes the rest.
 
     'man install --from <file>' installs a pages bundle that is already on
     the card, such as /var/inbox/man.bundle, into /sys/man, and removes the
@@ -2621,8 +2631,8 @@ DESCRIPTION
     anything above it (in any case or spelling, 8.3 aliases included),
     paths only the console may change (anything under /sys or /var/conf,
     or /var itself), with -r a tree holding another session's working
-    directory or overlapping another 'rm -r', and anything while 'sd
-    check' has the card.
+    directory or a running script's (sh or Lua), or overlapping another
+    'rm -r', and anything while 'sd check' has the card.
 
     A command reading a directory in the tree as it goes (ls, 'tar c', an
     SFTP listing) isn't stopped: it sees the directory vanish and fails.
@@ -2676,7 +2686,7 @@ SYNOPSIS
     sd check                              (console only)
     sd check fix                          (console only)
     sd test [<KB> [keep]]                 (console only)
-    sd format [exfat | fat32] [plain]     (console only)
+    sd format [plain]                     (console only)
     sd detect [<gpio> | off]              (change: console only)
 
 DESCRIPTION
@@ -2709,7 +2719,7 @@ DESCRIPTION
     refusal says how many there are. 'tail -f' opens the file only to
     look, so it holds nothing and ends at the unmount.
 
-    'sd check' checks the card's file system (exFAT or FAT32) for damage,
+    'sd check' checks the card's exFAT file system for damage,
     such as a power cut during a write leaves: lost clusters, files whose
     size doesn't match their clusters, clusters two files share, broken
     directory entries. It runs only on an unmounted card: run 'sd unmount'
@@ -2750,11 +2760,8 @@ DESCRIPTION
     'sd check fix' checks the same way, then repairs what can be repaired
     without losing data a file still reaches: lost clusters are freed,
     chains longer than their file are cut to the file's size (the rest
-    freed), a second FAT that differs from the first gets the first's
-    sectors, and FSInfo's free count is set to unknown while it works,
-    then to the free space counted after it. On exFAT the allocation
-    bitmap is what's repaired: bits of lost clusters are cleared, and
-    clusters a file uses but the bitmap calls free are marked in use. It
+    freed), and clusters a file uses but the allocation bitmap calls free
+    are marked in use. Freeing clears a cluster's bit in the bitmap. It
     never touches cross-linked files, broken or short chains, damaged
     directory entries or names, the boot sector or the partition table:
     each of those means choosing whose
@@ -2791,7 +2798,7 @@ DESCRIPTION
     directories are emptied at mount).
 
     'sd format' erases the whole card (all partitions) and formats it with
-    one partition, exFAT by default, after you type 'yes'. The card is
+    one exFAT partition, after you type 'yes'. The card is
     ENCRYPTED (XTS-AES-128, with a new key this board keeps) unless 'plain'
     is given; a PC sees an encrypted card as unformatted. When an encrypted
     format finishes it shows the card's id and data key, ONCE: store the key

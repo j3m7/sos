@@ -1,9 +1,13 @@
 # Files (SD card)
 
 The Adalogger's microSD slot (SPI0: SCK GP18, MOSI GP19, MISO GP16, CS GP17, at 25 MHz) holds
-the device's files. Cards over 2 GB (SDHC/SDXC) with exFAT or FAT32 work; the card is mounted
-when first used. The file commands work in every shell, SSH included, and each shell has its own
-working directory:
+the device's files. Cards over 2 GB (SDHC/SDXC) formatted as exFAT work; the card is mounted
+when first used. SOS uses exFAT cards only: a FAT32 card (as most cards of 32 GB or less ship) is
+refused at mount with `sd: the card is FAT32; SOS uses exFAT cards only: 'sd format' on the
+console erases and formats it, or format it as exFAT on a computer`, and nothing is written to
+it. `sd info` still names it (`volume: FAT32 (not used: exFAT only)`), `sd check` refuses it with
+the same sentence, and `sd format` formats it. The file commands work in every shell, SSH
+included, and each shell has its own working directory:
 
 | Command | |
 |---|---|
@@ -21,12 +25,12 @@ working directory:
 | `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-f]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
-| `sd format [exfat\|fat32] [plain]` | console only: erase the card and format it (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
+| `sd format [plain]` | console only: erase the card and format it as exFAT (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
 | `sd test [KB [keep]]`, `sd speed [MHz]` | console only: write/read benchmark (everything else waits meanwhile); SPI clock |
 | `sd unmount` | console only: unmount the card, to remove it; it stays unmounted until `sd mount` |
 | `sd mount` | console only: mount the card again after `sd unmount` or `sd check` |
-| `sd check` | console only, on an unmounted card: check its file system (exFAT or FAT32), reporting problems without writing |
-| `sd check fix` | console only, on an unmounted card: check, show what it would repair, and after `yes` repair what loses no data (FAT32 for now) |
+| `sd check` | console only, on an unmounted card: check its exFAT file system, reporting problems without writing |
+| `sd check fix` | console only, on an unmounted card: check, show what it would repair, and after `yes` repair what loses no data (lost clusters, chains longer than their file, the allocation bitmap) |
 
 Several of these also work in a pipe, on bytes: `fetch <url> -`, `gzip -c` and `gunzip -c` write
 to their output, and `sha256sum`, `gunzip`, `gzip` and `tar` read what the command before them
@@ -44,7 +48,9 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
 - **A name too long to take `.part`** (FatFs allows 255 characters: 251 and more) is written
   to its name cut to 250 characters + `.part`, in the same directory, by all of them
-  (`src/files/partname.h`); the cut never splits a character.
+  (`src/files/partname.h`); the cut never splits a character. Replacing an existing file whose
+  name is too long to take `.old` (252 and more) moves it aside to its name cut to 251
+  characters + `.old` the same way.
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
@@ -335,8 +341,7 @@ else reaches the card until it ends), then shows what it would repair and asks f
 
 - **lost clusters** are freed;
 - **chains longer than their file** are cut to the file's size, and the rest freed;
-- **a second FAT** that differs from the first gets the first's sectors;
-- **FSInfo's free count** is set to unknown before anything else is written, then, once the repair is checked again, to the free space counted then, so the next mount needn't count it.
+- **clusters a file uses but the allocation bitmap calls free** are marked in use.
 
 It never changes cross-linked files, broken or short chains, damaged entries or names, the boot
 sector or the partition table: each needs a choice of whose data wins, which is for a PC and a
@@ -344,9 +349,9 @@ backup. With cross-links anywhere it cuts no chain (`trims skipped: cross-linked
 on a PC first`), and when part of the directory tree couldn't be read (a directory chain that
 loops or breaks, one nested too deep, one longer than FatFs reads: 65,536 entries on FAT32,
 8,388,608 on exFAT, or an exFAT one whose chain is longer than its size) it frees and cuts nothing, as what that part holds would look lost. An empty file that still has clusters is left alone.
-On exFAT the allocation bitmap is what changes: lost clusters' bits are cleared, and clusters a
-file uses but the bitmap calls free are marked in use; a chain that breaks on a free or bad FAT
-entry means nothing is freed or cut, since the cluster it breaks on would look lost.
+The allocation bitmap is what changes: lost clusters' bits are cleared, and clusters a file uses
+but the bitmap calls free are marked in use; a chain that breaks on a free or bad FAT entry means
+nothing is freed or cut, since the cluster it breaks on would look lost.
 
 ```
 sd unmount

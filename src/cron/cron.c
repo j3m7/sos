@@ -68,6 +68,7 @@ static struct {
     uint32_t card;                  // the card the table was read from; 0 none
     const char *unread;             // why the table on that card couldn't be read; NULL: read
     uint64_t unread_us;             //   (retried every CRON_RETRY_US; nothing saved till then)
+    bool lines_said;                // a load short of memory logged its lines (not each retry)
     bool marker_checked;
     bool marker_latched;            // the register read (and cleared) at the boot's first poll
     uint32_t boot_marker;           // what it held then, until the first table is checked
@@ -225,14 +226,12 @@ static void table_load(void) {
         st.unread = why;
         return;
     }
-    if (retry)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: /var/conf/cron.tab read on a later try");
-    st.unread = NULL;
     buf[len] = 0;
     // Lines that don't load are moved to the start of buf (never past where the reading is), to
     // be kept as they are.
     size_t kept = 0;
     unsigned lineno = 0, loaded = 0;
+    bool short_of_memory = false;   // an entry that didn't load for memory alone
     for (char *line = buf; *line;) {
         char *end = strchr(line, '\n');
         if (end)
@@ -253,12 +252,15 @@ static void table_load(void) {
                 no = snprintf(bad, sizeof(bad), "entry %u twice", l.num) > 0 ? bad : "twice";
             else
                 no = add_check(l.what, bad, sizeof(bad));
-            if (!no && !entry_set(&tab[l.num - 1], &l))
+            if (!no && !entry_set(&tab[l.num - 1], &l)) {
                 no = "not enough memory";
+                short_of_memory = true;
+            }
             if (no) {
-                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                        "cron: /var/conf/cron.tab:%u: %s; not loaded (the line is kept as it is)",
-                        lineno, no);
+                if (!(retry && st.lines_said))
+                    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                            "cron: /var/conf/cron.tab:%u: %s; not loaded (the line is kept as it "
+                            "is)", lineno, no);
                 memmove(buf + kept, line, n);
                 kept += n;
                 buf[kept++] = '\n';
@@ -269,18 +271,36 @@ static void table_load(void) {
             break;
         line = end + 1;
     }
+    // A good entry short of memory would not run till the next load, and the lines not loaded
+    // that can't be kept would be dropped by the next save: either way the table counts as
+    // unread, read again every CRON_RETRY_US with nothing saved till then (#889). Its entries go
+    // too, as for a table not read at all, freeing memory for the next try. So the kept lines
+    // are only ever lines that are bad in themselves.
+    const char *partial = short_of_memory ? "not enough memory for its entries" : NULL;
+    if (!partial && kept && !(st.kept = heap_alloc(HEAP_SHELL, kept + 1)))
+        partial = "not enough memory to keep the lines that didn't load";
+    if (partial) {
+        heap_release(HEAP_SHELL, buf);
+        for (int i = 0; i < CRON_MAX; i++)
+            entry_clear(&tab[i]);
+        st.unread = partial;
+        st.lines_said = true;
+        if (!retry)
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: /var/conf/cron.tab: %s; no entries "
+                    "until it can be read (tried again every %u s; nothing is saved till then)",
+                    partial, (unsigned)(CRON_RETRY_US / 1000000u));
+        return;
+    }
     if (kept) {
-        st.kept = heap_alloc(HEAP_SHELL, kept + 1);
-        if (st.kept) {
-            memcpy(st.kept, buf, kept);
-            st.kept[kept] = 0;
-            st.kept_len = kept;
-        } else
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                    "cron: not enough memory to keep the lines not loaded: the next save drops "
-                    "them");
+        memcpy(st.kept, buf, kept);
+        st.kept[kept] = 0;
+        st.kept_len = kept;
     }
     heap_release(HEAP_SHELL, buf);
+    if (retry)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: /var/conf/cron.tab read on a later try");
+    st.unread = NULL;
+    st.lines_said = false;
     if (loaded)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: %u entr%s loaded%s", loaded,
                 loaded == 1 ? "y" : "ies", cron_port_off() ? "; off (cron on turns it on)" : "");
@@ -886,13 +906,16 @@ static bool saved(shell_t *sh) {
     return !why;
 }
 
-// The words after `--` as one line: a single word as it is (`-- 'ls | grep x'`); several joined
-// with spaces, each with a space, an operator, a quote or a backslash in it quoted again (inside
-// '...' a backslash is literal, #774).
+// The words after `--` as one line: a single word as it is (`-- 'ls | grep x'`) but for leading
+// spaces; several joined with spaces, each with a space, an operator, a quote or a backslash in
+// it quoted again (inside '...' a backslash is literal, #774).
 static const char *what_join(char **argv, int argc, char *buf, size_t size) {
     if (argc == 1) {
-        snprintf(buf, size, "%s", argv[0]);
-        return strlen(argv[0]) < size ? NULL : "the line is too long";
+        // Without the spaces before it, which a load skips (cron_line_parse()): the line in RAM
+        // is then the one a reload gives, and the crash marker's hash of it matches (#890).
+        const char *w = argv[0] + strspn(argv[0], " ");
+        snprintf(buf, size, "%s", w);
+        return strlen(w) < size ? NULL : "the line is too long";
     }
     size_t n = 0;
     for (int i = 0; i < argc; i++) {

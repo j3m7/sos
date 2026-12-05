@@ -64,7 +64,7 @@ for want in LICENSE THIRD_PARTY.md licenses/pico-sdk.txt licenses/lwip.txt licen
             licenses/wolfssl-gpl-3.0.txt licenses/wolfssl.txt licenses/wolfssh.txt \
             licenses/sd-card-library.txt licenses/fatfs.txt licenses/zlib.txt licenses/lua.txt \
             licenses/pico-sdk-printf-mit.txt licenses/pico-sdk-usb-descriptors-mit.txt \
-            licenses/cmsis-apache-2.0.txt licenses/newlib.txt; do
+            licenses/cmsis-apache-2.0.txt licenses/newlib.txt licenses/unicode.txt; do
     grep -qx "sos-$tag-licenses/$want" <<<"$listing" ||
         { echo "package: $lic has no $want" >&2; exit 1; }
 done
