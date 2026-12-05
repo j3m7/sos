@@ -29,9 +29,12 @@ its output in the log (#673). The design, with the decisions behind it, is
 - **Output.** The channel's `write` gathers lines and logs each at INFO on the daemon facility,
   `cron <n>: <line>`, ten a second at most (`log_quota_t`); `write_space` is 0 while the second's
   quota is used up, so commands that pace themselves wait. Lines past the quota are counted.
-- **The crash marker.** While a task runs POWMAN scratch 5 holds `0xC7A5` and the entry's number.
-  At the first load after a watchdog, fault or stack-smash reset that names an entry, the entry
-  is disabled and saved, and the log says so. A reboot or power-on clears it unread.
+- **The crash marker.** While a task runs POWMAN scratch 5 holds the magic `0xC7A5`, 8 bits of
+  an FNV-1a hash of the entry's line and its number (#830). The boot's first poll latches it and
+  clears the register, card or not (#772). After a watchdog, fault or stack-smash reset, the
+  first full load of the table disables and saves the entry it names, if the table has that
+  entry with the same line (another card's entry of that number is left alone), and the log
+  says so. After any other reset the latched marker is dropped.
 - **The add check.** `cron add` runs `shell_sub_check_as(false, ...)`, the script check against
   non-admin rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. A Lua task is
   exactly `lua <file>`, with the file in those paths too.

@@ -48,7 +48,7 @@ renamed `cron.tab.old` (an `.old` an earlier save left is removed first, but onl
 reads `cron.tab.old` and logs it (`cron: /var/conf/cron.tab is missing (a save was cut short):
 cron.tab.old read`); the next save puts things right. The host tests cut the power after each
 step. A table that can't be read at all (a card error, a file over the limit, no memory for the
-buffer) leaves no entries, is logged once and is read again every 10 s; until a read works,
+buffer, or for keeping the lines that didn't load, #889) leaves no entries, is logged once and is read again every 10 s; until a read works,
 saves are refused (`cron` and every change say so), since a save would write the entries in RAM,
 none, over the file (#770). `at boot` entries and the crash marker (§8) wait for that read. One
 line per entry:
@@ -78,12 +78,12 @@ under 1 KB in all.
 
 Three kinds, told apart by the first word:
 
-- `sh <file>`: a shell script (#685). The file's path must be protected (`path_is_protected()`:
-  /var/conf or /sys) when added. Its contents are checked when it runs, by the script's own check
+- `sh <file>`: a shell script (#685). The file's path must be console-only
+  (`path_is_console_only()`: under /var/conf or /sys, #820) when added. Its contents are checked when it runs, by the script's own check
   (`man sh`), on the runner's non-admin shell, so an admin-only line found then refuses the whole
   script before anything runs.
 - `lua <file>`: a Lua script, run as `lua -b` runs one (output to the log), but tracked to its
-  end (§6.2). The path must be protected, as for `sh`.
+  end (§6.2). The path must be console-only, as for `sh`.
 - anything else: one command line, as typed at an SSH prompt. When added it gets the checks
   #685 gives a script's lines (`shell_sub_check()` on a non-admin shell): quotes, no `&`, a known
   command, not full-screen, no admin-only command or word. Pipes and `>` work. A `>` path is
@@ -111,7 +111,7 @@ Commands over SSH that mean something different when unattended:
 
 | Command | Unattended |
 |---|---|
-| `wall`, `chat` | `wall` fails (`wall: this shell can't send messages`): the runner isn't a chat peer, only the console and SSH sessions are (`chat_register()`), so a task can't message the sessions (#775); `chat` is full-screen: refused when added |
+| `wall`, `chat` | `wall` fails (`wall: this shell can't send messages`): the runner isn't a chat peer, only the console and SSH sessions are (`chat_register()`), so a shell task can't message the sessions (#775). A `lua <file>` task still can: `sos.wall()` posts to every shell as `cron <n>` (`serve_wall()` in `lua_host.c`). `chat` is full-screen: refused when added |
 | `reboot` | any shell may reboot, cron's runner included, but not in the first 10 minutes after boot (`CRON_REBOOT_MIN_S`, as `sos.reboot()`'s `LUA_REBOOT_MIN_S`): refused there, the task fails and the log says why. So an entry that reboots (`at boot` above all) can't keep the board in a loop, a crash-free reboot not being caught by §8's marker (#769). `cron add` warns for `at boot` with a `reboot` word in the line; a script's own `reboot` is caught at run time |
 | `mail send` | always asks for `yes` before sending, so it stops the task ("asks a question"): mail can't be sent by cron |
 | `fetch`, `http` | work; a TLS connection is admitted by the usual checks (`tls_admit`), and a refusal fails the task |
@@ -288,8 +288,10 @@ line and the entry's number (glitchdet.c owns POWMAN scratch 0-4; `watchdog_hw->
 register keeps its value across a watchdog or fault reset, but not across a power loss.
 The build adds the owner of each register to glitchdet.c's comment, so the next user sees 5 is taken. The register is cleared when the task
 ends. cron's first poll of each boot reads the register into RAM and clears it, card or not, so a
-marker a `reboot` or a boot without a card left can't wait for a later crash (#772). When the
-first table is read, if the reset was a crash or watchdog reset (`wdog_caused_reset()`, the
+marker a `reboot` or a boot without a card left can't wait for a later crash (#772). The hash
+is of the line as held in RAM, which `cron add` keeps as a reload reads it (spaces before a
+single quoted word dropped, #890), so it matches after the reset. When the first table is read
+in full (§3.1: not while it counts as unread), if the reset was a crash or watchdog reset (`wdog_caused_reset()`, the
 fault record) and the marker names an entry the table has with the same line (not another
 card's entry of that number):
 

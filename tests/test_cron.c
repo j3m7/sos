@@ -217,6 +217,16 @@ void cron_port_set_marker(uint32_t v) {
     marker = v;
 }
 
+// heap_alloc() wrapped (-Wl,--wrap=heap_alloc): while set, every allocation smaller than the
+// table's read buffer fails, as on a board with just enough free heap for that buffer (#889).
+static bool small_allocs_fail;
+void *__real_heap_alloc(heap_tag_t tag, size_t n);
+void *__wrap_heap_alloc(heap_tag_t tag, size_t n) {
+    if (small_allocs_fail && n < 1024)
+        return NULL;
+    return __real_heap_alloc(tag, n);
+}
+
 // The marker cron.c sets while entry n runs its line `what` (the magic, 8 bits of the line's
 // FNV-1a hash, n): what a crash leaves in the register.
 static uint32_t marker_for(unsigned n, const char *what) {
@@ -483,6 +493,7 @@ static void fresh(void) {
     off = off_save_fails = false;
     marker = 0;
     crash = NULL;
+    small_allocs_fail = false;
     slow_steps = 0;
     lua_refuse = NULL;
     lua_path[0] = lua_tag[0] = 0;
@@ -1027,6 +1038,76 @@ TEST(a_table_that_cant_be_read) {
     cron_reset();
 }
 
+// A table read while memory is short for its entries and then for keeping the lines that didn't
+// load (#889): unread as when the buffer fails, so no save (the crash's, the console's) writes
+// the partial table over the file, and a later try loads every entry.
+TEST(a_table_loaded_short_of_memory) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 15m -- say one", "entry 1 added"));
+    CHECK(says(&con, &con_chan, "cron add every 15m -- say two", "entry 2 added"));
+    CHECK(says(&con, &con_chan, "cron add every 15m -- say three", "entry 3 added"));
+    char kept[sizeof(tab_file)];
+    memcpy(kept, tab_file, sizeof(kept));
+    cron_reset();                               // a boot
+    marker = marker_for(2, "say two");          // entry 2 was running at a crash
+    crash = "fault";
+    small_allocs_fail = true;
+    log_clear();
+    tab_writes = 0;
+    cron_poll();
+    small_allocs_fail = false;
+    CHECK(in_log("cron: /var/conf/cron.tab:1: not enough memory; not loaded"));
+    CHECK(in_log("cron: /var/conf/cron.tab: not enough memory to keep the lines that didn't "
+                 "load; no entries until it can be read"));
+    CHECK(!in_log("entries loaded"));
+    CHECK(!in_log("at the crash"));             // not checked against a partial table
+    CHECK_EQ(tab_writes, 0);
+    CHECK(says(&con, &con_chan, "cron", "couldn't be read (not enough memory to keep"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say new",
+               "cron: /var/conf/cron.tab not written: the table on the card couldn't be read"));
+    CHECK(says(&con, &con_chan, "cron del 1", "cron: no entry 1"));
+    CHECK(says(&con, &con_chan, "cron disable 2", "cron: no entry 2"));
+    CHECK_EQ(tab_writes, 0);
+    CHECK(!strcmp(tab_file, kept));
+    CHECK_EQ(marker, 0);                        // latched at the boot's first poll
+    log_clear();
+    pass(10);                                   // the retry, with memory back
+    CHECK(in_log("cron: /var/conf/cron.tab read on a later try"));
+    CHECK(in_log("cron: 3 entries loaded"));
+    CHECK(in_log("cron: entry 2 was running at the crash (fault): disabled"));
+    CHECK(!strcmp(tab_file, "1 every 15m on say one\n2 every 15m off say two\n"
+                            "3 every 15m on say three\n"));
+    crash = NULL;
+    cron_reset();
+}
+
+// A line added with spaces before it is held as a reload reads it, so the marker set while it
+// runs still matches after the crash reset (#890).
+TEST(a_line_with_leading_spaces_keeps_its_marker) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- ' slow'", "entry 1 added"));
+    CHECK(strstr(tab_file, "1 every 1m on slow\n"));
+    log_clear();
+    pass(55);                                   // 10:01: entry 1 starts
+    CHECK(cron_task_running());
+    uint32_t m = marker;
+    CHECK_EQ(m, marker_for(1, "slow"));
+    char kept[sizeof(tab_file)];
+    memcpy(kept, tab_file, sizeof(kept));
+    int kept_len = tab_len;
+    cron_reset();                               // the watchdog reset the board
+    memcpy(tab_file, kept, sizeof(kept));
+    tab_len = kept_len;
+    marker = m;
+    crash = "watchdog timeout";
+    log_clear();
+    cron_poll();
+    CHECK(in_log("cron: entry 1 was running at the crash (watchdog timeout): disabled"));
+    CHECK(strstr(tab_file, "1 every 1m off slow\n"));
+    crash = NULL;
+    cron_reset();
+}
+
 TEST(a_bad_table_file) {
     fresh();
     snprintf(tab_file, sizeof(tab_file),
@@ -1460,6 +1541,8 @@ TEST_MAIN(
     RUN(waiting_for_the_clock_and_at_boot);
     RUN(a_crash_during_a_task_disables_its_entry);
     RUN(a_table_that_cant_be_read);
+    RUN(a_table_loaded_short_of_memory);
+    RUN(a_line_with_leading_spaces_keeps_its_marker);
     RUN(a_bad_table_file);
     RUN(a_lua_task);
     RUN(a_crash_during_a_save_loses_no_table);
