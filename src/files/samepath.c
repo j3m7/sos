@@ -32,16 +32,12 @@ bool samepath_stored(const char *path, char *out, size_t cap) {
         out[len + n] = '\0';
         in += n;
         FILINFO fi;
-        fi.altname[0] = '\0';          // FatFs sets it; the tests' card doubles don't
         if (found && f_stat(out, &fi) == FR_OK) {
-            // The entry's identity: on FAT32 its 8.3 name, unique in its directory (fname is
-            // whichever name the lookup matched: the long name, or the alias if that was typed);
-            // exFAT keeps one name, and no 8.3 name (altname empty).
-            const char *id = fi.altname[0] ? fi.altname : fi.fname;
-            size_t m = strlen(id);
+            // The entry's identity: its one name as stored (exFAT keeps no 8.3 name).
+            size_t m = strlen(fi.fname);
             if (len + m >= cap)
                 return false;
-            memcpy(out + len, id, m + 1);
+            memcpy(out + len, fi.fname, m + 1);
             n = m;
         } else {
             found = false;

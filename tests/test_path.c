@@ -108,14 +108,14 @@ TEST(protected_dir_fatfs_aliases) {
     CHECK(path_is_protected("/docs/../sys/x"));   // ".." is followed
     CHECK(path_is_protected("/docs\\..\\sys"));
     CHECK(path_is_protected("/a/b/../../sys"));
-    // ".." leaves the directory on FAT32 but stays in it on exFAT, which has no ".." entries:
-    // FatFs would open /var/conf/x and /sys/log/auth.log there (#299).
+    // ".." leaves the directory in path_resolve() but stays in it on exFAT, which has no ".."
+    // entries: FatFs would open /var/conf/x and /sys/log/auth.log there (#299).
     CHECK(path_is_protected("/var/conf/..\\x"));
     CHECK(path_is_protected("/sys/..\\roots.pem"));
     // Names FatFs treats as different, so not protected.
     CHECK(!path_is_protected("/ sys/x"));         // leading spaces are kept
     CHECK(path_is_protected("/sys/../x"));        // /sys/x on exFAT (see above)
-    CHECK(!path_is_protected("/x/../y"));           // /y on FAT32, /x/y on exFAT
+    CHECK(!path_is_protected("/x/../y"));           // /y resolved, /x/y on exFAT
     CHECK(!path_is_protected("/.. /sys"));        // ".. " is a (bad) name, not the parent...
     CHECK(path_is_protected("/../sys"));          // ...but ".." is, clamped at the root
     CHECK(!path_is_protected("/sy\xc5\xbf"));       // U+017F isn't case-folded to 's' by FatFs
@@ -208,7 +208,7 @@ TEST(console_only_is_said_positively) {
     CHECK(!path_is_console_only("/var/lua/x.lua"));
     CHECK(!path_is_console_only("/tmp/x.sh"));
     CHECK(!path_is_console_only("/var/conf/../../tmp/x.sh"));
-    CHECK(!path_is_console_only("/sys/../tmp/x.sh"));            // FAT32 follows ".." up
+    CHECK(!path_is_console_only("/sys/../tmp/x.sh"));            // path_resolve() follows ".." up
     CHECK(!path_is_console_only("0:/tmp/x.sh"));
     CHECK(!path_is_console_only("/0:/tmp/x.sh"));
     CHECK(!path_is_console_only("/tmp/a:b.sh"));

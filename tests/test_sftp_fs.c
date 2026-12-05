@@ -90,7 +90,7 @@ FRESULT f_close(FIL *fp) {
 
 // As FatFs: in write mode a seek past the end extends the file, with clusters it doesn't write
 // (here 'G', the card's old contents); without FA_WRITE it stops at the end. A limit (a full
-// card, FAT32's 4 GiB-1) stops it short with FR_OK.
+// card) stops it short with FR_OK.
 FRESULT f_lseek(FIL *fp, FSIZE_t ofs) {
     if (ofs > sizeof(card[0].data))
         return FR_DENIED;
@@ -550,7 +550,7 @@ TEST(truncate_cuts_or_extends_with_zeros) {
     CHECK_MEM(card[card_find("/old")].data, "he\0\0", 4);
     CHECK_EQ(sftp_fs_truncate("/missing", 0), -1);
     CHECK(card_find("/missing") < 0);                       // not created
-    CHECK_EQ(sftp_fs_truncate("/old", 1ull << 32), -1);     // past FAT32's offsets
+    CHECK_EQ(sftp_fs_truncate("/old", 1ull << 32), -1);     // 4 GiB: far past the gap allowed
     // The gap a write may leave, and no more (the card's model stops at 256 bytes, so the
     // refusal must come before any seek or write).
     CHECK_EQ(sftp_fs_truncate("/old", 4 + SFTP_FS_GAP_MAX + 1), -1);

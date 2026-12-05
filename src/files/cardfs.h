@@ -21,7 +21,7 @@
 // Does SOS use a volume FatFs mounted as `fs_type` (FATFS.fs_type: FS_FAT12 ... FS_EXFAT)?
 bool cardfs_usable(BYTE fs_type);
 
-// "FAT12", "FAT16", "FAT32", "exFAT", or "?".
+// "FAT12", "FAT16", "FAT32", "exFAT", or "?": names a refused card too.
 const char *cardfs_name(BYTE fs_type);
 
 // `sd format`'s f_mkfs() parameters: exFAT, one FAT, aligned to 4 MB (a multiple of the card's

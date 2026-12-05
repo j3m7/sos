@@ -10,9 +10,9 @@
 //               accounts) is console-only; /var/mail, /var/lua and /var/inbox are writable from
 //               any shell.
 //
-// Everything else on the card is the user's own. Every protected component (sys, var, conf) is
-// an 8.3 name, so FatFs gives it no short alias that would get past the check; spellings
-// that FAT32's 8.3 match folds to them are covered too (files/path.c).
+// Everything else on the card is the user's own. SOS mounts exFAT cards only, whose entries have
+// one name each and no 8.3 alias: a protected component is matched by itself, in any case
+// (files/path.c).
 
 #ifndef SOS_CARDPATHS_H
 #define SOS_CARDPATHS_H

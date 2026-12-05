@@ -57,8 +57,8 @@ static void say(shell_t *sh, bool err, ...) {
     (err ? shell_ewrite : shell_write)(sh, "\n", 1);
 }
 
-// Is `path` `top` itself or below it, as the card names them (another case, an 8.3 alias, a
-// trailing dot: samepath.h)? A path too long to compare counts as inside.
+// Is `path` `top` itself or below it, as the card names them (another case, a trailing dot:
+// samepath.h)? A path too long to compare counts as inside.
 static bool within(const char *top, const char *path) {
     samepath_t r = samepath_move(top, path);
     return r != SAMEPATH_APART;

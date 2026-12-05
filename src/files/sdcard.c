@@ -301,7 +301,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
         if (r == SD_BLOCK_DEVICE_ERROR_NONE && !sdcrypt_decrypt(&cs->crypt, buf, sector, count))
             r = SD_BLOCK_DEVICE_ERROR_UNSUPPORTED;
     }
-    freecount_on_read(&card.state.fatfs, sector);   // a count or a FAT walk: progress (freecount.h)
+    freecount_on_read();                            // a count: progress (freecount.h)
     return r;
 }
 
@@ -1033,10 +1033,6 @@ bool sdcard_info(sdcard_info_t *info) {
 
 bool sdcard_mounted(void) {
     return card.state.mounted;
-}
-
-bool sdcard_exfat(void) {
-    return card.state.mounted && card.state.fatfs.fs_type == FS_EXFAT;
 }
 
 uint32_t sdcard_cluster_bytes(void) {

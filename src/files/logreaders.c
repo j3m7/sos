@@ -15,8 +15,8 @@
 // its slot back: FatFs's own f_close() is run on a stand-in FIL that carries only the reader's
 // volume, mount id and lock id (nothing modified: its sync writes nothing), so the reader's FIL
 // is never touched, and it reads on, as f_read()/f_lseek() check only the volume (validate()).
-// However the reader spelled the file (a drive prefix, case, "..", doubled slashes, an 8.3
-// alias), the entry is the file's own, so it can't be missed.
+// However the reader spelled the file (a drive prefix, case, "..", doubled slashes), the entry
+// is the file's own, so it can't be missed.
 //
 // The log files always win over their readers. An append (FA_OPEN_APPEND | FA_WRITE, the
 // writer's) only adds clusters after what any reader has seen: its readers read on. Anything

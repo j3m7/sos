@@ -255,7 +255,7 @@ static void serve_rename(void) {
     }
     if (!req_may_write(to))
         return;
-    // One entry under two spellings (another case, an 8.3 alias): with replace, the unlink would
+    // One entry under two spellings (another case, a trailing dot): with replace, the unlink would
     // delete it. A directory into itself: FatFs would lose the tree (#492).
     samepath_t same = samepath_move(from, to);
     if (same == SAMEPATH_RESPELLED)
@@ -292,7 +292,7 @@ static void serve_rename(void) {
     }
 }
 
-// sos.copy's first question: do `from` and `to` name one entry (another case, an 8.3 alias)?
+// sos.copy's first question: do `from` and `to` name one entry (another case, a trailing dot)?
 // Copying a file onto itself would truncate it (the first write creates `to` anew).
 static void serve_same(void) {
     char from[LUA_PATH_MAX], to[LUA_PATH_MAX];

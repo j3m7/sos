@@ -235,22 +235,18 @@ static void lua_held_file(BYTE fmt) {
 }
 
 TEST(a_paused_cat_across_a_rotation_says_so_at_fg) {
-    cat_paused_across_a_rotation(FM_FAT32);
     cat_paused_across_a_rotation(FM_EXFAT);
 }
 
 TEST(a_killed_cat_gives_its_place_back) {
-    cat_killed(FM_FAT32);
     cat_killed(FM_EXFAT);
 }
 
 TEST(an_sftp_handle_is_ended_by_a_rotation_and_freed_by_close) {
-    sftp_handle(FM_FAT32);
     sftp_handle(FM_EXFAT);
 }
 
 TEST(a_scripts_held_file_ends_at_a_rotation_and_gives_its_place_back) {
-    lua_held_file(FM_FAT32);
     lua_held_file(FM_EXFAT);
 }
 

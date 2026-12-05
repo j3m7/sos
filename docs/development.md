@@ -941,9 +941,8 @@ accept exactly the trusted keys, byte for byte. `sftp_fs`: what a logged-in SFTP
 of the card (paths, open flags, handles, offsets, lengths), over a card in memory. Nothing that
 changes the card may reach FatFs with a protected path. The target checks that with its own
 model of how FatFs reads a path (`tests/fuzz/fat_model.h`), written apart from
-`src/files/path.c`, in two modes: FAT32, where `..` goes to the parent, and exFAT, which has no
-dot entries, so FatFs stays where it is on a `..` (`/var/conf/../x` is `/var/conf/x`). A path is
-protected if it is under either, since a card may be either. The target's paths are as wolfSSH
+`src/files/path.c`, as FatFs reads it on exFAT, which has no dot entries, so FatFs stays where
+it is on a `..` (`/var/conf/../x` is `/var/conf/x`). The target's paths are as wolfSSH
 passes them on, with `.` and `..` already removed (`wolfSSH_RealPath()`). `path`: a typed path
 as the shell's file commands take it (`path_resolve()` against the working directory, then
 `path_is_protected()`), checked against the same model, and the argument as typed, unresolved,

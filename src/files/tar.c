@@ -84,7 +84,6 @@ _Static_assert(FF_USE_CHMOD == 1,
                                     // allocated when needed and never moved (#687)
 #define SEEN_BLOCKS 8               // and the most blocks: 4096 hashes, 32 KB: the heap is
                                     // kept for TLS and mail during a long run (#687)
-#define FAT32_MAX   0xffffffffull   // the largest file FAT32 holds
 #define LINE_MAX    (2 * TAR_NAME_MAX + 96)
 #define PART        ".part"
 
@@ -424,10 +423,6 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     }
     if (!strcasecmp(j->dest, j->arc) || !strcasecmp(j->part, j->arc)) {
         skip(sh, j, name, "is the archive itself");
-        return;
-    }
-    if (!dir && e->size > FAT32_MAX && !sdcard_exfat()) {
-        skip(sh, j, name, "too large for FAT32");
         return;
     }
     if (!files_write_allowed(sh, j->dest) || (!dir && !files_write_allowed(sh, j->part))) {

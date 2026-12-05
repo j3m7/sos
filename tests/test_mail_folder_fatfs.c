@@ -4,7 +4,7 @@
 // mail_folder_same() against FatFs itself (#419 review): two folder names FAT would take for one
 // directory must be "the same", and two it keeps apart must not be. For every code point of the
 // Basic Multilingual Plane that FatFs's table gives a case partner, and for neighbours that
-// aren't partners, both names are made as directories on real FAT32 and exFAT images: FatFs
+// aren't partners, both names are made as directories on a real exFAT image: FatFs
 // refuses the second (FR_EXIST) exactly when mail_folder_same() says they are one.
 
 #include <stdio.h>
@@ -69,9 +69,8 @@ static void compare(uint32_t ca, uint32_t cb) {
     f_unlink(pa);
 }
 
-static void run_on(BYTE fmt) {
-    fsck_disk_t *d = fmt == FM_EXFAT ? fsck_disk_format(1u << 18, FM_EXFAT, 1, 0)
-                                     : fsck_disk_fat32(1);
+static void run_on_exfat(void) {
+    fsck_disk_t *d = fsck_disk_format(1u << 18, FM_EXFAT, 1, 0);
     CHECK(d != NULL);
     CHECK(fsck_disk_mount(d));
     CHECK(f_mkdir("/m") == FR_OK);
@@ -85,24 +84,19 @@ static void run_on(BYTE fmt) {
         else if (c % 97 == 0 && c + 1 <= 0xffff && !(c + 1 >= 0xd800 && c + 1 <= 0xdfff))
             compare(c, c + 1);                  // neighbours, a sample: kept apart
     }
-    printf("  %s: %u pairs one directory, %u apart, %u names FatFs won't make\n",
-           fmt == FM_EXFAT ? "exFAT" : "FAT32", pairs, apart, skipped);
+    printf("  exFAT: %u pairs one directory, %u apart, %u names FatFs won't make\n", pairs, apart,
+           skipped);
     CHECK_EQ(mismatches, 0);
     CHECK(pairs > 800);                         // 879 with FatFs R0.15
     fsck_disk_unmount();
     fsck_disk_free(d);
 }
 
-TEST(case_pairs_match_fatfs_on_fat32) {
-    run_on(FM_FAT32);
-}
-
 TEST(case_pairs_match_fatfs_on_exfat) {
-    run_on(FM_EXFAT);
+    run_on_exfat();
 }
 
 int main(void) {
-    RUN(case_pairs_match_fatfs_on_fat32);
     RUN(case_pairs_match_fatfs_on_exfat);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

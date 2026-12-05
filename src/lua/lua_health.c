@@ -385,8 +385,7 @@ static void tls_table(lua_info_t *w) {
 }
 #endif
 
-// What `sd info` shows. Counting free space can take a moment on a FAT32 card (exFAT keeps a
-// bitmap); `sd info` does the same from any shell.
+// What `sd info` shows; `sd info` does the same from any shell.
 static void sd_table(lua_info_t *w) {
     sdcard_info_t i;
     lua_info_bool(w, "mounted", sdcard_info(&i));

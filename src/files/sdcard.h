@@ -46,8 +46,6 @@ int sdcard_detect_gpio(void);
 // after `sd unmount`: a card put in is asked for). A pin read and a comparison when nothing changed.
 void sdcard_poll(void);
 
-// Is the mounted card exFAT (files over 4 GB minus 1 allowed)? False if none is mounted.
-bool sdcard_exfat(void);
 // The mounted volume's cluster size in bytes (0 if none is mounted). Costs nothing.
 uint32_t sdcard_cluster_bytes(void);
 
@@ -66,7 +64,7 @@ typedef struct {
     const char *card;           // "SDHC/SDXC", ...
     uint64_t card_bytes;
     bool encrypted;
-    const char *fs;             // "exFAT", "FAT32", ...
+    const char *fs;             // "exFAT" (only exFAT mounts)
     uint64_t total, free;
     uint32_t cluster;
     bool free_ok;
@@ -82,7 +80,7 @@ typedef struct {
     bool mounted;
     bool encrypted;             // mounted through the encryption layer
     bool locked;                // an encrypted card is in and this board's key doesn't open it
-    const char *fs;             // "exFAT", "FAT32", ... (mounted)
+    const char *fs;             // "exFAT" (mounted)
     const char *busy;           // NULL, or why the card belongs to something else now:
                                 // "sd check running", "card being formatted",
                                 // "card unmounted by hand"

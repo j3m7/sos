@@ -59,7 +59,7 @@ void mail_folder_pick(const mail_list_entry_t *list, unsigned n, const char *con
 
 // Would FAT see the two mapped names as one (the same apart from case)? Folds every character
 // with FatFs's own ff_wtoupper(), so the answer is FatFs's (test_mail_folder_fatfs creates both
-// directories on FAT32 and exFAT images to check).
+// directories on an exFAT image to check).
 bool mail_folder_same(const char *a, const char *b);
 
 #endif

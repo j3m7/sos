@@ -18,8 +18,8 @@
 // Changing the tree while walking it: the caller may delete the entry it was just given (a file
 // at WALK_FILE, a directory at its WALK_LEAVE) and must then call walk_removed(), so that a level
 // opened again doesn't read past an entry that is gone. FatFs marks a deleted entry's slots free
-// in place, so the open DIR's position stays valid (tests/test_rm_fatfs.c checks it, FAT32 and
-// exFAT). Anything else that changes a directory during the walk (another shell, SFTP) may make a
+// in place, so the open DIR's position stays valid (tests/test_rm_fatfs.c checks it on exFAT).
+// Anything else that changes a directory during the walk (another shell, SFTP) may make a
 // reopened level miss or repeat an entry, as with `tar c`.
 //
 // FatFs doesn't lock an open directory against removal: FF_FS_LOCK registers a DIR under its own
@@ -102,8 +102,8 @@ const char *walk_path(const walk_t *w);
 int walk_depth(const walk_t *w);
 
 // Right after a WALK_ENTER: the directory's recorded size, from its open DIR (exFAT records the
-// clusters it holds; FatFs's FILINFO gives 0 for every directory). 0 on FAT, for the root, and
-// at any other time.
+// clusters it holds; FatFs's FILINFO gives 0 for every directory). 0 for the root and at any
+// other time.
 FSIZE_t walk_dir_size(const walk_t *w);
 
 // The entry just given was deleted by the caller: a WALK_FILE, or the directory of a WALK_LEAVE.

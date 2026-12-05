@@ -500,12 +500,9 @@ DESCRIPTION
     32 KB clusters a 100-byte file takes 32 KB, so a tree of small files
     takes far more than its bytes ('sd' names the cluster size): 3000
     small files holding 3.0 MB took 96.6 MB, and freed that much when
-    deleted. du -s adds up such a tree in a couple of seconds. On exFAT
-    a directory's own size is the one recorded for it; FAT32 records none,
-    so there it is counted from the entries it holds (32 bytes each, a
-    long name more), which can be less than it takes: a directory doesn't
-    shrink when entries are deleted. The root directory's own clusters
-    aren't counted.
+    deleted. du -s adds up such a tree in a couple of seconds. A
+    directory's own size is the one recorded for it. The root directory's
+    own clusters aren't counted.
 
     du only reads, and runs a step at a time: the console, SSH sessions
     and the watchdog keep going while a big tree is added up, and Ctrl-C
@@ -1763,12 +1760,11 @@ DESCRIPTION
     with its name ('14:03 CET'; 'UTC' with no zone set, see 'time zone'). A
     file that is still being written ('tee', '>', 'cp', an SFTP upload) and
     hasn't been synced yet shows size 0, with 'being written' in place of the
-    date (on an exFAT card) or the time it was opened (FAT32 stores that at
-    once); after a sync, the size and date as of that sync.
+    date; after a sync, the size and date as of that sync.
 
-    Cards over 2 GB with exFAT or FAT32 work; the card is mounted when first
-    used. Paths are relative to the shell's working directory unless they
-    start with '/'. A name with spaces is quoted: ls 'my dir'.
+    SOS uses exFAT cards only ('sd format' makes one); the card is mounted
+    when first used. Paths are relative to the shell's working directory
+    unless they start with '/'. A name with spaces is quoted: ls 'my dir'.
 
 SEE ALSO
     cd, cat, sd, intro
@@ -2628,7 +2624,7 @@ DESCRIPTION
     many entries are left, and the command fails.
 
     Refused, before anything is deleted: /, the working directory and
-    anything above it (in any case or spelling, 8.3 aliases included),
+    anything above it (in any case or spelling),
     paths only the console may change (anything under /sys or /var/conf,
     or /var itself), with -r a tree holding another session's working
     directory or a running script's (sh or Lua), or overlapping another
@@ -3285,8 +3281,7 @@ WRITING
     archive stops it with the counts so far, then 'stopped: <why>': the
     current .part is removed and what was extracted stays.
     An archive that ends without its two end blocks stops with 'archive
-    ends early'. A file over 4 GB minus 1 byte is skipped on a FAT32 card
-    ('too large for FAT32'); exFAT takes it.
+    ends early'.
 
 PIPES
     After a '|', 'tar t' and 'tar x' (without f, or with 'f -') read the

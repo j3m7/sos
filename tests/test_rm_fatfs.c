@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // rm and rm -r (src/files/rm.c, #675) over the tree walker (src/files/walk.c) on real FatFs: the
-// host-compiled ff.c with the firmware's ffconf.h, over a RAM disk (tests/fsck_disk.c), FAT32 and
-// exFAT. Deleting entries of a directory while it is being read (FatFs frees the slots in place,
+// host-compiled ff.c with the firmware's ffconf.h, over an exFAT RAM disk (tests/fsck_disk.c).
+// Deleting entries of a directory while it is being read (FatFs frees the slots in place,
 // so the open DIR's position stays good), trees deeper than the walk keeps open, a directory
 // bigger than one step, the refusals that delete nothing (another spelling of a working directory,
 // another shell's, another rm -r's tree), entries that can't go (open, read-only, a path too long,
@@ -349,7 +349,6 @@ static void walk_deeper_than_open(BYTE fmt) {
 }
 
 TEST(walk_visits_each_entry_once) {
-    walk_deeper_than_open(FM_FAT32);
     walk_deeper_than_open(FM_EXFAT);
 }
 
@@ -377,7 +376,6 @@ static void tree_deleted(BYTE fmt) {
 }
 
 TEST(rm_r_deletes_a_tree) {
-    tree_deleted(FM_FAT32);
     tree_deleted(FM_EXFAT);
 }
 
@@ -396,7 +394,6 @@ static void wide_deleted(BYTE fmt) {
 }
 
 TEST(rm_r_a_directory_bigger_than_a_step) {
-    wide_deleted(FM_FAT32);
     wide_deleted(FM_EXFAT);
 }
 
@@ -446,7 +443,6 @@ static void refusals(BYTE fmt) {
 }
 
 TEST(rm_r_refusals_delete_nothing) {
-    refusals(FM_FAT32);
     refusals(FM_EXFAT);
 }
 
@@ -474,7 +470,6 @@ static void plain_rm(BYTE fmt) {
 }
 
 TEST(plain_rm_says_why) {
-    plain_rm(FM_FAT32);
     plain_rm(FM_EXFAT);
 }
 
@@ -508,7 +503,6 @@ static void entries_that_stay(BYTE fmt) {
 }
 
 TEST(rm_r_keeps_what_cannot_go_and_its_parents) {
-    entries_that_stay(FM_FAT32);
     entries_that_stay(FM_EXFAT);
 }
 
@@ -539,7 +533,6 @@ static void too_long(BYTE fmt) {
 }
 
 TEST(rm_r_a_path_too_long_is_kept) {
-    too_long(FM_FAT32);
     too_long(FM_EXFAT);
 }
 
@@ -564,7 +557,6 @@ static void ctrl_c(BYTE fmt) {
 }
 
 TEST(rm_r_stops_on_ctrl_c) {
-    ctrl_c(FM_FAT32);
     ctrl_c(FM_EXFAT);
 }
 
@@ -628,7 +620,6 @@ static void card_changed(BYTE fmt) {
 }
 
 TEST(rm_r_stops_when_the_card_changes) {
-    card_changed(FM_FAT32);
     card_changed(FM_EXFAT);
 }
 
@@ -646,7 +637,6 @@ static void slow_client(BYTE fmt) {
 }
 
 TEST(rm_r_waits_for_a_slow_client) {
-    slow_client(FM_FAT32);
     slow_client(FM_EXFAT);
 }
 
@@ -678,7 +668,6 @@ static void stopped_deep(BYTE fmt) {
 }
 
 TEST(rm_r_stopped_deep_closes_every_directory) {
-    stopped_deep(FM_FAT32);
     stopped_deep(FM_EXFAT);
 }
 
@@ -717,7 +706,6 @@ static void table_full(BYTE fmt) {
 }
 
 TEST(rm_r_with_the_lock_table_full) {
-    table_full(FM_FAT32);
     table_full(FM_EXFAT);
 }
 
@@ -733,13 +721,6 @@ static void cwd_spellings(BYTE fmt) {
     strcpy(sh.cwd, "/t");
     run("rm -r /T");
     CHECK_OUT("rm: /T: is the current directory or above it\n");
-    FILINFO fi;
-    CHECK(f_stat("/long_directory_name", &fi) == FR_OK);
-    if (fi.altname[0] && strcmp(fi.altname, fi.fname)) {    // FAT32: the 8.3 alias
-        snprintf(sh.cwd, sizeof(sh.cwd), "/%s/sub", fi.altname);
-        run("rm -r /long_directory_name");
-        CHECK_OUT("rm: /long_directory_name: is the current directory or above it\n");
-    }
     strcpy(sh.cwd, "/");
     static shell_t other;
     memset(&other, 0, sizeof(other));
@@ -757,14 +738,13 @@ static void cwd_spellings(BYTE fmt) {
 }
 
 TEST(rm_r_refuses_a_working_directory_however_spelled) {
-    cwd_spellings(FM_FAT32);
     cwd_spellings(FM_EXFAT);
 }
 
 // A script's `cd` is its own, apart from its shell's between steps (#784): a background script
 // of this very shell, or cron's task, working in /t/d0 keeps /t from going, spelled any way.
 TEST(rm_r_refuses_a_running_scripts_working_directory) {
-    card(FM_FAT32);
+    card(FM_EXFAT);
     deep(2);
     strcpy(sh.cwd, "/");
     script_cwd = "/t/d0";
@@ -789,7 +769,7 @@ TEST(rm_r_refuses_a_running_scripts_working_directory) {
 // A Lua script resolves its relative paths against the directory it started in, for as long as
 // it runs (#881): `lua -b` (no shell) or a script sent to this shell's background, after a cd.
 TEST(rm_r_refuses_a_running_lua_scripts_working_directory) {
-    card(FM_FAT32);
+    card(FM_EXFAT);
     deep(2);
     strcpy(sh.cwd, "/");
     lua_cwd = "/t/d0";
@@ -841,7 +821,6 @@ static void overlap(BYTE fmt) {
 }
 
 TEST(rm_r_refuses_a_tree_another_rm_r_is_deleting) {
-    overlap(FM_FAT32);
     overlap(FM_EXFAT);
 }
 
@@ -888,7 +867,6 @@ static void kept_in_reopened(BYTE fmt) {
 }
 
 TEST(rm_r_reopened_levels_keep_their_place) {
-    kept_in_reopened(FM_FAT32);
     kept_in_reopened(FM_EXFAT);
 }
 
@@ -914,7 +892,6 @@ static void long_argument(BYTE fmt) {
 }
 
 TEST(rm_r_long_lines_are_whole) {
-    long_argument(FM_FAT32);
     long_argument(FM_EXFAT);
 }
 
@@ -962,7 +939,6 @@ static void denied_causes(BYTE fmt) {
 }
 
 TEST(fr_denied_says_which_cause) {
-    denied_causes(FM_FAT32);
     denied_causes(FM_EXFAT);
 }
 
@@ -1001,7 +977,6 @@ static void card_full(BYTE fmt) {
 }
 
 TEST(a_full_card_says_so) {
-    card_full(FM_FAT32);
     card_full(FM_EXFAT);
 }
 
@@ -1079,45 +1054,28 @@ static void cp_long_name(BYTE fmt) {
 }
 
 TEST(cp_to_a_254_character_name) {
-    cp_long_name(FM_FAT32);
     cp_long_name(FM_EXFAT);
 }
 
-// A refused create on a 64 GB card whose free count FatFs doesn't keep: a FAT32 FSInfo count
-// that is unknown would take the whole FAT (16382 sectors) to count, so the message names both
-// causes without counting; exFAT's bitmap is short, so it is counted and the cause is named.
+// A refused create on a 64 GB card whose free count FatFs doesn't keep (exFAT after a mount): the
+// bitmap is short, so it is counted and the cause is named.
 static void unknown_count_is_not_scanned(BYTE fmt) {
     fsck_disk_t *d = fsck_disk_format(64ull * 1024 * 1024 * 2, fmt, 1, 0);
     CHECK(d != NULL);
     if (!d)
         return;
     CHECK(fsck_disk_mount(d));
-    LBA_t vol = fsck_disk_fs()->volbase;
-    fsck_disk_unmount();
-    if (fmt == FM_FAT32) {
-        uint8_t s[512];
-        fsck_disk_get(d, vol + 1, s);       // FSInfo: after the boot sector
-        memset(s + 488, 0xFF, 4);           // FSI_Free_Count: unknown
-        fsck_disk_put(d, vol + 1, s);
-    }
-    CHECK(fsck_disk_mount(d));
     fsck_disk_reads_left = 1000000;
     const char *why = files_error_at(FR_DENIED, FILES_CREATE, "/new");
     int64_t reads = 1000000 - fsck_disk_reads_left;
     fsck_disk_reads_left = -1;
-    if (fmt == FM_FAT32) {
-        CHECK(!strcmp(why, "the card is full, or its directory can't take another entry"));
-        CHECK(reads < 16);
-    } else {
-        CHECK(!strcmp(why, "its directory can't take another entry"));
-        CHECK(reads <= 1024);
-    }
+    CHECK(!strcmp(why, "its directory can't take another entry"));
+    CHECK(reads <= 1024);
     fsck_disk_unmount();
     fsck_disk_free(d);
 }
 
 TEST(a_refused_create_never_counts_a_whole_fat) {
-    unknown_count_is_not_scanned(FM_FAT32);
     unknown_count_is_not_scanned(FM_EXFAT);
 }
 

@@ -76,7 +76,7 @@ extern stub_world_t W;
 extern int stub_holders, stub_bad_releases, stub_most_holders;
 extern unsigned stub_hold_leaks;
 
-// A new world: a fresh FAT32 card mounted, empty output, both servers reset, the clock at 1 s.
+// A new world: a fresh exFAT card mounted, empty output, both servers reset, the clock at 1 s.
 void stub_reset(void);
 // Free what stub_reset() made (the card).
 void stub_done(void);

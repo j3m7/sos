@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/files/stage.c (docs/design/fs-layout.md §4) on real FatFs images, FAT32 and exFAT: a
+// src/files/stage.c (docs/design/fs-layout.md §4) on real FatFs exFAT images: a
 // staged replace with the power cut after every sector it writes (so after each step and inside
 // each rename, unlink and close), then the sweep at the next mount. Whatever the cut, the target
 // must read as the whole old file or the whole new one (or, for a new file, be absent), the
@@ -33,7 +33,7 @@ bool sdcard_mounted(void) {
 uint32_t sdcard_generation(void) {
     return card_gen;
 }
-#define OLD_SIZE 3000u                  // a few clusters at 1 KB (FAT32 here) or more
+#define OLD_SIZE 3000u                  // a cluster or more
 #define NEW_SIZE 5000u
 
 static char said[4096];
@@ -109,9 +109,8 @@ static const fsck_result_t *check_disk(fsck_disk_t *d) {
 }
 
 // A disk with /sys/man, and the old target if `replace`.
-static fsck_disk_t *base_disk(BYTE fmt, bool replace) {
-    fsck_disk_t *d = fmt == FM_EXFAT ? fsck_disk_format(131072, FM_EXFAT, 1, 0)
-                                     : fsck_disk_fat32(1);
+static fsck_disk_t *base_disk(bool replace) {
+    fsck_disk_t *d = fsck_disk_format(131072, FM_EXFAT, 1, 0);
     CHECK(d != NULL);
     CHECK(fsck_disk_mount(d));
     CHECK(f_mkdir("/sys") == FR_OK);
@@ -182,8 +181,8 @@ static void sweep_and_check(fsck_disk_t *d, bool replace, int64_t cut, const cha
         CHECK_EQ(r->cross_linked, 0);
 }
 
-static void every_cut(BYTE fmt, bool replace, const char *fs) {
-    fsck_disk_t *base = base_disk(fmt, replace);
+static void every_cut(bool replace, const char *fs) {
+    fsck_disk_t *base = base_disk(replace);
     uint32_t total = 0;
     fsck_disk_t *d = fsck_disk_copy(base);
     commit_with_cut(d, -1, &total);
@@ -227,14 +226,12 @@ static void every_cut(BYTE fmt, bool replace, const char *fs) {
     fsck_disk_free(base);
 }
 
-TEST(replace_survives_a_cut_anywhere_fat32) { every_cut(FM_FAT32, true, "FAT32"); }
-TEST(new_file_survives_a_cut_anywhere_fat32) { every_cut(FM_FAT32, false, "FAT32"); }
-TEST(replace_survives_a_cut_anywhere_exfat) { every_cut(FM_EXFAT, true, "exFAT"); }
-TEST(new_file_survives_a_cut_anywhere_exfat) { every_cut(FM_EXFAT, false, "exFAT"); }
+TEST(replace_survives_a_cut_anywhere_exfat) { every_cut(true, "exFAT"); }
+TEST(new_file_survives_a_cut_anywhere_exfat) { every_cut(false, "exFAT"); }
 
 // A cut while .new is still being written (step 1): no record, so the sweep only removes it.
 TEST(cut_while_staging_leaves_the_old_file) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     stage_t st;
     CHECK(stage_open(&st, TARGET) == FR_OK);
@@ -252,7 +249,7 @@ TEST(cut_while_staging_leaves_the_old_file) {
 }
 
 TEST(abort_leaves_the_target) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     stage_t st;
     CHECK(stage_open(&st, TARGET) == FR_OK);
@@ -266,7 +263,7 @@ TEST(abort_leaves_the_target) {
 // stage_commit_new() (#556): a new file is put in place; an existing one is kept, FR_EXIST, and
 // the stage left empty.
 TEST(commit_new_never_replaces) {
-    fsck_disk_t *d = base_disk(FM_FAT32, false);
+    fsck_disk_t *d = base_disk(false);
     CHECK(fsck_disk_mount(d));
     stage_t st;
     UINT w;
@@ -294,7 +291,7 @@ TEST(commit_new_never_replaces) {
 // sweep's when it comes back.
 TEST(a_card_change_leaves_the_staged_names_alone) {
     for (int how = 0; how < 3; how++) {     // commit; close; closed before, commit after
-        fsck_disk_t *d = base_disk(FM_FAT32, true);
+        fsck_disk_t *d = base_disk(true);
         CHECK(fsck_disk_mount(d));
         stage_t st;
         CHECK(stage_open(&st, TARGET) == FR_OK);
@@ -326,7 +323,7 @@ TEST(a_card_change_leaves_the_staged_names_alone) {
 extern int stub_holders, stub_bad_releases;
 
 TEST(a_stage_holds_the_files_while_open) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     stage_t st;
     UINT w;
@@ -364,7 +361,7 @@ TEST(a_stage_holds_the_files_while_open) {
 // new mount, giving it back later takes none of the new card's holds, and the count never goes
 // below 0.
 TEST(a_card_change_drops_the_stages_hold) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     stage_t st;
     CHECK(stage_open(&st, TARGET) == FR_OK);
@@ -404,7 +401,7 @@ TEST(tree_mapping) {
 
 // A record the sweep won't act on: left in place and said.
 static void bad_record(const char *tmp, const char *rec, bool target_there) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     f_mkdir("/var");
     f_mkdir("/var/conf");
@@ -443,7 +440,7 @@ TEST(sweep_checks_the_record) {
 
 // Stray files in a staging directory are removed; a stage made after a sweep starts clean.
 TEST(sweep_removes_strays) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     f_mkdir("/sys/tmp");
     CHECK(write_file("/sys/tmp/sd-test", 100, 3));
@@ -458,7 +455,7 @@ TEST(sweep_removes_strays) {
 // A staging directory full of leftovers (/var/tmp is writable from SSH): each sweep does a bounded
 // part of the work, and later mounts finish it.
 TEST(sweep_is_bounded_per_mount) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     f_mkdir("/sys/tmp");
     for (int i = 0; i < 40; i++) {
@@ -491,7 +488,7 @@ static void put_set_file(const char *dir, unsigned k, const char *ext) {
 // F079: more sets than a sweep tracks (SETS_MAX): the untracked sets' files aren't strays (a .old
 // may be the only copy of its target); the next mount settles them.
 TEST(untracked_sets_survive_the_sweep) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     f_mkdir("/sys/tmp");
     for (unsigned k = 0; k < 40; k++)
@@ -506,7 +503,7 @@ TEST(untracked_sets_survive_the_sweep) {
 
 // F080: a staging directory that can't be read whole is left as it is.
 TEST(a_read_error_leaves_the_directory) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     f_mkdir("/sys/tmp");
     for (unsigned k = 0; k < 60; k++)                   // several directory sectors
@@ -527,7 +524,7 @@ TEST(a_read_error_leaves_the_directory) {
 
 // F081: a .old that can't be removed (open elsewhere: FF_FS_LOCK) keeps its record, the .dst.
 TEST(a_kept_old_keeps_its_record) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     f_mkdir("/sys/tmp");
     static const char rec[] = "replace\n" TARGET "\n";
@@ -554,7 +551,7 @@ TEST(a_kept_old_keeps_its_record) {
 // F082: a pass reads at most ENTRIES_MAX entries of a directory; with more, no set is settled
 // (one may lie past the cap) and the mount says so.
 TEST(a_flooded_directory_is_read_in_bounds) {
-    fsck_disk_t *d = base_disk(FM_FAT32, true);
+    fsck_disk_t *d = base_disk(true);
     CHECK(fsck_disk_mount(d));
     f_mkdir("/sys/tmp");
     for (unsigned k = 0; k < 600; k++)
@@ -569,7 +566,7 @@ TEST(a_flooded_directory_is_read_in_bounds) {
 
 // F068: a file where a layout directory goes fails the layout, with its path.
 TEST(a_file_in_the_layouts_way) {
-    fsck_disk_t *d = fsck_disk_fat32(1);
+    fsck_disk_t *d = fsck_disk_format(131072, FM_EXFAT, 1, 0);
     CHECK(d != NULL);
     CHECK(fsck_disk_mount(d));
     CHECK(f_mkdir("/var") == FR_OK);
@@ -582,7 +579,7 @@ TEST(a_file_in_the_layouts_way) {
 }
 
 TEST(layout_made_on_a_new_card) {
-    fsck_disk_t *d = fsck_disk_fat32(1);
+    fsck_disk_t *d = fsck_disk_format(131072, FM_EXFAT, 1, 0);
     CHECK(d != NULL);
     CHECK(fsck_disk_mount(d));
     CHECK(stage_make_layout(NULL) == FR_OK);
@@ -617,8 +614,6 @@ TEST_MAIN(
     RUN(sweep_checks_the_record);
     RUN(sweep_removes_strays);
     RUN(sweep_is_bounded_per_mount);
-    RUN(replace_survives_a_cut_anywhere_fat32);
-    RUN(new_file_survives_a_cut_anywhere_fat32);
     RUN(replace_survives_a_cut_anywhere_exfat);
     RUN(new_file_survives_a_cut_anywhere_exfat);
 )

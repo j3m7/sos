@@ -141,7 +141,7 @@ bool mail_folder_display(const char *name, size_t n, char *out, size_t cap) {
 }
 
 // The next character of a UTF-8 string as FatFs compares names: a code point in the BMP through
-// ff_wtoupper() (ffunicode.c, the table FAT32 long names and exFAT's up-case table use), one
+// ff_wtoupper() (ffunicode.c, the table exFAT's up-case table is made from), one
 // above it as itself (FatFs folds UTF-16 units; a surrogate has no case). *s moves past it. The
 // mapped names are valid UTF-8 (path_name_check()), but a stray byte is taken as itself.
 static uint32_t next_folded(const char **s) {

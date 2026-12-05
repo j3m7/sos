@@ -1,7 +1,7 @@
 # files: SD card and file commands
 
 The SD card library ([no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico),
-`lib/sdcard`) provides the SPI driver and FatFs (exFAT and FAT32, long file names). SOS builds
+`lib/sdcard`) provides the SPI driver and FatFs (exFAT; SOS mounts no other format, long file names). SOS builds
 only the part of it the SPI slot needs: the top-level `CMakeLists.txt` lists the sources, leaving
 out the SDIO driver and the library's crash handler, and `sd_stubs.c` has the two names the rest
 still refers to.
@@ -356,7 +356,7 @@ stage (docs/design/fs-layout.md §4):
 Callers: `man install` (each page), `time zone install` (download and `--from`), `tls roots add`.
 Mail accounts still write beside their file inside `/var/conf/mail`, which is protected; they can
 move to a stage later. `tests/test_stage.c` cuts power after every sector of a commit, and of a
-sweep, on FAT32 and exFAT. It checks the target is the old file or the new one, whole, and runs
+sweep, on exFAT. It checks the target is the old file or the new one, whole, and runs
 sd check on every image.
 
 ## `path.c`: paths (pure C, host tested)
@@ -366,9 +366,9 @@ sd check on every image.
 - **`path_is_protected()`** decides whether a path is protected (`/sys` and what's in it,
   `/var` itself, `/var/conf` and what's in it) the way FatFs would read it. `\` separates like
   `/`, names match case-insensitively (ASCII only, as FatFs folds them), and trailing spaces and
-  dots are ignored. So `/SYS.`, `\var\conf\x` and `/docs/../sys/x` are all protected. Each
-  protected name is a valid 8.3 name, so FatFs gives it no short alias that would get past the
-  check.
+  dots are ignored. So `/SYS.`, `\var\conf\x` and `/docs/../sys/x` are all protected. `..` is
+  read both ways: as `path_resolve()` goes up and as FatFs stays put on exFAT, which has no `..`
+  entries. exFAT keeps no 8.3 aliases, so there are no other names to check.
 - **Fails closed:** a path too long to check, or one with a drive prefix (`:`), counts as
   protected.
 - **`path_name_check()`** checks one name that came from outside (the name a download's URL

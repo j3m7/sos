@@ -37,18 +37,16 @@ const char *path_name_check(const char *name);
 //   Lua scripts, the inbox) isn't protected: syncing mail from SSH writes it.
 // - /var/conf and everything in it: the owner's settings (trusted roots, mail accounts), so a
 //   session can't add a root or point an account at another server.
-// Each is a valid 8.3 name, so FatFs gives it no short alias that would get past the check (a
-// name like ".accounts" would get "~1.ACC", which opens the same directory). Names below a
-// protected directory may be long: the rule covers everything under it, aliases included.
-// On FAT32 a looked-up name also matches by its 8.3 form, made through the code page's
-// upper-case table: the check compares names folded the same way (path.c).
+// SOS mounts exFAT cards only, whose entries have one name each and no 8.3 alias: a name is
+// matched by itself, in any case (path.c).
 #define PATH_SYS_DIR  "sys"
 #define PATH_VAR_DIR  "var"
 #define PATH_CONF_DIR "conf"
 
-// True if `path` (absolute) is protected (see above), as FatFs would resolve it on a FAT32 or
-// an exFAT card: '\' separates like '/', "." is followed, ".." goes up (FAT32) or stays where it
-// is (exFAT, which has no ".." entries: "/sys/../x" is protected), names match
+// True if `path` (absolute) is protected (see above), as FatFs would resolve it on an exFAT card
+// and as path_resolve() would: '\' separates like '/', "." is followed, ".." is taken both as
+// going up (path_resolve()) and as staying where it is (exFAT, which has no ".." entries:
+// "/sys/../x" is protected), names match
 // case-insensitively, and trailing spaces and dots are ignored ("/SYS.", "/x/../Sys\\a",
 // "/VAR/Conf./tls/roots.pem" are protected). Also true
 // (refuse) for paths too long to check, for any ':' (a FatFs drive prefix) and for any control
@@ -56,10 +54,11 @@ const char *path_name_check(const char *name);
 bool path_is_protected(const char *path);
 
 // True only if `path` (absolute) is in /sys or /var/conf (or is one of them) as FatFs resolves it
-// on either card format: the place only the console writes, said positively. Unlike
-// path_is_protected(), whose doubt means "refuse the write", this one's doubt means no: a ':' or a
-// control character anywhere, /var itself, or a path too long to check is false. So is one that
-// starts with '\' rather than '/', although FatFs would take it as absolute too: refusing is safe.
+// on an exFAT card, ".." taken both ways as above: the place only the console writes, said
+// positively. Unlike path_is_protected(), whose doubt means "refuse the write", this one's doubt
+// means no: a ':' or a control character anywhere, /var itself, or a path too long to check is
+// false. So is one that starts with '\' rather than '/', although FatFs would take it as
+// absolute too: refusing is safe.
 bool path_is_console_only(const char *path);
 
 // Is `path` an entry in the log directory (/sys/log/<name>) as FatFs will follow it: the same

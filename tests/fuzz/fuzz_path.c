@@ -14,8 +14,8 @@
 //     with its NUL, is absolute, has no empty, "." or ".." names and no trailing '/'; a smaller
 //     buffer gives the same result or false, and false where the result doesn't fit;
 //   - when path_is_protected() lets a resolved path through, FatFs doesn't act on a protected
-//     path for it, on a FAT32 card or an exFAT one (tests/fuzz/fat_model.h: written apart from
-//     path.c, from ff.c), as a path to change and as an f_rename's new name;
+//     path for it on the exFAT card (tests/fuzz/fat_model.h: written apart from path.c, from
+//     ff.c), as a path to change and as an f_rename's new name;
 //   - the same for the argument as typed, unresolved: path_is_protected() reads ".." both ways,
 //     so a caller that hands FatFs a path without resolving it is still kept out (#299).
 

@@ -54,7 +54,6 @@ static struct {
     uint16_t fdate, ftime;
 } card[CARD_FILES];
 static size_t card_room;        // bytes the card holds in all (a full card: writes stop short)
-static bool exfat;
 
 static size_t card_used(void) {
     size_t n = 0;
@@ -69,7 +68,6 @@ static void card_clear(void) {
         free(card[i].data);
     memset(card, 0, sizeof(card));
     card_room = 64u << 20;
-    exfat = false;
 }
 
 // FAT: names compare ignoring case.
@@ -390,10 +388,6 @@ bool sdcard_mounted(void) {
 static uint32_t card_gen = 1;
 uint32_t sdcard_generation(void) {
     return card_gen;
-}
-
-bool sdcard_exfat(void) {
-    return exfat;
 }
 
 static size_t heap_free_now;
@@ -1043,8 +1037,9 @@ TEST(stops_leave_no_part) {
     check_released();
 }
 
-TEST(fat32_size_limit) {
-    // A header for a 5 GB file (base-256 size), and no data: refused before anything is written.
+TEST(no_size_limit_on_exfat) {
+    // A header for a 5 GB file (base-256 size), and no data: exFAT holds it, so nothing refuses it
+    // for its size; the archive just ends early.
     static uint8_t a[2048];
     memset(a, 0, sizeof(a));
     strcpy((char *)a, "huge.bin");
@@ -1062,12 +1057,7 @@ TEST(fat32_size_limit) {
     setup();
     card_add("/h.tar", false, a, sizeof(a));
     run("tar xf h.tar");
-    CHECK_HAS("tar: huge.bin: too large for FAT32\n");
-    CHECK_HAS("stopped: archive ends early\n");
-    CHECK(card_find("/huge.bin") < 0 && !card_has_part());
-    exfat = true;
-    run("tar xf h.tar");
-    CHECK_NOT("FAT32");
+    CHECK_NOT("too large");
     CHECK(!card_has_part());
     check_released();
 }
@@ -2179,7 +2169,7 @@ TEST_MAIN(
     RUN(xf_pax_and_long_names);
     RUN(existing_files_need_f);
     RUN(stops_leave_no_part);
-    RUN(fat32_size_limit);
+    RUN(no_size_limit_on_exfat);
     RUN(usage_dirs_memory_one_at_a_time);
     RUN(cf_round_trip);
     RUN(cf_stops_when_the_card_changes_and_deletes_nothing);
