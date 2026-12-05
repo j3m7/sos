@@ -13,6 +13,11 @@ This note sets the rules so that the phases (§9) can be built without deciding 
 Where this note and the code differ in detail, the code and its header comments are the
 reference.
 
+**Since [exfat-only.md](exfat-only.md) phase 2 (#969), SOS checks exFAT volumes only:** a FAT
+boot sector is refused with the mount's sentence, naming its type, and the FAT32 checks, walk
+and repairs described below were deleted. The FAT32 parts of this note are kept as the record
+of what was built.
+
 Status (2026-11-27): all phases are built and merged: 1 (the FAT32 checker, #223), 2 (exFAT,
 #232), 3 (`sd check` on the device, #226), 4 (the fault harness and FAT32 repair, #238; exFAT
 repair, #249) and 5 (the test-build fault commands, #231; `sd check fix`, #239). The phase 5

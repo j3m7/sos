@@ -301,25 +301,24 @@ fragments: 12 files in more than one piece; 40 files not marked contiguous; the 
 The lines, path first when there is one:
 
 - **Entries:** a chain that loops, breaks or reaches a free or bad cluster; a size that needs
-  more clusters than the chain has; names FatFs refuses or repeats; on FAT32 long-name and
-  `.`/`..` entries, on exFAT entry sets (their checksum, name hash, counts, lengths) and
-  NoFatChain files that run past the last cluster; directories that loop or nest too deep.
-- **Clusters:** `lost: clusters <a>-<b> (<size>)`: in use (FAT32: in the FAT; exFAT: in the
-  allocation bitmap) but reached by no file. `reached but free: ...` (exFAT): used by a file
-  but free in the bitmap. `<path>: cross-linked with an earlier entry ...`: clusters another
-  file uses too. On exFAT, where a contiguous file can share any part of another, a file is
-  named when its last cluster is shared; otherwise one line says `<n> clusters used by more
-  than one entry`.
-- **The volume:** the backup boot sector or exFAT's backup boot region differing, exFAT's
-  boot checksum, the FSInfo sector, the two FATs differing, `up-case table checksum ...`, and
-  `the allocation bitmap's chain isn't contiguous ...` (FatFs won't mount such a card).
+  more clusters than the chain has; names FatFs refuses or repeats; entry sets (their checksum,
+  name hash, counts, lengths) and NoFatChain files that run past the last cluster; directories
+  that loop or nest too deep.
+- **Clusters:** `lost: clusters <a>-<b> (<size>)`: in use in the allocation bitmap but reached
+  by no file. `reached but free: ...`: used by a file but free in the bitmap. `<path>:
+  cross-linked with an earlier entry ...`: clusters another file uses too. As a contiguous file
+  can share any part of another, a file is named when its last cluster is shared; otherwise one
+  line says `<n> clusters used by more than one entry`.
+- **The volume:** the backup boot region differing, the boot checksum, `up-case table checksum
+  ...`, and `the allocation bitmap's chain isn't contiguous ...` (FatFs won't mount such a
+  card).
 
-Lines starting `note:` are not problems: a chain longer than its file (wasted clusters), a
-stale FSInfo free count, the volume flagged dirty or as having had a disk error (left by a PC
-or camera; `volume flagged dirty` is added to the summary), FAT entry 0 not matching the media
-byte, and an exFAT up-case table that maps characters unlike FatFs. A card that can't be checked
-at all ends with `not checked: <why>`: no card, no FAT32 or exFAT volume, or a boot sector FatFs
-would refuse.
+Lines starting `note:` are not problems: a chain longer than its file (wasted clusters), the
+volume flagged dirty or as having had a disk error (left by a PC or camera; `volume flagged
+dirty` is added to the summary), and an up-case table that maps characters unlike FatFs. A card
+that can't be checked at all ends with `not checked: <why>`: no card, no FAT32 or exFAT volume,
+or a boot sector FatFs would refuse. A FAT32 (or FAT12/16) card is refused with the same
+sentence as at mount, before any pass.
 
 The `fragments:` line, just before the summary, isn't a problem either. A file's clusters are in
 one piece when they are consecutive. Pieces cost speed, not data: FatFs reads and writes several
@@ -347,8 +346,9 @@ It never changes cross-linked files, broken or short chains, damaged entries or 
 sector or the partition table: each needs a choice of whose data wins, which is for a PC and a
 backup. With cross-links anywhere it cuts no chain (`trims skipped: cross-linked files, fix those
 on a PC first`), and when part of the directory tree couldn't be read (a directory chain that
-loops or breaks, one nested too deep, one longer than FatFs reads: 65,536 entries on FAT32,
-8,388,608 on exFAT, or an exFAT one whose chain is longer than its size) it frees and cuts nothing, as what that part holds would look lost. An empty file that still has clusters is left alone.
+loops or breaks, one nested too deep, one longer than FatFs reads, 8,388,608 entries, or one
+whose chain is longer than its size) it frees and cuts nothing, as what that part holds would
+look lost. An empty file that still has clusters is left alone.
 The allocation bitmap is what changes: lost clusters' bits are cleared, and clusters a file uses
 but the bitmap calls free are marked in use; a chain that breaks on a free or bad FAT entry means
 nothing is freed or cut, since the cluster it breaks on would look lost.
@@ -356,7 +356,7 @@ nothing is freed or cut, since the cluster it breaks on would look lost.
 ```
 sd unmount
 sd check fix
-checking FAT32, 7.5 GB, 244096 clusters of 32 KB, encrypted (2 passes)
+checking exFAT, 7.5 GB, 246528 clusters of 32 KB, encrypted (2 passes)
 pass 1/2
 note: /sys/log/syslog: 2 clusters for 40000 bytes, chain has 3
 pass 2/2
@@ -365,7 +365,6 @@ lost: clusters 9000-9003 (128 KB)
 to repair:
   free 4 lost clusters (128 KB)
   trim 1 chain longer than its file, freeing 1 cluster (32 KB)
-  set FSInfo's free count to unknown first, then to the count after the repair
 Cross-links, broken or short chains and damaged entries are only reported.
 Ctrl-C stops the repair: wherever it stops, the card is no worse than before.
 Repair the card? Type 'yes': yes
@@ -375,15 +374,15 @@ pass 2/2
 checking again (2 passes)
 pass 1/2
 pass 2/2
-repaired: freed 5 clusters (160 KB), trimmed 1 chain, FSInfo's free count set; 5 sectors written
+repaired: freed 5 clusters (160 KB), trimmed 1 chain; 2 sectors written
 after repair: no problems
 ```
 
 Anything but `yes` ends it with `not repaired`; a plan with nothing to write ends with
 `nothing to repair`. Repair writes one sector at a time, in an order that keeps the card no
 worse than before wherever it stops (Ctrl-C, a write error, a power cut): files read the same
-bytes, and a check finds what it found before or less, plus at most a "FAT copies differ" note
-and lost clusters at the end of a chain being cut, which `sd check fix` frees when run again. A
+bytes, and a check finds what it found before or less, plus at most lost clusters at the end
+of a chain being cut, which `sd check fix` frees when run again. A
 write error stops it at once: `stopped: write error at sector <n>; the card is no worse than
 before (sd check shows what is left)`. A power cut can still leave a half-written sector, which
 no order of writes prevents, so check a card again after one. The plan, what was written and

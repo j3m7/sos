@@ -1,7 +1,10 @@
 # exFAT only: design note
 
-Status (2026-12-04): phase 1 (§3) built; phase 2 (§4) not yet. Issue #969. The user made the
-decisions in §7 on 2026-12-04.
+Status (2026-12-05): built. Phase 1 (§3) is #973; phase 2 (§4) is #981 and the fsck PR that
+closes #969. Issue #969. The user made the decisions in §7 on 2026-12-04. Two departures from §4's
+`path.c` row: `..` is still read both ways (FatFs leaves `..` in place on exFAT, so reading it as
+going up only makes a protected name reachable by fewer spellings, never more), and names fold
+ASCII case only, since `ff_wtoupper()` folds no non-ASCII letter into an ASCII one.
 
 Proposal: **SOS mounts only exFAT cards.** It refuses a FAT32 card, and FAT12/16 with it, at mount
 with a message that points at `sd format`. `sd format` loses its `fat32` choice. Once nothing can

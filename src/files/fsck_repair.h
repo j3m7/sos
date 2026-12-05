@@ -15,22 +15,8 @@
 //   4. the final check, reported like the first. Its plan (fsck_repair_left()) must have
 //      nothing left to do of what was allowed.
 //
-// FAT32:
-// - Lost clusters are freed: FAT entry 0 (its top 4 bits kept, as FatFs keeps them), in the
-//   pass whose window holds them. Bad-cluster marks are never lost, so never freed.
-// - A file whose chain ends properly but is longer than the file needs gets an end mark at its
-//   last needed cluster, in pass 1 when the walk reaches it; the rest of the chain is then lost
-//   clusters, freed as above. Directories are never trimmed (their size is 0), nor are empty
-//   files with a chain (their entry would have to change: counted in empty_chains, left).
-// - FSInfo's free count is set to 0xFFFFFFFF (unknown) before any other write, when FSInfo is
-//   valid, inside the reserved area, not already unknown, and either stale or the repair writes
-//   anything else. FatFs then counts free clusters again.
-// - With two FATs, every FAT sector written goes to the first copy, then the same bytes to the
-//   second, as FatFs's sync_window() writes them. A sector where the second copy differs from
-//   the first is copied from the first in pass 1: FatFs reads only the first copy, so the
-//   second is what FatFs would overwrite at its next write there.
-//
-// exFAT (the allocation bitmap, not the FAT, says what is in use; no FSInfo, one FAT):
+// The volume is exFAT (docs/design/exfat-only.md): the allocation bitmap, not the FAT, says
+// what is in use; one FAT.
 // - At the end of each pass, every bitmap sector that covers the window is compared with the
 //   clusters reached: bits of clusters reached but clear are set (reached_free), bits of lost
 //   clusters cleared (lost_clusters). The sector's new state, sets and clears together, goes in
@@ -41,9 +27,10 @@
 // - Bits are set even when frees are skipped (see the rules): setting one only marks a cluster
 //   something reaches as used.
 // - A file with a FAT chain longer than it needs gets the end mark 0xFFFFFFFF (all 32 bits) at
-//   its last needed cluster, in pass 1, as on FAT32; its tail is then lost, and its bits are
-//   cleared as above. A NoFatChain file's clusters past its run are lost clusters already: no
-//   trim, only their bits cleared. Directories, the bitmap and the up-case table aren't trimmed.
+//   its last needed cluster, in pass 1, when the walk reaches it; its tail is then lost, and its
+//   bits are cleared as above. A NoFatChain file's clusters past its run are lost clusters
+//   already: no trim, only their bits cleared. Directories, the bitmap and the up-case table
+//   aren't trimmed.
 // - Write order (§10.2): a bitmap sector's sets and clears are one write, so no clear in it
 //   lands before a set, and a stop leaves the sector as it was or repaired (for the window).
 //   Each bit changed takes one cluster from a problem to none (a set only for a cluster
@@ -57,7 +44,7 @@
 //   the check couldn't walk all of the tree FatFs can read: a directory whose chain loops or
 //   breaks (FatFs still reads the entries up to the break, and the cluster it breaks on), a
 //   directory nested deeper than FSCK_DEPTH_MAX, or a walk stopped for overlapping chains. What
-//   such a directory holds would look lost. On exFAT also no frees when any chain (a file's too)
+//   such a directory holds would look lost. Also no frees when any chain (a file's too)
 //   breaks on a free or bad FAT entry: FatFs reads the cluster it breaks on, which the checker
 //   doesn't count, and clearing its bit would let FatFs hand it to another file.
 // - The first repair run marks a trimmed chain's tail in pass 1 before the trim is known, so the
@@ -66,15 +53,15 @@
 // - Every write is one sector (io->write with count 1). A failed read or write stops the repair
 //   at once: FSCK_FAILED, no further write, fsck_repair_why() says which sector.
 // - Stopping at any write leaves the volume no worse (§10.2): a check reports a subset of the
-//   first check's problems, plus at most (a) a "FAT copies differ" note, and (b) lost clusters
-//   that are the tail of a chain being trimmed: its end mark was written and the tail not yet
-//   freed, which costs space, not data, and running repair again frees it. Every file still
+//   first check's problems, plus at most lost clusters that are the tail of a chain being
+//   trimmed: its end mark was written and the tail not yet freed, which costs space, not data,
+//   and running repair again frees it. Every file still
 //   reads the same bytes. A subset counts clusters, not lines: a lost or reached-but-free run
 //   that crosses a bitmap sector or a window may be left in part, and is then reported shorter.
 // - Budget: fsck_repair_step()'s budget counts sectors read and written alike, one unit each.
-//   A write that must follow its read (FSInfo, a FAT sector copied to the second FAT, an exFAT
-//   bitmap sector) or the other copy of a FAT write may go past it, so a step transfers at most
-//   budget + 2 sectors and reads at most budget. A step ends with a run: the next run starts at the next step.
+//   A write that must follow its read (a bitmap sector) may go past it, so a step transfers at
+//   most budget + 1 sectors and reads at most budget. A step ends with a run: the next run
+//   starts at the next step.
 
 #ifndef SOS_FSCK_REPAIR_H
 #define SOS_FSCK_REPAIR_H
@@ -90,16 +77,14 @@ enum { FSCK_PLAN = FSCK_FAILED + 1 };   // fsck_repair_step(): the check is done
 // What a check found that repair fixes, and what it will leave. The plan is the first check's;
 // fsck_repair_left() is the final check's; fsck_repair_done() counts what the repair runs did.
 typedef struct {
-    uint32_t lost_clusters;     // lost clusters (done: every cluster freed, trimmed tails too;
-                                // exFAT: bitmap bits cleared)
-    uint32_t reached_free;      // exFAT: clusters reached but clear in the bitmap (bits set)
+    uint32_t lost_clusters;     // lost clusters (done: every bitmap bit cleared, trimmed tails
+                                // too)
+    uint32_t reached_free;      // clusters reached but clear in the bitmap (bits set)
     uint32_t trims;             // files whose chain is longer than they need
     uint32_t trim_clusters;     // the clusters past those files' ends
     uint32_t empty_chains;      // empty files with a chain: left alone
-    uint32_t fat_sectors;       // sectors where the second FAT differs from the first
-    bool fsinfo;                // FSInfo's free count is (done: was) set to unknown
     bool cross_links;           // cross-linked clusters: trims are skipped
-    bool unread;                // part of the tree wasn't walked (or, on exFAT, a chain breaks
+    bool unread;                // part of the tree wasn't walked (or a chain breaks
                                 // on a free or bad entry): frees and trims are skipped
 } fsck_plan_t;
 
@@ -134,10 +119,6 @@ int fsck_repair_step(fsck_repair_t *r, uint32_t budget);
 // once and the final check is the first one.
 void fsck_repair_confirm(fsck_repair_t *r);
 
-// FSCK_FAILED in FSCK_PHASE_FINAL because setting FSInfo's free count after the final check
-// failed (the final check itself finished): FSInfo is left unknown.
-bool fsck_repair_fsinfo_failed(const fsck_repair_t *r);
-
 fsck_phase_t fsck_repair_phase(const fsck_repair_t *r);
 // The plan: valid from FSCK_PLAN on.
 const fsck_plan_t *fsck_repair_plan(const fsck_repair_t *r);
@@ -164,8 +145,8 @@ bool fsck_plan_writes(const fsck_plan_t *p);
 // (a plain check) fsck.c calls them with NULL and they do nothing. In counting mode they count
 // what a repair would do and write nothing; in writing mode they write what the run allows.
 //
-// exFAT: the same hooks for the trim (the end mark in exFAT's 32-bit entries, one FAT), and
-// fsck_fix_bitmap() for each bitmap sector compared; no FSInfo, no second FAT, no flush.
+// The hooks: the trim (the end mark in the FAT's 32-bit entries, one FAT), and
+// fsck_fix_bitmap() for each bitmap sector compared.
 
 enum { FSCK_FIX_OK, FSCK_FIX_YIELD, FSCK_FIX_FAIL, FSCK_FIX_LOAD };
 
@@ -174,14 +155,10 @@ typedef struct fsck_fix fsck_fix_t;
 // The hooks, filled in by fsck_repair.c: fsck.c calls them through the wrappers below, so a
 // plain check links without this file.
 typedef struct {
-    void (*volume)(fsck_fix_t *x, fsck_kind_t kind, uint64_t fat_lba, uint32_t fsize,
-                   uint8_t nfats, uint16_t nrsv, uint64_t vol_end, uint32_t *passes);
-    int (*fsinfo)(fsck_fix_t *x, uint64_t lba, uint8_t *sector);
-    int (*fat_copy)(fsck_fix_t *x, uint32_t i, const uint8_t *copy0, const uint8_t *copy1);
+    void (*volume)(fsck_fix_t *x, fsck_kind_t kind, uint64_t fat_lba, uint64_t vol_end,
+                   uint32_t *passes);
     int (*trim)(fsck_fix_t *x, uint32_t need, uint32_t n);
     int (*end_mark)(fsck_fix_t *x, uint8_t *fatbuf, uint64_t lba, uint32_t c);
-    void (*lost)(fsck_fix_t *x, uint8_t *fatbuf, uint64_t lba, uint32_t c);
-    int (*flush)(fsck_fix_t *x, const uint8_t *fatbuf, uint64_t next);
     int (*bitmap)(fsck_fix_t *x, uint64_t lba, uint8_t *sector, uint32_t ofs,
                   const uint8_t *reached, uint32_t bits);
 } fsck_fix_ops_t;
@@ -191,7 +168,7 @@ struct fsck_fix {
     const fsck_fix_ops_t *ops;
     const fsck_io_t *io;
     bool write;                 // false: count only
-    bool frees, trims, fsinfo;  // writing mode: what this run may do
+    bool frees, trims;          // writing mode: what this run may do
     bool one_pass;              // stop after pass 1
     // Set by fsck.c.
     uint32_t *budget;           // the step's budget: a unit per sector written
@@ -199,44 +176,24 @@ struct fsck_fix {
     fsck_kind_t kind;           // FSCK_KIND_NONE until it is called: nothing is written
     uint64_t fat_lba;
     uint64_t vol_end;           // the volume's end (exclusive): no write at or past it (#558)
-    uint32_t fsize;
-    uint16_t nrsv;
-    uint8_t nfats;
     // Found (counting) or done (writing) in this run.
     bool unread;
-    bool fsi_valid;
-    bool fsi_done;
-    uint32_t fsi_free;
-    uint64_t fsi_lba;           // where FSInfo is (fsi_valid)
-    uint32_t lost, trims_n, trim_clusters, empty_chains, fat_sectors;
-    uint32_t reached_free;      // exFAT: bits of clusters reached but free (set)
+    uint32_t lost, trims_n, trim_clusters, empty_chains;
+    uint32_t reached_free;      // bits of clusters reached but free (set)
     uint32_t pending;           // the clusters past the end of the chain being trimmed
     uint32_t writes;
-    uint64_t dirty_lba;         // the FAT sector (in the checker's cache) with frees not written
     char why[48];
 };
 
 // fsck.c: attach `fix` to a run made by fsck_new() (before its first step).
 void fsck_set_fix(fsck_t *f, fsck_fix_t *fix);
 
-// The volume, once its boot sector is read (exFAT: nfats 1, nrsv 0), and its end (exclusive),
-// which the checker has already found within its partition; caps *passes at 1 for a one-pass run.
+// The volume, once its boot sector is read: where its FAT starts and its end (exclusive), which
+// the checker has already found within its partition; caps *passes at 1 for a one-pass run.
 static inline void fsck_fix_volume(fsck_fix_t *x, fsck_kind_t kind, uint64_t fat_lba,
-                                   uint32_t fsize, uint8_t nfats, uint16_t nrsv,
                                    uint64_t vol_end, uint32_t *passes) {
     if (x)
-        x->ops->volume(x, kind, fat_lba, fsize, nfats, nrsv, vol_end, passes);
-}
-
-// FSInfo with valid signatures was read into `sector` (lba): may set its free count unknown.
-static inline int fsck_fix_fsinfo(fsck_fix_t *x, uint64_t lba, uint8_t *sector) {
-    return x ? x->ops->fsinfo(x, lba, sector) : FSCK_FIX_OK;
-}
-
-// FAT sector `i` of both copies compared: a differing second copy gets the first's bytes.
-static inline int fsck_fix_fat_copy(fsck_fix_t *x, uint32_t i, const uint8_t *copy0,
-                                    const uint8_t *copy1) {
-    return x ? x->ops->fat_copy(x, i, copy0, copy1) : FSCK_FIX_OK;
+        x->ops->volume(x, kind, fat_lba, vol_end, passes);
 }
 
 // A directory FatFs reads wasn't walked (whole), or the walk stopped.
@@ -252,26 +209,13 @@ static inline int fsck_fix_trim(fsck_fix_t *x, uint32_t need, uint32_t n) {
     return x ? x->ops->trim(x, need, n) : FSCK_FIX_OK;
 }
 
-// The end mark at cluster `c` (FAT32's or exFAT's, by the volume's kind), in the cached FAT
+// The end mark at cluster `c` (0xFFFFFFFF), in the cached FAT
 // sector `fatbuf` (sector `lba`), written.
 static inline int fsck_fix_end_mark(fsck_fix_t *x, uint8_t *fatbuf, uint64_t lba, uint32_t c) {
     return x ? x->ops->end_mark(x, fatbuf, lba, c) : FSCK_FIX_OK;
 }
 
-// Cluster `c` is lost: its entry in the cached FAT sector is set free, written by
-// fsck_fix_flush().
-static inline void fsck_fix_lost(fsck_fix_t *x, uint8_t *fatbuf, uint64_t lba, uint32_t c) {
-    if (x)
-        x->ops->lost(x, fatbuf, lba, c);
-}
-
-// Before the cache loads sector `next` (or the pass ends: next UINT64_MAX), the freed entries
-// in it are written.
-static inline int fsck_fix_flush(fsck_fix_t *x, const uint8_t *fatbuf, uint64_t next) {
-    return x ? x->ops->flush(x, fatbuf, next) : FSCK_FIX_OK;
-}
-
-// exFAT, the end of a pass: bitmap sector `lba` was read into `sector`, and its bits from byte
+// The end of a pass: bitmap sector `lba` was read into `sector`, and its bits from byte
 // `ofs` on stand for `bits` clusters the window `reached` (byte-aligned, bit 0 first) covers.
 // Counts the bits to set and to clear; writing, changes them in `sector` and writes it, once.
 static inline int fsck_fix_bitmap(fsck_fix_t *x, uint64_t lba, uint8_t *sector, uint32_t ofs,

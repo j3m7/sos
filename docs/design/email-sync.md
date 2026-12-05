@@ -78,7 +78,8 @@ one the record doesn't have: a tampered account file can't redirect the password
   name, and `path_is_protected()` compares names, so on FAT32 the alias would reach the
   directory past the check (#400 review). An 8.3 name has no alias; `test_path_fatfs` checks
   every name FatFs keeps for it on a real FAT32 image. Names below `/var/conf` may be long: the
-  rule covers everything under it.
+  rule covers everything under it. (Since exfat-only.md, SOS mounts exFAT only: there are no
+  aliases, and `test_path_fatfs` checks the exFAT spellings instead.)
 - **File:** short `key=value` lines, the first `v=1` (the format's version: this file has its own,
   #351's machinery doesn't cover it), then `host=`, `port=`, `user=`, `from=`, `cap=` and `secret=`;
   parsed strictly. `secret=` is the hex of seal.c's blob: nonce (12 bytes, random per seal),

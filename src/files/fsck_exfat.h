@@ -17,7 +17,7 @@
 // - Up-case table: fsck_exfat_upcase_*() take the table's bytes and check its checksum.
 // - Cluster accounting: fsck_window_mark_run() marks a run of clusters into a window bitmap and
 //   counts the cross-links; fsck_bitcmp_*() compare a window with the allocation bitmap and give
-//   the lost and reached-but-free runs. Neither is exFAT-specific: FAT32 can use fsck_run_add().
+//   the lost and reached-but-free runs.
 //
 // Rules decided here (the design note leaves them open; where it and FatFs differ, FatFs wins):
 // - Name hash: computed with FatFs's own up-case rule, ff_wtoupper(), passed in as a function
@@ -262,7 +262,7 @@ void fsck_exfat_upcase_feed(fsck_exfat_upcase_t *u, const uint8_t *buf, size_t n
 uint32_t fsck_exfat_upcase_done(fsck_exfat_upcase_t *u, uint32_t table_checksum);
 void fsck_exfat_upcase_text(const fsck_exfat_upcase_t *u, uint32_t bit, char *out, size_t n);
 
-// --- cluster accounting (exFAT and FAT32) ---------------------------------------------------
+// --- cluster accounting ----------------------------------------------------------------------
 
 // A run of consecutive clusters.
 typedef struct {

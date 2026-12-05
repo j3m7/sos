@@ -11,9 +11,10 @@
 // With the selector's top bit set, the image is then repaired (fsck_repair.h) on a copy-on-write
 // disk over it (the image stays as it was), with the first run's window and budget: a repair
 // mustn't crash or hang either, no step may read past its budget or transfer more than
-// budget + 2 sectors, every write is one sector, and a repair that finishes leaves nothing its
-// final check would repair again. FAT32 or exFAT alike. It only writes sectors that hold data,
-// their second FAT copy, or exFAT bitmap sectors (at most 32 on a device of FSCK_IMAGE_DEVICE_MAX
+// budget + 1 sectors, every write is one sector, and a repair that finishes leaves nothing its
+// final check would repair again. SOS uses exFAT cards only: a FAT volume is refused by the
+// first check, so only exFAT is repaired. It only writes sectors that hold data (FAT sectors,
+// for a trim's end mark) or bitmap sectors (at most 32 on a device of FSCK_IMAGE_DEVICE_MAX
 // sectors), so the overlay never fills.
 
 #include <stdlib.h>
@@ -157,7 +158,7 @@ static void repair(size_t window, uint32_t budget) {
     do {
         cow.step_reads = cow.step_writes = 0;
         st = fsck_repair_step(r, budget);
-        if (cow.step_reads > budget || cow.step_reads + cow.step_writes > budget + 2)
+        if (cow.step_reads > budget || cow.step_reads + cow.step_writes > budget + 1)
             abort();
         if (st == FSCK_PLAN) {
             if (cow.writes)
@@ -192,7 +193,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     const fsck_result_t *a = &runs[0].res, *b = &runs[1].res;
     if (runs[0].status != runs[1].status || a->problems != b->problems || a->notes != b->notes
             || a->lost_clusters != b->lost_clusters || a->cross_linked != b->cross_linked
-            || a->free_clusters != b->free_clusters || a->bad_clusters != b->bad_clusters
+            || a->free_clusters != b->free_clusters
             || a->files != b->files || a->dirs != b->dirs || strcmp(a->summary, b->summary))
         abort();
     if ((a->why || b->why) && (!a->why || !b->why || strcmp(a->why, b->why)))
