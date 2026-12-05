@@ -15,7 +15,7 @@
 #      release also needs the line's release vX.Y.0: an annotated tag on main's first-parent
 #      line that COMMIT descends from; and GitHub must report release/vX.Y as a protected
 #      branch.
-#   4. COMMIT's CI passed: each of the required checks (REQUIRED below, the same 8 contexts
+#   4. COMMIT's CI passed: each of the required checks (REQUIRED below, the same 9 contexts
 #      main's branch protection requires) has a run on that commit whose conclusion is success.
 #
 #   tools/release/gate.sh [--dry-run] TAG COMMIT
@@ -35,9 +35,9 @@ usage='tools/release/gate.sh [--dry-run] TAG COMMIT'
 cd "$(dirname "$0")/../.." || exit 2
 
 # CI's required checks (.github/workflows/ci.yml job names; GitHub repository settings, "main
-# requires 8 CI checks"). Change both together.
-REQUIRED=("host tests and lint" "clang-tidy" "features 1/6" "features 2/6" "features 3/6"
-          "features 4/6" "features 5/6" "features 6/6")
+# requires 9 CI checks"). Change both together.
+REQUIRED=("host tests and lint" "host tests (Fortify)" "clang-tidy" "features 1/6" "features 2/6"
+          "features 3/6" "features 4/6" "features 5/6" "features 6/6")
 
 dry=false
 if [[ ${1:-} == --dry-run ]]; then

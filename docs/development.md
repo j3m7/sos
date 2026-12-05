@@ -817,8 +817,8 @@ fails here fails locally too. Its jobs, side by side:
   see them. Its suite `fortify` checks the build itself: a `strcpy` past a field and an index
   past a field's array must each stop a child process, and `fortify_linked` checks that the
   tests call glibc's checked copies (`__memcpy_chk`, `__strcpy_chk`). Warnings and skipped
-  tests fail it as in the host job. The branch protection rule requires it (since 2026-12-04);
-  the release gate's `REQUIRED` in `tools/release/gate.sh` doesn't list it yet. Locally:
+  tests fail it as in the host job. The branch protection rule requires it (since 2026-12-04),
+  and so does the release gate (`REQUIRED` in `tools/release/gate.sh`, #997). Locally:
 
   ```sh
   tools/build-dir.sh build-fortify
@@ -852,8 +852,8 @@ docs/releasing.md has the whole process). It runs in four jobs:
 1. **gate:** `tools/release/gate.sh`. The tag must be a release name (`vMAJOR.MINOR.PATCH` or
    `-rc.N`), annotated, signed by a key in `main`'s `keys/allowed_signers` and with a message.
    It must name a commit on `main` (or, for a patch release, on a protected `release/vX.Y`
-   descending from `vX.Y.0`), and that commit's checks must be green: the 8 in `REQUIRED`,
-   every check above except host tests (Fortify) (#997).
+   descending from `vX.Y.0`), and that commit's checks must be green: the 9 in `REQUIRED`,
+   every check above.
 2. **build:** `tools/release/build.sh` builds the published presets, `offline` and `pico2`, from
    scratch, unsigned, without ccache and without a warning, as Release. It uses no Actions
    cache (the setup action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and
