@@ -31,8 +31,8 @@ DESCRIPTION
     anything above it (in any case or spelling, 8.3 aliases included),
     paths only the console may change (anything under /sys or /var/conf,
     or /var itself), with -r a tree holding another session's working
-    directory or overlapping another 'rm -r', and anything while 'sd
-    check' has the card.
+    directory or a running script's (sh or Lua), or overlapping another
+    'rm -r', and anything while 'sd check' has the card.
 
     A command reading a directory in the tree as it goes (ls, 'tar c', an
     SFTP listing) isn't stopped: it sees the directory vanish and fails.

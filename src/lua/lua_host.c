@@ -1253,6 +1253,14 @@ static void autorun_check(void) {
 
 // --- the lua command ---------------------------------------------------------------------------
 
+const char *lua_host_cwd(const shell_t **sh) {
+    *sh = owner;
+    int state = lua_job.state;
+    if ((state != LJ_START && state != LJ_RUNNING) || !lua_job.cwd[0])
+        return NULL;
+    return lua_job.cwd;
+}
+
 bool lua_host_running(void) {
     return lua_job.state != LJ_IDLE;
 }

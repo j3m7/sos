@@ -36,6 +36,11 @@ void lua_host_bg_stop(uint32_t handle);
 // A script (or the prompt) is running or ending.
 bool lua_host_running(void);
 
+// The working directory the running script resolves its relative paths against (start_job()
+// copied it from the starting shell's), or NULL if none runs; *sh is the shell that started it,
+// NULL for `lua -b` and cron's. For rm -r's check (#881): the shell may have moved on.
+const char *lua_host_cwd(const shell_t **sh);
+
 // `sh` is about to be freed (an SSH session's shell, after shell_end()): forget it if it started
 // the running script, and end the Lua prompt there, as lua_host_poll() would on its next pass.
 // shell_end() has already cancelled a script running as its job.
