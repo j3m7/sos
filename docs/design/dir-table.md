@@ -75,7 +75,7 @@ A table describes one directory and holds:
 | records | 5 B per entry set | sorted by (key, position): a 16-bit **name key** (§6) and a 24-bit position |
 | used-entry bitmap | 1 bit per entry, up to `end` | which entries have bit 7 set (in use), for allocation |
 | `end` | 4 B | position of the first type-0x00 entry (end of directory); everything from there on is free |
-| bookkeeping | ~20 B + 4 B per chunk | record count, chunk pointers, last-use stamp, flags |
+| bookkeeping | ~40 B + 256 B | record count, last-use stamp, flags; 64 chunk pointers (§3.2) |
 
 - **Why 24 bits of position:** exFAT directories are at most 256 MB (`MAX_DIR_EX`), 2^23
   entries. 3 bytes cover that; a 4-byte position would make records 6 B, 20 % more.
@@ -89,27 +89,28 @@ A table describes one directory and holds:
 ### 3.2 Storage: 512-byte chunks
 
 Records and bitmap are kept in **chunks of 512 bytes** (102 records, or 4,096 bitmap bits, per
-chunk), each its own allocation; the records form one array indexed across the chunks. Nothing
-is ever reallocated:
+chunk), each its own allocation; the records form one array indexed across the chunks. The
+table's header holds **a fixed array of 64 chunk pointers** (256 B), enough for the whole budget
+(64 × 512 B = 32 KB), so no part of a table is ever reallocated:
 - **No growth peak.** A table grows by one 512 B chunk at a time; it never holds an old and a new
   copy of its arrays at once, as a `realloc()` that moves would (at 5,000 sets, ~17 KB growing to
   ~25.6 KB, ~42 KB held together for a moment).
-- **No large long-lived blocks.** 512 B blocks fit into holes of the heap and don't split the
-  large free block a TLS handshake needs (`heap_largest_free()`, §3.5).
+- **No large long-lived blocks.** 512 B blocks and a ~300 B header fit into holes of the heap
+  and don't split the large free block a TLS handshake needs (`heap_largest_free()`, §3.5).
 - **Sorted at the end of a build.** A build (§4.6) appends records in position order, which is
   the order the scan meets them, then sorts them in place once the scan is done (heapsort over the
   chunked array: no extra memory; about 5,000 × 13 × 2 compares, a few ms at 5,000). After that,
   an insert shifts the records after it by one, taking a new chunk when the last is full, and a
-  delete shifts them back, freeing the last chunk when it empties. §12, question 5.
+  delete shifts them back, freeing the last chunk when it empties.
 
-Sizes, 37-character names (5 entries each), counting whole chunks and 8 B of allocator overhead
-per chunk:
+Sizes, 37-character names (5 entries each), counting whole chunks, 8 B of allocator overhead per
+chunk and a ~300 B header:
 
 | files | entries | record chunks | bitmap chunks | total |
 |---|---|---|---|---|
-| 500 | 2,500 | 5 | 1 | **3.2 KB** |
-| 2,000 | 10,000 | 20 | 3 | **12.1 KB** |
-| 5,000 | 25,000 | 50 | 7 | **29.8 KB** |
+| 500 | 2,500 | 5 | 1 | **3.3 KB** |
+| 2,000 | 10,000 | 20 | 3 | **12.0 KB** |
+| 5,000 | 25,000 | 50 | 7 | **29.2 KB** |
 | 20,000 | 100,000 | 197 | 25 | **113 KB** (over budget: no table) |
 
 That is about 5.7 B per file, so the 32 KB budget (§3.3) holds a table for at most ~5,700 files.
@@ -124,30 +125,43 @@ take 4 entries: the records are the same, the bitmap a fifth smaller.
   The directory's recorded size (`objsize`) can't decide it: SOS's `sd format` lets FatFs pick the
   cluster size, which is 128 KB on cards of 32 GB and more (ff.c:6041), so there every directory
   is at least 128 KB. The decision is made at the end of the scan, from what it read (§4.6).
-- **At most 4 tables** (`DT_MAX`) and **32 KB in all** (`DT_BUDGET`), from `HEAP_FILES`. 32 KB
-  holds one 5,000-file directory, or two at mail's 2,000 maximum (P1 in
+- **At most 4 tables** (`DT_MAX`) and **32 KB in all** (`DT_BUDGET`, headers included), from
+  `HEAP_FILES`. 32 KB holds one 5,000-file directory, or two at mail's 2,000 maximum (P1 in
   [email-sync.md](email-sync.md) §8) with room to spare. Larger directories get no table and
-  behave as today.
-- **Eviction:** least recently used, whole tables, and only for a finished build that is known to
-  fit (§4.6): a build in progress never evicts anything.
+  behave as today. **The total never passes the budget, not even during a build** (§4.6).
+- **Eviction:** least recently used, whole tables. A build that needs a chunk when the budget is
+  used up evicts the least recently used other table; a finished build that would make a fifth
+  table evicts one too, so there are never more than `DT_MAX`.
 - **Idle release:** a table unused for 10 minutes is freed, from `sdcard_poll()` (main loop,
   outside any FatFs call). §12, question 4.
-- **Too big, or failed: a mark.** A directory whose build failed (over the budget, or out of
-  memory) gets a mark: (`fs->id`, start cluster, why). While it is marked, no build is tried
-  there, so it behaves exactly as today. The mark goes at the next mount and at the next delete
-  in that directory (fewer live sets may fit now). Up to 8 marks, the oldest replaced; losing
-  one costs at most a build attempt, and §4.6 bounds what that can cost. §12, question 2.
+- **Marks: a directory where a build failed.** A failed build leaves a mark (`fs->id`, start
+  cluster, kind). While it is marked, no build is tried there, so it behaves exactly as today.
+  Three kinds, which go at different times:
+  - **too big:** the records passed the budget with every other table evicted. Goes at the next
+    mount and at the next `dir_remove()` in that directory (hook 5: a delete, or a rename out of
+    it), since fewer live sets may fit now.
+  - **no memory:** a chunk couldn't be had (§3.5's rules). Goes at the next mount, when
+    `sdcard_poll()` finds the pressure gone (no pressure flag pending, and `heap_largest_free()`
+    at least `heap_reserve()` + 4 KB), or after 10 minutes, whichever comes first. So a
+    directory that is mostly read (`/sys/man`, a mail folder without expunges) isn't left without
+    a table for weeks because one build met a TLS handshake.
+  - **off-spec:** an in-use entry after the end-of-directory entry (§4.3). Goes at the next mount
+    (`sd check fix` unmounts, so a repaired card starts clean).
+
+  Up to 8 marks, the oldest replaced; losing one costs at most a build attempt, which §4.6
+  bounds. §12, question 2.
 - `mem` shows the tables under the files tag (§12, question 1 asks whether they deserve a tag
   of their own).
 
 ### 3.4 Memory running out
 
 Every allocation may fail, and every failure means "no table", never a wrong answer:
-- **During a build** (§4.6) a chunk that can't be had, or one past the budget, ends the build:
-  the chunks are freed, the directory is marked (§3.3), and the scan that carried the build goes
-  on and answers as today. A build on a hit also stops its extra scan at that point.
-- **An insert that needs a chunk and can't get it drops the table** (and marks the directory).
-  So does a bitmap that can't grow. The next mount, or a delete there, allows a new build.
+- **During a build** (§4.6) a chunk that can't be had ends the build: its chunks are freed, the
+  directory gets a "no memory" mark, and the scan that carried the build goes on and answers as
+  today. A build whose records pass the budget with nothing left to evict ends the same way with
+  a "too big" mark. A build on a hit also stops its extra scan at that point.
+- **An insert that needs a chunk and can't get it drops the table** (and marks the directory "no
+  memory"). So does a bitmap that can't grow.
 - **The same create may need other memory:** when `dir_alloc()` stretches a directory,
   `dir_clear()` asks `ff_memalloc()` for up to 32 KB (`MAX_MALLOC`, ff.c:1675) to zero the new
   cluster, halving down to one sector if that fails. That block is freed before `dir_register()`
@@ -160,19 +174,31 @@ Dropping a table is always safe: every operation falls back to today's scan.
 
 The tables are a cache that the rest of SOS can't see, so they must never be the reason
 something else fails:
-- **A chunk is taken only if the heap keeps its reserve afterwards:** through
-  `heap_alloc_reserved()` (total free stays at least `heap_reserve()`), and only if
-  `heap_largest_free()` is at least `heap_reserve()` + 512 B before taking it, so that a table
-  never eats into the one large block a TLS handshake needs. `heap_largest_free()` costs a few
-  microseconds; a chunk is taken at most once per 102 records.
-- **Pressure elsewhere drops the tables.** When someone else's reserved allocation fails
-  (`heap_alloc_reserved()`, `heap_realloc_reserved()`; the tables' own failures are §3.4's) or TLS
-  admission refuses a connection for heap (`tls_admit_setup()` in `src/tls/tls_admit.c`, from
-  `tls.c`), they set a flag; the main loop (`sdcard_poll()`) sees it and calls
-  `dirtable_drop_all()`. Never from inside a FatFs hook, and never inside a FatFs call (§5.4's
-  rule). The failed request isn't retried for the caller; the next one finds the memory.
-- Together with the budget, this bounds the cost to the rest of SOS at 32 KB of heap that is
-  given back as soon as anything else is short. §12, question 4.
+- **A chunk is taken only if the heap keeps its reserve afterwards.** The tables allocate through
+  their own entry point, `dirtable_chunk_alloc()`, which calls `heap_alloc_reserved()` (total free
+  stays at least `heap_reserve()`), and only if `heap_largest_free()` is at least `heap_reserve()`
+  + 512 B before taking it, so that a table never eats into the one large block a TLS handshake
+  needs. `heap_largest_free()` costs a few microseconds; a chunk is taken at most once per 102
+  records.
+- **Pressure elsewhere drops the tables.** These raise a pressure flag:
+  - a failed `heap_alloc_reserved()` or `heap_realloc_reserved()` from anyone but the tables.
+    The tag can't tell them apart (`HEAP_FILES` is also `ls`'s, `cat`'s, `pipe_file_open()`'s),
+    so `dirtable_chunk_alloc()` sets a flag of its own around its call, and the heap code raises
+    the pressure flag only when that flag isn't set (core 0 only, so no race);
+  - TLS admission refusing a connection for heap (`tls_admit_setup()` in
+    `src/tls/tls_admit.c`, from `tls.c`);
+  - a Lua script refused memory on core 1. Lua's allocator checks the heap itself
+    (`may_grow()` in `src/lua/lua_mem.c`: `heap_free()` against `heap_reserve()`), not through
+    `heap_alloc_reserved()`, so its refusal sets the flag directly; the flag is an atomic store,
+    safe from core 1.
+
+  The main loop (`sdcard_poll()`) sees the flag and calls `dirtable_drop_all()`. Never from
+  inside a FatFs hook, and never inside a FatFs call (§5.4's rule). The refused request isn't
+  retried for its caller; the next one finds the memory. This is part of the design, not an
+  option: without it, a table could be the reason a script or a connection fails.
+- Together with the budget, which holds during builds too (§4.6), this bounds the cost to the
+  rest of SOS at 32 KB of heap that is given back as soon as anything else is short. §12,
+  question 5.
 
 ## 4. Hooks in ff.c
 
@@ -191,7 +217,7 @@ entries (§4.2) has to be in ff.c, because it uses ff.c's static functions (`dir
 | 5 | `dir_remove()` loop (:2587) | Remove the set (§4.5) |
 | 6 | `f_unlink()` after `dir_remove()` of a directory (:5034); `f_mkdir()` after `create_chain()` (:5081) | Drop any table or mark keyed by that start cluster (§5.3) |
 | 7 | `mount_volume()` where it invalidates (:3428); `f_mount()` (:3684, :3702); `f_mkfs()` (:5911) | Drop all tables and marks |
-| 8 | `LEAVE_FF` (:245), plus a "wrote" flag set in `sync_window()` (:1056) and `dir_clear()` (:1659) | A call that wrote and then failed drops all tables (§5.4) |
+| 8 | `LEAVE_FF` (:245), plus a per-call "wrote" flag set where FatFs changes metadata (§5.4) | An error that can follow a change drops all tables (§5.4) |
 
 ### 4.1 Which table
 
@@ -241,11 +267,15 @@ without the table. `dir_alloc()` starts there instead of 0 and still reads every
   with the card, so a disagreement proves the table out of step with the directory, and a record
   may be missing as well: a false "absent" waiting to happen. The same rule as §4.2 step 4 and
   §4.5.
-- **The exception is past `end`.** By the exFAT specification every entry after the first type
-  0x00 is unused, and `dir_find()` never looks there. A card that breaks the rule can have an
-  in-use entry past `end`; `dir_alloc()` treats it as in use (bit 7), and so does the table from
-  then on: it marks the entry used and moves on. No record is missing, since no lookup can see
-  that entry, so the table is kept.
+- **An in-use entry at or after `end` also drops the table, and marks the directory
+  "off-spec"** (§3.3). By the exFAT specification every entry after the first type 0x00 is
+  unused. A card that breaks the rule can have the 0x00 at E and an in-use entry at E+1. Plain
+  `dir_alloc()` resets its count there (ff.c:1823-1828) and may take E+2 onward, leaving E as
+  0x00, and plain `dir_find()` stops at E (:2323) and never sees the new file. A table that moved
+  `end` past the new set (§4.4) would find it and answer `FR_OK` where FatFs answers
+  `FR_NO_FILE`, which breaks §2's "same answers". Dropping the table and restarting from entry 0
+  gives the unpatched result; the mark keeps the directory on plain scans until the next mount.
+  Only off-spec cards get here, so it costs nothing in practice.
 - A hint at or past the directory's allocated size would make `dir_sdi()` fail (it follows the
   chain and returns `FR_INT_ERR` past its end). The hint is clamped below that, and if
   `dir_sdi()` fails anyway, `dir_alloc()` starts at 0.
@@ -314,12 +344,24 @@ A table is built from a full scan of the directory:
 
   Without builds on hits, a workload made only of hits never gets a table: `rm -r` deletes in
   directory order, so each `f_unlink()` finds its file before the end. §12, question 3.
-- **A build never evicts** another table while it runs: its chunks come from the heap under the
-  rules of §3.5, so for the length of one FatFs call the tables may hold up to twice the budget.
-  Only a finished build that fits evicts the least recently used tables, down to the budget.
+- **A build stays inside the budget.** Its chunks count against `DT_BUDGET` with the existing
+  tables from the first one. When it needs a chunk and the budget is used up, it evicts the least
+  recently used other table and takes the chunk; with no other table left, the build ends with a
+  "too big" mark. So the tables never hold more than 32 KB in all, even for a moment within a
+  call. Evicting inside a FatFs call is safe here: the only table in use is the one being built
+  (a lookup in another directory earlier in the same call, as in `f_rename()`, holds nothing
+  afterwards; if that table goes, the later `dir_remove()` simply finds none). A finished build
+  that would make a fifth table evicts one too (`DT_MAX`). The cost of an eviction that turns out
+  useless (a build that then fails "too big") is a rebuild of the evicted table later, once,
+  since the mark stops a second attempt.
 - **Anything else ends the build without a table:** a disk error, `FR_INT_ERR` from a damaged
   set (the scan returns it as today), no memory, or the budget. The scan's answer is unchanged in
   every case.
+
+**`objsize` never shrinks.** FatFs never truncates a directory, so a directory that once grew
+past ~575 KB (about 3,600 files of 37 characters, or 4,500 mail names) and was emptied to 100
+files still fails the size check: from then on only misses build its table, and a hit-only
+workload there (`rm -r`, many `cat`s) gets none. Recreating the directory resets it.
 
 Why the mark and the size check matter: without them, a directory too big for the budget would
 pay a full scan on every hit past `DT_MIN_SECTORS`, for a table that is then thrown away. At
@@ -379,7 +421,7 @@ or file may take it. Hook 6 drops the table at both ends: when a directory is de
 stale table of an empty directory would in fact hold no records, so it couldn't answer a wrong
 "absent", but nothing should rest on that. Across mounts, `fs->id` changes, and hook 7 drops all
 tables anyway; the key check is the second guard (the 16-bit ID wraps after 65,536 mounts).
-Marks (§3.3) carry the same key and go at the same points.
+Marks (§3.3) carry the same key, and hooks 6 and 7 drop them as well.
 
 ### 5.4 Changes outside the hooks
 
@@ -398,27 +440,29 @@ Marks (§3.3) carry the same key and go at the same points.
 | A card swapped without FatFs noticing | not a case SOS handles today: a new card fails its first command (it needs initializing), which drops the mount; if it didn't, FatFs's own state (window, free-cluster hints, current directory) would already be wrong | `fs->id` unchanged, so the table would be stale like the rest |
 
 **Hook 8.** `LEAVE_FF` ends every FatFs API function; with `FF_FS_REENTRANT 0` it is `return res`
-(ff.c:245). The patch makes it `return dirtable_leave(fs, res)`. The module keeps a per-call
-**"wrote" flag**, set when `sync_window()` tries to write a sector (whether or not the write
-succeeds), when `dir_clear()` runs, and when a hook changes a table (4, 5, and a stretch in 3), and
-read together with the window's own dirty flag (`fs->wflag`) at the exit. `dirtable_leave()`:
-- drops all tables if `res != FR_OK` and the call wrote (or left the window dirty);
-- as a backstop, drops them whatever the flag says if `res` is outside the answers FatFs gives
-  before writing anything (`FR_OK`, `FR_NO_FILE`, `FR_NO_PATH`, `FR_INVALID_NAME`, `FR_EXIST`,
-  `FR_LOCKED`, `FR_TOO_MANY_OPEN_FILES`, `FR_WRITE_PROTECTED`, `FR_INVALID_OBJECT`,
-  `FR_INVALID_DRIVE`, `FR_NOT_ENABLED`, `FR_NO_FILESYSTEM`, `FR_INVALID_PARAMETER`) and isn't
-  `FR_DENIED`: that leaves `FR_DISK_ERR`, `FR_INT_ERR`, `FR_NOT_READY` and the rarer codes;
-- clears the flag, and returns `res`.
+(ff.c:245). The patch makes it `return dirtable_leave(fs, res)`. The codes fall into three groups:
+- **`FR_OK` and the refusals FatFs gives before changing anything:** `FR_NO_FILE`, `FR_NO_PATH`,
+  `FR_INVALID_NAME`, `FR_EXIST`, `FR_LOCKED`, `FR_TOO_MANY_OPEN_FILES`, `FR_WRITE_PROTECTED`,
+  `FR_INVALID_OBJECT`, `FR_INVALID_DRIVE`, `FR_NOT_ENABLED`, `FR_NO_FILESYSTEM`,
+  `FR_INVALID_PARAMETER`. Never a drop. `tar xf` and `mail sync` meet `FR_EXIST` and
+  `FR_NO_FILE` in normal work, and a miss must not cost the tables.
+- **`FR_DENIED`:** drops all tables only if **this call changed something**. A per-call "wrote"
+  flag is set by the functions that change the volume's metadata: hooks 3 (a stretch), 4 and 5,
+  `dir_clear()` (:1659), `create_chain()` (:1525), `change_bitmap()` (:1345), `put_fat()`
+  (:1240), `store_xdir()` (:2229) and `dir_remove()` (:2572). Not by `sync_window()`: its flush
+  may be of a window an earlier call left dirty (ff.c:1090; `f_write()`'s FAT and bitmap changes
+  sit in the window until `f_close()`), which says nothing about this call. `FR_DENIED` means a
+  full card or a full directory as well as a read-only file or a non-empty directory, and
+  `src/core/logfile_fat.c` retries a write that got it on a timer, so dropping on every
+  `FR_DENIED` would drop the tables again and again on a full card.
+- **Everything else** (`FR_DISK_ERR`, `FR_INT_ERR`, `FR_NOT_READY`, `FR_NOT_ENOUGH_CORE` and the
+  rarer codes): always a drop, whatever the flag says. A failed flush of an earlier call's window
+  lands here as `FR_DISK_ERR`.
 
-Why both. The allow-list alone (§12, question 7, option (a)) is correct for this ff.c, but it is a
-statement about every code path in FatFs, to be checked again at every FatFs update, and it drops on
-harmless errors. `FR_DENIED` is the case that matters: it means a full card too, and
-`src/core/logfile_fat.c` retries a write that got `FR_DENIED` on a timer, so on a full card the
-allow-list would drop every table again and again. The flag says what happened in the call; the
-backstop covers a write site the flag might miss after an update. `FR_EXIST` and `FR_NO_FILE` never
-drop: `tar xf` and `mail sync` meet them in normal work. Every API function that can write ends in
-`LEAVE_FF` (`f_close()` writes through `f_sync()`); `f_mkfs()` has its own exit and hook 7 covers
-it.
+`dirtable_leave()` then clears the flag and returns `res`. Every API function that can write ends
+in `LEAVE_FF` (`f_close()` writes through `f_sync()`); `f_mkfs()` has its own exit and hook 7
+covers it. After a FatFs update, the first group is the one to check again: it is a claim that
+those codes come before any change in every path.
 
 **`crypt_off()`.** As a defence in depth, SOS also calls `dirtable_drop_all()` from `crypt_off()`
 in `sdcard.c`, the place #1007 drops its read-ahead cache. Every path in the table above that
@@ -593,15 +637,18 @@ lone reads: #1007's read-ahead doesn't speed them up (and see §8.4).
 | `echo x > new` | ~0.57 s measured | ~1 ms + writes | 1.4-2.7 s | same |
 | `mv` in place | ~2.2 s measured | 6 lookups and an allocation, ~5 ms + writes | 5.4 s (source near the start) to 9.5 s (near the end: past the watchdog) | same |
 | `rm` one file | ~2.2 s measured | ~5 ms + writes | 2.7 s (middle) to 5.4 s (end) | same |
-| `rm -r` of N files | 565 s measured | ~26 s | ~57 min | ~65 s |
+| `rm -r` of N files | 565 s measured | ~26 s | ~57 min | ~57 min; ~65 s only if a miss built the table first |
 | mail delivery (`f_stat()` miss + rename `tmp/` → `cur/`) | ~1.6 s per message (3S; mail's shorter names make S ≈ 500, so ~1.3 s) | a few ms | ~4 s | a few ms |
 
 `rm -r` arithmetic: each `f_unlink()` scans from entry 0 to its file, and deleted entries are
 still scanned past, so the average lookup is S/2: 2,000 × 319 × 0.85 ms = 542 s of scanning; the
 measured 565 s leaves ~23 s (11.5 ms per file) for everything else (the walk's `f_readdir()`,
 bitmap and FAT writes, `sync_fs()`). With a table: one build (0.54 s) + 2,000 × (1.2 + 11.5) ms ≈
-26 s. At 5,000: 5,000 × 798 × 0.85 ms ≈ 3,390 s (~57 min) today; 1.4 s + 5,000 × 12.7 ms ≈ 65 s
-with a table. The 11.5 ms per file is inferred from one measurement.
+26 s. At 5,000: 5,000 × 798 × 0.85 ms ≈ 3,390 s (~57 min) today, and the same with the table
+as designed: the directory (~800 KB) fails §4.6's size check, and `rm -r` makes only hits, so it
+never builds one. If something missed there first (a create, a `stat` of a missing name), the
+table exists and `rm -r` takes 1.4 s + 5,000 × 12.7 ms ≈ 65 s. The 11.5 ms per file is inferred
+from one measurement.
 
 Mail note: since the email design's P2, flags are never renamed (`.state` holds them), so mail's
 directory work is delivery, expunge (delete) and adoption checks (`f_stat()` misses in
@@ -618,7 +665,7 @@ directory work is delivery, expunge (delete) and adoption checks (`f_stat()` mis
   instead of ~1.6 ms. Across `rm -r` of 2,000 files, ~500 such reads add ~1.5 s to ~26 s. Not
   worth a special case at first; if the prototype shows it matters, #1007 could start reading
   ahead at the third sequential read instead of the second (a scan loses 2 sectors of benefit).
-  That is #1007's to decide (§12, question 9).
+  That is #1007's to decide (§12, question 8).
 - **Coherence: the table relies on #1007's.** #1007 caches below FatFs and drops on any
   overlapping write and at `crypt_off()`; the table sits above FatFs and is kept by FatFs's own
   hooks. #1007 doesn't rely on the table, but the table does rely on #1007: a stale sector served
@@ -636,9 +683,12 @@ directory work is delivery, expunge (delete) and adoption checks (`f_stat()` mis
 `tests/test_dirtable.c` (pure C): insert, remove by position (with and without the last hit's
 index), lookup by key with duplicates in position order, the first-fit hint over the bitmap and
 `end`, the chunked array (appending, the in-place sort at the end of a build, shifting across
-chunk boundaries, freeing an emptied chunk), the budget and LRU eviction across several tables,
-builds that never evict, marks (set, matched, cleared by a mount or a delete, the oldest
-replaced), the pressure flag and its deferred drop, the "busy" rule for drops (§5.4), and every
+chunk boundaries, freeing an emptied chunk), the budget and LRU eviction across several tables
+(the total never above `DT_BUDGET`, a build evicting others as it grows, never more than
+`DT_MAX` tables), marks of each kind (set, matched, cleared by a mount, by `dir_remove()`, by the
+pressure going or by time; the oldest replaced), the pressure flag from each source (including
+one raised from another thread, standing in for core 1) and its deferred drop, the tables' own
+failed allocations not raising it, the "busy" rule for drops (§5.4), and every
 allocation failing in turn (the host's `heap_alloc_reserved()` and `heap_largest_free()` stubs
 made to fail or report little at the n-th call). Fuzzed against a naive model (a plain array of
 (key, position, length) scanned linearly) with random operation sequences.
@@ -765,62 +815,52 @@ change shape, the hooks move with them.
 
 ## 12. Open questions
 
-1. **Budget and heap tag.** The tables take at most 32 KB and 4 tables from `HEAP_FILES` (§3.3),
-   with the reserve rules of §3.5. Options: (a) keep them under `HEAP_FILES`, so `mem` shows them
-   together with `ls`, `cat` and `sd check`; (b) give them a tag of their own, so `mem` and the
-   health checks show the cache separately. The size itself: 32 KB holds one 5,000-file directory
-   or two at mail's 2,000 maximum; more would raise the ~5,700-file ceiling (§7) at the cost of
-   heap.
-2. **Too big, or a failed build (§3.3, §4.6).** When a build fails (over the budget, or out of
-   memory), the proposal marks the directory (start cluster and mount ID) and tries no build there
-   until the next mount or the next delete in it, so that directory costs exactly what it costs
-   today. Options for when the mark goes: (a) as proposed, at a mount or a delete there; (b) also
-   after a time (say 10 minutes), for a directory that failed only for want of memory; (c) only
-   at a mount. Without a mark, a directory too big for the budget would pay a full scan on every
-   hit (§4.6: an `rm` past ~7,500 files would trip the watchdog). Question 3 depends on this one.
-3. **Build on a hit (§4.6).** A lookup that finds its file has read only part of the directory.
-   Options: (a) as proposed, finish the scan to build a table, once, when the directory isn't
-   marked and §4.6's size check says a table can fit (at most ~0.95 s of extra reading); (b) build
-   only on misses, which cost a full scan anyway. With (b), workloads made only of hits (`rm -r`,
-   many `cat`s) never get a table: `rm -r` of 2,000 files stays at ~565 s instead of ~26 s.
-4. **Giving memory back (§3.5).** The tables are a cache nothing else can see. Proposed: chunks
-   are taken only while the heap's total free and its largest free block both stay above the
-   reserve, and all tables are dropped from the main loop when a reserved allocation fails or
-   TLS admission refuses a connection for heap, plus a table unused for 10 minutes is freed.
-   Options: (a) all of that, as proposed; (b) the pressure drops without the idle timeout (tables
-   kept until unmount, eviction or pressure); (c) a larger margin than the reserve before a chunk
-   is taken.
-5. **Record storage during a build (§3.2).** Options: (a) as proposed, 512 B chunks appended in
-   position order and sorted in place at the end (no growth peak, no large blocks; a little
-   bookkeeping per chunk); (b) one array grown with `realloc()` and sorted at the end, simpler,
-   but holding old and new copies at once when it grows (at 5,000 files ~42 KB for a moment) and
-   leaving one long-lived 12-28 KB block in the heap; (c) one array sized up front from
-   `objsize`, which overestimates badly on 128 KB clusters.
-6. **The key (§6).** NameHash clusters on numbered names, so the table keys on its own hash of
-   the up-cased name. Options: (a) 16 bits, 5 B per record; a name not in a 2,000-file directory
-   meets a record 3 % of the time, at a cost of ~1.25 sector reads; (b) 24 bits, 6 B per record
-   (~20 % more RAM, the ceiling down from ~5,700 to ~4,800 files) and ~256 times fewer
-   collisions. The reviewer leans to (a), 16 bits.
-7. **Hook 8: when an error drops the tables (§5.4).** Options: (a) an allow-list of codes FatFs
-   returns before writing anything, anything else drops all tables: simple and correct for this
-   ff.c, but a claim about all of FatFs's paths to check at every update, and it drops on a full
-   card (`FR_DENIED`), which `logfile_fat.c` retries on a timer, so tables would be dropped again
-   and again; (b) as proposed, a per-call "wrote" flag (set where FatFs writes: `sync_window()`,
-   `dir_clear()`, the hooks; plus a dirty window at the exit), dropping on an error only if the
-   call wrote, with the allow-list kept as a backstop for `FR_DISK_ERR`, `FR_INT_ERR` and the
-   like. The reviewer suggested (b).
-8. **Threshold.** A table is kept for a directory whose scan moved over at least 32 sectors
+1. **Budget and heap tag.** The tables take at most 32 KB and at most 4 tables, and the total
+   never passes 32 KB, not even for a moment during a build: a build that needs room evicts the
+   least recently used table instead (§3.3, §4.6). 32 KB holds one 5,000-file directory or two at
+   mail's 2,000 maximum; a larger budget would raise the ~5,700-file ceiling (§7) at the cost of
+   heap. Question: (a) count the tables under `HEAP_FILES`, so `mem` shows them together with
+   `ls`, `cat` and `sd check`; or (b) give them a tag of their own, so `mem` and the health checks
+   show the cache separately. And is 32 KB the right size?
+2. **When a "too big" mark goes (§3.3).** A directory whose table couldn't fit even with every
+   other table evicted is marked, and gets no new build attempt while marked. Marks for lack of
+   memory go by themselves once memory is back or after 10 minutes, and off-spec marks at the
+   next mount; this question is only about "too big". Options: (a) as proposed, at the next mount
+   or the next delete or rename out of that directory (fewer files may fit now); (b) only at the
+   next mount, so a big directory being emptied tries no builds until then.
+3. **Building a table on a lookup that finds its file (§4.6).** Such a lookup has read only part
+   of the directory. Options: (a) as proposed, read the rest once to build the table, at most
+   ~0.95 s, only in directories whose recorded size is under ~575 KB (about 3,600 files of 37
+   characters, or 4,500 mail names) and that aren't marked. Directories never shrink their
+   recorded size, so one that was ever that big never builds this way again; (b) build only on
+   lookups that miss, which read the whole directory anyway. With (b), work made only of finds
+   (`rm -r`, many `cat`s) never gets a table: `rm -r` of 2,000 files stays at ~565 s instead of
+   ~26 s.
+4. **Idle timeout.** Options: (a) as proposed, free a table nobody has used for 10 minutes; (b)
+   keep tables until unmount, eviction or memory pressure. Tables are always dropped when
+   something else in SOS is refused memory (§3.5); that part isn't optional.
+5. **Margin above the reserve (§3.5).** A table chunk is taken only if the heap keeps its reserve
+   (64 KB, more while TLS connections open) both in total and in its largest free block.
+   Options: (a) as proposed, the reserve plus the 512 B chunk; (b) a larger margin (say 16 KB),
+   so tables stop growing a little before anything else feels the pressure.
+6. **The key (§6).** exFAT's own name hash clusters on numbered names, so the table uses its own
+   hash of the up-cased name. Options: (a) 16 bits, 5 B per record; a name not in a 2,000-file
+   directory meets a record 3 % of the time, at a cost of ~1.25 sector reads; (b) 24 bits, 6 B
+   per record (~20 % more RAM, the ceiling down from ~5,700 to ~4,800 files) and ~256 times
+   fewer collisions. The reviewer leans to (a), 16 bits.
+7. **Threshold.** A table is kept for a directory whose scan moved over at least 32 sectors
    (~100 files of 37 characters, a ~27 ms scan today). Options: (a) 32; (b) 64 (fewer, larger
    tables); (c) 16 (small directories too, more churn).
-9. **#1007's read-ahead trigger (§8.4).** A table's hit reads 1-2 sectors; two in a row look
+8. **#1007's read-ahead trigger (§8.4).** A table's hit reads 1-2 sectors; two in a row look
    sequential to #1007, which then fetches 8 (~3.7 ms more). Options: (a) leave #1007 as it is
    (~1.5 s more across `rm -r` of 2,000 files, out of ~26 s); (b) #1007 reads ahead from the third
    sequential read, losing 2 sectors of benefit per scan. The reviewer's view: this belongs to
    #1007, decided there with its own measurements.
-10. **Default and self-check.** Options: (a) the table on by default once the board run and a
-    soak pass (phase 5), off before that; (b) off by default until mail needs it. And the
-    self-check (§9.4): host tests only, or also on in Debug board images (where every operation
-    then costs what it costs today)?
+9. **On by default?** Options: (a) on by default once the board run and a soak pass (phase 5),
+   off before that; (b) off by default until mail needs it.
+10. **Self-check on the board (§9.4).** The self-check repeats every table answer with a real
+    scan. Options: (a) host tests only; (b) also on in Debug board images, where every directory
+    operation then costs what it costs today.
 11. **Building from listings.** A complete `f_readdir()` pass (`ls`, the `rm -r` walk) reads the
     whole directory over many calls. Options: (a) not now (as proposed); (b) later, letting such a
     pass build a table if no other call changed the directory in between, which needs a change
