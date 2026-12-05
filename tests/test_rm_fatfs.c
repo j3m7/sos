@@ -1001,11 +1001,13 @@ TEST(a_full_directory_says_so) {
 
 // cp to a name of 254 characters (the longest a path under "/" holds): its "<name>.part" would
 // be past FatFs's 255, so the copy goes to the name cut to 250 + ".part" (files/partname.h) and
-// is put in place; one already there is someone's: refused, named.
+// is put in place; one already there is someone's: refused, named. Copied again over the name
+// that now exists, the old file goes aside to the name cut to 251 + ".old" while the new one
+// takes its place (#883: "<name>.old" was refused as too long, after the whole copy).
 static void cp_long_name(BYTE fmt) {
     card(fmt);
     put("/small");
-    char to[300] = "/", line[600], temp[300] = "/";
+    char to[300] = "/", line[600], temp[300] = "/", old[300] = "/";
     memset(to + 1, 'c', 254);
     to[255] = '\0';
     snprintf(line, sizeof(line), "cp /small %s", to);
@@ -1015,6 +1017,22 @@ static void cp_long_name(BYTE fmt) {
     memset(temp + 1, 'c', 250);
     strcpy(temp + 251, ".part");
     CHECK(!exists(temp));
+    FIL f;
+    UINT bw;
+    CHECK(f_open(&f, "/big", FA_WRITE | FA_CREATE_NEW) == FR_OK);
+    static char fill[300];
+    memset(fill, 'b', sizeof(fill));
+    CHECK(f_write(&f, fill, sizeof(fill), &bw) == FR_OK && bw == sizeof(fill));
+    CHECK(f_close(&f) == FR_OK);
+    snprintf(line, sizeof(line), "cp /big %s", to);
+    run(line);
+    CHECK_HAS("copied 300 bytes");
+    FILINFO fi;
+    CHECK(f_stat(to, &fi) == FR_OK && fi.fsize == 300);
+    memset(old + 1, 'c', 251);
+    strcpy(old + 252, ".old");
+    CHECK(!exists(old) && !exists(temp));
+    snprintf(line, sizeof(line), "cp /small %s", to);
     CHECK(f_unlink(to) == FR_OK);
     put(temp);                              // someone's
     run(line);
