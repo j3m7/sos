@@ -465,7 +465,7 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
      mounted, the LED's pattern;
    - the mount retry's cost: `load`'s longest main-loop pass over an hour with the retry, then
      after `sd unmount` (no retry). Stop if a retry holds the loop for more than about 1 s;
-   - smoke `--no-card`; a 24 h idle soak watching `glitch`, `uptime history` and `health`.
+   - smoke `--no-card`. No soak in the port for now (user, 2026-12-06).
 2. **Tests and CI** (one PR, about 150-250 lines): features combinations, host tests, smoke
    `--no-card` and `NEEDS_CARD`, docs (README, docs/boards/README.md, docs/building.md).
    Could go with phase 1's tools PR.
@@ -476,7 +476,7 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
    preset; §10, question 3)
    and SJ1 closed for card detect on GP15. The work is the board pass: the full feature review's
    card sections, `sd test` speeds against dev-1 (the AES-last link order, build-features.md
-   §4.6), the 24 h dir-table soak. A few days of board time, little code. Other hardware (the
+   §4.6). Board time, little code; no soak for now. Other hardware (the
    carrier board in `sos-board`, with an RV-8803 RTC, SD power switching and card detect) needs
    an RTC driver and its own pins: a design of its own.
 4. **PSRAM**: a design note first (§7). Not sized here.
@@ -511,7 +511,8 @@ owner.
 1. Host name: **`sos3`**.
 2. The card-less Plus is **a supported configuration**: built in CI and kept working.
 3. Phase 3 hardware: **open**, decided when phase 3 starts.
-4. Default board: the Plus becomes the default **after phase 3 and a clean soak** on it.
+4. Default board: the Plus becomes the default **after phase 3**. No soak in the port for now
+   (user, 2026-12-06); whether one comes before the switch is decided then.
 5. Release: **no** Plus image without Wi-Fi.
 6. Internal file system in the free flash: **not at this time**.
 7. Sharing dev-3: **eventually**; `shared = no` until then.
@@ -528,10 +529,10 @@ owner.
   provisioning check close the tool path; `picotool load` by hand still goes around them.
 - **Time at every boot.** No RTC: every boot runs an NTS exchange with dates unchecked, and
   everything TLS waits for it (§5.3). Phase 3 ends it.
-- **Glitch detector on A4**: tuned on A2; false resets would show in `glitch`. Watched in the
-  soak.
+- **Glitch detector on A4**: tuned on A2; false resets would show in `glitch`. Checked in the
+  phase 1 board run; with no soak, a slow rate of false resets may only show in later use.
 - **Wi-Fi**: the RM2's antenna and placement differ from the Pico 2 W's. #750's stalls came
-  from placement and channel noise; the phase 1 soak watches `wifi` and `net`.
+  from placement and channel noise; the phase 1 board run checks `wifi` and `net`.
 - **GPIO40-42 tied to the header's GP26-28.** Harmless while SOS drives none of them; Lua's
   GPIO access (#40) must treat each pair as one pin.
 - **PSRAM window.** Nothing may address `0x11000000` before phase 4 (§7).
