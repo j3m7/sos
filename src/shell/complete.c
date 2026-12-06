@@ -196,6 +196,7 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
     // else is a path too.
     const shell_word_t *words = NULL;
     bool at_command = true, paths = false, dirs_only = false;
+    bool prefixed = false;
     for (int i = first; i < ws.n; i++) {
         const char *word = ws.v[i];
         size_t n = strlen(word);
@@ -210,6 +211,10 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
                     }
             if (!found || (!src->admin && (found->flags & SHELL_ADMIN)))
                 return 0;
+            if ((found->flags & SHELL_PREFIX) && i == 0 && !prefixed) {
+                prefixed = true;        // `time <line>` (#1001): the next word is a command
+                continue;
+            }
             words = found->words;
             flags = found->flags;
             at_command = false;

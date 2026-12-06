@@ -186,7 +186,7 @@ Parts of SOS can be left out of the image at compile time
 | `SOS_FEATURE_FSCK` | `sd check`, the `sd-check` health check | |
 | `SOS_FEATURE_ARCHIVE` | `gzip`, `gunzip`, `zcat`, `tar` (and zlib) | |
 | `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP) | |
-| `SOS_FEATURE_DIRTABLE` | in-RAM tables of large directories (#1008); off by default | |
+| `SOS_FEATURE_DIRTABLE` | in-RAM tables of large directories (#1008) | |
 
 The security core (root secret, sealed configuration, console password, health checks,
 watchdog) and the SD card's file commands are always built. Turning on a feature whose dependency is off stops the configure
@@ -212,7 +212,7 @@ builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
 On the board, `version` and `health` show the features line (`features: LUA CHAT PAGER EDITOR MAN
-FSCK ARCHIVE MAIL (off: DIRTABLE)`), and Lua scripts read it with `sos.features()`. `help` and Tab list only what the
+FSCK ARCHIVE MAIL DIRTABLE`), and Lua scripts read it with `sos.features()`. `help` and Tab list only what the
 image has; a command left out answers as any unknown command does, and `<command> | more`
 without the pager says `more: not in this build`.
 

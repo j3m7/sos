@@ -161,7 +161,7 @@ const char *settings_console_set_password(const char *password) {
     if (!have_pw_key)
         return "this board has no key to protect a password with (see `rootsecret`)";
     // A new salt is a random number: refused while a check holding HEALTH_GATE_KEYS fails.
-    const char *held = health_gate(HEALTH_GATE_KEYS);
+    const char *held = health_keys_ready(HEALTH_GATE_KEYS);
     if (held) {
         static char why[48 + HEALTH_NAME_MAX];
         snprintf(why, sizeof(why), "refused: health check %s failed (see `health`)", held);
@@ -247,7 +247,7 @@ bool settings_has_owner_secret(void) {
 static bool save_with_owner(void) {
     bool make = !settings_has_owner_secret() && seal.have_key;
     if (make) {
-        const char *held = health_gate(HEALTH_GATE_KEYS);
+        const char *held = health_keys_ready(HEALTH_GATE_KEYS);
         if (held) {
             save_refused = held;
             log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,

@@ -579,6 +579,18 @@ Defines `__stack_chk_guard` and seeds it from the TRNG in an SDK runtime initial
 from the ring oscillator and the timer, and `main()` logs a warning. See
 docs/security/design.md, "Stack canaries" (#295).
 
+## Random numbers (`random.c`, `trng_raw.c`, `rngmaster.c`, `rngmaster_board.c`, `rngkeys.c`)
+
+`random_bytes()` fills a buffer from a fresh wolfCrypt DRBG. Every DRBG takes its seed from
+the master DRBG (`rngmaster.c`, the rules; `rngmaster_board.c`, the WC_RNG, the sources and
+`sos_rng_seed()`, wolfCrypt's `CUSTOM_RAND_GENERATE_SEED`), which is seeded from the TRNG's raw
+samples (`trng_raw.c`, shared with the `trng` check), at boot by the `trng` check, then hourly and
+before every key (`health_keys_ready()`, and the hourly step `rngkeys_poll()`: `rngkeys.c`, pure
+and host-tested with the health framework). pico_rand seeds it only when `trng` fails at boot,
+or when wolfCrypt gave it up and the TRNG can't make it again. Seeds asked for before that, or
+off core 0's main thread, are refused. See
+docs/design/health.md §9.11 (#936).
+
 ## Health checks (`health.c`, `health_board.c`, `hwtest.c`, `selftest.c`, `statecheck.c`, `bgcheck.c`, `fullcheck.c`, `countcheck.c`)
 
 `health` (docs/design/health.md, #233): self-checks that report PASS, WARN or FAIL (or SKIP)

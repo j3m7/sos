@@ -56,11 +56,11 @@ combos=(
     # Release image its board passes run.
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
-    # The directory tables (#1008), off by default until the soak passes: Debug (the self-check
-    # in), with the test commands (sd dirtable), and Release (the fast path, no self-check).
-    "dirtable:-DSOS_FEATURE_DIRTABLE=ON"
-    "dirtable-test:-DSOS_FEATURE_DIRTABLE=ON -DSOS_TEST_COMMANDS=ON"
-    "dirtable-release:--preset release -DSOS_FEATURE_DIRTABLE=ON"
+    # The directory tables (#1008) are on by default, so full, full-test and release build them
+    # (Debug with the self-check, the test commands' sd dirtable, Release without the
+    # self-check). These two keep the build without them: alone, and with the test commands.
+    "no-dirtable:-DSOS_FEATURE_DIRTABLE=OFF"
+    "no-dirtable-test:-DSOS_FEATURE_DIRTABLE=OFF -DSOS_TEST_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 

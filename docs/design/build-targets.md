@@ -155,14 +155,14 @@ the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
 | FSCK | 31 KB | 0.1 KB | during `sd check` only | always built with the card: how a damaged card is repaired |
 | CHAT | 7 KB | 7.7 KB | none | always built; its ring moves to the heap (#1059) |
 | NET, TLS, HTTP, NTS, SSH | (the network) | | | always built (§2) |
-| `DIRTABLE` | off by default | | | stays until the #1008 soak's verdict, then goes: a staging switch, not a product choice |
+| `DIRTABLE` | on by default (2026-12-06) | | | stays until the full soak before v0.2.0, then goes: a staging switch, not a product choice |
 
 Together the six small parts cost 155 KB of flash and 8.3 KB of static RAM (8,520 bytes); flash is not short
 on either board (about 2.3 MB free on the Pico 2 W's 4 MB). Future candidates: the IRC client
 (#949), the UI toolkit (#963-966) if it ends up large; the mail index (#960-962) goes inside
 `MAIL`.
 
-The options become plain `option()`s, ON by default (DIRTABLE OFF until it goes). With no option
+The options become plain `option()`s, ON by default (DIRTABLE too, until it goes). With no option
 needing another, `sos_feature()`'s AUTO value and `NEEDS` list have nothing left to do;
 `features.cmake` keeps the `SOS_HAVE_<NAME>` definitions, the summary line and
 `SOS_FEATURE_LIST`. **The features line** (`version`, `health`, `sos.features()`,
@@ -181,7 +181,7 @@ The matrix grows with targets and options one at a time, not with their combinat
 | LUA off with carrier `none`: Lua's file functions are the code joining LUA and FILES | 1 |
 | the test commands (`full-test`) and the burn image | 2 |
 | `minsize` | 1 |
-| DIRTABLE, Debug, test commands and Release, until it goes | 3 |
+| DIRTABLE off, alone and with the test commands, until it goes | 2 |
 
 17 builds instead of 31 (33 with #1056). The configure-refusal check (an unknown target, an
 unsupported board and carrier pair) stays. CI's feature shards drop from six to three or four
