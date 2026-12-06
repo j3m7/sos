@@ -38,25 +38,25 @@ base=${1:?usage: $0 [--shard I/N] <base commit>}
 # Without renames: a header moved is its old name removed and its new one added.
 mapfile -t changed < <(git diff --name-only --no-renames --diff-filter=d "$base" HEAD --)
 mapfile -t removed < <(git diff --name-only --no-renames --diff-filter=D "$base" HEAD -- '*.h')
-full=''
-[[ ${#removed[@]} -eq 0 ]] || full="${removed[0]} (removed)"
+full='' how=changed
+[[ ${#removed[@]} -eq 0 ]] || full=${removed[0]} how=removed
 sources=() headers=()
 for f in "${changed[@]}"; do
     case $f in
         .clang-tidy | tools/tidy.sh | tools/tidy-changed.sh | CMakeLists.txt | \
         */CMakeLists.txt | CMakePresets.json | cmake/* | lib/*)
-            full="$f" ;;
+            full=$f how=changed ;;
         src/*.h | tools/host/*.h | config/*.h | tests/*.h)
             headers+=("$f") ;;
         config/*)
-            full="$f" ;;
+            full=$f how=changed ;;
         src/*.c | tools/host/*.c)
             sources+=("$f") ;;
     esac
 done
 
 if [[ -n $full ]]; then
-    echo "tidy-changed: $full changed, which can affect any source: all of them"
+    echo "tidy-changed: $full $how, which can affect any source: all of them"
     exec tools/tidy.sh "${shard_args[@]}"
 fi
 if [[ ${#headers[@]} -gt 0 ]]; then
