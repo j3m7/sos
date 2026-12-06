@@ -197,6 +197,7 @@ def words():
     write("words", "quotes", b"echo \"a   b\" 'x|y' a\\ b \"\\\"q\\\\\" a\"b c\"d '' \"\"")
     write("words", "pipes", b"dmesg|grep -i 'no route'|head 3 >> /log/d.txt")
     write("words", "lua", b"lua -e 'print(\"hi\" .. 1 > 0)' > /out")
+    write("words", "glob", b"cat /sys/log/*.log b?t '*.q' x\\* \"y?\"* caf\xc3\xa9* .*")
     write("words", "errors", b"wall don't \\")
 
 

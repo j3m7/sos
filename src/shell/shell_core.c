@@ -1428,7 +1428,7 @@ static void run_line(shell_t *sh, char *cmd) {
     words_t w;
     const char *why = words_split(cmd, &w);
     bool background = false;
-    if (!why && amp && w.n > 0 && w.kind[w.n - 1] == WORD_PLAIN && w.v[w.n - 1] &&
+    if (!why && amp && w.n > 0 && word_kind(&w, w.n - 1) == WORD_PLAIN && w.v[w.n - 1] &&
         !strcmp(w.v[w.n - 1], "&")) {
         background = true;
         w.v[--w.n] = NULL;
@@ -2709,7 +2709,7 @@ const char *shell_sub_check_as(bool admin, const char *line, char *why, size_t s
     const char *bad = words_split(text, &w);
     if (bad)
         return bad;
-    if (amp && w.n > 0 && w.kind[w.n - 1] == WORD_PLAIN && w.v[w.n - 1] &&
+    if (amp && w.n > 0 && word_kind(&w, w.n - 1) == WORD_PLAIN && w.v[w.n - 1] &&
         !strcmp(w.v[w.n - 1], "&")) {
         snprintf(why, size, "& runs a line in the background only at the prompt (run the "
                             "script with &)");
