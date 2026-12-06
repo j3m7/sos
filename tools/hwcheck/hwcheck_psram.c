@@ -185,6 +185,7 @@ void hw_psram_checks(uint pass) {
         sum += UNCACHED[i];
     uint64_t ur = time_us_64() - t;
     hw_info("psram rates: cached write %.1f MB/s, cached read %.1f MB/s, uncached write %.1f MB/s, "
-            "uncached read %.1f MB/s (sum %08lx)", hw_mbps(psram_bytes, write_us),
-            hw_mbps(psram_bytes, read_us), hw_mbps(MB, uw), hw_mbps(MB, ur), (unsigned long)sum);
+            "uncached read %.1f MB/s (sum %08lx)", hw_rate(psram_bytes, write_us) / MB,
+            hw_rate(psram_bytes, read_us) / MB, hw_rate(MB, uw) / MB, hw_rate(MB, ur) / MB,
+            (unsigned long)sum);
 }

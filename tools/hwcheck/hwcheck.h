@@ -30,14 +30,15 @@ static inline uint32_t hw_mix(uint32_t x) {
     return x;
 }
 
-// Megabytes per second for n bytes in us microseconds.
-static inline double hw_mbps(size_t n, uint64_t us) {
-    return us ? (double)n / (double)us : 0.0;
+// Bytes per second for n bytes in us microseconds (callers divide by 1024 or by 1024 * 1024).
+static inline double hw_rate(size_t n, uint64_t us) {
+    return us ? (double)n * 1e6 / (double)us : 0.0;
 }
 
 void hw_chip_checks(void);
 void hw_psram_checks(uint pass);
-void hw_flash_checks(uint pass);
+// write: run the flash write test (always, in the RAM-only image).
+void hw_flash_checks(uint pass, bool write);
 void hw_wifi_checks(void);
 
 #endif

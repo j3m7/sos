@@ -2,12 +2,19 @@
 
 A small Pico SDK program, outside SOS's build, that checks a Pimoroni Pico Plus 2 W (RP2350B,
 16 MB flash, 8 MB PSRAM, RM2 Wi-Fi) before SOS runs on it. It was written for dev-3 (#1051). It
-loads into RAM only, so its flash test can erase and write every byte of the flash. It reports
-over USB serial, one line per check, then a `RESULT:` line.
+reports over USB serial, one line per check, then a `RESULT:` line. It is built twice:
 
-**It erases the whole flash.** Whatever the board held is gone, and the flash is left erased,
-so the board starts in BOOTSEL until something is loaded again. Nothing here writes OTP: the
-chip's unique id is read, never set.
+- **`hwcheck`** loads into RAM only, so its flash test erases and writes every byte of the
+  flash, and **leaves all of it erased**: whatever the board held is gone, and the board starts
+  in BOOTSEL at its next power-up.
+- **`hwcheck_park`** is the same checks as an image in flash, the board's resting firmware until
+  SOS runs on it. A board with an empty flash sits in BOOTSEL after every power cycle, and a
+  second BOOTSEL device on the bus made other boards' loads hang (2026-12-05); a parked board
+  starts hwcheck_park instead. Its passes write nothing to the flash unless one asks for the
+  flash write test (`f`), and that test covers 1 MB to 16 MB only: the image, in the first MB,
+  stays (checked by a hash before and after). Its banner says all this.
+
+Nothing here writes OTP: the chip's unique id is read, never set.
 
 ## What it checks
 
@@ -36,13 +43,17 @@ cmake -S tools/hwcheck -B build-hwcheck -G Ninja -DPICO_SDK_PATH=<the SDK>
 cmake --build build-hwcheck
 ```
 
-Expect `build-hwcheck/hwcheck.elf`, with no warnings. `picotool info build-hwcheck/hwcheck.elf`
-says `binary start: 0x20000000`: the image is in RAM.
+Expect `build-hwcheck/hwcheck.elf` and `build-hwcheck/hwcheck_park.bin`, with no warnings.
+`picotool info build-hwcheck/hwcheck.elf` says `binary start: 0x20000000` (RAM);
+`picotool info -a build-hwcheck/hwcheck_park.bin` says `binary start: 0x10000000` (flash), with
+the hash and the signature `verified`. The park image is signed with the published dev key
+(`keys/dev-INSECURE-1.pem`; `-DHWCHECK_SIGN_KEY=` for another), because `tools/flash.sh` takes
+only images signed with a key the board accepts.
 
 ## Run
 
 Name the board by its serial number in every command. **Only one board may be in BOOTSEL on the
-USB bus while you load:** two at once made loads hang (2026-12-05).
+USB bus while you load or flash.**
 
 1. Plug the board in. Its flash is empty or erased, so it comes up in BOOTSEL. Check that it is
    the board you mean and the only one in BOOTSEL:
@@ -72,15 +83,35 @@ USB bus while you load:** two at once made loads hang (2026-12-05).
    tools/hwcheck/run.py --serial <serial> --passes 10 --log hwcheck.log
    ```
 
-   One pass takes a few minutes, most of it the flash erase and program. Expect lines starting
-   `PASS` and `info:`, then `RESULT: PASS (pass 1: ... checks, 0 failed, ...)`; with several
-   passes, a `SUMMARY:` line at the end. run.py exits 0 on PASS, 1 on FAIL, 2 if the board
-   stopped answering for 10 minutes. Any terminal works too: Enter runs one pass, a number and
-   Enter runs that many.
+   The banner says `RAM-ONLY IMAGE`. One pass takes a few minutes, most of it the flash erase
+   and program. Expect lines starting `PASS` and `info:`, then `RESULT: PASS (pass 1: ...
+   checks, 0 failed, ...)`; with several passes, a `SUMMARY:` line at the end. run.py exits 0 on
+   PASS, 1 on FAIL, 2 if the board stopped answering for 10 minutes. Any terminal works too:
+   Enter runs one pass, a number and Enter runs that many.
 
-4. Any `FAIL` line: stop, keep the log and the board as it is, and report the lines on the
-   issue. The `info:` line after a FAIL gives the first address that differed.
+   Any `FAIL` line: stop, keep the log and the board as it is (don't unplug it), and report the
+   lines on the issue. The `info:` line after a FAIL gives the first address that differed.
 
-hwcheck keeps running from RAM, waiting for the next request, until the board loses power.
-While it runs, the board is a serial port, not a BOOTSEL device, so it doesn't block other
-boards' loads. Unplugging it ends it; the board then comes back in BOOTSEL.
+4. Park the board, straight after the run: put hwcheck_park in its flash, through the flash guard.
+
+   ```
+   lsusb | grep 2e8a:000f
+   SOS_FLASH_SERIAL=<serial> tools/flash.sh build-hwcheck/hwcheck_park.bin
+   ```
+
+   The first must print nothing: the flash reboots the board into BOOTSEL for a moment, so no
+   other board may be there. Expect `flash guard: signature verified`, then the load, then the
+   board restarting. If the load hangs, don't retry: tell the others first.
+
+5. Check the park image runs:
+
+   ```
+   tools/hwcheck/run.py --serial <serial> --log hwcheck.log
+   ```
+
+   Expect the banner `PARK IMAGE, in flash`, a pass with `info: flash write test not run`, and
+   `RESULT: PASS`. From then on the board starts hwcheck_park at every power-up and may stay
+   plugged in. `run.py --flash` runs its flash write test (1 MB to 16 MB, the image kept).
+
+To run the full 16 MB test again later, go back to step 2 with the board in BOOTSEL
+(`picotool reboot -u -f --ser <serial>`, one BOOTSEL device on the bus), and park it again after.
