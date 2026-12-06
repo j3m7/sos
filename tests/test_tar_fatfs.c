@@ -21,6 +21,7 @@
 #include "core/heap.h"
 #include "core/log.h"
 #include "files/bigjob.h"
+#include "files/partname.h"
 #include "files/sdcard.h"
 #include "files/tar.h"
 #include "fsck_disk.h"
@@ -294,6 +295,20 @@ static void long_name_round_trip(BYTE fmt) {
     run(line);
     CHECK(strstr(out, "0 skipped") != NULL);
     CHECK(f_unlink(name) == FR_OK);
+    // Its temporary there already, someone's: skipped, both names whole on the line (#886: the
+    // reason was cut at 256 bytes).
+    char temp[300], want[700];
+    CHECK(part_name(temp, sizeof(temp), name));
+    CHECK(f_open(&f, temp, FA_WRITE | FA_CREATE_NEW) == FR_OK);
+    CHECK(f_close(&f) == FR_OK);
+    run("tar xf /a.tar");
+    snprintf(want, sizeof(want), "tar: %s: %s exists (move or remove it)\n", name + 1, temp + 1);
+    CHECK(strstr(out, want) != NULL);
+    if (!strstr(out, want))
+        fprintf(stderr, "  output: \"%s\"\n", out);
+    CHECK(strstr(out, "1 skipped") != NULL);
+    CHECK(f_unlink(temp) == FR_OK);
+    failed_calls = 0;
     run("tar xf /a.tar");
     CHECK(strstr(out, "1 files, 0 directories, 0 skipped") != NULL);
     if (!strstr(out, "0 skipped"))
@@ -313,7 +328,7 @@ static void long_name_round_trip(BYTE fmt) {
     f_closedir(&d);
     CHECK_EQ(n, 2);
 
-    // Over the file that is there now, -f: it goes aside to the name cut to 251 + ".old" while
+    // Over the file that is there now, -f: it goes aside to the name cut to 248 + ".old" while
     // the new one takes its place (#883: refused as too long, after the whole extraction).
     CHECK(f_open(&f, name, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
     CHECK(f_write(&f, "older and longer\n", 17, &bw) == FR_OK && bw == 17);
@@ -339,8 +354,45 @@ TEST(a_254_character_name_round_trips_through_tar) {
     long_name_round_trip(FM_EXFAT);
 }
 
+// An archive whose directory leaves no byte for the temporary's name (#882): "/<249 d>/a" is
+// 252 bytes, under PATH_LEN, but "<dir>/" is 251 and ".part" needs 5 more, past 253. tar cf
+// refuses it up front as too long and writes nothing.
+TEST(tar_cf_refuses_an_archive_with_no_room_for_its_temporary) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk != NULL);
+    if (!disk)
+        return;
+    CHECK(fsck_disk_mount(disk));
+    memset(&sh, 0, sizeof(sh));
+    sh.io = &io_console;
+    strcpy(sh.cwd, "/");
+    failed_calls = 0;
+
+    char dir[300] = "/";
+    memset(dir + 1, 'd', 249);
+    dir[250] = '\0';
+    CHECK(f_mkdir(dir) == FR_OK);
+    CHECK(f_mkdir("/src") == FR_OK);
+    char line[600];
+    snprintf(line, sizeof(line), "tar cf %s/a /src", dir);
+    run(line);
+    CHECK(strstr(out, "tar: path too long\n") != NULL);
+    if (!strstr(out, "tar: path too long\n"))
+        fprintf(stderr, "  output: \"%s\"\n", out);
+    CHECK_EQ(failed_calls, 1);
+    DIR d;                                  // nothing written in the directory
+    FILINFO fi;
+    CHECK(f_opendir(&d, dir) == FR_OK);
+    CHECK(f_readdir(&d, &fi) == FR_OK && fi.fname[0] == '\0');
+    f_closedir(&d);
+
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
 TEST_MAIN(
     RUN(a_254_character_name_round_trips_through_tar);
+    RUN(tar_cf_refuses_an_archive_with_no_room_for_its_temporary);
     RUN(xf_dates_files_and_directories_on_exfat);
     RUN(xf_of_a_gzipped_archive_dates_them_too);
     RUN(xf_dates_a_file_synced_just_before_its_close);

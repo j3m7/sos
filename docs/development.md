@@ -67,7 +67,7 @@ pr-ready: ready
   them when it changes a header or the tidy setup. Skipped when no C source changed.
 - **features-fast**, when the branch changes firmware (`src/`, `config/`, CMake files, `lib/`).
   It waits for another run's lock. `just pr-ready --quick` skips it.
-- **man bundle**, when `man/` changed.
+- **man archive**, when `man/` changed.
 - **needs:** a dev-1 run when firmware or flash tooling (`tools/flash.sh`, `tools/board/`, the
   seal and provisioning scripts) changed, with the slot, flash, smoke and release steps; review
   only otherwise. Then the PR text rule (`Fixes #N` only to close an issue, else `Part of #N`).
@@ -696,8 +696,8 @@ compile database exists.
 ## Git hooks
 
 `.githooks/pre-commit` refuses a commit whose generated files are stale: the manual pages
-(`man/pages.bundle` and `docs/commands.md`, built from `man/*.txt` by `tools/man-bundle.sh`; `man
-install` downloads the bundle from GitHub as committed) and the time zone bundle (see "Time zone
+(`man/pages.tar.gz` and `docs/commands.md`, built from `man/*.txt` by `tools/man-bundle.sh`; `man
+install` downloads the archive from GitHub as committed) and the time zone bundle (see "Time zone
 bundle" below). Turn it on once per clone (every worktree of the clone shares the setting):
 
 ```sh
@@ -706,9 +706,9 @@ git config core.hooksPath .githooks
 
 It runs `tools/man-bundle.sh --check` on the staged files, not the working tree, and only when
 the commit touches `man/`, `docs/commands.md` or the two scripts. If it refuses, run
-`tools/man-bundle.sh` and stage `man/pages.bundle` and `docs/commands.md`. After merging a branch
+`tools/man-bundle.sh` and stage `man/pages.tar.gz` and `docs/commands.md`. After merging a branch
 that also changed the pages, regenerate the two files instead of resolving their conflicts by
-hand. `git commit --no-verify` skips the hook. Nothing checks this on GitHub; the host test
+hand (git can't merge the archive: it is binary). `git commit --no-verify` skips the hook. Nothing checks this on GitHub; the host test
 `man-bundle` (`ctest`) runs the same check.
 
 The hook also runs [shellcheck](https://www.shellcheck.net/) on the staged shell scripts when
@@ -763,7 +763,10 @@ and on `src/`.
 It's committed, so nobody needs to build it except whoever updates the release.
 
 - **To update:** write the new release (for example `2026g`) in `tz/VERSION` and run
-  `tools/tz-bundle.sh`, then commit both files. The diff shows which zones changed.
+  `tools/tz-bundle.sh`, then commit `tz/VERSION`, `tz/zones.bundle` and `tz/zones.bundle.gz`
+  (the bundle gzipped with `gzip -9n`: what `time zone install` downloads, #994; its SHA-256
+  is compiled into the firmware by `cmake/bundle_hashes.cmake`). `tools/tz-bundle.sh --gzip`
+  writes the `.gz` alone from the committed bundle. The diff shows which zones changed.
 - **What the script does:** it downloads `tzdata` and `tzcode` for that release from
   `data.iana.org` and checks both detached signatures against `tz/maintainers.asc`. That is the
   TZ Coordinator's key, and its fingerprint is pinned in the script. It then builds `zic` from the
@@ -774,8 +777,10 @@ It's committed, so nobody needs to build it except whoever updates the release.
   why before changing the pinned fingerprint.
 
 The pre-commit hook and the host test `tz-bundle` run `tools/tz-bundle.sh --check`, which needs
-no network. It checks that the header names `tz/VERSION` and that every name and rule fits the
-board's config fields (39 and 63 characters).
+no network. It checks that the header names `tz/VERSION`, that every name and rule fits the
+board's config fields (39 and 63 characters), and that `tz/zones.bundle.gz` inflates to
+`tz/zones.bundle` (the inflated bytes are compared, not the gzip bytes, which another gzip may
+make differently).
 
 ## Static analysis
 

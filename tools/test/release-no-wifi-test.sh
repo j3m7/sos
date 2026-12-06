@@ -51,7 +51,8 @@ for p in offline pico2; do
     for ext in bin elf unsealed.elf; do cp "$tmp/plain.img" "$clean/sos-$T-$p.$ext"; done
     uf2 "$clean/sos-$T-$p.uf2" "$tmp/plain.img"
 done
-echo "pages" > "$clean/sos-$T-man.bundle"
+mkdir -p "$tmp/man"; echo "NAME" > "$tmp/man/ls.txt"
+tar -czf "$clean/sos-$T-man.tar.gz" -C "$tmp/man" ls.txt
 mkdir -p "$tmp/tools/src"; echo "/* talks to the cyw43 chip */" > "$tmp/tools/src/pins.c"
 tar -czf "$clean/sos-$T-tools.tar.gz" -C "$tmp" tools
 (cd "$clean" && sha256sum -- * > SHA256SUMS)
@@ -96,7 +97,7 @@ cp -r "$clean" "$tmp/mixed"; cp "$tmp/plain.img" "$tmp/mixed/sos-v0.1.0-rc.8-pic
 expect 1 "files of two releases are refused" "$tmp/mixed"
 mkdir -p "$tmp/one"
 cp "$tmp/plain.img" "$tmp/one/sos-$T-provision.conf.example"
-cp "$tmp/plain.img" "$tmp/one/sos-$T-tz.bundle"
+gzip -c "$tmp/plain.img" > "$tmp/one/sos-$T-tz.bundle.gz"
 tar -czf "$tmp/one/sos-$T-licenses.tar.gz" -C "$tmp" plain.img
 expect 0 "every other published name passes" "$tmp/one"
 

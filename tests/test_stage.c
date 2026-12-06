@@ -391,7 +391,7 @@ TEST(tree_mapping) {
     CHECK(!strcmp(stage_dir_for("/var/mail/work/cur/1.2.sos"), "/var/tmp"));
     CHECK(!strcmp(stage_dir_for("/var/lua/lib/x.lua"), "/var/tmp"));
     CHECK(stage_dir_for("/review/x") == NULL);          // the user's own files
-    CHECK(stage_dir_for("/var/inbox/man.bundle") == NULL);
+    CHECK(stage_dir_for("/var/inbox/man.tgz") == NULL);
     CHECK(stage_dir_for("/sys") == NULL);
     CHECK(stage_dir_for("/sys/tmp/x") == NULL);         // never a staged file's target
     CHECK(stage_dir_for("/var/conf/tmp/x") == NULL);

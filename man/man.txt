@@ -22,49 +22,70 @@ DESCRIPTION
     The pages live on the SD card as /sys/man/<topic>.txt; the firmware holds
     none. When there are none, 'man' offers to download them. 'man install'
     downloads them from the SOS repository on GitHub over HTTPS (the board
-    needs the network): one file, man/pages.bundle, from the commit this
+    needs the network): one file, man/pages.tar.gz, from the commit this
     firmware was built from, and from nowhere else, so the pages match it.
     A firmware built from a commit that isn't on GitHub (or from a changed
-    tree) gets none: install them with --from on the console. Downloads
-    larger than 512 KB aren't a page bundle and stop. Each page is staged in
-    /sys/tmp and moved into place when complete, so a download that fails
-    midway leaves the earlier pages whole, and a power cut leaves each page
-    whole, old or new. It works from any shell, SSH included: /sys is
-    otherwise changed only on the console, but the source is fixed in the
-    firmware, so the caller can't choose what is written.
+    tree) gets none: install them with --from on the console. It works from
+    any shell, SSH included: /sys is otherwise changed only on the console,
+    but the source is fixed in the firmware, so the caller can't choose what
+    is written. It needs about 72 KB free on the card for the download.
 
-    The bundle is kept: after an install that completed with no page
-    skipped, it is on the card as /sys/man.bundle, a plain text file, so the
-    card records what the last install brought; 'man install --from
-    /sys/man.bundle' installs it again. A partial install keeps the bundle
-    that was there.
+    The archive is a gzipped tar of <topic>.txt files ('tar tzf' lists it).
+    'man install' downloads it to the card first and installs nothing until
+    it has all of it (a download over 256 KB isn't the page archive and
+    stops). The firmware knows the SHA-256 of its commit's archive, and a
+    download that differs by a byte is refused. Then it checks the whole
+    archive before it writes a page (--from files too): the gzip check sum,
+    the end of the tar, and every entry, which must be a plain file named
+    <topic>.txt at the top level, at most 64 KB, each topic once. Anything
+    else (a directory, a link, a '/' or '..' in a name, another kind of
+    name) is refused and named, and so is the archive: a
+    failed or stopped download, or an archive refused, installs nothing.
+    Only then are the pages written, each staged in /sys/tmp and moved into
+    place when complete, so a card error or Ctrl-C while they are written
+    leaves the earlier pages new and the rest old, and a power cut leaves
+    each page whole, old or new.
+
+    The archive is kept: after an install that completed, it is on the card
+    as /sys/man.tgz, so the card records what the last install brought;
+    'man install --from /sys/man.tgz' installs it again. A partial install
+    keeps the archive that was there.
 
     Old pages: an install removes no page. After a complete install it
-    counts the pages in /sys/man the bundle doesn't have (a command removed
-    or renamed since) and says so: '3 pages in /sys/man not in this bundle:
-    'man install --clean' removes them'. A bundle is taken as the whole set
-    of pages, so after a hand-made bundle with only some pages, the others
-    count as old.
+    counts the pages in /sys/man the archive doesn't have (a command removed
+    or renamed since) and says so: '3 pages in /sys/man not in this archive:
+    'man install --clean' removes them'. An archive is taken as the whole
+    set of pages, so after a hand-made archive with only some pages, the
+    others count as old.
 
     'man install --clean' (console only, as it removes pages from /sys)
     installs, then lists those pages and asks 'Remove these? Type 'yes''.
     Only 'yes' removes them; any other answer, or Ctrl-C, removes none. It
     lists at most 64 at a time: run it again for the rest. Nothing is listed
     or removed after a partial install (a failed download, Ctrl-C, a card
-    change, a page skipped) or when the file wasn't a bundle, and only
-    /sys/man/<topic>.txt files are touched: other files and directories
-    stay. Ctrl-C or a card change during the removal stops it and says which
-    went; the next --clean removes the rest. From SSH, --clean is refused
-    and the install goes on without it.
+    change, an archive refused), and only /sys/man/<topic>.txt files are
+    touched: other files and directories stay. Ctrl-C or a card change
+    during the removal stops it and says which went; the next --clean
+    removes the rest. From SSH, --clean is refused and the install goes on
+    without it.
 
-    'man install --from <file>' installs a pages bundle that is already on
-    the card, such as /var/inbox/man.bundle, into /sys/man; the file stays.
+    'man install --from <file>' installs a page archive that is already on
+    the card, such as /var/inbox/man.tgz, into /sys/man; the file stays.
     Console only: it names the source of the pages. The way to get the
-    bundle there is tools/man-install.sh <host> on the development machine,
-    which copies man/pages.bundle over SFTP to /var/inbox/man.bundle; then,
-    on the console:
+    archive there is tools/man-install.sh <host> on the development machine,
+    which copies man/pages.tar.gz over SFTP to /var/inbox/man.tgz; then, on
+    the console:
 
-        man install --from /var/inbox/man.bundle
+        man install --from /var/inbox/man.tgz
+
+    An archive of your own is made the same way, from a directory of pages:
+    tar czf my.tgz -C <dir> ls.txt cat.txt ... (names, not '.').
+
+    Unpacking takes about 50 KB of memory, after the download has given back
+    what it used; with less free, the install stops and installs nothing.
+    Only one archive job (tar, gzip, gunzip, fetch, man install) runs at a
+    time across the shells: while another runs, 'man install' is refused
+    and says which ('man install: busy: tar is running in another shell').
 
 YOUR OWN PAGES
     Pages you write go in /var/man/<topic>.txt (make the directory with
@@ -77,9 +98,9 @@ YOUR OWN PAGES
 
 FILES
     /sys/man/<topic>.txt   the installed pages
-    /sys/man.bundle        the bundle of the last complete install
+    /sys/man.tgz           the archive of the last complete install
     /var/man/<topic>.txt   your own pages
-    /var/inbox/man.bundle  where tools/man-install.sh puts a bundle
+    /var/inbox/man.tgz     where tools/man-install.sh puts the archive
 
 SEE ALSO
-    help, more, intro
+    help, more, intro, tar
