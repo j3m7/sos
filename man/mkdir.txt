@@ -1,13 +1,17 @@
 NAME
-    mkdir - create a directory
+    mkdir - create directories
 
 SYNOPSIS
-    mkdir <dir>
+    mkdir <dir>...
 
 DESCRIPTION
-    Creates the directory. Only the console may create anything under /sys
-    (system data: logs, manual pages, zones) or under /var/conf (settings:
-    the extra TLS root certificates, mail accounts), or /var itself.
+    Creates each directory in turn; one that can't be made is reported, the
+    rest are still made, and the command then fails. Ctrl-C stops between
+    them. Patterns are expanded (man intro, PATTERNS): 'mkdir */old' makes
+    an old directory in each directory. Only the console may create anything
+    under /sys (system data: logs, manual pages, zones) or under /var/conf
+    (settings: the extra TLS root certificates, mail accounts), or /var
+    itself.
 
     A refusal says why: 'already exists', 'the card is full', or 'its
     directory can't take another entry' (an exFAT directory holds at most

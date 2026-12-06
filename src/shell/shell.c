@@ -2414,7 +2414,8 @@ static void check_tables(void) {
     const shell_cmd_t *bad = shell_tables_check(command_tables);
     if (bad)
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "shell: command `%s` breaks the table rule (one of "
-                "run and runv; runv for SHELL_PATH and SHELL_GLOB)", bad->name);
+                "run and runv; runv for SHELL_PATH and SHELL_GLOB; SHELL_GLOB_DEST with SHELL_GLOB)",
+                bad->name);
 #endif
 }
 

@@ -147,6 +147,25 @@ TEST(directories_and_the_working_directory) {
     card_end();
 }
 
+// rm -r with patterns (#987): * never takes a dot name, and .* never reaches . or .. (exFAT keeps
+// no such entries, and the walk joins them only where typed), in the root or below it.
+TEST(dot_names_and_rm) {
+    card();
+    touch("/logs/.keep");
+    CHECK(f_mkdir("/logs/.cache") == FR_OK);
+    CHECK_EXPANDS("rm -r *", "rm -r logs \xc3\xa4pfel.txt");
+    CHECK_EXPANDS("rm -r .*", "rm -r .hidden");
+    CHECK_EXPANDS("rm -r /.*", "rm -r /.hidden");
+    strcpy(sh.cwd, "/logs");
+    CHECK_EXPANDS("rm -r *", "rm -r a.log B.LOG c.txt sub");
+    CHECK_EXPANDS("rm -r .*", "rm -r .cache .keep");
+    CHECK_EXPANDS("rm -r .?", "rm -r .?");          // no match, not ..
+    CHECK_EXPANDS("rm -r .*/", "rm -r .cache/");     // directories: still not . or ..
+    CHECK_EXPANDS("rm -r sub/.*", "rm -r sub/.*");
+    CHECK_EXPANDS("rm -r ../.*", "rm -r ../.hidden");
+    card_end();
+}
+
 // A name longer than FF_LFN_BUF bytes comes back as "?": nothing could open it, so it's skipped.
 TEST(a_name_too_long_for_fatfs_is_skipped) {
     card();
@@ -191,6 +210,7 @@ TEST(no_card) {
 TEST_MAIN(
     RUN(matches_long_names_case_folded);
     RUN(directories_and_the_working_directory);
+    RUN(dot_names_and_rm);
     RUN(a_name_too_long_for_fatfs_is_skipped);
     RUN(a_slow_card_refuses_the_line);
     RUN(a_read_error_refuses_the_line);

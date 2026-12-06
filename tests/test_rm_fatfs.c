@@ -434,11 +434,9 @@ static void refusals(BYTE fmt) {
     run("rm -r /nosuch");
     CHECK_OUT("rm: /nosuch: no such file\n");
     run("rm -x /t");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
-    run("rm -r");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
-    run("rm -r /t /var");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
+    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    run("rm -r");                           // only options: still the usage (#987)
+    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
     card_end();
 }
 
@@ -657,8 +655,12 @@ static void stopped_deep(BYTE fmt) {
     CHECK(!exists(deepest));                // it was down there,
     CHECK(exists("/t/zafter0"));            // with the top still to finish
     table_free();
+    cancel_at = 0;
+    run("rm -r /t");                        // the rest, then a whole tree again
+    CHECK(!exists("/t"));
+    deep(12);
     cancel_ends = true;                     // the session ends: said as such
-    cancel_at = 1;
+    cancel_at = 2;                          // (step 1 starts the tree)
     run("rm -r /t");
     CHECK_HAS("rm: /t: stopped (the session ended): ");
     CHECK(strstr(logged, "stopped: the session ended: /t") != NULL);
@@ -822,6 +824,354 @@ static void overlap(BYTE fmt) {
 
 TEST(rm_r_refuses_a_tree_another_rm_r_is_deleting) {
     overlap(FM_EXFAT);
+}
+
+// --- several paths (#987) ----------------------------------------------------------------------
+
+// Each path in turn: one that can't go is said and the rest still go; the command fails.
+TEST(rm_takes_several_paths) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/b");
+    dir("/e");                              // empty: goes without -r
+    dir("/full");
+    put("/full/x");
+    run("rm /a /full /e /b");
+    CHECK_OUT("rm: /full: directory not empty (rm -r deletes it and what's in it)\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!exists("/a") && !exists("/b") && !exists("/e") && exists("/full/x"));
+    run("rm -v /full/x /full");
+    CHECK_OUT("deleted /full/x\ndeleted /full/\n");
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+// A match gone by the time rm reaches it (another session, cron, or an earlier path of the same
+// line) is "no such file"; the rest still go and the command fails.
+TEST(rm_a_path_gone_before_its_turn) {
+    card(FM_EXFAT);
+    deep(2);
+    put("/f");
+    run("rm -r /t /t/d0 /f");               // /t/d0 went with /t (its parent too)
+    CHECK_HAS("rm: /t: 3 directories, ");
+    CHECK_HAS("rm: /t/d0: no such directory\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!exists("/t") && !exists("/f"));
+    CHECK_EQ(log_lines, 1);                 // one line per tree
+    put("/g");
+    run("rm /g /g");
+    CHECK_OUT("rm: /g: no such file\n");
+    card_end();
+}
+
+// rm -r with a directory among the paths (a pattern that matched one): the whole tree goes, the
+// same as typing its name. Without -r only an empty one goes.
+TEST(rm_r_a_matched_directory_goes_whole) {
+    card(FM_EXFAT);
+    deep(2);
+    put("/a.log");
+    dir("/logs");
+    put("/logs/old.log");
+    run("rm /a.log /logs /t");
+    CHECK_HAS("rm: /logs: directory not empty");
+    CHECK_HAS("rm: /t: directory not empty");
+    CHECK(!exists("/a.log") && exists("/logs/old.log") && exists("/t/d0"));
+    run("rm -r /logs /t");
+    CHECK_HAS("rm: /logs: 1 directory, 1 file deleted\n");
+    CHECK_HAS("rm: /t: 3 directories, ");
+    CHECK(!exists("/logs") && !exists("/t"));
+    CHECK_EQ(log_lines, 2);
+    card_end();
+}
+
+// The refusals, each for its own path: the rest of the line still goes.
+TEST(rm_refuses_path_by_path) {
+    card(FM_EXFAT);
+    deep(2);
+    dir("/u");
+    put("/u/f");
+    put("/x");
+    put("/y");
+    put("/z");
+    dir("/var");
+    dir("/var/conf");
+    strcpy(sh.cwd, "/t/d0");
+    run("rm -r . .. /t /x");                // the working directory and above it
+    CHECK_HAS("rm: .: is the current directory or above it\n");
+    CHECK_HAS("rm: ..: is the current directory or above it\n");
+    CHECK_HAS("rm: /t: is the current directory or above it\n");
+    CHECK(!exists("/x") && exists("/t/d0/d1"));
+    strcpy(sh.cwd, "/");
+    run("rm -r / /y");
+    CHECK_HAS("rm: /: is the current directory or above it\n");
+    CHECK(!exists("/y"));
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    other.io = &io_ssh;
+    strcpy(other.cwd, "/u");
+    others[0] = &other;
+    sh.io = &io_ssh;                        // protected paths: from SSH
+    run("rm -r /u /var/conf /z");
+    CHECK_HAS("rm: /u: another shell's working directory is in it (ssh)\n");
+    CHECK_HAS("rm: /var/conf: not allowed to change this path\n");
+    CHECK_EQ(failed_calls, 2);
+    CHECK(exists("/u/f") && exists("/var/conf") && !exists("/z"));
+    others[0] = NULL;
+    sh.io = &io_console;
+    card_end();
+}
+
+// Ctrl-C between paths: the paths not reached stay, and are counted.
+TEST(rm_stops_between_paths) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/b");
+    cancel_at = 1;
+    run("rm /a /b");
+    CHECK_OUT("rm: stopped (Ctrl-C): 2 paths not reached\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/a") && exists("/b"));
+    deep(12);                               // more than a step's work
+    cancel_at = 2;                          // step 1: /a, /b and the start of /t
+    run("rm -r /a /b /t /later");
+    CHECK_HAS("rm: /t: stopped (Ctrl-C): ");
+    CHECK_HAS("rm: stopped (Ctrl-C): 1 path not reached\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!exists("/a") && !exists("/b"));
+    cancel_at = 0;
+    card_end();
+}
+
+// More paths than a step starts (RM_STEP): several steps, each path deleted.
+TEST(rm_many_paths_take_several_steps) {
+    card(FM_EXFAT);
+    char line[512] = "rm";
+    for (int i = 0; i < 6; i++) {
+        char p[16];
+        snprintf(p, sizeof(p), "/f%d", i);
+        put(p);
+        snprintf(line + strlen(line), sizeof(line) - strlen(line), " %s", p);
+    }
+    run(line);                              // run() takes 7 words: rm and 6 paths
+    CHECK_OUT("");
+    for (int i = 0; i < 6; i++) {
+        char p[16];
+        snprintf(p, sizeof(p), "/f%d", i);
+        CHECK(!exists(p));
+    }
+    card_end();
+}
+
+// mv <from>... <dir>: each source keeps its name in the directory.
+TEST(mv_several_into_a_directory) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/b");
+    dir("/d");
+    put("/f");
+    run("mv /a /b /f");                     // the last isn't a directory: nothing moves
+    CHECK_OUT("mv: /f: not a directory (several sources go into one)\n");
+    run("mv /a /b /nosuch");
+    CHECK_OUT("mv: /nosuch: not a directory (several sources go into one)\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/a") && exists("/b"));
+    run("mv /a /b /d");
+    CHECK_OUT("");
+    CHECK(exists("/d/a") && exists("/d/b") && !exists("/a") && !exists("/b"));
+    card_end();
+}
+
+// `mv * d` with d among the sources, and d/sub into d/sub/x: that source is refused (FatFs would
+// lose the tree, #492), the rest move.
+TEST(mv_refuses_a_directory_into_itself_and_goes_on) {
+    card(FM_EXFAT);
+    put("/a");
+    dir("/d");
+    dir("/d/sub");
+    dir("/d/sub/x");
+    put("/y");
+    run("mv /a /d /d");
+    CHECK_OUT("mv: /d: can't move a directory into itself\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/d/a") && exists("/d/sub/x"));
+    run("mv /d/sub /y /d/sub/x");
+    CHECK_OUT("mv: /d/sub: can't move a directory into itself\n");
+    CHECK(exists("/d/sub/x/y") && exists("/d/sub"));
+    card_end();
+}
+
+// A source gone by its turn is said; the rest move. Ctrl-C: the sources not reached stay.
+TEST(mv_a_source_gone_and_ctrl_c) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/c");
+    dir("/d");
+    run("mv /a /gone /c /d");
+    CHECK_OUT("mv: /gone to /d/gone: no such file\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/d/a") && exists("/d/c"));
+    put("/e");
+    put("/g");
+    cancel_at = 1;
+    run("mv /e /g /d");
+    CHECK_OUT("mv: stopped (Ctrl-C): 2 sources not reached\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/e") && exists("/g"));
+    cancel_at = 0;
+    card_end();
+}
+
+// cp <from>... <dir>: each copied by name; a directory, the same file, a gone source are said
+// and skipped.
+TEST(cp_several_into_a_directory) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/b");
+    dir("/d");
+    dir("/e");
+    put("/d/in");
+    put("/f");
+    run("cp /a /b /f");
+    CHECK_OUT("cp: /f: not a directory (several sources go into one)\n");
+    CHECK(!exists("/f/a"));
+    run("cp /a /e /gone /d/in /b /d");
+    CHECK_HAS("/a: copied 100 bytes");
+    CHECK_HAS("cp: /e: is a directory (cp copies files)\n");
+    CHECK_HAS("cp: /gone: no such file\n");
+    CHECK_HAS("cp: /d/in: source and destination are the same\n");
+    CHECK_HAS("/b: copied 100 bytes");
+    CHECK_EQ(failed_calls, 3);
+    CHECK(exists("/d/a") && exists("/d/b") && exists("/a") && !exists("/d/e"));
+    run("cp /d/in /d");                     // two paths: as before
+    CHECK_OUT("cp: source and destination are the same\n");
+    run("cp /d /e");
+    CHECK_OUT("cp: /d: is a directory (cp copies files)\n");
+    cancel_at = 1;
+    run("cp /a /b /e");
+    CHECK_OUT("cp: stopped (Ctrl-C): 2 sources not reached\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!exists("/e/a"));
+    cancel_at = 0;
+    card_end();
+}
+
+// A job keeps the directory it started in (jobs.md §3): a `cd` while it runs (a background job,
+// or Ctrl-Z, cd, fg) mustn't send its later names to the new directory. The hook cds to /b
+// before the second path.
+static void cd_to_b(int ask) {
+    if (ask == 2)
+        strcpy(sh.cwd, "/b");
+}
+
+TEST(jobs_resolve_names_where_they_started) {
+    card(FM_EXFAT);
+    dir("/a");
+    dir("/b");
+    put("/a/x");
+    put("/a/y");
+    put("/b/y");
+    strcpy(sh.cwd, "/a");
+    hook = cd_to_b;
+    run("rm x y");
+    CHECK_OUT("");
+    CHECK(!exists("/a/x") && !exists("/a/y") && exists("/b/y"));
+    strcpy(sh.cwd, "/a");
+    run("mkdir m n");
+    CHECK(exists("/a/m") && exists("/a/n") && !exists("/b/n"));
+    put("/a/x");
+    put("/a/y");
+    strcpy(sh.cwd, "/a");
+    run("cp x y m");
+    CHECK(exists("/a/m/x") && exists("/a/m/y") && !exists("/b/m"));
+    strcpy(sh.cwd, "/a");
+    run("mv x y n");
+    CHECK_OUT("");
+    CHECK(exists("/a/n/x") && exists("/a/n/y") && exists("/b/y") && !exists("/b/n"));
+    strcpy(sh.cwd, "/a");
+    run("cat n/x n/y");                     // /b has no n/: names from /b would fail
+    CHECK(strstr(out, "no such") == NULL);
+    CHECK_EQ(failed_calls, 0);
+    strcpy(sh.cwd, "/a");
+    run("ls n/x n/y");
+    CHECK(strstr(out, "no such") == NULL);
+    CHECK_EQ(failed_calls, 0);
+    hook = NULL;
+    card_end();
+}
+
+// Two sources with one name: the second mustn't replace the copy the first just made. A file
+// that was there before is replaced, as always.
+TEST(cp_wont_overwrite_its_own_copy) {
+    card(FM_EXFAT);
+    dir("/p");
+    dir("/q");
+    dir("/d");
+    put("/p/same");
+    put("/q/same");
+    run("cp /p/same /q/same /d");
+    CHECK_HAS("/p/same: copied 100 bytes");
+    CHECK_HAS("cp: /q/same: will not overwrite just-created /d/same\n");
+    CHECK_EQ(failed_calls, 1);
+    put("/p/other");
+    run("cp /q/same /p/other /d");          // /d/same from an earlier cp: replaced
+    CHECK_HAS("/q/same: copied 100 bytes");
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+// An empty directory another shell works in can't go without -r either (`rm *` reaches them).
+TEST(rm_an_empty_directory_someone_is_in) {
+    card(FM_EXFAT);
+    dir("/e");
+    put("/f");
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    other.io = &io_ssh;
+    strcpy(other.cwd, "/e");
+    others[0] = &other;
+    run("rm /e /f");
+    CHECK_OUT("rm: /e: another shell's working directory is in it (ssh)\n");
+    CHECK(exists("/e") && !exists("/f"));
+    others[0] = NULL;
+    script_cwd = "/e";
+    script_sh = &sh;
+    run("rm /e");
+    CHECK_HAS("a running script's working directory is in it");
+    script_cwd = NULL;
+    run("rm /e");
+    CHECK_OUT("");
+    CHECK(!exists("/e"));
+    card_end();
+}
+
+// mv refuses a directory someone works in, per source: this shell's working directory or above
+// it (`mv ../* /x` from /a/b), another shell's.
+TEST(mv_refuses_a_working_directory) {
+    card(FM_EXFAT);
+    dir("/a");
+    dir("/a/b");
+    put("/a/f");
+    dir("/x");
+    dir("/m");
+    strcpy(sh.cwd, "/a/b");
+    run("mv /a/b /a/f /x");
+    CHECK_OUT("mv: /a/b: is the current directory or above it\n");
+    CHECK(exists("/a/b") && exists("/x/f"));
+    run("mv /a /x");
+    CHECK_OUT("mv: /a: is the current directory or above it\n");
+    strcpy(sh.cwd, "/");
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    other.io = &io_ssh;
+    strcpy(other.cwd, "/m");
+    others[0] = &other;
+    run("mv /m /x");
+    CHECK_OUT("mv: /m: another shell's working directory is in it (ssh)\n");
+    CHECK(exists("/m"));
+    others[0] = NULL;
+    run("mv /m /x");
+    CHECK(exists("/x/m"));
+    card_end();
 }
 
 // Several entries kept in each of 8 levels, before and after its subdirectory, so levels closed
@@ -1147,6 +1497,20 @@ TEST_MAIN(
     RUN(rm_r_refuses_a_running_scripts_working_directory);
     RUN(rm_r_refuses_a_running_lua_scripts_working_directory);
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
+    RUN(rm_takes_several_paths);
+    RUN(rm_a_path_gone_before_its_turn);
+    RUN(rm_r_a_matched_directory_goes_whole);
+    RUN(rm_refuses_path_by_path);
+    RUN(rm_stops_between_paths);
+    RUN(rm_many_paths_take_several_steps);
+    RUN(mv_several_into_a_directory);
+    RUN(mv_refuses_a_directory_into_itself_and_goes_on);
+    RUN(mv_a_source_gone_and_ctrl_c);
+    RUN(cp_several_into_a_directory);
+    RUN(jobs_resolve_names_where_they_started);
+    RUN(cp_wont_overwrite_its_own_copy);
+    RUN(rm_an_empty_directory_someone_is_in);
+    RUN(mv_refuses_a_working_directory);
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);
     RUN(fr_denied_says_which_cause);
