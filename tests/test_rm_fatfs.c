@@ -434,11 +434,9 @@ static void refusals(BYTE fmt) {
     run("rm -r /nosuch");
     CHECK_OUT("rm: /nosuch: no such file\n");
     run("rm -x /t");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
-    run("rm -r");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
-    run("rm -r /t /var");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
+    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    run("rm -r");                           // only options: still the usage (#987)
+    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
     card_end();
 }
 
@@ -657,8 +655,12 @@ static void stopped_deep(BYTE fmt) {
     CHECK(!exists(deepest));                // it was down there,
     CHECK(exists("/t/zafter0"));            // with the top still to finish
     table_free();
+    cancel_at = 0;
+    run("rm -r /t");                        // the rest, then a whole tree again
+    CHECK(!exists("/t"));
+    deep(12);
     cancel_ends = true;                     // the session ends: said as such
-    cancel_at = 1;
+    cancel_at = 2;                          // (step 1 starts the tree)
     run("rm -r /t");
     CHECK_HAS("rm: /t: stopped (the session ended): ");
     CHECK(strstr(logged, "stopped: the session ended: /t") != NULL);
@@ -822,6 +824,142 @@ static void overlap(BYTE fmt) {
 
 TEST(rm_r_refuses_a_tree_another_rm_r_is_deleting) {
     overlap(FM_EXFAT);
+}
+
+// --- several paths (#987) ----------------------------------------------------------------------
+
+// Each path in turn: one that can't go is said and the rest still go; the command fails.
+TEST(rm_takes_several_paths) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/b");
+    dir("/e");                              // empty: goes without -r
+    dir("/full");
+    put("/full/x");
+    run("rm /a /full /e /b");
+    CHECK_OUT("rm: /full: directory not empty (rm -r deletes it and what's in it)\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!exists("/a") && !exists("/b") && !exists("/e") && exists("/full/x"));
+    run("rm -v /full/x /full");
+    CHECK_OUT("deleted /full/x\ndeleted /full/\n");
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+// A match gone by the time rm reaches it (another session, cron, or an earlier path of the same
+// line) is "no such file"; the rest still go and the command fails.
+TEST(rm_a_path_gone_before_its_turn) {
+    card(FM_EXFAT);
+    deep(2);
+    put("/f");
+    run("rm -r /t /t/d0 /f");               // /t/d0 went with /t (its parent too)
+    CHECK_HAS("rm: /t: 3 directories, ");
+    CHECK_HAS("rm: /t/d0: no such directory\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!exists("/t") && !exists("/f"));
+    CHECK_EQ(log_lines, 1);                 // one line per tree
+    put("/g");
+    run("rm /g /g");
+    CHECK_OUT("rm: /g: no such file\n");
+    card_end();
+}
+
+// rm -r with a directory among the paths (a pattern that matched one): the whole tree goes, the
+// same as typing its name. Without -r only an empty one goes.
+TEST(rm_r_a_matched_directory_goes_whole) {
+    card(FM_EXFAT);
+    deep(2);
+    put("/a.log");
+    dir("/logs");
+    put("/logs/old.log");
+    run("rm /a.log /logs /t");
+    CHECK_HAS("rm: /logs: directory not empty");
+    CHECK_HAS("rm: /t: directory not empty");
+    CHECK(!exists("/a.log") && exists("/logs/old.log") && exists("/t/d0"));
+    run("rm -r /logs /t");
+    CHECK_HAS("rm: /logs: 1 directory, 1 file deleted\n");
+    CHECK_HAS("rm: /t: 3 directories, ");
+    CHECK(!exists("/logs") && !exists("/t"));
+    CHECK_EQ(log_lines, 2);
+    card_end();
+}
+
+// The refusals, each for its own path: the rest of the line still goes.
+TEST(rm_refuses_path_by_path) {
+    card(FM_EXFAT);
+    deep(2);
+    dir("/u");
+    put("/u/f");
+    put("/x");
+    put("/y");
+    put("/z");
+    dir("/var");
+    dir("/var/conf");
+    strcpy(sh.cwd, "/t/d0");
+    run("rm -r . .. /t /x");                // the working directory and above it
+    CHECK_HAS("rm: .: is the current directory or above it\n");
+    CHECK_HAS("rm: ..: is the current directory or above it\n");
+    CHECK_HAS("rm: /t: is the current directory or above it\n");
+    CHECK(!exists("/x") && exists("/t/d0/d1"));
+    strcpy(sh.cwd, "/");
+    run("rm -r / /y");
+    CHECK_HAS("rm: /: is the current directory or above it\n");
+    CHECK(!exists("/y"));
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    other.io = &io_ssh;
+    strcpy(other.cwd, "/u");
+    others[0] = &other;
+    sh.io = &io_ssh;                        // protected paths: from SSH
+    run("rm -r /u /var/conf /z");
+    CHECK_HAS("rm: /u: another shell's working directory is in it (ssh)\n");
+    CHECK_HAS("rm: /var/conf: not allowed to change this path\n");
+    CHECK_EQ(failed_calls, 2);
+    CHECK(exists("/u/f") && exists("/var/conf") && !exists("/z"));
+    others[0] = NULL;
+    sh.io = &io_console;
+    card_end();
+}
+
+// Ctrl-C between paths: the paths not reached stay, and are counted.
+TEST(rm_stops_between_paths) {
+    card(FM_EXFAT);
+    put("/a");
+    put("/b");
+    cancel_at = 1;
+    run("rm /a /b");
+    CHECK_OUT("rm: stopped (Ctrl-C): 2 paths not reached\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/a") && exists("/b"));
+    deep(12);                               // more than a step's work
+    cancel_at = 2;                          // step 1: /a, /b and the start of /t
+    run("rm -r /a /b /t /later");
+    CHECK_HAS("rm: /t: stopped (Ctrl-C): ");
+    CHECK_HAS("rm: stopped (Ctrl-C): 1 path not reached\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!exists("/a") && !exists("/b"));
+    cancel_at = 0;
+    card_end();
+}
+
+// More paths than a step starts (RM_STEP): several steps, each path deleted.
+TEST(rm_many_paths_take_several_steps) {
+    card(FM_EXFAT);
+    char line[512] = "rm";
+    for (int i = 0; i < 6; i++) {
+        char p[16];
+        snprintf(p, sizeof(p), "/f%d", i);
+        put(p);
+        snprintf(line + strlen(line), sizeof(line) - strlen(line), " %s", p);
+    }
+    run(line);                              // run() takes 7 words: rm and 6 paths
+    CHECK_OUT("");
+    for (int i = 0; i < 6; i++) {
+        char p[16];
+        snprintf(p, sizeof(p), "/f%d", i);
+        CHECK(!exists(p));
+    }
+    card_end();
 }
 
 // Several entries kept in each of 8 levels, before and after its subdirectory, so levels closed
@@ -1147,6 +1285,12 @@ TEST_MAIN(
     RUN(rm_r_refuses_a_running_scripts_working_directory);
     RUN(rm_r_refuses_a_running_lua_scripts_working_directory);
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
+    RUN(rm_takes_several_paths);
+    RUN(rm_a_path_gone_before_its_turn);
+    RUN(rm_r_a_matched_directory_goes_whole);
+    RUN(rm_refuses_path_by_path);
+    RUN(rm_stops_between_paths);
+    RUN(rm_many_paths_take_several_steps);
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);
     RUN(fr_denied_says_which_cause);

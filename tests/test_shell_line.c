@@ -3427,6 +3427,41 @@ TEST(glob_read_errors_refuse_the_line) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+// #987: a line that changes the card is refused whole before its command starts: at a limit or
+// a read error rm, cp and mv never run, not even for the paths typed before the pattern.
+TEST(glob_refused_changes_never_start) {
+    static char names[1100][64];
+    static const char *card[1101];
+    card[0] = "/big/";
+    for (int i = 1; i < 1100; i++) {
+        snprintf(names[i], sizeof(names[i]), "/big/%04d", i);
+        card[i] = names[i];
+    }
+    card[1100] = NULL;
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("rm /keep /big/x*\r");                 // matches none, but reads all 1,099
+    CHECK_OUT("rm /keep /big/x*\ntoo many names to read: /big/x* (1024 directory entries in a "
+              "line at most)\nsos> ");
+    clear_out();
+    card[300] = NULL;                           // 299 names
+    type("rm -r /keep /big/*\r");               // 299 matches: past the words
+    CHECK_OUT("rm -r /keep /big/*\ntoo many matches: /big/* (256 words in a line at most)\nsos> ");
+    clear_out();
+    type("mv /keep /big/* /d\r");
+    CHECK_OUT("mv /keep /big/* /d\ntoo many matches: /big/* (256 words in a line at most)\nsos> ");
+    clear_out();
+    stub_glob_fs_set(glob_logs);
+    stub_glob_fs_bad("/logs/", 1);              // a read error part way
+    type("rm /keep /logs/*\r");
+    CHECK_OUT("rm /keep /logs/*\ncan't read: disk error\nsos> ");
+    clear_out();
+    type("cp /logs/* /d\r");
+    CHECK_OUT("cp /logs/* /d\ncan't read: disk error\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
 // §4.5: what the walk makes FatFs read is counted: the entries, and each directory opened past
 // the first at a fixed price (16); a part without wildcards is read for, not stat()ed.
 TEST(glob_counts_what_the_walk_reads) {
@@ -7710,6 +7745,7 @@ TEST_MAIN(
     RUN(glob_expands_before_the_file_form);
     RUN(glob_line_past_the_typed_word_limit_still_rewrites);
     RUN(glob_words_that_name_one_file);
+    RUN(glob_destination_names_one_file);
     RUN(glob_option_and_count_names_get_dot_slash);
     RUN(glob_no_match_and_mixed_quotes);
     RUN(glob_only_where_a_path_is_expected);
@@ -7717,6 +7753,7 @@ TEST_MAIN(
     RUN(glob_in_script_and_capture_lines);
     RUN(glob_block_lives_with_the_line);
     RUN(glob_read_errors_refuse_the_line);
+    RUN(glob_refused_changes_never_start);
     RUN(glob_counts_what_the_walk_reads);
     RUN(glob_partial_paths_are_not_words);
     RUN(args_line_quotes_what_was_quoted);

@@ -653,7 +653,7 @@ TEST(cp_into_a_directory_with_a_space) {
     CHECK(card_find("/new dir/my file") >= 0);
 }
 
-TEST(cd_and_rm_take_one_word) {
+TEST(cd_takes_one_word) {
     setup();
     run("mkdir 'new dir'");
     CHECK_OUT("");
@@ -669,10 +669,8 @@ TEST(cd_and_rm_take_one_word) {
     run("rm 'my file'");
     CHECK_OUT("");
     CHECK(card_find("/my file") < 0);
-    run("rm a b");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
     run("rm");
-    CHECK_OUT("usage: rm [-r [-v]] <path>\n");
+    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
     run("mkdir");
     CHECK_OUT("usage: mkdir <dir>...\n");
     run("mkdir a ''");
@@ -1198,7 +1196,7 @@ TEST_MAIN(
     RUN(file_forms_over_several_files);
     RUN(cp_and_mv_take_two_words_with_spaces);
     RUN(cp_into_a_directory_with_a_space);
-    RUN(cd_and_rm_take_one_word);
+    RUN(cd_takes_one_word);
     RUN(mkdir_makes_each_directory);
     RUN(ls_takes_paths);
     RUN(ls_lists_several_paths);

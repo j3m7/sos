@@ -1028,7 +1028,7 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "cat <file>...     print files, one after another (Ctrl-C stops)\n");
     shell_printf(sh, "cp <from> <to>    copy a file (Ctrl-C stops)\n");
     shell_printf(sh, "mv <from> <to>    move or rename\n");
-    shell_printf(sh, "rm [-r] <path>    delete a file or an empty directory; -r a whole tree\n");
+    shell_printf(sh, "rm [-r] <path>... delete files or empty directories; -r whole trees\n");
     shell_printf(sh, "mkdir <dir>...    create directories\n");
     shell_printf(sh, "du [-s] [path]    sizes of directory trees: bytes, space on the card\n");
     shell_printf(sh, "echo <text>       print the text (> file, >> file: into a file)\n");
