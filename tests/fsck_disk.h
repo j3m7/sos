@@ -73,6 +73,14 @@ extern void (*fsck_disk_on_read)(LBA_t sector);
 void fsck_disk_unmount(void);
 FATFS *fsck_disk_fs(void);
 
+// Drive "1:", for a test that mounts two volumes at once (tests/test_dirtable_diff.c, #1008).
+// No faults on it: the fault switches above are drive 0's.
+bool fsck_disk_mount1(fsck_disk_t *d);
+void fsck_disk_unmount1(void);
+FATFS *fsck_disk_fs1(void);
+// Sectors FatFs has read from drive 0 and drive 1 (a test zeroes them when it likes).
+extern uint64_t fsck_disk_sectors_read[2];
+
 // --- the builder ----------------------------------------------------------------------------
 
 // f_mkfs on a new disk with `sd format`'s MKFS_PARM (on_format_confirm() in src/files/sdcard.c:
@@ -80,6 +88,10 @@ FATFS *fsck_disk_fs(void);
 // `n_fat` 1 or 2, `au` the cluster size in bytes (0: f_mkfs's choice). NULL if f_mkfs fails.
 // The disk is left unmounted.
 fsck_disk_t *fsck_disk_format(uint64_t sectors, BYTE fmt, BYTE n_fat, DWORD au);
+// The same with f_mkfs's `align` (sectors) given: below 8192, an image smaller than 16 MB has room
+// for its data area (fuzz_dirtable's small images).
+fsck_disk_t *fsck_disk_format_aligned(uint64_t sectors, BYTE fmt, BYTE n_fat, DWORD au,
+                                      UINT align);
 
 // A FAT32 image, for the tests of refusing one (SOS uses exFAT cards only): 128 MB, 1 KB
 // clusters (about 130000, above FAT32's 65526 minimum), MBR; one FAT, or two as a PC might.
