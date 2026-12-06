@@ -24,7 +24,7 @@ then the user decides whether to publish images (§6).
    and ARCHIVE are always built (sizes in §4). More large parts may get an option later, under
    the rule in §4.
 3. **Chat's static buffers become heap taken while chat is in use** (#1059, v0.2.0), since CHAT is
-   always built and holds 7.7 KB of static RAM.
+   always built and holds 7.7 KB of static RAM. The user put it in the v0.2.0 milestone.
 4. **Releases publish no images until the Pico SDK carries cyw43-driver v2.0.0** (§6). They keep
    the tag, the source, the notes and the license texts. This replaces the 2026-12-02 rule
    (publish only `offline` and `pico2`), which needs the network to be optional.
@@ -111,7 +111,7 @@ the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
 | NET, TLS, HTTP, NTS, SSH | (the network) | | | always built (§2) |
 | `DIRTABLE` | off by default | | | stays until the #1008 soak's verdict, then goes: a staging switch, not a product choice |
 
-Together the six small parts cost 155 KB of flash and 8.7 KB of static RAM; flash is not short
+Together the six small parts cost 155 KB of flash and 8.3 KB of static RAM (8,520 bytes); flash is not short
 on either board (about 2.3 MB free on the Pico 2 W's 4 MB). Future candidates: the IRC client
 (#949), the UI toolkit (#963-966) if it ends up large; the mail index (#960-962) goes inside
 `MAIL`.
@@ -205,7 +205,9 @@ Reviewer on its own.
      `unifdef` doesn't see the uses in C expressions nor the CMake blocks, which are edited by
      hand: `heaptag.c:54-57`, `lua_core1.c:1483-1484` (`sos.features()`), `man.c:1416`,
      `timesync.c:596` and `:612`, `tzzone.c:884` and `:903`; `CMakeLists.txt:292, 589, 620, 720,
-     766, 772, 775, 962`; `features.cmake:82`.
+     766, 772, 775, 962`; `features.cmake:82`. Phase 3 defines only the network's values:
+     where a line mixes one with `SOS_HAVE_ARCHIVE` (`man.c:1416`, `tzzone.c:884` and `:903`,
+     `heaptag.c`), the ARCHIVE term stays until phase 4; don't finish those lines by hand.
    - **Check.** Every combination that remains (§5), not only the default: build each before and
      after with a fixed version string (`tools/release/build.sh --describe`), then `cmp` the
      Release images, or diff `objdump -d` per object (or `gcc -E -P` per translation unit) where
