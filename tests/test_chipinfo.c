@@ -26,18 +26,24 @@ TEST(unknown_pairs_have_no_name) {
 
 TEST(format) {
     char s[64];
-    chipinfo_format(s, sizeof(s), 3, 4);
-    CHECK(!strcmp(s, "RP2350 A4 (revision 3, ROM 4)"));
-    chipinfo_format(s, sizeof(s), 2, 2);
-    CHECK(!strcmp(s, "RP2350 A2 (revision 2, ROM 2)"));
-    chipinfo_format(s, sizeof(s), 5, 7);
-    CHECK(!strcmp(s, "RP2350, unknown revision (revision 5, ROM 7)"));
+    chipinfo_format(s, sizeof(s), 3, 4, 0);
+    CHECK(!strcmp(s, "RP2350 A4 (revision 3, ROM 4), QFN80"));
+    chipinfo_format(s, sizeof(s), 2, 2, 1);
+    CHECK(!strcmp(s, "RP2350 A2 (revision 2, ROM 2), QFN60"));
+    chipinfo_format(s, sizeof(s), 5, 7, 1);
+    CHECK(!strcmp(s, "RP2350, unknown revision (revision 5, ROM 7), QFN60"));
+}
+
+TEST(package) {
+    CHECK(!strcmp(chipinfo_package_name(0), "QFN80"));
+    CHECK(!strcmp(chipinfo_package_name(1), "QFN60"));
+    CHECK(!strcmp(chipinfo_package_name(3), "QFN60"));       // only bit 0 is the field
 }
 
 TEST(format_cuts_to_the_buffer) {
     char s[12];
     memset(s, 'x', sizeof(s));
-    chipinfo_format(s, 8, 3, 4);
+    chipinfo_format(s, 8, 3, 4, 0);
     CHECK(!strcmp(s, "RP2350 "));
     CHECK_EQ(s[8], 'x');
 }
@@ -46,5 +52,6 @@ TEST_MAIN(
     RUN(known_revisions);
     RUN(unknown_pairs_have_no_name);
     RUN(format);
+    RUN(package);
     RUN(format_cuts_to_the_buffer);
 )

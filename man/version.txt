@@ -20,12 +20,15 @@ DESCRIPTION
 
     Then:
 
-        board: serial ...     the serial number the board reports over USB
-                              and to picotool
-        chip: RP2350 A4 (revision 3, ROM 4)
+        board: serial ... (Pico 2 W)
+                              the serial number the board reports over USB
+                              and to picotool, and the board the image was
+                              built for (Pico 2 W, Pico 2 or Pico Plus 2 W)
+        chip: RP2350 A4 (revision 3, ROM 4), QFN80
                               the chip revision, from its revision field and
                               boot ROM version ('unknown revision' if the pair
-                              isn't one this firmware knows)
+                              isn't one this firmware knows), and the package:
+                              QFN80 (RP2350B) or QFN60 (RP2350A)
         secure boot: on|off   as the chip latched it at reset
         debug port: enabled | Secure debug disabled | disabled
         root secret: in OTP | in flash (open board) | none
