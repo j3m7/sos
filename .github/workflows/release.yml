@@ -103,7 +103,7 @@ jobs:
       matrix:
         # Every preset tools/release/build.sh takes: the targets people build from the tag (the
         # notes list them, tools/release/notes.sh). Built as a check; the images are deleted.
-        preset: [release, minsize, headless, offline, pico2, plus2w]
+        preset: [release, minsize, plus2w]
     env:
       ARCHIVE_DATE: 2026/11/29
       CCACHE_DISABLE: "1"     # a release is compiled from scratch, never from a cache

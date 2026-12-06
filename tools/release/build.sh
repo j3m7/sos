@@ -12,12 +12,11 @@
 #
 #   tools/release/build.sh PRESET TAG OUTDIR [--describe WANT]
 #
-# PRESET: one of the supported set (release, minsize, offline, pico2, headless, plus2w), built as
-# Release
-# (minsize: MinSizeRel) and unsigned:
-# the user signs (or seals) for a board, never CI (docs/releasing.md). Or release-dev: the
-# release preset signed with the public development key keys/dev-INSECURE-1.pem, for development
-# boards that trust it; never for a board that should only run the user's images.
+# PRESET: one of the supported set (release, minsize, plus2w), built as Release (minsize:
+# MinSizeRel) and unsigned: the user signs (or seals) for a board, never CI (docs/releasing.md).
+# Or release-dev: the release preset signed with the public development key
+# keys/dev-INSECURE-1.pem, for development boards that trust it; never for a board that should
+# only run the user's images.
 #
 # Writes OUTDIR/sos-TAG-PRESET.{uf2,bin,elf,unsealed.elf} (release-dev:
 # sos-TAG-release-dev-INSECURE.*). The .unsealed.elf is the ELF as linked, before any seal: what
@@ -38,18 +37,18 @@ fi
 preset=$1 tag=$2 out=$3 want=${5:-}
 
 # Every release image is optimised: Release (-O2, set in CMakeLists.txt), or MinSizeRel (-Os)
-# for minsize. offline, pico2, headless and plus2w inherit the debug preset's build type (`just
-# features` builds them so); the -D below, given with --preset, overrides it.
+# for minsize. plus2w inherits the debug preset's build type (`just features` builds it so); the
+# -D below, given with --preset, overrides it.
 build_type=Release
 case $preset in
     minsize)
         cmake_preset=$preset key=none name=$preset build_type=MinSizeRel ;;
-    release|offline|pico2|headless|plus2w)
+    release|plus2w)
         cmake_preset=$preset key=none name=$preset ;;
     release-dev)
         cmake_preset=release key=$root/keys/dev-INSECURE-1.pem name=release-dev-INSECURE ;;
     *)
-        echo "build: $preset is not a release preset (release, minsize, offline, pico2, headless, plus2w, release-dev)" >&2
+        echo "build: $preset is not a release preset (release, minsize, plus2w, release-dev)" >&2
         exit 2 ;;
 esac
 

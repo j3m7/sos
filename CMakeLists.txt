@@ -47,8 +47,8 @@ project(sos C CXX ASM)
 # nothing a user waits on any slower (fetch, tar x, rm -r, the longest pass; gunzip at most
 # ~5 %). The user chose it for v0.1.0-rc.2. Set here, after project() has filled in the
 # defaults, so every Release build gets it: the release preset, features.sh's *-release
-# combinations and tools/release/build.sh's offline, pico2 and headless images, which come
-# from presets of their own. FORCE also replaces a stale -O3 in an existing build directory,
+# combinations and tools/release/build.sh's plus2w image, which comes from a preset of its
+# own. FORCE also replaces a stale -O3 in an existing build directory,
 # and overrides a -DCMAKE_C_FLAGS_RELEASE given on the command line (edit here to change it).
 # MinSizeRel stays -Os.
 foreach(lang C CXX)

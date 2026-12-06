@@ -596,7 +596,7 @@ run 3 "isn't installed, so the board" "no picotool on an open board: refused" "$
 run 0 "flash guard: off" "no file: the type isn't checked" "$N" \
     FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 -- "$tmp/key1.bin"
 conf "[$board]" "board = pico_w"
-run 1 "board: pico2_w, pico2 or pimoroni_pico_plus2_w_rp2350" "a board type SOS doesn't build" \
+run 1 "board: pico2_w or pimoroni_pico_plus2_w_rp2350" "a board type SOS doesn't build" \
     "$C" -- "$tmp/key1.bin"
 # For real (no -n): a type refusal loads nothing.
 rm -f "$tmp/load-args"

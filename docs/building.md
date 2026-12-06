@@ -130,9 +130,8 @@ git clone --recurse-submodules --branch v0.2.0 https://github.com/j3m7/sos && cd
 tools/release/build.sh release v0.2.0 dist --describe v0.2.0
 ```
 
-`release` is the Pico 2 W with everything; `minsize`, `headless`, `offline`, `pico2` and
-`plus2w` (the Pimoroni Pico Plus 2 W) build the same way ([Build features](#build-features)). `dist/sos-v0.2.0-release.unsealed.elf` is
-then the image to seal with your key ([releasing.md](releasing.md#seal-a-release-for-your-board)).
+`release` is the Pico 2 W with everything; `minsize` (built for size) and `plus2w` (the Pimoroni
+Pico Plus 2 W) build the same way. `dist/sos-v0.2.0-release.unsealed.elf` is then the image to seal with your key ([releasing.md](releasing.md#seal-a-release-for-your-board)).
 Without secure boot, flash `dist/sos-v0.2.0-release.uf2` as it is.
 
 ### Versions
@@ -174,61 +173,53 @@ Which number a release bumps:
 ### Build features
 
 Parts of SOS can be left out of the image at compile time
-([design note](design/build-features.md)). Each is a CMake option, on by default:
+([design note](design/build-features.md)). Each is a CMake option, on by default. The network
+(Wi-Fi, TLS, HTTP, NTS, SSH) is always built ([design/build-targets.md](design/build-targets.md)).
 
 | Option | What it is | Needs |
 |---|---|---|
-| `SOS_FEATURE_NET` | Wi-Fi, lwIP, `net`, `wifi`, `ping`, SNTP | the Wi-Fi chip (Pico 2 W) |
-| `SOS_FEATURE_TLS` | TLS 1.3 client, `tls` | NET |
-| `SOS_FEATURE_HTTP` | `http`, `fetch`, `man install`, `time zone install` | TLS |
-| `SOS_FEATURE_NTS` | authenticated time: `nts`, `time sync`, `time server` | TLS |
-| `SOS_FEATURE_SSH` | the SSH server and SFTP, `ssh`, `key` | NET |
 | `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` | |
-| `SOS_FEATURE_CHAT` | `who`, `wall`, `chat`; `sos.who`, `sos.wall` | SSH (the only other shells) |
+| `SOS_FEATURE_CHAT` | `who`, `wall`, `chat`; `sos.who`, `sos.wall` | |
 | `SOS_FEATURE_PAGER` | `more`, `<command> \| more` | |
 | `SOS_FEATURE_EDITOR` | `edit` | PAGER |
 | `SOS_FEATURE_MAN` | `man` | PAGER |
 | `SOS_FEATURE_FSCK` | `sd check`, the `sd-check` health check | |
 | `SOS_FEATURE_ARCHIVE` | `gzip`, `gunzip`, `zcat`, `tar` (and zlib) | |
+| `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP) | |
+| `SOS_FEATURE_DIRTABLE` | in-RAM tables of large directories (#1008); off by default | |
 
 The security core (root secret, sealed configuration, console password, health checks,
 watchdog) and the SD card's file commands are always built. Turning on a feature whose dependency is off stops the configure
 with a message saying what to turn off too; a feature left unset follows its dependencies, so
-`-DSOS_FEATURE_NET=OFF` also leaves out TLS, HTTP, NTS and SSH. Each option is `AUTO` (the
-default), `ON` or `OFF`, and a build directory remembers only what it was given, so turning NET
+`-DSOS_FEATURE_PAGER=OFF` also leaves out EDITOR and MAN. Each option is `AUTO` (the
+default), `ON` or `OFF`, and a build directory remembers only what it was given, so turning PAGER
 back on there brings the others back. A build directory configured before the options became
 `AUTO`/`ON`/`OFF` has them stored as plain `ON`/`OFF`, which now count as asked for: configure a
 fresh directory, or clear them once with `cmake -B build -U 'SOS_FEATURE_*'`.
 
-Presets for the usual combinations, each in its own build directory:
+Presets besides `debug`, `release` and `minsize`, each in its own build directory:
 
 ```sh
-cmake --preset offline && cmake --build --preset offline   # nothing over the air
-cmake --preset pico2 && cmake --build --preset pico2       # the plain Pico 2 (no Wi-Fi chip)
-cmake --preset minimal && cmake --build --preset minimal   # the security core, shell and card
-cmake --preset headless && cmake --build --preset headless # SSH, SFTP, time, HTTPS; no Lua etc.
-cmake --preset pico2-minimal && cmake --build --preset pico2-minimal
 cmake --preset plus2w && cmake --build --preset plus2w     # the Pimoroni Pico Plus 2 W
 cmake --preset plus2w-release && cmake --build --preset plus2w-release
 ```
 
-`PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default), `pico2`
-or `pimoroni_pico_plus2_w_rp2350`; any other is refused at configure time. The Plus 2 W builds
+`PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or
+`pimoroni_pico_plus2_w_rp2350`; any other is refused at configure time. The Plus 2 W builds
 with the Pico 2 W's features and has its own pin table (GPIO40-43, 45 and 47 are the board's) and
 VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just build <preset>`
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA (off: NET TLS HTTP
-NTS SSH)`), and Lua scripts read it with `sos.features()`. `help` and Tab list only what the
+On the board, `version` and `health` show the features line (`features: LUA CHAT PAGER EDITOR MAN
+FSCK ARCHIVE MAIL (off: DIRTABLE)`), and Lua scripts read it with `sos.features()`. `help` and Tab list only what the
 image has; a command left out answers as any unknown command does, and `<command> | more`
-without the pager says `more: not in this build`. A Pico 2 W built without NET doesn't drive the Wi-Fi chip at all: its LED stays off,
-and `power` can't read VSYS or USB power (they go through the chip).
+without the pager says `more: not in this build`.
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
 the sizes; any warning fails it. Besides the feature combinations on the debug preset, it builds
-`release` and `minsize` (those presets, everything on) and `burn` (the burn image, built only). `just features-fast` builds five of them (`full`, `minimal`,
-`offline`, `pico2`, and `full-test` for the code only the test commands compile) in under two
+`release` and `minsize` (those presets, everything on) and `burn` (the burn image, built only). `just features-fast` builds five of them (`full`, `no-lua`,
+`no-mail`, `plus2w`, and `full-test` for the code only the test commands compile) in under two
 minutes: run it before review on a change that adds an `#if SOS_HAVE_<NAME>` or touches the
 test commands. CI builds every combination on each pull request
 ([development](development.md#ci)).
@@ -290,8 +281,8 @@ set behind: `just prune-builds` deletes every set whose checkout no longer exist
 `SOS_BUILD_ROOT=<dir>` puts them under `<dir>` instead, on any filesystem; `SOS_BUILD_ROOT=` (set
 but empty) builds in the checkout. A build directory that already exists, directory or symlink,
 is left alone, so an older in-tree `build/` keeps working until it is deleted. A preset not
-run through `just` (`cmake --preset offline`) builds in the checkout unless its directory is
-already a symlink: `tools/build-dir.sh build-offline` first.
+run through `just` (`cmake --preset plus2w`) builds in the checkout unless its directory is
+already a symlink: `tools/build-dir.sh build-plus2w` first.
 
 The directory beside them also holds a symlink back to each other top-level entry of the
 checkout (`src`, `lib`, `tests`...), so `../src` means the same files from the real build
