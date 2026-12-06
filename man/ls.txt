@@ -13,7 +13,7 @@ DESCRIPTION
     as failed. A job: it does a little work per pass of the main loop, so the
     console, SSH and the watchdog keep going, and Ctrl-C stops it. The card
     keeps dates in UTC; they are shown in the board's time zone with its name
-    ('14:03 CET'; 'UTC' with no zone set, see 'time zone'). A file that is
+    ('14:03 CET'; 'UTC' with no zone set, see 'timectl zone'). A file that is
     still being written ('tee', '>', 'cp', an SFTP upload) and hasn't been
     synced yet shows size 0, with 'being written' in place of the date; after
     a sync, the size and date as of that sync.

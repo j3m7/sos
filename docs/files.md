@@ -106,13 +106,13 @@ SOS keeps its own data in two trees; everything else on the card is yours
 |---|---|
 | `/sys/log/` | the log files ([System](system.md)) |
 | `/sys/man/` | the manual pages (`man install`) |
-| `/sys/tz/zones.bundle` | the time zone bundle (`time zone install`) |
+| `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |
 | `/sys/tmp/` | `sd test`'s file, `sd-test` |
 | `/var/conf/tls/roots.pem` | extra trusted roots ([TLS](tls.md#trusted-root-certificates)) |
 | `/var/conf/mail/<name>` | mail accounts |
 | `/var/mail/<account>/` | mail (Maildir++); sync state in `/var/mail/_state/<account>/` |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot ([Lua](lua.md)) |
-| `/var/inbox/` | files uploaded for a console install (`man install --from`, `time zone install --from`) |
+| `/var/inbox/` | files uploaded for a console install (`man install --from`, `timectl zone install --from`) |
 
 Each writer makes the directories it needs, so a card that has never had a log line has no
 `/sys/log`.
@@ -129,7 +129,7 @@ console. Anyone may read all of it. A refused change says `<command>: <path>: no
 change this path`. The check reads paths as FatFs does, so case, `\`, `..` and trailing dots
 don't get past it (`/SYS.`, `\var\conf`, `/x/../sys`). SOS's own commands still write `/sys`
 from any shell, but only from sources the caller can't choose: the logger, and `man install`
-and `time zone install`, which download from fixed URLs.
+and `timectl zone install`, which download from fixed URLs.
 
 ## Checksums
 

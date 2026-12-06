@@ -657,7 +657,7 @@ target_include_directories(test_timeconv PRIVATE ${SOS_ROOT}/src)
 add_test(NAME timeconv COMMAND test_timeconv)
 
 # src/time/timetrust.c: trusting the clock (#488): the floor, the boot check, the relaxed retry's
-# rule and `time set`'s value.
+# rule and `timectl set`'s value.
 add_executable(test_timetrust test_timetrust.c ${SOS_ROOT}/src/time/timetrust.c
                ${SOS_ROOT}/src/time/timeconv.c)
 target_include_directories(test_timetrust PRIVATE ${SOS_ROOT}/src)
@@ -798,7 +798,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_compile_options(wolfcrypt_host PRIVATE -w)     # third-party code: its warnings aren't ours
 
     # cmake/bundle_hashes.cmake: the SHA-256s the firmware embeds for the downloads of
-    # `man install` and `time zone install` are man/pages.tar.gz's and tz/zones.bundle.gz's as
+    # `man install` and `timectl zone install` are man/pages.tar.gz's and tz/zones.bundle.gz's as
     # committed (#991, #994). The same header serves the install tests' builds.
     include(${SOS_ROOT}/cmake/bundle_hashes.cmake)
     sos_bundle_hashes(${SOS_ROOT} ${CMAKE_CURRENT_BINARY_DIR}/generated)

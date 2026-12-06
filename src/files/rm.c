@@ -205,12 +205,13 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
 
 // --- the command ---------------------------------------------------------------------------------
 
-// Why `path` (resolved; `dir`: a directory) may not be deleted, or NULL. Checked before
-// anything of it is. The working directories are the live ones, this shell's included.
+// Why `path` (resolved; `dir`: a directory; `in_cwd`: samepath_move(path, sh->cwd)) may not
+// be deleted, or NULL. Checked before anything of it is. The working directories are the live
+// ones, this shell's included.
 static const char *refusal(shell_t *sh, const char *path, bool recursive, bool dir,
-                           const char **who) {
+                           samepath_t in_cwd, const char **who) {
     *who = NULL;
-    if (!strcmp(path, "/") || rm_cwd_within(path, sh->cwd))
+    if (!strcmp(path, "/") || in_cwd != SAMEPATH_APART)     // rm_cwd_within(path, sh->cwd)
         return "is the current directory or above it";
     if (!files_write_allowed(sh, path))
         return "not allowed to change this path";
@@ -235,17 +236,26 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
+    // One look at the path answers both "is it the working directory or above it" and "what
+    // is it" (#1011: in a large directory each lookup scans it). Not found (or too long to
+    // compare), f_stat() says why, as before.
+    samepath_stat_t ps = {0};
+    samepath_t in_cwd = strcmp(path, "/") ? samepath_move_stat(path, sh->cwd, &ps, NULL)
+                                          : SAMEPATH_INSIDE;
+    FRESULT fr = FR_OK;
+    if (!ps.found)
+        fr = f_stat(path, &ps.fi);
+    const FILINFO *fi = &ps.fi;
     const char *who;
-    const char *why = refusal(sh, path, rj->recursive, fr == FR_OK && (fi.fattrib & AM_DIR), &who);
+    const char *why = refusal(sh, path, rj->recursive, fr == FR_OK && (fi->fattrib & AM_DIR),
+                              in_cwd, &who);
     if (why) {
         say(sh, true, "rm: ", arg, ": ", why, who ? " (" : "", who ? who : "", who ? ")" : "",
             NULL);
         shell_job_failed(sh);
         return;
     }
-    if (fr == FR_OK && (fi.fattrib & AM_DIR) && rj->recursive) {
+    if (fr == FR_OK && (fi->fattrib & AM_DIR) && rj->recursive) {
         int slot = -1;
         for (int i = 0; i < RM_RUNNING_MAX && slot < 0; i++)
             if (!running[i])
@@ -268,7 +278,7 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
         fr = f_unlink(path);
     if (fr == FR_OK) {
         if (rj->verbose)
-            say(sh, false, "deleted ", path, fi.fattrib & AM_DIR ? "/" : "", NULL);
+            say(sh, false, "deleted ", path, fi->fattrib & AM_DIR ? "/" : "", NULL);
         return;
     }
     why = files_error_at(fr, FILES_DELETE, path);

@@ -333,9 +333,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
     shell_printf(sh, "version           firmware commit, board serial, chip revision, secure boot\n");
-    shell_printf(sh, "time [sync]       date and time (UTC) / set clock and RTC from NTS\n");
-    shell_printf(sh, "time auto|server  periodic sync / NTS server settings\n");
-    shell_printf(sh, "time cal [ppm]    RTC calibration: how fast the RTC runs\n");
+    shell_printf(sh, "timectl [sync]    date and time (UTC) / set clock and RTC from NTS\n");
+    shell_printf(sh, "timectl auto|server  periodic sync / NTS server settings\n");
+    shell_printf(sh, "timectl cal [ppm] RTC calibration: how fast the RTC runs\n");
     shell_printf(sh, "nts [ke]          NTS status / key exchange (development)\n");
     shell_printf(sh, "nts query         authenticated NTS time query; reports the offset\n");
     shell_printf(sh, "tls roots         trusted root certificates (built-in and SD card)\n");
@@ -405,7 +405,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "glitch watch|on <0-3>, glitch off|default  glitch detector: log triggers / reset on them (default: on 3)\n");
         shell_printf(sh, "log console|history|file <level>  set log levels (until reboot)\n");
         shell_printf(sh, "log rotate [every <N>d|at <HH:MM>]  rotate the log files now / when\n");
-        shell_printf(sh, "time sync sntp    one unauthenticated SNTP sync (" SOS_NTP_SERVER ")\n");
+        shell_printf(sh, "timectl sync sntp one unauthenticated SNTP sync (" SOS_NTP_SERVER ")\n");
         shell_printf(sh, "nts ke <host>     key exchange with another server (development)\n");
         shell_printf(sh, "wifi set|connect  change the first network / reconnect\n");
         shell_printf(sh, "wifi add|remove <n>|prefer <n>  more networks: the first in reach is used\n");
@@ -416,8 +416,8 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "key add [line]    trust a public key (paste an authorized_keys line)\n");
         shell_printf(sh, "key del <n>       stop trusting key n\n");
         shell_printf(sh, "hostname <name>   set the hostname\n");
-        shell_printf(sh, "time auto <h>|off sync the clock from NTS every h hours (default off)\n");
-        shell_printf(sh, "time server <name>|default  set the NTS server\n");
+        shell_printf(sh, "timectl auto <h>|off sync the clock from NTS every h hours (default off)\n");
+        shell_printf(sh, "timectl server <name>|default  set the NTS server\n");
         shell_printf(sh, "tls roots approve|forget  trust /certs/roots.pem for TLS / stop\n");
         shell_printf(sh, "tls roots add <host>  find, check and trust a server's root\n");
         shell_printf(sh, "pin [<n> [in [up|down|none] | out 0|1 | toggle | watch]]  read and set GPIO pins\n");
@@ -710,6 +710,12 @@ static void cmd_mem_test(shell_t *sh, char *args) {
             mem_held_summary(sh);
         return;
     }
+    if (!strcmp(w1, "stack") && w2 && !strcmp(w2, "reset") && !w3) {   // #918
+        size_t before = stackmon_repaint();
+        shell_printf(sh, "stack: peak was %u of %u bytes; counting again from %u\n",
+                     (unsigned)before, (unsigned)stackmon_size(), (unsigned)stackmon_peak());
+        return;
+    }
     if (!strcmp(w1, "largest") && !w2) {      // heap_largest_free() against a search (#687)
         size_t lists = 0;
         unsigned lo = ~0u, hi = 0, sum = 0;
@@ -751,7 +757,7 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         return;
     }
     shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
-                      "| mem release [first [<seconds>]] | mem largest\n");
+                      "| mem release [first [<seconds>]] | mem largest | mem stack reset\n");
     shell_job_failed(sh);
 }
 #endif
@@ -1880,7 +1886,7 @@ static void format_up(char *buf, size_t len, uint32_t s) {
 }
 
 // `uptime history`: the history sector (core/history.h), newest first: each boot with its reason
-// and how long the board had been up before it, each time sync that set the RTC, `time set`, and
+// and how long the board had been up before it, each time sync that set the RTC, `timectl set`, and
 // the NTS floor (time/timetrust.h).
 static void cmd_uptime_history(shell_t *sh) {
     const uint8_t *sector = history_sector();
@@ -2335,9 +2341,10 @@ static const shell_word_t http_words[] = {
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t mem_hold_words[] = {W("leave"), W("holes"), END};
 static const shell_word_t mem_release_words[] = {W("first"), END};
+static const shell_word_t mem_stack_words[] = {W("reset"), END};
 static const shell_word_t mem_words[] = {
     {"hold", mem_hold_words, SHELL_ADMIN}, {"release", mem_release_words, SHELL_ADMIN},
-    {"largest", NULL, SHELL_ADMIN}, END};
+    {"largest", NULL, SHELL_ADMIN}, {"stack", mem_stack_words, SHELL_ADMIN}, END};
 #endif
 static const shell_word_t health_words[] = {
     {"run", SHELL_VALUES_OF(health_names), SHELL_ADMIN},
@@ -2368,7 +2375,7 @@ static const shell_cmd_t commands[] = {
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
-    {"time", time_command, NULL, time_words, 0},
+    {"timectl", timectl_command, NULL, timectl_words, 0},
     {"tls", tls_command, NULL, tls_words, 0},
     {"nts", nts_command, NULL, nts_words, 0},
 #ifdef SOS_TEST_COMMANDS

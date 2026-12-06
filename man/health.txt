@@ -65,8 +65,8 @@ DESCRIPTION
                     features hold is within what is in use; in use plus free
                     is the arena); FAIL if the heap reaches the stack guard
         rtc-drift   every 10 minutes: the drift the last sync measured (see
-                    'time'). WARN when the RTC is surely more than 20 ppm off
-                    (with the 'time cal' value to correct it), or the board's
+                    'timectl'). WARN when the RTC is surely more than 20 ppm off
+                    (with the 'timectl cal' value to correct it), or the board's
                     crystal more than 65 ppm; FAIL beyond 1000 ppm. SKIP until
                     two syncs, and while the uncertainty is too large to say
     and these count what the Wi-Fi driver, the card's bus and the network
@@ -159,7 +159,7 @@ THE LED
         2 short blinks      no Wi-Fi, or no address
         1 long blink (1 s)  the clock isn't set, or the RTC's time is
                             waiting to be checked: at boot until the
-                            network is up, or by NTS ('time')
+                            network is up, or by NTS ('timectl')
         on, short dark gap  a Lua script is running
         1 brief blink       all is well (the heartbeat)
 
