@@ -429,6 +429,11 @@ add_executable(test_partname test_partname.c)
 target_include_directories(test_partname PRIVATE ${SOS_ROOT}/src)
 add_test(NAME partname COMMAND test_partname)
 
+# src/core/utf8cut.h: UTF-8 cut to fit on a character boundary, from the start or the end (#886).
+add_executable(test_utf8cut test_utf8cut.c)
+target_include_directories(test_utf8cut PRIVATE ${SOS_ROOT}/src)
+add_test(NAME utf8cut COMMAND test_utf8cut)
+
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)
 target_include_directories(test_bigjob PRIVATE ${SOS_ROOT}/src)

@@ -105,7 +105,7 @@ static bool changed_since(const edit_t *e) {
 
 static void save(shell_t *sh, edit_t *e) {
     char tmp[PATH_LEN + sizeof(TMP_SUFFIX)];
-    char msg[96];
+    char msg[PATH_LEN + 96];    // whole: editor_message() cuts it on a character boundary (#886)
     snprintf(tmp, sizeof(tmp), "%s%s", e->path, TMP_SUFFIX);
     if (!files_write_allowed(sh, e->path) || !files_write_allowed(sh, tmp)) {
         editor_saved(&e->ed, false, "not saved: this path can only be changed on the console");
