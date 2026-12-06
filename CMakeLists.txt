@@ -521,6 +521,7 @@ set(SOS_SOURCES_FSCK
     src/files/fsck_check_board.c
     src/files/fsck_exfat.c
     src/files/fsck_plan.c
+    src/files/namehash.c            # the repeated-name check's key (#999), shared with DIRTABLE
     src/files/fsck_repair.c
 )
 set(SOS_SOURCES_ARCHIVE
@@ -581,6 +582,7 @@ foreach(f LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL DIRTABLE)
         list(APPEND SOS_SOURCES ${SOS_SOURCES_${f}})
     endif()
 endforeach()
+list(REMOVE_DUPLICATES SOS_SOURCES)    # namehash.c is in both FSCK and DIRTABLE
 # The commit being built (src/core/version.h), shown in the shell greeting and by `version`.
 # Regenerated at every build rather than at configure time, so it follows checkouts and commits.
 # SOS_DESCRIBE_TAG: a release build's tag (tools/release/build.sh --describe), recorded exactly;

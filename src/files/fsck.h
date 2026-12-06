@@ -127,6 +127,8 @@ typedef struct {
     uint32_t max_fragments;     // the most fragments in one file (0: no file has clusters)
     uint32_t fat_chained;       // exFAT: files without NoFatChain (FatFs reads their FAT)
     bool dirty;                 // VolumeFlags' dirty bit set
+    uint32_t dup_unchecked;     // directories whose repeated names weren't all checked (#999)
+    uint32_t dup_rereads;       // reads of a directory beyond pass 1's scan, for repeats
     char summary[FSCK_SUMMARY_MAX];  // once FSCK_DONE: "no problems" or "N problems; ..."
 } fsck_result_t;
 
