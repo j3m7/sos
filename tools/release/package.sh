@@ -13,7 +13,7 @@
 #                                      image with the Wi-Fi driver is published (THIRD_PARTY.md)
 #   sos-TAG-<preset>.unsealed.elf      the same ELF before any seal, for tools/release/seal.sh
 #   sos-TAG-man.tar.gz                 man/pages.tar.gz (`man install --from`, #991)
-#   sos-TAG-tz.bundle                  tz/zones.bundle (`time zone install --from`)
+#   sos-TAG-tz.bundle.gz               tz/zones.bundle.gz (`time zone install --from`, #994)
 #   sos-TAG-provision.conf.example     provision.conf.example
 #   sos-TAG-licenses.tar.gz            the license texts the images ship with (from the build job:
 #                                      tools/release/licenses.sh); refused without every one
@@ -71,7 +71,7 @@ done
 
 # The bundles and the example configuration, as committed.
 cp man/pages.tar.gz "$out/sos-$tag-man.tar.gz"
-cp tz/zones.bundle "$out/sos-$tag-tz.bundle"
+cp tz/zones.bundle.gz "$out/sos-$tag-tz.bundle.gz"
 cp provision.conf.example "$out/sos-$tag-provision.conf.example"
 
 # The tools: the scripts, and every SOS source the host programs they build include (the
