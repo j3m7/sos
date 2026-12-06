@@ -404,7 +404,7 @@ TEST(deleting_each_entry_given_skips_none) {
                 if (k >= 0 && k < DN)
                     seen[k] = true;
                 char p[96];
-                snprintf(p, sizeof(p), "/d/%s", names[i]);
+                snprintf(p, sizeof(p), "/d/%.79s", names[i]);
                 CHECK(lua_held_is_child(&h, p));
                 CHECK_EQ(f_unlink(p), FR_OK);           // the open directory stays valid
                 total++;
@@ -487,7 +487,7 @@ TEST(entries_made_between_pages) {
         int n = page_names("/d", &resume, &id, names, 300, &fr);
         CHECK(n > 10 && n < DN);
         char p[96];
-        snprintf(p, sizeof(p), "/d/%s", names[3]);      // a slot before the place, freed
+        snprintf(p, sizeof(p), "/d/%.79s", names[3]);      // a slot before the place, freed
         CHECK_EQ(f_unlink(p), FR_OK);
         CHECK(fsck_disk_put_file("/d/short", 1, 1));    // fits that slot
         CHECK(fsck_disk_put_file("/d/a-new-entry-whose-name-is-longer-than-any-entry-before-it",
