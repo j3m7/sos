@@ -8,8 +8,8 @@
 // Two kinds of owner:
 //   - reserved: SOS's fixed pins (pins_reserved, a static table): the UART console, the RTC's
 //     I2C, the SD card's SPI, and the board's own (the Wi-Fi chip and, on the Pico 2 W, VSYS
-//     sense; on the Pico Plus 2 W the Wi-Fi chip on the same pins, plus GPIO40-43, 45 and 47). The numbers below are the ones
-//     the drivers use (files/sdcard.c, time/rtc.c).
+//     sense; on the Pico Plus 2 W the Wi-Fi chip on the same pins, plus GPIO40-43, 45 and 47).
+//     The numbers below are the ones the drivers use (files/sdcard.c, time/rtc.c).
 //   - claimed: pins a setting or a feature takes at run time (pins_claim): the card-detect pin,
 //     Lua hardware access (#40).
 // Pure C, no SDK: the firmware, the host tests and tools/host (mkconfig) all use it. The board

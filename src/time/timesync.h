@@ -52,8 +52,8 @@ bool timesync_clock_verified(void);
 // network up) and found it inside its window (§3.4), or after the NTS sync it asked for was
 // accepted; a sync or `time set` counts unless that sync is owed. False while unset, before the
 // boot check has looked at an RTC time, and while its NTS sync is owed. On a board whose network
-// can't come up (timesync_network_possible()), a set RTC counts. A healthy board's RTC time counts once checked, though NTS hasn't verified it yet
-// this boot. cron's clock (docs/design/cron.md §5.2) and the LED's "clock" pattern (#709).
+// can't come up (timesync_network_possible()), a set RTC counts. A healthy board's RTC time
+// counts once checked, though NTS hasn't verified it yet this boot. cron's clock (docs/design/cron.md §5.2) and the LED's "clock" pattern (#709).
 bool timesync_clock_checked(void);
 
 // Whether the network can come up at all: the Wi-Fi chip started and a network is set (main.c,
