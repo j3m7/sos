@@ -1087,9 +1087,9 @@ If `glitch` shows a detector reset you didn't cause, note it: issue #100 tracks 
 
 ## 20. Build features
 
-Parts of SOS can be left out of the image at build time: each is a CMake option
-`SOS_FEATURE_<NAME>`, `AUTO` (the default), `ON` or `OFF`
-([docs/building.md](building.md#build-features)). The network is always built. This section
+Three parts of SOS can be left out of the image at build time: Lua, mail and the directory
+tables, each a plain CMake option `SOS_FEATURE_<NAME>`, `ON` (the default) or `OFF`
+([docs/building.md](building.md#build-features)). Everything else is always built. This section
 builds images on this machine, then flashes a reduced one to the board and puts main back.
 Flashing leaves the configuration alone, so Wi-Fi, keys and the password are the same
 afterwards.
@@ -1102,41 +1102,30 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 ```
 
 1. **[host]** `just features`
-   You should see: `cache ok`, 17 combinations built into `build-features/<name>`, no
-   warnings, and their sizes (2026-12-06): about 1.74 MB of code for the full image, 1.53 MB
-   without Lua. It takes a while.
-2. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_EDITOR=ON`
-   You should see: the configure stops with `SOS_FEATURE_EDITOR needs SOS_FEATURE_PAGER: turn it
-   off too (-DSOS_FEATURE_EDITOR=OFF), or turn SOS_FEATURE_PAGER on`.
-3. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_PAGER=OFF`
-   You should see: it configures, and its `SOS features:` line ends with `(off: PAGER EDITOR MAN)`:
-   left at `AUTO`, EDITOR and MAN follow their dependency. Then `rm -rf build-x`.
-4. **[host]** The reduced image, everything off that can be:
+   You should see: `cache ok: an unknown board is refused`, 11 combinations built into
+   `build-features/<name>`, no warnings, and their sizes (2026-12-06): about 1.75 MB of code for
+   the full image, 1.55 MB without Lua. It takes a while.
+2. **[host]** The reduced image, everything off that can be:
    `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced
-   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_FSCK=OFF
-   -DSOS_FEATURE_ARCHIVE=OFF -DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF &&
+   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF &&
    cmake --build build-reduced`, then
    `just flash-check build-reduced`
    You should see: the image built and signed with the dev key (`e2f7...0d51`). If it says
    not signed, **stop**: dev-1 boots only dev-key-signed images, and `local.cmake` is missing.
-5. **[host]** Check nobody else holds the board's port:
+3. **[host]** Check nobody else holds the board's port:
    `fuser /dev/serial/by-id/*F94525FD61D9A1CC*` should print nothing besides your own picocom
    (quit picocom first to be sure). If another session is mid-slot, ask the Reviewer.
    Then `just flash $SOS_FLASH_SERIAL build-reduced`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
-6. **[console]** `version`
-   You should see: `features: none (off: LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL
-   DIRTABLE)`.
-7. `sd check`
-   You should see: `sd check: not in this build (no file system checker)`.
-8. `dmesg | more`
-   You should see: `more: not in this build (no pager)`.
-9. `lua`, `tar tf x`, `edit x`, `chat`, `mail`
+4. **[console]** `version`
+   You should see: `features: none (off: LUA MAIL DIRTABLE)`.
+5. `lua`, `mail`
    You should see: each answers `<command>: unknown command (try 'help')`.
-10. `ls /`, `cat /sys/log/user.log | tail 3`, `net`
-   You should see: the card's files (file commands are always built, and the card still
-   opens), and Wi-Fi connected: the network is in every image.
-11. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
+6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd check`, `sd mount`, `net`
+   You should see: the card's files, the pager, the checker's report ending in `the card stays
+   unmounted`, the card mounted again, and Wi-Fi connected: the file commands, the pager, the
+   checker and the network are in every image.
+7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash $SOS_FLASH_SERIAL build`, and `rm -rf build-reduced`.
    You should see: after login, `version` shows a `features:` line with everything on and no
    `(off: ...)`; `ssh $B` logs in.

@@ -1,7 +1,8 @@
 # Build targets: boards, carriers, and options for Lua and mail only
 
-Status (2026-12-06): for review (the user took it out of draft). Not to be merged until the user
-says so. Nothing is built. Supersedes the option model of [build-features.md](build-features.md):
+Status (2026-12-06): merged at the user's word (#1058). Phase 2 (releases without images, #1060)
+and phase 3 (the network always built, #1065) are built and merged; phase 4 (the six small
+options folded in) is built. Supersedes the option model of [build-features.md](build-features.md):
 its decisions 1 and 9, §3, §6, §8 and phase 7; phase 6 (FILES) returns in another form, following
 the carrier. That note stays as the record of how the `#if SOS_HAVE_` seams were built, and its
 decisions 2-8 and 10 still hold.
