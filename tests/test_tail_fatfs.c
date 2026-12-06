@@ -243,6 +243,31 @@ static void last_lines(BYTE fmt) {
     card_end();
 }
 
+// #986: several files, each after a `==> <file> <==` header (a blank line between); one that
+// can't be read is reported, the rest shown, and the command fails once. -f follows one file.
+static void several_files(BYTE fmt) {
+    card(fmt);
+    write_file("/a.txt", "one\ntwo\nthree\n");
+    write_file("/b.txt", "x\ny\n");
+    run("tail 2 /a.txt /b.txt");
+    while (step(0)) {}
+    CHECK_OUT("==> /a.txt <==\ntwo\nthree\n\n==> /b.txt <==\nx\ny\n");
+    CHECK(failed_calls == 0);
+    run("tail 1 /none.txt /a.txt /none.txt /b.txt");
+    while (step(0)) {}
+    CHECK_OUT("tail: /none.txt: no such file\n==> /a.txt <==\nthree\n"
+              "tail: /none.txt: no such file\n\n==> /b.txt <==\ny\n");
+    CHECK(failed_calls == 1);
+    run("tail /none.txt /none.txt");                 // none readable: no job, failed
+    CHECK(!job && failed_calls == 1);
+    run("tail -f /a.txt /b.txt");
+    CHECK(strstr(out, "tail: -f follows one file") != NULL && !job && failed_calls == 1);
+    run("tail 5 /a.txt");                           // a count, then one file: no header
+    while (step(0)) {}
+    CHECK_OUT("one\ntwo\nthree\n");
+    card_end();
+}
+
 static void refusals(BYTE fmt) {
     card(fmt);
     run("tail /none.txt");
@@ -356,6 +381,7 @@ static void each_format(void (*t)(BYTE)) {
 
 TEST_MAIN(
     each_format(last_lines);
+    each_format(several_files);
     each_format(refusals);
     each_format(follows);
     each_format(follows_a_burst);

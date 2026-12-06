@@ -11,6 +11,7 @@
 #include "files/path.h"
 #include "shell/clear_cmd.h"
 #include "shell/complete.h"
+#include "shell/fileform.h"
 #include "shell/login.h"
 #include "core/log.h"
 #include "shell/shell.h"
@@ -662,6 +663,21 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         }
         return true;
     }
+    if (!strcmp(argv[0], FILEFORM_CAT) && argc >= 3) {  // files.c's: each file marked (#986)
+        size_t len = 0;                     // logged without words_join(), which would clobber
+        cmd[0] = '\0';                      // the names: a runv command's words stay as they are
+        for (int i = 0; i < argc; i++)
+            len += (size_t)snprintf(cmd + len, sizeof(cmd) - len, i ? " %s" : "%s", argv[i]);
+        if (n_executed < 16)
+            strcpy(executed[n_executed], cmd);
+        n_executed++;
+        for (int i = 2; i < argc; i++) {
+            shell_file_mark(sh, argv[i], argc > 3);
+            shell_write(sh, "one\ntwo\nthree\nfour\n", 19);
+            shell_file_mark(sh, NULL, argc > 3);
+        }
+        return true;
+    }
     const char *args = words_join(argc, argv);
     snprintf(cmd, sizeof(cmd), args ? "%s %s" : "%s", argv[0], args);
     if (!strcmp(argv[0], "nosuch"))        // no such command: shell.c's returns false
@@ -878,7 +894,8 @@ static const shell_cmd_t t_commands[] = {
 static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
 static const shell_cmd_t t_files[] = {
     C("ls"), {"lua", NULL, NULL, t_lua, SHELL_PATH}, {"log", NULL, NULL, t_log, 0},
-    {"cat", NULL, NULL, NULL, SHELL_PATH}, {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
+    {"cat", NULL, NULL, NULL, SHELL_PATH}, {FILEFORM_CAT, NULL, NULL, NULL, SHELL_HIDDEN},
+    {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
     {"echo", NULL, NULL, NULL, 0}, {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN},
     {"chat", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"jobs", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
@@ -3020,24 +3037,44 @@ TEST(full_screen_job_gets_ctrl_z_and_shift_keys) {
     type("\x15\r");
 }
 
-// #715: head, grep and wc with a file are `cat <file> | ...`, stages after them kept; without a
-// file they are what they were (only after a pipe), reaching the command table.
+// #715, #986: head, grep and wc with files are `cat-files <filter> <file>... | ...`, stages after
+// them kept; without a file they are what they were (only after a pipe), reaching the command
+// table. With one file the output is as for a pipe.
 TEST(filters_with_a_file_run_cat_through_them) {
     start(&io_plain);
     type("head 2 /f\r");
     CHECK_EQ(n_executed, 1);
-    CHECK(!strcmp(executed[0], "cat /f"));
+    CHECK(!strcmp(executed[0], FILEFORM_CAT " head /f"));
     CHECK_OUT("head 2 /f\none\ntwo\nsos> ");
     clear_out();
     type("grep -v t '/my file' | wc\r");
-    CHECK(!strcmp(executed[1], "cat /my file"));
+    CHECK(!strcmp(executed[1], FILEFORM_CAT " grep /my file"));
     CHECK_OUT("grep -v t '/my file' | wc\n2 2 9\nsos> ");
     clear_out();
     type("wc /f > /out\r");                    // a redirect after it: the count goes to the file
-    CHECK(!strcmp(executed[2], "cat /f"));
+    CHECK(!strcmp(executed[2], FILEFORM_CAT " wc /f"));
     clear_out();
     type("head 5\r");                         // a count, no file: the command, as before
     CHECK(!strcmp(executed[3], "head 5"));
+}
+
+// #986: with several files, GNU's markers: grep's `<file>:`, head's headers, wc's line per file
+// and total. They come from the file marks, so a stage after the filter sees them as text.
+TEST(filters_with_several_files_mark_each_file) {
+    start(&io_plain);
+    type("head 1 /a /b\r");
+    CHECK(!strcmp(executed[0], FILEFORM_CAT " head /a /b"));
+    CHECK_OUT("head 1 /a /b\n==> /a <==\none\n\n==> /b <==\none\nsos> ");
+    clear_out();
+    type("grep -n o /a /b\r");
+    CHECK_OUT("grep -n o /a /b\n/a:1:one\n/a:2:two\n/a:4:four\n/b:1:one\n/b:2:two\n/b:4:four\n"
+              "sos> ");
+    clear_out();
+    type("wc /a /b\r");
+    CHECK_OUT("wc /a /b\n4 4 19 /a\n4 4 19 /b\n8 8 38 total\nsos> ");
+    clear_out();
+    type("grep t /a /b | wc\r");             // the prefix is part of the lines counted
+    CHECK_OUT("grep t /a /b | wc\n4 4 32\nsos> ");
 }
 
 TEST(pipe_with_a_filter_lets_a_question_and_raw_mode_through) {
@@ -7202,6 +7239,7 @@ TEST_MAIN(
     RUN(capture_ctrl_z_is_the_full_screen_jobs_key);
     RUN(full_screen_job_gets_ctrl_z_and_shift_keys);
     RUN(filters_with_a_file_run_cat_through_them);
+    RUN(filters_with_several_files_mark_each_file);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);
     RUN(pipe_with_a_filter_ends_with_the_session);

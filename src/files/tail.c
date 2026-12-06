@@ -23,8 +23,13 @@
 #define LINES_MAX    999999ul       // as `| tail <n>`
 
 typedef struct {
-    char path[PATH_LEN];        // resolved
-    char name[PATH_LEN];        // as typed, for messages
+    char path[PATH_LEN];        // the file being read, resolved
+    const char *name;           // ... as typed, for messages: names[next]
+    char **names;               // the files as typed, copied (files_copy_names())
+    int next, n;                // names[next] is being read, of n
+    unsigned long want;         // lines from each
+    bool failed;                // a file couldn't be read: the job ends as failed
+    bool shown;                 // a file has been shown: a blank line before the next header
     bool follow;
     files_card_t card;          // the card mounted at the start: another one ends -f
     FSIZE_t pos;                // what has been read of the file
@@ -62,9 +67,55 @@ static FRESULT read_at(tail_job_t *j, FSIZE_t pos, size_t max, UINT *got) {
 }
 
 static bool tail_end(tail_job_t *j, bool ok, shell_t *sh) {
-    if (!ok)
+    if (!ok || j->failed)
         shell_job_failed(sh);
+    heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
+    return false;
+}
+
+// Read names[next]'s last `want` lines into buf (after a `==> <file> <==` header when there
+// are several files, GNU tail's), or say why not and go on to the next. False when no file is
+// left.
+static bool load_next(shell_t *sh, tail_job_t *j) {
+    for (; j->next < j->n; j->next++) {
+        j->name = j->names[j->next];
+        if (!path_resolve(sh->cwd, j->name, j->path, PATH_LEN)) {
+            shell_eprintf(sh, "tail: %s: path too long\n", j->name);
+            j->failed = true;
+            continue;
+        }
+        FILINFO fi;
+        FRESULT fr = f_stat(j->path, &fi);
+        if (fr == FR_OK && (fi.fattrib & AM_DIR))
+            fr = FR_DENIED;
+        UINT got = 0;
+        FSIZE_t from = 0;
+        if (fr == FR_OK) {
+            from = fi.fsize > TAIL_FILE_READ ? fi.fsize - TAIL_FILE_READ : 0;
+            fr = read_at(j, from, TAIL_FILE_READ, &got);
+        }
+        if (fr != FR_OK) {
+            shell_eprintf(sh, "tail: %s: %s\n", j->name,
+                          fr == FR_DENIED ? "is a directory" : files_error(fr));
+            j->failed = true;
+            continue;
+        }
+        if (j->n > 1)
+            shell_printf(sh, "%s==> %s <==\n", j->shown ? "\n" : "", j->name);
+        j->shown = true;
+        // From the middle of the file: the first line read is part of one, not a line of its own.
+        size_t start = 0;
+        if (from > 0) {
+            const char *nl = memchr(j->buf, '\n', got);
+            if (nl && (size_t)(nl - j->buf) + 1 < got)
+                start = (size_t)(nl - j->buf) + 1;
+        }
+        j->off = start + last_lines(j->buf + start, got - start, j->want);
+        j->len = got;
+        j->pos = from + got;
+        return true;
+    }
     return false;
 }
 
@@ -127,8 +178,10 @@ static bool tail_step(shell_t *sh, void *arg, bool cancel) {
         return tail_end(j, true, sh);
     if (!drain(sh, j))
         return true;                        // the terminal is full: wait
-    if (!j->follow)
-        return tail_end(j, true, sh);
+    if (!j->follow) {
+        j->next++;
+        return load_next(sh, j) ? true : tail_end(j, true, sh);
+    }
     uint64_t now = time_us_64();
     if (now < j->next_us)
         return true;                        // nothing to do until the next poll
@@ -136,6 +189,15 @@ static bool tail_step(shell_t *sh, void *arg, bool cancel) {
     if (!poll_file(sh, j))
         return tail_end(j, false, sh);
     drain(sh, j);
+    return true;
+}
+
+static bool all_digits(const char *s) {
+    if (!*s)
+        return false;
+    for (; *s; s++)
+        if (*s < '0' || *s > '9')
+            return false;
     return true;
 }
 
@@ -157,60 +219,46 @@ static void run_tail(shell_t *sh, int argc, char **argv) {
         follow = true;
         i++;
     }
-    if (argc - i == 2 && parse_count(argv[i], &want))
+    // A first word of digits followed by more is the count (as head's file form): `tail 0 a`
+    // is a bad count, not the files 0 and a. Alone it's a count without a file: `tail 5`.
+    bool ok = argc - i >= 1 && !all_digits(argv[i]);
+    if (argc - i >= 2 && all_digits(argv[i])) {
+        ok = parse_count(argv[i], &want);
         i++;
-    unsigned long count_only;               // `tail 5`: a count, not a file named 5 (as head)
-    if (argc - i != 1 || !*argv[i] || parse_count(argv[i], &count_only)) {
-        shell_eprintf(sh, "usage: tail [-f] [<lines>] <file>, or <command> | tail [<lines>]  "
+    }
+    for (int k = i; ok && k < argc; k++)
+        ok = *argv[k] != '\0';
+    if (!ok) {
+        shell_eprintf(sh, "usage: tail [-f] [<lines>] <file>..., or <command> | tail [<lines>]  "
                           "(1 to 999999, default 10)\n");
         shell_job_failed(sh);
         return;
     }
+    if (follow && argc - i > 1) {
+        shell_eprintf(sh, "tail: -f follows one file\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (!sdcard_mount(sh))                  // says why
+        return;
     tail_job_t *j = heap_alloc(HEAP_FILES, sizeof(*j));
-    if (!j) {
+    char **names = j ? files_copy_names(argc - i, (const char *const *)argv + i) : NULL;
+    if (!names) {
         shell_eprintf(sh, "tail: out of memory\n");
         shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
         return;
     }
     memset(j, 0, offsetof(tail_job_t, buf));
     j->follow = follow;
-    snprintf(j->name, sizeof(j->name), "%s", argv[i]);
-    if (!path_resolve(sh->cwd, argv[i], j->path, PATH_LEN)) {
-        shell_eprintf(sh, "path too long\n");
-        tail_end(j, false, sh);
-        return;
-    }
-    if (!sdcard_mount(sh)) {                // says why
-        tail_end(j, false, sh);
-        return;
-    }
+    j->want = want;
+    j->names = names;
+    j->n = argc - i;
     j->card = files_card();
-    FILINFO fi;
-    FRESULT fr = f_stat(j->path, &fi);
-    if (fr == FR_OK && (fi.fattrib & AM_DIR))
-        fr = FR_DENIED;
-    UINT got = 0;
-    FSIZE_t from = 0;
-    if (fr == FR_OK) {
-        from = fi.fsize > TAIL_FILE_READ ? fi.fsize - TAIL_FILE_READ : 0;
-        fr = read_at(j, from, TAIL_FILE_READ, &got);
-    }
-    if (fr != FR_OK) {
-        shell_eprintf(sh, "tail: %s: %s\n", j->name,
-                      fr == FR_DENIED ? "is a directory" : files_error(fr));
+    if (!load_next(sh, j)) {                // none could be read
         tail_end(j, false, sh);
         return;
     }
-    // From the middle of the file: the first line read is part of one, not a line of its own.
-    size_t start = 0;
-    if (from > 0) {
-        const char *nl = memchr(j->buf, '\n', got);
-        if (nl && (size_t)(nl - j->buf) + 1 < got)
-            start = (size_t)(nl - j->buf) + 1;
-    }
-    j->off = start + last_lines(j->buf + start, got - start, want);
-    j->len = got;
-    j->pos = from + got;
     j->next_us = time_us_64() + TAIL_POLL_US;
     shell_run_job(sh, tail_step, j);
 }

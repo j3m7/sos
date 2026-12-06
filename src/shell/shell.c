@@ -418,7 +418,7 @@ static void cmd_help(shell_t *sh) {
 #endif
     shell_printf(sh, "<command> | grep [-v] [-i] [-n] <text>  only the lines with the text\n");
     shell_printf(sh, "<command> | head|tail [<n>]  the first / last n lines (10); | wc counts\n");
-    shell_printf(sh, "grep|head|tail|wc ... <file>  the same over a file (tail reads only its end)\n");
+    shell_printf(sh, "grep|head|tail|wc ... <file>...  the same over files (tail reads only ends)\n");
     shell_printf(sh, "tail -f [<n>] <file>  the last lines, then what is added (Ctrl-C stops)\n");
     shell_printf(sh, "<command> | tee [-a] <file>  also write the output to a file (-a appends)\n");
 #if SOS_HAVE_PAGER
@@ -1937,7 +1937,7 @@ static void run_tee(shell_t *sh, char *args) { (void)args; run_stage(sh, "tee", 
 // head, grep and wc with a file are `cat <file> | ...` (shell/fileform.h, #715): reaching these
 // means there was none.
 static void run_filter(shell_t *sh, const char *form) {
-    shell_eprintf(sh, "usage: %s <file>, or <command> | %s\n", form, form);
+    shell_eprintf(sh, "usage: %s <file>..., or <command> | %s\n", form, form);
     shell_job_failed(sh);
 }
 static void run_grep(shell_t *sh, int argc, char **argv) {

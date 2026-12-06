@@ -80,6 +80,18 @@ STEPS = [
     ("refused producer", no_hash("ls /smoke-pipes/nosuch | sha256sum")),
     ("gzip in a pipe", then_expect("dmesg | gzip > /smoke-pipes/d.gz",
                                    "zcat /smoke-pipes/d.gz | head 1", [r"^\[ *\d+\.\d+\] "])),
+    # #986: several files, with GNU's markers.
+    ("cat several", same_counts("cat /smoke-pipes/t.txt /smoke-pipes/h.txt /smoke-pipes/t.txt | wc | grep -v x",
+                                "cat /smoke-pipes/t.txt /smoke-pipes/t.txt /smoke-pipes/h.txt | wc")),
+    ("wc several", ("wc /smoke-pipes/t.txt /smoke-pipes/h.txt",
+                    [r"^\d+ \d+ \d+ /smoke-pipes/t\.txt$", r"^\d+ \d+ \d+ /smoke-pipes/h\.txt$",
+                     r"^\d+ \d+ \d+ total$"])),
+    ("head several", ("head 1 /smoke-pipes/t.txt /smoke-pipes/h.txt",
+                      [r"^==> /smoke-pipes/t\.txt <==$", r"^==> /smoke-pipes/h\.txt <==$"])),
+    ("tail several", ("tail 1 /smoke-pipes/t.txt /smoke-pipes/nosuch /smoke-pipes/h.txt",
+                      [r"^==> /smoke-pipes/t\.txt <==$", r"nosuch: no such file", r"^==> /smoke-pipes/h\.txt <==$"])),
+    ("grep several", lines_all_match("grep -n sshd /smoke-pipes/t.txt /smoke-pipes/t.txt", r"^/smoke-pipes/t\.txt:\d+:.*sshd")),
+    ("ls several", ("ls /smoke-pipes/ /", [r"^/smoke-pipes/:$", r"^/:$"])),
     ("binary to terminal", ("dmesg | gzip", [r"compressed data not written to the terminal"])),
     ("pager", ("help | more", [r"\bhelp\b", r"q quits"], {"keys": "q"})),
 ]

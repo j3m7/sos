@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/shell/fileform.c (#715): `head [<n>] <file>`, `grep ... <text> <file>` and
-// `wc <file>` become `cat <file> | <filter>`, with the stages typed after them kept.
+// Unit tests for src/shell/fileform.c (#715, #986): `head [<n>] <file>...`, `grep ... <text>
+// <file>...` and `wc <file>...` become `cat-files <filter> <file>... | <filter>`, with the stages
+// typed after them kept.
 
 #include <stdio.h>
 #include <string.h>
@@ -52,23 +53,50 @@ static const char *rewrite(const char *in, bool *done) {
         (void)got_;                                                                         \
     } while (0)
 
+#define CAT FILEFORM_CAT " "
+
 TEST(the_three_filters) {
-    CHECK_REWRITE("head /a.txt", "cat /a.txt | head", 2);
-    CHECK_REWRITE("head 5 /a.txt", "cat /a.txt | head 5", 2);
-    CHECK_REWRITE("wc /a.txt", "cat /a.txt | wc", 2);
-    CHECK_REWRITE("grep wifi /a.txt", "cat /a.txt | grep wifi", 2);
-    CHECK_REWRITE("grep -v -i wifi /a.txt", "cat /a.txt | grep -v -i wifi", 2);
-    CHECK_REWRITE("grep -vn 'no route' /a.txt", "cat /a.txt | grep -vn no route", 2);
+    CHECK_REWRITE("head /a.txt", CAT "head /a.txt | head", 3);
+    CHECK_REWRITE("head 5 /a.txt", CAT "head /a.txt | head 5", 3);
+    CHECK_REWRITE("wc /a.txt", CAT "wc /a.txt | wc", 3);
+    CHECK_REWRITE("grep wifi /a.txt", CAT "grep /a.txt | grep wifi", 3);
+    CHECK_REWRITE("grep -v -i wifi /a.txt", CAT "grep /a.txt | grep -v -i wifi", 3);
+    CHECK_REWRITE("grep -vn 'no route' /a.txt", CAT "grep /a.txt | grep -vn no route", 3);
+}
+
+// #986: several files, all handed to cat-files, the filter's own words after the pipe.
+TEST(several_files) {
+    CHECK_REWRITE("head /a /b", CAT "head /a /b | head", 4);
+    CHECK_REWRITE("head 5 /a /b /c", CAT "head /a /b /c | head 5", 5);
+    CHECK_REWRITE("head 5 6", CAT "head 6 | head 5", 3);       // a count, then a file named 6
+    CHECK_REWRITE("wc /a /b", CAT "wc /a /b | wc", 4);
+    CHECK_REWRITE("grep -n x /a /b", CAT "grep /a /b | grep -n x", 4);
+    CHECK_REWRITE("grep -v -i 'no route' a b c | head 2",
+                  CAT "grep a b c | grep -v -i no route | head 2", 5);
 }
 
 TEST(stages_after_are_kept) {
-    CHECK_REWRITE("grep x /a | head 3", "cat /a | grep x | head 3", 2);
-    CHECK_REWRITE("head 5 /a > /b", "cat /a | head 5 > /b", 2);
-    CHECK_REWRITE("wc '/my file' | tee /c", "cat /my file | wc | tee /c", 2);
-    // The rewritten line's segments are argv slices: the filter's ends at the next operator.
+    CHECK_REWRITE("grep x /a | head 3", CAT "grep /a | grep x | head 3", 3);
+    CHECK_REWRITE("head 5 /a > /b", CAT "head /a | head 5 > /b", 3);
+    CHECK_REWRITE("wc '/my file' | tee /c", CAT "wc /my file | wc | tee /c", 3);
+    // The rewritten line's segments are argv slices: cat-files's ends at the pipe, the filter's
+    // at the next operator.
     bool done;
-    rewrite("grep -i x /a | wc", &done);
-    CHECK(w.v[3] && !strcmp(w.v[3], "grep") && w.v[6] == NULL && w.kind[6] == WORD_PIPE);
+    rewrite("grep -i x /a /b | wc", &done);
+    CHECK(w.v[4] == NULL && w.kind[4] == WORD_PIPE);
+    CHECK(w.v[5] && !strcmp(w.v[5], "grep") && w.v[8] == NULL && w.kind[8] == WORD_PIPE);
+    CHECK(!strcmp(w.v[9], "wc") && w.v[10] == NULL && w.n == 10);
+}
+
+// The words keep their kinds: a pattern's WORD_GLOB mark moves with its word (globbing.md §5).
+TEST(marks_move_with_their_words) {
+    bool done;
+    rewrite("grep x a* b?", &done);
+    CHECK(done);
+    CHECK(!strcmp(w.v[2], "a*") && (w.kind[2] & WORD_GLOB));
+    CHECK(!strcmp(w.v[3], "b?") && (w.kind[3] & WORD_GLOB));
+    CHECK(word_kind(&w, 0) == WORD_PLAIN && !(w.kind[0] & WORD_GLOB));
+    CHECK(!strcmp(w.v[6], "x") && !(w.kind[6] & WORD_GLOB));
 }
 
 TEST(no_file_no_rewrite) {
@@ -77,24 +105,33 @@ TEST(no_file_no_rewrite) {
     CHECK_KEPT("wc");
     CHECK_KEPT("grep x");
     CHECK_KEPT("grep -v x");
+    CHECK_KEPT("grep -v");
     CHECK_KEPT("tail /a.txt");                      // tail is a command of its own
     CHECK_KEPT("cat /a.txt | head 5");
     CHECK_KEPT("ls / | wc");
 }
 
 TEST(no_room_no_rewrite) {
-    // 31 words: two more don't fit in SHELL_WORDS_MAX (32).
-    char in[256] = "grep x /a";
-    for (int i = 0; i < 14; i++)
+    // 30 words: three more don't fit in SHELL_WORDS_MAX (32).
+    char in[256] = "grep x /a /b";
+    for (int i = 0; i < 13; i++)
         strcat(in, " | wc");
     bool done;
     rewrite(in, &done);
-    CHECK(w.n == 31 && !done);
+    CHECK(w.n == 30 && !done);
+    // 29 words: they do.
+    snprintf(in, sizeof(in), "grep x /a");
+    for (int i = 0; i < 13; i++)
+        strcat(in, " | wc");
+    rewrite(in, &done);
+    CHECK(w.n == 32 && done);
 }
 
 TEST_MAIN(
     RUN(the_three_filters);
+    RUN(several_files);
     RUN(stages_after_are_kept);
+    RUN(marks_move_with_their_words);
     RUN(no_file_no_rewrite);
     RUN(no_room_no_rewrite);
 )

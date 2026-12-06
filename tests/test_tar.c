@@ -490,6 +490,18 @@ void shell_job_failed(shell_t *s) {
     failed_calls++;
 }
 
+// files.c's cat-files (a file form's producer): nothing here has stages to tell.
+void shell_file_mark(shell_t *s, const char *name, bool many) {
+    (void)s;
+    (void)name;
+    (void)many;
+}
+
+bool shell_file_skip(shell_t *s) {
+    (void)s;
+    return false;
+}
+
 // The shell's line identity (shell_core.c): the shell itself here, as one line per shell.
 const void *shell_job_owner(shell_t *sh) {
     return sh;

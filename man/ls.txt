@@ -1,18 +1,21 @@
 NAME
-    ls - list a directory on the SD card
+    ls - list directories on the SD card
 
 SYNOPSIS
-    ls [<path>]
+    ls [<path>...]
 
 DESCRIPTION
     Lists the directory (the working directory without a path): each entry
-    with its size and date. A job: it does a little work per pass of the main
-    loop, so the console, SSH and the watchdog keep going, and Ctrl-C stops
-    it. The card keeps dates in UTC; they are shown in the board's time zone
-    with its name ('14:03 CET'; 'UTC' with no zone set, see 'time zone'). A
-    file that is still being written ('tee', '>', 'cp', an SFTP upload) and
-    hasn't been synced yet shows size 0, with 'being written' in place of the
-    date; after a sync, the size and date as of that sync.
+    with its size and date. A path that is a file shows that file's line. With
+    several paths each directory comes after a '<path>:' line, a blank line
+    between them; one that can't be read is reported, the others are still
+    listed, and the command then counts as failed. A job: it does a little
+    work per pass of the main loop, so the console, SSH and the watchdog keep
+    going, and Ctrl-C stops it. The card keeps dates in UTC; they are shown in
+    the board's time zone with its name ('14:03 CET'; 'UTC' with no zone set,
+    see 'time zone'). A file that is still being written ('tee', '>', 'cp', an
+    SFTP upload) and hasn't been synced yet shows size 0, with 'being written'
+    in place of the date; after a sync, the size and date as of that sync.
 
     SOS uses exFAT cards only ('sd format' makes one); the card is mounted
     when first used. Paths are relative to the shell's working directory

@@ -329,6 +329,26 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
         term_out(sh, buf, len);
 }
 
+// The pipeline write_out() writes into now, or NULL for the terminal (or nowhere).
+static pipeline_t *out_pipe(shell_t *sh) {
+    if (sh->chain && sh->chain->muted && chain_cur(sh))
+        return NULL;
+    if (to_ring(sh))
+        return &sh->chain->seg[sh->chain->cur];
+    return to_pipe(sh) ? &sh->pipe : NULL;
+}
+
+void shell_file_mark(shell_t *sh, const char *name, bool many) {
+    pipeline_t *p = out_pipe(sh);
+    if (p)
+        pipe_file(p, name, many);
+}
+
+bool shell_file_skip(shell_t *sh) {
+    const pipeline_t *p = out_pipe(sh);
+    return p && p->file_skip;
+}
+
 // The sink of a chain's inner segment: ring[cur]. A ring that can't take it (past
 // SHELL_PIPE_MAX) ends the command as failed (binary-pipes.md §2), and the reader sees
 // PIPE_IN_FAILED.

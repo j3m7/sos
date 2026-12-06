@@ -46,6 +46,12 @@ typedef struct {
     // Once a main-loop pass while the line runs, outside any write (pipe_tick()); NULL for none.
     // tee syncs its file here when the stream has stalled.
     void (*tick)(pipe_stage_t *st);
+    // A file form's files (fileform.h): called on the line's first stage only, before a file's
+    // bytes with its name as typed, and after them with NULL. `many`: the line names more than
+    // one file, so the stage marks which file its output comes from (grep's prefix, head's
+    // header, wc's line per file). The name lives until the call with NULL: a stage keeps no
+    // pointer to it past that. NULL for a filter that takes no files.
+    void (*file)(pipe_stage_t *st, const char *name, bool many);
 } pipe_filter_t;
 
 // The start of every stage's state (each filter's struct begins with one).
@@ -74,6 +80,8 @@ struct pipeline {
     bool discard;               // ... and has shut: what comes is dropped, the line goes on
     bool drain;                 // q left the pager over a file stage: the producer runs on to
                                 // its end as the shell's job (shell_core.c), nothing shown
+    bool file_skip;             // the first stage has what it wants of the file being read
+                                // (head in a file form): the producer goes on to the next
     pipe_sink_t sink;           // PIPE_SINK_PAGER only while capturing for `more`
     bool to_file;               // the line ends in `> path`: nothing reaches the terminal, so
                                 // its room is no measure of how much the line takes
@@ -207,6 +215,11 @@ int pipe_ring_get(pipe_ring_t *r, char *buf, size_t len);   // bytes, 0, or PIPE
 
 // For filters: pass bytes on to the next stage, or to the sink when there is none.
 void pipe_emit(pipe_stage_t *st, const char *buf, size_t len);
+
+// A file form's producer (files.c's `cat-files`): the file `name` starts, or (NULL) the one
+// started has ended. Passed to the first stage's file() unless the stream is closed. `many` as
+// in pipe_filter_t. pipe_file() clears file_skip.
+void pipe_file(pipeline_t *p, const char *name, bool many);
 
 // For head: nothing more is wanted from upstream. With a `tee` before it in the chain, the tee
 // stops passing bytes on but the stream goes on to the end, so the file is whole; else the

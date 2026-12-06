@@ -120,15 +120,18 @@ SEE ALSO
     version, rootsecret
 @@ cat
 NAME
-    cat - print a file
+    cat - print files
 
 SYNOPSIS
-    cat <file>
+    cat <file>...
 
 DESCRIPTION
-    Prints the file. A job: Ctrl-C stops it, and a slow SSH client slows it
-    down instead of losing output (about 130 KB/s over SSH). For reading a
-    long file a screen at a time, with search, use 'more'.
+    Prints the files, one after another, with nothing between them. A file
+    that can't be read is reported ('cat: <file>: no such file') and the
+    others are still printed; the command then counts as failed. A job: Ctrl-C
+    stops it, and a slow SSH client slows it down instead of losing output
+    (about 130 KB/s over SSH). For reading a long file a screen at a time,
+    with search, use 'more'.
 
     On the terminal the file shows as text: controls and escape sequences,
     invalid UTF-8 and invisible or bidi characters show as '.', so nothing in
@@ -811,7 +814,7 @@ NAME
     grep - only the lines of a command's output that hold a text
 
 SYNOPSIS
-    grep [-v] [-i] [-n] <text> <file>
+    grep [-v] [-i] [-n] <text> <file>...
     <command> | grep [-v] [-i] [-n] <text>
 
 DESCRIPTION
@@ -835,7 +838,11 @@ DESCRIPTION
     the pieces share the line's number.
 
     With a file, 'grep error <file>' is 'cat <file> | grep error', stages
-    after it as usual ('grep -i ssh /sys/log/auth.log | tail 5').
+    after it as usual ('grep -i ssh /sys/log/auth.log | tail 5'). With
+    several files, each line starts with its file's name and a ':' ('<file>:'
+    before -n's number), and -n counts each file's lines from 1. A file that
+    can't be read is reported, the others are still searched, and the
+    command then counts as failed.
 
 NOTES
     A text that
@@ -993,7 +1000,7 @@ NAME
     head - the first lines of a file or a command's output, then stop it
 
 SYNOPSIS
-    head [<n>] <file>
+    head [<n>] <file>...
     <command> | head [<n>]
 
 DESCRIPTION
@@ -1007,7 +1014,9 @@ DESCRIPTION
     five lines.
 
     With a file, 'head 5 <file>' is 'cat <file> | head 5': the file is read
-    until the lines are there. A word of digits alone is the count, not a
+    until the lines are there. With several files, each file's first n lines
+    come after a '==> <file> <==' line, a blank line between files; the
+    rest of each file isn't read. A word of digits alone is the count, not a
     file ('head 5' without a file says how to use it).
 
 NOTES
@@ -1747,20 +1756,23 @@ SEE ALSO
     passwd, intro
 @@ ls
 NAME
-    ls - list a directory on the SD card
+    ls - list directories on the SD card
 
 SYNOPSIS
-    ls [<path>]
+    ls [<path>...]
 
 DESCRIPTION
     Lists the directory (the working directory without a path): each entry
-    with its size and date. A job: it does a little work per pass of the main
-    loop, so the console, SSH and the watchdog keep going, and Ctrl-C stops
-    it. The card keeps dates in UTC; they are shown in the board's time zone
-    with its name ('14:03 CET'; 'UTC' with no zone set, see 'time zone'). A
-    file that is still being written ('tee', '>', 'cp', an SFTP upload) and
-    hasn't been synced yet shows size 0, with 'being written' in place of the
-    date; after a sync, the size and date as of that sync.
+    with its size and date. A path that is a file shows that file's line. With
+    several paths each directory comes after a '<path>:' line, a blank line
+    between them; one that can't be read is reported, the others are still
+    listed, and the command then counts as failed. A job: it does a little
+    work per pass of the main loop, so the console, SSH and the watchdog keep
+    going, and Ctrl-C stops it. The card keeps dates in UTC; they are shown in
+    the board's time zone with its name ('14:03 CET'; 'UTC' with no zone set,
+    see 'time zone'). A file that is still being written ('tee', '>', 'cp', an
+    SFTP upload) and hasn't been synced yet shows size 0, with 'being written'
+    in place of the date; after a sync, the size and date as of that sync.
 
     SOS uses exFAT cards only ('sd format' makes one); the card is mounted
     when first used. Paths are relative to the shell's working directory
@@ -3188,7 +3200,7 @@ NAME
     tail - the last lines of a file or a command's output; follow a file
 
 SYNOPSIS
-    tail [<n>] <file>
+    tail [<n>] <file>...
     tail -f [<n>] <file>
     <command> | tail [<n>]
 
@@ -3200,9 +3212,12 @@ DESCRIPTION
     about it. A single line longer than 4 KB shows its end. A last line
     without a newline is counted as a line, as it came. A file is read from
     its last 4 KB only, so 'tail /sys/log/daemon.log' is quick whatever the
-    file's size.
+    file's size. With several files, each file's last n lines come after a
+    '==> <file> <==' line, a blank line between files; a file that can't be
+    read is reported, the others are still shown, and the command then
+    counts as failed.
 
-    -f follows the file: after the last lines it looks at the file every
+    -f follows one file: after the last lines it looks at the file every
     half second and prints what was added, until Ctrl-C ('tail -f
     /sys/log/daemon.log'). It never keeps the file open between looks, so
     the log files go on being written, and the file can be renamed or
@@ -3917,7 +3932,7 @@ NAME
     wc - count the lines, words and bytes of a command's output
 
 SYNOPSIS
-    wc <file>
+    wc <file>...
     <command> | wc
 
 DESCRIPTION
@@ -3928,7 +3943,11 @@ DESCRIPTION
     runs drops the count.
 
 NOTES
-    'wc <file>' is 'cat <file> | wc'. More about pipes in 'man more'.
+    'wc <file>' is 'cat <file> | wc'. With several files, each file gets a
+    line of its three numbers and its name, and a last line the sums and
+    'total'; a file that can't be read is reported, the others are still
+    counted, and the command then counts as failed. The counts go up to
+    2^64. More about pipes in 'man more'.
 
 SEE ALSO
     grep, head, tail, more
