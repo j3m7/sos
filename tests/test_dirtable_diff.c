@@ -253,11 +253,11 @@ static void empty_subdir(int d, const char *name) {
     static char inner[64][NAMEMAX];
     unsigned n = 0;
     FILINFO fi;
-    while (n < 64 && f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) snprintf(inner[n++], NAMEMAX, "%s", fi.fname);
+    while (n < 64 && f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) snprintf(inner[n++], NAMEMAX, "%.*s", NAMEMAX - 1, fi.fname);
     f_closedir(&dir);
     for (unsigned i = 0; i < n; i++) {
         char rel[2 * NAMEMAX + 2];
-        snprintf(rel, sizeof rel, "%s/%s", name, inner[i]);
+        snprintf(rel, sizeof rel, "%.*s/%.*s", NAMEMAX - 1, name, NAMEMAX - 1, inner[i]);
         op_unlink(d, rel);
     }
 }

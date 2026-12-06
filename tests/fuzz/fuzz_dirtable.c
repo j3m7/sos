@@ -134,7 +134,7 @@ static void both_remake(int d, int at_old) {
         while (n < 256 && f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) snprintf(names[n++], sizeof names[0], "%s", fi.fname);
         f_closedir(&dir);
         for (unsigned i = 0; i < n; i++) {
-            snprintf(inner, sizeof inner, "%s/x", names[i]);   // the one name subdirectories hold
+            snprintf(inner, sizeof inner, "%.*s/x", (int)sizeof inner - 3, names[i]);   // what subdirectories hold
             both_path(f_unlink, d, inner, "unlink inner");
             if (both_path(f_unlink, d, names[i], "unlink") != FR_OK) return;
         }
