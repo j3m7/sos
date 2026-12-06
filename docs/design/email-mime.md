@@ -219,8 +219,8 @@ The render gives it up before the pager opens: the pager reads the view file, no
   bool *header_only)`. It loads the folder's state, takes the n-th stored record as `mail list`
   numbers it, builds the path, frees the state at once (up to 2000 records, ~32 KB: it must not
   stay under a render and the pager), and says why on false. `load()`/`nth()` stay private.
-- **`mail read`:** calls `mail_view_open()` (§7) where it calls `edit_view_file()` today, behind
-  `SOS_HAVE_PAGER` as now. Its lock and `\Seen` change stay where they are.
+- **`mail read`:** calls `mail_view_open()` (§7) where it calls `edit_view_file()` today (the
+  pager is always built). Its lock and `\Seen` change stay where they are.
 - **`mail list`:** calls `mime_hdr_decode(const char *in, char *out, size_t cap)` on the sender
   and subject it already reads.
 - **`mail_cmd.c`:** dispatches `mail save` to `mail_save_cmd(shell_t *sh, const char *account,

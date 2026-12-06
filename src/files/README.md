@@ -565,7 +565,7 @@ result.
   judges): the counters `sdcard.c` and `sdstat.c` keep in RAM since the last initialization
   (failed reads and writes, retries, timeouts, the clock). Nothing is sent to the card.
 - **`sd-check`** (`fsck_check_step()` in `fsck_check_board.c`, the full tier only: `health full`
-  or `health run sd-check`; only with `SOS_HAVE_FSCK`): `sd check`'s job without a shell
+  or `health run sd-check`): `sd check`'s job without a shell
   (`sdcard_check_health_begin()`, then `sdcard_check_health_step()`), started only on a card
   unmounted by hand and never unmounting one; the first step opens the card as a mount does.
   `fsck_check_judge()` (`fsck_check.c`, pure, host tested in `tests/test_fullcheck.c`) words it:
