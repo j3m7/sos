@@ -153,9 +153,10 @@ has one.
   builds define `SOS_BOARD_PLUS2=0`, and the pin tests run a second time with 1. The only host
   use of the table is the card-detect check, which accepts GPIO0-29 only (`config.c:111-113`),
   so the new rows (all above 29) never change a host tool's answer.
-- The SD and RTC pins stay reserved on the card-less image. Decision: phase 3 needs them
-  unchanged, and `pin` gains nothing useful by freeing four pins on a bare board for one phase
-  (§10, question 8, if the user wants the Qw/ST port free for `pin` or Lua).
+- The SD and RTC pins are free on the card-less image (`SOS_BOARD_SD_SLOT=OFF`): GP4/5 and
+  GP16-19 are not reserved, so `pin`, Lua and the Qw/ST connector can use them (user decision,
+  §10, question 8). An image with the slot (phase 3) reserves them as on the Pico 2 W; a saved
+  `pin` setting on those pins is refused at boot on such an image, as for any reserved pin.
 
 ### 3.3 Sensors
 
@@ -478,6 +479,17 @@ owner.
    (then `shared = yes` and the slot lock)?
 8. **Free pins on the card-less image**: keep GP4/5 and GP16-19 reserved (this note's choice,
    §3.2), or free them while there's no Adalogger, for `pin` and the Qw/ST connector?
+
+### 10.1 Answers (user, 2026-12-06)
+
+1. Host name: **`sos3`**.
+2. The card-less Plus is **a supported configuration**: built in CI and kept working.
+3. Phase 3 hardware: **open**, decided when phase 3 starts.
+4. Default board: the Plus becomes the default **after phase 3 and a clean soak** on it.
+5. Release: **no** Plus image without Wi-Fi.
+6. Internal file system in the free flash: **not at this time**.
+7. Sharing dev-3: **eventually**; `shared = no` until then.
+8. Pins: **free** GP4/5 and GP16-19 on the card-less image (§3.2).
 
 ## 11. Risks
 
