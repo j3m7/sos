@@ -532,7 +532,7 @@ if command -v picotool >/dev/null; then
     for _ in 1 2 3; do
         if picotool seal --quiet "$tmp/plain.bin" "$tmp/sealed.bin" \
                 "$root/keys/dev-INSECURE-1.pem" --sign --hash >/dev/null 2>&1 &&
-                picotool info -b "$tmp/sealed.bin" 2>&1 | grep -Eq '^ *signature: *verified'; then
+                grep -Eq '^ *signature: *verified' < <(picotool info -b "$tmp/sealed.bin" 2>&1); then
             sealed=true
             break
         fi
