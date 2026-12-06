@@ -217,10 +217,14 @@ static void serve_list(void) {
     }
     uint32_t used = 0;
     int64_t count = 0;
-    FRESULT fr = lua_held_list(&held, path, (uint32_t)lua_req.offset, files_card(),
+    FRESULT fr = lua_held_list(&held, path, &lua_req.offset, &lua_req.arg, files_card(),
                                time_us_64(), lua_req.data, LUA_REQ_DATA, &used, &count);
     if (fr == LUA_HELD_CARD_CHANGED) {
         req_error(FILES_CARD_CHANGED);
+        return;
+    }
+    if (fr == LUA_HELD_FILE_CHANGED) {
+        req_error("the directory was replaced while being read");
         return;
     }
     if (fr != FR_OK) {
@@ -229,6 +233,22 @@ static void serve_list(void) {
     }
     lua_req.len = used;
     lua_req.result = count;
+}
+
+// The pending LR_REMOVE names an entry of the directory held (lua_held_is_child()).
+static bool removes_held_child(void) {
+    char path[LUA_PATH_MAX];
+    return path_resolve("/", lua_req.path, path, sizeof(path)) && lua_held_is_child(&held, path);
+}
+
+// sos.dir's loop ended (a break, an error, Ctrl-C): let go of its directory now, not after
+// LUA_HELD_IDLE_US, so the script can remove or rename it. Anything else held stays (a file an
+// outer sos.lines loop reads).
+static void serve_dir_close(void) {
+    char path[LUA_PATH_MAX];
+    if (held.kind == LUA_HELD_DIR && path_resolve("/", lua_req.path, path, sizeof(path)) &&
+        !strcmp(path, held.path))
+        lua_held_release(&held);
 }
 
 static void serve_change(FRESULT (*op)(const TCHAR *)) {
@@ -626,8 +646,11 @@ static void serve(bool main_loop) {
 #endif
     // The script has moved on from what it read. Not a write: sos.copy writes each chunk it
     // reads, and the file it reads stays held across them (a write to that file itself lets
-    // go of it first, in serve_write()).
-    if (lua_req.type != LR_READ && lua_req.type != LR_LIST && lua_req.type != LR_WRITE)
+    // go of it first, in serve_write()). Not the removal of an entry of the directory held: a
+    // sos.dir loop that deletes what it is given keeps its directory open (#990). Not
+    // LR_DIR_CLOSE, which lets go only of its own directory.
+    if (lua_req.type != LR_READ && lua_req.type != LR_LIST && lua_req.type != LR_WRITE &&
+        lua_req.type != LR_DIR_CLOSE && !(lua_req.type == LR_REMOVE && removes_held_child()))
         lua_held_release(&held);
     if (lua_req.type == LR_STDIN) {
         // Answered from lua_step(), the script's own step, which can read the pipe; here only
@@ -681,6 +704,7 @@ static void serve(bool main_loop) {
         case LR_READ:   serve_read(); break;
         case LR_WRITE:  serve_write(); break;
         case LR_LIST:   serve_list(); break;
+        case LR_DIR_CLOSE: serve_dir_close(); break;
         case LR_REMOVE:
             if (lua_req.offset == LR_REMOVE_CLEANUP && files_card_changed(write_card))
                 req_error(FILES_CARD_CHANGED);  // the name is another card's now (#446)

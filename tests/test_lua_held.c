@@ -103,11 +103,11 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     static bool seen[N];
     memset(seen, 0, sizeof(seen));
     uint8_t buf[CHUNK];
-    uint32_t n = 0, pages = 0;
+    uint32_t n = 0, pages = 0, resume = 0, id = 0;
     for (;;) {
         uint32_t used;
         int64_t count;
-        CHECK_EQ(lua_held_list(&h, "/d", n, 1, 0, buf, CHUNK, &used, &count), FR_OK);
+        CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, 0, buf, CHUNK, &used, &count), FR_OK);
         if (!count)
             break;
         pages++;
@@ -125,10 +125,10 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     CHECK(pages > 1);
     CHECK_EQ(h.opens, 1u);
     CHECK(!h.open);
-    // A page asked out of order starts the directory again.
-    uint32_t used;
+    // A page asked from another place opens the directory again.
+    uint32_t used, early = 10 * 32, no_id = 0;
     int64_t count;
-    CHECK_EQ(lua_held_list(&h, "/d", 10, 1, 0, buf, CHUNK, &used, &count), FR_OK);
+    CHECK_EQ(lua_held_list(&h, "/d", &early, &no_id, 1, 0, buf, CHUNK, &used, &count), FR_OK);
     CHECK(count > 0);
     CHECK_EQ(h.opens, 2u);
     // Another request (a read) lets go of the directory.
@@ -181,12 +181,12 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     }
     static bool seen[N];
     memset(seen, 0, sizeof(seen));
-    uint32_t n = 0;
+    uint32_t n = 0, resume = 0, id = 0;
     for (;;) {
         uint32_t used;
         int64_t count;
         t += 3000000;
-        CHECK_EQ(lua_held_list(&h, "/e", n, 1, t, buf, CHUNK, &used, &count), FR_OK);
+        CHECK_EQ(lua_held_list(&h, "/e", &resume, &id, 1, t, buf, CHUNK, &used, &count), FR_OK);
         lua_held_idle(&h, t + LUA_HELD_IDLE_US);        // closed between every two pages
         if (!count)
             break;
@@ -300,16 +300,17 @@ TEST(an_open_handle_holds_the_files) {
     CHECK_EQ(stub_holders, 0);              // another file: the first closed, b read to its end
     CHECK_EQ(lua_held_read(&h, "/none", 0, 1, t, buf, CHUNK, &got), FR_NO_FILE);
     CHECK_EQ(stub_holders, 0);              // not opened: nothing held
-    uint32_t used;
+    uint32_t used, r0 = 0, id0 = 0;
     int64_t count;
-    CHECK_EQ(lua_held_list(&h, "/d", 0, 1, t, buf, 256, &used, &count), FR_OK);
+    CHECK_EQ(lua_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FR_OK);
     CHECK(count > 0 && count < 40);
     CHECK_EQ(stub_holders, 1);              // a directory, between pages
     CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FR_OK);
     CHECK_EQ(stub_holders, 1);              // the directory closed, the file opened
     CHECK_EQ(lua_held_read(&h, "/a.bin", CHUNK, 2, t, buf, CHUNK, &got), LUA_HELD_CARD_CHANGED);
     CHECK_EQ(stub_holders, 0);              // another card: let go
-    CHECK_EQ(lua_held_list(&h, "/d", 0, 1, t, buf, 256, &used, &count), FR_OK);
+    r0 = id0 = 0;
+    CHECK_EQ(lua_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FR_OK);
     CHECK_EQ(stub_holders, 1);
     lua_held_release(&h);
     CHECK_EQ(stub_holders, 0);              // the job's end
@@ -321,6 +322,332 @@ TEST(an_open_handle_holds_the_files) {
     fsck_disk_free(disk);
 }
 
+// --- deleting while listing (#990) ---------------------------------------------------------
+
+// What happens between two pages of a listing, as core 0 sees it: the directory stays open (a
+// sos.dir loop that only removes its own entries: lua_held_is_child()), is closed after
+// LUA_HELD_IDLE_US (the script waited), or is let go by another request (a read, a nested loop).
+typedef enum { KEEP, IDLE, RELEASE } between_t;
+
+static uint64_t now_t;
+
+static void between(between_t how) {
+    now_t += 1000;
+    if (how == IDLE)
+        lua_held_idle(&h, now_t + LUA_HELD_IDLE_US);
+    else if (how == RELEASE)
+        lua_held_release(&h);
+}
+
+// One page of `dir`: the names, up to `max`; the count.
+static int page_names(const char *dir, uint32_t *resume, uint32_t *id, char (*names)[80],
+                      int max, FRESULT *fr) {
+    static uint8_t buf[CHUNK];
+    uint32_t used;
+    int64_t count;
+    *fr = lua_held_list(&h, dir, resume, id, 1, now_t, buf, CHUNK, &used, &count);
+    const uint8_t *p = buf;
+    int n = 0;
+    for (int64_t i = 0; *fr == FR_OK && i < count; i++) {
+        if (n < max)
+            snprintf(names[n++], 80, "%s", (const char *)p + 5);
+        p += 5 + strlen((const char *)p + 5) + 1;
+    }
+    return *fr == FR_OK ? (int)count : -1;
+}
+
+static int index_of(const char *name) {
+    int k = -1;
+    if (sscanf(name, "entry-with-a-long-name-%d", &k) != 1)
+        return -1;
+    return k;
+}
+
+#define DN 500
+static void make_entries(const char *dir, int n, int dirs_every) {
+    CHECK_EQ(f_mkdir(dir), FR_OK);
+    for (int i = 0; i < n; i++) {
+        char p[96];
+        if (dirs_every && i % dirs_every == 0) {
+            snprintf(p, sizeof(p), "%s/entry-with-a-long-name-%04d.d", dir, i);
+            CHECK_EQ(f_mkdir(p), FR_OK);
+        } else {
+            snprintf(p, sizeof(p), "%s/entry-with-a-long-name-%04d.txt", dir, i);
+            CHECK(fsck_disk_put_file(p, 3, (uint32_t)i));
+        }
+    }
+}
+
+// The common loop: delete each entry as it is given, files and (empty) directories, the
+// directory kept open, closed while idle, or let go between pages. Every entry comes once,
+// none is skipped, and the directory ends empty.
+TEST(deleting_each_entry_given_skips_none) {
+    static const between_t hows[] = {KEEP, IDLE, RELEASE};
+    for (int w = 0; w < 3; w++) {
+        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        CHECK(disk && fsck_disk_mount(disk));
+        make_entries("/d", DN, 5);                      // every 5th a directory
+        memset(&h, 0, sizeof(h));
+        now_t = 1000000;
+        static bool seen[DN];
+        memset(seen, 0, sizeof(seen));
+        static char names[300][80];
+        uint32_t resume = 0, id = 0;
+        int total = 0, pages = 0;
+        FRESULT fr;
+        int n;
+        while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
+            pages++;
+            for (int i = 0; i < n; i++) {
+                int k = index_of(names[i]);
+                CHECK(k >= 0 && k < DN && !seen[k]);
+                if (k >= 0 && k < DN)
+                    seen[k] = true;
+                char p[96];
+                snprintf(p, sizeof(p), "/d/%s", names[i]);
+                CHECK(lua_held_is_child(&h, p));
+                CHECK_EQ(f_unlink(p), FR_OK);           // the open directory stays valid
+                total++;
+            }
+            between(hows[w]);
+        }
+        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(total, DN);
+        CHECK(pages > 3);
+        if (hows[w] == KEEP)
+            CHECK_EQ(h.opens, 1u);                      // never opened again
+        DIR d;
+        FILINFO fi;
+        CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
+        CHECK_EQ(f_readdir(&d, &fi), FR_OK);
+        CHECK(!fi.fname[0]);                            // empty
+        f_closedir(&d);
+        lua_held_release(&h);
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+    }
+}
+
+// Deleting entries not given yet (another part of the directory): those never come, every other
+// entry comes once, whether the directory is opened again or not.
+TEST(deleting_entries_not_given_yet_skips_no_other) {
+    static const between_t hows[] = {KEEP, RELEASE};
+    for (int w = 0; w < 2; w++) {
+        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        CHECK(disk && fsck_disk_mount(disk));
+        make_entries("/d", DN, 0);
+        memset(&h, 0, sizeof(h));
+        static bool seen[DN], gone[DN];
+        memset(seen, 0, sizeof(seen));
+        memset(gone, 0, sizeof(gone));
+        static char names[300][80];
+        uint32_t resume = 0, id = 0;
+        FRESULT fr;
+        int n;
+        while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
+            for (int i = 0; i < n; i++) {
+                int k = index_of(names[i]);
+                CHECK(k >= 0 && k < DN && !seen[k] && !gone[k]);
+                if (k >= 0 && k < DN)
+                    seen[k] = true;
+            }
+            // Every 7th entry not seen yet goes now.
+            for (int k = 0; k < DN; k += 7)
+                if (!seen[k] && !gone[k]) {
+                    char p[96];
+                    snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", k);
+                    CHECK_EQ(f_unlink(p), FR_OK);
+                    gone[k] = true;
+                }
+            between(hows[w]);
+        }
+        CHECK_EQ(fr, FR_OK);
+        for (int k = 0; k < DN; k++)
+            CHECK(seen[k] != gone[k]);                  // each entry either came or went
+        lua_held_release(&h);
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+    }
+}
+
+// Entries made between two pages: one in a slot freed before the place isn't seen; one past it
+// (a name too long for any freed slot goes after the last entry) is. Opened again or not.
+TEST(entries_made_between_pages) {
+    static const between_t hows[] = {KEEP, RELEASE};
+    for (int w = 0; w < 2; w++) {
+        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        CHECK(disk && fsck_disk_mount(disk));
+        make_entries("/d", DN, 0);
+        memset(&h, 0, sizeof(h));
+        static char names[300][80];
+        uint32_t resume = 0, id = 0;
+        FRESULT fr;
+        int n = page_names("/d", &resume, &id, names, 300, &fr);
+        CHECK(n > 10 && n < DN);
+        char p[96];
+        snprintf(p, sizeof(p), "/d/%s", names[3]);      // a slot before the place, freed
+        CHECK_EQ(f_unlink(p), FR_OK);
+        CHECK(fsck_disk_put_file("/d/short", 1, 1));    // fits that slot
+        CHECK(fsck_disk_put_file("/d/a-new-entry-whose-name-is-longer-than-any-entry-before-it",
+                                 1, 2));
+        between(hows[w]);
+        bool short_seen = false, long_seen = false;
+        while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0)
+            for (int i = 0; i < n; i++) {
+                short_seen |= !strcmp(names[i], "short");
+                long_seen |= !strncmp(names[i], "a-new-entry", 11);
+            }
+        CHECK_EQ(fr, FR_OK);
+        CHECK(!short_seen);
+        CHECK(long_seen);
+        lua_held_release(&h);
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+    }
+}
+
+// A directory that grows between pages past its first cluster (a contiguous directory turned
+// into a FAT chain, a file right after it) keeps its identity: the listing goes on, and every
+// new entry comes. Kept open, or opened again by its place.
+TEST(a_directory_that_grows_between_pages_goes_on) {
+    for (int w = 0; w < 2; w++) {
+        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        CHECK(disk && fsck_disk_mount(disk));
+        make_entries("/d", 50, 0);
+        CHECK(fsck_disk_put_file("/after", 4096, 3));
+        memset(&h, 0, sizeof(h));
+        static uint8_t small[256];
+        uint32_t resume = 0, id = 0, used;
+        int64_t count;
+        CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
+                               &count), FR_OK);
+        CHECK(count > 0 && count < 50);
+        uint32_t first_id = id;
+        DIR d0;
+        CHECK_EQ(f_opendir(&d0, "/d"), FR_OK);
+        FSIZE_t size_before = d0.obj.objsize;
+        f_closedir(&d0);
+        for (int i = 50; i < 1550; i++) {               // 5 slots each: well past one cluster
+            char p[96];
+            snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", i);
+            CHECK(fsck_disk_put_file(p, 1, (uint32_t)i));
+        }
+        CHECK_EQ(f_opendir(&d0, "/d"), FR_OK);
+        CHECK(d0.obj.objsize > size_before);            // it did grow
+        CHECK_EQ(d0.obj.sclust, first_id);
+        f_closedir(&d0);
+        if (w)
+            lua_held_release(&h);
+        static char names[300][80];
+        static bool seen[1550];
+        memset(seen, 0, sizeof(seen));
+        int got = (int)count, n;
+        FRESULT fr;
+        while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
+            for (int i = 0; i < n; i++) {
+                int k = index_of(names[i]);
+                CHECK(k >= 0 && k < 1550 && !seen[k]);
+                if (k >= 0 && k < 1550)
+                    seen[k] = true;
+            }
+            got += n;
+        }
+        CHECK_EQ(fr, FR_OK);
+        CHECK_EQ(id, first_id);
+        CHECK_EQ(got, 1550);
+        for (int k = 50; k < 1550; k++)
+            CHECK(seen[k]);
+        lua_held_release(&h);
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+    }
+}
+
+// A directory removed and made again between pages (on another first cluster) isn't read on:
+// LUA_HELD_FILE_CHANGED, nothing held.
+TEST(a_replaced_directory_is_refused) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && fsck_disk_mount(disk));
+    make_entries("/d", 200, 0);
+    memset(&h, 0, sizeof(h));
+    static char names[300][80];
+    uint32_t resume = 0, id = 0;
+    FRESULT fr;
+    CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
+    lua_held_release(&h);                               // another request
+    for (int i = 0; i < 200; i++) {
+        char p[96];
+        snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", i);
+        CHECK_EQ(f_unlink(p), FR_OK);
+    }
+    CHECK_EQ(f_unlink("/d"), FR_OK);
+    CHECK(fsck_disk_put_file("/filler", 256 * 1024, 4));   // takes the freed clusters
+    make_entries("/d", 200, 0);
+    DIR d;
+    CHECK_EQ(f_opendir(&d, "/d"), FR_OK);
+    CHECK(d.obj.sclust != id);                          // another first cluster
+    f_closedir(&d);
+    uint32_t r = resume, i2 = id;
+    CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), -1);
+    CHECK_EQ(fr, LUA_HELD_FILE_CHANGED);
+    CHECK(h.kind == LUA_HELD_NONE && !h.open);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+// Two listings in turn (nested loops): each keeps its own place, so neither repeats or skips.
+TEST(two_listings_in_turn_keep_their_places) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && fsck_disk_mount(disk));
+    make_entries("/a", 300, 0);
+    make_entries("/b", 300, 0);
+    memset(&h, 0, sizeof(h));
+    static char names[300][80];
+    static bool seen_a[300], seen_b[300];
+    uint32_t ra = 0, ia = 0, rb = 0, ib = 0;
+    FRESULT fr;
+    int na = 1, nb = 1, ta = 0, tb = 0;
+    while (na > 0 || nb > 0) {
+        if (na > 0 && (na = page_names("/a", &ra, &ia, names, 300, &fr)) > 0)
+            for (int i = 0; i < na; i++, ta++) {
+                int k = index_of(names[i]);
+                CHECK(k >= 0 && k < 300 && !seen_a[k]);
+                if (k >= 0 && k < 300)
+                    seen_a[k] = true;
+            }
+        if (nb > 0 && (nb = page_names("/b", &rb, &ib, names, 300, &fr)) > 0)
+            for (int i = 0; i < nb; i++, tb++) {
+                int k = index_of(names[i]);
+                CHECK(k >= 0 && k < 300 && !seen_b[k]);
+                if (k >= 0 && k < 300)
+                    seen_b[k] = true;
+            }
+    }
+    CHECK_EQ(ta, 300);
+    CHECK_EQ(tb, 300);
+    lua_held_release(&h);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
+TEST(a_child_of_the_held_directory) {
+    memset(&h, 0, sizeof(h));
+    CHECK(!lua_held_is_child(&h, "/d/x"));              // nothing held
+    h.kind = LUA_HELD_DIR;
+    strcpy(h.path, "/d");
+    CHECK(lua_held_is_child(&h, "/d/x"));
+    CHECK(!lua_held_is_child(&h, "/d"));                // itself
+    CHECK(!lua_held_is_child(&h, "/d/x/y"));            // deeper
+    CHECK(!lua_held_is_child(&h, "/dx/y"));
+    CHECK(!lua_held_is_child(&h, "/x"));
+    strcpy(h.path, "/");
+    CHECK(lua_held_is_child(&h, "/x"));
+    CHECK(!lua_held_is_child(&h, "/"));
+    h.kind = LUA_HELD_FILE;
+    CHECK(!lua_held_is_child(&h, "/x"));
+    memset(&h, 0, sizeof(h));
+}
+
 TEST_MAIN(
     RUN(an_open_handle_holds_the_files);
     RUN(identity_refuses_a_replaced_or_cut_file);
@@ -328,4 +655,11 @@ TEST_MAIN(
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);
     RUN(a_directory_is_opened_once_and_each_entry_comes_once);
     RUN(an_idle_handle_is_closed_and_reopened_at_its_place);
+    RUN(deleting_each_entry_given_skips_none);
+    RUN(deleting_entries_not_given_yet_skips_no_other);
+    RUN(entries_made_between_pages);
+    RUN(a_directory_that_grows_between_pages_goes_on);
+    RUN(a_replaced_directory_is_refused);
+    RUN(two_listings_in_turn_keep_their_places);
+    RUN(a_child_of_the_held_directory);
 )

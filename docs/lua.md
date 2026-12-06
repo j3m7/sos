@@ -53,7 +53,7 @@ autorun off. Timers (`sos.every`, `sos.after`) are how a background script does 
 -- /var/lua/autorun.lua: log how many entries the card's top directory has, every 10 minutes
 sos.every(600, function()
   local n = 0
-  for _, e in ipairs(sos.list("/") or {}) do n = n + 1 end
+  for e in sos.dir("/") do n = n + 1 end
   sos.log("autorun: " .. n .. " entries in /")
 end)
 ```
@@ -70,7 +70,8 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.read(path [, offset [, n]])` | the file's contents as a string; with `offset` (from 0; below 4 GiB), up to `n` bytes from there (0 to 32768, 32768 by default: a range takes twice `n` of the script's 128 KB at most while it's read): `""` at or past the end, and all from one version of the file (#698) |
 | `sos.lines(path)` | an iterator over a file's lines, by `sos.stdin.lines()`'s rules, read 4 KB at a time, so a file of any size goes through in constant memory. It raises an error for a missing file, a line over 16384 bytes, and a file replaced or cut while the loop runs (it never mixes two versions); a file appended to meanwhile is read on |
 | `sos.write(path, s)`, `sos.append(path, s)` | write / append (through `files_write_allowed()`) |
-| `sos.list([path])` | `{ {name=, size=, dir=}, ... }` |
+| `sos.list([path])` | every entry in one table: `{ {name=, size=, dir=}, ... }`, or `nil` and why. The whole table must fit in the script's 128 KB: about 500 entries with 30-character names, fewer with longer ones (it then fails with "not enough memory"). Use `sos.dir` for a directory that may be larger |
+| `sos.dir([path])` | an iterator over a directory's entries, each `{name=, size=, dir=}`: `for e in sos.dir("/var/mail/inbox/cur") do ... end`. It holds one 4 KB page of entries at a time, so a directory of any size goes through in the memory of a small one (#990). The loop may remove the entries it is given, or any others: every remaining entry still comes once, none skipped or repeated. An entry made meanwhile may or may not come, and one removed after its page was read still comes. It raises an error for a missing directory, a card change, and a directory replaced while the loop runs. A `break` or an error ends the loop and lets core 0 close the directory at once (the iterator is the `for`'s to-be-closed value); an iterator called by hand, outside a `for`, leaves it closed after about two seconds instead |
 | `sos.remove(path)`, `sos.mkdir(path)` | delete a file or empty directory, create a directory |
 | `sos.rename(from, to [, replace])` | rename or move a file or directory. `to` mustn't exist, unless `replace` is true and it's a file, which is then replaced (there's a moment when only `from` exists). The same file or directory under any spelling (another case, a trailing dot) is refused, and so is moving a directory into itself |
 | `sos.copy(from, to)` | copy a file (4 KB per request each way); `to` is created or replaced; returns the size. Copying a file onto itself (however it's spelled) is refused. A failure after part of it was written removes the copy |
@@ -544,7 +545,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
   can start until it does (docs/design/lua-stop.md has the core 1 reset designed for that).
 
-- **Reading files:** `sos.read`, `sos.lines`, `sos.copy`, `require` and `sos.list` read a file or directory in
+- **Reading files:** `sos.read`, `sos.lines`, `sos.copy`, `require`, `sos.list` and `sos.dir` read a file or directory in
   4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file
   is opened once and read in order, a listing visits each entry once, and what the script gets
   is one version of the file. While a file is open so, removing or renaming it (another shell's
@@ -556,6 +557,13 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   file was replaced or cut while being read". That catches a replacement (a `.part` renamed
   over it, as SOS's commands replace files) and a cut below the place reached; a rewrite in
   place (`>` on the same name) that gets the same first cluster back may go unnoticed.
+  A listing goes on from where its last entry sits in the directory, not from a count, so
+  removing entries between pages (the loop's own, or another shell's) skips none, whether core 0
+  kept the directory open or opened it again (#990). Removing an entry of the directory being
+  listed keeps it open; any other request (reading one of its files, another loop) closes it, and
+  the next page opens it again and finds its place by reading up to it. A directory replaced
+  meanwhile (another first cluster) fails the loop with "the directory was replaced while being
+  read"; one removed and made again on the same first cluster may go unnoticed.
 - **How it works:** core 1 never touches the card, network or shells. Each `sos` call is a
   request that core 0's main loop answers (one per pass; an HTTPS request is answered once its
   headers or the next piece of its body are in, with the main loop going on meanwhile); output goes through a buffer that the

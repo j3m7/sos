@@ -1228,6 +1228,14 @@ if (EXISTS ${FATFS_DIR}/ff.c)
     target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_held PRIVATE fatfs_host)
     add_test(NAME lua_held COMMAND test_lua_held)
+    # src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
+    # lua_held.c on a FatFs image: thousands of entries in fixed memory where sos.list runs out,
+    # a loop that removes what it is given, an early end letting go, failures, nested loops.
+    add_executable(test_lua_dir test_lua_dir.c fsck_disk.c ${SOS_ROOT}/src/lua/lua_dir.c
+        ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c)
+    target_include_directories(test_lua_dir PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_dir PRIVATE fatfs_host lua_host)
+    add_test(NAME lua_dir COMMAND test_lua_dir)
 
     # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
     # f_close() wrapped as in the firmware (src/files/fclose_wrap.c): the lock slot is released.
