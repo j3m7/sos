@@ -194,19 +194,24 @@ static bool is_dir(const char *path) {
 
 // cp/mv to a directory: the destination is <dir>/<basename of the source>. Unless that directory
 // is the source itself (`mv docs Docs`): then it's a rename in place (#492).
-static bool into_dir(shell_t *sh, const char *src, char *dst) {
-    if (!is_dir(dst))
+// Also gives samepath_move(src, the final dst) (same) and what it found of src (ss), from the
+// lookups it makes anyway: in a large directory each lookup scans it (#1011).
+static bool into_dir(shell_t *sh, const char *src, char *dst, samepath_t *same,
+                     samepath_stat_t *ss) {
+    samepath_stat_t ds;
+    *same = samepath_move_stat(src, dst, ss, &ds);
+    // As is_dir(dst): a path too long to compare is looked up by itself.
+    bool dir = *same == SAMEPATH_TOO_LONG ? is_dir(dst) : ds.found && (ds.fi.fattrib & AM_DIR);
+    if (!dir || *same == SAMEPATH_SAME || *same == SAMEPATH_RESPELLED)
         return true;
-    samepath_t same = samepath_move(src, dst);
-    if (same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED)
-        return true;
-    char dir[PATH_LEN];
-    strcpy(dir, dst);
-    if (!path_join(dir, path_basename(src), dst, PATH_LEN)) {
+    char d[PATH_LEN];
+    strcpy(d, dst);
+    if (!path_join(d, path_basename(src), dst, PATH_LEN)) {
         shell_eprintf(sh, "path too long\n");
         shell_job_failed(sh);
         return false;
     }
+    *same = samepath_move_stat(src, dst, ss, NULL);
     return true;
 }
 
@@ -576,16 +581,18 @@ static bool mkdir_step(shell_t *sh, void *arg, bool cancel) {
 #define MV_STEP 4               // renames in one job step at most
 
 // The destination for `src` (resolved), from the destination word `to`: `many` sources, always
-// <dir>/<src's name>; one, into_dir()'s rule. False (said) if it can't be.
+// <dir>/<src's name>; one, into_dir()'s rule. False (said) if it can't be. With it,
+// samepath_move(src, dst) (same) and what it found of src (ss).
 static bool dest_for(shell_t *sh, const char *cmd, const char *cwd, const char *src,
-                     const char *to, bool many, char *dst) {
+                     const char *to, bool many, char *dst, samepath_t *same,
+                     samepath_stat_t *ss) {
     if (!path_resolve(cwd, to, dst, PATH_LEN)) {
         files_say(sh, true, cmd, ": ", to, ": path too long", NULL);
         shell_job_failed(sh);
         return false;
     }
     if (!many)
-        return into_dir(sh, src, dst);
+        return into_dir(sh, src, dst, same, ss);
     char dir[PATH_LEN];
     strcpy(dir, dst);
     if (!path_join(dir, path_basename(src), dst, PATH_LEN)) {
@@ -593,6 +600,7 @@ static bool dest_for(shell_t *sh, const char *cmd, const char *cwd, const char *
         shell_job_failed(sh);
         return false;
     }
+    *same = samepath_move_stat(src, dst, ss, NULL);
     return true;
 }
 
@@ -633,12 +641,14 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
         shell_job_failed(sh);
         return;
     }
-    if (!dest_for(sh, "mv", cwd, src, b, many, dst) || !may_write(sh, "mv", src) ||
+    samepath_t same;
+    samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
+    if (!dest_for(sh, "mv", cwd, src, b, many, dst, &same, &ss) || !may_write(sh, "mv", src) ||
         !may_write(sh, "mv", dst))
         return;
     // FatFs would move a directory into itself and lose it (#492): `mv * d` with d among the
     // sources, or d/sub into d/sub/x, is refused for that source.
-    const char *refused = samepath_refusal(samepath_move(src, dst));
+    const char *refused = samepath_refusal(same);
     if (refused) {
         files_say(sh, true, "mv: ", a, ": ", refused, NULL);
         shell_job_failed(sh);
@@ -646,9 +656,9 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     }
     // A directory someone works in, as rm refuses it: this shell's working directory or one
     // above it (`mv ../* /x` from /a/b), another shell's, a running script's.
-    FILINFO fi;
+    // (src isn't the root, nor too long: samepath_refusal() said so above.)
     const char *who = NULL;
-    if (f_stat(src, &fi) == FR_OK && (fi.fattrib & AM_DIR) &&
+    if (ss.found && (ss.fi.fattrib & AM_DIR) &&
         (refused = rm_cwd_refusal(sh, src, &who)) != NULL) {
         files_say(sh, true, "mv: ", a, ": ", refused, who ? " (" : "", who ? who : "",
                   who ? ")" : "", NULL);
@@ -971,7 +981,10 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         shell_job_failed(sh);
         return false;
     }
-    if (!dest_for(sh, "cp", j->dir, src, b, many, j->dst_path) || !may_write(sh, "cp", j->dst_path))
+    samepath_t same;
+    samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
+    if (!dest_for(sh, "cp", j->dir, src, b, many, j->dst_path, &same, &ss) ||
+        !may_write(sh, "cp", j->dst_path))
         return false;
     // The copy goes to <to>.part (part_name(): a name too long for it cut first) and replaces
     // <to> only once whole (files_install_part()): an abort or a full card leaves the old <to>
@@ -983,7 +996,7 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
     }
     if (!may_write(sh, "cp", j->part_path))
         return false;
-    samepath_t same = samepath_move(src, j->dst_path);     // also under another spelling
+    // (same: samepath_move(src, dst), from dest_for(): also under another spelling.)
     if (same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED) {
         if (many)
             files_say(sh, true, "cp: ", a, ": source and destination are the same", NULL);
@@ -992,8 +1005,11 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         shell_job_failed(sh);
         return false;
     }
+    // A path too long to compare wasn't looked at in full: it is looked up by itself.
     FILINFO sfi;
-    if (strcmp(src, "/") == 0 || (f_stat(src, &sfi) == FR_OK && (sfi.fattrib & AM_DIR))) {
+    bool dir = same == SAMEPATH_TOO_LONG ? f_stat(src, &sfi) == FR_OK && (sfi.fattrib & AM_DIR)
+                                         : ss.found && (ss.fi.fattrib & AM_DIR);
+    if (strcmp(src, "/") == 0 || dir) {
         files_say(sh, true, "cp: ", a, ": is a directory (cp copies files)", NULL);
         shell_job_failed(sh);
         return false;
