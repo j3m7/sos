@@ -142,6 +142,8 @@ TEST(directories_and_the_working_directory) {
     CHECK_EXPANDS("cat *.txt sub/*", "cat c.txt sub/deep.log");
     CHECK_EXPANDS("cat ../*.txt", "cat ../\xc3\xa4pfel.txt");
     CHECK_EXPANDS("cat /logs/a.log/*", "cat /logs/a.log/*");    // a file: no matches
+    CHECK_EXPANDS("ls /*/..", "ls /logs/..");                   // . and .. joined as typed
+    CHECK_EXPANDS("ls /logs/*/.", "ls /logs/sub/.");
     card_end();
 }
 

@@ -242,13 +242,18 @@ entries, so 1,024 names are about 190-380 sectors: **0.2-0.4 s** at 1.1 ms a sec
 ([email-sync.md](email-sync.md)). Phase 2's board run times a full 1,024-entry scan on dev-1;
 over 0.5 s, `GLOB_SCAN_MAX` is lowered before it merges (§8, 9).
 
-What counts: every entry the walk reads, and for each directory it opens below the first
-level, the entries of its parent as counted a level up, since FatFs reads the parent to find
-it. From the first wildcard on, a part without wildcards is matched by reading its directory
-too (`*/notes.txt` reads each directory for `notes.txt`), never with an uncounted `f_stat()`.
-The typed prefix before the first wildcard is opened as any command opens a path. FatFs skips
-deleted entries without returning them, so the reader (`glob_fs.c`) also stops a line whose
-reading passes 2 s, well inside the 8 s watchdog: `too slow reading <dir> for the patterns`.
+What counts: every entry the walk reads, and each directory it opens past the first at a fixed
+price of 16 entries. From the first wildcard on, a part without wildcards is matched by reading
+its directory too (`*/notes.txt` reads each directory for `notes.txt`), never with an uncounted
+`f_stat()`; `.` and `..` are joined as typed (exFAT has no entries for them). A part with a
+trailing dot or space, which FatFs drops when it opens a name, doesn't match after a wildcard.
+
+The count is not the bound on time. FatFs finds each directory again from the root, reading its
+ancestors (and the typed prefix) without the walk seeing them, and it skips deleted entries
+without returning them, so `*/*/*` over a deep or untidy tree can make it read far more than it
+counts. The bound is the reader's (`glob_fs.c`): a line whose reading passes 2 s is refused, well
+inside the 8 s watchdog, with `too slow reading <dir> for the patterns`. `GLOB_SCAN_MAX` keeps
+the ordinary case predictable and is what the board timing checks.
 
 A directory that can't be read (an `f_opendir()` error other than "no such path", or an
 `f_readdir()` error part way) refuses the line, `can't read <dir>: <why>`: a partial list, or a

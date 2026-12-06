@@ -3299,6 +3299,15 @@ TEST(glob_limits_refuse_the_line) {
     type("cat /big/*\r");
     CHECK_OUT("cat /big/*\ntoo many matches: /big/* (256 words in a line at most)\nsos> ");
     clear_out();
+    card[256] = NULL;                           // 255 names: 256 words with cat, no more
+    type("cat /big/* a b c\r");
+    CHECK_OUT("cat /big/* a b c\ntoo many words once expanded (256 in a line at most)\nsos> ");
+    clear_out();
+    CHECK_EQ(n_executed, 0);
+    type("cat /big/*\r");
+    CHECK_EQ(n_executed, 1);
+    n_executed = 0;
+    clear_out();
     for (int i = 1; i < 200; i++)               // 199 names of 46 bytes: past the bytes
         snprintf(names[i], sizeof(names[i]), "/big/%040d", i);
     card[200] = NULL;
@@ -3390,8 +3399,8 @@ TEST(glob_read_errors_refuse_the_line) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
-// §4.5: what the walk makes FatFs read is counted: below the first level, each directory opened
-// costs its parent's entries, and a part without wildcards is read for, not stat()ed.
+// §4.5: what the walk makes FatFs read is counted: the entries, and each directory opened past
+// the first at a fixed price (16); a part without wildcards is read for, not stat()ed.
 TEST(glob_counts_what_the_walk_reads) {
     static char names[600][16];
     static const char *card[602];
@@ -3410,11 +3419,11 @@ TEST(glob_counts_what_the_walk_reads) {
     card[n] = NULL;
     start(&io_plain);
     stub_glob_fs_set(card);
-    // 50 + 50 x (50 + 10) entries: past 1024, though only 550 are listed.
+    // 50 + 50 x (16 + 10) entries: past 1024, though only 550 are listed.
     type("cat /m/*/x\r");
     CHECK_OUT("cat /m/*/x\ntoo many names to read: /m/*/x (1024 directory entries in a line at "
               "most)\nsos> ");
-    type("cat /m/d0*/x\r");                     // 50 + 10 x (50 + 10)
+    type("cat /m/d0*/x\r");                     // 50 + 10 x (16 + 10)
     CHECK(!strncmp(executed[0], "cat /m/d00/x /m/d01/x", 21));
     CHECK(strstr(executed[0], "/m/d09/x") != NULL);
 }

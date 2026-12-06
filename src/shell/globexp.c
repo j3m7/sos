@@ -105,8 +105,7 @@ typedef struct {
     const char *pat;                // the pattern being expanded, for messages
     char *cut;                      // the '/' made a NUL in pat while a part is matched
     unsigned scanned;               // directory entries counted so far (the line's)
-    unsigned charge;                // counted for each directory opened at this level
-    unsigned level_max;             // the most entries one directory of this level held
+    unsigned charge;                // counted for each directory opened past the first
     int n;                          // offsets in use
     const char *why;
 } run_t;
@@ -221,13 +220,19 @@ static bool counted(run_t *r, unsigned n) {
     return false;
 }
 
+// Each directory opened by the walk past the first is counted as this many entries: FatFs
+// finds it again from the root through its ancestors, which it caches only in part. A rough
+// price, so `*/*.c` over a few dozen directories still runs; the reader's 2 s stop is what
+// bounds the time (§4.5).
+#define GLOB_OPEN_COST 16
+
 // Read the directory at offset `dir` for the names matching `comp` (NUL-terminated), pushed
-// after it. `dirs`: directories only; `slash`: with a '/' after them. Opening it is counted as
-// r->charge entries: FatFs finds it by reading its parent, which a level up held that many.
+// after it. `dirs`: directories only; `slash`: with a '/' after them.
 static bool read_dir(run_t *r, int dir, const char *comp, bool dirs, bool slash) {
     glob_fs_t *fs = r->fs;
     if (!counted(r, r->charge))
         return false;
+    r->charge = GLOB_OPEN_COST;
     glob_open_t o = fs->open(fs, r->b->names + r->b->off[dir]);
     if (o == GLOB_OPEN_FAILED) {
         say(r, "", fs->why, "");
@@ -236,10 +241,8 @@ static bool read_dir(run_t *r, int dir, const char *comp, bool dirs, bool slash)
     if (o == GLOB_OPEN_NONE)
         return true;                        // no such directory: no matches from it (§3.4)
     bool ok = true, is_dir = false;
-    unsigned n = 0;
     const char *name;
     while (ok && (name = fs->next(fs, &is_dir)) != NULL) {
-        n++;
         if (!counted(r, 1))
             ok = false;
         else if (!strcmp(name, "?") || !strcmp(name, ".") || !strcmp(name, ".."))
@@ -252,8 +255,6 @@ static bool read_dir(run_t *r, int dir, const char *comp, bool dirs, bool slash)
         ok = false;
     }
     fs->close(fs);
-    if (n > r->level_max)
-        r->level_max = n;
     return ok;
 }
 
@@ -272,14 +273,12 @@ static void sort(run_t *r, int first) {
 // Expand the pattern `pat` (a word of the line, written to but put back): its matches are the
 // offsets [first, r->n), sorted. False (r->why set) at a limit or a read error.
 //
-// The parts before the first wildcard are joined as typed: opening that path costs what any
-// command's open does. From the first wildcard on, every part is matched by reading its
-// directory, a part without wildcards too (case folded, as an open would find it), so every
-// directory entry the walk makes FatFs read counts toward GLOB_SCAN_MAX (§4.5): the ones read,
-// and for each directory opened below the first level, its parent's entries as counted a level
-// up (FatFs reads the parent to find it). That bounds the time spent under the watchdog;
-// glob_fs.c also stops a walk that takes too long (entries FatFs skips, deleted ones, aren't
-// seen here).
+// The parts before the first wildcard are joined as typed. From the first wildcard on, every
+// part is matched by reading its directory, a part without wildcards too (case folded, as an
+// open would find it), but for "." and "..", joined as typed. GLOB_SCAN_MAX counts the entries
+// read and a fixed price for each directory opened past the first (§4.5). It doesn't count
+// what FatFs reads to find a directory again (its ancestors, from the root) or the deleted
+// entries it skips: the reader's 2 s stop (glob_fs.c) is the bound on time under the watchdog.
 static bool expand(run_t *r, char *pat, int first) {
     r->pat = pat;
     r->cut = NULL;
@@ -290,7 +289,7 @@ static bool expand(run_t *r, char *pat, int first) {
     while (*p == '/')
         p++;
     bool wild = false;
-    unsigned above = 0;                     // the most entries a directory a level up held
+    r->charge = 0;                          // the first directory opened is free
     while (*p) {
         char *end = strchr(p, '/');
         char *next = end ? end : p + strlen(p);
@@ -304,12 +303,10 @@ static bool expand(run_t *r, char *pat, int first) {
         int from = r->n;
         bool ok = true;
         wild = wild || glob_has_wildcard(p);
-        if (wild) {
-            r->charge = above;
-            r->level_max = 0;
+        bool dots = !strcmp(p, ".") || !strcmp(p, "..");    // no entries of their own (exFAT)
+        if (wild && !dots) {
             for (int g = first; ok && g < from; g++)
                 ok = read_dir(r, g, p, !last || dir_only, last && dir_only);
-            above = r->level_max;
         } else {
             for (int g = first; ok && g < from; g++)
                 ok = push(r, r->b->off[g], p, strlen(p), "");
@@ -380,6 +377,8 @@ const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, vo
             break;
         }
     }
+    if (!r.why && total > GLOB_WORDS_MAX)   // plain words count too (§6)
+        say(&r, "too many words once expanded", "", " (256 in a line at most)");
     if (r.why || !matched) {
         heap_release(HEAP_EDIT, r.b);
         return r.why;
