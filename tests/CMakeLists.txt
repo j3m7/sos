@@ -1210,6 +1210,15 @@ if (EXISTS ${FATFS_DIR}/ff.c)
         FSCK_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck")
     target_link_libraries(test_fsck PRIVATE fatfs_host)
     add_test(NAME fsck COMMAND test_fsck)
+    # The same tests with the repeated-name check's sizes tiny (fsck.c, FSCK_DUP_SMALL, #999): its
+    # small directories take many ranges of hashes, and one of a few hundred names its work cap.
+    add_executable(test_fsck_small test_fsck.c ${SOS_ROOT}/src/files/fsck.c
+        ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c)
+    target_include_directories(test_fsck_small PRIVATE ${SOS_ROOT}/src)
+    target_compile_definitions(test_fsck_small PRIVATE FSCK_DUP_SMALL
+        FSCK_SEEDS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/fsck")
+    target_link_libraries(test_fsck_small PRIVATE fatfs_host)
+    add_test(NAME fsck_small COMMAND test_fsck_small)
     add_executable(test_fsck_exfat test_fsck_exfat.c ${SOS_ROOT}/src/files/fsck_exfat.c)
     target_include_directories(test_fsck_exfat PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(test_fsck_exfat PRIVATE

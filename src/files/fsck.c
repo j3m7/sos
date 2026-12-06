@@ -48,11 +48,21 @@
 // name's namehash() (32 bits), one range of hashes at a time. A name whose bit in DUP_BITS is
 // already set is a candidate; the next read of the directory counts how many names have each
 // candidate's hash, and a hash counted twice is confirmed by comparing the names.
-#define DUP_BITS          65536u        // the bitmap: 8 KB
+// tests/CMakeLists.txt builds test_fsck again with tiny sizes (FSCK_DUP_SMALL), so that its
+// small directories take many ranges.
+#ifdef FSCK_DUP_SMALL
+#define DUP_BITS_LOG2     6u
+#define DUP_LIST          8u
+#define DUP_RANGE_NAMES   16u
+#else
+#define DUP_BITS_LOG2     16u           // the bitmap: 65,536 bits, 8 KB
 #define DUP_LIST          512u          // candidates: half for the range being built, half for
-#define DUP_HALF          (DUP_LIST / 2) //   the one being counted (2 KB, and a count each)
+                                        //   the one being counted (2 KB, and a count each)
 #define DUP_RANGE_NAMES   5000u         // names a range is sized for once the scan has counted
                                         // them: about 190 candidates in the bitmap, under DUP_HALF
+#endif
+#define DUP_BITS          (1u << DUP_BITS_LOG2)
+#define DUP_HALF          (DUP_LIST / 2)
 #define DUP_KEYS          32u           // a hash's first names that can be the compared one
 // The check's reads of a directory beyond the scan stop at DUP_WORK_MULT times its size (+16):
 // a directory of n names takes about n / DUP_RANGE_NAMES + 2 reads, so 16 covers about 70,000
@@ -1033,7 +1043,7 @@ static void dup_add(fsck_t *f, uint32_t h) {
     }
     if (h < f->dup_lo || h >= f->dup_hi)
         return;
-    uint32_t i = (h * 2654435761u) >> 16;       // Knuth's multiplier: every bit of h counts
+    uint32_t i = (h * 2654435761u) >> (32 - DUP_BITS_LOG2);    // Knuth's: every bit of h counts
     uint8_t m = (uint8_t)(1u << (i & 7));
     if (!(f->dup_bits[i >> 3] & m)) {
         f->dup_bits[i >> 3] |= m;
@@ -1794,7 +1804,8 @@ static void st_finish(fsck_t *f) {
         n = (size_t)snprintf(res->summary, sizeof(res->summary), "%" PRIu32 " %s", res->problems,
                              plural(res->problems, "problem", "problems"));
     else
-        n = (size_t)snprintf(res->summary, sizeof(res->summary), "no problems");
+        n = (size_t)snprintf(res->summary, sizeof(res->summary), "%s",
+                             res->dup_unchecked ? "no problems found" : "no problems");
     if (res->problems && n < sizeof(res->summary)) {
         char size[40];
         fmt_size(size, sizeof(size), (uint64_t)res->lost_clusters * f->cbytes);
@@ -1802,7 +1813,13 @@ static void st_finish(fsck_t *f) {
                               "; %s lost, %" PRIu32 " cross-linked", size, res->cross_linked);
     }
     if (res->dirty && n < sizeof(res->summary))
-        snprintf(res->summary + n, sizeof(res->summary) - n, "; volume flagged dirty");
+        n += (size_t)snprintf(res->summary + n, sizeof(res->summary) - n,
+                              "; volume flagged dirty");
+    // Never a bare "no problems" when a directory's repeats weren't all checked (#999).
+    if (res->dup_unchecked && n < sizeof(res->summary))
+        snprintf(res->summary + n, sizeof(res->summary) - n,
+                 "; %" PRIu32 " %s not checked for repeated names", res->dup_unchecked,
+                 plural(res->dup_unchecked, "directory", "directories"));
     f->state = ST_DONE;
 }
 
