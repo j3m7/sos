@@ -74,8 +74,9 @@ NOTES
 
     A replacement is never searched again, so replacing 'a' with 'aa' ends.
     Replace-all can't be undone, and it is refused whole when the text would
-    grow past the file's room ('nothing replaced'); a single replacement that
-    doesn't fit stops the replace there.
+    grow past the file's room ('can't replace all'); a single replacement that
+    doesn't fit stops the replace there. Either way the message says how many
+    were replaced before. The prompts take up to 64 bytes of whole characters.
 
     Ctrl-C doesn't stop the editor; Ctrl-Q does. Ctrl-Z is the editor's own
     key (undo), not the shell's: it doesn't stop the editor.

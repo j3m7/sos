@@ -475,7 +475,7 @@ static void undo_replace(editor_t *ed) {
 // the clipboard's (or was taken out), since any other edit, and any copy, clears the record.
 static void undo(editor_t *ed) {
     if (ed->undo_kind == EDITOR_UNDO_NONE) {
-        editor_message(ed, "nothing to undo (only the last cut or paste, before any other edit)");
+        editor_message(ed, "nothing to undo (only the last cut, paste or replacement, before any edit)");
         return;
     }
     if (ed->undo_kind == EDITOR_UNDO_REPLACE) {
@@ -591,6 +591,21 @@ static void find_next(editor_t *ed) {
 
 typedef enum { PROMPT_TYPING, PROMPT_ENTER, PROMPT_CANCEL } prompt_t;
 
+// The bytes a UTF-8 character starting with `lead` takes (1 for ASCII and for a stray byte).
+static size_t utf8_need(unsigned char lead) {
+    return lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+}
+
+// Does the prompt's text end in a character still missing bytes?
+static bool prompt_incomplete(const editor_t *ed) {
+    size_t i = ed->find_len, cont = 0;
+    while (i && cont < 3 && ((unsigned char)ed->find[i - 1] & 0xc0) == 0x80)
+        i--, cont++;
+    if (!i || ((unsigned char)ed->find[i - 1] & 0xc0) != 0xc0)
+        return false;
+    return utf8_need((unsigned char)ed->find[i - 1]) > cont + 1;
+}
+
 // A key at a prompt on the message line (search, replace, with): the text is ed->find. Enter
 // ends it, Ctrl-C, Ctrl-Q, Ctrl-G (or `also`) cancels, Backspace takes a whole UTF-8 character.
 static prompt_t prompt_key(editor_t *ed, int key, int also) {
@@ -604,9 +619,16 @@ static prompt_t prompt_key(editor_t *ed, int key, int also) {
         if (ed->find_len)
             ed->find_len--;
         ed->find[ed->find_len] = '\0';
-    } else if (key >= 0x20 && key <= 0xff && key != 0x7f && ed->find_len < EDITOR_FIND_MAX) {
-        ed->find[ed->find_len++] = (char)key;
-        ed->find[ed->find_len] = '\0';
+    } else if (key >= 0x20 && key <= 0xff && key != 0x7f) {
+        // Whole characters only: a lead byte whose character doesn't fit is refused, and so are
+        // the bytes after it (a byte of a character goes in only after its start), so a full
+        // prompt never ends in a cut character that a replacement would put in the text.
+        size_t need = (key & 0xc0) == 0x80 ? (prompt_incomplete(ed) ? 1 : 0)
+                                           : utf8_need((unsigned char)key);
+        if (need && ed->find_len + need <= EDITOR_FIND_MAX) {
+            ed->find[ed->find_len++] = (char)key;
+            ed->find[ed->find_len] = '\0';
+        }
     }
     return PROMPT_TYPING;
 }
@@ -658,15 +680,20 @@ static void rep_finish(editor_t *ed, const char *why) {
     ed->replacing = EDITOR_REP_NONE;
     ed->cursor = ed->rep_done ? ed->rep_last : ed->rep_start_cursor;
     ed->want_col = col_of(ed, ed->cursor);
-    char m[96];
-    if (why)
+    char counts[48], m[160];
+    if (!ed->rep_skipped)
+        snprintf(counts, sizeof(counts), "replaced %u", ed->rep_done);
+    else
+        snprintf(counts, sizeof(counts), "replaced %u, skipped %u", ed->rep_done,
+                 ed->rep_skipped);
+    if (why && (ed->rep_done || ed->rep_skipped))   // a reason, and what was done before it
+        snprintf(m, sizeof(m), "%s (%s)", why, counts);
+    else if (why)
         snprintf(m, sizeof(m), "%s", why);
     else if (!ed->rep_done && !ed->rep_skipped)
         snprintf(m, sizeof(m), "not found");
-    else if (!ed->rep_skipped)
-        snprintf(m, sizeof(m), "replaced %u", ed->rep_done);
     else
-        snprintf(m, sizeof(m), "replaced %u, skipped %u", ed->rep_done, ed->rep_skipped);
+        snprintf(m, sizeof(m), "%s", counts);
     editor_message(ed, m);
 }
 
@@ -691,7 +718,7 @@ static bool rep_one(editor_t *ed) {
     size_t qn = strlen(ed->last_find), wn = ed->with_len, p = ed->rep_at;
     if (wn > qn && !reserve(ed, wn - qn)) {
         char m[80], l[24];
-        snprintf(m, sizeof(m), "can't replace: the text can't grow past %s",
+        snprintf(m, sizeof(m), "can't replace: no room past %s",
                  limit_words(ed, l, sizeof(l)));
         editor_message(ed, m);
         return false;
@@ -778,9 +805,9 @@ static editor_action_t replace_key(editor_t *ed, int key) {
         } else if (key == 'a' || key == 'A') {
             size_t n = rep_count(ed), qn = strlen(ed->last_find), wn = ed->with_len;
             if (wn > qn && n > (ed->gap_end - ed->gap) / (wn - qn)) {
-                char m[96], l[24];
-                snprintf(m, sizeof(m), "can't replace all %zu: the text can't grow past %s; "
-                         "nothing replaced", n, limit_words(ed, l, sizeof(l)));
+                char m[128], l[24];
+                snprintf(m, sizeof(m), "can't replace all %zu: no room past %s", n,
+                         limit_words(ed, l, sizeof(l)));
                 rep_finish(ed, m);
                 break;
             }
@@ -796,6 +823,8 @@ static editor_action_t replace_key(editor_t *ed, int key) {
         }
         break;
     case EDITOR_REP_ALL:
+        // All in this one key: each replacement moves the gap (O(len) memmove in all) and the
+        // matches are scanned twice (rep_count, then here), O(len * qn) each.
         if (key == 'y' || key == 'Y') {
             sel_clear(ed);
             ed->undo_kind = EDITOR_UNDO_NONE;       // replace-all can't be undone

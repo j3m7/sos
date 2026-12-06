@@ -1325,6 +1325,85 @@ TEST(replace_all_asks_once_more_and_counts_whats_left) {
     editor_free(&ed);
 }
 
+// The prompts take whole characters only: at 63 bytes a 2-byte character is refused, lead byte
+// and all, so neither the search nor the replacement ends in a cut character.
+TEST(replace_prompts_keep_whole_characters) {
+    char text[128];
+    memset(text, 'a', 63);
+    strcpy(text + 63, "\xc3\xa9 end");
+    open_text(text, 6, 100);
+    key(CTRL_KEY('R'));
+    keys(text);                             // 63 a's, then é's two bytes refused, then " end"
+    CHECK_EQ(ed.find_len, 64);              // ... of which one space fits
+    CHECK(!memcmp(ed.find, text, 63) && ed.find[63] == ' ');
+    keys("\r");
+    char with[128];
+    memset(with, 'b', 63);
+    strcpy(with + 63, "\xc3\xa9");
+    keys(with);
+    CHECK_EQ(ed.find_len, 63);              // é doesn't fit after 63 b's
+    keys("\r");
+    CHECK_MSG("not found");                 // "aaa... " isn't in the text: nothing changed
+    text_is(text);
+    // At 62 it fits, and the replacement is whole.
+    key(KEY_CTRL_HOME);
+    key(CTRL_KEY('R'));
+    while (ed.find_len)
+        key(0x7f);
+    keys("a\xc3\xa9");
+    keys("\r");
+    keys(with + 1);                         // 62 b's and é: 64 bytes
+    CHECK_EQ(ed.find_len, 64);
+    keys("\ry");
+    char want[256];
+    memset(want, 'a', 62);
+    memcpy(want + 62, with + 1, 64);
+    strcpy(want + 126, " end");
+    text_is(want);
+    // A byte of a character with no start before it isn't taken either.
+    key(CTRL_KEY('R'));
+    while (ed.find_len)
+        key(0x7f);
+    keys("\xa9x");
+    CHECK(!strcmp(ed.find, "x"));
+    key(CTRL_KEY('C'));
+    editor_free(&ed);
+}
+
+// Replace-all across the wrap with a length change: the place it stops at moves with the
+// replacements before it, so every match comes once. From the start and from the end of the text.
+TEST(replace_all_across_the_wrap_and_from_either_end) {
+    open_text("ab ab ab ab", 6, 40);
+    key(KEY_RIGHT);
+    key(KEY_RIGHT);
+    key(KEY_RIGHT);
+    key(KEY_RIGHT);                         // inside the second "ab": it is left
+    replace("ab", "XYZW");
+    keys("a");
+    CHECK_MSG("replace all 3?");            // the third and the fourth, then the first
+    keys("y");
+    text_is("XYZW ab XYZW XYZW");
+    CHECK_MSG("replaced 3");
+    editor_free(&ed);
+    open_text("ab ab ab", 6, 40);
+    replace("ab", "");                      // from 0: no wrap needed
+    keys("ay");
+    text_is("  ");
+    CHECK_MSG("replaced 3");
+    CHECK_EQ(ed.cursor, 2);
+    editor_free(&ed);
+    open_text("ab ab ab", 6, 40);
+    key(KEY_CTRL_END);
+    replace("ab", "abab");                  // from the end: all of them after the wrap
+    keys("a");
+    CHECK_MSG("replace all 3?");
+    keys("y");
+    text_is("abab abab abab");
+    CHECK_MSG("replaced 3");
+    CHECK_EQ(ed.cursor, 14);
+    editor_free(&ed);
+}
+
 TEST(replace_all_over_the_limit_is_refused_whole) {
     open_limited("aaaa", 8);                // a -> bb: 4 more, room for exactly 4
     replace("a", "bb");
@@ -1338,7 +1417,7 @@ TEST(replace_all_over_the_limit_is_refused_whole) {
     keys("y");                              // the first fits
     keys("a");
     CHECK(ed.replacing == EDITOR_REP_NONE);
-    CHECK_MSG("can't replace all 3: the text can't grow past 7 bytes; nothing replaced");
+    CHECK(!strcmp(ed.msg, "can't replace all 3: no room past 7 bytes (replaced 1)"));
     text_is("bbaaa");
     editor_free(&ed);
 
@@ -1348,7 +1427,7 @@ TEST(replace_all_over_the_limit_is_refused_whole) {
     text_is("bbbbaa");
     keys("y");
     CHECK(ed.replacing == EDITOR_REP_NONE && !ed.selecting);
-    CHECK_MSG("can't replace: the text can't grow past 6 bytes");
+    CHECK(!strcmp(ed.msg, "can't replace: no room past 6 bytes (replaced 2)"));
     text_is("bbbbaa");
     CHECK_EQ(ed.cursor, 4);
     key(CTRL_KEY('Z'));                     // the last one that was made is still undoable
@@ -1411,6 +1490,8 @@ TEST_MAIN(
     RUN(replacement_containing_the_search_is_not_searched_again);
     RUN(replace_utf8_and_crlf);
     RUN(replace_all_asks_once_more_and_counts_whats_left);
+    RUN(replace_prompts_keep_whole_characters);
+    RUN(replace_all_across_the_wrap_and_from_either_end);
     RUN(replace_all_over_the_limit_is_refused_whole);
     RUN(undo_and_redo_a_replacement);
     RUN(undo_of_a_replacement_that_no_longer_fits_is_refused_whole);
