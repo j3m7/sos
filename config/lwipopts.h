@@ -145,7 +145,7 @@ unsigned int sos_tcp_isn(unsigned int local_ip, unsigned short local_port, unsig
     sos_tcp_isn(ip4_addr_get_u32(local_ip), (local_port), ip4_addr_get_u32(remote_ip),         \
                 (remote_port))
 
-// SNTP (src/time/timesync.c): only on request (`time sync sntp`, console only); the clock is
+// SNTP (src/time/timesync.c): only on request (`timectl sync sntp`, console only); the clock is
 // synced over NTS (#513, audit F134).
 #define SNTP_SERVER_DNS             1
 #define SNTP_CHECK_RESPONSE         2   // reply must come from the server and echo our timestamp

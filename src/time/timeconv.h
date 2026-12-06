@@ -113,7 +113,7 @@ int64_t timeconv_rate_mppm(int64_t err_ms, uint32_t interval_s);
 int timeconv_verdict(int64_t rate_mppm, int64_t unc_mppm, int64_t limit_mppm);
 
 // What a calibration of `steps` does to the RTC's rate, in thousandths of a ppm; positive slows
-// it, as `time cal` takes it.
+// it, as `timectl cal` takes it.
 int32_t timeconv_cal_mppm(int steps);
 
 // Whether an RTC baseline set under (base_cal, base_load) can be measured from under (cal, load):
@@ -121,7 +121,7 @@ int32_t timeconv_cal_mppm(int steps);
 // 0, not recorded, is a change). Loads in tenths of a pF.
 timeconv_drift_state_t timeconv_baseline(int base_cal, uint8_t base_load, int cal, uint8_t load);
 
-// Texts for the check and `time`: "+92.1+-13 ppm" (one decimal under 100 ppm, the uncertainty
+// Texts for the check and `timectl`: "+92.1+-13 ppm" (one decimal under 100 ppm, the uncertainty
 // with one decimal under 10); "no cal" or "cal 91.1"; "45 min", "22 h", "3 d".
 void timeconv_format_rate(char *buf, unsigned len, int64_t rate_mppm, int64_t unc_mppm);
 void timeconv_format_cal(char *buf, unsigned len, int steps);

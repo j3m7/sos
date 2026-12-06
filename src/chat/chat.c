@@ -6,9 +6,11 @@
 
 #include "chat/chat.h"
 
+#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "core/heaptag.h"
 #include "shell/charwidth.h"
 #include "shell/termtext.h"
 #include "ssh/sshd.h"
@@ -39,6 +41,7 @@ typedef struct {
     uint32_t missed;                    // messages for it the ring overwrote before delivery
     // A wall or chat line waiting for room in the ring (see wait_for_room()).
     uint8_t wait_kind;
+    bool waiting;                       // wait_for_room() is running: it will post
     char wait_text[SHELL_LINE_MAX + 1];
     // At most CHAT_PER_SEC lines a second (#538): this second's start and count.
     uint64_t quota_since_us;
@@ -47,14 +50,21 @@ typedef struct {
 
 static const chat_hooks_t *hooks;
 static peer_t peers[CHAT_MAX_PEERS];
-static msg_t ring[CHAT_RING];
+// The ring: heap (HEAP_CHAT) only while chat is in use (#1059), NULL otherwise. Taken by
+// ring_take() before the first post; given back by chat_poll(). Pointers into it
+// never outlive the call that made them (see chat.h).
+static msg_t *ring;
+static bool idle;                       // nothing has held the ring (ring_held()) or been posted
+static uint64_t idle_since_us;          // since this
 static uint32_t head = 1;               // seq of the next message posted
 static uint32_t next_id = 1;
 
 void chat_init(const chat_hooks_t *h) {
     hooks = h;
     memset(peers, 0, sizeof(peers));
-    memset(ring, 0, sizeof(ring));
+    heap_release(HEAP_CHAT, ring);
+    ring = NULL;
+    idle = false;
     head = 1;
     next_id = 1;
 }
@@ -107,7 +117,70 @@ static bool for_peer(const msg_t *m, const peer_t *p) {
     return p->in_room && m->seq >= p->room_since;
 }
 
+// The ring, taken from the heap if it isn't held: false if there's no room for it (the heap's
+// reserve rules, core/heaptag.h's heap_alloc_reserved()). Before anything is posted: wall, chat
+// and a script's wall refuse on false; a leave or a chat line comes only from a peer in the
+// room, which holds the ring (ring_held()).
+static bool ring_take(void) {
+    idle = false;
+    if (ring)
+        return true;
+    ring = heap_alloc_reserved(HEAP_CHAT, CHAT_RING * sizeof(msg_t));
+    if (!ring)
+        return false;
+    memset(ring, 0, CHAT_RING * sizeof(msg_t));         // seq 0: empty
+    for (unsigned i = 0; i < CHAT_MAX_PEERS; i++)       // nothing before it was for anyone
+        peers[i].next = head;                           // (pending())
+    return true;
+}
+
+// A message in the ring for this peer that it hasn't had. Those not for it (a room it isn't in)
+// don't count. At most CHAT_RING looked at: post() moves a peer past what it overwrites.
+static bool pending(const peer_t *p) {
+    for (uint32_t s = p->next; s != head; s++)
+        if (ring[s % CHAT_RING].seq == s && for_peer(&ring[s % CHAT_RING], p))
+            return true;
+    return false;
+}
+
+// The ring can't go, however long that lasts: someone is in the room or waiting to post, or
+// hasn't had a message meant for it, or hasn't been told what it missed. A locked console (no
+// delivery) or a client that has stopped reading holds it so until it reads (chat.h).
+static bool ring_held(void) {
+    for (unsigned i = 0; i < CHAT_MAX_PEERS; i++) {
+        const peer_t *p = &peers[i];
+        if (p->sh && (p->in_room || p->waiting || p->missed || pending(p)))
+            return true;
+    }
+    return false;
+}
+
+void chat_poll(void) {
+    if (!ring)
+        return;
+    if (ring_held()) {
+        idle = false;
+        return;
+    }
+    bool clock = hooks && hooks->now_us;    // without one: given back at once
+    if (clock && !idle) {
+        idle = true;
+        idle_since_us = now_us();
+        return;
+    }
+    if (clock && now_us() - idle_since_us < (uint64_t)CHAT_KEEP_S * 1000000u)
+        return;
+    heap_release(HEAP_CHAT, ring);      // no pointer into it is held between calls (chat.h)
+    ring = NULL;
+    idle = false;
+}
+
+// The ring is held: ring_take() said so, or `from` is in the room or waiting (ring_held()).
 static void post(peer_t *from, int kind, const char *text) {
+    assert(ring);                       // a caller that breaks the rule above
+    if (!ring && !ring_take())
+        return;                         // (release builds) nothing to post into
+    idle = false;                       // the keep counts from the last message
     msg_t *m = &ring[head % CHAT_RING];
     if (m->seq) {               // overwriting: whoever hadn't got it yet has missed it
         for (unsigned i = 0; i < CHAT_MAX_PEERS; i++) {
@@ -137,9 +210,9 @@ static void post(peer_t *from, int kind, const char *text) {
 // reaches everyone who keeps up, and a stalled client holds the sender back for at most
 // CHAT_WAIT_US.
 static bool ring_full(void) {
+    if (!ring || !hooks || !hooks->now_us)  // nothing posted to wait for, or no clock to time
+        return false;                       // out with: never wait
     const msg_t *m = &ring[head % CHAT_RING];
-    if (!hooks || !hooks->now_us)       // no clock to time out with: never wait
-        return false;
     if (!m->seq || now_us() - m->posted_us >= CHAT_WAIT_US)
         return false;
     for (unsigned i = 0; i < CHAT_MAX_PEERS; i++) {
@@ -229,6 +302,8 @@ void chat_deliver(shell_t *sh) {
     peer_t *p = find(sh);
     if (!p || (!p->missed && p->next == head))
         return;
+    if (!ring)                  // given back: nothing in it was for this peer (ring_held())
+        p->next = head;
     if (shell_screen_held(sh))  // a full-screen program owns the screen, or `| more` is
         return;                 // capturing a command's output: messages wait
     char buf[CHAT_STAMP_MAX + CHAT_NAME_MAX + SHELL_LINE_MAX + 40];
@@ -334,6 +409,13 @@ static void cmd_who_room(shell_t *sh, const peer_t *self) {
 
 static void send(shell_t *sh, peer_t *self, int kind, const char *text);
 
+// The ring couldn't be taken from the heap (ring_take()).
+static void no_memory(shell_t *sh, const char *cmd, const char *what) {
+    shell_eprintf(sh, "%s: not enough free memory for the messages (%u KB); %s\n", cmd,
+                  (unsigned)((CHAT_RING * sizeof(msg_t) + 1023) / 1024), what);
+    shell_job_failed(sh);
+}
+
 void chat_cmd_wall(shell_t *sh, char *args) {
     peer_t *self = find(sh);
     if (!args) {
@@ -353,6 +435,10 @@ void chat_cmd_wall(shell_t *sh, char *args) {
     if (!others) {
         shell_eprintf(sh, "wall: nobody else is logged in\n");
         shell_job_failed(sh);
+        return;
+    }
+    if (!ring_take()) {
+        no_memory(sh, "wall", "not sent");
         return;
     }
     send(sh, self, MSG_WALL, args);
@@ -395,6 +481,7 @@ static bool wait_for_room(shell_t *sh, void *arg, bool cancel) {
     peer_t *self = find(sh);
     if (!self)
         return false;
+    self->waiting = false;              // set again below while it keeps waiting
     if (cancel) {
         if (self->wait_kind == MSG_WALL) {
             shell_eprintf(sh, "wall: not sent\n");
@@ -405,8 +492,10 @@ static bool wait_for_room(shell_t *sh, void *arg, bool cancel) {
         }
         return false;
     }
-    if (ring_full())
+    if (ring_full()) {
+        self->waiting = true;
         return true;
+    }
     sent(sh, self, self->wait_kind, self->wait_text);
     return false;
 }
@@ -440,6 +529,7 @@ static void send(shell_t *sh, peer_t *self, int kind, const char *text) {
         return;
     }
     self->wait_kind = (uint8_t)kind;
+    self->waiting = true;
     snprintf(self->wait_text, sizeof(self->wait_text), "%s", text);
     shell_run_job(sh, wait_for_room, NULL);
 }
@@ -482,11 +572,16 @@ void chat_cmd_chat(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
+    bool history = ring != NULL;        // given back: no lines kept to show (CHAT_KEEP_S)
+    if (!ring_take()) {
+        no_memory(sh, "chat", "can't join");
+        return;
+    }
     // The last few chat lines still in the ring.
     uint32_t first = head > CHAT_RING ? head - CHAT_RING : 1;
     unsigned shown = 0;
     uint32_t from_seq = head;
-    while (from_seq > first && shown < CHAT_HISTORY) {
+    while (history && from_seq > first && shown < CHAT_HISTORY) {
         from_seq--;
         if (ring[from_seq % CHAT_RING].kind == MSG_CHAT)
             shown++;
@@ -547,6 +642,8 @@ int chat_wall_from(const char *name, const char *text) {
         return 0;
     if (ring_full())
         return -1;
+    if (!ring_take())
+        return -2;
     static peer_t script;                       // a sender that is no peer: id 0, never registered
     script.id = 0;
     clean(script.name, CHAT_NAME_MAX, name);

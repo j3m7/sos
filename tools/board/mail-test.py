@@ -779,11 +779,11 @@ def console_steps(ch, run, a, cfg):
     print("== console")
     # Mail refuses to log in while certificate dates can't be checked: the clock first. NTS
     # takes a few seconds, sometimes more.
-    cmd(ch, run, "time sync")
+    cmd(ch, run, "timectl sync")
     out = ""
     for _ in range(10):
         time.sleep(3)
-        out = cmd(ch, run, "time")
+        out = cmd(ch, run, "timectl")
         if re.search(r"^sync: +nts \d+s ago", out, re.M):
             break
     run.check("clock synced", re.search(r"^sync: +nts \d+s ago", out, re.M) is not None)

@@ -66,8 +66,8 @@ SSH_STEPS = [
                     r"dns: +\d+\.\d+\.\d+\.\d+.* \(dhcp\)", r"\d+ hits, \d+ misses"]),
     ("temp", "temp", [r"chip temperature: -?[\d.]+ C"]),
     ("power", "power", [r"supply \(VSYS\): [\d.]+ V"]),
-    ("time", "time", [r"^time: +\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC", r"^rtc: "]),
-    ("time zone", "time zone", [r"^bundle: tzdata \w+"]),
+    ("timectl", "timectl", [r"^time: +\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC", r"^rtc: "]),
+    ("timectl zone", "timectl zone", [r"^bundle: tzdata \w+"]),
     ("tls roots", "tls roots", [r"^built-in: .*ISRG Root X1"]),
     ("wifi", "wifi", [r"^wifi state: +connected"]),
     ("ping", "ping 1.1.1.1 3", [r"\d+ sent, [1-9]\d* received"]),
@@ -91,12 +91,12 @@ SSH_STEPS = [
 # The core steps that need a card, left out with --no-card (docs/design/board-plus2w.md §8.3):
 # the volume, the log files, the manual pages, the time zone bundle. The /smoke round trip
 # (files, fetch to a file, gzip, tar, sftp) is left out whole.
-CARD_STEPS = {"sd", "log", "man", "time zone"}
+CARD_STEPS = {"sd", "log", "man", "timectl zone"}
 
 # Instead, with --no-card: the board says it has no card, and its card check doesn't fault.
 NO_CARD_STEPS = [
     ("log: no card", "log", [r"^files: +no card mounted"]),
-    ("health: card", "health", [r"^card +SKIP +.*no card mounted"]),
+    ("health: card", boardio.health_step("card", [r"^card +SKIP +.*no card mounted"]), None),
 ]
 
 # The files /smoke may hold after a run, removed before and after.
@@ -182,6 +182,8 @@ def ssh_steps(run, ssh, only=None, no_card=False):
         if only and name not in only:
             continue
         def one(cmd=cmd, patterns=patterns, name=name):
+            if callable(cmd):                   # a check of its own (boardio.health_step())
+                return cmd(ssh)
             out = ssh.run(cmd, timeout=60)
             ok, detail = expect(out, patterns)
             if name == "version" and ok:

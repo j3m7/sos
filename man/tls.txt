@@ -53,7 +53,7 @@ DESCRIPTION
     newer root and the command that adds it instead. A <root-url> may name a
     root that issues a lower certificate the server sent, e.g.
       tls roots add imap.gmail.com:993 http://i.pki.goog/r4.crt
-    The clock must be set ('time sync'), and the existing
+    The clock must be set ('timectl sync'), and the existing
     /var/conf/tls/roots.pem must be approved: a file that isn't, or has
     changed since, is refused until 'tls roots approve' has shown it to you
     or it is removed. Nothing is written before 'yes'; Ctrl-C stops it at
@@ -85,7 +85,7 @@ DESCRIPTION
     While the clock isn't set, certificate dates can't be checked: NTS's
     first key exchange accepts certificates whatever their dates (signatures
     and the host name are still checked) and logs it. Everything else that
-    uses TLS (fetch, http, Lua, mail) is refused until 'time sync' has set
+    uses TLS (fetch, http, Lua, mail) is refused until 'timectl sync' has set
     the clock.
 
 SEE ALSO

@@ -70,7 +70,7 @@ typedef struct shell shell_t;
 #define SHELL_GLOB_DEST 0x200  // with SHELL_GLOB: its last path word is a destination that must
                                // match one name: cp and mv (globbing.md §3.1)
 
-// A word that may follow a command or another word, e.g. "sync" after "time". `words` are the
+// A word that may follow a command or another word, e.g. "sync" after "timectl". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
 // with an entry whose name is NULL.
 typedef struct shell_word {

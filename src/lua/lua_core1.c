@@ -221,7 +221,7 @@ static int l_reboot(lua_State *L) {
 }
 
 // The zone the script started with (lua_job.tz_rule), parsed into *r: r, or NULL for UTC (none
-// set, or a saved rule that doesn't parse, which `time` reports).
+// set, or a saved rule that doesn't parse, which `timectl` reports).
 static const tzrule_t *zone(tzrule_t *r) {
     return lua_job.tz_name[0] && tzrule_parse(lua_job.tz_rule, r, NULL) ? r : NULL;
 }
@@ -1306,7 +1306,7 @@ static int l_wall(lua_State *L) {
 }
 #endif
 
-// sos.clock_sync(): start an NTS sync, as `time sync` does; true, or nil and why. The result shows
+// sos.clock_sync(): start an NTS sync, as `timectl sync` does; true, or nil and why. The result shows
 // in sos.clock() once the sync is done.
 static int l_clock_sync(lua_State *L) {
     lua_req.type = LR_TIMESYNC;

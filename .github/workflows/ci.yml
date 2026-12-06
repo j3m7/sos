@@ -11,9 +11,11 @@ on:
   pull_request:
   workflow_dispatch:
   # Nightly, on main: the full clang-tidy and everything else, and a moving archlinux image's
-  # new compiler meets the code even on a day with no merge.
+  # new compiler meets the code even on a day with no merge. 01:41 UTC because GitHub starts
+  # scheduled runs late (about 9 h in 12-2026): it then lands before the PST working day, and a
+  # drift shows up on main before the next PR (docs/development.md, "CI").
   schedule:
-    - cron: "23 9 * * *"
+    - cron: "41 1 * * *"
 
 permissions:
   contents: read
@@ -106,11 +108,18 @@ jobs:
             exit 1
           fi
 
-  tidy:
-    name: clang-tidy
+  # clang-tidy in parts (#1068): tools/tidy.sh --shard I/N, every (database, file) pair in
+  # exactly one part. The required check is the job after them, "clang-tidy", alone: branch
+  # protection names it, not the parts.
+  tidy-shard:
+    name: clang-tidy ${{ matrix.shard }}/6
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: git (for the checkout's submodules)
         run: |
@@ -123,15 +132,48 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           firmware: "true"
-          ccache-key: tidy
+          ccache-key: tidy-${{ matrix.shard }}
+      # The compile databases and the firmware's generated files, as their own step: its time
+      # is each part's fixed cost. Part 1 also checks that the parts cover the whole.
+      - name: compile databases
+        run: tools/tidy.sh --list > /dev/null
+      - name: the parts cover the whole (tools/tidy-shard-check.sh)
+        if: matrix.shard == 1
+        run: tools/tidy-shard-check.sh 6
       # A pull request: the sources it changes (all of them when a header or the tidy setup
-      # changes). main and the nightly run: every source.
-      - name: clang-tidy (changed sources)
+      # changes; a few aren't split). main and the nightly run: every source.
+      - name: clang-tidy (changed sources, part ${{ matrix.shard }}/6)
         if: github.event_name == 'pull_request'
-        run: tools/tidy-changed.sh HEAD^1
-      - name: just tidy (all sources)
+        run: tools/tidy-changed.sh --shard ${{ matrix.shard }}/6 HEAD^1
+      - name: clang-tidy (all sources, part ${{ matrix.shard }}/6)
         if: github.event_name != 'pull_request'
-        run: just tidy
+        run: tools/tidy.sh --shard ${{ matrix.shard }}/6
+
+  tidy:
+    name: clang-tidy
+    needs: tidy-shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read           # the parts' own results, below
+    steps:
+      - name: every part passed
+        env:
+          RESULT: ${{ needs.tidy-shard.result }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Each part's result, so a red check says which part without opening six logs.
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          parts='.jobs[] | select(.name | test("^clang-tidy [0-9]+/[0-9]+$"))
+                 | "\(.name): \(.conclusion // .status)"'
+          gh api "$jobs" --paginate --jq "$parts" | sort -V ||
+              echo "(the parts' results couldn't be read)"
+          echo "parts together: $RESULT"
+          if [[ $RESULT != success ]]; then
+            echo "::error::clang-tidy: the parts' result is $RESULT (each part's log: the clang-tidy N/6 checks)"
+            exit 1
+          fi
 
   features:
     name: features ${{ matrix.shard }}/6

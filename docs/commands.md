@@ -68,8 +68,8 @@ server'; 'wifi st' Tab gives 'wifi stats '). When the matches agree no further t
 and a second Tab lists them; words only the console takes are offered only there. Some values are
 offered too: the sensitivity after 'glitch watch|on', 'https://' after 'http get|head|post', the
 key numbers after 'key del', the saved networks' numbers after 'wifi remove|prefer', the NTS
-servers after 'nts ke' and 'time server', those and the gateway after 'ping', and the pages on the
-card after 'man'.
+servers after 'nts ke' and 'timectl server', those and the gateway after 'ping', and the pages on
+the card after 'man'.
 
 After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and after a '>' or '>>' on
 any line, Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab
@@ -161,7 +161,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `config`<br>`config reset` *(console only)* | any (marked forms: console only) | show the saved configuration, or erase it ([page](../man/config.txt)) |
+| `config`<br>`config reset` *(console only)*<br>`DESCRIPTION 'config' shows what is saved: hostname, whether a console`<br>`password is set, the Wi-Fi networks, the number of trusted keys, the NTS`<br>`server, the periodic sync, and the RTC and chip temperature calibrations.`<br>`Changes made by 'setup', 'wifi', 'key', 'hostname', 'timectl', 'temp cal'`<br>`and 'passwd' are saved in flash immediately, survive reflashing, and only`<br>`the console can make them.`<br>`The record is stored sealed under a key derived from the board's root`<br>`secret, in two alternating flash sectors with a sequence number and CRC, so`<br>`a power cut while saving keeps the previous version. Each record says which`<br>`schema it follows, which firmware saved it and when ('health state-dump'`<br>`on test builds shows it). A record from older firmware loads and is saved`<br>`again in the current format at boot. A record from newer firmware loads`<br>`if it says this firmware may use it; the settings this firmware doesn't`<br>`know are then kept and written back with every save. Otherwise it is kept`<br>`as it is and not loaded: the board starts unconfigured, a save goes to the`<br>`other slot (or is refused if both hold one), and only 'config reset'`<br>`erases it. A stored setting that is out of range loads as its default and`<br>`the rest as stored (the boot log says so). Records from firmware older`<br>`than the current field format aren't read: the board starts unconfigured.`<br>`Firmware from before this scheme can't read the new records.`<br>`'config reset' erases everything, after you type 'yes': no Wi-Fi network,`<br>`no trusted keys (so no SSH), no console password, hostname 'sos'. It also`<br>`destroys the owner secret: the SSH host key becomes unreadable and a new`<br>`one is made at the next setup (clients will warn), and SD cards this board`<br>`encrypted can then only be read on a PC with the key shown when each was`<br>`formatted; setting the board up again does not bring them back. The`<br>`command says so before asking. A mounted encrypted card is unmounted. Set`<br>`the board up again with 'setup', or provision it from the development`<br>`machine (ninja provision).` | any (marked forms: console only) | show the saved configuration, or erase it ([page](../man/config.txt)) |
 | `glitch`<br>`glitch on <0-3>` *(console only)*<br>`glitch watch <0-3>` *(console only)*<br>`glitch off` *(console only)*<br>`glitch default` *(console only)*<br>`glitch trig` *(console only)* | any (marked forms: console only) | the RP2350 glitch detector: setting, state and resets ([page](../man/glitch.txt)) |
 | `bootkey` | any | would this firmware still start with secure boot on? ([page](../man/bootkey.txt)) |
 | `rootsecret`<br>`rootsecret forget` *(console only)* | any (marked forms: console only) | the root secret the keys protecting stored data derive from ([page](../man/rootsecret.txt)) |
@@ -181,7 +181,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `time`<br>`time sync`<br>`time sync sntp` *(console only)*<br>`time set <YYYY-MM-DD HH:MM[:SS] \| unix-s>` *(console only)*<br>`time auto [<hours> \| off]` *(console only to change)*<br>`time cal [<ppm> \| off]` *(console only to change)*<br>`time server [<name> \| default]` *(console only to change)*<br>`time zone [<name> \| utc]` *(console only to change)*<br>`time zone list [<prefix>]`<br>`time zone install`<br>`time zone install --from <file>` *(console only)* | any (marked forms: console only) | the clock, the RTC and time sync over NTS ([page](../man/time.txt)) |
+| `timectl`<br>`timectl sync`<br>`timectl sync sntp` *(console only)*<br>`timectl set <YYYY-MM-DD HH:MM[:SS] \| unix-s>` *(console only)*<br>`timectl auto [<hours> \| off]` *(console only to change)*<br>`timectl cal [<ppm> \| off]` *(console only to change)*<br>`timectl server [<name> \| default]` *(console only to change)*<br>`timectl zone [<name> \| utc]` *(console only to change)*<br>`timectl zone list [<prefix>]`<br>`timectl zone install`<br>`timectl zone install --from <file>` *(console only)* | any (marked forms: console only) | the clock, the RTC and time sync over NTS ([page](../man/timectl.txt)) |
 | `nts`<br>`nts ke`<br>`nts ke <host>` *(console only)*<br>`nts query` | any (marked forms: console only) | NTS state, and its two steps run by hand ([page](../man/nts.txt)) |
 | `tls roots`<br>`tls roots add <host>[:port] [<root-url>]` *(console only)*<br>`tls roots approve` *(console only)*<br>`tls roots forget` *(console only)* | any (marked forms: console only) | the root certificates TLS trusts ([page](../man/tls.txt)) |
 

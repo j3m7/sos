@@ -437,14 +437,16 @@ static void serve_wall(void) {
         return;
     }
     int n = chat_wall_from(job_tag, (const char *)lua_req.data);
-    if (n < 0)
+    if (n == -2)
+        req_error("not enough free memory for the messages");
+    else if (n < 0)
         req_error("other shells haven't read the last messages yet: try again");
     else
         lua_req.result = n;
 }
 #endif
 
-// sos.clock_sync(): as `time sync` (which any shell may run), but at most one started by scripts
+// sos.clock_sync(): as `timectl sync` (which any shell may run), but at most one started by scripts
 // every LUA_TIMESYNC_MIN_S, so a script in a loop can't hammer the NTS server.
 static void serve_timesync(void) {
     static uint64_t last_us;

@@ -58,10 +58,10 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (paste ~/.ssh/id_ed25519.pu
 | `hostname <name>` | hostname (applies at the next Wi-Fi connect) |
 | `net dns <addr> [<addr>]` / `net dns auto` | static DNS servers instead of the DHCP lease's (in use within a second; `auto` at the next connect) |
 | `net ip <addr>/<prefix> <gateway>` / `net ip auto` | a static address, no DHCP (at the next Wi-Fi connect) |
-| `time auto <hours>` / `time auto off` | periodic NTS sync (default off; see [Timekeeping](time.md#timekeeping)) |
-| `time cal <ppm>` / `time cal off` | RTC calibration: how fast the RTC runs, in ppm (default off; see [RTC calibration](time.md#rtc-calibration)) |
+| `timectl auto <hours>` / `timectl auto off` | periodic NTS sync (default off; see [Timekeeping](time.md#timekeeping)) |
+| `timectl cal <ppm>` / `timectl cal off` | RTC calibration: how fast the RTC runs, in ppm (default off; see [RTC calibration](time.md#rtc-calibration)) |
 | `temp cal <degrees>` / `temp cal off` | chip temperature calibration: what a thermometer beside the board reads (default off; see [Chip temperature calibration](system.md#chip-temperature-calibration)) |
-| `time server <name>` / `time server default` | NTS server: host name or IPv4 address / back to `SOS_NTS_SERVER` |
+| `timectl server <name>` / `timectl server default` | NTS server: host name or IPv4 address / back to `SOS_NTS_SERVER` |
 | `passwd` | set or change the console password |
 | `logout` | on the console: lock it again |
 | `config reset` | erase everything: no Wi-Fi network, no trusted keys, no console password, hostname back to `sos`; locks the board's encrypted SD cards |

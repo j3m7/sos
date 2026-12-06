@@ -209,6 +209,90 @@ out=$(SOS_BOARDS_CONF=$conf2 timeout 30 python3 "$root/tools/board/echo-latency.
 [[ $st -eq 2 && $out == *"boards.conf gives two host = user@sos2"* ]] ||
     fail "echo-latency.py --board two --host sos: status $st, output: $out"
 
+# A background health check read just after a boot (#1066): boardio.health_row() reads `health`
+# again while the check's row says "never (not run yet)", returns the row once it has run (any
+# status: the caller judges it), and gives up with "not run after N s" at its limit. Against a
+# fake SSH channel and clock. And the limit covers the firmware's latest first run
+# (src/core/health_board.c checks[]: first_s, else the period) with 30 s to spare.
+out=$(python3 -I - "$root/tools/board" "$root/src/core/health_board.c" <<'PY' 2>&1
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import boardio
+bad = []
+def want(name, got, expected):
+    if got != expected:
+        bad.append(f"{name}: got {got!r}, expected {expected!r}")
+
+HDR = "check       status  when       result\n"
+NEVER = "load        -       never      (not run yet)\n"
+RAN = "load        PASS    4 s ago    core 0 9 %, core 1 2 %, pass max 121 ms\n"
+FAILED = "load        FAIL    4 s ago    pass max 900 ms\n"
+CARD_NEVER = "card        -       never      (not run yet)\n"
+
+class Fake:
+    """`health` answers from a list (the last one repeats); a clock the sleeps move."""
+    def __init__(self, answers):
+        self.answers, self.reads, self.now = list(answers), 0, 0.0
+    def run(self, cmd, timeout=30.0, keys=None):
+        assert cmd == "health", cmd
+        self.reads += 1
+        return HDR + (self.answers.pop(0) if len(self.answers) > 1 else self.answers[0])
+    def clock(self):
+        return self.now
+    def sleep(self, s):
+        self.now += s
+
+def row(fake, check="load", limit=180):
+    return boardio.health_row(fake, check, limit=limit, poll=5, clock=fake.clock, sleep=fake.sleep)
+
+f = Fake([RAN])
+want("a check that has run", (row(f), f.reads), ((RAN.rstrip("\n"), None), 1))
+f = Fake([NEVER + CARD_NEVER, NEVER + CARD_NEVER, RAN + CARD_NEVER])
+want("a check that runs on the third read", (row(f), f.reads, f.now),
+     ((RAN.rstrip("\n"), None), 3, 10.0))
+f = Fake([NEVER, FAILED])
+want("a check that runs and fails: its row, at once", (row(f), f.reads),
+     ((FAILED.rstrip("\n"), None), 2))
+f = Fake([NEVER])
+want("a check that never runs", (row(f, limit=12), f.reads, f.now),
+     ((None, "load: not run after 12 s"), 4, 12.0))
+f = Fake([RAN + CARD_NEVER])
+want("another check's row doesn't count", row(f, "card", limit=5),
+     (None, "card: not run after 5 s"))
+f = Fake([RAN])
+r, why = row(f, "loa")
+want("a name that is only a prefix", r, None)
+
+# health_step(), as smoke runs it: patterns on the row, once it has run.
+boardio.HEALTH_POLL_S = 5
+f = Fake([NEVER, RAN])
+step = boardio.health_step("load", [r"^load +PASS +.*pass max \d+ ms"])
+orig = boardio.health_row
+boardio.health_row = lambda ssh, check: orig(ssh, check, clock=f.clock, sleep=f.sleep)
+want("health_step, PASS after a wait", step(f), (True, ""))
+f = Fake([FAILED])
+ok, detail = step(f)
+want("health_step, FAIL at once", (ok, f.reads, "no match" in detail), (False, 1, True))
+boardio.health_row = orig
+
+# The limit against the firmware's table.
+src = open(sys.argv[2]).read()
+defs = dict(re.findall(r"^#define (\w+)\s+\(?(\d+)", src, re.M))
+val = lambda t: int(defs.get(t, t))
+firsts = {name: val(first) or val(period) for name, period, first in re.findall(
+    r'\{"([\w-]+)",\s*HEALTH_BACKGROUND,\s*(\w+),\s*(\w+),', src)}
+if len(firsts) < 15:
+    bad.append(f"read only {len(firsts)} background checks from health_board.c: {firsts}")
+else:
+    last = max(firsts.values())
+    if boardio.HEALTH_FIRST_RUN_S < last + 30:
+        bad.append(f"HEALTH_FIRST_RUN_S {boardio.HEALTH_FIRST_RUN_S} s doesn't cover the latest "
+                   f"first run ({last} s, {max(firsts, key=firsts.get)}) plus 30 s")
+print("\n".join(bad) if bad else "ok")
+PY
+)
+[[ $out == ok ]] || fail "health_row(): $out"
+
 if [[ $failed -eq 0 ]]; then
     echo "board scripts: all passed"
 fi

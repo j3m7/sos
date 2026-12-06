@@ -15,7 +15,7 @@
 #   sos-TAG-licenses.tar.gz            the license texts of SOS and of what its images link;
 #                                      refused without every one
 #   sos-TAG-man.tar.gz                 man/pages.tar.gz (`man install --from`, #991)
-#   sos-TAG-tz.bundle.gz               tz/zones.bundle.gz (`time zone install --from`, #994)
+#   sos-TAG-tz.bundle.gz               tz/zones.bundle.gz (`timectl zone install --from`, #994)
 #   sos-TAG-provision.conf.example     provision.conf.example
 #   SHA256SUMS                         every file above
 # No image is published until the Pico SDK carries cyw43-driver v2.0.0 (THIRD_PARTY.md), and no

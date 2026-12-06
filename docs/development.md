@@ -423,7 +423,7 @@ tools/board/lock.sh release --who NAME
 checks the same, and refuses a test-account file others can read (chmod 600).
 
 - **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
-  `net`, `temp`, `power`, `time`, `time zone`, `tls roots`, `wifi`, two pings (one by name),
+  `net`, `temp`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
   `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and Lua (`sos.hash`,
   `sos.http`).
 - **In `/smoke`:** a file round trip: write and hash, `fetch`, gzip (the decompressed hash must
@@ -440,9 +440,14 @@ checks the same, and refuses a test-account file others can read (chmod 600).
   the pager) and `lua` (section 15: JSON, `require`, `sos.http` redirects and an untrusted
   site, `sos.hashfile`, `sos.stdin`, a background script, Ctrl-C). Each runs over SSH in a
   directory of its own (`/smoke-pipes`, `/smoke-lua`), removed at the end.
+- **Right after a boot or a flash**, a background health check that a step reads (`card`,
+  `load`) hasn't run yet: its first run is up to 2 minutes after boot. The step reads `health`
+  again every 5 s until the check has run, for up to 3 minutes (`boardio.health_row()`), then
+  judges the result; a check that hasn't run by then fails ("not run after N s"). The run only
+  reads: it never starts a check with `health run`, apart from the card refresh above.
 
 **A board without a card** (the Plus 2 W in phase 1, docs/design/board-plus2w.md §8.3):
-`--no-card` leaves out `sd`, `log`, `man`, `time zone`, the `/smoke` round trip, the console's
+`--no-card` leaves out `sd`, `log`, `man`, `timectl zone`, the `/smoke` round trip, the console's
 `health run card`, and every module that needs the card; instead it checks that `log` says `no
 card mounted` and that the `card` health check is a SKIP. A module needs the card unless it says
 `NEEDS_CARD = False` (then it reads and writes no file, and no `DIR` is made for it on a
@@ -674,9 +679,9 @@ address and ends in a hard fault instead.
 
 ## Test commands: the RTC crystal's load
 
-`time load 7` and `time load 12.5` (console only) set the PCF8523's crystal load (CAP_SEL;
+`timectl load 7` and `timectl load 12.5` (console only) set the PCF8523's crystal load (CAP_SEL;
 see [RTC crystal load](time.md#rtc-crystal-load)) without a reflash, so a board run can show the
-bit and put it back. `time load` shows the load in force and the build's. The change is logged
+bit and put it back. `timectl load` shows the load in force and the build's. The change is logged
 (`rtc: crystal load set to 7 pF (was 12.5 pF), by test command`) and makes the next sync a new
 drift baseline, as a boot that changes it does. It is not a setting: the configuration isn't
 touched, and the next boot sets the build's `SOS_RTC_LOAD_PF` again.
@@ -808,12 +813,12 @@ and on `src/`.
 ## Time zone bundle
 
 `tz/zones.bundle` gives each IANA time zone's current rule, one line per zone, for example
-`Europe/Madrid CET-1CEST,M3.5.0,M10.5.0/3`. It's the file `time zone` reads on the card (#240).
+`Europe/Madrid CET-1CEST,M3.5.0,M10.5.0/3`. It's the file `timectl zone` reads on the card (#240).
 It's committed, so nobody needs to build it except whoever updates the release.
 
 - **To update:** write the new release (for example `2026g`) in `tz/VERSION` and run
   `tools/tz-bundle.sh`, then commit `tz/VERSION`, `tz/zones.bundle` and `tz/zones.bundle.gz`
-  (the bundle gzipped with `gzip -9n`: what `time zone install` downloads, #994; its SHA-256
+  (the bundle gzipped with `gzip -9n`: what `timectl zone install` downloads, #994; its SHA-256
   is compiled into the firmware by `cmake/bundle_hashes.cmake`). `tools/tz-bundle.sh --gzip`
   writes the `.gz` alone from the committed bundle. The diff shows which zones changed.
 - **What the script does:** it downloads `tzdata` and `tzcode` for that release from
@@ -846,6 +851,11 @@ files only. It exits 1 if anything is reported, and 2 if clang-tidy couldn't do 
 installed, a crash, no ARM toolchain), showing its errors: it never says "no findings" then.
 `tools/tidy-changed.sh <base>` checks the C files a branch changes, and everything when a header,
 the tidy setup, a CMake file, `CMakePresets.json` or anything under `lib/` changes.
+Both take `--shard I/N` (first) for the Ith of N parts of that work, as CI splits it (#1068): the
+work is a list of (database, file) pairs, sorted, and pair k goes to part (k mod N) + 1.
+`tools/tidy.sh --list` prints the pairs instead of checking them, and
+`tools/tidy-shard-check.sh N` checks that N parts cover every pair exactly once. A change of a
+few sources (up to 12) isn't split: part 1 checks them all.
 
 `.clang-tidy` says which checks are on and, for each one turned off, why. For a finding that is
 wrong in one place, prefer a change the analyzer can follow (an explicit terminator, a zeroed
@@ -860,17 +870,20 @@ warns about a few things GCC doesn't.
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request, every push to `main` and nightly on
-`main` (09:23 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same
+`main` (01:41 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same
 compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
 fails here fails locally too. Its jobs, side by side:
 
 - **host tests and lint:** `just test` and `just lint`. A host suite skipped for a missing
   dependency (a CMake warning locally) fails the job, and so does any compiler warning
   (`warning:` in the log, counted as `tools/features.sh` counts them; no `-Werror`, #195).
-- **clang-tidy:** on a pull request, `tools/tidy-changed.sh` checks the C sources the PR changes,
-  and all of them if it changes a header, `.clang-tidy`, `tools/tidy.sh` or a CMake file. On
-  `main` and in the nightly run, the full `just tidy`. `tools/tidy-changed.sh origin/main` does
-  the PR check locally.
+- **clang-tidy 1/6 to 6/6, then clang-tidy:** on a pull request, `tools/tidy-changed.sh` checks
+  the C sources the PR changes, and all of them if it changes a header, `.clang-tidy`,
+  `tools/tidy.sh` or a CMake file. On `main` and in the nightly run, every source
+  (`tools/tidy.sh`). The work is split over six jobs (`--shard I/6`, #1068); part 1 also runs
+  `tools/tidy-shard-check.sh`. The job **clang-tidy** after them passes only when every part
+  did, and lists each part's result: it is the check branch protection requires, not the parts.
+  `tools/tidy-changed.sh origin/main` does the PR check locally.
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
   combination and the cache check: the debug preset in its feature combinations, plus the
   `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ),
@@ -897,6 +910,23 @@ fails here fails locally too. Its jobs, side by side:
   Under glibc's own malloc, `malloc_usable_size()` (what `heaptag.c` counts) is a little more
   than the size asked for (4104 for 4096), where ASan gives the size exactly: a test that
   checks a tag's bytes asks the allocator what a block counts as (`test_tar.c`, `hash_block()`).
+
+**The nightly run and toolchain drift.** `archlinux:latest` moves: a new shellcheck, GCC or
+clang-tidy can fail code that passed yesterday (shellcheck 0.12.0's SC2337 failed every PR's
+lint on 2026-12-06, #1073). The nightly run is there so such a change breaks `main` once,
+overnight, rather than the next pull request. Its start is best-effort: GitHub starts
+scheduled runs late, often by hours (about 9 h in 12-2026), so 01:41 UTC lands it before the
+PST working day. Every run's setup step prints one `tool versions:` line (shellcheck, clang,
+gcc, python, cmake and, for firmware jobs, arm-none-eabi-gcc), and the `tool versions` group
+under it has the rest: compare it with the last green run to see what moved.
+
+- **Who sees a failure:** GitHub emails a failed scheduled run to whoever last changed the
+  workflow's `schedule:`, and the Reviewer session watches `main`'s CI and checks the nightly
+  result at the start of the day. A red nightly on `main` comes before any new merge.
+- **What to do:** fix forward on `main`, in a small PR of its own that rewrites what the new
+  version flags, keeping each check's meaning (#1073 is the example). Never pin the tool, never
+  disable the check, and don't merge other PRs around a red `main`: they would fail the same
+  way. Re-run a failure only once it's clear it was the runner, not the code.
 
 A second workflow, `.github/workflows/msan.yml`, runs the host tests nightly (and on demand) under
 MemorySanitizer: reads of uninitialized memory, which the ASan/UBSan build above doesn't see.
