@@ -82,9 +82,6 @@ endfunction()
 
 # The firmware: the SDK's init.c and tcp_in.c out of pico_lwip_core, the patched copies in.
 function(sos_lwip_patched)
-    if (NOT TARGET pico_lwip_core)
-        return()                        # no lwIP in this build (NET off)
-    endif()
     sos_lwip_patched_sources(${PICO_LWIP_PATH} ${CMAKE_BINARY_DIR}/lwip_patched init tcp_in)
     get_target_property(srcs pico_lwip_core INTERFACE_SOURCES)
     foreach(pair "src/core/init.c|${init}" "src/core/tcp_in.c|${tcp_in}")

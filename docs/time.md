@@ -322,7 +322,7 @@ Still UTC, and saying so:
 - **`tools/tz-install.sh [user@]<host>`** copies the repository's `tz/zones.bundle` over SFTP
   to `/var/inbox/zones.bundle` (SFTP can't write `/sys`) and prints the command to finish on
   the console: `time zone install --from /var/inbox/zones.bundle`. It works on an image without
-  the HTTP client too.
+  ARCHIVE too: `tz/zones.bundle` isn't gzipped.
 - **`tz = <name>`** in the provisioning file sets it when provisioning: `tools/provision.sh`
   looks the name up in the repository's `tz/zones.bundle`, so a new board shows local time
   before any card is in.

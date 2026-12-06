@@ -51,7 +51,6 @@ timetrust_rtc_t timetrust_boot_check(int64_t rtc, int64_t floor, unsigned sync_h
 typedef struct {
     bool set;               // the clock holds a time
     bool from_rtc;          // ...read from the RTC at boot (not a sync, nor `time set`)
-    bool have_nts;          // the image has NTS: the boot check (§3.4) applies
     bool boot_checked;      // the boot check has run (at the first network up)
     bool check_owed;        // ...and asked for an NTS sync not yet accepted
     bool network_possible;  // the network can come up: the Wi-Fi chip started and a network is
@@ -59,12 +58,12 @@ typedef struct {
                             // password) still can: it may come back and do the check
 } timetrust_clock_t;
 
-// Checked: set, and no NTS check of it owed. With NTS, an RTC time counts only once the boot
-// check has run and found it in its window, since until the network is up nothing has looked
-// (cron's `at boot` ran 2.8 s after boot,
-// on an RTC nothing had checked); so does a board whose network is set but unreachable. Without
-// NTS (offline, pico2), and on a board whose network can't come up at all (the chip didn't
-// start, no Wi-Fi network set), a set RTC counts: there is no check to wait for. A sync or `time set` counts unless a check is owed.
+// Checked: set, and no NTS check of it owed. An RTC time counts only once the boot check has run
+// and found it in its window, since until the network is up nothing has looked (cron's `at boot`
+// ran 2.8 s after boot, on an RTC nothing had checked); so does a board whose network is set but
+// unreachable. On a board whose network can't come up at all (the chip didn't start, no Wi-Fi
+// network set), a set RTC counts: there is no check to wait for. A sync or `time set` counts
+// unless a check is owed.
 bool timetrust_clock_checked(const timetrust_clock_t *c);
 
 // Whether a failed NTS sync is tried once more with certificate dates unchecked (§3.2): only when

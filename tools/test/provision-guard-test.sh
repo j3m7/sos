@@ -136,7 +136,7 @@ run 3 "this board is pico2_w" "the shared board (pico2_w), a 16 MB -f" "$T" \
     -- -s $bench -f 16777216
 "$root/tools/board/lock.sh" release --board bench --who tester >/dev/null
 printf '[%s]\nboard = pico_w\n' "$plus" > "$tmp/boards-bad.conf"
-run 1 "board: pico2_w, pico2 or pimoroni_pico_plus2_w_rp2350" "a board type SOS doesn't build" \
+run 1 "board: pico2_w or pimoroni_pico_plus2_w_rp2350" "a board type SOS doesn't build" \
     SOS_BOARDS_CONF="$tmp/boards-bad.conf" -- -s $plus
 
 if [[ $failed -eq 0 ]]; then
