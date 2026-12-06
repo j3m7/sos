@@ -2,7 +2,7 @@ NAME
     grep - only the lines of a command's output that hold a text
 
 SYNOPSIS
-    grep [-v] [-i] [-n] <text> <file>
+    grep [-v] [-i] [-n] <text> <file>...
     <command> | grep [-v] [-i] [-n] <text>
 
 DESCRIPTION
@@ -26,7 +26,11 @@ DESCRIPTION
     the pieces share the line's number.
 
     With a file, 'grep error <file>' is 'cat <file> | grep error', stages
-    after it as usual ('grep -i ssh /sys/log/auth.log | tail 5').
+    after it as usual ('grep -i ssh /sys/log/auth.log | tail 5'). With
+    several files, each line starts with its file's name and a ':' ('<file>:'
+    before -n's number), and -n counts each file's lines from 1. A file that
+    can't be read is reported, the others are still searched, and the
+    command then counts as failed.
 
 NOTES
     A text that

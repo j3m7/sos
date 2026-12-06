@@ -23,6 +23,7 @@
 #include "files/sdcard.h"
 #include "lua/lua_host.h"
 #include "shell/complete.h"
+#include "shell/fileform.h"
 #include "shell/script.h"
 #include "shell/shell.h"
 #include "shell/words.h"
@@ -59,6 +60,7 @@ static sync_t syncs[SYNCS_MAX];
 static int nsyncs;
 static FRESULT sync_result;     // what f_sync() returns
 static UINT read_max;           // f_read() reads at most this much (0: no limit)
+static int read_calls;          // f_read() calls since setup()
 
 static void card_clear(void) {
     memset(card, 0, sizeof(card));
@@ -143,6 +145,7 @@ static uint32_t card_gen = 1;       // sdcard_generation() below
 static int reads, swap_at_read;     // the card is pulled and put back after that many reads
 
 FRESULT f_read(FIL *fp, void *buf, UINT btr, UINT *br) {
+    read_calls++;
     if (swap_at_read && ++reads == swap_at_read)
         card_gen++;
     size_t left = card[fp->slot].len - fp->pos;
@@ -300,7 +303,18 @@ void shell_job_failed(shell_t *s) {
     failed_calls++;
 }
 
+// As shell_core.c: a file form's marks go to the line's stages.
+void shell_file_mark(shell_t *s, const char *name, bool many) {
+    if (producing && s->pipe.first)
+        pipe_file(&s->pipe, name, many);
+}
+
+bool shell_file_skip(shell_t *s) {
+    return producing && s->pipe.file_skip;
+}
+
 #define SHELL_PIPE_STUB_OWN_MESSAGES
+#define SHELL_PIPE_STUB_OWN_FILE_MARKS
 #include "shell_pipe_stub.h"
 
 static void term_out(shell_t *s, const char *buf, size_t len) {
@@ -338,8 +352,11 @@ void log_msg(int priority, const char *fmt, ...) {
     va_end(ap);
 }
 
+static int job_steps;           // the steps the last job took
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
-    for (int steps = 1; step(sh, arg, false); steps++) {
+    job_steps = 1;
+    for (int steps = 1; step(sh, arg, false); steps++, job_steps++) {
         if (steps >= 100000) {      // a job that never ends: one failure, not a loop forever
             CHECK(!"the job never ended");
             return;
@@ -411,6 +428,7 @@ static void run(const char *line) {
     int argc = 0;
     while (argc < w.n && w.v[argc])
         argc++;
+    fileform_rewrite(&w, &argc);    // `grep x <file>...`: cat-files, as the shell runs it
     bool staged = argc < w.n;
     if (staged) {
         if (!pipe_open(&sh, &sh.pipe, &w, argc))
@@ -437,6 +455,7 @@ static void setup(void) {
     nsyncs = 0;
     sync_result = FR_OK;
     read_max = 0;
+    read_calls = 0;
     rename_calls = rename_fail = 0;
     unlink_fail = false;
     tick = 1000;
@@ -512,16 +531,90 @@ TEST(cat_takes_a_quoted_or_escaped_name_with_a_space) {
     CHECK_OUT("hello\n");
 }
 
-TEST(cat_wants_exactly_one_word) {
+TEST(cat_takes_files) {
     setup();
     run("cat my file");             // two names, as in sh
-    CHECK_OUT("usage: cat <file>\n");
+    CHECK_OUT("cat: my: no such file\ncat: file: no such file\n");
     run("cat");
-    CHECK_OUT("usage: cat <file>\n");
+    CHECK_OUT("usage: cat <file>...\n");
     run("cat ''");                  // an empty word names nothing
-    CHECK_OUT("usage: cat <file>\n");
+    CHECK_OUT("usage: cat <file>...\n");
+    run("cat /plain ''");
+    CHECK_OUT("usage: cat <file>...\n");
     run("cat nothing");
     CHECK_OUT("cat: nothing: no such file\n");
+}
+
+// #986: the files one after another; one that can't be opened is reported, the rest printed,
+// and the command fails once.
+TEST(cat_prints_several_files_and_goes_on_past_a_missing_one) {
+    setup();
+    run("cat /plain '/my file' plain");
+    CHECK_OUT("plain\nhello\nplain\n");
+    failed_calls = 0;
+    run("cat /plain nothing '/my file'");
+    CHECK_OUT("plain\ncat: nothing: no such file\nhello\n");
+    CHECK(failed_calls == 1);
+    failed_calls = 0;
+    run("cat /plain | wc");
+    CHECK_OUT("1 1 6\n");
+    CHECK(failed_calls == 0);
+}
+
+// #986: the filters' file forms over several files, through the real stages (pipe.c): GNU's
+// markers, a missing file named for the filter, and head leaving the rest of a file unread.
+TEST(file_forms_over_several_files) {
+    setup();
+    card_add("/log", false, "boot ok\nwifi up\nwifi down\n");
+    run("grep wifi /log /plain /log");
+    CHECK_OUT("/log:wifi up\n/log:wifi down\n/log:wifi up\n/log:wifi down\n");
+    run("grep -n wifi /log");       // one file: no prefix, as for a pipe
+    CHECK_OUT("2:wifi up\n3:wifi down\n");
+    run("wc /log /plain");
+    CHECK_OUT("3 6 26 /log\n1 1 6 /plain\n4 7 32 total\n");
+    run("wc /log");
+    CHECK_OUT("3 6 26\n");
+    run("head 1 /log /plain");
+    CHECK_OUT("==> /log <==\nboot ok\n\n==> /plain <==\nplain\n");
+    failed_calls = 0;
+    run("wc /log nothing /plain");
+    CHECK_OUT("3 6 26 /log\nwc: nothing: no such file\n1 1 6 /plain\n4 7 32 total\n");
+    CHECK(failed_calls == 1);
+    // head has its line from /big's first read: the rest of /big isn't read.
+    card_add("/big", false, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n");
+    read_max = 4;
+    read_calls = 0;
+    run("head 1 /big /plain");
+    CHECK_OUT("==> /big <==\none\n\n==> /plain <==\nplain\n");
+    CHECK(read_calls <= 4);         // /big: 1 read; /plain: 2 reads and the one at its end
+    read_max = 0;
+    // None readable: the total still shows, as GNU wc's.
+    failed_calls = 0;
+    run("wc nothing nada");
+    CHECK_OUT("wc: nothing: no such file\nwc: nada: no such file\n0 0 0 total\n");
+    CHECK(failed_calls >= 1);       // a flag (shell_job_failed()): the command failed
+}
+
+// #986 review: names that can't be read take a step each, not a burst of messages in one (a
+// glob's 256 names over a big directory's O(n) lookups); ls's files count as its entries.
+TEST(missing_names_take_a_step_each) {
+    setup();
+    failed_calls = 0;
+    run("cat n1 n2 n3 n4 n5 /plain");
+    CHECK(job_steps >= 6);
+    CHECK(strstr(out, "cat: n5: no such file\nplain\n") != NULL && failed_calls >= 1);
+    failed_calls = 0;
+    char line[256] = "ls";
+    for (int i = 0; i < 20; i++)
+        strcat(line, " /plain");
+    run(line);                      // 20 file lines: more than one step's 16 entries
+    CHECK(job_steps >= 2 && failed_calls == 0);
+    failed_calls = 0;
+    strcpy(line, "ls");             // missing ones are entries too
+    for (int i = 0; i < 20; i++)
+        strcat(line, " nx");
+    run(line);
+    CHECK(job_steps >= 2 && failed_calls >= 1);
 }
 
 TEST(cp_and_mv_take_two_words_with_spaces) {
@@ -582,7 +675,7 @@ TEST(mkdir_cd_and_rm_take_one_word) {
     CHECK(card_find("/a") < 0 && card_find("/b") < 0);
 }
 
-TEST(ls_takes_at_most_one_word) {
+TEST(ls_takes_paths) {
     setup();
     run("ls 'my file'");
     CHECK_OUT("           6  my file\n");
@@ -592,7 +685,31 @@ TEST(ls_takes_at_most_one_word) {
               "2 files, 0 directories, 12 bytes\n");
     CHECK(!strcmp(listing, "/"));
     run("ls a b");
-    CHECK_OUT("usage: ls [path]\n");
+    CHECK_OUT("ls: a: no such file\nls: b: no such file\n");
+    run("ls /plain ''");
+    CHECK_OUT("usage: ls [path...]\n");
+}
+
+// #986: each path in turn: a file's line, a directory's listing under `<path>:` when there are
+// several; one that can't be listed is reported, the rest still listed.
+TEST(ls_lists_several_paths) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/d/x", false, "xx\n");
+    failed_calls = 0;
+    run("ls /plain /d nothing / /plain");     // GNU's blank lines: before a heading after any
+    CHECK_OUT("           6  plain\n"            // output, and between a listing and a file
+              "\n/d:\n"
+              "           3  2026-11-27 17:42 UTC     x\n"
+              "1 files, 0 directories, 3 bytes\n"
+              "ls: nothing: no such file\n"
+              "\n/:\n"
+              "           6  2026-11-27 17:42 UTC     my file\n"
+              "           6  2026-11-27 17:42 UTC     plain\n"
+              "       <dir>  2026-11-27 17:42 UTC     d/\n"
+              "2 files, 1 directories, 12 bytes\n"
+              "\n           6  plain\n");
+    CHECK(failed_calls == 1);
 }
 
 static const char *madrid(void) { return "CET-1CEST,M3.5.0,M10.5.0/3"; }
@@ -992,8 +1109,8 @@ TEST(install_says_when_the_old_file_cant_be_removed) {
 TEST(shared_refusals_are_messages_and_fail_the_command) {
     setup();
     messages = failed_calls = 0;
-    run("cat a b > /f");                    // usage: two words
-    CHECK(strstr(out, "usage: cat <file>\n") != NULL);
+    run("cat '' > /f");                     // usage: an empty word
+    CHECK(strstr(out, "usage: cat <file>...\n") != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
     int i = card_find("/f");
     CHECK(i < 0 || card[i].len == 0);       // the file got no message text
@@ -1047,11 +1164,15 @@ TEST_MAIN(
     RUN(files_commands_follow_the_table_rule);
     RUN(table_check_finds_the_entry_that_breaks_the_rule);
     RUN(cat_takes_a_quoted_or_escaped_name_with_a_space);
-    RUN(cat_wants_exactly_one_word);
+    RUN(cat_takes_files);
+    RUN(cat_prints_several_files_and_goes_on_past_a_missing_one);
+    RUN(file_forms_over_several_files);
     RUN(cp_and_mv_take_two_words_with_spaces);
     RUN(cp_into_a_directory_with_a_space);
     RUN(mkdir_cd_and_rm_take_one_word);
-    RUN(ls_takes_at_most_one_word);
+    RUN(ls_takes_paths);
+    RUN(ls_lists_several_paths);
+    RUN(missing_names_take_a_step_each);
     RUN(ls_shows_the_saved_zone);
     RUN(ls_says_being_written_for_a_zero_date_and_keeps_the_columns);
     RUN(redirect_syncs_the_file_once_a_second_and_not_before);
