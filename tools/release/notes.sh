@@ -111,7 +111,7 @@ echo "  of the tag."
 echo "- \`sos-$tag-licenses.tar.gz\`: SOS's license, THIRD_PARTY.md and the license of each library an"
 echo "  image built from this tag links, the Wi-Fi driver's two among them. Keep them with any image"
 echo "  you pass on."
-echo "- \`sos-$tag-man.tar.gz\`, \`sos-$tag-tz.bundle.gz\`: \`man install --from\`, \`time zone install --from\`."
+echo "- \`sos-$tag-man.tar.gz\`, \`sos-$tag-tz.bundle.gz\`: \`man install --from\`, \`timectl zone install --from\`."
 echo "- \`sos-$tag-provision.conf.example\`: the board settings file \`tools/provision.sh\` reads."
 echo
 echo "### Building"

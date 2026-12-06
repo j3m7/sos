@@ -33,7 +33,7 @@ static bool read_file(void *ctx, char *buf, size_t cap) {
     return fgets(buf, (int)cap, ctx) != NULL;
 }
 
-// tz = <name>: looked up in tz/zones.bundle, as `time zone <name>` does on the card; "utc": none.
+// tz = <name>: looked up in tz/zones.bundle, as `timectl zone <name>` does on the card; "utc": none.
 // Both fields are zeroed whole before they're written, as set_text() does: a second tz line after
 // a longer first one must leave no tail, or the record's read-back differs (#552).
 static const char *apply_zone(sos_config_t *cfg, const char *value, char *msg, size_t msglen) {

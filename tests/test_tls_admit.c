@@ -92,7 +92,7 @@ TEST(plain_connections_need_less_heap) {
 TEST(clock_not_set) {
     CHECK(tls_admit_clock(TLS_SYSTEM, false, false) == NULL);
     const char *why = tls_admit_clock(TLS_USER, false, false);
-    CHECK(why && strstr(why, "the clock isn't set") && strstr(why, "time sync"));
+    CHECK(why && strstr(why, "the clock isn't set") && strstr(why, "timectl sync"));
     CHECK(tls_admit_clock(TLS_USER, true, false) == NULL);
     CHECK(tls_admit_clock(TLS_USER, false, true) == NULL);
     CHECK(tls_admit_clock(TLS_SYSTEM, false, true) == NULL);

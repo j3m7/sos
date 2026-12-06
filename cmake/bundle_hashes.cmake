@@ -3,7 +3,7 @@
 #
 # The SHA-256 of the files an install downloads from the firmware's own commit (#991, #994): the
 # committed files, so the image knows the bytes its commit has. `man install` and
-# `time zone install` refuse a download that doesn't match, before unpacking anything
+# `timectl zone install` refuse a download that doesn't match, before unpacking anything
 # (src/man/man.c, src/time/tzzone.c). `--from` files aren't checked.
 #
 #   sos_bundle_hashes(<source root> <output directory>)

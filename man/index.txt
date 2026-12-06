@@ -5,7 +5,7 @@ System: intro help clear uptime load jobs kill fg bg cron temp power pin version
 Messages: who wall chat
 Configuration: config glitch bootkey rootsecret passwd setup hostname key
 Wi-Fi: wifi ping
-Time and TLS: time nts tls
+Time and TLS: timectl nts tls
 HTTPS: http fetch
 Mail: mail
 Files and SD card: ls cd pwd cat cp mv rm mkdir du echo sh sha256sum sha1sum sha512sum gunzip zcat gzip tar sd

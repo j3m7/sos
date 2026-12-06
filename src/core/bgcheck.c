@@ -125,12 +125,12 @@ static void rtc_part_with(const timeconv_drift_t *d, const char *cal, part_t *p)
         int64_t want = timeconv_cal_mppm(d->cal_steps) + r;
         p->status = HEALTH_WARN;
         if (want < BGCHECK_CAL_MIN_MPPM || want > BGCHECK_CAL_MAX_MPPM) {
-            snprintf(p->text, sizeof(p->text), "RTC %s in %s: beyond time cal's range", rate,
+            snprintf(p->text, sizeof(p->text), "RTC %s in %s: beyond timectl cal's range", rate,
                      span);
         } else {
             char ppm[16];
             timeconv_format_ppm(ppm, sizeof(ppm), want);
-            snprintf(p->text, sizeof(p->text), "RTC %s in %s, %s: try time cal %s", rate, span,
+            snprintf(p->text, sizeof(p->text), "RTC %s in %s, %s: try timectl cal %s", rate, span,
                      cal, ppm);
         }
     }
