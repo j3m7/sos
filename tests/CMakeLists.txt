@@ -435,6 +435,11 @@ add_executable(test_utf8cut test_utf8cut.c)
 target_include_directories(test_utf8cut PRIVATE ${SOS_ROOT}/src)
 add_test(NAME utf8cut COMMAND test_utf8cut)
 
+# src/lua/lua_sleep.h: sos.sleep(ms)'s deadline, any length honoured (#897).
+add_executable(test_lua_sleep test_lua_sleep.c)
+target_include_directories(test_lua_sleep PRIVATE ${SOS_ROOT}/src)
+add_test(NAME lua_sleep COMMAND test_lua_sleep)
+
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)
 target_include_directories(test_bigjob PRIVATE ${SOS_ROOT}/src)
