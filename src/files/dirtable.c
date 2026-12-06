@@ -12,6 +12,7 @@
 
 #define REC_SIZE 5
 #define NO_HIT   UINT32_MAX
+#define MAP_SLOTS (DT_CHUNK / 4)
 
 // One directory's table. Record chunks fill chunk[0..nrc-1] and bitmap chunks
 // chunk[DT_CHUNKS-1] downwards (chunk[DT_CHUNKS-1-j] is bitmap chunk j), so one fixed array
@@ -26,6 +27,13 @@ typedef struct {
     uint32_t used_ms;       // time of the last use: idle release
     uint8_t nrc, nbc;       // record chunks, bitmap chunks
     uint8_t *chunk[DT_CHUNKS];
+    // The cluster map (§4.7): map[j] is the number of cluster index j << shift; ncl clusters are
+    // known in sequence from the start (map[0] = sclust). No map: map NULL; map_off: none will be
+    // made (it couldn't be had, or the scan fed clusters out of sequence).
+    uint32_t *map;
+    uint32_t ncl;
+    uint8_t shift;
+    bool map_off;
 } table_t;
 
 typedef enum { MARK_NONE, MARK_TOO_BIG, MARK_NO_MEMORY, MARK_OFF_SPEC } mark_kind_t;
@@ -43,7 +51,15 @@ typedef struct {
 #define HDR_COST   (sizeof(table_t) + DT_ALLOC_COST)
 #define CHUNK_COST (DT_CHUNK + DT_ALLOC_COST)
 
-typedef enum { TAKE_OK, TAKE_TOO_BIG, TAKE_NO_MEMORY } take_t;
+// TAKE_WAIT: only an eviction would make room, and the build may not evict yet (§4.6).
+typedef enum { TAKE_OK, TAKE_TOO_BIG, TAKE_NO_MEMORY, TAKE_WAIT } take_t;
+
+// A directory whose build stopped with TAKE_WAIT: its next build may evict from the start.
+typedef struct {
+    uint16_t fsid;
+    bool set;
+    uint32_t sclust;
+} want_t;
 
 static struct {
     const dirtable_env_t *env;
@@ -51,6 +67,10 @@ static struct {
     table_t *t[DT_MAX];
     table_t *build;             // the table being built (not in t[]), or NULL
     uint32_t build_entries;
+    bool build_evict;           // the build may evict others: its scan passed DT_MIN_SECTORS
+    want_t want[DT_MAX];
+    unsigned want_next;
+    want_t waiting;             // a build stopped with TAKE_WAIT whose scan goes on
     bool lookup;                // a candidate loop is open
     bool wrote, drop_deferred;
     uint32_t tick, mark_seq;
@@ -164,7 +184,16 @@ static size_t bytes_for(uint32_t records, uint32_t entries) {
     return HDR_COST + (rc + bc) * CHUNK_COST;
 }
 
+static void free_map(table_t *t) {
+    if (t->map) {
+        dt.env->release(t->map);
+        dt.used -= CHUNK_COST;
+        t->map = NULL;
+    }
+}
+
 static void free_table(table_t *t) {
+    free_map(t);
     for (unsigned i = 0; i < DT_CHUNKS; i++)
         if (t->chunk[i]) {
             dt.env->release(t->chunk[i]);
@@ -199,11 +228,22 @@ static bool evict_lru(const table_t *keep) {
     return true;
 }
 
-// n bytes for `self` (a table, or the build's): within the budget (evicting other tables) and
-// only while the heap keeps its reserve + DT_MARGIN after taking them (§3.5).
-static take_t take(size_t n, const table_t *self, void **out) {
-    while (dt.used + n + DT_ALLOC_COST > dt.budget)
-        if (!evict_lru(self)) return TAKE_TOO_BIG;
+static bool others_than(const table_t *self) {
+    for (int i = 0; i < DT_MAX; i++)
+        if (dt.t[i] && dt.t[i] != self) return true;
+    return false;
+}
+
+// n bytes for `self` (a table, or the build's; `build`: for the build, self or its header):
+// within the budget (evicting other tables) and only while the heap keeps its reserve +
+// DT_MARGIN after taking them (§3.5). A build evicts only once its scan has shown the directory
+// big (dirtable_build_progress()), so a small directory's build never costs a large table.
+static take_t take(size_t n, const table_t *self, bool build, void **out) {
+    while (dt.used + n + DT_ALLOC_COST > dt.budget) {
+        if (!others_than(self)) return TAKE_TOO_BIG;
+        if (build && !dt.build_evict) return TAKE_WAIT;
+        evict_lru(self);
+    }
     if (dt.env->largest_free() < dt.env->reserve() + DT_MARGIN + n) return TAKE_NO_MEMORY;
     void *p = dt.env->alloc(n);
     if (!p) return TAKE_NO_MEMORY;
@@ -215,7 +255,7 @@ static take_t take(size_t n, const table_t *self, void **out) {
 static take_t add_rec_chunk(table_t *t) {
     if (t->nrc + t->nbc >= DT_CHUNKS) return TAKE_TOO_BIG;
     void *p;
-    take_t r = take(DT_CHUNK, t, &p);
+    take_t r = take(DT_CHUNK, t, t == dt.build, &p);
     if (r == TAKE_OK) t->chunk[t->nrc++] = p;
     return r;
 }
@@ -225,12 +265,57 @@ static take_t cover_bits(table_t *t, uint32_t pos) {
     while (pos / DT_BITS_PER_CHUNK >= t->nbc) {
         if (t->nrc + t->nbc >= DT_CHUNKS) return TAKE_TOO_BIG;
         void *p;
-        take_t r = take(DT_CHUNK, t, &p);
+        take_t r = take(DT_CHUNK, t, t == dt.build, &p);
         if (r != TAKE_OK) return r;
         memset(p, 0, DT_CHUNK);
         t->chunk[DT_CHUNKS - 1 - t->nbc++] = p;
     }
     return TAKE_OK;
+}
+
+// ---------------------------------------------------------------- the cluster map (§4.7)
+
+// Cluster idx of the directory is clust; idx must be t->ncl. A map is made when the second
+// cluster arrives (one cluster has nothing to walk); without one only ncl counts.
+static void build_fail(take_t why);
+
+static void map_put(table_t *t, uint32_t idx, uint32_t clust) {
+    if (t->map_off) return;
+    if (idx == 0) {
+        if (clust != t->sclust) t->map_off = true;
+        else t->ncl = 1;
+        return;
+    }
+    if (!t->map) {
+        void *p;
+        take_t r = take(DT_CHUNK, t, t == dt.build, &p);
+        if (r == TAKE_WAIT) {           // as for any chunk of the build
+            build_fail(r);
+            return;
+        }
+        if (r != TAKE_OK) {
+            t->map_off = true;          // the table works without it
+            return;
+        }
+        t->map = p;
+        t->map[0] = t->sclust;
+        t->shift = 0;
+    }
+    if ((idx & ((1u << t->shift) - 1)) == 0) {
+        uint32_t j = idx >> t->shift;
+        if (j >= MAP_SLOTS) {           // full: keep every other slot, twice the stride
+            for (uint32_t k = 0; k < MAP_SLOTS / 2; k++) t->map[k] = t->map[2 * k];
+            t->shift++;
+            j = idx >> t->shift;
+        }
+        t->map[j] = clust;
+    }
+    t->ncl = idx + 1;
+}
+
+static void map_discard(table_t *t) {
+    free_map(t);
+    t->map_off = true;
 }
 
 // ---------------------------------------------------------------- marks
@@ -314,6 +399,10 @@ void dirtable_init(const dirtable_env_t *env) {
     dt.env = env;
     dt.budget = DT_BUDGET;
     atomic_store(&pressure, false);
+}
+
+bool dirtable_ready(void) {
+    return dt.env != NULL;
 }
 
 void dirtable_set_budget(size_t bytes) {
@@ -451,20 +540,48 @@ static void build_free(void) {
     dt.build = NULL;
 }
 
+static void want_set(uint16_t fsid, uint32_t sclust) {
+    for (unsigned i = 0; i < DT_MAX; i++)
+        if (dt.want[i].set && dt.want[i].fsid == fsid && dt.want[i].sclust == sclust) return;
+    dt.want[dt.want_next] = (want_t){.fsid = fsid, .set = true, .sclust = sclust};
+    dt.want_next = (dt.want_next + 1) % DT_MAX;
+    dt.st.waits++;
+}
+
+// Whether the directory's last build stopped for TAKE_WAIT; clears it.
+static bool want_take(uint16_t fsid, uint32_t sclust) {
+    for (unsigned i = 0; i < DT_MAX; i++)
+        if (dt.want[i].set && dt.want[i].fsid == fsid && dt.want[i].sclust == sclust) {
+            dt.want[i].set = false;
+            return true;
+        }
+    return false;
+}
+
 static void build_fail(take_t why) {
     table_t *b = dt.build;
     uint16_t fsid = b->fsid;
     uint32_t sclust = b->sclust, count = b->nrec + (why == TAKE_TOO_BIG);
     build_free();
+    if (why == TAKE_WAIT) {             // no mark; wanted if its scan turns out large
+        dt.waiting = (want_t){.fsid = fsid, .set = true, .sclust = sclust};
+        return;
+    }
     set_mark(fsid, sclust, why == TAKE_TOO_BIG ? MARK_TOO_BIG : MARK_NO_MEMORY, count,
              dt.build_entries);
 }
 
 bool dirtable_build_begin(uint16_t fsid, uint32_t sclust, uint32_t entries) {
     dirtable_build_abort();
+    dt.waiting.set = false;
     if (find(fsid, sclust) || find_mark(fsid, sclust)) return false;
+    dt.build_evict = want_take(fsid, sclust);
     void *p;
-    take_t r = take(sizeof(table_t), NULL, &p);
+    take_t r = take(sizeof(table_t), NULL, true, &p);
+    if (r == TAKE_WAIT) {
+        dt.waiting = (want_t){.fsid = fsid, .set = true, .sclust = sclust};
+        return false;
+    }
     if (r != TAKE_OK) {
         set_mark(fsid, sclust, r == TAKE_TOO_BIG ? MARK_TOO_BIG : MARK_NO_MEMORY, 0, entries);
         return false;
@@ -484,6 +601,16 @@ bool dirtable_build_begin(uint16_t fsid, uint32_t sclust, uint32_t entries) {
         return false;
     }
     return true;
+}
+
+void dirtable_build_progress(uint32_t sectors) {
+    if (sectors < DT_MIN_SECTORS) return;
+    if (dt.build) {
+        dt.build_evict = true;
+    } else if (dt.waiting.set) {        // a waited build's directory is large: next time, evict
+        want_set(dt.waiting.fsid, dt.waiting.sclust);
+        dt.waiting.set = false;
+    }
 }
 
 bool dirtable_building(void) {
@@ -590,6 +717,38 @@ void dirtable_build_abort(void) {
     build_free();
 }
 
+void dirtable_build_cluster(uint32_t idx, uint32_t clust) {
+    table_t *t = dt.build;
+    if (!t || t->map_off) return;
+    if (idx != t->ncl) map_discard(t);  // out of sequence: no map (the scan is sequential)
+    else map_put(t, idx, clust);
+}
+
+void dirtable_grew(uint16_t fsid, uint32_t sclust, uint32_t idx, uint32_t clust) {
+    abort_build_of(fsid, sclust);
+    table_t *t = find(fsid, sclust);
+    if (!t || t->map_off || t->ncl == 0) return;
+    if (idx < t->ncl) {                 // a stretch inside the known chain: the map is wrong
+        remove_table(t);
+        dt.st.drops++;
+        return;
+    }
+    if (idx == t->ncl) map_put(t, idx, clust);
+    // past it: the map stays the prefix it is
+}
+
+bool dirtable_cluster(uint16_t fsid, uint32_t sclust, uint32_t idx, uint32_t *at,
+                      uint32_t *clust) {
+    const table_t *t = find(fsid, sclust);
+    if (!t || !t->map || t->ncl < 2 || idx == 0) return false;
+    uint32_t last = idx < t->ncl ? idx : t->ncl - 1;
+    uint32_t j = last >> t->shift, slots = ((t->ncl - 1) >> t->shift) + 1;
+    if (j == 0 || j >= slots || t->map[0] != sclust) return false;
+    *at = j << t->shift;
+    *clust = t->map[j];
+    return true;
+}
+
 bool dirtable_fits(uint32_t entries) {
     return bytes_for(entries / 3, entries) <= dt.budget;
 }
@@ -614,12 +773,17 @@ void dirtable_forget(uint16_t fsid, uint32_t sclust) {
     dirtable_drop(fsid, sclust);            // and a build of it
     mark_t *m = find_mark(fsid, sclust);
     if (m) m->kind = MARK_NONE;
+    (void)want_take(fsid, sclust);          // a new directory at the cluster starts afresh
+    if (dt.waiting.set && dt.waiting.fsid == fsid && dt.waiting.sclust == sclust)
+        dt.waiting.set = false;
 }
 
 static void drop_everything(void) {
     build_free();
     drop_tables();
     for (unsigned i = 0; i < DT_MARKS; i++) dt.mark[i].kind = MARK_NONE;
+    memset(dt.want, 0, sizeof dt.want);
+    dt.waiting.set = false;
 }
 
 void dirtable_drop_all(void) {
@@ -627,7 +791,7 @@ void dirtable_drop_all(void) {
         dt.drop_deferred = true;
         dt.st.busy_drops++;
         if (dt.env->busy_drop) dt.env->busy_drop();
-        else assert(!"dirtable_drop_all() while a table is in use");
+        else assert(0 && "dirtable_drop_all() while a table is in use");
         return;
     }
     drop_everything();
@@ -645,6 +809,7 @@ void dirtable_wrote(void) {
 
 bool dirtable_leave(dt_leave_t kind) {
     dirtable_build_abort();
+    dt.waiting.set = false;
     dt.lookup = false;
     bool any = false;
     for (int i = 0; i < DT_MAX; i++) any |= dt.t[i] != NULL;
@@ -692,10 +857,12 @@ dirtable_stats_t dirtable_stats(void) {
     dirtable_stats_t s = dt.st;
     s.tables = 0;
     s.records = 0;
+    s.maps = 0;
     for (int i = 0; i < DT_MAX; i++)
         if (dt.t[i]) {
             s.tables++;
             s.records += dt.t[i]->nrec;
+            s.maps += dt.t[i]->map != NULL;
         }
     s.marks = 0;
     for (unsigned i = 0; i < DT_MARKS; i++) s.marks += dt.mark[i].kind != MARK_NONE;
