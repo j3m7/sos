@@ -646,8 +646,11 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         return;
     }
     char part[PATH_LEN + sizeof(PART)] = "";
-    if (!to_out)
-        part_name(part, sizeof(part), arc);     // fits: arc is at most PATH_LEN
+    if (!to_out && !part_name(part, sizeof(part), arc)) {    // no addressable temporary (#882)
+        shell_eprintf(sh, "tar: path too long\n");
+        shell_job_failed(sh);
+        return;
+    }
     if (to_out) {
         // no archive on the card: nothing to check, replace or protect
     } else if (!strcmp(arc, "/") || !files_write_allowed(sh, arc) ||

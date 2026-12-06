@@ -8,6 +8,7 @@
 
 #include "core/heaptag.h"
 #include "files/bigjob.h"
+#include "files/partname.h"
 #include "files/path.h"
 #include "shell/clear_cmd.h"
 #include "shell/complete.h"
@@ -1143,6 +1144,24 @@ TEST(command_is_echoed_and_executed) {
     CHECK_OUT("help\n<help>\nsos> ");
     CHECK_EQ(n_executed, 1);
     CHECK(!strcmp(executed[0], "help"));
+}
+
+// The longest temporary a writer leaves (files/partname.h, #882: "/" + 254 characters gives 253
+// bytes) can be removed at the prompt: `rm <it>` is 256 bytes, all the line takes, and reaches
+// the command whole; a byte more is not taken.
+TEST(rm_of_the_longest_temporary_can_be_typed) {
+    char name[300] = "/", temp[300], line[400];
+    memset(name + 1, 'c', 254);
+    name[255] = '\0';
+    CHECK(part_name(temp, sizeof(temp), name));
+    CHECK_EQ(strlen(temp), PARTNAME_PATH_BYTES);
+    start(&io_plain);
+    int n = snprintf(line, sizeof(line), "rm %sx\r", temp);   // "x": one byte past the limit
+    type_n(line, (size_t)n);
+    CHECK_EQ(n_executed, 1);
+    snprintf(line, sizeof(line), "rm %s", temp);
+    CHECK_EQ(strlen(line), SHELL_LINE_MAX);
+    CHECK(!strcmp(executed[0], line));
 }
 
 TEST(line_endings) {
@@ -7210,6 +7229,7 @@ TEST_MAIN(
     RUN(utf8_character_must_fit_the_line);
     RUN(init_prints_greeting_and_prompt);
     RUN(command_is_echoed_and_executed);
+    RUN(rm_of_the_longest_temporary_can_be_typed);
     RUN(line_endings);
     RUN(crlf_split_across_reads_counts_once);
     RUN(empty_lines_prompt_without_executing);
