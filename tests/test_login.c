@@ -219,11 +219,12 @@ static void on_ask(shell_t *s, char *answer, void *arg) {
 }
 
 static const shell_cmd_t commands[] = {
-    {"job", NULL, NULL, NULL, 0}, {"logout", NULL, NULL, NULL, 0}, {"talk", NULL, NULL, NULL, 0},
+    {"job", NULL, NULL, NULL, 0}, {"logout", NULL, NULL, NULL, SHELL_SCREEN},   // as shell.c
+    {"talk", NULL, NULL, NULL, 0},
     {"chatter", NULL, NULL, NULL, 0}, {"short", NULL, NULL, NULL, 0}, {"fs", NULL, NULL, NULL, 0}, {"ask", NULL, NULL, NULL, 0},
     {"sink", NULL, NULL, NULL, SHELL_STDIN},            // sink: reads a pipe until cancelled
     {"sh", NULL, NULL, NULL, SHELL_HIDDEN},
-    {"fgx", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},     // stands for fg, jobs, logout
+    {"fgx", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},     // stands for fg and jobs
     {"say", NULL, NULL, NULL, SHELL_HIDDEN},
     {"passwd", NULL, NULL, NULL, SHELL_ADMIN | SHELL_HIDDEN},
     {0}};
@@ -1744,9 +1745,9 @@ TEST(logout_in_a_pipeline_is_refused) {
     CHECK(login_locked());
 }
 
-// #887: `logout &` is refused as `logout` in a chain is: the login would ask from the background
-// job's entry and park there. Nothing is left in the background, also within a wrong answer's
-// delay, and `logout` alone still locks.
+// #887: `logout &` is refused before it starts, because `logout` runs only in the foreground
+// (SHELL_SCREEN, as shell.c registers it): the login never asks from a background entry. Nothing
+// is left in the background, also within a wrong answer's delay, and `logout` alone still locks.
 static int bg_count_of(const shell_t *s) {
     int n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
@@ -1758,8 +1759,7 @@ TEST(logout_in_the_background_is_refused) {
     open_console();
     type("logout &\r");
     run_ms(200);
-    CHECK(shown("logout: not in the background"));
-    CHECK(shown("[1] failed: logout"));
+    CHECK(shown("&: logout runs only in the foreground"));
     CHECK(!login_locked());
     CHECK(!shown("console locked"));
     CHECK_EQ(bg_count_of(&sh), 0);
@@ -1767,7 +1767,7 @@ TEST(logout_in_the_background_is_refused) {
     open_with_a_delay();
     type("logout &\r");
     run_ms(200);
-    CHECK(shown("logout: not in the background"));
+    CHECK(shown("&: logout runs only in the foreground"));
     CHECK(!login_locked());
     CHECK_EQ(bg_count_of(&sh), 0);
     clear_out();
@@ -1775,6 +1775,53 @@ TEST(logout_in_the_background_is_refused) {
     run_ms(50);
     CHECK(shown("console locked\n"));
     CHECK(login_locked());
+}
+
+// The table above stands for shell.c's: `logout`'s flags there (read from the source) are the
+// ones it has here, so the test above sees the board's refusal (#887 came from a gap here).
+static const struct {
+    const char *name;
+    unsigned flag;
+} flag_names[] = {
+    {"SHELL_ADMIN", SHELL_ADMIN}, {"SHELL_HIDDEN", SHELL_HIDDEN}, {"SHELL_PATH", SHELL_PATH},
+    {"SHELL_DIR", SHELL_DIR}, {"SHELL_STDIN", SHELL_STDIN}, {"SHELL_NOSPACE", SHELL_NOSPACE},
+    {"SHELL_VALUES", SHELL_VALUES}, {"SHELL_SCREEN", SHELL_SCREEN},
+};
+
+TEST(logout_has_shell_c_flags) {
+    FILE *f = fopen(SHELL_C, "r");
+    CHECK(f != NULL);
+    if (!f)
+        return;
+    char line[512];
+    bool found = false;
+    unsigned want = 0;
+    while (!found && fgets(line, sizeof(line), f)) {
+        const char *at = strstr(line, "{\"logout\",");
+        if (!at)
+            continue;
+        found = true;
+        const char *end = strchr(at, '}');
+        for (const char *p = at; end && (p = strstr(p, "SHELL_")) && p < end;) {
+            size_t n = strspn(p, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_");
+            bool known = false;
+            for (size_t i = 0; i < sizeof(flag_names) / sizeof(flag_names[0]); i++)
+                if (strlen(flag_names[i].name) == n && !strncmp(p, flag_names[i].name, n)) {
+                    want |= flag_names[i].flag;
+                    known = true;
+                }
+            CHECK(known);                       // a flag this test doesn't know yet: add it
+            p += n;
+        }
+    }
+    fclose(f);
+    CHECK(found);
+    unsigned have = 0;
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++)
+        if (commands[i].name && !strcmp(commands[i].name, "logout"))
+            have = commands[i].flags;
+    CHECK_EQ(have, want);
+    CHECK(want & SHELL_SCREEN);
 }
 
 // The question gone from a locked console with nothing running: put back at the next poll, and
@@ -2023,6 +2070,7 @@ TEST_MAIN(
     RUN(ctrl_d_within_the_delay_holds_the_question);
     RUN(logout_in_a_pipeline_is_refused);
     RUN(logout_in_the_background_is_refused);
+    RUN(logout_has_shell_c_flags);
     RUN(a_dropped_question_is_put_back);
     RUN(auto_lock_within_the_delay_holds_the_question);
     RUN(gate_within_the_delay_holds_the_question);
