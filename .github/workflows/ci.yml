@@ -140,9 +140,19 @@ jobs:
       - name: the parts cover the whole (tools/tidy-shard-check.sh)
         if: matrix.shard == 1
         run: tools/tidy-shard-check.sh 6
+      # About 30 s: on a pull request only when the tidy scripts or this file change; on main and
+      # nightly always (a new clang-scan-deps shows there).
       - name: a header's users are found (tools/tidy-including-check.sh)
         if: matrix.shard == 1
-        run: tools/tidy-including-check.sh
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ $EVENT == pull_request ]] &&
+                  git diff --quiet HEAD^1 HEAD -- 'tools/tidy*' .github/workflows/ci.yml; then
+            echo "tidy-including-check: the tidy scripts didn't change: not run"
+          else
+            tools/tidy-including-check.sh
+          fi
       # A pull request: the sources it changes and those that include a header it changes (all
       # of them when the tidy setup or a CMake file changes; a few aren't split). main and the
       # nightly run: every source.
