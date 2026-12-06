@@ -1102,19 +1102,20 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 ```
 
 1. **[host]** `just features`
-   You should see: `cache ok`, 18 combinations built into `build-features/<name>`, no
+   You should see: `cache ok`, 17 combinations built into `build-features/<name>`, no
    warnings, and their sizes (2026-12-06): about 1.74 MB of code for the full image, 1.53 MB
    without Lua. It takes a while.
 2. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_EDITOR=ON`
    You should see: the configure stops with `SOS_FEATURE_EDITOR needs SOS_FEATURE_PAGER: turn it
    off too (-DSOS_FEATURE_EDITOR=OFF), or turn SOS_FEATURE_PAGER on`.
 3. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_PAGER=OFF`
-   You should see: it configures, and its `SOS features:` line ends with `(off: PAGER EDITOR MAN
-   DIRTABLE)`: left at `AUTO`, EDITOR and MAN follow their dependency. Then `rm -rf build-x`.
+   You should see: it configures, and its `SOS features:` line ends with `(off: PAGER EDITOR MAN)`:
+   left at `AUTO`, EDITOR and MAN follow their dependency. Then `rm -rf build-x`.
 4. **[host]** The reduced image, everything off that can be:
    `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced
    -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_FSCK=OFF
-   -DSOS_FEATURE_ARCHIVE=OFF -DSOS_FEATURE_MAIL=OFF && cmake --build build-reduced`, then
+   -DSOS_FEATURE_ARCHIVE=OFF -DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF &&
+   cmake --build build-reduced`, then
    `just flash-check build-reduced`
    You should see: the image built and signed with the dev key (`e2f7...0d51`). If it says
    not signed, **stop**: dev-1 boots only dev-key-signed images, and `local.cmake` is missing.
@@ -1137,8 +1138,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    opens), and Wi-Fi connected: the network is in every image.
 11. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash $SOS_FLASH_SERIAL build`, and `rm -rf build-reduced`.
-   You should see: after login, `version` shows a `features:` line with everything on but
-   `(off: DIRTABLE)`; `ssh $B` logs in.
+   You should see: after login, `version` shows a `features:` line with everything on and no
+   `(off: ...)`; `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 
