@@ -81,7 +81,7 @@ notes=$("$repo/tools/release/notes.sh" v0.2.1 v0.2.1 "$tmp/deps.md" 2>&1)
 # shellcheck disable=SC2016 # backquotes as the notes print them
 for want in '**No firmware image.**' 'git -C pico-sdk checkout -q 0123456789abcdef0123456789abcdef01234567' \
             'tools/release/build.sh release v0.2.1 dist --describe v0.2.1' \
-            'tools/release/build.sh pico2 v0.2.1 dist --describe v0.2.1' '`sos-v0.2.1-source.tar.gz`'; do
+            'tools/release/build.sh plus2w v0.2.1 dist --describe v0.2.1' '`sos-v0.2.1-source.tar.gz`'; do
     if ! grep -qF -- "$want" <<<"$notes"; then
         echo "FAIL: the notes lack: $want"
         failed=$((failed + 1))

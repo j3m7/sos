@@ -201,10 +201,10 @@ pasted are left out.
 | `cd [<dir>]` | any | change the working directory ([page](../man/cd.txt)) |
 | `pwd` | any | show the working directory ([page](../man/pwd.txt)) |
 | `cat <file>...` | any | print files ([page](../man/cat.txt)) |
-| `cp <from> <to>` | any | copy a file ([page](../man/cp.txt)) |
-| `mv <from> <to>` | any | move or rename a file or directory ([page](../man/mv.txt)) |
-| `rm <path>`<br>`rm -r [-v] <path>` | any | delete a file, an empty directory, or with -r a directory tree ([page](../man/rm.txt)) |
-| `mkdir <dir>` | any | create a directory ([page](../man/mkdir.txt)) |
+| `cp <from> <to>`<br>`cp <from>... <dir>` | any | copy files ([page](../man/cp.txt)) |
+| `mv <from> <to>`<br>`mv <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
+| `rm [-v] <path>...`<br>`rm -r [-v] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
+| `mkdir <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
 | `du [-s] [-b] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
 | `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |

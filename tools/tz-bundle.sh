@@ -91,7 +91,7 @@ export GNUPGHOME="$work/gnupg"
 mkdir -m 700 "$GNUPGHOME"
 
 gpg --batch --quiet --import tz/maintainers.asc 2>/dev/null
-gpg --batch --with-colons --fingerprint | grep -q "^fpr:::::::::$TZ_FPR:" ||
+grep -q "^fpr:::::::::$TZ_FPR:" < <(gpg --batch --with-colons --fingerprint) ||
     { echo "tz/maintainers.asc is not the key $TZ_FPR" >&2; exit 1; }
 
 mkdir "$work/tzdb"

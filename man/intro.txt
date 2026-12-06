@@ -161,19 +161,20 @@ PATTERNS
     directories.
 
     Patterns are expanded only where a path is expected: the paths of cat, cd,
-    du, edit, grep, head, ls, more, sha1sum, sha256sum, sha512sum, tail, tar,
-    wc and zcat, and the file of '>', '>>' and '| tee'. Elsewhere '*' and '?'
+    cp, du, edit, grep, gunzip, gzip, head, ls, mkdir, more, mv, rm, sha1sum,
+    sha256sum, sha512sum, tail, tar, wc and zcat, and the file of '>', '>>'
+    and '| tee'. Elsewhere '*' and '?'
     are text: 'echo what?', a URL, Lua code, grep's text, an option. Quote or
     escape one to keep it as it is: 'cat "*"'.
 
     A pattern that matches nothing is passed on as typed, and the command
     refuses it: 'cat: *.log: invalid name'. A match that starts with '-' or
     is all digits gets './' in front, so it is never taken as an option or a
-    count. The file of '>', '>>' and '| tee', tar's archive and tar's '-C'
-    directory must match one name; several refuse the line ('ambiguous
-    redirect: o*'). A line reads at most 1024 directory entries, and expands
-    to at most 256 words and 8 KB of names: past that it is refused, never
-    cut short.
+    count. The file of '>', '>>' and '| tee', tar's archive, tar's '-C'
+    directory and the last path of cp and mv must match one name; several
+    refuse the line ('ambiguous redirect: o*'). 'rm *' doesn't ask. A line
+    reads at most 1024 directory entries, and expands to at most 256 words
+    and 8 KB of names: past that it is refused, never cut short.
 
 SEE ALSO
     help, man, logout, passwd, setup, edit, more, grep

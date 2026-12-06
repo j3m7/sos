@@ -47,8 +47,8 @@ project(sos C CXX ASM)
 # nothing a user waits on any slower (fetch, tar x, rm -r, the longest pass; gunzip at most
 # ~5 %). The user chose it for v0.1.0-rc.2. Set here, after project() has filled in the
 # defaults, so every Release build gets it: the release preset, features.sh's *-release
-# combinations and tools/release/build.sh's offline, pico2 and headless images, which come
-# from presets of their own. FORCE also replaces a stale -O3 in an existing build directory,
+# combinations and tools/release/build.sh's plus2w image, which comes from a preset of its
+# own. FORCE also replaces a stale -O3 in an existing build directory,
 # and overrides a -DCMAKE_C_FLAGS_RELEASE given on the command line (edit here to change it).
 # MinSizeRel stays -Os.
 foreach(lang C CXX)
@@ -65,8 +65,8 @@ sos_check_pico_sdk_version("${PICO_SDK_VERSION_STRING}" "${SOS_PICO_SDK_TESTED}"
 pico_sdk_init()
 
 # --- Build features (docs/design/build-features.md) -------------------------------------------
-# SOS_FEATURE_<NAME> options: cmake/features.cmake lists them and checks what each needs. The
-# presets in CMakePresets.json name the usual combinations; `just features` builds them all.
+# SOS_FEATURE_<NAME> options: cmake/features.cmake lists them and checks what each needs;
+# `just features` builds the combinations worth checking.
 include(cmake/features.cmake)
 # The supported boards and their families (docs/design/board-plus2w.md §3.1): any other PICO_BOARD
 # is refused here.
@@ -291,20 +291,18 @@ if (NOT sos_dbg_count EQUAL CMAKE_MATCH_1)
         "${CMAKE_MATCH_1}: the SD card library changed; review src/core/countcheck_names.h "
         "(docs/design/health.md §9.9) and update COUNTCHECK_SD_DBG_PRINTF_CALLS")
 endif()
-# The Wi-Fi driver's, only when it is built (SOS_FEATURE_NET).
-if (SOS_FEATURE_NET)
-    file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_ll.c sos_cyw43_ll)
-    file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_lwip.c sos_cyw43_lwip)
-    file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_config.h sos_cyw43_config)
-    sos_count_guard(WIFI_FN "${sos_count_names}" "${sos_cyw43_ll}${sos_cyw43_lwip}"
-        "${PICO_CYW43_DRIVER_PATH}/src/cyw43_ll.c or cyw43_lwip.c")
-    foreach(hook CYW43_FAIL_FAST_CHECK CYW43_WARN CYW43_PRINTF)
-        if (NOT sos_cyw43_config MATCHES "#ifndef ${hook}\n")
-            message(FATAL_ERROR "the CYW43 driver no longer leaves ${hook} to its port "
-                "(cyw43_config.h): config/cyw43_sos.h's hook wouldn't be used")
-        endif()
-    endforeach()
-endif()
+# The Wi-Fi driver's.
+file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_ll.c sos_cyw43_ll)
+file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_lwip.c sos_cyw43_lwip)
+file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_config.h sos_cyw43_config)
+sos_count_guard(WIFI_FN "${sos_count_names}" "${sos_cyw43_ll}${sos_cyw43_lwip}"
+    "${PICO_CYW43_DRIVER_PATH}/src/cyw43_ll.c or cyw43_lwip.c")
+foreach(hook CYW43_FAIL_FAST_CHECK CYW43_WARN CYW43_PRINTF)
+    if (NOT sos_cyw43_config MATCHES "#ifndef ${hook}\n")
+        message(FATAL_ERROR "the CYW43 driver no longer leaves ${hook} to its port "
+            "(cyw43_config.h): config/cyw43_sos.h's hook wouldn't be used")
+    endif()
+endforeach()
 
 # --- SOS firmware ------------------------------------------------------------
 # One directory per subsystem; see src/README.md.
@@ -410,6 +408,7 @@ set(SOS_SOURCES
     src/cron/cron_sched.c
     src/cron/cron_board.c
     src/files/rm.c
+    src/files/rm_cwd.c
     src/files/du.c
     src/files/tail.c
     src/files/glob_fs.c
@@ -433,9 +432,6 @@ set(SOS_SOURCES
     src/time/tzshow.c
     src/time/tzbundle.c
     src/time/tzzone.c
-)
-# Each feature's own files (cmake/features.cmake), added when the feature is on.
-set(SOS_SOURCES_NET
     src/net/wifi.c
     src/net/wifi_cmd.c
     src/net/wifistat.c
@@ -447,8 +443,6 @@ set(SOS_SOURCES_NET
     src/net/resolve.c
     src/net/dns_stats.c
     src/net/ping_msg.c
-)
-set(SOS_SOURCES_TLS
     src/tls/tls.c
     src/tls/tls_cmd.c
     src/tls/tls_admit.c
@@ -458,20 +452,14 @@ set(SOS_SOURCES_TLS
     src/tls/certchain.c
     src/tls/certcheck.c
     src/tls/trust.c
-)
-set(SOS_SOURCES_HTTP
     src/net/fetch.c
     src/net/fetchline.c
     src/net/http.c
     src/net/http_msg.c
     src/tls/certadd.c
-)
-set(SOS_SOURCES_NTS
     src/time/nts.c
     src/time/nts_ke.c
     src/time/nts_ntp.c
-)
-set(SOS_SOURCES_SSH
     src/ssh/sshd.c
     src/ssh/detach.c
     src/ssh/ssh_cmd.c
@@ -480,8 +468,10 @@ set(SOS_SOURCES_SSH
     src/ssh/hostkey_record.c
     src/ssh/sftp_fs.c
 )
+# Each feature's own files (cmake/features.cmake), added when the feature is on.
 set(SOS_SOURCES_LUA
     src/lua/lua_host.c
+    src/lua/lua_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
     src/lua/lua_codec.c
     src/lua/lua_complete.c
@@ -583,15 +573,11 @@ set(SOS_SOURCES_MAIL
     src/mail/store.c
     src/mail/sync.c
 )
-foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL DIRTABLE)
+foreach(f LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL DIRTABLE)
     if (SOS_FEATURE_${f})
         list(APPEND SOS_SOURCES ${SOS_SOURCES_${f}})
     endif()
 endforeach()
-# Glue between two features, built when both are (docs/design/build-features.md decision 3).
-if (SOS_FEATURE_LUA AND SOS_FEATURE_NET)
-    list(APPEND SOS_SOURCES src/lua/lua_net.c)    # sos.wifi.scan, sos.net.resolve, sos.ping
-endif()
 # The commit being built (src/core/version.h), shown in the shell greeting and by `version`.
 # Regenerated at every build rather than at configure time, so it follows checkouts and commits.
 # SOS_DESCRIBE_TAG: a release build's tag (tools/release/build.sh --describe), recorded exactly;
@@ -621,15 +607,13 @@ if (SOS_FEATURE_DIRTABLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     set_property(SOURCE src/files/dirtable_ff.c src/files/dirtable_board.c APPEND PROPERTY
         COMPILE_DEFINITIONS SOS_DIRTABLE_VERIFY=1)
 endif()
-if (SOS_FEATURE_SSH)
-    # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
-    # (third-party warnings)
-    include(cmake/wolfssh_patch.cmake)
-    sos_wolfsftp_patched(${WOLFSSH_ROOT})
-    target_sources(sos PRIVATE src/ssh/sftp_wolf.c)
-    set_property(SOURCE src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
-        SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
-endif()
+# wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
+# (third-party warnings)
+include(cmake/wolfssh_patch.cmake)
+sos_wolfsftp_patched(${WOLFSSH_ROOT})
+target_sources(sos PRIVATE src/ssh/sftp_wolf.c)
+set_property(SOURCE src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
+    SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
 if (SOS_FEATURE_LUA)
     target_sources(sos PRIVATE ${LUA_SOURCES})
 endif()
@@ -721,18 +705,16 @@ target_compile_definitions(sos PRIVATE
     PICO_MALLOC_PANIC=0             # a failed malloc returns NULL (the code handles it) instead of
                                     # the SDK default: panic, i.e. halt until the watchdog resets
 )
-if (SOS_FEATURE_NET)
-    target_compile_definitions(sos PRIVATE
-        # The CYW43 driver's port configuration: the SDK's, plus its error and warning hooks
-        # counted for the `wifi` health check and its warnings logged, never printed
-        # (config/cyw43_sos.h).
-        CYW43_CONFIG_FILE="cyw43_sos.h"
-        # pico_cyw43_arch's own debug output goes straight to printf in debug builds: off, so
-        # nothing of the radio's reaches a locked console's port (#543; its messages are about
-        # connect failures, which wifi.c logs itself).
-        PICO_CYW43_ARCH_DEBUG_ENABLED=0
-    )
-endif()
+target_compile_definitions(sos PRIVATE
+    # The CYW43 driver's port configuration: the SDK's, plus its error and warning hooks
+    # counted for the `wifi` health check and its warnings logged, never printed
+    # (config/cyw43_sos.h).
+    CYW43_CONFIG_FILE="cyw43_sos.h"
+    # pico_cyw43_arch's own debug output goes straight to printf in debug builds: off, so
+    # nothing of the radio's reaches a locked console's port (#543; its messages are about
+    # connect failures, which wifi.c logs itself).
+    PICO_CYW43_ARCH_DEBUG_ENABLED=0
+)
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
 # The board keeps UTC: localtime_r() and mktime() go to src/time/utc_libc.c, so the C library's
 # time zone code and the scanf it parses TZ with stay out of the image (about 10 KB).
@@ -766,19 +748,14 @@ target_link_libraries(sos
     no-OS-FatFS-SD-SDIO-SPI-RPi-Pico
     pico_sha256             # the SHA-256 block for sha256sum and fetch (files/sha256hw.h)
     wolfssl                 # wolfCrypt: sealing, hashes, card encryption (the core's)
+    pico_cyw43_arch_lwip_threadsafe_background
+    pico_lwip_sntp
+    sos-ssh
+    sos-ringbuffer          # tls/tls.c's TCP input
 )
-if (SOS_FEATURE_NET)
-    target_link_libraries(sos pico_cyw43_arch_lwip_threadsafe_background pico_lwip_sntp)
-    # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
-    include(cmake/lwip_patch.cmake)
-    sos_lwip_patched()
-endif()
-if (SOS_FEATURE_SSH)
-    target_link_libraries(sos sos-ssh)
-endif()
-if (SOS_FEATURE_TLS)
-    target_link_libraries(sos sos-ringbuffer)  # tls/tls.c's TCP input
-endif()
+# lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
+include(cmake/lwip_patch.cmake)
+sos_lwip_patched()
 if (SOS_FEATURE_ARCHIVE)
     target_link_libraries(sos zlib)            # gzip, gunzip, zcat, tar z
 endif()
@@ -963,9 +940,6 @@ endif()
 # default: an image without it is built exactly as before.
 option(SOS_TLS_PROFILE "Log a per-operation time profile of every TLS handshake (debugging)" OFF)
 if (SOS_TLS_PROFILE)
-    if (NOT SOS_FEATURE_TLS)
-        message(FATAL_ERROR "SOS_TLS_PROFILE needs the TLS feature (SOS_FEATURE_TLS)")
-    endif()
     target_sources(sos PRIVATE src/tls/tls_profile.c)
     set_source_files_properties(src/tls/tls_profile.c
         PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")

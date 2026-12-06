@@ -14,8 +14,9 @@ included, and each shell has its own working directory:
 | `ls [path]`, `cd [dir]`, `pwd` | list, change and show the working directory |
 | `cat <file>` | print a file |
 | `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; to the same name in another case, as `mv docs Docs`: renames in place). A directory can't be moved into itself (`mv /a /a/b` is refused) |
-| `rm <path>`, `mkdir <dir>` | delete a file or an empty directory, create a directory |
-| `rm -r [-v] <path>` | delete a directory and everything in it, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
+| `cp <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
+| `rm <path>...`, `mkdir <dir>...` | delete files or empty directories, create directories; each path in turn, a failed one reported and the rest still done |
+| `rm -r [-v] <path>...` | delete directories and everything in them, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
 | `du [-s] [-b] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole clusters, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo <text>` | print the text; `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |

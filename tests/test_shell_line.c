@@ -638,7 +638,8 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
 // get it), e.g. "echo a   b" for `echo "a   b"`.
 // The fake commands flagged SHELL_GLOB (t_files below).
 static bool globbed(const char *name) {
-    static const char *const names[] = {"cat", "head", "grep", "wc", "tar", "jobg", NULL};
+    static const char *const names[] = {"cat", "head", "grep", "wc", "tar", "jobg", "cp", "mv",
+                                        "rm", NULL};
     for (int i = 0; names[i]; i++)
         if (!strcmp(name, names[i]))
             return true;
@@ -960,6 +961,9 @@ static const shell_cmd_t t_files[] = {
     {"grep", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"wc", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"tar", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN | SHELL_HIDDEN},
+    {"cp", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
+    {"mv", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
+    {"rm", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
     {"echo", NULL, NULL, NULL, 0}, {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN},
     {"chat", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
@@ -3237,6 +3241,30 @@ TEST(glob_words_that_name_one_file) {
     CHECK(!strcmp(executed[2], "tar cf b*.tar a.tar"));
 }
 
+// #987: cp's and mv's last path word is a destination: one name, as the words above.
+TEST(glob_destination_names_one_file) {
+    static const char *const card[] = {"/a.txt", "/b.txt", "/d1/", "/d2/", NULL};
+    static const char *const one[] = {"/a.txt", "/b.txt", "/d1/", NULL};
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("cp *.txt d*\r");
+    CHECK_OUT("cp *.txt d*\nambiguous destination: d*\nsos> ");
+    clear_out();
+    type("cp *.txt\r");                         // the only path word is the destination too
+    CHECK_OUT("cp *.txt\nambiguous destination: *.txt\nsos> ");
+    clear_out();
+    type("mv * /d1\r");                         // * names a.txt b.txt d1 d2 as sources: fine
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "mv a.txt b.txt d1 d2 /d1"));
+    stub_glob_fs_set(one);
+    type("mv *.txt d*\r");                      // one match: the destination
+    CHECK(!strcmp(executed[1], "mv a.txt b.txt d1"));
+    type("cp a* new*\r");                       // none: as typed, a new name
+    CHECK(!strcmp(executed[2], "cp a.txt new*"));
+    type("rm *.txt d*\r");                      // rm has no destination: all expand
+    CHECK(!strcmp(executed[3], "rm a.txt b.txt d1"));
+}
+
 // §3.3: a relative match that reads as an option or a count gets ./ in front; sorted by name.
 TEST(glob_option_and_count_names_get_dot_slash) {
     static const char *const card[] = {"/a", "/-r", "/10", "/-", "/sub/", "/sub/-x", NULL};
@@ -3403,6 +3431,41 @@ TEST(glob_read_errors_refuse_the_line) {
     stub_glob_fs_bad("/logs/", 1);              // part way through
     type("cat /logs/*\r");
     CHECK_OUT("cat /logs/*\ncan't read: disk error\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// #987: a line that changes the card is refused whole before its command starts: at a limit or
+// a read error rm, cp and mv never run, not even for the paths typed before the pattern.
+TEST(glob_refused_changes_never_start) {
+    static char names[1100][64];
+    static const char *card[1101];
+    card[0] = "/big/";
+    for (int i = 1; i < 1100; i++) {
+        snprintf(names[i], sizeof(names[i]), "/big/%04d", i);
+        card[i] = names[i];
+    }
+    card[1100] = NULL;
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("rm /keep /big/x*\r");                 // matches none, but reads all 1,099
+    CHECK_OUT("rm /keep /big/x*\ntoo many names to read: /big/x* (1024 directory entries in a "
+              "line at most)\nsos> ");
+    clear_out();
+    card[300] = NULL;                           // 299 names
+    type("rm -r /keep /big/*\r");               // 299 matches: past the words
+    CHECK_OUT("rm -r /keep /big/*\ntoo many matches: /big/* (256 words in a line at most)\nsos> ");
+    clear_out();
+    type("mv /keep /big/* /d\r");
+    CHECK_OUT("mv /keep /big/* /d\ntoo many matches: /big/* (256 words in a line at most)\nsos> ");
+    clear_out();
+    stub_glob_fs_set(glob_logs);
+    stub_glob_fs_bad("/logs/", 1);              // a read error part way
+    type("rm /keep /logs/*\r");
+    CHECK_OUT("rm /keep /logs/*\ncan't read: disk error\nsos> ");
+    clear_out();
+    type("cp /logs/* /d\r");
+    CHECK_OUT("cp /logs/* /d\ncan't read: disk error\nsos> ");
     CHECK_EQ(n_executed, 0);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
@@ -7742,6 +7805,21 @@ TEST(time_goes_on_while_detached) {
     shell_end(&sh);
 }
 
+// The prefix goes before globbing (#970): the command after it expands its patterns as it does
+// bare, the file form included.
+TEST(time_keeps_the_commands_wildcards) {
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    type("time cat /logs/*/*.log\r");
+    CHECK(!strcmp(executed[0], "cat /logs/old/y.log"));
+    CHECK_HAS("time: 0.000 s\n");
+    clear_out();
+    type("time grep o *.log | wc\r");
+    CHECK(!strcmp(executed[1], FILEFORM_CAT " grep a.log B.log"));
+    CHECK_HAS("6 6 62\ntime: 0.000 s\nsos> ");
+    shell_end(&sh);
+}
+
 // Tab after `time` completes a command, then that command's words.
 TEST(time_tab_completes_the_command) {
     start(&io_plain);
@@ -7896,6 +7974,7 @@ TEST_MAIN(
     RUN(glob_expands_before_the_file_form);
     RUN(glob_line_past_the_typed_word_limit_still_rewrites);
     RUN(glob_words_that_name_one_file);
+    RUN(glob_destination_names_one_file);
     RUN(glob_option_and_count_names_get_dot_slash);
     RUN(glob_no_match_and_mixed_quotes);
     RUN(glob_only_where_a_path_is_expected);
@@ -7903,6 +7982,7 @@ TEST_MAIN(
     RUN(glob_in_script_and_capture_lines);
     RUN(glob_block_lives_with_the_line);
     RUN(glob_read_errors_refuse_the_line);
+    RUN(glob_refused_changes_never_start);
     RUN(glob_counts_what_the_walk_reads);
     RUN(glob_partial_paths_are_not_words);
     RUN(args_line_quotes_what_was_quoted);
@@ -8100,5 +8180,6 @@ TEST_MAIN(
     RUN(time_keeps_the_commands_rights);
     RUN(time_through_background_and_ctrl_z);
     RUN(time_goes_on_while_detached);
+    RUN(time_keeps_the_commands_wildcards);
     RUN(time_tab_completes_the_command);
 )
