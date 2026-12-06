@@ -26,7 +26,8 @@ typedef enum {
 
 // Set up I2C and the chip: battery switch-over on (the chip's power-on default is off, which
 // loses the time at every power cut), clock running, 24-hour mode, the crystal load the build
-// names (SOS_RTC_LOAD_PF). Returns false if the chip doesn't answer.
+// names (SOS_RTC_LOAD_PF). Returns false if the chip doesn't answer. Not called with carrier none
+// (timesync_boot): GP4/5 stay the user's.
 bool rtc_init(void);
 
 // Read the time (Unix seconds, UTC). *t is only written when the result is RTC_OK.
