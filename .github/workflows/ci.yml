@@ -11,9 +11,11 @@ on:
   pull_request:
   workflow_dispatch:
   # Nightly, on main: the full clang-tidy and everything else, and a moving archlinux image's
-  # new compiler meets the code even on a day with no merge.
+  # new compiler meets the code even on a day with no merge. 01:41 UTC because GitHub starts
+  # scheduled runs late (about 9 h in 12-2026): it then lands before the PST working day, and a
+  # drift shows up on main before the next PR (docs/development.md, "CI").
   schedule:
-    - cron: "23 9 * * *"
+    - cron: "41 1 * * *"
 
 permissions:
   contents: read

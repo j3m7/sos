@@ -865,7 +865,7 @@ warns about a few things GCC doesn't.
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request, every push to `main` and nightly on
-`main` (09:23 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same
+`main` (01:41 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same
 compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
 fails here fails locally too. Its jobs, side by side:
 
@@ -905,6 +905,23 @@ fails here fails locally too. Its jobs, side by side:
   Under glibc's own malloc, `malloc_usable_size()` (what `heaptag.c` counts) is a little more
   than the size asked for (4104 for 4096), where ASan gives the size exactly: a test that
   checks a tag's bytes asks the allocator what a block counts as (`test_tar.c`, `hash_block()`).
+
+**The nightly run and toolchain drift.** `archlinux:latest` moves: a new shellcheck, GCC or
+clang-tidy can fail code that passed yesterday (shellcheck 0.12.0's SC2337 failed every PR's
+lint on 2026-12-06, #1073). The nightly run is there so such a change breaks `main` once,
+overnight, rather than the next pull request. Its start is best-effort: GitHub starts
+scheduled runs late, often by hours (about 9 h in 12-2026), so 01:41 UTC lands it before the
+PST working day. Every run's setup step prints one `tool versions:` line (shellcheck, clang,
+gcc, python, cmake and, for firmware jobs, arm-none-eabi-gcc), and the `tool versions` group
+under it has the rest: compare it with the last green run to see what moved.
+
+- **Who sees a failure:** GitHub emails a failed scheduled run to whoever last changed the
+  workflow's `schedule:`, and the Reviewer session watches `main`'s CI and checks the nightly
+  result at the start of the day. A red nightly on `main` comes before any new merge.
+- **What to do:** fix forward on `main`, in a small PR of its own that rewrites what the new
+  version flags, keeping each check's meaning (#1073 is the example). Never pin the tool, never
+  disable the check, and don't merge other PRs around a red `main`: they would fail the same
+  way. Re-run a failure only once it's clear it was the runner, not the code.
 
 A second workflow, `.github/workflows/msan.yml`, runs the host tests nightly (and on demand) under
 MemorySanitizer: reads of uninitialized memory, which the ASan/UBSan build above doesn't see.
