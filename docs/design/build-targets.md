@@ -98,7 +98,9 @@ shared helpers, and the helpers stay in every build:
 - `path.c`: path handling, used by 11 sources outside `files/` (cron, mail, `lua_core1.c`,
   `mime_hdr.c`...);
 - `partname.h`, `samepath.h`: used by `lua_core1.c`, `lua_host.c`, `sftp_fs.c`;
-- `cardkey.c`: the card key's derivation (below). With FILES off (carrier `none`), as build-features.md §4.7 listed:
+- `cardkey.c`: the card key's derivation (below).
+
+With FILES off (carrier `none`), as build-features.md §4.7 listed:
 
 | Goes | Stays |
 |---|---|
