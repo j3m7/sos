@@ -328,9 +328,10 @@ sentence as at mount, before any pass.
 
 Repeated names (`<path>: name repeated in the directory`) are found as FatFs compares names,
 ignoring case, in every directory, however big. A big directory costs more reads of it: about
-one more for 2,000 names, six for 25,000 (a large mail folder). Past 16 more reads (about
-70,000 names, or a damaged directory) the directory's repeats aren't checked: a note names it,
-`<dir>: repeated names not checked (the check stopped after <n> sectors)`, and the summary ends
+one more for 2,000 names, six or seven for 25,000 (a large mail folder). Past 16 more reads
+(about 65,000 names, or a damaged directory), or with more than 33 names sharing one hash, the
+directory's repeats aren't checked: a note names it, `<dir>: repeated names not checked (the
+check stopped after <n> sectors)` or `(more than 33 names share one hash)`, and the summary ends
 `; 1 directory not checked for repeated names`, starting `no problems found` when there are no
 problems, so it never reads as a bare `no problems`. The `sd-check` health check stays PASS and
 says `no problems; repeats not checked in 1 dir: sd check`.

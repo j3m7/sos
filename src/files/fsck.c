@@ -54,19 +54,20 @@
 #define DUP_BITS_LOG2     6u
 #define DUP_LIST          8u
 #define DUP_RANGE_NAMES   16u
+#define DUP_KEYS          4u
 #else
 #define DUP_BITS_LOG2     16u           // the bitmap: 65,536 bits, 8 KB
 #define DUP_LIST          512u          // candidates: half for the range being built, half for
                                         //   the one being counted (2 KB, and a count each)
 #define DUP_RANGE_NAMES   5000u         // names a range is sized for once the scan has counted
                                         // them: about 190 candidates in the bitmap, under DUP_HALF
+#define DUP_KEYS          32u           // a hash's first names that can be the compared one
 #endif
 #define DUP_BITS          (1u << DUP_BITS_LOG2)
 #define DUP_HALF          (DUP_LIST / 2)
-#define DUP_KEYS          32u           // a hash's first names that can be the compared one
 // The check's reads of a directory beyond the scan stop at DUP_WORK_MULT times its size (+16):
-// a directory of n names takes about n / DUP_RANGE_NAMES + 2 reads, so 16 covers about 70,000
-// names (three times the largest maildir seen, 24,000) while a damaged or crafted directory
+// a directory of n names takes about n / DUP_RANGE_NAMES + 2 reads, so 16 covers about 65,000
+// names (more than twice the largest maildir seen, 24,000) while a damaged or crafted directory
 // (names made to share hashes) costs at most 16 reads of itself; past it the directory is
 // noted as not checked for repeats.
 #define DUP_WORK_MULT     16u
@@ -1055,13 +1056,19 @@ static void dup_add(fsck_t *f, uint32_t h) {
         f->dup_list[f->dup_old + f->dup_new++] = h;
 }
 
-// The check stops for this directory (dup_max): noted, and counted in the summary.
-static void dup_stop(fsck_t *f) {
+// The check stops for this directory: noted, with `why`, and counted in the summary.
+static void dup_stop(fsck_t *f, const char *why) {
     f->dup_off = true;
     f->res.dup_unchecked++;
     path_cut(f, top(f)->path_len);
-    emit(f, true, "%s: repeated names not checked (the check stopped after %" PRIu64 " sectors)",
-         path(f), f->dup_used);
+    emit(f, true, "%s: repeated names not checked (%s)", path(f), why);
+}
+
+// dup_stop() at the work cap (dup_max).
+static void dup_stop_cap(fsck_t *f) {
+    char why[48];
+    snprintf(why, sizeof(why), "the check stopped after %" PRIu64 " sectors", f->dup_used);
+    dup_stop(f, why);
 }
 
 // WK_XNAMES: a name whose hash is the one being compared (dup_list[dup_ci]). The dup_key-th
@@ -1104,8 +1111,12 @@ static uint8_t dup_after_read(fsck_t *f) {
                 f->dup_occ = 0;
                 return WK_XNAMES;
             }
-        if (f->dup_occ > DUP_KEYS) {            // more names share it than can be compared
-            dup_stop(f);
+        // Names past the first DUP_KEYS were compared with those, but not with each other: with
+        // DUP_KEYS + 1 that leaves no pair, with more it does.
+        if (f->dup_occ > DUP_KEYS + 1) {
+            char why[48];
+            snprintf(why, sizeof(why), "more than %u names share one hash", DUP_KEYS + 1);
+            dup_stop(f, why);
             return WK_XENTRY;
         }
         f->dup_ci++;
@@ -1297,7 +1308,7 @@ static int wk_xdup(fsck_t *f) {
         // Counted in reads, not calls, so the limit falls in the same place whatever the budget.
         if (f->dup_used + (f->reads - f->dup_from) > f->dup_max) {
             f->dup_used += f->reads - f->dup_from;
-            dup_stop(f);
+            dup_stop_cap(f);
             xrestart(f, WK_XENTRY);
             return R_OK;
         }

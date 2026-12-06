@@ -78,8 +78,8 @@ DESCRIPTION
     Names repeated in a directory ('<path>: name repeated in the
     directory') are found as FatFs compares names, ignoring case. A big
     directory takes more reads for this: about one more read of it for
-    2,000 names, six for 25,000 (a mail folder). A directory that would
-    take more than 16 more reads (about 70,000 names, or a damaged one)
+    2,000 names, six or seven for 25,000 (a mail folder). A directory that would
+    take more than 16 more reads (about 65,000 names, or a damaged one)
     isn't checked for repeats: a note names it ('<dir>: repeated names
     not checked ...'), and the summary ends '; 1 directory not checked
     for repeated names' ('no problems found; ...' when there are none).

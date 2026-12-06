@@ -303,14 +303,18 @@ the whole walk. Its memory is part of `fsck_t`: 10.3 KB.
   the first of them is compared with the later ones, and so on for any not matched (a key alone
   is never reported, since about one pair of different names in 100,000 shares one). Each later
   name equal to an earlier one is reported once: `<path>: name repeated in the directory`.
-- **Cost** (host simulation of the same steps, worst of 5 seeds; a maildir name is a set of 4
-  entries, so 4 names a sector): 2,000 names, 1 sweep (500 sectors more); 25,000 names, 6 sweeps
-  (37,500 sectors); 70,000 names, 15 sweeps and a comparison. Every read goes through the step
-  budget, as all of the checker's reads do.
+- **Cost** (extra reads of the directory after its scan; a maildir name is a set of 4 entries,
+  so 4 names a sector): 2,000 names, 1 (500 sectors more). From Reviewer's model of the same
+  steps, 20 seeds each, average and worst: 24,000 names 6.2 and 7; 50,000, 11.2 and 13; 65,000,
+  14.4 and 16; 70,000, 15.4 and 17. Every read goes through the step budget, as all of the
+  checker's reads do.
 - **Cap:** the reads beyond the scan stop at `DUP_WORK_MULT` (16) times the directory's size,
-  plus 16 sectors: about 70,000 names, or a damaged or crafted directory (names made to share
-  keys, or more than 32 names on one key). The directory is then noted, `<dir>: repeated names
-  not checked (the check stopped after <n> sectors)`, counted in `dup_unchecked`, and the
+  plus 16 sectors, counting a FAT-chained directory's FAT sector reads too: about 65,000 names
+  (some larger directories are noted), or a damaged or crafted directory (names made to share
+  keys). The directory is then noted, `<dir>: repeated names not checked (the check stopped
+  after <n> sectors)`. The other stop: more than 33 names on one key (`DUP_KEYS` + 1; only the
+  first 32 can each be the compared one, so later ones aren't compared with each other), noted
+  `(more than 33 names share one hash)`. Either is counted in `dup_unchecked`, and the
   summary ends `; N directories not checked for repeated names` (`no problems found; ...` with
   no problems). The `sd-check` health check stays PASS and says so (the user's decision,
   2026-12-06).

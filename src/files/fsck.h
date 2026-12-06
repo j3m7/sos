@@ -62,8 +62,9 @@
 //   problems but are counted apart, and they don't make "no problems" false. They are: a chain
 //   longer than its file (also counted in long_chains, the clusters repair trims), the dirty
 //   and disk-error bits of VolumeFlags, an up-case table that maps characters unlike
-//   io->upcase, and a directory whose repeated names weren't all checked (the check's reads of
-//   it reached 16 times its size: a damaged or crafted directory, #999).
+//   io->upcase, and a directory whose repeated names weren't all checked (#999): the check's
+//   reads of it reached 16 times its size (about 65,000 names, or a damaged or crafted
+//   directory), or more than 33 names share one hash (fsck.c's DUP_KEYS + 1).
 // - Work: in each pass, after following 4 * clusters + 64 chain steps (a NoFatChain run counts
 //   its clusters) the walk stops with a
 //   problem saying the result is incomplete. A volume whose chains don't overlap can't get

@@ -192,8 +192,7 @@ add_test(NAME namehash COMMAND test_namehash)
 # src/files/dirtable.c (#1008): the directory tables' data structure alone (design §9.1), with a
 # fake heap and clock, and a random comparison against a naive model.
 find_package(Threads REQUIRED)
-add_executable(test_dirtable test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c
-${SOS_ROOT}/src/files/namehash.c)
+add_executable(test_dirtable test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c)
 target_include_directories(test_dirtable PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_dirtable PRIVATE Threads::Threads)
 add_test(NAME dirtable COMMAND test_dirtable)
@@ -1878,7 +1877,7 @@ sos_fuzz(tzrule ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(tzbundle ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(fsck ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
-${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/files/namehash.c
     ${SOS_ROOT}/src/files/fsck_repair.c)
 sos_fuzz(fsck_exfat ${SOS_ROOT}/src/files/fsck_exfat.c)
 sos_fuzz(sums ${SOS_ROOT}/src/files/sums_parse.c)

@@ -1191,6 +1191,75 @@ TEST(exfat_equal_keys_different_names) {
     disk_free(d);
 }
 
+// Three copies of one name: each later copy is reported once (the second isn't compared again,
+// nor taken as the compared one).
+TEST(exfat_three_copies_of_a_name) {
+    char nm[64];
+    snprintf(nm, sizeof(nm), "%s", many_name(0));
+    exd_t x;
+    disk_t *d = xcopy(&x);
+    x_rename(&x, fmt("dir/many/%s", many_name(1)), nm);
+    x_rename(&x, fmt("dir/many/%s", many_name(2)), nm);
+    const char *line = fmt("/dir/many/%s: name repeated in the directory", nm);
+    EXPECT(d, "2 problems; 0 bytes lost, 0 cross-linked", line, line);
+    disk_free(d);
+}
+
+// A repeat whose key's first name is another name (the pair with equal keys): n1, n2, n2. The
+// first comparison is with n1 and finds nothing; the next, with the first n2, finds the second.
+TEST(exfat_repeat_after_another_name_on_its_key) {
+    const char *n1 = "7xfzt1dqcy51aenjkagzge9tyxou7cbqf.txt";
+    const char *n2 = "9pi9sh89khx5qbqat17xhs4ul9rilzhtm.txt";
+    exd_t x;
+    disk_t *d = xcopy(&x);
+    x_rename(&x, fmt("dir/many/%s", many_name(1)), n1);
+    x_rename(&x, fmt("dir/many/%s", many_name(2)), n2);
+    x_rename(&x, fmt("dir/many/%s", many_name(3)), n2);
+    EXPECT(d, "1 problem; 0 bytes lost, 0 cross-linked",
+           fmt("/dir/many/%s: name repeated in the directory", n2));
+    disk_free(d);
+}
+
+// More names on one key than can each be the compared one (fsck.c's DUP_KEYS, 32; 4 in
+// test_fsck_small), here copies of one name: the copies are reported, then the directory is
+// noted as not checked, since the names past DUP_KEYS weren't compared with each other.
+TEST(exfat_too_many_names_on_one_key) {
+#ifdef FSCK_DUP_SMALL
+    enum { KEYS = 4 };
+#else
+    enum { KEYS = 32 };
+#endif
+    char nm[64];
+    snprintf(nm, sizeof(nm), "%s", many_name(0));
+    exd_t x;
+    disk_t *d = xcopy(&x);
+    for (int i = 1; i <= KEYS + 1; i++)                 // KEYS + 2 copies in all
+        x_rename(&x, fmt("dir/many/%s", many_name(i)), nm);
+    const char *want[KEYS + 3];
+    char line[FSCK_LINE_MAX], note[FSCK_LINE_MAX];      // not fmt()'s: its buffers rotate
+    snprintf(line, sizeof(line), "/dir/many/%s: name repeated in the directory", nm);
+    snprintf(note, sizeof(note), "note: /dir/many: repeated names not checked (more than %d "
+             "names share one hash)", KEYS + 1);
+    for (int i = 0; i <= KEYS; i++)
+        want[i] = line;
+    want[KEYS + 1] = note;
+    want[KEYS + 2] = NULL;
+    expect_full(d, 0, 64, NO_FAIL, want, FSCK_DONE,
+                fmt("%d problems; 0 bytes lost, 0 cross-linked; 1 directory not checked for "
+                    "repeated names", KEYS + 1));
+    CHECK_EQ(big.res.dup_unchecked, 1);
+    disk_free(d);
+    // KEYS + 1 copies: the last needs no turn as the compared one, so every pair was compared.
+    d = xcopy(&x);
+    for (int i = 1; i <= KEYS; i++)
+        x_rename(&x, fmt("dir/many/%s", many_name(i)), nm);
+    want[KEYS] = NULL;
+    expect_full(d, 0, 64, NO_FAIL, want, FSCK_DONE,
+                fmt("%d problems; 0 bytes lost, 0 cross-linked", KEYS));
+    CHECK_EQ(big.res.dup_unchecked, 0);
+    disk_free(d);
+}
+
 #ifdef FSCK_DUP_SMALL
 // A directory too big for the check's work cap (a few hundred names with the tiny sizes, about
 // 70,000 on the board): its repeats are noted as not checked, and the summary says so.
@@ -1362,6 +1431,9 @@ TEST_MAIN(
     RUN(exfat_repeated_name);
     RUN(exfat_repeats_in_first_and_last_range);
     RUN(exfat_equal_keys_different_names);
+    RUN(exfat_three_copies_of_a_name);
+    RUN(exfat_repeat_after_another_name_on_its_key);
+    RUN(exfat_too_many_names_on_one_key);
 #ifdef FSCK_DUP_SMALL
     RUN(exfat_repeats_not_checked_past_the_cap);
 #endif
