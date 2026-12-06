@@ -15,7 +15,7 @@
 
 #include <stdint.h>
 
-// Default NTS-KE server (CMake SOS_NTS_SERVER); `time server` overrides it.
+// Default NTS-KE server (CMake SOS_NTS_SERVER); `timectl server` overrides it.
 #define NTS_DEFAULT_SERVER SOS_NTS_SERVER
 
 // Start a key exchange with host (NULL = NTS_DEFAULT_SERVER). False if one, or a query or

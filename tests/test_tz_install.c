@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `time zone install` (src/time/tzzone.c) on real FatFs, with a scripted HTTP client in place of
+// `timectl zone install` (src/time/tzzone.c) on real FatFs, with a scripted HTTP client in place of
 // src/net/http.c (#994): the download is tz/zones.bundle.gz at the firmware's own commit, taken
 // whole into memory (at most TZZONE_GZ_MAX), checked against the SHA-256 the firmware embeds
 // (cmake/bundle_hashes.cmake), then inflated into /sys/tmp and put in place as a plain bundle,
@@ -477,7 +477,7 @@ TEST(a_404_says_how_else) {
     answer_status = 404;
     tz("install");
     nothing_installed("no zone bundle for this firmware (0123456789ab) on GitHub");
-    CHECK(strstr(out, "time zone install --from") != NULL);
+    CHECK(strstr(out, "timectl zone install --from") != NULL);
     CHECK_EQ(http_starts, 1);
     finish();
 }
@@ -694,7 +694,7 @@ TEST(a_read_error_during_the_check_installs_nothing) {
     }
 }
 
-// The commit refused (the card's bundle open elsewhere: another shell's `time zone list` holds
+// The commit refused (the card's bundle open elsewhere: another shell's `timectl zone list` holds
 // it): said, the card's bundle as it was, nothing staged.
 TEST(a_refused_commit_installs_nothing) {
     start();
@@ -731,7 +731,7 @@ static void install_with_saved(const char *name, const char *rule) {
     write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
     tz("install --from " CARD_INBOX "/zones.bundle");
     CHECK(installed());
-    CHECK(strstr(out, "time zone install: tzdata 2026f, 598 zones, in " TZZONE_BUNDLE "\n") !=
+    CHECK(strstr(out, "timectl zone install: tzdata 2026f, 598 zones, in " TZZONE_BUNDLE "\n") !=
           NULL);
 }
 
@@ -742,7 +742,7 @@ static void set_zone_at_step_3(int step) {
 
 TEST(the_report_on_the_saved_zone) {
     install_with_saved("", "");
-    CHECK(strstr(out, "'time zone list' lists them, 'time zone <name>' sets one\n") != NULL);
+    CHECK(strstr(out, "'timectl zone list' lists them, 'timectl zone <name>' sets one\n") != NULL);
     finish();
     install_with_saved("Europe/Madrid", madrid);
     CHECK(strstr(out, "the rule for Europe/Madrid is unchanged\n") != NULL);
@@ -752,7 +752,7 @@ TEST(the_report_on_the_saved_zone) {
     finish();
     install_with_saved("Europe/Madrid", "CET-1");
     CHECK(strstr(out, "the rule for Europe/Madrid is now CET-1CEST,M3.5.0,M10.5.0/3 (saved: "
-                      "CET-1); 'time zone Europe/Madrid' on the console takes it\n") != NULL);
+                      "CET-1); 'timectl zone Europe/Madrid' on the console takes it\n") != NULL);
     finish();
     install_with_saved("Nowhere/Land", "UTC0");
     CHECK(strstr(out, "it has no zone Nowhere/Land; the saved rule stays in use\n") != NULL);
@@ -766,7 +766,7 @@ TEST(the_report_on_the_saved_zone) {
     write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
     tz("install --from " CARD_INBOX "/zones.bundle");
     CHECK(installed());
-    CHECK(strstr(out, "the zone was changed during the install; 'time zone' shows it\n") != NULL);
+    CHECK(strstr(out, "the zone was changed during the install; 'timectl zone' shows it\n") != NULL);
     CHECK(strstr(out, "unchanged") == NULL);
     finish();
 }

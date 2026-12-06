@@ -45,12 +45,12 @@ void bgcheck_judge_resets(const bgcheck_resets_t *in, health_result_t *out);
 #define BGCHECK_RTC_WARN_MPPM   20000   // a 32.768 kHz crystal's typical +-20 ppm
 #define BGCHECK_XOSC_WARN_MPPM  65000   // ABM8-272-T3: 30 tolerance + 30 stability + 5 aging
 #define BGCHECK_XOSC_FAIL_MPPM  1000000 // the RP2350's clock margin (datasheet §8.1.2.3)
-// What `time cal` can set (timeconv_cal_steps()).
+// What `timectl cal` can set (timeconv_cal_steps()).
 #define BGCHECK_CAL_MIN_MPPM    (TIMECONV_CAL_STEPS_MIN * TIMECONV_CAL_STEP_MPPM)
 #define BGCHECK_CAL_MAX_MPPM    (TIMECONV_CAL_STEPS_MAX * TIMECONV_CAL_STEP_MPPM)
 
 // Each part judged only when sure (timeconv_verdict()). RTC: WARN surely over 20 ppm, with the
-// `time cal` value that would correct it, or beyond what `time cal` can do; PASS surely within;
+// `timectl cal` value that would correct it, or beyond what `timectl cal` can do; PASS surely within;
 // SKIP too short to judge, before a measurement, or after the calibration changed. XOSC: WARN
 // surely over 65 ppm, FAIL surely over 1000 ppm. The worse part leads the text; the calibration in
 // force is always named.

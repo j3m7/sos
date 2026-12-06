@@ -222,7 +222,7 @@ Nested scripts go deeper: a line's output passes up through each script level. O
 3.3 KB in the debug build since #819 (4.8 KB before, 2026-12-03). The deepest chain the limits
 allow is longer: four nested
 scripts, four filters on every line (`PIPE_STAGES_MAX` counts per line), and a command that
-prints from a deep frame (`time` showing the zone). Its output reaches the SSH write at about
+prints from a deep frame (`timectl` showing the zone). Its output reaches the SSH write at about
 5.6 KB in the release build, from the `-fstack-usage` frames summed along that path
 (2026-12-04). Measured on a board running the release build, that shape with `wifi` at the
 bottom (four nested scripts, four filters on every line, over SSH to a client reading slowly,
@@ -258,7 +258,7 @@ During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the h
 were refused up front ("not enough free memory for a TLS connection"), and so was `mail sync`
 ("146 KB needed, 142 KB free"). Nothing failed halfway, and tar finished undisturbed. With only
 tar's session and the one running it, `mail sync` worked during the extraction. In another run
-(#687 part 2: tar, a monitor, each probe in a third session) `http head`, `time sync` and an SFTP
+(#687 part 2: tar, a monitor, each probe in a third session) `http head`, `timectl sync` and an SFTP
 upload worked while Lua `sos.http` and `mail sync` were refused: what fits depends on what the
 other sessions hold at that moment. A second `tar`, `gunzip` or `fetch` is refused as busy
 whatever the memory: one runs at a time.

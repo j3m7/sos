@@ -1,18 +1,18 @@
 NAME
-    time - the clock, the RTC and time sync over NTS
+    timectl - the clock, the RTC and time sync over NTS
 
 SYNOPSIS
-    time
-    time sync
-    time sync sntp                      (console only)
-    time set <YYYY-MM-DD HH:MM[:SS] | unix-s>  (console only)
-    time auto [<hours> | off]           (change: console only)
-    time cal [<ppm> | off]              (change: console only)
-    time server [<name> | default]      (change: console only)
-    time zone [<name> | utc]            (change: console only)
-    time zone list [<prefix>]
-    time zone install
-    time zone install --from <file>     (console only)
+    timectl
+    timectl sync
+    timectl sync sntp                   (console only)
+    timectl set <YYYY-MM-DD HH:MM[:SS] | unix-s>  (console only)
+    timectl auto [<hours> | off]        (change: console only)
+    timectl cal [<ppm> | off]           (change: console only)
+    timectl server [<name> | default]   (change: console only)
+    timectl zone [<name> | utc]         (change: console only)
+    timectl zone list [<prefix>]
+    timectl zone install
+    timectl zone install --from <file>  (console only)
 
 DESCRIPTION
     Everything kept is UTC: the clock, the RTC, file times, logs. With a time
@@ -24,23 +24,23 @@ DESCRIPTION
     the server's key. There is no fallback to plain NTP: without NTS and
     without an RTC time, the clock stays unset.
 
-    'time' shows the date and time and where it came from (RTC, NTS, SNTP or
+    'timectl' shows the date and time and where it came from (RTC, NTS, SNTP or
     the console) and whether it is verified, the RTC's reading,
     backup-battery state and crystal load, the calibration, the drift the
     last sync measured, the last sync with its correction and round trip, a
     failed attempt and when it is retried, the server and the periodic
     setting.
 
-    'time sync' syncs the clock and the RTC from NTS now. The board also syncs
-    by itself when the RTC has no valid time or disagrees with the floor at
-    boot (see below; retrying with doubling delays),
-    and periodically if 'time auto <hours>' (1 to 720; default off) is set:
-    one interval after the last successful sync, or after boot if there has
-    been none. A correction of more than 5 minutes is logged as a warning.
-    'time sync sntp' does one plain, unauthenticated SNTP sync on request.
+    'timectl sync' syncs the clock and the RTC from NTS now. The board also
+    syncs by itself when the RTC has no valid time or disagrees with the floor
+    at boot (see below; retrying with doubling delays), and periodically if
+    'timectl auto <hours>' (1 to 720; default off) is set: one interval after
+    the last successful sync, or after boot if there has been none. A
+    correction of more than 5 minutes is logged as a warning. 'timectl sync
+    sntp' does one plain, unauthenticated SNTP sync on request.
 
     Trust: only an NTS sync accepted since boot verifies the clock. A time
-    from the RTC, SNTP or 'time set' is set but not verified:
+    from the RTC, SNTP or 'timectl set' is set but not verified:
 
         2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
 
@@ -58,18 +58,18 @@ DESCRIPTION
     and logged. Other TLS users (fetch, http, mail) never relax dates.
 
     At boot, an RTC time before the floor, or more than the periodic
-    interval after it (7 days with 'time auto off', plus a day), starts an
+    interval after it (7 days with 'timectl auto off', plus a day), starts an
     NTS sync, retried until one works: a wrong RTC corrects itself.
 
-    'time set' sets the clock and the RTC by hand, in UTC, the last resort
-    when no sync works: 'time set 2026-12-01 14:30' or 'time set
+    'timectl set' sets the clock and the RTC by hand, in UTC, the last resort
+    when no sync works: 'timectl set 2026-12-01 14:30' or 'timectl set
     1796135400'. The time must be from the firmware's build to 2099. It is
     unverified ('from console, not verified since boot'), ends the RTC's
     drift baseline, and never moves the floor; before the floor it warns
     that a sync will move the clock forward again. Refused while a sync
     runs. Logged as 'time: set by hand to ... (was ...)'.
 
-    'time server <name>' sets the NTS server (host name or IPv4 address);
+    'timectl server <name>' sets the NTS server (host name or IPv4 address);
     'default' goes back to the build-time one (time.cloudflare.com). Its
     certificate must chain to a trusted root ('tls roots').
 
@@ -88,41 +88,41 @@ DESCRIPTION
     offers 7 pF (its default) or 12.5 pF (the Adalogger's crystal); at boot
     the board sets the one the firmware was built for (SOS_RTC_LOAD_PF) and
     logs the change once. The RTC keeps it on its coin cell, so older
-    firmware keeps it too. 'time' shows it on the 'rtc:' line. A change of
+    firmware keeps it too. 'timectl' shows it on the 'rtc:' line. A change of
     load, like one of calibration, starts a new drift measurement at the
     next sync.
 
-    'time cal <ppm>' corrects the RTC's rate: 'time sync', a day or more,
-    'time sync' again, then give the rate 'drift:' shows, e.g. 'time cal 92'
-    (the 'rtc-drift' check's warning suggests the value). The RTC is slowed
-    or sped up by the nearest step of 4.34 ppm and 'time' shows the rate
-    applied ('cal: slowed by 91.1 ppm'). The value replaces the previous one:
-    with a calibration set, give the rate shown on the 'cal:' line plus the
-    new drift. The next sync after a change starts a new measurement. 'time
-    cal off' removes it. Saved, and written into the RTC at boot if the chip
-    doesn't have it.
+    'timectl cal <ppm>' corrects the RTC's rate: 'timectl sync', a day or
+    more, 'timectl sync' again, then give the rate 'drift:' shows, e.g.
+    'timectl cal 92' (the 'rtc-drift' check's warning suggests the value). The
+    RTC is slowed or sped up by the nearest step of 4.34 ppm and 'timectl'
+    shows the rate applied ('cal: slowed by 91.1 ppm'). The value replaces the
+    previous one: with a calibration set, give the rate shown on the 'cal:'
+    line plus the new drift. The next sync after a change starts a new
+    measurement. 'timectl cal off' removes it. Saved, and written into the RTC
+    at boot if the chip doesn't have it.
 
 TIME ZONES
-    'time zone <name>' sets the zone times are shown in, by its IANA
+    'timectl zone <name>' sets the zone times are shown in, by its IANA
     name (Europe/Madrid, America/New_York; case doesn't matter, and a space
     may stand for '_'). The name is looked up in /sys/tz/zones.bundle on
     the card, and the name and the zone's rule (a POSIX TZ string such as
     CET-1CEST,M3.5.0,M10.5.0/3) are saved, so local time shows with the card
     out too. A name that isn't found gets the closest ones, and on the
-    console Tab completes the names from the card ('time zone Europe/Ma'
-    and Tab). 'time zone utc' clears it. Then 'time' adds a line:
+    console Tab completes the names from the card ('timectl zone Europe/Ma'
+    and Tab). 'timectl zone utc' clears it. Then 'timectl' adds a line:
 
         local:  2026-11-27 14:03:05 CET (UTC+01:00, Europe/Madrid)
 
-    'time zone' shows the zone, its rule, local time, and the tzdata release
+    'timectl zone' shows the zone, its rule, local time, and the tzdata release
     of the card's bundle; if the card's rule for the zone differs from the
-    saved one, it says so, and 'time zone <name>' again takes the card's.
+    saved one, it says so, and 'timectl zone <name>' again takes the card's.
 
-    'time zone list' lists the zones on the card with their rules, those
-    starting with <prefix> if one is given; 'time zone list europe/ | more'
+    'timectl zone list' lists the zones on the card with their rules, those
+    starting with <prefix> if one is given; 'timectl zone list europe/ | more'
     pages them.
 
-    'time zone install' downloads tz/zones.bundle.gz from the SOS repository
+    'timectl zone install' downloads tz/zones.bundle.gz from the SOS repository
     on GitHub, at the commit this firmware was built from (a newer tzdata
     comes with a newer firmware, or with --from; the board needs the
     network). It refuses a download whose SHA-256 isn't the one the firmware
@@ -130,10 +130,10 @@ TIME ZONES
     whether the saved zone's rule changed.
     It works from any shell, SSH included, on purpose: the source is a fixed
     URL in the firmware, so the caller can't choose what is written, and
-    only 'time zone <name>' on the console changes the setting. The bundle
+    only 'timectl zone <name>' on the console changes the setting. The bundle
     is built from IANA's signed tzdata releases.
 
-    'time zone install --from <file>' (console only: it names the source of
+    'timectl zone install --from <file>' (console only: it names the source of
     the bundle) installs a bundle that is already on the card, such as
     /var/inbox/zones.bundle, plain or gzipped (zones.bundle.gz): it is
     checked as a download is (but not against the firmware's SHA-256), put in
@@ -141,13 +141,13 @@ TIME ZONES
     tools/tz-install.sh <host> copies the bundle over SFTP to
     /var/inbox/zones.bundle; then, on the console:
 
-        time zone install --from /var/inbox/zones.bundle
+        timectl zone install --from /var/inbox/zones.bundle
 
     Only what is shown changes, and each time shown names its zone: chat and
     wall stamps, ls, tar tf, mail list, certificate dates, 'sd test' and
     'uptime history' are local ('14:03 CET'), and mail sent has a Date: with
     the zone's offset. Stored times stay UTC: the clock, the RTC, file times
-    on the card and over SFTP, log files and messages. 'time' keeps its UTC
+    on the card and over SFTP, log files and messages. 'timectl' keeps its UTC
     line, 'rtc' shows what the chip holds (UTC), and log rotation takes and
     shows a UTC time ('log rotate at 00:00' is midnight UTC), so it doesn't
     move with daylight saving time.

@@ -27,7 +27,7 @@ in its TZ parsing and `sscanf()`, about 10 KB (#123).
     correction mode stays at its default, every two hours.
 - **`timeconv.c`** (pure C, host tested) converts between Unix time and the calendar, and
   between the calendar and the RTC's BCD registers. It also parses a rate in ppm and turns it
-  into offset-register steps, for `time cal` and the provisioning tool.
+  into offset-register steps, for `timectl cal` and the provisioning tool.
 
 ## `timesync.c`: the clock
 
@@ -41,18 +41,18 @@ in its TZ parsing and `sscanf()`, about 10 KB (#123).
 - **When it syncs:**
   - automatically while the RTC had no valid time, retrying after 30 s, then doubling up to
     30 minutes;
-  - on `time sync`;
-  - every N hours with `time auto` (off by default): N hours after the last accepted sync, or
+  - on `timectl sync`;
+  - every N hours with `timectl auto` (off by default): N hours after the last accepted sync, or
     after boot if there was none. A boot with a valid RTC time doesn't sync, unless that time
     disagrees with the floor (below).
 - **Applying a sync** sets the clock and then the RTC. A step over 5 minutes is logged as a
   warning.
-- **RTC calibration:** the setting `rtc_offset` holds the offset register's value (`time cal`
+- **RTC calibration:** the setting `rtc_offset` holds the offset register's value (`timectl cal`
   takes ppm and stores the nearest step). `timesync_apply_cal()` writes it into the RTC after
   the settings load at boot, and when it changes, if the chip doesn't already hold it. The
   setting, not the chip, is the reference: the register is lost with the coin cell.
-- **SNTP:** NTS is the only automatic source, with no fallback to plain NTP. `time sync sntp`
-  (console only) does one unauthenticated SNTP sync (lwIP's SNTP app), and `time` then shows the time as
+- **SNTP:** NTS is the only automatic source, with no fallback to plain NTP. `timectl sync sntp`
+  (console only) does one unauthenticated SNTP sync (lwIP's SNTP app), and `timectl` then shows the time as
   unauthenticated.
 
 ## NTS: authenticated NTP (RFC 8915)
@@ -111,16 +111,16 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   turns a UTC time into local text with the zone's abbreviation, in four forms (date and time,
   with seconds, time, date) and padded to a 6-character column on request. The saved rule comes
   from a getter `main.c` registers (`tzshow_source()`), parsed again only when its text changes,
-  so `time zone`, `config reset` and provisioning show at once; with no getter (the host tests)
+  so `timectl zone`, `config reset` and provisioning show at once; with no getter (the host tests)
   or no zone it is UTC, named `UTC`. Core 0 only. `mail list` and `mail send` (the `Date:`
   header's offset) parse the saved rule themselves; Lua keeps the zone its script started with.
-- **`tzzone.c`** is `time zone` (`tzzone_command()`) and the `local:` line of `time`
+- **`tzzone.c`** is `timectl zone` (`tzzone_command()`) and the `local:` line of `timectl`
   (`tzzone_print_local()`):
-  - `time zone <name>` (console only) looks the name up in the card's bundle and saves its
-    spelling and rule; `time zone utc` (console only) clears both. Both are logged under
-    `LOG_AUTH`. `time zone` alone shows the zone and says whether the card's bundle has a
-    different rule for it; the saved rule stays in use until `time zone <name>` is run again.
-  - `time zone list [<prefix>]` lists the card's zones, and `time zone install` downloads the
+  - `timectl zone <name>` (console only) looks the name up in the card's bundle and saves its
+    spelling and rule; `timectl zone utc` (console only) clears both. Both are logged under
+    `LOG_AUTH`. `timectl zone` alone shows the zone and says whether the card's bundle has a
+    different rule for it; the saved rule stays in use until `timectl zone <name>` is run again.
+  - `timectl zone list [<prefix>]` lists the card's zones, and `timectl zone install` downloads the
     bundle from the repository's main branch on GitHub (`TZZONE_URL`), both as jobs. The download
     goes to a temporary file, must read back as a bundle with no unusable lines, and then
     replaces the old one, which is moved aside until the new one is in place. The check, the
@@ -128,12 +128,12 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
     lines per pass, once, and the committed file's size is compared with it. It writes
     `/sys/tz` directly from any shell, since the source is fixed (docs/design/fs-layout.md
     §3.1).
-  - `time zone install --from <file>` (console only: it names the source) copies a bundle on
+  - `timectl zone install --from <file>` (console only: it names the source) copies a bundle on
     the card into the same temporary file (a job: the copy in steps, a gzipped one inflated in
     one), checks it as a download is, puts it in place and
     removes the file given. `tools/tz-install.sh` uploads one to `/var/inbox/zones.bundle` over
-    SFTP for it. Without `SOS_FEATURE_ARCHIVE`, `time zone install` says to do that instead.
-  - Tab after `time zone` (`tzzone_tab()`) offers `list` and `install`, and on the console `utc`
+    SFTP for it. Without `SOS_FEATURE_ARCHIVE`, `timectl zone install` says to do that instead.
+  - Tab after `timectl zone` (`tzzone_tab()`) offers `list` and `install`, and on the console `utc`
     and the bundle's zone names (read whole each time, about 100 ms; nothing without a mounted
     card).
   - A saved rule that no longer parses makes `local:` say so instead of showing a wrong time.
@@ -153,7 +153,7 @@ Design: docs/design/time-trust.md. `timetrust.c` (pure C, host tested) holds the
 `timesync.c` acts on them.
 
 - **Verified:** `timesync_clock_verified()` is true once an NTS sync was accepted this boot
-  (`SRC_NTS`). The RTC, SNTP and `time set` (`SRC_CONSOLE`) give an unverified clock.
+  (`SRC_NTS`). The RTC, SNTP and `timectl set` (`SRC_CONSOLE`) give an unverified clock.
 - **Relaxed retry:** `nts_sync_result()` reports `NTS_SYNC_DATES_REFUSED` when the key exchange
   was refused on certificate dates alone (`tls_stats_t.dates_refused`, from `verify_cb()`). On a
   set, unverified clock `nts_done()` then calls `nts_sync_start(host, true)` once: a new key
@@ -164,12 +164,12 @@ Design: docs/design/time-trust.md. `timetrust.c` (pure C, host tested) holds the
   before it is refused. Only a strict sync moves it.
 - **Boot check:** at the first `timesync_network_up()`, an RTC time before the floor or more
   than the window after it sets `rtc_check`: `WHY_RTC_CHECK` syncs, retried until one works.
-- **`time set`:** `timesync_set_by_hand()` writes the clock and the RTC and an RTC history
+- **`timectl set`:** `timesync_set_by_hand()` writes the clock and the RTC and an RTC history
   record marked `HISTORY_RTC_BY_HAND`, never confirmed, which ends the drift baseline.
 
 ## Commands
 
-`time_cmd.c` holds the `time` and `nts` commands (`time_command()`, `nts_command()`, and their
-Tab words, including the NTS servers Tab offers, which `ping` uses too). `time zone` is
+`time_cmd.c` holds the `timectl` and `nts` commands (`timectl_command()`, `nts_command()`, and their
+Tab words, including the NTS servers Tab offers, which `ping` uses too). `timectl zone` is
 `tzzone_command()`. `shell/shell.c` lists them in its command table (docs/design/build-features.md
 §4.1).

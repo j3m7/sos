@@ -444,7 +444,7 @@ static void serve_wall(void) {
 }
 #endif
 
-// sos.clock_sync(): as `time sync` (which any shell may run), but at most one started by scripts
+// sos.clock_sync(): as `timectl sync` (which any shell may run), but at most one started by scripts
 // every LUA_TIMESYNC_MIN_S, so a script in a loop can't hammer the NTS server.
 static void serve_timesync(void) {
     static uint64_t last_us;
