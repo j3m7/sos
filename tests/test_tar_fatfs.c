@@ -313,7 +313,7 @@ static void long_name_round_trip(BYTE fmt) {
     f_closedir(&d);
     CHECK_EQ(n, 2);
 
-    // Over the file that is there now, -f: it goes aside to the name cut to 250 + ".old" while
+    // Over the file that is there now, -f: it goes aside to the name cut to 248 + ".old" while
     // the new one takes its place (#883: refused as too long, after the whole extraction).
     CHECK(f_open(&f, name, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
     CHECK(f_write(&f, "older and longer\n", 17, &bw) == FR_OK && bw == 17);
@@ -340,7 +340,7 @@ TEST(a_254_character_name_round_trips_through_tar) {
 }
 
 // An archive whose directory leaves no byte for the temporary's name (#882): "/<249 d>/a" is
-// 252 bytes, under PATH_LEN, but "<dir>/" is 251 and ".part" needs 5 more, past 255. tar cf
+// 252 bytes, under PATH_LEN, but "<dir>/" is 251 and ".part" needs 5 more, past 253. tar cf
 // refuses it up front as too long and writes nothing.
 TEST(tar_cf_refuses_an_archive_with_no_room_for_its_temporary) {
     fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);

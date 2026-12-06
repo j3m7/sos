@@ -9,8 +9,11 @@
 // - the name with ".part" is at most 255 UTF-16 units (FatFs's FF_MAX_LFN);
 // - ...and at most 255 bytes of UTF-8, what f_readdir returns whole (FF_LFN_BUF; a longer one
 //   lists as "?");
-// - the whole path with ".part" is at most 255 bytes (PATH_LEN 256 with its '\0', in files.c,
-//   rm.c and walk.c: path_resolve() refuses a longer one).
+// - the whole path with ".part" fits in a typed `rm <path>` line: the line editor takes
+//   LINEEDIT_MAX (256) bytes, so 256 - 3 = 253 bytes (PARTNAME_PATH_BYTES; the user's choice of
+//   2026-12-05, so a left-over temporary can always be removed at the prompt). That is also
+//   within PATH_LEN's 255 (files.c, rm.c, walk.c). A path that needs quotes (a space) takes 2
+//   more: docs/files.md gives the Lua way, sos.remove(), which takes 255 bytes.
 // When the directory's path leaves no room for even one character of the name, there is no such
 // temporary: false, and the write is refused up front ("path too long"). Every writer (cp,
 // gzip/gunzip, tar x, tar c's archive, fetch, sos.http.download) takes its name from here and
@@ -26,9 +29,19 @@
 #include <stddef.h>
 #include <string.h>
 
-#define PARTNAME_SUFFIX ".part"
-#define PARTNAME_UNITS  255     // FatFs's longest name, in UTF-16 units (FF_MAX_LFN)
-#define PARTNAME_BYTES  255     // the longest path SOS addresses, and name f_readdir returns whole
+#include "shell/shell.h"
+
+#define PARTNAME_SUFFIX     ".part"
+#define PARTNAME_UNITS      255     // FatFs's longest name, in UTF-16 units (FF_MAX_LFN)
+#define PARTNAME_NAME_BYTES 255     // the longest name f_readdir returns whole (FF_LFN_BUF)
+#define PARTNAME_TYPED      "rm "   // the line that must hold the whole path
+// The longest whole path: a typed line, less "rm ".
+#define PARTNAME_PATH_BYTES (LINEEDIT_MAX - (sizeof(PARTNAME_TYPED) - 1))
+
+// The line editor's limit is the shell's line (its buffers hold SHELL_LINE_MAX + '\0').
+_Static_assert(LINEEDIT_MAX == SHELL_LINE_MAX, "a typed line is SHELL_LINE_MAX bytes");
+_Static_assert(PARTNAME_PATH_BYTES == SHELL_LINE_MAX - 3, "rm <path> fits a typed line");
+_Static_assert(PARTNAME_PATH_BYTES <= PARTNAME_NAME_BYTES, "within PATH_LEN's 255 bytes too");
 
 // Bytes in the UTF-8 sequence starting with `c` (1 for a stray continuation or invalid byte).
 static inline size_t partname_seq(unsigned char c) {
@@ -36,17 +49,19 @@ static inline size_t partname_seq(unsigned char c) {
 }
 
 // `path` with `suffix` after it into out[cap], its last component first cut on a character
-// boundary so that the name with the suffix is at most `room` units and at most PARTNAME_BYTES -
-// `less` bytes, and the whole path at most PARTNAME_BYTES - `less` bytes. False if not even one
-// character of the name fits, or the result doesn't fit in `cap`.
+// boundary so that the name with the suffix is at most `room` units and at most
+// PARTNAME_NAME_BYTES - `less` bytes, and the whole path at most PARTNAME_PATH_BYTES - `less`
+// bytes. False if not even one character of the name fits, or the result doesn't fit in `cap`.
 static inline bool partname_with(char *out, size_t cap, const char *path, const char *suffix,
                                  size_t room, size_t less) {
     const char *slash = strrchr(path, '/');
     const char *base = slash ? slash + 1 : path;
     size_t slen = strlen(suffix), dir = (size_t)(base - path);
-    if (dir + slen + less >= PARTNAME_BYTES)
+    if (dir + slen + less >= PARTNAME_PATH_BYTES || slen + less >= PARTNAME_NAME_BYTES)
         return false;                       // no byte left for the name
-    size_t bytes_room = PARTNAME_BYTES - less - dir - slen;     // also within the name's 255
+    size_t bytes_room = PARTNAME_PATH_BYTES - less - dir - slen;
+    if (bytes_room > PARTNAME_NAME_BYTES - less - slen)
+        bytes_room = PARTNAME_NAME_BYTES - less - slen;         // a path with no directory
     size_t units = 0, bytes = 0, keep = strlen(path);
     const char *cut = NULL;
     for (const char *p = base; *p;) {
