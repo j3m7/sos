@@ -419,7 +419,9 @@ class Soak:
     def replay(self):
         if not os.path.exists(self.journal):
             return
-        pend = None
+        # The snapshot's own pending operation (saved by a stop) is where the journal starts:
+        # an empty journal keeps it for settle().
+        pend = self.st.get("pending")
         with open(self.journal) as f:
             for line in f:
                 try:
