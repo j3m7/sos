@@ -52,10 +52,10 @@ take() {
 src=sos-$tag-source.tar.gz
 take "$src"
 listing=$(tar -tzf "$out/$src")     # whole, then searched: grep -q on a pipe would cut tar off
-for want in CMakeLists.txt LICENSE THIRD_PARTY.md lib/wolfssl/COPYING lib/wolfssh/LICENSING \
+for need in CMakeLists.txt LICENSE THIRD_PARTY.md lib/wolfssl/COPYING lib/wolfssh/LICENSING \
             lib/sdcard/LICENSE lib/lua/lua.h lib/zlib/zlib.h; do
-    grep -qx "sos-$tag-source/$want" <<<"$listing" ||
-        { echo "package: $src has no $want" >&2; exit 1; }
+    grep -qx "sos-$tag-source/$need" <<<"$listing" ||
+        { echo "package: $src has no $need" >&2; exit 1; }
 done
 # git archive records the commit in the tarball's first header.
 want=$(git rev-parse HEAD)
