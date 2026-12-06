@@ -448,6 +448,11 @@ static void log_load(void) {
 }
 
 void timesync_boot(void) {
+#if !SOS_CARRIER_ADALOGGER
+    // No carrier, no RTC: GP4/5 stay the user's (core/pins.c), and the time comes from NTS.
+    rtc_boot_status = RTC_ABSENT;
+    return;
+#endif
     if (!rtc_init()) {
         rtc_boot_status = RTC_ABSENT;
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, rtc_bus_pulled_up()

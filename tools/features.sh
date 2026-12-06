@@ -25,7 +25,8 @@
 # SOS_FEATURES_KEEP=1 keeps them all.
 #
 # Each configure starts from the debug preset, or the one a combination names with --preset
-# (release, minsize and the *-release ones: the optimised builds, whose warnings and -DNDEBUG differ), and clears the cached SOS_FEATURE_* choices, so a
+# (release, minsize and the *-release ones: the optimised builds, whose warnings and -DNDEBUG
+# differ), and clears the cached SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER choices, so a
 # combination gets what its flags and the defaults say, not what an earlier run left. Extra
 # CMake arguments for every build (dependency paths without a local.cmake, say) come from
 # $SOS_CMAKE_ARGS. Exits 1 if any combination fails or warns.
@@ -43,13 +44,19 @@ combos=(
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
     "minsize:--preset minsize"
-    # "--features-of <preset>" stands for that preset's SOS_FEATURE_* and PICO_BOARD values, read
+    # "--features-of <preset>" stands for that preset's SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER
+    # values, read
     # from CMakePresets.json at each run (the -U below would drop them if the preset itself were
     # used), so they can't drift from the preset.
     # The Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §8.2): its presets, Debug and the
     # Release image its board passes run.
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
+    # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release.
+    "pico2w-none:--features-of pico2w-none"
+    "pico2w-none-release:--preset release --features-of pico2w-none"
+    "plus2w-none:--features-of plus2w-none"
+    "plus2w-none-release:--preset release --features-of plus2w-none"
     # The directory tables (#1008) are on by default, so full, full-test and release build them
     # (Debug with the self-check, the test commands' sd dirtable, Release without the
     # self-check). These two keep the build without them: alone, and with the test commands.
@@ -121,8 +128,8 @@ if [[ ${1:-} == --shard ]]; then
     done
     ((${#want[@]})) || { echo "shard $shard/$shards: nothing to build"; exit 0; }
 fi
-# A CMakePresets.json preset's SOS_FEATURE_* and PICO_BOARD cache values as -D flags, its
-# inherited presets' first (#662). Fails if there's no such preset.
+# A CMakePresets.json preset's SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER cache values as -D
+# flags, its inherited presets' first (#662). Fails if there's no such preset.
 preset_features() {
     python3 - "$1" "$root/CMakePresets.json" <<'PY'
 import json, sys
@@ -135,7 +142,7 @@ def values(name, seen=()):
     for parent in [inherits] if isinstance(inherits, str) else inherits:
         out.update(values(parent, seen + (name,)))
     out.update({k: v for k, v in p.get("cacheVariables", {}).items()
-                if k.startswith("SOS_FEATURE_") or k == "PICO_BOARD"})
+                if k.startswith("SOS_FEATURE_") or k in ("PICO_BOARD", "SOS_CARRIER")})
     return out
 print(" ".join(f"-D{k}={v['value'] if isinstance(v, dict) else v}"
                for k, v in values(sys.argv[1]).items()))
@@ -165,7 +172,19 @@ cache_check() {
         return 1
     fi
     rm -rf "$dir"
-    printf '%-14s ok: an unknown board is refused\n' cache
+    # shellcheck disable=SC2086
+    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_CARRIER=featherwing \
+            >>"$log" 2>&1; then
+        printf '%-14s SOS_CARRIER=featherwing configured instead of failing: %s\n' cache "$log"
+        return 1
+    fi
+    if ! grep -q "SOS doesn't support this carrier" "$log"; then
+        printf '%-14s an unknown SOS_CARRIER failed, but not at the carrier table: %s\n' \
+            cache "$log"
+        return 1
+    fi
+    rm -rf "$dir"
+    printf '%-14s ok: an unknown board and an unknown carrier are refused\n' cache
 }
 
 if ((${#want[@]} == 0)) || [[ " ${want[*]} " == *" cache "* ]]; then
@@ -195,7 +214,7 @@ for entry in "${combos[@]}"; do
         flags="$of ${BASH_REMATCH[2]}"
     fi
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
-    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD ${SOS_CMAKE_ARGS:-} \
+    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
         printf '%-14s configure failed: %s\n' "$name" "$log"
         failed=1

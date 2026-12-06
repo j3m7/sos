@@ -14,12 +14,16 @@ static const struct {
 } reserved[] = {
     {PINS_UART_TX, "console (UART TX)"},
     {PINS_UART_RX, "console (UART RX)"},
+#if SOS_CARRIER_ADALOGGER
     {PINS_RTC_SDA, "RTC (I2C SDA)"},
     {PINS_RTC_SCL, "RTC (I2C SCL)"},
+#endif
+#if SOS_HAVE_FILES
     {PINS_SD_MISO, "SD card (SPI MISO)"},
     {PINS_SD_CS, "SD card (SPI CS)"},
     {PINS_SD_SCK, "SD card (SPI SCK)"},
     {PINS_SD_MOSI, "SD card (SPI MOSI)"},
+#endif
     // The board's own, not on the header: the Wi-Fi chip (CYW43_DEFAULT_PIN_WL_*).
     {PINS_WL_REG_ON, "board (Wi-Fi power)"},
     {PINS_WL_DATA, "board (Wi-Fi data)"},
