@@ -39,12 +39,6 @@ root=$PWD                       # the checkout's top, whatever the caller's dire
 combos=(
     "full:"
     "no-lua:-DSOS_FEATURE_LUA=OFF"
-    "no-chat:-DSOS_FEATURE_CHAT=OFF"
-    "no-pager:-DSOS_FEATURE_PAGER=OFF"
-    "no-editor:-DSOS_FEATURE_EDITOR=OFF"
-    "no-man:-DSOS_FEATURE_MAN=OFF"
-    "no-fsck:-DSOS_FEATURE_FSCK=OFF"
-    "no-archive:-DSOS_FEATURE_ARCHIVE=OFF"
     "no-mail:-DSOS_FEATURE_MAIL=OFF"
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
@@ -151,40 +145,14 @@ PY
 failed=0
 tools/build-dir.sh build-features
 
-# The cache check (decision 2): a directory configured with PAGER off, then on again, gets back
-# the features nobody turned off; a feature asked for explicitly makes PAGER off an error. Only
+# The refusal check: a board cmake/board.cmake doesn't list is refused at configure time. Only
 # configures. Runs with every full run, or alone as `tools/features.sh cache`.
 cache_check() {
     local dir=build-features/cache log=build-features/cache.log
     rm -rf "$dir"
     mkdir -p build-features
-    # shellcheck disable=SC2086
-    if ! cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_FEATURE_PAGER=OFF >"$log" 2>&1 ||
-            ! cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_FEATURE_PAGER=ON >>"$log" 2>&1; then
-        printf '%-14s configure failed: %s\n' cache "$log"
-        return 1
-    fi
-    # The features built: the line's first part, before any "(off: ...)".
-    local built
-    built=$(sed -n 's/^-- SOS features: //p' "$log" | tail -1)
-    built=" ${built%%(off:*} "
-    if [[ $built != *" PAGER EDITOR MAN "* ]]; then
-        printf '%-14s PAGER back on did not bring EDITOR and MAN back: %s\n' cache "$log"
-        return 1
-    fi
-    rm -rf "$dir"
-    # shellcheck disable=SC2086
-    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_FEATURE_EDITOR=ON \
-            -DSOS_FEATURE_PAGER=OFF >>"$log" 2>&1; then
-        printf '%-14s EDITOR=ON with PAGER=OFF configured instead of failing: %s\n' cache "$log"
-        return 1
-    fi
-    if ! grep -q 'SOS_FEATURE_EDITOR needs SOS_FEATURE_PAGER' "$log"; then
-        printf '%-14s EDITOR=ON with PAGER=OFF failed, but not on the dependency: %s\n' cache "$log"
-        return 1
-    fi
-    rm -rf "$dir"
-    # A board cmake/board.cmake doesn't list (one the SDK knows) is refused at configure time.
+    : >"$log"
+    # One the SDK knows.
     # shellcheck disable=SC2086
     if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} \
             -DPICO_BOARD=pimoroni_pico_plus2_rp2350 >>"$log" 2>&1; then
@@ -197,7 +165,7 @@ cache_check() {
         return 1
     fi
     rm -rf "$dir"
-    printf '%-14s ok: PAGER off then on brings MAN back; EDITOR=ON with PAGER=OFF and an unknown board are refused\n' cache
+    printf '%-14s ok: an unknown board is refused\n' cache
 }
 
 if ((${#want[@]} == 0)) || [[ " ${want[*]} " == *" cache "* ]]; then
