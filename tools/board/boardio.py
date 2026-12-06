@@ -152,6 +152,47 @@ def clean(text):
     return _ANSI.sub("", text).replace("\r", "")
 
 
+# A background health check's first run after a boot (src/core/health_board.c health_checks[]):
+# each comes at its own time after boot, the last at 120 s (net-pools), and one due while
+# another runs waits for it. Until then its `health` row reads "never (not run yet)" (#1066).
+# The limit is that last first run plus a margin; tools/test/board-scripts-test.sh holds it to
+# the table.
+HEALTH_FIRST_RUN_S = 180
+HEALTH_POLL_S = 5
+
+
+def health_row(ssh, check, limit=HEALTH_FIRST_RUN_S, poll=HEALTH_POLL_S, clock=time.monotonic,
+               sleep=time.sleep):
+    """`check`'s row of the `health` table once the check has run: while the row says it hasn't
+    (just after a boot), `health` is read again every `poll` seconds for up to `limit`. Reads
+    only: `health run` would change what the board does on its own. Returns (row, None), or
+    (None, why): no such row, or not run after the limit."""
+    start = clock()
+    while True:
+        out = ssh.run("health")
+        m = re.search(rf"^{re.escape(check)} +\S+ +.*$", out, re.M)
+        if not m:
+            return None, f"no {check} line in health: {out[:200]!r}"
+        row = m.group(0)
+        if not re.search(r" never +\(not run yet\)$", row):
+            return row, None
+        waited = clock() - start
+        if waited >= limit:
+            return None, f"{check}: not run after {waited:.0f} s"
+        sleep(min(poll, limit - waited))
+
+
+def health_step(check, patterns):
+    """A smoke step: `check`'s row, once it has run (health_row()), matches every pattern."""
+    def step(ssh):
+        row, why = health_row(ssh, check)
+        if why:
+            return False, why
+        missing = [p for p in patterns if not re.search(p, row)]
+        return (False, f"no match for {missing[0]!r} in: {row!r}") if missing else (True, "")
+    return step
+
+
 class Error(Exception):
     pass
 

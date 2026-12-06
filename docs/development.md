@@ -440,6 +440,11 @@ checks the same, and refuses a test-account file others can read (chmod 600).
   the pager) and `lua` (section 15: JSON, `require`, `sos.http` redirects and an untrusted
   site, `sos.hashfile`, `sos.stdin`, a background script, Ctrl-C). Each runs over SSH in a
   directory of its own (`/smoke-pipes`, `/smoke-lua`), removed at the end.
+- **Right after a boot or a flash**, a background health check that a step reads (`card`,
+  `load`) hasn't run yet: its first run is up to 2 minutes after boot. The step reads `health`
+  again every 5 s until the check has run, for up to 3 minutes (`boardio.health_row()`), then
+  judges the result; a check that hasn't run by then fails ("not run after N s"). The run only
+  reads: it never starts a check with `health run`, apart from the card refresh above.
 
 **A board without a card** (the Plus 2 W in phase 1, docs/design/board-plus2w.md §8.3):
 `--no-card` leaves out `sd`, `log`, `man`, `timectl zone`, the `/smoke` round trip, the console's
