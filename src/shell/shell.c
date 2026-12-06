@@ -90,6 +90,7 @@
 #endif
 #include "net/fetch.h"
 #include "net/http.h"
+#include "net/net_check.h"
 #include "net/ping.h"
 #include "net/wifi.h"
 #include "net/wifi_cmd.h"
@@ -1662,7 +1663,7 @@ static void on_setup_key(shell_t *sh, char *answer, void *arg) {
     setup_finish(sh);
 }
 
-// Without the SSH server there are no keys to ask for: setup ends here.
+// Setup's last question: a public key for SSH logins.
 static void ask_setup_key(shell_t *sh) {
     shell_printf(sh, "\nTrusted keys: %u. Paste a public key to trust (one line from\n"
                      "~/.ssh/id_ed25519.pub on your computer), or press Enter to skip.\n",
@@ -1824,7 +1825,7 @@ static void cmd_setup(shell_t *sh) {
     setup_network(sh);
 }
 
-// Without Wi-Fi there is no network to ask for: on to the keys.
+// Setup's network questions (SSID, then its password), then on to the keys.
 static void setup_network(shell_t *sh) {
     memset(&setup_state, 0, sizeof(setup_state));
     static char prompt[CONFIG_SSID_MAX + 40];
@@ -2182,7 +2183,7 @@ static void cmd_health(shell_t *sh, char *args) {
     // §9.7: a fault for the next run of `ram` or `image` only.
     // §9.9: driver errors counted now, as the Wi-Fi driver's hooks count them.
     if (fault) {
-        if (fault_wifi && countcheck_board_wifi_fault(w3, w4))
+        if (fault_wifi && wifi_check_fault(w3, w4))
             shell_printf(sh, "counted as the driver's: health run wifi judges them\n");
         else if (!fault_wifi && !w4 && fullcheck_board_arm_fault(w2, w3))
             shell_printf(sh, "armed for the next run of %s\n", w2);

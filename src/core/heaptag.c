@@ -20,8 +20,8 @@ static struct {
 } tags[HEAP_TAGS];
 
 static const char *const names[HEAP_TAGS] = {
-    // wolfSSL's and wolfCrypt's allocations (core/cryptoheap.c) are SSH's and TLS's in a build
-    // with them; without both, only the core's own crypto is left (build-features.md §4.2).
+    // wolfSSL's and wolfCrypt's allocations (core/cryptoheap.c): SSH's and TLS's, and the
+    // core's own crypto (heaptag.h).
     [HEAP_NET] = "ssh/tls",
     [HEAP_LUA] = "lua",
 #if SOS_HAVE_EDITOR || SOS_HAVE_PAGER

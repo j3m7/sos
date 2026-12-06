@@ -336,7 +336,7 @@ static const health_check_t checks[] = {
     {"flash", HEALTH_BOOT, 0, 0, 0, check_flash},
     {"trng", HEALTH_BOOT, 0, 0, HEALTH_GATE_KEYS, check_trng},
     {"crypto", HEALTH_BOOT, 0, 0, HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO, check_crypto},
-    // Ed25519 is SSH's, X25519 SSH's and TLS's (docs/design/build-features.md §4.3).
+    // Ed25519 is SSH's, X25519 SSH's and TLS's.
     {"crypto-ssh", HEALTH_BACKGROUND, CRYPTO_SSH_PERIOD_S, CRYPTO_SSH_FIRST_S,
      HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO, check_crypto_ssh},
     {"glitch", HEALTH_BACKGROUND, SEED_PERIOD_S, 0, 0, check_glitch},

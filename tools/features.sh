@@ -164,7 +164,11 @@ cache_check() {
         printf '%-14s configure failed: %s\n' cache "$log"
         return 1
     fi
-    if [[ $(grep 'SOS features' "$log" | tail -1) != "-- SOS features: "*"PAGER EDITOR MAN "* ]]; then
+    # The features built: the line's first part, before any "(off: ...)".
+    local built
+    built=$(sed -n 's/^-- SOS features: //p' "$log" | tail -1)
+    built=" ${built%%(off:*} "
+    if [[ $built != *" PAGER EDITOR MAN "* ]]; then
         printf '%-14s PAGER back on did not bring EDITOR and MAN back: %s\n' cache "$log"
         return 1
     fi

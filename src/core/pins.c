@@ -21,9 +21,9 @@ static const struct {
     {PINS_SD_SCK, "SD card (SPI SCK)"},
     {PINS_SD_MOSI, "SD card (SPI MOSI)"},
     // The board's own, not on the header: the Wi-Fi chip (CYW43_DEFAULT_PIN_WL_*).
-    {PINS_BOARD_23, "board (Wi-Fi power)"},
-    {PINS_BOARD_24, "board (Wi-Fi data)"},
-    {PINS_BOARD_25, "board (Wi-Fi select)"},
+    {PINS_WL_REG_ON, "board (Wi-Fi power)"},
+    {PINS_WL_DATA, "board (Wi-Fi data)"},
+    {PINS_WL_CS, "board (Wi-Fi select)"},
 #if SOS_BOARD_PLUS2
     {PINS_BOARD_29, "board (Wi-Fi clock)"},
     {PINS_PLUS2_GP26_ADC, "board (header GP26 through 1k)"},

@@ -31,10 +31,10 @@
 #define PINS_SD_CS   17
 #define PINS_SD_SCK  18
 #define PINS_SD_MOSI 19
-#define PINS_BOARD_23 23        // the board's own (shell/pin_board.c checks them against the SDK's
-#define PINS_BOARD_24 24        // board header at build time)
-#define PINS_BOARD_25 25
-#define PINS_BOARD_29 29
+#define PINS_WL_REG_ON 23       // the Wi-Fi chip's (shell/pin_board.c checks them against the SDK's
+#define PINS_WL_DATA   24       // board header at build time)
+#define PINS_WL_CS     25
+#define PINS_BOARD_29  29       // the Wi-Fi chip's clock; on the Pico 2 W also VSYS sense
 
 #ifndef SOS_BOARD_PLUS2
 #error "core/pins.h: SOS_BOARD_PLUS2 isn't defined (cmake/board.cmake; host builds define 0)"

@@ -603,14 +603,6 @@ static bool serve_http(void) {
     }
 }
 
-static bool is_http(lua_req_type_t t) {
-    return t == LR_HTTP_REQUEST || t == LR_HTTP_READ || t == LR_HTTP_CLOSE;
-}
-
-static bool is_net(lua_req_type_t t) {
-    return t == LR_SCAN || t == LR_RESOLVE || t == LR_PING;
-}
-
 // sos.wifi.scan, sos.net.resolve, sos.ping (lua_net.c): true once answered.
 static bool serve_net(void) {
     if (lua_job.cancel || !script_alive()) {
@@ -657,7 +649,8 @@ static void serve(bool main_loop) {
             return;
         if (lua_job.cancel || !script_alive())
             req_error("interrupted");
-    } else if (is_http(lua_req.type)) {
+    } else if (lua_req.type == LR_HTTP_REQUEST || lua_req.type == LR_HTTP_READ ||
+               lua_req.type == LR_HTTP_CLOSE) {
         if (!main_loop)
             return;
         lua_req.result = 0;
@@ -665,7 +658,8 @@ static void serve(bool main_loop) {
         if (!serve_http())
             return;                             // not yet: again next pass
         http_started = false;
-    } else if (is_net(lua_req.type)) {
+    } else if (lua_req.type == LR_SCAN || lua_req.type == LR_RESOLVE ||
+               lua_req.type == LR_PING) {
         if (!main_loop)
             return;
         lua_req.result = 0;

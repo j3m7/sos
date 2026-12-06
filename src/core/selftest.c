@@ -688,7 +688,7 @@ static const struct {
     {{"gcm-refuse", SELFTEST_GCM, true}, t_gcm_refuse},
     {{"xts-encrypt", SELFTEST_XTS, true}, t_xts_encrypt},
     {{"xts-decrypt", SELFTEST_XTS, true}, t_xts_decrypt},
-    // Ed25519 is SSH's alone (the host key, logins): docs/design/build-features.md §4.3.
+    // Ed25519 is SSH's alone (the host key, logins).
     {{"ed-public", SELFTEST_ED_PUB, true}, t_ed_public},
     {{"ed-sign", SELFTEST_ED_SIGN, false}, t_ed_sign},
     {{"ed-verify", SELFTEST_ED_VERIFY, false}, t_ed_verify},

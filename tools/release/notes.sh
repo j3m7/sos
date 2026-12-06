@@ -97,7 +97,7 @@ done
 echo
 echo "### What this release holds"
 echo
-echo "**No firmware image.** An SOS image with networking links the Pico SDK's Wi-Fi driver, and in"
+echo "**No firmware image.** An SOS image links the Pico SDK's Wi-Fi driver, and in"
 echo "the SDK this release builds with, the driver's terms allow redistribution only with Raspberry Pi"
 echo "chips, or only for non-commercial use, which may conflict with the GPL. The driver is MIT since"
 echo "v2.0.0, but no Pico SDK release carries that yet: until one does, releases publish no image"

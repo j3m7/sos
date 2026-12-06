@@ -65,8 +65,8 @@ sos_check_pico_sdk_version("${PICO_SDK_VERSION_STRING}" "${SOS_PICO_SDK_TESTED}"
 pico_sdk_init()
 
 # --- Build features (docs/design/build-features.md) -------------------------------------------
-# SOS_FEATURE_<NAME> options: cmake/features.cmake lists them and checks what each needs. The
-# presets in CMakePresets.json name the usual combinations; `just features` builds them all.
+# SOS_FEATURE_<NAME> options: cmake/features.cmake lists them and checks what each needs;
+# `just features` builds the combinations worth checking.
 include(cmake/features.cmake)
 # The supported boards and their families (docs/design/board-plus2w.md §3.1): any other PICO_BOARD
 # is refused here.
@@ -470,6 +470,7 @@ set(SOS_SOURCES
 # Each feature's own files (cmake/features.cmake), added when the feature is on.
 set(SOS_SOURCES_LUA
     src/lua/lua_host.c
+    src/lua/lua_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
     src/lua/lua_codec.c
     src/lua/lua_complete.c
@@ -576,9 +577,6 @@ foreach(f LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL DIRTABLE)
         list(APPEND SOS_SOURCES ${SOS_SOURCES_${f}})
     endif()
 endforeach()
-if (SOS_FEATURE_LUA)
-    list(APPEND SOS_SOURCES src/lua/lua_net.c)    # sos.wifi.scan, sos.net.resolve, sos.ping
-endif()
 # The commit being built (src/core/version.h), shown in the shell greeting and by `version`.
 # Regenerated at every build rather than at configure time, so it follows checkouts and commits.
 # SOS_DESCRIBE_TAG: a release build's tag (tools/release/build.sh --describe), recorded exactly;
@@ -749,13 +747,14 @@ target_link_libraries(sos
     no-OS-FatFS-SD-SDIO-SPI-RPi-Pico
     pico_sha256             # the SHA-256 block for sha256sum and fetch (files/sha256hw.h)
     wolfssl                 # wolfCrypt: sealing, hashes, card encryption (the core's)
+    pico_cyw43_arch_lwip_threadsafe_background
+    pico_lwip_sntp
+    sos-ssh
+    sos-ringbuffer          # tls/tls.c's TCP input
 )
-target_link_libraries(sos pico_cyw43_arch_lwip_threadsafe_background pico_lwip_sntp)
 # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
 include(cmake/lwip_patch.cmake)
 sos_lwip_patched()
-target_link_libraries(sos sos-ssh)
-target_link_libraries(sos sos-ringbuffer)  # tls/tls.c's TCP input
 if (SOS_FEATURE_ARCHIVE)
     target_link_libraries(sos zlib)            # gzip, gunzip, zcat, tar z
 endif()

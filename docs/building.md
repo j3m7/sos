@@ -113,7 +113,7 @@ archive is made by a seeded script, kept outside the repository with the measure
 
 A release publishes no firmware image: its source with the submodules, the license texts, the
 man and time zone bundles, `provision.conf.example` and the notes (the user, 2026-12-06;
-[design/build-targets.md](design/build-targets.md) §6). An SOS image with networking links the
+[design/build-targets.md](design/build-targets.md) §6). An SOS image links the
 Pico SDK's CYW43439 Wi-Fi driver, and in SDK 2.3.1 the driver and the firmware blob it loads are
 licensed for redistribution only with Raspberry Pi chips, or only for non-commercial use, which
 may conflict with the GPL (THIRD_PARTY.md). The driver is MIT since v2.0.0; once a Pico SDK
