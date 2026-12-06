@@ -85,7 +85,7 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
         return LOAD_NONE;
     j->name = j->names[j->next++];
     if (!path_resolve(sh->cwd, j->name, j->path, PATH_LEN)) {
-        shell_eprintf(sh, "tail: %s: path too long\n", j->name);
+        files_say(sh, true, "tail: ", j->name, ": path too long", NULL);
         j->failed = true;
         return LOAD_SKIPPED;
     }
@@ -100,13 +100,13 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
         fr = read_at(j, from, TAIL_FILE_READ, &got);
     }
     if (fr != FR_OK) {
-        shell_eprintf(sh, "tail: %s: %s\n", j->name,
-                      fr == FR_DENIED ? "is a directory" : files_error(fr));
+        files_say(sh, true, "tail: ", j->name, ": ",
+                  fr == FR_DENIED ? "is a directory" : files_error(fr), NULL);
         j->failed = true;
         return LOAD_SKIPPED;
     }
     if (j->n > 1)
-        shell_printf(sh, "%s==> %s <==\n", j->shown ? "\n" : "", j->name);
+        files_say(sh, false, j->shown ? "\n" : "", "==> ", j->name, " <==", NULL);
     j->shown = true;
     // From the middle of the file: the first line read is part of one, not a line of its own.
     size_t start = 0;
@@ -142,21 +142,21 @@ static bool drain(shell_t *sh, tail_job_t *j) {
 // -f: look at the file; read what was added. False when following ends (said why).
 static bool poll_file(shell_t *sh, tail_job_t *j) {
     if (files_card_changed(j->card)) {
-        shell_eprintf(sh, "tail: %s: gone (" FILES_CARD_CHANGED ")\n", j->name);
+        files_say(sh, true, "tail: ", j->name, ": gone (" FILES_CARD_CHANGED ")", NULL);
         return false;
     }
     FILINFO fi;
     FRESULT fr = f_stat(j->path, &fi);
     if (fr == FR_NO_FILE || fr == FR_NO_PATH) {
-        shell_eprintf(sh, "tail: %s: gone\n", j->name);
+        files_say(sh, true, "tail: ", j->name, ": gone", NULL);
         return false;
     }
     if (fr != FR_OK) {
-        shell_eprintf(sh, "tail: %s: %s\n", j->name, files_error(fr));
+        files_say(sh, true, "tail: ", j->name, ": ", files_error(fr), NULL);
         return false;
     }
     if (fi.fsize < j->pos) {
-        shell_eprintf(sh, "tail: %s: truncated\n", j->name);
+        files_say(sh, true, "tail: ", j->name, ": truncated", NULL);
         j->pos = 0;
     }
     if (fi.fsize == j->pos)
@@ -167,7 +167,7 @@ static bool poll_file(shell_t *sh, tail_job_t *j) {
     if (fr == FR_LOCKED)                    // another writer holds it: the next poll
         return true;
     if (fr != FR_OK) {
-        shell_eprintf(sh, "tail: %s: %s\n", j->name, files_error(fr));
+        files_say(sh, true, "tail: ", j->name, ": ", files_error(fr), NULL);
         return false;
     }
     j->pos += got;
