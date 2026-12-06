@@ -21,8 +21,9 @@ Wi-Fi driver; then the user decides whether to publish images (§6).
    Pico Plus 2 W. Carriers: the Adafruit PiCowbell Adalogger, and none. The plain Pico 2 is no
    longer a target (reverses build-features.md decision 9): there is no board to test it on, and
    no image of it has ever booted.
-2. **Only `LUA` and `MAIL` stay options.** NET, TLS, HTTP, NTS, SSH, CHAT, PAGER, EDITOR, MAN, FSCK
-   and ARCHIVE are always built (sizes in §4). More large parts may get an option later, under
+2. **Only `LUA` and `MAIL` stay options.** NET, TLS, HTTP, NTS, SSH, CHAT and PAGER are always
+   built; EDITOR, MAN, FSCK and ARCHIVE are always built where the card exists (decision 5, §3.1)
+   (sizes in §4). More large parts may get an option later, under
    the rule in §4.
 3. **Chat's static buffers become heap taken while chat is in use** (#1059, v0.2.0), since CHAT is
    always built and holds 7.7 KB of static RAM. The user put it in the v0.2.0 milestone.
@@ -87,22 +88,31 @@ refuses any other at configure time:
 
 ### 3.1 What a bare board leaves out
 
-FILES is the card, FatFs, the SD driver and the file commands (`src/files`, 53 files). On main
-66ba32d2 code in `core`, `cron`, `edit`, `lua`, `mail`, `man`, `net`, `shell`, `ssh`, `time` and `tls`
-includes from it. With FILES off (carrier `none`), as build-features.md §4.7 listed:
+FILES is the card, FatFs, the SD driver and the file commands: most of `src/files` (45 `.c` files
+on main 66ba32d2), which 38 sources in `core`, `cron`, `edit`, `lua`, `mail`, `main.c`, `man`,
+`net`, `shell`, `ssh`, `time` and `tls` include from. Not all of `src/files` is card code: parts
+that are always built use these helpers, so phase 5 splits the directory into card code and
+shared helpers, and the helpers stay in every build:
+
+- `sha256hw.c`: the SHA-256 accelerator, used by `net/fetch.c`;
+- `path.c`: path handling, used by 11 sources outside `files/` (cron, mail, `lua_core1.c`,
+  `mime_hdr.c`...);
+- `partname.h`, `samepath.h`: used by `lua_core1.c`, `lua_host.c`, `sftp_fs.c`;
+- `cardkey.c`: the card key's derivation (below). With FILES off (carrier `none`), as build-features.md §4.7 listed:
 
 | Goes | Stays |
 |---|---|
 | `sd`, `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `du`, `head`, `tail`, `wc`, `grep` on files, `sh <file>`, `sha*sum <file>` | the shell, pipes, `\| more` (PAGER) |
+| shell globbing (`files/glob_fs.h` in `shell_core.c`; #987 widens it to `rm`, `mkdir`, `cp`, `mv`, `gzip`): not built, and a word with `*` stays literal | |
 | `/var/log` files | the RAM log: `log`, `dmesg`, `log history` |
 | EDITOR, MAN (and `man install`), ARCHIVE, FSCK: they read or write files | CHAT, PAGER |
 | `>` and `tee` to a file, `fetch` to a file, SFTP | `fetch` and `http` to the screen, SSH logins |
 | TLS roots approved on the card (`certstore`) | the two built-in roots |
-| `time zone <name>` and `time zone list` (the database is on the card) | a zone already saved, and local time (`tzrule.c` is core) |
+| `time zone <name>`, `time zone list` and `time zone install` (the database is on the card) | a zone already saved, and local time (`tzrule.c` is core) |
 | cron (its table is on the card) | |
 | MAIL (accounts and mailboxes live on the card) | |
 | Lua scripts from files, `sos.sd`, the file functions | `lua -e`, the other `sos.*` tables |
-| the `card`, `sd-bus` and `sd-check` health checks | every core check |
+| the `card`, `sd-bus` and `sd-check` health checks, and the card line of the state dump (`statecheck_board.c`'s `card_check_dump()`) | every core check |
 | | the card key's derivation (`cardkey_init()`): cheap, and keeps the boot order the same |
 
 So the parts §4 calls always built are always built **on a target that has the card**; on a bare
@@ -125,7 +135,9 @@ A part of SOS gets an option, `SOS_FEATURE_<NAME>`, only when **all four** hold:
 2. **It is self-contained:** one directory, reached from the rest only through the command table,
    the main loop, the health table and `heaptag.c`.
 3. **Nothing else needs it.** Code joining two options is built when both are (build-features.md
-   decision 3), but no always-built part needs an option to be on.
+   decision 3), but no always-built part needs an option to be on. An option may itself need
+   the carrier (MAIL needs FILES): asking for it on a target without that is a configure error,
+   and its default there is off, never an AUTO cached in a build directory.
 4. **A real target would leave it out.**
 
 Hardware never gets an option (§3). Measured on main 66ba32d2, Release, each option off against
@@ -135,9 +147,10 @@ the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
 |---|---|---|---|---|
 | `LUA` | 215 KB | 4.2 KB | up to 128 KB, plus 32 KB of core 1 stack | **option** |
 | `MAIL` | 137 KB | 2.9 KB | `mail sync` wants about 146 KB free | **option** |
-| ARCHIVE (gzip, tar, zlib) | 71 KB | 0.3 KB | `tar x` of a .tgz: ~21 KB job, 40 KB zlib, up to 32 KB of paths | always built: `man install` and `time zone install` unpack gzipped tars (rule 3) |
-| PAGER with EDITOR and MAN | 46 KB (pager ~18, editor 14, man 13) | 0.3 KB | editor: file up to 128 KB, +32 KB growth, 32 KB clipboard | always built |
-| FSCK | 31 KB | 0.1 KB | during `sd check` only | always built: how a damaged card is repaired |
+| ARCHIVE (gzip, tar, zlib) | 71 KB | 0.3 KB | `tar x` of a .tgz: ~21 KB job, 40 KB zlib, up to 32 KB of paths | always built with the card: `man install` and `time zone install` unpack gzipped tars (rule 3) |
+| PAGER | ~18 KB | ~0 | 16 KB window, up to 32 KB of piped output | always built |
+| EDITOR, MAN | 14 KB, 13 KB | 0, 0.3 KB | editor: file up to 128 KB, +32 KB growth, 32 KB clipboard | always built with the card (§3.1) |
+| FSCK | 31 KB | 0.1 KB | during `sd check` only | always built with the card: how a damaged card is repaired |
 | CHAT | 7 KB | 7.7 KB | none | always built; its ring moves to the heap (#1059) |
 | NET, TLS, HTTP, NTS, SSH | (the network) | | | always built (§2) |
 | `DIRTABLE` | off by default | | | stays until the #1008 soak's verdict, then goes: a staging switch, not a product choice |
@@ -163,11 +176,12 @@ The matrix grows with targets and options one at a time, not with their combinat
 |---|---|
 | each target, Debug and Release | 8 |
 | each option off on its own, on the default target | 2 (LUA, MAIL) |
+| LUA off with carrier `none`: Lua's file functions are the code joining LUA and FILES | 1 |
 | the test commands (`full-test`) and the burn image | 2 |
 | `minsize` | 1 |
 | DIRTABLE, Debug, test commands and Release, until it goes | 3 |
 
-16 builds instead of 31 (33 with #1056). The configure-refusal check (an unknown target, an
+17 builds instead of 31 (33 with #1056). The configure-refusal check (an unknown target, an
 unsupported board and carrier pair) stays. CI's feature shards drop from six to three or four
 (measured when it lands). Board passes run on the target the PR touches: a carrier change on
 both carriers, a board change on both boards.
