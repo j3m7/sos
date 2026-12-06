@@ -258,8 +258,10 @@ class Soak:
         prefix = BIG_PREFIX if sub == BIG else PREFIX
         out = self.run(f"ls {d}", timeout=300)
         names = set()
+        # A file's line: its size, date, time, zone and name ("3  2026-12-05 20:52 PST  name");
+        # a directory's starts "<dir>". The names here have no spaces.
         for line in out.split("\n"):
-            m = re.match(r"^\s*\d+\s\s(\S+)\s*$", line)
+            m = re.match(r"^\s*\d+\s.*\s(\S+)\s*$", line)
             if m and m.group(1).startswith(prefix):
                 names.add(m.group(1))
         return names
