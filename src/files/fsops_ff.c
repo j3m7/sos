@@ -15,6 +15,7 @@
 #define X_NUMNAME (SZDIRE + 3)          // in the stream extension (the set's second entry)
 #define X_FSTCLUS (SZDIRE + 20)
 #define X_SIZE (SZDIRE + 24)
+#define FSOPS_FA_MODIFIED 0x40          // ff.c's private FA_MODIFIED: written since the sync
 
 static struct {
     bool armed;                         // a lookup in this call, until LEAVE_FF
@@ -25,6 +26,12 @@ static struct {
     unsigned n;                         // entries in set
     uint8_t set[SET_MAX * SZDIRE];      // as the lookup read it (fs->dirbuf)
 } in;
+
+// The set read back by fsops_ff_remove() or fsops_ff_ftrunc(): static, not on the stack, which
+// is deep when a removal comes from an SSH session's shell (FatFs isn't reentrant: one at a
+// time).
+static uint8_t card[SET_MAX * SZDIRE];
+static char want_name[28], card_name[28];
 
 static fsops_rec_t ring[FSOPS_RING];
 static fsops_stats_t st;
@@ -73,9 +80,12 @@ static fsops_rec_t *rec(int kind) {
     return r;
 }
 
-// Records the MISMATCH, latches, reports; FR_INT_ERR for the caller to return before writing.
-static FRESULT mismatch(int why, uint32_t dir, uint32_t ofs, uint32_t last, uint32_t clst,
-                        uint32_t pclst, const uint8_t *card, unsigned card_n) {
+// Records the MISMATCH, latches, reports; FR_INT_ERR for the caller to return before it frees
+// or clears anything. `want` is the set looked up (in.set, or NULL), `got` the one read back
+// (card, or NULL); op names the call (an FTRUNC's, or the intent's).
+static FRESULT mismatch(int why, int op, uint32_t dir, uint32_t ofs, uint32_t last,
+                        uint32_t clst, uint32_t pclst, uint32_t want_clst, const uint8_t *want,
+                        unsigned want_n, const uint8_t *got, unsigned got_n) {
     fsops_rec_t *r = rec(FSOPS_MISMATCH);
     r->why = (uint8_t)why;
     r->dir = dir;
@@ -84,14 +94,15 @@ static FRESULT mismatch(int why, uint32_t dir, uint32_t ofs, uint32_t last, uint
     r->clst = clst;
     r->pclst = pclst;
     r->res = FR_INT_ERR;
-    char want[28] = "-", got[28] = "-";
-    if (in.armed && in.n)
-        set_name(in.set, in.n, want, sizeof want);
-    if (card && card_n)
-        set_name(card, card_n, got, sizeof got);
+    strcpy(want_name, "-");
+    strcpy(card_name, "-");
+    if (want && want_n)
+        set_name(want, want_n, want_name, sizeof want_name);
+    if (got && got_n)
+        set_name(got, got_n, card_name, sizeof card_name);
     snprintf(r->text, sizeof r->text, "op %s want %s@%lu card %s@%lu",
-             in.armed ? fsops_kind_name(in.op) : "none", want, (unsigned long)in.clst, got,
-             (unsigned long)(card && card_n >= 2 ? ld32(card + X_FSTCLUS) : 0));
+             op ? fsops_kind_name(op) : "none", want_name, (unsigned long)want_clst, card_name,
+             (unsigned long)(got && got_n >= 2 ? ld32(got + X_FSTCLUS) : 0));
     st.mismatches++;
     st.latched = true;
     fsops_port_mismatch(r);
@@ -135,19 +146,21 @@ void fsops_ff_intend(int op, const DIR *dp, const TCHAR *path, const TCHAR *path
 
 FRESULT fsops_ff_remove(DIR *dp, DWORD last) {
     FATFS *fs = dp->obj.fs;
-    st.removes++;
     fsops_rec_t *r = rec(FSOPS_REMOVE);
     r->dir = dp->obj.sclust;
     r->ofs = dp->blk_ofs;
     r->last = last;
     if (st.latched)
         return refuse(r);
-    if (fs->fs_type != FS_EXFAT)
+    if (fs->fs_type != FS_EXFAT) {
+        st.removes++;
         return FR_OK;                   // SOS mounts exFAT only; a FAT test volume isn't checked
-    // The set as it is on the card now: dp is at its first entry (dir_sdi(dp, blk_ofs)); a copy
-    // walks it, so dir_remove() starts from where it was. The window may move (and write back a
-    // changed sector first, as dir_remove()'s own walk would); dir_remove() moves it back.
-    uint8_t card[SET_MAX * SZDIRE];
+    }
+    // The set as FatFs sees it now, through its window (the card's sectors, or a sector changed
+    // in the window and not yet written back): what dir_remove() is about to clear. dp is at its
+    // first entry (dir_sdi(dp, blk_ofs)); a copy walks it, so dir_remove() starts from where it
+    // was. The window may move (and write back a changed sector first, as dir_remove()'s own
+    // walk would); dir_remove() moves it back.
     unsigned n = 0;
     DIR d = *dp;
     FRESULT res;
@@ -172,17 +185,20 @@ FRESULT fsops_ff_remove(DIR *dp, DWORD last) {
     }
     set_name(card, n, r->text, sizeof r->text);
     if (!in.armed || (in.op != FSOPS_UNLINK && in.op != FSOPS_RENAME))
-        return mismatch(FSOPS_NO_INTENT, r->dir, r->ofs, last, r->clst, 0, card, n);
+        return mismatch(FSOPS_NO_INTENT, in.armed ? in.op : 0, r->dir, r->ofs, last, r->clst, 0,
+                        in.clst, in.armed ? in.set : NULL, in.n, card, n);
     if (in.dir != dp->obj.sclust || in.ofs != dp->blk_ofs || in.last != last)
-        return mismatch(FSOPS_PLACE, r->dir, r->ofs, last, r->clst, 0, card, n);
+        return mismatch(FSOPS_PLACE, in.armed ? in.op : 0, r->dir, r->ofs, last, r->clst, 0,
+                        in.clst, in.armed ? in.set : NULL, in.n, card, n);
     if (n != in.n || memcmp(card, in.set, n * SZDIRE))
-        return mismatch(FSOPS_SET, r->dir, r->ofs, last, r->clst, 0, card, n);
+        return mismatch(FSOPS_SET, in.armed ? in.op : 0, r->dir, r->ofs, last, r->clst, 0,
+                        in.clst, in.armed ? in.set : NULL, in.n, card, n);
     in.removed = true;
+    st.removes++;
     return FR_OK;
 }
 
 FRESULT fsops_ff_chain(const FFOBJID *obj, DWORD clst, DWORD pclst) {
-    st.chains++;
     fsops_rec_t *r = rec(FSOPS_CHAIN);
     r->dir = obj->sclust;
     r->clst = clst;
@@ -192,16 +208,61 @@ FRESULT fsops_ff_chain(const FFOBJID *obj, DWORD clst, DWORD pclst) {
     if (st.latched)
         return refuse(r);
     if (!in.armed || (in.op == FSOPS_UNLINK && !in.removed)) {
+        st.chains++;
         st.chains_alone++;              // f_truncate(), f_mkdir()'s failure: nothing to check
         return FR_OK;
     }
-    if (obj->fs->fs_type != FS_EXFAT)
+    if (obj->fs->fs_type != FS_EXFAT) {
+        st.chains++;
         return FR_OK;
+    }
     if (in.op == FSOPS_RENAME || in.chained)
-        return mismatch(FSOPS_CHAIN_EXTRA, in.dir, in.ofs, in.last, clst, pclst, NULL, 0);
+        return mismatch(FSOPS_CHAIN_EXTRA, in.op, in.dir, in.ofs, in.last, clst, pclst, in.clst,
+                        in.set, in.n, NULL, 0);
     if (pclst != 0 || clst != in.clst)
-        return mismatch(FSOPS_CHAIN_START, in.dir, in.ofs, in.last, clst, pclst, NULL, 0);
+        return mismatch(FSOPS_CHAIN_START, in.op, in.dir, in.ofs, in.last, clst, pclst, in.clst,
+                        in.set, in.n, NULL, 0);
     in.chained = true;
+    st.chains++;
+    return FR_OK;
+}
+
+FRESULT fsops_ff_ftrunc(FIL *fp) {
+    FATFS *fs = fp->obj.fs;
+    fsops_rec_t *r = rec(FSOPS_FTRUNC);
+    r->dir = fp->obj.c_scl;
+    r->ofs = fp->obj.c_ofs;
+    r->clst = fp->obj.sclust;
+    r->pclst = (uint32_t)fp->fptr;
+    r->stat = fp->obj.stat;
+    r->size = (uint32_t)fp->obj.objsize;
+    if (st.latched)
+        return refuse(r);
+    // Written since its last sync, the file's entry on the card is older than the FIL: nothing
+    // to compare with. An empty file frees nothing.
+    if (fs->fs_type != FS_EXFAT || (fp->flag & FSOPS_FA_MODIFIED) || fp->obj.sclust == 0) {
+        st.ftruncs++;
+        return FR_OK;
+    }
+    // The entry set, through FatFs's window, into a buffer of ours: f_truncate() holds no name
+    // buffer (fs->dirbuf is only set inside the calls that make one).
+    BYTE *keep = fs->dirbuf;
+    fs->dirbuf = card;
+    DIR d;
+    memset(&d, 0, sizeof d);
+    FRESULT res = ffx_load_obj_xdir(&d, &fp->obj);
+    fs->dirbuf = keep;
+    if (res != FR_OK) {
+        r->res = (uint8_t)res;
+        return res;
+    }
+    unsigned n = card[X_NUMSEC] + 1u;
+    n = n > SET_MAX ? SET_MAX : n;
+    set_name(card, n, r->text, sizeof r->text);
+    if (ld32(card + X_FSTCLUS) != fp->obj.sclust)
+        return mismatch(FSOPS_ENTRY, FSOPS_FTRUNC, fp->obj.c_scl, fp->obj.c_ofs, 0,
+                        fp->obj.sclust, (uint32_t)fp->fptr, fp->obj.sclust, NULL, 0, card, n);
+    st.ftruncs++;
     return FR_OK;
 }
 
@@ -235,13 +296,13 @@ bool fsops_latched(void) {
 
 const char *fsops_kind_name(int kind) {
     static const char *const names[] = {"?", "unlink", "rename", "trunc", "remove", "chain",
-                                        "MISMATCH"};
+                                        "ftrunc", "MISMATCH"};
     return kind > 0 && kind <= FSOPS_MISMATCH ? names[kind] : "?";
 }
 
 const char *fsops_why_name(int why) {
     static const char *const names[] = {"", "no-intent", "place", "set", "chain-start",
-                                        "chain-extra", "latched"};
+                                        "chain-extra", "entry", "latched"};
     return why >= 0 && why <= FSOPS_LATCHED ? names[why] : "?";
 }
 

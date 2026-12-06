@@ -2407,8 +2407,9 @@ void sdcard_command(shell_t *sh, char *args) {
     char *arg = sub ? strtok(NULL, " ") : NULL;
     char *arg2 = arg ? strtok(NULL, " ") : NULL;
 #if SOS_HAVE_FSOPS
-    if (sub && !strcmp(sub, "fsops")) {     // RAM only: readable whatever the card's state
-        fsops_command(sh, arg);
+    // RAM only: readable whatever the card's state (prealloc writes: after the checks below).
+    if (sub && !strcmp(sub, "fsops") && !(arg && !strcmp(arg, "prealloc"))) {
+        fsops_command(sh, arg, arg2);
         return;
     }
 #endif
@@ -2443,6 +2444,10 @@ void sdcard_command(shell_t *sh, char *args) {
 #if SOS_HAVE_DIRTABLE
     else if (!strcmp(sub, "dirtable"))
         dirtable_board_command(sh, arg);
+#endif
+#if SOS_HAVE_FSOPS
+    else if (!strcmp(sub, "fsops"))         // `sd fsops prealloc <MB>`
+        fsops_command(sh, arg, arg2);
 #endif
 #endif
     else if (!strcmp(sub, "mount")) {

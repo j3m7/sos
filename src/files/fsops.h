@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The FatFs removal trace's board side (SOS_FSOPS_LOG, test builds only; files/fsops_ff.h is
-// what is recorded and checked): the records go to /sys/log/fsops.log from the main loop, a
+// what is recorded and checked): the records go to /sys/log/fsops.log (preallocated, see
+// fsops_command()) from the main loop, a
 // MISMATCH is logged at once and latches the card read-only (files/sdcard.c refuses every
 // write), and `sd fsops` prints the counters and the records still in RAM.
 //
@@ -22,10 +23,14 @@
 #define FSOPS_OWNER(o) fsops_owner(o)
 #define FSOPS_LINE(l) fsops_line(l)
 
-// The main loop: new records to /sys/log/fsops.log, at most once a second.
+// The main loop: new records into /sys/log/fsops.log (about once a second, all that wait), or
+// the next zeros of `sd fsops prealloc`.
 void fsops_poll(void);
-// `sd fsops [all]`: the counters and the last 20 records (all: every one still in RAM).
-void fsops_command(shell_t *sh, const char *arg);
+// `sd fsops [all]`: the counters, the log file's state and the last 20 records (all: every one
+// still in RAM). `sd fsops prealloc <MB>` (console only): make the log file, that many MB of
+// zeros, written in the background; the records then overwrite it in place, so the trace
+// allocates no clusters while a soak runs. Without the file the records stay in RAM only.
+void fsops_command(shell_t *sh, const char *arg, const char *arg2);
 
 #else
 

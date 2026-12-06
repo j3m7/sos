@@ -604,24 +604,24 @@ there is nothing to repair afterwards; FatFs reports the error to the command th
 
 `-DSOS_FSOPS_LOG=ON` (with `-DSOS_TEST_COMMANDS=ON`; off by default) adds a trace of every removal
 FatFs makes ([src/files/fsops.h](../src/files/fsops.h)). It is for soaks such as
-[the directory tables' soak](dirtable-soak.md). Each `f_unlink()`, `f_rename()`, and `f_open()` that
-overwrites a file records:
+[the directory tables' soak](dirtable-soak.md). Each `f_unlink()`, `f_rename()`, `f_truncate()`,
+and `f_open()` that overwrites a file with clusters records:
 
-- the entry set its lookup read and the path it was given;
-- the set `dir_remove()` is about to clear, read from the card just before;
+- the entry set its lookup read and the path it was given (a file just created has no
+  clusters to free and isn't recorded);
+- the set `dir_remove()` is about to clear, read through FatFs's window just before;
 - the cluster chain `remove_chain()` frees;
 - the context: the poller in the main loop and the command line running.
-
-The records stay in RAM (the last 128). The main loop appends them to `/sys/log/fsops.log` at
-most once a second, up to 16 MB and with no rotation, since a rotation would itself remove files.
 
 The trace also checks every removal against its lookup. A removal fails the check (a MISMATCH)
 when:
 
 - `dir_remove()` is about to clear another place than the lookup found;
-- the set on the card differs from the one the lookup read;
+- the set it would clear differs from the one the lookup read;
 - `remove_chain()` frees another chain than the object's, or more than one;
-- a rename frees a chain at all.
+- a rename frees a chain at all;
+- `f_truncate()` frees a chain that the file's entry on the card doesn't name (checked when the
+  file hasn't been written since its last sync; otherwise the entry is older than the file).
 
 The call then returns `FR_INT_ERR`: `dir_remove()` clears nothing, and `remove_chain()` frees
 nothing (an overwrite has already reset the file's entry by then). A `fsops: MISMATCH` line is
@@ -629,13 +629,25 @@ logged, and the card takes no writes from then on: every later card write fails 
 write-protected, without the card-failure handling. The card keeps its state for reading. The
 records stay in RAM: the latch stops them reaching the file.
 
+**The log file.** The records are kept in RAM (the last 64) and written to
+`/sys/log/fsops.log`, about once a second, or sooner when half the ring is waiting. That file
+must be made first, before the directories a soak works in: `sd fsops prealloc <MB>` (on the
+console) writes that many MB of zeros in the background, and the records then overwrite it in
+place. Writing the trace so allocates no clusters while the soak runs, and nothing is renamed or
+removed for it. After a boot the writer finds the end of the text again (the first zero byte).
+Without the file the records stay in RAM only. A record overwritten in RAM before it was written
+counts as lost.
+
 | Command | What it shows |
 |---|---|
-| `sd fsops` | The counters (unlinks, renames, overwrites, removals, chains freed; mismatches, refusals, the latch; records made, written, lost) and the last 20 records. Works whatever the card's state. |
+| `sd fsops` | The counters (lookups for unlinks, renames, overwrites; removals, chains freed and truncates that passed their checks; mismatches, refusals, the latch; records made, written, lost, write failures), the log file's state and the last 20 records. Works whatever the card's state. |
 | `sd fsops all` | The counters and every record still in RAM. |
+| `sd fsops prealloc <MB>` | Makes the log file (1 to 1024 MB), in the background; `sd fsops` shows the progress, then "ready". Refused if the file exists. |
+
+A record is a line of about 200 bytes, so 64 MB holds over 300,000 records.
 
 The host tests build FatFs with the trace on, so every FatFs test checks each of its removals.
-`tests/test_fsops.c` tests the records and each check. The trace costs about 22 KB of RAM and
+`tests/test_fsops.c` tests the records and each check. The trace costs about 14 KB of RAM and
 the extra reads of each removal, so it doesn't belong in an image for normal use.
 
 ## Test commands: SD card read timing

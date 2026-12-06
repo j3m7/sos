@@ -16,5 +16,8 @@ FRESULT ffx_dir_read_file(DIR *dp);          // DIR_READ_FILE()
 FRESULT ffx_move_window(FATFS *fs, LBA_t sect);
 WORD ffx_xname_sum(const WCHAR *name);
 DWORD ffx_get_fat(FFOBJID *obj, DWORD clst);
+// fatfs-fsops.patch, SOS_HAVE_FSOPS only: load_obj_xdir(), an open object's entry set into
+// fs->dirbuf.
+FRESULT ffx_load_obj_xdir(DIR *dp, const FFOBJID *obj);
 
 #endif

@@ -12,8 +12,9 @@
 # Every command line sent and the start of its answer go to <state>.cmdlog (UTC time, seconds
 # taken), fsynced before the model changes, kept across resumes. On an image with the FatFs
 # removal trace (SOS_FSOPS_LOG: `sd fsops` answers), each sample and each comparison reads its
-# counters and fails at once on a MISMATCH (the image has then made the card read-only), and the
-# fill of --big-files compares the main directory's listing every 500 creates.
+# counters and fails at once on a MISMATCH (the image has then made the card read-only) or on a
+# record that never reached its log; it won't start until that log is preallocated (`sd fsops
+# prealloc`). The fill of --big-files compares the main directory's listing every 500 creates.
 #
 #   tools/board/dirtable-soak.py --who NAME [--board B] [--host sos] [--dir /soak] [--files 2000]
 #                                [--big-files N] [--hours 24] [--state FILE] [--csv FILE]
@@ -47,6 +48,7 @@ SAMPLE_S = 600
 OUT_CAP = 300                                    # characters of board output in a message
 CMDLOG_CAP = 200                                 # characters of each answer in the cmdlog
 BIG_CHECK_EVERY = 500                            # big creates between checks during that fill
+LOG_READY = "log /sys/log/fsops.log: ready"     # `sd fsops`: the trace's file takes records
 
 
 def cap(text):
@@ -71,6 +73,7 @@ class Soak:
         self.jf = None
         self.cmdlog = open(a.state + ".cmdlog", "a")
         self.fsops = None                       # does the image answer `sd fsops`? (connect())
+        self.fsops_fails = 0
 
     # --- state ----------------------------------------------------------------------------
 
@@ -111,9 +114,14 @@ class Soak:
         self.ssh = boardio.Ssh(self.a.host, self.a.user)
         self.ssh.login()
         if self.fsops is None:
-            self.fsops = self.send("sd fsops").startswith("fsops:")
+            out = self.send("sd fsops")
+            self.fsops = out.startswith("fsops:")
             print(f"removal trace (sd fsops): {'yes' if self.fsops else 'not in this image'}",
                   flush=True)
+            if self.fsops and LOG_READY not in out:
+                raise boardio.Error("the removal trace's log isn't ready (make it with `sd fsops "
+                                    "prealloc <MB>` on the console before the soak's "
+                                    f"directories, and wait for \"ready\"): {cap(out)}")
 
     def note(self, text):
         self.cmdlog.write(text + "\n")
@@ -315,16 +323,26 @@ class Soak:
         self.count("fill-check")
 
     def fsops_check(self):
-        """The removal trace's counters ({} without it); a MISMATCH fails at once."""
+        """The removal trace's counters ({} without it). A MISMATCH fails at once; so does a
+        record lost (never written to the log) or a log that is full or failing: the trace is
+        only worth the run while it is complete."""
         if not self.fsops:
             return {}
         out = self.run("sd fsops")
         c = {"removes": _num(r"removes (\d+)", out), "chains": _num(r"chains (\d+)", out),
              "mismatches": _num(r"mismatches (\d+)", out), "refused": _num(r"refused (\d+)", out),
-             "lost": _num(r"lost (\d+)", out), "latched": "latched YES" in out}
+             "lost": _num(r"lost (\d+)", out), "fails": _num(r"write failures (\d+)", out),
+             "latched": "latched YES" in out}
         if c["latched"] or (c["mismatches"] or 0) > 0 or (c["refused"] or 0) > 0:
             raise Fail(f"fsops: MISMATCH (the card is now read-only; leave the board as it is "
                        f"and read `sd fsops all`): {cap(out)}")
+        if (c["lost"] or 0) > 0 or LOG_READY not in out:
+            raise Fail(f"fsops: the trace is no longer complete (records lost, or its log full "
+                       f"or failing): {cap(out)}")
+        if (c["fails"] or 0) > self.fsops_fails:
+            self.fsops_fails = c["fails"]
+            print(f"warning: fsops log write failures {c['fails']} (records kept in RAM and "
+                  f"written again)", flush=True)
         return c
 
     def compare(self):

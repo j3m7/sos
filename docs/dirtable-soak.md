@@ -54,10 +54,20 @@ across a fix.
 
    For a run that should also name every removal FatFs makes, add the removal trace
    (`-DSOS_FSOPS_LOG=ON`, [development.md](development.md#test-build-fatfs-removal-trace)).
-   The script finds it (`sd fsops` answers) and then reads its counters at each sample and
-   comparison. It fails at once on a MISMATCH, which leaves the card read-only, and it compares
-   the main directory every 500 creates during the `--big-files` fill. Every command line sent,
-   with the start of its answer, goes to `<state>.cmdlog` either way.
+   Make its log file at the console before the soak's directories exist, so the file's clusters
+   come before theirs as they would without it:
+
+   ```
+   sd fsops prealloc 64
+   sd fsops
+   ```
+
+   Repeat `sd fsops` until its log line says `ready` (about a minute). The script finds the trace
+   (`sd fsops` answers) and won't start until the log is ready. It then reads the counters at
+   each sample and comparison. It fails at once on a MISMATCH, which leaves the card read-only,
+   and on any record that never reached the log. It also compares the main directory every 500
+   creates during the `--big-files` fill. Every command line sent, with the start of its answer,
+   goes to `<state>.cmdlog` either way.
 
 3. At the console, check the image and save the baselines in your notes:
 

@@ -4,14 +4,16 @@ SOS_FO_LEAVE(res) is (res) without it), so a build without the option compiles t
 before. The logic is in src/files/fsops_ff.c, which says what each hook records and checks:
 
 - R3, f_unlink() and f_rename(): after the lookup, the set as read and the path(s);
-- R4, f_open() with FA_CREATE_ALWAYS on an existing file: the same, before the truncate;
+- R4, f_open() with FA_CREATE_ALWAYS on an existing file that has a cluster chain: the same,
+  before the truncate (a new file has no chain: not recorded);
 - R1, dir_remove(): before it clears anything, the set on the card at blk_ofs must be the one
   looked up, or it returns FR_INT_ERR having written nothing;
-- R2, remove_chain(): the chain freed must be the looked-up object's, once;
+- R2, remove_chain(): the chain freed must be the looked-up object's, once; f_truncate(): the
+  file's entry on the card must name the chain it frees;
 - LEAVE_FF: the call's intent ends;
 
-and builds fatfs-dir-table.patch's ffx_* wrappers for it too. The file's lines end in CR LF, so
-the patch's do too.
+and builds fatfs-dir-table.patch's ffx_* wrappers for it too, plus ffx_load_obj_xdir(). The
+file's lines end in CR LF, so the patch's do too.
 
 --- src/ff15/source/ff.c
 +++ src/ff15/source/ff.c
@@ -62,7 +64,17 @@ the patch's do too.
  FRESULT ffx_dir_sdi (DIR* dp, DWORD ofs) { return dir_sdi(dp, ofs); }
  FRESULT ffx_dir_next (DIR* dp, int stretch) { return dir_next(dp, stretch); }
  FRESULT ffx_dir_read_file (DIR* dp) { return DIR_READ_FILE(dp); }
-@@ -2627,6 +2639,9 @@
+@@ -2503,6 +2515,9 @@
+ WORD ffx_xname_sum (const WCHAR* name) { return xname_sum(name); }
+ DWORD ffx_get_fat (FFOBJID* obj, DWORD clst) { return get_fat(obj, clst); }
+ #endif
++#if SOS_HAVE_FSOPS	/* SOS: for src/files/fsops_ff.c (fatfs-fsops.patch) */
++FRESULT ffx_load_obj_xdir (DIR* dp, const FFOBJID* obj) { return load_obj_xdir(dp, obj); }
++#endif
+ 
+ 
+ #if !FF_FS_READONLY
+@@ -2627,6 +2642,9 @@
  	DWORD last = dp->dptr;
  
  	res = (dp->blk_ofs == 0xFFFFFFFF) ? FR_OK : dir_sdi(dp, dp->blk_ofs);	/* Goto top of the entry block if LFN is exist */
@@ -72,15 +84,26 @@ the patch's do too.
  	if (res == FR_OK) {
  		do {
  			res = move_window(fs, dp->sect);
-@@ -3829,6 +3844,7 @@
+@@ -3829,6 +3847,7 @@
  					/* Get current allocation info */
  					fp->obj.fs = fs;
  					init_alloc_info(fs, &fp->obj);
-+					SOS_FO(fsops_ff_intend(FSOPS_TRUNC, &dj, path, 0));	/* SOS: trace R4, before the set changes */
++					SOS_FO(if (fp->obj.sclust != 0) fsops_ff_intend(FSOPS_TRUNC, &dj, path, 0));	/* SOS: trace R4, an existing chain to free (a new file has none) */
  					/* Set directory entry block initial state */
  					memset(fs->dirbuf + 2, 0, 30);	/* Clear 85 entry except for NumSec */
  					memset(fs->dirbuf + 38, 0, 26);	/* Clear C0 entry except for NumName and NameHash */
-@@ -5035,6 +5051,7 @@
+@@ -4976,6 +4995,10 @@
+ 	if (!(fp->flag & FA_WRITE)) LEAVE_FF(fs, FR_DENIED);	/* Check access mode */
+ 
+ 	if (fp->fptr < fp->obj.objsize) {	/* Process when fptr is not on the eof */
++#if SOS_HAVE_FSOPS
++		res = fsops_ff_ftrunc(fp);	/* SOS: trace R2, the file's entry on the card names its chain */
++		if (res != FR_OK) LEAVE_FF(fs, res);
++#endif
+ 		if (fp->fptr == 0) {	/* When set file size to zero, remove entire cluster chain */
+ 			res = remove_chain(&fp->obj, fp->obj.sclust, 0);
+ 			fp->obj.sclust = 0;
+@@ -5035,6 +5058,7 @@
  		if (FF_FS_RPATH && res == FR_OK && (dj.fn[NSFLAG] & NS_DOT)) {
  			res = FR_INVALID_NAME;			/* Cannot remove dot entry */
  		}
@@ -88,7 +111,7 @@ the patch's do too.
  #if FF_FS_LOCK
  		if (res == FR_OK) res = chk_share(&dj, 2);	/* Check if it is an open object */
  #endif
-@@ -5212,6 +5229,7 @@
+@@ -5212,6 +5236,7 @@
  		INIT_NAMBUF(fs);
  		res = follow_path(&djo, path_old);			/* Check old object */
  		if (res == FR_OK && (djo.fn[NSFLAG] & (NS_DOT | NS_NONAME))) res = FR_INVALID_NAME;	/* Check validity of name */

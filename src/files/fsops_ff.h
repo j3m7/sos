@@ -11,11 +11,13 @@
 //
 //   R3  f_unlink(), f_rename(), after the lookup of the object: fsops_ff_intend() keeps the
 //       entry set as read from the card (fs->dirbuf), its place and the path(s);
-//   R4  f_open() with FA_CREATE_ALWAYS on an existing file, before the truncate: the same;
+//   R4  f_open() with FA_CREATE_ALWAYS on an existing file with clusters, before the truncate:
+//       the same (a file just created has none, and isn't recorded);
 //   R1  dir_remove(), before it clears anything: fsops_ff_remove() reads the set at blk_ofs
 //       from the card and compares it, byte for byte, with the one the lookup kept;
 //   R2  remove_chain(), at entry: fsops_ff_chain() checks that a removal frees the chain of
-//       the object it looked up, once (a rename frees none);
+//       the object it looked up, once (a rename frees none); f_truncate(), before it frees:
+//       fsops_ff_ftrunc() checks that the file's entry on the card names the chain;
 //   and LEAVE_FF: fsops_ff_leave() ends the call's intent.
 //
 // A disagreement is a MISMATCH: it is recorded, latched and reported (fsops_port_mismatch()),
@@ -43,6 +45,7 @@ typedef enum {
     FSOPS_TRUNC,                // R4: f_open() FA_CREATE_ALWAYS truncates an existing file
     FSOPS_REMOVE,               // R1: dir_remove() clears a set
     FSOPS_CHAIN,                // R2: remove_chain() frees clusters
+    FSOPS_FTRUNC,               // R2: f_truncate() is about to free a file's clusters
     FSOPS_MISMATCH,             // a check failed (why says which)
 } fsops_kind_t;
 
@@ -53,12 +56,13 @@ typedef enum {
     FSOPS_SET,                  // the set on the card differs from the one looked up
     FSOPS_CHAIN_START,          // the chain freed isn't the looked-up object's
     FSOPS_CHAIN_EXTRA,          // a second chain in one removal, or one in a rename
+    FSOPS_ENTRY,                // f_truncate(): the file's entry names another first cluster
     FSOPS_LATCHED,              // refused: a MISMATCH happened before
 } fsops_why_t;
 
 #define FSOPS_CTX 40            // the context: "<owner>|<line>", cut to fit
 #define FSOPS_TEXT 100          // the path(s), or the names compared
-#define FSOPS_RING 128          // records kept in RAM (about 22 KB)
+#define FSOPS_RING 64           // records kept in RAM (about 11 KB); drained every pass
 
 typedef struct {
     uint32_t seq;               // 1, 2, ...: a gap in what is read means records overwritten
@@ -67,14 +71,16 @@ typedef struct {
     uint32_t dir;               // the directory's start cluster (a CHAIN: the object's)
     uint32_t ofs, last;         // the set's first and last entry, as byte offsets in dir
     uint32_t clst;              // the object's first cluster (a CHAIN: the first freed)
-    uint32_t pclst;             // a CHAIN's previous cluster (0: the whole chain)
+    uint32_t pclst;             // a CHAIN's previous cluster (0: the whole chain); an FTRUNC's
+                                // new size
     uint32_t size;              // the object's size (low 32 bits)
     char ctx[FSOPS_CTX];
     char text[FSOPS_TEXT];
 } fsops_rec_t;
 
 typedef struct {
-    uint32_t unlinks, renames, truncs, removes, chains;
+    uint32_t unlinks, renames, truncs;  // lookups for a removal
+    uint32_t removes, chains, ftruncs;  // passed their checks (else: mismatches, refused)
     uint32_t chains_alone;      // freed with no removal in the call (f_truncate(), f_mkdir())
     uint32_t mismatches, refused;
     uint32_t seq;               // the last record's
@@ -85,6 +91,7 @@ typedef struct {
 void fsops_ff_intend(int op, const DIR *dp, const TCHAR *path, const TCHAR *path2);
 FRESULT fsops_ff_remove(DIR *dp, DWORD last);
 FRESULT fsops_ff_chain(const FFOBJID *obj, DWORD clst, DWORD pclst);
+FRESULT fsops_ff_ftrunc(FIL *fp);
 FRESULT fsops_ff_leave(FRESULT res);
 
 // ---- For SOS and the tests ----

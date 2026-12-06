@@ -2,10 +2,11 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The FatFs removal trace (src/files/fsops_ff.h, SOS_FSOPS_LOG): each hook's record through
-// FatFs's own calls (f_unlink(), f_rename(), f_open() FA_CREATE_ALWAYS, f_truncate()), the
-// context copied into it, and the checks: a removal at another place, of another set, a chain
-// that isn't the object's or one too many, a removal with no lookup (the intent ends with the
-// call). A MISMATCH latches: later removals are refused and write nothing.
+// FatFs's own calls (f_unlink(), f_rename(), f_open() FA_CREATE_ALWAYS, f_truncate()), none
+// for a file just created, the context copied into it, and the checks: a removal at another
+// place, of another set, a chain that isn't the object's or one too many, a removal with no
+// lookup (the intent ends with the call), a truncate whose entry names another chain. A
+// MISMATCH latches: later removals are refused and write nothing.
 //
 // Every other FatFs test runs with the trace on too (tests/CMakeLists.txt), and fails on a
 // MISMATCH: that is the check that it never fires falsely.
@@ -129,13 +130,30 @@ TEST(each_removal_is_recorded_with_its_context) {
     CHECK_EQ(rec(7)->kind, FSOPS_CHAIN);
     CHECK_EQ(rec(7)->clst, rec(6)->clst);
 
-    // f_truncate() on an open file: a chain with no removal, recorded and not checked.
+    // f_truncate() on an open file: its entry on the card names the chain (FTRUNC), then the
+    // chain, with no removal in the call.
     CHECK_EQ(f_open(&f, "/d/e.txt", FA_WRITE), FR_OK);
+    uint32_t e_clst = f.obj.sclust;
     CHECK_EQ(f_truncate(&f), FR_OK);
     CHECK_EQ(f_close(&f), FR_OK);
     s = fsops_ff_stats();
+    CHECK_EQ(s.ftruncs, 1u);
     CHECK_EQ(s.chains_alone, 1u);
+    CHECK_EQ(rec(s.seq - 1)->kind, FSOPS_FTRUNC);
+    CHECK(!strcmp(rec(s.seq - 1)->text, "e.txt"));
+    CHECK_EQ(rec(s.seq - 1)->clst, e_clst);
     CHECK_EQ(rec(s.seq)->kind, FSOPS_CHAIN);
+    CHECK_EQ(rec(s.seq)->clst, e_clst);
+
+    // Written since its sync, a file's entry on the card is older: not compared, no mismatch.
+    CHECK(fsck_disk_put_file("/d/w.txt", 3000, 9));
+    CHECK_EQ(f_open(&f, "/d/w.txt", FA_WRITE), FR_OK);
+    UINT n;
+    CHECK_EQ(f_lseek(&f, 3000), FR_OK);
+    CHECK_EQ(f_write(&f, "more", 4, &n), FR_OK);
+    CHECK_EQ(f_lseek(&f, 100), FR_OK);
+    CHECK_EQ(f_truncate(&f), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
 
     // A directory's removal: its own cluster is the chain.
     CHECK_EQ(f_mkdir("/d/sub"), FR_OK);
@@ -146,6 +164,43 @@ TEST(each_removal_is_recorded_with_its_context) {
     CHECK_EQ(rec(before + 3)->clst, rec(before + 1)->clst);
     CHECK_EQ(s.mismatches, 0u);
     CHECK(!s.latched);
+    teardown(disk);
+}
+
+TEST(a_new_file_records_nothing) {
+    fsck_disk_t *disk = setup();
+    FIL f;
+    UINT n;
+    CHECK_EQ(f_open(&f, "/d/n1.txt", FA_CREATE_ALWAYS | FA_WRITE), FR_OK);
+    CHECK_EQ(f_write(&f, "x", 1, &n), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
+    CHECK_EQ(f_open(&f, "/d/n2.txt", FA_OPEN_ALWAYS | FA_WRITE), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
+    CHECK_EQ(f_open(&f, "/d/n3.txt", FA_OPEN_APPEND | FA_WRITE), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
+    // ...nor does overwriting an existing empty file: it has no chain to free.
+    CHECK_EQ(f_open(&f, "/d/n2.txt", FA_CREATE_ALWAYS | FA_WRITE), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
+    CHECK_EQ(fsops_ff_stats().seq, 0u);
+    CHECK_EQ(fsops_ff_stats().truncs, 0u);
+    teardown(disk);
+}
+
+TEST(a_truncate_whose_entry_names_another_chain_is_a_mismatch) {
+    fsck_disk_t *disk = setup();
+    fsops_mismatch_expected = 1;
+    FIL f;
+    CHECK_EQ(f_open(&f, "/d/a.txt", FA_WRITE), FR_OK);
+    DWORD real = f.obj.sclust;
+    f.obj.sclust = real + 5;            // the FIL disagrees with the card: f_truncate() refuses
+    CHECK_EQ(f_truncate(&f), FR_INT_ERR);
+    fsops_stats_t s = fsops_ff_stats();
+    CHECK_EQ(s.mismatches, 1u);
+    CHECK_EQ(s.chains, 0u);             // nothing freed
+    CHECK_EQ(rec(s.seq)->why, FSOPS_ENTRY);
+    CHECK(strstr(rec(s.seq)->text, "card a.txt@") != NULL);
+    f.obj.sclust = real;
+    CHECK_EQ(f_close(&f), FR_OK);
     teardown(disk);
 }
 
@@ -180,6 +235,7 @@ TEST(a_removal_elsewhere_than_looked_up_is_refused_and_latches) {
     CHECK_EQ(s.refused, 1u);
     CHECK_EQ(rec(s.seq)->why, FSOPS_LATCHED);
     CHECK_EQ(s.mismatches, 1u);             // a refusal isn't another mismatch
+    CHECK_EQ(s.removes, 0u);                // nor a removal
     teardown(disk);
 }
 
@@ -281,6 +337,8 @@ TEST(the_ring_keeps_the_last_records) {
 
 TEST_MAIN(
     RUN(each_removal_is_recorded_with_its_context);
+    RUN(a_new_file_records_nothing);
+    RUN(a_truncate_whose_entry_names_another_chain_is_a_mismatch);
     RUN(a_removal_elsewhere_than_looked_up_is_refused_and_latches);
     RUN(a_set_that_changed_since_the_lookup_is_a_mismatch);
     RUN(the_chain_freed_must_be_the_objects_once);
