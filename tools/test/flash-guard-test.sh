@@ -299,7 +299,7 @@ run 3 "commit 0123456789ab, not found in this" "a commit not fetched here" "${b1
 run 3 "git fetch?" "... with the hint" "${b1[@]}" -- "$tmp/notcommit.bin"
 run 3 "names 2 commits" "two commits named" "${b1[@]}" -- "$tmp/twoversions.bin"
 # The same commit more than once (the man install URL holds it too, -dirty or not): one commit.
-{ cat "$tmp/dev1.bin"; version "${new_c:0:12}-dirty"; printf '/%s/man/pages.bundle\0' "${new_c:0:12}"; } \
+{ cat "$tmp/dev1.bin"; version "${new_c:0:12}-dirty"; printf '/%s/man/pages.tar.gz\0' "${new_c:0:12}"; } \
     > "$tmp/samecommit.bin"
 run 0 "image built from ${new_c:0:12}" "one commit named three times" "${b1[@]}" \
     -- "$tmp/samecommit.bin"
