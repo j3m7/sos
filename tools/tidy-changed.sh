@@ -5,9 +5,9 @@
 # clang-tidy on what a change touches: the C sources changed since <base>, and the sources that
 # include a changed header (tools/tidy.sh --including: src/, tools/host/, config/ and tests/
 # headers). All of them when the change can affect any file in a way the includes don't show:
-# a header removed or renamed, .clang-tidy, the tidy scripts, a CMake file, lib/ (#1068). CI
-# runs it on pull requests, with the PR's base; pushes to main and the nightly run use the full
-# `just tidy` (docs/development.md, "CI").
+# a header removed or renamed or outside those folders, .clang-tidy, the tidy scripts, a CMake
+# file, lib/ (#1068). CI runs it on pull requests, with the PR's base; pushes to main and the
+# nightly run use the full `just tidy` (docs/development.md, "CI").
 #
 #   tools/tidy-changed.sh <base>      e.g. origin/main, or HEAD^1 in CI's merge commit
 #   tools/tidy-changed.sh --shard I/N <base>
@@ -48,6 +48,8 @@ for f in "${changed[@]}"; do
             full=$f how=changed ;;
         src/*.h | tools/host/*.h | config/*.h | tests/*.h)
             headers+=("$f") ;;
+        *.h)        # anywhere else: what includes it isn't scanned for, so everything
+            full=$f how=changed ;;
         config/*)
             full=$f how=changed ;;
         src/*.c | tools/host/*.c)
