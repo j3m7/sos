@@ -144,7 +144,8 @@ SCENARIOS = [
              needs="cert_host", timeout=90, prep=prep_roots, post=post_roots,
              expect=r"not added"),
     Scenario("Lua sos.http.get",
-             ["lua -e 'local r = sos.http.get(\"https://letsencrypt.org/\") print(r and r.status)'"],
+             ["lua -e 'local r, e = sos.http.get(\"https://letsencrypt.org/robots.txt\") "
+              "print(r and r.status or e)'"],
              timeout=90, expect=r"\b(200|301|302)\b"),
     Scenario("tar czf and tar cf of the man pages",
              [f"tar czf {TMP}/m.tgz {MAN}", f"tar cf {TMP}/t2.tar {MAN}"], timeout=180),
