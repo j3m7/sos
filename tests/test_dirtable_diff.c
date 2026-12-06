@@ -296,11 +296,12 @@ static void remake(int d, DWORD near) {
 
 // n files in d; empty ones take no cluster, so they leave d's chain contiguous. A miss every 50
 // builds the table (and its map) once d is large enough.
+static unsigned fill_seq, step_seq;     // names: each seed starts them again (run_seed())
+
 static void fill(int d, unsigned n, unsigned size) {
-    static unsigned seq = 900000;
     char name[NAMEMAX];
     for (unsigned i = 0; i < n; i++) {
-        snprintf(name, sizeof name, "filled-%u-file-with-a-longer-name", seq++);
+        snprintf(name, sizeof name, "filled-%u-file-with-a-longer-name", 900000 + fill_seq++);
         if (op_create(d, name, FA_CREATE_NEW, size) == FR_OK) model_add(d, name, 0);
         if (i % 50 == 49) op_stat(d, "not-there");
     }
@@ -365,13 +366,12 @@ static uint64_t digest(const fsck_disk_t *dk) {
 }
 
 static void one_step(unsigned step) {
-    static unsigned seq;
     char name[NAMEMAX], other[NAMEMAX];
     int d = rnd(10) < 6 ? 1 : (int)rnd(NDIRS);          // /b most of the time: it grows large
     unsigned op = rnd(100);
     bool grow = (step / 400) % 3 != 2;                  // two phases of growth, one of shrinking
     if (op < (grow ? 40u : 15u)) {                      // create a new name
-        gen_name(name, seq++);
+        gen_name(name, step_seq++);
         if (op_create(d, name, FA_CREATE_NEW, rnd(100)) == FR_OK) model_add(d, name, 0);
     } else if (op < 45 && md[d].n) {                    // create over an existing name
         int i = (int)rnd(md[d].n);
@@ -391,7 +391,7 @@ static void one_step(unsigned step) {
         unsigned how = rnd(10);
         if (how == 0) other_case(name, md[d].name[i]);                  // same name, other case
         else if (how == 1 && md[d2].n) strcpy(name, md[d2].name[rnd(md[d2].n)]);   // onto one
-        else gen_name(name, seq++);
+        else gen_name(name, step_seq++);
         char from[NAMEMAX];
         strcpy(from, md[d].name[i]);
         int is_dir = md[d].is_dir[i];
@@ -418,11 +418,11 @@ static void one_step(unsigned step) {
                 if (op_mkdir(d, name) == FR_OK) model_add(d, name, 1);
             }
         } else {
-            snprintf(name, sizeof name, "sub%u", seq++);
+            snprintf(name, sizeof name, "sub%u", step_seq++);
             if (op_mkdir(d, name) == FR_OK) {
                 model_add(d, name, 1);
                 char inner[NAMEMAX + 32];               // something in it, now and then
-                snprintf(inner, sizeof inner, "%s/inside%u", name, seq);
+                snprintf(inner, sizeof inner, "%s/inside%u", name, step_seq);
                 if (rnd(2) && op_create(d, inner, FA_CREATE_NEW, 3) != FR_OK) CHECK(0);
             }
         }
@@ -456,6 +456,7 @@ static uint64_t digests[SEEDS][2];
 
 static void run_seed(unsigned seed) {
     rng = seed * 2654435761u;
+    fill_seq = step_seq = 0;
     model_clear();
 #ifndef DT_DIFF_PLAIN
     dirtable_init(&env);
@@ -508,7 +509,13 @@ static void run_seed(unsigned seed) {
 }
 
 #ifndef DT_DIFF_PLAIN
-TEST(the_tables_answer_as_plain_fatfs_does) {
+// Every seed (both cluster sizes), compared with the tables-off volume and with unpatched FatFs's
+// images. With the self-check on (as in Debug images), each answer the table gives is repeated by a
+// scan and the scan's is used; with it off (Release), the volume runs on the table's own answers,
+// so only the comparison with the other volume and the images can catch a wrong one.
+static void differential(int verify) {
+    dirtable_ff_verify(verify);
+    mismatches = same_cluster = conversions = regrowths = 0;
     dirtable_ff_stats_t before = dirtable_ff_stats();
     dirtable_stats_t mod = {0};
     for (unsigned s = 0; s < SEEDS; s++) {
@@ -519,15 +526,19 @@ TEST(the_tables_answer_as_plain_fatfs_does) {
         mod.drops += m.drops;
     }
     dirtable_ff_stats_t st = dirtable_ff_stats();
-    printf("tables: %u lookups (%u absent, %u found, %u stale), %u hints, %u checked by a scan; "
+    printf("self-check %s; tables: %u lookups (%u absent, %u found, %u stale), %u hints, %u checked by a scan; "
            "%u kept, %u evicted, %u dropped; %u mismatches between the volumes\n",
-           st.lookups - before.lookups, st.absent - before.absent, st.hits - before.hits,
+           verify ? "on" : "off", st.lookups - before.lookups, st.absent - before.absent, st.hits - before.hits,
            st.stale - before.stale, st.hints - before.hints, st.verified - before.verified,
            mod.kept, mod.evictions, mod.drops, mismatches);
     printf("cluster maps: %u jumps; /b remade at its old cluster %u of %u times; /d contiguous with "
            "a map %u times, then FAT-chained %u times\n",
            st.seeks - before.seeks, same_cluster, SEEDS, regrowths, conversions);
     CHECK_EQ(mismatches, 0);
+    if (verify)
+        CHECK(st.verified - before.verified > 1000);
+    else
+        CHECK_EQ(st.verified - before.verified, 0);
     // The tables were really used: answers of each kind, and allocation hints.
     CHECK(st.absent - before.absent > 1000);
     CHECK(st.hits - before.hits > 1000);
@@ -550,7 +561,12 @@ TEST(the_tables_answer_as_plain_fatfs_does) {
         }
         if (fp) fclose(fp);
     }
+    dirtable_ff_verify(1);
 }
+
+TEST(the_tables_answer_as_plain_fatfs_does) { differential(1); }
+
+TEST(the_tables_answer_alone_as_plain_fatfs_does) { differential(0); }
 
 TEST(every_result_falls_in_a_group_of_hook_8) {
     // §5.4: the refusals FatFs gives before changing anything keep the tables; FR_DENIED drops
@@ -570,6 +586,42 @@ TEST(every_result_falls_in_a_group_of_hook_8) {
     CHECK_EQ(seen, FR_INVALID_PARAMETER + 1);   // every FRESULT, none left out
 }
 
+// Reviewer's sequence (#1029): tables switched off, a create, tables on again. A table kept across
+// the off period would answer "absent" for the new name and let a second one be made.
+TEST(switching_the_tables_off_and_on_drops_them) {
+    dirtable_init(&env);
+    dirtable_ff_verify(0);                      // the table's own answers, not the scan's
+    dirtable_ff_enable(0, 1);
+    fsck_disk_t *dk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(dk != NULL);
+    CHECK(fsck_disk_mount(dk));
+    CHECK_EQ(f_mkdir("/b"), FR_OK);
+    char p[64];
+    for (unsigned i = 0; i < 600; i++) {
+        snprintf(p, sizeof p, "/b/file-%04u-with-a-longer-name", i);
+        FIL f;
+        CHECK_EQ(f_open(&f, p, FA_CREATE_NEW | FA_WRITE), FR_OK);
+        f_close(&f);
+    }
+    FILINFO fi;
+    CHECK_EQ(f_stat("/b/not-there", &fi), FR_NO_FILE);  // builds /b's table
+    CHECK_EQ(dirtable_stats().tables, 1);
+    dirtable_ff_enable(0, 0);
+    CHECK_EQ(dirtable_stats().tables, 0);
+    FIL f;
+    CHECK_EQ(f_open(&f, "/b/new", FA_CREATE_NEW | FA_WRITE), FR_OK);
+    f_close(&f);
+    dirtable_ff_enable(0, 1);
+    CHECK_EQ(f_stat("/b/new", &fi), FR_OK);
+    CHECK_EQ(f_open(&f, "/b/NEW", FA_CREATE_NEW | FA_WRITE), FR_EXIST);
+    dirtable_ff_enable(0, 1);                   // no change: the table built since stays
+    CHECK_EQ(f_stat("/b/not-there-either", &fi), FR_NO_FILE);
+    CHECK_EQ(dirtable_stats().tables, 1);
+    fsck_disk_unmount();
+    fsck_disk_free(dk);
+    dirtable_ff_verify(1);
+}
+
 int main(int argc, char **argv) {
     nvol = 2;
     if (argc > 2 && !strcmp(argv[1], "--plain")) {
@@ -580,7 +632,9 @@ int main(int argc, char **argv) {
     test_argc = argc;
     test_argv = argv;
     RUN(every_result_falls_in_a_group_of_hook_8);
+    RUN(switching_the_tables_off_and_on_drops_them);
     RUN(the_tables_answer_as_plain_fatfs_does);
+    RUN(the_tables_answer_alone_as_plain_fatfs_does);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
 }

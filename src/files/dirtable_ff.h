@@ -65,7 +65,8 @@ void dirtable_ff_wrote(void);
 // ---- For SOS and the tests ----
 // Which group of hook 8 (§5.4) a result falls in.
 dt_leave_t dirtable_ff_group(FRESULT res);
-// Tables on or off for one physical drive (all on by default once the module has its env).
+// Tables on or off for one physical drive (all on by default once the module has its env). A
+// change drops every table (a table kept while off would miss the changes meanwhile).
 void dirtable_ff_enable(BYTE pdrv, int on);
 // The self-check on or off at run time, in a build with SOS_DIRTABLE_VERIFY (on by default): off
 // for measuring sector counts (tests/maildir_bench.c).

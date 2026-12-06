@@ -92,6 +92,10 @@ static uint16_t key_dirbuf(const BYTE *d) {
     return dirtable_key_fold(h);
 }
 
+// dir_find() skips a set whose NameLength is over FF_MAX_LFN before comparing; name_matches()
+// doesn't, which is the same only while FF_MAX_LFN is exFAT's maximum.
+_Static_assert(FF_MAX_LFN == 255, "name_matches() relies on FF_MAX_LFN being exFAT's 255");
+
 // The scan's own test of the set in fs->dirbuf (dir_find(), ff.c): NameHash, then the name up to
 // case, unit by unit.
 static int name_matches(const FATFS *fs, WORD hash) {
@@ -341,7 +345,7 @@ DWORD dirtable_ff_alloc_start(DIR *dp, UINT n_ent) {
     st.hints++;
 #ifdef SOS_DIRTABLE_VERIFY
     uint32_t plain = verify_off ? hint : plain_fit(dp, n_ent);
-    st.verified++;
+    st.verified += !verify_off;
     if (plain == UINT32_MAX) return 0;
     if (plain != hint) {
         check_failed("allocation", fs);
@@ -446,8 +450,13 @@ void dirtable_ff_verify(int on) {
     verify_off = !on;
 }
 
+// Any change drops every table, both ways: while off, the hooks don't run, so a table kept across
+// an off period would miss the changes made meanwhile (a false "absent", a stale cluster map).
+// Called between FatFs calls, never inside one.
 void dirtable_ff_enable(BYTE pdrv, int on) {
-    if (pdrv < MAX_PDRV) off[pdrv] = !on;
+    if (pdrv >= MAX_PDRV || off[pdrv] == !on) return;
+    off[pdrv] = !on;
+    if (dirtable_ready()) dirtable_drop_all();
 }
 
 dirtable_ff_stats_t dirtable_ff_stats(void) {

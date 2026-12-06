@@ -773,6 +773,9 @@ void dirtable_forget(uint16_t fsid, uint32_t sclust) {
     dirtable_drop(fsid, sclust);            // and a build of it
     mark_t *m = find_mark(fsid, sclust);
     if (m) m->kind = MARK_NONE;
+    (void)want_take(fsid, sclust);          // a new directory at the cluster starts afresh
+    if (dt.waiting.set && dt.waiting.fsid == fsid && dt.waiting.sclust == sclust)
+        dt.waiting.set = false;
 }
 
 static void drop_everything(void) {
@@ -788,7 +791,7 @@ void dirtable_drop_all(void) {
         dt.drop_deferred = true;
         dt.st.busy_drops++;
         if (dt.env->busy_drop) dt.env->busy_drop();
-        else assert(!"dirtable_drop_all() while a table is in use");
+        else assert(0 && "dirtable_drop_all() while a table is in use");
         return;
     }
     drop_everything();
