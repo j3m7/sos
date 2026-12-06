@@ -37,8 +37,15 @@ static void path_of(char *out, size_t cap, int vol, int d, const char *name) {
 }
 
 // Names that share their first units (one NameHash bucket, §6) and long ones (several entries).
+// Bytes 0xC0 and up give non-ASCII names in pairs that differ only in case as FatFs up-cases them
+// (Latin-1, Greek, Cyrillic), and two with characters that are their own upper case, ß and CJK
+// (#1035): one of a pair finds, and refuses as new, the other.
 static void name_of(char *out, size_t cap, unsigned b, unsigned long_name) {
-    if (long_name) snprintf(out, cap, "%03u-a-longer-name-that-takes-a-few-entries-%u", b, b * 7);
+    static const char *const pair[8] = {"\u00e9t\u00e9", "\u00c9T\u00c9", "\u03c9\u03bc\u03b5\u03b3\u03b1",
+        "\u03a9\u039c\u0395\u0393\u0391", "\u0436\u0443\u043a", "\u0416\u0423\u041a", "stra\u00dfe", "\u4e2d\u6587"};
+    if (b >= 0xC0) snprintf(out, cap, "%s-%u%s", pair[b % 8], (b - 0xC0) / 8,
+                            long_name ? "-and-a-longer-tail-that-takes-entries" : "");
+    else if (long_name) snprintf(out, cap, "%03u-a-longer-name-that-takes-a-few-entries-%u", b, b * 7);
     else snprintf(out, cap, "n%u", b);
 }
 
