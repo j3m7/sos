@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 static inline bool utf8_continuation(char c) {
@@ -38,11 +39,23 @@ static inline size_t utf8_tail(const char *s, size_t len, size_t max) {
     return at;
 }
 
-// `s` into out[cap] (cap > 0), cut on a character boundary if it doesn't fit.
+// The bytes in the UTF-8 sequence that starts with `c` (1 for a stray byte).
+static inline size_t utf8_seq_len(char c) {
+    unsigned char u = (unsigned char)c;
+    return u >= 0xf0 ? 4 : u >= 0xe0 ? 3 : u >= 0xc0 ? 2 : 1;
+}
+
+// `s` into out[cap] (cap > 0), cut on a character boundary if it doesn't fit. Only `out` is
+// looked at after the copy: a short `s` is never read past its end.
 static inline void utf8_copy(char *out, size_t cap, const char *s) {
-    size_t n = utf8_cut(s, strlen(s), cap - 1);
-    memcpy(out, s, n);
-    out[n] = '\0';
+    int r = snprintf(out, cap, "%s", s);
+    if (r < 0 || (size_t)r < cap)
+        return;                             // whole
+    size_t n = cap - 1, lead = n;           // cut: drop a last character left incomplete
+    while (lead > 0 && utf8_continuation(out[lead - 1]))
+        lead--;
+    if (lead > 0 && lead - 1 + utf8_seq_len(out[lead - 1]) > n)
+        out[lead - 1] = '\0';
 }
 
 #endif
