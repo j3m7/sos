@@ -22,6 +22,9 @@ builds' `help` and `mem`) and #382 (`just features` lock, `just features-fast`).
 refreshed against main e3acb48 (#279). Decided by the user: the security core stays fixed
 (decision 6), and the plain Pico 2, without the Wi-Fi chip, is a target (decision 9, §4.8).
 Where this note and the code differ in detail, the code is the reference.
+Superseded since 2026-12-06 by [build-targets.md](build-targets.md): the network is always built
+(its phase 3, #1065), and so are CHAT, PAGER, EDITOR, MAN, FSCK and ARCHIVE (its phase 4); only
+LUA, MAIL and DIRTABLE remain options, plain ON/OFF with no needs.
 
 **Superseded in part (2026-12-06):** builds now target a board and a carrier, the network is
 always built, and only Lua and mail keep an option:

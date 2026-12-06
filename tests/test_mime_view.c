@@ -149,12 +149,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 }
 
 static int pager_opened;
-#if SOS_HAVE_PAGER
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     (void)sh, (void)path, (void)name;
     pager_opened++;
 }
-#endif
 
 // --- a card and a render --------------------------------------------------------------------------
 
