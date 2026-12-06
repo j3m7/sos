@@ -173,32 +173,56 @@ bool tzbundle_next_line(tzbundle_lines_t *l, char line[TZBUNDLE_READ_MAX], bool 
     return true;
 }
 
-tzbundle_result_t tzbundle_find(tzbundle_read_fn read, void *ctx, const char *name,
-                                tzbundle_find_t *out) {
-    tzbundle_lines_t lines = {.read = read, .ctx = ctx};
-    char line[TZBUNDLE_READ_MAX];
-    unsigned dist[TZBUNDLE_NEAR] = {0};
+bool tzbundle_scan_begin(tzbundle_scan_t *s, tzbundle_read_fn read, void *ctx, const char *name,
+                         tzbundle_find_t *out) {
     bool too_long;
+    memset(s, 0, sizeof(*s));
+    s->lines = (tzbundle_lines_t){.read = read, .ctx = ctx};
+    s->name = name;
+    s->out = out;
     memset(out, 0, sizeof(*out));
-    if (!tzbundle_next_line(&lines, line, &too_long) || too_long ||
-        !tzbundle_version(line, out->version))
-        return TZBUNDLE_NOT_A_BUNDLE;
-    while (tzbundle_next_line(&lines, line, &too_long)) {
+    return tzbundle_next_line(&s->lines, s->line, &too_long) && !too_long &&
+           tzbundle_version(s->line, out->version);
+}
+
+bool tzbundle_scan_lines(tzbundle_scan_t *s, unsigned max, bool stop_at_match) {
+    tzbundle_find_t *out = s->out;
+    bool too_long;
+    for (unsigned i = 0; i < max; i++) {
+        if (!tzbundle_next_line(&s->lines, s->line, &too_long))
+            return false;
         char *n, *r;
         tzrule_t rule;
-        if (too_long || !tzbundle_split(line, &n, &r) || !tzrule_parse(r, &rule, NULL)) {
+        if (too_long || !tzbundle_split(s->line, &n, &r) || !tzrule_parse(r, &rule, NULL)) {
             out->skipped++;                     // too long, not a zone, or a rule not taken
             continue;
         }
         out->zones++;
-        if (same_name(name, n)) {
+        if (!s->found && same_name(s->name, n)) {
+            s->found = true;
             strcpy(out->name, n);
             strcpy(out->rule, r);
-            return TZBUNDLE_FOUND;
+            if (stop_at_match)
+                return false;
+        } else if (!s->found) {
+            consider(out, s->dist, s->name, n);
         }
-        consider(out, dist, name, n);
     }
-    return TZBUNDLE_NOT_FOUND;
+    return true;
+}
+
+tzbundle_result_t tzbundle_scan_result(const tzbundle_scan_t *s) {
+    return s->found ? TZBUNDLE_FOUND : TZBUNDLE_NOT_FOUND;
+}
+
+tzbundle_result_t tzbundle_find(tzbundle_read_fn read, void *ctx, const char *name,
+                                tzbundle_find_t *out) {
+    tzbundle_scan_t s;
+    if (!tzbundle_scan_begin(&s, read, ctx, name, out))
+        return TZBUNDLE_NOT_A_BUNDLE;
+    while (tzbundle_scan_lines(&s, 64, true))
+        ;
+    return tzbundle_scan_result(&s);
 }
 
 bool tzbundle_names(tzbundle_read_fn read, void *ctx, void (*fn)(const char *name, void *arg),
