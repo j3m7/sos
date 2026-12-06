@@ -9,7 +9,7 @@
 # whole listing is compared with it. Every 10 minutes it records memory, the tables' counters,
 # load, uptime and the self-check lines in a CSV. The runbook is docs/dirtable-soak.md.
 #
-#   tools/board/dirtable-soak.py --who NAME [--host sos] [--dir /soak] [--files 2000]
+#   tools/board/dirtable-soak.py --who NAME [--board B] [--host sos] [--dir /soak] [--files 2000]
 #                                [--big-files N] [--hours 24] [--state FILE] [--csv FILE]
 #
 # Resumable: the model, the random state and the counts are saved in --state after every
@@ -593,7 +593,7 @@ def main():
     ap = argparse.ArgumentParser(description="The directory tables' soak (#1008).")
     ap.add_argument("--who", help="your name in the board slot (tools/board/lock.sh)")
     ap.add_argument("--board", help="the board's name in boards.conf")
-    ap.add_argument("--host", default="sos", help="the board's SSH address (default sos)")
+    ap.add_argument("--host", help="the board's SSH address (default: its host in boards.conf)")
     ap.add_argument("--user", default=None)
     ap.add_argument("--dir", default="/soak", help="the directory to work in (default /soak)")
     ap.add_argument("--files", type=int, default=2000, help="its size (default 2000)")
@@ -610,7 +610,7 @@ def main():
     a = ap.parse_args()
     if a.report:
         return report(a)
-    board, why = boardio.pick_board(a.board)
+    board, a.host, why = boardio.pick_target(a.board, a.host)
     if why:
         print(why, file=sys.stderr)
         return 2
