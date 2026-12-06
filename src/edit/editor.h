@@ -31,7 +31,16 @@
 #define EDITOR_CLIP_MAX  (32 * 1024)
 #define EDITOR_TAB       SCREEN_TAB
 
-enum { EDITOR_UNDO_NONE, EDITOR_UNDO_CUT, EDITOR_UNDO_PASTE };
+enum { EDITOR_UNDO_NONE, EDITOR_UNDO_CUT, EDITOR_UNDO_PASTE, EDITOR_UNDO_REPLACE };
+
+// Find and replace (#959): where Ctrl-R is.
+enum {
+    EDITOR_REP_NONE,
+    EDITOR_REP_WHAT,    // the message line asks "Replace: " (the search text)
+    EDITOR_REP_WITH,    // ... then "With: "
+    EDITOR_REP_EACH,    // a match is highlighted: replace it? Y, N, A (all), Ctrl-C (stop)
+    EDITOR_REP_ALL,     // replace all N of the rest? Y or N
+};
 
 typedef enum {
     EDITOR_NONE,        // nothing for the caller to do
@@ -62,6 +71,20 @@ typedef struct {
     size_t find_len;
     char last_find[EDITOR_FIND_MAX + 1];
 
+    // Find and replace (#959): last_find is what is replaced, `with` what replaces it. The match
+    // asked about is [rep_at, rep_at + strlen(last_find)); the search goes on from rep_from up
+    // to the end, then wraps once from the start up to rep_stop (where it began), so each place
+    // is offered once and text a replacement put in is never searched again.
+    unsigned char replacing;    // EDITOR_REP_*
+    char with[EDITOR_FIND_MAX + 1];
+    size_t with_len;
+    size_t rep_at, rep_from, rep_stop;
+    size_t rep_start_cursor;    // where Ctrl-R was pressed: the cursor goes back there if
+                                // nothing is replaced, else after the last replacement (rep_last)
+    size_t rep_last, rep_all;   // rep_all: the matches "A" counted
+    bool rep_wrapped;
+    unsigned rep_done, rep_skipped;
+
     char name[64];              // shown in the status bar
     char msg[96];               // message line
     int log_waiting;            // console log messages held back while editing
@@ -81,6 +104,9 @@ typedef struct {
     bool undo_done;
     bool undo_cursor_end;       // a cut's selection had the cursor at its end
     size_t undo_pos, undo_len;
+    // A replacement's undo (EDITOR_UNDO_REPLACE): `undo_old` was at undo_pos, `undo_new` is
+    // there now (undo_len bytes) until undone. Their own copies: a later search changes last_find.
+    char undo_old[EDITOR_FIND_MAX + 1], undo_new[EDITOR_FIND_MAX + 1];
     // Drawing: the text line for the row being rendered, or past the last line.
     size_t draw_line;
     bool draw_past_end;
@@ -105,7 +131,10 @@ void editor_free(editor_t *ed);             // the clipboard too
 // (for terminals that send no Shift codes); Ctrl-G clears it, as does any edit. Ctrl-K cuts the
 // selection (or the line), Ctrl-C copies it, Ctrl-U pastes; Ctrl-Z undoes the last cut or paste
 // and a second one redoes it (#749). A paste or an undo that doesn't fit editor_t.limit is
-// refused whole.
+// refused whole. Ctrl-R replaces (#959): it asks what (the last search by default) and with
+// what, then at each match from the cursor on (wrapping once) Y, N, A (all the rest, after a
+// count and a question: it can't be undone, and refused whole if it wouldn't fit) or Ctrl-C;
+// a single replacement is one undo step.
 editor_action_t editor_key(editor_t *ed, int key);
 
 // The terminal's size, from the cursor position report; clamped to the screen's limits.

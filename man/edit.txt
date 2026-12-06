@@ -31,6 +31,14 @@ KEYS
     Ctrl-F (Ctrl-W)             find: type the text, Enter finds the next
                                 match (empty: the last search again), Ctrl-C
                                 cancels
+    Ctrl-R                      replace: type the text to find (Enter keeps
+                                the last search), Enter, then the text to put
+                                in its place (empty: delete), Enter. Each
+                                match from the cursor on is highlighted with
+                                a question: Y replaces it, N skips it, A
+                                replaces it and all the rest (after a Y/N to
+                                confirm), Ctrl-C stops. It goes to the end,
+                                then from the start to where it began
     Ctrl-L                      redraw, and ask the terminal for its size
     Shift + arrows, Home/End, PgUp/PgDn or Ctrl-Left/Right
                                 select: the selection grows from the cursor
@@ -42,7 +50,8 @@ KEYS
     Ctrl-K                      cut the selection, or else the line (with
                                 its newline)
     Ctrl-U                      paste at the cursor
-    Ctrl-Z                      undo the last cut or paste; again: redo it
+    Ctrl-Z                      undo the last cut, paste or replacement;
+                                again: redo it
 
 NOTES
     Saving writes <file>.~edit first, then replaces the file with it, so an
@@ -60,8 +69,13 @@ NOTES
     cut and given back when the editor closes; a bigger selection isn't
     copied ('selection too large to copy'). A paste that doesn't fit the
     file's room is refused whole. Typing or deleting ends a selection (it
-    doesn't replace it). Only the last cut or paste can be undone, and only
-    until the next edit or copy ('nothing to undo').
+    doesn't replace it). Only the last cut, paste or single replacement can
+    be undone, and only until the next edit or copy ('nothing to undo').
+
+    A replacement is never searched again, so replacing 'a' with 'aa' ends.
+    Replace-all can't be undone, and it is refused whole when the text would
+    grow past the file's room ('nothing replaced'); a single replacement that
+    doesn't fit stops the replace there.
 
     Ctrl-C doesn't stop the editor; Ctrl-Q does. Ctrl-Z is the editor's own
     key (undo), not the shell's: it doesn't stop the editor.

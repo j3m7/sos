@@ -396,7 +396,8 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         editor_message(&e->ed, TMP_SUFFIX " is beside it (an interrupted save, or a file of that "
                        "name): saving needs it moved or removed");
     else if (is_new)
-        editor_message(&e->ed, "new file; Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-L redraw");
+        editor_message(&e->ed, "new file; Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-R replace, "
+                               "Ctrl-L redraw");
     fsterm_enter(sh, &e->term);
     shell_run_raw(sh, edit_step, edit_key, e);
 }
