@@ -92,8 +92,8 @@ WHAT RUNS
 
 THE CLOCK
     Nothing runs until the clock is checked: set, and with no time check
-    owed (on a board with NTS, after the boot check or a sync; on images
-    without NTS, a set RTC). Meanwhile 'cron status' says "on, waiting for
+    owed (after the boot check or a sync; on a board whose network can't
+    come up, a set RTC). Meanwhile 'cron status' says "on, waiting for
     the clock". Times missed while the board was off or the clock was
     being set aren't caught up. When a daylight saving change skips an
     hour, the times in it run once, at the change; when it repeats one,

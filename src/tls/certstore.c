@@ -499,12 +499,7 @@ void certstore_command(shell_t *sh, char *args) {
         return;
     }
     if (!strncmp(args, "add", 3) && (args[3] == ' ' || !args[3])) {
-#if SOS_HAVE_HTTP
         certadd_command(sh, args + 3);
-#else
-        shell_eprintf(sh, "tls roots add: not in this build (it needs SOS_FEATURE_HTTP)\n");
-        shell_job_failed(sh);
-#endif
         return;
     }
     bool approve = !strcmp(args, "approve"), forget = !strcmp(args, "forget");

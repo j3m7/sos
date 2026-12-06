@@ -3,8 +3,7 @@
 //
 // `tls roots add <host>[:port] [<root-url>]` (console only; docs/design/tls-roots-add.md): find
 // the root a server chains to, prove that it makes the server verify, show it, and on 'yes' add
-// it to /certs/roots.pem and approve the new file. Built with SOS_FEATURE_HTTP (it fetches
-// issuer certificates); certstore.c refuses `add` without it.
+// it to /certs/roots.pem and approve the new file.
 
 #ifndef SOS_CERTADD_H
 #define SOS_CERTADD_H

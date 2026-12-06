@@ -18,14 +18,10 @@
 #include "hardware/regs/powman.h"
 #include "hardware/structs/powman.h"
 #include "hardware/structs/sysinfo.h"
-#if SOS_HAVE_NET
 #include "pico/cyw43_arch.h"
-#endif
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
-#if SOS_HAVE_NET
 #include "lwip/stats.h"
-#endif
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/hash.h>
@@ -92,49 +88,26 @@
 #include "lua/lua_core1.h"
 #include "lua/lua_host.h"
 #endif
-#if SOS_HAVE_HTTP
 #include "net/fetch.h"
-#endif
-#if SOS_HAVE_HTTP
 #include "net/http.h"
-#endif
-#if SOS_HAVE_NET
+#include "net/net_check.h"
 #include "net/ping.h"
-#endif
-#if SOS_HAVE_NET
 #include "net/wifi.h"
-#endif
-#if SOS_HAVE_NET
 #include "net/wifi_cmd.h"
-#endif
-#if SOS_HAVE_NET
 #include "net/wifistat.h"
-#endif
-#if SOS_HAVE_SSH
 #include "ssh/hostkey.h"
-#endif
-#if SOS_HAVE_SSH
 #include "ssh/ssh_cmd.h"
-#endif
-#if SOS_HAVE_SSH
 #include "ssh/sshd.h"
-#endif
-#if SOS_HAVE_NTS
 #include "time/nts.h"
-#endif
 #include "time/time_cmd.h"
 #include "time/timeconv.h"
 #include "time/tzshow.h"
 #include "time/timesync.h"
 #include "time/tzzone.h"
-#if SOS_HAVE_TLS
 #include "tls/certstore.h"
-#endif
-#if SOS_HAVE_TLS
 #include "tls/tls_cmd.h"
 #if SOS_HAVE_MAIL
 #include "mail/mail_cmd.h"
-#endif
 #endif
 
 // --- helpers -------------------------------------------------------------------------------------
@@ -359,28 +332,16 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
     shell_printf(sh, "version           firmware commit, board serial, chip revision, secure boot\n");
-#if SOS_HAVE_NTS
     shell_printf(sh, "timectl [sync]    date and time (UTC) / set clock and RTC from NTS\n");
     shell_printf(sh, "timectl auto|server  periodic sync / NTS server settings\n");
-#else
-    shell_printf(sh, "timectl           date and time (UTC)\n");
-#endif
     shell_printf(sh, "timectl cal [ppm] RTC calibration: how fast the RTC runs\n");
-#if SOS_HAVE_NTS
     shell_printf(sh, "nts [ke]          NTS status / key exchange (development)\n");
     shell_printf(sh, "nts query         authenticated NTS time query; reports the offset\n");
-#endif
-#if SOS_HAVE_TLS
     shell_printf(sh, "tls roots         trusted root certificates (built-in and SD card)\n");
-#endif
     shell_printf(sh, "mem               heap (by feature) and stack usage\n");
-#if SOS_HAVE_NET
     shell_printf(sh, "net               Wi-Fi and IP status\n");
     shell_printf(sh, "ping <host> [n]   is the host reachable? n echo requests, default 4 (Ctrl-C stops)\n");
-#endif
-#if SOS_HAVE_SSH
     shell_printf(sh, "ssh               SSH server status\n");
-#endif
 #if SOS_HAVE_CHAT
     shell_printf(sh, "who               who is logged in, and who is in the chat\n");
     shell_printf(sh, "wall <message>    send a message to every other shell\n");
@@ -395,13 +356,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "health            self-checks: the latest result of each\n");
     shell_printf(sh, "rootsecret        the root secret that stored keys are derived from\n");
     shell_printf(sh, "bootkey           would this firmware start with secure boot on? (its key vs OTP)\n");
-#if SOS_HAVE_SSH
     shell_printf(sh, "key [list]        trusted SSH public keys\n");
-#endif
-#if SOS_HAVE_NET
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
-#endif
     shell_printf(sh, "sd [info]         SD card status (also: sd speed)\n");
     files_help(sh);
 #if SOS_HAVE_ARCHIVE
@@ -439,45 +396,29 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "lua -b <file>     run a script in the background (output to the log)\n");
     shell_printf(sh, "lua ps | lua stop the running script / stop it\n");
 #endif
-#if SOS_HAVE_HTTP
     shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
     shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops); - for a pipe\n");
-#endif
     if (sh->io->admin) {
         shell_printf(sh, "setup             guided configuration\n");
         shell_printf(sh, "passwd            set or change the console password\n");
         shell_printf(sh, "glitch watch|on <0-3>, glitch off|default  glitch detector: log triggers / reset on them (default: on 3)\n");
         shell_printf(sh, "log console|history|file <level>  set log levels (until reboot)\n");
         shell_printf(sh, "log rotate [every <N>d|at <HH:MM>]  rotate the log files now / when\n");
-#if SOS_HAVE_NET
         shell_printf(sh, "timectl sync sntp one unauthenticated SNTP sync (" SOS_NTP_SERVER ")\n");
-#endif
-#if SOS_HAVE_NTS
         shell_printf(sh, "nts ke <host>     key exchange with another server (development)\n");
-#endif
-#if SOS_HAVE_NET
         shell_printf(sh, "wifi set|connect  change the first network / reconnect\n");
         shell_printf(sh, "wifi add|remove <n>|prefer <n>  more networks: the first in reach is used\n");
         shell_printf(sh, "wifi power on|off Wi-Fi power saving (default off)\n");
         shell_printf(sh, "wifi country <XX>|worldwide  radio rules to follow, e.g. US (after reboot)\n");
         shell_printf(sh, "wifi keepalive on|off  testing: stop announcing the address (until reboot)\n");
         shell_printf(sh, "wifi iovar <name> [<value>]  debugging: read or set a Wi-Fi chip variable\n");
-#endif
-#if SOS_HAVE_SSH
         shell_printf(sh, "key add [line]    trust a public key (paste an authorized_keys line)\n");
         shell_printf(sh, "key del <n>       stop trusting key n\n");
-#endif
         shell_printf(sh, "hostname <name>   set the hostname\n");
-#if SOS_HAVE_NTS
         shell_printf(sh, "timectl auto <h>|off sync the clock from NTS every h hours (default off)\n");
         shell_printf(sh, "timectl server <name>|default  set the NTS server\n");
-#endif
-#if SOS_HAVE_TLS
         shell_printf(sh, "tls roots approve|forget  trust /certs/roots.pem for TLS / stop\n");
-#endif
-#if SOS_HAVE_HTTP
         shell_printf(sh, "tls roots add <host>  find, check and trust a server's root\n");
-#endif
         shell_printf(sh, "pin [<n> [in [up|down|none] | out 0|1 | toggle | watch]]  read and set GPIO pins\n");
         shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
@@ -694,7 +635,6 @@ static void cmd_mem(shell_t *sh) {
                      (unsigned)heap_tag_peak((heap_tag_t)t));
     }
     shell_printf(sh, "  %-8s %7u\n", "other", (unsigned)(h.used > tagged ? h.used - tagged : 0));
-#if SOS_HAVE_NET
     if (!board_radio_ok()) {
         shell_printf(sh, "lwip:  not started (the Wi-Fi chip didn't start)\n");
     } else {
@@ -706,7 +646,6 @@ static void cmd_mem(shell_t *sh) {
                          "above; its pools: wifi stats)\n",
                      (unsigned)net.used, (unsigned)net.max, (unsigned)net.avail);
     }
-#endif
     shell_printf(sh, "stack: %u peak of %u bytes\n",
                  (unsigned)stackmon_peak(), (unsigned)stackmon_size());
 #if SOS_HAVE_LUA
@@ -1101,10 +1040,8 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
     snprintf(field, size, "%s", value);
     save(sh);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s set to '%s'", what, field);
-#if SOS_HAVE_NET
     if (field == settings()->hostname)
         shell_eprintf(sh, "sent from the next Wi-Fi connect ('wifi connect')\n");
-#endif
 }
 
 static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
@@ -1128,14 +1065,10 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
                           "back at the next boot.\n");
         shell_job_failed(sh);
     }
-#if SOS_HAVE_NET
     wifi_apply_power();
-#endif
     timesync_apply_cal();               // the RTC goes back to uncalibrated now, not at the next boot
     sensors_temp_offset_changed(old_temp_offset);   // and the chip temperature
-#if SOS_HAVE_NET
     wifi_reconnect();
-#endif
 }
 
 // --- glitch detector -----------------------------------------------------------------------------
@@ -1541,21 +1474,14 @@ static void cmd_config(shell_t *sh, char *args) {
     shell_printf(sh, "hostname:      %s\n", c->hostname);
     shell_printf(sh, "console:       %s\n", settings_console_has_password()
                                               ? "password set" : "no password (`passwd` sets one)");
-#if SOS_HAVE_NET
     wifi_show(sh);
-#endif
-#if SOS_HAVE_SSH
     shell_printf(sh, "keys:          %u trusted ('key list')\n", c->key_count);
-#endif
-#if SOS_HAVE_NTS
     shell_printf(sh, "nts:           %s%s, ", c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER,
                  c->ntp_server[0] ? "" : " (build default)");
     if (c->ntp_sync_hours)
         shell_printf(sh, "sync every %u h\n", (unsigned)c->ntp_sync_hours);
     else
         shell_printf(sh, "periodic sync off\n");
-#endif
-#if SOS_HAVE_NET
     // Static network settings (#610), as `net dns` / `net ip` set them.
     if (c->dns_servers[0][0] | c->dns_servers[0][1] | c->dns_servers[0][2] | c->dns_servers[0][3]) {
         shell_printf(sh, "dns:           %u.%u.%u.%u", c->dns_servers[0][0], c->dns_servers[0][1],
@@ -1573,7 +1499,6 @@ static void cmd_config(shell_t *sh, char *args) {
                      c->ip_gateway[0], c->ip_gateway[1], c->ip_gateway[2], c->ip_gateway[3]);
     else
         shell_printf(sh, "ip:            auto (DHCP)\n");
-#endif
     char cal[40];
     timesync_cal_str(cal, sizeof(cal));
     shell_printf(sh, "rtc cal:       %s\n", cal);
@@ -1700,7 +1625,6 @@ static struct {
     bool wifi_changed;
 } setup_state;
 
-#if SOS_HAVE_NET || SOS_HAVE_SSH
 // Setup ends without saving (Ctrl-C at one of its questions): what it collected so far, the Wi-Fi
 // password among it, doesn't stay in RAM (#537).
 static void setup_cancelled(shell_t *sh) {
@@ -1709,7 +1633,6 @@ static void setup_cancelled(shell_t *sh) {
         v[i] = 0;
     shell_printf(sh, "setup cancelled; nothing changed\n");
 }
-#endif
 
 static void setup_finish(shell_t *sh) {
     sos_config_t *c = settings();
@@ -1721,17 +1644,12 @@ static void setup_finish(shell_t *sh) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: setup completed");
     shell_printf(sh, "\nsaved:\n");
     cmd_config(sh, NULL);
-#if SOS_HAVE_SSH
     if (!c->key_count)
         shell_printf(sh, "\nno trusted keys yet: add one with 'key add' to allow SSH logins\n");
-#endif
-#if SOS_HAVE_NET
     if (wifi_changed)
         wifi_reconnect();           // a new network: don't drop a working link otherwise
-#endif
 }
 
-#if SOS_HAVE_SSH
 static void on_setup_key(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
@@ -1745,21 +1663,14 @@ static void on_setup_key(shell_t *sh, char *answer, void *arg) {
     setup_finish(sh);
 }
 
-#endif
-
-// Without the SSH server there are no keys to ask for: setup ends here.
+// Setup's last question: a public key for SSH logins.
 static void ask_setup_key(shell_t *sh) {
-#if SOS_HAVE_SSH
     shell_printf(sh, "\nTrusted keys: %u. Paste a public key to trust (one line from\n"
                      "~/.ssh/id_ed25519.pub on your computer), or press Enter to skip.\n",
                  settings()->key_count);
     shell_ask(sh, "Public key: ", false, on_setup_key, NULL);
-#else
-    setup_finish(sh);
-#endif
 }
 
-#if SOS_HAVE_NET
 static void on_setup_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
@@ -1799,7 +1710,6 @@ static void on_setup_ssid(shell_t *sh, char *answer, void *arg) {
     strcpy(setup_state.ssid, answer);
     shell_ask(sh, "Wi-Fi password (empty for an open network): ", true, on_setup_password, NULL);
 }
-#endif
 
 // --- the console password ------------------------------------------------------------------------
 
@@ -1915,19 +1825,15 @@ static void cmd_setup(shell_t *sh) {
     setup_network(sh);
 }
 
-// Without Wi-Fi there is no network to ask for: on to the keys.
+// Setup's network questions (SSID, then its password), then on to the keys.
 static void setup_network(shell_t *sh) {
     memset(&setup_state, 0, sizeof(setup_state));
-#if SOS_HAVE_NET
     static char prompt[CONFIG_SSID_MAX + 40];
     if (settings()->wifi[0].ssid[0])
         snprintf(prompt, sizeof(prompt), "Wi-Fi network (SSID) [%s]: ", settings()->wifi[0].ssid);
     else
         snprintf(prompt, sizeof(prompt), "Wi-Fi network (SSID): ");
     wifi_ask_ssid(sh, prompt, on_setup_ssid, NULL);
-#else
-    ask_setup_key(sh);
-#endif
 }
 
 // --- dispatch ------------------------------------------------------------------------------------
@@ -2277,7 +2183,7 @@ static void cmd_health(shell_t *sh, char *args) {
     // §9.7: a fault for the next run of `ram` or `image` only.
     // §9.9: driver errors counted now, as the Wi-Fi driver's hooks count them.
     if (fault) {
-        if (fault_wifi && countcheck_board_wifi_fault(w3, w4))
+        if (fault_wifi && wifi_check_fault(w3, w4))
             shell_printf(sh, "counted as the driver's: health run wifi judges them\n");
         else if (!fault_wifi && !w4 && fullcheck_board_arm_fault(w2, w3))
             shell_printf(sh, "armed for the next run of %s\n", w2);
@@ -2391,11 +2297,9 @@ static const shell_word_t sd_words[] = {
 static const shell_word_t lua_words[] = {
     W("-e"), {"-b", NULL, SHELL_PATH}, W("ps"), W("stop"), END};
 #endif
-#if SOS_HAVE_HTTP
 static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
 static const shell_word_t http_words[] = {
     {"get", url_start, 0}, {"head", url_start, 0}, {"post", url_start, 0}, END};
-#endif
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t mem_hold_words[] = {W("leave"), W("holes"), END};
 static const shell_word_t mem_release_words[] = {W("first"), END};
@@ -2433,25 +2337,17 @@ static const shell_cmd_t commands[] = {
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
     {"timectl", timectl_command, NULL, timectl_words, 0},
-#if SOS_HAVE_TLS
     {"tls", tls_command, NULL, tls_words, 0},
-#endif
-#if SOS_HAVE_NTS
     {"nts", nts_command, NULL, nts_words, 0},
-#endif
 #ifdef SOS_TEST_COMMANDS
     {"mem", run_mem, NULL, mem_words, 0},
 #else
     {"mem", run_mem, NULL, NULL, 0},
 #endif
-#if SOS_HAVE_NET
     {"net", net_command, NULL, NULL, 0},
     {"ping", ping_command, NULL, SHELL_VALUES_OF(ping_hosts), 0},
-#endif
-#if SOS_HAVE_SSH
     {"ssh", ssh_command, NULL, NULL, 0},
     {"attach", NULL, attach_command, SHELL_VALUES_OF(attach_labels), SHELL_SCREEN},
-#endif
 #if SOS_HAVE_CHAT
     {"who", chat_cmd_who, NULL, NULL, 0},
     {"wall", chat_cmd_wall, NULL, NULL, 0},
@@ -2465,12 +2361,8 @@ static const shell_cmd_t commands[] = {
     {"health", cmd_health, NULL, health_words, 0},
     {"bootkey", run_bootkey, NULL, NULL, 0},
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
-#if SOS_HAVE_SSH
     {"key", key_command, NULL, key_words, 0},
-#endif
-#if SOS_HAVE_NET
     {"wifi", wifi_command, NULL, wifi_words, 0},
-#endif
     {"hostname", run_hostname, NULL, NULL, 0},
     {"sd", sdcard_command, NULL, sd_words, 0},
 #if SOS_HAVE_LUA
@@ -2486,10 +2378,8 @@ static const shell_cmd_t commands[] = {
 #if SOS_HAVE_MAN
     {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},
 #endif
-#if SOS_HAVE_HTTP
     {"http", http_command, NULL, http_words, 0},
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
-#endif
     {"passwd", run_passwd, NULL, NULL, SHELL_ADMIN},
     {"pin", pin_command, NULL, NULL, SHELL_ADMIN},
     {"setup", run_setup, NULL, NULL, SHELL_ADMIN},
@@ -2524,7 +2414,8 @@ static void check_tables(void) {
     const shell_cmd_t *bad = shell_tables_check(command_tables);
     if (bad)
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "shell: command `%s` breaks the table rule (one of "
-                "run and runv; runv for SHELL_PATH and SHELL_GLOB)", bad->name);
+                "run and runv; runv for SHELL_PATH and SHELL_GLOB; SHELL_GLOB_DEST with SHELL_GLOB)",
+                bad->name);
 #endif
 }
 

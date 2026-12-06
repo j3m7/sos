@@ -54,7 +54,7 @@ PASS  main merged  origin/main 6eefcb1b515b is in my-branch
 PASS  just test
 PASS  just lint
 PASS  clang-tidy (changed sources)
-PASS  features-fast (full minimal offline pico2 full-test)
+PASS  features-fast (full no-lua no-mail plus2w full-test)
 
 needs: a dev-1 run before merging (firmware changed):
   ...
@@ -276,7 +276,7 @@ development = yes            # a public development key is expected here (defaul
 key         = <64 hex digits>    # an accepted key's hash, one line per key
 key         = <64 hex digits>
 host        = sos            # its SSH address, for the board scripts (default: sos)
-board       = pico2_w        # its PICO_BOARD (default pico2_w; also pico2,
+board       = pico2_w        # its PICO_BOARD (default pico2_w; also
                              #   pimoroni_pico_plus2_w_rp2350)
 
 [FEDCBA9876543210]
@@ -291,7 +291,7 @@ the people who share it, when a change makes older firmware unsafe on it.
 `tools/board/boards.sh list` prints what the file says.
 
 **The board's type.** `board` names the board as `PICO_BOARD` does (`cmake/board.cmake`):
-`pico2_w` when absent, `pico2`, or `pimoroni_pico_plus2_w_rp2350` for the Pimoroni Pico Plus 2 W.
+`pico2_w` when absent, or `pimoroni_pico_plus2_w_rp2350` for the Pimoroni Pico Plus 2 W.
 `flash.sh` reads the board an image was built for from its binary info (`picotool info -l`,
 `pico_board`) and refuses one built for another type, or one whose board can't be read: a Pico
 2 W image on a Plus 2 W would look for its configuration and root secret at the 4 MB mark and
@@ -874,9 +874,8 @@ fails here fails locally too. Its jobs, side by side:
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
   combination and the cache check: the debug preset in its feature combinations, plus the
   `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ),
-  the other release images as Release (`offline-release`, `pico2-release`, `headless-release`:
-  the features of the `offline`, `pico2` and `headless` presets at `-O2`, as `tools/release/build.sh`
-  builds them, #662) and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
+  the Pimoroni Pico Plus 2 W as Debug and Release (`plus2w`, `plus2w-release`, as
+  `tools/release/build.sh` builds it, #662) and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
   uploads its build logs.
 - **host tests (Fortify):** the host tests, and every fuzz target's replay of its corpus (no
@@ -923,16 +922,16 @@ docs/releasing.md has the whole process). It runs in five jobs:
    It must name a commit on `main` (or, for a patch release, on a protected `release/vX.Y`
    descending from `vX.Y.0`), and that commit's checks must be green: the 9 in `REQUIRED`,
    every check above.
-2. **build:** `tools/release/build.sh` builds every target (`release`, `minsize`, `headless`,
-   `offline`, `pico2`, `plus2w`) from scratch, unsigned, without ccache and without a warning, as Release,
+2. **build:** `tools/release/build.sh` builds every target (`release`, `minsize`,
+   `plus2w`) from scratch, unsigned, without ccache and without a warning, as Release,
    as a check: the images are deleted and only the build log is uploaded. No image leaves the
    workflow until the Pico SDK carries cyw43-driver v2.0.0 (THIRD_PARTY.md,
    [building.md](building.md#release-images-and-wi-fi)). It uses no Actions cache (the setup
    action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and picotool built
    in the job's own pinned container, and no ccache directory is restored. The SDK tree must
-   match its commit. `just features` (and CI's feature shards) builds offline, pico2 and
-   headless both ways, with the debug preset's `-Og` and as Release (`*-release`, #662), so a
-   warning only `-O2` shows fails the PR that causes it, not the release. Each image's
+   match its commit. `just features` (and CI's feature shards) builds plus2w both ways,
+   with the debug preset's `-Og` and as Release (`plus2w-release`, #662), so a warning only
+   `-O2` shows fails the PR that causes it, not the release. Each image's
    `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the tag.
 3. **deps:** in the same container and checkout, `tools/release/deps.sh` writes the dependency
    table (refusing a library tree with changes), `tools/release/licenses.sh` the license texts
@@ -968,7 +967,7 @@ with the `release` environment and write permissions: it makes no tag, attestati
 To see locally what a release would hold, from a clean checkout:
 
 ```sh
-for p in offline pico2; do
+for p in release minsize plus2w; do
     tools/release/build.sh $p v0.0.1-rc.1 dist || break
 done && tools/release/licenses.sh v0.0.1-rc.1 dist &&
     tools/release/package.sh v0.0.1-rc.1 dist dist/release

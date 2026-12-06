@@ -135,8 +135,7 @@ Each connection's context loads two sets of roots:
   certificate says and whether one issued another (signature, dates, path length), and the new
   `/var/conf/tls/roots.pem` with one more root, read back before it's used.
 - **`certadd.c`** is the command, `tls roots add <host>[:port] [<root-url>]` (console only,
-  docs/design/tls-roots-add.md). It is built with `SOS_FEATURE_HTTP`, since it fetches issuer
-  certificates; without it `certstore.c` says so. It refuses to start while the clock isn't set
+  docs/design/tls-roots-add.md). It refuses to start while the clock isn't set
   (the checks compare dates), or when the card file can't be built on (there but not approved,
   changed since, or no card: `certstore_add_base()`). Then a shell job, a step per pass:
   - **capture:** a connection with the roots trusted now, keeping the chain the server sends
@@ -165,7 +164,7 @@ Each connection's context loads two sets of roots:
 
 ## `tls_profile.c`: handshake profiling (`SOS_TLS_PROFILE` builds only)
 
-Configured with `-DSOS_TLS_PROFILE=ON` (off by default; #219, needs `SOS_FEATURE_TLS`), the
+Configured with `-DSOS_TLS_PROFILE=ON` (off by default; #219), the
 linker's `--wrap` sends wolfCrypt's slow entry points (X25519 and P-256 key shares and shared
 secrets, ECDSA, RSA and RSA-PSS verification, certificate parsing; the list is in
 `CMakeLists.txt`) to wrappers here. Each adds its call's time to the table `tls_prof_current`

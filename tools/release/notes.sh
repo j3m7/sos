@@ -97,7 +97,7 @@ done
 echo
 echo "### What this release holds"
 echo
-echo "**No firmware image.** An SOS image with networking links the Pico SDK's Wi-Fi driver, and in"
+echo "**No firmware image.** An SOS image links the Pico SDK's Wi-Fi driver, and in"
 echo "the SDK this release builds with, the driver's terms allow redistribution only with Raspberry Pi"
 echo "chips, or only for non-commercial use, which may conflict with the GPL. The driver is MIT since"
 echo "v2.0.0, but no Pico SDK release carries that yet: until one does, releases publish no image"
@@ -132,9 +132,6 @@ echo "| Target | Command |"
 echo "|---|---|"
 echo "| Pico 2 W, everything | \`tools/release/build.sh release $tag dist --describe $tag\` |"
 echo "| Pico 2 W, everything, built for size (\`-Os\`) | \`tools/release/build.sh minsize $tag dist --describe $tag\` |"
-echo "| Pico 2 W: SSH, SFTP, time and HTTPS; no Lua, editor, man pages, chat or tar | \`tools/release/build.sh headless $tag dist --describe $tag\` |"
-echo "| Pico 2 W without networking (no Wi-Fi driver) | \`tools/release/build.sh offline $tag dist --describe $tag\` |"
-echo "| plain Pico 2 (no Wi-Fi chip) | \`tools/release/build.sh pico2 $tag dist --describe $tag\` |"
 echo "| Pimoroni Pico Plus 2 W, everything | \`tools/release/build.sh plus2w $tag dist --describe $tag\` |"
 echo
 echo "Each writes \`dist/sos-$tag-<target>.uf2\`, \`.bin\`, \`.elf\` and \`.unsealed.elf\`. Without secure"

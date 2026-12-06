@@ -169,8 +169,8 @@ THE LED
     command, or the log writer within 5 s of a logged line). The pattern
     comes from the main loop: when it stops changing, the loop has stopped
     (the watchdog then resets the board). Each change is logged ('dmesg':
-    "led: card", "led: heartbeat", ...). A Pico 2 W built without NET has
-    no LED.
+    "led: card", "led: heartbeat", ...). The LED is the Wi-Fi chip's: a
+    board whose Wi-Fi chip didn't start has no LED (#546).
 
 CONSOLE ONLY
     'health run' runs the boot and background checks now, one after the
