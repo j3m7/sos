@@ -74,8 +74,10 @@ void hw_chip_checks(void) {
               revision_name(chip, rom), chip, rom, chip == 3 && rom == 4 ? "" : ", expected A4");
 }
 
-// One pass of everything. Wi-Fi goes last: its driver is shut down again before the next
-// pass's flash test, so nothing runs in the background while the flash isn't readable.
+// One pass of everything. Wi-Fi goes last. In the RAM-only image its driver is shut down again
+// before the next pass's flash test, so nothing runs in the background while the flash isn't
+// readable; the park image keeps it up for the LED and holds it off around every flash command
+// instead (hw_flash_quiet_begin(), hwcheck_led.c).
 static bool run_pass(uint pass, uint passes, bool write) {
     checks = fails = 0;
     printf("\n=== pass %u of %u%s ===\n", pass, passes, write ? ", flash write test" : "");
@@ -89,12 +91,13 @@ static bool run_pass(uint pass, uint passes, bool write) {
     return !fails;
 }
 
-static void run(uint passes, bool write) {
+static bool run(uint passes, bool write) {
     uint bad = 0;
     for (uint p = 1; p <= passes; p++)
         bad += !run_pass(p, passes, write);
     if (passes > 1)
         printf("SUMMARY: %s (%u passes, %u failed)\n", bad ? "FAIL" : "PASS", passes, bad);
+    return !bad;
 }
 
 // A line from the terminal: a number of passes, empty for one; 'f' in it asks for the flash
@@ -127,6 +130,8 @@ int main(void) {
     // A RAM-only image never went through a flash boot: set up a plain serial XIP mode, as the
     // SDK asks of PICO_NO_FLASH images before any flash call (hardware/flash.h).
     flash_start_xip();
+#else
+    hw_led_start();                     // before USB: the LED blinks even with no host
 #endif
     while (!stdio_usb_connected())
         sleep_ms(50);
@@ -135,7 +140,8 @@ int main(void) {
 #if HWCHECK_PARK
     printf("PARK IMAGE, in flash: the board starts it at power-up instead of BOOTSEL.\n"
            "A pass writes nothing to the flash. Only a pass asked for with 'f' runs the flash\n"
-           "write test, on 1 MB to 16 MB: it erases that area and keeps this image.\n");
+           "write test, on 1 MB to 16 MB: it erases that area and keeps this image.\n"
+           "LED: slow blink waiting, fast blink during a pass, on after a FAIL.\n");
 #else
     printf("RAM-ONLY IMAGE: every pass erases and writes ALL 16 MB of the flash and leaves it\n"
            "erased, so the board starts in BOOTSEL until something is loaded (README: park).\n");
@@ -145,7 +151,9 @@ int main(void) {
                HWCHECK_PARK ? "; add f for the flash write test (f, 3f)" : "");
         bool write;
         uint passes = read_passes(&write);
-        if (passes)
-            run(passes, write);
+        if (passes) {
+            hw_led_mode(HW_LED_PASS);
+            hw_led_mode(run(passes, write) ? HW_LED_IDLE : HW_LED_FAILED);
+        }
     }
 }

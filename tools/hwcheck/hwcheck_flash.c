@@ -45,7 +45,7 @@ static void spi_read(uint32_t addr, uint8_t *out, size_t n) {
     tx[1] = (uint8_t)(addr >> 16);
     tx[2] = (uint8_t)(addr >> 8);
     tx[3] = (uint8_t)addr;
-    flash_do_cmd(tx, rx, 4 + n);
+    HW_QUIET(flash_do_cmd(tx, rx, 4 + n));
     memcpy(out, rx + 4, n);
 }
 
@@ -53,14 +53,14 @@ static void spi_read(uint32_t addr, uint8_t *out, size_t n) {
 // in bits (JESD216).
 static uint32_t sfdp_bytes(void) {
     uint8_t tx[5 + 16] = {0x5a, 0, 0, 0, 0}, rx[5 + 16];
-    flash_do_cmd(tx, rx, sizeof tx);
+    HW_QUIET(flash_do_cmd(tx, rx, sizeof tx));
     const uint8_t *h = rx + 5;
     if (memcmp(h, "SFDP", 4))
         return 0;
     uint32_t table = h[12] | (uint32_t)h[13] << 8 | (uint32_t)h[14] << 16;
     uint8_t tx2[5 + 8] = {0x5a, (uint8_t)(table >> 16), (uint8_t)(table >> 8), (uint8_t)table, 0};
     uint8_t rx2[5 + 8];
-    flash_do_cmd(tx2, rx2, sizeof tx2);
+    HW_QUIET(flash_do_cmd(tx2, rx2, sizeof tx2));
     uint32_t density = rx2[9] | (uint32_t)rx2[10] << 8 | (uint32_t)rx2[11] << 16 |
                        (uint32_t)rx2[12] << 24;
     if (density & 0x80000000u)
@@ -70,7 +70,7 @@ static uint32_t sfdp_bytes(void) {
 
 static void ids(void) {
     uint8_t tx[4] = {0x9f, 0, 0, 0}, rx[4];
-    flash_do_cmd(tx, rx, sizeof tx);
+    HW_QUIET(flash_do_cmd(tx, rx, sizeof tx));
     uint32_t jedec_bytes = rx[3] >= 10 && rx[3] < 32 ? 1u << rx[3] : 0;
     hw_result(jedec_bytes == FLASH_BYTES, "flash jedec id",
               "manufacturer 0x%02x, type 0x%02x, capacity 0x%02x (%lu KB; %lu KB expected)", rx[1],
@@ -78,7 +78,7 @@ static void ids(void) {
     uint32_t sfdp = sfdp_bytes();
     hw_result(sfdp == FLASH_BYTES, "flash sfdp size", "%lu KB", (unsigned long)(sfdp / 1024));
     uint8_t uid[FLASH_UNIQUE_ID_SIZE_BYTES];
-    flash_get_unique_id(uid);
+    HW_QUIET(flash_get_unique_id(uid));
     hw_info("flash unique id %02x%02x%02x%02x%02x%02x%02x%02x", uid[0], uid[1], uid[2], uid[3],
             uid[4], uid[5], uid[6], uid[7]);
 }
@@ -87,7 +87,7 @@ static void ids(void) {
 static uint64_t erase_all(void) {
     uint64_t t = time_us_64();
     for (uint32_t off = LO; off < FLASH_BYTES; off += MB)
-        flash_range_erase(off, MB);
+        HW_QUIET(flash_range_erase(off, MB));
     return time_us_64() - t;
 }
 
@@ -108,7 +108,7 @@ static bool markers(uint32_t seed) {
         uint32_t *w = (uint32_t *)buf;
         for (uint i = 0; i < FLASH_PAGE_SIZE / 4; i++)
             w[i] = hw_mix(k ^ seed ^ 0x6d61726bu);
-        flash_range_program(k * MB, buf, FLASH_PAGE_SIZE);
+        HW_QUIET(flash_range_program(k * MB, buf, FLASH_PAGE_SIZE));
     }
     bool ok = true;
     for (uint32_t k = LO / MB; k < FLASH_BYTES / MB; k++) {
@@ -121,7 +121,7 @@ static bool markers(uint32_t seed) {
     }
     // Erase the marker sectors again for the pattern.
     for (uint32_t k = LO / MB; k < FLASH_BYTES / MB; k++)
-        flash_range_erase(k * MB, FLASH_SECTOR_SIZE);
+        HW_QUIET(flash_range_erase(k * MB, FLASH_SECTOR_SIZE));
     return ok;
 }
 
@@ -171,7 +171,7 @@ void hw_flash_checks(uint pass, bool write) {
         uint32_t *w = (uint32_t *)buf;
         for (uint i = 0; i < FLASH_SECTOR_SIZE / 4; i++)
             w[i] = pattern(off / 4 + i, seed);
-        flash_range_program(off, buf, FLASH_SECTOR_SIZE);
+        HW_QUIET(flash_range_program(off, buf, FLASH_SECTOR_SIZE));
     }
     uint64_t prog_us = time_us_64() - t;
 

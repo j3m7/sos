@@ -35,6 +35,25 @@ static inline double hw_rate(size_t n, uint64_t us) {
     return us ? (double)n * 1e6 / (double)us : 0.0;
 }
 
+// The park image's LED (hwcheck_led.c): what the board is doing, at a glance.
+typedef enum { HW_LED_IDLE, HW_LED_PASS, HW_LED_FAILED } hw_led_mode_t;
+#if HWCHECK_PARK
+// Starts the cyw43 driver (kept up from then on) and the LED; cyw43_arch_init()'s result.
+int hw_led_start(void);
+// That result, for the Wi-Fi check, which uses the driver as it is.
+int hw_led_wifi_up(void);
+void hw_led_mode(hw_led_mode_t m);
+// Around anything that takes the flash (or the PSRAM's QMI) out of XIP mode: no LED change or
+// other cyw43 work runs in between.
+void hw_flash_quiet_begin(void);
+void hw_flash_quiet_end(void);
+#else
+static inline void hw_led_mode(hw_led_mode_t m) { (void)m; }
+static inline void hw_flash_quiet_begin(void) {}
+static inline void hw_flash_quiet_end(void) {}
+#endif
+#define HW_QUIET(stmt) do { hw_flash_quiet_begin(); stmt; hw_flash_quiet_end(); } while (0)
+
 void hw_chip_checks(void);
 void hw_psram_checks(uint pass);
 // write: run the flash write test (always, in the RAM-only image).

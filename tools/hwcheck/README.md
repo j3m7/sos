@@ -25,6 +25,11 @@ Nothing here writes OTP: the chip's unique id is read, never set.
 | flash | JEDEC id and SFDP size; erase all 16 MB and check it; a marker at every 1 MB, read back at its own place (a smaller part that aliases fails here); program all 16 MB with an address-dependent pattern, read back through the uncached and the cached XIP windows and by direct SPI reads; erase it all again; KB/s and MB/s |
 | Wi-Fi | the RM2 starts; a scan finds access points (counts, strongest signal and channels only: the output names no network, since it is posted in an issue) |
 
+The park image also drives the board's LED (on the RM2, so through its driver): **a slow blink
+(1 Hz) while it waits for a request, a fast blink (4 Hz) while a pass runs, on after a FAIL**
+until the next request. It holds the driver off around every flash command, so the LED pauses
+for a moment during the flash checks. The RAM-only image leaves the LED off.
+
 Each pass uses new patterns, so data left from an earlier pass can't pass for this one. The
 setup of the PSRAM follows the SDK's published sequence (pico-sdk 2.3.1,
 `src/rp2_common/hardware_psram/psram.c`: `psram_detect_size()`, `psram_configure_params()`,
@@ -110,7 +115,7 @@ USB bus while you load or flash.**
    ```
 
    Expect the banner `PARK IMAGE, in flash`, a pass with `info: flash write test not run`, and
-   `RESULT: PASS`. From then on the board starts hwcheck_park at every power-up and may stay
+   `RESULT: PASS`. The LED blinks slowly while it waits, fast during the pass. From then on the board starts hwcheck_park at every power-up and may stay
    plugged in. `run.py --flash` runs its flash write test (1 MB to 16 MB, the image kept). Run
    `--flash` only on a board whose RAM-only pass (step 3) found all 16 MB with no aliasing: on a
    smaller part that wraps, that test's erases and markers would land on the first MB and

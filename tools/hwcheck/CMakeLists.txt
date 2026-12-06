@@ -34,6 +34,7 @@ function(hwcheck_image name binary_type park)
         hwcheck_flash.c
         hwcheck_psram.c
         hwcheck_wifi.c
+        hwcheck_led.c
     )
     pico_set_binary_type(${name} ${binary_type})
     target_compile_options(${name} PRIVATE -Wall -Wextra)

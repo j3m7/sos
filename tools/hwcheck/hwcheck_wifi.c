@@ -38,7 +38,11 @@ static int on_result(void *env, const cyw43_ev_scan_result_t *r) {
 }
 
 void hw_wifi_checks(void) {
+#if HWCHECK_PARK
+    int r = hw_led_wifi_up();       // started at boot and kept up: it drives the LED
+#else
     int r = cyw43_arch_init();
+#endif
     hw_result(r == 0, "wifi init", "cyw43_arch_init() %d", r);
     if (r)
         return;
@@ -66,5 +70,7 @@ void hw_wifi_checks(void) {
               "start %d; %u access points (%u reports) in %.1f s, strongest %d dBm, channels %s", r,
               s.aps, s.reports, (double)(time_us_64() - t) / 1e6, s.aps ? s.strongest : 0,
               s.aps ? chans : "none");
+#if !HWCHECK_PARK
     cyw43_arch_deinit();
+#endif
 }

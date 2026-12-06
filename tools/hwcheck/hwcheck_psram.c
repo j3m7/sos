@@ -113,7 +113,10 @@ static bool walking_bits(void) {
 void hw_psram_checks(uint pass) {
     static bool up;
     if (!up) {
-        if (!setup())
+        hw_flash_quiet_begin();         // the PSRAM's ID and setup go through the QMI, out of XIP
+        bool ok = setup();
+        hw_flash_quiet_end();
+        if (!ok)
             return;
         up = true;
         psram_bytes = size_by_aliasing();
