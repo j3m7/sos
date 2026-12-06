@@ -67,6 +67,8 @@ typedef struct shell shell_t;
                                // and not stopped by Ctrl-Z (docs/design/jobs.md §3.1, §3.4)
 #define SHELL_GLOB     0x100   // its argument words are paths: a pattern in one is expanded into
                                // the names that match (docs/design/globbing.md §3.1)
+#define SHELL_GLOB_DEST 0x200  // with SHELL_GLOB: its last path word is a destination that must
+                               // match one name: cp and mv (globbing.md §3.1)
 
 // A word that may follow a command or another word, e.g. "sync" after "time". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
@@ -107,7 +109,7 @@ typedef bool (*shell_ask_complete_fn)(shell_t *sh, shell_value_fn fn, void *arg)
 //   is NULL. A word may hold spaces (`cat 'my file'`), or be empty (`cat ''`).
 // A table that shell_execute() dispatches from sets exactly one of them in every entry, and
 // `runv` in every entry flagged SHELL_PATH or SHELL_GLOB (shell_tables_check()): expanded words
-// aren't in the line's buffer, so words_join() can't join them. Tables only Tab reads (the
+// aren't in the line's buffer, so words_join() can't join them. SHELL_GLOB_DEST needs SHELL_GLOB. Tables only Tab reads (the
 // pipeline stages, pipe_stage_table) set neither. Tables end with an entry whose name is NULL.
 typedef struct {
     const char *name;
@@ -118,8 +120,8 @@ typedef struct {
 } shell_cmd_t;
 
 // The first entry of the NULL-terminated `tables` that breaks the rule above (neither handler
-// or both, or SHELL_PATH or SHELL_GLOB without `runv`), or NULL if none does. shell.c checks its tables with
-// it at startup in debug builds; tests/test_files.c checks files_commands.
+// or both, SHELL_PATH or SHELL_GLOB without `runv`, SHELL_GLOB_DEST without SHELL_GLOB), or NULL
+// if none does. shell.c checks its tables with it at startup in debug builds; tests/test_files.c checks files_commands.
 const shell_cmd_t *shell_tables_check(const shell_cmd_t *const *tables);
 
 // Receives the next line typed after shell_ask(): as typed (not trimmed), or NULL if the

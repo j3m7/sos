@@ -632,7 +632,8 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
 // get it), e.g. "echo a   b" for `echo "a   b"`.
 // The fake commands flagged SHELL_GLOB (t_files below).
 static bool globbed(const char *name) {
-    static const char *const names[] = {"cat", "head", "grep", "wc", "tar", "jobg", NULL};
+    static const char *const names[] = {"cat", "head", "grep", "wc", "tar", "jobg", "cp", "mv",
+                                        "rm", NULL};
     for (int i = 0; names[i]; i++)
         if (!strcmp(name, names[i]))
             return true;
@@ -954,6 +955,9 @@ static const shell_cmd_t t_files[] = {
     {"grep", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"wc", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"tar", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN | SHELL_HIDDEN},
+    {"cp", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
+    {"mv", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
+    {"rm", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
     {"echo", NULL, NULL, NULL, 0}, {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN},
     {"chat", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
@@ -3227,6 +3231,30 @@ TEST(glob_words_that_name_one_file) {
     CHECK(!strcmp(executed[1], "tar tf *.zip"));
     type("tar cf b*.tar a*\r");                 // a new archive's name; the paths expand
     CHECK(!strcmp(executed[2], "tar cf b*.tar a.tar"));
+}
+
+// #987: cp's and mv's last path word is a destination: one name, as the words above.
+TEST(glob_destination_names_one_file) {
+    static const char *const card[] = {"/a.txt", "/b.txt", "/d1/", "/d2/", NULL};
+    static const char *const one[] = {"/a.txt", "/b.txt", "/d1/", NULL};
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("cp *.txt d*\r");
+    CHECK_OUT("cp *.txt d*\nambiguous destination: d*\nsos> ");
+    clear_out();
+    type("cp *.txt\r");                         // the only path word is the destination too
+    CHECK_OUT("cp *.txt\nambiguous destination: *.txt\nsos> ");
+    clear_out();
+    type("mv * /d1\r");                         // * names a.txt b.txt d1 d2 as sources: fine
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "mv a.txt b.txt d1 d2 /d1"));
+    stub_glob_fs_set(one);
+    type("mv *.txt d*\r");                      // one match: the destination
+    CHECK(!strcmp(executed[1], "mv a.txt b.txt d1"));
+    type("cp a* new*\r");                       // none: as typed, a new name
+    CHECK(!strcmp(executed[2], "cp a.txt new*"));
+    type("rm *.txt d*\r");                      // rm has no destination: all expand
+    CHECK(!strcmp(executed[3], "rm a.txt b.txt d1"));
 }
 
 // §3.3: a relative match that reads as an option or a count gets ./ in front; sorted by name.

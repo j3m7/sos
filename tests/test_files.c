@@ -511,7 +511,12 @@ TEST(table_check_finds_the_entry_that_breaks_the_rule) {
     const shell_cmd_t *const t_both[] = {good, both, NULL};
     const shell_cmd_t *const t_none[] = {none, good, NULL};
     const shell_cmd_t *const t_flat[] = {good, flat_path, NULL};
+    static const shell_cmd_t lone_dest[] = {
+        {"cp", NULL, t_runv, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST},
+        {"dest", NULL, t_runv, NULL, SHELL_PATH | SHELL_GLOB_DEST}, {0}};
     const shell_cmd_t *const t_empty[] = {NULL};
+    const shell_cmd_t *const t_dest[] = {good, lone_dest, NULL};
+    CHECK(shell_tables_check(t_dest) == &lone_dest[1]);   // a destination with no SHELL_GLOB
     CHECK(shell_tables_check(t_good) == NULL);
     CHECK(shell_tables_check(t_both) == &both[1]);
     CHECK(shell_tables_check(t_none) == &none[0]);
