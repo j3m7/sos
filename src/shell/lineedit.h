@@ -34,14 +34,19 @@ typedef struct {
     size_t cursor;                  // 0..len, on a character boundary
     char kill[LINEEDIT_MAX];
     size_t kill_len;
+    // Some of the line's text was lost: typed past LINEEDIT_MAX (lineedit_insert()) or cut by
+    // lineedit_set(). Enter must refuse such a line rather than run what is left of it (#1067).
+    // Cleared with the line: lineedit_clear(), lineedit_set() with a text that fits, or every
+    // character deleted.
+    bool lost;
 } lineedit_t;
 
-// Empty line, cursor at 0. The kill buffer is kept.
+// Empty line, cursor at 0, nothing lost. The kill buffer is kept.
 void lineedit_clear(lineedit_t *le);
 
 // Replace the line with `text` (valid UTF-8, at most LINEEDIT_MAX bytes; longer is cut at a
-// character boundary; zero-width characters at its start are left out), cursor at the end: what
-// Up/Down put in. The kill buffer is kept. Returns the bytes left out at the start, so a position
+// character boundary, and the line is marked lost; zero-width characters at its start are left
+// out), cursor at the end: what Up/Down put in. The kill buffer is kept. Returns the bytes left out at the start, so a position
 // in `text` is that much less in the line.
 size_t lineedit_set(lineedit_t *le, const char *text, size_t n);
 
@@ -55,7 +60,8 @@ void lineedit_set_cursor(lineedit_t *le, size_t at);
 
 // Insert n bytes of complete characters at the cursor, which moves past them. At the start of the
 // line, leading zero-width characters are left out (the line never starts with one). Nothing is
-// inserted and false returned if they don't all fit, or if nothing is left to insert.
+// inserted and false returned if they don't all fit (the line is then marked lost: the bytes were
+// typed and are gone), or if nothing is left to insert (not a loss).
 bool lineedit_insert(lineedit_t *le, const char *s, size_t n);
 
 // Cursor moves. Each returns true if the cursor moved.
