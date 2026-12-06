@@ -476,6 +476,18 @@ the script prints `REFUSED  mail sync: <reason>`, skips the steps that need it, 
 exits 3 when nothing failed (0 all passed, 1 a step failed, 2 it couldn't run) (#712).
 With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
 goes on from it.
+## Directory tables soak
+
+`tools/board/dirtable-soak.py` is the 24-hour soak of the directory tables (#1008). Over SSH it
+runs a create, rename, move and delete loop in a 2,000-file directory, plus optionally a
+directory too large for a table (`--big-files`). It checks every answer against its own model,
+compares the whole listing every 300 operations, and writes memory and the tables' counters to a
+CSV every 10 minutes. It stops at the first mismatch, reset or self-check line. It resumes from
+its state file when run again, and `--report` sums a run up. The procedure, with the console
+steps it can't do over SSH (`sd unmount`, `sd check`, `sd rbench`), is
+[dirtable-soak.md](dirtable-soak.md).
+
+
 ## Glitch detector resets
 
 SOS arms the RP2350's glitch detector by software at boot, at the highest sensitivity, on every

@@ -982,7 +982,8 @@ self-check's error line; there must be none. Times from that run are not compare
    `heap_alloc_reserved()`, `tls.c` and `lua_mem.c`), `src/files/README.md`, then the board runs of
    §9.5 (Release, then Debug with the self-check). Needs #1007 merged for the combined figures.
 5. **On by default** once the board runs of §9.5 and a soak on dev-1 pass (§12, decisions 9 and
-   13: 24 h of normal use plus a scripted create/mv/rm loop in a 2,000-file directory); #357,
+   13: 24 h of normal use plus a scripted create/mv/rm loop in a 2,000-file directory; the
+   procedure is [dirtable-soak.md](../dirtable-soak.md), the loop `tools/board/dirtable-soak.py`); #357,
    [email-sync.md](email-sync.md)'s cost text (§5: "a rename takes about 0.7 s") and the mail cap's
    reasoning updated (the cap itself stays at 2,000 for v0.2.0, revisited with the soak's data).
    If the soak isn't done when v0.2.0 is released, v0.2.0 ships with `SOS_FEATURE_DIRTABLE` built
