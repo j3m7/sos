@@ -46,11 +46,16 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 - **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip`, `tar` and
   Lua's `sos.http.download` never write over one: they refuse with `x.part: exists (move or
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
-- **A name too long to take `.part`** (FatFs allows 255 characters: 251 and more) is written
-  to its name cut to 250 characters + `.part`, in the same directory, by all of them
-  (`src/files/partname.h`); the cut never splits a character. Replacing an existing file whose
-  name is too long to take `.old` (252 and more) moves it aside to its name cut to 251
-  characters + `.old` the same way.
+- **A name too long to take `.part`** is written to its name cut short + `.part`, in the same
+  directory, by all of them (`src/files/partname.h`, #882), so that SOS can still address a
+  left-over one: the temporary's name stays within FatFs's 255 UTF-16 units and the 255 bytes
+  `f_readdir` returns whole, and its whole path within the 255 bytes the commands accept
+  (`PATH_LEN`). The cut never splits a character. With no room for even one character of the
+  name (a directory path of 250 bytes or more), the write is refused up front: `path too long`.
+  Replacing an existing file whose name is too long to take `.old` moves it aside to its name
+  cut the same way + `.old`. A typed line holds 255 characters, so `rm <path>` can't be typed
+  for a path of 253 bytes or more; such a left-over is removed from Lua
+  (`sos.remove("<path>")` takes 255 bytes).
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
