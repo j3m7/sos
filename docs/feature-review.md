@@ -76,7 +76,7 @@ want to see it).
    You should see: the line is discarded and a fresh prompt.
 3. Type `wi` and press Tab.
    You should see: `wifi ` completed.
-4. Type `time s`, press Tab twice.
+4. Type `timectl s`, press Tab twice.
    You should see: a beep, then `sync` and `server` listed.
 5. Type `man ` and press Tab twice (manual pages must be on the card; section 9 installs them).
    You should see: the page names.
