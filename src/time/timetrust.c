@@ -22,7 +22,7 @@ int64_t timetrust_window_s(unsigned sync_hours) {
 bool timetrust_clock_checked(const timetrust_clock_t *c) {
     if (!c->set || c->check_owed)
         return false;
-    if (c->have_nts && c->from_rtc && !c->boot_checked && c->network_possible)
+    if (c->from_rtc && !c->boot_checked && c->network_possible)
         return false;                       // the boot check hasn't looked yet
     return true;
 }

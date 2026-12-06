@@ -26,6 +26,7 @@ enum {
     GLOB_ROLE_REDIRECT,         // `> <path>`, `>> <path>`, `| tee [-a] <path>`
     GLOB_ROLE_ARCHIVE,          // tar's archive word: the word after a mode word with f
     GLOB_ROLE_DIRECTORY,        // tar's -C <dir>
+    GLOB_ROLE_DEST,             // the last path word of a SHELL_GLOB_DEST command (cp, mv)
 };
 
 // What the line runner knows of a command name: its table flags (SHELL_GLOB, shell.h), or

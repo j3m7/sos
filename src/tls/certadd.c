@@ -729,7 +729,7 @@ static bool certadd_start(shell_t *sh, char *args) {
     }
     // The checks compare dates: without the time, an expired certificate would pass (§4.3).
     if (!timesync_clock_set()) {
-        shell_eprintf(sh, CMD ": the clock isn't set: run 'time sync' first\n");
+        shell_eprintf(sh, CMD ": the clock isn't set: run 'timectl sync' first\n");
         return false;
     }
     // The same check as before writing (add_root(), which makes it again): said now, it saves

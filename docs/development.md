@@ -54,7 +54,7 @@ PASS  main merged  origin/main 6eefcb1b515b is in my-branch
 PASS  just test
 PASS  just lint
 PASS  clang-tidy (changed sources)
-PASS  features-fast (full minimal offline pico2 full-test)
+PASS  features-fast (full no-lua no-mail plus2w full-test)
 
 needs: a dev-1 run before merging (firmware changed):
   ...
@@ -276,6 +276,8 @@ development = yes            # a public development key is expected here (defaul
 key         = <64 hex digits>    # an accepted key's hash, one line per key
 key         = <64 hex digits>
 host        = sos            # its SSH address, for the board scripts (default: sos)
+board       = pico2_w        # its PICO_BOARD (default pico2_w; also
+                             #   pimoroni_pico_plus2_w_rp2350)
 
 [FEDCBA9876543210]
 name = breadboard
@@ -287,6 +289,20 @@ A key's hash is the SHA-256 of a public key, what `bootkey` prints on a board an
 board's OTP holds; the file holds no private key. Raise a shared board's `min-image`, and tell
 the people who share it, when a change makes older firmware unsafe on it.
 `tools/board/boards.sh list` prints what the file says.
+
+**The board's type.** `board` names the board as `PICO_BOARD` does (`cmake/board.cmake`):
+`pico2_w` when absent, or `pimoroni_pico_plus2_w_rp2350` for the Pimoroni Pico Plus 2 W.
+`flash.sh` reads the board an image was built for from its binary info (`picotool info -l`,
+`pico_board`) and refuses one built for another type, or one whose board can't be read: a Pico
+2 W image on a Plus 2 W would look for its configuration and root secret at the 4 MB mark and
+make a second root secret there (docs/design/board-plus2w.md §6.2). It also refuses an `.elf`
+or `.uf2` given in place of the `.bin`. `provision.sh` takes the flash size from the type
+(4 MB, or 16 MB on the Plus 2 W) and refuses a `-f` that disagrees; `just provision <serial>
+<file> <build dir>` provisions from the board's own build (`build-plus2w-release` for the Plus).
+`just flash-check-all` checks every build directory against the board found, so on a
+`pico2_w` board the `build-plus2w*` directories fail it, as they should. Older checkouts'
+`boards.sh` refuse the `board` field: add it to a section only once every
+checkout that flashes that board has it.
 
 **The board's address.** The board scripts (`smoke.py`, `mail-test.py`, `echo-latency.py`) take
 the board as `--board` (default: the one shared board) and reach it over SSH at its `host`. A
@@ -407,7 +423,7 @@ tools/board/lock.sh release --who NAME
 checks the same, and refuses a test-account file others can read (chmod 600).
 
 - **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
-  `net`, `temp`, `power`, `time`, `time zone`, `tls roots`, `wifi`, two pings (one by name),
+  `net`, `temp`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
   `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and Lua (`sos.hash`,
   `sos.http`).
 - **In `/smoke`:** a file round trip: write and hash, `fetch`, gzip (the decompressed hash must
@@ -425,6 +441,14 @@ checks the same, and refuses a test-account file others can read (chmod 600).
   site, `sos.hashfile`, `sos.stdin`, a background script, Ctrl-C). Each runs over SSH in a
   directory of its own (`/smoke-pipes`, `/smoke-lua`), removed at the end.
 
+**A board without a card** (the Plus 2 W in phase 1, docs/design/board-plus2w.md §8.3):
+`--no-card` leaves out `sd`, `log`, `man`, `timectl zone`, the `/smoke` round trip, the console's
+`health run card`, and every module that needs the card; instead it checks that `log` says `no
+card mounted` and that the `card` health check is a SKIP. A module needs the card unless it says
+`NEEDS_CARD = False` (then it reads and writes no file, and no `DIR` is made for it on a
+card-less run): `load` and `jobs` do. `--only` naming a module that needs the card, with
+`--no-card`, is refused.
+
 `--only pipes,lua` runs only those modules (`core` names the steps above). A PR that adds or
 changes a feature adds or extends its module, instead of a scratch script for its board run:
 
@@ -433,6 +457,7 @@ changes a feature adds or extends its module, instead of a scratch script for it
 SECTION = "12"                     # its docs/feature-review.md section
 DIR = "/smoke-<feature>"           # made before the steps, removed after
 FILES = ["a.txt"]                  # what the steps may leave in DIR
+# NEEDS_CARD = False               # only if no step reads or writes a file (--no-card runs it)
 STEPS = [
     ("name", ("command", [r"regex the output must match", ...])),
     ("name", ("help | more", [r"q quits"], {"keys": "q"})),   # keys typed 2 s later
@@ -699,9 +724,9 @@ address and ends in a hard fault instead.
 
 ## Test commands: the RTC crystal's load
 
-`time load 7` and `time load 12.5` (console only) set the PCF8523's crystal load (CAP_SEL;
+`timectl load 7` and `timectl load 12.5` (console only) set the PCF8523's crystal load (CAP_SEL;
 see [RTC crystal load](time.md#rtc-crystal-load)) without a reflash, so a board run can show the
-bit and put it back. `time load` shows the load in force and the build's. The change is logged
+bit and put it back. `timectl load` shows the load in force and the build's. The change is logged
 (`rtc: crystal load set to 7 pF (was 12.5 pF), by test command`) and makes the next sync a new
 drift baseline, as a boot that changes it does. It is not a setting: the configuration isn't
 touched, and the next boot sets the build's `SOS_RTC_LOAD_PF` again.
@@ -833,12 +858,12 @@ and on `src/`.
 ## Time zone bundle
 
 `tz/zones.bundle` gives each IANA time zone's current rule, one line per zone, for example
-`Europe/Madrid CET-1CEST,M3.5.0,M10.5.0/3`. It's the file `time zone` reads on the card (#240).
+`Europe/Madrid CET-1CEST,M3.5.0,M10.5.0/3`. It's the file `timectl zone` reads on the card (#240).
 It's committed, so nobody needs to build it except whoever updates the release.
 
 - **To update:** write the new release (for example `2026g`) in `tz/VERSION` and run
   `tools/tz-bundle.sh`, then commit `tz/VERSION`, `tz/zones.bundle` and `tz/zones.bundle.gz`
-  (the bundle gzipped with `gzip -9n`: what `time zone install` downloads, #994; its SHA-256
+  (the bundle gzipped with `gzip -9n`: what `timectl zone install` downloads, #994; its SHA-256
   is compiled into the firmware by `cmake/bundle_hashes.cmake`). `tools/tz-bundle.sh --gzip`
   writes the `.gz` alone from the committed bundle. The diff shows which zones changed.
 - **What the script does:** it downloads `tzdata` and `tzcode` for that release from
@@ -885,7 +910,7 @@ warns about a few things GCC doesn't.
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request, every push to `main` and nightly on
-`main` (09:23 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same
+`main` (01:41 UTC), on GitHub-hosted runners, in an `archlinux` container. Arch has the same
 compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
 fails here fails locally too. Its jobs, side by side:
 
@@ -899,9 +924,8 @@ fails here fails locally too. Its jobs, side by side:
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
   combination and the cache check: the debug preset in its feature combinations, plus the
   `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ),
-  the other release images as Release (`offline-release`, `pico2-release`, `headless-release`:
-  the features of the `offline`, `pico2` and `headless` presets at `-O2`, as `tools/release/build.sh`
-  builds them, #662) and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
+  the Pimoroni Pico Plus 2 W as Debug and Release (`plus2w`, `plus2w-release`, as
+  `tools/release/build.sh` builds it, #662) and the burn image (`SOS_BURN_IMAGE=ON`, built only). Any warning fails a shard. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
   uploads its build logs.
 - **host tests (Fortify):** the host tests, and every fuzz target's replay of its corpus (no
@@ -924,6 +948,23 @@ fails here fails locally too. Its jobs, side by side:
   than the size asked for (4104 for 4096), where ASan gives the size exactly: a test that
   checks a tag's bytes asks the allocator what a block counts as (`test_tar.c`, `hash_block()`).
 
+**The nightly run and toolchain drift.** `archlinux:latest` moves: a new shellcheck, GCC or
+clang-tidy can fail code that passed yesterday (shellcheck 0.12.0's SC2337 failed every PR's
+lint on 2026-12-06, #1073). The nightly run is there so such a change breaks `main` once,
+overnight, rather than the next pull request. Its start is best-effort: GitHub starts
+scheduled runs late, often by hours (about 9 h in 12-2026), so 01:41 UTC lands it before the
+PST working day. Every run's setup step prints one `tool versions:` line (shellcheck, clang,
+gcc, python, cmake and, for firmware jobs, arm-none-eabi-gcc), and the `tool versions` group
+under it has the rest: compare it with the last green run to see what moved.
+
+- **Who sees a failure:** GitHub emails a failed scheduled run to whoever last changed the
+  workflow's `schedule:`, and the Reviewer session watches `main`'s CI and checks the nightly
+  result at the start of the day. A red nightly on `main` comes before any new merge.
+- **What to do:** fix forward on `main`, in a small PR of its own that rewrites what the new
+  version flags, keeping each check's meaning (#1073 is the example). Never pin the tool, never
+  disable the check, and don't merge other PRs around a red `main`: they would fail the same
+  way. Re-run a failure only once it's clear it was the runner, not the code.
+
 A second workflow, `.github/workflows/msan.yml`, runs the host tests nightly (and on demand) under
 MemorySanitizer: reads of uninitialized memory, which the ASan/UBSan build above doesn't see.
 It is not a required check. Locally:
@@ -941,38 +982,43 @@ Known reports in third-party code (two in FatFs, benign) are in `tests/msan.supp
 reason; a new report is a bug to fix, not a line to add there.
 
 A third, `.github/workflows/release.yml`, makes a release from a tag `v*` (issue #658;
-docs/releasing.md has the whole process). It runs in four jobs:
+docs/releasing.md has the whole process). It runs in five jobs:
 
 1. **gate:** `tools/release/gate.sh`. The tag must be a release name (`vMAJOR.MINOR.PATCH` or
    `-rc.N`), annotated, signed by a key in `main`'s `keys/allowed_signers` and with a message.
    It must name a commit on `main` (or, for a patch release, on a protected `release/vX.Y`
    descending from `vX.Y.0`), and that commit's checks must be green: the 9 in `REQUIRED`,
    every check above.
-2. **build:** `tools/release/build.sh` builds the published presets, `offline` and `pico2`, from
-   scratch, unsigned, without ccache and without a warning, as Release. It uses no Actions
-   cache (the setup action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and
-   picotool built in the job's own pinned container, and no ccache directory is restored. The
-   SDK tree must match its commit, and `tools/release/deps.sh` refuses a library tree with
-   changes.
-   Only images without the Wi-Fi driver are built or published: its licenses may conflict with
-   the GPL (THIRD_PARTY.md, [building.md](building.md#release-images-and-wi-fi)). `just features` (and CI's feature
-   shards) builds offline, pico2 and headless both ways, with the debug preset's `-Og` and as
-   Release (`*-release`, #662), so a warning only `-O2` shows fails the PR that causes it, not
-   the release. Each image's `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the
-   tag.
-3. **package:** `tools/release/package.sh` adds the man and time zone bundles,
-   `provision.conf.example`, a tools tarball, the license texts the images ship with
-   (`sos-<tag>-licenses.tar.gz`, made by `tools/release/licenses.sh` in the offline build job;
-   refused without every text) and `SHA256SUMS`, then refuses the lot if
-   `tools/release/no-wifi-check.py` finds the Wi-Fi driver or its blob in any file (tarballs and
-   `.gz` files opened, nested ones too), or a file whose name isn't one package.sh makes (another
-   preset, another container or format, another tag). `tools/release/notes.sh` writes
-   the curated notes: the tag's message, the config schema against the previous release's,
-   dev-1's minimum image, and the dependency table from `tools/release/deps.sh`.
-4. **publish:** runs `tools/release/no-wifi-check.py` again on exactly the files it uploads,
-   attests their build provenance and creates the GitHub Release, a pre-release for `v0.x` and
-   candidates. It runs in the `release` environment, so it starts only after the user approves
-   the deployment on GitHub.
+2. **build:** `tools/release/build.sh` builds every target (`release`, `minsize`,
+   `plus2w`) from scratch, unsigned, without ccache and without a warning, as Release,
+   as a check: the images are deleted and only the build log is uploaded. No image leaves the
+   workflow until the Pico SDK carries cyw43-driver v2.0.0 (THIRD_PARTY.md,
+   [building.md](building.md#release-images-and-wi-fi)). It uses no Actions cache (the setup
+   action's `caches: "false"`): the Pico SDK is cloned at its pinned commit and picotool built
+   in the job's own pinned container, and no ccache directory is restored. The SDK tree must
+   match its commit. `just features` (and CI's feature shards) builds plus2w both ways,
+   with the debug preset's `-Og` and as Release (`plus2w-release`, #662), so a warning only
+   `-O2` shows fails the PR that causes it, not the release. Each image's
+   `SOS-COMMIT` must be the tagged commit and its `SOS-VERSION` the tag.
+3. **deps:** in the same container and checkout, `tools/release/deps.sh` writes the dependency
+   table (refusing a library tree with changes), `tools/release/licenses.sh` the license texts
+   (`sos-<tag>-licenses.tar.gz`, refused without every text) and `tools/release/source.sh` the
+   source archive (`sos-<tag>-source.tar.gz`: the tree and its submodules at their pins, not
+   the Pico SDK).
+4. **package:** `tools/release/package.sh` adds the man and time zone bundles,
+   `provision.conf.example` and `SHA256SUMS` to the deps job's files, then refuses the lot if
+   `tools/release/no-image-check.py --release` finds an image (by name, or by content: an ELF's
+   or UF2's magic anywhere, an RP2350 image's block marker, Intel HEX; gzip and tar opened by
+   their magic and nested ones too, a tar read to its end, other compressed formats refused; but
+   for an exact list of test files in the source, each up to a size), the Wi-Fi blob,
+   `local.cmake`, or a file whose name isn't one package.sh makes. `tools/release/notes.sh` writes the curated notes: the tag's message, the
+   config schema against the previous release's, how to build each target (with the Pico SDK's
+   commit), and the dependency table. Every job runs `no-image-check.py` on what it uploads as
+   an artifact, before uploading.
+5. **publish:** runs `tools/release/no-image-check.py --release` again on exactly the files it
+   uploads, attests their build provenance and creates the GitHub Release, a pre-release for
+   `v0.x` and candidates. It runs in the `release` environment, so it starts only after the user
+   approves the deployment on GitHub.
 
 The release container is pinned by digest, and its packages come from the Arch Linux Archive of
 the same day (the setup action's `archive-date`), so a release can be rebuilt with the same
@@ -980,13 +1026,15 @@ tools. Move both together, by hand, between releases.
 
 A pull request that changes the release tooling runs the workflow as a dry run under a
 stand-in tag, `v0.0.1-rc.1`, and so does a workflow_dispatch. The gate checks the newest `main`
-commit in the branch (a check still running there isn't judged), and every build, the packaging and the notes run. The result is kept as a
-workflow artifact for 7 days. A dry run makes no tag, attestation or Release.
+commit in the branch (a check still running there isn't judged), and every build, the deps
+job, the packaging and the notes run. The release files and the logs are kept as workflow
+artifacts for 7 days, with no image among them. A dry run skips the publish job, the only one
+with the `release` environment and write permissions: it makes no tag, attestation or Release.
 
 To see locally what a release would hold, from a clean checkout:
 
 ```sh
-for p in offline pico2; do
+for p in release minsize plus2w; do
     tools/release/build.sh $p v0.0.1-rc.1 dist || break
 done && tools/release/licenses.sh v0.0.1-rc.1 dist &&
     tools/release/package.sh v0.0.1-rc.1 dist dist/release

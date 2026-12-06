@@ -33,10 +33,11 @@ across a fix.
 
 ## Before
 
-1. Take dev-1 for the whole run, 26 hours with the setup and the end:
+1. Take dev-1 for the whole run, about 26 hours with the setup and the end. `lock.sh` takes
+   `--expect` up to 24 hours, so take it for 24 and extend it later (step 6):
 
    ```
-   tools/board/lock.sh take --board dev-1 --who <you> --expect 26h --pr <phase 4's PR> --note "dirtable soak"
+   tools/board/lock.sh take --board dev-1 --who <you> --expect 24h --pr <phase 4's PR> --note "dirtable soak"
    ```
 
    Name the board in every `lock.sh` call and in the script (`--board dev-1`): once more than one
@@ -106,13 +107,20 @@ across a fix.
 
 5. Set up the background use the board normally has. Leave the cron entries dev-1 already has;
    its mail sync is one of them. Add two cron entries for the soak, and note their numbers from
-   `cron`:
+   `cron`. At the console:
 
    ```
-   cron add every 15m -- fetch https://<a host the board's roots verify>/ /tmp/soak-fetch
-   cron add every 10m -- lua -e "local t = {} for i = 1, 2000 do t[i] = i end print(#t)"
+   mkdir /tmp
+   echo "local t = {} for i = 1, 2000 do t[i] = i end print(#t)" > /var/conf/soak-lua.lua
+   cron add every 15m -- fetch -f https://<a host the board's roots verify>/ /tmp/soak-fetch
+   cron add every 10m -- lua /var/conf/soak-lua.lua
    cron
    ```
+
+   If `/tmp` is already there, `mkdir` says so; go on. The fetch needs `-f`: without it, every
+   fetch after the first ends with `exists (-f replaces it)`. Cron runs a Lua task only as
+   `lua <file>`, with the file in a console-only path (`/var/conf` or `/sys`): it refuses
+   `lua -e`. Only the console writes there, so write the file at the console, not over SSH.
 
    The fetch is TLS traffic and heap use beside the tables. The Lua script uses core 1 and its
    heap. Both run while the loop runs.
@@ -134,6 +142,15 @@ across a fix.
    ```
 
    Only the loop's time counts toward the 24 hours, not the fill or any pause.
+
+   The slot from step 1 runs out before the soak ends. Before it does, from the workstation,
+   extend it by the time still to go, with an hour for the end:
+
+   ```
+   tools/board/lock.sh extend --board dev-1 --who <you> --expect <hours>h --note "dirtable soak"
+   ```
+
+   `extend` sets the slot to what you have held so far plus that time. It also takes up to 24 hours.
 
 7. Size the directory that is too large for a table. In it, the script's create is a lookup
    miss plus a search for free entries: 2 full scans. A delete or a read is at most 2. With 3
@@ -246,6 +263,7 @@ across a fix.
     time rm -r /soak-over
     cron del <n>            # the two soak entries from step 5, the higher number first
     cron del <n>
+    rm /var/conf/soak-lua.lua  # at the console: /var/conf is console-only
     ```
 
 15. Post the result on #1008:

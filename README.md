@@ -9,7 +9,7 @@ Wi-Fi. You log in with SSH, and from the shell you can:
 - run Lua scripts.
 
 It needs no operating system underneath and has no screen or keyboard. Everything runs on the
-RP2350's 520 KB of RAM and 4 MB of flash.
+RP2350's 520 KB of RAM and the board's 4 MB of flash (16 MB on the Pico Plus 2 W).
 
 The first release candidate, `v0.1.0-rc.1`, was tagged on 2026-12-02. One development board
 runs SOS day to day, with secure boot on.
@@ -71,7 +71,7 @@ runs SOS day to day, with secure boot on.
   - Secrets leave the board in the clear only on the USB serial console.
   - Changes to configuration and system files are allowed only from the console, not over SSH.
 - **Small:**
-  - The firmware image takes 1.5 to 1.7 MB of the 4 MB flash, depending on the build.
+  - The firmware image takes 1.5 to 1.7 MB of the Pico 2 W's 4 MB flash, depending on the build.
   - The shared heap is about 380 KB. Each subsystem's share is shown by `mem` and documented in
     [system.md](docs/system.md).
   - Large data lives on the card.
@@ -107,7 +107,10 @@ runs SOS day to day, with secure boot on.
 - Raspberry Pi Pico 2 W
 - Adafruit [PiCowbell Adalogger](https://www.adafruit.com/product/5703) (RTC and microSD slot)
 
-A plain Pico 2, without Wi-Fi, gets an offline build (no networking).
+The Pimoroni Pico Plus 2 W (RP2350B, 16 MB flash, 8 MB PSRAM) builds with the `plus2w` and
+`plus2w-release` presets. For now it runs without an Adalogger: no card and no RTC (the time comes
+from NTS at each boot), and its PSRAM isn't used
+([docs/design/board-plus2w.md](docs/design/board-plus2w.md)).
 
 ## Quick start
 
@@ -156,7 +159,7 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 | [Lua scripts](docs/lua.md) | running scripts, autorun, the `sos` library, modules, HTTPS from Lua |
 | [Logging, watchdog, temperature and memory](docs/system.md) | the system log and log files, the watchdog and crash reports, health checks, chip temperature, memory layout and what runs together in the heap |
 | [Feature review runbook](docs/feature-review.md) | a hands-on walk through every feature on a board, for a human review |
-| [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's images and notes; sealing a release for your board |
+| [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's source archive and notes (no images); building and sealing a release for your board |
 | [Securing a board](docs/security/README.md) | the root secret in OTP and secure boot: design, decisions, runbooks |
 | [Development environment](docs/development.md) | dependencies outside the repository, VMs, SWD debugging, signed builds, the flash guard |
 | [Reference documentation](docs/README.md) | datasheets and manuals for the hardware and SDK |
@@ -169,7 +172,8 @@ its subsystem works. The manual pages are written in [`man/`](man/README.md).
 
 SOS is licensed under the GNU General Public License v3.0 or later; see [`LICENSE`](LICENSE).
 Code copied from other projects, the libraries linked into the firmware and their licenses are
-listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The Wi-Fi driver's licenses allow redistribution
-only with Raspberry Pi chips, or only for non-commercial use, which may conflict with the GPL; so
-releases publish only images built without it (offline, pico2). Build an image with Wi-Fi
-yourself ([docs/building.md](docs/building.md)).
+listed in [`THIRD_PARTY.md`](THIRD_PARTY.md). The Wi-Fi driver's licenses, in the Pico SDK SOS
+builds with, allow redistribution only with Raspberry Pi chips, or only for non-commercial use,
+which may conflict with the GPL; so releases publish the source and no image until the SDK
+carries the driver's MIT release. Build the image for your board from a release's tag
+([docs/building.md](docs/building.md#release-images-and-wi-fi)).

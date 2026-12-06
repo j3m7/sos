@@ -46,9 +46,10 @@ hash1=$(bytes "$(rep 11 64)" | sha256sum); hash1=${hash1%% *}
 hash2=$(bytes "$(rep 22 64)" | sha256sum); hash2=${hash2%% *}
 head -c 64 /dev/zero > "$tmp/zeros.bin"
 
-# The stand-in picotool: `info <image> -b` prints the two lines the guard reads; `load` records
+# The stand-in picotool: `info <image> -b` prints the two lines the guard reads, `info <image> -l`
+# the image's board (FAKE_BOARD, default pico2_w; "none": no pico_board line); `load` records
 # its arguments and who held the slot of the board named "bench" at that moment, and fails
-# when FAKE_LOAD_FAIL is set.
+# when FAKE_LOAD_FAIL is set. FAKE_BOARD_FAIL makes only `info -l` fail.
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/picotool" <<FAKE
 #!/usr/bin/env bash
@@ -59,6 +60,13 @@ if [[ \$1 == load ]]; then
     exit 0
 fi
 [[ \${FAKE_FAIL:-} ]] && { echo "ERROR: fake failure" >&2; exit 1; }
+if [[ \$3 == -l ]]; then
+    [[ \${FAKE_BOARD_FAIL:-} ]] && { echo "ERROR: fake board failure" >&2; exit 1; }
+    echo "Build Information"
+    echo " sdk version:       2.3.1"
+    [[ \${FAKE_BOARD:-pico2_w} == none ]] || echo " pico_board:        \${FAKE_BOARD:-pico2_w}"
+    exit 0
+fi
 echo "Program Information"
 [[ \${FAKE_HASH:-verified} == none ]] || echo " hash:          \${FAKE_HASH:-verified}"
 echo " signature:     \${FAKE_SIG:-verified}"
@@ -524,7 +532,7 @@ if command -v picotool >/dev/null; then
     for _ in 1 2 3; do
         if picotool seal --quiet "$tmp/plain.bin" "$tmp/sealed.bin" \
                 "$root/keys/dev-INSECURE-1.pem" --sign --hash >/dev/null 2>&1 &&
-                picotool info -b "$tmp/sealed.bin" 2>&1 | grep -Eq '^ *signature: *verified'; then
+                grep -Eq '^ *signature: *verified' < <(picotool info -b "$tmp/sealed.bin" 2>&1); then
             sealed=true
             break
         fi
@@ -540,8 +548,12 @@ if command -v picotool >/dev/null; then
             printf '%b' "\\$(printf '%03o' $((old ^ 1)))" |
                 dd of="$tmp/badsig.bin" bs=1 seek="$sig_byte" conv=notrunc status=none
             conf "${benchconf[@]}"
-            run 0 "signature verified" "real picotool: a sealed image" "${b1[@]}" \
+            # It has no binary info, so the board check that follows refuses it: the real
+            # picotool's answer for an image whose board can't be read (fails closed).
+            run 3 "signature verified" "real picotool: a sealed image" "${b1[@]}" \
                 SOS_FLASH_PICOTOOL=picotool -- "$tmp/sealed.bin"
+            run 3 "no pico_board line" "real picotool: no binary info, board refused" \
+                "${b1[@]}" SOS_FLASH_PICOTOOL=picotool -- "$tmp/sealed.bin"
             run 3 "signature doesn't verify" "real picotool: one signature byte changed" \
                 "${b1[@]}" SOS_FLASH_PICOTOOL=picotool -- "$tmp/badsig.bin"
         else
@@ -555,6 +567,61 @@ if command -v picotool >/dev/null; then
 else
     echo "flash guard: picotool not installed: the real-signature checks are skipped"
 fi
+
+# The board's type (board =, docs/design/board-plus2w.md §6.2): the image must be built for it,
+# read from its binary info, and an image whose board can't be read is refused (fails closed).
+plus=EEEEEEEEEEEEEEEE
+conf "[$board]" "key = $hash1" "[$plus]" "name = plus" "board = pimoroni_pico_plus2_w_rp2350" \
+    "key = $hash1" "[$other]" "open = yes"
+run 0 "image built for pico2_w, this board's type" "no board =: pico2_w" "$C" -- "$tmp/key1.bin"
+run 3 "is built for pimoroni_pico_plus2_w_rp2350, and this board is pico2_w" \
+    "a Plus 2 W image on a Pico 2 W" "$C" FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 -- "$tmp/key1.bin"
+run 0 "image built for pimoroni_pico_plus2_w_rp2350" "a Plus 2 W image on the Plus 2 W" "$C" \
+    SOS_FLASH_SERIAL=$plus FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 -- "$tmp/key1.bin"
+run 3 "is built for pico2_w, and this board is pimoroni_pico_plus2_w_rp2350" \
+    "a Pico 2 W image on the Plus 2 W" "$C" SOS_FLASH_SERIAL=$plus -- "$tmp/key1.bin"
+run 3 "is built for pico2, and this board is pico2_w" "a plain Pico 2 image on a Pico 2 W" "$C" \
+    FAKE_BOARD=pico2 -- "$tmp/key1.bin"
+run 3 "no pico_board line" "no binary info: refused" "$C" FAKE_BOARD=none -- "$tmp/key1.bin"
+run 3 "picotool failed: ERROR: fake board failure" "picotool fails on the board: refused" "$C" \
+    FAKE_BOARD_FAIL=1 -- "$tmp/key1.bin"
+run 3 "is built for pico2_w, and this board is" "-n says it too, and nothing is loaded" "$C" \
+    SOS_FLASH_SERIAL=$plus -- "$tmp/key1.bin"
+run 3 "is built for pimoroni_pico_plus2_w_rp2350" "an open board checks the type too" "$C" \
+    SOS_FLASH_SERIAL=$other FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 -- "$tmp/unsigned.bin"
+run 3 "is built for pico2_w, and this board is" "SOS_FLASH_UNGUARDED: the type still checked" \
+    "$C" SOS_FLASH_SERIAL=$plus SOS_FLASH_UNGUARDED=1 -- "$tmp/unsigned.bin"
+run 3 "isn't installed, so the board" "no picotool on an open board: refused" "$C" \
+    SOS_FLASH_SERIAL=$other SOS_FLASH_PICOTOOL="$tmp/absent-picotool" -- "$tmp/unsigned.bin"
+run 0 "flash guard: off" "no file: the type isn't checked" "$N" \
+    FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 -- "$tmp/key1.bin"
+conf "[$board]" "board = pico_w"
+run 1 "board: pico2_w or pimoroni_pico_plus2_w_rp2350" "a board type SOS doesn't build" \
+    "$C" -- "$tmp/key1.bin"
+# For real (no -n): a type refusal loads nothing.
+rm -f "$tmp/load-args"
+conf "[$plus]" "name = plus" "board = pimoroni_pico_plus2_w_rp2350" "key = $hash1"
+out=$(env -u SOS_FLASH_UNGUARDED XDG_CONFIG_HOME="$tmp/noconfig" SOS_FLASH_SERIAL=$plus \
+      SOS_FLASH_PICOTOOL="$fakepico" PATH="$tmp/bin:$PATH" "$C" \
+      "$flash" -w "$tmp/work" "$tmp/key1.bin" 2>&1 < /dev/null)
+check 3 "is built for pico2_w, and this board is" "for real: a type refusal" "$out" "$?"
+[[ ! -e $tmp/load-args ]] || { echo "FAIL: a type refusal loaded: $(cat "$tmp/load-args")"
+                               failed=$((failed + 1)); }
+out=$(env -u SOS_FLASH_UNGUARDED XDG_CONFIG_HOME="$tmp/noconfig" SOS_FLASH_SERIAL=$plus \
+      SOS_FLASH_PICOTOOL="$fakepico" PATH="$tmp/bin:$PATH" "$C" FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 \
+      "$flash" -w "$tmp/work" "$tmp/key1.bin" 2>&1 < /dev/null)
+check 0 "image built for pimoroni_pico_plus2_w_rp2350" "for real: the right type loads" "$out" "$?"
+[[ $(cat "$tmp/load-args" 2>/dev/null) == *"--ser $plus"* ]] ||
+    { echo "FAIL: the right type didn't load: $(cat "$tmp/load-args" 2>/dev/null)"; failed=$((failed + 1)); }
+rm -f "$tmp/load-args"
+
+# An ELF or a UF2 file is not a .bin: refused before anything is checked or loaded.
+conf "[$board]" "key = $hash1"
+{ printf '\177ELF'; cat "$tmp/key1.bin"; } > "$tmp/image.elf"
+{ printf 'UF2\n'; cat "$tmp/key1.bin"; } > "$tmp/image.uf2"
+run 3 "is an ELF file; this loads a .bin" "an ELF file" "$C" -- "$tmp/image.elf"
+run 3 "is a UF2 file" "a UF2 file" "$C" -- "$tmp/image.uf2"
+run 3 "is an ELF file" "an ELF file, no boards.conf" "$N" -- "$tmp/image.elf"
 
 if [[ $failed -eq 0 ]]; then
     echo "flash guard: all checks passed"

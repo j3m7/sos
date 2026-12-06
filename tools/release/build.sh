@@ -5,17 +5,18 @@
 # One release image (issue #658), as .github/workflows/release.yml builds it: a CMake preset from
 # scratch in a build directory of its own, then sos.uf2, sos.bin and sos.elf copied out under
 # release names. The ELF keeps its symbols, for addr2line against a fault record's addresses.
-# release.yml builds and publishes only offline and pico2, the presets without the Wi-Fi driver
-# (THIRD_PARTY.md); the others are for building yourself, as docs/building.md shows, and
-# release-dev for testing a candidate on a development board (docs/releasing.md).
+# release.yml builds every preset below but release-dev as a check and publishes none of them
+# (docs/design/build-targets.md §6, THIRD_PARTY.md): people build their target from the tag, as
+# the release notes and docs/building.md show; release-dev is for testing a candidate on a
+# development board (docs/releasing.md).
 #
 #   tools/release/build.sh PRESET TAG OUTDIR [--describe WANT]
 #
-# PRESET: one of the supported set (release, minsize, offline, pico2, headless), built as Release
-# (minsize: MinSizeRel) and unsigned:
-# the user signs (or seals) for a board, never CI (docs/releasing.md). Or release-dev: the
-# release preset signed with the public development key keys/dev-INSECURE-1.pem, for development
-# boards that trust it; never for a board that should only run the user's images.
+# PRESET: one of the supported set (release, minsize, plus2w), built as Release (minsize:
+# MinSizeRel) and unsigned: the user signs (or seals) for a board, never CI (docs/releasing.md).
+# Or release-dev: the release preset signed with the public development key
+# keys/dev-INSECURE-1.pem, for development boards that trust it; never for a board that should
+# only run the user's images.
 #
 # Writes OUTDIR/sos-TAG-PRESET.{uf2,bin,elf,unsealed.elf} (release-dev:
 # sos-TAG-release-dev-INSECURE.*). The .unsealed.elf is the ELF as linked, before any seal: what
@@ -36,18 +37,18 @@ fi
 preset=$1 tag=$2 out=$3 want=${5:-}
 
 # Every release image is optimised: Release (-O2, set in CMakeLists.txt), or MinSizeRel (-Os)
-# for minsize. offline, pico2 and headless inherit the debug preset's build type (`just
-# features` builds them so); the -D below, given with --preset, overrides it.
+# for minsize. plus2w inherits the debug preset's build type (`just features` builds it so); the
+# -D below, given with --preset, overrides it.
 build_type=Release
 case $preset in
     minsize)
         cmake_preset=$preset key=none name=$preset build_type=MinSizeRel ;;
-    release|offline|pico2|headless)
+    release|plus2w)
         cmake_preset=$preset key=none name=$preset ;;
     release-dev)
         cmake_preset=release key=$root/keys/dev-INSECURE-1.pem name=release-dev-INSECURE ;;
     *)
-        echo "build: $preset is not a release preset (release, minsize, offline, pico2, headless, release-dev)" >&2
+        echo "build: $preset is not a release preset (release, minsize, plus2w, release-dev)" >&2
         exit 2 ;;
 esac
 

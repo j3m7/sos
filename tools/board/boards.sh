@@ -20,6 +20,9 @@
 #   open        = yes       # instead of keys: takes any image, nothing checked
 #   host        = sos2      # its SSH address, for the board scripts (tools/board/boardio.py);
 #                           #   needed when the file lists several boards (default: sos)
+#   board       = pico2_w   # its PICO_BOARD (cmake/board.cmake): pico2_w (the default) or
+#                           #   pimoroni_pico_plus2_w_rp2350. An image built for another
+#                           #   board is refused, and provision.sh takes the flash size from it
 #
 # No file: no key check, no lock, no floor; a fresh clone needs nothing. With a file, every
 # board flashed must have a section, and its keys (or `open`) say what it accepts.
@@ -31,9 +34,12 @@
 #   boards_target <serial or "">    sets $board_serial: the serial named, or, with none named,
 #                                   the one listed board attached (two: refused). Empty when
 #                                   neither. Says which board and why.
-#   board_check_image <image>       the image contains the board's min-image commit (and, a
-#                                   release image, is the release it says it is), and, on a
-#                                   shared board, is not a burn image or a console-only-forced one
+#   board_check_image <image>       the image is built for the board's type (its pico_board,
+#                                   read with picotool; refused when it can't be read), contains
+#                                   the board's min-image commit (and, a release image, is the
+#                                   release it says it is), and, on a shared board, is not a burn
+#                                   image or a console-only-forced one
+#   board_flash_bytes <type>        the flash size of a board type, in bytes
 #   board_release_tag <describe>    true when it is exactly vX.Y.Z or vX.Y.Z-rc.N (the release
 #                                   gate's rule, tools/release/gate.sh)
 #   board_check_tag <tag> <commit> <name>  a release image's tag is here, names its commit, and
@@ -44,8 +50,8 @@
 #                                   ($board_took=1: the caller releases it with board_release)
 #
 # As a command:
-#   tools/board/boards.sh list             serial, name, shared, development, min-image, host
-#                                          (tabs)
+#   tools/board/boards.sh list             serial, name, shared, development, min-image, host,
+#                                          board (tabs)
 #   tools/board/boards.sh default          the name of the one shared board; exit 3 if not one
 #   tools/board/boards.sh serial <name>    a board's serial by name (or serial); exit 3 if unlisted
 #
@@ -54,6 +60,7 @@
 # `picotool info -f`, which would reboot a running one.
 #
 # Environment: SOS_FLASH_GIT (the repository commits are looked up in; default $root),
+# SOS_FLASH_PICOTOOL (another picotool, for the image's board; the tests' stand-in),
 # SOS_FLASH_NO_LOCK=1 (skip the slot check, for emergencies), SOS_FLASH_SPECIAL_IMAGE=1 (allow a
 # burn or console-only-forced image, for docs/otp/dev-1/RUNBOOK.md), SOS_BOARD_WHO (the name
 # the slot is held under).
@@ -61,7 +68,7 @@
 boards_conf=${SOS_BOARDS_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/sos/boards.conf}
 boards_serials=()
 declare -A board_name=() board_shared=() board_dev=() board_min=() board_keys=() board_open=()
-declare -A board_host=()
+declare -A board_host=() board_type=()
 boards_loaded='' board_serial='' board_took=''
 
 # A mistake in the file: nothing in it is trusted.
@@ -86,7 +93,7 @@ boards_load() {
             [[ -z ${board_name[$s]+x} ]] || boards_bad $n "board $s has a second section"
             boards_serials+=("$s")
             board_name[$s]=$s board_shared[$s]=no board_dev[$s]=no board_min[$s]=''
-            board_keys[$s]='' board_open[$s]=no board_host[$s]=''
+            board_keys[$s]='' board_open[$s]=no board_host[$s]='' board_type[$s]=pico2_w
             continue
         fi
         [[ $line =~ ^[[:space:]]*([a-z-]+)[[:space:]]*=[[:space:]]*([^[:space:]]+)[[:space:]]*$ ]] ||
@@ -114,7 +121,11 @@ boards_load() {
             [[ $v =~ ^[A-Za-z0-9._@:-]+$ ]] ||
                 boards_bad $n "host: an SSH address (host, user@host or an IP address)"
             board_host[$s]=$v ;;
-        *) boards_bad $n "unknown field '$k' (name, shared, min-image, development, key, open, host)" ;;
+        board)
+            board_flash_bytes "$v" >/dev/null ||
+                boards_bad $n "board: pico2_w or pimoroni_pico_plus2_w_rp2350 (cmake/board.cmake)"
+            board_type[$s]=$v ;;
+        *) boards_bad $n "unknown field '$k' (name, shared, min-image, development, key, open, host, board)" ;;
         esac
     done < "$boards_conf"
     for s in "${boards_serials[@]}"; do
@@ -129,6 +140,50 @@ boards_load() {
 }
 
 boards_present() { boards_load; [[ -e $boards_conf ]]; }
+
+# The flash size of a board type (PICO_BOARD, as cmake/board.cmake lists them), in bytes; false
+# for a type that isn't one.
+board_flash_bytes() {
+    case $1 in
+    pico2_w) echo $((4 * 1024 * 1024)) ;;
+    pimoroni_pico_plus2_w_rp2350) echo $((16 * 1024 * 1024)) ;;
+    *) return 1 ;;
+    esac
+}
+
+# The image is built for the board's type (docs/design/board-plus2w.md §6.2): the SDK puts
+# PICO_BOARD in every image's binary info, which `picotool info -l` shows as pico_board. A Pico 2
+# W image on a Plus 2 W would look for its flash stores at the 4 MB mark, find them erased, and
+# make a second root secret there; the other way round, an image too big for the chip. Fails
+# closed: an image whose board can't be read is refused, never taken as the right one.
+board_check_type() {        # board_check_type <image> <name shown>
+    local image=$1 shown=$2 nm=${board_name[$board_serial]} want=${board_type[$board_serial]}
+    local pt=${SOS_FLASH_PICOTOOL:-picotool} info status=0 got
+    if ! command -v "$pt" >/dev/null; then
+        echo "$nm: REFUSED. picotool ($pt) isn't installed, so the board $shown is built for" >&2
+        echo "  can't be checked (it must be $want)." >&2
+        exit 3
+    fi
+    info=$("$pt" info "$image" -l 2>&1) || status=$?
+    got=$(sed -n 's/^ *pico_board: *//p' <<<"$info" | head -1)
+    got=${got%%[[:space:]]*}
+    if [[ $status -ne 0 || -z $got ]]; then
+        local why="no pico_board line"
+        [[ $status -ne 0 ]] && why="picotool failed: $(grep -m1 . <<<"$info" || true)"
+        echo "$nm: REFUSED. The board $shown is built for can't be read" >&2
+        echo "  (picotool info -l: $why), so it can't be checked against this board's" >&2
+        echo "  type, $want (board in $boards_conf). Give the build's sos.bin, an SOS image" >&2
+        echo "  built with the SDK's binary info." >&2
+        exit 3
+    fi
+    if [[ $got != "$want" ]]; then
+        echo "$nm: REFUSED. $shown is built for $got, and this board is $want" >&2
+        echo "  (board in $boards_conf). Build it for this board (PICO_BOARD=$want; for the" >&2
+        echo "  Plus 2 W, \`just build plus2w-release\`), or name the right board." >&2
+        exit 3
+    fi
+    echo "$nm: image built for $got, this board's type"
+}
 
 # The serial of a listed board, by serial or name; empty when unlisted.
 boards_find() {
@@ -238,6 +293,7 @@ board_check_image() {
     local image=$1 git_dir=${SOS_FLASH_GIT:-$root} floor c full marked=true
     local nm=${board_name[$board_serial]} shown=${board_image_name:-$1}   # flash.sh checks a copy
     local versions=() commits=() unknown=()
+    board_check_type "$image" "$shown"
     floor=$(board_floor) || exit 1
     if [[ -n $floor ]]; then
         # The version: after "SOS-COMMIT=" (cmake/version.cmake), whatever bytes surround it. An
@@ -392,8 +448,8 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     case ${1:-} in
     list)
         for s in "${boards_serials[@]}"; do
-            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "${board_name[$s]}" "${board_shared[$s]}" \
-                "${board_dev[$s]}" "${board_min[$s]}" "${board_host[$s]}"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "${board_name[$s]}" "${board_shared[$s]}" \
+                "${board_dev[$s]}" "${board_min[$s]}" "${board_host[$s]}" "${board_type[$s]}"
         done ;;
     default)
         shared=()

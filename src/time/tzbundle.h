@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Reading tz/zones.bundle (#240): the time zones `time zone` offers, one per line as
+// Reading tz/zones.bundle (#240): the time zones `timectl zone` offers, one per line as
 // "<name> <POSIX TZ rule>", after a header line "# tzdata <version>: ...". tools/tz-bundle.sh
 // builds it from IANA's signed release; the board reads it from the card (/tz/zones.bundle),
 // a line at a time, through a reader the caller gives, so this runs in the host tests too.
@@ -97,7 +97,7 @@ tzbundle_result_t tzbundle_scan_result(const tzbundle_scan_t *s);
 
 // Each zone's name, in the bundle's order, to fn (the name is only valid during the call);
 // lines that aren't zones are skipped, rules aren't parsed. False, with no call, if it isn't a
-// bundle. For Tab after `time zone`.
+// bundle. For Tab after `timectl zone`.
 bool tzbundle_names(tzbundle_read_fn read, void *ctx, void (*fn)(const char *name, void *arg),
                     void *arg);
 

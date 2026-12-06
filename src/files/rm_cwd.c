@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Which directories mustn't go or move because someone works in them (rm.h): rm's refusals
+// and mv's, apart from rm.c so every program with the file commands links the one check.
+
+#include "files/rm.h"
+
+#include <string.h>
+
+#include "files/samepath.h"
+#if SOS_HAVE_LUA
+#include "lua/lua_host.h"
+#endif
+#include "shell/script.h"
+
+// Is `path` `top` itself or below it, as the card names them (another case, a trailing dot:
+// samepath.h)? A path too long to compare counts as inside.
+bool rm_cwd_within(const char *top, const char *path) {
+    samepath_t r = samepath_move(top, path);
+    return r != SAMEPATH_APART;
+}
+
+const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
+    *who = NULL;
+    if (!strcmp(path, "/") || rm_cwd_within(path, sh->cwd))
+        return "is the current directory or above it";
+    for (unsigned i = 0;; i++) {            // a directory another session is in
+        const shell_t *other = shell_nth(i);
+        if (!other)
+            break;
+        if (other != sh && rm_cwd_within(path, other->cwd)) {
+            *who = other->io ? other->io->name : "?";
+            return "another shell's working directory is in it";
+        }
+    }
+    for (unsigned i = 0;; i++) {            // a directory a script works in (#784)
+        const shell_t *owner;
+        const char *cwd = script_cwd_nth(i, &owner);
+        if (!cwd)
+            break;
+        if (rm_cwd_within(path, cwd)) {
+            *who = owner && owner->io ? owner->io->name : "?";
+            return "a running script's working directory is in it";
+        }
+    }
+#if SOS_HAVE_LUA
+    const shell_t *lua_owner;               // and a Lua script's, kept apart the same way (#881)
+    const char *lua_cwd = lua_host_cwd(&lua_owner);
+    if (lua_cwd && rm_cwd_within(path, lua_cwd)) {
+        *who = lua_owner && lua_owner->io ? lua_owner->io->name : "lua -b";
+        return "a running Lua script's working directory is in it";
+    }
+#endif
+    return NULL;
+}
+

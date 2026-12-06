@@ -83,7 +83,7 @@ const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t h
 // (NTS-KE, the one that sets the clock) goes ahead with dates waived (tls_dates_waived()); a
 // TLS_USER one is refused before it starts, with TLS_CLOCK_NOT_SET, until the time is synced
 // (#487, audit F143). A plain connection has no certificate: never refused for this.
-#define TLS_CLOCK_NOT_SET "the clock isn't set, so certificates can't be checked; run 'time sync'"
+#define TLS_CLOCK_NOT_SET "the clock isn't set, so certificates can't be checked; run 'timectl sync'"
 const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set);
 
 // TLS to an IP address isn't supported: wolfSSL checks the host against the certificate's DNS

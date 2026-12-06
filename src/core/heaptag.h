@@ -13,7 +13,7 @@
 // header; malloc's own bookkeeping per block isn't counted. Pure C, safe from both cores.
 typedef enum {
     HEAP_NET,       // SSH and TLS: all of wolfSSL/wolfSSH, session buffers, certificates, SFTP files.
-                    // Named "ssh/tls", or "crypto" in a build with neither (heaptag.c).
+                    // Named "ssh/tls".
                     // wolfCrypt's hooks don't say who asks, so its other users count here too,
                     // network or not: card encryption, sealed records, passwords, the RNG
     HEAP_LUA,       // the script's state, its source and core 1's stack
@@ -32,6 +32,7 @@ typedef enum {
                     // (shell/script.h)
     HEAP_MAIL,      // a mail command's session: the IMAP parser and buffers (src/mail/)
     HEAP_DIRTABLE,  // the directory tables (files/dirtable.h): a cache, given back under pressure
+    HEAP_CHAT,      // wall and chat's message ring, while chat is in use (chat/chat.h)
     HEAP_TAGS
 } heap_tag_t;
 

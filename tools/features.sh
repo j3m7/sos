@@ -4,8 +4,8 @@
 #
 # Builds the firmware once per feature combination worth checking (docs/design/build-features.md
 # §8), each in its own directory under build-features/, and prints each image's size. Every one
-# must build and link without a warning: a call left outside its #if fails here, on the plain
-# Pico 2 too, even with no such board at hand.
+# must build and link without a warning: a call left outside its #if fails here, on each board
+# too, even with no such board at hand.
 #
 #   tools/features.sh              all the combinations (`just features`)
 #   tools/features.sh <name>...    only those (names as listed below, or `cache`)
@@ -38,14 +38,7 @@ root=$PWD                       # the checkout's top, whatever the caller's dire
 # "--preset <name>" in place of the debug preset)
 combos=(
     "full:"
-    "offline:-DSOS_FEATURE_NET=OFF"
-    "pico2:-DPICO_BOARD=pico2"
-    "no-ssh:-DSOS_FEATURE_SSH=OFF"
     "no-lua:-DSOS_FEATURE_LUA=OFF"
-    "no-http:-DSOS_FEATURE_HTTP=OFF"
-    "no-nts:-DSOS_FEATURE_NTS=OFF"
-    "no-tls:-DSOS_FEATURE_TLS=OFF"
-    "net-only:-DSOS_FEATURE_TLS=OFF -DSOS_FEATURE_SSH=OFF"
     "no-chat:-DSOS_FEATURE_CHAT=OFF"
     "no-pager:-DSOS_FEATURE_PAGER=OFF"
     "no-editor:-DSOS_FEATURE_EDITOR=OFF"
@@ -53,23 +46,16 @@ combos=(
     "no-fsck:-DSOS_FEATURE_FSCK=OFF"
     "no-archive:-DSOS_FEATURE_ARCHIVE=OFF"
     "no-mail:-DSOS_FEATURE_MAIL=OFF"
-    "headless:-DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_EDITOR=OFF -DSOS_FEATURE_MAN=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_ARCHIVE=OFF -DSOS_FEATURE_MAIL=OFF"
-    "minimal:-DSOS_FEATURE_NET=OFF -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_FSCK=OFF -DSOS_FEATURE_ARCHIVE=OFF"
-    "pico2-minimal:-DPICO_BOARD=pico2 -DSOS_FEATURE_NET=OFF -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_FSCK=OFF -DSOS_FEATURE_ARCHIVE=OFF"
     "full-test:-DSOS_TEST_COMMANDS=ON"
-    "offline-test:-DSOS_FEATURE_NET=OFF -DSOS_TEST_COMMANDS=ON"
-    "minimal-test:-DSOS_FEATURE_NET=OFF -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_FSCK=OFF -DSOS_FEATURE_ARCHIVE=OFF -DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
     "minsize:--preset minsize"
-    # The other release images as tools/release/build.sh makes them (Release, with the features
-    # their CMakePresets.json preset sets): offline and pico2, which release.yml publishes, and
-    # headless, which people build for themselves (no Wi-Fi image is published, THIRD_PARTY.md).
-    # So a warning only -O2 shows fails the PR that causes it, not the release (#662). "--features-of <preset>" stands for that preset's
-    # SOS_FEATURE_* and PICO_BOARD values, read from CMakePresets.json at each run (the -U below
-    # would drop them if the preset itself were used), so they can't drift from the preset.
-    "offline-release:--preset release --features-of offline"
-    "pico2-release:--preset release --features-of pico2"
-    "headless-release:--preset release --features-of headless"
+    # "--features-of <preset>" stands for that preset's SOS_FEATURE_* and PICO_BOARD values, read
+    # from CMakePresets.json at each run (the -U below would drop them if the preset itself were
+    # used), so they can't drift from the preset.
+    # The Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §8.2): its presets, Debug and the
+    # Release image its board passes run.
+    "plus2w:--features-of plus2w"
+    "plus2w-release:--preset release --features-of plus2w"
     # The directory tables (#1008), off by default until the soak passes: Debug (the self-check
     # in), with the test commands (sd dirtable), and Release (the fast path, no self-check).
     "dirtable:-DSOS_FEATURE_DIRTABLE=ON"
@@ -165,36 +151,53 @@ PY
 failed=0
 tools/build-dir.sh build-features
 
-# The cache check (decision 2): a directory configured with NET off, then on again, gets back
-# the features nobody turned off; a feature asked for explicitly makes NET off an error. Only
+# The cache check (decision 2): a directory configured with PAGER off, then on again, gets back
+# the features nobody turned off; a feature asked for explicitly makes PAGER off an error. Only
 # configures. Runs with every full run, or alone as `tools/features.sh cache`.
 cache_check() {
     local dir=build-features/cache log=build-features/cache.log
     rm -rf "$dir"
     mkdir -p build-features
     # shellcheck disable=SC2086
-    if ! cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_FEATURE_NET=OFF >"$log" 2>&1 ||
-            ! cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_FEATURE_NET=ON >>"$log" 2>&1; then
+    if ! cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_FEATURE_PAGER=OFF >"$log" 2>&1 ||
+            ! cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_FEATURE_PAGER=ON >>"$log" 2>&1; then
         printf '%-14s configure failed: %s\n' cache "$log"
         return 1
     fi
-    if [[ $(grep 'SOS features' "$log" | tail -1) != "-- SOS features: NET TLS HTTP NTS SSH"* ]]; then
-        printf '%-14s NET back on did not bring TLS, HTTP, NTS and SSH back: %s\n' cache "$log"
+    # The features built: the line's first part, before any "(off: ...)".
+    local built
+    built=$(sed -n 's/^-- SOS features: //p' "$log" | tail -1)
+    built=" ${built%%(off:*} "
+    if [[ $built != *" PAGER EDITOR MAN "* ]]; then
+        printf '%-14s PAGER back on did not bring EDITOR and MAN back: %s\n' cache "$log"
         return 1
     fi
     rm -rf "$dir"
     # shellcheck disable=SC2086
-    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_FEATURE_SSH=ON \
-            -DSOS_FEATURE_NET=OFF >>"$log" 2>&1; then
-        printf '%-14s SSH=ON with NET=OFF configured instead of failing: %s\n' cache "$log"
+    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_FEATURE_EDITOR=ON \
+            -DSOS_FEATURE_PAGER=OFF >>"$log" 2>&1; then
+        printf '%-14s EDITOR=ON with PAGER=OFF configured instead of failing: %s\n' cache "$log"
         return 1
     fi
-    if ! grep -q 'SOS_FEATURE_SSH needs SOS_FEATURE_NET' "$log"; then
-        printf '%-14s SSH=ON with NET=OFF failed, but not on the dependency: %s\n' cache "$log"
+    if ! grep -q 'SOS_FEATURE_EDITOR needs SOS_FEATURE_PAGER' "$log"; then
+        printf '%-14s EDITOR=ON with PAGER=OFF failed, but not on the dependency: %s\n' cache "$log"
         return 1
     fi
     rm -rf "$dir"
-    printf '%-14s ok: NET off then on brings SSH back; SSH=ON with NET=OFF is refused\n' cache
+    # A board cmake/board.cmake doesn't list (one the SDK knows) is refused at configure time.
+    # shellcheck disable=SC2086
+    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} \
+            -DPICO_BOARD=pimoroni_pico_plus2_rp2350 >>"$log" 2>&1; then
+        printf '%-14s PICO_BOARD=pimoroni_pico_plus2_rp2350 configured instead of failing: %s\n' \
+            cache "$log"
+        return 1
+    fi
+    if ! grep -q "SOS doesn't support this board" "$log"; then
+        printf '%-14s an unknown PICO_BOARD failed, but not at the board table: %s\n' cache "$log"
+        return 1
+    fi
+    rm -rf "$dir"
+    printf '%-14s ok: PAGER off then on brings MAN back; EDITOR=ON with PAGER=OFF and an unknown board are refused\n' cache
 }
 
 if ((${#want[@]} == 0)) || [[ " ${want[*]} " == *" cache "* ]]; then
