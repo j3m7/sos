@@ -3,15 +3,15 @@
 //
 // Wall-clock time. The RTC is the source of truth: at boot the system clock (time(),
 // gettimeofday()) is set from it. The network time comes from NTS (authenticated NTP, src/time/nts.c):
-// when the RTC has no valid time (retried with backoff until it works), on `time sync`, and every
+// when the RTC has no valid time (retried with backoff until it works), on `timectl sync`, and every
 // ntp_sync_hours if that setting is on (default off). A successful sync sets the system clock and
 // the RTC.
 //
-// There is no automatic fallback to plain SNTP: it's unauthenticated. `time sync sntp` uses it
+// There is no automatic fallback to plain SNTP: it's unauthenticated. `timectl sync sntp` uses it
 // once on request, and accepts a reply only if it's after the firmware build time.
 //
 // Trust (docs/design/time-trust.md): only an NTS sync verifies the clock. With an unverified one
-// (RTC, SNTP, `time set`), a key exchange refused on certificate dates is retried once with dates
+// (RTC, SNTP, `timectl set`), a key exchange refused on certificate dates is retried once with dates
 // unchecked, bounded by the floor; and at boot an RTC time outside the floor's window starts a sync.
 
 #ifndef SOS_TIMESYNC_H
@@ -30,31 +30,31 @@ void timesync_boot(void);
 // retry delay is pending). Cheap; call from the main loop while the network is up.
 void timesync_network_up(void);
 
-// `time sync`: an NTS sync now, even if the clock is set (taking over a periodic one in
+// `timectl sync`: an NTS sync now, even if the clock is set (taking over a periodic one in
 // progress). Returns false if another sync is running.
 bool timesync_request_nts(void);
 
-// `time sync sntp`: one unauthenticated SNTP sync now. Returns false if a sync is running.
+// `timectl sync sntp`: one unauthenticated SNTP sync now. Returns false if a sync is running.
 bool timesync_request_sntp(void);
 
-// True once the system clock holds a real time (RTC, NTS, SNTP or `time set`), so dates can be
+// True once the system clock holds a real time (RTC, NTS, SNTP or `timectl set`), so dates can be
 // checked.
 bool timesync_clock_set(void);
 
 // True once an NTS sync has been accepted in this boot (docs/design/time-trust.md §3.1). A clock
-// from the RTC, SNTP or `time set` is set but not verified: while it isn't, an NTS key exchange
+// from the RTC, SNTP or `timectl set` is set but not verified: while it isn't, an NTS key exchange
 // refused on certificate dates alone is tried once more with dates unchecked (§3.2), and the
 // time that gives may not be more than a day before the floor (§3.3).
 bool timesync_clock_verified(void);
 
 // True when the clock is set and nothing asks for it to be checked (time/timetrust.h's
-// timetrust_clock_checked()): on an image with NTS, an RTC time counts once the boot check has
-// run (at the first network up) and found it inside its window (§3.4), or after the NTS sync it
-// asked for was accepted; a sync or `time set` counts unless that sync is owed. False while
-// unset, before the boot check has looked at an RTC time, and while its NTS sync is owed. On an
-// image without NTS, or a board whose network can't come up (timesync_network_possible()), a set
-// RTC counts. A healthy board's RTC time counts once checked, though NTS hasn't verified it yet
-// this boot. cron's clock (docs/design/cron.md §5.2) and the LED's "clock" pattern (#709).
+// timetrust_clock_checked()): an RTC time counts once the boot check has run (at the first
+// network up) and found it inside its window (§3.4), or after the NTS sync it asked for was
+// accepted; a sync or `timectl set` counts unless that sync is owed. False while unset, before the
+// boot check has looked at an RTC time, and while its NTS sync is owed. On a board whose network
+// can't come up (timesync_network_possible()), a set RTC counts. A healthy board's RTC time
+// counts once checked, though NTS hasn't verified it yet this boot. cron's clock
+// (docs/design/cron.md §5.2) and the LED's "clock" pattern (#709).
 bool timesync_clock_checked(void);
 
 // Whether the network can come up at all: the Wi-Fi chip started and a network is set (main.c,
@@ -67,7 +67,7 @@ void timesync_network_possible(bool possible);
 // firmware's build time if there is none.
 int64_t timesync_floor(void);
 
-// `time set` (console only): set the clock and the RTC to t (Unix s, UTC) by hand. The clock is
+// `timectl set` (console only): set the clock and the RTC to t (Unix s, UTC) by hand. The clock is
 // then unverified (`from console`); the RTC's drift baseline ends; the floor doesn't move and
 // doesn't refuse it. Logged at notice.
 typedef enum {
@@ -86,11 +86,11 @@ bool timesync_apply_cal(void);
 void timesync_cal_str(char *buf, unsigned len);
 
 #ifdef SOS_TEST_COMMANDS
-// `time load 7|12.5` (test builds): set the RTC's crystal load (RTC_LOAD_*) until the next boot
+// `timectl load 7|12.5` (test builds): set the RTC's crystal load (RTC_LOAD_*) until the next boot
 // sets the build's again; the configuration is not touched. A change is logged and makes the
 // drift measurement start again. False if the RTC didn't take it.
 bool timesync_set_load(uint8_t load);
-// `time rtc-set <time>` (test builds): write t into the RTC and nothing else (not the clock, not
+// `timectl rtc-set <time>` (test builds): write t into the RTC and nothing else (not the clock, not
 // the history), for the board run of docs/design/time-trust.md §5. False if the RTC didn't
 // take it.
 bool timesync_rtc_set(int64_t t);
@@ -100,13 +100,13 @@ bool timesync_rtc_set(int64_t t);
 // main loop.
 void timesync_poll(void);
 
-// The `time` command output.
-// The state `time` prints, as values (for Lua's sos.clock()). Strings point at static or settings
+// The `timectl` command output.
+// The state `timectl` prints, as values (for Lua's sos.clock()). Strings point at static or settings
 // storage and stay valid until the next sync starts or the configuration changes.
 #define TIMESYNC_NEVER UINT32_MAX
 typedef struct {
     const char *source;         // where the clock's time came from: "rtc", "nts", "sntp",
-                                // "console" (`time set`); NULL: not set. Only "nts" is verified.
+                                // "console" (`timectl set`); NULL: not set. Only "nts" is verified.
     const char *syncing;        // the server of a sync running now, NULL if none
     bool syncing_sntp;          // ...and that sync is plain SNTP
     uint32_t synced_ago_s;      // since the last accepted sync, TIMESYNC_NEVER: none since boot
@@ -117,7 +117,7 @@ typedef struct {
     const char *failed_why;
     uint32_t retry_in_s;        // until the next try after that failure, 0 if none is planned
     const char *server;         // the NTS server used
-    bool server_default;        // ...the build's default, not one set with `time server`
+    bool server_default;        // ...the build's default, not one set with `timectl server`
     unsigned auto_hours;        // periodic sync interval, 0: off
 } timesync_info_t;
 void timesync_info(timesync_info_t *info);
@@ -125,7 +125,7 @@ void timesync_info(timesync_info_t *info);
 // Drift (docs/design/health.md §9.5): what the last accepted sync measured of the RTC's rate
 // against its baseline (the time it was set to at a sync before, kept in the history sector across
 // restarts) and of the crystal's (the step, when the sync before was in this uptime). Before any
-// sync since boot: whether a baseline is waiting. Read by the `rtc-drift` health check and `time`.
+// sync since boot: whether a baseline is waiting. Read by the `rtc-drift` health check and `timectl`.
 void timesync_drift(timeconv_drift_t *out);
 
 void timesync_status(shell_t *sh);

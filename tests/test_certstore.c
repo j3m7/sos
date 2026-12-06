@@ -141,12 +141,10 @@ void log_msg(int priority, const char *fmt, ...) {
         strcat(logged, "\n");
 }
 
-#if SOS_HAVE_HTTP
 void certadd_command(shell_t *sh, char *args) {
     (void)sh;
     (void)args;
 }
-#endif
 
 // --- the shell: output collected, one pending question -----------------------------------------
 

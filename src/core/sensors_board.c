@@ -15,14 +15,9 @@
 // transfer (cyw43_bus_pio_spi.c, start_spi_comms). Tried on dev-1 at 45 readings a second
 // under heavy ping traffic: no more packets lost than without the readings.
 //
-// A Pico 2 W built without the Wi-Fi chip (SOS_FEATURE_NET off) reads neither: VSYS reaches the
-// pin only while the chip is deselected, and USB power is the chip's pin. The plain Pico 2 has
-// both on its own pins (PICO_VBUS_PIN, PICO_VSYS_PIN), read without a lock
-// (docs/design/build-features.md §4.8).
-//
 // The Pimoroni Pico Plus 2 W (SOS_BOARD_PLUS2) has VSYS on a pin of its own, GPIO43 (ADC3),
 // through the same 1/3 divider and a FET that is always on (its schematic, p. 2), so it is read
-// without the Wi-Fi driver's lock, and with or without the Wi-Fi chip. Its SDK header sets
+// without the Wi-Fi driver's lock, even when the driver didn't start. Its SDK header sets
 // CYW43_USES_VSYS_PIN as the Pico 2 W's does, but the chip's clock is GP29 there, not the VSYS
 // pin. USB power comes from the Wi-Fi chip's GPIO 2, as on the Pico 2 W: only while the chip runs
 // (docs/design/board-plus2w.md §3.3).
@@ -31,9 +26,7 @@
 #include "core/board.h"
 
 #include "hardware/adc.h"
-#if SOS_HAVE_NET
 #include "pico/cyw43_arch.h"
-#endif
 #include "pico/stdlib.h"
 
 #include "core/log.h"
@@ -87,9 +80,18 @@ int sensors_read_temp(void) {
     return t;
 }
 
+// One VSYS reading in millivolts: the pin switched to the ADC, the first conversions dropped.
+static int vsys_sample(void) {
+    adc_gpio_init(PICO_VSYS_PIN);
+    adc_select_input(PICO_VSYS_PIN - ADC_BASE_PIN);
+    for (unsigned i = 0; i < SENSORS_VSYS_DISCARD; i++)
+        (void)adc_read();
+    return sensors_vsys_mv(sum_conversions(), SENSORS_SAMPLES, SENSORS_VREF_UV,
+                           SENSORS_VSYS_DIVIDER);
+}
+
 int sensors_read_vsys(void) {
-#if SOS_BOARD_PLUS2 && defined(PICO_VSYS_PIN)
-#if SOS_HAVE_NET && defined(CYW43_WL_GPIO_VBUS_PIN)
+#if SOS_BOARD_PLUS2
     if (board_radio_ok()) {
         cyw43_thread_enter();
         usb = cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN) ? 1 : 0;
@@ -97,19 +99,8 @@ int sensors_read_vsys(void) {
     } else {
         usb = -1;
     }
+    int mv = vsys_sample();
 #else
-    usb = -1;
-#endif
-    adc_gpio_init(PICO_VSYS_PIN);
-    adc_select_input(PICO_VSYS_PIN - ADC_BASE_PIN);
-    for (unsigned i = 0; i < SENSORS_VSYS_DISCARD; i++)
-        (void)adc_read();
-    uint32_t sum = sum_conversions();
-    int mv = sensors_vsys_mv(sum, SENSORS_SAMPLES, SENSORS_VREF_UV, SENSORS_VSYS_DIVIDER);
-    sensors_stats_add(&vsys_stats, mv, uptime_s());
-    sensors_window_add(&vsys_window, mv);
-    return mv;
-#elif SOS_HAVE_NET && defined(PICO_VSYS_PIN) && defined(CYW43_WL_GPIO_VBUS_PIN)
     // Without the Wi-Fi chip's driver (#546) there is no reading: USB power comes from the chip,
     // and the VSYS divider is only switched onto the shared pin while the driver holds the chip's
     // select line high (unswitched, the pin reads about 0.06 V).
@@ -121,38 +112,16 @@ int sensors_read_vsys(void) {
     // USB power, from the Wi-Fi chip's VBUS sense pin. Asking also wakes the Wi-Fi chip, which
     // Raspberry Pi's read_vsys example does before reading VSYS.
     usb = cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN) ? 1 : 0;
-    adc_gpio_init(PICO_VSYS_PIN);
-    adc_select_input(PICO_VSYS_PIN - ADC_BASE_PIN);
-    for (unsigned i = 0; i < SENSORS_VSYS_DISCARD; i++)
-        (void)adc_read();
-    uint32_t sum = sum_conversions();
+    int mv = vsys_sample();
     cyw43_thread_exit();
-    int mv = sensors_vsys_mv(sum, SENSORS_SAMPLES, SENSORS_VREF_UV, SENSORS_VSYS_DIVIDER);
-    sensors_stats_add(&vsys_stats, mv, uptime_s());
-    sensors_window_add(&vsys_window, mv);
-    return mv;
-#elif defined(PICO_VSYS_PIN) && defined(PICO_VBUS_PIN) && !defined(CYW43_WL_GPIO_VBUS_PIN)
-    // The plain Pico 2: USB power and VSYS on the RP2350's own pins, nothing shared.
-    usb = gpio_get(PICO_VBUS_PIN) ? 1 : 0;
-    adc_gpio_init(PICO_VSYS_PIN);
-    adc_select_input(PICO_VSYS_PIN - ADC_BASE_PIN);
-    for (unsigned i = 0; i < SENSORS_VSYS_DISCARD; i++)
-        (void)adc_read();
-    uint32_t sum = sum_conversions();
-    int mv = sensors_vsys_mv(sum, SENSORS_SAMPLES, SENSORS_VREF_UV, SENSORS_VSYS_DIVIDER);
-    sensors_stats_add(&vsys_stats, mv, uptime_s());
-    sensors_window_add(&vsys_window, mv);
-    return mv;
-#else
-    return SENSORS_NONE;
 #endif
+    sensors_stats_add(&vsys_stats, mv, uptime_s());
+    sensors_window_add(&vsys_window, mv);
+    return mv;
 }
 
 void sensors_init(void) {
     adc_init();
-#if defined(PICO_VBUS_PIN) && !defined(CYW43_WL_GPIO_VBUS_PIN)
-    gpio_init(PICO_VBUS_PIN);           // the plain Pico 2's USB power sense: an input
-#endif
     adc_set_temp_sensor_enabled(true);
     // The sensor's bias takes a moment to settle: read at once, it says the chip is a few
     // degrees warmer than it is.

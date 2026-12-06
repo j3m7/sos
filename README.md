@@ -107,8 +107,6 @@ runs SOS day to day, with secure boot on.
 - Raspberry Pi Pico 2 W
 - Adafruit [PiCowbell Adalogger](https://www.adafruit.com/product/5703) (RTC and microSD slot)
 
-A plain Pico 2, without Wi-Fi, gets an offline build (no networking).
-
 The Pimoroni Pico Plus 2 W (RP2350B, 16 MB flash, 8 MB PSRAM) builds with the `plus2w` and
 `plus2w-release` presets. For now it runs without an Adalogger: no card and no RTC (the time comes
 from NTS at each boot), and its PSRAM isn't used

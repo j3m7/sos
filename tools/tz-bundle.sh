@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # The time zone bundle: tz/zones.bundle, one line per IANA zone, "<name> <POSIX TZ rule>", the
-# file `time zone` reads on the card (issue #240). The rule is the footer zic writes at the end
+# file `timectl zone` reads on the card (issue #240). The rule is the footer zic writes at the end
 # of each compiled zone: what the zone does now and from now on, with no history.
 #
 #   tools/tz-bundle.sh          build the bundle from the release named in tz/VERSION
@@ -12,7 +12,7 @@
 #                               inflates to it (a host test; no network)
 #   tools/tz-bundle.sh --gzip   write tz/zones.bundle.gz from the committed bundle (no network)
 #
-# tz/zones.bundle.gz is the bundle gzipped (gzip -9n), what `time zone install` downloads (#994):
+# tz/zones.bundle.gz is the bundle gzipped (gzip -9n), what `timectl zone install` downloads (#994):
 # 5 KB instead of 17. The board inflates it and keeps the plain table. --check compares the
 # inflated bytes, not the gzip bytes: another gzip version may compress the same bundle
 # differently.
@@ -91,7 +91,7 @@ export GNUPGHOME="$work/gnupg"
 mkdir -m 700 "$GNUPGHOME"
 
 gpg --batch --quiet --import tz/maintainers.asc 2>/dev/null
-gpg --batch --with-colons --fingerprint | grep -q "^fpr:::::::::$TZ_FPR:" ||
+grep -q "^fpr:::::::::$TZ_FPR:" < <(gpg --batch --with-colons --fingerprint) ||
     { echo "tz/maintainers.asc is not the key $TZ_FPR" >&2; exit 1; }
 
 mkdir "$work/tzdb"

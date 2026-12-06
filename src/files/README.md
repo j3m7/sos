@@ -212,7 +212,7 @@ its own working directory (`shell_t.cwd`).
   changes under `/sys` (system data: the log files, the manual pages, the time zone bundle) and
   `/var/conf` (settings: TLS roots, mail accounts), and to `/var` itself (renaming it would
   take `/var/conf` along), which need the console (`sh->io->admin`). SFTP and Lua pass no shell
-  (`NULL`), so they're refused there. The log writer, `man install` and `time zone install`
+  (`NULL`), so they're refused there. The log writer, `man install` and `timectl zone install`
   write `/sys` through FatFs directly, from any shell, since their sources are fixed
   (docs/design/fs-layout.md §3.1). The card paths are in `core/cardpaths.h`.
 - **`files_make_dirs(path, self)`** makes each missing directory on the way to `path` (and
@@ -402,7 +402,7 @@ stage (docs/design/fs-layout.md §4):
   (`stage_dir_for()`: `/sys/tmp`, `/var/conf/tmp` or `/var/tmp`). `<n>` is 8 hex digits, a
   counter checked against what's there. The caller writes with `f_write(&st.f, ...)`.
 - **`stage_close()`** (optional) closes it for a caller that checks the complete file first
-  (`stage_new_path()`): `time zone install` reads the whole bundle before it commits.
+  (`stage_new_path()`): `timectl zone install` reads the whole bundle before it commits.
 - **`stage_commit()`** runs steps 2-5 in one call: the `.dst` record (`new` or `replace`, then
   the target's path), the target to `.old`, `.new` to the target, then the deletes.
   **`stage_abort()`** removes `.new`.
@@ -411,7 +411,7 @@ stage (docs/design/fs-layout.md §4):
   directories. It leaves a set where a cut inside a rename may have left two entries on the
   same clusters (`needs sd check fix`), and one whose record is outside its tree.
 
-Callers: `man install` (each page), `time zone install` (download and `--from`), `tls roots add`.
+Callers: `man install` (each page), `timectl zone install` (download and `--from`), `tls roots add`.
 Mail accounts still write beside their file inside `/var/conf/mail`, which is protected; they can
 move to a stage later. `tests/test_stage.c` cuts power after every sector of a commit, and of a
 sweep, on exFAT. It checks the target is the old file or the new one, whole, and runs

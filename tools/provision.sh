@@ -35,7 +35,7 @@
 #       boards.conf lists that is attached; with a boards.conf and none of its boards attached,
 #       refused. With no boards.conf, picotool takes the board that is attached
 #   -f  flash size in bytes. A board listed in boards.conf has its size from its type (board =,
-#       tools/board/boards.sh: 4 MB for pico2_w and pico2, 16 MB for the Plus 2 W), and a -f that
+#       tools/board/boards.sh: 4 MB for pico2_w, 16 MB for the Plus 2 W), and a -f that
 #       differs is refused (docs/design/board-plus2w.md §6.2). Otherwise default 4194304, the
 #       Pico 2 W
 #   -w  where to put the tool and the image (default: a temporary directory)

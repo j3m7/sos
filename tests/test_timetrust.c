@@ -3,7 +3,7 @@
 //
 // Unit tests for src/time/timetrust.c, the decisions of docs/design/time-trust.md (#488): the
 // floor and its day of slack, the boot check's window, when an NTS sync is retried with dates
-// unchecked, and `time set`'s value (both forms, malformed and out-of-range ones).
+// unchecked, and `timectl set`'s value (both forms, malformed and out-of-range ones).
 
 #include "time/timetrust.h"
 #include "test.h"
@@ -115,7 +115,7 @@ TEST(parse_malformed) {
     CHECK(!timetrust_parse("tomorrow", &t));
 }
 
-// `time set`'s range is plausible()'s: both forms of a time before the build or after 2099 parse
+// `timectl set`'s range is plausible()'s: both forms of a time before the build or after 2099 parse
 // but are refused there; the floor only warns (t < floor), never refuses.
 TEST(set_range_and_floor_warning) {
     int64_t t = 0;
@@ -144,40 +144,31 @@ TEST(rtc_way_off) {
     CHECK(timetrust_rtc_way_off(-134022788, 60));
 }
 
-// timesync_clock_checked() (cron's clock, the LED): an RTC time waits for the boot check on an
-// image with NTS whose network can come up; offline images, and boards without a network, count
-// a set RTC at once.
-static bool checked(bool set, bool from_rtc, bool nts, bool boot_checked, bool owed, bool net) {
-    timetrust_clock_t c = {set, from_rtc, nts, boot_checked, owed, net};
+// timesync_clock_checked() (cron's clock, the LED): an RTC time waits for the boot check on a
+// board whose network can come up; boards without a network count a set RTC at once.
+static bool checked(bool set, bool from_rtc, bool boot_checked, bool owed, bool net) {
+    timetrust_clock_t c = {set, from_rtc, boot_checked, owed, net};
     return timetrust_clock_checked(&c);
 }
 
-TEST(clock_checked_with_nts) {
-    CHECK(!checked(false, false, true, false, false, true));     // unset
-    CHECK(!checked(true, true, true, false, false, true));       // RTC at boot, before Wi-Fi
-    CHECK(checked(true, true, true, true, false, true));         // ...the check found it fine
-    CHECK(!checked(true, true, true, true, true, true));         // ...the check owes a sync
-    CHECK(checked(true, false, true, true, false, true));        // the owed sync was accepted
-    CHECK(checked(true, false, true, false, false, true));       // `time set` before Wi-Fi
-    CHECK(!checked(true, false, true, true, true, true));        // ...with a sync owed
+TEST(clock_checked) {
+    CHECK(!checked(false, false, false, false, true));     // unset
+    CHECK(!checked(true, true, false, false, true));       // RTC at boot, before Wi-Fi
+    CHECK(checked(true, true, true, false, true));         // ...the check found it fine
+    CHECK(!checked(true, true, true, true, true));         // ...the check owes a sync
+    CHECK(checked(true, false, true, false, true));        // the owed sync was accepted
+    CHECK(checked(true, false, false, false, true));       // `timectl set` before Wi-Fi
+    CHECK(!checked(true, false, true, true, true));        // ...with a sync owed
     // A network that's set but unreachable (out of range, a wrong password) is still possible:
     // it may come back and check. One that can't come up (no network set, no Wi-Fi chip): the
-    // RTC counts, as on an offline image.
-    CHECK(!checked(true, true, true, false, false, true));       // set but unreachable: waits
-    CHECK(checked(true, true, true, false, false, false));       // can't come up: counts
-    CHECK(!checked(true, true, true, false, true, false));       // (owed is still owed)
-}
-
-TEST(clock_checked_without_nts) {
-    CHECK(!checked(false, false, false, false, false, false));   // unset
-    CHECK(checked(true, true, false, false, false, false));      // a set RTC counts at once
-    CHECK(checked(true, true, false, false, false, true));
-    CHECK(checked(true, false, false, false, false, false));     // `time set`
+    // RTC counts.
+    CHECK(!checked(true, true, false, false, true));       // set but unreachable: waits
+    CHECK(checked(true, true, false, false, false));       // can't come up: counts
+    CHECK(!checked(true, true, false, true, false));       // (owed is still owed)
 }
 
 TEST_MAIN(
-    RUN(clock_checked_with_nts);
-    RUN(clock_checked_without_nts);
+    RUN(clock_checked);
     RUN(rtc_way_off);
     RUN(plausible_range);
     RUN(floor_from_record);

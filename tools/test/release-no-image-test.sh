@@ -264,7 +264,7 @@ logstep 1 "the build step refuses a log that is a gzipped image"
 
 # Release names (--release): package.sh's, one tag.
 rm -f "$rel/$S.tar.gz"; source_tar "$src"; (cd "$rel" && sha256sum -- sos-* > SHA256SUMS)
-for n in sos-$T-tools.tar.gz sos-$T-images.zip notes.md sos-$T-offline.txt sos-v0.1-source.tar.gz; do
+for n in sos-$T-tools.tar.gz sos-$T-images.zip notes.md sos-$T-minsize.txt sos-v0.1-source.tar.gz; do
     cp "$tmp/plain" "$rel/$n"
     expect 1 "a release file named $n is refused" --release "$rel"
     rm "$rel/$n"

@@ -76,7 +76,7 @@ want to see it).
    You should see: the line is discarded and a fresh prompt.
 3. Type `wi` and press Tab.
    You should see: `wifi ` completed.
-4. Type `time s`, press Tab twice.
+4. Type `timectl s`, press Tab twice.
    You should see: a beep, then `sync` and `server` listed.
 5. Type `man ` and press Tab twice (manual pages must be on the card; section 9 installs them).
    You should see: the page names.
@@ -542,7 +542,7 @@ Keep one SSH session open beside the console.
 7. **[host]** `touch -d '2020-02-03 04:05:06 UTC' r.bin && scp -p r.bin $B:/review/r.bin`, then
    **[console]** `ls /review`
    You should see: `r.bin` dated `2020-02-03 04:05 UTC`, or the same moment in the board's zone
-   if one is set (`time zone`; `2020-02-02 20:05 PST` in Los Angeles): `scp -p` kept the file's
+   if one is set (`timectl zone`; `2020-02-02 20:05 PST` in Los Angeles): `scp -p` kept the file's
    time (#676).
 
 ## 12. Checksums, gzip and tar
@@ -661,7 +661,7 @@ Keep one SSH session open beside the console.
 
 ## 13. Time
 
-1. **[console]** `time`
+1. **[console]** `timectl`
    You should see: the UTC time and where it came from (RTC, NTS or SNTP), the RTC reading and
    battery state, the calibration, the drift line, the last sync, the server and periodic
    settings, and a local time line if a zone is set. The RTC line ends with the crystal load
@@ -675,57 +675,57 @@ Keep one SSH session open beside the console.
    You should see: the check's result. Between syncs it is `SKIP  RTC set <n> min ago (or
    <n> h ago) (no cal, 12.5 pF): drift at the next sync`; after a sync that measured it, the
    measured rate (`RTC <rate>+-<error> ppm in <n> h`, PASS within the calibration's range, WARN
-   with `try time cal ...` past it; dev-1 measured about -19 ppm). It only reads (so do
-   `health`, `time` and `uptime history`).
-3. `time sync`
-   You should see: a sync over NTS within a few seconds; `time` then shows its correction and
+   with `try timectl cal ...` past it; dev-1 measured about -19 ppm). It only reads (so do
+   `health`, `timectl` and `uptime history`).
+3. `timectl sync`
+   You should see: a sync over NTS within a few seconds; `timectl` then shows its correction and
    round trip. (A manual sync restarts the drift measurement from this sync; dev-1's readings
    are done, #275, so that costs nothing.)
 4. `nts`
    You should see: cookies, the last key exchange and query.
 5. `nts ke`, then `nts query`
    You should see: each step succeeds; neither sets the clock.
-6. `time zone`
+6. `timectl zone`
    You should see: the zone and its rule, or UTC, and the bundle's tzdata release.
-7. `time zone list europe/ | more`
+7. `timectl zone list europe/ | more`
    You should see: the zones with their POSIX rules, paged. q quits.
-8. `time zone madrid`
+8. `timectl zone madrid`
    You should see: refused, with `Europe/Madrid` offered.
-9. `time zone Europe/Ma` and Tab twice.
+9. `timectl zone Europe/Ma` and Tab twice.
    You should see: `Europe/Madrid`, `Europe/Malta`, `Europe/Mariehamn`.
-10. If you change the zone here, note the old one and set it back after (`time zone <old>` or
-   `time zone utc`).
-11. `time auto`, `time server`, `time cal`
-   You should see: each setting shown, unchanged (`time cal` is off on dev-1: at 12.5 pF its
+10. If you change the zone here, note the old one and set it back after (`timectl zone <old>` or
+   `timectl zone utc`).
+11. `timectl auto`, `timectl server`, `timectl cal`
+   You should see: each setting shown, unchanged (`timectl cal` is off on dev-1: at 12.5 pF its
    RTC runs within about 20 ppm, #275, and the user decided that needs no calibration). Don't
    change them here.
 
-12. **Local time on screen (#672).** Note the zone first (`time zone`). On the console
-   `time zone Europe/Madrid`, then: `ls /`, `tar tf` of any archive on the card, `wall hi` (seen
+12. **Local time on screen (#672).** Note the zone first (`timectl zone`). On the console
+   `timectl zone Europe/Madrid`, then: `ls /`, `tar tf` of any archive on the card, `wall hi` (seen
    in an SSH session), `uptime history`, `mail list <account>` if an account is set up, and
    `http get https://letsencrypt.org/ | head 1` (the `--- certificate: ... valid until` line
    comes after the body).
    You should see: every time in Madrid time and naming its zone (`14:03 CET`, or `CEST` in
-   summer), in columns that line up; `time` still has its UTC line with `local:` under it, and
+   summer), in columns that line up; `timectl` still has its UTC line with `local:` under it, and
    its `rtc:` line and `log`'s rotation line still say `UTC`; the log files' lines still start
    with a UTC time ending in `Z` (`cat /sys/log/daemon.log | tail 2`). Over SFTP from a computer (`ls -l` in `sftp`) file
-   times are unchanged. Then `time zone utc` (or the old zone back): the same commands at once
+   times are unchanged. Then `timectl zone utc` (or the old zone back): the same commands at once
    say `UTC`.
-13. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
+13. **Trusting the clock (#488).** `timectl` after a boot that took the time from the RTC.
    You should see: `(from rtc, not verified since boot)`; after an NTS sync, `(from nts,
    authenticated)`. `uptime history` lists `nts verified (floor)` lines for NTS syncs.
-14. **[console]** `time set 25x`, `time set 2101-01-01`, then `time set` over SSH.
+14. **[console]** `timectl set 25x`, `timectl set 2101-01-01`, then `timectl set` over SSH.
    You should see: the first two refused (`not set: give the time as ...`, `not set: the time
    must be from this firmware's build to 2099-12-31`), the third refused as console only. Don't
-   set a real time here: `time set` makes the clock unverified until the next sync, and a
-   value before the last verified time gives a warning. (With a time set, `time sync` puts it
+   set a real time here: `timectl set` makes the clock unverified until the next sync, and a
+   value before the last verified time gives a warning. (With a time set, `timectl sync` puts it
    right.)
 15. Boot check and relaxed retry: there is nothing to do on a healthy board (its RTC is
    right). After a boot whose RTC is before the last verified time, or long after it, the log
    has `time: the RTC's ... checking it with NTS` and `nts: getting the time from ... (checking
    the RTC)`; if the certificate dates are refused by such a clock, `nts: certificate dates
    refused with the clock unverified (...); retrying with dates unchecked`. Test builds can
-   force it with `time rtc-set` (docs/time.md).
+   force it with `timectl rtc-set` (docs/time.md).
 
 ## 14. TLS, HTTPS and mail accounts
 
@@ -1089,9 +1089,10 @@ If `glitch` shows a detector reset you didn't cause, note it: issue #100 tracks 
 
 Parts of SOS can be left out of the image at build time: each is a CMake option
 `SOS_FEATURE_<NAME>`, `AUTO` (the default), `ON` or `OFF`
-([docs/building.md](building.md#build-features)). This section builds images on this machine,
-then flashes two reduced ones to the board and puts main back. Flashing leaves the
-configuration alone, so Wi-Fi, keys and the password are the same afterwards.
+([docs/building.md](building.md#build-features)). The network is always built. This section
+builds images on this machine, then flashes a reduced one to the board and puts main back.
+Flashing leaves the configuration alone, so Wi-Fi, keys and the password are the same
+afterwards.
 
 Run the **[host]** steps from the repository root, on current main, in the terminal where
 `SOS_FLASH_SERIAL` is set:
@@ -1101,62 +1102,43 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 ```
 
 1. **[host]** `just features`
-   You should see: `cache ok`, 28 combinations built into `build-features/<name>`, no
-   warnings, and their sizes (main 212d2bc2 on 2026-12-05): about 1.64 MB of code for the full
-   image, 1.24 MB headless, 709 KB offline, 394 KB minimal (39 KB of static RAM). It takes a
-   while.
-2. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_NET=OFF -DSOS_FEATURE_SSH=ON`
-   You should see: the configure stops with `SOS_FEATURE_SSH needs SOS_FEATURE_NET: turn it off
-   too (-DSOS_FEATURE_SSH=OFF), or turn SOS_FEATURE_NET on`.
-3. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_TLS=OFF`
-   You should see: it configures, and its `SOS features:` line ends with `(off: TLS HTTP NTS)`:
-   left at `AUTO`, HTTP and NTS follow their dependency. Then `rm -rf build-x`.
-4. **[host]** `cmake --preset offline && cmake --build --preset offline`, then
-   `just flash-check build-offline`
+   You should see: `cache ok`, 18 combinations built into `build-features/<name>`, no
+   warnings, and their sizes (2026-12-06): about 1.74 MB of code for the full image, 1.53 MB
+   without Lua. It takes a while.
+2. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_EDITOR=ON`
+   You should see: the configure stops with `SOS_FEATURE_EDITOR needs SOS_FEATURE_PAGER: turn it
+   off too (-DSOS_FEATURE_EDITOR=OFF), or turn SOS_FEATURE_PAGER on`.
+3. **[host]** `cmake --preset debug -B build-x -DSOS_FEATURE_PAGER=OFF`
+   You should see: it configures, and its `SOS features:` line ends with `(off: PAGER EDITOR MAN
+   DIRTABLE)`: left at `AUTO`, EDITOR and MAN follow their dependency. Then `rm -rf build-x`.
+4. **[host]** The reduced image, everything off that can be:
+   `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced
+   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_CHAT=OFF -DSOS_FEATURE_PAGER=OFF -DSOS_FEATURE_FSCK=OFF
+   -DSOS_FEATURE_ARCHIVE=OFF -DSOS_FEATURE_MAIL=OFF && cmake --build build-reduced`, then
+   `just flash-check build-reduced`
    You should see: the image built and signed with the dev key (`e2f7...0d51`). If it says
    not signed, **stop**: dev-1 boots only dev-key-signed images, and `local.cmake` is missing.
 5. **[host]** Check nobody else holds the board's port:
    `fuser /dev/serial/by-id/*F94525FD61D9A1CC*` should print nothing besides your own picocom
    (quit picocom first to be sure). If another session is mid-slot, ask the Reviewer.
-   Then `just flash $SOS_FLASH_SERIAL build-offline`, answer `y`.
-   You should see: the board flashed and restarted. Reopen picocom and log in. (There is no
-   SSH or Wi-Fi in this image: the rest of this section is on the console.)
+   Then `just flash $SOS_FLASH_SERIAL build-reduced`, answer `y`.
+   You should see: the board flashed and restarted. Reopen picocom and log in.
 6. **[console]** `version`
-   You should see: a `features:` line, with `(off: NET TLS HTTP NTS SSH CHAT MAIL)` at its end.
-7. `help`, then type `wi` and Tab.
-   You should see: no `wifi`, `net`, `ping`, `ssh`, `key`, `http`, `fetch`, `nts`, `tls`,
-   `who`, `wall`, `chat` or `mail` in `help`, and Tab completes nothing.
-8. `wifi`
-   You should see: `wifi: unknown command (try 'help')`.
-9. `health`
-   You should see: the `features:` line; no `crypto-ssh`, `wifi`, `net-pools` or `hostkey`
-   checks; `crypto` with 8 known answers instead of 9.
-10. `mem`
-   You should see: the crypto heap named `crypto`, not `ssh/tls` (features not built may still
-   be listed at 0, #292).
-11. `power`
-   You should see: `this board has no supply voltage reading` (without NET the Wi-Fi chip,
-   which reads VSYS, isn't driven). `health run supply` shows SKIP.
-12. `lua -e 'local f = sos.features() print(f.line, f.NET, f.LUA)'`
-   You should see, tab-separated: the features line, `false`, `true`.
-13. **[host]** `cmake --preset minimal && cmake --build --preset minimal`, check it with
-   `just flash-check build-minimal` as in step 4, then `just flash $SOS_FLASH_SERIAL build-minimal`.
-   Log in on the console again.
-14. **[console]** `version`
-   You should see: `features: none (off: NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK
-   ARCHIVE)` (the order may differ).
-15. `sd check`
+   You should see: `features: none (off: LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL
+   DIRTABLE)`.
+7. `sd check`
    You should see: `sd check: not in this build (no file system checker)`.
-16. `dmesg | more`
+8. `dmesg | more`
    You should see: `more: not in this build (no pager)`.
-17. `lua`, `tar tf x`, `edit x`, `chat`
+9. `lua`, `tar tf x`, `edit x`, `chat`, `mail`
    You should see: each answers `<command>: unknown command (try 'help')`.
-18. `ls /`, `cat /sys/log/user.log | tail 3`
-   You should see: the card's files: file commands are always built, and the card still opens.
-19. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
-   `just flash $SOS_FLASH_SERIAL build`.
-   You should see: after login, `version` shows a `features:` line with everything on and no
-   `off:` list; `net` shows Wi-Fi connected again and `ssh $B` logs in.
+10. `ls /`, `cat /sys/log/user.log | tail 3`, `net`
+   You should see: the card's files (file commands are always built, and the card still
+   opens), and Wi-Fi connected: the network is in every image.
+11. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
+   `just flash $SOS_FLASH_SERIAL build`, and `rm -rf build-reduced`.
+   You should see: after login, `version` shows a `features:` line with everything on but
+   `(off: DIRTABLE)`; `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 
@@ -1218,7 +1200,7 @@ at a time, and tell the Reviewer before you start this section.
 
 - [ ] `/review` removed (section 16), `~/sos-review` on this machine removed, the time zone back as it was, `/var/lua/lib/greet.lua` removed
   if you made it.
-- [ ] The board is on the full main image (section 20 step 19 if you did section 20) and logged
+- [ ] The board is on the full main image (section 20 step 11 if you did section 20) and logged
   out (`logout` on the console).
 - [ ] Release the slot: `tools/board/lock.sh release --who "<your name>"`.
 
