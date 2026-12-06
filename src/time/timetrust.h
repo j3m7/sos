@@ -10,7 +10,7 @@
 // - The boot check: an RTC time before the floor, or too long after it, starts an NTS sync at boot.
 // - The relaxed retry: an NTS key exchange refused only on certificate dates, with the clock set
 //   but not verified, is tried once more with dates unchecked.
-// - `time set`'s value: "YYYY-MM-DD HH:MM[:SS]" (UTC) or Unix seconds.
+// - `timectl set`'s value: "YYYY-MM-DD HH:MM[:SS]" (UTC) or Unix seconds.
 //
 // Integers only: no floating point (core/decimal.h says why).
 
@@ -50,7 +50,7 @@ timetrust_rtc_t timetrust_boot_check(int64_t rtc, int64_t floor, unsigned sync_h
 // LED's "clock" pattern).
 typedef struct {
     bool set;               // the clock holds a time
-    bool from_rtc;          // ...read from the RTC at boot (not a sync, nor `time set`)
+    bool from_rtc;          // ...read from the RTC at boot (not a sync, nor `timectl set`)
     bool have_nts;          // the image has NTS: the boot check (§3.4) applies
     bool boot_checked;      // the boot check has run (at the first network up)
     bool check_owed;        // ...and asked for an NTS sync not yet accepted
@@ -64,7 +64,7 @@ typedef struct {
 // (cron's `at boot` ran 2.8 s after boot,
 // on an RTC nothing had checked); so does a board whose network is set but unreachable. Without
 // NTS (offline, pico2), and on a board whose network can't come up at all (the chip didn't
-// start, no Wi-Fi network set), a set RTC counts: there is no check to wait for. A sync or `time set` counts unless a check is owed.
+// start, no Wi-Fi network set), a set RTC counts: there is no check to wait for. A sync or `timectl set` counts unless a check is owed.
 bool timetrust_clock_checked(const timetrust_clock_t *c);
 
 // Whether a failed NTS sync is tried once more with certificate dates unchecked (§3.2): only when
@@ -80,16 +80,16 @@ bool timetrust_floor_accepts(int64_t t, int64_t floor);
 // one stored (`stored`, or the build time if there is none).
 bool timetrust_floor_write(int64_t t, int64_t stored);
 
-// Whether `time set` to t warns (§3.6): it is before the floor. The floor never refuses it.
+// Whether `timectl set` to t warns (§3.6): it is before the floor. The floor never refuses it.
 bool timetrust_set_warns(int64_t t, int64_t floor);
 
-// `time set`'s value, UTC: "YYYY-MM-DD HH:MM" or "YYYY-MM-DD HH:MM:SS" (a 'T' may stand for the
+// `timectl set`'s value, UTC: "YYYY-MM-DD HH:MM" or "YYYY-MM-DD HH:MM:SS" (a 'T' may stand for the
 // space), or Unix seconds (digits only). False if it isn't one of those or names no real date.
 // The range is checked separately (timetrust_plausible()).
 bool timetrust_parse(const char *s, int64_t *t);
 
 // The RTC is off by more than any crystal drifts (TIMETRUST_DRIFT_MAX_PPM over `interval_s`,
-// with 2 s of reading slack): it was set wrong (`time rtc-set`, a bad backup cell), and isn't
+// with 2 s of reading slack): it was set wrong (`timectl rtc-set`, a bad backup cell), and isn't
 // measured as drift.
 #define TIMETRUST_DRIFT_MAX_PPM 1000
 bool timetrust_rtc_way_off(int64_t err_s, int64_t interval_s);

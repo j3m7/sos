@@ -81,7 +81,7 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
   older one (imap.gmail.com: GTS Root R4 issued by GlobalSign Root CA) verifies with either
   root. `note_untrusted()` names the root to add from the highest certificate sent.
 - **Clock not set:** a `TLS_USER` connection isn't started (`tls_admit_clock()`: "the clock
-  isn't set, so certificates can't be checked; run 'time sync'"). The `TLS_SYSTEM` one, NTS-KE,
+  isn't set, so certificates can't be checked; run 'timectl sync'"). The `TLS_SYSTEM` one, NTS-KE,
   which sets the clock, goes ahead: `verify_cb()` accepts a chain whose only fault is its dates
   (`tls_dates_waived()`), roots load without checking their own dates (`tls_load_root()`), and
   `stats.dates_unchecked` is set; NTS logs `certificate dates not checked` and drops those keys

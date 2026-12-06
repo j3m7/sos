@@ -542,7 +542,7 @@ Keep one SSH session open beside the console.
 7. **[host]** `touch -d '2020-02-03 04:05:06 UTC' r.bin && scp -p r.bin $B:/review/r.bin`, then
    **[console]** `ls /review`
    You should see: `r.bin` dated `2020-02-03 04:05 UTC`, or the same moment in the board's zone
-   if one is set (`time zone`; `2020-02-02 20:05 PST` in Los Angeles): `scp -p` kept the file's
+   if one is set (`timectl zone`; `2020-02-02 20:05 PST` in Los Angeles): `scp -p` kept the file's
    time (#676).
 
 ## 12. Checksums, gzip and tar
@@ -661,7 +661,7 @@ Keep one SSH session open beside the console.
 
 ## 13. Time
 
-1. **[console]** `time`
+1. **[console]** `timectl`
    You should see: the UTC time and where it came from (RTC, NTS or SNTP), the RTC reading and
    battery state, the calibration, the drift line, the last sync, the server and periodic
    settings, and a local time line if a zone is set. The RTC line ends with the crystal load
@@ -675,57 +675,57 @@ Keep one SSH session open beside the console.
    You should see: the check's result. Between syncs it is `SKIP  RTC set <n> min ago (or
    <n> h ago) (no cal, 12.5 pF): drift at the next sync`; after a sync that measured it, the
    measured rate (`RTC <rate>+-<error> ppm in <n> h`, PASS within the calibration's range, WARN
-   with `try time cal ...` past it; dev-1 measured about -19 ppm). It only reads (so do
-   `health`, `time` and `uptime history`).
-3. `time sync`
-   You should see: a sync over NTS within a few seconds; `time` then shows its correction and
+   with `try timectl cal ...` past it; dev-1 measured about -19 ppm). It only reads (so do
+   `health`, `timectl` and `uptime history`).
+3. `timectl sync`
+   You should see: a sync over NTS within a few seconds; `timectl` then shows its correction and
    round trip. (A manual sync restarts the drift measurement from this sync; dev-1's readings
    are done, #275, so that costs nothing.)
 4. `nts`
    You should see: cookies, the last key exchange and query.
 5. `nts ke`, then `nts query`
    You should see: each step succeeds; neither sets the clock.
-6. `time zone`
+6. `timectl zone`
    You should see: the zone and its rule, or UTC, and the bundle's tzdata release.
-7. `time zone list europe/ | more`
+7. `timectl zone list europe/ | more`
    You should see: the zones with their POSIX rules, paged. q quits.
-8. `time zone madrid`
+8. `timectl zone madrid`
    You should see: refused, with `Europe/Madrid` offered.
-9. `time zone Europe/Ma` and Tab twice.
+9. `timectl zone Europe/Ma` and Tab twice.
    You should see: `Europe/Madrid`, `Europe/Malta`, `Europe/Mariehamn`.
-10. If you change the zone here, note the old one and set it back after (`time zone <old>` or
-   `time zone utc`).
-11. `time auto`, `time server`, `time cal`
-   You should see: each setting shown, unchanged (`time cal` is off on dev-1: at 12.5 pF its
+10. If you change the zone here, note the old one and set it back after (`timectl zone <old>` or
+   `timectl zone utc`).
+11. `timectl auto`, `timectl server`, `timectl cal`
+   You should see: each setting shown, unchanged (`timectl cal` is off on dev-1: at 12.5 pF its
    RTC runs within about 20 ppm, #275, and the user decided that needs no calibration). Don't
    change them here.
 
-12. **Local time on screen (#672).** Note the zone first (`time zone`). On the console
-   `time zone Europe/Madrid`, then: `ls /`, `tar tf` of any archive on the card, `wall hi` (seen
+12. **Local time on screen (#672).** Note the zone first (`timectl zone`). On the console
+   `timectl zone Europe/Madrid`, then: `ls /`, `tar tf` of any archive on the card, `wall hi` (seen
    in an SSH session), `uptime history`, `mail list <account>` if an account is set up, and
    `http get https://letsencrypt.org/ | head 1` (the `--- certificate: ... valid until` line
    comes after the body).
    You should see: every time in Madrid time and naming its zone (`14:03 CET`, or `CEST` in
-   summer), in columns that line up; `time` still has its UTC line with `local:` under it, and
+   summer), in columns that line up; `timectl` still has its UTC line with `local:` under it, and
    its `rtc:` line and `log`'s rotation line still say `UTC`; the log files' lines still start
    with a UTC time ending in `Z` (`cat /sys/log/daemon.log | tail 2`). Over SFTP from a computer (`ls -l` in `sftp`) file
-   times are unchanged. Then `time zone utc` (or the old zone back): the same commands at once
+   times are unchanged. Then `timectl zone utc` (or the old zone back): the same commands at once
    say `UTC`.
-13. **Trusting the clock (#488).** `time` after a boot that took the time from the RTC.
+13. **Trusting the clock (#488).** `timectl` after a boot that took the time from the RTC.
    You should see: `(from rtc, not verified since boot)`; after an NTS sync, `(from nts,
    authenticated)`. `uptime history` lists `nts verified (floor)` lines for NTS syncs.
-14. **[console]** `time set 25x`, `time set 2101-01-01`, then `time set` over SSH.
+14. **[console]** `timectl set 25x`, `timectl set 2101-01-01`, then `timectl set` over SSH.
    You should see: the first two refused (`not set: give the time as ...`, `not set: the time
    must be from this firmware's build to 2099-12-31`), the third refused as console only. Don't
-   set a real time here: `time set` makes the clock unverified until the next sync, and a
-   value before the last verified time gives a warning. (With a time set, `time sync` puts it
+   set a real time here: `timectl set` makes the clock unverified until the next sync, and a
+   value before the last verified time gives a warning. (With a time set, `timectl sync` puts it
    right.)
 15. Boot check and relaxed retry: there is nothing to do on a healthy board (its RTC is
    right). After a boot whose RTC is before the last verified time, or long after it, the log
    has `time: the RTC's ... checking it with NTS` and `nts: getting the time from ... (checking
    the RTC)`; if the certificate dates are refused by such a clock, `nts: certificate dates
    refused with the clock unverified (...); retrying with dates unchecked`. Test builds can
-   force it with `time rtc-set` (docs/time.md).
+   force it with `timectl rtc-set` (docs/time.md).
 
 ## 14. TLS, HTTPS and mail accounts
 

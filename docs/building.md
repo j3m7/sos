@@ -176,8 +176,8 @@ Parts of SOS can be left out of the image at compile time
 |---|---|---|
 | `SOS_FEATURE_NET` | Wi-Fi, lwIP, `net`, `wifi`, `ping`, SNTP | the Wi-Fi chip (Pico 2 W) |
 | `SOS_FEATURE_TLS` | TLS 1.3 client, `tls` | NET |
-| `SOS_FEATURE_HTTP` | `http`, `fetch`, `man install`, `time zone install` | TLS |
-| `SOS_FEATURE_NTS` | authenticated time: `nts`, `time sync`, `time server` | TLS |
+| `SOS_FEATURE_HTTP` | `http`, `fetch`, `man install`, `timectl zone install` | TLS |
+| `SOS_FEATURE_NTS` | authenticated time: `nts`, `timectl sync`, `timectl server` | TLS |
 | `SOS_FEATURE_SSH` | the SSH server and SFTP, `ssh`, `key` | NET |
 | `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` | |
 | `SOS_FEATURE_CHAT` | `who`, `wall`, `chat`; `sos.who`, `sos.wall` | SSH (the only other shells) |

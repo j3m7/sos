@@ -684,10 +684,10 @@ set(SOS_SSH_MAX_SESSIONS 3 CACHE STRING "Maximum concurrent SSH sessions")
 set(SOS_WATCHDOG_MS 8000 CACHE STRING "Watchdog timeout in ms (0 = off)")
 set(SOS_CONSOLE_IDLE_LOCK_MIN 10 CACHE STRING
     "Minutes without a key typed after which an open console locks itself (0 = never)")
-# Default NTS server (authenticated time), until one is set on the device with `time server`.
+# Default NTS server (authenticated time), until one is set on the device with `timectl server`.
 # Its certificate chain must end at a root in src/tls/tls_roots.c.
 set(SOS_NTS_SERVER "time.cloudflare.com" CACHE STRING "NTS-KE server host name")
-# Plain SNTP server, used only on `time sync sntp` (unauthenticated).
+# Plain SNTP server, used only on `timectl sync sntp` (unauthenticated).
 set(SOS_NTP_SERVER "pool.ntp.org" CACHE STRING "SNTP server host name")
 # The RTC crystal's load capacitance, pF: 7 or 12.5, the two the PCF8523 can give it (CAP_SEL).
 # The PiCowbell Adalogger's 32.768 kHz crystal is a 12.5 pF part; loaded at 7 pF it runs fast.

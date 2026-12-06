@@ -45,7 +45,7 @@
 // How to install the bundle when there's none to download for this firmware (one eprintf: at
 // most 255 bytes).
 #define TZZONE_FROM_HINT                                                                       \
-    "put the bundle on the card (tools/tz-install.sh) and run 'time zone install --from "      \
+    "put the bundle on the card (tools/tz-install.sh) and run 'timectl zone install --from "      \
     "<file>' on the console\n"
 #define TZZONE_SIZE_MAX (64 * 1024)                 // the bundle is about 17 KB
 #define TZZONE_SIZE_TEXT "64 KB"                    // TZZONE_SIZE_MAX, in messages
@@ -95,7 +95,7 @@ void tzzone_print_local(shell_t *sh, int64_t t) {
     tzrule_t r;
     const char *why = "";
     if (!tzrule_parse(c->tz_rule, &r, &why)) {
-        shell_printf(sh, "local:  the saved rule for %s isn't usable (%s): 'time zone %s' again\n",
+        shell_printf(sh, "local:  the saved rule for %s isn't usable (%s): 'timectl zone %s' again\n",
                      c->tz_name, why, c->tz_name);
         return;
     }
@@ -110,7 +110,7 @@ static void print_local_now(shell_t *sh) {
     if (timesync_clock_set())
         tzzone_print_local(sh, now_s());
     else
-        shell_printf(sh, "local:  the clock isn't set ('time sync' sets it)\n");
+        shell_printf(sh, "local:  the clock isn't set ('timectl sync' sets it)\n");
 }
 
 // --- showing and setting ------------------------------------------------------------------------
@@ -121,8 +121,8 @@ static void show(shell_t *sh) {
         shell_printf(sh, "zone:   %s\nrule:   %s\n", c->tz_name, c->tz_rule);
         print_local_now(sh);
     } else {
-        shell_printf(sh, "zone:   UTC (none set; 'time zone list' lists them, "
-                         "'time zone <name>' sets one)\n");
+        shell_printf(sh, "zone:   UTC (none set; 'timectl zone list' lists them, "
+                         "'timectl zone <name>' sets one)\n");
     }
     tzbundle_find_t f;
     tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
@@ -131,11 +131,11 @@ static void show(shell_t *sh) {
         return;
     }
     if (look_up(TZZONE_BUNDLE, c->tz_name[0] ? c->tz_name : "UTC", &res, &f) != FR_OK) {
-        shell_printf(sh, "bundle: none on the card ('time zone install' downloads it)\n");
+        shell_printf(sh, "bundle: none on the card ('timectl zone install' downloads it)\n");
         return;
     }
     if (res == TZBUNDLE_NOT_A_BUNDLE) {
-        shell_printf(sh, "bundle: " TZZONE_BUNDLE " isn't one ('time zone install' replaces it)\n");
+        shell_printf(sh, "bundle: " TZZONE_BUNDLE " isn't one ('timectl zone install' replaces it)\n");
         return;
     }
     shell_printf(sh, "bundle: tzdata %s on the card\n", f.version);
@@ -145,7 +145,7 @@ static void show(shell_t *sh) {
         shell_printf(sh, "        it has no zone %s; the saved rule stays in use\n", c->tz_name);
     else if (strcmp(f.rule, c->tz_rule))
         shell_printf(sh, "        its rule for %s is %s: the saved one may be stale, and "
-                         "'time zone %s' takes the card's\n", c->tz_name, f.rule, c->tz_name);
+                         "'timectl zone %s' takes the card's\n", c->tz_name, f.rule, c->tz_name);
 }
 
 static void set(shell_t *sh, const char *name) {
@@ -159,15 +159,15 @@ static void set(shell_t *sh, const char *name) {
     tzbundle_find_t f;
     tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
     if (look_up(TZZONE_BUNDLE, name, &res, &f) != FR_OK) {
-        shell_eprintf(sh, "not changed: no zone bundle on the card ('time zone install' downloads "
-                          "it; or tools/tz-install.sh <host>, then 'time zone install --from "
+        shell_eprintf(sh, "not changed: no zone bundle on the card ('timectl zone install' downloads "
+                          "it; or tools/tz-install.sh <host>, then 'timectl zone install --from "
                           CARD_INBOX "/zones.bundle' on the console)\n");
         shell_job_failed(sh);
         return;
     }
     if (res == TZBUNDLE_NOT_A_BUNDLE) {
         shell_eprintf(sh, "not changed: " TZZONE_BUNDLE " isn't a zone bundle "
-                          "('time zone install' replaces it)\n");
+                          "('timectl zone install' replaces it)\n");
         shell_job_failed(sh);
         return;
     }
@@ -181,7 +181,7 @@ static void set(shell_t *sh, const char *name) {
                 shell_eprintf(sh, "%s %s", i ? "," : "", f.near[i]);
             shell_eprintf(sh, "?\n");
         } else {
-            shell_eprintf(sh, "'time zone list [<prefix>]' lists them\n");
+            shell_eprintf(sh, "'timectl zone list [<prefix>]' lists them\n");
         }
         return;
     }
@@ -256,7 +256,7 @@ static void list(shell_t *sh, const char *prefix) {
         return;
     list_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
-        shell_eprintf(sh, "time zone: out of memory\n");
+        shell_eprintf(sh, "timectl zone: out of memory\n");
         shell_job_failed(sh);
         return;
     }
@@ -266,15 +266,15 @@ static void list(shell_t *sh, const char *prefix) {
     bool too_long = false;
     j->lines = (tzbundle_lines_t){.read = read_fil, .ctx = &j->f};
     if (fr != FR_OK) {
-        shell_eprintf(sh, "no zone bundle on the card ('time zone install' downloads it)\n");
+        shell_eprintf(sh, "no zone bundle on the card ('timectl zone install' downloads it)\n");
         shell_job_failed(sh);
     } else if (too_big(&j->f) || !tzbundle_next_line(&j->lines, j->line, &too_long) || too_long ||
                !tzbundle_version(j->line, version)) {
-        shell_eprintf(sh, TZZONE_BUNDLE " isn't a zone bundle ('time zone install' replaces it)\n");
+        shell_eprintf(sh, TZZONE_BUNDLE " isn't a zone bundle ('timectl zone install' replaces it)\n");
         shell_job_failed(sh);
         f_close(&j->f);
     } else {
-        shell_printf(sh, "zones in tzdata %s ('time zone <name>' sets one):\n", version);
+        shell_printf(sh, "zones in tzdata %s ('timectl zone <name>' sets one):\n", version);
         j->hold = files_hold();
         shell_run_job(sh, list_step, j);
         return;
@@ -348,13 +348,13 @@ static bool place_begin(shell_t *sh, place_t *p, stage_t *st, const char *saved)
     if (fr == FR_OK && (fr = f_open(&p->f, staged, FA_READ)) == FR_OK)
         p->f_open = true;
     if (fr != FR_OK) {
-        shell_eprintf(sh, "time zone install: %s: %s\n", staged, files_error(fr));
+        shell_eprintf(sh, "timectl zone install: %s: %s\n", staged, files_error(fr));
         place_failed(sh, p);
         return false;
     }
     p->size = f_size(&p->f);
     if (too_big(&p->f) || !tzbundle_scan_begin(&p->scan, read_fil, &p->f, p->saved, &p->found)) {
-        shell_eprintf(sh, "time zone install: what came isn't a zone bundle (0 zones, 0 other "
+        shell_eprintf(sh, "timectl zone install: what came isn't a zone bundle (0 zones, 0 other "
                           "lines); the card's is unchanged\n");
         place_failed(sh, p);
         return false;
@@ -366,15 +366,15 @@ static bool place_begin(shell_t *sh, place_t *p, stage_t *st, const char *saved)
 static void place_report_zone(shell_t *sh, const place_t *p) {
     const sos_config_t *c = settings();
     if (!p->saved[0] && !c->tz_name[0]) {
-        shell_eprintf(sh, "'time zone list' lists them, 'time zone <name>' sets one\n");
+        shell_eprintf(sh, "'timectl zone list' lists them, 'timectl zone <name>' sets one\n");
     } else if (strcmp(p->saved, c->tz_name)) {          // set (or cleared) during the install
-        shell_eprintf(sh, "the zone was changed during the install; 'time zone' shows it\n");
+        shell_eprintf(sh, "the zone was changed during the install; 'timectl zone' shows it\n");
     } else if (tzbundle_scan_result(&p->scan) == TZBUNDLE_NOT_FOUND) {
         shell_eprintf(sh, "it has no zone %s; the saved rule stays in use\n", c->tz_name);
     } else if (!strcmp(p->found.rule, c->tz_rule)) {
         shell_eprintf(sh, "the rule for %s is unchanged\n", c->tz_name);
     } else {
-        shell_eprintf(sh, "the rule for %s is now %s (saved: %s); 'time zone %s' on the console "
+        shell_eprintf(sh, "the rule for %s is now %s (saved: %s); 'timectl zone %s' on the console "
                           "takes it\n", c->tz_name, p->found.rule, c->tz_rule, c->tz_name);
     }
 }
@@ -393,12 +393,12 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
         f_close(&p->f);
         p->f_open = false;
         if (!whole) {                       // a read error ended the scan, not the file's end
-            shell_eprintf(sh, "time zone install: reading the staged bundle: %s; the card's is "
+            shell_eprintf(sh, "timectl zone install: reading the staged bundle: %s; the card's is "
                               "unchanged\n", files_error(FR_DISK_ERR));
             return place_failed(sh, p);
         }
         if (p->found.skipped || !p->found.zones) {
-            shell_eprintf(sh, "time zone install: what came isn't a zone bundle (%u zones, %u "
+            shell_eprintf(sh, "timectl zone install: what came isn't a zone bundle (%u zones, %u "
                               "other lines); the card's is unchanged\n", p->found.zones,
                           p->found.skipped);
             return place_failed(sh, p);
@@ -410,12 +410,12 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
     if (p->phase == PLACE_COMMIT) {
         FRESULT fr = (FRESULT)files_make_dirs(TZZONE_DIR, true);
         if (fr != FR_OK) {
-            shell_eprintf(sh, "time zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
+            shell_eprintf(sh, "timectl zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
             return place_failed(sh, p);
         }
         fr = stage_commit(p->st);
         if (fr != FR_OK) {                  // the target as it was, the staged copy removed
-            shell_eprintf(sh, "time zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
+            shell_eprintf(sh, "timectl zone install: " TZZONE_BUNDLE ": %s\n", files_error(fr));
             p->active = false;
             shell_job_failed(sh);
             return PLACE_FAILED;
@@ -424,7 +424,7 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
         p->phase = PLACE_REPORT;
         return PLACE_MORE;                  // the report next pass: the commit had this one
     }
-    shell_eprintf(sh, "time zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE "\n",
+    shell_eprintf(sh, "timectl zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE "\n",
                   p->found.version, p->found.zones);
     place_report_zone(sh, p);
     return PLACE_DONE;
@@ -446,7 +446,7 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
     bool room = heap_admits(GZ_HEAP + HEAP_RESERVE);    // the directory tables give way (#1008)
     size_t free_now = heap_free();
     if (!room) {
-        shell_eprintf(sh, "time zone install: not enough memory to unpack: needs %u KB and keeps "
+        shell_eprintf(sh, "timectl zone install: not enough memory to unpack: needs %u KB and keeps "
                           "%u KB free; %u KB free\n", (unsigned)(GZ_HEAP / 1024),
                       (unsigned)(HEAP_RESERVE / 1024), (unsigned)(free_now / 1024));
         shell_job_failed(sh);
@@ -459,7 +459,7 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
         uint8_t out[1024];
     } *w = heap_zalloc(HEAP_FILES, sizeof(*w));
     if (!w || !gz_init(&w->gz)) {
-        shell_eprintf(sh, "time zone install: out of memory\n");
+        shell_eprintf(sh, "timectl zone install: out of memory\n");
         shell_job_failed(sh);
         if (w)
             gz_end(&w->gz);
@@ -491,11 +491,11 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
     if (!bad && fr == FR_OK && !gz_finish(&w->gz))
         bad = w->gz.error;
     if (bad) {
-        shell_eprintf(sh, "time zone install: %s: not a zone bundle (%s); the card's is "
+        shell_eprintf(sh, "timectl zone install: %s: not a zone bundle (%s); the card's is "
                           "unchanged\n", what, bad);
         shell_job_failed(sh);
     } else if (fr != FR_OK) {
-        shell_eprintf(sh, "time zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
+        shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
         shell_job_failed(sh);
     }
     gz_end(&w->gz);
@@ -545,14 +545,14 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
         UINT more = 0;
         bool ok = false;
         if (!gz) {
-            shell_eprintf(sh, "time zone install: out of memory\n");
+            shell_eprintf(sh, "timectl zone install: out of memory\n");
             shell_job_failed(sh);
         } else {
             memcpy(gz, c->buf, c->got);
             if (c->got < c->size)
                 fr = f_read(&c->in, gz + c->got, (UINT)c->size - c->got, &more);
             if (fr != FR_OK) {
-                shell_eprintf(sh, "time zone install: %s: %s\n", c->src, files_error(fr));
+                shell_eprintf(sh, "timectl zone install: %s: %s\n", c->src, files_error(fr));
                 shell_job_failed(sh);
             } else {
                 ok = inflate_into(sh, c->src, gz, c->got + more, &c->out);
@@ -572,7 +572,7 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
         if (fr == FR_OK)
             fr = f_read(&c->in, c->buf, sizeof(c->buf), &c->got);
         if (fr != FR_OK) {
-            shell_eprintf(sh, "time zone install: copying %s: %s\n", c->src, files_error(fr));
+            shell_eprintf(sh, "timectl zone install: copying %s: %s\n", c->src, files_error(fr));
             shell_job_failed(sh);
             return false;
         }
@@ -612,7 +612,7 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
     return from_end(c);
 }
 
-// `time zone install --from <file>` (console only: the only shell that may name the source of a
+// `timectl zone install --from <file>` (console only: the only shell that may name the source of a
 // /sys file, docs/design/fs-layout.md §3.1): a bundle someone put on the card, as
 // tools/tz-install.sh does into /var/inbox, plain or gzipped (zones.bundle.gz, what the download
 // is; told apart by gzip's first two bytes). It is copied (or inflated) into /sys/tmp (staged),
@@ -620,14 +620,14 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
 // file isn't checked against the firmware's hash: it is whatever the console's user put there.
 static void install_from(shell_t *sh, const char *arg) {
     if (!sh->io->admin) {
-        shell_eprintf(sh, "time zone install --from: console only (it names the source of the "
+        shell_eprintf(sh, "timectl zone install --from: console only (it names the source of the "
                           "bundle)\n");
         shell_job_failed(sh);
         return;
     }
     char src[256];
     if (!*arg || !path_resolve(sh->cwd, arg, src, sizeof(src))) {
-        shell_eprintf(sh, "usage: time zone install --from <file>\n");
+        shell_eprintf(sh, "usage: timectl zone install --from <file>\n");
         shell_job_failed(sh);
         return;
     }
@@ -638,7 +638,7 @@ static void install_from(shell_t *sh, const char *arg) {
     if (fr == FR_OK && (fi.fattrib & AM_DIR))
         fr = FR_NO_FILE;
     if (fr == FR_OK && fi.fsize > TZZONE_SIZE_MAX) {
-        shell_eprintf(sh, "time zone install: %s: over " TZZONE_SIZE_TEXT ": not a zone bundle\n",
+        shell_eprintf(sh, "timectl zone install: %s: over " TZZONE_SIZE_TEXT ": not a zone bundle\n",
                       src);
         shell_job_failed(sh);
         return;
@@ -647,7 +647,7 @@ static void install_from(shell_t *sh, const char *arg) {
     // frame limit. A job from here: the copy and the check run in steps (#1033).
     from_job_t *c = fr == FR_OK ? heap_zalloc(HEAP_FILES, sizeof(*c)) : NULL;
     if (fr == FR_OK && !c) {
-        shell_eprintf(sh, "time zone install: out of memory\n");
+        shell_eprintf(sh, "timectl zone install: out of memory\n");
         shell_job_failed(sh);
         return;
     }
@@ -661,18 +661,18 @@ static void install_from(shell_t *sh, const char *arg) {
                    (uint8_t)c->buf[1] == 0x8b;
     bool staged = false;
     if (fr != FR_OK) {
-        shell_eprintf(sh, "time zone install: %s: %s\n", src, files_error(fr));
+        shell_eprintf(sh, "timectl zone install: %s: %s\n", src, files_error(fr));
         shell_job_failed(sh);
     } else if (gzipped && !SOS_HAVE_ARCHIVE) {
-        shell_eprintf(sh, "time zone install: %s is gzipped, and this build has no gzip: gunzip "
+        shell_eprintf(sh, "timectl zone install: %s is gzipped, and this build has no gzip: gunzip "
                           "it on a computer, or copy tz/zones.bundle instead\n", src);
         shell_job_failed(sh);
     } else if (gzipped && fi.fsize > TZZONE_GZ_MAX) {
-        shell_eprintf(sh, "time zone install: %s: over %u KB gzipped: not a zone bundle\n", src,
+        shell_eprintf(sh, "timectl zone install: %s: over %u KB gzipped: not a zone bundle\n", src,
                       TZZONE_GZ_MAX / 1024);
         shell_job_failed(sh);
     } else if ((fr = stage_open(&c->out, TZZONE_BUNDLE)) != FR_OK) {
-        shell_eprintf(sh, "time zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
+        shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
         shell_job_failed(sh);
     } else {
         staged = true;
@@ -743,14 +743,14 @@ static bool install_done(shell_t *sh, install_job_t *j) {
                 !memcmp(digest, tzzone_bundle_sha256(), sizeof(digest));
     wc_Sha256Free(&sha);
     if (!same) {
-        shell_eprintf(sh, "time zone install: %s isn't this firmware's zone bundle (its SHA-256 "
+        shell_eprintf(sh, "timectl zone install: %s isn't this firmware's zone bundle (its SHA-256 "
                           "differs); the card's is unchanged\n", j->url);
         shell_job_failed(sh);
         return install_end(j);
     }
     FRESULT fr = stage_open(&j->st, TZZONE_BUNDLE);
     if (fr != FR_OK) {
-        shell_eprintf(sh, "time zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
+        shell_eprintf(sh, "timectl zone install: staging " TZZONE_BUNDLE ": %s\n", files_error(fr));
         shell_job_failed(sh);
         return install_end(j);
     }
@@ -768,7 +768,7 @@ static bool install_done(shell_t *sh, install_job_t *j) {
 static bool install_place(shell_t *sh, install_job_t *j) {
     j->place = heap_alloc(HEAP_FILES, sizeof(*j->place));
     if (!j->place) {
-        shell_eprintf(sh, "time zone install: out of memory\n");
+        shell_eprintf(sh, "timectl zone install: out of memory\n");
         shell_job_failed(sh);
         return install_end(j);              // which removes the staged copy
     }
@@ -789,7 +789,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
     while (time_us_64() - t0 < TZZONE_STEP_US) {
         http_state_t s = http_poll(j->req);
         if (s == HTTP_FAILED) {
-            shell_eprintf(sh, "time zone install: %s\n", http_error(j->req));
+            shell_eprintf(sh, "timectl zone install: %s\n", http_error(j->req));
             shell_job_failed(sh);
             return install_end(j);
         }
@@ -800,12 +800,12 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
             int status = http_response(j->req)->status;
             if (status != 200) {
                 if (status == 404) {            // this commit isn't on GitHub: nothing else
-                    shell_eprintf(sh, "time zone install: no zone bundle for this firmware (%s) "
+                    shell_eprintf(sh, "timectl zone install: no zone bundle for this firmware (%s) "
                                       "on GitHub; build from a pushed commit, or:\n",
                                   sos_version);
                     shell_eprintf(sh, TZZONE_FROM_HINT);
                 } else {
-                    shell_eprintf(sh, "time zone install: %s: HTTP %d\n", j->url, status);
+                    shell_eprintf(sh, "timectl zone install: %s: HTTP %d\n", j->url, status);
                 }
                 shell_job_failed(sh);
                 return install_end(j);
@@ -815,7 +815,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
         int n = http_read(j->req, j->body + j->got, TZZONE_GZ_MAX + 1 - j->got);
         if (n < 0) {
             if (http_poll(j->req) != HTTP_DONE) {
-                shell_eprintf(sh, "time zone install: %s\n", http_error(j->req));
+                shell_eprintf(sh, "timectl zone install: %s\n", http_error(j->req));
                 shell_job_failed(sh);
                 return install_end(j);
             }
@@ -825,7 +825,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // nothing more yet
         j->got += (size_t)n;
         if (j->got > TZZONE_GZ_MAX) {
-            shell_eprintf(sh, "time zone install: over %u KB: not a zone bundle\n",
+            shell_eprintf(sh, "timectl zone install: over %u KB: not a zone bundle\n",
                           TZZONE_GZ_MAX / 1024);
             shell_job_failed(sh);
             return install_end(j);
@@ -844,7 +844,7 @@ static void install(shell_t *sh) {
     if (j)
         j->body = heap_alloc_reserved(HEAP_FILES, TZZONE_GZ_MAX + 1);
     if (!j || !j->body) {
-        shell_eprintf(sh, "time zone install: not enough memory for the download (%u KB, keeping "
+        shell_eprintf(sh, "timectl zone install: not enough memory for the download (%u KB, keeping "
                           "%u KB free)\n", (TZZONE_GZ_MAX + 1023) / 1024,
                       (unsigned)(heap_reserve() / 1024));
         shell_job_failed(sh);
@@ -853,7 +853,7 @@ static void install(shell_t *sh) {
         return;
     }
     if (!repo_url(sos_version, TZZONE_PATH, j->url, sizeof(j->url))) {
-        shell_eprintf(sh, "time zone install: no zone bundle to download for this firmware (%s, "
+        shell_eprintf(sh, "timectl zone install: no zone bundle to download for this firmware (%s, "
                           "not a commit):\n", sos_version);
         shell_eprintf(sh, TZZONE_FROM_HINT);
         shell_job_failed(sh);
@@ -865,7 +865,7 @@ static void install(shell_t *sh) {
     const char *err = "";
     j->req = http_start(&o, &err);
     if (!j->req) {
-        shell_eprintf(sh, "time zone install: %s\n", err);
+        shell_eprintf(sh, "timectl zone install: %s\n", err);
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j->body);
         heap_release(HEAP_FILES, j);
@@ -879,8 +879,8 @@ static void install(shell_t *sh) {
 // No HTTP client or no gzip in this image (SOS_FEATURE_HTTP or SOS_FEATURE_ARCHIVE off): the
 // bundle comes from a computer.
 static void install(shell_t *sh) {
-    shell_eprintf(sh, "time zone install: not in this build (no %s); put the bundle "
-                      "on the card (tools/tz-install.sh) and run 'time zone install --from "
+    shell_eprintf(sh, "timectl zone install: not in this build (no %s); put the bundle "
+                      "on the card (tools/tz-install.sh) and run 'timectl zone install --from "
                       "<file>' on the console\n", SOS_HAVE_HTTP ? "gzip" : "HTTP client");
     shell_job_failed(sh);
 }

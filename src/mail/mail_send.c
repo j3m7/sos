@@ -560,7 +560,7 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
     }
     if (!timesync_clock_set()) {
         fail(sh, "mail send", NULL, "the clock isn't set (a message needs its date, and the "
-                                    "server's certificate its check); run 'time sync'");
+                                    "server's certificate its check); run 'timectl sync'");
         return;
     }
     if (!mail_lock_take()) {

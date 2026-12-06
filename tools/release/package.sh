@@ -13,7 +13,7 @@
 #                                      image with the Wi-Fi driver is published (THIRD_PARTY.md)
 #   sos-TAG-<preset>.unsealed.elf      the same ELF before any seal, for tools/release/seal.sh
 #   sos-TAG-man.tar.gz                 man/pages.tar.gz (`man install --from`, #991)
-#   sos-TAG-tz.bundle.gz               tz/zones.bundle.gz (`time zone install --from`, #994)
+#   sos-TAG-tz.bundle.gz               tz/zones.bundle.gz (`timectl zone install --from`, #994)
 #   sos-TAG-provision.conf.example     provision.conf.example
 #   sos-TAG-licenses.tar.gz            the license texts the images ship with (from the build job:
 #                                      tools/release/licenses.sh); refused without every one

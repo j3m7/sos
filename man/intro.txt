@@ -62,7 +62,7 @@ DESCRIPTION
     offered too: the sensitivity after 'glitch watch|on', 'https://' after
     'http get|head|post', the key numbers after 'key del', the saved networks'
     numbers after 'wifi remove|prefer', the NTS servers after 'nts ke' and
-    'time server', those and the gateway after 'ping', and the pages on the
+    'timectl server', those and the gateway after 'ping', and the pages on the
     card after 'man'.
 
     After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and

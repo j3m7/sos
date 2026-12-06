@@ -423,7 +423,7 @@ tools/board/lock.sh release --who NAME
 checks the same, and refuses a test-account file others can read (chmod 600).
 
 - **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
-  `net`, `temp`, `power`, `time`, `time zone`, `tls roots`, `wifi`, two pings (one by name),
+  `net`, `temp`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
   `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and Lua (`sos.hash`,
   `sos.http`).
 - **In `/smoke`:** a file round trip: write and hash, `fetch`, gzip (the decompressed hash must
@@ -442,7 +442,7 @@ checks the same, and refuses a test-account file others can read (chmod 600).
   directory of its own (`/smoke-pipes`, `/smoke-lua`), removed at the end.
 
 **A board without a card** (the Plus 2 W in phase 1, docs/design/board-plus2w.md §8.3):
-`--no-card` leaves out `sd`, `log`, `man`, `time zone`, the `/smoke` round trip, the console's
+`--no-card` leaves out `sd`, `log`, `man`, `timectl zone`, the `/smoke` round trip, the console's
 `health run card`, and every module that needs the card; instead it checks that `log` says `no
 card mounted` and that the `card` health check is a SKIP. A module needs the card unless it says
 `NEEDS_CARD = False` (then it reads and writes no file, and no `DIR` is made for it on a
@@ -674,9 +674,9 @@ address and ends in a hard fault instead.
 
 ## Test commands: the RTC crystal's load
 
-`time load 7` and `time load 12.5` (console only) set the PCF8523's crystal load (CAP_SEL;
+`timectl load 7` and `timectl load 12.5` (console only) set the PCF8523's crystal load (CAP_SEL;
 see [RTC crystal load](time.md#rtc-crystal-load)) without a reflash, so a board run can show the
-bit and put it back. `time load` shows the load in force and the build's. The change is logged
+bit and put it back. `timectl load` shows the load in force and the build's. The change is logged
 (`rtc: crystal load set to 7 pF (was 12.5 pF), by test command`) and makes the next sync a new
 drift baseline, as a boot that changes it does. It is not a setting: the configuration isn't
 touched, and the next boot sets the build's `SOS_RTC_LOAD_PF` again.
@@ -808,12 +808,12 @@ and on `src/`.
 ## Time zone bundle
 
 `tz/zones.bundle` gives each IANA time zone's current rule, one line per zone, for example
-`Europe/Madrid CET-1CEST,M3.5.0,M10.5.0/3`. It's the file `time zone` reads on the card (#240).
+`Europe/Madrid CET-1CEST,M3.5.0,M10.5.0/3`. It's the file `timectl zone` reads on the card (#240).
 It's committed, so nobody needs to build it except whoever updates the release.
 
 - **To update:** write the new release (for example `2026g`) in `tz/VERSION` and run
   `tools/tz-bundle.sh`, then commit `tz/VERSION`, `tz/zones.bundle` and `tz/zones.bundle.gz`
-  (the bundle gzipped with `gzip -9n`: what `time zone install` downloads, #994; its SHA-256
+  (the bundle gzipped with `gzip -9n`: what `timectl zone install` downloads, #994; its SHA-256
   is compiled into the firmware by `cmake/bundle_hashes.cmake`). `tools/tz-bundle.sh --gzip`
   writes the `.gz` alone from the committed bundle. The diff shows which zones changed.
 - **What the script does:** it downloads `tzdata` and `tzcode` for that release from

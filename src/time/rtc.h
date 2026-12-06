@@ -57,7 +57,7 @@ uint8_t rtc_load_found(void);
 uint8_t rtc_load_board(void);
 
 #ifdef SOS_TEST_COMMANDS
-// `time load`: set CAP_SEL to `load` (RTC_LOAD_*) until the next boot sets the build's again.
+// `timectl load`: set CAP_SEL to `load` (RTC_LOAD_*) until the next boot sets the build's again.
 // False if the chip is absent or the value doesn't read back.
 bool rtc_set_load(uint8_t load);
 #endif

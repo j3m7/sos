@@ -173,7 +173,7 @@ _Static_assert(CHAT_STAMP_MAX >= 6 + TZRULE_ABBR_MAX, "a chat stamp holds any zo
 _Static_assert(TZSHOW_RULE_MAX >= CONFIG_TZ_RULE_MAX, "tzshow keeps the whole saved rule");
 
 // The saved zone's rule for times shown on screen (time/tzshow.h): "" with none set. A rule
-// without a name isn't a zone (`time zone utc` clears both), as Lua's sos.zone() reads it.
+// without a name isn't a zone (`timectl zone utc` clears both), as Lua's sos.zone() reads it.
 static const char *saved_tz_rule(void) {
     const sos_config_t *c = settings();
     return c->tz_name[0] ? c->tz_rule : "";

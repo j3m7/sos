@@ -60,7 +60,7 @@ endif()
 sos_feature(NET  "Wi-Fi, lwIP, ping, SNTP" DEFAULT ${sos_net_default})
 sos_feature(TLS  "TLS 1.3 client, the tls command" NEEDS NET)
 sos_feature(HTTP "HTTP(S) client: http, fetch" NEEDS TLS)
-sos_feature(NTS  "Authenticated time (NTS): nts, time server" NEEDS TLS)
+sos_feature(NTS  "Authenticated time (NTS): nts, timectl server" NEEDS TLS)
 sos_feature(SSH  "SSH server and SFTP: ssh, key" NEEDS NET)
 sos_feature(LUA  "Lua scripts on core 1: lua")
 # CHAT needs SSH: the console and SSH sessions are the only shells, so without SSH there is

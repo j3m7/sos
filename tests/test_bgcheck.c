@@ -4,7 +4,7 @@
 // Unit tests for src/core/bgcheck.c, the pure half of phase 4's checks (docs/design/health.md
 // §9.5): `resets`, `rtc-drift`, `heap-sum`, `core1` and the brownout detector's setting, each
 // from made-up inputs, one test per status path at least; and the drift arithmetic in
-// src/time/timeconv.c that `rtc-drift` and `time` share.
+// src/time/timeconv.c that `rtc-drift` and `timectl` share.
 
 #include <stdio.h>
 #include <string.h>
@@ -191,7 +191,7 @@ TEST(drift_rtc_warn_uncalibrated) {
     timeconv_drift_t d = measured(7286, 22 * 3600, 0);
     bgcheck_judge_drift(&d, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(is("RTC +92.0+-13 ppm in 22 h, no cal: try time cal 92"));
+    CHECK(is("RTC +92.0+-13 ppm in 22 h, no cal: try timectl cal 92"));
 }
 
 TEST(drift_rtc_warn_calibrated) {
@@ -199,11 +199,11 @@ TEST(drift_rtc_warn_calibrated) {
     timeconv_drift_t d = measured(6048, 48 * 3600, 21);
     bgcheck_judge_drift(&d, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(is("RTC +35.0+-9.7 ppm in 48 h, cal 91.1: try time cal 126.1"));
+    CHECK(is("RTC +35.0+-9.7 ppm in 48 h, cal 91.1: try timectl cal 126.1"));
     // ...slow by as much: a smaller calibration.
     d = measured(-6048, 48 * 3600, 21);
     bgcheck_judge_drift(&d, &r);
-    CHECK(says("try time cal 56.1"));
+    CHECK(says("try timectl cal 56.1"));
     // 23.4 ppm over 24 h at 21 steps (+-19.4) isn't sure.
     d = measured(2022, 24 * 3600, 21);
     bgcheck_judge_drift(&d, &r);
@@ -214,7 +214,7 @@ TEST(drift_rtc_beyond_range) {
     timeconv_drift_t d = measured(24552, 22 * 3600, 0);     // 310 ppm
     bgcheck_judge_drift(&d, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(is("RTC +310+-13 ppm in 22 h: beyond time cal's range"));
+    CHECK(is("RTC +310+-13 ppm in 22 h: beyond timectl cal's range"));
 }
 
 TEST(drift_rtc_pass) {
@@ -274,7 +274,7 @@ TEST(drift_rtc_names_the_load) {
     timeconv_drift_t d = measured(7286, 22 * 3600, 0);
     d.load = 125;
     bgcheck_judge_drift(&d, &r);
-    CHECK(is("RTC +92.0+-13 ppm in 22 h, no cal, 12.5 pF: try time cal 92"));
+    CHECK(is("RTC +92.0+-13 ppm in 22 h, no cal, 12.5 pF: try timectl cal 92"));
     d = measured(156, 48 * 3600, 21);
     d.load = 125;
     bgcheck_judge_drift(&d, &r);
@@ -284,7 +284,7 @@ TEST(drift_rtc_names_the_load) {
     d = measured(6048, 48 * 3600, 21);
     d.load = 125;
     bgcheck_judge_drift(&d, &r);
-    CHECK(is("RTC +35.0+-9.7 ppm in 48 h, cal 91.1: try time cal 126.1"));
+    CHECK(is("RTC +35.0+-9.7 ppm in 48 h, cal 91.1: try timectl cal 126.1"));
     d = (timeconv_drift_t){0};
     d.rtc_present = true;
     d.load = 70;

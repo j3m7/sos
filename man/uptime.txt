@@ -29,7 +29,7 @@ DESCRIPTION
     it from), with the times a sync set the RTC between them. A line
     'nts verified (floor)' is a time an NTS sync checked, the floor a sync
     with unchecked certificate dates may not go back past; 'rtc set by
-    hand' is a 'time set'. Up to 240 records; when full, the newest 16 boots
+    hand' is a 'timectl set'. Up to 240 records; when full, the newest 16 boots
     are kept. The 'resets' health
     check warns when three resets in a row, none asked for, each ended a run
     of under 3 minutes.
