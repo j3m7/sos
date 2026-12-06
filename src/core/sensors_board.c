@@ -129,18 +129,6 @@ int sensors_read_vsys(void) {
     sensors_stats_add(&vsys_stats, mv, uptime_s());
     sensors_window_add(&vsys_window, mv);
     return mv;
-#elif defined(PICO_VSYS_PIN) && defined(PICO_VBUS_PIN) && !defined(CYW43_WL_GPIO_VBUS_PIN)
-    // The plain Pico 2: USB power and VSYS on the RP2350's own pins, nothing shared.
-    usb = gpio_get(PICO_VBUS_PIN) ? 1 : 0;
-    adc_gpio_init(PICO_VSYS_PIN);
-    adc_select_input(PICO_VSYS_PIN - ADC_BASE_PIN);
-    for (unsigned i = 0; i < SENSORS_VSYS_DISCARD; i++)
-        (void)adc_read();
-    uint32_t sum = sum_conversions();
-    int mv = sensors_vsys_mv(sum, SENSORS_SAMPLES, SENSORS_VREF_UV, SENSORS_VSYS_DIVIDER);
-    sensors_stats_add(&vsys_stats, mv, uptime_s());
-    sensors_window_add(&vsys_window, mv);
-    return mv;
 #else
     return SENSORS_NONE;
 #endif
@@ -148,9 +136,6 @@ int sensors_read_vsys(void) {
 
 void sensors_init(void) {
     adc_init();
-#if defined(PICO_VBUS_PIN) && !defined(CYW43_WL_GPIO_VBUS_PIN)
-    gpio_init(PICO_VBUS_PIN);           // the plain Pico 2's USB power sense: an input
-#endif
     adc_set_temp_sensor_enabled(true);
     // The sensor's bias takes a moment to settle: read at once, it says the chip is a few
     // degrees warmer than it is.
