@@ -70,6 +70,11 @@ combos=(
     "offline-release:--preset release --features-of offline"
     "pico2-release:--preset release --features-of pico2"
     "headless-release:--preset release --features-of headless"
+    # The directory tables (#1008), off by default until the soak passes: Debug (the self-check
+    # in), with the test commands (sd dirtable), and Release (the fast path, no self-check).
+    "dirtable:-DSOS_FEATURE_DIRTABLE=ON"
+    "dirtable-test:-DSOS_FEATURE_DIRTABLE=ON -DSOS_TEST_COMMANDS=ON"
+    "dirtable-release:--preset release -DSOS_FEATURE_DIRTABLE=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 

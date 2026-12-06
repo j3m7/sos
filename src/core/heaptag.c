@@ -42,6 +42,7 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_ZLIB] = "zlib",
     [HEAP_SHELL] = "shell",
     [HEAP_MAIL] = "mail",
+    [HEAP_DIRTABLE] = "dirtable",
 };
 
 // The tags whose only users are a feature's own files (CMakeLists.txt, SOS_SOURCES_<NAME>).
@@ -58,6 +59,7 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_ZLIB] = SOS_HAVE_ARCHIVE,
     [HEAP_SHELL] = true,                // the console's held command too (shell/console_hold.h)
     [HEAP_MAIL] = SOS_HAVE_MAIL,
+    [HEAP_DIRTABLE] = SOS_HAVE_DIRTABLE,
 };
 
 static void grew(heap_tag_t tag, size_t n) {
@@ -135,15 +137,49 @@ static bool room_for(size_t n) {
     return free_now >= n && free_now - n >= keep;
 }
 
+// files/dirtable.c's, in a build with the tables; weak, so builds and host tests without them link.
+#pragma weak dirtable_pressure
+void dirtable_pressure(void);
+
+void heap_pressure(void) {
+    if (dirtable_pressure)
+        dirtable_pressure();
+}
+
+#pragma weak dirtable_reclaim
+void dirtable_reclaim(void);
+
+void heap_reclaim(void) {
+    if (dirtable_reclaim)
+        dirtable_reclaim();
+}
+
+bool heap_admits(size_t need) {
+    if (!heap_free || heap_free() >= need)
+        return true;
+    heap_reclaim();
+    return heap_free() >= need;
+}
+
+// A refusal for another tag tells the tables to give their memory back; theirs doesn't (a table
+// that can't grow just isn't made, files/dirtable.h).
+static bool room_for_tag(heap_tag_t tag, size_t n) {
+    if (room_for(n))
+        return true;
+    if (tag != HEAP_DIRTABLE)
+        heap_pressure();
+    return false;
+}
+
 void *heap_alloc_reserved(heap_tag_t tag, size_t n) {
-    return room_for(n) ? heap_alloc(tag, n) : NULL;
+    return room_for_tag(tag, n) ? heap_alloc(tag, n) : NULL;
 }
 
 void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n) {
     // A block that grows may move: realloc then holds the old and the new block together until
     // it has copied, so the room asked for is all of n, not n - old (as lua_mem.c counts).
     size_t old = p ? malloc_usable_size(p) : 0;
-    if (n > old && !room_for(n))
+    if (n > old && !room_for_tag(tag, n))
         return NULL;
     return heap_realloc(tag, p, n);
 }

@@ -92,6 +92,32 @@ TEST(reserved_realloc_counts_the_whole_block) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+// The directory tables' side of an admission (files/dirtable.c in the firmware; weak in heaptag.c):
+// giving their memory back here frees `reclaimable`.
+void dirtable_reclaim(void);
+static size_t reclaimable;
+static unsigned reclaims;
+void dirtable_reclaim(void) {
+    reclaims++;
+    free_now += reclaimable;
+    reclaimable = 0;
+}
+
+// An admission that checks the heap itself asks the tables first when it's short (#1008 §3.5).
+TEST(an_admission_short_of_memory_reclaims_and_looks_again) {
+    free_now = 100000;
+    reclaims = 0;
+    reclaimable = 32000;
+    CHECK(heap_admits(100000));             // room: the tables aren't asked
+    CHECK_EQ(reclaims, 0);
+    CHECK(heap_admits(120000));             // short: the tables give 32000 back, then it fits
+    CHECK_EQ(reclaims, 1);
+    CHECK_EQ(free_now, 132000);
+    CHECK(!heap_admits(200000));            // short even then: refused, the tables asked
+    CHECK_EQ(reclaims, 2);
+    free_now = SIZE_MAX;
+}
+
 TEST(strdup_counts) {
     char *s = heap_strdup(HEAP_NET, "print('hello')");
     CHECK(s != NULL && !strcmp(s, "print('hello')"));
@@ -117,6 +143,7 @@ TEST_MAIN(
     RUN(tags_are_separate);
     RUN(realloc_follows_the_size);
     RUN(reserved_realloc_counts_the_whole_block);
+    RUN(an_admission_short_of_memory_reclaims_and_looks_again);
     RUN(strdup_counts);
     RUN(names);
     RUN(all_built_in_the_full_build);

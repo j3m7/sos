@@ -11,11 +11,12 @@
 # build; the firmware's (build/, the debug preset), read for the Cortex-M33 with the ARM
 # toolchain's headers, for every firmware source, those the host tests also build included (they
 # have firmware-only #if branches and 32-bit integers the host build doesn't see); and
-# build-tidy/, the debug preset with the burn image, the test commands and the TLS profile on,
-# for the sources only those options build. Each is configured here if it doesn't exist yet, and
-# configured again if a CMakeLists.txt or cmake/ file changed since (#1025: a worktree older than a
-# new configure-time header, sos_bundle_hashes.h, failed tidy with "file not found"); the firmware
-# ones also need one build for their generated files.
+# build-tidy/, the debug preset with the burn image, the test commands, the TLS profile and the
+# directory tables (SOS_FEATURE_DIRTABLE, off by default) on, for the sources only those options
+# build. Each is configured here if it doesn't exist yet, and configured again if a CMakeLists.txt
+# or cmake/ file changed since (#1025: a worktree older than a new configure-time header,
+# sos_bundle_hashes.h, failed tidy with "file not found"); the firmware ones also need one build
+# for their generated files.
 #
 # Exits 1 if there are findings, 2 if clang-tidy couldn't do its job (not installed, crashed, a
 # toolchain missing): its errors are shown, and "no findings" is never said then.
@@ -49,12 +50,15 @@ else
     cmake --preset debug >/dev/null
 fi
 [[ -f build/generated/sos_version.c ]] || cmake --build build >/dev/null
-# The option-gated sources (CMakeLists.txt: SOS_BURN_IMAGE, SOS_TEST_COMMANDS, SOS_TLS_PROFILE).
-if [[ -f build-tidy/compile_commands.json ]]; then
+# The option-gated sources (CMakeLists.txt: SOS_BURN_IMAGE, SOS_TEST_COMMANDS, SOS_TLS_PROFILE,
+# SOS_FEATURE_DIRTABLE). A build-tidy/ configured before DIRTABLE was added is configured again
+# with it.
+if [[ -f build-tidy/compile_commands.json ]] &&
+        grep -q '^SOS_FEATURE_DIRTABLE:BOOL=ON' build-tidy/CMakeCache.txt; then
     reconfigure build-tidy
 else
     cmake --preset debug -B build-tidy -DSOS_BURN_IMAGE=ON -DSOS_TEST_COMMANDS=ON \
-        -DSOS_TLS_PROFILE=ON -DSOS_SIGN_KEY=none >/dev/null 2>&1
+        -DSOS_TLS_PROFILE=ON -DSOS_FEATURE_DIRTABLE=ON -DSOS_SIGN_KEY=none >/dev/null 2>&1
 fi
 [[ -f build-tidy/generated/sos_version.c ]] || cmake --build build-tidy >/dev/null
 

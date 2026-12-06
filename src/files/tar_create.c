@@ -674,8 +674,9 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         }
     }
     size_t need = sizeof(tarc_t) + (gz ? GZW_HEAP : 0) + (to_out ? QUEUE : 0);
+    bool room = heap_admits(need + HEAP_KEEP);          // the directory tables give way (#1008)
     size_t free_now = heap_free();
-    if (free_now < need + HEAP_KEEP) {
+    if (!room) {
         shell_eprintf(sh, "tar: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
                      (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
         shell_job_failed(sh);
