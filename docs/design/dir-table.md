@@ -1004,6 +1004,10 @@ self-check's error line; there must be none. Times from that run are not compare
    If the soak isn't done when v0.2.0 is released, v0.2.0 ships with `SOS_FEATURE_DIRTABLE` built
    but off (decision 14). Phase 4 adds a test-builds-only `sd dirtable on|off|stats` for A/B
    timing on the board (decision 15).
+   **On by default since 2026-12-06**, by the user's decision: the board runs passed, and the
+   dev-1 soak was stopped early by the user, clean. A full soak runs before v0.2.0 is cut, from
+   [dirtable-soak.md](../dirtable-soak.md). `-DSOS_FEATURE_DIRTABLE=OFF` still builds without
+   the tables.
 
 Carrying the patch: ~80 lines in about ten places of ff.c, inside `#if SOS_HAVE_DIRTABLE`. A
 FatFs update (R0.16, say) means making the patch again (the file's lines end in CR LF, as the

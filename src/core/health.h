@@ -101,6 +101,12 @@ uint32_t health_boot_ms(void);
 // come is started. Does nothing while a job (below) runs.
 void health_poll(void);
 
+// Run the named check now, in this call, and keep its result as if its time had come: a
+// background one it had started is cancelled first, and its next run is a period away. Only for
+// a check that finishes in one step (the master DRBG's failed reseeds run `trng` this way).
+// NULL, or why not: no such check, a job running, or the check needing more steps.
+const char *health_run_now(const char *name);
+
 // --- jobs: `health run` and `health full` --------------------------------------------------------
 
 typedef enum {
@@ -148,9 +154,12 @@ uint32_t health_now_s(void);
 const char *health_status_name(health_status_t s);
 const char *health_tier_name(health_tier_t t);
 
-// Set a check's result by hand, as if it had run (`health inject`, test builds). The change is
-// logged as any other. False if there is no such check.
+// Set a check's result by hand, as if it had run (`health inject`, test builds; and
+// health_keys_ready()). The change is logged as any other. False if there is no such check.
 bool health_inject(const char *name, health_status_t status, const char *text);
+
+// Whether the check named `name` exists and its latest result is FAIL.
+bool health_failing(const char *name);
 
 // --- text: the `health` command's table ----------------------------------------------------------
 
@@ -205,8 +214,19 @@ void health_judge_supply(int vsys_min_mv, int usb, health_result_t *out);
 // --- the board (health_board.c) ------------------------------------------------------------------
 
 // In main(), after wolfCrypt_Init() and before anything makes a key: register the firmware's
-// checks and run the boot tier.
+// checks and run the boot tier. The `trng` check also seeds the master DRBG (core/rngmaster.h):
+// from the TRNG, or from pico_rand when it fails. Nothing may ask wolfCrypt for random numbers
+// before this.
 void health_boot(void);
+
+// Before making a key or secret from random numbers: health_gate(gates) (which must include
+// HEALTH_GATE_KEYS), then a reseed of the master DRBG from the TRNG, so the key's DRBG is seeded
+// from fresh TRNG bits whatever the master ran on. NULL when both are fine; otherwise the name
+// of the check that refuses, for the caller's "health check %s failed": the gate's, or `trng`.
+// A failed reseed runs `trng` at once; if it passes and a second reseed fails too, `trng` is
+// set to FAIL, so the gate is shut until a run of the check passes (rngkeys_poll() runs it again
+// after a reseed that works). In core/rngkeys.c (pure, host-tested).
+const char *health_keys_ready(uint32_t gates);
 
 #ifdef SOS_TEST_COMMANDS
 // `health inject gate keys|crypto` (test builds): add a test-only check holding that gate and

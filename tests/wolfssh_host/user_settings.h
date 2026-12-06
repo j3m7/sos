@@ -12,9 +12,12 @@
 //
 // What differs from the firmware, and why it can't change what wolfSSH parses:
 // - The RNG's seed: wolfssh_host_seed() (tests/wolfssh_host/seed.c), a fixed sequence, instead
-//   of wc_pico_rng_gen_block (pico_rand). The Hash-DRBG on top is the same. Fixed so that a run
-//   can be reproduced: the server's key-exchange values and nonces come out the same for the
-//   same input. Never anything but a test.
+//   of sos_rng_seed() (the master DRBG over the raw TRNG, src/core/rngmaster.h). The Hash-DRBG
+//   on top is the same. Fixed so that a run can be reproduced: the server's key-exchange values
+//   and nonces come out the same for the same input. Never anything but a test. Its size too:
+//   ENTROPY_SCALE_FACTOR stays wolfCrypt's default (1) rather than the firmware's 4, since the
+//   recorded SSH seeds (tests/fuzz) were made with it, and a longer seed gives other values. A
+//   fixed seed carries no entropy at any length.
 // - WOLFSSL_RPIPICO off: it only picks the Pico's RNG and clock in wolfCrypt.
 // - The math: SP's C code for a 64-bit host (sp_c64.c) instead of the Cortex-M assembly
 //   (sp_cortexm.c, WOLFSSL_SP_ARM_CORTEX_M_ASM, set by CMake for the firmware); AES in C
@@ -36,6 +39,7 @@
 #undef CUSTOM_RAND_GENERATE_SEED
 #include "seed.h"
 #define CUSTOM_RAND_GENERATE_SEED wolfssh_host_seed
+#undef ENTROPY_SCALE_FACTOR
 
 #if !defined(WOLFSSL_HAVE_MLKEM)            // as config/user_settings.h for GCC >= 15
 #define WOLFSSL_HAVE_MLKEM

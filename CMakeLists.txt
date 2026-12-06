@@ -349,6 +349,9 @@ set(SOS_SOURCES
     src/core/health.c
     src/core/health_board.c
     src/core/trng_raw.c
+    src/core/rngkeys.c
+    src/core/rngmaster.c
+    src/core/rngmaster_board.c
     src/core/hwtest.c
     src/core/statecheck.c
     src/core/statecheck_board.c

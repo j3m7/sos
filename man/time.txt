@@ -1,0 +1,44 @@
+NAME
+    time - run a command line and say how long it took
+
+SYNOPSIS
+    time <command line>
+
+DESCRIPTION
+    Runs the line as if 'time' weren't there, with its pipes, '>' and '&',
+    and when it ends prints how long it took, on a line of its own:
+
+        sos> time ls /
+        ...
+        time: 1.234 s
+
+    The time is wall-clock time from the start of the line to its end,
+    in seconds to the millisecond, also past a minute ('time: 75.012 s').
+    A line that didn't simply succeed says how it ended:
+
+        time: 0.004 s (failed)              the command failed, or refused
+        time: 2.500 s (stopped by Ctrl-C)
+        time: 0.500 s (killed)              a background job ended by 'kill'
+
+    The time line is the shell's, like an error: it goes to the terminal,
+    never down a '|' or into a '>' file. With '| more' it comes after the
+    pager quits. A line that doesn't run at all (an unknown command) prints
+    no time line.
+
+    In the background ('time <line> &') the time comes with the job's
+    notice, after '[n] done: ...'. A job stopped with Ctrl-Z keeps its
+    clock: the time 'fg' finally reports includes the time it was stopped.
+
+    'time' changes nothing about what may run: the command after it is
+    checked as it would be alone, so a console-only command is refused
+    over SSH as usual (and the time line then says failed). Only 'time'
+    typed unquoted as the line's first word counts: 'time' in quotes is
+    not the prefix. Tab after 'time' completes a command name.
+
+    Only at the prompt: a script line starting with 'time' is refused
+    when the script is checked. 'time' alone shows its usage.
+
+    The clock and the RTC are 'timectl' (called 'time' before v0.2.0).
+
+SEE ALSO
+    timectl, jobs, intro

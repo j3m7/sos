@@ -6,13 +6,22 @@
 # third-party code (Lua, wolfSSL, wolfSSH, the SD driver, the copied pico-sshd).
 #
 #   tools/tidy.sh [file...]      all of SOS's sources, or only the files named
+#   tools/tidy.sh --shard I/N [file...]
+#                                the Ith of N parts (1..N) of that work: CI's matrix runs N of
+#                                these side by side (#1068)
+#   tools/tidy.sh --list [--shard I/N] [file...]
+#                                the work, one "<database> <file>" line each, without checking
+#
+# The work is a list of (database, file) pairs, a firmware source the host tests also build
+# being read in both: sorted (build-tests, build, build-tidy; then the path), and pair k goes
+# to part (k mod N) + 1. Every pair lands in exactly one part (tools/tidy-shard-check.sh).
 #
 # Three compile databases (#548): the host tests' (build-tests/), for the sources the tests
 # build; the firmware's (build/, the debug preset), read for the Cortex-M33 with the ARM
 # toolchain's headers, for every firmware source, those the host tests also build included (they
 # have firmware-only #if branches and 32-bit integers the host build doesn't see); and
 # build-tidy/, the debug preset with the burn image, the test commands, the TLS profile and the
-# directory tables (SOS_FEATURE_DIRTABLE, off by default) on, for the sources only those options
+# directory tables (SOS_FEATURE_DIRTABLE, on by default, named anyway) on, for the sources only those options
 # build. Each is configured here if it doesn't exist yet, and configured again if a CMakeLists.txt
 # or cmake/ file changed since (#1025: a worktree older than a new configure-time header,
 # sos_bundle_hashes.h, failed tidy with "file not found"); the firmware ones also need one build
@@ -24,6 +33,26 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+
+shard=1 shards=1 list=false
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --shard)
+            if [[ ${2:-} =~ ^([0-9]+)/([0-9]+)$ ]] && ((BASH_REMATCH[1] >= 1 &&
+                    BASH_REMATCH[1] <= BASH_REMATCH[2])); then
+                shard=${BASH_REMATCH[1]} shards=${BASH_REMATCH[2]}
+                shift 2
+            else
+                echo "usage: $0 [--list] [--shard I/N (1 <= I <= N)] [file...]" >&2
+                exit 2
+            fi ;;
+        --list)
+            list=true
+            shift ;;
+        *)
+            break ;;
+    esac
+done
 tools/build-dir.sh build build-tests build-tidy
 
 command -v clang-tidy >/dev/null || { echo "tidy: clang-tidy isn't installed" >&2; exit 2; }
@@ -63,9 +92,10 @@ fi
 [[ -f build-tidy/generated/sos_version.c ]] || cmake --build build-tidy >/dev/null
 
 # Which database each source is read from: the host's when the tests build it.
-mapfile -t lists < <(python3 - "$root" "$@" <<'EOF'
+mapfile -t lists < <(python3 - "$root" "$shard" "$shards" "$@" <<'EOF'
 import json, os, sys
-root, wanted = sys.argv[1], {os.path.abspath(f) for f in sys.argv[2:]}
+root, shard, shards = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+wanted = {os.path.abspath(f) for f in sys.argv[4:]}
 def ours(f):
     rel = os.path.relpath(f, root)
     return (rel.startswith(("src/", "tools/host/")) and rel.endswith(".c")
@@ -78,17 +108,33 @@ fw = files("build")
 opt = files("build-tidy") - fw         # built only with the options on
 if wanted:
     host, fw, opt = host & wanted, fw & wanted, opt & wanted
-print(" ".join(sorted(host)))
-print(" ".join(sorted(fw)))
-print(" ".join(sorted(opt)))
+# The pairs in their one order, then this part's: every Nth from the Ith.
+pairs = [(db, f) for db, fs in ((0, host), (1, fw), (2, opt)) for f in sorted(fs)]
+mine = [p for k, p in enumerate(pairs) if k % shards == shard - 1]
+for db in range(3):
+    print(" ".join(f for d, f in mine if d == db))
+print(len(pairs))
 EOF
 )
 read -ra host <<<"${lists[0]:-}"
 read -ra fw <<<"${lists[1]:-}"
 read -ra opt <<<"${lists[2]:-}"
-if [[ $# -gt 0 && ${#host[@]} -eq 0 && ${#fw[@]} -eq 0 && ${#opt[@]} -eq 0 ]]; then
+total=${lists[3]:-0}
+if [[ $# -gt 0 && $total -eq 0 ]]; then
     echo "tidy: none of those files is one of SOS's sources in a compile database" >&2
     exit 2
+fi
+part=''
+((shards == 1)) || part=" (part $shard of $shards, of $total)"
+if $list; then
+    for f in "${host[@]}"; do echo "build-tests ${f#"$root"/}"; done
+    for f in "${fw[@]}"; do echo "build ${f#"$root"/}"; done
+    for f in "${opt[@]}"; do echo "build-tidy ${f#"$root"/}"; done
+    exit 0
+fi
+if [[ ${#host[@]} -eq 0 && ${#fw[@]} -eq 0 && ${#opt[@]} -eq 0 ]]; then
+    echo "tidy: nothing in this part$part: no findings"
+    exit 0
 fi
 
 out=$(mktemp) err=$(mktemp)
@@ -136,7 +182,7 @@ fi
 # One report per finding (a header's finding comes once per file that includes it), in SOS's
 # files only: the analyzer reports a path that ends in a library header there.
 findings=$(grep -E "^$root/.*: (warning|error): " "$out" | sort -u || true)
-echo "tidy: $((${#host[@]} + ${#fw[@]} + ${#opt[@]})) files (${#host[@]} host, ${#fw[@]} firmware, ${#opt[@]} option-gated)"
+echo "tidy: $((${#host[@]} + ${#fw[@]} + ${#opt[@]})) files (${#host[@]} host, ${#fw[@]} firmware, ${#opt[@]} option-gated)$part"
 # A run that failed without a finding on stdout crashed or couldn't start: not "no findings".
 if [[ $batch_errors -ne 0 && -z $(grep -E "^$root/.*: error: " "$out" || true) ]]; then
     echo "tidy: clang-tidy failed without reporting a finding:" >&2
