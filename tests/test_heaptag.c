@@ -118,6 +118,32 @@ TEST(an_admission_short_of_memory_reclaims_and_looks_again) {
     free_now = SIZE_MAX;
 }
 
+// A main-loop caller refused memory asks the tables and tries once more (#1081).
+TEST(an_allocation_refused_reclaims_and_tries_again) {
+    free_now = HEAP_RESERVE + 1000;
+    reclaims = 0;
+    reclaimable = 0;
+    char *p = heap_alloc_or_reclaim(HEAP_EDIT, 500);    // room: the tables aren't asked
+    CHECK(p != NULL);
+    CHECK_EQ(reclaims, 0);
+    reclaimable = 4000;
+    char *q = heap_realloc_or_reclaim(HEAP_EDIT, p, 3000);  // short: the tables give 4000 back
+    CHECK(q != NULL);
+    CHECK_EQ(reclaims, 1);
+    p = q;
+    free_now = HEAP_RESERVE + 1000;
+    reclaimable = 1000;
+    q = heap_realloc_or_reclaim(HEAP_EDIT, p, 8000);    // short even then: refused, p kept
+    CHECK(q == NULL);
+    CHECK_EQ(reclaims, 2);
+    CHECK(heap_alloc_or_reclaim(HEAP_FILES, 8000) == NULL);
+    CHECK_EQ(reclaims, 3);
+    CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
+    free_now = SIZE_MAX;
+    heap_release(HEAP_EDIT, p);                         // still the block
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
 TEST(strdup_counts) {
     char *s = heap_strdup(HEAP_NET, "print('hello')");
     CHECK(s != NULL && !strcmp(s, "print('hello')"));
@@ -144,6 +170,7 @@ TEST_MAIN(
     RUN(realloc_follows_the_size);
     RUN(reserved_realloc_counts_the_whole_block);
     RUN(an_admission_short_of_memory_reclaims_and_looks_again);
+    RUN(an_allocation_refused_reclaims_and_tries_again);
     RUN(strdup_counts);
     RUN(names);
     RUN(all_built_in_the_full_build);
