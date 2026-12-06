@@ -378,9 +378,20 @@ A table is built from a full scan of the directory:
 
   Without builds on hits, a workload made only of hits never gets a table: `rm -r` deletes in
   directory order, so each `f_unlink()` finds its file before the end. §12, decision 3.
+- **A build evicts only once its scan has shown the directory large.** Until the scan has moved
+  over `DT_MIN_SECTORS` sectors, the build may not evict another table. A chunk that only an
+  eviction would make room for ends the build there, without a mark (`TAKE_WAIT`). The scan goes
+  on, as it would anyway; if it then passes `DT_MIN_SECTORS`, the directory is remembered
+  (`DT_MAX` such entries, the oldest replaced; counted as `waits` in the stats), and its next build
+  may evict from its first chunk. A large new directory therefore pays one extra scan, once,
+  when the budget is full. A small one never costs a table: on the host bench, before this rule,
+  each create in a 64-file `tmp/` began a build whose first chunks (~1.6 KB, header included)
+  evicted the 5,000-file `cur/` table, and the next miss in `cur/` rebuilt it with a full scan.
+  The `objsize` of a directory doesn't tell small from large in advance: it is at least one
+  cluster (64 sectors at 32 KB).
 - **A build stays inside the budget.** Its chunks count against `DT_BUDGET` with the existing
   tables from the first one. When it needs a chunk and the budget is used up, it evicts the least
-  recently used other table and takes the chunk; with no other table left, the build ends with a
+  recently used other table (once the rule above allows it) and takes the chunk; with no other table left, the build ends with a
   "too big" mark. So the tables never hold more than 32 KB in all, even for a moment within a
   call. Evicting inside a FatFs call is safe here: the only table in use is the one being built
   (a lookup in another directory earlier in the same call, as in `f_rename()`, holds nothing

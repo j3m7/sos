@@ -114,6 +114,11 @@ void dirtable_remove(uint16_t fsid, uint32_t sclust, uint32_t pos, uint32_t n, u
 // mark exists, or the first chunks couldn't be had (then a mark). One build at a time; a new
 // one abandons the old.
 bool dirtable_build_begin(uint16_t fsid, uint32_t sclust, uint32_t entries);
+// The build's scan has moved the window over `sectors` so far. From DT_MIN_SECTORS on, the build
+// may evict other tables for its chunks; before, a chunk that needs an eviction ends the build
+// without a mark. If the same scan then passes DT_MIN_SECTORS (keep calling this after the build
+// ended), the directory's next build may evict from its start (§4.6).
+void dirtable_build_progress(uint32_t sectors);
 // Whether a build is going on: false after it failed (too big or no memory), so an extra scan
 // for a build on a hit can stop.
 bool dirtable_building(void);
@@ -185,6 +190,7 @@ typedef struct {
     size_t bytes;                       // counted against the budget, overheads included
     uint32_t records;
     uint32_t builds, kept, evictions, drops, busy_drops;
+    uint32_t waits;                     // builds stopped before they might evict (§4.6)
 } dirtable_stats_t;
 dirtable_stats_t dirtable_stats(void);
 

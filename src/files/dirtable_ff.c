@@ -150,7 +150,9 @@ static void check_failed(const char *what, const FATFS *fs) {
 static void start_build(DIR *dp) {
     FATFS *fs = dp->obj.fs;
     if (dirtable_marked(fs->id, dp->obj.sclust)) return;
-    if (!dirtable_build_begin(fs->id, dp->obj.sclust, entries_of(dp))) return;
+    // The scan is followed even if no build began: a build that waited for room learns from the
+    // scan's progress whether the directory is large (dirtable_build_progress()).
+    dirtable_build_begin(fs->id, dp->obj.sclust, entries_of(dp));
     build_dp = dp;
     build_hi = 0;
     build_end = NO_END;
@@ -232,6 +234,7 @@ void dirtable_ff_entry(const DIR *dp, BYTE b) {
     if (dp != build_dp) return;
     uint32_t idx = dp->dptr / SZDIRE;
     if (idx + 1 > build_hi) build_hi = idx + 1;
+    dirtable_build_progress(sectors_of(build_hi));
     if (b == 0) {
         build_end = idx;
     } else if ((b & 0x80) && b != ET_FILEDIR) {
@@ -240,11 +243,12 @@ void dirtable_ff_entry(const DIR *dp, BYTE b) {
 }
 
 void dirtable_ff_scan_set(DIR *dp) {
-    if (dp != build_dp || !dirtable_building()) return;
+    if (dp != build_dp) return;
     const BYTE *d = dp->obj.fs->dirbuf;
     uint32_t pos = dp->blk_ofs / SZDIRE, n = (uint32_t)d[XDIR_NUMSEC] + 1;
-    dirtable_build_set(key_dirbuf(d), pos, n);
     if (pos + n > build_hi) build_hi = pos + n;
+    dirtable_build_progress(sectors_of(build_hi));      // also after a build that waited
+    if (dirtable_building()) dirtable_build_set(key_dirbuf(d), pos, n);
 }
 
 static void finish_build(void) {

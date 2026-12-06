@@ -66,9 +66,15 @@ static void teardown(void) {
 // set i with key keyf(i). Returns whether it was kept.
 static uint16_t key_of(uint32_t i) { return (uint16_t)(i * 40503u >> 3); }
 
+// A scan feeding the build: its progress (16 entries a sector), then the set, as the glue does.
+static void feed(uint16_t key, uint32_t pos, uint32_t n) {
+    dirtable_build_progress((pos + n + 15) / 16);
+    dirtable_build_set(key, pos, n);
+}
+
 static bool build(uint16_t fsid, uint32_t sclust, uint32_t n, uint32_t len) {
     if (!dirtable_build_begin(fsid, sclust, n * len)) return false;
-    for (uint32_t i = 0; i < n; i++) dirtable_build_set(key_of(i), i * len, len);
+    for (uint32_t i = 0; i < n; i++) feed(key_of(i), i * len, len);
     bool kept = dirtable_build_end(n * len, 64);
     dirtable_leave(DT_LEAVE_OK);
     return kept;
@@ -93,7 +99,7 @@ TEST(a_build_answers_lookups_in_position_order) {
     CHECK(dirtable_build_begin(1, 100, 1000));
     // Keys 7, 3, 7, 9, 7 at positions 0, 5, 10, 15, 20 (appended in scan order).
     const uint16_t keys[] = {7, 3, 7, 9, 7};
-    for (int i = 0; i < 5; i++) dirtable_build_set(keys[i], (uint32_t)i * 5, 5);
+    for (int i = 0; i < 5; i++) feed(keys[i], (uint32_t)i * 5, 5);
     CHECK(dirtable_build_end(25, DT_MIN_SECTORS));
     dirtable_leave(DT_LEAVE_OK);
     uint32_t pos = 99;
@@ -118,7 +124,7 @@ TEST(a_build_answers_lookups_in_position_order) {
 TEST(a_short_scan_keeps_no_table) {
     setup();
     CHECK(dirtable_build_begin(1, 100, 100));
-    dirtable_build_set(1, 0, 3);
+    feed(1, 0, 3);
     CHECK(!dirtable_build_end(3, DT_MIN_SECTORS - 1));
     CHECK_EQ(dirtable_stats().tables, 0);
     CHECK(!dirtable_marked(1, 100));
@@ -138,7 +144,7 @@ TEST(a_build_never_starts_over_a_table_or_a_mark) {
 TEST(a_build_ended_by_the_call_leaves_nothing) {
     setup();
     CHECK(dirtable_build_begin(1, 100, 100));
-    dirtable_build_set(1, 0, 3);
+    feed(1, 0, 3);
     CHECK(dirtable_building());
     dirtable_leave(DT_LEAVE_OK);          // dir_find() returned with an error, say
     CHECK(!dirtable_building());
@@ -151,7 +157,7 @@ TEST(a_build_ended_by_the_call_leaves_nothing) {
 TEST(the_scans_end_before_what_it_fed_keeps_nothing) {
     setup();
     CHECK(dirtable_build_begin(1, 100, 100));
-    dirtable_build_set(1, 0, 3);
+    feed(1, 0, 3);
     dirtable_build_used(10);
     CHECK(!dirtable_build_end(5, DT_MIN_SECTORS));
     CHECK_EQ(dirtable_stats().tables, 0);
@@ -266,9 +272,9 @@ TEST(the_hint_is_the_first_run_that_fits) {
 TEST(an_entry_in_use_outside_a_set_is_used_for_allocation) {
     setup();
     CHECK(dirtable_build_begin(1, 100, 100));
-    dirtable_build_set(1, 0, 3);
+    feed(1, 0, 3);
     dirtable_build_used(4);               // a stray secondary entry (hook 2)
-    dirtable_build_set(2, 8, 3);
+    feed(2, 8, 3);
     CHECK(dirtable_build_end(11, DT_MIN_SECTORS));
     dirtable_leave(DT_LEAVE_OK);
     uint32_t pos;
@@ -311,7 +317,7 @@ TEST(a_build_evicts_others_as_it_grows_and_never_passes_the_budget) {
     CHECK_EQ(dirtable_stats().tables, 2);
     CHECK(dirtable_build_begin(1, 102, 20000));   // ~18 KB: one other table must go
     for (uint32_t i = 0; i < 3000; i++) {
-        dirtable_build_set(key_of(i), i * 5, 5);
+        feed(key_of(i), i * 5, 5);
         CHECK(dirtable_stats().bytes <= DT_BUDGET);
     }
     CHECK(dirtable_build_end(15000, 800));
@@ -325,13 +331,71 @@ TEST(a_build_evicts_others_as_it_grows_and_never_passes_the_budget) {
     teardown();
 }
 
+TEST(a_small_directorys_build_never_evicts_a_large_table) {
+    setup();
+    CHECK(build(1, 100, 5500, 5));        // ~31.3 KB: no room for another build's chunks
+    size_t big = dirtable_stats().bytes;
+    dirtable_build_begin(1, 300, 200);
+    for (uint32_t i = 0; i < 20; i++) feed(key_of(i), i * 3, 3);    // 4 sectors
+    CHECK(!dirtable_building());          // waited for room it may not take
+    dirtable_build_end(60, 4);
+    dirtable_leave(DT_LEAVE_OK);
+    CHECK_EQ(dirtable_stats().tables, 1);
+    CHECK_EQ(dirtable_stats().bytes, big);
+    CHECK_EQ(dirtable_stats().evictions, 0);
+    CHECK_EQ(dirtable_stats().waits, 0);  // and isn't wanted: its scan stayed small
+    CHECK(!dirtable_marked(1, 300));
+    dirtable_build_begin(1, 300, 200);    // so the next build waits again
+    for (uint32_t i = 0; i < 20; i++) feed(key_of(i), i * 3, 3);
+    CHECK(!dirtable_building());
+    dirtable_leave(DT_LEAVE_OK);
+    CHECK_EQ(dirtable_stats().evictions, 0);
+    teardown();
+}
+
+TEST(a_large_directory_that_waited_evicts_on_its_next_build) {
+    setup();
+    CHECK(build(1, 100, 5500, 5));
+    dirtable_build_begin(1, 301, 4000);
+    for (uint32_t i = 0; i < 800; i++) feed(key_of(i), i * 5, 5);  // the scan goes on: 250 sectors
+    CHECK(!dirtable_building());
+    CHECK(!dirtable_build_end(4000, 250));
+    dirtable_leave(DT_LEAVE_OK);
+    CHECK_EQ(dirtable_stats().waits, 1);
+    CHECK_EQ(dirtable_stats().evictions, 0);
+    CHECK(dirtable_build_begin(1, 301, 4000));   // wanted: evicts from its first chunk
+    for (uint32_t i = 0; i < 800; i++) dirtable_build_set(key_of(i), i * 5, 5);
+    CHECK(dirtable_building());
+    CHECK(dirtable_build_end(4000, 250));
+    dirtable_leave(DT_LEAVE_OK);
+    CHECK_EQ(dirtable_stats().evictions, 1);
+    uint32_t pos;
+    CHECK_EQ(dirtable_candidate(1, 301, key_of(3), true, 0, &pos), DT_FOUND);
+    CHECK_EQ(dirtable_candidate(1, 100, key_of(3), true, 0, &pos), DT_NO_TABLE);
+    dirtable_lookup_end();
+    teardown();
+}
+
+TEST(a_build_past_the_minimum_evicts_in_the_same_scan) {
+    setup();
+    CHECK(build(1, 100, 5200, 5));        // 30,728 B: room for a build's header and 2 chunks
+    CHECK(dirtable_build_begin(1, 302, 4000));
+    for (uint32_t i = 0; i < 800; i++) feed(key_of(i), i * 5, 5);
+    CHECK(dirtable_building());           // its third chunk came after 32 sectors
+    CHECK(dirtable_build_end(4000, 250));
+    dirtable_leave(DT_LEAVE_OK);
+    CHECK_EQ(dirtable_stats().evictions, 1);
+    CHECK_EQ(dirtable_stats().waits, 0);
+    teardown();
+}
+
 TEST(a_build_too_big_for_the_budget_marks_the_directory_with_its_count) {
     setup();
     CHECK(build(1, 100, 100, 5));
     CHECK(dirtable_build_begin(1, 200, 24000));
     uint32_t fed = 0;
     while (dirtable_building() && fed < 10000) {
-        dirtable_build_set(key_of(fed), fed * 4, 4);
+        feed(key_of(fed), fed * 4, 4);
         fed++;
         CHECK(dirtable_stats().bytes <= DT_BUDGET);
     }
@@ -429,7 +493,7 @@ TEST(a_block_needs_the_reserve_plus_the_margin_free_after_it) {
 // A change to the directory being built ends the build: the scan may have passed the change.
 static void start_build(void) {
     CHECK(dirtable_build_begin(1, 100, 1000));
-    for (uint32_t i = 0; i < 100; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    for (uint32_t i = 0; i < 100; i++) feed(key_of(i), i * 3, 3);
 }
 
 static void check_no_table_kept(void) {
@@ -487,9 +551,9 @@ TEST(lookup_and_hint_edges) {
 TEST(a_refused_chunk_marks_no_memory_until_the_heap_has_room) {
     setup();
     CHECK(dirtable_build_begin(1, 100, 2000));
-    for (uint32_t i = 0; i < 102; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    for (uint32_t i = 0; i < 102; i++) feed(key_of(i), i * 3, 3);
     fake.largest = fake.reserve;          // the next chunk is refused
-    dirtable_build_set(1, 306, 3);
+    feed(1, 306, 3);
     CHECK(!dirtable_building());
     CHECK(dirtable_marked(1, 100));
     CHECK_EQ(fake.blocks, 0);
@@ -530,7 +594,7 @@ TEST(every_allocation_failing_in_turn_leaves_no_table_and_no_leak) {
         CHECK(build(1, 50, 300, 3));      // something to evict, built before the failures
         fake.fail_at = fake.allocs + k;
         bool began = dirtable_build_begin(1, 100, 6000);
-        for (uint32_t i = 0; began && i < 1500; i++) dirtable_build_set(key_of(i), i * 4, 4);
+        for (uint32_t i = 0; began && i < 1500; i++) feed(key_of(i), i * 4, 4);
         bool kept = began && dirtable_build_end(6000, 400);
         dirtable_leave(DT_LEAVE_OK);
         uint32_t pos;
@@ -741,7 +805,7 @@ static bool m_build(uint32_t end) {
     for (uint32_t p = 0; p < end; p++) m_at[p] = -1;
     for (unsigned i = 0; i < m_n; i++) m_at[model[i].pos] = (int)i;
     for (uint32_t p = 0; p < end; p++)
-        if (m_at[p] >= 0) dirtable_build_set(model[m_at[p]].key, p, model[m_at[p]].len);
+        if (m_at[p] >= 0) feed(model[m_at[p]].key, p, model[m_at[p]].len);
     bool kept = dirtable_build_end(end, 200);
     dirtable_leave(DT_LEAVE_OK);
     return kept;
@@ -755,7 +819,7 @@ static uint32_t clu_of(uint32_t i) { return i ? 5000 + 37 * i : 100; }
 static bool build_mapped(uint32_t ncl) {
     if (!dirtable_build_begin(1, 100, 120)) return false;
     for (uint32_t i = 0; i < ncl; i++) dirtable_build_cluster(i, clu_of(i));
-    for (uint32_t i = 0; i < 40; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    for (uint32_t i = 0; i < 40; i++) feed(key_of(i), i * 3, 3);
     bool kept = dirtable_build_end(120, 64);
     dirtable_leave(DT_LEAVE_OK);
     return kept;
@@ -810,7 +874,7 @@ TEST(clusters_out_of_sequence_leave_no_map) {
     dirtable_build_cluster(0, 100);
     dirtable_build_cluster(1, clu_of(1));
     dirtable_build_cluster(3, clu_of(3));                  // 2 skipped
-    for (uint32_t i = 0; i < 40; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    for (uint32_t i = 0; i < 40; i++) feed(key_of(i), i * 3, 3);
     CHECK(dirtable_build_end(120, 64));
     dirtable_leave(DT_LEAVE_OK);
     uint32_t at, c;
@@ -822,7 +886,7 @@ TEST(clusters_out_of_sequence_leave_no_map) {
     CHECK(dirtable_build_begin(1, 100, 120));
     dirtable_build_cluster(0, 999);                        // not the start cluster
     dirtable_build_cluster(1, clu_of(1));
-    for (uint32_t i = 0; i < 40; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    for (uint32_t i = 0; i < 40; i++) feed(key_of(i), i * 3, 3);
     CHECK(dirtable_build_end(120, 64));
     dirtable_leave(DT_LEAVE_OK);
     CHECK(!dirtable_cluster(1, 100, 1, &at, &c));
@@ -871,7 +935,7 @@ TEST(a_refused_map_chunk_keeps_the_table_without_a_map) {
     fake.fail_at = fake.allocs + 1;                        // the map's chunk
     dirtable_build_cluster(1, clu_of(1));
     dirtable_build_cluster(2, clu_of(2));
-    for (uint32_t i = 0; i < 40; i++) dirtable_build_set(key_of(i), i * 3, 3);
+    for (uint32_t i = 0; i < 40; i++) feed(key_of(i), i * 3, 3);
     CHECK(dirtable_build_end(120, 64));
     dirtable_leave(DT_LEAVE_OK);
     uint32_t at, c;
@@ -1012,9 +1076,12 @@ static void md_lookup(unsigned d, uint16_t key, uint32_t want) {
 static void md_build(unsigned d) {
     if (has_table(d)) return;
     bool marked = dirtable_marked(1, cl(d));
+    uint32_t waits = dirtable_stats().waits;
     bool began = dirtable_build_begin(1, cl(d), md[d].end);
-    if (!began) {
-        CHECK(marked || dirtable_marked(1, cl(d)));
+    dirtable_build_progress(64);    // these scans count as large (as build_end's 64 says)
+    if (!began) {               // marked, or waited for room: then wanted, as the scan is large
+        CHECK(marked || dirtable_marked(1, cl(d)) || dirtable_stats().waits == waits + 1);
+        dirtable_leave(DT_LEAVE_OK);
         return;
     }
     CHECK(!marked);
@@ -1031,7 +1098,7 @@ static void md_build(unsigned d) {
                 CHECK(!dirtable_building());
             }
         }
-        if (at[p] >= 0) dirtable_build_set(md[d].s[at[p]].key, p, md[d].s[at[p]].len);
+        if (at[p] >= 0) feed(md[d].s[at[p]].key, p, md[d].s[at[p]].len);
         else if (md[d].stray[p]) dirtable_build_used(p);
     }
     dirtable_build_end(md[d].end, 64);
@@ -1183,6 +1250,9 @@ TEST_MAIN(
     RUN(an_entry_in_use_outside_a_set_is_used_for_allocation);
     RUN(the_budget_holds_and_the_oldest_table_goes_first);
     RUN(a_build_evicts_others_as_it_grows_and_never_passes_the_budget);
+    RUN(a_small_directorys_build_never_evicts_a_large_table);
+    RUN(a_large_directory_that_waited_evicts_on_its_next_build);
+    RUN(a_build_past_the_minimum_evicts_in_the_same_scan);
     RUN(a_build_too_big_for_the_budget_marks_the_directory_with_its_count);
     RUN(an_insert_at_a_full_budget_evicts_others_then_marks_too_big);
     RUN(fits_is_the_size_check_before_a_build_on_a_hit);
