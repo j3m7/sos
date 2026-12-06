@@ -631,6 +631,62 @@ TEST(a_directory_grown_by_another_writer_reads_on) {
     fsck_disk_free(disk);
 }
 
+// A directory damaged past the place (an entry set without its stream entry: FR_INT_ERR on every
+// read) is raised, not retried without end. Closed while idle and opened again for the page, it
+// isn't "kept": opened once, the error raised. Kept open from the last page: the entries before
+// the damage come, then it is opened again by place once (another writer may have grown it) and
+// the error is raised. Nothing is held after.
+static void damage_sector_after(const lua_held_t *held, fsck_disk_t *disk, uint32_t sectors_on) {
+    FATFS *fs = fsck_disk_fs();
+    CHECK(held->d.obj.stat == 2);                       // contiguous: offset -> sector directly
+    uint64_t lba = fs->database + (uint64_t)(held->d.obj.sclust - 2) * fs->csize +
+                   held->carry_place / 512 + sectors_on;
+    uint8_t sec[512];
+    fsck_disk_get(disk, lba, sec);
+    int hit = 0;
+    for (int i = 0; i < 512; i += 32)
+        if (sec[i] == 0xC0 || sec[i] == 0xC1) {         // stream, name: marked unused
+            sec[i] &= 0x7F;
+            hit++;
+        }
+    CHECK(hit > 0);
+    fsck_disk_put(disk, lba, sec);
+}
+
+TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
+    for (int idle = 0; idle < 2; idle++) {
+        fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        CHECK(disk && fsck_disk_mount(disk));
+        CHECK_EQ(f_mkdir("/d"), FR_OK);
+        for (int i = 0; i < 400; i++) {                 // empty files: the directory stays
+            char p[96];                                 // contiguous
+            snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", i);
+            CHECK(fsck_disk_put_file(p, 0, (uint32_t)i));
+        }
+        memset(&h, 0, sizeof(h));
+        static char names[300][80];
+        uint32_t resume = 0, id = 0;
+        FRESULT fr;
+        CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
+        CHECK(h.open && h.has_carry);
+        damage_sector_after(&h, disk, 8);               // within the next page
+        if (idle)
+            between(IDLE);
+        uint32_t opens = h.opens;
+        int n, pages = 0;
+        while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0)
+            pages++;                                    // kept: what came before the damage
+        CHECK_EQ(n, -1);
+        CHECK_EQ(fr, FR_INT_ERR);
+        CHECK_EQ(pages, idle ? 0 : 1);
+        CHECK_EQ(h.opens, opens + 1);                   // idle: the page's open; kept: by place
+        CHECK(h.kind == LUA_HELD_NONE && !h.open);
+        lua_held_release(&h);
+        fsck_disk_unmount();
+        fsck_disk_free(disk);
+    }
+}
+
 // The entry read for the next page (the carry) removed before that page: it doesn't come. Its
 // name as given, or in another ASCII case with a trailing dot (FatFs's own matching), drops it
 // from the open directory; a name that can't be compared here (another case of a non-ASCII
@@ -786,6 +842,7 @@ TEST_MAIN(
     RUN(entries_made_between_pages);
     RUN(a_directory_that_grows_between_pages_goes_on);
     RUN(a_directory_grown_by_another_writer_reads_on);
+    RUN(a_damaged_directory_is_raised_after_at_most_one_reopen);
     RUN(a_removed_carry_doesnt_come);
     RUN(a_replaced_directory_is_refused);
     RUN(two_listings_in_turn_keep_their_places);

@@ -212,9 +212,11 @@ static uint32_t entry_place(const DIR *d) {
     return d->blk_ofs;
 }
 
-FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
-                      uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
-                      uint32_t *used, int64_t *count) {
+// lua_held_list(); `retried`: this is the one retry by place after a kept directory failed, so
+// any error now is raised.
+static FRESULT list_page(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
+                         uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
+                         uint32_t *used, int64_t *count, bool retried) {
     *used = 0;
     *count = 0;
     uint32_t expect = *id;
@@ -229,6 +231,11 @@ FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_
         *id = h->id;
         return FR_OK;                           // the end, already reached
     }
+    // Kept open from the last page: another writer (a shell, SFTP) may have grown the directory
+    // past the size the DIR opened with, which FatFs then reads as damage (FR_INT_ERR,
+    // FR_NO_FILE). Such an error closes it and reads on by place, once, before it is believed.
+    // Decided before the block below opens it: a directory opened for this page isn't kept.
+    bool kept = held && h->open && !retried;
     if (!held || !h->open) {                    // new, or closed while idle: open, find the place
         lua_held_release(h);
         take(h, LUA_HELD_DIR, path, card);
@@ -273,10 +280,6 @@ FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_
             }
         }
     }
-    // Kept open from the last page: another writer (a shell, SFTP) may have grown the directory
-    // past the size the DIR opened with, which FatFs then reads as damage (FR_INT_ERR,
-    // FR_NO_FILE). Such an error closes it and reads on by place, once, before it is believed.
-    bool kept = held && h->open;
     *id = h->id;
     uint32_t last = 0;                          // the place of the last entry packed
     if (h->has_carry) {
@@ -292,7 +295,7 @@ FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_
             lua_held_suspend(h);                // the next request opens it again by place
             if (*count)
                 break;
-            return lua_held_list(h, path, resume, id, card, now_us, buf, cap, used, count);
+            return list_page(h, path, resume, id, card, now_us, buf, cap, used, count, true);
         }
         if (fr != FR_OK) {
             lua_held_release(h);
@@ -317,4 +320,10 @@ FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_
         *resume = (uint32_t)h->pos;
     }
     return FR_OK;
+}
+
+FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_t *id,
+                      uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
+                      uint32_t *used, int64_t *count) {
+    return list_page(h, path, resume, id, card, now_us, buf, cap, used, count, false);
 }
