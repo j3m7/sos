@@ -429,6 +429,11 @@ add_executable(test_partname test_partname.c)
 target_include_directories(test_partname PRIVATE ${SOS_ROOT}/src)
 add_test(NAME partname COMMAND test_partname)
 
+# src/core/utf8cut.h: UTF-8 cut to fit on a character boundary, from the start or the end (#886).
+add_executable(test_utf8cut test_utf8cut.c)
+target_include_directories(test_utf8cut PRIVATE ${SOS_ROOT}/src)
+add_test(NAME utf8cut COMMAND test_utf8cut)
+
 # src/lua/lua_sleep.h: sos.sleep(ms)'s deadline, any length honoured (#897).
 add_executable(test_lua_sleep test_lua_sleep.c)
 target_include_directories(test_lua_sleep PRIVATE ${SOS_ROOT}/src)
