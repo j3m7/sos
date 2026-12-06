@@ -24,7 +24,7 @@ refreshed against main e3acb48 (#279). Decided by the user: the security core st
 Where this note and the code differ in detail, the code is the reference.
 
 **Superseded in part (2026-12-06):** builds now target a board and a carrier, the network is
-always built, and only large software parts keep an option:
+always built, and only Lua and mail keep an option:
 [build-targets.md](build-targets.md). This note stays as the record of how the seams were built.
 
 ## 1. What exists today

@@ -1,49 +1,51 @@
-# Build targets: boards, carriers and a few software options
+# Build targets: boards, carriers, and options for Lua and mail only
 
-Status (2026-12-06): draft for review. Nothing is built. Supersedes the option model of
-[build-features.md](build-features.md) (its decisions 1-3 and 9, §3, §6, §8 and phases 6-7);
-that note stays as the record of how the `#if SOS_HAVE_` seams were built, and its decisions 4-8
-and 10 still hold.
+Status (2026-12-06): draft, work in progress; not to be merged until the user says so. Nothing is
+built. Supersedes the option model of [build-features.md](build-features.md): its decisions 1, 2
+and 9, §3, §6, §8 and phases 6-7. That note stays as the record of how the `#if SOS_HAVE_` seams
+were built, and its decisions 3-8 and 10 still hold.
 
-Question (the user's, 2026-12-06): the 14 feature options cost too much to build and test (32
+Question (the user's, 2026-12-06): the 14 feature options cost too much to build and test (31
 `just features` combinations, six CI shards), and builds are better thought of as **a board and
 a carrier board**. What does SOS look like built that way?
 
-Short answer: **two axes for hardware, chosen together as a target, and on/off options only for
-large software parts.** The network stops being optional, because both boards have the Wi-Fi chip.
-Releases ship source only until the Pico SDK carries the relicensed Wi-Fi driver.
+Short answer: **two hardware axes, chosen together as a target, and an option only for Lua and
+for mail.** Everything else is always built, the network included, since both boards have the
+Wi-Fi chip. Releases ship source only until the Pico SDK carries the relicensed Wi-Fi driver;
+then the user decides whether to publish images (§6).
 
 ## 1. Decisions (the user, 2026-12-06)
 
 1. **A build targets a board and a carrier.** Boards: the Raspberry Pi Pico 2 W and the Pimoroni
    Pico Plus 2 W. Carriers: the Adafruit PiCowbell Adalogger, and none. The plain Pico 2 is no
-   longer a target (reverses build-features.md decision 9): there is no board to test it on,
-   and no image of it has ever booted.
-2. **The network is always built.** NET, TLS, HTTP, NTS and SSH stop being options; both
-   boards have the CYW43439.
-3. **Software options only for large, self-contained parts**, such as Lua and mail. More will
-   come (the user expects to pick them per product), so the mechanism stays, under the rule in
-   §4.
-4. **Releases publish no images until Pico SDK 2.3.2** (§6). They keep the tag, the source, the
-   notes and the license texts. This replaces the 2026-12-02 rule (publish only `offline` and
-   `pico2`), which needs the network to be optional.
+   longer a target (reverses build-features.md decision 9): there is no board to test it on, and
+   no image of it has ever booted.
+2. **Only `LUA` and `MAIL` stay options.** NET, TLS, HTTP, NTS, SSH, CHAT, PAGER, EDITOR, MAN, FSCK
+   and ARCHIVE are always built (sizes in §4). More large parts may get an option later, under
+   the rule in §4.
+3. **Chat's static buffers become heap taken while chat is in use** (#1059, v0.2.0), since CHAT is
+   always built and holds 7.7 KB of static RAM.
+4. **Releases publish no images until the Pico SDK carries cyw43-driver v2.0.0** (§6). They keep
+   the tag, the source, the notes and the license texts. This replaces the 2026-12-02 rule
+   (publish only `offline` and `pico2`), which needs the network to be optional.
 
 ## 2. Why
 
-**The cost of options.** On main 66ba32d2: 277 lines naming a `SOS_HAVE_` value in 33 files, of which
-197 name one of the network's five options; `tools/features.sh` builds 32 combinations, which CI splits
-over six jobs of about 2 minutes. Host tests compile with every option on, so code under
-`#if` is checked only by those builds; board passes run the full image, and `pico2` has only
-ever been built. Stripped builds have broken on their own: #292 (`help` and `mem`), #881 (`rm`'s
-Lua check), #790 (chat's 7.85 KB in offline images), and the cached-AUTO trap in phase 3.
+**The cost of options.** On main 66ba32d2: 277 lines naming a `SOS_HAVE_` value in 29 C files
+under `src/`, 181 of them naming a network option; `tools/features.sh` builds 31 combinations
+plus a configure check, which CI splits over six jobs of about 2 minutes. Host tests compile
+with every option on, so code under `#if` is checked only by those builds; board passes run the
+full image, and `pico2` has only ever been built. Stripped builds have broken on their own:
+#292 (`help` and `mem`), #881 (`rm`'s Lua check), #790 (chat's 7.85 KB in offline images), and
+the cached-AUTO trap in phase 3.
 
-**What the network options were for**, and why each is gone:
+**What the network options were for**, and where each reason stands:
 
 | Reason (build-features.md §1) | Now |
 |---|---|
 | Boards without the Wi-Fi chip | none in the target list (decision 1) |
-| Releases without the driver (THIRD_PARTY.md, 2026-12-02) | the driver is MIT since v2.0.0 (§6) |
-| RAM: 56 KB of lwIP buffers, SSH's heap per session | the Plus has 8 MB of PSRAM (a design of its own, board-plus2w.md §7) |
+| Releases without the driver (THIRD_PARTY.md, 2026-12-02) | the driver is MIT since v2.0.0; the firmware blob's terms are still open (§6) |
+| RAM: 56 KB of lwIP buffers, SSH's heap per session | cost accepted: the Pico 2 W has no PSRAM, and the Plus's is unusable until board-plus2w.md phase 4 |
 | Attack surface: no radio code at all | `wifi off` leaves the code in but unreachable; weaker, accepted |
 | SOS as a base for other projects (phases 6-7) | never started; dropped |
 
@@ -57,65 +59,74 @@ refuses any other at configure time:
 |---|---|---|---|
 | `pico2_w` | `adalogger` (default) | `debug`, `release`, `minsize` | dev-1, dev-2 |
 | `pico2_w` | `none` | `pico2w-none`, `pico2w-none-release` | dev-1 or dev-2, card out |
-| `pimoroni_pico_plus2_w_rp2350` | `adalogger` | `plus2w`, `plus2w-release` | dev-3 once it has an Adalogger |
+| `pimoroni_pico_plus2_w_rp2350` | `adalogger` | `plus2w`, `plus2w-release` | dev-3: today with no card fitted (board-plus2w.md phase 1), with an Adalogger from its phase 3 |
 | `pimoroni_pico_plus2_w_rp2350` | `none` | `plus2w-none`, `plus2w-none-release` | dev-3 |
 
 - **The board decides** the pin table, flash size, the sensors (VSYS on GPIO29 or GPIO43) and the
-  LED (board-plus2w.md §3). The plain Pico 2 row and its code (`core/board.c`'s
-  `PICO_DEFAULT_LED_PIN` branch, `core/sensors_board.c`'s GPIO 24/29 branch) leave with NET's
-  options (§7, phase 3).
+  LED (board-plus2w.md §3). The plain Pico 2's row and code (`core/board.c`'s
+  `PICO_DEFAULT_LED_PIN` branch, `core/sensors_board.c`'s GPIO 24/29 branch) leave in phase 3.
 - **The carrier decides** whether there is an SD slot and an RTC, and so which pins SOS reserves.
   `SOS_CARRIER_ADALOGGER` is defined 0 or 1 on every source, tested with `#if` (build-features.md
-  decision 4). With `none`, the card code stays in the image and says "this board has no SD card
-  slot" without touching SPI0, the mount retry stops, `card`, `sd-bus` and `sd-check` SKIP, and
-  GP4/5 and GP16-19 are free for `pin`: board-plus2w.md §5.4's "small switch" and its answer 8.
-  The RTC needs nothing: `rtc_init()` already finds none in about 100 µs.
+  decision 4); it replaces board-plus2w.md §5.4's `SOS_BOARD_SD_SLOT`. With `none`, the card code
+  stays in the image and says "this board has no SD card slot" without touching SPI0, the mount
+  retry stops, `card`, `sd-bus` and `sd-check` SKIP, and GP4/5 and GP16-19 are free for `pin`
+  (board-plus2w.md §5.4's "small switch", and §10.1 answer 8). The RTC needs nothing:
+  `rtc_init()` already finds none in about 100 µs.
 - A carrier is not a feature: there is no `SOS_FEATURE_ADALOGGER`, as there is no
-  `SOS_FEATURE_PLUS2`. FILES never becomes an option (build-features.md §4.7 and phase 6 dropped).
+  `SOS_FEATURE_PLUS2`. FILES does not become an option (decision 2), which settles
+  board-plus2w.md §5.4's open choice for the small switch (see §8 for the RAM argument that
+  favoured FILES).
 - The stored formats don't change with the target (build-features.md decision 5): a board can
   move between carriers without losing its configuration.
 - **A new carrier is a new row.** The carrier in `~/slop/sos-board` (RV-8803 RTC, SD power and
-  card detect, INA228, W5500) would be a third value, with its drivers under its own
-  `#if`. Out of scope here.
+  card detect, INA228, W5500) would be a third value, with its drivers under its own `#if`.
+  Out of scope here.
 
 `PICO_BOARD` stays the board's name, so the SDK's own board header is used as it is today. The
 default target stays the Pico 2 W with an Adalogger until the Plus becomes the default
 (board-plus2w.md §10.1, answer 4).
 
-## 4. Software options
+## 4. Options
 
 A part of SOS gets an option, `SOS_FEATURE_<NAME>`, only when **all four** hold:
 
-1. **It is large:** tens of KB of flash, or real RAM, or a core of its own.
+1. **It is large:** about 100 KB of flash or more, or real RAM, or a core of its own.
 2. **It is self-contained:** one directory, reached from the rest only through the command table,
    the main loop, the health table and `heaptag.c`.
 3. **Nothing else needs it.** Code joining two options is built when both are (build-features.md
-   decision 3), but no option needs another to be on.
+   decision 3), but no always-built part needs an option to be on.
 4. **A real target would leave it out.**
 
-Hardware never gets an option (§3). Under the rule:
+Hardware never gets an option (§3). Measured on main 66ba32d2, Release, each option off against
+the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
 
-| Option | Measured | Verdict |
-|---|---|---|
-| `LUA` | 125 KB flash (Debug, build-features.md §1), core 1 and its 32 KB stack | **stays** |
-| `MAIL` | 137 KB flash, 2.9 KB static RAM (Release, main 66ba32d2) | **stays** |
-| `DIRTABLE` | off by default | stays until the #1008 soak's verdict, then goes: a staging switch, not a product choice |
-| `NET`, `TLS`, `HTTP`, `NTS`, `SSH` | | **removed**: always built (decision 2) |
-| `CHAT`, `PAGER`, `EDITOR`, `MAN` | 4-20 KB each (Debug); EDITOR and MAN need PAGER (rule 3) | proposed: always built |
-| `ARCHIVE` | 48 KB with zlib (Debug); `man install` and `time zone install` now unpack gzipped tars (rule 3) | proposed: always built |
-| `FSCK` | 36 KB (Debug); it is how a damaged card is repaired | proposed: always built |
+| Part | Flash | Static RAM | Heap while in use | Verdict |
+|---|---|---|---|---|
+| `LUA` | 215 KB | 4.2 KB | up to 128 KB, plus 32 KB of core 1 stack | **option** |
+| `MAIL` | 137 KB | 2.9 KB | `mail sync` wants about 146 KB free | **option** |
+| ARCHIVE (gzip, tar, zlib) | 71 KB | 0.3 KB | `tar x` of a .tgz: ~21 KB job, 40 KB zlib, up to 32 KB of paths | always built: `man install` and `time zone install` unpack gzipped tars (rule 3) |
+| PAGER with EDITOR and MAN | 46 KB (pager ~18, editor 14, man 13) | 0.3 KB | editor: file up to 128 KB, +32 KB growth, 32 KB clipboard | always built |
+| FSCK | 31 KB | 0.1 KB | during `sd check` only | always built: how a damaged card is repaired |
+| CHAT | 7 KB | 7.7 KB | none | always built; its ring moves to the heap (#1059) |
+| NET, TLS, HTTP, NTS, SSH | (the network) | | | always built (§2) |
+| `DIRTABLE` | off by default | | | stays until the #1008 soak's verdict, then goes: a staging switch, not a product choice |
 
-The last three rows are a proposal for the user to confirm. Future candidates: the IRC client
-(#949), the mail index (#960-962) inside `MAIL`, the UI toolkit (#963-966) if it ends up large.
+Together the six small parts cost 155 KB of flash and 8.7 KB of static RAM; flash is not short
+on either board (about 2.3 MB free on the Pico 2 W's 4 MB). Future candidates: the IRC client
+(#949), the UI toolkit (#963-966) if it ends up large; the mail index (#960-962) goes inside
+`MAIL`.
 
-Every remaining option is a plain `option()`, ON by default (DIRTABLE OFF until it goes).
-With no option needing another, `sos_feature()`'s AUTO value and `NEEDS` list have nothing left
-to do; `features.cmake` keeps only the `SOS_HAVE_<NAME>` definitions, the summary line and
-`SOS_FEATURE_LIST` (the `version`, `health` and `sos.features()` line, build-features.md §7).
+The options become plain `option()`s, ON by default (DIRTABLE OFF until it goes). With no option
+needing another, `sos_feature()`'s AUTO value and `NEEDS` list have nothing left to do;
+`features.cmake` keeps the `SOS_HAVE_<NAME>` definitions, the summary line and
+`SOS_FEATURE_LIST`. **The features line** (`version`, `health`, `sos.features()`,
+build-features.md §7) then names only `LUA`, `MAIL` and `DIRTABLE`: the removed names leave it,
+and `sos.features().NET` and the like become nil (no stored-format or script compatibility is
+kept for now).
 
 ## 5. Testing
 
-The matrix grows with targets and options one by one, not with their combinations:
+The matrix grows with targets and options one at a time, not with their combinations:
 
 | Builds | Count |
 |---|---|
@@ -125,35 +136,41 @@ The matrix grows with targets and options one by one, not with their combination
 | `minsize` | 1 |
 | DIRTABLE, Debug, test commands and Release, until it goes | 3 |
 
-16 builds instead of 32. CI's feature shards drop from six to three or four (measured when it
-lands). Board passes run on the target the PR touches: a carrier change on both carriers, a
-board change on both boards.
+16 builds instead of 31 (33 with #1056). The configure-refusal check (an unknown target, an
+unsupported board and carrier pair) stays. CI's feature shards drop from six to three or four
+(measured when it lands). Board passes run on the target the PR touches: a carrier change on
+both carriers, a board change on both boards.
 
 ## 6. Releases and the Wi-Fi driver
 
 The 2026-12-02 rule published only images without the CYW43 driver, because its licenses
 (`LICENSE`: personal, non-commercial; `LICENSE.RP`: only with Raspberry Pi chips) add
-restrictions GPLv3 doesn't allow. That has changed upstream:
+restrictions GPLv3 doesn't allow. Upstream since then:
 
-- **cyw43-driver v2.0.0 (2026-09-09) is MIT.** Commit 1828b5ad, "Change license to the MIT
-  license"; the repository now has only an MIT `LICENSE`.
+- **cyw43-driver v2.0.0 is MIT.** Commit 1828b5ad, "Change license to the MIT license", was
+  authored 2026-09-02 and committed and released on 2026-09-09; the repository now has only an
+  MIT `LICENSE`.
 - **The Pico SDK doesn't carry it yet.** SDK 2.3.1 (2026-09-04), which SOS uses, pins the driver
   at `055d642`, before the change. pico-sdk PR #3211, "Update to latest cyw43-driver" (it also
   changes the SDK's cyw43 partition code), merged into `develop` on 2026-10-15 and is in the
   **2.3.2** milestone, which has no due date. Patch releases have come two to three months
   apart, and 2.3.1 was three months ago.
-- **The firmware blob is Infineon's**, not George Robotics', and the driver's repository states
-  no license of its own for it. embassy-rs ships the same blobs under the Infineon Permissive
-  Binary License 1.0: binary redistribution, notice kept, no reverse engineering.
-- **Others publish such images.** Meshtastic (GPL-3.0) publishes `firmware-pico2w-*.uf2` with the
-  driver and blob (v2.8.3, 2026-11-30); MicroPython and CircuitPython (MIT) publish Pico 2 W
-  images too.
+- **The firmware blob is Infineon's**, not George Robotics', and the driver's repository states no
+  license of its own for it. embassy-rs ships the same blobs with a file its README calls the
+  "Infineon Permissive Binary License" 1.0: redistribution in binary form **without
+  modification**, the notice and disclaimer kept, no reverse engineering. That file names no
+  copyright holder, and no copy issued by Infineon itself has been found.
+- **Others publish such images.** Meshtastic (GPL-3.0) publishes a Pico 2 W image,
+  `firmware-pico2w-2.8.3.65961e2.uf2` inside `firmware-rp2350-2.8.3.65961e2.zip` (v2.8.3,
+  2026-11-30), with the driver and blob linked in; its driver version wasn't checked. MicroPython
+  and CircuitPython (MIT) publish Pico 2 W images too. This shows what others do, not that it is
+  compatible.
 
-So until SDK 2.3.2, releases publish no images (decision 4); people build their target from
-the tag (`docs/building.md`). From 2.3.2: a firmware blob under a permissive binary license, run
-by the Wi-Fi chip, inside a GPL image, as Meshtastic does. This is not a legal opinion: GPLv3
-has no firmware exception, and here the blob is in the same UF2, not a separate file. The
-user decides at that step (§7, phase 6).
+So until the SDK carries v2.0.0, releases publish no images (decision 4); people build their
+target from the tag (`docs/building.md`). Then the question is a firmware blob under that binary
+license, run by the Wi-Fi chip, inside a GPL image. This is not a legal opinion: GPLv3 has no
+firmware exception, and here the blob is in the same UF2, not a separate file. The user decides
+at that step (phase 6).
 
 Pinning a `develop` commit after #3211 to publish sooner was considered and not chosen: every
 board pass made on SDK 2.3.1 (boot, flash, the Wi-Fi work of #750) would have to be repeated on
@@ -165,40 +182,70 @@ Each phase leaves the default image's behaviour the same unless it says otherwis
 Reviewer on its own.
 
 1. **This note.** build-features.md's status line points here; no code.
-2. **Releases without images.** `release.yml` keeps the gate and builds every target as a check,
-   but uploads no image; `package.sh` publishes the source archive, notes and licenses;
-   `notes.sh` says how to build each target; `no-wifi-check.py` and its test become a check that
-   no image is published (`.uf2`, `.bin`, `.elf`, any name); `docs/releasing.md` steps 1, 8, 9 and
-   "Seal a release for your board" build from the tag instead of downloading; `THIRD_PARTY.md`
-   and `docs/building.md` "Release images and Wi-Fi" record §6. Lands before the next release
-   is cut and before phase 3, since `release.yml` builds `offline` and `pico2` today.
-3. **The network always built.** Remove the `NET`, `TLS`, `HTTP`, `NTS` and `SSH` options and their
-   `#if`s; the presets `offline`, `pico2`, `minimal`, `headless`, `pico2-minimal`; the plain Pico 2
-   rows and code (§3); their `features.sh` combinations; and the docs that name them (the
-   feature-review offline steps, `docs/building.md`, the subsystem READMEs). The `#if`s go with
-   `unifdef -DSOS_HAVE_NET=1 -DSOS_HAVE_TLS=1 ...` (Arch package `unifdef`), not by hand, then
-   comments are tidied; the script is in the PR so it can be run again after a conflict. Check
-   as phase 1 of build-features.md was checked: the default image's text and bss sizes and its
-   strings are the same before and after, apart from the commit hash; host tests and lint clean.
-   Comes after the Plus port's phase 1 (#1056) merges: both touch `board.c`, `sensors_board.c`,
-   `CMakePresets.json` and `features.sh`.
-4. **The small options folded in**, if the user confirms §4's proposal: `CHAT`, `PAGER`, `EDITOR`,
-   `MAN`, `ARCHIVE`, `FSCK`, by the same method and check; `features.cmake` simplified to plain
-   options (§4). The image must still be byte-for-byte the same size.
+2. **Releases without images.** No image (`.uf2`, `.bin`, `.elf`, whatever its name) goes
+   anywhere: not into the release, and **not into any workflow artifact** either. Today
+   `release.yml` uploads `dist/` as `image-<preset>` artifacts kept 7 days, and dry runs keep
+   their packaging as artifacts; on this public repository that would publish Wi-Fi images. So:
+   the build job builds every target as a check and uploads only its logs; `deps.sh` and
+   `licenses.sh`, which run only in the `offline` job today, move to a job of their own;
+   `package.sh` publishes the source archive, notes and licenses; `notes.sh` says how to build
+   each target; `no-wifi-check.py` and its test become a check that no image is in the release
+   files or in any uploaded artifact; `docs/releasing.md` steps 1, 8, 9 and "Seal a release for
+   your board" build from the tag instead of downloading; `THIRD_PARTY.md` and `docs/building.md`
+   "Release images and Wi-Fi" record §6. Lands before the next release is cut and before
+   phase 3, since `release.yml` builds `offline` and `pico2` today. It overlaps #1056 in
+   `tools/release/package.sh` and `docs/building.md`: whichever merges second merges main first.
+3. **The network always built.** Remove the `NET`, `TLS`, `HTTP`, `NTS` and `SSH` options and
+   their code paths; the presets `offline`, `pico2`, `minimal`, `headless`, `pico2-minimal`; the
+   plain Pico 2's row and code (§3); their `features.sh` combinations; the `justfile`'s `features`
+   comment and `features-fast` list (lines 32 and 41 name `offline` and `pico2`); and the docs
+   that name them (the feature-review offline steps, `docs/building.md`, the subsystem READMEs).
+   - **Method.** The `#if`s go with `unifdef -DSOS_HAVE_NET=1 -DSOS_HAVE_TLS=1 ...` (Arch package
+     `unifdef`), not by hand; the script is in the PR so it can be run again after a conflict.
+     `unifdef` doesn't see the uses in C expressions nor the CMake blocks, which are edited by
+     hand: `heaptag.c:54-57`, `lua_core1.c:1483-1484` (`sos.features()`), `man.c:1416`,
+     `timesync.c:596` and `:612`, `tzzone.c:884` and `:903`; `CMakeLists.txt:292, 589, 620, 720,
+     766, 772, 775, 962`; `features.cmake:82`.
+   - **Check.** Every combination that remains (§5), not only the default: build each before and
+     after with a fixed version string (`tools/release/build.sh --describe`), then `cmp` the
+     Release images, or diff `objdump -d` per object (or `gcc -E -P` per translation unit) where
+     they differ. The one expected difference is the features line (§4), which loses the
+     network's names; the PR shows it. Host tests and lint clean.
+   - **Order.** After #1056 merges. They overlap in `cmake/board.cmake`, `sensors_board.c`,
+     `CMakePresets.json`, `features.sh`, `shell.c`, `lua_health.c` and the docs.
+4. **The small options folded in**: `CHAT`, `PAGER`, `EDITOR`, `MAN`, `ARCHIVE`, `FSCK`, by the same
+   method and check; `features.cmake` simplified to plain options (§4). `features.sh` keeps its
+   configure-refusal check through this phase (an option needing another still exists until it
+   ends).
 5. **The carrier axis**: `SOS_CARRIER`, the target table in `cmake/board.cmake`, the `-none`
    presets, the no-slot behaviour and the freed pins (§3). This is board-plus2w.md §5.4's step
    2b; it goes to whichever session owns the Plus port then. Board passes: dev-1 or dev-2 card
    out with `pico2w-none`, dev-3 with `plus2w-none`.
-6. **SDK 2.3.2**, when it is released: move the pin, re-run the board passes on dev-1 and dev-3
-   (boot, flash stores, Wi-Fi and the #750 checks, SSH), add the driver's MIT text and the
-   Infineon license to the licenses archive, and, if the user confirms §6, publish every target's
-   image (the release-only no-image check removed).
+6. **The SDK with driver v2.0.0** (2.3.2, when it is released): move the pin; re-run the board
+   passes on dev-1 and dev-3 (boot, flash stores, Wi-Fi and the #750 checks, SSH); add the
+   driver's MIT text and the blob's license to the licenses archive; and, if the user decides to
+   (§6), publish every target's image, with the no-image check removed.
+
+#1059 (chat's ring on the heap) is independent of these phases.
 
 ## 8. Open
 
-1. **§4's proposal**: fold `CHAT`, `PAGER`, `EDITOR`, `MAN`, `ARCHIVE` and `FSCK` in (phase 4)?
-2. **Publishing images after SDK 2.3.2** (§6, phase 6): decided when it is released.
-3. **Default carrier on the Plus**: `plus2w` is the Plus with an Adalogger here, matching
-   #1056's presets, whose runtime treats the bare Plus as an Adalogger with an empty socket
+1. **Publishing images once the SDK carries v2.0.0** (§6, phase 6): decided when it is released.
+2. **Default carrier on the Plus**: `plus2w` is the Plus with an Adalogger here, matching #1056's
+   presets, whose runtime treats the bare Plus as an Adalogger with an empty socket
    (board-plus2w.md §5.1). Whether the Plus's plain preset should mean card-less instead is
    board-plus2w.md question 3, still open.
+3. **FILES and RAM.** board-plus2w.md §10.1 answer 2 made the card-less Plus a supported
+   configuration, and that note argued FILES as an option would then be worth it for RAM.
+   Decision 2 keeps FILES built; if the card-less targets turn out short of RAM, this is the
+   place to revisit.
+
+## 9. What this changes in other notes
+
+board-plus2w.md (merged) is superseded in these places; it is changed when phase 3 or 5 touches
+them, not by this note:
+
+- §3.1: the `pico2` row of the board table, and its references to build-features.md decision 9.
+- §5.4: the choice between the small switch and FILES as an option (settled for the switch, §3),
+  and `SOS_BOARD_SD_SLOT` (now `SOS_CARRIER_ADALOGGER`).
+- §8.2: `plus2w-minimal`, and "A Plus image with Wi-Fi is never published" (open until phase 6).
