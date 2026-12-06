@@ -68,7 +68,7 @@ typedef struct shell shell_t;
 #define SHELL_GLOB     0x100   // its argument words are paths: a pattern in one is expanded into
                                // the names that match (docs/design/globbing.md §3.1)
 
-// A word that may follow a command or another word, e.g. "sync" after "time". `words` are the
+// A word that may follow a command or another word, e.g. "sync" after "timectl". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
 // with an entry whose name is NULL.
 typedef struct shell_word {
