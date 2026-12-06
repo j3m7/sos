@@ -142,7 +142,7 @@ static void pipe_reset(pipeline_t *p) {
     p->buf = NULL;
     p->len = p->cap = 0;
     p->cut = p->oom = p->pending = p->done = p->aside = p->failed = false;
-    p->file_before = p->discard = p->drain = false;
+    p->file_before = p->discard = p->drain = p->file_skip = false;
     p->paging = p->capturing = p->released = p->page_later = false;
     p->prod = NULL;
     p->prod_arg = NULL;
@@ -1025,6 +1025,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     int argc = 0;
     while (argc < w.n && w.v[argc])
         argc++;
+    fileform_rewrite(&w, &argc);            // `watch head 5 <file>`, as on the line (#715, #986)
     if (!argc)
         return "nothing to run";
     if (amp && w.v[w.n - 1] && !strcmp(w.v[w.n - 1], "&"))  // run_line() isn't asked: no

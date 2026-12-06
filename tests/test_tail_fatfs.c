@@ -258,8 +258,10 @@ static void several_files(BYTE fmt) {
     CHECK_OUT("tail: /none.txt: no such file\n==> /a.txt <==\nthree\n"
               "tail: /none.txt: no such file\n\n==> /b.txt <==\ny\n");
     CHECK(failed_calls == 1);
-    run("tail /none.txt /none.txt");                 // none readable: no job, failed
+    run("tail /none.txt /none.txt");                 // none readable: failed, once
+    while (step(0)) {}
     CHECK(!job && failed_calls == 1);
+    CHECK_OUT("tail: /none.txt: no such file\ntail: /none.txt: no such file\n");
     run("tail -f /a.txt /b.txt");
     CHECK(strstr(out, "tail: -f follows one file") != NULL && !job && failed_calls == 1);
     run("tail 5 /a.txt");                           // a count, then one file: no header

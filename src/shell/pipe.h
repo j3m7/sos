@@ -21,6 +21,7 @@
 #define PIPE_STAGES_MAX 4       // filters in one line (the sink `more` and a redirect not counted)
 #define PIPE_LINE_MAX   512     // grep's partial-line buffer; a longer line is cut into pieces
 #define PIPE_PATTERN_MAX 64     // grep's text
+#define PIPE_LABEL_MAX  256     // grep's file name before each line (a file form's, #986)
 #define TAIL_MAX        4096    // tail's ring: it keeps at most this many bytes
 #define PIPE_CMDS_MAX   3       // commands in one line (`fetch <url> - | gunzip | tar x`)
 #define PIPE_RING       4096    // a ring between two commands: what the writer is offered
@@ -49,8 +50,11 @@ typedef struct {
     // A file form's files (fileform.h): called on the line's first stage only, before a file's
     // bytes with its name as typed, and after them with NULL. `many`: the line names more than
     // one file, so the stage marks which file its output comes from (grep's prefix, head's
-    // header, wc's line per file). The name lives until the call with NULL: a stage keeps no
-    // pointer to it past that. NULL for a filter that takes no files.
+    // header, wc's line per file). After the last file one more call with NULL, no file open,
+    // ends the files (wc's total when none could be read). The name lives until the call with
+    // NULL only, and the job can end, freeing it, without that call (cancelled mid-file, then
+    // end() flushes): a stage that needs the name later copies it (grep's label). NULL for a
+    // filter that takes no files.
     void (*file)(pipe_stage_t *st, const char *name, bool many);
 } pipe_filter_t;
 

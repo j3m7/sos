@@ -163,10 +163,13 @@ typedef struct {
     bool invert, nocase, number;
     bool cont;                  // the piece being read continues a line cut at PIPE_LINE_MAX
     uint64_t line;              // the number of the line being read (for -n; 64 bits, #899)
-    const char *label;          // a file form's file, before each line, when it names several
     size_t plen, len;
     char pattern[PIPE_PATTERN_MAX];
     char buf[PIPE_LINE_MAX];
+    // A file form's file, before each line, when it names several ("" otherwise). A copy: the
+    // job that names the files can end, and free the names, before the line's end() flushes a
+    // held last line (`grep -v x /a /b | head 1` cancels it with the line still going).
+    char label[PIPE_LABEL_MAX];
 } grep_t;
 // The stage is the first member, and stages come from malloc (8-byte aligned), so the uint64_t
 // count's alignment holds: the cast through void * says so to -Wcast-align.
@@ -198,7 +201,7 @@ static void grep_line(grep_t *g) {
     if (!g->cont)
         g->line++;
     if (contains(g) != g->invert) {
-        if (g->label) {
+        if (g->label[0]) {
             pipe_emit(&g->st, g->label, strlen(g->label));
             pipe_emit(&g->st, ":", 1);
         }
@@ -241,11 +244,11 @@ static void grep_end(pipe_stage_t *st) {
 static void grep_file(pipe_stage_t *st, const char *name, bool many) {
     grep_t *g = grep_of(st);
     if (name) {
-        g->label = many ? name : NULL;
+        snprintf(g->label, sizeof(g->label), "%s", many ? name : "");
         g->line = 0;
     } else {
         grep_end(st);
-        g->label = NULL;
+        g->label[0] = '\0';
     }
     g->cont = false;
     g->len = 0;
@@ -431,7 +434,9 @@ typedef struct {
     uint64_t lines, words, bytes;   // 64 bits: a 4 GiB stream would wrap 32 (#899)
     bool in_word;
     bool many;                  // a file form's several files: a line each, then the total
-    const char *name;           // ... the one being read
+    // ... the one being read: used only at its end mark, which comes while the job that named
+    // it still holds the names (wc_end() never reads it).
+    const char *name;
     uint64_t total[3];          // lines, words, bytes of the files counted so far
 } wc_t;
 // As grep_of(): malloc's block is 8-byte aligned for the uint64_t counts.
@@ -484,11 +489,16 @@ static void wc_file(pipe_stage_t *st, const char *name, bool many) {
         w->name = name;
         w->lines = w->words = w->bytes = 0;
         w->in_word = false;
-    } else if (w->many) {
-        wc_line(st, w->lines, w->words, w->bytes, w->name);
-        w->total[0] += w->lines;
-        w->total[1] += w->words;
-        w->total[2] += w->bytes;
+    } else {
+        if (w->name && w->many) {
+            wc_line(st, w->lines, w->words, w->bytes, w->name);
+            w->total[0] += w->lines;
+            w->total[1] += w->words;
+            w->total[2] += w->bytes;
+        }
+        // The job's last mark, after its files, comes with no file open: with several named
+        // and none readable, the total still shows (`0 0 0 total`, as GNU wc).
+        w->many = w->many || many;
         w->name = NULL;
     }
 }

@@ -21,6 +21,7 @@
 
 #define PATH_LEN     256
 #define LINES_MAX    999999ul       // as `| tail <n>`
+#define TAIL_MSG_ROOM (2 * PATH_LEN)  // "tail: <name>: <why>" or a header, with "\r\n"s
 
 typedef struct {
     char path[PATH_LEN];        // the file being read, resolved
@@ -75,48 +76,48 @@ static bool tail_end(tail_job_t *j, bool ok, shell_t *sh) {
 }
 
 // Read names[next]'s last `want` lines into buf (after a `==> <file> <==` header when there
-// are several files, GNU tail's), or say why not and go on to the next. False when no file is
-// left.
-static bool load_next(shell_t *sh, tail_job_t *j) {
-    for (; j->next < j->n; j->next++) {
-        j->name = j->names[j->next];
-        if (!path_resolve(sh->cwd, j->name, j->path, PATH_LEN)) {
-            shell_eprintf(sh, "tail: %s: path too long\n", j->name);
-            j->failed = true;
-            continue;
-        }
-        FILINFO fi;
-        FRESULT fr = f_stat(j->path, &fi);
-        if (fr == FR_OK && (fi.fattrib & AM_DIR))
-            fr = FR_DENIED;
-        UINT got = 0;
-        FSIZE_t from = 0;
-        if (fr == FR_OK) {
-            from = fi.fsize > TAIL_FILE_READ ? fi.fsize - TAIL_FILE_READ : 0;
-            fr = read_at(j, from, TAIL_FILE_READ, &got);
-        }
-        if (fr != FR_OK) {
-            shell_eprintf(sh, "tail: %s: %s\n", j->name,
-                          fr == FR_DENIED ? "is a directory" : files_error(fr));
-            j->failed = true;
-            continue;
-        }
-        if (j->n > 1)
-            shell_printf(sh, "%s==> %s <==\n", j->shown ? "\n" : "", j->name);
-        j->shown = true;
-        // From the middle of the file: the first line read is part of one, not a line of its own.
-        size_t start = 0;
-        if (from > 0) {
-            const char *nl = memchr(j->buf, '\n', got);
-            if (nl && (size_t)(nl - j->buf) + 1 < got)
-                start = (size_t)(nl - j->buf) + 1;
-        }
-        j->off = start + last_lines(j->buf + start, got - start, j->want);
-        j->len = got;
-        j->pos = from + got;
-        return true;
+// are several files, GNU tail's), or say why not; either way go past it. One name a call, so a
+// run of names that can't be read takes a step each, with room checked for each message.
+typedef enum { LOAD_NONE, LOAD_SKIPPED, LOAD_READ } load_t;
+static load_t load_next(shell_t *sh, tail_job_t *j) {
+    if (j->next >= j->n)
+        return LOAD_NONE;
+    j->name = j->names[j->next++];
+    if (!path_resolve(sh->cwd, j->name, j->path, PATH_LEN)) {
+        shell_eprintf(sh, "tail: %s: path too long\n", j->name);
+        j->failed = true;
+        return LOAD_SKIPPED;
     }
-    return false;
+    FILINFO fi;
+    FRESULT fr = f_stat(j->path, &fi);
+    if (fr == FR_OK && (fi.fattrib & AM_DIR))
+        fr = FR_DENIED;
+    UINT got = 0;
+    FSIZE_t from = 0;
+    if (fr == FR_OK) {
+        from = fi.fsize > TAIL_FILE_READ ? fi.fsize - TAIL_FILE_READ : 0;
+        fr = read_at(j, from, TAIL_FILE_READ, &got);
+    }
+    if (fr != FR_OK) {
+        shell_eprintf(sh, "tail: %s: %s\n", j->name,
+                      fr == FR_DENIED ? "is a directory" : files_error(fr));
+        j->failed = true;
+        return LOAD_SKIPPED;
+    }
+    if (j->n > 1)
+        shell_printf(sh, "%s==> %s <==\n", j->shown ? "\n" : "", j->name);
+    j->shown = true;
+    // From the middle of the file: the first line read is part of one, not a line of its own.
+    size_t start = 0;
+    if (from > 0) {
+        const char *nl = memchr(j->buf, '\n', got);
+        if (nl && (size_t)(nl - j->buf) + 1 < got)
+            start = (size_t)(nl - j->buf) + 1;
+    }
+    j->off = start + last_lines(j->buf + start, got - start, j->want);
+    j->len = got;
+    j->pos = from + got;
+    return LOAD_READ;
 }
 
 // Write what is waiting, as much as the terminal takes. True when all of it went.
@@ -179,8 +180,9 @@ static bool tail_step(shell_t *sh, void *arg, bool cancel) {
     if (!drain(sh, j))
         return true;                        // the terminal is full: wait
     if (!j->follow) {
-        j->next++;
-        return load_next(sh, j) ? true : tail_end(j, true, sh);
+        if (shell_write_space(sh) < TAIL_MSG_ROOM)
+            return true;                    // room for a header or a message: wait
+        return load_next(sh, j) != LOAD_NONE ? true : tail_end(j, true, sh);
     }
     uint64_t now = time_us_64();
     if (now < j->next_us)
@@ -255,7 +257,8 @@ static void run_tail(shell_t *sh, int argc, char **argv) {
     j->names = names;
     j->n = argc - i;
     j->card = files_card();
-    if (!load_next(sh, j)) {                // none could be read
+    // The first file couldn't be read: with no other, or -f's one, the command fails now.
+    if (load_next(sh, j) != LOAD_READ && (follow || j->next >= j->n)) {
         tail_end(j, false, sh);
         return;
     }

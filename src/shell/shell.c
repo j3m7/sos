@@ -3,6 +3,7 @@
 
 #include "shell/shell.h"
 #include "core/board.h"
+#include "shell/fileform.h"
 #include "shell/words.h"
 #include "shell/console_hold.h"
 #include "shell/login.h"
@@ -1936,21 +1937,22 @@ static void run_stage(shell_t *sh, const char *name, const char *form) {
 static void run_tee(shell_t *sh, char *args) { (void)args; run_stage(sh, "tee", "tee [-a] <path>"); }
 // head, grep and wc with a file are `cat <file> | ...` (shell/fileform.h, #715): reaching these
 // means there was none.
-static void run_filter(shell_t *sh, const char *form) {
-    shell_eprintf(sh, "usage: %s <file>..., or <command> | %s\n", form, form);
+// With files it was a line without room for the three words the rewrite adds.
+static void run_filter(shell_t *sh, int argc, char **argv, const char *form) {
+    if (fileform_files(argc, argv) > 0)
+        shell_eprintf(sh, "%s: too many words in the line to read files\n", argv[0]);
+    else
+        shell_eprintf(sh, "usage: %s <file>..., or <command> | %s\n", form, form);
     shell_job_failed(sh);
 }
 static void run_grep(shell_t *sh, int argc, char **argv) {
-    (void)argc, (void)argv;
-    run_filter(sh, "grep [-v] [-i] [-n] <text>");
+    run_filter(sh, argc, argv, "grep [-v] [-i] [-n] <text>");
 }
 static void run_head(shell_t *sh, int argc, char **argv) {
-    (void)argc, (void)argv;
-    run_filter(sh, "head [<n>]");
+    run_filter(sh, argc, argv, "head [<n>]");
 }
 static void run_wc(shell_t *sh, int argc, char **argv) {
-    (void)argc, (void)argv;
-    run_filter(sh, "wc");
+    run_filter(sh, argc, argv, "wc");
 }
 
 // Commands that take no arguments, and others whose handler has another signature.

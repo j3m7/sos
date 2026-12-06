@@ -51,21 +51,29 @@ static void move_up(words_t *w, int from, int to, int by) {
     }
 }
 
+// The filter's own words (its name, options, count, text) of the command's n, or 0 for a command
+// that isn't head, grep or wc.
+static int own_words(char **v, int n) {
+    if (n < 2)
+        return 0;
+    if (!strcmp(v[0], "head"))
+        return digits(v[1]) ? (n >= 3 ? 2 : n) : 1;
+    if (!strcmp(v[0], "wc"))
+        return 1;
+    if (!strcmp(v[0], "grep"))
+        return grep_options(v, n) + 1;      // the text after the options
+    return 0;
+}
+
+int fileform_files(int argc, char **argv) {
+    int own = own_words(argv, argc);
+    return own && argc > own ? argc - own : 0;
+}
+
 bool fileform_rewrite(words_t *w, int *argc) {
     int n = *argc;
-    if (n < 2)
-        return false;
-    const char *cmd = w->v[0];
-    int own;                                // the filter's words: its name, options, count, text
-    if (!strcmp(cmd, "head"))
-        own = digits(w->v[1]) ? (n >= 3 ? 2 : n) : 1;
-    else if (!strcmp(cmd, "wc"))
-        own = 1;
-    else if (!strcmp(cmd, "grep"))
-        own = grep_options(w->v, n) + 1;    // the text after the options
-    else
-        return false;
-    int files = n - own;
+    int own = own_words(w->v, n);
+    int files = fileform_files(n, w->v);
     if (files < 1 || w->n + 3 > w->cap)
         return false;
     // <filter words> <files> <rest>  ->  cat-files <filter> <files> | <filter words> <rest>,

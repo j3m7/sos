@@ -565,6 +565,24 @@ static void askagain_answer(shell_t *s, char *answer, void *arg) {
     shell_ask(s, "Again? ", false, askagain_answer, arg);
 }
 
+// "cat-files <filter> /endless ...": files.c's job as a later stage finds it (#986 review): the
+// names in a heap block of the job's, the file marked, then each step a line's end and the start
+// of the next ("x\nab"), so grep always holds a partial line. Cancelled, it frees the names with
+// no end mark (as cat_step()), and the line's end() then flushes grep's held piece: a stage that
+// kept a pointer to the name, not a copy, reads freed memory (ASan).
+static int endless_cancels;
+static bool endless_step(shell_t *s, void *arg, bool cancel) {
+    char *name = arg;
+    if (cancel) {
+        endless_cancels++;
+        memset(name, 'Z', strlen(name));    // freed: its bytes no longer the name's
+        free(name);
+        return false;
+    }
+    shell_write(s, "x\nab", 4);
+    return true;
+}
+
 // "bigj <n>": a job holding the big-job slot for n steps, as tar or fetch do: the owner taken at
 // its start (shell_job_owner() then) is the one it ends with.
 // "bigjlate <w> <n>": the same, asking for the slot only after w steps.
@@ -661,6 +679,12 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         } else {
             shell_printf(sh, "changed\n");
         }
+        return true;
+    }
+    if (!strcmp(argv[0], FILEFORM_CAT) && argc >= 4 && !strcmp(argv[2], "/endless")) {
+        char *name = strdup(argv[2]);
+        shell_file_mark(sh, name, true);
+        shell_run_job(sh, endless_step, name);
         return true;
     }
     if (!strcmp(argv[0], FILEFORM_CAT) && argc >= 3) {  // files.c's: each file marked (#986)
@@ -3075,6 +3099,41 @@ TEST(filters_with_several_files_mark_each_file) {
     clear_out();
     type("grep t /a /b | wc\r");             // the prefix is part of the lines counted
     CHECK_OUT("grep t /a /b | wc\n4 4 32\nsos> ");
+}
+
+// #986 review: the job naming the files can end, its names freed, with grep holding a piece of a
+// line and no end mark; end() then flushes that piece under its file's name. grep keeps a copy,
+// so each of the three ways a line ends that way prints the name, never freed bytes (ASan).
+TEST(grep_keeps_its_file_name_past_the_job) {
+    start(&io_plain);
+    // head 1 has its line: the shell cancels the job, then ends the stages.
+    endless_cancels = 0;
+    type("grep -v zzz /endless /b | head 1\r");
+    for (int i = 0; i < 10 && shell_job_running(&sh); i++)
+        type("");
+    CHECK(!shell_job_running(&sh) && endless_cancels == 1);
+    CHECK(strstr(fake.out, "/endless:x\n") != NULL && !strstr(fake.out, "ZZ"));
+    // In a chain (a reader after the filters): the command is stopped quietly, muted.
+    clear_out();
+    endless_cancels = 0;
+    type("grep -v zzz /endless /b | head 1 | rdq\r");
+    for (int i = 0; i < 20 && shell_job_running(&sh); i++)
+        type("");
+    CHECK(!shell_job_running(&sh) && endless_cancels == 1);
+    CHECK(!strstr(fake.out, "ZZ"));
+    // A capture that fills up (watch's inner line): ended there, then the stages flushed.
+    type("raw\r");
+    CHECK(shell_raw_mode(&sh));
+    endless_cancels = 0;
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK_EQ(capture("grep -v zzz /endless /b", 40, &text, &len, &failed, &why),
+             SHELL_CAPTURE_DONE);
+    CHECK(endless_cancels == 1);
+    CHECK(len >= 11 && !memcmp(text, "/endless:x\n", 11) && !memmem(text, len, "ZZ", 2));
+    heap_release(HEAP_EDIT, text);
 }
 
 TEST(pipe_with_a_filter_lets_a_question_and_raw_mode_through) {
@@ -7240,6 +7299,7 @@ TEST_MAIN(
     RUN(full_screen_job_gets_ctrl_z_and_shift_keys);
     RUN(filters_with_a_file_run_cat_through_them);
     RUN(filters_with_several_files_mark_each_file);
+    RUN(grep_keeps_its_file_name_past_the_job);
     RUN(pipe_with_a_filter_lets_a_question_and_raw_mode_through);
     RUN(pipe_messages_from_outside_skip_the_filters);
     RUN(pipe_with_a_filter_ends_with_the_session);

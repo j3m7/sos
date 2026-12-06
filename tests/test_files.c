@@ -352,8 +352,11 @@ void log_msg(int priority, const char *fmt, ...) {
     va_end(ap);
 }
 
+static int job_steps;           // the steps the last job took
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
-    for (int steps = 1; step(sh, arg, false); steps++) {
+    job_steps = 1;
+    for (int steps = 1; step(sh, arg, false); steps++, job_steps++) {
         if (steps >= 100000) {      // a job that never ends: one failure, not a loop forever
             CHECK(!"the job never ended");
             return;
@@ -585,6 +588,33 @@ TEST(file_forms_over_several_files) {
     CHECK_OUT("==> /big <==\none\n\n==> /plain <==\nplain\n");
     CHECK(read_calls <= 4);         // /big: 1 read; /plain: 2 reads and the one at its end
     read_max = 0;
+    // None readable: the total still shows, as GNU wc's.
+    failed_calls = 0;
+    run("wc nothing nada");
+    CHECK_OUT("wc: nothing: no such file\nwc: nada: no such file\n0 0 0 total\n");
+    CHECK(failed_calls >= 1);       // a flag (shell_job_failed()): the command failed
+}
+
+// #986 review: names that can't be read take a step each, not a burst of messages in one (a
+// glob's 256 names over a big directory's O(n) lookups); ls's files count as its entries.
+TEST(missing_names_take_a_step_each) {
+    setup();
+    failed_calls = 0;
+    run("cat n1 n2 n3 n4 n5 /plain");
+    CHECK(job_steps >= 6);
+    CHECK(strstr(out, "cat: n5: no such file\nplain\n") != NULL && failed_calls >= 1);
+    failed_calls = 0;
+    char line[256] = "ls";
+    for (int i = 0; i < 20; i++)
+        strcat(line, " /plain");
+    run(line);                      // 20 file lines: more than one step's 16 entries
+    CHECK(job_steps >= 2 && failed_calls == 0);
+    failed_calls = 0;
+    strcpy(line, "ls");             // missing ones are entries too
+    for (int i = 0; i < 20; i++)
+        strcat(line, " nx");
+    run(line);
+    CHECK(job_steps >= 2 && failed_calls >= 1);
 }
 
 TEST(cp_and_mv_take_two_words_with_spaces) {
@@ -667,9 +697,9 @@ TEST(ls_lists_several_paths) {
     card_add("/d", true, NULL);
     card_add("/d/x", false, "xx\n");
     failed_calls = 0;
-    run("ls /plain /d nothing /");
-    CHECK_OUT("           6  plain\n"
-              "/d:\n"
+    run("ls /plain /d nothing / /plain");     // GNU's blank lines: before a heading after any
+    CHECK_OUT("           6  plain\n"            // output, and between a listing and a file
+              "\n/d:\n"
               "           3  2026-11-27 17:42 UTC     x\n"
               "1 files, 0 directories, 3 bytes\n"
               "ls: nothing: no such file\n"
@@ -677,7 +707,8 @@ TEST(ls_lists_several_paths) {
               "           6  2026-11-27 17:42 UTC     my file\n"
               "           6  2026-11-27 17:42 UTC     plain\n"
               "       <dir>  2026-11-27 17:42 UTC     d/\n"
-              "2 files, 1 directories, 12 bytes\n");
+              "2 files, 1 directories, 12 bytes\n"
+              "\n           6  plain\n");
     CHECK(failed_calls == 1);
 }
 
@@ -1141,6 +1172,7 @@ TEST_MAIN(
     RUN(mkdir_cd_and_rm_take_one_word);
     RUN(ls_takes_paths);
     RUN(ls_lists_several_paths);
+    RUN(missing_names_take_a_step_each);
     RUN(ls_shows_the_saved_zone);
     RUN(ls_says_being_written_for_a_zero_date_and_keeps_the_columns);
     RUN(redirect_syncs_the_file_once_a_second_and_not_before);

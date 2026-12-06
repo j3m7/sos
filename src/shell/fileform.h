@@ -28,4 +28,8 @@
 // file form. The words keep their kinds (a pattern's WORD_GLOB mark stays on its word).
 bool fileform_rewrite(words_t *w, int *argc);
 
+// The files after a head, grep or wc command's own words (argv[0..argc-1]), 0 for none or another
+// command: the filter reached as a command with files was a line too long to rewrite.
+int fileform_files(int argc, char **argv);
+
 #endif

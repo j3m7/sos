@@ -111,6 +111,23 @@ TEST(no_file_no_rewrite) {
     CHECK_KEPT("ls / | wc");
 }
 
+// The files a filter reached as a command has: >0 says its line had no room for the rewrite
+// (shell.c then says "too many words", not the usage).
+static int files_of(const char *in) {
+    snprintf(line, sizeof(line), "%s", in);
+    CHECK(words_split(line, &w) == NULL);
+    return fileform_files(w.n, w.v);
+}
+
+TEST(files_counted_for_the_no_room_message) {
+    CHECK(files_of("grep -v x /a /b") == 2);
+    CHECK(files_of("head 5 /a") == 1);
+    CHECK(files_of("wc /a /b /c") == 3);
+    CHECK(files_of("head 5") == 0);
+    CHECK(files_of("grep x") == 0);
+    CHECK(files_of("tail /a") == 0);
+}
+
 TEST(no_room_no_rewrite) {
     // 30 words: three more don't fit in SHELL_WORDS_MAX (32).
     char in[256] = "grep x /a /b";
@@ -133,5 +150,6 @@ TEST_MAIN(
     RUN(stages_after_are_kept);
     RUN(marks_move_with_their_words);
     RUN(no_file_no_rewrite);
+    RUN(files_counted_for_the_no_room_message);
     RUN(no_room_no_rewrite);
 )
