@@ -53,7 +53,7 @@ static bool network_possible = true;    // the network can come up (timesync_net
 static bool floor_loaded;
 static int64_t floor_stored;            // the newest NTS floor record's time; 0: none
 static int64_t floor_t;                 // the floor: that, the build time, strict syncs this boot
-static bool by_hand;                    // `time set` since the last accepted sync
+static bool by_hand;                    // `timectl set` since the last accepted sync
 
 // NTS sync.
 static bool nts_running;
@@ -84,7 +84,7 @@ static timeconv_drift_t drift;
 static bool drift_measured;             // a sync since boot filled `drift`
 static uint32_t last_delay_ms;          // the round trip of the sync before
 
-// SNTP, only on `time sync sntp`.
+// SNTP, only on `timectl sync sntp`.
 static bool sntp_running;
 static uint64_t sntp_started_us;
 static char sntp_server[CONFIG_NTP_SERVER_MAX + 1];
@@ -224,7 +224,7 @@ static void measure(int64_t next, int64_t step, uint64_t prev_sync_us, bool prev
 
 // Set the system clock and the RTC to t_us (microseconds since 1970).
 static void apply_time(int64_t t_us, time_source_t src) {
-    // After `time set` the clock's error since the last sync is the person's, not the crystal's.
+    // After `timectl set` the clock's error since the last sync is the person's, not the crystal's.
     uint64_t prev_sync_us = by_hand ? 0 : synced_us;
     bool prev_set = source != SRC_NONE;
     by_hand = false;
@@ -345,7 +345,7 @@ static void nts_done(void) {
     }
 
     // Failed. Retry automatically while the clock has no time, while the boot check's sync hasn't
-    // worked, or for a periodic sync; a manual `time sync` on a set clock just reports.
+    // worked, or for a periodic sync; a manual `timectl sync` on a set clock just reports.
     failed_us = time_us_64();
     snprintf(failed_why, sizeof(failed_why), "%s", err ? err : "?");
     if (source == SRC_NONE || rtc_check || nts_reason == WHY_PERIODIC) {

@@ -13,7 +13,7 @@ SYNOPSIS
 
 DESCRIPTION
     Runs up to 16 entries on a schedule, unattended: housekeeping such as
-    'man install' after a reflash, 'time zone install' or a shell script.
+    'man install' after a reflash, 'timectl zone install' or a shell script.
 
         sos> cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
         cron: entry 1 added: next run 2026-12-07 03:15 CET
@@ -39,7 +39,7 @@ SCHEDULES
     at boot        once after each boot, as soon as the clock is checked
 
     A period that doesn't divide a day starts again at midnight. Times are
-    local when a time zone is set ('time zone'), else UTC.
+    local when a time zone is set ('timectl zone'), else UTC.
 
     The words after '--' are the command line. Pipes and '>' must be
     quoted, or the prompt takes them for 'cron' itself: give the line as
@@ -133,4 +133,4 @@ FILES
     nothing is written over the file.
 
 SEE ALSO
-    sh, jobs, log, time
+    sh, jobs, log, timectl

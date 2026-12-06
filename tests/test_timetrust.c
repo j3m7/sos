@@ -3,7 +3,7 @@
 //
 // Unit tests for src/time/timetrust.c, the decisions of docs/design/time-trust.md (#488): the
 // floor and its day of slack, the boot check's window, when an NTS sync is retried with dates
-// unchecked, and `time set`'s value (both forms, malformed and out-of-range ones).
+// unchecked, and `timectl set`'s value (both forms, malformed and out-of-range ones).
 
 #include "time/timetrust.h"
 #include "test.h"
@@ -115,7 +115,7 @@ TEST(parse_malformed) {
     CHECK(!timetrust_parse("tomorrow", &t));
 }
 
-// `time set`'s range is plausible()'s: both forms of a time before the build or after 2099 parse
+// `timectl set`'s range is plausible()'s: both forms of a time before the build or after 2099 parse
 // but are refused there; the floor only warns (t < floor), never refuses.
 TEST(set_range_and_floor_warning) {
     int64_t t = 0;
@@ -157,7 +157,7 @@ TEST(clock_checked) {
     CHECK(checked(true, true, true, false, true));         // ...the check found it fine
     CHECK(!checked(true, true, true, true, true));         // ...the check owes a sync
     CHECK(checked(true, false, true, false, true));        // the owed sync was accepted
-    CHECK(checked(true, false, false, false, true));       // `time set` before Wi-Fi
+    CHECK(checked(true, false, false, false, true));       // `timectl set` before Wi-Fi
     CHECK(!checked(true, false, true, true, true));        // ...with a sync owed
     // A network that's set but unreachable (out of range, a wrong password) is still possible:
     // it may come back and check. One that can't come up (no network set, no Wi-Fi chip): the

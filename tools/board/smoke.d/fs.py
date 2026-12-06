@@ -76,6 +76,6 @@ STEPS = [
     ("/var/conf refused", refused("mkdir /var/conf/smoke-fs")),
     ("/var/inbox writable", inbox_writable),
     ("man --from is console-only", ("man install --from /var/inbox/none", [r"console only"])),
-    ("tz --from is console-only", ("time zone install --from /var/inbox/none",
+    ("tz --from is console-only", ("timectl zone install --from /var/inbox/none",
                                    [r"console only"])),
 ]

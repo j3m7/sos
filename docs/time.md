@@ -11,7 +11,7 @@ authenticated. SOS does a TLS key exchange with the NTS server (TCP port 4460), 
 NTP requests that carry a single-use cookie and an AES-SIV tag, and accepts only replies that
 check out under the server's key. Each sync sends 4 queries and uses the one with the shortest
 round trip, which keeps Wi-Fi power-saving delays out of the result. The server is set on the
-console with `time server <name>`; the default is the build-time `SOS_NTS_SERVER`
+console with `timectl server <name>`; the default is the build-time `SOS_NTS_SERVER`
 (`time.cloudflare.com`). The server's certificate chain must end at a trusted root: built in
 (`src/tls/tls_roots.c`: SSL.com Root Certification Authority ECC for Cloudflare, ISRG Root X1 for
 Let's Encrypt, which most other NTS servers use) or approved from the SD card (see
@@ -24,13 +24,13 @@ SOS syncs in four cases:
   30 minutes, until one works.
 - **The RTC's time disagrees with the floor at boot** (see [Trusting the clock](#trusting-the-clock)):
   retried the same way until one works.
-- **`time sync`**, typed in any shell, SSH included.
-- **Periodically, if turned on** with `time auto <hours>` on the console (1 to 720; default off).
+- **`timectl sync`**, typed in any shell, SSH included.
+- **Periodically, if turned on** with `timectl auto <hours>` on the console (1 to 720; default off).
   It syncs one interval after the last successful sync, whatever started it, or after boot if
   there has been none: a restart doesn't sync by itself when the RTC had the time, so a board
   that restarts often doesn't keep asking the server. This corrects RTC drift (see
   [RTC calibration](#rtc-calibration)) on a board that stays up. Without it, or on a board that restarts more
-  often than the interval, run `time sync` now and then.
+  often than the interval, run `timectl sync` now and then.
 
 A successful sync sets the system clock and the RTC. NTS time is authenticated, so a sync may
 move the clock any distance; a correction of more than 5 minutes is logged as a warning. Any
@@ -45,22 +45,22 @@ verified (see [Trusting the clock](#trusting-the-clock)).
 
 That exception is NTS's alone. Everything else that uses TLS (`fetch`, `http`, Lua's
 `sos.http`, mail, `tls roots add`) is refused while the clock isn't set, with `the clock isn't
-set, so certificates can't be checked; run 'time sync'`. Plain `http://` isn't affected.
+set, so certificates can't be checked; run 'timectl sync'`. Plain `http://` isn't affected.
 
 There is no automatic fallback to plain, unauthenticated NTP: if the NTS server can't be
 reached (for example because the network blocks port 4460) and the RTC has no time, the clock
-stays unset until NTS works. `time sync sntp` (console only) does one plain SNTP sync on request,
-from the build-time `SOS_NTP_SERVER` (`pool.ntp.org`); `time` then shows the time as
-unauthenticated. `time set` (console only) sets it by hand, the last resort (see
+stays unset until NTS works. `timectl sync sntp` (console only) does one plain SNTP sync on request,
+from the build-time `SOS_NTP_SERVER` (`pool.ntp.org`); `timectl` then shows the time as
+unauthenticated. `timectl set` (console only) sets it by hand, the last resort (see
 [Setting the time by hand](#setting-the-time-by-hand)).
 
-- `time` shows the date and time and where it came from (RTC, NTS, SNTP or the console) and
+- `timectl` shows the date and time and where it came from (RTC, NTS, SNTP or the console) and
   whether it is verified, the RTC's reading,
   backup-battery state and crystal load (`rtc:    2026-11-28 12:31:02 UTC; crystal load 12.5 pF`),
   the RTC calibration, the drift the last sync measured (below), the
   last sync with its correction and round trip, a failed attempt and when it's retried, and the
   server and periodic settings.
-- `time auto`, `time server` and `time cal` (without a value) show those settings; `config`
+- `timectl auto`, `timectl server` and `timectl cal` (without a value) show those settings; `config`
   lists all three.
 - `nts` shows the NTS state (cookies, last key exchange and query). `nts ke [host]` and
   `nts query` run the two steps by hand, for diagnosis; they don't set the clock. Naming another
@@ -74,7 +74,7 @@ refuse the NTS server's certificate, and so lock out the one source that could c
 (#488; design: [time-trust.md](design/time-trust.md)).
 
 **Verified or not.** The clock is *verified* once an NTS sync has been accepted in this boot. The
-RTC, SNTP and `time set` give a set clock, but an unverified one, and `time` says so:
+RTC, SNTP and `timectl set` give a set clock, but an unverified one, and `timectl` says so:
 
 ```
 time:   2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
@@ -116,7 +116,7 @@ verified for the rest of the boot, but doesn't move it. So someone holding an ex
 for the NTS server can set the clock back by a day at most.
 
 **A sync at boot when the RTC disagrees.** At boot, when the network first comes up, an RTC
-time before the floor, or more than the periodic interval after it (`time auto`'s hours, or
+time before the floor, or more than the periodic interval after it (`timectl auto`'s hours, or
 7 days with periodic sync off, plus a day because the floor is written a day at a time), starts
 an NTS sync, retried like a clock with no time until one works:
 
@@ -133,16 +133,16 @@ damaged.
 
 ### Setting the time by hand
 
-`time set` (console only) is the last resort when no sync works:
+`timectl set` (console only) is the last resort when no sync works:
 
 ```
-time set 2026-12-01 14:30:00      (UTC; seconds optional, a T may stand for the space)
-time set 1796135400               (Unix seconds)
+timectl set 2026-12-01 14:30:00   (UTC; seconds optional, a T may stand for the space)
+timectl set 1796135400            (Unix seconds)
 ```
 
 - The time must be from the firmware's build to 2099-12-31. Integers only: no fractions, no
   time zone.
-- It sets the clock and the RTC, unverified: `time` shows `from console, not verified since
+- It sets the clock and the RTC, unverified: `timectl` shows `from console, not verified since
   boot`, and TLS checks certificate dates against it strictly. The next NTS sync may correct
   it, through the relaxed retry if the certificate dates disagree with it.
 - It isn't a drift measurement: it ends the RTC's drift baseline (`uptime history` shows `rtc
@@ -155,7 +155,7 @@ time set 1796135400               (Unix seconds)
 - It is logged at notice: `time: set by hand to 2026-12-01 14:30:00 UTC (was 2031-03-02
   10:11:12 UTC)`.
 
-Test images (`SOS_TEST_COMMANDS`) also have `time rtc-set <time>` (console only), which writes
+Test images (`SOS_TEST_COMMANDS`) also have `timectl rtc-set <time>` (console only), which writes
 the RTC alone, for the board run of the design: the next boot reads it. It logs `rtc: set to
 ... UTC by test command (the clock is unchanged)`.
 
@@ -170,7 +170,7 @@ fast that way (issue #275).
 At boot SOS sets CAP_SEL to the board's crystal if the chip has the other, and logs it once:
 `rtc: crystal load set to 12.5 pF (was 7 pF)`. The board's crystal is a build setting,
 `SOS_RTC_LOAD_PF` (`12.5` by default, or `7`; see
-[building.md](building.md#the-boards-rtc-crystal)), not a device setting. `time` shows the load in
+[building.md](building.md#the-boards-rtc-crystal)), not a device setting. `timectl` shows the load in
 force on its `rtc:` line, with `(the board's is 12.5 pF)` if the chip didn't take it.
 
 CAP_SEL is kept in the RTC while its coin cell lasts, like the time, so the next boot finds it set
@@ -186,21 +186,21 @@ wrong load is wrong at the right one.
 
 The RTC's crystal isn't trimmed, and an uncalibrated one can be well off: the board this was
 developed on ran 92 ppm fast, about 8 s a day. The PCF8523 can correct its own rate, and
-`time cal` (console only) sets that:
+`timectl cal` (console only) sets that:
 
-1. **Measure.** Run `time sync`, leave the board for a day or more (restarting it in between
-   is fine), and run `time sync` once more. `time`'s `drift:` line then shows the RTC's rate,
+1. **Measure.** Run `timectl sync`, leave the board for a day or more (restarting it in between
+   is fine), and run `timectl sync` once more. `timectl`'s `drift:` line then shows the RTC's rate,
    for example `rtc +92.0+-13 ppm in 22 h (no cal, 12.5 pF)`: positive means fast, and the figure after
    `+-` is how far off the measurement may be. The RTC counts whole seconds, so each
    measurement is good to about a second: the longer the wait, the better (about 15 hours
    for 20 ppm).
-2. **Set it:** `time cal 92`. The RTC is slowed by the nearest step it can do (4.34 ppm each,
-   here 91.1 ppm), and `time` shows `cal: slowed by 91.1 ppm`. A slow RTC takes a negative
+2. **Set it:** `timectl cal 92`. The RTC is slowed by the nearest step it can do (4.34 ppm each,
+   here 91.1 ppm), and `timectl` shows `cal: slowed by 91.1 ppm`. A slow RTC takes a negative
    value. The `rtc-drift` health check's warning suggests the value.
 
 The value isn't added to the one before: after measuring again with a calibration set, give
-the rate `time` shows on its `cal:` line (91.1 here, not the 92 that was typed) plus the new
-drift. A change of calibration starts a new measurement at the next sync. `time cal off`
+the rate `timectl` shows on its `cal:` line (91.1 here, not the 92 that was typed) plus the new
+drift. A change of calibration starts a new measurement at the next sync. `timectl cal off`
 removes it. The calibration is a saved
 setting (`rtc_cal_ppm` when provisioning), written into the RTC at boot if the chip doesn't
 already have it, so it survives a dead coin cell. The RTC applies it as a few short
@@ -212,7 +212,7 @@ Every sync that sets the RTC reads it first, at the second boundary it is about 
 and compares the reading with the time it was set to at the sync before. That time, with the
 calibration and the crystal load then in force, is kept in the history sector of flash
 (`src/core/history.h`), so the measurement survives restarts and power cuts; a change of
-calibration or load, or an RTC that lost its time, starts again (`time` then says
+calibration or load, or an RTC that lost its time, starts again (`timectl` then says
 `rtc measured after the next sync (crystal load changed)`, or `calibration changed`). The uncertainty is the RTC's whole second, plus 32 ms per calibration step
 (the PCF8523 applies the correction once every two hours, so in between it runs at its own rate),
 plus the sync's round trip.
@@ -263,7 +263,7 @@ east of UTC) is shown in UTC, labelled.
 
 Still UTC, and saying so:
 
-- `time` shows UTC first, with the local time on a line of its own:
+- `timectl` shows UTC first, with the local time on a line of its own:
 
   ```
   time:   2026-11-27 13:03:05 UTC (from nts, authenticated)
@@ -279,49 +279,49 @@ Still UTC, and saying so:
 - Durations stay durations: `dmesg` (seconds since boot), `uptime`, `who` and the ages of
   detached sessions.
 
-- **`time zone <name>`** (console only) sets it by IANA name (`Europe/Madrid`,
+- **`timectl zone <name>`** (console only) sets it by IANA name (`Europe/Madrid`,
   `America/New_York`). Case doesn't matter, and a space can stand for `_`. The name is looked up
   in `/sys/tz/zones.bundle` on the card. A name that isn't there gets the closest ones (`madrid`
   offers `Europe/Madrid`). On the console, Tab completes zone names from the card's bundle:
-  `time zone Europe/Ma` and Tab offers `Europe/Madrid`, `Europe/Malta` and `Europe/Mariehamn`.
+  `timectl zone Europe/Ma` and Tab offers `Europe/Madrid`, `Europe/Malta` and `Europe/Mariehamn`.
   Case matters there, as in the bundle. Each Tab reads the bundle, about 100 ms. The name and the zone's rule, a POSIX TZ string such as
   `CET-1CEST,M3.5.0,M10.5.0/3`, are saved in the configuration, so local time shows with the
   card out too.
-- **`time zone utc`** (console only) clears it.
-- **`time zone`** shows the zone, its rule, local time, and the tzdata release of the card's
+- **`timectl zone utc`** (console only) clears it.
+- **`timectl zone`** shows the zone, its rule, local time, and the tzdata release of the card's
   bundle. If the card's rule for the zone differs from the saved one (the card has a newer
-  release), it says so, and `time zone <name>` again takes the card's rule.
-- **`time zone list [<prefix>]`** lists the card's zones with their rules. `time zone list
+  release), it says so, and `timectl zone <name>` again takes the card's rule.
+- **`timectl zone list [<prefix>]`** lists the card's zones with their rules. `timectl zone list
   europe/ | more` pages them.
-- **`time zone install`** downloads `tz/zones.bundle.gz` (the bundle gzipped, about 5 KB) from
+- **`timectl zone install`** downloads `tz/zones.bundle.gz` (the bundle gzipped, about 5 KB) from
   this repository on GitHub at the firmware's own commit, and nowhere else (#498: a push to
   `main` can't change what a board installs). The firmware carries that file's SHA-256 and
   refuses a download that differs (#994). A newer tzdata comes with a newer firmware, or from a computer with
-  `time zone install --from <file>` on the console. A firmware built from a commit that isn't on
+  `timectl zone install --from <file>` on the console. A firmware built from a commit that isn't on
   GitHub gets nothing to download and says so. It
   inflates it into `/sys/tmp` (the card keeps the plain bundle, at most 64 KB), checks that
   every line is a zone with a rule the board can use, then moves it into place, so a failed download, or a power cut at any point, leaves the old bundle. It then says whether
   the saved zone's rule changed. It works from any shell, SSH included, although `/sys` is
   otherwise changed only on the console: the source is a fixed URL in the firmware, so the
-  caller can't choose what is written, and only `time zone <name>` on the console changes the
+  caller can't choose what is written, and only `timectl zone <name>` on the console changes the
   setting. It
   isn't available while `sd check` has the card. On dev-1 (an encrypted exFAT card) it took
   about 0.8 s in all. The check reads the staged copy once, a few lines per main-loop pass
   (#1033), to its end with no read error, noting the saved zone's line as it goes; the move is
   of that very file, so nothing reads it back, and no pass of an install reads for more than
-  about 20 ms. While another command has the bundle open (a `time zone list` running in another
+  about 20 ms. While another command has the bundle open (a `timectl zone list` running in another
   shell), the move is refused with `in use by another command` and the card's bundle stays as
-  it was: run the install again when that has finished. A `time zone` lookup
+  it was: run the install again when that has finished. A `timectl zone` lookup
   or Tab still reads the bundle in one go, about 100 ms.
-- **`time zone install --from <file>`** (console only) installs a bundle that is already on
+- **`timectl zone install --from <file>`** (console only) installs a bundle that is already on
   the card, such as `/var/inbox/zones.bundle`: plain, or gzipped like the download (a release's
   `sos-<tag>-tz.bundle.gz`), told apart by its first bytes. It isn't checked against the
   firmware's SHA-256 (the console's user chose it); otherwise it is checked as a download is, put in
-  `/sys/tz/zones.bundle`, and the file given is removed. Over SSH it says `time zone install
+  `/sys/tz/zones.bundle`, and the file given is removed. Over SSH it says `timectl zone install
   --from: console only (it names the source of the bundle)`.
 - **`tools/tz-install.sh [user@]<host>`** copies the repository's `tz/zones.bundle` over SFTP
   to `/var/inbox/zones.bundle` (SFTP can't write `/sys`) and prints the command to finish on
-  the console: `time zone install --from /var/inbox/zones.bundle`. It works on an image without
+  the console: `timectl zone install --from /var/inbox/zones.bundle`. It works on an image without
   ARCHIVE too: `tz/zones.bundle` isn't gzipped.
 - **`tz = <name>`** in the provisioning file sets it when provisioning: `tools/provision.sh`
   looks the name up in the repository's `tz/zones.bundle`, so a new board shows local time

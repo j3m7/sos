@@ -6,7 +6,7 @@
 // local. Every time shown names its zone: "2026-11-27 17:42 CET", or "... UTC" with no zone set.
 //
 // The rule comes from a getter the firmware registers once (main.c: the saved tz_rule, or ""
-// with no zone set), parsed again only when its text changes, so a `time zone`, `config reset`
+// with no zone set), parsed again only when its text changes, so a `timectl zone`, `config reset`
 // or provisioning shows at once and the card isn't needed. With no getter, or a rule that
 // doesn't parse, times are UTC and say so. Called from core 0 only (Lua on core 1 keeps the
 // zone its script started with, lua_core1.c).

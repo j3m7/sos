@@ -14,7 +14,7 @@ DESCRIPTION
     message is broken into the reader's rows, each row after the first indented
     by two spaces. A shell sends at most 10 messages (wall and chat lines
     together) a second; more are refused with a message. Times are in the
-    board's time zone and name it ('time zone'; UTC with none set), or time
+    board's time zone and name it ('timectl zone'; UTC with none set), or time
     since boot ('+1h02m') until the clock is set. A message arrives
     between the reader's keystrokes: their line is cleared, the message
     printed, and the prompt and their typing redrawn; during a running command
@@ -22,8 +22,11 @@ DESCRIPTION
     messages until it quits.
 
     Messages are kept only in memory (the last 16), never in the log or on the
-    card. A reader whose client has stopped reading doesn't hold the sender up
-    for more than 2 seconds; after that it misses messages and is told how many.
+    card, and only while chat is in use (see 'chat'). A wall waits for a
+    locked console until someone unlocks it, holding about 6 KB of memory
+    until then. Without about 6 KB of free memory for them, wall refuses. A
+    reader whose client has stopped reading doesn't hold the sender up for
+    more than 2 seconds; after that it misses messages and is told how many.
 
     Quote a message that holds an apostrophe, a '|' or '>' or repeated spaces:
     wall "don't reboot" (QUOTING in 'man intro').

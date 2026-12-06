@@ -248,7 +248,7 @@ static void wifi_table(lua_info_t *w) {
     lua_info_close(w);
 }
 
-// What `time` shows. The RTC is read (an I2C transfer of a few bytes).
+// What `timectl` shows. The RTC is read (an I2C transfer of a few bytes).
 static void clock_table(lua_info_t *w) {
     timesync_info_t i;
     timesync_info(&i);
