@@ -5,6 +5,10 @@
 
 #include <stdint.h>
 
+#ifdef SOS_TEST_COMMANDS
+#include "hardware/sync.h"
+#endif
+
 #define PATTERN 0x5a5aa5a5u
 
 extern uint32_t __StackBottom[], __StackTop[];   // the region's ends (linker script)
@@ -16,6 +20,22 @@ void __attribute__((noinline)) stackmon_paint(void) {
     for (uint32_t *p = __StackBottom; p < limit; p++)
         *p = PATTERN;
 }
+
+#ifdef SOS_TEST_COMMANDS
+size_t __attribute__((noinline)) stackmon_repaint(void) {
+    size_t before = stackmon_peak();
+    uint32_t here;
+    // The same margin as at boot, below this frame. With interrupts off nothing else uses the
+    // stack below it while it is painted; an interrupt taken afterwards counts in the new peak,
+    // as it should.
+    uint32_t *limit = (uint32_t *)(((uintptr_t)&here - 256) & ~3u);
+    uint32_t saved = save_and_disable_interrupts();
+    for (uint32_t *p = __StackBottom; p < limit; p++)
+        *p = PATTERN;
+    restore_interrupts(saved);
+    return before;
+}
+#endif
 
 size_t stackmon_peak(void) {
     const uint32_t *p = __StackBottom;

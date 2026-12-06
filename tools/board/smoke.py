@@ -96,7 +96,7 @@ CARD_STEPS = {"sd", "log", "man", "timectl zone"}
 # Instead, with --no-card: the board says it has no card, and its card check doesn't fault.
 NO_CARD_STEPS = [
     ("log: no card", "log", [r"^files: +no card mounted"]),
-    ("health: card", "health", [r"^card +SKIP +.*no card mounted"]),
+    ("health: card", boardio.health_step("card", [r"^card +SKIP +.*no card mounted"]), None),
 ]
 
 # The files /smoke may hold after a run, removed before and after.
@@ -182,6 +182,8 @@ def ssh_steps(run, ssh, only=None, no_card=False):
         if only and name not in only:
             continue
         def one(cmd=cmd, patterns=patterns, name=name):
+            if callable(cmd):                   # a check of its own (boardio.health_step())
+                return cmd(ssh)
             out = ssh.run(cmd, timeout=60)
             ok, detail = expect(out, patterns)
             if name == "version" and ok:

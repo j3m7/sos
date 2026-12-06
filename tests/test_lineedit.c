@@ -80,6 +80,51 @@ TEST(insert_refuses_what_does_not_fit) {
     CHECK_EQ(le.len, LINEEDIT_MAX);
 }
 
+// What didn't fit was typed and is gone: the line is marked lost (Enter refuses it, #1067), until
+// it is cleared, replaced with a text that fits, or emptied by deleting. A yank that doesn't fit
+// loses nothing (the kill buffer still has it), and neither does a zero-width character refused
+// at the start.
+TEST(lost_marks_a_line_that_lost_bytes) {
+    lineedit_t le = at("");
+    char big[LINEEDIT_MAX + 10];
+    memset(big, 'x', sizeof(big));
+    CHECK(lineedit_insert(&le, big, LINEEDIT_MAX - 1));
+    CHECK(!le.lost);
+    CHECK(!lineedit_insert(&le, KAN, 3));
+    CHECK(le.lost);
+    CHECK(lineedit_insert(&le, "y", 1));            // a smaller one still fits: still lost
+    CHECK(le.lost);
+    lineedit_clear(&le);
+    CHECK(!le.lost);
+    // Emptied by deleting.
+    CHECK(lineedit_insert(&le, big, LINEEDIT_MAX));
+    CHECK(!lineedit_insert(&le, "z", 1));
+    CHECK(le.lost);
+    CHECK(lineedit_kill_to_start(&le));
+    CHECK(!le.lost);
+    // Not emptied: still lost.
+    CHECK(lineedit_insert(&le, big, LINEEDIT_MAX));
+    CHECK(!lineedit_insert(&le, "z", 1));
+    CHECK(lineedit_backspace(&le));
+    CHECK(le.lost);
+    // lineedit_set(): cut marks it, a text that fits doesn't.
+    lineedit_set(&le, big, LINEEDIT_MAX + 1);
+    CHECK_EQ(le.len, LINEEDIT_MAX);
+    CHECK(le.lost);
+    lineedit_set(&le, big, LINEEDIT_MAX);
+    CHECK(!le.lost);
+    // A yank that doesn't fit.
+    lineedit_set(&le, "ab", 2);
+    CHECK(lineedit_kill_word_back(&le));
+    CHECK(lineedit_insert(&le, big, LINEEDIT_MAX - 1));
+    CHECK(!lineedit_yank(&le));
+    CHECK(!le.lost);
+    // A zero-width character alone at the start.
+    lineedit_clear(&le);
+    CHECK(!lineedit_insert(&le, COMB, 2));
+    CHECK(!le.lost);
+}
+
 TEST(moves_stop_at_the_ends) {
     lineedit_t le = at("|ab");
     CHECK(!lineedit_left(&le));
@@ -353,6 +398,7 @@ TEST(transpose_keeps_the_kill_buffer) {
 int main(void) {
     RUN(insert_at_cursor);
     RUN(insert_refuses_what_does_not_fit);
+    RUN(lost_marks_a_line_that_lost_bytes);
     RUN(moves_stop_at_the_ends);
     RUN(moves_by_whole_characters);
     RUN(combining_marks_go_with_their_base);
