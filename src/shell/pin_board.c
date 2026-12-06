@@ -35,7 +35,15 @@ _Static_assert(PICO_VBUS_PIN == PINS_BOARD_24, "core/pins.h: the USB sense pin")
 _Static_assert(PICO_DEFAULT_LED_PIN == PINS_BOARD_25, "core/pins.h: the LED");
 #endif
 #if defined(PICO_VSYS_PIN)
-_Static_assert(PICO_VSYS_PIN == PINS_BOARD_29, "core/pins.h: the VSYS sense pin");
+_Static_assert(PICO_VSYS_PIN == PINS_BOARD_VSYS, "core/pins.h: the VSYS sense pin");
+#endif
+#if defined(PICO_PSRAM_CS_PIN)
+_Static_assert(SOS_BOARD_PLUS2 && PICO_PSRAM_CS_PIN == PINS_PLUS2_PSRAM_CS,
+               "core/pins.h: the PSRAM's select pin (a board with PSRAM that isn't the Plus 2 W?)");
+#endif
+// The family cmake/board.cmake chose is the board header's (its own pin names say which).
+#if SOS_BOARD_PLUS2 != defined(PIMORONI_PICO_PLUS2_W_PSRAM_CS_PIN)
+#error "cmake/board.cmake: SOS_BOARD_PLUS2 doesn't match the SDK's board header"
 #endif
 
 static void board_read(unsigned pin, pin_state_t *st) {

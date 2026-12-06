@@ -57,6 +57,10 @@ endif()
 foreach(f NET TLS HTTP NTS SSH LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL DIRTABLE)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
+# The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
+# sets the property SOS_BOARD_PLUS2 (test_pin_cmd_plus2).
+add_compile_definitions(
+    $<IF:$<BOOL:$<TARGET_PROPERTY:SOS_BOARD_PLUS2>>,SOS_BOARD_PLUS2=1,SOS_BOARD_PLUS2=0>)
 
 # Every TEST() in tests/*.c is RUN() by its suite: one that isn't compiles and passes unseen
 # (#340). tools/lint-tests.sh, also part of `just lint`.
@@ -280,6 +284,12 @@ add_executable(test_pin_cmd test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME pin_cmd COMMAND test_pin_cmd)
+# The same tests as the Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §3.2).
+add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c
+    ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_pin_cmd_plus2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+set_target_properties(test_pin_cmd_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)
+add_test(NAME pin_cmd_plus2 COMMAND test_pin_cmd_plus2)
 add_executable(test_lineedit_render test_lineedit_render.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_lineedit_render PRIVATE ${SOS_ROOT}/src)

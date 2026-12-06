@@ -113,7 +113,9 @@ if [[ -z $work ]]; then
 fi
 mkdir -p "$work"
 
-${HOSTCC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -Wall -Wextra -I"$root/src" \
+# SOS_BOARD_PLUS2=0: mkconfig checks only the card-detect pin, on GPIO0-29, where the board
+# families' pin tables agree (core/pins.h).
+${HOSTCC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -DSOS_BOARD_PLUS2=0 -O1 -Wall -Wextra -I"$root/src" \
     -I"$root/tools/host" \
     -o "$work/sos-mkconfig" "$root/tools/host/mkconfig.c" "$root/src/core/config.c" \
     "$root/src/core/config_tlv.c" "$root/src/core/pins.c" \

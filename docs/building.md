@@ -204,7 +204,16 @@ cmake --preset pico2 && cmake --build --preset pico2       # the plain Pico 2 (n
 cmake --preset minimal && cmake --build --preset minimal   # the security core, shell and card
 cmake --preset headless && cmake --build --preset headless # SSH, SFTP, time, HTTPS; no Lua etc.
 cmake --preset pico2-minimal && cmake --build --preset pico2-minimal
+cmake --preset plus2w && cmake --build --preset plus2w     # the Pimoroni Pico Plus 2 W
+cmake --preset plus2w-release && cmake --build --preset plus2w-release
 ```
+
+`PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default), `pico2`
+or `pimoroni_pico_plus2_w_rp2350`; any other is refused at configure time. The Plus 2 W builds
+with the Pico 2 W's features and has its own pin table (GPIO40-43, 45 and 47 are the board's) and
+VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just build <preset>`
+builds any preset in its own directory (`just build plus2w-release` gives
+`build-plus2w-release/sos.bin`).
 
 On the board, `version` and `health` show the features line (`features: LUA (off: NET TLS HTTP
 NTS SSH)`), and Lua scripts read it with `sos.features()`. `help` and Tab list only what the

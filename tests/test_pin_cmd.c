@@ -148,6 +148,44 @@ TEST(reserved_pins) {
     CHECK(pins_reserved(PINS_MAX) == NULL);
 }
 
+// The board's own pins above GP29 (docs/design/board-plus2w.md §3.2). This file is built twice:
+// test_pin_cmd (SOS_BOARD_PLUS2=0, the Pico 2 family) and test_pin_cmd_plus2 (1, the Pimoroni
+// Pico Plus 2 W).
+TEST(board_family_pins) {
+    const unsigned plus2[] = {40, 41, 42, 43, 45, 47};
+    unsigned owned = 0;
+    for (unsigned p = 30; p < PINS_MAX; p++)
+        owned += pins_reserved(p) != NULL;
+#if SOS_BOARD_PLUS2
+    CHECK_EQ(owned, 6);
+    for (size_t i = 0; i < sizeof(plus2) / sizeof(plus2[0]); i++) {
+        CHECK(pins_reserved(plus2[i]) != NULL);
+        CHECK(!pins_claim(plus2[i], "SD card detect"));
+    }
+    CHECK(!strcmp(pins_reserved(29), "board (Wi-Fi clock)"));
+    CHECK(!strcmp(pins_reserved(40), "board (header GP26 through 1k)"));
+    CHECK(!strcmp(pins_reserved(43), "board (VSYS sense)"));
+    CHECK(!strcmp(pins_reserved(45), "board (user/BOOTSEL button)"));
+    CHECK(!strcmp(pins_reserved(47), "board (PSRAM select)"));
+    CHECK(pins_reserved(44) == NULL && pins_reserved(46) == NULL);
+    CHECK_EQ(PINS_BOARD_VSYS, 43);
+    start(&hw48);
+    run("");
+    CHECK_EQ(lines(out), 49);
+    CHECK(strstr(out, "board (VSYS sense)\n") != NULL);
+    CHECK(strstr(out, "board (PSRAM select)\n") != NULL);
+    run("47 out 0");
+    CHECK(strstr(err, "GP47 belongs to board (PSRAM select): not changed") != NULL);
+    CHECK_EQ(failed, 1);
+    CHECK_EQ(sets, 0);
+#else
+    CHECK_EQ(owned, 0);
+    (void)plus2;
+    CHECK(!strcmp(pins_reserved(29), "board (Wi-Fi clock, VSYS sense)"));
+    CHECK_EQ(PINS_BOARD_VSYS, 29);
+#endif
+}
+
 TEST(owners_claim_clash_and_release) {
     start(&hw30);
     CHECK(pins_claim(15, "SD card detect"));
@@ -373,6 +411,7 @@ TEST(no_hardware) {
 
 TEST_MAIN(
     RUN(reserved_pins);
+    RUN(board_family_pins);
     RUN(owners_claim_clash_and_release);
     RUN(console_only);
     RUN(lists_every_pin_with_owners);

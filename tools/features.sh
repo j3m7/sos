@@ -70,6 +70,10 @@ combos=(
     "offline-release:--preset release --features-of offline"
     "pico2-release:--preset release --features-of pico2"
     "headless-release:--preset release --features-of headless"
+    # The Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §8.2): its presets, Debug and the
+    # Release image its board passes run.
+    "plus2w:--features-of plus2w"
+    "plus2w-release:--preset release --features-of plus2w"
     # The directory tables (#1008), off by default until the soak passes: Debug (the self-check
     # in), with the test commands (sd dirtable), and Release (the fast path, no self-check).
     "dirtable:-DSOS_FEATURE_DIRTABLE=ON"
@@ -194,7 +198,20 @@ cache_check() {
         return 1
     fi
     rm -rf "$dir"
-    printf '%-14s ok: NET off then on brings SSH back; SSH=ON with NET=OFF is refused\n' cache
+    # A board cmake/board.cmake doesn't list (one the SDK knows) is refused at configure time.
+    # shellcheck disable=SC2086
+    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} \
+            -DPICO_BOARD=pimoroni_pico_plus2_rp2350 >>"$log" 2>&1; then
+        printf '%-14s PICO_BOARD=pimoroni_pico_plus2_rp2350 configured instead of failing: %s\n' \
+            cache "$log"
+        return 1
+    fi
+    if ! grep -q "SOS doesn't support this board" "$log"; then
+        printf '%-14s an unknown PICO_BOARD failed, but not at the board table: %s\n' cache "$log"
+        return 1
+    fi
+    rm -rf "$dir"
+    printf '%-14s ok: NET off then on brings SSH back; SSH=ON with NET=OFF and an unknown board are refused\n' cache
 }
 
 if ((${#want[@]} == 0)) || [[ " ${want[*]} " == *" cache "* ]]; then
