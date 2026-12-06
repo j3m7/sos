@@ -49,12 +49,6 @@ function(sos_feature name doc)
 endfunction()
 
 sos_feature(LUA  "Lua scripts on core 1: lua")
-sos_feature(CHAT    "Messages between the people logged in: who, wall, chat")
-sos_feature(PAGER   "The pager: more, | more")
-sos_feature(EDITOR  "The full-screen editor: edit" NEEDS PAGER)
-sos_feature(MAN     "Manual pages on the card: man" NEEDS PAGER)
-sos_feature(FSCK    "The card's file system checker: sd check, the sd-check health check")
-sos_feature(ARCHIVE "gzip, gunzip, zcat, tar, and zlib")
 sos_feature(MAIL    "Mail over IMAP: mail")
 # On by default since 2026-12-06 (docs/design/dir-table.md §11 phase 5): -DSOS_FEATURE_DIRTABLE=OFF
 # builds without them, and `sd dirtable off` (test builds) turns them off at run time.

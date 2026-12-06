@@ -22,16 +22,12 @@
 #include "files/path.h"
 #include "files/stage.h"
 #include "files/sdcard.h"
-#if SOS_HAVE_ARCHIVE
 #include "files/gz.h"
-#endif
 #include "net/http.h"
-#if SOS_HAVE_ARCHIVE
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
 #include "sos_bundle_hashes.h"      // generated: cmake/bundle_hashes.cmake
-#endif
 #include "time/timeconv.h"
 #include "time/timesync.h"
 #include "time/tzbundle.h"
@@ -433,7 +429,6 @@ static void place_cancel(place_t *p) {
     place_stop(p, false);
 }
 
-#if SOS_HAVE_ARCHIVE
 // A gzipped bundle, whole in memory (gz, len bytes; a download, or a file given with --from):
 // inflate it into the stage `st` (open), at most TZZONE_SIZE_MAX bytes, in one go (about 17 KB
 // today). zlib's decoder is taken only if it leaves HEAP_RESERVE free, as tar and man install do
@@ -500,7 +495,6 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
     heap_release(HEAP_FILES, w);
     return !bad && fr == FR_OK;
 }
-#endif
 
 typedef enum { FROM_COPY, FROM_BEGIN, FROM_PLACE } from_phase_t;
 
@@ -536,7 +530,6 @@ static bool from_end(from_job_t *c) {
 static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
     FRESULT fr = FR_OK;
     *complete = false;
-#if SOS_HAVE_ARCHIVE
     if (c->gzipped) {
         // The whole file in memory, then inflated as a download is.
         uint8_t *gz = heap_alloc_reserved(HEAP_FILES, (size_t)c->size);
@@ -560,7 +553,6 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
         *complete = ok;
         return ok;
     }
-#endif
     uint64_t t0 = time_us_64();
     while (c->got) {                        // a plain bundle: copied, its first block read already
         UINT wrote = 0;
@@ -661,7 +653,7 @@ static void install_from(shell_t *sh, const char *arg) {
     if (fr != FR_OK) {
         shell_eprintf(sh, "timectl zone install: %s: %s\n", src, files_error(fr));
         shell_job_failed(sh);
-    } else if (gzipped && !SOS_HAVE_ARCHIVE) {
+    } else if (gzipped && !1) {
         shell_eprintf(sh, "timectl zone install: %s is gzipped, and this build has no gzip: gunzip "
                           "it on a computer, or copy tz/zones.bundle instead\n", src);
         shell_job_failed(sh);
@@ -690,8 +682,6 @@ static void install_from(shell_t *sh, const char *arg) {
     c->hold = files_hold();
     shell_run_job(sh, from_step, c);
 }
-
-#if SOS_HAVE_ARCHIVE
 
 typedef struct {
     http_req_t *req;
@@ -873,15 +863,6 @@ static void install(shell_t *sh) {
     j->hold = files_hold();
     shell_run_job(sh, install_step, j);
 }
-#else
-// No gzip in this image (SOS_FEATURE_ARCHIVE off): the bundle comes from a computer.
-static void install(shell_t *sh) {
-    shell_eprintf(sh, "timectl zone install: not in this build (no gzip); put the bundle "
-                      "on the card (tools/tz-install.sh) and run 'timectl zone install --from "
-                      "<file>' on the console\n");
-    shell_job_failed(sh);
-}
-#endif
 
 // --- Tab ----------------------------------------------------------------------------------------
 
@@ -897,7 +878,7 @@ static void tab_name(const char *name, void *arg) {
 
 void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     fn("list", NULL, arg);
-    if (SOS_HAVE_ARCHIVE || sh->io->admin)  // else only the console's --from
+    if (1 || sh->io->admin)  // else only the console's --from
         fn("install", NULL, arg);
     if (!sh->io->admin)                     // setting a zone is console only
         return;

@@ -22,9 +22,7 @@
 #include "files/holds.h"
 #include "mail/mail_cmd.h"
 #include "mail/mime.h"
-#if SOS_HAVE_PAGER
 #include "edit/edit.h"
-#endif
 
 #define FIELD_MAX   MIME_HDR_LINE_MAX   // one top header field kept, raw (D9: 1 KB shown)
 #define OUT_BUF     1024                // the view file is written in pieces this big
@@ -677,11 +675,7 @@ void mime_view_forget(const shell_t *sh) {
 static void opened(shell_t *sh, mime_view_status_t st, const char *out_path, void *arg) {
     if (st != MIME_VIEW_DONE || arg)    // arg: the text went to the line's output
         return;
-#if SOS_HAVE_PAGER
     edit_view_file(sh, out_path, "mail read");
-#else
-    shell_printf(sh, "mail read: this build has no pager; the message is in %s\n", out_path);
-#endif
 }
 
 void mail_view_open(shell_t *sh, const char *msg_path, bool header_only) {

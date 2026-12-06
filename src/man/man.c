@@ -47,19 +47,15 @@
 #include "files/path.h"
 #include "files/stage.h"
 #include "files/sdcard.h"
-#if SOS_HAVE_ARCHIVE
 #include "files/bigjob.h"
 #include "files/gz.h"
 #include "files/tar_parse.h"
-#endif
 #include "man/man_topic.h"
 #include "net/http.h"
-#if SOS_HAVE_ARCHIVE
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
 #include "sos_bundle_hashes.h"      // generated: cmake/bundle_hashes.cmake
-#endif
 #include "shell/complete.h"
 #include "shell/termtext.h"
 
@@ -89,15 +85,9 @@
 #define MAN_FROM_INBOX                                                                         \
     "tools/man-install.sh <host> puts the archive on the card from the repository, then\n"    \
     "'man install --from " CARD_INBOX "/man.tgz' on the console installs it\n"
-#if !SOS_HAVE_ARCHIVE
-#define MAN_HOW_TO_INSTALL                                                                     \
-    "no manual pages on the card (this image can't unpack them: 'man install' needs the\n"     \
-    "ARCHIVE feature)\n"
-#else
 #define MAN_HOW_TO_INSTALL                                                                     \
     "no manual pages on the card: 'man install' downloads them from GitHub (the board needs\n" \
     "the network); or " MAN_FROM_INBOX
-#endif
 
 
 static void page_path(char *out, size_t cap, const char *dir, const char *topic) {
@@ -119,7 +109,6 @@ static bool have_pages(const char *dir) {
     return found;
 }
 
-#if SOS_HAVE_ARCHIVE    // the archive is gzipped tar: files/gz.h and files/tar_parse.h
 // --- installing ----------------------------------------------------------------------------------
 //
 // The archive comes from GitHub (`man install`, any shell: a fixed source, the firmware's own
@@ -1142,25 +1131,6 @@ static void offer_install(shell_t *sh) {
     shell_ask(sh, "Download now? [y/N] ", false, on_install_answer, NULL);
 }
 
-#else
-// No gzip or tar in this image (SOS_FEATURE_ARCHIVE off): nothing can unpack the archive.
-static void install(shell_t *sh, bool clean) {
-    (void)clean;
-    shell_eprintf(sh, "man install: not in this build (no ARCHIVE feature to unpack the pages)\n");
-    shell_job_failed(sh);
-}
-
-static void install_from(shell_t *sh, const char *arg, bool clean) {
-    (void)arg;
-    install(sh, clean);
-}
-
-static void offer_install(shell_t *sh) {
-    shell_eprintf(sh, MAN_HOW_TO_INSTALL);
-    shell_job_failed(sh);
-}
-#endif
-
 // --- the listing ---------------------------------------------------------------------------------
 
 typedef struct {
@@ -1385,7 +1355,7 @@ static void man_tab_entry(const char *name, bool is_dir, void *arg) {
 
 void man_tab_topics(shell_t *sh, shell_value_fn fn, void *arg) {
     // Without ARCHIVE nothing installs.
-    if (SOS_HAVE_ARCHIVE)
+    if (1)
         fn("install", NULL, arg);
     man_tab_t t = {fn, arg};
     shell_list_dir(sh, MAN_DIR, man_tab_entry, &t);

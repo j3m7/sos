@@ -577,7 +577,7 @@ set(SOS_SOURCES_MAIL
     src/mail/sync.c
 )
 foreach(f LUA CHAT PAGER EDITOR MAN FSCK ARCHIVE MAIL DIRTABLE)
-    if (SOS_FEATURE_${f})
+    if (SOS_FEATURE_${f} OR f MATCHES "^(CHAT|PAGER|EDITOR|MAN|FSCK|ARCHIVE)$")
         list(APPEND SOS_SOURCES ${SOS_SOURCES_${f}})
     endif()
 endforeach()
@@ -759,9 +759,7 @@ target_link_libraries(sos
 # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
 include(cmake/lwip_patch.cmake)
 sos_lwip_patched()
-if (SOS_FEATURE_ARCHIVE)
-    target_link_libraries(sos zlib)            # gzip, gunzip, zcat, tar z
-endif()
+target_link_libraries(sos zlib)                # gzip, gunzip, zcat, tar z
 if (SOS_FEATURE_LUA)
     target_link_libraries(sos pico_multicore)  # Lua on core 1 (also makes malloc mutex-protected)
 endif()

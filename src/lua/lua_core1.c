@@ -1282,13 +1282,10 @@ static int l_reset_reason(lua_State *L) { return info(L, LH_RESET); }
 static int l_glitch(lua_State *L) { return info(L, LH_GLITCH); }
 static int l_wifi_status(lua_State *L) { return info(L, LH_WIFI); }
 static int l_sd_info(lua_State *L) { return info(L, LH_SD); }
-#if SOS_HAVE_CHAT
 static int l_who(lua_State *L) { return info(L, LH_WHO); }
-#endif
 static int l_ssh_status(lua_State *L) { return info(L, LH_SSH); }
 static int l_tls_roots(lua_State *L) { return info(L, LH_TLS); }
 
-#if SOS_HAVE_CHAT
 // sos.wall(msg): to every shell; returns how many (0: nobody is logged in), or nil and why.
 static int l_wall(lua_State *L) {
     size_t len;
@@ -1304,7 +1301,6 @@ static int l_wall(lua_State *L) {
     lua_pushinteger(L, (lua_Integer)lua_req.result);
     return 1;
 }
-#endif
 
 // sos.clock_sync(): start an NTS sync, as `timectl sync` does; true, or nil and why. The result shows
 // in sos.clock() once the sync is done.
@@ -1465,10 +1461,10 @@ static int l_features(lua_State *L) {
         const char *name;
         bool on;
     } f[] = {
-        {"LUA", SOS_HAVE_LUA},         {"CHAT", SOS_HAVE_CHAT},
-        {"PAGER", SOS_HAVE_PAGER},     {"EDITOR", SOS_HAVE_EDITOR},
-        {"MAN", SOS_HAVE_MAN},         {"FSCK", SOS_HAVE_FSCK},
-        {"ARCHIVE", SOS_HAVE_ARCHIVE}, {"MAIL", SOS_HAVE_MAIL},
+        {"LUA", SOS_HAVE_LUA},         {"CHAT", 1},
+        {"PAGER", 1},     {"EDITOR", 1},
+        {"MAN", 1},         {"FSCK", 1},
+        {"ARCHIVE", 1}, {"MAIL", SOS_HAVE_MAIL},
         {"DIRTABLE", SOS_HAVE_DIRTABLE},
     };
     lua_createtable(L, 0, (int)(sizeof(f) / sizeof(f[0])) + 1);
@@ -1491,9 +1487,7 @@ static const luaL_Reg sos_lib[] = {
     {"reboot", l_reboot}, {"date", l_date},     {"clock", l_clock},   {"hash", l_hash},
     {"localdate", l_localdate},                 {"localtime", l_localtime}, {"zone", l_zone},
     {"hmac", l_hmac},     {"health", l_health},
-#if SOS_HAVE_CHAT
     {"who", l_who},       {"wall", l_wall},
-#endif
     {"hashfile", l_hashfile},
     {"clock_sync", l_clock_sync},               {"random", l_random}, {"rename", l_rename},
     {"copy", l_copy},     {"stat", l_stat},     {"exists", l_exists}, {"features", l_features},
