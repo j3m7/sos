@@ -125,15 +125,15 @@ Non-goals:
 Decision: `cmake/board.cmake`, included next to `features.cmake` (after `pico_sdk_init()`),
 knows the boards SOS supports and refuses any other `PICO_BOARD` at configure time:
 
-| `PICO_BOARD` | Family | SD slot default |
-|---|---|---|
-| `pico2_w`, `pico2` | `pico2` | ON (the Adalogger is assumed, as today) |
-| `pimoroni_pico_plus2_w_rp2350` | `plus2` | OFF in phase 1 |
+| `PICO_BOARD` | Family |
+|---|---|
+| `pico2_w`, `pico2` | `pico2` |
+| `pimoroni_pico_plus2_w_rp2350` | `plus2` |
 
 It defines `SOS_BOARD_PLUS2` (0 or 1) on every source of the target, tested with `#if` as the
 features are (build-features.md decision 4). This is not a feature: there is no
-`SOS_FEATURE_PLUS2` (§4.8 there). The family decides the pin table and the sensor reads; the
-SD slot is the option in §5.1.
+`SOS_FEATURE_PLUS2` (§4.8 there). The family decides the pin table and the sensor reads. Phase 1 adds no
+SD-slot column: that comes with §5.4, if the small switch is chosen.
 
 The plain Pimoroni Pico Plus 2 (no W, `pimoroni_pico_plus2_rp2350`) would be the same family
 with NET off, as the plain Pico 2 is to the Pico 2 W. It is left out of the table until someone
@@ -153,13 +153,14 @@ has one.
   builds define `SOS_BOARD_PLUS2=0`, and the pin tests run a second time with 1. The only host
   use of the table is the card-detect check, which accepts GPIO0-29 only (`config.c:111-113`),
   so the new rows (all above 29) never change a host tool's answer.
-- The SD and RTC pins are free on the card-less image (`SOS_BOARD_SD_SLOT=OFF`): GP4/5 and
-  GP16-19 are not reserved, so `pin`, Lua and the Qw/ST connector can use them (user decision,
-  §10, question 8). An image with the slot (phase 3) reserves them as on the Pico 2 W. Two
-  points for the implementation, not decided here: what a saved `pin` setting on those pins
-  does when a slot image boots, and the RTC probe on GP4/5 (`rtc.c:71-85`), which runs at boot
-  on the card-less image too and must neither disturb nor be fooled by whatever the user wired
-  there.
+- Phase 1: the SD and RTC pins (GP4/5, GP16-19) stay reserved, as on the Pico 2 W. Phase 1
+  changes no feature flags (§5.1), so the SD driver still drives GP16-19 at every mount retry
+  and they can't be handed to `pin`.
+- Later (§5.4): the user's decision is to free them on the card-less image (§10, question 8),
+  for `pin`, Lua and the Qw/ST connector. That waits for the build to know there is no card
+  slot. Two points for that step, not decided here: what a saved `pin` setting on those pins
+  does when an image with the slot boots, and the RTC probe on GP4/5 (`rtc.c:71-85`), which
+  runs at boot and must neither disturb nor be fooled by whatever the user wired there.
 
 ### 3.3 Sensors
 
@@ -249,23 +250,22 @@ of SOS copes (§5.2). What doesn't fit a board with no socket at all:
 - The `card`, `sd-bus` and `sd-check` checks say "no card mounted" (`statecheck.c:396-402`),
   which reads like a fault to be fixed.
 
-Decision: a CMake option **`SOS_BOARD_SD_SLOT`** (ON/OFF, default from the board table, §3.1),
-defining `SOS_HAVE_SD_SLOT` 0 or 1. With it OFF:
+Decision (user, 2026-12-06): **phase 1 changes no feature flags.** The Plus image is built with
+the same features as the Pico 2 W's, and the runtime treats the board as an Adalogger with an
+empty socket. The costs above are accepted for phase 1:
 
-- `sdcard.c`'s driver init and mount return at once with "this board has no SD card slot",
-  without touching SPI0 or GP16-19; `sdcard_mount_retry()` does nothing; card detect is never
-  set up (a saved `sd_card_detect` is kept and ignored).
-- Every command that needs the card fails with that one message (they already go through
-  `sdcard_mount()`, `sdcard.c:1163`), `shell_job_failed()` as now.
-- `main.c:422`'s LED state counts the card as fine, as it counts the network on a build without
-  NET (`main.c:425`).
-- `card`, `sd-bus`: SKIP "no SD card slot on this board"; `sd-check` the same.
-- `logfile` never starts its files; the log stays in RAM (`log`, `dmesg`), as today with no card.
-- The file code stays in the image: one source, and phase 3 is a switch away.
+- the mount retry every 60 s on floating pins. Its cost is measured on dev-3 in phase 1 (§9):
+  the main loop's longest pass (`load`) with and without the retry. A stall near the watchdog
+  is a stop condition;
+- the LED's "card" pattern, and `card`, `sd-bus` and `sd-check` reporting "no card mounted";
+- GP16-19 driven by the SD driver, so they stay reserved (§3.2).
 
-The alternative is to change nothing and let the runtime treat the board as an empty socket.
-It costs the minute's init and the LED, and it can't be told apart from a broken socket. The
-option is a few dozen lines and leaves the stored formats alone (decision 5 there).
+Two existing runtime settings stop the retry without a build change, for a session that needs
+it quiet: `sd unmount` (no quiet remount until the next boot, `sdcard.c:1100`), or `sd detect
+<pin>` on a pin that reads "no card" (`sdcard.c:1101-1104`), which takes that pin. Neither is
+the default.
+
+The build learning that the board has no card slot is a later step (§5.4).
 
 A second option for the RTC isn't needed: `rtc_init()`'s pull-up test already finds no RTC on a
 bare Plus in about 100 µs (`rtc.c:71-85`), and everything downstream handles `RTC_ABSENT`
@@ -276,7 +276,7 @@ bare Plus in about 100 µs (`rtc.c:71-85`), and everything downstream handles `R
 | Function | Where its state lives | On dev-3, phase 1 |
 |---|---|---|
 | Log files `/sys/log/*` | card (`cardpaths.h:22`) | none: RAM log only (`log`, `dmesg`, `log history`) |
-| Manual pages, `man install` | card `/sys/man`, `/var/man` | `man` fails "no SD card slot" |
+| Manual pages, `man install` | card `/sys/man`, `/var/man` | `man` fails: no card |
 | Time zone database | card `/sys/tz` | `time zone <name>` and `time zone list` fail. A zone already saved stays in the configuration and local time works (build-features.md §3: `tzrule.c` is core) |
 | Extra TLS roots | card `/var/conf/tls/roots.pem` | built-in roots only; `tls roots add` fails |
 | Cron | card `/var/conf/cron.tab` (`cron.c:27`) | no tasks |
@@ -311,6 +311,24 @@ exposure docs/design/time-trust.md §2 names ("today that exposure exists only o
 no time at all"), and dev-3 is such a board at every boot. The floor bounds it from below; it
 does not bound it from above. Accepted for phase 1; phase 3's RTC removes it. Noted as a risk
 (§11).
+
+### 5.4 Later: the build knows there is no card slot
+
+Not in phase 1. Two ways, to be chosen when the step starts:
+
+- **A small switch**, `SOS_BOARD_SD_SLOT` (ON/OFF, from the board table, §3.1): with it OFF,
+  `sdcard.c`'s driver init and mount return at once with "this board has no SD card slot",
+  without touching SPI0 or GP16-19; `sdcard_mount_retry()` does nothing; card detect is never
+  set up; every command that needs the card fails with that message; the LED counts the card
+  as fine (as it counts the network on a build without NET, `main.c:425`); `card`, `sd-bus` and
+  `sd-check` SKIP. The file code stays in the image. A few dozen lines.
+- **FILES as a real option**, build-features.md phase 6 (§4.7): the file code, FatFs and
+  everything that needs files drop out of the image (about 47 KB of flash for `src/files`
+  alone, and RAM). The largest cascade in that note, and the card-less Plus being a supported
+  configuration (§10, question 2) is what makes it worth doing. It needs its own design, and
+  starts by checking how each dependent feature behaves with no card.
+
+Either one lets the SD and RTC pins be freed (§3.2).
 
 ## 6. Security on an unsecured A4 board
 
@@ -399,8 +417,8 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
 ### 8.1 Presets and `just`
 
 - Presets `plus2w` (Debug, `build-plus2w`) and `plus2w-release` (Release,
-  `build-plus2w-release`): `PICO_BOARD=pimoroni_pico_plus2_w_rp2350`; `SOS_BOARD_SD_SLOT`
-  comes from the board table. Display names say "Pico Plus 2 W, no card".
+  `build-plus2w-release`): `PICO_BOARD=pimoroni_pico_plus2_w_rp2350`, with the same features as
+  the Pico 2 W presets (§5.1). Display names say "Pico Plus 2 W".
 - `just build` maps every preset to its preset's `binaryDir` (today it sends all but
   `release` and `minsize` to `build/`, `justfile:21`, which `just build pico2` already gets
   wrong). Board passes use `just build plus2w-release` (board passes run on Release images).
@@ -412,8 +430,8 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
   plus2w`, as `pico2-release` is) and `plus2w-minimal`. CI's six feature shards share them
   (`.github/workflows/ci.yml:136-161`): about one more minute of build time spread over the
   shards.
-- Host tests: the pin table and `pin` with `SOS_BOARD_PLUS2=1`; the LED state and the card
-  checks' "no SD card slot" texts.
+- Host tests: the pin table and `pin` with `SOS_BOARD_PLUS2=1`. (The card checks' "no SD card
+  slot" texts come with §5.4.)
 - Release: published images are those without the Wi-Fi driver (THIRD_PARTY.md, "cyw43-driver
   license: not in releases"; `release.yml:101-102`). A Plus image with Wi-Fi is never published.
   A `plus2w-offline` image could be (§10, question 5).
@@ -432,7 +450,7 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
 ## 9. Phases
 
 1. **Card-less image** (one firmware PR, one tools PR; about 300-450 lines with docs):
-   `cmake/board.cmake` and `SOS_BOARD_SD_SLOT` (§3.1, §5.1), the pin table and its check (§3.2),
+   `cmake/board.cmake` (§3.1), no feature flag changes (§5.1), the pin table and its check (§3.2),
    the sensors branch (§3.3), `version` (§3.4), presets and `just build` (§8.1); the flash guard
    and `provision.sh` board checks (§6.2). Board run on dev-3 (by serial; one board in BOOTSEL at
    a time), with stop conditions:
@@ -443,14 +461,19 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
      reporting anything but erased (stop if one does, §4.3);
    - `setup` on the console (password, Wi-Fi), SSH login, `net`, `time sync` (NTS with dates
      unchecked once, then verified), `power` (VSYS about 5 V on USB), `temp`, `glitch` (0
-     detector resets), `pin` listing 48 pins with 43, 45 and 47 owned, `sd` saying "no SD card
-     slot", the LED's heartbeat;
+     detector resets), `pin` listing 48 pins with 43, 45 and 47 owned, `sd` saying no card is
+     mounted, the LED's pattern;
+   - the mount retry's cost: `load`'s longest main-loop pass over an hour with the retry, then
+     after `sd unmount` (no retry). Stop if a retry holds the loop for more than about 1 s;
    - smoke `--no-card`; a 24 h idle soak watching `glitch`, `uptime history` and `health`.
 2. **Tests and CI** (one PR, about 150-250 lines): features combinations, host tests, smoke
    `--no-card` and `NEEDS_CARD`, docs (README, docs/boards/README.md, docs/building.md).
    Could go with phase 1's tools PR.
+2b. **No card slot in the build** (§5.4): the small switch or FILES as an option, then the
+   freed SD and RTC pins (§3.2). Sized when it is chosen.
 3. **SD card and RTC.** If it is the PiCowbell Adalogger: the same pins (§1.3), so the code
-   change is `SOS_BOARD_SD_SLOT` ON for the Plus (or a `plus2w-card` preset; §10, question 3)
+   change is none in phase 1's terms (or, after 2b, the slot on for the Plus, or a `plus2w-card`
+   preset; §10, question 3)
    and SJ1 closed for card detect on GP15. The work is the board pass: the full feature review's
    card sections, `sd test` speeds against dev-1 (the AES-last link order, build-features.md
    §4.6), the 24 h dir-table soak. A few days of board time, little code. Other hardware (the
@@ -492,7 +515,9 @@ owner.
 5. Release: **no** Plus image without Wi-Fi.
 6. Internal file system in the free flash: **not at this time**.
 7. Sharing dev-3: **eventually**; `shared = no` until then.
-8. Pins: **free** GP4/5 and GP16-19 on the card-less image (§3.2).
+8. Pins: **free** GP4/5 and GP16-19 on the card-less image, once the build knows there is no
+   card slot (2b, §5.4); reserved in phase 1 (§3.2).
+9. Phase 1 changes **no feature flags** (§5.1); the no-card-slot build is a later step (§5.4).
 
 ## 11. Risks
 
