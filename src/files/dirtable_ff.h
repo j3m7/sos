@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later 
 // Copyright (C) 2026 Julio Martinez
 //
 // The directory tables' side of FatFs (#1008, docs/design/dir-table.md §4): what the hooks of
