@@ -24,11 +24,7 @@ static const char *const names[HEAP_TAGS] = {
     // core's own crypto (heaptag.h).
     [HEAP_NET] = "ssh/tls",
     [HEAP_LUA] = "lua",
-#if SOS_HAVE_EDITOR || SOS_HAVE_PAGER
     [HEAP_EDIT] = "editor",
-#else
-    [HEAP_EDIT] = "pipes",                  // only the shell's pipelines are left
-#endif
     [HEAP_FILES] = "files",
     [HEAP_HTTP] = "http",
     [HEAP_TIME] = "time",
@@ -53,11 +49,11 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_PING] = true,
     [HEAP_WIFI] = true,
     [HEAP_HEALTH] = true,
-    [HEAP_ZLIB] = SOS_HAVE_ARCHIVE,
+    [HEAP_ZLIB] = true,
     [HEAP_SHELL] = true,                // the console's held command too (shell/console_hold.h)
     [HEAP_MAIL] = SOS_HAVE_MAIL,
     [HEAP_DIRTABLE] = SOS_HAVE_DIRTABLE,
-    [HEAP_CHAT] = SOS_HAVE_CHAT,
+    [HEAP_CHAT] = true,
 };
 
 static void grew(heap_tag_t tag, size_t n) {

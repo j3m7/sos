@@ -31,9 +31,7 @@
 #include "shell/termtext.h"
 #include "time/timeconv.h"
 #include "time/tzshow.h"
-#if SOS_HAVE_PAGER
 #include "edit/edit.h"
-#endif
 
 // A message's header block is read whole, up to HEADER_READ bytes, as mail reply reads it: Gmail
 // puts ~10 KB of ARC, DKIM and Received fields before Date, From and Subject (#573). In pieces,
@@ -410,12 +408,7 @@ void mail_read_cmd(shell_t *sh, const char *account, const char *number, const c
         files_cat(sh, "mail read", path);
         return;
     }
-#if SOS_HAVE_PAGER
     edit_view_file(sh, path, "mail read");                  // -r: as stored
-#else
-    shell_eprintf(sh, "mail read: this build has no pager; the message is %s\n", path);
-    shell_job_failed(sh);
-#endif
 }
 
 void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const char *what,
