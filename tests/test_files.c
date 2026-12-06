@@ -355,8 +355,8 @@ void log_msg(int priority, const char *fmt, ...) {
 static int job_steps;           // the steps the last job took
 static int hurries;             // its steps that asked for no sleep (#1079)
 
-void shell_hurry(shell_t *sh) {
-    (void)sh;
+void shell_hurry(shell_t *s) {
+    (void)s;
     hurries++;
 }
 

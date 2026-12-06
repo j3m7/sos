@@ -144,7 +144,7 @@ static int steps;               // the last job's steps
 static int cancel_at;           // the step that gets Ctrl-C (0: none)
 static bool cancel_ends;        // and it's shell_end()'s, not a Ctrl-C
 
-void shell_hurry(shell_t *sh) { (void)sh; }   // the main loop's sleep (#1079): none here
+void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 1;; steps++) {

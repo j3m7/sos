@@ -109,7 +109,7 @@ static shell_job_fn job;
 static void *job_arg;
 static shell_t sh;
 
-void shell_hurry(shell_t *sh) { (void)sh; }   // the main loop's sleep (#1079): none here
+void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) {
     (void)s;

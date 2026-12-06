@@ -117,7 +117,7 @@ size_t heap_free(void) { return heap_free_now; }
 static int cancel_at, steps_run;
 static void (*before_step)(int step);
 
-void shell_hurry(shell_t *sh) { (void)sh; }   // the main loop's sleep (#1079): none here
+void shell_hurry(shell_t *s) { (void)s; }   // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps_run = 1;
