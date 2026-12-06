@@ -12,7 +12,8 @@
 // src/files/tar.c), with dev-1's 37-character names. Then, with the tables off and on (after a
 // mount, so the first operation builds the table): a lookup of a missing name, of an existing one,
 // a create, a rename in place, a move from tmp/ to cur/, a delete, a full listing, and `rm -r`'s
-// deletes in directory order. Not a ctest: a measuring tool, run by hand.
+// deletes in directory order. Under each row, the FAT sectors among those reads (cluster chain
+// walks, which the cluster map of §4.7 removes). Not a ctest: a measuring tool, run by hand.
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -33,6 +34,13 @@ static void name_of(char *out, size_t cap, const char *dir, unsigned i) {
 
 static uint64_t reads(void) {
     return fsck_disk_sectors_read[0];
+}
+
+// Reads of FAT sectors, apart: the cluster chain walks the map removes (§4.7).
+static uint64_t fat_reads;
+static void count_fat(LBA_t sec) {
+    const FATFS *fs = fsck_disk_fs();
+    if (sec >= fs->fatbase && sec < fs->fatbase + fs->fsize) fat_reads++;
 }
 
 static void must(FRESULT r, const char *what, const char *path) {
@@ -65,6 +73,7 @@ static void fill(unsigned n) {
 
 typedef struct {
     double miss, hit, create, rename, move, del, list, rmr;
+    double fat[6];                      // FAT sectors per op: miss, hit, create, rename, move, del
     uint64_t build;
     size_t bytes;
 } row_t;
@@ -90,24 +99,32 @@ static void measure(fsck_disk_t *disk, unsigned n, bool tables, row_t *r) {
     f_stat(a, &fi);
     r->build = reads() - t;
     r->bytes = dirtable_stats().bytes;
+    fat_reads = 0;
+    fsck_disk_on_read = count_fat;
     t = reads();
     for (unsigned k = 0; k < K; k++) {
         name_of(a, sizeof a, "cur", n + 1000 + k);
         f_stat(a, &fi);
     }
     r->miss = (double)(reads() - t) / K;
+    r->fat[0] = (double)fat_reads / K;
+    fat_reads = 0;
     t = reads();
     for (unsigned k = 0; k < K; k++) {
         name_of(a, sizeof a, "cur", rnd(n));
         must(f_stat(a, &fi), "stat", a);
     }
     r->hit = (double)(reads() - t) / K;
+    r->fat[1] = (double)fat_reads / K;
+    fat_reads = 0;
     t = reads();
     for (unsigned k = 0; k < K; k++) {
         name_of(a, sizeof a, "cur", n + 2000 + k);
         put(a);
     }
     r->create = (double)(reads() - t) / K;
+    r->fat[2] = (double)fat_reads / K;
+    fat_reads = 0;
     t = reads();
     for (unsigned k = 0; k < K; k++) {
         name_of(a, sizeof a, "cur", n + 2000 + k);
@@ -115,22 +132,30 @@ static void measure(fsck_disk_t *disk, unsigned n, bool tables, row_t *r) {
         must(f_rename(a, b), "rename", a);
     }
     r->rename = (double)(reads() - t) / K;
-    uint64_t moving = 0;
+    r->fat[3] = (double)fat_reads / K;
+    fat_reads = 0;
+    uint64_t moving = 0, fat_moving = 0;
     for (unsigned k = 0; k < K; k++) {
         name_of(a, sizeof a, "tmp", n + 4000 + k);
         name_of(b, sizeof b, "cur", n + 4000 + k);
         put(a);
         t = reads();
+        uint64_t f0 = fat_reads;
         must(f_rename(a, b), "move", a);
         moving += reads() - t;
+        fat_moving += fat_reads - f0;
     }
     r->move = (double)moving / K;
+    r->fat[4] = (double)fat_moving / K;
+    fat_reads = 0;
     t = reads();
     for (unsigned k = 0; k < K; k++) {
         name_of(a, sizeof a, "cur", n + 3000 + k);
         must(f_unlink(a), "unlink", a);
     }
     r->del = (double)(reads() - t) / K;
+    r->fat[5] = (double)fat_reads / K;
+    fsck_disk_on_read = NULL;
     DIR d;
     t = reads();
     must(f_opendir(&d, "/m/cur"), "opendir", "/m/cur");
@@ -179,6 +204,8 @@ int main(int argc, char **argv) {
             printf("%6u %-7s %7" PRIu64 " %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.0f %8.2f %7.1f\n",
                    counts[c], on ? "on" : "off", r.build, r.miss, r.hit, r.create, r.rename,
                    r.move, r.del, r.list, r.rmr, (double)r.bytes / 1024);
+            printf("%6s %-7s %7s %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f\n", "", "  FAT", "", r.fat[0],
+                   r.fat[1], r.fat[2], r.fat[3], r.fat[4], r.fat[5]);
             fsck_disk_unmount();
             dirtable_drop_all();
         }

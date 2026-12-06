@@ -839,6 +839,31 @@ At 5,000 files with tables, a hit is 11.0 FAT + 3.3 other sectors and a create 9
 the non-FAT part is near the gate, and the FAT part is `dir_sdi()` walking the fragmented chain,
 several times per create. Hence §4.7.
 
+With the cluster map (and §4.6's rule that a build evicts only once its scan shows the directory
+large), sectors per operation, tables on; FAT sectors among them in brackets:
+
+| files | miss | hit | create | rename | move | delete |
+|---|---|---|---|---|---|---|
+| 500 | 2.00 (0) | 3.20 (0) | 6.50 (0) | 7.30 (0) | 7.89 (0.06) | 4.70 (0) |
+| 2,000 | 2.02 (0) | 3.30 (0) | 6.59 (0.05) | 7.42 (0) | 7.78 (0) | 4.84 (0) |
+| 5,000 | 2.08 (0) | 3.30 (0) | 6.66 (0) | 7.62 (0) | 7.91 (0.05) | 4.86 (0) |
+
+Flat with the directory's size. At 2,000 files, by region:
+
+| | miss | hit | create | rename | move (two directories) | delete |
+|---|---|---|---|---|---|---|
+| path (root, `/m`) | 1.98 | 2.00 | 2.02 | 4.00 | 6.00 | 2.00 |
+| bitmap | 0 | 0 | 1.02 | 0 | 1.00 | 1.00 |
+| the directories themselves | **0.02** | **1.30** | **3.52** | **3.42** | 5.78 | 1.84 |
+
+A miss and a hit meet the gate. A create and a rename don't, literally. FatFs has one sector window
+(`fs->win`): a create reads the set's sector in `dir_alloc()`, the new file's bitmap read takes the
+window, and `f_close()`'s `f_sync()` reads the set again (`load_obj_xdir()`). A 5-entry set
+crosses a sector boundary about 30 % of the time, adding to both. These reads are FatFs's own
+structure, not the table's, and don't grow with the directory. Without tables the same create
+costs 1,314 sectors at 2,000 files. Whether to restate the gate for create and rename (≤ 4) is
+open (#1008).
+
 ### 9.3 Differential test
 
 `tests/test_dirtable_diff.c`, a ctest: a seeded sequence of operations applied to two identical
@@ -874,6 +899,18 @@ after every step:
 
 The same driver, fed by bytes instead of a seed, becomes a fuzz target (`sos_fuzz(dirtable ...)`,
 as `mail_sync`'s).
+
+**The cluster map (§4.7)** gets its own cases in both. Seeds alternate 4 KB clusters (maps of
+many entries) and 32 KB (dev-1's), and the fuzz target adds 512 B (a map past 128 slots, its
+stride doubled). Mid-run, the large directory is emptied, deleted and made again **at its old
+start cluster** (the test points `last_clst` below it on both volumes alike). Another directory
+is made again in free space and grown with empty files, which take no clusters, so its chain
+stays contiguous while its table and map are built. Then files with data interleave with its
+clusters, and the next stretch turns the chain into a FAT chain under the map. Remounts drop the
+maps along with the tables. The test asserts that each case happened and counts the jumps; the
+self-check compares every jump with a walk. Mutations it catches: hook 6 skipped (the images
+differ), a stretch recorded with the wrong cluster (self-check), a jump to the wrong slot (the
+images differ).
 
 ### 9.4 Self-check mode
 

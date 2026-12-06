@@ -1689,6 +1689,10 @@ if (TARGET fatfs_host)
         ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
         ${SOS_ROOT}/src/core/heaptag.c)
     sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
+    # Directory tables (#1008 §9.3): two volumes, tables on and off, compared op by op and image
+    # against image, with the self-check on; cluster sizes 512 B, 4 KB and 32 KB.
+    sos_fuzz(dirtable ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c)
+    sos_fuzz_use(dirtable INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
 endif()
 sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
 # 4b's encoders read back by 3a's decoders: encode then decode is the input.

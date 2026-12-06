@@ -228,6 +228,118 @@ static void op_list(int d) {
     for (int v = 0; v < nvol; v++) f_closedir(&dir[v]);
 }
 
+// ---------------------------------------------------------------- the cluster map (§4.7)
+
+// Volume 0's view of directory d, as FatFs opens it: its start cluster and whether its chain is
+// contiguous (exFAT's NoFatChain, obj.stat 2).
+static void dir_info(int d, DWORD *sclust, int *contiguous) {
+    char p[32];
+    path_of(p, sizeof p, 0, d, NULL);
+    DIR dir;
+    *sclust = 0;
+    *contiguous = 0;
+    if (f_opendir(&dir, p) != FR_OK) return;
+    *sclust = dir.obj.sclust;
+    *contiguous = dir.obj.stat == 2;
+    f_closedir(&dir);
+}
+
+// Deletes what a subdirectory of d holds (the model doesn't track it), on every volume.
+static void empty_subdir(int d, const char *name) {
+    char p[300];
+    snprintf(p, sizeof p, "0:/%s/%s", dname[d], name);
+    DIR dir;
+    if (f_opendir(&dir, p) != FR_OK) return;
+    static char inner[64][NAMEMAX];
+    unsigned n = 0;
+    FILINFO fi;
+    while (n < 64 && f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) snprintf(inner[n++], NAMEMAX, "%s", fi.fname);
+    f_closedir(&dir);
+    for (unsigned i = 0; i < n; i++) {
+        char rel[2 * NAMEMAX + 2];
+        snprintf(rel, sizeof rel, "%s/%s", name, inner[i]);
+        op_unlink(d, rel);
+    }
+}
+
+static unsigned same_cluster, conversions, regrowths;
+
+// Points every volume's next allocation just past cluster c (FatFs allocates onward from
+// last_clst). The same on each volume, so the images stay equal.
+static void allocate_after(DWORD c) {
+    fsck_disk_fs()->last_clst = c;
+    if (nvol == 2) fsck_disk_fs1()->last_clst = c;
+}
+
+// Directory d emptied, deleted (hook 6) and made again with its first cluster after `near`.
+static void remake(int d, DWORD near) {
+    while (md[d].n) {
+        char nm[NAMEMAX];
+        snprintf(nm, sizeof nm, "%s", md[d].name[0]);
+        if (md[d].is_dir[0]) empty_subdir(d, nm);
+        op_unlink(d, nm);
+        CHECK_EQ(res0, FR_OK);
+        model_del(d, 0);
+    }
+    for (int v = 0; v < nvol; v++) {
+        char p[32];
+        path_of(p, sizeof p, v, d, NULL);
+        same(f_unlink(p), v, "rmdir", dname[d]);
+    }
+    allocate_after(near);
+    for (int v = 0; v < nvol; v++) {
+        char p[32];
+        path_of(p, sizeof p, v, d, NULL);
+        same(f_mkdir(p), v, "mkdir", dname[d]);
+    }
+}
+
+// n files in d; empty ones take no cluster, so they leave d's chain contiguous. A miss every 50
+// builds the table (and its map) once d is large enough.
+static void fill(int d, unsigned n, unsigned size) {
+    static unsigned seq = 900000;
+    char name[NAMEMAX];
+    for (unsigned i = 0; i < n; i++) {
+        snprintf(name, sizeof name, "filled-%u-file-with-a-longer-name", seq++);
+        if (op_create(d, name, FA_CREATE_NEW, size) == FR_OK) model_add(d, name, 0);
+        if (i % 50 == 49) op_stat(d, "not-there");
+    }
+}
+
+// /b, mapped by now, deleted and made again at the same start cluster: a stale map keyed by that
+// cluster would send FatFs to the old directory's clusters (§4.7, hook 6).
+static void remake_b(void) {
+    DWORD before, after;
+    int contiguous;
+    dir_info(1, &before, &contiguous);
+    remake(1, before - 1);
+    dir_info(1, &after, &contiguous);
+    same_cluster += before > 2 && after == before;
+    fill(1, 200, 0);
+}
+
+// /d made again in the disk's empty upper half and grown contiguous with its table and map, then
+// given files with data, which interleave with its clusters: its next stretch turns the chain
+// into a FAT chain under the map (fill_first_frag(), §4.7).
+static void remake_d(void) {
+    DWORD scl;
+    int contiguous;
+    remake(3, fsck_disk_fs()->n_fatent / 4 * 3);
+    fill(3, 400, 0);
+    dir_info(3, &scl, &contiguous);
+    if (!contiguous) return;
+#ifndef DT_DIFF_PLAIN
+    uint32_t at, c;                     // its table has a map now
+    if (!dirtable_cluster(fsck_disk_fs()->id, scl, 1, &at, &c)) return;
+#endif
+    regrowths++;
+    for (unsigned i = 0; i < 40 && contiguous; i++) {
+        fill(3, 50, 10);
+        dir_info(3, &scl, &contiguous);
+    }
+    conversions += !contiguous;
+}
+
 // ---------------------------------------------------------------- the run
 
 static fsck_disk_t *disk[2];
@@ -320,6 +432,8 @@ static void one_step(unsigned step) {
         unmount_all();
         mount_all();
     }
+    if (step == STEPS / 3) remake_d();
+    if (step == STEPS * 2 / 3) remake_b();
 }
 
 static void model_clear(void) {
@@ -346,12 +460,17 @@ static void run_seed(unsigned seed) {
 #ifndef DT_DIFF_PLAIN
     dirtable_init(&env);
     static const size_t budgets[SEEDS] = {DT_BUDGET, 6 * 1024, 12 * 1024, DT_BUDGET};
+#endif
+    // 4 KB clusters (FatFs's default at this size), and 32 KB as on dev-1's card: maps of many
+    // entries (the stride doubling) and of few.
+    static const DWORD au[SEEDS] = {0, 32768, 0, 32768};
+#ifndef DT_DIFF_PLAIN
     dirtable_set_budget(budgets[seed % SEEDS]);
     dirtable_ff_enable(0, 1);
     dirtable_ff_enable(1, 0);
 #endif
     for (int v = 0; v < nvol; v++) {
-        disk[v] = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+        disk[v] = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, au[seed % SEEDS]);
         CHECK(disk[v] != NULL);
     }
     mount_all();
@@ -405,12 +524,21 @@ TEST(the_tables_answer_as_plain_fatfs_does) {
            st.lookups - before.lookups, st.absent - before.absent, st.hits - before.hits,
            st.stale - before.stale, st.hints - before.hints, st.verified - before.verified,
            mod.kept, mod.evictions, mod.drops, mismatches);
+    printf("cluster maps: %u jumps; /b remade at its old cluster %u of %u times; /d contiguous with "
+           "a map %u times, then FAT-chained %u times\n",
+           st.seeks - before.seeks, same_cluster, SEEDS, regrowths, conversions);
     CHECK_EQ(mismatches, 0);
     // The tables were really used: answers of each kind, and allocation hints.
     CHECK(st.absent - before.absent > 1000);
     CHECK(st.hits - before.hits > 1000);
     CHECK(st.hints - before.hints > 500);
     CHECK(mod.kept > 10);
+    // And the maps (§4.7): jumps, each compared with a walk; a mapped directory deleted and made
+    // again at the same cluster; contiguous directories with maps turned into FAT chains.
+    CHECK(st.seeks - before.seeks > 1000);
+    CHECK_EQ(same_cluster, SEEDS);
+    CHECK_EQ(regrowths, SEEDS);
+    CHECK_EQ(conversions, SEEDS);
     if (plain_file) {
         FILE *fp = fopen(plain_file, "r");
         CHECK(fp != NULL);
