@@ -48,7 +48,7 @@ class Scenario:
     `lines` are used); post(ctx, output) runs after the peak is read, to clean up."""
 
     def __init__(self, name, lines=None, where="ssh", needs=None, keys=None, timeout=120,
-                 expect=None, prep=None, post=None):
+                 expect=None, prep=None, post=None, card_quiet=False):
         self.name = name
         self.lines = lines or []
         self.where = where          # "ssh" or "console"
@@ -58,6 +58,9 @@ class Scenario:
         self.expect = expect        # a regex the output must hold, or None
         self.prep = prep
         self.post = post
+        # It unmounts the card (the next mount is the one measured): the SFTP uploads, which
+        # keep a file open on the card, pause from before its setup until its peak is read.
+        self.card_quiet = card_quiet
 
 
 class Ctx:
@@ -102,6 +105,20 @@ def post_cron(c, out):
         c.ssh.run(f"cron del {c.state.pop('cron')}", timeout=20)
 
 
+def prep_roots(c):
+    c.state["roots"] = boardio.clean(c.con.run("tls roots", timeout=20)).strip()
+    return [f"tls roots add {c.a.cert_host}", "tls roots forget"]
+
+
+def post_roots(c, out):
+    """`tls roots` as before: the root was only pending, and forgotten (never approved)."""
+    after = boardio.clean(c.con.run("tls roots", timeout=20)).strip()
+    same = after == c.state.pop("roots", None)
+    print(f"   tls roots {'unchanged' if same else 'CHANGED: ' + after!r}")
+    if not same:
+        raise boardio.Error("tls roots changed")
+
+
 def prep_nested(c, depth=4):
     """Shell scripts calling each other `depth` deep, the last listing a tarball."""
     c.ssh.run(f"mkdir {TMP}/nest", timeout=20)
@@ -114,15 +131,14 @@ def prep_nested(c, depth=4):
 SCENARIOS = [
     Scenario("idle, traffic only (the baseline)", ["sleep 20"], timeout=40),
     Scenario("mail reply N, the card mounted inside (sd unmount first)", needs="mail",
-             keys="\x11", prep=prep_unmount_reply, post=drop_draft),
+             keys="\x11", prep=prep_unmount_reply, post=drop_draft, card_quiet=True),
     Scenario("mail send of a reply (\\Answered on the original)", needs="mail", prep=prep_send,
              expect=r"mail send: sent to 1 recipient"),
     Scenario("mail check (a TLS login)", needs="mail", timeout=90,
              prep=lambda c: [f"mail check {c.a.mail}"]),
     Scenario("mail sync", needs="mail", timeout=180, prep=lambda c: [f"mail sync {c.a.mail}"]),
     Scenario("tls roots add, an RSA-4096 chain (pending, then forgotten)", where="console",
-             needs="cert_host", timeout=90,
-             prep=lambda c: [f"tls roots add {c.a.cert_host}", "tls roots forget"]),
+             needs="cert_host", timeout=90, prep=prep_roots, post=post_roots),
     Scenario("Lua sos.http.get",
              ["lua -e 'local r = sos.http.get(\"https://www.google.com/\") print(r and r.status)'"],
              timeout=90, expect=r"\b(200|301|302)\b"),
@@ -152,11 +168,15 @@ def reset(con):
 
 class Traffic:
     """Until stop(): SFTP uploads of a 4 MB file to the card, one after another, and pings 5
-    times a second with 1400-byte packets."""
+    times a second with 1400-byte packets. pause() holds the uploads (the current one finishes
+    first) while the pings go on; resume() starts them again."""
 
     def __init__(self, host, local):
         self.host, self.local = host, local
         self.stop_ev = threading.Event()
+        self.go = threading.Event()
+        self.go.set()
+        self.idle = threading.Event()       # set while no upload runs
         self.ping = subprocess.Popen(["ping", "-q", "-i", "0.2", "-s", "1400", host],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.uploads = self.failures = 0
@@ -165,6 +185,12 @@ class Traffic:
 
     def _bulk(self):
         while not self.stop_ev.is_set():
+            self.idle.set()
+            if not self.go.wait(timeout=1):
+                continue
+            if self.stop_ev.is_set():
+                break
+            self.idle.clear()
             try:
                 p = subprocess.run(["sftp", "-q", "-o", "BatchMode=yes", "-b", "-", self.host],
                                    input=f"put {self.local} {TMP}/bulk.bin\n", text=True,
@@ -177,9 +203,19 @@ class Traffic:
             else:
                 self.failures += 1
                 time.sleep(2)
+        self.idle.set()
+
+    def pause(self):
+        self.go.clear()
+        if not self.idle.wait(timeout=320):
+            raise boardio.Error("the SFTP upload in progress didn't finish in 320 s")
+
+    def resume(self):
+        self.go.set()
 
     def stop(self):
         self.stop_ev.set()
+        self.go.set()
         self.ping.terminate()
         self.thread.join(timeout=320)
 
@@ -241,7 +277,14 @@ def main():
                 continue
             ch = con if s.where == "console" else ssh
             out = ""
+            paused = False
             try:
+                if s.card_quiet:
+                    t0 = time.monotonic()
+                    traffic.pause()
+                    paused = True
+                    print(f"{i:2} traffic: SFTP uploads paused (after {time.monotonic() - t0:.0f} s"
+                          " for the one in progress); the pings go on")
                 lines = s.prep(ctx) if s.prep else s.lines
                 reset(con)
                 for n, line in enumerate(lines):
@@ -257,6 +300,9 @@ def main():
             finally:
                 if s.post:
                     s.post(ctx, boardio.clean(out))
+                if paused:
+                    traffic.resume()
+                    print(f"{i:2} traffic: SFTP uploads resumed")
             if s.expect and not re.search(s.expect, boardio.clean(out)):
                 print(f"{i:2} {s.name}: FAILED: no {s.expect!r} in its output")
                 print("   " + boardio.clean(out)[-400:].replace("\n", "\n   "))
