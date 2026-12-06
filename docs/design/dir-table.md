@@ -75,6 +75,7 @@ A table describes one directory and holds:
 | records | 5 B per entry set | sorted by (key, position): a 16-bit **name key** (§6) and a 24-bit position |
 | used-entry bitmap | 1 bit per entry, up to `end` | which entries have bit 7 set (in use), for allocation |
 | `end` | 4 B | position of the first type-0x00 entry (end of directory); everything from there on is free |
+| cluster map | 0 or one 512 B chunk | cluster numbers of the directory's chain, so seeks skip the FAT (§4.7) |
 | bookkeeping | ~40 B + 256 B | record count, last-use stamp, flags; 64 chunk pointers (§3.2) |
 
 - **Why 24 bits of position:** exFAT directories are at most 256 MB (`MAX_DIR_EX`), 2^23
@@ -249,6 +250,7 @@ Two rules hold for every hook:
 | 6 | `f_unlink()` after `dir_remove()` of a directory (:5034); `f_mkdir()` after `create_chain()` (:5081) | Drop any table or mark keyed by that start cluster (§5.3) |
 | 7 | `mount_volume()` where it invalidates (:3428); `f_mount()` (:3684, :3702); `f_mkfs()` (:5911) | Drop all tables and marks |
 | 8 | `LEAVE_FF` (:245), plus a per-call "wrote" flag set where FatFs changes metadata (§5.4) | An error that can follow a change drops all tables (§5.4) |
+| 9 | `dir_sdi()`, before it follows the chain; `dir_next()`, after a stretch's `dir_clear()` | Jump to a cluster from the table's cluster map; extend the map by the new cluster (§4.7) |
 
 ### 4.1 Which table
 
@@ -404,6 +406,69 @@ next to nothing today, and past ~7,500 files more than the watchdog's 8 s, possi
 Not built from `f_readdir()`: a listing spreads over many calls, with other calls in between.
 Decided by the user (§12, decision 11): not in the first version; evaluated once the table is
 built and stable ([#1008 comment](https://github.com/j3m7/sos/issues/1008#issuecomment-7446804723)).
+
+### 4.7 The cluster map
+
+**Why.** `dir_sdi()` reaches an offset by following the directory's chain from its start cluster
+in the FAT, one `get_fat()` per cluster. A directory filled by `tar xf` or a mail sync is
+fragmented (its clusters are interleaved with the files' data), so each link may be in another
+FAT sector, and the walk grows with the directory. A table removes the scan, but a hit still
+seeks to the found set (`dir_sdi(dp, blk_ofs)`), a create seeks to the hint, then
+`store_xdir()` and `f_sync()`'s `load_obj_xdir()` seek to the set again. On the host bench
+(§9.2) at 5,000 files that left a create at 104 sectors, 96 of them FAT sectors. The cluster map
+removes the walk.
+
+**What it is.** Each table may hold a map from cluster index to cluster number: one 512-byte
+chunk (`DT_CHUNK`, counted in `DT_BUDGET` as every chunk is, and in `sd dirtable stats`) of 128
+cluster numbers. Slot *j* holds cluster index *j* × 2^`shift`. `shift` starts at 0. When a
+cluster index would need slot 128, the odd slots are dropped, the even ones are moved down,
+and `shift` goes up by one. So the map covers any directory with at most 2^`shift` − 1 FAT links
+left to walk. A 5,000-file directory of 37-character names (~800 KB) is 25 clusters at 32 KB
+(shift 0) and 200 at 4 KB (shift 1: at most one link). The largest directory a table can describe,
+with the budget spent on bitmap (~245,000 entries, 7.5 MB), is 240 clusters at 32 KB (shift 1)
+and 1,920 at 4 KB (shift 4). `ncl` counts the clusters known in sequence from the start; map[0]
+is always the start cluster. A directory of one cluster gets no map, since it has no links to
+walk.
+
+**What fills it.** The build scan (§4.6), the only full walk of the directory: each time the
+scan's `DIR` enters a cluster (`dptr` a multiple of the cluster size), the glue passes
+(index, `dp->clust`) to the module, in increasing order. An index out of sequence discards the
+map. The scan stops at the end-of-directory entry, so the map may describe only a prefix of the
+chain. The rest is walked as today, from the last known cluster.
+
+**What extends it.** A stretch in `dir_next()`: after `create_chain()` and `dir_clear()`
+succeed, hook 9 passes the new cluster's index and number. It is recorded only if the index is
+`ncl` (the map knows every cluster before it); otherwise the map stays the prefix it is. A
+stretch whose call then fails drops every table through hook 8 (`FR_DENIED` after a change, or
+any error).
+
+**What drops it.** It is part of its table and goes with it: the table dropped, evicted or
+forgotten (hook 6: rmdir of the directory, `f_mkdir()` taking its start cluster), a mount, an
+unmount or `f_mkfs()` (hook 7), `crypt_off()`, hook 8, the idle and pressure releases (§3.5), and
+a build that ends without a table. A map that can't get its chunk is simply not made: the table
+works without it.
+
+**Why nothing else changes a directory's chain while it is mounted.** A cluster chain changes in
+FatFs only through `create_chain()` (appends), `remove_chain()` (frees from a point on) and
+`fill_first_frag()`/`fill_last_frag()` (writes FAT links). For a directory:
+- `create_chain()` is called on a directory's chain only by `dir_next()`'s stretch, which hook 9
+  sees, and by `f_mkdir()` for a new directory, which has no table and is forgotten by hook 6.
+- `remove_chain()` on a directory's chain: `f_unlink()` of a directory (hook 6), and
+  `f_mkdir()`'s cleanup of the cluster it just took. `f_truncate()`, `f_lseek()`, `f_expand()`,
+  `f_write()` and `f_open(FA_CREATE_ALWAYS)` work on files. FatFs never shrinks a directory.
+- `fill_first_frag()`/`fill_last_frag()`, from `dir_register()` after a stretch of a contiguous
+  (`NoFatChain`) directory: this writes the FAT links for the clusters the directory already has,
+  in the order it has them (contiguous: *c*, *c* + 1, ...). The sequence of cluster numbers, which
+  is all the map holds, doesn't change, so the map is kept. The differential test turns
+  contiguous directories into chained ones with maps in use, and the self-check compares every
+  jump.
+- Outside FatFs, only `sd check fix` writes the FAT, and only unmounted (§5.4).
+
+**Checks in every build.** Hook 9 falls back to the plain walk unless the slot is below the
+map's length, map[0] equals `obj.sclust`, and the mapped cluster is in 2..`n_fatent` − 1. With
+`SOS_DIRTABLE_VERIFY`, every jump is compared with a plain walk from the start cluster, and a
+difference is a mismatch (§9.4). The jump is skipped for a contiguous directory (`obj.stat` 2),
+whose walk reads no FAT.
 
 ## 5. Correctness
 
@@ -735,17 +800,33 @@ made to fail or report little at the n-th call). Fuzzed against a naive model (a
 
 ### 9.2 The prototype in host FatFs: sector counts
 
-The patch applied to `fatfs_host`, with tables switched on per volume (`dirtable_enable(fs,
-bool)`), so one binary measures with and without them. `maildir_bench.c` revived from #342
-(`git show 75802742:tests/maildir_bench.c`, with `fsck_disk.c`'s read hook for the counters) at
-500, 2,000 and 5,000 files: create, move (`tmp/` → `cur/`), flag rename, stat, delete, list, plus
-cases it lacks: a `.part`-then-rename fill (§8.1), `rm -r` in directory order, and a directory
-past the budget (6,500 files) where every operation must read what it reads without tables (the
-mark and the size check of §4.6). Expected, per operation once the table exists: a miss ≤ 0.2
-sectors on average, a hit or create ≤ 1.5, a rename ≤ 3, a full listing unchanged; and the build
-costing exactly one scan. A run by hand, as #342's was, with the results posted on #1008. The
-same runs record the key's collision rate on the bench's names and on mail names (§6), and the
-heap's largest free block before and after (§3.5).
+The patch applied to `fatfs_host`, with tables switched on per volume (`dirtable_ff_enable(pdrv,
+on)`), so one binary measures with and without them. `tests/maildir_bench.c`, revived from #342
+(`git show 75802742:tests/maildir_bench.c`, with `fsck_disk.c`'s read counter), at 500, 2,000,
+5,000 and 6,500 files of dev-1's 37-character names on a 4 GiB exFAT image (32 KB clusters),
+filled `.part`-then-rename (§8.1): stat of a missing and of a present name, create, flag rename,
+move (`tmp/` → `cur/`), delete, a full listing, `rm -r` in directory order, and a directory past
+the budget (6,500 files), where every operation must read what it reads without tables (the mark
+and the size check of §4.6). A run by hand, as #342's was, with the results posted on #1008, and
+the key's collision rate (§6).
+
+The counts are of every sector an operation reads, so they include what the table can't remove:
+the path's components (`/m`, `/m/cur`: 2 sectors here), the found set itself, and the FAT and
+bitmap sectors of a new file's data cluster. The gate is on the **directory-attributable** reads,
+the counts minus those: a miss ≤ 0.2 on average, a hit or create ≤ 1.5, a rename ≤ 3, a listing
+unchanged, a build costing exactly one scan. The bench reports each operation's reads split into
+FAT sectors and others, which shows the cluster walks of §4.7.
+
+First run, before the cluster map (2,000 / 5,000 files, sectors per operation, tables off → on):
+
+| | miss | hit | create | rename | move | delete |
+|---|---|---|---|---|---|---|
+| 2,000 | 637 → 2.06 | 320 → 7.8 | 1,314 → 44 | 1,951 → 46 | 1,348 → 29 | 648 → 24 |
+| 5,000 | 1,589 → 3.2 | 746 → 14 | 3,247 → 104 | 4,805 → 107 | 3,266 → 58 | 1,600 → 54 |
+
+At 5,000 files with tables, a hit is 11.0 FAT + 3.3 other sectors and a create 96 FAT + 8.1 other:
+the non-FAT part is near the gate, and the FAT part is `dir_sdi()` walking the fragmented chain,
+several times per create. Hence §4.7.
 
 ### 9.3 Differential test
 
