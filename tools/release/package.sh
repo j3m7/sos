@@ -82,7 +82,7 @@ mkconfig_src=(tools/host/mkconfig.c src/core/config.c src/core/config_tlv.c src/
               src/time/timeconv.c src/core/sensors.c src/time/tzbundle.c src/time/tzrule.c)
 cc=${HOSTCC:-cc}
 deps=$({ "$cc" -std=c11 -Isrc -MM "${imgkey_src[@]}"
-         "$cc" -std=c11 -D_POSIX_C_SOURCE=200809L -Isrc -Itools/host -MM "${mkconfig_src[@]}"; } |
+         "$cc" -std=c11 -D_POSIX_C_SOURCE=200809L -DSOS_BOARD_PLUS2=0 -Isrc -Itools/host -MM "${mkconfig_src[@]}"; } |
        sed 's/^[^:]*://; s/\\$//' | tr ' ' '\n' | grep -v '^$' | grep -v '^/' | sort -u)
 mapfile -t files < <( { printf '%s\n' tools/flash.sh tools/provision.sh provision.conf.example \
                           tools/release/seal.sh tools/seal-check.sh \
@@ -102,7 +102,7 @@ trap 'rm -rf "$check"' EXIT
 tar -xzf "$out/$prefix.tar.gz" -C "$check"
 (cd "$check/$prefix" &&
  "$cc" -std=c11 -O1 -Isrc -o "$check/imgkey" "${imgkey_src[@]}" &&
- "$cc" -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -Isrc -Itools/host -o "$check/mkconfig" \
+ "$cc" -std=c11 -D_POSIX_C_SOURCE=200809L -DSOS_BOARD_PLUS2=0 -O1 -Isrc -Itools/host -o "$check/mkconfig" \
      "${mkconfig_src[@]}") ||
     { echo "package: the tools tarball doesn't build its host programs on its own" >&2; exit 1; }
 echo "package: $prefix.tar.gz: ${#files[@]} files, builds imgkey and mkconfig on its own"

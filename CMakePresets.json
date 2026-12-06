@@ -89,6 +89,24 @@
       }
     },
     {
+      "name": "plus2w",
+      "displayName": "Pimoroni Pico Plus 2 W (Debug)",
+      "inherits": "debug",
+      "binaryDir": "${sourceDir}/build-plus2w",
+      "cacheVariables": {
+        "PICO_BOARD": "pimoroni_pico_plus2_w_rp2350"
+      }
+    },
+    {
+      "name": "plus2w-release",
+      "displayName": "Pimoroni Pico Plus 2 W (Release)",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build-plus2w-release",
+      "cacheVariables": {
+        "PICO_BOARD": "pimoroni_pico_plus2_w_rp2350"
+      }
+    },
+    {
       "name": "pico2-minimal",
       "displayName": "Plain Pico 2, the security core, the shell and the card",
       "inherits": "debug",
@@ -142,6 +160,14 @@
     {
       "name": "pico2-minimal",
       "configurePreset": "pico2-minimal"
+    },
+    {
+      "name": "plus2w",
+      "configurePreset": "plus2w"
+    },
+    {
+      "name": "plus2w-release",
+      "configurePreset": "plus2w-release"
     }
   ]
 }
