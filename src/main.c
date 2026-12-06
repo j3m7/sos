@@ -42,6 +42,7 @@
 #include "core/memhold.h"
 #endif
 #include "files/cardkey.h"
+#include "files/fsops.h"
 #include "files/sdcard.h"
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
@@ -320,6 +321,7 @@ int main(void) {
     for (;;) {
         wdog_feed();
         load_pass_begin(&sos_load, time_us_64());
+        FSOPS_OWNER("wifi");
         wifi_poll();
         // Serve SSH once there's a network and someone to let in (keys may be added later).
         if (!sshd_running() && wifi_up() && settings()->key_count &&
@@ -341,14 +343,22 @@ int main(void) {
         timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0');
         if (wifi_up())
             timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
+        FSOPS_OWNER("sensors");
         sensors_poll();                 // before glitchdet_poll, which keeps the latest readings
+        FSOPS_OWNER("health");
         health_poll();                  // one step of a background check, when one is due
+        FSOPS_OWNER("rngkeys");
         rngkeys_poll();                 // the master DRBG's hourly reseed (and trng after it)
+        FSOPS_OWNER("glitchdet");
         glitchdet_poll();
+        FSOPS_OWNER("timesync");
         timesync_poll();
+        FSOPS_OWNER("nts");
         nts_poll();
         tls_tick();                     // connections still opening, for the heap's reserve
+        FSOPS_OWNER("console");
         shell_poll(&console_shell);
+        FSOPS_OWNER("console-hold");
         console_hold_poll();            // the password shell, while a command is held (#701)
         // The console locks itself when the USB terminal goes away (for a second: shorter drops
         // happen around a port being reopened, #153), and when nothing was typed for
@@ -369,23 +379,36 @@ int main(void) {
             log_msg(SOS_LOG_AUTH | SOS_LOG_DEBUG, "console: terminal %s",
                     usb ? "connected" : "disconnected");
         }
+        FSOPS_OWNER("login");
         login_poll(&console_shell, usb, SOS_CONSOLE_IDLE_LOCK_MIN * 60000u);
         console_gate_set(login_locked());   // follows a login, a logout or a lock in this pass
         if (login_locked() && !locked_was)
             pin_release_all();          // pins `pin` drove: back to input, no pull (#442)
         locked_was = login_locked();
+        FSOPS_OWNER("chat");
         if (!login_locked())            // a locked console shows nothing
             chat_deliver(&console_shell);   // wall and chat messages from SSH sessions
         chat_poll();                    // the message ring back to the heap once it's unused
+        FSOPS_OWNER("sshd");
         sshd_poll();
 #if SOS_HAVE_LUA
+        FSOPS_OWNER("lua");
         lua_host_poll(true);            // requests from a Lua script on core 1
 #endif
+        FSOPS_OWNER("cron");
         cron_poll();                    // scheduled tasks: the minute's tick, the running task
+        FSOPS_OWNER("log");
         log_flush();                    // messages logged in interrupt context
+        FSOPS_OWNER("sdcard");
         sdcard_poll();                  // a card taken out or put in, or one that stopped answering
+        FSOPS_OWNER("logfile");
         logfile_poll();                 // new messages to the log files
+#if SOS_HAVE_FSOPS
+        fsops_poll();                   // the removal trace's records to /sys/log/fsops.log
+        FSOPS_OWNER("main");            // whatever runs next in the pass, until named
+#endif
 #ifdef SOS_TEST_COMMANDS
+        FSOPS_OWNER("memhold");
         memhold_poll();                 // a delayed `mem release first <s>`
 #endif
         // The LED: the heartbeat, or the most important thing wrong (core/ledpat.h, #709). Here,

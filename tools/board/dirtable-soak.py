@@ -9,8 +9,16 @@
 # whole listing is compared with it. Every 10 minutes it records memory, the tables' counters,
 # load, uptime and the self-check lines in a CSV. The runbook is docs/dirtable-soak.md.
 #
+# Every command line sent and the start of its answer go to <state>.cmdlog (UTC time, seconds
+# taken), fsynced before the model changes, kept across resumes. On an image with the FatFs
+# removal trace (SOS_FSOPS_LOG: `sd fsops` answers), each sample and each comparison reads its
+# counters and fails at once on a MISMATCH (the image has then made the card read-only) or on a
+# record that never reached its log; it won't start until that log is preallocated (`sd fsops
+# prealloc`). The fill of --big-files compares the main directory's listing every 500 creates.
+#
 #   tools/board/dirtable-soak.py --who NAME [--board B] [--host sos] [--dir /soak] [--files 2000]
-#                                [--big-files N] [--hours 24] [--state FILE] [--csv FILE]
+#                                [--big-files N [--big-share 0.10]] [--hours 24] [--state FILE]
+#                                [--csv FILE]
 #
 # Resumable: the model, the random state and the counts are saved in --state after every
 # comparison; run the same command again and it goes on where it stopped (an operation cut
@@ -39,6 +47,12 @@ BIG = "over"                                     # --big-files: too large for a 
 BIG_PREFIX = "b"                                 # short names: three entries, as many as fit
 SAMPLE_S = 600
 OUT_CAP = 300                                    # characters of board output in a message
+CMDLOG_CAP = 200                                 # characters of each answer in the cmdlog
+BIG_CHECK_EVERY = 500                            # big creates between checks during that fill
+BIG_SHARE = 0.10        # operations in the big directory: half create or delete, so at about
+                        # 2,100 operations an hour a 12 h run makes 1,000+ big creates and deletes
+OLD_BIG_SHARE = 1 / 25  # the share before --big-share (a resumed state without one keeps it)
+LOG_READY = "log /sys/log/fsops.log: ready"     # `sd fsops`: the trace's file takes records
 
 
 def cap(text):
@@ -61,6 +75,9 @@ class Soak:
         self.st = None
         self.journal = a.state + ".journal"
         self.jf = None
+        self.cmdlog = open(a.state + ".cmdlog", "a")
+        self.fsops = None                       # does the image answer `sd fsops`? (connect())
+        self.fsops_fails = 0
 
     # --- state ----------------------------------------------------------------------------
 
@@ -100,13 +117,42 @@ class Soak:
             self.ssh.close()
         self.ssh = boardio.Ssh(self.a.host, self.a.user)
         self.ssh.login()
+        if self.fsops is None:
+            out = self.send("sd fsops")
+            self.fsops = out.startswith("fsops:")
+            print(f"removal trace (sd fsops): {'yes' if self.fsops else 'not in this image'}",
+                  flush=True)
+            if self.fsops and LOG_READY not in out:
+                raise boardio.Error("the removal trace's log isn't ready (make it with `sd fsops "
+                                    "prealloc <MB>` on the console before the soak's "
+                                    f"directories, and wait for \"ready\"): {cap(out)}")
+
+    def note(self, text):
+        self.cmdlog.write(text + "\n")
+        self.cmdlog.flush()
+        os.fsync(self.cmdlog.fileno())
+
+    def send(self, line, timeout=60.0):
+        """One command over the session, in the cmdlog: the line when sent, then the time it
+        took and the start of the answer (or the error)."""
+        t0 = time.time()
+        self.note(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t0))} > {line}")
+        try:
+            out = self.ssh.run(line, timeout=timeout)
+        except boardio.Error as e:
+            self.note(f"  ! {time.time() - t0:.2f} s: {e}")
+            raise
+        flat = out.replace("\n", " | ")
+        self.note(f"  < {time.time() - t0:.2f} s: {flat[:CMDLOG_CAP]}"
+                  f"{'...' if len(flat) > CMDLOG_CAP else ''}")
+        return out
 
     def run(self, line, timeout=60.0, change=False):
         """One command line. When the session drops (Wi-Fi), reconnects, fails if the board
         reset meanwhile, then sends a read again; a change may or may not have happened, so
         the card settles it and Settled is raised instead."""
         try:
-            return self.ssh.run(line, timeout=timeout)
+            return self.send(line, timeout=timeout)
         except boardio.Error as e:
             print(f"session lost ({e}); reconnecting", flush=True)
         for attempt in range(6):
@@ -122,10 +168,10 @@ class Soak:
             self.settle()
             self.count("settled")
             raise Settled()
-        return self.ssh.run(line, timeout=timeout)
+        return self.send(line, timeout=timeout)
 
     def check_uptime(self):
-        out = self.ssh.run("uptime")
+        out = self.send("uptime")
         m = re.search(r"up (\d+)d (\d+):(\d+):(\d+)", out)
         up = (int(m.group(1)) * 86400 + int(m.group(2)) * 3600 + int(m.group(3)) * 60 +
               int(m.group(4))) if m else None
@@ -209,6 +255,8 @@ class Soak:
                     self.op_big_create()
                 except Settled:
                     pass
+                if i % BIG_CHECK_EVERY == BIG_CHECK_EVERY - 1:
+                    self.fill_check()
                 if i % 1000 == 999:
                     print(f"  {i + 1}", flush=True)
                     self.save()
@@ -255,16 +303,54 @@ class Soak:
 
     def listing(self, sub=None):
         d = self.st["dir"] + {None: "", SUB: f"/{SUB}", BIG: f"-{BIG}"}[sub]
-        prefix = BIG_PREFIX if sub == BIG else PREFIX
+        # The whole name, never a prefix: the big directory's "b" also starts ls's total line
+        # ("7000 files, 0 directories, 42000 bytes").
+        name = re.compile(re.escape(BIG_PREFIX) + r"\d{7}\.t" if sub == BIG
+                          else re.escape(PREFIX) + r"\S+")
         out = self.run(f"ls {d}", timeout=300)
         names = set()
         # A file's line: its size, date, time, zone and name ("3  2026-12-05 20:52 PST  name");
         # a directory's starts "<dir>". The names here have no spaces.
         for line in out.split("\n"):
             m = re.match(r"^\s*\d+\s.*\s(\S+)\s*$", line)
-            if m and m.group(1).startswith(prefix):
+            if m and name.fullmatch(m.group(1)):
                 names.add(m.group(1))
         return names
+
+    def fill_check(self):
+        """During the big fill, which used to go hours with no look at the main directory: its
+        listing against the model, and the removal trace's counters."""
+        got, want = self.listing(), set(self.st["files"])
+        if got != want:
+            extra, lost = sorted(got - want)[:5], sorted(want - got)[:5]
+            raise Fail(f"during the big fill ({len(self.st['over'])} made), listing of files: "
+                       f"{len(got)} names, the model has {len(want)}; not in the model {extra}, "
+                       f"missing {lost}")
+        self.fsops_check()
+        self.count("fill-check")
+
+    def fsops_check(self):
+        """The removal trace's counters ({} without it). A MISMATCH fails at once; so does a
+        record lost (never written to the log) or a log that is full or failing: the trace is
+        only worth the run while it is complete."""
+        if not self.fsops:
+            return {}
+        out = self.run("sd fsops")
+        c = {"removes": _num(r"removes (\d+)", out), "chains": _num(r"chains (\d+)", out),
+             "mismatches": _num(r"mismatches (\d+)", out), "refused": _num(r"refused (\d+)", out),
+             "lost": _num(r"lost (\d+)", out), "fails": _num(r"write failures (\d+)", out),
+             "latched": "latched YES" in out}
+        if c["latched"] or (c["mismatches"] or 0) > 0 or (c["refused"] or 0) > 0:
+            raise Fail(f"fsops: MISMATCH (the card is now read-only; leave the board as it is "
+                       f"and read `sd fsops all`): {cap(out)}")
+        if (c["lost"] or 0) > 0 or LOG_READY not in out:
+            raise Fail(f"fsops: the trace is no longer complete (records lost, or its log full "
+                       f"or failing): {cap(out)}")
+        if (c["fails"] or 0) > self.fsops_fails:
+            self.fsops_fails = c["fails"]
+            print(f"warning: fsops log write failures {c['fails']} (records kept in RAM and "
+                  f"written again)", flush=True)
+        return c
 
     def compare(self):
         places = (("files", None), ("moved", SUB)) + ((("over", BIG),) if self.a.big_files else ())
@@ -276,6 +362,7 @@ class Soak:
                            f"not in the model {extra}, missing {lost}")
         for name in self.rng.sample(sorted(self.st["files"]), min(5, len(self.st["files"]))):
             self.expect_content(name)
+        self.fsops_check()
         self.count("compare")
 
     # --- operations -----------------------------------------------------------------------
@@ -336,7 +423,9 @@ class Soak:
     def replay(self):
         if not os.path.exists(self.journal):
             return
-        pend = None
+        # The snapshot's own pending operation (saved by a stop) is where the journal starts:
+        # an empty journal keeps it for settle().
+        pend = self.st.get("pending")
         with open(self.journal) as f:
             for line in f:
                 try:
@@ -412,7 +501,7 @@ class Soak:
             self.done("big-miss")
 
     def step(self):
-        if self.a.big_files and self.rng.random() < 1 / 25:
+        if self.a.big_files and self.rng.random() < self.st["big_share"]:
             return self.big_step()
         files = self.st["files"]
         target = self.a.files
@@ -459,6 +548,7 @@ class Soak:
         log = self.run("cat /sys/log/daemon.log | grep dirtable", timeout=120)
         checks = [l for l in log.split("\n") if "self-check" in l]
         busy_lines = [l for l in log.split("\n") if "dropped while one was in use" in l]
+        fo = self.fsops_check()
         row = {
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),
             "hours": round(self.st["elapsed"] / 3600, 3),
@@ -478,6 +568,9 @@ class Soak:
             "checked": _num(r"self-check: (\d+) answers", stats),
             "mismatches": _num(r"answers checked, (\d+) mismatches", stats),
             "selfcheck_lines": len(checks),
+            "fsops_removes": fo.get("removes"),
+            "fsops_chains": fo.get("chains"),
+            "fsops_lost": fo.get("lost"),
             "load": load.strip()[:80],
             "counts": " ".join(f"{k}={v}" for k, v in sorted(self.st["counts"].items())),
         }
@@ -502,6 +595,12 @@ class Soak:
         resumed = self.load()
         if resumed and self.st.get("big_made") and not self.a.big_files:
             self.a.big_files = len(self.st["over"]) or 1     # keep it in the run
+        # The share of operations in the big directory: --big-share, else what the run started
+        # with; a state from before the option keeps that run's 1 in 25.
+        if self.a.big_share is not None:
+            self.st["big_share"] = self.a.big_share
+        elif "big_share" not in self.st:
+            self.st["big_share"] = OLD_BIG_SHARE if resumed else BIG_SHARE
         self.connect()
         if resumed:
             print(f"resuming: {self.st['ops']} ops, {self.st['elapsed'] / 3600:.2f} h done",
@@ -553,7 +652,8 @@ class Soak:
 FIELDS = ["time", "hours", "ops", "files", "uptime_s", "heap_used", "heap_largest_free",
           "dirtable_now", "dirtable_peak", "tables", "builds", "evictions", "busy_drops", "lookups",
           "stale",
-          "checked", "mismatches", "selfcheck_lines", "load", "counts"]
+          "checked", "mismatches", "selfcheck_lines", "fsops_removes", "fsops_chains", "fsops_lost",
+          "load", "counts"]
 
 
 def _num(rx, text):
@@ -599,8 +699,11 @@ def main():
     ap.add_argument("--files", type=int, default=2000, help="its size (default 2000)")
     ap.add_argument("--hours", type=float, default=24.0)
     ap.add_argument("--big-files", type=int, default=0, help="also a directory of this many "
-                    "short-named files beside --dir (<dir>-over), too large for a table; one "
-                    "operation in 25 goes there (default 0: none)")
+                    "short-named files beside --dir (<dir>-over), too large for a table; a "
+                    "share of the operations (--big-share) goes there (default 0: none)")
+    ap.add_argument("--big-share", type=float, default=None, help="the share of operations in "
+                    f"the big directory, above 0 and below 1 (default {BIG_SHARE}; a resumed run "
+                    "keeps its own; 0.04 is the first runs' 1 in 25)")
     ap.add_argument("--compare-every", type=int, default=300, help="operations between "
                     "comparisons of the whole listing (default 300)")
     ap.add_argument("--seed", type=int, default=1008)
@@ -608,6 +711,9 @@ def main():
     ap.add_argument("--csv", default="dirtable-soak.csv")
     ap.add_argument("--report", action="store_true", help="print the counts and exit")
     a = ap.parse_args()
+    if a.big_share is not None and not 0 < a.big_share < 1:
+        print("--big-share is a share: above 0 and below 1", file=sys.stderr)
+        return 2
     if a.report:
         return report(a)
     board, a.host, why = boardio.pick_target(a.board, a.host)

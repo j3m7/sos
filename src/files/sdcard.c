@@ -57,6 +57,9 @@
 #include "core/fault.h"
 #include "files/sdfault.h"
 #endif
+#if SOS_HAVE_FSOPS
+#include "files/fsops.h"
+#endif
 
 // --- hardware configuration (called by the library) ------------------------------------------
 
@@ -227,6 +230,15 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     // read-ahead can't tell which volume sectors it changed, so it forgets them all.
     if (!layer_writing)
         readahead_drop(&ra);
+#if SOS_HAVE_FSOPS
+    // The removal trace saw a MISMATCH (files/fsops.h): the card keeps what it has, for reading.
+    // Not a card failure: no log line per write, no remount.
+    if (fsops_latched()) {
+        SDSTAT_COUNT(failed_writes, 1);
+        sdstat.last_error = SD_BLOCK_DEVICE_ERROR_WRITE_PROTECTED;
+        return SD_BLOCK_DEVICE_ERROR_WRITE_PROTECTED;
+    }
+#endif
 #ifdef SOS_TEST_COMMANDS
     sdfault_action_t fault = sdfault_write();      // `sd fault`: test builds only
     if (fault != SDFAULT_PASS) {
@@ -2392,6 +2404,13 @@ void sdcard_command(shell_t *sh, char *args) {
     char *sub = args ? strtok(args, " ") : NULL;
     char *arg = sub ? strtok(NULL, " ") : NULL;
     char *arg2 = arg ? strtok(NULL, " ") : NULL;
+#if SOS_HAVE_FSOPS
+    // RAM only: readable whatever the card's state (prealloc writes: after the checks below).
+    if (sub && !strcmp(sub, "fsops") && !(arg && !strcmp(arg, "prealloc"))) {
+        fsops_command(sh, arg, arg2);
+        return;
+    }
+#endif
     check_orphaned();
     if (checking) {
         shell_eprintf(sh, CHECKING_MSG "\n");
@@ -2423,6 +2442,10 @@ void sdcard_command(shell_t *sh, char *args) {
 #if SOS_HAVE_DIRTABLE
     else if (!strcmp(sub, "dirtable"))
         dirtable_board_command(sh, arg);
+#endif
+#if SOS_HAVE_FSOPS
+    else if (!strcmp(sub, "fsops"))         // `sd fsops prealloc <MB>`
+        fsops_command(sh, arg, arg2);
 #endif
 #endif
     else if (!strcmp(sub, "mount")) {

@@ -14,14 +14,9 @@
 
 #include "ff.h"
 #include "files/dirtable.h"
+#include "files/ffx.h"
 
-// ---- Exported from ff.c by the patch (thin wrappers around its static functions) ----
-FRESULT ffx_dir_sdi(DIR *dp, DWORD ofs);
-FRESULT ffx_dir_next(DIR *dp, int stretch);
-FRESULT ffx_dir_read_file(DIR *dp);          // DIR_READ_FILE()
-FRESULT ffx_move_window(FATFS *fs, LBA_t sect);
-WORD ffx_xname_sum(const WCHAR *name);
-DWORD ffx_get_fat(FFOBJID *obj, DWORD clst);
+// ---- Exported from ff.c by the patch: files/ffx.h ----
 
 // ---- Called from ff.c's hooks ----
 // Hook 9 (§4.7). dir_sdi(), before it follows the chain from *clst (the start cluster) for *ofs

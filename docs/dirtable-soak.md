@@ -1,7 +1,7 @@
-# The directory tables' soak (dev-1, 24 hours)
+# The directory tables' soak (dev-1, 12 hours or more)
 
-The tables (#1008, [design](design/dir-table.md)) go on by default only after this soak passes
-(§11 phase 5; §12 decisions 9, 13 and 14). It runs on dev-1 with its own encrypted card, so every
+This soak checks the tables (#1008, [design](design/dir-table.md)) on a real card before a release
+ships them (§11 phase 5; §12 decisions 9, 13 and 14). It runs on dev-1 with its own encrypted card, so every
 scan, table build and lookup goes through the read-ahead (#1007) and the card's decryption layer,
 which the host tests (a plain RAM disk) don't have. The image is Debug: the self-check (§9.4)
 repeats every table answer with a scan, and a difference logs a line and drops every table.
@@ -18,25 +18,34 @@ data stays.
 
 The soak passes when all of these hold at the end:
 
+- the loop ran at least 12 hours and reached all of these counts (the fill before the loop
+  doesn't count; the idle and unmount pauses of steps 9 and 10 count toward the hours):
+  - 27,000 operations;
+  - 1,000 creates and deletes in the big directory (`big-create` plus `big-delete`);
+  - 30 cron fetches, each ending `ok` in `/sys/log/daemon.log`;
+  - 50 comparisons of the whole listing (`compare`);
+
+  so the hours go on until the last count is reached;
 - 0 mismatches: the script's model and the card agree, and the self-check logged no line;
 - 0 resets: `uptime history` shows no boot after the flash;
 - `sd check` is clean, before and after;
 - the tables' heap (`HEAP_DIRTABLE`) peaked at no more than 32 KB, and it was 0 after the
   15-minute idle;
+- with the removal trace: `sd fsops` shows 0 mismatches, 0 refused, not latched;
 - memory shows no trend: `heap_used` in the CSV at the end is about where it was after the first
   hour, give or take one table's size.
 
 Any failure means: stop, keep the board as it is, report the script's FAIL line and the logs on
-#1008, fix it, and start the full 24 hours again with a new state file. A soak is not resumed
+#1008, fix it, and start again from the beginning with a new state file. A soak is not resumed
 across a fix.
 
 ## Before
 
-1. Take dev-1 for the whole run, about 26 hours with the setup and the end. `lock.sh` takes
-   `--expect` up to 24 hours, so take it for 24 and extend it later (step 6):
+1. Take dev-1 for the whole run, about 14 hours with the setup and the end, longer if a count
+   is slow. `lock.sh` takes `--expect` up to 24 hours; extend it later if needed (step 6):
 
    ```
-   tools/board/lock.sh take --board dev-1 --who <you> --expect 24h --pr <phase 4's PR> --note "dirtable soak"
+   tools/board/lock.sh take --board dev-1 --who <you> --expect 16h --pr <phase 4's PR> --note "dirtable soak"
    ```
 
    Name the board in every `lock.sh` call and in the script (`--board dev-1`): once more than one
@@ -51,6 +60,23 @@ across a fix.
    ```
 
    Expect the flash to finish with the board rebooting. Wait for the console prompt.
+
+   For a run that should also name every removal FatFs makes, add the removal trace
+   (`-DSOS_FSOPS_LOG=ON`, [development.md](development.md#test-build-fatfs-removal-trace)).
+   Make its log file at the console before the soak's directories exist, so the file's clusters
+   come before theirs as they would without it:
+
+   ```
+   sd fsops prealloc 64
+   sd fsops
+   ```
+
+   Repeat `sd fsops` until its log line says `ready` (about a minute). The script finds the trace
+   (`sd fsops` answers) and won't start until the log is ready. It then reads the counters at
+   each sample and comparison. It fails at once on a MISMATCH, which leaves the card read-only,
+   and on any record that never reached the log. It also compares the main directory every 500
+   creates during the `--big-files` fill. Every command line sent, with the start of its answer,
+   goes to `<state>.cmdlog` either way.
 
 3. At the console, check the image and save the baselines in your notes:
 
@@ -123,7 +149,8 @@ across a fix.
    2026-12-06 10:20:00 0.17 h, 1210 ops, 2003 files, heap 98304, tables 21504 B (peak 24576), checked 5120, mismatches 0
    ```
 
-   Only the loop's time counts toward the 24 hours, not the fill or any pause.
+   Only the loop's time counts toward the 12 hours, not the fill. The idle and unmount pauses
+   (steps 9 and 10) count.
 
    The slot from step 1 runs out before the soak ends. Before it does, from the workstation,
    extend it by the time still to go, with an hour for the end:
@@ -161,8 +188,11 @@ across a fix.
    nohup tools/board/dirtable-soak.py --board dev-1 --who <you> --host sos --big-files 7000 >> soak.out 2>&1 &
    ```
 
-   It fills `/soak-over` first (each create scans it; this takes a while), then goes on. One
-   operation in 25 now goes to the big directory.
+   It fills `/soak-over` first (each create scans it; this takes a while), then goes on. A tenth
+   of the operations now go to the big directory (`--big-share`, default 0.10), half of them
+   creates and deletes. At about 2,100 operations an hour, that's about 100 big creates and
+   deletes an hour, so 1,000 in 12 hours. A run started before `--big-share` existed keeps its own
+   share (1 in 25) when it resumes.
 
 ## During
 
@@ -214,7 +244,16 @@ across a fix.
 
 ## End
 
-12. When the script prints `done: 24.00 h, ... nothing wrong`, at the console:
+12. When the loop has run 12 hours and every count in "Pass and fail" is reached (check with
+    `--report` from step 13: the counts minus those at the start of the loop), stop the script
+    (`kill %1`: it saves and stops). Count the cron fetches since the loop started:
+
+    ```
+    grep soak-fetch /sys/log/daemon.log    # at the console
+    ```
+
+    Count the `ended: ok` lines after the loop's start time. Any other ending goes in the report.
+    Then at the console:
 
     ```
     uptime history
@@ -250,7 +289,7 @@ across a fix.
 
 15. Post the result on #1008:
     - the commit and image;
-    - the hours and the operation counts (`--report`);
+    - the hours and the operation counts (`--report`), with the big-directory and cron counts;
     - the 10-minute line from the start and from the end;
     - the idle line from step 10;
     - the `sd check` results;
