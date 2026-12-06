@@ -366,6 +366,31 @@ TEST(list_reads_a_long_header_whole) {
     stub_done();
 }
 
+// #1079: with no room for a line (a background job's held output full, a full ring into the
+// next command, a slow client: all shell_write_space()), `mail list` waits, writes nothing and
+// never hurries the main loop; given room, each step with a next message ready hurries.
+TEST(list_waits_for_room_and_hurries_only_with_it) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    W.out_len = 0;
+    W.out[0] = '\0';
+    W.write_space = 0;
+    W.hurries = 0;
+    CHECK(!MAIL_STEPS(50, "mail", "list", ACCOUNT));    // still running: waiting for room
+    CHECK_EQ(W.hurries, 0u);
+    CHECK(!stub_said("of three"));
+    W.write_space = 255;                                // less than a line: still waiting
+    CHECK(!stub_continue(50));
+    CHECK_EQ(W.hurries, 0u);
+    W.write_space = 4096;
+    CHECK(stub_continue(100));
+    CHECK_EQ(W.hurries, 3u);                            // after each message; not the last step
+    CHECK(stub_said("First of three") && stub_said("Third of three"));
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+}
+
 // mail sync where the server sends far more for one INBOX message than it announced (#484): the
 // report names its UID, the other INBOX messages arrive, and Sent (the next folder) is synced too;
 // before, the batch was cut, the session ended and Sent was "not synced this time".
@@ -1041,6 +1066,7 @@ TEST_MAIN(
     FREED(RUN(send_copy_stops_at_its_time_limit));
     FREED(RUN(the_folder_state_leaves_the_reserve));
     FREED(RUN(list_reads_a_long_header_whole));
+    FREED(RUN(list_waits_for_room_and_hurries_only_with_it));
     FREED(RUN(sync_cancelled_then_again));
     FREED(RUN(sync_on_a_swapped_card_leaves_no_holds));
     FREED(RUN(sync_skips_an_oversized_message_and_goes_on));

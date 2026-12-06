@@ -1150,8 +1150,9 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
     } else if (j->open) {
         FRESULT fr = files_sync_if_due(&j->dst, &j->synced_at);
         if (fr != FR_OK)
-            cp_close(sh, j, fr, false, false);
-        shell_hurry(sh);                            // the copy goes on: no sleep (#1079)
+            cp_close(sh, j, fr, false, false);      // the next step ends it, or opens the next
+        else
+            shell_hurry(sh);                        // the copy goes on: no sleep (#1079)
         return true;
     } else if (j->next < j->n) {
         shell_hurry(sh);                            // the next source is ready: no sleep (#1079)

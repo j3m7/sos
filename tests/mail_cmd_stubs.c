@@ -110,7 +110,7 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
 
 int shell_write_space(shell_t *sh) {
     (void)sh;
-    return 4096;
+    return W.write_space;
 }
 
 bool shell_output_piped(const shell_t *sh) {
@@ -123,7 +123,10 @@ void shell_job_failed(shell_t *sh) {
     W.failed++;
 }
 
-void shell_hurry(shell_t *sh) { (void)sh; }   // the main loop's sleep (#1079): none here
+void shell_hurry(shell_t *sh) {         // the main loop's sleep (#1079): counted
+    (void)sh;
+    W.hurries++;
+}
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     sh->job = step;
@@ -283,6 +286,8 @@ void stub_reset(void) {
     W.imap_opens = W.smtp_opens = 0;
     W.imap_fail_connect = W.smtp_fail_connect = false;
     W.reads_per_step = 0;
+    W.write_space = 4096;
+    W.hurries = 0;
     W.smtp_write_per_step = W.imap_write_per_step = 0;
     W.ms_per_step = 0;
     W.log_len = 0;
