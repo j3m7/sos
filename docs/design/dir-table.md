@@ -824,8 +824,8 @@ the key's collision rate (§6).
 The counts are of every sector an operation reads, so they include what the table can't remove:
 the path's components (`/m`, `/m/cur`: 2 sectors here), the found set itself, and the FAT and
 bitmap sectors of a new file's data cluster. The gate is on the **directory-attributable** reads,
-the counts minus those: a miss ≤ 0.2 on average, a hit or create ≤ 1.5, a rename ≤ 3, a listing
-unchanged, a build costing exactly one scan. The bench reports each operation's reads split into
+the counts minus those: a miss ≤ 0.2 on average, a hit ≤ 1.5, a create or a rename ≤ 4 (restated
+from 1.5 and 3 after the first runs; below), a listing unchanged, a build costing exactly one scan. The bench reports each operation's reads split into
 FAT sectors and others, which shows the cluster walks of §4.7.
 
 First run, before the cluster map (2,000 / 5,000 files, sectors per operation, tables off → on):
@@ -861,8 +861,9 @@ A miss and a hit meet the gate. A create and a rename don't, literally. FatFs ha
 window, and `f_close()`'s `f_sync()` reads the set again (`load_obj_xdir()`). A 5-entry set
 crosses a sector boundary about 30 % of the time, adding to both. These reads are FatFs's own
 structure, not the table's, and don't grow with the directory. Without tables the same create
-costs 1,314 sectors at 2,000 files. Whether to restate the gate for create and rename (≤ 4) is
-open (#1008).
+costs 1,314 sectors at 2,000 files. **Decided (Reviewer, 2026-12-05):** the gate for a create and
+a rename is ≤ 4 directory-attributable reads, for that reason. What the gate is for is a cost
+flat with the directory's size, and that holds.
 
 ### 9.3 Differential test
 
