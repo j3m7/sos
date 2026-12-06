@@ -17,7 +17,10 @@
 //   ("a|b" is a, |, b); ">>" is one operator, ">>>" is ">>" then ">".
 // - Quotes may open and close inside a word: a"b c"d is the one word "ab cd"; "" and '' are a
 //   word that is the empty string.
-// - Nothing else is special: no variables, globbing, ~, #, ;, &, <, backquotes or $(...).
+// - * and ? are copied as they are, but a plain word with an unquoted, unescaped one is marked
+//   WORD_GLOB: a pattern, which the shell may expand into the names that match
+//   (docs/design/globbing.md). One from inside quotes or after \ is marked WORD_GLOB_QUOTED.
+// - Nothing else is special: no variables, ~, #, ;, &, <, backquotes or $(...).
 // - An unmatched quote, a line ending in an unescaped backslash, or a 33rd word is an error.
 
 #include <stdbool.h>
@@ -27,17 +30,35 @@
 
 typedef enum { WORD_PLAIN, WORD_PIPE, WORD_REDIRECT, WORD_APPEND } word_kind_t;
 
+// Marks on a plain word's kind, above word_kind_t's values: test a kind with word_kind(), not
+// with == WORD_PLAIN. Operators never carry them.
+#define WORD_GLOB        0x10   // an unquoted, unescaped * or ?: a pattern
+#define WORD_GLOB_QUOTED 0x20   // a * or ? inside quotes or after \: a literal one
+#define WORD_KIND_MASK   0x0f
+
 typedef struct {
     // The words; NULL after the last and for operators, so that every command and stage segment
     // (the plain words between two operators) is a NULL-terminated slice of v that can be
-    // passed as argv without copying.
-    char *v[SHELL_WORDS_MAX + 1];
-    unsigned char kind[SHELL_WORDS_MAX];        // word_kind_t
+    // passed as argv without copying. v has room for cap words and the NULL after them.
+    char **v;
+    unsigned char *kind;                        // word_kind_t, with the WORD_GLOB marks
     int n;                                      // words, operators included
+    int cap;                                    // most words v and kind hold
+    // words_split()'s storage, which v and kind point at until something gives them a bigger
+    // array (glob expansion). So a words_t is never copied by value: the copy would point
+    // into the original.
+    char *own_v[SHELL_WORDS_MAX + 1];
+    unsigned char own_kind[SHELL_WORDS_MAX];
 } words_t;
+
+// Word i's kind without the WORD_GLOB marks.
+static inline word_kind_t word_kind(const words_t *w, int i) {
+    return (word_kind_t)(w->kind[i] & WORD_KIND_MASK);
+}
 
 // Split `line` in place. Returns NULL, or why not: "unmatched quote", "line ends in \",
 // "too many words". `line` is unusable after an error (partly rewritten), and so is `w`.
+// `w` gets its own storage: v and kind point into it, cap is SHELL_WORDS_MAX.
 //
 // The contract callers rely on: every plain word is NUL-terminated inside the input's bytes
 // (the output is never longer than the input), and the words lie in that buffer in line order
