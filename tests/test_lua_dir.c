@@ -67,7 +67,8 @@ static int l_remove(lua_State *L) {
 }
 
 // write(path): sos.write as core 0 serves it (serve_write()): the file itself, or an entry made
-// in the held directory, lets go of what is held first. keep_on_write skips that, to show why.
+// in the held directory, lets go of what is held first. keep_on_write skips that, as another
+// session's writes would.
 static bool keep_on_write;
 static int l_write(lua_State *L) {
     const char *path = luaL_checkstring(L, 1);
@@ -286,7 +287,7 @@ TEST(a_loop_that_removes_what_it_is_given) {
 // A loop that writes a file per entry into the directory it lists, from a fresh small one: its
 // entries contiguous, with no FAT chain (obj.stat 2). Each write lets go of the directory, so the
 // growth is seen when it opens again by its place: every original once, no error. Kept open, the
-// DIR would go by the size it opened with and fail past it (FR_INT_ERR).
+// DIR goes by the size it opened with and fails past it (FR_INT_ERR), which reopens it too.
 TEST(a_loop_that_writes_into_its_directory) {
     for (int w = 0; w < 2; w++) {
         start();
@@ -311,15 +312,13 @@ TEST(a_loop_that_writes_into_its_directory) {
                                "  end\n"
                                "end\n"
                                "return n", &n);
-        if (w == 0) {
-            if (e)
-                fprintf(stderr, "  %s\n", e);
-            CHECK(e == NULL);
-            CHECK_EQ(n, 200);
-            CHECK_EQ(left_in("/c"), 400);
-        } else {
-            CHECK(e != NULL || n != 200);               // the bug this guards against
-        }
+        // Without the release (w 1: as when another session makes the entries) the kept DIR
+        // fails past its size, and that error reopens it by place (lua_held.c): the same result.
+        if (e)
+            fprintf(stderr, "  %s\n", e);
+        CHECK(e == NULL);
+        CHECK_EQ(n, 200);
+        CHECK_EQ(left_in("/c"), 400);
         lua_close(L);
         keep_on_write = false;
         finish();

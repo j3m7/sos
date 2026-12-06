@@ -273,6 +273,10 @@ FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_
             }
         }
     }
+    // Kept open from the last page: another writer (a shell, SFTP) may have grown the directory
+    // past the size the DIR opened with, which FatFs then reads as damage (FR_INT_ERR,
+    // FR_NO_FILE). Such an error closes it and reads on by place, once, before it is believed.
+    bool kept = held && h->open;
     *id = h->id;
     uint32_t last = 0;                          // the place of the last entry packed
     if (h->has_carry) {
@@ -284,6 +288,12 @@ FRESULT lua_held_list(lua_held_t *h, const char *path, uint32_t *resume, uint32_
     }
     for (;;) {
         fr = f_readdir(&h->d, &h->carry);
+        if (fr != FR_OK && kept) {
+            lua_held_suspend(h);                // the next request opens it again by place
+            if (*count)
+                break;
+            return lua_held_list(h, path, resume, id, card, now_us, buf, cap, used, count);
+        }
         if (fr != FR_OK) {
             lua_held_release(h);
             return fr;

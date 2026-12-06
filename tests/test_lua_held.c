@@ -575,6 +575,62 @@ TEST(a_directory_that_grows_between_pages_goes_on) {
     }
 }
 
+// Another writer (a shell, SFTP: not through core 0's Lua requests) grows a contiguous directory
+// behind the back of the DIR kept open between pages. Reading on doesn't report damage: the error
+// that gives closes the directory and reads on by its place. Every first entry comes once.
+TEST(a_directory_grown_by_another_writer_reads_on) {
+    fsck_disk_t *disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
+    CHECK(disk && fsck_disk_mount(disk));
+    CHECK_EQ(f_mkdir("/c"), FR_OK);
+    for (int i = 0; i < 10; i++) {
+        char p[96];
+        snprintf(p, sizeof(p), "/c/entry-with-a-long-name-%04d.txt", i);
+        CHECK(fsck_disk_put_file(p, 0, (uint32_t)i));
+    }
+    memset(&h, 0, sizeof(h));
+    static uint8_t small[256];
+    uint32_t resume = 0, id = 0, used;
+    int64_t count;
+    CHECK_EQ(lua_held_list(&h, "/c", &resume, &id, 1, now_t, small, sizeof(small), &used,
+                           &count), FR_OK);
+    CHECK(h.open && h.d.obj.stat == 2);
+    CHECK(count > 0 && count < 10);
+    static bool seen[300];
+    memset(seen, 0, sizeof(seen));
+    const uint8_t *q = small;
+    for (int64_t i = 0; i < count; i++) {
+        int k = index_of((const char *)q + 5);
+        CHECK(k >= 0 && k < 10);
+        if (k >= 0 && k < 10)
+            seen[k] = true;
+        q += 5 + strlen((const char *)q + 5) + 1;
+    }
+    for (int i = 10; i < 300; i++) {                    // behind its back: no release
+        char p[96];
+        snprintf(p, sizeof(p), "/c/entry-with-a-long-name-%04d.txt", i);
+        CHECK(fsck_disk_put_file(p, 100, (uint32_t)i));
+    }
+    CHECK(h.open);
+    uint32_t opens = h.opens;
+    static char names[300][80];
+    int n;
+    FRESULT fr;
+    while ((n = page_names("/c", &resume, &id, names, 300, &fr)) > 0)
+        for (int i = 0; i < n; i++) {
+            int k = index_of(names[i]);
+            CHECK(k >= 0 && k < 300 && !seen[k]);
+            if (k >= 0 && k < 300)
+                seen[k] = true;
+        }
+    CHECK_EQ(fr, FR_OK);
+    for (int k = 0; k < 10; k++)
+        CHECK(seen[k]);
+    CHECK(h.opens > opens);                             // it did open again
+    lua_held_release(&h);
+    fsck_disk_unmount();
+    fsck_disk_free(disk);
+}
+
 // The entry read for the next page (the carry) removed before that page: it doesn't come. Its
 // name as given, or in another ASCII case with a trailing dot (FatFs's own matching), drops it
 // from the open directory; a name that can't be compared here (another case of a non-ASCII
@@ -729,6 +785,7 @@ TEST_MAIN(
     RUN(deleting_entries_not_given_yet_skips_no_other);
     RUN(entries_made_between_pages);
     RUN(a_directory_that_grows_between_pages_goes_on);
+    RUN(a_directory_grown_by_another_writer_reads_on);
     RUN(a_removed_carry_doesnt_come);
     RUN(a_replaced_directory_is_refused);
     RUN(two_listings_in_turn_keep_their_places);
